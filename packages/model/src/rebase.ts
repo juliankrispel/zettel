@@ -52,8 +52,8 @@ export const rebase = (t: Transaction, over: Transaction): Transaction => {
   let ops: Op[] = [...t.ops];
   for (const o of over.ops) {
     ops = ops.map((op) => {
-      if (op.op === "mark") return op; // marks ops rebase trivially
-      if (o.op === "mark" || !samePath(op.path, o.path)) return op; // different sequence -> independent
+      if (op.op === "mark" || op.op === "island") return op; // mark/island ops rebase trivially
+      if (o.op === "mark" || o.op === "island" || !samePath(op.path, o.path)) return op; // different sequence -> independent
       return rebaseSplice(op, o);
     });
   }

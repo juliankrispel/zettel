@@ -4,7 +4,7 @@ import { text, island, doc } from "./fixtures.js";
 import { materialize } from "./doc.js";
 import { applyOp, spliceAt } from "./ops.js";
 import type { Path } from "./islands.js";
-import { tableIsland, cellAt, cellKey, tableCells } from "./islands.js";
+import { tableIsland, cellAt, cellKey, tableCells, addRow, removeColumn } from "./islands.js";
 import { tx, apply } from "./transaction.js";
 import { rebase } from "./rebase.js";
 
@@ -70,4 +70,21 @@ test("table island exposes reachable cells over rowIds x colIds", () => {
   expect(materialize(cellAt(t, pid("r", 0), pid("c", 0)))).toBe("A");
   expect(materialize(cellAt(t, pid("r", 0), pid("c", 1)))).toBe(""); // absent -> empty
   expect(tableCells(t)).toHaveLength(2); // 1 row x 2 cols
+});
+
+test("concurrent add-row + delete-column converge (acid test)", () => {
+  const base = doc(tableIsland(pid("t", 0), [pid("r", 0)], [pid("c", 0), pid("c", 1)], {
+    [cellKey(pid("r", 0), pid("c", 0))]: doc(text(pid("x", 0), "A")),
+    [cellKey(pid("r", 0), pid("c", 1))]: doc(text(pid("x", 1), "B")),
+  }));
+  const t1 = tx(meta("a"), addRow(pid("t", 0), pid("r", 1), pid("r", 0)));           // add row r1 after r0
+  const t2 = tx(meta("b"), removeColumn(pid("t", 0), pid("c", 1)));                  // delete col c1
+  const left = apply(apply(base, t1), rebase(t2, t1));
+  const right = apply(apply(base, t2), rebase(t1, t2));
+  const grid = (d: any) => {
+    const isl = d.runs[0];
+    return { rows: (isl.props.rowIds as any[]).map((p) => p.counter), cols: (isl.props.colIds as any[]).map((p) => p.counter), cells: tableCells(isl).length };
+  };
+  expect(grid(left)).toEqual(grid(right));
+  expect(grid(left)).toEqual({ rows: [0, 1], cols: [0], cells: 2 }); // 2 rows x 1 col
 });

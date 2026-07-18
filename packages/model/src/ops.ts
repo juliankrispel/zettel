@@ -2,7 +2,8 @@ import { pid, pidEquals, type PositionId } from "./ids.js";
 import { positionIdAt, type Doc } from "./doc.js";
 import { runLength, type Run, type IslandRun } from "./runs.js";
 import type { MarkOp } from "./marks.js";
-import type { Path } from "./islands.js";
+import type { Path, TableChange } from "./islands.js";
+import { applyTableChange } from "./islands.js";
 
 export type InsertRef = PositionId | "doc-start";
 
@@ -17,7 +18,13 @@ export interface MarkChange {
   readonly markOp: MarkOp;
   readonly path?: Path;
 }
-export type Op = Splice | MarkChange;
+export interface IslandChange {
+  readonly op: "island";
+  readonly path?: Path;
+  readonly islandId: PositionId;
+  readonly change: TableChange;
+}
+export type Op = Splice | MarkChange | IslandChange;
 
 const idOfPositionInRun = (r: Run, i: number): PositionId =>
   r.kind === "text" ? pid(r.startId.agent, r.startId.counter + i) : r.id;
@@ -38,6 +45,14 @@ export const applyOp = (doc: Doc, op: Op): Doc => {
   }
 
   if (op.op === "mark") return { ...doc, markOps: [...doc.markOps, op.markOp] };
+
+  if (op.op === "island") {
+    const idx = doc.runs.findIndex((r) => r.kind === "island" && pidEquals(r.id, op.islandId));
+    if (idx < 0) return doc;
+    const runs = doc.runs.slice();
+    runs[idx] = applyTableChange(doc.runs[idx] as IslandRun, op.change);
+    return { ...doc, runs };
+  }
 
   const del = new Set(op.deleteIds.map((p) => `${p.agent}:${p.counter}`));
   const keep = (p: PositionId) => !del.has(`${p.agent}:${p.counter}`);

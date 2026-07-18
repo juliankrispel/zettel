@@ -43,6 +43,7 @@ export const invert = (t: Transaction, before: Doc): Transaction => {
   for (let i = t.ops.length - 1; i >= 0; i--) {
     const op = t.ops[i]!;
     if (op.op === "mark") throw new Error("invert: mark ops are not invertible yet (Slice 2.5 / undo)");
+    if (op.op === "island") throw new Error("invert: island ops are not invertible yet (Slice 3 / undo)");
     inv.push(invertSplice(op, states[i]!));
   }
   return { ops: inv, meta: { ...t.meta, origin: `invert(${t.meta.origin})` } };
