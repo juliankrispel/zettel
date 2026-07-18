@@ -24,5 +24,5 @@ test("offsetOf finds a position inside a run", () => {
 });
 
 test("materialize renders text with marker sentinels", () => {
-  expect(materialize(d)).toBe("​hi");
+  expect(materialize(d)).toBe(" hi");
 });

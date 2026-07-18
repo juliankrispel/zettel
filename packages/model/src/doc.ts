@@ -33,4 +33,4 @@ export const offsetOf = (doc: Doc, id: PositionId): number | null => {
 };
 
 export const materialize = (doc: Doc): string =>
-  doc.runs.map((r) => (r.kind === "text" ? r.text : "​")).join("");
+  doc.runs.map((r) => (r.kind === "text" ? r.text : " ")).join("");
