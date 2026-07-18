@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { pid, text, marker, doc } from "@zettel/model";
+import { pid, text, marker, doc, applyOp, addMark } from "@zettel/model";
 import { project } from "./project.js";
 
 test("segments text under paragraph markers", () => {
@@ -23,4 +23,15 @@ test("orphaned parent does not throw and lands at root", () => {
   const d = doc(marker(pid("a", 0), "paragraph", {}, pid("z", 99)), text(pid("a", 1), "x"));
   expect(() => project(d)).not.toThrow();
   expect(project(d).children).toHaveLength(1);
+});
+
+test("project splits text into styled segments at mark boundaries", () => {
+  let d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abcd")); // offsets: marker@0, a@1..d@4
+  d = applyOp(d, addMark(d, 2, 4, "bold", pid("a", 5), true)); // bold over 'bc' (offsets 2..3)
+  const block = project(d).children[0]!;
+  expect(block.children.map((c) => [c.text, c.attrs])).toEqual([
+    ["a", {}],
+    ["bc", { bold: true }],
+    ["d", {}],
+  ]);
 });
