@@ -66,7 +66,9 @@ test("concurrent addMark + splice converge and the mark survives the splice", ()
 
 test("concurrent add vs remove of the same mark converge (LWW)", () => {
   const base = doc(text(pid("base", 0), "abcd"));
-  const t1 = tx(meta("a"), addMark(base, 0, 4, "bold", pid("a", 9), true)); // higher id -> add wins
+  // pidCompare is agent-primary, so removeMark(b:0) actually wins the LWW fold over
+  // addMark(a:9); the test asserts only that both rebase orders agree, not which wins.
+  const t1 = tx(meta("a"), addMark(base, 0, 4, "bold", pid("a", 9), true));
   const t2 = tx(meta("b"), removeMark(base, 0, 4, "bold", pid("b", 0)));
   markConverges(base, t1, t2);
 });

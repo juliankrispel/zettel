@@ -43,7 +43,7 @@ export const rebase = (t: Transaction, over: Transaction): Transaction => {
   let ops: Op[] = [...t.ops];
   for (const o of over.ops) {
     if (o.op === "mark") continue; // a concurrent mark op does not shift positions
-    ops = ops.map((op) => (op.op === "mark" ? op : rebaseSplice(op, o as Splice)));
+    ops = ops.map((op) => (op.op === "mark" ? op : rebaseSplice(op, o)));
   }
   return { ops, meta: { ...t.meta, origin: `rebase(${t.meta.origin})` } };
 };
