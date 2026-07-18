@@ -13,7 +13,7 @@ export const project = (doc: Doc): ProjTree => {
   let offset = 0;
   for (const r of doc.runs) {
     if (r.kind === "marker" && r.markerType === "paragraph") { blocks.push({ blockType: "paragraph", id: r.id, offsets: [] }); offset += 1; continue; }
-    if (r.kind === "marker") { offset += 1; continue; }
+    if (r.kind === "marker" || r.kind === "island" || r.kind === "inline-object") { offset += 1; continue; }
     for (let i = 0; i < r.text.length; i++) ensure().offsets.push(offset++);
   }
   if (blocks.length === 0) blocks.push({ blockType: "paragraph", id: IMPLICIT, offsets: [] });

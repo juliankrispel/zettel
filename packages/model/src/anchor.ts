@@ -27,7 +27,7 @@ export const resolveAnchor = (doc: Doc, a: Anchor): number => {
 const survivorsBefore = (doc: Doc, ref: PositionId): number => {
   let acc = 0;
   for (const r of doc.runs) {
-    if (r.kind === "marker") { acc += 1; continue; }
+    if (r.kind !== "text") { acc += 1; continue; }
     if (r.startId.agent === ref.agent) {
       const len = r.text.length;
       if (r.startId.counter + len <= ref.counter) { acc += len; continue; } // entirely before ref

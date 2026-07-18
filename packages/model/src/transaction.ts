@@ -56,8 +56,11 @@ export const compose = (a: Transaction, b: Transaction): Transaction => ({
 const idsOf = (runs: readonly Run[]): PositionId[] => {
   const out: PositionId[] = [];
   for (const r of runs)
-    for (let i = 0; i < runLength(r); i++)
-      out.push(r.kind === "marker" ? r.id : { agent: r.startId.agent, counter: r.startId.counter + i });
+    if (r.kind === "text")
+      for (let i = 0; i < r.text.length; i++)
+        out.push({ agent: r.startId.agent, counter: r.startId.counter + i });
+    else
+      out.push(r.id);
   return out;
 };
 
@@ -66,7 +69,7 @@ const sliceOnePosition = (doc: Doc, offset: number): Run => {
   for (const r of doc.runs) {
     const len = runLength(r);
     if (offset < acc + len) {
-      if (r.kind === "marker") return r;
+      if (r.kind !== "text") return r;
       const i = offset - acc;
       return { kind: "text", startId: { agent: r.startId.agent, counter: r.startId.counter + i }, text: r.text[i]!, attrs: r.attrs };
     }

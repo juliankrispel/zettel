@@ -14,7 +14,7 @@ export interface MarkChange { readonly op: "mark"; readonly markOp: MarkOp }
 export type Op = Splice | MarkChange;
 
 const idOfPositionInRun = (r: Run, i: number): PositionId =>
-  r.kind === "marker" ? r.id : pid(r.startId.agent, r.startId.counter + i);
+  r.kind === "text" ? pid(r.startId.agent, r.startId.counter + i) : r.id;
 
 // Expand runs to a flat position list, filter deletes, insert content after `after`, re-compress text.
 export const applyOp = (doc: Doc, op: Op): Doc => {
@@ -88,7 +88,7 @@ const recompress = (atoms: { id: PositionId; run: Run; index: number }[]): Run[]
   const runs: Run[] = [];
   for (const a of atoms) {
     const last = runs[runs.length - 1];
-    if (a.run.kind === "marker") { runs.push(a.run); continue; }
+    if (a.run.kind !== "text") { runs.push(a.run); continue; }
     const ch = a.run.text[a.index]!;
     if (last && last.kind === "text" && last.attrs === a.run.attrs &&
         last.startId.agent === a.id.agent && last.startId.counter + last.text.length === a.id.counter) {

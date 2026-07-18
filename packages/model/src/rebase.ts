@@ -7,11 +7,11 @@ import type { Transaction } from "./transaction.js";
 const key = (p: PositionId) => `${p.agent}:${p.counter}`;
 const firstId = (content: readonly Run[]): PositionId => {
   const r = content[0]!;
-  return r.kind === "marker" ? r.id : r.startId;
+  return r.kind === "text" ? r.startId : r.id;
 };
 const lastId = (content: readonly Run[]): PositionId => {
   const r = content[content.length - 1]!;
-  return r.kind === "marker" ? r.id : { agent: r.startId.agent, counter: r.startId.counter + r.text.length - 1 };
+  return r.kind === "text" ? { agent: r.startId.agent, counter: r.startId.counter + r.text.length - 1 } : r.id;
 };
 
 const anchorEq = (a: AnchorRef, b: AnchorRef): boolean =>
