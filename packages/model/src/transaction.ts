@@ -40,7 +40,11 @@ export const invert = (t: Transaction, before: Doc): Transaction => {
   const states: Doc[] = [before];
   for (const op of t.ops) states.push(applyOp(states[states.length - 1]!, op));
   const inv: Op[] = [];
-  for (let i = t.ops.length - 1; i >= 0; i--) inv.push(invertSplice(t.ops[i] as Splice, states[i]!));
+  for (let i = t.ops.length - 1; i >= 0; i--) {
+    const op = t.ops[i]!;
+    if (op.op === "mark") throw new Error("invert: mark ops are not invertible yet (Slice 2.5 / undo)");
+    inv.push(invertSplice(op, states[i]!));
+  }
   return { ops: inv, meta: { ...t.meta, origin: `invert(${t.meta.origin})` } };
 };
 
