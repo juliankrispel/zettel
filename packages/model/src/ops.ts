@@ -1,20 +1,25 @@
 import { pid, pidEquals, type PositionId } from "./ids.js";
 import { positionIdAt, type Doc } from "./doc.js";
 import { runLength, type Run } from "./runs.js";
-import type { AnchorRef } from "./anchor.js";
+import type { MarkOp } from "./marks.js";
+
+export type InsertRef = PositionId | "doc-start";
 
 export interface Splice {
   readonly op: "splice";
   readonly deleteIds: readonly PositionId[];
-  readonly insert?: { readonly after: AnchorRef; readonly content: readonly Run[] };
+  readonly insert?: { readonly after: InsertRef; readonly content: readonly Run[] };
 }
-export type Op = Splice;
+export interface MarkChange { readonly op: "mark"; readonly markOp: MarkOp }
+export type Op = Splice | MarkChange;
 
 const idOfPositionInRun = (r: Run, i: number): PositionId =>
   r.kind === "marker" ? r.id : pid(r.startId.agent, r.startId.counter + i);
 
 // Expand runs to a flat position list, filter deletes, insert content after `after`, re-compress text.
 export const applyOp = (doc: Doc, op: Op): Doc => {
+  if (op.op === "mark") return { ...doc, markOps: [...doc.markOps, op.markOp] };
+
   const del = new Set(op.deleteIds.map((p) => `${p.agent}:${p.counter}`));
   const keep = (p: PositionId) => !del.has(`${p.agent}:${p.counter}`);
 
@@ -48,20 +53,20 @@ export const applyOp = (doc: Doc, op: Op): Doc => {
   //  "before"). Cross-agent ordering remains a deliberate first cut for the Task 9
   //  fuzz harness / a future ADR.
   const anchorPresent =
-    insert && typeof after !== "string" ? atoms.some((a) => pidEquals(a.id, after!)) : false;
+    insert && after !== "doc-start" ? atoms.some((a) => pidEquals(a.id, after!)) : false;
   const collapseIndex =
-    insert && after === "doc-end" ? atoms.length : insert && typeof after !== "string" && !anchorPresent ? survivorsBefore(atoms, after!) : -1;
+    insert && after !== "doc-start" && !anchorPresent ? survivorsBefore(atoms, after!) : -1;
 
   if (insert && after === "doc-start") emitInsert();
   for (let k = 0; k < atoms.length; k++) {
     if (k === collapseIndex) emitInsert();
     const a = atoms[k]!;
     out.push(a);
-    if (anchorPresent && typeof after !== "string" && pidEquals(a.id, after!)) emitInsert();
+    if (anchorPresent && after !== "doc-start" && pidEquals(a.id, after!)) emitInsert();
   }
   if (collapseIndex === atoms.length) emitInsert(); // collapse point at end of doc
 
-  return recompress(out);
+  return { runs: recompress(out), markOps: doc.markOps };
 };
 
 // Count surviving atoms ordered before `ref`. The single-agent path coincides
@@ -79,7 +84,7 @@ const survivorsBefore = (
     0,
   );
 
-const recompress = (atoms: { id: PositionId; run: Run; index: number }[]): Doc => {
+const recompress = (atoms: { id: PositionId; run: Run; index: number }[]): Run[] => {
   const runs: Run[] = [];
   for (const a of atoms) {
     const last = runs[runs.length - 1];
@@ -92,15 +97,15 @@ const recompress = (atoms: { id: PositionId; run: Run; index: number }[]): Doc =
       runs.push({ kind: "text", startId: a.id, text: ch, attrs: a.run.attrs });
     }
   }
-  return { runs };
+  return runs;
 };
 
 export const spliceAt = (
   doc: Doc, offset: number, deleteCount: number,
-  content?: readonly Run[], after?: AnchorRef,
+  content?: readonly Run[], after?: InsertRef,
 ): Splice => {
   const deleteIds: PositionId[] = [];
   for (let i = 0; i < deleteCount; i++) deleteIds.push(positionIdAt(doc, offset + i));
-  const left: AnchorRef = after ?? (offset === 0 ? "doc-start" : positionIdAt(doc, offset - 1));
+  const left: InsertRef = after ?? (offset === 0 ? "doc-start" : positionIdAt(doc, offset - 1));
   return content && content.length ? { op: "splice", deleteIds, insert: { after: left, content } } : { op: "splice", deleteIds };
 };

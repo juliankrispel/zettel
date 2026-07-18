@@ -9,4 +9,4 @@ export const text = (startId: PositionId, s: string, attrs: Attrs = EMPTY_ATTRS)
 export const marker = (id: PositionId, markerType: string, attrs: Attrs = EMPTY_ATTRS, parent?: PositionId): MarkerRun =>
   parent === undefined ? { kind: "marker", id, markerType, attrs } : { kind: "marker", id, markerType, attrs, parent };
 
-export const doc = (...runs: Run[]): Doc => ({ runs });
+export const doc = (...runs: Run[]): Doc => ({ runs, markOps: [] });
