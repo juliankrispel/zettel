@@ -2,7 +2,6 @@ import { expect, test } from "vitest";
 import { pid } from "./ids.js";
 import { text, doc } from "./fixtures.js";
 import { anchorAt, resolveAnchor } from "./anchor.js";
-import { positionCount } from "./doc.js";
 import { spliceAt } from "./ops.js";
 import { apply, tx } from "./transaction.js";
 
