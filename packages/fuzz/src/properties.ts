@@ -1,4 +1,4 @@
-import { apply, rebase, materialize, resolveAnchor, anchorAt, positionCount, offsetOf, type Doc, type Transaction } from "@zettel/model";
+import { apply, rebase, materialize, resolveAnchor, anchorAt, positionCount, type Doc, type Transaction } from "@zettel/model";
 import { project } from "@zettel/projection";
 
 export const convergence = (base: Doc, t1: Transaction, t2: Transaction): void => {
@@ -17,14 +17,24 @@ export const anchorStability = (base: Doc, t1: Transaction, t2: Transaction): vo
 };
 
 export const projectionTotality = (base: Doc, t1: Transaction, t2: Transaction): void => {
-  for (const d of [base, apply(base, t1), apply(base, t2), apply(apply(base, t1), rebase(t2, t1))]) {
+  // Cover every reachable state, including BOTH rebase orders. (At M0 project() has
+  // no throwing path, so this is forward-looking insurance for Slice 4's corrections.)
+  const states = [
+    base,
+    apply(base, t1),
+    apply(base, t2),
+    apply(apply(base, t1), rebase(t2, t1)),
+    apply(apply(base, t2), rebase(t1, t2)),
+  ];
+  for (const d of states) {
     try { project(d); } catch (e) { throw new Error(`projection threw: ${(e as Error).message}`); }
   }
 };
 
 export const invariants = (base: Doc, t1: Transaction, t2: Transaction): void => {
-  const d = apply(apply(base, t1), rebase(t2, t1));
-  // every text run has non-empty text; no zero-length runs left after recompress
-  for (const r of d.runs)
-    if (r.kind === "text" && r.text.length === 0) throw new Error("empty text run survived recompress");
+  // Check both rebase orders: no zero-length text run may survive recompress.
+  const docs = [apply(apply(base, t1), rebase(t2, t1)), apply(apply(base, t2), rebase(t1, t2))];
+  for (const d of docs)
+    for (const r of d.runs)
+      if (r.kind === "text" && r.text.length === 0) throw new Error("empty text run survived recompress");
 };
