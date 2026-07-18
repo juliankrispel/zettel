@@ -271,7 +271,7 @@ export const createAllocator = (agent: AgentId, start = 0): Allocator => {
   - `positionCount(doc: Doc): number`
   - `positionIdAt(doc: Doc, offset: number): PositionId` — id of the position at `offset` (0-based)
   - `offsetOf(doc: Doc, id: PositionId): number | null` — leftmost offset of a position, or null if absent
-  - `materialize(doc: Doc): string` — text with ` ` sentinel per marker (test/debug view)
+  - `materialize(doc: Doc): string` — text with ` ` sentinel per marker (test/debug view)
   - fixtures: `text(startId, s, attrs?): TextRun`, `marker(id, type, attrs?, parent?): MarkerRun`, `doc(...runs): Doc`
 
 - [ ] **Step 1: Write failing test** — `doc.test.ts`
@@ -303,7 +303,7 @@ test("offsetOf finds a position inside a run", () => {
 });
 
 test("materialize renders text with marker sentinels", () => {
-  expect(materialize(d)).toBe(" hi");
+  expect(materialize(d)).toBe(" hi");
 });
 ```
 
@@ -371,7 +371,7 @@ export const offsetOf = (doc: Doc, id: PositionId): number | null => {
 };
 
 export const materialize = (doc: Doc): string =>
-  doc.runs.map((r) => (r.kind === "text" ? r.text : " ")).join("");
+  doc.runs.map((r) => (r.kind === "text" ? r.text : " ")).join("");
 ```
 
 - [ ] **Step 6: Implement `fixtures.ts`**

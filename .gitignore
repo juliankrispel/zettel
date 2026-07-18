@@ -1,4 +1,8 @@
 node_modules
+.npmrc
 dist
 *.log
 .DS_Store
+*.tsbuildinfo
+vitest.config.d.ts
+vitest.config.js
