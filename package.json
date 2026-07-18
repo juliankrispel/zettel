@@ -9,6 +9,7 @@
     "play": "tsx packages/fuzz/src/playground.ts"
   },
   "devDependencies": {
+    "@types/node": "26.1.1",
     "typescript": "7.0.2",
     "vitest": "4.1.10",
     "fast-check": "4.9.0",
