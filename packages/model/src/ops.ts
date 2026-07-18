@@ -62,12 +62,14 @@ export const applyOp = (doc: Doc, op: Op): Doc => {
   if (collapseIndex === atoms.length) emitInsert(); // collapse point at end of doc
 
   return recompress(out);
-}
+};
 
-// Count surviving atoms ordered before `ref`. Consistent with anchor.ts's
-// `survivorsBefore` applied at atom granularity: same-agent atoms compare by
-// counter; different-agent atoms are counted wholesale as "before" (deferred
-// cross-agent rule).
+// Count surviving atoms ordered before `ref`. The single-agent path coincides
+// with anchor.ts's `survivorsBefore` (same-agent atoms compare by counter). The
+// different-agent path differs: here every different-agent atom is counted
+// wholesale as "before" regardless of document position, whereas anchor.ts
+// short-circuits at the ref-containing run. Both are the deliberately-deferred
+// cross-agent first cut (Task 9 fuzz harness / a future ADR).
 const survivorsBefore = (
   atoms: readonly { id: PositionId }[],
   ref: PositionId,
@@ -75,7 +77,7 @@ const survivorsBefore = (
   atoms.reduce(
     (n, a) => n + (a.id.agent !== ref.agent || a.id.counter < ref.counter ? 1 : 0),
     0,
-  );;
+  );
 
 const recompress = (atoms: { id: PositionId; run: Run; index: number }[]): Doc => {
   const runs: Run[] = [];
