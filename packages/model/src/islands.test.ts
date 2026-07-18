@@ -4,6 +4,7 @@ import { text, island, doc } from "./fixtures.js";
 import { materialize } from "./doc.js";
 import { applyOp, spliceAt } from "./ops.js";
 import type { Path } from "./islands.js";
+import { tableIsland, cellAt, cellKey, tableCells } from "./islands.js";
 import { tx, apply } from "./transaction.js";
 import { rebase } from "./rebase.js";
 
@@ -60,4 +61,13 @@ test("edits in DIFFERENT slots converge and don't interfere", () => {
   const slots = (d: any) => { const s = (d.runs[0] as any).slots; return [materialize(s.l), materialize(s.r)]; };
   expect(slots(left)).toEqual(slots(right));
   expect(slots(left)).toEqual(["L1", "R2"]);
+});
+
+test("table island exposes reachable cells over rowIds x colIds", () => {
+  const t = tableIsland(pid("t", 0), [pid("r", 0)], [pid("c", 0), pid("c", 1)], {
+    [cellKey(pid("r", 0), pid("c", 0))]: doc(text(pid("x", 0), "A")),
+  });
+  expect(materialize(cellAt(t, pid("r", 0), pid("c", 0)))).toBe("A");
+  expect(materialize(cellAt(t, pid("r", 0), pid("c", 1)))).toBe(""); // absent -> empty
+  expect(tableCells(t)).toHaveLength(2); // 1 row x 2 cols
 });
