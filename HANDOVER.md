@@ -1,4 +1,4 @@
-# zettel — Prototyping Handover
+# Weft — Prototyping Handover
 
 *For Claude Code sessions starting implementation. Read this first; read `sequence-first-editor-framework.md` (the design doc, "Draft 0.1") for full rationale. This file is the operational distillation — if the two conflict, the design doc wins on intent, this doc wins on build order.*
 
@@ -6,7 +6,7 @@
 
 ## 1. What this project is
 
-**zettel** (working name) is a new headless rich text editor framework whose native document model is the sync-native flat model: a continuous sequence of run-length-encoded rich text, block structure as single markers, formatting as anchored marks, object content as recursive islands, and every tree — including the DOM — a pure projection. All edits reduce to a splice algebra, making the model CRDT-native rather than CRDT-bound.
+**Weft** (working name) is a new headless rich text editor framework whose native document model is the sync-native flat model: a continuous sequence of run-length-encoded rich text, block structure as single markers, formatting as anchored marks, object content as recursive islands, and every tree — including the DOM — a pure projection. All edits reduce to a splice algebra, making the model CRDT-native rather than CRDT-bound.
 
 One-line positioning: **the editor framework where the document is already the sync structure.**
 
@@ -88,13 +88,13 @@ Extensions/facet API (see §5), framework adapters, interchange projections, WAS
 - **Correction rule authoring model** — plain functions vs. declarative patterns; how extensions' corrections compose and tie-break.
 - **Undo grouping heuristics** — boundary metadata is in the transaction model; the grouping policy (typing coalescing, per-agent scoping) is open.
 - **Grapheme/UTF-16 policy** — store UTF-16 (JS-native) with grapheme-aware public APIs is the leaning (Zettel handled UCS-2/UTF-16 explicitly); confirm against anchor arithmetic.
-- **Naming** — "zettel" is a placeholder.
+- **Naming** — "Weft" is a placeholder.
 
 ## 6. Repo & engineering conventions
 
-- **Monorepo** (pnpm workspaces): `@zettel/model` (sequence, ops, transactions, anchors — zero deps, no DOM), `@zettel/store-reference`, `@zettel/projection`, `@zettel/fuzz` (harness + corpus), later `@zettel/view-dom`, `@zettel/input`, `@zettel/react`. Keep `model` importable in any JS runtime — server/agent use is first-class.
+- **Monorepo** (pnpm workspaces): `@weft/model` (sequence, ops, transactions, anchors — zero deps, no DOM), `@weft/store-reference`, `@weft/projection`, `@weft/fuzz` (harness + corpus), later `@weft/view-dom`, `@weft/input`, `@weft/react`. Keep `model` importable in any JS runtime — server/agent use is first-class.
 - **TypeScript strict**; no classes where plain data + functions do (documents and transactions are values; follow PM/Zettel's immutability discipline).
-- **Vitest + fast-check**; the conformance suite lives in `@zettel/model` and is *the spec* — backends import and run it.
+- **Vitest + fast-check**; the conformance suite lives in `@weft/model` and is *the spec* — backends import and run it.
 - **Every fuzz counterexample becomes a committed regression test** with a name and a comment.
 - **Decision log**: `docs/decisions/NNN-*.md`, one per resolved open question, terse ADR format. The design doc is frozen as-of Draft 0.1; don't edit it retroactively — supersede via ADRs.
 - **No premature perf work** before M1 benchmarks exist; no UI before M0 exits.
@@ -107,7 +107,7 @@ Extensions/facet API (see §5), framework adapters, interchange projections, WAS
 - Don't let the store's tree leak into model semantics — it's an index, not a document tree.
 - Don't reach for per-character objects in tests/fixtures — build fixture helpers over runs from day one.
 - Don't add a schema-validation layer that rejects documents — corrections only. If a product needs hard validity, that's their import/submit boundary, not ours.
-- Don't couple `@zettel/model` to the DOM, React, or any browser API.
+- Don't couple `@weft/model` to the DOM, React, or any browser API.
 
 ## 8. Key references
 
