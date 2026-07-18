@@ -15,7 +15,7 @@ const lastId = (content: readonly Run[]): PositionId => {
 };
 
 const anchorEq = (a: AnchorRef, b: AnchorRef): boolean =>
-  a === "doc-start" || b === "doc-start" ? a === b : pidEquals(a, b);
+  typeof a === "string" || typeof b === "string" ? a === b : pidEquals(a, b);
 
 const rebaseSplice = (s: Splice, over: Splice): Splice => {
   const removedByOver = new Set(over.deleteIds.map(key));

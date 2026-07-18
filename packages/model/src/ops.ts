@@ -48,16 +48,16 @@ export const applyOp = (doc: Doc, op: Op): Doc => {
   //  "before"). Cross-agent ordering remains a deliberate first cut for the Task 9
   //  fuzz harness / a future ADR.
   const anchorPresent =
-    insert && after !== "doc-start" ? atoms.some((a) => pidEquals(a.id, after!)) : false;
+    insert && typeof after !== "string" ? atoms.some((a) => pidEquals(a.id, after!)) : false;
   const collapseIndex =
-    insert && after !== "doc-start" && !anchorPresent ? survivorsBefore(atoms, after!) : -1;
+    insert && after === "doc-end" ? atoms.length : insert && typeof after !== "string" && !anchorPresent ? survivorsBefore(atoms, after!) : -1;
 
   if (insert && after === "doc-start") emitInsert();
   for (let k = 0; k < atoms.length; k++) {
     if (k === collapseIndex) emitInsert();
     const a = atoms[k]!;
     out.push(a);
-    if (anchorPresent && after !== "doc-start" && pidEquals(a.id, after!)) emitInsert();
+    if (anchorPresent && typeof after !== "string" && pidEquals(a.id, after!)) emitInsert();
   }
   if (collapseIndex === atoms.length) emitInsert(); // collapse point at end of doc
 
