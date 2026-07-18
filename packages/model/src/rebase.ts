@@ -40,9 +40,10 @@ const rebaseSplice = (s: Splice, over: Splice): Splice => {
 };
 
 export const rebase = (t: Transaction, over: Transaction): Transaction => {
-  // Fold all of `over`'s ops into one effective splice view per op of `t`.
   let ops: Op[] = [...t.ops];
-  for (const o of over.ops)
-    ops = ops.map((op) => rebaseSplice(op as Splice, o as Splice));
+  for (const o of over.ops) {
+    if (o.op === "mark") continue; // a concurrent mark op does not shift positions
+    ops = ops.map((op) => (op.op === "mark" ? op : rebaseSplice(op, o as Splice)));
+  }
   return { ops, meta: { ...t.meta, origin: `rebase(${t.meta.origin})` } };
 };

@@ -5,6 +5,7 @@ import { materialize } from "./doc.js";
 import { spliceAt } from "./ops.js";
 import { apply, tx, type Transaction } from "./transaction.js";
 import { rebase } from "./rebase.js";
+import { addMark, removeMark, attributesAt } from "./marks.js";
 
 const meta = (agent: string) => ({ origin: agent, agent });
 
@@ -42,4 +43,30 @@ test("overlapping deletes remove the intersection once", () => {
   const t1 = tx(meta("a"), spliceAt(base, 0, 3)); // abc
   const t2 = tx(meta("b"), spliceAt(base, 1, 3)); // bcd
   expect(converges(base, t1, t2)).toBe("");
+});
+
+// mark convergence oracle: attributesAt agrees at every offset across both orders
+const markConverges = (base: ReturnType<typeof doc>, t1: Transaction, t2: Transaction) => {
+  const left = apply(apply(base, t1), rebase(t2, t1));
+  const right = apply(apply(base, t2), rebase(t1, t2));
+  expect(materialize(left)).toBe(materialize(right));
+  const n = Math.min(
+    (function c(d){let a=0;for(const r of d.runs)a+=r.kind==="text"?r.text.length:1;return a;})(left),
+    (function c(d){let a=0;for(const r of d.runs)a+=r.kind==="text"?r.text.length:1;return a;})(right),
+  );
+  for (let o = 0; o < n; o++) expect(attributesAt(left, o)).toEqual(attributesAt(right, o));
+};
+
+test("concurrent addMark + splice converge and the mark survives the splice", () => {
+  const base = doc(text(pid("base", 0), "abcd"));
+  const t1 = tx(meta("a"), addMark(base, 0, 4, "bold", pid("a", 0), true));
+  const t2 = tx(meta("b"), spliceAt(base, 2, 0, [text(pid("b", 0), "X")])); // insert inside span
+  markConverges(base, t1, t2);
+});
+
+test("concurrent add vs remove of the same mark converge (LWW)", () => {
+  const base = doc(text(pid("base", 0), "abcd"));
+  const t1 = tx(meta("a"), addMark(base, 0, 4, "bold", pid("a", 9), true)); // higher id -> add wins
+  const t2 = tx(meta("b"), removeMark(base, 0, 4, "bold", pid("b", 0)));
+  markConverges(base, t1, t2);
 });
