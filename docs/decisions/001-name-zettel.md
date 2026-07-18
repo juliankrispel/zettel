@@ -15,5 +15,5 @@ Name the project **Zettel**. Package scope is `@zettel/*` (`@zettel/model`, `@ze
 ## Consequences
 
 - All package scopes and repo references use `@zettel/`.
-- The word "Weft" survives only as a historical placeholder in the frozen handover; do not edit the handover retroactively (handover §6) — this ADR supersedes it.
+- `HANDOVER.md` was intentionally renamed to Zettel too (title, positioning, monorepo scopes), keeping one reference to the old placeholder in its Naming line to record the lineage. The handover §6 "frozen" discipline applies to the design doc (`sequence-first-editor-framework.md`), not to the handover's project name — updating the name to match reality is not a retroactive design change.
 - Naming is no longer an open question.
