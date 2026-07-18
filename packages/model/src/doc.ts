@@ -1,7 +1,8 @@
 import { pid, pidEquals, type PositionId } from "./ids.js";
 import { runLength, type Run } from "./runs.js";
+import type { MarkOp } from "./marks.js";
 
-export interface Doc { readonly runs: readonly Run[] }
+export interface Doc { readonly runs: readonly Run[]; readonly markOps: readonly MarkOp[] }
 
 export const positionCount = (doc: Doc): number => doc.runs.reduce((n, r) => n + runLength(r), 0);
 

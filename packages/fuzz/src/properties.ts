@@ -1,4 +1,4 @@
-import { apply, rebase, materialize, resolveAnchor, anchorAt, positionCount, type Doc, type Transaction } from "@zettel/model";
+import { apply, rebase, materialize, resolveAnchor, anchorAt, positionCount, attributesAt, type Doc, type Transaction } from "@zettel/model";
 import { project } from "@zettel/projection";
 
 export const convergence = (base: Doc, t1: Transaction, t2: Transaction): void => {
@@ -8,12 +8,54 @@ export const convergence = (base: Doc, t1: Transaction, t2: Transaction): void =
     throw new Error(`divergence:\n  L=${JSON.stringify(materialize(left))}\n  R=${JSON.stringify(materialize(right))}`);
 };
 
+// Attrs are an unordered set of key/value pairs (attributesAt builds the output object by
+// iterating a Map whose insertion order is an incidental artifact of merge order, not part
+// of the contract), so compare with a key-sorted stringify rather than plain JSON.stringify
+// — otherwise two docs with identical attrs but different internal merge order would report
+// a spurious "divergence" that isn't one.
+const stableStringify = (v: unknown): string => {
+  if (v && typeof v === "object" && !Array.isArray(v)) {
+    const keys = Object.keys(v as Record<string, unknown>).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify((v as Record<string, unknown>)[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(v);
+};
+
+export const markConvergence = (base: Doc, t1: Transaction, t2: Transaction): void => {
+  const left = apply(apply(base, t1), rebase(t2, t1));
+  const right = apply(apply(base, t2), rebase(t1, t2));
+  const n = Math.min(positionCount(left), positionCount(right));
+  for (let o = 0; o < n; o++) {
+    const a = attributesAt(left, o), b = attributesAt(right, o);
+    if (stableStringify(a) !== stableStringify(b))
+      throw new Error(`mark divergence at ${o}: ${JSON.stringify(a)} != ${JSON.stringify(b)}`);
+  }
+};
+
+// Stronger than a consistency check: adds a true round-trip ORACLE (an
+// independently-known expected value k) on top of cross-order consistency,
+// over both anchor biases.
 export const anchorStability = (base: Doc, t1: Transaction, t2: Transaction): void => {
-  if (positionCount(base) === 0) return;
-  const a = anchorAt(base, Math.floor(positionCount(base) / 2), "after");
-  const left = resolveAnchor(apply(apply(base, t1), rebase(t2, t1)), a);
-  const right = resolveAnchor(apply(apply(base, t2), rebase(t1, t2)), a);
-  if (left !== right) throw new Error(`anchor divergence: ${left} != ${right}`);
+  const n = positionCount(base);
+  if (n === 0) return;
+  const reachable = [
+    apply(apply(base, t1), rebase(t2, t1)),
+    apply(apply(base, t2), rebase(t1, t2)),
+  ];
+  for (const bias of ["before", "after"] as const) {
+    // (a) cross-order consistency: an anchor built on the base resolves identically in both orders
+    const anc = anchorAt(base, Math.floor(n / 2), bias);
+    const l = resolveAnchor(reachable[0]!, anc);
+    const r = resolveAnchor(reachable[1]!, anc);
+    if (l !== r) throw new Error(`anchor divergence (${bias}): ${l} != ${r}`);
+    // (b) round-trip oracle: on any reachable doc, anchorAt(d,k,bias) resolves back to k
+    for (const d of reachable) {
+      const m = positionCount(d);
+      for (let k = 0; k <= m; k++)
+        if (resolveAnchor(d, anchorAt(d, k, bias)) !== k)
+          throw new Error(`anchor round-trip (${bias}) broke at k=${k}`);
+    }
+  }
 };
 
 export const projectionTotality = (base: Doc, t1: Transaction, t2: Transaction): void => {

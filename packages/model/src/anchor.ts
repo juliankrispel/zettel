@@ -2,19 +2,20 @@ import { pidEquals, type PositionId } from "./ids.js";
 import { positionCount, positionIdAt, offsetOf, type Doc } from "./doc.js";
 
 export type Bias = "before" | "after";
-export type AnchorRef = PositionId | "doc-start";
+export type AnchorRef = PositionId | "doc-start" | "doc-end";
 export interface Anchor { readonly ref: AnchorRef; readonly bias: Bias }
 
-export const anchorAt = (doc: Doc, offset: number, bias: Bias): Anchor =>
-  offset === 0 ? { ref: "doc-start", bias } : { ref: positionIdAt(doc, offset - 1), bias };
+export const anchorAt = (doc: Doc, offset: number, bias: Bias): Anchor => {
+  if (bias === "after") return offset === 0 ? { ref: "doc-start", bias } : { ref: positionIdAt(doc, offset - 1), bias };
+  return offset >= positionCount(doc) ? { ref: "doc-end", bias } : { ref: positionIdAt(doc, offset), bias };
+};
 
 export const resolveAnchor = (doc: Doc, a: Anchor): number => {
   if (a.ref === "doc-start") return 0;
+  if (a.ref === "doc-end") return positionCount(doc);
   const at = offsetOf(doc, a.ref);
-  if (at !== null) return at + 1; // just to the right of the ref position
-  // ref deleted: re-anchor to the surviving position that used to neighbour it.
-  // Deterministic: the number of surviving positions ordered before the ref.
-  return survivorsBefore(doc, a.ref);
+  if (a.bias === "after") return at !== null ? at + 1 : survivorsBefore(doc, a.ref);
+  return at !== null ? at : survivorsBefore(doc, a.ref);
 };
 
 // Count positions that lie strictly before `ref`'s original document position,
