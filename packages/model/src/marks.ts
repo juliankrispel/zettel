@@ -5,6 +5,7 @@ import { EMPTY_ATTRS, type Attrs } from "./attrs.js";
 import { anchorAt, resolveAnchor, type Bias } from "./anchor.js";
 import type { Doc } from "./doc.js";
 import type { MarkChange } from "./ops.js";
+import type { Path } from "./islands.js";
 
 export type MarkOpId = PositionId;
 export type MarkAction = "add" | "remove";
@@ -40,7 +41,7 @@ export const markConfig: Readonly<Record<string, MarkTypeConfig>> = {
 export const configFor = (type: string): MarkTypeConfig => markConfig[type] ?? DEFAULT_MARK_CONFIG;
 
 export const addMark = (
-  doc: Doc, from: number, to: number, type: string, id: MarkOpId, value?: unknown,
+  doc: Doc, from: number, to: number, type: string, id: MarkOpId, value?: unknown, path?: Path,
 ): MarkChange => {
   const c = configFor(type);
   const start = anchorAt(doc, from, c.startBias);
@@ -48,12 +49,15 @@ export const addMark = (
   const markOp: MarkOp = value === undefined
     ? { id, type, action: "add", start, end }
     : { id, type, action: "add", start, end, value };
-  return { op: "mark", markOp };
+  const base = { op: "mark" as const, markOp };
+  return path && path.length ? { ...base, path } : base;
 };
 
 export const removeMark = (
-  doc: Doc, from: number, to: number, type: string, id: MarkOpId,
+  doc: Doc, from: number, to: number, type: string, id: MarkOpId, path?: Path,
 ): MarkChange => {
   const c = configFor(type);
-  return { op: "mark", markOp: { id, type, action: "remove", start: anchorAt(doc, from, c.startBias), end: anchorAt(doc, to, c.endBias) } };
+  const markOp: MarkOp = { id, type, action: "remove", start: anchorAt(doc, from, c.startBias), end: anchorAt(doc, to, c.endBias) };
+  const base = { op: "mark" as const, markOp };
+  return path && path.length ? { ...base, path } : base;
 };

@@ -3,8 +3,16 @@ import { type Run } from "./runs.js";
 import type { AnchorRef } from "./anchor.js";
 import type { Op, Splice } from "./ops.js";
 import type { Transaction } from "./transaction.js";
+import type { Path } from "./islands.js";
 
 const key = (p: PositionId) => `${p.agent}:${p.counter}`;
+
+const samePath = (a?: Path, b?: Path): boolean => {
+  const x = a ?? [];
+  const y = b ?? [];
+  return x.length === y.length && x.every((s, i) => pidEquals(s.islandId, y[i]!.islandId) && s.slotId === y[i]!.slotId);
+};
+
 const firstId = (content: readonly Run[]): PositionId => {
   const r = content[0]!;
   return r.kind === "text" ? r.startId : r.id;
@@ -36,14 +44,18 @@ const rebaseSplice = (s: Splice, over: Splice): Splice => {
   // 3. If my anchor position was deleted by `over`, the apply's re-anchoring
   //    (via the collapse-point rule in applyOp) handles placement; the anchor id
   //    stays stable, so no rewrite is needed here.
-  return insert ? { op: "splice", deleteIds, insert } : { op: "splice", deleteIds };
+  const base = insert ? { op: "splice" as const, deleteIds, insert } : { op: "splice" as const, deleteIds };
+  return s.path ? { ...base, path: s.path } : base;
 };
 
 export const rebase = (t: Transaction, over: Transaction): Transaction => {
   let ops: Op[] = [...t.ops];
   for (const o of over.ops) {
-    if (o.op === "mark") continue; // a concurrent mark op does not shift positions
-    ops = ops.map((op) => (op.op === "mark" ? op : rebaseSplice(op, o)));
+    ops = ops.map((op) => {
+      if (op.op === "mark") return op; // marks ops rebase trivially
+      if (o.op === "mark" || !samePath(op.path, o.path)) return op; // different sequence -> independent
+      return rebaseSplice(op, o);
+    });
   }
   return { ops, meta: { ...t.meta, origin: `rebase(${t.meta.origin})` } };
 };

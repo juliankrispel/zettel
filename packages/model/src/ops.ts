@@ -121,10 +121,11 @@ const recompress = (atoms: { id: PositionId; run: Run; index: number }[]): Run[]
 
 export const spliceAt = (
   doc: Doc, offset: number, deleteCount: number,
-  content?: readonly Run[], after?: InsertRef,
+  content?: readonly Run[], after?: InsertRef, path?: Path,
 ): Splice => {
   const deleteIds: PositionId[] = [];
   for (let i = 0; i < deleteCount; i++) deleteIds.push(positionIdAt(doc, offset + i));
   const left: InsertRef = after ?? (offset === 0 ? "doc-start" : positionIdAt(doc, offset - 1));
-  return content && content.length ? { op: "splice", deleteIds, insert: { after: left, content } } : { op: "splice", deleteIds };
+  const base = content && content.length ? { op: "splice" as const, deleteIds, insert: { after: left, content } } : { op: "splice" as const, deleteIds };
+  return path && path.length ? { ...base, path } : base;
 };

@@ -4,6 +4,8 @@ import { text, island, doc } from "./fixtures.js";
 import { materialize } from "./doc.js";
 import { applyOp, spliceAt } from "./ops.js";
 import type { Path } from "./islands.js";
+import { tx, apply } from "./transaction.js";
+import { rebase } from "./rebase.js";
 
 test("splice inserts around an island without disturbing it", () => {
   const d = doc(text(pid("a", 0), "x"), island(pid("a", 1), "figure"), text(pid("a", 2), "y"));
@@ -32,4 +34,30 @@ test("an op whose island was deleted is a no-op", () => {
   const path: Path = [{ islandId: pid("z", 9), slotId: "body" }]; // no such island
   const op = { ...spliceAt(doc(text(pid("s", 0), "abc")), 0, 0, [text(pid("b", 0), "Z")]), path };
   expect(applyOp(d, op)).toEqual(d); // dropped
+});
+
+const meta = (a: string) => ({ origin: a, agent: a });
+const bodyOf = (d: any) => materialize((d.runs.find((r: any) => r.kind === "island")).slots.body);
+
+test("concurrent edits in the SAME slot converge", () => {
+  const base = doc(island(pid("a", 0), "figure", {}, { body: doc(text(pid("s", 0), "abcd")) }));
+  const p = [{ islandId: pid("a", 0), slotId: "body" }];
+  const slot = (base.runs[0] as any).slots.body;
+  const t1 = tx(meta("a"), { ...spliceAt(slot, 0, 0, [text(pid("a", 1), "X")]), path: p });
+  const t2 = tx(meta("b"), { ...spliceAt(slot, 4, 0, [text(pid("b", 1), "Y")]), path: p });
+  const left = apply(apply(base, t1), rebase(t2, t1));
+  const right = apply(apply(base, t2), rebase(t1, t2));
+  expect(bodyOf(left)).toBe(bodyOf(right));
+  expect(bodyOf(left)).toBe("XabcdY");
+});
+
+test("edits in DIFFERENT slots converge and don't interfere", () => {
+  const base = doc(island(pid("a", 0), "cols", {}, { l: doc(text(pid("l", 0), "L")), r: doc(text(pid("r", 0), "R")) }));
+  const t1 = tx(meta("a"), { ...spliceAt(doc(text(pid("l", 0), "L")), 1, 0, [text(pid("a", 1), "1")]), path: [{ islandId: pid("a", 0), slotId: "l" }] });
+  const t2 = tx(meta("b"), { ...spliceAt(doc(text(pid("r", 0), "R")), 1, 0, [text(pid("b", 1), "2")]), path: [{ islandId: pid("a", 0), slotId: "r" }] });
+  const left = apply(apply(base, t1), rebase(t2, t1));
+  const right = apply(apply(base, t2), rebase(t1, t2));
+  const slots = (d: any) => { const s = (d.runs[0] as any).slots; return [materialize(s.l), materialize(s.r)]; };
+  expect(slots(left)).toEqual(slots(right));
+  expect(slots(left)).toEqual(["L1", "R2"]);
 });
