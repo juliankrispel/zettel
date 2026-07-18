@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "composite": false,
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "skipLibCheck": true,
+    "lib": ["ES2022"]
+  },
+  "references": [
+    { "path": "packages/model" },
+    { "path": "packages/projection" },
+    { "path": "packages/fuzz" }
+  ]
+}
