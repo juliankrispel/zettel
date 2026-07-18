@@ -17,22 +17,23 @@ export const resolveAnchor = (doc: Doc, a: Anchor): number => {
   return survivorsBefore(doc, a.ref);
 };
 
-// Count positions whose id sorts before `ref` in document order among survivors.
-// Because the ref carries (agent, counter) and runs are ordered, we walk and count
-// positions that lie to the left of where `ref` would have been.
+// Count positions that lie strictly before `ref`'s original document position,
+// among the survivors. Same-agent counter order matches document order in M0's
+// generators, so this is exact for a single agent. Cross-agent ordering is a
+// deliberate FIRST CUT (see Task 9 fuzz harness / future ADR): a different-agent
+// run is counted wholesale as "before", which the fuzz harness is expected to
+// stress and refine.
 const survivorsBefore = (doc: Doc, ref: PositionId): number => {
   let acc = 0;
   for (const r of doc.runs) {
     if (r.kind === "marker") { acc += 1; continue; }
-    // text run: positions a:startCounter..startCounter+len-1
     if (r.startId.agent === ref.agent) {
       const len = r.text.length;
-      const startsBefore = r.startId.counter + len <= ref.counter;
-      const straddles = r.startId.counter <= ref.counter && ref.counter < r.startId.counter + len;
-      if (startsBefore) { acc += len; continue; }
-      if (straddles) return acc + (ref.counter - r.startId.counter);
+      if (r.startId.counter + len <= ref.counter) { acc += len; continue; } // entirely before ref
+      if (r.startId.counter <= ref.counter) return acc + (ref.counter - r.startId.counter); // straddles ref
+      continue; // same agent, entirely after ref: contributes 0
     }
-    acc += r.text.length;
+    acc += r.text.length; // different agent: first-cut treats as before (deferred cross-agent rule)
   }
   return acc;
 };

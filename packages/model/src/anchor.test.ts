@@ -17,8 +17,10 @@ test("resolveAnchor round-trips within one version", () => {
   for (let o = 0; o <= 3; o++) expect(resolveAnchor(d, anchorAt(d, o, "after"))).toBe(o);
 });
 
-test("resolveAnchor re-anchors when ref is gone", () => {
-  const deleted = doc(text(pid("a", 0), "ac")); // 'b' (id a:1) removed
-  // anchor was (ref a:1, after) meaning 'between b and c'; now a:1='c' at offset 1 -> just after is offset 2
-  expect(resolveAnchor(deleted, { ref: pid("a", 1), bias: "after" })).toBe(2);
+test("resolveAnchor re-anchors to the collapse point when ref is deleted", () => {
+  // a:1 is genuinely absent: two runs skip counter 1 (base was "abc", 'b'=a:1 deleted).
+  const deleted = doc(text(pid("a", 0), "a"), text(pid("a", 2), "c"));
+  // anchor was (ref a:1, after) = "between b and c"; after deleting b it collapses
+  // to "between a and c" = offset 1.
+  expect(resolveAnchor(deleted, { ref: pid("a", 1), bias: "after" })).toBe(1);
 });
