@@ -1,6 +1,6 @@
-# Weft M0 — Model + Fuzz Harness — Design Spec
+# Zettel M0 — Model + Fuzz Harness — Design Spec
 
-*Date: 2026-07-18. Derives from `HANDOVER.md` (operational distillation of design doc "Draft 0.1", which was not present on disk at spec time). Where this spec and the handover conflict, the handover wins on architectural intent; this spec is the M0 realization decisions.*
+*Date: 2026-07-18. Derives from `HANDOVER.md` (operational distillation of design doc "Draft 0.1", which was not present on disk at spec time). Where this spec and the handover conflict, the handover wins on architectural intent; this spec is the M0 realization decisions. The handover uses the placeholder "Weft"; the project name is now **Zettel** (see `docs/decisions/001-name-zettel.md`), reclaiming the name of its 2019–20 ancestor.*
 
 ## Goal
 
@@ -10,7 +10,7 @@ Kill or confirm M0's riskiest assumption — *marker-hierarchy + corrections sta
 
 ## Settled inputs (not relitigated here — see handover §3)
 
-Sequence is truth, trees are projections; continuous text; single-token markers with parent refs; validity is interpretation (corrections, never rejection); three-op algebra (`splice`/`mark`/`island`); offsets ephemeral, anchors durable; logically flat / physically sum-tree (sum-tree deferred to M1); marks Peritext-shaped; headless core, no DOM/framework imports in `@weft/model`.
+Sequence is truth, trees are projections; continuous text; single-token markers with parent refs; validity is interpretation (corrections, never rejection); three-op algebra (`splice`/`mark`/`island`); offsets ephemeral, anchors durable; logically flat / physically sum-tree (sum-tree deferred to M1); marks Peritext-shaped; headless core, no DOM/framework imports in `@zettel/model`.
 
 ## Decisions made in brainstorming (2026-07-18)
 
@@ -20,9 +20,9 @@ Sequence is truth, trees are projections; continuous text; single-token markers 
 
 ## Packages (start minimal, grow per milestone)
 
-- **`@weft/model`** — sequence interface, positions/runs/markers/islands, ops, transactions, anchors, rebase. Zero deps, no DOM. The conformance suite lives here and *is* the spec; backends import and run it. The naive array-of-runs reference store is folded in here for M0 (split into `@weft/store-reference` at M1 when a second backend needs the interface).
-- **`@weft/projection`** — pure `(doc, overlays) → tree` + correction rules. Separate from day one so `model` never learns about trees.
-- **`@weft/fuzz`** — fast-check generators, property assertions, minimized-counterexample dumping, regression corpus.
+- **`@zettel/model`** — sequence interface, positions/runs/markers/islands, ops, transactions, anchors, rebase. Zero deps, no DOM. The conformance suite lives here and *is* the spec; backends import and run it. The naive array-of-runs reference store is folded in here for M0 (split into `@zettel/store-reference` at M1 when a second backend needs the interface).
+- **`@zettel/projection`** — pure `(doc, overlays) → tree` + correction rules. Separate from day one so `model` never learns about trees.
+- **`@zettel/fuzz`** — fast-check generators, property assertions, minimized-counterexample dumping, regression corpus.
 
 **Tooling:** pnpm monorepo, TypeScript-first, latest TypeScript (exact version pinned at scaffold). pnpm `minimumReleaseAge: 4320` (3 days, minutes) in `pnpm-workspace.yaml` as a supply-chain guard. Vitest + fast-check from the first commit. TS strict. No classes where plain data + functions suffice (documents and transactions are values).
 
@@ -50,7 +50,7 @@ Splice-over-splice cases, all resolved by a **total deterministic order on stabl
 
 ## Projection & corrections
 
-- **Projection** (`@weft/projection`, non-incremental at M0): pure `(doc, overlays) → tree`, single left-to-right pass over the resolved sequence; markers reconstruct hierarchy via `parent` refs; islands recurse into slots. Stateless; never mutates the doc.
+- **Projection** (`@zettel/projection`, non-incremental at M0): pure `(doc, overlays) → tree`, single left-to-right pass over the resolved sequence; markers reconstruct hierarchy via `parent` refs; islands recurse into slots. Stateless; never mutates the doc.
 - **Corrections**: deterministic projection-time rules that render weird configs sensibly instead of rejecting them; may *emit* ordinary undoable repair transactions, never silently mutate. M0 slice-1 set: empty-document (implicit empty paragraph), orphaned-parent (re-home to root). Full set (invalid nesting, marker-inside-island-slot) at slice 4.
 
 ## Fuzz harness
