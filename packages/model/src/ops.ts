@@ -28,20 +28,54 @@ export const applyOp = (doc: Doc, op: Op): Doc => {
 
   const out: Atom[] = [];
   const insert = op.insert;
+  const after = insert?.after;
   const emitInsert = () => {
     if (!insert) return;
     for (const r of insert.content)
       for (let i = 0; i < runLength(r); i++) out.push({ id: idOfPositionInRun(r, i), run: r, index: i });
   };
 
-  if (insert && insert.after === "doc-start") emitInsert();
-  for (const a of atoms) {
+  // Placement of a PositionId anchor:
+  //  - present among survivors -> emit immediately after that atom (exact-id match,
+  //    which preserves the coincident-insert tiebreak that rebase.ts sets up).
+  //  - absent (the anchor position was concurrently deleted) -> re-anchor to the
+  //    COLLAPSE POINT: the index equal to the number of surviving atoms whose id
+  //    sorts before `after`. Without this, an insert whose anchor was deleted by a
+  //    concurrent op would be dropped, breaking convergence (see rebase.test.ts:
+  //    "insert into a concurrently deleted range survives").
+  //  The collapse count is single-agent-correct and cross-agent-deferred, mirroring
+  //  anchor.ts's `survivorsBefore` (different-agent atoms counted wholesale as
+  //  "before"). Cross-agent ordering remains a deliberate first cut for the Task 9
+  //  fuzz harness / a future ADR.
+  const anchorPresent =
+    insert && after !== "doc-start" ? atoms.some((a) => pidEquals(a.id, after!)) : false;
+  const collapseIndex =
+    insert && after !== "doc-start" && !anchorPresent ? survivorsBefore(atoms, after!) : -1;
+
+  if (insert && after === "doc-start") emitInsert();
+  for (let k = 0; k < atoms.length; k++) {
+    if (k === collapseIndex) emitInsert();
+    const a = atoms[k]!;
     out.push(a);
-    if (insert && insert.after !== "doc-start" && pidEquals(a.id, insert.after)) emitInsert();
+    if (anchorPresent && after !== "doc-start" && pidEquals(a.id, after!)) emitInsert();
   }
+  if (collapseIndex === atoms.length) emitInsert(); // collapse point at end of doc
 
   return recompress(out);
-};
+}
+
+// Count surviving atoms ordered before `ref`. Consistent with anchor.ts's
+// `survivorsBefore` applied at atom granularity: same-agent atoms compare by
+// counter; different-agent atoms are counted wholesale as "before" (deferred
+// cross-agent rule).
+const survivorsBefore = (
+  atoms: readonly { id: PositionId }[],
+  ref: PositionId,
+): number =>
+  atoms.reduce(
+    (n, a) => n + (a.id.agent !== ref.agent || a.id.counter < ref.counter ? 1 : 0),
+    0,
+  );;
 
 const recompress = (atoms: { id: PositionId; run: Run; index: number }[]): Doc => {
   const runs: Run[] = [];

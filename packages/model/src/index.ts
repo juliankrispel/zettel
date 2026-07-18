@@ -6,3 +6,4 @@ export * from "./fixtures.js";
 export * from "./anchor.js";
 export * from "./ops.js";
 export * from "./transaction.js";
+export * from "./rebase.js";
