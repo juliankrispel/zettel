@@ -55,5 +55,8 @@ test("project renders a table island as a grid of projected cells", () => {
   expect(isl.grid).toHaveLength(1);        // 1 row
   expect(isl.grid![0]).toHaveLength(2);     // 2 cols
   expect(((isl.grid![0]![0]!.children[0]!.children[0]!) as TextNode).text).toBe("A");
-  expect(isl.grid![0]![1]!.children).toEqual([]); // empty cell -> empty paragraph
+  // empty cell projects like an empty doc: one implicit empty paragraph
+  expect(isl.grid![0]![1]!.children).toHaveLength(1);
+  expect(isl.grid![0]![1]!.children[0]!.blockType).toBe("paragraph");
+  expect(isl.grid![0]![1]!.children[0]!.children).toEqual([]);
 });
