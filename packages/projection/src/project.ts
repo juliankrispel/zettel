@@ -1,4 +1,4 @@
-import { attributesAt, attrsEqual, type Doc, type PositionId } from "@zettel/model";
+import { attributesAt, attrsEqual, cellKey, type Doc, type PositionId } from "@zettel/model";
 import type { BlockNode, InlineNode, ProjTree, TextNode } from "./tree.js";
 
 const IMPLICIT = { agent: "$implicit", counter: 0 } as const;
@@ -18,7 +18,16 @@ export const project = (doc: Doc): ProjTree => {
     if (r.kind === "island") {
       const slots: Record<string, ProjTree> = {};
       for (const [slotId, slotDoc] of Object.entries(r.slots)) slots[slotId] = project(slotDoc);
-      ensure().children.push({ kind: "island", id: r.id, islandType: r.islandType, props: r.props, slots });
+      let grid: ProjTree[][] | undefined;
+      if (r.islandType === "table") {
+        const { rowIds, colIds } = r.props as unknown as { rowIds: PositionId[]; colIds: PositionId[] };
+        const emptyCell: ProjTree = { kind: "root", children: [] };
+        grid = rowIds.map((rowId) => colIds.map((colId) => {
+          const cellSlot = r.slots[cellKey(rowId, colId)];
+          return cellSlot !== undefined ? project(cellSlot) : emptyCell;
+        }));
+      }
+      ensure().children.push(grid ? { kind: "island", id: r.id, islandType: r.islandType, props: r.props, slots, grid } : { kind: "island", id: r.id, islandType: r.islandType, props: r.props, slots });
       offset += 1; continue;
     }
     // text run: split into styled segments by attributesAt

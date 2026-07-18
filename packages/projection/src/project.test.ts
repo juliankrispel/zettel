@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { pid, text, marker, doc, applyOp, addMark, island, inlineObject } from "@zettel/model";
+import { pid, text, marker, doc, applyOp, addMark, island, inlineObject, tableIsland, cellKey } from "@zettel/model";
 import { project } from "./project.js";
 import type { TextNode } from "./tree.js";
 
@@ -44,4 +44,16 @@ test("project renders an island with recursively projected slots", () => {
   const isl = block.children.find((c) => c.kind === "island")!;
   expect(isl.islandType).toBe("figure");
   expect(((isl.slots.caption!.children[0]!.children[0]!) as TextNode).text).toBe("hi");
+});
+
+test("project renders a table island as a grid of projected cells", () => {
+  const t = tableIsland(pid("t", 0), [pid("r", 0)], [pid("c", 0), pid("c", 1)], {
+    [cellKey(pid("r", 0), pid("c", 0))]: doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "A")),
+  });
+  const d = doc(marker(pid("p", 0), "paragraph"), t);
+  const isl = project(d).children[0]!.children.find((c) => c.kind === "island")!;
+  expect(isl.grid).toHaveLength(1);        // 1 row
+  expect(isl.grid![0]).toHaveLength(2);     // 2 cols
+  expect(((isl.grid![0]![0]!.children[0]!.children[0]!) as TextNode).text).toBe("A");
+  expect(isl.grid![0]![1]!.children).toEqual([]); // empty cell -> empty paragraph
 });
