@@ -1,11 +1,7 @@
-import { attributesAt, type Doc, type PositionId, type Attrs } from "@zettel/model";
+import { attributesAt, attrsEqual, type Doc, type PositionId } from "@zettel/model";
 import type { BlockNode, ProjTree, TextNode } from "./tree.js";
 
 const IMPLICIT = { agent: "$implicit", counter: 0 } as const;
-const sameAttrs = (a: Attrs, b: Attrs): boolean => {
-  const ka = Object.keys(a), kb = Object.keys(b);
-  return ka.length === kb.length && ka.every((k) => a[k] === b[k]);
-};
 
 export const project = (doc: Doc): ProjTree => {
   // 1. Walk runs, assigning each text position an absolute offset; collect blocks with their text-offset spans.
@@ -29,7 +25,7 @@ export const project = (doc: Doc): ProjTree => {
       const ch = charAt(doc, o);
       const attrs = attributesAt(doc, o);
       const last = segs[segs.length - 1];
-      if (last && sameAttrs(last.attrs, attrs)) segs[segs.length - 1] = { kind: "text", text: last.text + ch, attrs: last.attrs };
+      if (last && attrsEqual(last.attrs, attrs)) segs[segs.length - 1] = { kind: "text", text: last.text + ch, attrs: last.attrs };
       else segs.push({ kind: "text", text: ch, attrs });
     }
     return { kind: "block", blockType: b.blockType, id: b.id, children: segs };
