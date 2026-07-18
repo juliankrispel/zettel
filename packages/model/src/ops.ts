@@ -1,7 +1,8 @@
 import { pid, pidEquals, type PositionId } from "./ids.js";
 import { positionIdAt, type Doc } from "./doc.js";
-import { runLength, type Run } from "./runs.js";
+import { runLength, type Run, type IslandRun } from "./runs.js";
 import type { MarkOp } from "./marks.js";
+import type { Path } from "./islands.js";
 
 export type InsertRef = PositionId | "doc-start";
 
@@ -9,8 +10,13 @@ export interface Splice {
   readonly op: "splice";
   readonly deleteIds: readonly PositionId[];
   readonly insert?: { readonly after: InsertRef; readonly content: readonly Run[] };
+  readonly path?: Path;
 }
-export interface MarkChange { readonly op: "mark"; readonly markOp: MarkOp }
+export interface MarkChange {
+  readonly op: "mark";
+  readonly markOp: MarkOp;
+  readonly path?: Path;
+}
 export type Op = Splice | MarkChange;
 
 const idOfPositionInRun = (r: Run, i: number): PositionId =>
@@ -18,6 +24,19 @@ const idOfPositionInRun = (r: Run, i: number): PositionId =>
 
 // Expand runs to a flat position list, filter deletes, insert content after `after`, re-compress text.
 export const applyOp = (doc: Doc, op: Op): Doc => {
+  const path = op.path ?? [];
+  if (path.length > 0) {
+    const [step, ...rest] = path;
+    const idx = doc.runs.findIndex((r) => r.kind === "island" && pidEquals(r.id, step!.islandId));
+    if (idx < 0) return doc; // island deleted -> drop
+    const isl = doc.runs[idx] as IslandRun;
+    const slot = isl.slots[step!.slotId] ?? { runs: [], markOps: [] };
+    const newSlot = applyOp(slot, { ...op, path: rest });
+    const runs = doc.runs.slice();
+    runs[idx] = { ...isl, slots: { ...isl.slots, [step!.slotId]: newSlot } };
+    return { ...doc, runs };
+  }
+
   if (op.op === "mark") return { ...doc, markOps: [...doc.markOps, op.markOp] };
 
   const del = new Set(op.deleteIds.map((p) => `${p.agent}:${p.counter}`));
