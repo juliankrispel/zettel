@@ -2,20 +2,22 @@
 //
 // Measures per-keystroke `projector().project(doc)` latency on a SumTree-backed
 // doc at realistic scale (N = 100_000 and 1_000_000 live positions), with a
-// per-phase breakdown of where the time goes: buildMarkIndex, the per-chunk
-// fingerprint/dirty pass, dirty-chunk SegItem rebuild, and assembleForest.
+// per-phase breakdown of where the time goes: buildMarkIndex, the delta-driven
+// dirty-detection pass (splice-dirty version diff + mark-dirty new-op overlap),
+// dirty-chunk SegItem rebuild, and assembleForest.
 //
 // The phase breakdown is measured by a SEPARATE, hand-instrumented copy of the
 // projector algorithm (`profiledProjector` below) rather than by touching
 // packages/projection/src/projector.ts — production code is untouched. The
-// duplicate is a faithful line-for-line mirror of projector.ts's project()
-// (same imports: buildMarkIndex, assembleForest, the same fingerprint/dirty
-// logic and buildChunkItems body), just wrapped with performance.now() calls
-// per phase. Two independent passes are run over the SAME op sequence: an
-// UNINSTRUMENTED pass with the real `projector()` (clean p50/p95/p99 numbers,
-// no instrumentation overhead) and an instrumented pass with
-// `profiledProjector()` (the phase breakdown). Both start from the same base
-// doc and replay the identical Op[] (ops are pure functions of doc content),
+// duplicate is a faithful line-for-line mirror of projector.ts's project() (same
+// imports: buildMarkIndex, resolveAnchor, assembleForest, the same delta-dirty
+// logic and buildChunkItems body — kept in sync as of Task 8's delta-driven
+// dirtying rewrite, which replaced the old per-chunk fingerprint pass), just
+// wrapped with performance.now() calls per phase. Two independent passes are run
+// over the SAME op sequence: an UNINSTRUMENTED pass with the real `projector()`
+// (clean p50/p95/p99 numbers, no instrumentation overhead) and an instrumented
+// pass with `profiledProjector()` (the phase breakdown). Both start from the same
+// base doc and replay the identical Op[] (ops are pure functions of doc content),
 // so the two passes see bit-identical doc evolutions.
 //
 // Run: `pnpm bench:projection` (node --expose-gc --max-old-space-size, see
@@ -23,7 +25,7 @@
 // timelines (real-projector pass, profiled pass) + per-chunk memo caches).
 
 import {
-  sumTree, pid, text, marker, addMark, removeMark, turnInto, spliceAt, applyOp,
+  sumTree, pid, text, marker, addMark, removeMark, turnInto, spliceAt, applyOp, resolveAnchor,
   liveLength as runLiveLength,
   type Run, type Doc, type Op, type PositionId, type ChunkId,
 } from "@zettel/model";
@@ -149,15 +151,6 @@ const genOp = (
 };
 
 // ── phase-instrumented projector (bench-only duplicate of projector.ts) ─────
-const idKey = (p: PositionId): string => `${p.agent}:${p.counter}`;
-const valueKey = (v: unknown): string => JSON.stringify(v) ?? "undefined";
-
-const fingerprint = (idx: MarkIndex, chunkLo: number, chunkHi: number): string =>
-  idx
-    .overlap(chunkLo, chunkHi)
-    .map((m) => `${idKey(m.op.id)}:${m.op.type}:${m.op.action}:${m.s - chunkLo}-${m.e - chunkLo}:${valueKey(m.op.value)}`)
-    .join("|");
-
 const chunkLiveLength = (runs: readonly Run[]): number => runs.reduce((n, r) => n + runLiveLength(r), 0);
 
 // Mirrors projector.ts's buildChunkItems exactly (marker / inline-object /
@@ -199,56 +192,77 @@ const buildChunkItems = (runs: readonly Run[], chunkLo: number, idx: MarkIndex):
 
 interface PhaseTimes {
   readonly markIndexMs: number;
-  readonly fingerprintMs: number;
+  readonly dirtyDetectMs: number; // splice-dirty version diff + mark-dirty new-op resolve/overlap (replaces the old fingerprint pass)
   readonly rebuildMs: number;
   readonly assembleMs: number;
   readonly totalMs: number;
   readonly recomputes: number;
 }
 
-interface CacheEntry { readonly version: number; readonly fingerprint: string; readonly items: readonly SegItem[] }
+interface CacheEntry { readonly version: number; readonly items: readonly SegItem[] }
 
+// Mirrors projector.ts's Task 8 delta-driven algorithm: dirty = splice-dirty
+// (version diff, O(chunks)) UNION mark-dirty (resolve only the new markOps tail
+// since the last call, dirty every chunk each resolved interval overlaps). No
+// per-chunk fingerprint. buildMarkIndex is still paid once per call when there's
+// at least one dirty chunk (Task 9 removes that cost).
 const profiledProjector = (): { project(doc: Doc): PhaseTimes } => {
   let cache = new Map<ChunkId, CacheEntry>();
+  let prevMarkOpCount = 0;
 
   const project = (doc: Doc): PhaseTimes => {
-    const t0 = performance.now();
-    const idx = buildMarkIndex(doc);
-    const markIndexMs = performance.now() - t0;
+    const td0 = performance.now();
+
+    const chunks: { id: ChunkId; runs: readonly Run[]; version: number; lo: number; hi: number }[] = [];
+    let lo = 0;
+    for (const chunk of doc.store.chunks()) {
+      const hi = lo + chunkLiveLength(chunk.runs);
+      chunks.push({ id: chunk.id, runs: chunk.runs, version: chunk.version, lo, hi });
+      lo = hi;
+    }
+
+    const dirty = new Set<ChunkId>();
+    for (const c of chunks) {
+      const cached = cache.get(c.id);
+      if (!cached || cached.version !== c.version) dirty.add(c.id);
+    }
+
+    const newOps = doc.markOps.slice(prevMarkOpCount);
+    for (const op of newOps) {
+      const s = resolveAnchor(doc, op.start);
+      const e = resolveAnchor(doc, op.end);
+      for (const c of chunks) {
+        if (s < c.hi && e > c.lo) dirty.add(c.id);
+      }
+    }
+    const dirtyDetectMs = performance.now() - td0;
+
+    const tm0 = performance.now();
+    const idx = dirty.size > 0 ? buildMarkIndex(doc) : undefined;
+    const markIndexMs = performance.now() - tm0;
 
     const nextCache = new Map<ChunkId, CacheEntry>();
     const allItems: SegItem[] = [];
-    let chunkLo = 0;
     let recomputeCount = 0;
-    let fingerprintMs = 0;
     let rebuildMs = 0;
 
-    for (const chunk of doc.store.chunks()) {
-      const chunkHi = chunkLo + chunkLiveLength(chunk.runs);
-
-      const tf = performance.now();
-      const fp = fingerprint(idx, chunkLo, chunkHi);
-      fingerprintMs += performance.now() - tf;
-
-      const cached = cache.get(chunk.id);
-      const dirty = !cached || cached.version !== chunk.version || cached.fingerprint !== fp;
-
+    for (const c of chunks) {
+      const isDirty = dirty.has(c.id);
       let items: readonly SegItem[];
-      if (dirty) {
+      if (isDirty) {
         const tr = performance.now();
-        items = buildChunkItems(chunk.runs, chunkLo, idx);
+        items = buildChunkItems(c.runs, c.lo, idx!);
         rebuildMs += performance.now() - tr;
         recomputeCount++;
       } else {
-        items = cached!.items;
+        items = cache.get(c.id)!.items;
       }
-
-      nextCache.set(chunk.id, { version: chunk.version, fingerprint: fp, items });
+      nextCache.set(c.id, { version: c.version, items });
       allItems.push(...items);
-      chunkLo = chunkHi;
     }
 
     cache = nextCache;
+    prevMarkOpCount = doc.markOps.length;
 
     const ta = performance.now();
     const tree = assembleForest(allItems);
@@ -256,8 +270,8 @@ const profiledProjector = (): { project(doc: Doc): PhaseTimes } => {
     sink += tree.children.length; // observe result, avoid DCE
 
     return {
-      markIndexMs, fingerprintMs, rebuildMs, assembleMs,
-      totalMs: markIndexMs + fingerprintMs + rebuildMs + assembleMs,
+      markIndexMs, dirtyDetectMs, rebuildMs, assembleMs,
+      totalMs: markIndexMs + dirtyDetectMs + rebuildMs + assembleMs,
       recomputes: recomputeCount,
     };
   };
@@ -286,7 +300,7 @@ interface RunResult {
   readonly p99: number;
   readonly mean: number;
   readonly recomputeHist: Map<number, number>;
-  readonly phaseMeans: { markIndex: number; fingerprint: number; rebuild: number; assemble: number; total: number };
+  readonly phaseMeans: { markIndex: number; dirtyDetect: number; rebuild: number; assemble: number; total: number };
   readonly kindCounts: Map<OpKind, number>;
 }
 
@@ -337,12 +351,12 @@ const runAtScale = (n: number, iters: number, seed: number): RunResult => {
   let docB = docWithMarks;
   const pproj = profiledProjector();
   pproj.project(docB); // warm up
-  const phaseSums = { markIndex: 0, fingerprint: 0, rebuild: 0, assemble: 0, total: 0 };
+  const phaseSums = { markIndex: 0, dirtyDetect: 0, rebuild: 0, assemble: 0, total: 0 };
   for (const op of ops) {
     docB = applyOp(docB, op);
     const ph = pproj.project(docB);
     phaseSums.markIndex += ph.markIndexMs;
-    phaseSums.fingerprint += ph.fingerprintMs;
+    phaseSums.dirtyDetect += ph.dirtyDetectMs;
     phaseSums.rebuild += ph.rebuildMs;
     phaseSums.assemble += ph.assembleMs;
     phaseSums.total += ph.totalMs;
@@ -356,7 +370,7 @@ const runAtScale = (n: number, iters: number, seed: number): RunResult => {
     recomputeHist,
     phaseMeans: {
       markIndex: phaseSums.markIndex / iters,
-      fingerprint: phaseSums.fingerprint / iters,
+      dirtyDetect: phaseSums.dirtyDetect / iters,
       rebuild: phaseSums.rebuild / iters,
       assemble: phaseSums.assemble / iters,
       total: phaseSums.total / iters,
@@ -380,11 +394,11 @@ const printResult = (r: RunResult): void => {
   console.log(`    p99  : ${msFmt(r.p99)}`);
 
   console.log(`\n  per-phase breakdown (profiledProjector(), mean ms/keystroke, % of phase-sum total):`);
-  const { markIndex, fingerprint, rebuild, assemble, total } = r.phaseMeans;
+  const { markIndex, dirtyDetect, rebuild, assemble, total } = r.phaseMeans;
   const row = (label: string, v: number): string =>
     `    ${label.padEnd(22)}${msFmt(v).padStart(14)}${pctFmt(total > 0 ? v / total : 0).padStart(10)}`;
   console.log(row("buildMarkIndex", markIndex));
-  console.log(row("fingerprint/dirty pass", fingerprint));
+  console.log(row("dirty-detect (delta)", dirtyDetect));
   console.log(row("dirty-chunk rebuild", rebuild));
   console.log(row("assembleForest", assemble));
   console.log(`    ${"TOTAL (phase sum)".padEnd(22)}${msFmt(total).padStart(14)}`);
@@ -405,10 +419,8 @@ const main = (): void => {
   console.log("=".repeat(78));
 
   // DIAGNOSTIC size sweep (fast): shows how per-keystroke cost + the phase breakdown
-  // scale with N. The fingerprint pass is O(chunks * markOps) so it should grow
-  // super-linearly; a few modest-iter points make the trend visible without the
-  // hour-long 1M run. (Final Task 9 restores 100k@2000 + 1M once the projector is
-  // made incremental.)
+  // scale with N. A few modest-iter points make the trend visible without the
+  // hour-long 1M run. (Final Task 11 restores 100k@2000 + 1M for the verdict.)
   for (const [n, iters] of [[25_000, 400], [50_000, 300], [100_000, 200], [200_000, 120]] as const) {
     printResult(runAtScale(n, iters, 0xC0FFEE));
   }

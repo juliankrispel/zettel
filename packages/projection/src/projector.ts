@@ -1,5 +1,5 @@
 import {
-  cellKey, liveRowIds, liveColIds, arrayStore, liveLength as runLiveLength,
+  cellKey, liveRowIds, liveColIds, arrayStore, resolveAnchor, liveLength as runLiveLength,
   type ChunkId, type Doc, type PositionId, type Run,
 } from "@zettel/model";
 import type { ProjTree } from "./tree.js";
@@ -14,26 +14,8 @@ export interface Projector {
 
 interface CacheEntry {
   readonly version: number;
-  readonly fingerprint: string;
   readonly items: readonly SegItem[];
 }
-
-const idKey = (p: PositionId): string => `${p.agent}:${p.counter}`;
-const valueKey = (v: unknown): string => JSON.stringify(v) ?? "undefined";
-
-// A compact string over every resolved mark op intersecting [chunkLo, chunkHi) —
-// offsets rebased to the chunk's own local space so the fingerprint doesn't change
-// just because a chunk shifted position (only its OWN mark coverage matters). Two
-// calls with the same overlapping mark set produce the same fingerprint; any add,
-// remove, or resolved-span change to a mark touching this chunk changes it.
-// `op.type` is included alongside `op.id`: sound only under unique ids (two distinct
-// mark ops never collide), but a cheap defensive addition so a hypothetical id reuse
-// across mark TYPES can't hide a genuine attribute change behind an unchanged tuple.
-const fingerprint = (idx: MarkIndex, chunkLo: number, chunkHi: number): string =>
-  idx
-    .overlap(chunkLo, chunkHi)
-    .map((m) => `${idKey(m.op.id)}:${m.op.type}:${m.op.action}:${m.s - chunkLo}-${m.e - chunkLo}:${valueKey(m.op.value)}`)
-    .join("|");
 
 const chunkLiveLength = (runs: readonly Run[]): number => runs.reduce((n, r) => n + runLiveLength(r), 0);
 
@@ -85,45 +67,73 @@ const buildChunkItems = (runs: readonly Run[], chunkLo: number, idx: MarkIndex):
 
 // projector(): a stateful, per-chunk-memoized wrapper around `project` that is
 // bit-identical to `project(doc)` after every op. Cache key: chunk id -> {version,
-// fingerprint, items}. A chunk is dirty (must be rebuilt) if it's new, its store
-// version bumped, or its fingerprint (the resolved marks touching its live range)
-// changed — mark ops never bump a chunk's store version (applyOp appends to
-// doc.markOps without touching doc.store), so the fingerprint is what catches a
-// mark add/remove/move that lands on an otherwise-untouched chunk. No classes —
-// a factory closing over a mutable cache, returning a frozen object.
+// items}. Dirty detection is DELTA-DRIVEN, not fingerprint-based (see "The enabling
+// theorem" in docs/m2-incremental-redesign.md): a chunk's projected content changes
+// iff (a) its runs changed (store `version` bumped — "splice-dirty"), or (b) a mark
+// op whose resolved interval overlaps it was added/removed since the last call
+// ("mark-dirty"). `doc.markOps` is APPEND-ONLY (add/removeMark, turnInto, indent all
+// append a MarkOp), so the mark delta between calls is exactly the new tail
+// `markOps.slice(prevMarkOpCount)` — no need to re-derive coverage for marks that
+// existed on the previous call, and no need to fingerprint every chunk to find out
+// which ones a mark touches. No classes — a factory closing over mutable cache
+// state, returning a frozen object.
 export const projector = (): Projector => {
-  let cache = new Map<ChunkId, CacheEntry>();
+  let cache = new Map<ChunkId, CacheEntry>(); // chunk id -> {version, items}; version doubles as "prevChunkVersion"
+  let prevMarkOpCount = 0;
   let lastRecomputes = 0;
 
   const project = (doc: Doc): ProjTree => {
-    const idx = buildMarkIndex(doc);
+    // Pass 1: materialize chunk list with live-offset bounds [lo, hi) — needed both
+    // for splice-dirty (version diff) and for mark-dirty (interval-overlap test).
+    // O(chunks); replaces the old O(chunks) loop that ALSO paid for a fingerprint.
+    const chunks: { id: ChunkId; runs: readonly Run[]; version: number; lo: number; hi: number }[] = [];
+    let lo = 0;
+    for (const chunk of doc.store.chunks()) {
+      const hi = lo + chunkLiveLength(chunk.runs);
+      chunks.push({ id: chunk.id, runs: chunk.runs, version: chunk.version, lo, hi });
+      lo = hi;
+    }
+
+    // Splice-dirty: new chunk id, or version bumped vs the cached entry.
+    const dirty = new Set<ChunkId>();
+    for (const c of chunks) {
+      const cached = cache.get(c.id);
+      if (!cached || cached.version !== c.version) dirty.add(c.id);
+    }
+
+    // Mark-dirty: resolve ONLY the new ops appended since the last call (markOps is
+    // append-only), and dirty every chunk each one's resolved [s,e) overlaps. Anchors
+    // are resolved directly (resolveAnchor is O(1) dispatch + a doc.store lookup, no
+    // prebuilt index needed) — building the full MarkIndex is deferred to the rebuild
+    // step below, and skipped entirely when nothing ends up dirty.
+    const newOps = doc.markOps.slice(prevMarkOpCount);
+    for (const op of newOps) {
+      const s = resolveAnchor(doc, op.start);
+      const e = resolveAnchor(doc, op.end);
+      for (const c of chunks) {
+        if (s < c.hi && e > c.lo) dirty.add(c.id); // half-open overlap: s < hi && e > lo
+      }
+    }
+
+    // Rebuild only the dirty chunks (resolving attrs via a freshly-built MarkIndex,
+    // built once and reused across every dirty chunk this pass); reuse cached items
+    // for every clean chunk. Built lazily — if nothing is dirty (e.g. re-projecting
+    // an unchanged doc), no MarkIndex is built at all.
+    const idx: MarkIndex | undefined = dirty.size > 0 ? buildMarkIndex(doc) : undefined;
+
     const nextCache = new Map<ChunkId, CacheEntry>();
     const allItems: SegItem[] = [];
-    let chunkLo = 0;
     let recomputeCount = 0;
-
-    for (const chunk of doc.store.chunks()) {
-      const chunkHi = chunkLo + chunkLiveLength(chunk.runs);
-      // CORRECTNESS, not optimization: recompute the fingerprint for EVERY chunk each pass. A mark
-      // add/remove only appends to doc.markOps (applyOp never touches doc.store for a mark op), so it
-      // changes the resolved attributes over any chunk its interval overlaps WITHOUT bumping that
-      // chunk's version. A version-only cache never sees it. Skipping the fingerprint on a
-      // version-unchanged chunk therefore serves a stale segment. (Note: the inverse hazard — a delete
-      // moving an existing mark's effective boundary into an unedited chunk — is provably unreachable
-      // here; see the mark-add regressions in projection-differential.test.ts and their NOTE.)
-      const fp = fingerprint(idx, chunkLo, chunkHi);
-      const cached = cache.get(chunk.id);
-      const dirty = !cached || cached.version !== chunk.version || cached.fingerprint !== fp;
-
-      const items = dirty ? buildChunkItems(chunk.runs, chunkLo, idx) : cached!.items;
-      if (dirty) recomputeCount++;
-
-      nextCache.set(chunk.id, { version: chunk.version, fingerprint: fp, items });
+    for (const c of chunks) {
+      const isDirty = dirty.has(c.id);
+      const items = isDirty ? buildChunkItems(c.runs, c.lo, idx!) : cache.get(c.id)!.items;
+      if (isDirty) recomputeCount++;
+      nextCache.set(c.id, { version: c.version, items });
       allItems.push(...items);
-      chunkLo = chunkHi;
     }
 
     cache = nextCache; // evicts any chunk id absent from this pass
+    prevMarkOpCount = doc.markOps.length;
     lastRecomputes = recomputeCount;
     return assembleForest(allItems);
   };
