@@ -1,12 +1,13 @@
 import { expect, test } from "vitest";
-import { pid, text, marker, doc, applyOp, addMark } from "@zettel/model";
+import { pid, text, marker, doc, applyOp, addMark, island, inlineObject, tableIsland, cellKey } from "@zettel/model";
 import { project } from "./project.js";
+import type { TextNode } from "./tree.js";
 
 test("segments text under paragraph markers", () => {
   const d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hi"),
                 marker(pid("a", 3), "paragraph"), text(pid("a", 4), "yo"));
   const tree = project(d);
-  expect(tree.children.map((b) => b.children.map((c) => c.text).join(""))).toEqual(["hi", "yo"]);
+  expect(tree.children.map((b) => b.children.filter((c) => c.kind === "text").map((c) => (c as TextNode).text).join(""))).toEqual(["hi", "yo"]);
 });
 
 test("empty document projects one implicit paragraph", () => {
@@ -16,7 +17,7 @@ test("empty document projects one implicit paragraph", () => {
 
 test("leading text with no marker gets an implicit paragraph", () => {
   const d = doc(text(pid("a", 0), "loose"));
-  expect(project(d).children[0]!.children[0]!.text).toBe("loose");
+  expect((project(d).children[0]!.children[0]! as TextNode).text).toBe("loose");
 });
 
 test("orphaned parent does not throw and lands at root", () => {
@@ -29,9 +30,33 @@ test("project splits text into styled segments at mark boundaries", () => {
   let d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abcd")); // offsets: marker@0, a@1..d@4
   d = applyOp(d, addMark(d, 2, 4, "bold", pid("a", 5), true)); // bold over 'bc' (offsets 2..3)
   const block = project(d).children[0]!;
-  expect(block.children.map((c) => [c.text, c.attrs])).toEqual([
+  expect(block.children.map((c) => [(c as TextNode).text, (c as TextNode).attrs])).toEqual([
     ["a", {}],
     ["bc", { bold: true }],
     ["d", {}],
   ]);
+});
+
+test("project renders an island with recursively projected slots", () => {
+  const inner = doc(marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hi"));
+  const d = doc(marker(pid("a", 0), "paragraph"), island(pid("a", 1), "figure", {}, { caption: inner }));
+  const block = project(d).children[0]!;
+  const isl = block.children.find((c) => c.kind === "island")!;
+  expect(isl.islandType).toBe("figure");
+  expect(((isl.slots.caption!.children[0]!.children[0]!) as TextNode).text).toBe("hi");
+});
+
+test("project renders a table island as a grid of projected cells", () => {
+  const t = tableIsland(pid("t", 0), [pid("r", 0)], [pid("c", 0), pid("c", 1)], {
+    [cellKey(pid("r", 0), pid("c", 0))]: doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "A")),
+  });
+  const d = doc(marker(pid("p", 0), "paragraph"), t);
+  const isl = project(d).children[0]!.children.find((c) => c.kind === "island")!;
+  expect(isl.grid).toHaveLength(1);        // 1 row
+  expect(isl.grid![0]).toHaveLength(2);     // 2 cols
+  expect(((isl.grid![0]![0]!.children[0]!.children[0]!) as TextNode).text).toBe("A");
+  // empty cell projects like an empty doc: one implicit empty paragraph
+  expect(isl.grid![0]![1]!.children).toHaveLength(1);
+  expect(isl.grid![0]![1]!.children[0]!.blockType).toBe("paragraph");
+  expect(isl.grid![0]![1]!.children[0]!.children).toEqual([]);
 });

@@ -1,7 +1,9 @@
 import { pid, pidEquals, type PositionId } from "./ids.js";
 import { positionIdAt, type Doc } from "./doc.js";
-import { runLength, type Run } from "./runs.js";
+import { runLength, type Run, type IslandRun } from "./runs.js";
 import type { MarkOp } from "./marks.js";
+import type { Path, TableChange } from "./islands.js";
+import { applyTableChange } from "./islands.js";
 
 export type InsertRef = PositionId | "doc-start";
 
@@ -9,16 +11,48 @@ export interface Splice {
   readonly op: "splice";
   readonly deleteIds: readonly PositionId[];
   readonly insert?: { readonly after: InsertRef; readonly content: readonly Run[] };
+  readonly path?: Path;
 }
-export interface MarkChange { readonly op: "mark"; readonly markOp: MarkOp }
-export type Op = Splice | MarkChange;
+export interface MarkChange {
+  readonly op: "mark";
+  readonly markOp: MarkOp;
+  readonly path?: Path;
+}
+export interface IslandChange {
+  readonly op: "island";
+  readonly path?: Path;
+  readonly islandId: PositionId;
+  readonly change: TableChange;
+}
+export type Op = Splice | MarkChange | IslandChange;
 
 const idOfPositionInRun = (r: Run, i: number): PositionId =>
-  r.kind === "marker" ? r.id : pid(r.startId.agent, r.startId.counter + i);
+  r.kind === "text" ? pid(r.startId.agent, r.startId.counter + i) : r.id;
 
 // Expand runs to a flat position list, filter deletes, insert content after `after`, re-compress text.
 export const applyOp = (doc: Doc, op: Op): Doc => {
+  const path = op.path ?? [];
+  if (path.length > 0) {
+    const [step, ...rest] = path;
+    const idx = doc.runs.findIndex((r) => r.kind === "island" && pidEquals(r.id, step!.islandId));
+    if (idx < 0) return doc; // island deleted -> drop
+    const isl = doc.runs[idx] as IslandRun;
+    const slot = isl.slots[step!.slotId] ?? { runs: [], markOps: [] };
+    const newSlot = applyOp(slot, { ...op, path: rest });
+    const runs = doc.runs.slice();
+    runs[idx] = { ...isl, slots: { ...isl.slots, [step!.slotId]: newSlot } };
+    return { ...doc, runs };
+  }
+
   if (op.op === "mark") return { ...doc, markOps: [...doc.markOps, op.markOp] };
+
+  if (op.op === "island") {
+    const idx = doc.runs.findIndex((r) => r.kind === "island" && pidEquals(r.id, op.islandId));
+    if (idx < 0) return doc;
+    const runs = doc.runs.slice();
+    runs[idx] = applyTableChange(doc.runs[idx] as IslandRun, op.change);
+    return { ...doc, runs };
+  }
 
   const del = new Set(op.deleteIds.map((p) => `${p.agent}:${p.counter}`));
   const keep = (p: PositionId) => !del.has(`${p.agent}:${p.counter}`);
@@ -88,7 +122,7 @@ const recompress = (atoms: { id: PositionId; run: Run; index: number }[]): Run[]
   const runs: Run[] = [];
   for (const a of atoms) {
     const last = runs[runs.length - 1];
-    if (a.run.kind === "marker") { runs.push(a.run); continue; }
+    if (a.run.kind !== "text") { runs.push(a.run); continue; }
     const ch = a.run.text[a.index]!;
     if (last && last.kind === "text" && last.attrs === a.run.attrs &&
         last.startId.agent === a.id.agent && last.startId.counter + last.text.length === a.id.counter) {
@@ -102,10 +136,11 @@ const recompress = (atoms: { id: PositionId; run: Run; index: number }[]): Run[]
 
 export const spliceAt = (
   doc: Doc, offset: number, deleteCount: number,
-  content?: readonly Run[], after?: InsertRef,
+  content?: readonly Run[], after?: InsertRef, path?: Path,
 ): Splice => {
   const deleteIds: PositionId[] = [];
   for (let i = 0; i < deleteCount; i++) deleteIds.push(positionIdAt(doc, offset + i));
   const left: InsertRef = after ?? (offset === 0 ? "doc-start" : positionIdAt(doc, offset - 1));
-  return content && content.length ? { op: "splice", deleteIds, insert: { after: left, content } } : { op: "splice", deleteIds };
+  const base = content && content.length ? { op: "splice" as const, deleteIds, insert: { after: left, content } } : { op: "splice" as const, deleteIds };
+  return path && path.length ? { ...base, path } : base;
 };

@@ -1,45 +1,42 @@
-import { attributesAt, attrsEqual, type Doc, type PositionId } from "@zettel/model";
-import type { BlockNode, ProjTree, TextNode } from "./tree.js";
+import { attributesAt, attrsEqual, cellKey, type Doc, type PositionId, type TableProps } from "@zettel/model";
+import type { BlockNode, InlineNode, ProjTree, TextNode } from "./tree.js";
 
 const IMPLICIT = { agent: "$implicit", counter: 0 } as const;
 
 export const project = (doc: Doc): ProjTree => {
-  // 1. Walk runs, assigning each text position an absolute offset; collect blocks with their text-offset spans.
-  const blocks: { blockType: string; id: PositionId; offsets: number[] }[] = [];
-  const ensure = () => {
-    if (blocks.length === 0) blocks.push({ blockType: "paragraph", id: IMPLICIT, offsets: [] });
+  type B = { blockType: string; id: PositionId; children: InlineNode[] };
+  const blocks: B[] = [];
+  const ensure = (): B => {
+    if (blocks.length === 0) blocks.push({ blockType: "paragraph", id: IMPLICIT, children: [] });
     return blocks[blocks.length - 1]!;
   };
   let offset = 0;
   for (const r of doc.runs) {
-    if (r.kind === "marker" && r.markerType === "paragraph") { blocks.push({ blockType: "paragraph", id: r.id, offsets: [] }); offset += 1; continue; }
+    if (r.kind === "marker" && r.markerType === "paragraph") { blocks.push({ blockType: "paragraph", id: r.id, children: [] }); offset += 1; continue; }
     if (r.kind === "marker") { offset += 1; continue; }
-    for (let i = 0; i < r.text.length; i++) ensure().offsets.push(offset++);
-  }
-  if (blocks.length === 0) blocks.push({ blockType: "paragraph", id: IMPLICIT, offsets: [] });
-
-  // 2. Group each block's positions into contiguous same-attributes text segments.
-  const children: BlockNode[] = blocks.map((b) => {
-    const segs: TextNode[] = [];
-    for (const o of b.offsets) {
-      const ch = charAt(doc, o);
-      const attrs = attributesAt(doc, o);
-      const last = segs[segs.length - 1];
-      if (last && attrsEqual(last.attrs, attrs)) segs[segs.length - 1] = { kind: "text", text: last.text + ch, attrs: last.attrs };
-      else segs.push({ kind: "text", text: ch, attrs });
+    if (r.kind === "inline-object") { ensure().children.push({ kind: "inline-object", id: r.id, objectType: r.objectType, props: r.props }); offset += 1; continue; }
+    if (r.kind === "island") {
+      let slots: Record<string, ProjTree> = {};
+      let grid: ProjTree[][] | undefined;
+      if (r.islandType === "table") {
+        const { rowIds, colIds } = r.props as unknown as TableProps;
+        grid = rowIds.map((rowId) => colIds.map((colId) => project(r.slots[cellKey(rowId, colId)] ?? { runs: [], markOps: [] })));
+        slots = {};
+      } else {
+        for (const [slotId, slotDoc] of Object.entries(r.slots)) slots[slotId] = project(slotDoc);
+      }
+      ensure().children.push(grid ? { kind: "island", id: r.id, islandType: r.islandType, props: r.props, slots, grid } : { kind: "island", id: r.id, islandType: r.islandType, props: r.props, slots });
+      offset += 1; continue;
     }
-    return { kind: "block", blockType: b.blockType, id: b.id, children: segs };
-  });
-  return { kind: "root", children };
-};
-
-// The single UTF-16 unit at an absolute offset (text positions only reach here).
-const charAt = (doc: Doc, offset: number): string => {
-  let acc = 0;
-  for (const r of doc.runs) {
-    const len = r.kind === "text" ? r.text.length : 1;
-    if (offset < acc + len) return r.kind === "text" ? r.text[offset - acc]! : "";
-    acc += len;
+    // text run: split into styled segments by attributesAt
+    for (let i = 0; i < r.text.length; i++) {
+      const ch = r.text[i]!, attrs = attributesAt(doc, offset++);
+      const kids = ensure().children;
+      const last = kids[kids.length - 1];
+      if (last && last.kind === "text" && attrsEqual(last.attrs, attrs)) kids[kids.length - 1] = { kind: "text", text: last.text + ch, attrs: last.attrs };
+      else kids.push({ kind: "text", text: ch, attrs } satisfies TextNode);
+    }
   }
-  return "";
+  if (blocks.length === 0) blocks.push({ blockType: "paragraph", id: IMPLICIT, children: [] });
+  return { kind: "root", children: blocks.map((b) => ({ kind: "block", blockType: b.blockType, id: b.id, children: b.children })) };
 };

@@ -43,6 +43,8 @@ export const invert = (t: Transaction, before: Doc): Transaction => {
   for (let i = t.ops.length - 1; i >= 0; i--) {
     const op = t.ops[i]!;
     if (op.op === "mark") throw new Error("invert: mark ops are not invertible yet (Slice 2.5 / undo)");
+    if (op.op === "island") throw new Error("invert: island ops are not invertible yet (Slice 3 / undo)");
+    if (op.path?.length) throw new Error("invert: path-scoped ops are not invertible yet (Slice 3 / undo)");
     inv.push(invertSplice(op, states[i]!));
   }
   return { ops: inv, meta: { ...t.meta, origin: `invert(${t.meta.origin})` } };
@@ -56,8 +58,11 @@ export const compose = (a: Transaction, b: Transaction): Transaction => ({
 const idsOf = (runs: readonly Run[]): PositionId[] => {
   const out: PositionId[] = [];
   for (const r of runs)
-    for (let i = 0; i < runLength(r); i++)
-      out.push(r.kind === "marker" ? r.id : { agent: r.startId.agent, counter: r.startId.counter + i });
+    if (r.kind === "text")
+      for (let i = 0; i < r.text.length; i++)
+        out.push({ agent: r.startId.agent, counter: r.startId.counter + i });
+    else
+      out.push(r.id);
   return out;
 };
 
@@ -66,7 +71,7 @@ const sliceOnePosition = (doc: Doc, offset: number): Run => {
   for (const r of doc.runs) {
     const len = runLength(r);
     if (offset < acc + len) {
-      if (r.kind === "marker") return r;
+      if (r.kind !== "text") return r;
       const i = offset - acc;
       return { kind: "text", startId: { agent: r.startId.agent, counter: r.startId.counter + i }, text: r.text[i]!, attrs: r.attrs };
     }

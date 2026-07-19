@@ -1,4 +1,4 @@
-import { apply, rebase, materialize, resolveAnchor, anchorAt, positionCount, attributesAt, type Doc, type Transaction } from "@zettel/model";
+import { apply, rebase, materialize, resolveAnchor, anchorAt, positionCount, attributesAt, tableCells, type Doc, type Transaction } from "@zettel/model";
 import { project } from "@zettel/projection";
 
 export const convergence = (base: Doc, t1: Transaction, t2: Transaction): void => {
@@ -71,6 +71,37 @@ export const projectionTotality = (base: Doc, t1: Transaction, t2: Transaction):
   for (const d of states) {
     try { project(d); } catch (e) { throw new Error(`projection threw: ${(e as Error).message}`); }
   }
+};
+
+// Deep materialize: parent text + every slot's text, recursively — a total content fingerprint
+// (island atoms without slots, and inline-object atoms, both render as the placeholder glyph).
+const deepMaterialize = (d: Doc): string =>
+  d.runs.map((r) => r.kind === "text" ? r.text : r.kind === "island"
+    ? `[${Object.entries(r.slots).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, s]) => `${k}:${deepMaterialize(s)}`).join(",")}]` : "￼").join("");
+
+export const nestedConvergence = (base: Doc, t1: Transaction, t2: Transaction): void => {
+  const left = deepMaterialize(apply(apply(base, t1), rebase(t2, t1)));
+  const right = deepMaterialize(apply(apply(base, t2), rebase(t1, t2)));
+  if (left !== right) throw new Error(`nested divergence:\n  L=${left}\n  R=${right}`);
+};
+
+export const tableConvergence = (base: Doc, t1: Transaction, t2: Transaction): void => {
+  const grid = (d: Doc) => {
+    const isl = d.runs.find((r) => r.kind === "island" && r.islandType === "table");
+    if (!isl || isl.kind !== "island") return "no-table";
+    const { rowIds, colIds } = isl.props as unknown as { rowIds: { agent: string; counter: number }[]; colIds: { agent: string; counter: number }[] };
+    return `${rowIds.map((p) => `${p.agent}:${p.counter}`).join(",")}|${colIds.map((p) => `${p.agent}:${p.counter}`).join(",")}|${tableCells(isl).length}`;
+  };
+  const l = grid(apply(apply(base, t1), rebase(t2, t1)));
+  const r = grid(apply(apply(base, t2), rebase(t1, t2)));
+  if (l !== r) throw new Error(`table divergence: ${l} != ${r}`);
+};
+
+export const islandTotality = (base: Doc, t1: Transaction, t2: Transaction): void => {
+  const states = [base, apply(base, t1), apply(base, t2),
+    apply(apply(base, t1), rebase(t2, t1)), apply(apply(base, t2), rebase(t1, t2))];
+  for (const d of states)
+    try { project(d); } catch (e) { throw new Error(`projection threw on island doc: ${(e as Error).message}`); }
 };
 
 export const invariants = (base: Doc, t1: Transaction, t2: Transaction): void => {

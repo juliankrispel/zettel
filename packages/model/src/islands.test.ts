@@ -1,0 +1,90 @@
+import { expect, test } from "vitest";
+import { pid } from "./ids.js";
+import { text, island, doc } from "./fixtures.js";
+import { materialize } from "./doc.js";
+import { applyOp, spliceAt } from "./ops.js";
+import type { Path } from "./islands.js";
+import { tableIsland, cellAt, cellKey, tableCells, addRow, removeColumn } from "./islands.js";
+import { tx, apply } from "./transaction.js";
+import { rebase } from "./rebase.js";
+
+test("splice inserts around an island without disturbing it", () => {
+  const d = doc(text(pid("a", 0), "x"), island(pid("a", 1), "figure"), text(pid("a", 2), "y"));
+  const d2 = applyOp(d, spliceAt(d, 1, 0, [text(pid("b", 0), "Z")])); // insert before island
+  expect(materialize(d2)).toBe("xZ￼y");
+  expect(d2.runs.some((r) => r.kind === "island")).toBe(true);
+});
+
+const withSlot = () => {
+  const inner = doc(text(pid("s", 0), "abc"));
+  return doc(text(pid("a", 0), "x"), island(pid("a", 1), "figure", {}, { body: inner }));
+};
+
+test("a path-scoped splice edits inside a slot, not the parent", () => {
+  const d = withSlot();
+  const path: Path = [{ islandId: pid("a", 1), slotId: "body" }];
+  const op = { ...spliceAt((d.runs[1] as any).slots.body, 1, 0, [text(pid("b", 0), "Z")]), path };
+  const d2 = applyOp(d, op);
+  const body = (d2.runs[1] as any).slots.body;
+  expect(materialize(body)).toBe("aZbc");
+  expect(materialize(d2)).toBe("x￼"); // parent unchanged
+});
+
+test("an op whose island was deleted is a no-op", () => {
+  const d = withSlot();
+  const path: Path = [{ islandId: pid("z", 9), slotId: "body" }]; // no such island
+  const op = { ...spliceAt(doc(text(pid("s", 0), "abc")), 0, 0, [text(pid("b", 0), "Z")]), path };
+  expect(applyOp(d, op)).toEqual(d); // dropped
+});
+
+const meta = (a: string) => ({ origin: a, agent: a });
+const bodyOf = (d: any) => materialize((d.runs.find((r: any) => r.kind === "island")).slots.body);
+
+test("concurrent edits in the SAME slot converge", () => {
+  const base = doc(island(pid("a", 0), "figure", {}, { body: doc(text(pid("s", 0), "abcd")) }));
+  const p = [{ islandId: pid("a", 0), slotId: "body" }];
+  const slot = (base.runs[0] as any).slots.body;
+  const t1 = tx(meta("a"), { ...spliceAt(slot, 0, 0, [text(pid("a", 1), "X")]), path: p });
+  const t2 = tx(meta("b"), { ...spliceAt(slot, 4, 0, [text(pid("b", 1), "Y")]), path: p });
+  const left = apply(apply(base, t1), rebase(t2, t1));
+  const right = apply(apply(base, t2), rebase(t1, t2));
+  expect(bodyOf(left)).toBe(bodyOf(right));
+  expect(bodyOf(left)).toBe("XabcdY");
+});
+
+test("edits in DIFFERENT slots converge and don't interfere", () => {
+  const base = doc(island(pid("a", 0), "cols", {}, { l: doc(text(pid("l", 0), "L")), r: doc(text(pid("r", 0), "R")) }));
+  const t1 = tx(meta("a"), { ...spliceAt(doc(text(pid("l", 0), "L")), 1, 0, [text(pid("a", 1), "1")]), path: [{ islandId: pid("a", 0), slotId: "l" }] });
+  const t2 = tx(meta("b"), { ...spliceAt(doc(text(pid("r", 0), "R")), 1, 0, [text(pid("b", 1), "2")]), path: [{ islandId: pid("a", 0), slotId: "r" }] });
+  const left = apply(apply(base, t1), rebase(t2, t1));
+  const right = apply(apply(base, t2), rebase(t1, t2));
+  const slots = (d: any) => { const s = (d.runs[0] as any).slots; return [materialize(s.l), materialize(s.r)]; };
+  expect(slots(left)).toEqual(slots(right));
+  expect(slots(left)).toEqual(["L1", "R2"]);
+});
+
+test("table island exposes reachable cells over rowIds x colIds", () => {
+  const t = tableIsland(pid("t", 0), [pid("r", 0)], [pid("c", 0), pid("c", 1)], {
+    [cellKey(pid("r", 0), pid("c", 0))]: doc(text(pid("x", 0), "A")),
+  });
+  expect(materialize(cellAt(t, pid("r", 0), pid("c", 0)))).toBe("A");
+  expect(materialize(cellAt(t, pid("r", 0), pid("c", 1)))).toBe(""); // absent -> empty
+  expect(tableCells(t)).toHaveLength(2); // 1 row x 2 cols
+});
+
+test("concurrent add-row + delete-column converge (acid test)", () => {
+  const base = doc(tableIsland(pid("t", 0), [pid("r", 0)], [pid("c", 0), pid("c", 1)], {
+    [cellKey(pid("r", 0), pid("c", 0))]: doc(text(pid("x", 0), "A")),
+    [cellKey(pid("r", 0), pid("c", 1))]: doc(text(pid("x", 1), "B")),
+  }));
+  const t1 = tx(meta("a"), addRow(pid("t", 0), pid("r", 1), pid("r", 0)));           // add row r1 after r0
+  const t2 = tx(meta("b"), removeColumn(pid("t", 0), pid("c", 1)));                  // delete col c1
+  const left = apply(apply(base, t1), rebase(t2, t1));
+  const right = apply(apply(base, t2), rebase(t1, t2));
+  const grid = (d: any) => {
+    const isl = d.runs[0];
+    return { rows: (isl.props.rowIds as any[]).map((p) => p.counter), cols: (isl.props.colIds as any[]).map((p) => p.counter), cells: tableCells(isl).length };
+  };
+  expect(grid(left)).toEqual(grid(right));
+  expect(grid(left)).toEqual({ rows: [0, 1], cols: [0], cells: 2 }); // 2 rows x 1 col
+});

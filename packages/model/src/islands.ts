@@ -1,0 +1,75 @@
+import { pidCompare, pidEquals, type PositionId } from "./ids.js";
+import type { SlotId } from "./props.js";
+import type { Doc } from "./doc.js";
+import type { IslandRun } from "./runs.js";
+import type { IslandChange } from "./ops.js"; // type-only cycle islands<->ops
+
+export interface IslandStep {
+  readonly islandId: PositionId;
+  readonly slotId: SlotId;
+}
+export type Path = readonly IslandStep[];
+
+const EMPTY_DOC: Doc = { runs: [], markOps: [] };
+const pk = (p: PositionId) => `${p.agent}:${p.counter}`;
+export const cellKey = (rowId: PositionId, colId: PositionId): SlotId => `${pk(rowId)}|${pk(colId)}`;
+
+export interface TableProps {
+  readonly rowIds: readonly PositionId[];
+  readonly colIds: readonly PositionId[];
+}
+
+export const tableIsland = (
+  id: PositionId,
+  rowIds: readonly PositionId[],
+  colIds: readonly PositionId[],
+  cells: Readonly<Record<SlotId, Doc>> = {},
+): IslandRun => ({
+  kind: "island",
+  id,
+  islandType: "table",
+  props: { rowIds, colIds },
+  slots: cells,
+});
+
+export const cellAt = (island: IslandRun, rowId: PositionId, colId: PositionId): Doc =>
+  island.slots[cellKey(rowId, colId)] ?? EMPTY_DOC;
+
+export const tableCells = (
+  island: IslandRun,
+): { rowId: PositionId; colId: PositionId; doc: Doc }[] => {
+  const { rowIds, colIds } = island.props as unknown as TableProps;
+  const out: { rowId: PositionId; colId: PositionId; doc: Doc }[] = [];
+  for (const rowId of rowIds) for (const colId of colIds) out.push({ rowId, colId, doc: cellAt(island, rowId, colId) });
+  return out;
+};
+
+export type TableChange =
+  | { readonly kind: "addRow" | "addColumn"; readonly id: PositionId; readonly after: PositionId | "start" }
+  | { readonly kind: "removeRow" | "removeColumn"; readonly id: PositionId };
+
+// deterministic ordered insert: place `id` after `after`, skipping subsequent ids that sort greater
+const insertOrdered = (list: readonly PositionId[], id: PositionId, after: PositionId | "start"): PositionId[] => {
+  const out = list.slice();
+  let i = after === "start" ? 0 : out.findIndex((p) => pidEquals(p, after)) + 1;
+  if (after !== "start" && i === 0) i = out.length; // after not found -> append
+  while (i < out.length && pidCompare(out[i]!, id) > 0) i++;
+  out.splice(i, 0, id);
+  return out;
+};
+const removeId = (list: readonly PositionId[], id: PositionId): PositionId[] => list.filter((p) => !pidEquals(p, id));
+
+export const applyTableChange = (island: IslandRun, c: TableChange): IslandRun => {
+  const p = island.props as unknown as TableProps;
+  if (c.kind === "addRow") return { ...island, props: { ...p, rowIds: insertOrdered(p.rowIds, c.id, c.after) } };
+  if (c.kind === "addColumn") return { ...island, props: { ...p, colIds: insertOrdered(p.colIds, c.id, c.after) } };
+  if (c.kind === "removeRow") return { ...island, props: { ...p, rowIds: removeId(p.rowIds, c.id) } };
+  return { ...island, props: { ...p, colIds: removeId(p.colIds, c.id) } };
+};
+
+const change = (islandId: PositionId, c: TableChange, path?: Path): IslandChange =>
+  path && path.length ? { op: "island", islandId, change: c, path } : { op: "island", islandId, change: c };
+export const addRow = (islandId: PositionId, id: PositionId, after: PositionId | "start", path?: Path): IslandChange => change(islandId, { kind: "addRow", id, after }, path);
+export const addColumn = (islandId: PositionId, id: PositionId, after: PositionId | "start", path?: Path): IslandChange => change(islandId, { kind: "addColumn", id, after }, path);
+export const removeRow = (islandId: PositionId, id: PositionId, path?: Path): IslandChange => change(islandId, { kind: "removeRow", id }, path);
+export const removeColumn = (islandId: PositionId, id: PositionId, path?: Path): IslandChange => change(islandId, { kind: "removeColumn", id }, path);
