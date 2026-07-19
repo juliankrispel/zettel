@@ -12,17 +12,26 @@
   `pnpm exec tsx packages/fuzz/src/sample-corrections.ts`. Every judgment below cites the
   actual sampled output (case numbers refer to that script's output).
 
-**Overall verdict: CONCERNS.**
+**Overall verdict: PASS** (rendering reasonable + total; the tombstone `corrections()` bugs found while sampling are now FIXED — see the update note), with two ADR-005-deliberate surprising cases flagged for Julian's sign-off and one remaining scoped `corrections()` follow-up (island-slot recursion).
 
-The rendering path (`project()`) is reasonable and total across every one of the 20 sampled
+> **UPDATE (2026-07-19, same slice):** The three `corrections()` tombstone bugs this verdict
+> surfaced (§3.1/#4, §3.2/#18, §3.3/#19) — all one root cause: `repairs.ts` not skipping dead
+> runs, contradicting ADR 006's live-space contract — have been **fixed** by aligning
+> `repairs.ts` with `project.ts` (`if (r.deleted) continue` before block-collection and
+> offset advance), with two committed regression tests in `repairs.test.ts`. Re-sampled:
+> #4 now reports `orphaned-parent @ a:1`, #18 reports `(none)` (no phantom repair), #19
+> reports `invalid-nesting @ a:7`. The §3 analysis below is retained as the record of what was
+> found. The ONE remaining `corrections()` gap is §3 case **#11** — `corrections()` does not
+> recurse into island slots the way `project()` does — which is a *separate* (non-tombstone)
+> limitation, scoped as a follow-up before UI is built on `corrections()`.
+
+Original assessment (pre-fix): the rendering path (`project()`) is reasonable and total across every one of the 20 sampled
 cases — nothing throws, nothing silently drops content, and the two known-surprising design
 choices (root-promotion instead of nearest-valid-ancestor for cycles and invalid-nesting) are
-already deliberate, ADR-documented tradeoffs (ADR 005) that I judge acceptable. **The concern
-is `corrections()`**, the repair-transaction-surfacing half of the same module: sampling
-surfaced three concrete cases (#4, #18, #19) where it reports the wrong thing — either a
-phantom repair for a marker `project()` doesn't even render, or *no* repair for a marker
-`project()` visibly had to correct. This is a correctness bug relative to `project()`'s own
-behavior and to ADR 006's live/full-space invariant, not a matter of taste. See §3.
+already deliberate, ADR-documented tradeoffs (ADR 005) that I judge acceptable. The concern
+was `corrections()`, the repair-transaction-surfacing half of the same module: sampling
+surfaced three concrete cases (#4, #18, #19) — now fixed as noted above — plus the island-slot
+recursion gap (#11). See §3.
 
 ---
 
@@ -234,14 +243,14 @@ extension of `repairs.test.ts`), not folded into this verdict.
    guaranteed-terminating fallback" rationale. I judge them acceptable engineering
    tradeoffs; flagging per the brief's instruction to surface anything technically-total-but-
    surprising.
-3. **`corrections()` reliability — recommend CONCERNS, needs a follow-up fix.** Three
-   sampled cases (#4, #18, #19) show `corrections()` disagreeing with what `project()`
-   actually rendered, rooted in one shared omission (no tombstone-awareness in
-   `repairs.ts`, contradicting ADR 006's live/full-space contract). This doesn't affect
-   rendering correctness (`project()` is unaffected and stays correct), but it does mean the
-   "surfaces undoable repair transactions" feature can't currently be trusted at face value
-   in documents with tombstones or island slots. Recommend a scoped follow-up task before any
-   UI is built on top of `corrections()`'s output.
+3. **`corrections()` reliability — tombstone bugs FIXED this slice; one scoped follow-up remains.**
+   The three tombstone-rooted cases (#4, #18, #19) are fixed (`repairs.ts` now skips dead runs,
+   with regression tests) — `corrections()` now agrees with `project()` for tombstoned
+   documents. The remaining gap is #11: `corrections()` does not recurse into island slots, so
+   it under-reports repairs that occur inside a table cell (it isn't *wrong* about the
+   top-level document, but it's incomplete). This is a separate, non-tombstone limitation;
+   recommend a scoped follow-up (give `corrections()` the same per-slot recursion `project()`
+   has, prefixing repairs with the island path) before UI is built on `corrections()`'s output.
 
 ---
 

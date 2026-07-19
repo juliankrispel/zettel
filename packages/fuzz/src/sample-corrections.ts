@@ -212,7 +212,7 @@ section(
   const d0 = doc(marker(pid("a", 0), "list-item", {}, pid("ghost", 9)), text(pid("a", 1), "x"));
   const d = apply(d0, tx({ origin: "t", agent: "t" }, spliceAt(d0, 0, 1))); // delete the orphaned marker itself
   section(
-    "corrections()-BUG: a marker that is itself deleted (invisible to project()) still produces a phantom repair from corrections()",
+    "corrections() (fixed in Slice 5): a deleted (tombstoned) marker produces NO phantom repair",
     d,
   );
 }
@@ -230,7 +230,7 @@ section(
   d = apply(d, tx({ origin: "t", agent: "t" }, spliceAt(d, 2, 5))); // tombstone the filler
   d = apply(d, tx({ origin: "t2", agent: "t2" }, indent(d, pid("a", 7), pid("a", 1), pid("t2", 0))));
   section(
-    "corrections()-BUG: project() correctly promotes the heading to root (invalid-nesting), but corrections() reports ZERO repairs -- a preceding tombstone desyncs its offset math from live-offset space",
+    "corrections() (fixed in Slice 5): invalid-nesting behind a tombstone is now correctly reported (repairs.ts skips dead runs)",
     d,
   );
 }

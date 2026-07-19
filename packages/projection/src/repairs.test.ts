@@ -40,3 +40,20 @@ test("corrections reports 'invalid-nesting' for a heading parented under a parag
   expect(reps).toHaveLength(1);
   expect(reps[0]!.reason).toBe("invalid-nesting");
 });
+
+// Slice 5 regression: corrections() must be tombstone-aware (mirror project.ts's live-space walk).
+// Before the tombstone guard, a preceding dead run desynced corrections()'s offset from live space.
+test("regression: corrections() reports invalid-nesting correctly when a tombstone precedes the marker", () => {
+  let d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "ab"), marker(pid("a", 3), "heading", {}, pid("a", 0)), text(pid("a", 4), "h"));
+  d = apply(d, { ops: [{ op: "splice", deleteIds: [pid("a", 1), pid("a", 2)] }], meta: { origin: "t", agent: "t" } }); // tombstone "ab"
+  const reps = corrections(d);
+  expect(reps).toHaveLength(1);
+  expect(reps[0]!.reason).toBe("invalid-nesting"); // heading under paragraph
+  expect(reps[0]!.markerId).toEqual(pid("a", 3));
+});
+
+test("regression: a tombstoned marker produces no phantom repair", () => {
+  let d = doc(marker(pid("b", 0), "list-item", {}, pid("z", 9)), text(pid("b", 1), "x")); // orphaned marker
+  d = apply(d, { ops: [{ op: "splice", deleteIds: [pid("b", 0)] }], meta: { origin: "t", agent: "t" } }); // tombstone the marker
+  expect(corrections(d)).toEqual([]); // deleted marker is invisible -> no repair
+});
