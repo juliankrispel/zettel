@@ -433,55 +433,80 @@ git commit -m "test(projection): non-vacuity self-check, identity, bounded-dirty
 
 ---
 
-## Task 8: Block-incremental assembly (the latency thickening)
+> **Post-profile redesign (2026-07-19).** The diagnostic profile showed the per-chunk-memo tracer
+> misses the latency bar ~20× via three fixed O(n)-per-keystroke costs (the dirty set itself is
+> already bounded). Tasks 8–10 remove them, one mechanism per task, re-benchmarking between; Task 11
+> is the final bench + verdict. Full design + correctness argument: [docs/m2-incremental-redesign.md](../../m2-incremental-redesign.md).
+> The projector's public interface (`project(doc)`, `recomputes()`) is unchanged throughout; the
+> projection-differential harness (Task 6/7) gates every step — correctness cannot regress.
 
-**Files:**
-- Modify: `packages/projection/src/projector.ts`
-- Modify: `packages/fuzz/src/projection-differential.test.ts` (block-level identity assertion)
+## Task 8: Delta-driven dirtying (kill the O(chunks·marks) fingerprint pass)
 
-**Interfaces:**
-- Consumes: Task 6's chunk cache + dirty-chunk set, `store.blockAt` (Task 4 contract), `assembleForest`.
-- Produces: assembly cost O(dirty blocks' items + blocks + chunks), not O(positions). `project`/`recomputes` signatures unchanged; the differential + Task 7 tests must stay green (correctness invariant unchanged — this is a performance refactor).
+**Files:** Modify `packages/projection/src/projector.ts`; add a diagnostic assertion to `packages/fuzz/src/projection-differential.test.ts`.
 
-- [ ] **Step 1: Add a per-block inline cache** — `Map<BlockId, InlineNode[]>` (assembled + seam-merged inline for the block). Determine each block's chunk span from marker positions; a block is dirty iff any overlapping chunk is dirty (reuse Task 6's dirty-chunk set). Re-assemble only dirty blocks (concatenate their chunks' cached `SegItem` inline + seam-merge); reuse cached inline for clean blocks. Rebuild the forest O(blocks). Evict vanished block ids.
+**Interfaces:** Consumes Task 6's chunk cache; `doc.markOps` (append-only); chunk live-offset bounds; `buildMarkIndex` (still per-call for now — Task 9 makes it incremental). Produces: dirty detection in O(chunks) + O(Δmarks·log n), NO per-chunk fingerprint. `project`/`recomputes` signatures unchanged.
 
-- [ ] **Step 2: Run the FULL correctness suite — expect PASS unchanged.** Run: `pnpm -s test packages/fuzz/src/projection-differential.test.ts packages/projection/src/projector.test.ts`. The differential + identity + bounded-dirty + regressions must all stay green (this task changes cost, not output).
-
-- [ ] **Step 3: Add a block-level identity assertion** — editing one block re-assembles ≤ k blocks' inline (not all). Add to the differential test file (instrument a block-recompute counter, or assert via `recomputes()` staying small).
-
-- [ ] **Step 4: Commit**
+- [ ] **Step 1: Replace the fingerprint-every-chunk dirty test** with delta-driven dirtying (per [design note](../../m2-incremental-redesign.md) Mechanism 1). Hold across calls: `prevChunkVersion: Map<ChunkId,number>`, `prevMarkOpCount`. On `project(newDoc)`: (a) **splice-dirty** = chunks new or version-bumped vs `prevChunkVersion` (O(chunks)); (b) **mark-dirty** = for each op in `newDoc.markOps.slice(prevMarkOpCount)`, resolve its `[s,e)` in `newDoc` and add every chunk its interval overlaps; (c) dirty = union; rebuild those, reuse cached items for the rest. Remove the fingerprint field/computation. Keep eviction.
+- [ ] **Step 2: Run the differential + Task 7 assertions — expect GREEN unchanged.** `pnpm -s test packages/fuzz/src/projection-differential.test.ts packages/projection/src/projector.test.ts`. The corpus already includes marks/splices/turnInto/indent on multi-chunk sumTree docs; if delta-dirtying ever misses a chunk, incremental diverges from fresh and this throws. If RED, the delta logic is wrong (likely a mark whose interval overlaps a chunk you didn't dirty) — fix; do NOT re-add the fingerprint to paper over it.
+- [ ] **Step 3: Confirm the identity + bounded-dirty tests still hold** (0 change ⇒ 0 recompute; single splice ⇒ ≤3). These are the delta path's own guarantees now.
+- [ ] **Step 4: Re-run the diagnostic sweep** (the uncommitted `projection-bench.ts` from profiling, or a quick inline run at 100k) and record in the ledger that the fingerprint cost is gone. Commit.
 
 ```bash
 git add packages/projection/src/projector.ts packages/fuzz/src/projection-differential.test.ts
-git commit -m "perf(projection): block-incremental assembly — O(dirty blocks + chunks) per keystroke"
+git commit -m "perf(projection): delta-driven dirtying (version-diff ∪ mark-delta) replaces the O(chunks·marks) fingerprint pass"
 ```
 
 ---
 
-## Task 9: Keystroke benchmark + verdict
+## Task 9: Incremental mark index (kill the per-call `buildMarkIndex` rebuild)
 
-**Files:**
-- Create: `packages/fuzz/src/bench/projection-bench.ts`
-- Create: `docs/m2-projection-verdict.md`
-- Modify: root `package.json` (`bench:projection` script)
+**Files:** Modify `packages/projection/src/mark-index.ts` (add a stateful/incremental variant) and `packages/projection/src/projector.ts` (use it); `packages/projection/src/mark-index.test.ts`.
 
-**Interfaces:**
-- Consumes: `projector()`, `sumTree`, run/mark fixtures.
-- Produces: p50/p95/p99 edit→projection at 100k & 1M with realistic mark density + recompute distribution; the written verdict.
+**Interfaces:** Consumes `doc.markOps` delta + the projector's `(spliceOffset, δ)` from its change detection. Produces resolved marks maintained across calls in O(marks-past-splice) arithmetic + O(Δmarks·log n), NOT a full O(marks·log n) rebuild. `attrsAt`/`overlap` semantics unchanged (still == `attributesAt`).
 
-- [ ] **Step 1: Write `projection-bench.ts`** (tsx-runnable). Build a `sumTree` doc of N positions (long text runs, a marker every ~100 positions, a mark boundary every ~20 chars with overlapping bold/italic/link) at N = 100k and 1M. Hold one `projector()`, warm up, then a **mixed keystroke loop**: insert / delete / mark-toggle / **`turnInto`** at random live offsets; time each `project(doc)` after the op with `performance.now()`. Record p50/p95/p99 and the `recomputes()` distribution (histogram). Also run **one island-bearing doc** (a table with populated cells) and report its p99 (slots re-project wholesale — the cost must be visible). Print tables.
+- [ ] **Step 1: Add an incremental mark index** (design note Mechanism 2): keep `resolved: ResolvedMark[]` across calls; on a mark append resolve+insert the one op; on a splice at live offset `o` with live-length delta `δ`, shift resolved boundaries `≥ o` by `δ`. The projector derives `(o, δ)`: `o` = live-offset start of the first splice-dirty chunk, `δ` = `newLiveLength − prevLiveLength`. If >1 disjoint dirty region in a single call, fall back to a full rebuild that call. Keep the pure `buildMarkIndex` as the oracle/fallback.
+- [ ] **Step 2: Unit + property test** — the incremental index's `attrsAt` still deep-equals `attributesAt` at every offset across a random op sequence (extend `mark-index.test.ts`'s property to drive the INCREMENTAL index through splices+marks, comparing to `attributesAt` on the current doc each step).
+- [ ] **Step 3: Wire into the projector; run the differential — expect GREEN unchanged.** If RED, a shift is wrong (likely the `(o, δ)` derivation or the multi-region fallback) — fix; the pure `buildMarkIndex` remains the fallback oracle.
+- [ ] **Step 4: Re-run the diagnostic sweep; record the buildMarkIndex cost is gone. Commit.**
 
-- [ ] **Step 2: Add script + run.** Root `package.json`: `"bench:projection": "tsx packages/fuzz/src/bench/projection-bench.ts"` (add `--expose-gc`/`--max-old-space-size` only if 1M needs it). Run: `pnpm bench:projection`. Paste REAL numbers.
+```bash
+git add packages/projection/src/mark-index.ts packages/projection/src/mark-index.test.ts packages/projection/src/projector.ts
+git commit -m "perf(projection): incremental mark index (edit-shift, not full rebuild) — attrsAt oracle preserved"
+```
 
-- [ ] **Step 3: Write `docs/m2-projection-verdict.md`** — the tables + a verdict against the bar: **p95 < 2 ms @100k, < 8 ms @1M**; the recompute distribution (should be single-digit chunks per keystroke); the island-doc p99; and an HONEST flag if any figure misses the budget (a miss is an architectural finding — if O(chunks) dirty-detection dominates at 1M, state that the store-side changed-chunk signal ADR is the escape, per spec). Name `project`/`attributesAt` as the retained oracles.
+---
 
-- [ ] **Step 4: Run the full 100k fuzz suite with incrementality ON** — confirm green. Run: `ZETTEL_EXHAUSTIVE=1 pnpm -s test packages/fuzz/src/projection-differential.test.ts` (respect the existing exhaustive env/RUNS override). Record pass in the verdict.
+## Task 10: Block-incremental assembly (kill the full `assembleForest` rebuild)
 
-- [ ] **Step 5: Commit**
+**Files:** Modify `packages/projection/src/projector.ts`; add a block-level identity assertion to `packages/fuzz/src/projection-differential.test.ts`.
+
+**Interfaces:** Consumes the dirty-chunk set (Task 8), `store.blockAt` (Task 4 contract: nearest live marker strictly before `o`; special-case a chunk that starts with a marker), `assembleForest`'s seam-merge. Produces assembly in O(dirty blocks' items + blocks), not O(positions).
+
+- [ ] **Step 1: Per-block inline cache** (design note Mechanism 3) — `Map<BlockId, InlineNode[]>`; a block is dirty iff an overlapping chunk is dirty; re-assemble only dirty blocks (concat their chunks' cached `SegItem` inline + seam-merge via `attrsEqual`); reuse cached inline for clean blocks; rebuild the forest O(blocks). Evict vanished block ids.
+- [ ] **Step 2: Differential + Task 7 tests GREEN unchanged** (cost change, not output). `pnpm -s test packages/fuzz/src/projection-differential.test.ts packages/projection/src/projector.test.ts`.
+- [ ] **Step 3: Block-level identity assertion** — editing one block re-assembles ≤ k blocks (instrument a block-recompute counter). Add to the differential test file.
+- [ ] **Step 4: Re-run the diagnostic sweep; record assembleForest cost is gone. Commit.**
+
+```bash
+git add packages/projection/src/projector.ts packages/fuzz/src/projection-differential.test.ts
+git commit -m "perf(projection): block-incremental assembly — O(dirty blocks) per keystroke"
+```
+
+---
+
+## Task 11: Final keystroke benchmark + verdict
+
+**Files:** Finalize `packages/fuzz/src/bench/projection-bench.ts`; create `docs/m2-projection-verdict.md`; root `package.json` (`bench:projection`).
+
+- [ ] **Step 1: Finalize `projection-bench.ts`** — `sumTree` doc at N = 100k and 1M, marker every ~100, mark boundary every ~20 chars with overlapping bold/italic/link. Held `projector()`, warm up, mixed keystroke loop: insert / delete / mark-toggle / `turnInto`. **Mark-toggle ranges must reflect real editing** — mostly small (selection-sized), occasional large — so p95 measures the typical path and the inherent O(range) tail is reported separately, not hidden. Also one **island-bearing doc** (table with cells) → its p99. Record p50/p95/p99 + the `recomputes()` histogram + the per-phase breakdown (to confirm all three O(n) costs are gone).
+- [ ] **Step 2: Add script + run.** `"bench:projection": "tsx packages/fuzz/src/bench/projection-bench.ts"` (`--expose-gc`/`--max-old-space-size` if 1M needs it). `pnpm bench:projection`. Paste REAL numbers.
+- [ ] **Step 3: Write `docs/m2-projection-verdict.md`** — before/after (tracer vs incremental) tables, verdict against **p95 < 2 ms @100k, < 8 ms @1M**, the recompute distribution, the island p99, and the O(range) wide-toggle tail called out honestly. If anything still misses, say so and name the cause (e.g. O(chunks) version-diff floor → store-side changed-chunk signal ADR is the escape). Name `project`/`attributesAt` as the retained oracles.
+- [ ] **Step 4: Full fuzz suite with incrementality ON — GREEN.** `ZETTEL_EXHAUSTIVE=1 pnpm -s test packages/fuzz/src/projection-differential.test.ts`. Record in the verdict.
+- [ ] **Step 5: Commit.**
 
 ```bash
 git add packages/fuzz/src/bench/projection-bench.ts docs/m2-projection-verdict.md package.json
-git commit -m "bench(projection): M2 keystroke latency + recompute-distribution verdict"
+git commit -m "bench(projection): M2 incremental projector — keystroke latency + verdict (before/after the redesign)"
 ```
 
 ---
