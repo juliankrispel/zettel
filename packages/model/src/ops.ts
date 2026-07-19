@@ -30,17 +30,6 @@ export type Op = Splice | MarkChange | IslandChange;
 const idOfPositionInRun = (r: Run, i: number): PositionId =>
   r.kind === "text" ? pid(r.startId.agent, r.startId.counter + i) : r.id;
 
-// Island/path branches rebuild the outer store from scratch via arrayStore(runs), which
-// defaults version to 0. Without carrying the prior version forward, that reset could collide
-// with a version this store already held under M2's (chunkId, version) memo cache and serve a
-// stale cached segment. Read the current version off the (single) arrayStore chunk and bump it,
-// so every op — splice, mark, island, path — advances version strictly monotonically.
-const nextVersion = (doc: Doc): number => {
-  const chunk = [...doc.store.chunks()][0];
-  if (!chunk) throw new Error("applyOp: doc.store.chunks() is empty — cannot derive next version");
-  return chunk.version + 1;
-};
-
 // Expand runs to a flat position list, filter deletes, insert content after `after`, re-compress text.
 export const applyOp = (doc: Doc, op: Op): Doc => {
   const path = op.path ?? [];
@@ -52,8 +41,11 @@ export const applyOp = (doc: Doc, op: Op): Doc => {
     const isl = runs[idx] as IslandRun;
     const slot = isl.slots[step!.slotId] ?? { store: arrayStore([]), markOps: [] };
     const newSlot = applyOp(slot, { ...op, path: rest });
-    runs[idx] = { ...isl, slots: { ...isl.slots, [step!.slotId]: newSlot } };
-    return { store: arrayStore(runs, nextVersion(doc)), markOps: doc.markOps };
+    const updatedIsland: IslandRun = { ...isl, slots: { ...isl.slots, [step!.slotId]: newSlot } };
+    // replaceRun (Task 5): path-copies only the island's own chunk/leaf — the outer store
+    // keeps its backend (sumTree stays sumTree) and every other chunk keeps id+version
+    // (M2 verdict §5). Do NOT rebuild via arrayStore(runs) — that flattens the whole store.
+    return { store: doc.store.replaceRun(isl.id, updatedIsland), markOps: doc.markOps };
   }
 
   if (op.op === "mark") return { ...doc, markOps: [...doc.markOps, op.markOp] };
@@ -62,8 +54,8 @@ export const applyOp = (doc: Doc, op: Op): Doc => {
     const runs = [...doc.store.runs()];
     const idx = runs.findIndex((r) => r.kind === "island" && pidEquals(r.id, op.islandId));
     if (idx < 0) return doc;
-    runs[idx] = applyTableChange(runs[idx] as IslandRun, op.change);
-    return { store: arrayStore(runs, nextVersion(doc)), markOps: doc.markOps };
+    const updatedIsland = applyTableChange(runs[idx] as IslandRun, op.change);
+    return { store: doc.store.replaceRun(op.islandId, updatedIsland), markOps: doc.markOps };
   }
 
   // Mark deleted positions dead (retain as tombstones) instead of filtering them

@@ -4,7 +4,7 @@ import {
   pid, text, marker, doc, addMark, removeMark, tx, apply, attributesAt, positionCount,
   arrayStore, sumTree, spliceAt, applyOp, type Doc, type Run, type Op, type RunStore,
 } from "@zettel/model";
-import { buildMarkIndex, createIncrementalMarkIndex } from "./mark-index.js";
+import { buildMarkIndex, createPositionIndexedMarkIndex } from "./mark-index.js";
 
 test("mark index attrsAt == attributesAt at every offset (overlapping marks)", () => {
   let d = doc(text(pid("b", 0), "abcdef"));
@@ -45,6 +45,56 @@ test("attrsAt matches attributesAt when two mark ops share the same id (LWW tie 
   d = apply(d, tx({ origin: "m1", agent: "m1" }, addMark(d, 2, 3, "link", dupId, "x")));
   d = apply(d, tx({ origin: "m1", agent: "m1" }, addMark(d, 1, 3, "link", dupId, true)));
   const idx = buildMarkIndex(d);
+  for (let o = 0; o < positionCount(d); o++) expect(idx.attrsAt(o)).toEqual(attributesAt(d, o));
+});
+
+// --- the position-indexed structure (Task 8 / design spec Piece 4) — same
+// oracle-equivalence checks as buildMarkIndex above, but driven through
+// createPositionIndexedMarkIndex's `addOps`-then-query lifecycle instead of a
+// one-shot build, since that's how the projector actually drives it. ---
+
+test("position-indexed: attrsAt == attributesAt at every offset (overlapping marks)", () => {
+  let d = doc(text(pid("b", 0), "abcdef"));
+  d = apply(d, tx({ origin: "t", agent: "a" }, addMark(d, 1, 5, "bold", pid("a", 0), true)));
+  d = apply(d, tx({ origin: "t", agent: "b" }, addMark(d, 3, 6, "italic", pid("b", 0), true)));
+  const idx = createPositionIndexedMarkIndex(d);
+  for (let o = 0; o < positionCount(d); o++) expect(idx.attrsAt(o)).toEqual(attributesAt(d, o));
+});
+
+test("position-indexed: overlap returns only marks whose resolved [s,e) intersects [lo,hi)", () => {
+  let d = doc(text(pid("b", 0), "abcdef"));
+  d = apply(d, tx({ origin: "t", agent: "a" }, addMark(d, 1, 5, "bold", pid("a", 0), true)));
+  d = apply(d, tx({ origin: "t", agent: "b" }, addMark(d, 3, 6, "italic", pid("b", 0), true)));
+  const idx = createPositionIndexedMarkIndex(d);
+
+  // bold: [1,5), italic: [3,6)
+  const inBoth = idx.overlap(3, 4);
+  expect(inBoth.map((m) => m.op.type).sort()).toEqual(["bold", "italic"]);
+
+  const onlyBold = idx.overlap(1, 2);
+  expect(onlyBold.map((m) => m.op.type)).toEqual(["bold"]);
+
+  const none = idx.overlap(6, 10); // past italic's end (half-open, e=6 excluded)
+  expect(none).toEqual([]);
+
+  const touchingBoundary = idx.overlap(5, 6); // bold ends at 5 (excluded), italic covers [3,6)
+  expect(touchingBoundary.map((m) => m.op.type)).toEqual(["italic"]);
+});
+
+// Same regression as the buildMarkIndex test above, but for the position-indexed
+// structure: `overlap()` gathers candidates in coarse document-order (via
+// `orderKey`/`offsetOf`), NOT doc.markOps order, so if it failed to restore
+// markOps order (its `seq`-sort) before `foldAttrsAt` folds, this would pick the
+// WRONG winner on the id tie. A property test built only from fc.nat/agent-string
+// ids essentially never produces a genuine duplicate id by chance, so this
+// explicit case is the only thing that actually exercises the fold-order
+// contract end to end.
+test("position-indexed: attrsAt matches attributesAt when two mark ops share the same id (LWW tie -> first-in-markOps wins)", () => {
+  let d = doc(text(pid("base", 0), "abcdefghij"));
+  const dupId = pid("m1", 4);
+  d = apply(d, tx({ origin: "m1", agent: "m1" }, addMark(d, 2, 3, "link", dupId, "x")));
+  d = apply(d, tx({ origin: "m1", agent: "m1" }, addMark(d, 1, 3, "link", dupId, true)));
+  const idx = createPositionIndexedMarkIndex(d);
   for (let o = 0; o < positionCount(d); o++) expect(idx.attrsAt(o)).toEqual(attributesAt(d, o));
 });
 
@@ -101,28 +151,6 @@ test("property: attrsAt(o) deep-equals attributesAt(d,o) for all offsets over ra
   );
 });
 
-// --- property: the INCREMENTAL mark index (Task 9), driven directly through a
-// random sequence of splices (insert/delete) + mark add/remove applied to a real
-// doc, stays == attributesAt(currentDoc, o) at every offset after EACH step. This
-// is the direct oracle for `createIncrementalMarkIndex`'s `sync` — separate from
-// (and a precondition for) the projector's own differential gate, since it
-// exercises the index in isolation with no projector/chunk-rebuild machinery in
-// the way. ---
-
-// Mirrors projector.ts's own per-chunk lo/version bookkeeping just enough to
-// derive the SAME `splicedFrom` conservative lower bound the projector derives —
-// the incremental index takes that as an input, so this test drives it exactly
-// the way its one real caller does, rather than inventing a different contract.
-const chunkLoVersions = (d: Doc): { id: string; version: number; lo: number }[] => {
-  let lo = 0;
-  const out: { id: string; version: number; lo: number }[] = [];
-  for (const c of d.store.chunks()) {
-    out.push({ id: c.id, version: c.version, lo });
-    lo += [...c.runs].reduce((n, r) => n + (r.deleted ? 0 : r.kind === "text" ? r.text.length : 1), 0);
-  }
-  return out;
-};
-
 type IncOpSpec =
   | { readonly kind: "insert"; readonly at: number; readonly ch: string }
   | { readonly kind: "delete"; readonly at: number; readonly len: number }
@@ -171,53 +199,105 @@ const arbIncBaseRuns: fc.Arbitrary<Run[]> = fc
     return runs;
   });
 
-// Drives the incremental index through `specs`, one op + one `sync` per step,
-// asserting attrsAt == attributesAt at every offset after each step. `storeFactory`
-// lets the same op sequence exercise both the coarsest possible chunking
-// (arrayStore: always exactly one chunk, `splicedFrom` is always 0) and
-// SumTree's finer per-leaf chunking (`splicedFrom` can be > 0), since the two
-// backends give the incremental index very different `splicedFrom` inputs for
-// the same edits.
-const runIncSequence = (storeFactory: (runs: readonly Run[]) => RunStore, base: readonly Run[], specs: readonly IncOpSpec[]): void => {
+// --- property (Task 8 gate): the POSITION-INDEXED structure, driven through
+// the SAME random splice/mark sequences the shared arbitraries generate, stays
+// attrsAt == attributesAt(currentDoc, o) at every offset after EACH step —
+// INCLUDING steps that delete/tombstone a mark's startId or endId (deletes are
+// a normal part of `incSpecToOp`'s splice branch; no `splicedFrom`/re-resolve
+// step exists for this structure at all, so this is really testing that
+// document order alone — full-space, via `orderKey`'s `offsetOf` collapse-point
+// for dead ids — stays a correct boundary key across arbitrary splice/tombstone
+// sequences, exactly the open question the design spec flags for Piece 4).
+// Reuses `arbIncBaseRuns`/`arbIncOpSpec`/`incSpecToOp` from the section above —
+// same corpus, different structure under test, so a divergence between the two
+// mechanisms shows up as ONE of the two suites failing, not both silently
+// agreeing on a shared bug.
+const runPositionIndexedSequence = (storeFactory: (runs: readonly Run[]) => RunStore, base: readonly Run[], specs: readonly IncOpSpec[]): void => {
   let d: Doc = { store: storeFactory(base), markOps: [] };
-  const idx = createIncrementalMarkIndex(d);
+  const idx = createPositionIndexedMarkIndex(d);
   let prevMarkOpCount = 0;
-  let prevChunks = chunkLoVersions(d);
 
   specs.forEach((spec, i) => {
     const op = incSpecToOp(d, spec, i);
     if (op === null) return;
     d = applyOp(d, op);
 
-    const chunks = chunkLoVersions(d);
-    const prevById = new Map(prevChunks.map((c) => [c.id, c.version]));
-    let splicedFrom: number | null = null;
-    for (const c of chunks) {
-      const prevVersion = prevById.get(c.id);
-      if (prevVersion === undefined || prevVersion !== c.version) { splicedFrom = c.lo; break; }
-    }
     const newOps = d.markOps.slice(prevMarkOpCount);
-    idx.sync(d, { newOps, splicedFrom });
+    idx.addOps(d, newOps); // no splicedFrom — document order needs no re-resolve on a splice (see mark-index.ts)
 
     for (let o = 0; o < positionCount(d); o++) expect(idx.attrsAt(o)).toEqual(attributesAt(d, o));
 
     prevMarkOpCount = d.markOps.length;
-    prevChunks = chunks;
   });
 };
 
-test("property: incremental mark index attrsAt == attributesAt after every splice/mark step (arrayStore)", () => {
+test("property: position-indexed mark index attrsAt == attributesAt after every splice/mark step (arrayStore)", () => {
   fc.assert(
     fc.property(arbIncBaseRuns, fc.array(arbIncOpSpec, { minLength: 0, maxLength: 25 }), (base, specs) =>
-      runIncSequence(arrayStore, base, specs)),
+      runPositionIndexedSequence(arrayStore, base, specs)),
     { numRuns: 300 },
   );
 });
 
-test("property: incremental mark index attrsAt == attributesAt after every splice/mark step (sumTree, multi-chunk)", () => {
+test("property: position-indexed mark index attrsAt == attributesAt after every splice/mark step (sumTree, multi-chunk)", () => {
   fc.assert(
     fc.property(arbIncBaseRuns, fc.array(arbIncOpSpec, { minLength: 0, maxLength: 25 }), (base, specs) =>
-      runIncSequence(sumTree, base, specs)),
+      runPositionIndexedSequence(sumTree, base, specs)),
+    { numRuns: 300 },
+  );
+});
+
+// Same-id ties again, but random and interleaved with a splice (not just the
+// one hand-picked static doc above) — the coincident-id case the brief calls
+// out specifically: a property test built from per-step-unique ids (like the
+// two suites above) essentially never produces a genuine duplicate id by
+// chance, so it can't catch a fold-order bug on its own. This forces a real
+// collision: two `addMark` ops sharing ONE id, random spans/values/types,
+// with a splice (which may tombstone part of either span) in between —
+// `foldAttrsAt` must still break the tie by doc.markOps order (first wins),
+// matching `attributesAt` exactly, not by `overlap`'s internal coarse
+// document-order (which need not agree with markOps order at all).
+test("property: position-indexed attrsAt matches attributesAt with a genuine duplicate-id mark pair", () => {
+  fc.assert(
+    fc.property(
+      arbIncBaseRuns,
+      fc.record({ from: fc.nat({ max: 15 }), span: fc.nat({ max: 5 }), type: fc.constantFrom("bold", "link"), value: fc.constantFrom("x", "y", true) }),
+      fc.record({ from: fc.nat({ max: 15 }), span: fc.nat({ max: 5 }), type: fc.constantFrom("bold", "link"), value: fc.constantFrom("x", "y", true) }),
+      fc.record({ at: fc.nat({ max: 15 }), len: fc.nat({ max: 3 }) }), // a splice between the two addMarks
+      (base, first, second, splice) => {
+        let d: Doc = { store: sumTree(base), markOps: [] };
+        const idx = createPositionIndexedMarkIndex(d);
+        const dupId = pid("dup", 0);
+
+        const addDup = (spec: typeof first): void => {
+          const n = positionCount(d);
+          const lo = n === 0 ? 0 : Math.min(spec.from, n);
+          const hi = Math.min(n, lo + spec.span);
+          d = applyOp(d, addMark(d, lo, hi, spec.type, dupId, spec.value));
+          idx.addOps(d, d.markOps.slice(-1));
+          for (let o = 0; o < positionCount(d); o++) expect(idx.attrsAt(o)).toEqual(attributesAt(d, o));
+        };
+
+        addDup(first);
+
+        const n = positionCount(d);
+        if (n > 0) {
+          const at = Math.min(splice.at, n - 1);
+          const len = Math.min(splice.len, n - at);
+          if (len > 0) {
+            d = applyOp(d, spliceAt(d, at, len));
+            // No new markOps, but `addOps` is also how the index learns the CURRENT
+            // doc for resolution (see its doc comment) — a splice-only step still
+            // needs this call (with an empty newOps) so `attrsAt`/`overlap` resolve
+            // against the post-splice doc, not a stale pre-splice one.
+            idx.addOps(d, []);
+            for (let o = 0; o < positionCount(d); o++) expect(idx.attrsAt(o)).toEqual(attributesAt(d, o));
+          }
+        }
+
+        addDup(second); // same id as `first` — the genuine tie
+      },
+    ),
     { numRuns: 300 },
   );
 });

@@ -9,10 +9,10 @@ import { test, expect } from "vitest";
 import fc from "fast-check";
 import {
   arrayStore, sumTree, pid, text, marker, spliceAt, addMark, removeMark, turnInto, indent,
-  positionCount, applyOp,
+  positionCount, applyOp, offsetOf,
   type Doc, type MarkerRun, type Op, type PositionId, type Run,
 } from "@zettel/model";
-import { project, projector } from "@zettel/projection";
+import { project, projector, corrections } from "@zettel/projection";
 import { makeDoc, specToOp, stableStringify, type SpliceSpec, type StoreFactory } from "./conformance.js";
 
 // One step in the corpus: either a plain splice (reuses conformance.ts's SpliceSpec
@@ -274,6 +274,127 @@ test("single splice dirties <= 3 chunks (chunk-id stability, ADR 007)", () => {
   expect(p.recomputes()).toBeLessThanOrEqual(3);
 });
 
+// ── End-to-end keystroke locality (Piece 1) — RED first ────────────────────────
+//
+// The mid-doc single-splice test above passes today because SumTree's rebuild-first
+// chunking (`chunkRuns`' greedy bin-packing, reset per leaf) happens to RESYNC after
+// only 1-2 leaves for a block size that doesn't tightly fill LEAF_TARGET (=64):
+// a front insert perturbs the packing phase briefly, but the greedy pack falls back
+// into the same periodic grouping a couple of leaves later, so most of the document
+// keeps its old chunk *content* at the same array index and no version bump fires.
+// (Verified empirically: alternatingBlocks(220, 20) — block length 21 — dirties only
+// 2/74 chunks on an insert@0; NOT a useful RED reproduction here.)
+//
+// The genuinely adversarial shape is a block size that packs EXACTLY to
+// LEAF_TARGET (63-char text + 1-char marker = 64 = LEAF_TARGET): every leaf is
+// completely full, so inserting even one character at the front forces leaf 0 to
+// SPLIT into two leaves. That inserts a new leaf into the `leaves` array, shifting
+// every subsequent leaf's ARRAY INDEX by one — and SumTree's leaf identity is
+// positional (`buildTree`'s `prevLeaves?.[i]` reuse, see sumtree.ts), so from that
+// point on every leaf is compared against the WRONG previous leaf and re-versions.
+// This is the "positional matching cascades all chunks" failure mode the design
+// spec's Piece 1 names (see design spec, Finding 1): it must FAIL against today's
+// rebuild-first store and pass ONLY once leaf identity becomes structural (path-copy
+// touches just the edited leaf's path, sharing every untouched sibling BY REFERENCE,
+// so untouched leaves keep both id and version regardless of a sibling's split).
+// `test.fails` marked this as an intentionally-red acceptance gate while SumTree was
+// still rebuild-first/positionally-matched. Task 3 (path-copy leaf split with
+// stable ids — left keeps id, right fresh, untouched siblings shared by reference)
+// makes it pass for real, so the marker is removed here and this assertion (kept
+// EXACT, unmodified) is now a permanent green gate for structural leaf identity.
+test("insert@0 dirties <= 3 chunks (structural leaf identity, Task 3 split)", () => {
+  const p = projector();
+  let d = makeDoc(alternatingBlocks(220, 63), sumTree); // >2000 positions, many leaves, each block == LEAF_TARGET
+  p.project(d);
+  d = applyOp(d, spliceAt(d, 0, 0, [text(pid("z", 0), "Z")]));
+  p.project(d);
+  expect(p.recomputes()).toBeLessThanOrEqual(3); // structural identity: split leaf + new leaf only
+});
+
+// ── Task 4: bounded-dirty FUZZ PROPERTY — the milestone's real gate ────────────
+//
+// The differential harness (differential.test.ts) only checks OBSERVABLE
+// behavior (materialize/offsetOf/positionIdAt/blockAt/project) — it is, BY
+// DESIGN, grouping- and identity-insensitive (ADR 007), so it can never catch a
+// regression back to positional/rebuild-first chunk matching: a correct-but-
+// global rebuild is indistinguishable from a local path-copy to that harness,
+// since it never looks at chunk ids/versions. The hand-built unit tests above
+// pin specific shapes (front insert, mid-doc insert); this property instead
+// fuzzes BOTH the offset and the edit size over a real multi-chunk doc and
+// asserts the path-copy fast paths (single-leaf `tryFastSplice` + Task 4's
+// `tryFastRangeDelete`) keep `recomputes()` — the count of chunks whose
+// id/version changed since the last `project()` call, see projector.ts's
+// `dirty` set — bounded, regardless of WHERE the edit lands. This is the gate
+// the brief calls out explicitly: without it, the whole milestone's "bounded
+// dirty set" value is asserted only by inspection, never actually verified.
+//
+// Bound = 8, derived empirically (not guessed): an offline sweep of 8000
+// random (at, del, insLen) triples over this exact fixture — del in [0,200],
+// insLen in [0,150] — never exceeded 8, and the maximum recurred repeatedly
+// near the top of that range (e.g. del=194-198, insLen=139-150; also
+// del=198/insLen=150 exactly). The fan-out that produces it: LEAF_TARGET=64
+// packs ~1 block (marker+63 chars) per leaf on this fixture, so a ~350-atom
+// single-region edit's DELETE side can span several range leaves (each
+// independently re-tombstoned in place, no merge — tryFastRangeDelete), and
+// its INSERT side can push the ONE leaf that actually receives the content
+// well past LEAF_TARGET, needing splitBalanced's ceil(len/target) pieces
+// (several, for content this large) instead of a plain 2-way split. These two
+// contributions don't simply add (the split pieces REPLACE the one content
+// leaf's single chunk-count contribution, they don't add to the range-leaf
+// count), which is exactly why 8 had to be measured rather than derived by
+// hand-waving arithmetic. This test is the permanent regression gate for that
+// number: a reversion to rebuild-first (or any bug that widens the
+// replaced-leaf set beyond what the edit actually touches) makes
+// `recomputes()` jump toward a large fraction of the doc's ~220 chunks, and
+// this test goes red immediately — do NOT raise the bound to silence a
+// failure without first confirming (as here) it's the genuine path-copy
+// fan-out and not a locality regression.
+test("bounded-dirty PROPERTY: a single-region edit anywhere in the doc dirties <= 8 chunks", () => {
+  const base = alternatingBlocks(220, 63); // ~14080 live positions, ~220 leaves, each block == LEAF_TARGET
+  const n = positionCount(makeDoc(base, sumTree));
+  fc.assert(
+    fc.property(
+      fc.integer({ min: 0, max: n }), // covers every offset, incl. 0 (front) and n (end)
+      fc.integer({ min: 0, max: 200 }),
+      fc.integer({ min: 0, max: 150 }),
+      (at, del, insLen) => {
+        const p = projector();
+        let d: Doc = makeDoc(base, sumTree);
+        p.project(d);
+        const clampedDel = Math.min(del, n - at);
+        const content = insLen > 0 ? [text(pid("ins", 0), "Y".repeat(insLen))] : undefined;
+        d = applyOp(d, spliceAt(d, at, clampedDel, content));
+        p.project(d);
+        expect(p.recomputes()).toBeLessThanOrEqual(8);
+      },
+    ),
+    { numRuns: 300 },
+  );
+});
+
+// Front-edit and end-edit are the two positions most likely to hit a special-
+// cased off-by-one (no prev leaf / no next leaf in tryFastSplice's window, or
+// no prev/next range in tryFastRangeDelete) — pinned explicitly, across the
+// same del/insLen range the property above uses, so these specific boundary
+// shapes are ALWAYS exercised on every run, not just probabilistically.
+test("bounded-dirty: front-edit (at=0) and end-edit (at=doc end) stay <= 8 chunks", () => {
+  const base = alternatingBlocks(220, 63);
+  const sizes: readonly [number, number][] = [[0, 0], [1, 0], [0, 1], [20, 10], [200, 150]]; // [del, insLen]
+  for (const edge of ["front", "end"] as const) {
+    for (const [del, insLen] of sizes) {
+      const p = projector();
+      let d: Doc = makeDoc(base, sumTree);
+      p.project(d);
+      const n = positionCount(d);
+      const at = edge === "front" ? 0 : Math.max(0, n - del);
+      const content = insLen > 0 ? [text(pid("ins", 0), "Y".repeat(insLen))] : undefined;
+      d = applyOp(d, spliceAt(d, at, del, content));
+      p.project(d);
+      expect(p.recomputes()).toBeLessThanOrEqual(8);
+    }
+  }
+});
+
 // ── Task 10: block-incremental assembly — block-level identity + bounded-dirty ─
 //
 // Mirrors the chunk-level identity/bounded-dirty tests above, one layer up:
@@ -418,4 +539,219 @@ test("regression: a mark whose biased start anchor lands a neighbor across a shi
 
   expect(stableStringify(p.project(d))).toBe(stableStringify(project(d))); // GREEN
   expect(stableStringify(bp.project(d))).not.toBe(stableStringify(project(d))); // RED
+});
+
+// ── Cycle / orphan-chain forest regressions (Task 7's incremental valve) ───────
+//
+// Per ADR 005, `resolveParent` (packages/projection/src/corrections.ts) reparents
+// a block to ROOT the instant its ancestor chain either revisits itself (cycle) or
+// references a dead/unknown id (orphan). Design spec Finding 3: this reparenting is
+// NOT bounded to "the dirty chunk's own blocks" — a single `indent` that closes a
+// cycle, or orphans a block partway up a parent chain, can flatten blocks living in
+// chunks that never changed at all (mark ops only ever append to `doc.markOps` —
+// they never touch `doc.store`, exactly like the tombstone/bias regressions above).
+// These two regressions pin that: today's projector does a full forest rebuild
+// every call, so both trivially match fresh `project` — but they give Task 7's
+// incremental valve (dirty-blocks + direct children, falling back to a full rebuild
+// whenever that's not provably sound) a concrete acceptance gate to stay green
+// against once it lands.
+
+// Chunk index containing a live offset, via chunkBounds — used below to prove two
+// markers genuinely live in DIFFERENT (and, after their indent ops, still
+// version-unchanged) chunks, not just assumed from the fixture's block count.
+const chunkIndexOf = (bounds: { id: string; v: number; lo: number; hi: number }[], offset: number): number =>
+  bounds.findIndex((b) => offset >= b.lo && offset < b.hi);
+
+test("regression: a cycle-forming indent (A->B, then B->A) on markers in unedited chunks matches fresh project", () => {
+  const p = projector();
+  let d: Doc = makeDoc(alternatingBlocks(12, 30), sumTree); // 6 chunks, several markers per chunk
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+
+  const markerIds = [...d.store.runs()].filter(isLiveMarker).map((r) => r.id);
+  expect(markerIds.length).toBeGreaterThanOrEqual(2);
+  const A = markerIds[0]!, B = markerIds[markerIds.length - 1]!; // first and last marker
+
+  const bounds = chunkBounds(d);
+  const chunkA = chunkIndexOf(bounds, offsetOf(d, A)!), chunkB = chunkIndexOf(bounds, offsetOf(d, B)!);
+  expect(chunkA).not.toBe(chunkB); // genuinely different chunks, not just different markers
+
+  const preVersions = new Map(bounds.map((c) => [c.id, c.v]));
+  d = applyOp(d, indent(d, A, B, pid("m", 0))); // A -> B
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+
+  d = applyOp(d, indent(d, B, A, pid("m", 1))); // B -> A: closes the cycle
+  const postVersions = new Map(chunkBounds(d).map((c) => [c.id, c.v]));
+  for (const [id, v] of preVersions) expect(postVersions.get(id)).toBe(v); // both are pure mark ops — NO chunk's version changed
+
+  // Fresh `project` reparents BOTH A and B to root (cycle detected walking each
+  // one's own ancestor chain), even though neither marker's chunk — nor any other
+  // chunk in the doc — was ever edited.
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+});
+
+test("regression: an orphan-chain (A->B->ghost) matches fresh project", () => {
+  const p = projector();
+  let d: Doc = makeDoc(alternatingBlocks(12, 30), sumTree);
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+
+  const markerIds = [...d.store.runs()].filter(isLiveMarker).map((r) => r.id);
+  expect(markerIds.length).toBeGreaterThanOrEqual(2);
+  const A = markerIds[0]!, B = markerIds[markerIds.length - 1]!;
+
+  const bounds = chunkBounds(d);
+  const chunkA = chunkIndexOf(bounds, offsetOf(d, A)!), chunkB = chunkIndexOf(bounds, offsetOf(d, B)!);
+  expect(chunkA).not.toBe(chunkB);
+
+  const preVersions = new Map(bounds.map((c) => [c.id, c.v]));
+  d = applyOp(d, indent(d, A, B, pid("m", 2))); // A -> B (still valid)
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+
+  d = applyOp(d, indent(d, B, pid("ghost", 999), pid("m", 3))); // B -> an id that never existed: orphans B
+  const postVersions = new Map(chunkBounds(d).map((c) => [c.id, c.v]));
+  for (const [id, v] of preVersions) expect(postVersions.get(id)).toBe(v); // pure mark ops — no chunk touched
+
+  // B reparents to root (orphaned-parent). A's OWN corrected-parent value (B) never
+  // changes, but A must still relocate WITH B's subtree to root in the assembled
+  // tree — the chain-ripple this regression is named for.
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+});
+
+// Confirm the corpus itself is capable of reaching the cycle-closing case above —
+// otherwise "the incremental projector matches fresh project on every op" would be
+// vacuously true w.r.t. cycles if `arbOpSpec`'s `indent` never actually closed one.
+// Fixed seed for determinism (this asserts something ABOUT the generator, not a
+// property over it — one representative sample set is the point).
+test("sanity: arbOpSpec generates cycle-closing indents over a fixed seed (non-vacuity for the cycle valve)", () => {
+  const samples = fc.sample(fc.tuple(arbBaseRuns, arbSpecs), { seed: 20260719, numRuns: 300 });
+  let cycleClosingSequences = 0;
+  for (const [base, specs] of samples) {
+    let plan = makeDoc(base, arrayStore);
+    let sawCycle = false;
+    for (let i = 0; i < specs.length; i++) {
+      const spec = specs[i]!;
+      const op = specToConcreteOp(plan, spec, i);
+      plan = applyOp(plan, op);
+      if (spec.kind === "indent" && corrections(plan).some((r) => r.reason === "cycle")) sawCycle = true;
+    }
+    if (sawCycle) cycleClosingSequences++;
+  }
+  console.log(`arbOpSpec: ${cycleClosingSequences}/${samples.length} sampled sequences close at least one cycle (seed 20260719)`);
+  expect(cycleClosingSequences).toBeGreaterThan(0);
+});
+
+// ── Block-forest identity (Task 7's incremental forest assembly) ──────────────
+//
+// `forestRecomputes()` is Task 7's accessor: how many blocks had `resolveParent`
+// invoked on the last `project()` call (0 on the fast path; the predicted-set size
+// on the valve's local-patch path; every block on a full-rebuild fallback). A plain
+// text edit contains no indent/turnInto mark op, so no block's blockType/parent can
+// have changed — the fast path applies and `resolveParent` must not run at all.
+
+test("identity: re-projecting an unchanged doc recomputes 0 forest entries", () => {
+  const p = projector();
+  const d: Doc = makeDoc(alternatingBlocks(10, 30), sumTree);
+  p.project(d);
+  p.project(d); // 0 changes -> 0 corrected parents re-derived
+  expect(p.forestRecomputes()).toBe(0);
+});
+
+test("identity: a plain text edit (no indent/turnInto) recomputes 0 forest entries — fast path, no parent recompute", () => {
+  const p = projector();
+  let d: Doc = makeDoc(alternatingBlocks(65, 30), sumTree); // 65 blocks, many chunks
+  p.project(d);
+  d = applyOp(d, spliceAt(d, 900, 0, [text(pid("ins", 0), "X")])); // pure text insert
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d))); // still correct...
+  expect(p.forestRecomputes()).toBe(0); // ...and the forest layer did ZERO resolveParent work
+});
+
+test("identity: an addMark/removeMark edit (not parent/blockType) recomputes 0 forest entries", () => {
+  const p = projector();
+  let d: Doc = makeDoc(alternatingBlocks(65, 30), sumTree);
+  p.project(d);
+  d = applyOp(d, addMark(d, 10, 400, "bold", pid("m", 0), true));
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+  expect(p.forestRecomputes()).toBe(0); // bold isn't "parent"/"blockType" — no block's corrected parent can move
+});
+
+test("valve: a single non-cycle indent recomputes only the predicted set (target + its direct children), not the whole forest", () => {
+  const p = projector();
+  let d: Doc = makeDoc(alternatingBlocks(65, 30), sumTree); // 65 blocks
+  p.project(d);
+
+  const markerIds = [...d.store.runs()].filter(isLiveMarker).map((r) => r.id);
+  const target = markerIds[0]!, parent = markerIds[1]!;
+  d = applyOp(d, indent(d, target, parent, pid("m", 0)));
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+  // Bounded: the target itself + (at most) its direct children — nowhere near all 65.
+  expect(p.forestRecomputes()).toBeGreaterThan(0);
+  expect(p.forestRecomputes()).toBeLessThan(65);
+});
+
+test("valve: a cycle-forming indent falls back to a full rebuild (forestRecomputes == block count) and still matches fresh project", () => {
+  const p = projector();
+  let d: Doc = makeDoc(alternatingBlocks(12, 30), sumTree);
+  p.project(d);
+
+  const markerIds = [...d.store.runs()].filter(isLiveMarker).map((r) => r.id);
+  const A = markerIds[0]!, B = markerIds[markerIds.length - 1]!;
+  d = applyOp(d, indent(d, A, B, pid("m", 0))); // A -> B
+  p.project(d);
+  d = applyOp(d, indent(d, B, A, pid("m", 1))); // B -> A: closes the cycle
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+  expect(p.forestRecomputes()).toBe(markerIds.length); // fallback recomputed every block, not just the predicted set
+});
+
+// ── Cycle-BREAK regression (the incremental valve's blind spot) ───────────────
+//
+// The valve above only ever checks whether resolving the PREDICTED set (the
+// changed/new blocks + their direct raw children) itself resolves with reason
+// "cycle" — that catches cycle FORMATION. But when an op instead BREAKS an
+// existing cycle (redirects a cycle member's raw parent so the loop opens), no
+// block in that pass's predicted set resolves via "cycle" anymore (the cycle is
+// gone), so the valve takes the local-patch path. Any block that sat OUTSIDE the
+// predicted set but was cycle-promoted to root on a PRIOR pass (e.g. because its
+// ancestor chain passed through the cyclic pair, per ADR 005/corrections.ts) keeps
+// its stale cached corrected-parent (root) forever — it never gets a chance to
+// re-attach, even though fresh `project` would nest it correctly again. Silent,
+// permanent divergence from the pure oracle.
+//
+// Trigger: three blocks with valid containment — A (list-item), B (list), W
+// (list-item). indent(W->B), indent(B->A), indent(A->B) forms a cycle between A
+// and B; W's ancestor chain (W->B->A->B...) passes through it, so ALL THREE get
+// cycle-promoted to root on that pass. Then indent(A->root) breaks the cycle: A
+// and B resolve cleanly again, but W is never revisited by the valve's predicted
+// set (W's raw parent is B, not A — the block whose raw info actually changed).
+test("regression: an indent that BREAKS an existing cycle must full-rebuild — a block outside the predicted set can't be left stranded at a stale root", () => {
+  const p = projector();
+  const A = pid("blk", 0), B = pid("blk", 1), W = pid("blk", 2);
+  let d: Doc = makeDoc(
+    [
+      marker(A, "list-item"),
+      text(pid("t", 0), "aaaa"),
+      marker(B, "list"),
+      text(pid("t", 10), "bbbb"),
+      marker(W, "list-item"),
+      text(pid("t", 20), "wwww"),
+    ],
+    sumTree,
+  );
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+
+  d = applyOp(d, indent(d, W, B, pid("m", 0))); // W -> B (valid: list contains list-item)
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+
+  d = applyOp(d, indent(d, B, A, pid("m", 1))); // B -> A (valid: list-item contains list)
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+
+  d = applyOp(d, indent(d, A, B, pid("m", 2))); // A -> B: forms the cycle A<->B; W's chain passes through it
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+
+  d = applyOp(d, indent(d, A, "root", pid("m", 3))); // A -> root: BREAKS the cycle
+  // Fresh `project`: root -> A -> B -> W (A no longer cyclic, B nests under A again,
+  // W nests under B again — none of them stay stranded at root).
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+  // The break can't be proven local (the shrinking set of formerly-cycle-promoted
+  // blocks is exactly the unbounded ripple the valve must guard against) — must
+  // force a full rebuild: every block re-derived, not just {A, B}.
+  expect(p.forestRecomputes()).toBe(3);
 });

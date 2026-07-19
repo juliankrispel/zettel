@@ -3,14 +3,19 @@ import {
   type ChunkId, type Doc, type PositionId, type Run,
 } from "@zettel/model";
 import type { InlineNode, ProjTree } from "./tree.js";
-import { IMPLICIT, key as blockKey, buildForest, mergeInline, type AssembledBlock, type RawBlock, type SegItem } from "./segment.js";
-import { createIncrementalMarkIndex, type IncrementalMarkIndex, type MarkIndex } from "./mark-index.js";
+import {
+  IMPLICIT, key as blockKey, buildForestFromCorrectedParents, mergeInline,
+  type AssembledBlock, type RawBlock, type SegItem,
+} from "./segment.js";
+import { resolveParentDetailed } from "./corrections.js";
+import { createPositionIndexedMarkIndex, foldAttrsAt, type PositionIndexedMarkIndex, type MarkIndex } from "./mark-index.js";
 import { project as projectPure } from "./project.js";
 
 export interface Projector {
   project(doc: Doc): ProjTree;
   recomputes(): number; // chunks recomputed on the last project() call
   blockRecomputes(): number; // blocks re-assembled on the last project() call (Task 10)
+  forestRecomputes(): number; // blocks whose corrected-parent was (re)computed on the last project() call (Task 7 — incremental forest assembly)
 }
 
 // A chunk's items, decomposed at its OWN local marker boundaries (Mechanism 3 —
@@ -47,7 +52,6 @@ const segmentChunkItems = (items: readonly SegItem[]): ChunkSegments => {
 
 interface CacheEntry {
   readonly version: number;
-  readonly runs: readonly Run[]; // kept so a future dirty pass can tighten `splicedFrom` (see commonPrefixLiveLength)
   readonly items: readonly SegItem[];
   readonly segments: ChunkSegments;
 }
@@ -77,58 +81,24 @@ const firstChunkIndexAfter = (chunks: readonly { readonly hi: number }[], s: num
 
 const chunkLiveLength = (runs: readonly Run[]): number => runs.reduce((n, r) => n + runLiveLength(r), 0);
 
-// Yield live positions' ids, in doc order, skipping tombstones — the atom
-// granularity a mark anchor actually resolves to (one id per character for text,
-// one id for marker/inline-object/island). Mirrors array-store.ts's
-// atomOrTextIdAt/positionIdAt id derivation (startId.counter + i for text runs).
-function* liveIdsOf(runs: readonly Run[]): Generator<PositionId> {
-  for (const r of runs) {
-    if (r.deleted) continue;
-    if (r.kind === "text") {
-      for (let i = 0; i < r.text.length; i++) yield { agent: r.startId.agent, counter: r.startId.counter + i };
-    } else {
-      yield r.id;
-    }
-  }
-}
-
-// How many LIVE positions, counted from the start of this chunk, are IDENTICAL
-// (same PositionId, in order) between `oldRuns` and `newRuns`. Used to TIGHTEN
-// `splicedFrom` beyond a dirty chunk's coarse `lo`: a chunk can be up to
-// LEAF_TARGET positions wide (or, for arrayStore, the WHOLE doc), so the true
-// edit can land anywhere inside it — `lo` alone is a correct but often very loose
-// lower bound. Position ids are never reused (fresh from an allocator), so a
-// longest-common-prefix walk can't overshoot past the true edit point by
-// coincidental collision — the first index where the ids differ IS the edit's
-// start. Early-exits at the first mismatch: O(edit's own depth into the chunk),
-// not O(chunk size). Purely a PERFORMANCE tightening — `chunk.lo` alone (used
-// when there's no cached `runs` to diff against, e.g. a brand-new chunk id) is
-// already a correct, if coarser, bound; see mark-index.ts's `sync` for why any
-// safe lower bound is sufficient for correctness.
-const commonPrefixLiveLength = (oldRuns: readonly Run[], newRuns: readonly Run[]): number => {
-  const a = liveIdsOf(oldRuns);
-  const b = liveIdsOf(newRuns);
-  let p = 0;
-  for (;;) {
-    const na = a.next();
-    const nb = b.next();
-    if (na.done || nb.done) return p;
-    if (!pidEquals(na.value, nb.value)) return p;
-    p++;
-  }
-};
-
-// Rebuild one chunk's SegItem[] from its runs, resolving attrs via the mark index
-// (attrsAt(offset) is defined to equal attributesAt(doc, offset) exactly — Task 5's
-// contract) rather than re-walking doc.markOps per character. Mirrors segment.ts's
+// Rebuild one chunk's SegItem[] from its runs, resolving attrs via the mark index.
+// Task 8: `idx.overlap(chunkLo, chunkHi)` is called ONCE for the whole chunk — not
+// per character — gathering the (small, bounded) set of marks whose resolved span
+// actually overlaps this chunk; every character/marker/inline-object/island offset
+// in the chunk then folds THAT list locally via `foldAttrsAt` instead of
+// re-querying the index per offset. That single per-chunk `overlap()` call is the
+// O(log marks + overlap) win — folding `foldAttrsAt(overlapping, offset)` is
+// defined to equal `attributesAt(doc, offset)` exactly (Task 5's contract,
+// preserved by `overlap`'s doc.markOps-order guarantee). Mirrors segment.ts's
 // per-run item shape so the output slots into assembleForest unchanged.
-const buildChunkItems = (runs: readonly Run[], chunkLo: number, idx: MarkIndex): SegItem[] => {
+const buildChunkItems = (runs: readonly Run[], chunkLo: number, chunkHi: number, idx: MarkIndex): SegItem[] => {
   const items: SegItem[] = [];
+  const overlapping = idx.overlap(chunkLo, chunkHi);
   let offset = chunkLo;
   for (const r of runs) {
     if (r.deleted) continue; // tombstone: invisible to projection, no offset advance
     if (r.kind === "marker") {
-      const attrs = idx.attrsAt(offset);
+      const attrs = foldAttrsAt(overlapping, offset);
       const blockType = typeof attrs["blockType"] === "string" ? (attrs["blockType"] as string) : r.markerType;
       const parentAttr = attrs["parent"];
       const parent = parentAttr === "root" ? undefined : (parentAttr as PositionId | undefined) ?? r.parent;
@@ -157,11 +127,38 @@ const buildChunkItems = (runs: readonly Run[], chunkLo: number, idx: MarkIndex):
     // text: one inline item per character (pre-seam-merge; assembleForest coalesces).
     for (let i = 0; i < r.text.length; i++) {
       const ch = r.text[i]!;
-      const attrs = idx.attrsAt(offset++);
+      const attrs = foldAttrsAt(overlapping, offset++);
       items.push({ kind: "inline", node: { kind: "text", text: ch, attrs } });
     }
   }
   return items;
+};
+
+// PositionId-or-undefined equality — `undefined` means "root", so it's compared
+// directly rather than routed through `pidEquals` (which expects two real ids).
+const parentIdEquals = (a: PositionId | undefined, b: PositionId | undefined): boolean =>
+  a === undefined || b === undefined ? a === b : pidEquals(a, b);
+
+// The pre-Task-7 behavior, still needed as the sound fallback whenever the
+// incremental valve (below) can't prove a bounded recompute is safe: resolve every
+// block's corrected parent fresh, and build the tree from that map — bit-identical
+// to `buildForest(assembled)`, but also hands back the corrected-parent map so the
+// caller can re-seed its cache instead of throwing that work away.
+// `anyCycle`: true iff ANY block resolved with reason === "cycle" this pass —
+// the projector's cache of that fact (`hadCycle`, see below) can only be
+// refreshed on a pass that actually computes `reason` for every block, which a
+// full recompute does for free while it's already walking `assembled`.
+const fullRecompute = (
+  assembled: readonly AssembledBlock[], byId: ReadonlyMap<string, RawBlock>,
+): { readonly tree: ProjTree; readonly correctedParent: Map<string, PositionId | undefined>; readonly anyCycle: boolean } => {
+  const correctedParent = new Map<string, PositionId | undefined>();
+  let anyCycle = false;
+  for (const b of assembled) {
+    const { parent, reason } = resolveParentDetailed({ id: b.id, blockType: b.blockType, parent: b.parent }, byId);
+    correctedParent.set(blockKey(b.id), parent);
+    if (reason === "cycle") anyCycle = true;
+  }
+  return { tree: buildForestFromCorrectedParents(assembled, correctedParent), correctedParent, anyCycle };
 };
 
 // projector(): a stateful, per-chunk-memoized wrapper around `project` that is
@@ -180,9 +177,39 @@ export const projector = (): Projector => {
   let cache = new Map<ChunkId, CacheEntry>(); // chunk id -> {version, items}; version doubles as "prevChunkVersion"
   let blockCache = new Map<string, BlockCacheEntry>(); // block key -> seam-merged inline (Task 10)
   let prevMarkOpCount = 0;
-  let markIndex: IncrementalMarkIndex | null = null; // built on the first call, synced thereafter (Task 9)
+  let markIndex: PositionIndexedMarkIndex | null = null; // built on the first call, added to thereafter (Task 8)
   let lastRecomputes = 0;
   let lastBlockRecomputes = 0;
+
+  // Task 7 — incremental forest assembly. `blockRawCache` mirrors each block's raw
+  // (uncorrected) {blockType, parent} as of the last pass; `correctedParentCache` is
+  // `resolveParent`'s output per block, also as of the last pass. Both are keyed by
+  // `blockKey(block.id)` and always kept in sync (same keyset) EXCEPT mid-recompute
+  // below. See the fast-path/valve/fallback decision in `project()`'s final pass.
+  let blockRawCache = new Map<string, RawBlock>();
+  let correctedParentCache = new Map<string, PositionId | undefined>();
+  let lastForestRecomputes = 0;
+
+  // True iff the MOST RECENTLY COMPUTED forest (fast path reuses the previous
+  // one verbatim, so it carries the value forward unchanged) contained any block
+  // whose corrected parent was cycle-promoted (reason === "cycle"). The valve's
+  // formation check (`cycleDetected` below) only catches a cycle being CREATED
+  // this pass — it says nothing about a cycle BREAKING. When an op instead
+  // redirects a cycle member's raw parent so the loop opens, no block in THIS
+  // pass's predicted set resolves via "cycle" anymore (the cycle is gone), so
+  // `cycleDetected` stays false — but any block that sat OUTSIDE the predicted set
+  // and was cycle-promoted to root on a PRIOR pass (its ancestor chain merely
+  // passed through the cyclic pair — ADR 005) is never revisited, and keeps its
+  // stale cached corrected-parent forever. Per the same "not provably bounded"
+  // argument as cycle formation, the shrinking set of formerly-promoted blocks is
+  // exactly the unbounded ripple the valve must guard against — so whenever the
+  // previous forest had a cycle AND this pass moves any raw parent pointer, force
+  // a full rebuild rather than trust the local patch. Only updated on passes that
+  // actually compute `reason` for every block (full rebuilds) — a blockType-only
+  // valve patch or the fast path can't change any parent chain, so they can't
+  // change cycle status either, and leaving it sticky avoids paying for an extra
+  // O(blocks) scan on those paths.
+  let hadCycle = false;
 
   const project = (doc: Doc): ProjTree => {
     // Pass 1: materialize chunk list with live-offset bounds [lo, hi) — needed both
@@ -224,31 +251,19 @@ export const projector = (): Projector => {
       }
     }
 
-    // Advance the mark index: the first call builds it fresh from `doc` (nothing to
-    // sync from yet); every later call syncs it via mark-append + a splice
-    // re-resolve boundary. `splicedFrom` is a SAFE LOWER BOUND on where this call's
-    // edit(s) began: chunk.lo of the FIRST splice-dirty chunk (in doc order) is
-    // always safe (every chunk before it is, by definition, unchanged — same
-    // version — so its cumulative live length is identical in the old and new
-    // doc), TIGHTENED by commonPrefixLiveLength when we still have that chunk's
-    // previous `runs` to diff against (the common case — chunk ids are stable
-    // ~85% of keystrokes). createIncrementalMarkIndex's sync re-resolves (not
-    // arithmetic-shifts) every cached boundary >= this bound and leaves everything
-    // below it untouched — see mark-index.ts's header comment for why any safe
-    // lower bound (tight or not) is sufficient for CORRECTNESS; tightening it here
-    // is purely a performance win (fewer boundaries re-resolved per keystroke).
+    // Advance the mark index (Task 8): the first call builds it fresh from `doc`
+    // (nothing to add from yet); every later call just indexes the new tail of
+    // `doc.markOps`. Unlike the M2 incremental index this replaces, splices need
+    // NO re-resolve step at all — marks are ordered by startId/endId DOCUMENT
+    // ORDER, which is stable under a splice (an insert only adds ids, never
+    // reorders existing ones — see mark-index.ts's header comment), so nothing
+    // cached here can go stale when only `runs` change. `addOps` is still called
+    // every pass (with `newOps` possibly empty) purely to hand the index the
+    // current `doc` for future `attrsAt`/`overlap` resolution.
     if (markIndex === null) {
-      markIndex = createIncrementalMarkIndex(doc);
+      markIndex = createPositionIndexedMarkIndex(doc);
     } else {
-      let splicedFrom: number | null = null;
-      for (const c of chunks) {
-        if (spliceDirty.has(c.id)) {
-          const prevEntry = cache.get(c.id);
-          splicedFrom = prevEntry ? c.lo + commonPrefixLiveLength(prevEntry.runs, c.runs) : c.lo;
-          break;
-        }
-      }
-      markIndex.sync(doc, { newOps, splicedFrom });
+      markIndex.addOps(doc, newOps);
     }
     const idx: MarkIndex = markIndex;
 
@@ -259,8 +274,8 @@ export const projector = (): Projector => {
     for (const c of chunks) {
       const isDirty = dirty.has(c.id);
       if (isDirty) {
-        const items = buildChunkItems(c.runs, c.lo, idx);
-        nextCache.set(c.id, { version: c.version, runs: c.runs, items, segments: segmentChunkItems(items) });
+        const items = buildChunkItems(c.runs, c.lo, c.hi, idx);
+        nextCache.set(c.id, { version: c.version, items, segments: segmentChunkItems(items) });
         recomputeCount++;
       } else {
         nextCache.set(c.id, cache.get(c.id)!);
@@ -348,8 +363,122 @@ export const projector = (): Projector => {
     blockCache = nextBlockCache; // evicts any block key absent from this pass
     lastBlockRecomputes = blockRecomputeCount;
 
-    return buildForest(assembled);
+    // Pass 4 (Task 7 — incremental forest assembly): `buildForest` recomputes
+    // `resolveParent` for EVERY block and rebuilds the whole tree every call — the
+    // remaining O(blocks) cost Mechanism 3 (Pass 3, above) didn't address, since a
+    // block's INLINE going dirty says nothing about whether its CORRECTED PARENT
+    // needs re-deriving. Cache blockId -> {raw, correctedParent} across calls (the
+    // closure vars above) and skip the recompute whenever nothing that could move a
+    // corrected parent happened.
+    const byId = new Map<string, RawBlock>(
+      assembled.map((b) => [blockKey(b.id), { id: b.id, blockType: b.blockType, parent: b.parent }]),
+    );
+
+    // A block's raw (uncorrected) {blockType, parent} can only differ from last pass
+    // if ITS OWN chunk was rebuilt this call with a different value than cached
+    // (clean chunks reuse byte-identical cached SegItems, so their blocks' raw info
+    // is provably unchanged) — a brand-new block (no prior cache entry) counts too.
+    // `removed` catches the dual case: a marker present last pass but tombstoned
+    // this call, which can ORPHAN whatever referenced it as parent (ADR 005) even
+    // though no indent/turnInto op was involved at all — bounding exactly which
+    // survivors that touches needs a reverse raw-parent index this cache doesn't
+    // keep, so it's routed straight to the full fallback below rather than guessed.
+    // `anyParentChanged`: true iff an EXISTING block's raw `parent` field itself
+    // differs from last pass (as opposed to only its `blockType`, or a brand-new
+    // block with no prior cache entry to compare against). This is the specific
+    // signal the cycle-break valve (below) keys on — a parent pointer moving is
+    // the only kind of change that can open (or close) a cycle; a blockType-only
+    // change can reparent local children via invalid-nesting but can never alter
+    // any ancestor chain.
+    const changedOrNewRoots = new Set<string>();
+    let anyParentChanged = false;
+    for (const [k, raw] of byId) {
+      const prev = blockRawCache.get(k);
+      if (!prev || prev.blockType !== raw.blockType || !parentIdEquals(prev.parent, raw.parent)) changedOrNewRoots.add(k);
+      if (prev && !parentIdEquals(prev.parent, raw.parent)) anyParentChanged = true;
+    }
+    let removed = false;
+    for (const k of blockRawCache.keys()) if (!byId.has(k)) { removed = true; break; }
+
+    let tree: ProjTree;
+    let forestRecomputeCount: number;
+
+    if (changedOrNewRoots.size === 0 && !removed) {
+      // Fast path: nothing that could move a corrected parent happened (plain
+      // text/mark edits never touch a block's blockType/parent) — reuse the cached
+      // corrected-parent map verbatim. NO resolveParent call this pass.
+      tree = buildForestFromCorrectedParents(assembled, correctedParentCache);
+      forestRecomputeCount = 0;
+    } else if (removed) {
+      const full = fullRecompute(assembled, byId);
+      tree = full.tree;
+      correctedParentCache = full.correctedParent;
+      forestRecomputeCount = assembled.length;
+      hadCycle = full.anyCycle;
+    } else {
+      // Valve: some block's blockType/parent changed (indent/turnInto, or a brand
+      // new block). Predicted set = the changed/new blocks themselves + every block
+      // whose CURRENT raw parent is one of them — containment validity depends on
+      // the parent's blockType, so a type change can reparent its direct children
+      // (design spec Piece 3). Recompute resolveParent for exactly that set.
+      const predicted = new Set(changedOrNewRoots);
+      for (const [k, raw] of byId) if (raw.parent && changedOrNewRoots.has(blockKey(raw.parent))) predicted.add(k);
+
+      let cycleDetected = false;
+      const patched = new Map<string, PositionId | undefined>();
+      for (const k of predicted) {
+        const raw = byId.get(k)!;
+        const { parent, reason } = resolveParentDetailed(raw, byId);
+        patched.set(k, parent);
+        if (reason === "cycle") cycleDetected = true;
+      }
+
+      // Force a full rebuild either when THIS pass just formed a cycle
+      // (`cycleDetected`), or when the PREVIOUS forest had one and this pass moved
+      // a raw parent pointer (`hadCycle && anyParentChanged`) — the latter is the
+      // cycle-BREAK case: redirecting a cycle member's parent so the loop opens
+      // makes every block in `predicted` resolve cleanly again (no "cycle" reason
+      // this pass), but a block OUTSIDE `predicted` that was cycle-promoted to
+      // root last pass (its ancestor chain merely passed through the cyclic pair)
+      // is never revisited by the local patch below and would keep its stale
+      // cached corrected-parent forever.
+      if (cycleDetected || (hadCycle && anyParentChanged)) {
+        // Per ADR 005 + design spec Finding 3: a cycle's root-promotion (or its
+        // reversal) ripples to EVERY block whose ancestor chain passes through the
+        // cyclic pair, however far from the predicted set that block sits (walking
+        // up from it re-enters the same cycle and re-triggers the "revisit" check)
+        // — not provably bounded, so verify by falling back to a full rebuild
+        // rather than trust the local patch. Correctness first.
+        const full = fullRecompute(assembled, byId);
+        tree = full.tree;
+        correctedParentCache = full.correctedParent;
+        forestRecomputeCount = assembled.length;
+        hadCycle = full.anyCycle;
+      } else {
+        // orphaned-parent and invalid-nesting (the only other two reasons) are both
+        // provably local: neither reads nor changes any OTHER block's raw info, and
+        // `resolveParent` only ever consults raw blockType/parent fields — never a
+        // corrected value — so nothing outside `predicted` can have moved. Patch
+        // just those entries onto the cached map. Safe w.r.t. `hadCycle` too: no
+        // raw parent pointer moved outside what `predicted` already accounts for
+        // (either `anyParentChanged` is false, or `hadCycle` was already false —
+        // either way no cycle could have opened or closed anywhere else), so
+        // `hadCycle` is left exactly as it was.
+        const nextCorrectedParent = new Map(correctedParentCache);
+        for (const [k, v] of patched) nextCorrectedParent.set(k, v);
+        tree = buildForestFromCorrectedParents(assembled, nextCorrectedParent);
+        correctedParentCache = nextCorrectedParent;
+        forestRecomputeCount = predicted.size;
+      }
+    }
+    blockRawCache = byId;
+    lastForestRecomputes = forestRecomputeCount;
+
+    return tree;
   };
 
-  return Object.freeze({ project, recomputes: () => lastRecomputes, blockRecomputes: () => lastBlockRecomputes });
+  return Object.freeze({
+    project, recomputes: () => lastRecomputes, blockRecomputes: () => lastBlockRecomputes,
+    forestRecomputes: () => lastForestRecomputes,
+  });
 };

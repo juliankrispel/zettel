@@ -1,40 +1,45 @@
-// M2 projection benchmark — DIAGNOSTIC / PROFILING ONLY (not an optimization).
+// End-to-end keystroke benchmark — DIAGNOSTIC / MEASUREMENT ONLY (not an optimization).
 //
-// Measures per-keystroke `projector().project(doc)` latency on a SumTree-backed
-// doc at realistic scale (N = 100_000 and 1_000_000 live positions), with a
-// per-phase breakdown of where the time goes: the mark index (Task 9: an
-// incremental sync, not a rebuild), the delta-driven dirty-detection pass
-// (splice-dirty version diff + mark-dirty new-op overlap), dirty-chunk SegItem
-// rebuild, and assembleForest.
+// Measures the WHOLE keystroke — `applyOp` (the edit: applySplice / markOps append /
+// replaceRun) FOLLOWED BY `projector().project(doc)` (re-projection) — as a single
+// unit, on a SumTree-backed doc at realistic scale (N = 100_000 and 1_000_000 live
+// positions). This is the milestone's real question: not "is projection incremental"
+// (M2 answered that) but "is the whole keystroke — edit + re-project — under budget
+// now that (a) `applySplice` is path-copy O(log n + change) instead of rebuild-first
+// O(n), and (b) the store's dirty set is bounded so front edits / leaf splits no
+// longer cascade the whole doc dirty."
 //
-// The phase breakdown is measured by a SEPARATE, hand-instrumented copy of the
-// projector algorithm (`profiledProjector` below) rather than by touching
-// packages/projection/src/projector.ts — production code is untouched. The
-// duplicate is a faithful line-for-line mirror of projector.ts's project() (same
-// imports: createIncrementalMarkIndex, resolveAnchor, assembleForest, the same
-// delta-dirty logic and buildChunkItems body — kept in sync as of Task 9's
-// incremental-mark-index rewrite, which replaced the old per-call buildMarkIndex
-// rebuild with a stateful index synced via mark-append + a splice re-resolve),
-// just wrapped with performance.now() calls per phase. Two independent passes are
-// run over the SAME op sequence: an UNINSTRUMENTED pass with the real
-// `projector()` (clean p50/p95/p99 numbers, no instrumentation overhead) and an
-// instrumented pass with `profiledProjector()` (the phase breakdown). Both start
-// from the same base doc and replay the identical Op[] (ops are pure functions of
-// doc content), so the two passes see bit-identical doc evolutions.
+// What it records, per N-scale:
+//   1. End-to-end per-keystroke latency (applyOp + project), p50/p95/p99, PLUS the
+//      edit-phase / project-phase split (each timed independently, same op).
+//   2. The `recomputes()` histogram (chunks the projector rebuilt) — the locality
+//      evidence: how many keystrokes touch ≤3 chunks.
+//   3. [Finding 6] Allocation + GC alongside latency: net heap growth per edit over
+//      GC-bracketed windows (transient garbage + retained sharing), and total GC
+//      pause time observed during the clean latency pass (`PerformanceObserver`).
+//      Path-copy shifts cost to GC; a mean-latency number alone hides it.
+//   4. Named tails, broken out not averaged away: front-of-doc edits (the ADR 009
+//      cascade the store now bounds) and wide mark toggles (inherent O(range)).
 //
-// Run: `pnpm bench:projection` (node --expose-gc --max-old-space-size, see
-// package.json — 1M needs headroom: doc + markOps + two independent doc
-// timelines (real-projector pass, profiled pass) + per-chunk memo caches).
+// Plus two standalone benches:
+//   - Island doc (a table island edited one cell at a time): p50/p99. The outer-store
+//     collapse is FIXED (replaceRun keeps the outer sumTree — see ops.ts); per-cell
+//     wholesale reprojection is still deferred.
+//   - Cheap history: retain N intermediate store versions of a 100k doc, measure the
+//     retained memory (expect O(N log n), not O(N·n) — structural sharing), then
+//     project/materialize a SAMPLE of the OLD versions and assert they still match
+//     their capture-time snapshot (immutability: sharing didn't corrupt them).
+//
+// Run: `pnpm bench:projection` (node --expose-gc --max-old-space-size, see package.json).
 
 import {
-  sumTree, arrayStore, pid, text, marker, addMark, removeMark, turnInto, spliceAt, applyOp, resolveAnchor,
-  liveLength as runLiveLength, tableIsland, cellKey,
-  type Run, type Doc, type Op, type PositionId, type ChunkId,
+  sumTree, arrayStore, pid, text, marker, addMark, removeMark, turnInto, spliceAt, applyOp,
+  tableIsland, cellKey, materialize,
+  type Run, type Doc, type Op, type PositionId,
 } from "@zettel/model";
-import { projector } from "@zettel/projection";
-import { createIncrementalMarkIndex, type IncrementalMarkIndex, type MarkIndex } from "@zettel/projection/src/mark-index.js";
-import { IMPLICIT, key as blockKey, buildForest, mergeInline, type AssembledBlock, type RawBlock, type SegItem } from "@zettel/projection/src/segment.js";
-import type { InlineNode } from "@zettel/projection/src/tree.js";
+import { projector, project } from "@zettel/projection";
+import { stableStringify } from "../conformance.js";
+import { PerformanceObserver } from "node:perf_hooks";
 
 // ── deterministic PRNG (mulberry32) — same generator as store-bench.ts ───────
 const mulberry32 = (seed: number): (() => number) => {
@@ -48,6 +53,13 @@ const mulberry32 = (seed: number): (() => number) => {
 };
 
 let sink = 0; // prevent dead-code elimination of measured results
+
+// ── memory / GC helpers ──────────────────────────────────────────────────────
+const gcAvailable = typeof globalThis.gc === "function";
+const gcNow = (): void => { if (gcAvailable) globalThis.gc!(); };
+const heapUsed = (): number => process.memoryUsage().heapUsed;
+const mib = (bytes: number): string => `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+const kib = (bytes: number): string => `${(bytes / 1024).toFixed(2)} KiB`;
 
 // ── fixture builder: N live positions, realistic mark density ────────────────
 // A block "paragraph" marker every ~100 positions (real Run, part of doc.store —
@@ -79,7 +91,7 @@ const buildBaseRuns = (n: number): { runs: Run[]; markerIds: PositionId[] } => {
 // positions per type so bold/italic/link spans straddle each other's
 // boundaries — real documents have exactly this kind of layered, overlapping
 // mark coverage (bold-inside-a-link, italic-inside-bold, etc), which is what
-// makes MarkIndex.overlap()'s per-chunk filter over doc.markOps expensive.
+// makes the mark index's per-chunk overlap() query nontrivial.
 const MARK_TYPES = ["bold", "italic", "link"] as const;
 const MARK_SPAN = 60;
 const buildMarkOps = (baseDoc: Doc, n: number): Op[] => {
@@ -116,18 +128,17 @@ const pickLiveMarker = (d: Doc, markerIds: readonly PositionId[], rnd: () => num
 type OpKind = "insert" | "delete" | "toggleMark" | "turnInto";
 const KIND_LABELS: readonly OpKind[] = ["insert", "delete", "toggleMark", "turnInto"];
 
-// Occasional front-of-doc edit (insert@0 / delete@0) — the ADR 009 tail. SumTree's
-// rebuild-first `buildTree` matches leaves to the previous version POSITIONALLY, so
-// a front-insert shifts every leaf boundary and bumps EVERY chunk's version (measured:
-// insert@0 dirties 24/24 chunks). Real editing does this occasionally (Home + type,
-// backspace at the start of a doc) — not the common case, but not never. Kept a small
-// but nonzero fraction so its cost shows up honestly rather than being averaged away
-// by uniform-random offsets (which would put it at ~1-in-N and never surface).
+// Occasional front-of-doc edit (insert@0 / delete@0) — the ADR 009 tail that the M2
+// verdict measured as catastrophic (front-edit p99 = 86 s at 1M, because SumTree's
+// rebuild-first buildTree re-versioned every downstream chunk). This milestone's
+// bounded-dirty store is supposed to have killed that cascade; keeping a small but
+// nonzero fraction of front edits lets the recomputes histogram and the frontStats
+// breakdown below CONFIRM the fix honestly rather than averaging it away (uniform-
+// random offsets would put front edits at ~1-in-N and never surface them).
 const FRONT_EDIT_PROB = 0.02;
 // Occasional wide-range mark toggle (e.g. "select 5000 chars, bold") — legitimately
 // O(range): it dirties every chunk it overlaps, which is the CORRECT cost for an edit
-// touching that many positions (see docs/m2-incremental-redesign.md, "What stays
-// O(range) — and that's correct"). Reported separately below, not hidden in p50/p95.
+// touching that many positions. Reported separately below, not hidden in p50/p95.
 const WIDE_TOGGLE_PROB = 0.03;
 
 interface Keystroke { readonly op: Op; readonly kind: OpKind; readonly front: boolean; readonly wide: boolean }
@@ -182,238 +193,6 @@ const genKeystroke = (
   return { op: spliceAt(d, off, 0, [text(pid(`fallback${i}`, 0), ch)]), kind: "insert", front: false, wide: false };
 };
 
-// ── phase-instrumented projector (bench-only duplicate of projector.ts) ─────
-const chunkLiveLength = (runs: readonly Run[]): number => runs.reduce((n, r) => n + runLiveLength(r), 0);
-
-// Mirrors projector.ts's buildChunkItems exactly (marker / inline-object /
-// island / text branches) so the "rebuild" phase timing reflects the real cost.
-const buildChunkItems = (runs: readonly Run[], chunkLo: number, idx: MarkIndex): SegItem[] => {
-  const items: SegItem[] = [];
-  let offset = chunkLo;
-  for (const r of runs) {
-    if (r.deleted) continue;
-    if (r.kind === "marker") {
-      const attrs = idx.attrsAt(offset);
-      const blockType = typeof attrs["blockType"] === "string" ? (attrs["blockType"] as string) : r.markerType;
-      const parentAttr = attrs["parent"];
-      const parent = parentAttr === "root" ? undefined : (parentAttr as PositionId | undefined) ?? r.parent;
-      items.push({ kind: "marker", block: { id: r.id, blockType, parent } });
-      offset += 1;
-      continue;
-    }
-    if (r.kind === "inline-object") {
-      items.push({ kind: "inline", node: { kind: "inline-object", id: r.id, objectType: r.objectType, props: r.props } });
-      offset += 1;
-      continue;
-    }
-    if (r.kind === "island") {
-      // Not exercised by this bench's fixtures (no islands generated) — kept
-      // for fidelity with projector.ts's buildChunkItems, but real islands
-      // would need project()/segment.ts imports we deliberately skip here.
-      offset += 1;
-      continue;
-    }
-    for (let i = 0; i < r.text.length; i++) {
-      const ch = r.text[i]!;
-      const attrs = idx.attrsAt(offset++);
-      items.push({ kind: "inline", node: { kind: "text", text: ch, attrs } });
-    }
-  }
-  return items;
-};
-
-interface PhaseTimes {
-  readonly markIndexMs: number;
-  readonly dirtyDetectMs: number; // splice-dirty version diff + mark-dirty new-op resolve/overlap (replaces the old fingerprint pass)
-  readonly rebuildMs: number;
-  readonly assembleMs: number; // Task 10: block-incremental assembly (was: full assembleForest every call)
-  readonly totalMs: number;
-  readonly recomputes: number;
-  readonly blockRecomputes: number;
-}
-
-// Mirrors projector.ts's Task 10 per-chunk local block decomposition: `leading` is
-// this chunk's inline before its first local marker (continues whatever block was
-// open before this chunk); `pieces` is one entry per local marker, each starting a
-// new block.
-interface ChunkSegments {
-  readonly leading: readonly InlineNode[];
-  readonly pieces: readonly { readonly block: RawBlock; readonly inline: readonly InlineNode[] }[];
-}
-const segmentChunkItems = (items: readonly SegItem[]): ChunkSegments => {
-  const leading: InlineNode[] = [];
-  const pieces: { block: RawBlock; inline: InlineNode[] }[] = [];
-  let current: InlineNode[] | null = null;
-  for (const item of items) {
-    if (item.kind === "marker") {
-      const inline: InlineNode[] = [];
-      pieces.push({ block: item.block, inline });
-      current = inline;
-      continue;
-    }
-    (current ?? leading).push(item.node);
-  }
-  return { leading, pieces };
-};
-
-interface CacheEntry { readonly version: number; readonly items: readonly SegItem[]; readonly segments: ChunkSegments }
-interface BlockCacheEntry { readonly inline: readonly InlineNode[] }
-
-// Mirrors projector.ts's Task 8 review binary-search bound on mark-dirty overlap.
-const firstChunkIndexAfter = (chunks: readonly { readonly hi: number }[], s: number): number => {
-  let lo = 0, hi = chunks.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (chunks[mid]!.hi > s) hi = mid; else lo = mid + 1;
-  }
-  return lo;
-};
-
-// Mirrors projector.ts's Task 8 delta-driven dirtying (dirty = splice-dirty
-// version diff UNION mark-dirty new-op overlap, no per-chunk fingerprint) PLUS
-// Task 9's incremental mark index: the index is built ONCE (first call) and
-// `sync`ed thereafter — mark-append (resolve the new ops' anchors) + a splice
-// re-resolve bounded below by `splicedFrom` (the live-offset `lo` of the first
-// splice-dirty chunk) — instead of a full `buildMarkIndex` rebuild every call.
-// `markIndexMs` now times that sync, not a rebuild — PLUS Task 10's
-// block-incremental assembly: `assembleMs` now times re-assembling only DIRTY
-// blocks (concat + `mergeInline` seam-merge of their contributing chunks' cached
-// inline) and rebuilding the forest over the (cheap, O(blocks)) block list,
-// instead of a full `assembleForest` over every position in the document.
-const profiledProjector = (): { project(doc: Doc): PhaseTimes } => {
-  let cache = new Map<ChunkId, CacheEntry>();
-  let blockCache = new Map<string, BlockCacheEntry>();
-  let prevMarkOpCount = 0;
-  let markIndex: IncrementalMarkIndex | null = null;
-
-  const project = (doc: Doc): PhaseTimes => {
-    const td0 = performance.now();
-
-    const chunks: { id: ChunkId; runs: readonly Run[]; version: number; lo: number; hi: number }[] = [];
-    let lo = 0;
-    for (const chunk of doc.store.chunks()) {
-      const hi = lo + chunkLiveLength(chunk.runs);
-      chunks.push({ id: chunk.id, runs: chunk.runs, version: chunk.version, lo, hi });
-      lo = hi;
-    }
-
-    const spliceDirty = new Set<ChunkId>();
-    for (const c of chunks) {
-      const cached = cache.get(c.id);
-      if (!cached || cached.version !== c.version) spliceDirty.add(c.id);
-    }
-    const dirty = new Set<ChunkId>(spliceDirty);
-
-    const newOps = doc.markOps.slice(prevMarkOpCount);
-    for (const op of newOps) {
-      const s = resolveAnchor(doc, op.start);
-      const e = resolveAnchor(doc, op.end);
-      let i = firstChunkIndexAfter(chunks, s);
-      while (i < chunks.length && chunks[i]!.lo < e) {
-        dirty.add(chunks[i]!.id);
-        i++;
-      }
-    }
-    const dirtyDetectMs = performance.now() - td0;
-
-    const tm0 = performance.now();
-    if (markIndex === null) {
-      markIndex = createIncrementalMarkIndex(doc);
-    } else {
-      let splicedFrom: number | null = null;
-      for (const c of chunks) {
-        if (spliceDirty.has(c.id)) { splicedFrom = c.lo; break; }
-      }
-      markIndex.sync(doc, { newOps, splicedFrom });
-    }
-    const idx: MarkIndex = markIndex;
-    const markIndexMs = performance.now() - tm0;
-
-    const nextCache = new Map<ChunkId, CacheEntry>();
-    let recomputeCount = 0;
-    let rebuildMs = 0;
-
-    for (const c of chunks) {
-      const isDirty = dirty.has(c.id);
-      if (isDirty) {
-        const tr = performance.now();
-        const items = buildChunkItems(c.runs, c.lo, idx);
-        const segments = segmentChunkItems(items);
-        rebuildMs += performance.now() - tr;
-        nextCache.set(c.id, { version: c.version, items, segments });
-        recomputeCount++;
-      } else {
-        nextCache.set(c.id, cache.get(c.id)!);
-      }
-    }
-
-    cache = nextCache;
-    prevMarkOpCount = doc.markOps.length;
-
-    const ta = performance.now();
-    interface BlockAgg { readonly key: string; readonly block: RawBlock; readonly parts: (readonly InlineNode[])[]; dirty: boolean }
-    const blocksOrder: BlockAgg[] = [];
-    let curBlock: BlockAgg | null = null;
-    const openImplicit = (): BlockAgg => {
-      if (curBlock) return curBlock;
-      const agg: BlockAgg = { key: blockKey(IMPLICIT), block: { id: IMPLICIT, blockType: "paragraph", parent: undefined }, parts: [], dirty: false };
-      blocksOrder.push(agg);
-      curBlock = agg;
-      return agg;
-    };
-    for (const c of chunks) {
-      const entry = cache.get(c.id)!;
-      const isChunkDirty = dirty.has(c.id);
-      if (entry.segments.leading.length > 0) {
-        const agg = openImplicit();
-        agg.parts.push(entry.segments.leading);
-        if (isChunkDirty) agg.dirty = true;
-      } else if (isChunkDirty && curBlock) {
-        curBlock.dirty = true;
-      }
-      for (const piece of entry.segments.pieces) {
-        const agg: BlockAgg = { key: blockKey(piece.block.id), block: piece.block, parts: [piece.inline], dirty: isChunkDirty };
-        blocksOrder.push(agg);
-        curBlock = agg;
-      }
-    }
-    if (blocksOrder.length === 0) {
-      blocksOrder.push({ key: blockKey(IMPLICIT), block: { id: IMPLICIT, blockType: "paragraph", parent: undefined }, parts: [], dirty: true });
-    }
-
-    const nextBlockCache = new Map<string, BlockCacheEntry>();
-    let blockRecomputeCount = 0;
-    const assembled: AssembledBlock[] = blocksOrder.map((agg) => {
-      if (!agg.dirty) {
-        const cached = blockCache.get(agg.key);
-        if (cached) {
-          nextBlockCache.set(agg.key, cached);
-          return { id: agg.block.id, blockType: agg.block.blockType, parent: agg.block.parent, inline: cached.inline };
-        }
-      }
-      blockRecomputeCount++;
-      const flat: InlineNode[] = ([] as InlineNode[]).concat(...agg.parts);
-      const inline = mergeInline(flat);
-      nextBlockCache.set(agg.key, { inline });
-      return { id: agg.block.id, blockType: agg.block.blockType, parent: agg.block.parent, inline };
-    });
-    blockCache = nextBlockCache;
-
-    const tree = buildForest(assembled);
-    const assembleMs = performance.now() - ta;
-    sink += tree.children.length; // observe result, avoid DCE
-
-    return {
-      markIndexMs, dirtyDetectMs, rebuildMs, assembleMs,
-      totalMs: markIndexMs + dirtyDetectMs + rebuildMs + assembleMs,
-      recomputes: recomputeCount,
-      blockRecomputes: blockRecomputeCount,
-    };
-  };
-
-  return { project };
-};
-
 // ── stats helpers ─────────────────────────────────────────────────────────────
 const percentile = (sorted: readonly number[], p: number): number => {
   if (sorted.length === 0) return NaN;
@@ -421,12 +200,19 @@ const percentile = (sorted: readonly number[], p: number): number => {
   return sorted[idx]!;
 };
 const mean = (xs: readonly number[]): number => xs.length === 0 ? NaN : xs.reduce((a, b) => a + b, 0) / xs.length;
+const median = (xs: readonly number[]): number => percentile([...xs].sort((a, b) => a - b), 50);
 const msFmt = (ms: number): string => Number.isNaN(ms) ? "n/a" : `${ms.toFixed(4)} ms`;
 const pctFmt = (frac: number): string => `${(frac * 100).toFixed(1)}%`;
 
+interface Percentiles { readonly p50: number; readonly p95: number; readonly p99: number; readonly mean: number; readonly max: number }
+const percentiles = (times: readonly number[]): Percentiles => {
+  const sorted = [...times].sort((a, b) => a - b);
+  return { p50: percentile(sorted, 50), p95: percentile(sorted, 95), p99: percentile(sorted, 99), mean: mean(sorted), max: sorted[sorted.length - 1] ?? NaN };
+};
+
 // A named subset of keystrokes (e.g. "front-of-doc edits", "wide mark toggles") with
 // its own latency/recompute stats, broken out so a tail isn't averaged away or hidden
-// inside the overall p50/p95/p99 — see docs/m2-incremental-redesign.md.
+// inside the overall p50/p95/p99.
 interface CategoryStats {
   readonly count: number;
   readonly meanMs: number;
@@ -447,16 +233,17 @@ interface RunResult {
   readonly iters: number;
   readonly chunkCount: number;
   readonly markOpsCount: number;
-  readonly p50: number;
-  readonly p95: number;
-  readonly p99: number;
-  readonly mean: number;
+  readonly total: Percentiles; // applyOp + project (the whole keystroke)
+  readonly edit: Percentiles;  // applyOp alone (the edit)
+  readonly proj: Percentiles;  // project alone (re-projection)
   readonly recomputeHist: Map<number, number>;
-  readonly phaseMeans: { markIndex: number; dirtyDetect: number; rebuild: number; assemble: number; total: number };
   readonly kindCounts: Map<OpKind, number>;
-  readonly frontStats: CategoryStats; // ADR 009 tail: insert@0/delete@0
+  readonly frontStats: CategoryStats;    // ADR 009 tail: insert@0/delete@0 — now bounded?
   readonly nonFrontStats: CategoryStats;
   readonly wideToggleStats: CategoryStats; // inherent O(range) tail
+  readonly allocPerEditBytes: number;    // median net heap growth per edit over GC-bracketed windows
+  readonly gcTotalMs: number;            // total GC pause time during the clean latency pass
+  readonly gcCount: number;
 }
 
 const runAtScale = (n: number, iters: number, seed: number): RunResult => {
@@ -472,6 +259,9 @@ const runAtScale = (n: number, iters: number, seed: number): RunResult => {
   const markOpsCount = docWithMarks.markOps.length;
   process.stderr.write(`[N=${n}] chunks=${chunkCount}  markOps=${markOpsCount}\n`);
 
+  // Plan pass (untimed): pre-generate the Op[] against an evolving planDoc — ops
+  // are pure functions of doc content, so replaying them from the same base doc
+  // reproduces the identical doc evolution in every timed pass below.
   process.stderr.write(`[N=${n}] generating ${iters} keystroke ops (front-edit p=${FRONT_EDIT_PROB}, wide-toggle p=${WIDE_TOGGLE_PROB})…\n`);
   const rnd = mulberry32(seed ^ n);
   const kindCounts = new Map<OpKind, number>();
@@ -488,69 +278,93 @@ const runAtScale = (n: number, iters: number, seed: number): RunResult => {
     planDoc = applyOp(planDoc, op);
   }
 
-  // Pass A: real projector() — clean, uninstrumented p50/p95/p99.
-  process.stderr.write(`[N=${n}] pass A: real projector() timing…\n`);
+  // Latency pass: time applyOp (edit) and project (project) INDEPENDENTLY, same op.
+  // No manual gc() here — automatic GC is honest keystroke cost and is observed
+  // (not suppressed) via PerformanceObserver.
+  process.stderr.write(`[N=${n}] latency pass: applyOp + project per keystroke…\n`);
+  let gcTotalMs = 0, gcCount = 0;
+  const obs = new PerformanceObserver((list) => {
+    for (const e of list.getEntries()) { gcTotalMs += e.duration; gcCount++; }
+  });
+  obs.observe({ entryTypes: ["gc"] });
+
   let docA = docWithMarks;
   const proj = projector();
   proj.project(docA); // warm up (not timed)
-  const times: number[] = [];
+  const editTimes: number[] = [];
+  const projTimes: number[] = [];
+  const totalTimes: number[] = [];
   const recomputes: number[] = [];
   const recomputeHist = new Map<number, number>();
   for (const op of ops) {
+    const te0 = performance.now();
     docA = applyOp(docA, op);
-    const t0 = performance.now();
+    const te1 = performance.now();
     const tree = proj.project(docA);
-    times.push(performance.now() - t0);
+    const tp1 = performance.now();
+    const edit = te1 - te0;
+    const projMs = tp1 - te1;
+    editTimes.push(edit);
+    projTimes.push(projMs);
+    totalTimes.push(edit + projMs);
     sink += tree.children.length;
     const rc = proj.recomputes();
     recomputes.push(rc);
     recomputeHist.set(rc, (recomputeHist.get(rc) ?? 0) + 1);
   }
+  obs.disconnect();
 
   const frontIdxs: number[] = [], nonFrontIdxs: number[] = [], wideIdxs: number[] = [];
   for (let i = 0; i < iters; i++) {
     (frontFlags[i] ? frontIdxs : nonFrontIdxs).push(i);
     if (wideFlags[i]) wideIdxs.push(i);
   }
-  const frontStats = categoryStats(frontIdxs, times, recomputes);
-  const nonFrontStats = categoryStats(nonFrontIdxs, times, recomputes);
-  const wideToggleStats = categoryStats(wideIdxs, times, recomputes);
+  const frontStats = categoryStats(frontIdxs, totalTimes, recomputes);
+  const nonFrontStats = categoryStats(nonFrontIdxs, totalTimes, recomputes);
+  const wideToggleStats = categoryStats(wideIdxs, totalTimes, recomputes);
 
-  // Pass B: profiledProjector() over the SAME op sequence — per-phase breakdown.
-  process.stderr.write(`[N=${n}] pass B: profiled projector() phase timing…\n`);
-  let docB = docWithMarks;
-  const pproj = profiledProjector();
-  pproj.project(docB); // warm up
-  const phaseSums = { markIndex: 0, dirtyDetect: 0, rebuild: 0, assemble: 0, total: 0 };
-  for (const op of ops) {
-    docB = applyOp(docB, op);
-    const ph = pproj.project(docB);
-    phaseSums.markIndex += ph.markIndexMs;
-    phaseSums.dirtyDetect += ph.dirtyDetectMs;
-    phaseSums.rebuild += ph.rebuildMs;
-    phaseSums.assemble += ph.assembleMs;
-    phaseSums.total += ph.totalMs;
+  // Allocation pass [Finding 6]: replay the SAME ops on a fresh doc/projector,
+  // measuring net heap growth per edit over GC-bracketed windows. gc() at each
+  // window START gives a clean floor; the window then applies W keystrokes WITHOUT
+  // an intervening gc(), so (heapEnd - heapStart)/W ≈ bytes allocated per keystroke
+  // that survived to the window end (transient projector/applySplice garbage +
+  // the O(log n) retained path-copy). Median over windows is robust to the odd
+  // window an auto-GC fired inside (which undercounts). Kept SEPARATE from the
+  // latency pass so the manual gc() calls don't pollute the GC-time figure above.
+  process.stderr.write(`[N=${n}] allocation pass: net heap/edit over GC-bracketed windows…\n`);
+  const W = 128;
+  const allocSamples: number[] = [];
+  let docM = docWithMarks;
+  const mproj = projector();
+  mproj.project(docM);
+  for (let w = 0; w < iters; w += W) {
+    gcNow();
+    const h0 = heapUsed();
+    const end = Math.min(iters, w + W);
+    for (let i = w; i < end; i++) {
+      docM = applyOp(docM, ops[i]!);
+      const tree = mproj.project(docM);
+      sink += tree.children.length;
+    }
+    const h1 = heapUsed();
+    allocSamples.push((h1 - h0) / (end - w));
   }
+  const allocPerEditBytes = median(allocSamples);
 
-  const sorted = [...times].sort((a, b) => a - b);
   return {
     n, iters, chunkCount, markOpsCount,
-    p50: percentile(sorted, 50), p95: percentile(sorted, 95), p99: percentile(sorted, 99),
-    mean: mean(times),
-    recomputeHist,
-    phaseMeans: {
-      markIndex: phaseSums.markIndex / iters,
-      dirtyDetect: phaseSums.dirtyDetect / iters,
-      rebuild: phaseSums.rebuild / iters,
-      assemble: phaseSums.assemble / iters,
-      total: phaseSums.total / iters,
-    },
-    kindCounts,
+    total: percentiles(totalTimes),
+    edit: percentiles(editTimes),
+    proj: percentiles(projTimes),
+    recomputeHist, kindCounts,
     frontStats, nonFrontStats, wideToggleStats,
+    allocPerEditBytes, gcTotalMs, gcCount,
   };
 };
 
 // ── reporting ────────────────────────────────────────────────────────────────
+const BAR = (n: number): number => n >= 1_000_000 ? 8 : 2; // p95 bar: <2ms @100k, <8ms @1M
+
 const printResult = (r: RunResult): void => {
   console.log("\n" + "=".repeat(78));
   console.log(`N = ${r.n.toLocaleString()} live positions  (${r.iters} keystroke iterations)`);
@@ -558,32 +372,43 @@ const printResult = (r: RunResult): void => {
   console.log(`  chunks           : ${r.chunkCount.toLocaleString()}`);
   console.log(`  markOps          : ${r.markOpsCount.toLocaleString()}`);
   console.log(`  op kind mix      : ${[...r.kindCounts.entries()].map(([k, c]) => `${k}=${c}`).join("  ")}`);
-  console.log(`\n  project(doc) total latency (real projector(), uninstrumented):`);
-  console.log(`    mean : ${msFmt(r.mean)}`);
-  console.log(`    p50  : ${msFmt(r.p50)}`);
-  console.log(`    p95  : ${msFmt(r.p95)}`);
-  console.log(`    p99  : ${msFmt(r.p99)}`);
 
-  console.log(`\n  per-phase breakdown (profiledProjector(), mean ms/keystroke, % of phase-sum total):`);
-  const { markIndex, dirtyDetect, rebuild, assemble, total } = r.phaseMeans;
-  const row = (label: string, v: number): string =>
-    `    ${label.padEnd(22)}${msFmt(v).padStart(14)}${pctFmt(total > 0 ? v / total : 0).padStart(10)}`;
-  console.log(row("buildMarkIndex", markIndex));
-  console.log(row("dirty-detect (delta)", dirtyDetect));
-  console.log(row("dirty-chunk rebuild", rebuild));
-  console.log(row("assembleForest", assemble));
-  console.log(`    ${"TOTAL (phase sum)".padEnd(22)}${msFmt(total).padStart(14)}`);
+  const bar = BAR(r.n);
+  const verdict = r.total.p95 < bar ? "MET" : "MISS";
+  console.log(`\n  END-TO-END keystroke latency = applyOp + project (real projector(), uninstrumented):`);
+  console.log(`    mean : ${msFmt(r.total.mean)}`);
+  console.log(`    p50  : ${msFmt(r.total.p50)}`);
+  console.log(`    p95  : ${msFmt(r.total.p95)}   [bar: < ${bar} ms]  => ${verdict}`);
+  console.log(`    p99  : ${msFmt(r.total.p99)}`);
+  console.log(`    max  : ${msFmt(r.total.max)}`);
+
+  const phaseRow = (label: string, p: Percentiles): string =>
+    `    ${label.padEnd(20)} p50=${msFmt(p.p50).padStart(12)}  p95=${msFmt(p.p95).padStart(12)}  p99=${msFmt(p.p99).padStart(12)}  mean=${msFmt(p.mean).padStart(12)}`;
+  console.log(`\n  edit-phase vs project-phase split:`);
+  console.log(phaseRow("edit  (applyOp)", r.edit));
+  console.log(phaseRow("project (project)", r.proj));
+
+  console.log(`\n  [Finding 6] allocation + GC (path-copy shifts cost to GC — reported next to latency):`);
+  console.log(`    net heap / edit (median over GC-bracketed windows): ${kib(r.allocPerEditBytes)}`);
+  console.log(`    GC pause total (latency pass)                     : ${r.gcTotalMs.toFixed(2)} ms over ${r.gcCount} collections`);
+  console.log(`    GC pause / edit                                   : ${msFmt(r.iters > 0 ? r.gcTotalMs / r.iters : NaN)}`);
 
   console.log(`\n  recomputes-per-keystroke histogram (chunks rebuilt, real projector()):`);
   const keys = [...r.recomputeHist.keys()].sort((a, b) => a - b);
-  for (const k of keys) {
+  const shown = keys.slice(0, 12);
+  for (const k of shown) {
     const count = r.recomputeHist.get(k)!;
-    console.log(`    ${String(k).padStart(4)} chunks  x${String(count).padStart(6)}  (${pctFmt(count / r.iters)})`);
+    console.log(`    ${String(k).padStart(5)} chunks  x${String(count).padStart(6)}  (${pctFmt(count / r.iters)})`);
+  }
+  if (keys.length > shown.length) {
+    const tailKeys = keys.slice(shown.length);
+    const tailCount = tailKeys.reduce((s, k) => s + r.recomputeHist.get(k)!, 0);
+    console.log(`    ${`>${shown[shown.length - 1]}`.padStart(5)} chunks  x${String(tailCount).padStart(6)}  (${pctFmt(tailCount / r.iters)})  [tail: up to ${keys[keys.length - 1]} chunks]`);
   }
 
   const catRow = (label: string, c: CategoryStats): string =>
     `    ${label.padEnd(28)}n=${String(c.count).padStart(5)}  mean=${msFmt(c.meanMs).padStart(12)}  max=${msFmt(c.maxMs).padStart(12)}  meanRecomputes=${c.meanRecomputes.toFixed(1).padStart(8)}  maxRecomputes=${String(c.maxRecomputes).padStart(6)}`;
-  console.log(`\n  front-of-doc edit tail (insert@0/delete@0 — ADR 009, NOT averaged into the headline p50/p95 discussion):`);
+  console.log(`\n  front-of-doc edit tail (insert@0/delete@0 — M2's catastrophic ADR 009 case; now bounded?):`);
   console.log(catRow("front-of-doc edits", r.frontStats));
   console.log(catRow("everything else", r.nonFrontStats));
   console.log(`\n  wide mark-toggle tail (inherent O(range) — legitimately expensive, reported not hidden):`);
@@ -591,18 +416,16 @@ const printResult = (r: RunResult): void => {
 };
 
 // ── island-bearing doc bench: a table island, edited cell-by-cell ───────────
-// M2's known limitation (docs/superpowers/sdd/task-11-brief.md, m2-incremental-
-// redesign.md "Known limitations"): island slots re-project WHOLESALE — an island
-// run's chunk carries `projectPure(slotDoc)` per cell in `buildChunkItems`
-// (packages/projection/src/projector.ts), so editing ONE cell re-runs the pure
-// oracle `project()` over EVERY cell in the table, every keystroke, whenever that
-// chunk is dirty. Also: `applyOp`'s path-op branch (packages/model/src/ops.ts)
-// always rebuilds the OUTER store via `arrayStore(runs, nextVersion(doc))` —
-// i.e. a path-scoped (in-cell) edit collapses the outer SumTree doc to a SINGLE
-// arrayStore chunk, so after the first cell edit every subsequent edit ANYWHERE
-// in the outer doc dirties that one chunk (whole-document rebuild). Both are real,
-// separate M2 costs — surfaced here, not fixed (out of scope, same as the store
-// costs in ADR 009).
+// Editing one cell path-copies ONLY that island's own chunk/leaf: applyOp's path
+// branch (packages/model/src/ops.ts) calls `store.replaceRun(islandId, ...)`, which
+// keeps the outer store's backend (the outer sumTree STAYS a sumTree) and leaves
+// every other chunk's id + version untouched. The M2-era collapse — where a
+// path-scoped edit rebuilt the whole outer store as a single `arrayStore` chunk — is
+// FIXED. One known limit remains, out of scope for this milestone: an island run's
+// chunk carries `projectPure(slotDoc)` per cell in `buildChunkItems`
+// (packages/projection/src/projector.ts), so whenever that ONE island chunk is dirty
+// the projector re-projects EVERY cell in the table wholesale. Per-cell incremental
+// island projection is the deferred follow-up; the outer-store fix is this milestone's.
 const TABLE_ROWS = 12;
 const TABLE_COLS = 12;
 const CELL_CHARS = 12;
@@ -632,10 +455,9 @@ interface IslandRunResult {
   readonly cellCount: number;
   readonly islandLiveChars: number;
   readonly iters: number;
-  readonly p50: number;
-  readonly p95: number;
-  readonly p99: number;
-  readonly mean: number;
+  readonly total: Percentiles;
+  readonly edit: Percentiles;
+  readonly proj: Percentiles;
 }
 
 const runIslandBench = (iters: number, seed: number): IslandRunResult => {
@@ -650,7 +472,9 @@ const runIslandBench = (iters: number, seed: number): IslandRunResult => {
 
   process.stderr.write(`[island] running ${iters} in-cell keystrokes…\n`);
   let d = baseDoc;
-  const times: number[] = [];
+  const editTimes: number[] = [];
+  const projTimes: number[] = [];
+  const totalTimes: number[] = [];
   for (let i = 0; i < iters; i++) {
     const rowId = rowIds[Math.floor(rnd() * rowIds.length)]!;
     const colId = colIds[Math.floor(rnd() * colIds.length)]!;
@@ -662,49 +486,202 @@ const runIslandBench = (iters: number, seed: number): IslandRunResult => {
     })();
     const ch = CHARS[Math.floor(rnd() * CHARS.length)]!;
     const op = { ...spliceAt(cellDoc, 0, 0, [text(pid(`icell${i}`, 0), ch)]), path };
+    const te0 = performance.now();
     d = applyOp(d, op);
-    const t0 = performance.now();
+    const te1 = performance.now();
     const tree = proj.project(d);
-    times.push(performance.now() - t0);
+    const tp1 = performance.now();
+    editTimes.push(te1 - te0);
+    projTimes.push(tp1 - te1);
+    totalTimes.push(tp1 - te0);
     sink += tree.children.length;
   }
 
-  const sorted = [...times].sort((a, b) => a - b);
-  return { cellCount, islandLiveChars, iters, p50: percentile(sorted, 50), p95: percentile(sorted, 95), p99: percentile(sorted, 99), mean: mean(times) };
+  return {
+    cellCount, islandLiveChars, iters,
+    total: percentiles(totalTimes), edit: percentiles(editTimes), proj: percentiles(projTimes),
+  };
 };
 
 const printIslandResult = (r: IslandRunResult): void => {
   console.log("\n" + "=".repeat(78));
   console.log(`Island-bearing doc  (table: ${r.cellCount} cells, ${r.islandLiveChars} live chars inside the island, ${r.iters} in-cell keystrokes)`);
   console.log("=".repeat(78));
-  console.log(`  project(doc) latency editing INSIDE one cell at a time (real projector()):`);
-  console.log(`    mean : ${msFmt(r.mean)}`);
-  console.log(`    p50  : ${msFmt(r.p50)}`);
-  console.log(`    p95  : ${msFmt(r.p95)}`);
-  console.log(`    p99  : ${msFmt(r.p99)}`);
-  console.log(`  (every cell edit re-projects ALL ${r.cellCount} cells wholesale, AND collapses the`);
-  console.log(`   outer doc to a single arrayStore chunk after the first path op — known M2 limits.)`);
+  console.log(`  END-TO-END keystroke latency editing INSIDE one cell at a time (applyOp + project):`);
+  console.log(`    mean : ${msFmt(r.total.mean)}`);
+  console.log(`    p50  : ${msFmt(r.total.p50)}`);
+  console.log(`    p95  : ${msFmt(r.total.p95)}`);
+  console.log(`    p99  : ${msFmt(r.total.p99)}`);
+  console.log(`    edit-phase p50=${msFmt(r.edit.p50)}   project-phase p50=${msFmt(r.proj.p50)}`);
+  console.log(`  (outer store stays a sumTree — replaceRun path-copies only the island chunk;`);
+  console.log(`   but that one dirty island chunk still re-projects ALL ${r.cellCount} cells wholesale — known limit.)`);
+};
+
+// ── cheap-history bench: retain N versions, then USE the old ones ────────────
+// M2 held whole trees per version — retaining N versions of an n-position doc cost
+// O(N·n). Path-copy (this milestone) shares structure between consecutive versions,
+// so retaining N versions should cost O(N log n): each version adds only the O(log n)
+// nodes on the path its edit copied, everything else is shared with its neighbours.
+// This bench MEASURES that (retained heap for N versions vs the O(N·n) baseline of
+// N standalone docs), then PROJECTS/MATERIALIZES a sample of the OLD versions and
+// asserts they still match their capture-time snapshot — the immutability property
+// (differential.test.ts's "retained old version is never mutated"), proven at scale:
+// if a later edit had mutated a node an old version shares, its projection would now
+// differ from what it was at capture.
+//
+// The op stream here is SPLICE-ONLY (insert/delete, occasional front edit) — no
+// mark/turnInto ops — deliberately, to isolate the STORE's path-copy sharing: a
+// splice `applyOp` returns `{ store: pathCopiedStore, markOps: doc.markOps }`,
+// carrying the SAME markOps array by reference (ops.ts), so every retained version
+// shares one markOps array and the entire measured retained heap IS the store's
+// O(N log n) structural cost — nothing else. (A mark/turnInto op instead allocates a
+// fresh full markOps array per version, an O(markOps) cost orthogonal to the store
+// sharing this bench is here to demonstrate.)
+const genSpliceKeystroke = (d: Doc, rnd: () => number, i: number): Op => {
+  const live = d.store.liveLength();
+  if (rnd() < FRONT_EDIT_PROB) {
+    if (live > 0 && rnd() < 0.5) return spliceAt(d, 0, 1);
+    return spliceAt(d, 0, 0, [text(pid(`hfront${i}`, 0), CHARS[Math.floor(rnd() * CHARS.length)]!)]);
+  }
+  if (live > 0 && rnd() < 0.4) return spliceAt(d, Math.floor(rnd() * live), 1); // delete
+  const off = Math.floor(rnd() * (live + 1));
+  return spliceAt(d, off, 0, [text(pid(`hins${i}`, 0), CHARS[Math.floor(rnd() * CHARS.length)]!)]); // insert
+};
+interface HistoryResult {
+  readonly n: number;
+  readonly versions: number;
+  readonly retainedBytes: number;
+  readonly perVersionBytes: number;
+  readonly oneDocBytes: number;
+  readonly naiveBaselineBytes: number; // O(N·n): what M2's whole-tree retention would cost
+  readonly buildMeanMs: number;        // mean applyOp+project per retained version
+  readonly sampleCount: number;
+  readonly allVerified: boolean;
+}
+
+const runHistoryBench = (n: number, versions: number, seed: number): HistoryResult => {
+  process.stderr.write(`\n[history] building base doc (${n} live positions)…\n`);
+  const { runs } = buildBaseRuns(n);
+  let docWithMarks: Doc = { store: sumTree(runs), markOps: [] };
+  for (const op of buildMarkOps(docWithMarks, n)) docWithMarks = applyOp(docWithMarks, op);
+
+  // Pre-generate a SPLICE-ONLY op stream against an evolving planDoc (see header:
+  // isolates the store's path-copy sharing — every version shares one markOps array).
+  const rnd = mulberry32(seed);
+  const ops: Op[] = [];
+  let planDoc = docWithMarks;
+  for (let i = 0; i < versions; i++) {
+    const op = genSpliceKeystroke(planDoc, rnd, i);
+    ops.push(op);
+    planDoc = applyOp(planDoc, op);
+  }
+
+  // Sample a spread of versions to snapshot at capture and re-verify at the end.
+  const sampleIdxs = [0, Math.floor(versions / 4), Math.floor(versions / 2), Math.floor((3 * versions) / 4), versions - 1]
+    .filter((v, i, a) => v >= 0 && a.indexOf(v) === i);
+
+  process.stderr.write(`[history] retaining ${versions} versions + snapshotting ${sampleIdxs.length} samples at capture…\n`);
+  const proj = projector();
+  const retained: Doc[] = [];
+  const snaps = new Map<number, { m: string; t: string }>();
+  const sampleSet = new Set(sampleIdxs);
+
+  gcNow();
+  const heapBefore = heapUsed();
+  const buildTimes: number[] = [];
+  let d = docWithMarks;
+  for (let i = 0; i < versions; i++) {
+    const t0 = performance.now();
+    d = applyOp(d, ops[i]!);
+    const tree = proj.project(d);
+    buildTimes.push(performance.now() - t0);
+    sink += tree.children.length;
+    retained.push(d); // RETAIN — the whole point: all versions stay live simultaneously
+    if (sampleSet.has(i)) snaps.set(i, { m: materialize(d), t: stableStringify(project(d)) });
+  }
+  gcNow();
+  const heapAfter = heapUsed();
+  const retainedBytes = heapAfter - heapBefore;
+
+  // O(N·n) contrast: heap footprint of ONE standalone full doc at this scale, ×N.
+  // (Built fresh + held live so gc() can't reclaim it before the measurement.)
+  process.stderr.write(`[history] measuring one standalone doc's footprint for the O(N·n) contrast…\n`);
+  gcNow();
+  const s0 = heapUsed();
+  const { runs: freshRuns } = buildBaseRuns(n);
+  const standalone: Doc = { store: sumTree(freshRuns), markOps: [] };
+  sink += standalone.store.liveLength();
+  gcNow();
+  const s1 = heapUsed();
+  const oneDocBytes = s1 - s0;
+
+  // USE the old versions: re-project/materialize the samples and assert they still
+  // match their capture-time snapshot. `retained` is still fully live here.
+  process.stderr.write(`[history] verifying ${sampleIdxs.length} OLD versions still project/materialize correctly…\n`);
+  let allVerified = true;
+  for (const i of sampleIdxs) {
+    const v = retained[i]!;
+    const snap = snaps.get(i)!;
+    if (materialize(v) !== snap.m || stableStringify(project(v)) !== snap.t) {
+      allVerified = false;
+      process.stderr.write(`[history] !! version ${i} DIVERGED from its capture snapshot — immutability broken\n`);
+    }
+  }
+  sink += retained.length; // keep `retained` live across the whole measurement
+
+  return {
+    n, versions,
+    retainedBytes, perVersionBytes: retainedBytes / versions,
+    oneDocBytes, naiveBaselineBytes: oneDocBytes * versions,
+    buildMeanMs: mean(buildTimes),
+    sampleCount: sampleIdxs.length,
+    allVerified,
+  };
+};
+
+const printHistoryResult = (r: HistoryResult): void => {
+  console.log("\n" + "=".repeat(78));
+  console.log(`Cheap history  (${r.versions} retained versions of a ${r.n.toLocaleString()}-position doc)`);
+  console.log("=".repeat(78));
+  console.log(`  retained heap for all ${r.versions} versions : ${mib(r.retainedBytes)}`);
+  console.log(`  => per retained version                     : ${kib(r.perVersionBytes)}`);
+  console.log(`  one standalone full doc                     : ${mib(r.oneDocBytes)}`);
+  console.log(`  O(N·n) baseline (M2 whole-tree, ${r.versions}×full) : ${mib(r.naiveBaselineBytes)}`);
+  const ratio = r.naiveBaselineBytes > 0 ? r.retainedBytes / r.naiveBaselineBytes : NaN;
+  console.log(`  actual / O(N·n) baseline                    : ${(ratio * 100).toFixed(2)}%  (structural sharing — lower is better)`);
+  console.log(`  mean applyOp+project per retained version   : ${msFmt(r.buildMeanMs)}`);
+  console.log(`  old-version verification (${r.sampleCount} samples)      : ${r.allVerified ? "ALL MATCH capture snapshot (immutability holds)" : "!! DIVERGENCE — immutability BROKEN"}`);
 };
 
 // ── main ─────────────────────────────────────────────────────────────────────
+// Iteration counts / scales are env-overridable so the same bench can be smoke-run
+// cheaply (tiny counts) or run at full scale — the reported numbers always state the
+// actual iteration count used, so a reduced run is never mistaken for the real one.
+const envInt = (name: string, dflt: number): number => {
+  const v = process.env[name];
+  const n = v === undefined ? NaN : Number(v);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : dflt;
+};
+const N_100K = envInt("BENCH_N1", 100_000);
+const N_100K_ITERS = envInt("BENCH_ITERS1", 2000);
+const N_1M = envInt("BENCH_N2", 1_000_000);
+const N_1M_ITERS = envInt("BENCH_ITERS2", 500);
+const ISLAND_ITERS = envInt("BENCH_ISLAND_ITERS", 60);
+const HISTORY_N = envInt("BENCH_HISTORY_N", 100_000);
+const HISTORY_VERSIONS = envInt("BENCH_HISTORY_VERSIONS", 1000);
+
 const main = (): void => {
   console.log("=".repeat(78));
-  console.log("M2 projection benchmark — final keystroke latency (SumTree backend)");
-  console.log(`node ${process.version}  gc=${typeof globalThis.gc === "function" ? "exposed" : "unavailable"}`);
+  console.log("End-to-end keystroke benchmark — applyOp + project (SumTree backend)");
+  console.log(`node ${process.version}  gc=${gcAvailable ? "exposed" : "unavailable"}`);
   console.log("=".repeat(78));
 
-  // Task 11 final measurement: N=100k at a realistic keystroke-count sample (2000
-  // iters), and N=1M at a MUCH smaller iteration count. The 1M count is small
-  // (not because projection is slow — it's ~2.5ms p50 — but because BUILDING the
-  // 1M doc and applying each keystroke's `applySplice` is itself O(n) — ~430ms/op
-  // at 1M per the M1 verdict, doc.model/m1-store-verdict.md §2 — and this bench
-  // applies every op THREE times (plan pass + real-projector pass + profiled-
-  // projector pass), so even 100 iters costs ~2-3 minutes of pure applySplice
-  // time, separate from and not counted in the project() latency reported below.
-  printResult(runAtScale(100_000, 2000, 0xC0FFEE));
-  printResult(runAtScale(1_000_000, 100, 0xC0FFEE));
+  printResult(runAtScale(N_100K, N_100K_ITERS, 0xC0FFEE));
+  printResult(runAtScale(N_1M, N_1M_ITERS, 0xC0FFEE));
 
-  printIslandResult(runIslandBench(60, 0xC0FFEE));
+  printIslandResult(runIslandBench(ISLAND_ITERS, 0xC0FFEE));
+
+  printHistoryResult(runHistoryBench(HISTORY_N, HISTORY_VERSIONS, 0xBEEF));
 
   if (Number.isNaN(sink)) console.log("sink", sink);
   console.log("\n[done]");
