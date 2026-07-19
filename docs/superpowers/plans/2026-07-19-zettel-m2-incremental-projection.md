@@ -189,23 +189,37 @@ git commit -m "fix(model): island/path rebuild keeps store version monotonic (M2
 
 **Interfaces:**
 - Consumes: `store.blockAt(liveOffset): PositionId | null`.
-- Produces: a committed test pinning the contract the projector relies on: `blockAt(o)` = id of the nearest LIVE marker whose live position is **≤ o** (the block containing live offset `o`); `null` if no marker precedes. This is what the projector uses in Task 8 to attach a dirty chunk's inline to its containing block.
+- Produces: a committed test pinning the contract the projector relies on: `blockAt(o)` = id of the nearest LIVE marker whose live position is **strictly less than `o`** (a marker does not precede itself at its own offset — the block containing live offset `o` is the marker immediately before it); `null` if no marker precedes. This is what the projector uses in Task 8 to attach a dirty chunk's inline to its containing block.
+
+  **RECONCILED (verified against the implementation, 2026-07-19):** the draft contract below
+  originally stated `≤ o` with `blockAt(2)=M` for the marker at its own offset 2. Both backends
+  (`array-store.ts`, `sumtree.ts`) already implement, and were already unit-tested for (see the
+  pre-existing `"blockAt finds the nearest preceding marker id..."` tests in each `*.test.ts`),
+  **strictly-less-than**: `blockAt(2)` returns `null`, not `M`, because a marker does not precede
+  itself. The two backends agree with each other (differential-harness-consistent); the contract
+  text here was corrected to match that shared, already-tested reality rather than the other way
+  around. Task 8 must consume `blockAt` under the strictly-less-than reading: to find the block
+  containing a chunk that *starts with* a marker, callers need `blockAt(o + 1)` or must special-case
+  "the chunk's own leading marker, if any."
 
 - [ ] **Step 1: Write the test** (both backends) — pin the boundary cases.
 
 ```ts
 // For a doc: [text "ab"(0,1)] [marker M(2)] [text "cd"(3,4)]
-// blockAt(0)=null (no marker precedes 'a'); blockAt(1)=null; blockAt(2)=M (the marker's own offset);
+// blockAt(0)=null (no marker precedes 'a'); blockAt(1)=null;
+// blockAt(2)=null (AT the marker's own offset — it does not precede itself);
 // blockAt(3)=M; blockAt(4)=M.
-test.each([arrayStore, sumTree])("blockAt returns the containing block marker (strictly-preceding contract)", (mk) => {
-  const s = mk([text(pid("b",0),"ab"), marker(pid("b",2),"paragraph"), text(pid("b",3),"cd")]);
-  expect(s.blockAt(0)).toBeNull();
-  expect(s.blockAt(2)).toEqual(pid("b",2));
-  expect(s.blockAt(4)).toEqual(pid("b",2));
-});
+test.each([["arrayStore", arrayStore], ["sumTree", sumTree]] as const)(
+  "blockAt returns the containing block marker (strictly-preceding contract) [%s]",
+  (_name, mk) => {
+    const s = mk([text(pid("b",0),"ab"), marker(pid("b",2),"paragraph"), text(pid("b",3),"cd")]);
+    expect(s.blockAt(0)).toBeNull();
+    expect(s.blockAt(2)).toBeNull();
+    expect(s.blockAt(4)).toEqual(pid("b",2));
+  });
 ```
 
-- [ ] **Step 2: Run.** Run: `pnpm -s test packages/model/src/sumtree.test.ts packages/model/src/array-store.test.ts`. If it FAILS, the contract differs from expectation — reconcile: adjust `blockAt` (both backends, kept bit-identical by the M1 differential harness) OR adjust the documented contract + Task 8's consumer to match. Whichever, the two backends must agree (the M1 differential harness already enforces that) and the test must encode the final contract.
+- [x] **Step 2: Run.** Run: `pnpm -s test packages/model/src/sumtree.test.ts packages/model/src/array-store.test.ts`. RESULT: the original `≤ o` draft FAILED against both backends (both returned `null` at the marker's own offset, not `M`) — confirmed by direct probe before writing the committed test. Both backends agree with each other, so per the reconciliation rule this is a contract restatement, not a backend bug: the committed test (and this brief) now encode the real, both-backends-agreeing strictly-less-than semantics.
 
 - [ ] **Step 3: Commit**
 
