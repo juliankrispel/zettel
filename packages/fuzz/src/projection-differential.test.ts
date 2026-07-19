@@ -1,7 +1,7 @@
 // The Task 6 gate: `projector()` (per-chunk memoized) must be bit-identical to
 // `project(doc)` (the pure oracle) after EVERY op, on a real multi-chunk SumTree
 // doc. Unlike differential.test.ts (splice-only — never touches the mark index /
-// fingerprint / attrs path), this corpus interleaves mark ops (addMark, removeMark,
+// mark-delta / attrs path), this corpus interleaves mark ops (addMark, removeMark,
 // turnInto, indent) with splices, so a stale-segment or missed-dirty-on-mark-change
 // bug in the memo cache is actually exercised. See docs/decisions and
 // packages/fuzz/src/regressions/README.md.
@@ -163,7 +163,7 @@ test("incremental projector == fresh project after every op (arrayStore, sanity)
 });
 
 // Proof the gate is genuine, not vacuously green: a "projector" that memoizes on
-// store version alone (ignoring the mark index / fingerprint) must diverge from
+// store version alone (ignoring the mark delta) must diverge from
 // fresh `project` after a mark-only op — a splice bumps a chunk's store version,
 // but applyOp for a MarkChange only appends to doc.markOps, so a version-only
 // cache never re-derives. Without this, "projector === project always" would be
@@ -195,9 +195,9 @@ test("the gate catches a deliberately broken projector (memoizes on store versio
 });
 
 // A SECOND, strictly-more-broken mode: dirtying disabled entirely — reuse the FIRST
-// pass's result forever, ignoring both version AND fingerprint. Complements
+// pass's result forever, ignoring both version AND mark changes. Complements
 // brokenVersionOnlyProjector above (which does respect version, just not
-// fingerprint): together they prove the gate catches a "never invalidate" cache as
+// mark changes): together they prove the gate catches a "never invalidate" cache as
 // well as a "invalidate on version but not on mark changes" cache.
 const brokenProjector = () => {
   let cached: unknown = null;
@@ -301,7 +301,7 @@ test("single splice dirties <= 3 chunks (chunk-id stability, ADR 007)", () => {
 // version changes and a version-keyed cache's key is unchanged — brokenVersionOnlyProjector
 // is used below as the RED proof for both.
 
-test("regression: a mark added across tombstoned/unedited chunks (version-unchanged) is caught by the fingerprint", () => {
+test("regression: a mark added across tombstoned/unedited chunks (version-unchanged) is caught by delta-dirtying", () => {
   // 12 alternating marker+30-char-text blocks -> 6 sumTree chunks:
   // c0[0,63) c1[63,125) c2[125,187) c3[187,249) c4[249,311) c5[311,372).
   let d: Doc = makeDoc(alternatingBlocks(12, 30), sumTree);
@@ -339,7 +339,7 @@ test("regression: a mark added across tombstoned/unedited chunks (version-unchan
   const postVersions = new Map(chunkBounds(d).map((c) => [c.id, c.v]));
   for (const [id, v] of preVersions) expect(postVersions.get(id)).toBe(v); // addMark bumps NO chunk's version
 
-  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d))); // GREEN: fingerprint catches it
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d))); // GREEN: delta-dirtying catches the mark-add
   expect(stableStringify(bp.project(d))).not.toBe(stableStringify(project(d))); // RED: version-only cache never saw the mark
 });
 
