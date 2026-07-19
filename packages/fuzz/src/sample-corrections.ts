@@ -156,7 +156,7 @@ section(
   const table = tableIsland(pid("tbl", 0), [rowId], [colId], { [cellKey(rowId, colId)]: cellDoc });
   const d = doc(marker(pid("a", 0), "paragraph"), table);
   section(
-    "marker-inside-island-slot: orphaned marker inside a table cell -- project() recurses per-slot and self-corrects, but corrections() does not recurse into islands at all (see verdict)",
+    "marker-inside-island-slot: orphaned marker inside a table cell -- project() recurses per-slot and self-corrects, and corrections() now recurses into island slots too (Task 2), emitting a path-scoped repair",
     d,
   );
 }

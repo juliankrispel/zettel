@@ -1,0 +1,421 @@
+// The Task 6 gate: `projector()` (per-chunk memoized) must be bit-identical to
+// `project(doc)` (the pure oracle) after EVERY op, on a real multi-chunk SumTree
+// doc. Unlike differential.test.ts (splice-only — never touches the mark index /
+// mark-delta / attrs path), this corpus interleaves mark ops (addMark, removeMark,
+// turnInto, indent) with splices, so a stale-segment or missed-dirty-on-mark-change
+// bug in the memo cache is actually exercised. See docs/decisions and
+// packages/fuzz/src/regressions/README.md.
+import { test, expect } from "vitest";
+import fc from "fast-check";
+import {
+  arrayStore, sumTree, pid, text, marker, spliceAt, addMark, removeMark, turnInto, indent,
+  positionCount, applyOp,
+  type Doc, type MarkerRun, type Op, type PositionId, type Run,
+} from "@zettel/model";
+import { project, projector } from "@zettel/projection";
+import { makeDoc, specToOp, stableStringify, type SpliceSpec, type StoreFactory } from "./conformance.js";
+
+// One step in the corpus: either a plain splice (reuses conformance.ts's SpliceSpec
+// + specToOp) or a mark-shaped op (addMark / removeMark / turnInto / indent).
+// Offsets/indices are raw (unclamped) integers, resolved against the CURRENT doc
+// state at apply time — same "meaningful however long the doc has grown/shrunk"
+// design as conformance.ts's SpliceSpec.
+type OpSpec =
+  | ({ readonly kind: "splice" } & SpliceSpec)
+  | { readonly kind: "addMark"; readonly from: number; readonly span: number; readonly type: string }
+  | { readonly kind: "removeMark"; readonly from: number; readonly span: number; readonly type: string }
+  | { readonly kind: "turnInto"; readonly markerIdx: number; readonly blockType: string }
+  | { readonly kind: "indent"; readonly markerIdx: number; readonly parentIdx: number };
+
+const isLiveMarker = (r: Run): r is MarkerRun => r.kind === "marker" && !r.deleted;
+const mod = (n: number, m: number): number => ((n % m) + m) % m; // always in [0, m)
+
+// Interpret an OpSpec against `planDoc` (an independent ArrayStore-backed doc
+// advanced in lockstep, mirroring conformance.ts's specToOp seam) into a concrete
+// Op — the SAME concrete op is then applied to both the sumTree/arrayStore doc
+// under test and the projector, so op generation never depends on either backend.
+const specToConcreteOp = (planDoc: Doc, spec: OpSpec, opIndex: number): Op => {
+  if (spec.kind === "splice") return specToOp(planDoc, spec, opIndex);
+
+  const n = positionCount(planDoc);
+  const markId = pid(`op${opIndex}`, 0); // unique per step: one mark op per spec
+
+  if (spec.kind === "addMark" || spec.kind === "removeMark") {
+    const lo = n === 0 ? 0 : mod(spec.from, n + 1);
+    const hi = Math.max(lo, Math.min(n, lo + spec.span));
+    return spec.kind === "addMark"
+      ? addMark(planDoc, lo, hi, spec.type, markId, spec.type === "link" ? "u" : true)
+      : removeMark(planDoc, lo, hi, spec.type, markId);
+  }
+
+  // turnInto / indent need a live marker id to target — if none exists yet, degrade
+  // to inserting one (a splice), which itself exercises the splice path and seeds
+  // markers for later steps.
+  const markerIds: PositionId[] = [...planDoc.store.runs()].filter(isLiveMarker).map((r) => r.id);
+  if (markerIds.length === 0) return spliceAt(planDoc, 0, 0, [marker(markId, "paragraph")]);
+  const mid = markerIds[mod(spec.markerIdx, markerIds.length)]!;
+  if (spec.kind === "turnInto") return turnInto(planDoc, mid, spec.blockType, markId);
+  const parent = spec.parentIdx < 0 ? "root" : markerIds[mod(spec.parentIdx, markerIds.length)]!;
+  return indent(planDoc, mid, parent, markId);
+};
+
+const arbOpSpec = (maxOffset: number, maxSpan: number, maxDel: number, maxIns: number): fc.Arbitrary<OpSpec> =>
+  fc.oneof(
+    fc.record({
+      kind: fc.constant("splice" as const),
+      at: fc.integer({ min: 0, max: maxOffset }),
+      del: fc.integer({ min: 0, max: maxDel }),
+      insText: fc.stringMatching(new RegExp(`^[A-Z]{0,${maxIns}}$`)),
+    }),
+    fc.record({
+      kind: fc.constant("addMark" as const),
+      from: fc.integer({ min: 0, max: maxOffset }),
+      span: fc.integer({ min: 0, max: maxSpan }),
+      type: fc.constantFrom("bold", "link", "italic"),
+    }),
+    fc.record({
+      kind: fc.constant("removeMark" as const),
+      from: fc.integer({ min: 0, max: maxOffset }),
+      span: fc.integer({ min: 0, max: maxSpan }),
+      type: fc.constantFrom("bold", "link", "italic"),
+    }),
+    fc.record({
+      kind: fc.constant("turnInto" as const),
+      markerIdx: fc.integer({ min: 0, max: 8 }),
+      blockType: fc.constantFrom("paragraph", "heading", "list-item"),
+    }),
+    fc.record({
+      kind: fc.constant("indent" as const),
+      markerIdx: fc.integer({ min: 0, max: 8 }),
+      parentIdx: fc.integer({ min: -1, max: 8 }),
+    }),
+  );
+
+// Small base: alternating paragraph markers and short text runs, ids from agent
+// "base" (mirrors differential.test.ts's arbBaseRuns).
+const arbBaseRuns: fc.Arbitrary<Run[]> = fc
+  .array(fc.record({ isMarker: fc.boolean(), s: fc.stringMatching(/^[a-z]{0,4}$/) }), { minLength: 0, maxLength: 8 })
+  .map((parts) => {
+    const runs: Run[] = [];
+    let c = 0;
+    for (const p of parts) {
+      if (p.isMarker) runs.push(marker(pid("base", c++), "paragraph"));
+      else if (p.s.length) { runs.push(text(pid("base", c), p.s)); c += p.s.length; }
+    }
+    return runs;
+  });
+const arbSpecs = fc.array(arbOpSpec(40, 20, 5, 4), { minLength: 0, maxLength: 20 });
+
+// Large base — long text runs with markers scattered through — forces SumTree's
+// LEAF_TARGET=64 to build multi-leaf, FANOUT-grouped trees, so marks that resolve
+// across a chunk seam (the whole point) are actually reached (mirrors
+// differential.test.ts's arbBigBaseRuns).
+const arbBigBaseRuns: fc.Arbitrary<Run[]> = fc
+  .array(fc.record({ isMarker: fc.boolean(), s: fc.stringMatching(/^[a-z]{20,120}$/) }), { minLength: 16, maxLength: 40 })
+  .map((parts) => {
+    const runs: Run[] = [];
+    let c = 0;
+    for (const p of parts) {
+      if (p.isMarker) runs.push(marker(pid("base", c++), "paragraph"));
+      else { runs.push(text(pid("base", c), p.s)); c += p.s.length; }
+    }
+    return runs;
+  });
+const arbBigSpecs = fc.array(arbOpSpec(5000, 500, 12, 8), { minLength: 0, maxLength: 20 });
+
+// Drive ONE projector() across the whole sequence (never rebuilt) against a fresh
+// `d` advanced in lockstep on `storeFactory`, asserting bit-identity after every op.
+const runSequence = (storeFactory: StoreFactory, base: readonly Run[], specs: readonly OpSpec[]): void => {
+  const p = projector();
+  let plan = makeDoc(base, arrayStore); // op-generation oracle, never under test
+  let d = makeDoc(base, storeFactory);
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+  specs.forEach((spec, i) => {
+    const op = specToConcreteOp(plan, spec, i);
+    plan = applyOp(plan, op);
+    d = applyOp(d, op);
+    expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+  });
+};
+
+test("incremental projector == fresh project after every op (sumTree, marks + splices interleaved)", () => {
+  fc.assert(
+    fc.property(arbBaseRuns, arbSpecs, (base, specs) => runSequence(sumTree, base, specs)),
+    { numRuns: 300 },
+  );
+});
+
+test("incremental projector == fresh project after every op (sumTree, deep multi-chunk trees, marks + splices)", () => {
+  fc.assert(
+    fc.property(arbBigBaseRuns, arbBigSpecs, (base, specs) => runSequence(sumTree, base, specs)),
+    { numRuns: 120 },
+  );
+});
+
+// Near-vacuous (arrayStore is always a single chunk, so the memo/eviction path is
+// barely exercised), but a cheap sanity check that the single-chunk path is correct
+// on its own before blaming the multi-chunk SumTree legs above.
+test("incremental projector == fresh project after every op (arrayStore, sanity)", () => {
+  fc.assert(
+    fc.property(arbBaseRuns, arbSpecs, (base, specs) => runSequence(arrayStore, base, specs)),
+    { numRuns: 300 },
+  );
+});
+
+// Proof the gate is genuine, not vacuously green: a "projector" that memoizes on
+// store version alone (ignoring the mark delta) must diverge from
+// fresh `project` after a mark-only op — a splice bumps a chunk's store version,
+// but applyOp for a MarkChange only appends to doc.markOps, so a version-only
+// cache never re-derives. Without this, "projector === project always" would be
+// indistinguishable from a corpus that never actually reaches the mark path.
+const brokenVersionOnlyProjector = () => {
+  let cachedKey: string | null = null;
+  let cachedResult: unknown = null;
+  return {
+    project: (doc: Doc): unknown => {
+      const key = [...doc.store.chunks()].map((c) => `${c.id}:${c.version}`).join("|");
+      if (key !== cachedKey) { cachedResult = project(doc); cachedKey = key; }
+      return cachedResult;
+    },
+  };
+};
+
+test("the gate catches a deliberately broken projector (memoizes on store version only, ignores mark changes)", () => {
+  const base = [marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello world")];
+  let d: Doc = makeDoc(base, arrayStore);
+  const broken = brokenVersionOnlyProjector();
+
+  expect(stableStringify(broken.project(d))).toBe(stableStringify(project(d))); // first call: cache miss, correct
+
+  d = applyOp(d, addMark(d, 0, 5, "bold", pid("a", 0), true)); // mark op: store version unchanged
+  // The broken projector serves the STALE (pre-mark) tree — exactly the divergence
+  // that runSequence's per-op `p.project(d) === project(d)` assertion would catch
+  // if `broken` were substituted for the real `projector()`.
+  expect(stableStringify(broken.project(d))).not.toBe(stableStringify(project(d)));
+});
+
+// A SECOND, strictly-more-broken mode: dirtying disabled entirely — reuse the FIRST
+// pass's result forever, ignoring both version AND mark changes. Complements
+// brokenVersionOnlyProjector above (which does respect version, just not
+// mark changes): together they prove the gate catches a "never invalidate" cache as
+// well as a "invalidate on version but not on mark changes" cache.
+const brokenProjector = () => {
+  let cached: unknown = null;
+  return {
+    project: (doc: Doc): unknown => {
+      if (cached === null) cached = project(doc);
+      return cached;
+    },
+  };
+};
+
+test("differential catches a broken projector (dirtying disabled)", () => {
+  const bp = brokenProjector();
+  let d: Doc = makeDoc([text(pid("b", 0), "abc")], arrayStore);
+  bp.project(d);
+  d = applyOp(d, spliceAt(d, 1, 0, [text(pid("a", 0), "Z")]));
+  expect(stableStringify(bp.project(d))).not.toBe(stableStringify(project(d))); // stale -> diverges
+});
+
+// ── Identity, bounded dirty set, and named regressions (Task 7) ────────────────
+//
+// marker + fixed-width text, alternating: keeps `spliceRuns`' recompress from
+// merging runs across block boundaries (a marker always breaks a text run's merge
+// chain, since recompress only coalesces adjacent TEXT atoms — see ops.ts), so a
+// delete's fallout stays localized to the chunks it actually touches instead of
+// cascading through the whole doc. With textLen=30, each block is 31 full
+// positions; SumTree's LEAF_TARGET=64 packs ~2 blocks (62 positions) per leaf.
+const alternatingBlocks = (nBlocks: number, textLen: number): Run[] => {
+  const runs: Run[] = [];
+  let c = 0;
+  for (let i = 0; i < nBlocks; i++) {
+    runs.push(marker(pid("base", c), "paragraph"));
+    c += 1;
+    runs.push(text(pid("base", c), "x".repeat(textLen)));
+    c += textLen;
+  }
+  return runs;
+};
+
+// { id, version, live-offset [lo, hi) } per chunk, computed the same way the
+// projector's own loop does (cumulative live length in doc order) — used to prove
+// fixtures genuinely span multiple chunks before asserting on them.
+const chunkBounds = (d: Doc): { id: string; v: number; lo: number; hi: number }[] => {
+  let lo = 0;
+  const out: { id: string; v: number; lo: number; hi: number }[] = [];
+  for (const c of d.store.chunks()) {
+    const live = [...c.runs].reduce((n: number, r: Run) => n + (r.deleted ? 0 : r.kind === "text" ? r.text.length : 1), 0);
+    out.push({ id: c.id, v: c.version, lo, hi: lo + live });
+    lo += live;
+  }
+  return out;
+};
+
+test("identity: re-projecting an unchanged doc recomputes 0 chunks", () => {
+  const p = projector();
+  const d: Doc = makeDoc(alternatingBlocks(10, 30), sumTree); // 310 live positions, 5 chunks
+  expect(positionCount(d)).toBeGreaterThan(200);
+  expect(chunkBounds(d).length).toBeGreaterThan(1);
+
+  p.project(d);
+  p.project(d); // 0 changes -> 0 chunks recomputed
+  expect(p.recomputes()).toBe(0);
+});
+
+test("single splice dirties <= 3 chunks (chunk-id stability, ADR 007)", () => {
+  const p = projector();
+  let d: Doc = makeDoc(alternatingBlocks(65, 30), sumTree); // ~2015 live positions, many leaves
+  expect(positionCount(d)).toBeGreaterThan(1900);
+  expect(chunkBounds(d).length).toBeGreaterThan(10);
+
+  p.project(d);
+  d = applyOp(d, spliceAt(d, 900, 0, [text(pid("ins", 0), "X")]));
+  p.project(d);
+  expect(p.recomputes()).toBeLessThanOrEqual(3);
+});
+
+// ── Task 10: block-incremental assembly — block-level identity + bounded-dirty ─
+//
+// Mirrors the chunk-level identity/bounded-dirty tests above, one layer up:
+// `assembleForest`'s old full rebuild touched every block every call (O(blocks));
+// the block cache (Mechanism 3) must instead touch 0 blocks when nothing changed,
+// and only the FEW blocks a single edit's dirty chunks actually overlap — never
+// the whole document. `blockRecomputes()` is the Task 10 accessor (added
+// alongside `recomputes()`, same "count of units re-derived on the last
+// project() call" shape, one level up: blocks instead of chunks).
+test("identity: re-projecting an unchanged doc recomputes 0 blocks", () => {
+  const p = projector();
+  const d: Doc = makeDoc(alternatingBlocks(10, 30), sumTree); // 310 live positions, 5 chunks, 10 blocks
+  expect(positionCount(d)).toBeGreaterThan(200);
+  expect(chunkBounds(d).length).toBeGreaterThan(1);
+
+  p.project(d);
+  p.project(d); // 0 changes -> 0 blocks re-assembled
+  expect(p.blockRecomputes()).toBe(0);
+});
+
+test("single splice re-assembles <= 6 blocks, not the whole document (block-incremental assembly, Task 10)", () => {
+  const p = projector();
+  let d: Doc = makeDoc(alternatingBlocks(65, 30), sumTree); // ~2015 live positions, 65 blocks, many leaves
+  expect(positionCount(d)).toBeGreaterThan(1900);
+  expect(chunkBounds(d).length).toBeGreaterThan(10);
+
+  p.project(d);
+  d = applyOp(d, spliceAt(d, 900, 0, [text(pid("ins", 0), "X")]));
+  p.project(d);
+  // Chunk-id stability bounds this edit to <=3 dirty chunks, and SumTree's
+  // LEAF_TARGET=64 packs ~2 of these 31-position blocks per chunk — so <=3 dirty
+  // chunks can touch at most ~6 blocks. 65 blocks total: a full-forest-rebuild
+  // regression (touching all 65) would blow this bound immediately.
+  expect(p.blockRecomputes()).toBeLessThanOrEqual(6);
+  expect(p.blockRecomputes()).toBeGreaterThan(0); // sanity: the edit DID touch something
+});
+
+// NOTE on these two regressions: the brief's original framing asked for an EXISTING
+// mark's END anchor to collapse — via a LATER delete — into an earlier,
+// version-untouched chunk. That specific shape turned out to be unreachable in this
+// SumTree: any anchor resolution (live OR tombstone-collapsed) for a position
+// physically homed at-or-after chunk index k is bounded below by the cumulative
+// live length of every chunk strictly before k (a monotonic prefix-sum invariant).
+// Confirmed three ways during investigation: (1) analytically — the collapse-point
+// formula in sumtree.ts's offsetOf is `leafStart(own chunk) + acc`, and leafStart
+// already includes every earlier chunk's full live contribution; (2) empirically — a
+// maximal single-splice deletion (annihilating everything between an earlier chunk
+// B and a dead end-ref) floors the collapse point EXACTLY at B's own boundary, never
+// past it; (3) an exhaustive ~15,000-trial random search (varying base docs, mark
+// placement, and up to 8 chained delete-only splices) that directly compared
+// PER-POSITION rendered attrs (not just chunk versions) before/after and found ZERO
+// cases of a version-unchanged chunk's rendering differing. Full derivation in
+// task-7-report.md.
+//
+// The regressions below instead exercise the ACHIEVABLE, and equally real, form of
+// the same hazard: a mark ADDED (not moved) to a doc that already has tombstones
+// from a prior delete, so its resolved boundary crosses several real chunk seams —
+// including chunks the delete fully annihilated — while every chunk it crosses
+// (other than the ones the delete itself touched) keeps its EXACT prior version.
+// This is precisely the case a version-only cache cannot detect: applyOp for a mark
+// op only ever appends to doc.markOps, never touching doc.store, so NO chunk's
+// version changes and a version-keyed cache's key is unchanged — brokenVersionOnlyProjector
+// is used below as the RED proof for both.
+
+test("regression: a mark added across tombstoned/unedited chunks (version-unchanged) is caught by delta-dirtying", () => {
+  // 12 alternating marker+30-char-text blocks -> 6 sumTree chunks:
+  // c0[0,63) c1[63,125) c2[125,187) c3[187,249) c4[249,311) c5[311,372).
+  let d: Doc = makeDoc(alternatingBlocks(12, 30), sumTree);
+  const initial = chunkBounds(d);
+  expect(initial.length).toBeGreaterThan(2);
+
+  // Annihilate c1 and c2 entirely (live positions [63,187)) — a real tombstone-
+  // producing delete. Per ADR 007 chunk-id stability, c1/c2 survive as zero-width
+  // (but still present) chunks, and c3/c4/c5 shift their live windows left by 124
+  // WITHOUT their own version bumping (their own runs are untouched).
+  d = applyOp(d, spliceAt(d, 63, 187 - 63));
+  const afterDelete = chunkBounds(d);
+  expect(afterDelete.length).toBeGreaterThan(2); // still genuinely multi-chunk
+  expect(afterDelete.filter((c) => c.lo === c.hi).length).toBeGreaterThanOrEqual(2); // c1, c2 collapsed to zero-width, still present
+
+  const p = projector();
+  const bp = brokenVersionOnlyProjector();
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d))); // baseline, primes both caches
+  expect(stableStringify(bp.project(d))).toBe(stableStringify(project(d)));
+
+  // Bold mark whose end is deep in the LAST chunk — crossing every seam in between,
+  // including the two annihilated (tombstone-only) chunks.
+  const layout = chunkBounds(d);
+  const D = layout[layout.length - 1]!;
+  const lo = 5, hi = D.hi - 5;
+  const startChunk = layout.find((c) => lo >= c.lo && lo < c.hi)!;
+  console.log(
+    "tombstone-collapse fixture: chunks=", layout.map((c) => `${c.id}[${c.lo},${c.hi})v${c.v}`).join(" "),
+    `mark=[${lo},${hi}) start-chunk=${startChunk.id} end-chunk=${D.id}`,
+  );
+  expect(startChunk.id).not.toBe(D.id); // genuinely crosses: start and end are in DIFFERENT chunks
+
+  const preVersions = new Map(layout.map((c) => [c.id, c.v]));
+  d = applyOp(d, addMark(d, lo, hi, "bold", pid("m", 0), true));
+  const postVersions = new Map(chunkBounds(d).map((c) => [c.id, c.v]));
+  for (const [id, v] of preVersions) expect(postVersions.get(id)).toBe(v); // addMark bumps NO chunk's version
+
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d))); // GREEN: delta-dirtying catches the mark-add
+  expect(stableStringify(bp.project(d))).not.toBe(stableStringify(project(d))); // RED: version-only cache never saw the mark
+});
+
+test("regression: a mark whose biased start anchor lands a neighbor across a shifted seam (version-unchanged chunks) is caught", () => {
+  let d: Doc = makeDoc(alternatingBlocks(12, 30), sumTree);
+  const before = chunkBounds(d);
+  expect(before.length).toBeGreaterThan(2);
+
+  // Delete c0's own LAST live character (offset 62, boundary-adjacent to the c0/c1
+  // seam) — shifts the seam itself by exactly one position; c1 is not touched.
+  d = applyOp(d, spliceAt(d, 62, 1));
+  const afterDelete = chunkBounds(d);
+  expect(afterDelete[0]!.v).not.toBe(before[0]!.v); // c0 (directly edited) bumps
+  expect(afterDelete[1]!.v).toBe(before[1]!.v); // c1 (the boundary neighbor) stays untouched
+
+  const p = projector();
+  const bp = brokenVersionOnlyProjector();
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d))); // baseline, primes both caches
+  expect(stableStringify(bp.project(d))).toBe(stableStringify(project(d)));
+
+  // Mark whose START anchor (bias "after") references the position immediately
+  // before the freshly-shifted seam — anchorAt(doc, lo, "after") resolves to
+  // positionIdAt(doc, lo - 1), landing exactly on c0's new last live character.
+  const layout = chunkBounds(d);
+  const seam = layout[0]!.hi; // exactly the new c0/c1 boundary
+  const lo = seam, hi = layout[layout.length - 1]!.hi - 5;
+  const startNeighborChunk = layout.find((c) => lo - 1 >= c.lo && lo - 1 < c.hi)!;
+  const endChunk = layout.find((c) => hi >= c.lo && hi < c.hi)!;
+  console.log(
+    "bias-neighbor fixture: chunks=", layout.map((c) => `${c.id}[${c.lo},${c.hi})v${c.v}`).join(" "),
+    `mark=[${lo},${hi}) start-neighbor-chunk=${startNeighborChunk.id} end-chunk=${endChunk.id}`,
+  );
+  expect(startNeighborChunk.id).not.toBe(endChunk.id); // genuinely spans a chunk boundary
+
+  const preVersions = new Map(layout.map((c) => [c.id, c.v]));
+  d = applyOp(d, addMark(d, lo, hi, "bold", pid("m2", 0), true));
+  const postVersions = new Map(chunkBounds(d).map((c) => [c.id, c.v]));
+  for (const [id, v] of preVersions) expect(postVersions.get(id)).toBe(v); // addMark bumps NO chunk's version
+
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d))); // GREEN
+  expect(stableStringify(bp.project(d))).not.toBe(stableStringify(project(d))); // RED
+});

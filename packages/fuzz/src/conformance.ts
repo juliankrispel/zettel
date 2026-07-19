@@ -52,7 +52,7 @@ const idsOf = (runs: readonly Run[]): PositionId[] => {
 // test) — this way op generation itself never depends on the backend being
 // validated, so the SAME concrete op (same deleteIds/insert-after id/content) is
 // guaranteed to hit both docA and docB even if one of them is broken from op 1.
-const specToOp = (planDoc: Doc, spec: SpliceSpec, opIndex: number): Op => {
+export const specToOp = (planDoc: Doc, spec: SpliceSpec, opIndex: number): Op => {
   const n = positionCount(planDoc);
   const offset = n === 0 ? 0 : ((spec.at % (n + 1)) + (n + 1)) % (n + 1);
   const del = Math.max(0, Math.min(spec.del, n - offset));

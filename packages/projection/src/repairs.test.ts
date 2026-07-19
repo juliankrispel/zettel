@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { pid, marker, text, doc, apply } from "@zettel/model";
+import { pid, marker, text, doc, apply, tableIsland, cellKey } from "@zettel/model";
 import { corrections } from "./repairs.js";
 import { project } from "./project.js";
 
@@ -56,4 +56,27 @@ test("regression: a tombstoned marker produces no phantom repair", () => {
   let d = doc(marker(pid("b", 0), "list-item", {}, pid("z", 9)), text(pid("b", 1), "x")); // orphaned marker
   d = apply(d, { ops: [{ op: "splice", deleteIds: [pid("b", 0)] }], meta: { origin: "t", agent: "t" } }); // tombstone the marker
   expect(corrections(d)).toEqual([]); // deleted marker is invisible -> no repair
+});
+
+test("corrections recurses into island slot docs", () => {
+  // A table island whose one live cell (r0,c0) holds a heading parented under a
+  // list-item — invalid per CONTAINMENT ("list-item" only allows paragraph/list).
+  const cellDoc = doc(
+    marker(pid("s", 0), "list-item"),
+    marker(pid("s", 1), "heading", {}, pid("s", 0)),
+    text(pid("s", 2), "x"),
+  );
+  const rowId = pid("r", 0), colId = pid("c", 0);
+  const t = tableIsland(pid("t", 0), [rowId], [colId], { [cellKey(rowId, colId)]: cellDoc });
+  const d = doc(t);
+
+  const reps = corrections(d);
+  const inSlot = reps.find((r) => r.reason === "invalid-nesting");
+  expect(inSlot).toBeDefined();
+  expect(inSlot!.tx.ops[0]!.path?.length).toBeGreaterThan(0); // path-scoped into the slot
+
+  // applying the repair fixes the slot doc's nesting — idempotent w.r.t. corrections
+  // (ADR 005): the in-slot invalid-nesting is gone after the repair is applied.
+  const repaired = apply(d, inSlot!.tx);
+  expect(corrections(repaired).some((r) => r.reason === "invalid-nesting")).toBe(false);
 });
