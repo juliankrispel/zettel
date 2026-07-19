@@ -1,24 +1,13 @@
-import { attributesAt, indent, tx, pid, type Doc, type PositionId, type Transaction } from "@zettel/model";
+import { indent, tx, pid, type Doc, type PositionId, type Transaction } from "@zettel/model";
 import { resolveParent, type RawBlock } from "./corrections.js";
+import { segment } from "./segment.js";
 
 export interface Repair { readonly reason: string; readonly markerId: PositionId; readonly tx: Transaction }
 const key = (p: PositionId) => `${p.agent}:${p.counter}`;
 
 export const corrections = (doc: Doc): Repair[] => {
-  // rebuild raw blocks (marker id, effective type, effective parent) in document order
-  const raws: RawBlock[] = [];
-  let offset = 0;
-  for (const r of doc.store.runs()) {
-    if (r.deleted) continue; // tombstone: no live block, no live-offset advance (ADR 006 live-space, mirrors project.ts)
-    if (r.kind === "marker") {
-      const a = attributesAt(doc, offset);
-      const blockType = typeof a["blockType"] === "string" ? (a["blockType"] as string) : r.markerType;
-      const pv = a["parent"];
-      const parent = pv === "root" ? undefined : (pv as PositionId | undefined) ?? r.parent;
-      raws.push({ id: r.id, blockType, parent });
-    }
-    offset += r.kind === "text" ? r.text.length : 1;
-  }
+  // marker items from the shared segmentation pass, in document order, with effective type/parent already resolved
+  const raws: RawBlock[] = segment(doc).items.filter((i) => i.kind === "marker").map((i) => i.block);
   const byId = new Map(raws.map((b) => [key(b.id), b]));
   const out: Repair[] = [];
   let n = 0;
