@@ -2,7 +2,8 @@ import fc from "fast-check";
 import {
   pid, text, marker, doc, spliceAt, tx, positionCount, addMark, removeMark,
   island, tableIsland, addRow, addColumn, removeRow, removeColumn, cellKey,
-  type Doc, type Run, type Transaction, type Path,
+  turnInto, indent,
+  type Doc, type Run, type Transaction, type Path, type PositionId,
 } from "@zettel/model";
 
 // Build a base doc: alternating paragraph markers and short text, ids from agent "base".
@@ -85,3 +86,49 @@ const arbTableEdit = (agent: string): fc.Arbitrary<Transaction> =>
 
 export const arbIslandPair = (base: Doc): fc.Arbitrary<[Transaction, Transaction]> =>
   fc.tuple(fc.oneof(arbSlotEdit("a"), arbTableEdit("a")), fc.oneof(arbSlotEdit("b"), arbTableEdit("b")));
+
+// A base doc with a few markers whose parents are randomly wired (often weird: orphans,
+// cycles, self-parents, or parents that violate containment) — the risk surface for
+// projection's correction logic.
+export const arbMarkerBase: fc.Arbitrary<Doc> = fc.array(
+  fc.record({
+    type: fc.constantFrom("paragraph", "heading", "list", "list-item", "blockquote"),
+    parentIdx: fc.integer({ min: -1, max: 3 }),
+    t: fc.stringMatching(/^[a-z]{0,3}$/),
+  }),
+  { minLength: 1, maxLength: 4 },
+).map((specs) => {
+  const runs: Run[] = [];
+  let c = 0;
+  const markerIds: PositionId[] = specs.map((_, i) => pid("m", i));
+  specs.forEach((s, i) => {
+    const parent = s.parentIdx >= 0 && s.parentIdx < specs.length && s.parentIdx !== i ? markerIds[s.parentIdx] : undefined;
+    runs.push(marker(markerIds[i]!, s.type, {}, parent));
+    if (s.t) { runs.push(text(pid("t", c), s.t)); c += s.t.length; }
+  });
+  return doc(...runs);
+});
+
+// Concurrent turnInto/indent edits from one agent against `base`'s markers. `indent`
+// targets are allowed to be the marker's own current index or any other marker (or
+// "root"), so self-parenting and cross-cycles are reachable via indent, not just via
+// the base's random wiring.
+const arbBlockEdit = (agent: string, base: Doc): fc.Arbitrary<Transaction> => {
+  const markerIds = base.runs.filter((r) => r.kind === "marker").map((r) => (r as { id: PositionId }).id);
+  if (markerIds.length === 0) return fc.constant(tx({ origin: agent, agent }, spliceAt(base, 0, 0, [text(pid(agent, 0), "Z")])));
+  return fc.record({
+    mi: fc.nat({ max: markerIds.length - 1 }),
+    kind: fc.constantFrom("turn", "indent"),
+    bt: fc.constantFrom("paragraph", "heading", "list-item"),
+    pi: fc.integer({ min: -1, max: markerIds.length - 1 }),
+  }).map(({ mi, kind, bt, pi }) => {
+    const mid = markerIds[mi]!;
+    const change = kind === "turn"
+      ? turnInto(base, mid, bt, pid(agent, 20))
+      : indent(base, mid, pi < 0 ? "root" : markerIds[pi]!, pid(agent, 21));
+    return tx({ origin: agent, agent }, change);
+  });
+};
+
+export const arbMarkerPair = (base: Doc): fc.Arbitrary<[Transaction, Transaction]> =>
+  fc.tuple(arbBlockEdit("a", base), arbBlockEdit("b", base));

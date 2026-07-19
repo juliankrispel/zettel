@@ -104,6 +104,32 @@ export const islandTotality = (base: Doc, t1: Transaction, t2: Transaction): voi
     try { project(d); } catch (e) { throw new Error(`projection threw on island doc: ${(e as Error).message}`); }
 };
 
+// Like projectionTotality, but exercised against arbMarkerBase's weird trees (orphans,
+// cycles, self-parents, invalid nesting) plus concurrent block-attribute (turnInto/indent)
+// edits — the risk surface introduced by Slice 4's corrections.
+export const projectionTotalityRich = (base: Doc, t1: Transaction, t2: Transaction): void => {
+  const states = [
+    base,
+    apply(base, t1),
+    apply(base, t2),
+    apply(apply(base, t1), rebase(t2, t1)),
+    apply(apply(base, t2), rebase(t1, t2)),
+  ];
+  for (const d of states) {
+    try { project(d); } catch (e) { throw new Error(`projection threw on marker doc: ${(e as Error).message}`); }
+  }
+};
+
+// Same doc -> identical corrected tree (determinism sanity); and both rebase orders
+// yield the same projected tree (correction determinism under concurrency).
+const treeString = (d: Doc): string => JSON.stringify(project(d), (_k, v) => v);
+export const correctionDeterminism = (base: Doc, t1: Transaction, t2: Transaction): void => {
+  if (treeString(base) !== treeString(base)) throw new Error("projection not deterministic"); // sanity
+  const l = treeString(apply(apply(base, t1), rebase(t2, t1)));
+  const r = treeString(apply(apply(base, t2), rebase(t1, t2)));
+  if (l !== r) throw new Error(`projected-tree divergence:\n L=${l}\n R=${r}`);
+};
+
 export const invariants = (base: Doc, t1: Transaction, t2: Transaction): void => {
   // Check both rebase orders: no zero-length text run may survive recompress.
   const docs = [apply(apply(base, t1), rebase(t2, t1)), apply(apply(base, t2), rebase(t1, t2))];
