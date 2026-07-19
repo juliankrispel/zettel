@@ -20,15 +20,21 @@ costs that M2 cannot remove because they live in the store, not the projector:
 1. **`applySplice` is O(n).** The edit itself costs ~26 ms at 100k (M1 verdict) regardless of how
    little changed — it dominates end-to-end keystroke latency even with perfect incremental
    projection.
-2. **Front-of-doc edits bump *every* chunk's version.** `buildTree` matches leaves to the previous
-   version **positionally** (`prevLeaves[i]` vs new leaf `i`). A front-insert shifts every leaf
-   boundary by one position, so `runsEqual(prevLeaves[i], newLeaf[i])` is false for all `i` → every
-   leaf gets a new version. M2's delta-dirtying then (correctly) treats all chunks as dirty →
-   projection degrades to O(doc) for front edits (measured: insert@0 dirties 24/24 chunks; p99 =
-   563 ms). Middle/end edits are unaffected (1–3 chunks).
+2. **A leaf split/merge bumps every *downstream* chunk's version.** `buildTree` matches leaves to the
+   previous version **positionally** (`prevLeaves[i]` vs new leaf `i`). Most edits keep the leaf count
+   fixed → only the edited leaf's index changes content → 1–3 dirty chunks (measured: 94% of random
+   keystrokes at 100k). But when an edit pushes a leaf past `LEAF_TARGET` (**split**) or below the
+   merge threshold (**merge**), every *downstream* leaf's index shifts by one, so
+   `runsEqual(prevLeaves[i], newLeaf[i])` is false for all of them → every downstream leaf gets a new
+   version, and M2's delta-dirtying (correctly) rebuilds them all. Confirmed by direct probe: 27
+   single-char inserts at a fixed offset each dirty 1 chunk, then the 28th triggers a split and dirties
+   14. **Front-of-doc edits are the worst case** (all downstream = every chunk: insert@0 dirties
+   2000/2000 at 100k). Net effect at 100k: p50 = 2.8 ms (the split-free majority), but p95 = 34 ms and
+   p99 = 851 ms (the ~6% of keystrokes that split/merge, plus front edits).
 
 Both are the same root cause: the store re-derives the whole tree per edit and identifies leaves by
-position, not by content/identity.
+**position**, not by content/identity — so any structural change (split/merge, or a front shift)
+invalidates the identity of leaves whose *content* did not change.
 
 ## Decision (proposed)
 
