@@ -54,81 +54,51 @@ export const applyOp = (doc: Doc, op: Op): Doc => {
     return { ...doc, runs };
   }
 
-  const del = new Set(op.deleteIds.map((p) => `${p.agent}:${p.counter}`));
-  const keep = (p: PositionId) => !del.has(`${p.agent}:${p.counter}`);
-
-  type Atom = { id: PositionId; run: Run; index: number };
+  // Mark deleted positions dead (retain as tombstones) instead of filtering them
+  // out. Because tombstones stay in the atom list, an insert's `after` id is
+  // ALWAYS found (it's never truly removed), so placement below is an exact-id
+  // match — no collapse-point / survivor-counting machinery needed.
+  const del = new Set(op.deleteIds.map(key));
+  type Atom = { id: PositionId; run: Run; index: number; deleted: boolean };
   const atoms: Atom[] = [];
   for (const r of doc.runs)
     for (let i = 0; i < runLength(r); i++) {
       const id = idOfPositionInRun(r, i);
-      if (keep(id)) atoms.push({ id, run: r, index: i });
+      atoms.push({ id, run: r, index: i, deleted: r.deleted === true || del.has(key(id)) });
     }
 
   const out: Atom[] = [];
   const insert = op.insert;
-  const after = insert?.after;
-  const emitInsert = () => {
-    if (!insert) return;
+  const content: Atom[] = [];
+  if (insert)
     for (const r of insert.content)
-      for (let i = 0; i < runLength(r); i++) out.push({ id: idOfPositionInRun(r, i), run: r, index: i });
-  };
+      for (let i = 0; i < runLength(r); i++) content.push({ id: idOfPositionInRun(r, i), run: r, index: i, deleted: false });
 
-  // Placement of a PositionId anchor:
-  //  - present among survivors -> emit immediately after that atom (exact-id match,
-  //    which preserves the coincident-insert tiebreak that rebase.ts sets up).
-  //  - absent (the anchor position was concurrently deleted) -> re-anchor to the
-  //    COLLAPSE POINT: the index equal to the number of surviving atoms whose id
-  //    sorts before `after`. Without this, an insert whose anchor was deleted by a
-  //    concurrent op would be dropped, breaking convergence (see rebase.test.ts:
-  //    "insert into a concurrently deleted range survives").
-  //  The collapse count is single-agent-correct and cross-agent-deferred, mirroring
-  //  anchor.ts's `survivorsBefore` (different-agent atoms counted wholesale as
-  //  "before"). Cross-agent ordering remains a deliberate first cut for the Task 9
-  //  fuzz harness / a future ADR.
-  const anchorPresent =
-    insert && after !== "doc-start" ? atoms.some((a) => pidEquals(a.id, after!)) : false;
-  const collapseIndex =
-    insert && after !== "doc-start" && !anchorPresent ? survivorsBefore(atoms, after!) : -1;
-
-  if (insert && after === "doc-start") emitInsert();
-  for (let k = 0; k < atoms.length; k++) {
-    if (k === collapseIndex) emitInsert();
-    const a = atoms[k]!;
+  if (insert && insert.after === "doc-start") out.push(...content);
+  for (const a of atoms) {
     out.push(a);
-    if (anchorPresent && after !== "doc-start" && pidEquals(a.id, after!)) emitInsert();
+    // Defensive: if `after` were a foreign id (not present in this doc), the
+    // insert simply wouldn't be emitted. Unreachable for well-formed ops, since
+    // tombstones guarantee any id that was ever in this doc is still present.
+    if (insert && insert.after !== "doc-start" && pidEquals(a.id, insert.after)) out.push(...content);
   }
-  if (collapseIndex === atoms.length) emitInsert(); // collapse point at end of doc
 
   return { runs: recompress(out), markOps: doc.markOps };
 };
 
-// Count surviving atoms ordered before `ref`. The single-agent path coincides
-// with anchor.ts's `survivorsBefore` (same-agent atoms compare by counter). The
-// different-agent path differs: here every different-agent atom is counted
-// wholesale as "before" regardless of document position, whereas anchor.ts
-// short-circuits at the ref-containing run. Both are the deliberately-deferred
-// cross-agent first cut (Task 9 fuzz harness / a future ADR).
-const survivorsBefore = (
-  atoms: readonly { id: PositionId }[],
-  ref: PositionId,
-): number =>
-  atoms.reduce(
-    (n, a) => n + (a.id.agent !== ref.agent || a.id.counter < ref.counter ? 1 : 0),
-    0,
-  );
+const key = (p: PositionId): string => `${p.agent}:${p.counter}`;
 
-const recompress = (atoms: { id: PositionId; run: Run; index: number }[]): Run[] => {
+const recompress = (atoms: { id: PositionId; run: Run; index: number; deleted: boolean }[]): Run[] => {
   const runs: Run[] = [];
   for (const a of atoms) {
     const last = runs[runs.length - 1];
-    if (a.run.kind !== "text") { runs.push(a.run); continue; }
+    if (a.run.kind !== "text") { runs.push(a.deleted ? { ...a.run, deleted: true } : { ...a.run, deleted: false }); continue; }
     const ch = a.run.text[a.index]!;
-    if (last && last.kind === "text" && last.attrs === a.run.attrs &&
+    if (last && last.kind === "text" && (last.deleted === true) === a.deleted && last.attrs === a.run.attrs &&
         last.startId.agent === a.id.agent && last.startId.counter + last.text.length === a.id.counter) {
       runs[runs.length - 1] = { ...last, text: last.text + ch };
     } else {
-      runs.push({ kind: "text", startId: a.id, text: ch, attrs: a.run.attrs });
+      runs.push(a.deleted ? { kind: "text", startId: a.id, text: ch, attrs: a.run.attrs, deleted: true } : { kind: "text", startId: a.id, text: ch, attrs: a.run.attrs });
     }
   }
   return runs;

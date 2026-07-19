@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { pid } from "./ids.js";
 import { text, doc } from "./fixtures.js";
-import { materialize } from "./doc.js";
+import { materialize, isDeleted } from "./doc.js";
 import { applyOp, spliceAt } from "./ops.js";
 import { anchorAt } from "./anchor.js";
 import type { MarkChange } from "./ops.js";
@@ -44,4 +44,18 @@ test("splice preserves existing markOps", () => {
   const d2 = applyOp(withMark, spliceAt(withMark, 1, 0, [text(pid("b", 0), "X")]));
   expect(d2.markOps).toHaveLength(1);
   expect(materialize(d2)).toBe("aXbc");
+});
+
+test("delete marks positions dead (retained as tombstones), not removed", () => {
+  const d = doc(text(pid("a", 0), "abc"));
+  const d2 = applyOp(d, spliceAt(d, 1, 1)); // delete 'b'
+  expect(materialize(d2)).toBe("ac");
+  expect(isDeleted(d2, pid("a", 1))).toBe(true);  // 'b' retained as tombstone
+});
+
+test("insert after a deleted anchor lands exactly at the tombstone", () => {
+  const base = doc(text(pid("b", 0), "B"), text(pid("a", 0), "A"));
+  const deleted = applyOp(base, spliceAt(base, 0, 1)); // tombstone b:0
+  const op = { op: "splice" as const, deleteIds: [], insert: { after: pid("b", 0), content: [text(pid("y", 0), "Y")] } };
+  expect(materialize(applyOp(deleted, op))).toBe("YA"); // Y goes where B was, before A
 });

@@ -2,9 +2,8 @@ import { expect, test } from "vitest";
 import { pid, text, doc, materialize, spliceAt, tx, apply, rebase } from "@zettel/model";
 
 // Cross-agent re-anchor: a deleted anchor must re-anchor to its exact (tombstoned) spot.
-// KNOWN-FAILING until Task 3's tombstone fix — `test.fails` keeps the suite green while
-// asserting the divergence really is present. Task 3 flips `test.fails` -> `test`.
-test.fails("regression: cross-agent delete + insert-after-deleted converge (RED until Task 3)", () => {
+// Fixed by Task 3's tombstone rewrite: deletes retain positions, so re-anchoring is exact.
+test("regression: cross-agent delete + insert-after-deleted converge", () => {
   const base = doc(text(pid("b", 0), "B"), text(pid("a", 0), "A")); // "BA" from two agents
   const t1 = tx({ origin: "x", agent: "x" }, spliceAt(base, 0, 1));                          // delete b:0
   const t2 = tx({ origin: "y", agent: "y" }, spliceAt(base, 1, 0, [text(pid("y", 0), "Y")])); // insert Y after b:0
