@@ -15,8 +15,6 @@ export type SegItem =
 
 export interface Segmentation {
   readonly items: readonly SegItem[];
-  // idKey (marker id / island id / inline-object id / text run's startId) -> first live offset.
-  readonly firstOffsetOf: ReadonlyMap<string, number>;
 }
 
 export const IMPLICIT = { agent: "$implicit", counter: 0 } as const;
@@ -26,12 +24,10 @@ export const key = (p: PositionId): string => `${p.agent}:${p.counter}`;
 // inline-object / island, and one SegItem per character for text runs (pre-merge).
 export const segment = (doc: Doc): Segmentation => {
   const items: SegItem[] = [];
-  const firstOffsetOf = new Map<string, number>();
   let offset = 0;
   for (const r of doc.store.runs()) {
     if (r.deleted) continue; // tombstone: invisible to projection, contributes no live offset
     if (r.kind === "marker") {
-      firstOffsetOf.set(key(r.id), offset);
       const attrs = attributesAt(doc, offset);
       const blockType = typeof attrs["blockType"] === "string" ? (attrs["blockType"] as string) : r.markerType;
       const parentAttr = attrs["parent"];
@@ -40,12 +36,10 @@ export const segment = (doc: Doc): Segmentation => {
       offset += 1; continue;
     }
     if (r.kind === "inline-object") {
-      firstOffsetOf.set(key(r.id), offset);
       items.push({ kind: "inline", node: { kind: "inline-object", id: r.id, objectType: r.objectType, props: r.props } });
       offset += 1; continue;
     }
     if (r.kind === "island") {
-      firstOffsetOf.set(key(r.id), offset);
       let slots: Record<string, ProjTree> = {};
       let grid: ProjTree[][] | undefined;
       if (r.islandType === "table") {
@@ -56,13 +50,12 @@ export const segment = (doc: Doc): Segmentation => {
       offset += 1; continue;
     }
     // text: one inline item per character (pre-seam-merge)
-    if (!firstOffsetOf.has(key(r.startId))) firstOffsetOf.set(key(r.startId), offset);
     for (let i = 0; i < r.text.length; i++) {
       const ch = r.text[i]!, a = attributesAt(doc, offset++);
       items.push({ kind: "inline", node: { kind: "text", text: ch, attrs: a } });
     }
   }
-  return { items, firstOffsetOf };
+  return { items };
 };
 
 // Seam-merge adjacent same-attrs TextNodes (content equality via `attrsEqual`, not

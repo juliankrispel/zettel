@@ -74,7 +74,7 @@ test("blockAt skips a deleted marker when computing the nearest preceding one", 
 // Contract: blockAt(o) = the id of the nearest LIVE marker whose live position is
 // STRICTLY LESS THAN o (a marker does not precede itself at its own offset); null
 // if no live marker precedes o. Verified bit-identical across both backends below
-// (see docs/decisions — restated from an earlier `<= o` draft that neither backend
+// (restated from an earlier `<= o` draft that neither backend
 // implements; both backends already agreed on strictly-less-than before this test
 // was written, so the contract text was corrected to match reality, not the code).
 test.each([

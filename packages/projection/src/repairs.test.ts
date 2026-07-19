@@ -75,9 +75,8 @@ test("corrections recurses into island slot docs", () => {
   expect(inSlot).toBeDefined();
   expect(inSlot!.tx.ops[0]!.path?.length).toBeGreaterThan(0); // path-scoped into the slot
 
-  // applying the repair fixes the slot doc's nesting
+  // applying the repair fixes the slot doc's nesting — idempotent w.r.t. corrections
+  // (ADR 005): the in-slot invalid-nesting is gone after the repair is applied.
   const repaired = apply(d, inSlot!.tx);
-  const repairedRuns = [...repaired.store.runs()];
-  const repairedTable = repairedRuns.find((r) => r.kind === "island") as { slots: Record<string, unknown> } | undefined;
-  expect(repairedTable).toBeDefined();
+  expect(corrections(repaired).some((r) => r.reason === "invalid-nesting")).toBe(false);
 });
