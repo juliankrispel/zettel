@@ -4,7 +4,7 @@
 // validated bit-for-bit against it here. See docs/decisions and
 // packages/fuzz/src/regressions/README.md for the write-up; ArrayStore is never deleted.
 import {
-  arrayStore, pid, text, materialize, positionCount, offsetOf, applyOp, spliceAt,
+  arrayStore, pid, text, materialize, positionCount, positionIdAt, offsetOf, applyOp, spliceAt,
   type Doc, type Op, type PositionId, type Run, type RunStore,
 } from "@zettel/model";
 import { project } from "@zettel/projection";
@@ -80,6 +80,16 @@ const checkStep = (docA: Doc, docB: Doc, seenIds: ReadonlyMap<string, PositionId
   for (const [key, id] of seenIds) {
     const oA = offsetOf(docA, id), oB = offsetOf(docB, id);
     if (oA !== oB) diff(`offsetOf(${key})`, step, oA, oB);
+  }
+
+  // Cover the summary-guided reads too (positionIdAt / blockAt) — otherwise a backend's
+  // O(log n) descent is never exercised by the differential gate.
+  const pidKey = (p: PositionId | null) => (p === null ? "∅" : `${p.agent}:${p.counter}`);
+  for (let o = 0; o < cA; o++) {
+    const a = pidKey(positionIdAt(docA, o)), b = pidKey(positionIdAt(docB, o));
+    if (a !== b) diff(`positionIdAt(${o})`, step, a, b);
+    const ba = pidKey(docA.store.blockAt(o)), bb = pidKey(docB.store.blockAt(o));
+    if (ba !== bb) diff(`blockAt(${o})`, step, ba, bb);
   }
 
   const pA = stableStringify(project(docA)), pB = stableStringify(project(docB));
