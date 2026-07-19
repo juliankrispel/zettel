@@ -135,3 +135,27 @@ const arbBlockEdit = (agent: string, base: Doc): fc.Arbitrary<Transaction> => {
 
 export const arbMarkerPair = (base: Doc): fc.Arbitrary<[Transaction, Transaction]> =>
   fc.tuple(arbBlockEdit("a", base), arbBlockEdit("b", base));
+
+// A base built by interleaving inserts from >=3 agents so positions from different
+// agents are adjacent in document order (the cross-agent re-anchor risk surface).
+export const arbMultiAgentBase: fc.Arbitrary<Doc> = fc.array(
+  fc.record({ agent: fc.constantFrom("p", "q", "r"), ch: fc.stringMatching(/^[a-z]$/) }),
+  { minLength: 1, maxLength: 8 },
+).map((cells) => {
+  const runs = cells.filter((c) => c.ch).map((c, i) => text(pid(c.agent, i), c.ch));
+  return doc(...runs);
+});
+
+// Deletion-heavy edit: delete a range and/or insert after an arbitrary existing position.
+const arbCrossEdit = (base: Doc, agent: string): fc.Arbitrary<Transaction> => {
+  const n = positionCount(base);
+  return fc.record({ at: fc.integer({ min: 0, max: n }), del: fc.integer({ min: 0, max: Math.min(4, n) }), ins: fc.stringMatching(/^[A-Z]{0,2}$/) })
+    .map(({ at, del, ins }) => {
+      const off = Math.min(at, n), delCount = Math.min(del, n - off);
+      const content = ins.length ? [text(pid(agent, 0), ins)] : undefined;
+      return tx({ origin: agent, agent }, spliceAt(base, off, delCount, content));
+    });
+};
+
+export const arbCrossPair = (base: Doc): fc.Arbitrary<[Transaction, Transaction]> =>
+  fc.tuple(arbCrossEdit(base, "s"), arbCrossEdit(base, "t"));
