@@ -8,7 +8,7 @@ import {
   type AssembledBlock, type RawBlock, type SegItem,
 } from "./segment.js";
 import { resolveParentDetailed } from "./corrections.js";
-import { createIncrementalMarkIndex, type IncrementalMarkIndex, type MarkIndex } from "./mark-index.js";
+import { createPositionIndexedMarkIndex, foldAttrsAt, type PositionIndexedMarkIndex, type MarkIndex } from "./mark-index.js";
 import { project as projectPure } from "./project.js";
 
 export interface Projector {
@@ -52,7 +52,6 @@ const segmentChunkItems = (items: readonly SegItem[]): ChunkSegments => {
 
 interface CacheEntry {
   readonly version: number;
-  readonly runs: readonly Run[]; // kept so a future dirty pass can tighten `splicedFrom` (see commonPrefixLiveLength)
   readonly items: readonly SegItem[];
   readonly segments: ChunkSegments;
 }
@@ -82,58 +81,24 @@ const firstChunkIndexAfter = (chunks: readonly { readonly hi: number }[], s: num
 
 const chunkLiveLength = (runs: readonly Run[]): number => runs.reduce((n, r) => n + runLiveLength(r), 0);
 
-// Yield live positions' ids, in doc order, skipping tombstones — the atom
-// granularity a mark anchor actually resolves to (one id per character for text,
-// one id for marker/inline-object/island). Mirrors array-store.ts's
-// atomOrTextIdAt/positionIdAt id derivation (startId.counter + i for text runs).
-function* liveIdsOf(runs: readonly Run[]): Generator<PositionId> {
-  for (const r of runs) {
-    if (r.deleted) continue;
-    if (r.kind === "text") {
-      for (let i = 0; i < r.text.length; i++) yield { agent: r.startId.agent, counter: r.startId.counter + i };
-    } else {
-      yield r.id;
-    }
-  }
-}
-
-// How many LIVE positions, counted from the start of this chunk, are IDENTICAL
-// (same PositionId, in order) between `oldRuns` and `newRuns`. Used to TIGHTEN
-// `splicedFrom` beyond a dirty chunk's coarse `lo`: a chunk can be up to
-// LEAF_TARGET positions wide (or, for arrayStore, the WHOLE doc), so the true
-// edit can land anywhere inside it — `lo` alone is a correct but often very loose
-// lower bound. Position ids are never reused (fresh from an allocator), so a
-// longest-common-prefix walk can't overshoot past the true edit point by
-// coincidental collision — the first index where the ids differ IS the edit's
-// start. Early-exits at the first mismatch: O(edit's own depth into the chunk),
-// not O(chunk size). Purely a PERFORMANCE tightening — `chunk.lo` alone (used
-// when there's no cached `runs` to diff against, e.g. a brand-new chunk id) is
-// already a correct, if coarser, bound; see mark-index.ts's `sync` for why any
-// safe lower bound is sufficient for correctness.
-const commonPrefixLiveLength = (oldRuns: readonly Run[], newRuns: readonly Run[]): number => {
-  const a = liveIdsOf(oldRuns);
-  const b = liveIdsOf(newRuns);
-  let p = 0;
-  for (;;) {
-    const na = a.next();
-    const nb = b.next();
-    if (na.done || nb.done) return p;
-    if (!pidEquals(na.value, nb.value)) return p;
-    p++;
-  }
-};
-
-// Rebuild one chunk's SegItem[] from its runs, resolving attrs via the mark index
-// (attrsAt(offset) is defined to equal attributesAt(doc, offset) exactly — Task 5's
-// contract) rather than re-walking doc.markOps per character. Mirrors segment.ts's
+// Rebuild one chunk's SegItem[] from its runs, resolving attrs via the mark index.
+// Task 8: `idx.overlap(chunkLo, chunkHi)` is called ONCE for the whole chunk — not
+// per character — gathering the (small, bounded) set of marks whose resolved span
+// actually overlaps this chunk; every character/marker/inline-object/island offset
+// in the chunk then folds THAT list locally via `foldAttrsAt` instead of
+// re-querying the index per offset. That single per-chunk `overlap()` call is the
+// O(log marks + overlap) win — folding `foldAttrsAt(overlapping, offset)` is
+// defined to equal `attributesAt(doc, offset)` exactly (Task 5's contract,
+// preserved by `overlap`'s doc.markOps-order guarantee). Mirrors segment.ts's
 // per-run item shape so the output slots into assembleForest unchanged.
-const buildChunkItems = (runs: readonly Run[], chunkLo: number, idx: MarkIndex): SegItem[] => {
+const buildChunkItems = (runs: readonly Run[], chunkLo: number, chunkHi: number, idx: MarkIndex): SegItem[] => {
   const items: SegItem[] = [];
+  const overlapping = idx.overlap(chunkLo, chunkHi);
   let offset = chunkLo;
   for (const r of runs) {
     if (r.deleted) continue; // tombstone: invisible to projection, no offset advance
     if (r.kind === "marker") {
-      const attrs = idx.attrsAt(offset);
+      const attrs = foldAttrsAt(overlapping, offset);
       const blockType = typeof attrs["blockType"] === "string" ? (attrs["blockType"] as string) : r.markerType;
       const parentAttr = attrs["parent"];
       const parent = parentAttr === "root" ? undefined : (parentAttr as PositionId | undefined) ?? r.parent;
@@ -162,7 +127,7 @@ const buildChunkItems = (runs: readonly Run[], chunkLo: number, idx: MarkIndex):
     // text: one inline item per character (pre-seam-merge; assembleForest coalesces).
     for (let i = 0; i < r.text.length; i++) {
       const ch = r.text[i]!;
-      const attrs = idx.attrsAt(offset++);
+      const attrs = foldAttrsAt(overlapping, offset++);
       items.push({ kind: "inline", node: { kind: "text", text: ch, attrs } });
     }
   }
@@ -212,7 +177,7 @@ export const projector = (): Projector => {
   let cache = new Map<ChunkId, CacheEntry>(); // chunk id -> {version, items}; version doubles as "prevChunkVersion"
   let blockCache = new Map<string, BlockCacheEntry>(); // block key -> seam-merged inline (Task 10)
   let prevMarkOpCount = 0;
-  let markIndex: IncrementalMarkIndex | null = null; // built on the first call, synced thereafter (Task 9)
+  let markIndex: PositionIndexedMarkIndex | null = null; // built on the first call, added to thereafter (Task 8)
   let lastRecomputes = 0;
   let lastBlockRecomputes = 0;
 
@@ -286,31 +251,19 @@ export const projector = (): Projector => {
       }
     }
 
-    // Advance the mark index: the first call builds it fresh from `doc` (nothing to
-    // sync from yet); every later call syncs it via mark-append + a splice
-    // re-resolve boundary. `splicedFrom` is a SAFE LOWER BOUND on where this call's
-    // edit(s) began: chunk.lo of the FIRST splice-dirty chunk (in doc order) is
-    // always safe (every chunk before it is, by definition, unchanged — same
-    // version — so its cumulative live length is identical in the old and new
-    // doc), TIGHTENED by commonPrefixLiveLength when we still have that chunk's
-    // previous `runs` to diff against (the common case — chunk ids are stable
-    // ~85% of keystrokes). createIncrementalMarkIndex's sync re-resolves (not
-    // arithmetic-shifts) every cached boundary >= this bound and leaves everything
-    // below it untouched — see mark-index.ts's header comment for why any safe
-    // lower bound (tight or not) is sufficient for CORRECTNESS; tightening it here
-    // is purely a performance win (fewer boundaries re-resolved per keystroke).
+    // Advance the mark index (Task 8): the first call builds it fresh from `doc`
+    // (nothing to add from yet); every later call just indexes the new tail of
+    // `doc.markOps`. Unlike the M2 incremental index this replaces, splices need
+    // NO re-resolve step at all — marks are ordered by startId/endId DOCUMENT
+    // ORDER, which is stable under a splice (an insert only adds ids, never
+    // reorders existing ones — see mark-index.ts's header comment), so nothing
+    // cached here can go stale when only `runs` change. `addOps` is still called
+    // every pass (with `newOps` possibly empty) purely to hand the index the
+    // current `doc` for future `attrsAt`/`overlap` resolution.
     if (markIndex === null) {
-      markIndex = createIncrementalMarkIndex(doc);
+      markIndex = createPositionIndexedMarkIndex(doc);
     } else {
-      let splicedFrom: number | null = null;
-      for (const c of chunks) {
-        if (spliceDirty.has(c.id)) {
-          const prevEntry = cache.get(c.id);
-          splicedFrom = prevEntry ? c.lo + commonPrefixLiveLength(prevEntry.runs, c.runs) : c.lo;
-          break;
-        }
-      }
-      markIndex.sync(doc, { newOps, splicedFrom });
+      markIndex.addOps(doc, newOps);
     }
     const idx: MarkIndex = markIndex;
 
@@ -321,8 +274,8 @@ export const projector = (): Projector => {
     for (const c of chunks) {
       const isDirty = dirty.has(c.id);
       if (isDirty) {
-        const items = buildChunkItems(c.runs, c.lo, idx);
-        nextCache.set(c.id, { version: c.version, runs: c.runs, items, segments: segmentChunkItems(items) });
+        const items = buildChunkItems(c.runs, c.lo, c.hi, idx);
+        nextCache.set(c.id, { version: c.version, items, segments: segmentChunkItems(items) });
         recomputeCount++;
       } else {
         nextCache.set(c.id, cache.get(c.id)!);
