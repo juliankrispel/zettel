@@ -31,9 +31,14 @@ same repair: promote the block to root.** We do not attempt "best effort" repare
 (e.g. walking up the broken chain to find the nearest valid ancestor) — root is always
 the fallback target, because:
 
-- It's the one target guaranteed not to introduce a new cycle or a new invalid-nesting
-  violation, since `root` accepts `paragraph | heading | list | blockquote` and every
-  top-level block type is one of those.
+- Root-promotion is the deterministic, *total* fallback: `resolveParent` never
+  containment-checks the root itself, so promoting a block whose type root doesn't
+  formally list (e.g. a `list-item` orphaned by a concurrent delete) is possible and
+  intentional, not an oversight. The promoted block ends up rendered flat at the top
+  level rather than nested — which is fine, because *validity is interpretation*: a
+  weird or unexpected configuration should render sensibly, never be rejected. Root is
+  simply the one place `resolveParent` always terminates, guaranteeing every repair
+  converges in a single pass.
 - It keeps the repair mechanically simple and idempotent: re-running `resolveParent`
   after a root-promotion always returns the same root parent, so corrections converge
   in one pass — there is no need to re-check further up a repaired chain.

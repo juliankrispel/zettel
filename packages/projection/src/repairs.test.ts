@@ -18,3 +18,25 @@ test("a well-formed doc reports no repairs", () => {
   const d = doc(marker(pid("a", 0), "list"), marker(pid("a", 1), "list-item", {}, pid("a", 0)), text(pid("a", 2), "x"));
   expect(corrections(d)).toEqual([]);
 });
+
+test("corrections reports 'cycle' for two markers each parented to the other", () => {
+  const d = doc(
+    marker(pid("a", 0), "list-item", {}, pid("a", 1)),
+    marker(pid("a", 1), "list-item", {}, pid("a", 0)),
+    text(pid("a", 2), "x"),
+  );
+  const reps = corrections(d);
+  expect(reps.length).toBeGreaterThan(0);
+  expect(reps[0]!.reason).toBe("cycle");
+});
+
+test("corrections reports 'invalid-nesting' for a heading parented under a paragraph", () => {
+  const d = doc(
+    marker(pid("a", 0), "paragraph"),
+    marker(pid("a", 1), "heading", {}, pid("a", 0)),
+    text(pid("a", 2), "x"),
+  );
+  const reps = corrections(d);
+  expect(reps).toHaveLength(1);
+  expect(reps[0]!.reason).toBe("invalid-nesting");
+});

@@ -24,7 +24,7 @@ export const corrections = (doc: Doc): Repair[] => {
   for (const b of raws) {
     if (b.parent === undefined) continue;
     const corrected = resolveParent(b, byId);
-    if (corrected === undefined || !equalPid(corrected, b.parent)) {
+    if (corrected === undefined) {
       const reason = !byId.has(key(b.parent)) ? "orphaned-parent" : cycleOrInvalid(b, byId);
       out.push({ reason, markerId: b.id, tx: tx({ origin: "$repair", agent: "$repair" }, indent(doc, b.id, corrected ?? "root", pid("$repair", n++))) });
     }
@@ -32,7 +32,6 @@ export const corrections = (doc: Doc): Repair[] => {
   return out;
 };
 
-const equalPid = (a: PositionId, b: PositionId) => a.agent === b.agent && a.counter === b.counter;
 const cycleOrInvalid = (b: RawBlock, byId: ReadonlyMap<string, RawBlock>): string => {
   // walk parent chain: if it revisits b -> cycle; else invalid-nesting
   const seen = new Set([key(b.id)]);
