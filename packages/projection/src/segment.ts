@@ -19,8 +19,8 @@ export interface Segmentation {
   readonly firstOffsetOf: ReadonlyMap<string, number>;
 }
 
-const IMPLICIT = { agent: "$implicit", counter: 0 } as const;
-const key = (p: PositionId) => `${p.agent}:${p.counter}`;
+export const IMPLICIT = { agent: "$implicit", counter: 0 } as const;
+export const key = (p: PositionId): string => `${p.agent}:${p.counter}`;
 
 // 1. Walk the run list once, skipping tombstones, emitting one SegItem per marker /
 // inline-object / island, and one SegItem per character for text runs (pre-merge).
@@ -65,9 +65,63 @@ export const segment = (doc: Doc): Segmentation => {
   return { items, firstOffsetOf };
 };
 
-// 2. Seam-merge adjacent same-attrs text nodes, group inline items into blocks at
-// marker boundaries (falling back to one IMPLICIT paragraph when there's no leading
-// marker), correct parents, and build the block forest in document order.
+// Seam-merge adjacent same-attrs TextNodes (content equality via `attrsEqual`, not
+// reference equality) within one block's already-ordered inline list. Extracted so
+// both `assembleForest` (groups a flat, full-doc SegItem stream) and the
+// block-incremental projector (Task 10 — recomputes only DIRTY blocks' inline by
+// concatenating their contributing chunks' cached inline and re-merging the seam)
+// share the exact same merge semantics; a text run split across a chunk boundary,
+// or two same-attrs runs in adjacent chunks within one block, must still coalesce
+// to a single TextNode.
+export const mergeInline = (nodes: readonly InlineNode[]): InlineNode[] => {
+  const out: InlineNode[] = [];
+  for (const node of nodes) {
+    if (node.kind === "text") {
+      const last = out[out.length - 1];
+      if (last && last.kind === "text" && attrsEqual(last.attrs, node.attrs)) {
+        out[out.length - 1] = { kind: "text", text: last.text + node.text, attrs: last.attrs } satisfies TextNode;
+        continue;
+      }
+    }
+    out.push(node);
+  }
+  return out;
+};
+
+export interface AssembledBlock {
+  readonly id: PositionId;
+  readonly blockType: string;
+  readonly parent: PositionId | undefined;
+  readonly inline: readonly InlineNode[];
+}
+
+// Parent-correction + forest build over an already-assembled (seam-merged) block
+// list, in document order. Shared by `assembleForest` (below, grouped from a flat
+// SegItem stream) and the block-incremental projector (Task 10, which assembles
+// this list directly from its per-block cache — O(blocks) — instead of re-grouping
+// a flat item stream every call).
+export const buildForest = (blocks: readonly AssembledBlock[]): ProjTree => {
+  const byId = new Map<string, RawBlock>(blocks.map((b) => [key(b.id), { id: b.id, blockType: b.blockType, parent: b.parent }]));
+  const correctedParent = new Map<string, PositionId | undefined>();
+  for (const b of blocks) correctedParent.set(key(b.id), resolveParent({ id: b.id, blockType: b.blockType, parent: b.parent }, byId));
+
+  // Build forest in document order.
+  const nodeOf = new Map<string, BlockNode & { _children: BlockNode[] }>();
+  const nodes = blocks.map((b) => { const n = { kind: "block" as const, blockType: b.blockType, id: b.id, inline: b.inline, children: [] as BlockNode[], _children: [] as BlockNode[] }; nodeOf.set(key(b.id), n); return n; });
+  const roots: BlockNode[] = [];
+  for (const n of nodes) {
+    const cp = correctedParent.get(key(n.id));
+    if (cp && nodeOf.has(key(cp))) nodeOf.get(key(cp))!._children.push(n);
+    else roots.push(n);
+  }
+  // freeze _children into children
+  const finalize = (n: BlockNode & { _children: BlockNode[] }): BlockNode => ({ kind: "block", blockType: n.blockType, id: n.id, inline: n.inline, children: n._children.map((c) => finalize(c as BlockNode & { _children: BlockNode[] })) });
+  return { kind: "root", children: roots.map((n) => finalize(n as BlockNode & { _children: BlockNode[] })) };
+};
+
+// 2. Group inline items into blocks at marker boundaries (falling back to one
+// IMPLICIT paragraph when there's no leading marker), seam-merge each block's
+// inline, correct parents, and build the block forest in document order.
 export const assembleForest = (items: readonly SegItem[]): ProjTree => {
   type Raw = { id: PositionId; markerType: string; parent: PositionId | undefined; inline: InlineNode[] };
   const raws: Raw[] = [];
@@ -80,33 +134,9 @@ export const assembleForest = (items: readonly SegItem[]): ProjTree => {
       raws.push({ id: item.block.id, markerType: item.block.blockType, parent: item.block.parent, inline: [] });
       continue;
     }
-    const node = item.node;
-    const inl = ensure().inline;
-    if (node.kind === "text") {
-      const last = inl[inl.length - 1];
-      if (last && last.kind === "text" && attrsEqual(last.attrs, node.attrs)) inl[inl.length - 1] = { kind: "text", text: last.text + node.text, attrs: last.attrs };
-      else inl.push(node satisfies TextNode);
-    } else {
-      inl.push(node);
-    }
+    ensure().inline.push(item.node);
   }
   if (raws.length === 0) raws.push({ id: IMPLICIT, markerType: "paragraph", parent: undefined, inline: [] });
 
-  // Correct parents.
-  const byId = new Map<string, RawBlock>(raws.map((b) => [key(b.id), { id: b.id, blockType: b.markerType, parent: b.parent }]));
-  const correctedParent = new Map<string, PositionId | undefined>();
-  for (const b of raws) correctedParent.set(key(b.id), resolveParent({ id: b.id, blockType: b.markerType, parent: b.parent }, byId));
-
-  // Build forest in document order.
-  const nodeOf = new Map<string, BlockNode & { _children: BlockNode[] }>();
-  const nodes = raws.map((b) => { const n = { kind: "block" as const, blockType: b.markerType, id: b.id, inline: b.inline, children: [] as BlockNode[], _children: [] as BlockNode[] }; nodeOf.set(key(b.id), n); return n; });
-  const roots: BlockNode[] = [];
-  for (const n of nodes) {
-    const cp = correctedParent.get(key(n.id));
-    if (cp && nodeOf.has(key(cp))) nodeOf.get(key(cp))!._children.push(n);
-    else roots.push(n);
-  }
-  // freeze _children into children
-  const finalize = (n: BlockNode & { _children: BlockNode[] }): BlockNode => ({ kind: "block", blockType: n.blockType, id: n.id, inline: n.inline, children: n._children.map((c) => finalize(c as BlockNode & { _children: BlockNode[] })) });
-  return { kind: "root", children: roots.map((n) => finalize(n as BlockNode & { _children: BlockNode[] })) };
+  return buildForest(raws.map((r) => ({ id: r.id, blockType: r.markerType, parent: r.parent, inline: mergeInline(r.inline) })));
 };

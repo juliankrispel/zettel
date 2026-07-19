@@ -274,6 +274,43 @@ test("single splice dirties <= 3 chunks (chunk-id stability, ADR 007)", () => {
   expect(p.recomputes()).toBeLessThanOrEqual(3);
 });
 
+// ── Task 10: block-incremental assembly — block-level identity + bounded-dirty ─
+//
+// Mirrors the chunk-level identity/bounded-dirty tests above, one layer up:
+// `assembleForest`'s old full rebuild touched every block every call (O(blocks));
+// the block cache (Mechanism 3) must instead touch 0 blocks when nothing changed,
+// and only the FEW blocks a single edit's dirty chunks actually overlap — never
+// the whole document. `blockRecomputes()` is the Task 10 accessor (added
+// alongside `recomputes()`, same "count of units re-derived on the last
+// project() call" shape, one level up: blocks instead of chunks).
+test("identity: re-projecting an unchanged doc recomputes 0 blocks", () => {
+  const p = projector();
+  const d: Doc = makeDoc(alternatingBlocks(10, 30), sumTree); // 310 live positions, 5 chunks, 10 blocks
+  expect(positionCount(d)).toBeGreaterThan(200);
+  expect(chunkBounds(d).length).toBeGreaterThan(1);
+
+  p.project(d);
+  p.project(d); // 0 changes -> 0 blocks re-assembled
+  expect(p.blockRecomputes()).toBe(0);
+});
+
+test("single splice re-assembles <= 6 blocks, not the whole document (block-incremental assembly, Task 10)", () => {
+  const p = projector();
+  let d: Doc = makeDoc(alternatingBlocks(65, 30), sumTree); // ~2015 live positions, 65 blocks, many leaves
+  expect(positionCount(d)).toBeGreaterThan(1900);
+  expect(chunkBounds(d).length).toBeGreaterThan(10);
+
+  p.project(d);
+  d = applyOp(d, spliceAt(d, 900, 0, [text(pid("ins", 0), "X")]));
+  p.project(d);
+  // Chunk-id stability bounds this edit to <=3 dirty chunks, and SumTree's
+  // LEAF_TARGET=64 packs ~2 of these 31-position blocks per chunk — so <=3 dirty
+  // chunks can touch at most ~6 blocks. 65 blocks total: a full-forest-rebuild
+  // regression (touching all 65) would blow this bound immediately.
+  expect(p.blockRecomputes()).toBeLessThanOrEqual(6);
+  expect(p.blockRecomputes()).toBeGreaterThan(0); // sanity: the edit DID touch something
+});
+
 // NOTE on these two regressions: the brief's original framing asked for an EXISTING
 // mark's END anchor to collapse — via a LATER delete — into an earlier,
 // version-untouched chunk. That specific shape turned out to be unreachable in this

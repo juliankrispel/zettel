@@ -33,7 +33,8 @@ import {
 } from "@zettel/model";
 import { projector } from "@zettel/projection";
 import { createIncrementalMarkIndex, type IncrementalMarkIndex, type MarkIndex } from "@zettel/projection/src/mark-index.js";
-import { assembleForest, type SegItem } from "@zettel/projection/src/segment.js";
+import { IMPLICIT, key as blockKey, buildForest, mergeInline, type AssembledBlock, type RawBlock, type SegItem } from "@zettel/projection/src/segment.js";
+import type { InlineNode } from "@zettel/projection/src/tree.js";
 
 // ── deterministic PRNG (mulberry32) — same generator as store-bench.ts ───────
 const mulberry32 = (seed: number): (() => number) => {
@@ -196,12 +197,48 @@ interface PhaseTimes {
   readonly markIndexMs: number;
   readonly dirtyDetectMs: number; // splice-dirty version diff + mark-dirty new-op resolve/overlap (replaces the old fingerprint pass)
   readonly rebuildMs: number;
-  readonly assembleMs: number;
+  readonly assembleMs: number; // Task 10: block-incremental assembly (was: full assembleForest every call)
   readonly totalMs: number;
   readonly recomputes: number;
+  readonly blockRecomputes: number;
 }
 
-interface CacheEntry { readonly version: number; readonly items: readonly SegItem[] }
+// Mirrors projector.ts's Task 10 per-chunk local block decomposition: `leading` is
+// this chunk's inline before its first local marker (continues whatever block was
+// open before this chunk); `pieces` is one entry per local marker, each starting a
+// new block.
+interface ChunkSegments {
+  readonly leading: readonly InlineNode[];
+  readonly pieces: readonly { readonly block: RawBlock; readonly inline: readonly InlineNode[] }[];
+}
+const segmentChunkItems = (items: readonly SegItem[]): ChunkSegments => {
+  const leading: InlineNode[] = [];
+  const pieces: { block: RawBlock; inline: InlineNode[] }[] = [];
+  let current: InlineNode[] | null = null;
+  for (const item of items) {
+    if (item.kind === "marker") {
+      const inline: InlineNode[] = [];
+      pieces.push({ block: item.block, inline });
+      current = inline;
+      continue;
+    }
+    (current ?? leading).push(item.node);
+  }
+  return { leading, pieces };
+};
+
+interface CacheEntry { readonly version: number; readonly items: readonly SegItem[]; readonly segments: ChunkSegments }
+interface BlockCacheEntry { readonly inline: readonly InlineNode[] }
+
+// Mirrors projector.ts's Task 8 review binary-search bound on mark-dirty overlap.
+const firstChunkIndexAfter = (chunks: readonly { readonly hi: number }[], s: number): number => {
+  let lo = 0, hi = chunks.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (chunks[mid]!.hi > s) hi = mid; else lo = mid + 1;
+  }
+  return lo;
+};
 
 // Mirrors projector.ts's Task 8 delta-driven dirtying (dirty = splice-dirty
 // version diff UNION mark-dirty new-op overlap, no per-chunk fingerprint) PLUS
@@ -209,9 +246,14 @@ interface CacheEntry { readonly version: number; readonly items: readonly SegIte
 // `sync`ed thereafter — mark-append (resolve the new ops' anchors) + a splice
 // re-resolve bounded below by `splicedFrom` (the live-offset `lo` of the first
 // splice-dirty chunk) — instead of a full `buildMarkIndex` rebuild every call.
-// `markIndexMs` now times that sync, not a rebuild.
+// `markIndexMs` now times that sync, not a rebuild — PLUS Task 10's
+// block-incremental assembly: `assembleMs` now times re-assembling only DIRTY
+// blocks (concat + `mergeInline` seam-merge of their contributing chunks' cached
+// inline) and rebuilding the forest over the (cheap, O(blocks)) block list,
+// instead of a full `assembleForest` over every position in the document.
 const profiledProjector = (): { project(doc: Doc): PhaseTimes } => {
   let cache = new Map<ChunkId, CacheEntry>();
+  let blockCache = new Map<string, BlockCacheEntry>();
   let prevMarkOpCount = 0;
   let markIndex: IncrementalMarkIndex | null = null;
 
@@ -237,8 +279,10 @@ const profiledProjector = (): { project(doc: Doc): PhaseTimes } => {
     for (const op of newOps) {
       const s = resolveAnchor(doc, op.start);
       const e = resolveAnchor(doc, op.end);
-      for (const c of chunks) {
-        if (s < c.hi && e > c.lo) dirty.add(c.id);
+      let i = firstChunkIndexAfter(chunks, s);
+      while (i < chunks.length && chunks[i]!.lo < e) {
+        dirty.add(chunks[i]!.id);
+        i++;
       }
     }
     const dirtyDetectMs = performance.now() - td0;
@@ -257,30 +301,76 @@ const profiledProjector = (): { project(doc: Doc): PhaseTimes } => {
     const markIndexMs = performance.now() - tm0;
 
     const nextCache = new Map<ChunkId, CacheEntry>();
-    const allItems: SegItem[] = [];
     let recomputeCount = 0;
     let rebuildMs = 0;
 
     for (const c of chunks) {
       const isDirty = dirty.has(c.id);
-      let items: readonly SegItem[];
       if (isDirty) {
         const tr = performance.now();
-        items = buildChunkItems(c.runs, c.lo, idx);
+        const items = buildChunkItems(c.runs, c.lo, idx);
+        const segments = segmentChunkItems(items);
         rebuildMs += performance.now() - tr;
+        nextCache.set(c.id, { version: c.version, items, segments });
         recomputeCount++;
       } else {
-        items = cache.get(c.id)!.items;
+        nextCache.set(c.id, cache.get(c.id)!);
       }
-      nextCache.set(c.id, { version: c.version, items });
-      allItems.push(...items);
     }
 
     cache = nextCache;
     prevMarkOpCount = doc.markOps.length;
 
     const ta = performance.now();
-    const tree = assembleForest(allItems);
+    interface BlockAgg { readonly key: string; readonly block: RawBlock; readonly parts: (readonly InlineNode[])[]; dirty: boolean }
+    const blocksOrder: BlockAgg[] = [];
+    let curBlock: BlockAgg | null = null;
+    const openImplicit = (): BlockAgg => {
+      if (curBlock) return curBlock;
+      const agg: BlockAgg = { key: blockKey(IMPLICIT), block: { id: IMPLICIT, blockType: "paragraph", parent: undefined }, parts: [], dirty: false };
+      blocksOrder.push(agg);
+      curBlock = agg;
+      return agg;
+    };
+    for (const c of chunks) {
+      const entry = cache.get(c.id)!;
+      const isChunkDirty = dirty.has(c.id);
+      if (entry.segments.leading.length > 0) {
+        const agg = openImplicit();
+        agg.parts.push(entry.segments.leading);
+        if (isChunkDirty) agg.dirty = true;
+      } else if (isChunkDirty && curBlock) {
+        curBlock.dirty = true;
+      }
+      for (const piece of entry.segments.pieces) {
+        const agg: BlockAgg = { key: blockKey(piece.block.id), block: piece.block, parts: [piece.inline], dirty: isChunkDirty };
+        blocksOrder.push(agg);
+        curBlock = agg;
+      }
+    }
+    if (blocksOrder.length === 0) {
+      blocksOrder.push({ key: blockKey(IMPLICIT), block: { id: IMPLICIT, blockType: "paragraph", parent: undefined }, parts: [], dirty: true });
+    }
+
+    const nextBlockCache = new Map<string, BlockCacheEntry>();
+    let blockRecomputeCount = 0;
+    const assembled: AssembledBlock[] = blocksOrder.map((agg) => {
+      if (!agg.dirty) {
+        const cached = blockCache.get(agg.key);
+        if (cached) {
+          nextBlockCache.set(agg.key, cached);
+          return { id: agg.block.id, blockType: agg.block.blockType, parent: agg.block.parent, inline: cached.inline };
+        }
+      }
+      blockRecomputeCount++;
+      const flat: InlineNode[] = ([] as InlineNode[]).concat(...agg.parts);
+      const inline = mergeInline(flat);
+      nextBlockCache.set(agg.key, { inline });
+      return { id: agg.block.id, blockType: agg.block.blockType, parent: agg.block.parent, inline };
+    });
+    blockCache = nextBlockCache;
+
+    const tree = buildForest(assembled);
     const assembleMs = performance.now() - ta;
     sink += tree.children.length; // observe result, avoid DCE
 
@@ -288,6 +378,7 @@ const profiledProjector = (): { project(doc: Doc): PhaseTimes } => {
       markIndexMs, dirtyDetectMs, rebuildMs, assembleMs,
       totalMs: markIndexMs + dirtyDetectMs + rebuildMs + assembleMs,
       recomputes: recomputeCount,
+      blockRecomputes: blockRecomputeCount,
     };
   };
 

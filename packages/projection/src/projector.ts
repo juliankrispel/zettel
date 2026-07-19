@@ -2,21 +2,78 @@ import {
   cellKey, liveRowIds, liveColIds, arrayStore, resolveAnchor, pidEquals, liveLength as runLiveLength,
   type ChunkId, type Doc, type PositionId, type Run,
 } from "@zettel/model";
-import type { ProjTree } from "./tree.js";
-import { assembleForest, type SegItem } from "./segment.js";
+import type { InlineNode, ProjTree } from "./tree.js";
+import { IMPLICIT, key as blockKey, buildForest, mergeInline, type AssembledBlock, type RawBlock, type SegItem } from "./segment.js";
 import { createIncrementalMarkIndex, type IncrementalMarkIndex, type MarkIndex } from "./mark-index.js";
 import { project as projectPure } from "./project.js";
 
 export interface Projector {
   project(doc: Doc): ProjTree;
   recomputes(): number; // chunks recomputed on the last project() call
+  blockRecomputes(): number; // blocks re-assembled on the last project() call (Task 10)
 }
+
+// A chunk's items, decomposed at its OWN local marker boundaries (Mechanism 3 —
+// block-incremental assembly). `leading` is the inline run before this chunk's
+// first local marker — it CONTINUES whichever block was already open when this
+// chunk started (there may be none, e.g. genuinely the first content in the doc,
+// in which case it seeds the IMPLICIT paragraph; or the chunk may have no marker
+// at all, in which case `leading` is the chunk's ENTIRE inline content and
+// `pieces` is empty). Each entry in `pieces` is a marker local to this chunk
+// STARTING a new block, together with that block's inline content up to the next
+// local marker or the end of the chunk. Purely a structural decomposition of this
+// chunk's own items — never looks at any other chunk — so it's correct to compute
+// once at chunk-(re)build time and reuse verbatim while the chunk stays clean.
+interface ChunkSegments {
+  readonly leading: readonly InlineNode[];
+  readonly pieces: readonly { readonly block: RawBlock; readonly inline: readonly InlineNode[] }[];
+}
+
+const segmentChunkItems = (items: readonly SegItem[]): ChunkSegments => {
+  const leading: InlineNode[] = [];
+  const pieces: { block: RawBlock; inline: InlineNode[] }[] = [];
+  let current: InlineNode[] | null = null; // null while still filling `leading`
+  for (const item of items) {
+    if (item.kind === "marker") {
+      const inline: InlineNode[] = [];
+      pieces.push({ block: item.block, inline });
+      current = inline;
+      continue;
+    }
+    (current ?? leading).push(item.node);
+  }
+  return { leading, pieces };
+};
 
 interface CacheEntry {
   readonly version: number;
   readonly runs: readonly Run[]; // kept so a future dirty pass can tighten `splicedFrom` (see commonPrefixLiveLength)
   readonly items: readonly SegItem[];
+  readonly segments: ChunkSegments;
 }
+
+// Per-block cache (Mechanism 3): the seam-merged inline content assembled for one
+// block, keyed by the block's marker id (or the single IMPLICIT sentinel key for
+// the doc's leading, marker-less block). Reused verbatim whenever NONE of the
+// block's contributing chunks are dirty this call — see the dirty-propagation
+// note in `project` for why that's always safe (a block whose id/contents could
+// have changed always has at least one contributing chunk in the dirty set).
+interface BlockCacheEntry {
+  readonly inline: readonly InlineNode[];
+}
+
+// One binary search per new mark op (Task 8 review, Low finding): chunks are in
+// document order with monotonically increasing `lo`/`hi` (chunk i+1's lo === chunk
+// i's hi), so "first chunk whose hi > s" is a valid sorted-search key. Replaces a
+// linear scan of ALL chunks per mark op with O(log chunks + overlapped-chunks).
+const firstChunkIndexAfter = (chunks: readonly { readonly hi: number }[], s: number): number => {
+  let lo = 0, hi = chunks.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (chunks[mid]!.hi > s) hi = mid; else lo = mid + 1;
+  }
+  return lo;
+};
 
 const chunkLiveLength = (runs: readonly Run[]): number => runs.reduce((n, r) => n + runLiveLength(r), 0);
 
@@ -121,9 +178,11 @@ const buildChunkItems = (runs: readonly Run[], chunkLo: number, idx: MarkIndex):
 // state, returning a frozen object.
 export const projector = (): Projector => {
   let cache = new Map<ChunkId, CacheEntry>(); // chunk id -> {version, items}; version doubles as "prevChunkVersion"
+  let blockCache = new Map<string, BlockCacheEntry>(); // block key -> seam-merged inline (Task 10)
   let prevMarkOpCount = 0;
   let markIndex: IncrementalMarkIndex | null = null; // built on the first call, synced thereafter (Task 9)
   let lastRecomputes = 0;
+  let lastBlockRecomputes = 0;
 
   const project = (doc: Doc): ProjTree => {
     // Pass 1: materialize chunk list with live-offset bounds [lo, hi) — needed both
@@ -151,13 +210,17 @@ export const projector = (): Projector => {
     // Mark-dirty: resolve ONLY the new ops appended since the last call (markOps is
     // append-only), and dirty every chunk each one's resolved [s,e) overlaps. Anchors
     // are resolved directly (resolveAnchor is O(1) dispatch + a doc.store lookup, no
-    // prebuilt index needed).
+    // prebuilt index needed). Chunks are visited via `firstChunkIndexAfter`'s binary
+    // search + a forward walk bounded by `e`, not a full linear scan (Task 8 review,
+    // Low finding) — O(log chunks + overlapped) per op instead of O(chunks).
     const newOps = doc.markOps.slice(prevMarkOpCount);
     for (const op of newOps) {
       const s = resolveAnchor(doc, op.start);
       const e = resolveAnchor(doc, op.end);
-      for (const c of chunks) {
-        if (s < c.hi && e > c.lo) dirty.add(c.id); // half-open overlap: s < hi && e > lo
+      let i = firstChunkIndexAfter(chunks, s); // first chunk with hi > s
+      while (i < chunks.length && chunks[i]!.lo < e) { // chunks sorted by lo: lo >= e means no further overlap
+        dirty.add(chunks[i]!.id);
+        i++;
       }
     }
 
@@ -189,22 +252,104 @@ export const projector = (): Projector => {
     }
     const idx: MarkIndex = markIndex;
 
+    // Pass 2: rebuild dirty chunks' SegItem[] (and their local block decomposition —
+    // Mechanism 3), reuse cached entries for clean chunks. O(dirty chunks' content).
     const nextCache = new Map<ChunkId, CacheEntry>();
-    const allItems: SegItem[] = [];
     let recomputeCount = 0;
     for (const c of chunks) {
       const isDirty = dirty.has(c.id);
-      const items = isDirty ? buildChunkItems(c.runs, c.lo, idx) : cache.get(c.id)!.items;
-      if (isDirty) recomputeCount++;
-      nextCache.set(c.id, { version: c.version, runs: c.runs, items });
-      allItems.push(...items);
+      if (isDirty) {
+        const items = buildChunkItems(c.runs, c.lo, idx);
+        nextCache.set(c.id, { version: c.version, runs: c.runs, items, segments: segmentChunkItems(items) });
+        recomputeCount++;
+      } else {
+        nextCache.set(c.id, cache.get(c.id)!);
+      }
     }
-
     cache = nextCache; // evicts any chunk id absent from this pass
     prevMarkOpCount = doc.markOps.length;
     lastRecomputes = recomputeCount;
-    return assembleForest(allItems);
+
+    // Pass 3 (Mechanism 3 — block-incremental assembly): walk chunks in doc order,
+    // using each chunk's cheap `segments` decomposition (never its raw item content
+    // for CLEAN chunks) to re-derive the document's block list — O(chunks + markers),
+    // not O(positions). A block's inline is only rebuilt (concat contributing chunks'
+    // inline + `mergeInline` seam-merge) when at least one contributing chunk is
+    // dirty; otherwise its previously-cached merged inline is reused verbatim.
+    interface BlockAgg { readonly key: string; readonly block: RawBlock; readonly parts: (readonly InlineNode[])[]; dirty: boolean }
+    const blocksOrder: BlockAgg[] = [];
+    let current: BlockAgg | null = null;
+    const openImplicit = (): BlockAgg => {
+      if (current) return current;
+      const agg: BlockAgg = { key: blockKey(IMPLICIT), block: { id: IMPLICIT, blockType: "paragraph", parent: undefined }, parts: [], dirty: false };
+      blocksOrder.push(agg);
+      current = agg;
+      return agg;
+    };
+    for (const c of chunks) {
+      const entry = cache.get(c.id)!;
+      const isChunkDirty = dirty.has(c.id);
+      // A dirty chunk's OWN decomposition (leading vs. pieces) may itself have
+      // changed shape since last call (e.g. a marker newly inserted at its very
+      // start now makes `leading` empty where it used to carry content) — so
+      // whenever the chunk is dirty, the currently-open block must be marked
+      // dirty REGARDLESS of whether `leading` happens to be empty this call; the
+      // block's `parts` list built below (from THIS call's fresh segments) is
+      // always correct either way, this only controls whether we trust the cache.
+      if (entry.segments.leading.length > 0) {
+        const agg = openImplicit();
+        agg.parts.push(entry.segments.leading);
+        if (isChunkDirty) agg.dirty = true;
+      } else if (isChunkDirty && current) {
+        current.dirty = true;
+      }
+      for (const piece of entry.segments.pieces) {
+        const agg: BlockAgg = { key: blockKey(piece.block.id), block: piece.block, parts: [piece.inline], dirty: isChunkDirty };
+        blocksOrder.push(agg);
+        current = agg;
+      }
+    }
+    if (blocksOrder.length === 0) {
+      // Genuinely empty projection (no chunk anywhere contributed a marker or
+      // non-empty leading inline this call) — synthesize the same empty IMPLICIT
+      // paragraph `assembleForest`'s own fallback produces. MUST be forced dirty:
+      // `current` stayed null for the whole walk precisely because no chunk had
+      // non-empty leading THIS call, so no chunk ever got a chance to propagate its
+      // dirtiness into a `current` block above — including the case where the doc
+      // just became empty (e.g. the one live character was just deleted) and a
+      // stale non-empty cache entry for this exact key is still sitting in
+      // `blockCache` from before. Recomputing is O(1) here regardless (parts is
+      // always empty), so there's no cost to always doing it.
+      blocksOrder.push({ key: blockKey(IMPLICIT), block: { id: IMPLICIT, blockType: "paragraph", parent: undefined }, parts: [], dirty: true });
+    }
+
+    const nextBlockCache = new Map<string, BlockCacheEntry>();
+    let blockRecomputeCount = 0;
+    const assembled: AssembledBlock[] = blocksOrder.map((agg) => {
+      if (!agg.dirty) {
+        const cached = blockCache.get(agg.key);
+        // A non-dirty block's key always existed identically last call (none of
+        // its contributing chunks changed, so its `parts` are the same cached
+        // SegItem inline as before) — `cached` should always be set here. The
+        // `?? recompute` fallback below is defensive only: it can never change
+        // correctness (it's the exact same concat+seam-merge dirty blocks use),
+        // only cost, so it can't hide a real divergence from the differential gate.
+        if (cached) {
+          nextBlockCache.set(agg.key, cached);
+          return { id: agg.block.id, blockType: agg.block.blockType, parent: agg.block.parent, inline: cached.inline };
+        }
+      }
+      blockRecomputeCount++;
+      const flat: InlineNode[] = ([] as InlineNode[]).concat(...agg.parts);
+      const inline = mergeInline(flat);
+      nextBlockCache.set(agg.key, { inline });
+      return { id: agg.block.id, blockType: agg.block.blockType, parent: agg.block.parent, inline };
+    });
+    blockCache = nextBlockCache; // evicts any block key absent from this pass
+    lastBlockRecomputes = blockRecomputeCount;
+
+    return buildForest(assembled);
   };
 
-  return Object.freeze({ project, recomputes: () => lastRecomputes });
+  return Object.freeze({ project, recomputes: () => lastRecomputes, blockRecomputes: () => lastBlockRecomputes });
 };
