@@ -2,23 +2,25 @@
 //
 // Measures per-keystroke `projector().project(doc)` latency on a SumTree-backed
 // doc at realistic scale (N = 100_000 and 1_000_000 live positions), with a
-// per-phase breakdown of where the time goes: buildMarkIndex, the delta-driven
-// dirty-detection pass (splice-dirty version diff + mark-dirty new-op overlap),
-// dirty-chunk SegItem rebuild, and assembleForest.
+// per-phase breakdown of where the time goes: the mark index (Task 9: an
+// incremental sync, not a rebuild), the delta-driven dirty-detection pass
+// (splice-dirty version diff + mark-dirty new-op overlap), dirty-chunk SegItem
+// rebuild, and assembleForest.
 //
 // The phase breakdown is measured by a SEPARATE, hand-instrumented copy of the
 // projector algorithm (`profiledProjector` below) rather than by touching
 // packages/projection/src/projector.ts — production code is untouched. The
 // duplicate is a faithful line-for-line mirror of projector.ts's project() (same
-// imports: buildMarkIndex, resolveAnchor, assembleForest, the same delta-dirty
-// logic and buildChunkItems body — kept in sync as of Task 8's delta-driven
-// dirtying rewrite, which replaced the old per-chunk fingerprint pass), just
-// wrapped with performance.now() calls per phase. Two independent passes are run
-// over the SAME op sequence: an UNINSTRUMENTED pass with the real `projector()`
-// (clean p50/p95/p99 numbers, no instrumentation overhead) and an instrumented
-// pass with `profiledProjector()` (the phase breakdown). Both start from the same
-// base doc and replay the identical Op[] (ops are pure functions of doc content),
-// so the two passes see bit-identical doc evolutions.
+// imports: createIncrementalMarkIndex, resolveAnchor, assembleForest, the same
+// delta-dirty logic and buildChunkItems body — kept in sync as of Task 9's
+// incremental-mark-index rewrite, which replaced the old per-call buildMarkIndex
+// rebuild with a stateful index synced via mark-append + a splice re-resolve),
+// just wrapped with performance.now() calls per phase. Two independent passes are
+// run over the SAME op sequence: an UNINSTRUMENTED pass with the real
+// `projector()` (clean p50/p95/p99 numbers, no instrumentation overhead) and an
+// instrumented pass with `profiledProjector()` (the phase breakdown). Both start
+// from the same base doc and replay the identical Op[] (ops are pure functions of
+// doc content), so the two passes see bit-identical doc evolutions.
 //
 // Run: `pnpm bench:projection` (node --expose-gc --max-old-space-size, see
 // package.json — 1M needs headroom: doc + markOps + two independent doc
@@ -30,7 +32,7 @@ import {
   type Run, type Doc, type Op, type PositionId, type ChunkId,
 } from "@zettel/model";
 import { projector } from "@zettel/projection";
-import { buildMarkIndex, type MarkIndex } from "@zettel/projection/src/mark-index.js";
+import { createIncrementalMarkIndex, type IncrementalMarkIndex, type MarkIndex } from "@zettel/projection/src/mark-index.js";
 import { assembleForest, type SegItem } from "@zettel/projection/src/segment.js";
 
 // ── deterministic PRNG (mulberry32) — same generator as store-bench.ts ───────
@@ -201,14 +203,17 @@ interface PhaseTimes {
 
 interface CacheEntry { readonly version: number; readonly items: readonly SegItem[] }
 
-// Mirrors projector.ts's Task 8 delta-driven algorithm: dirty = splice-dirty
-// (version diff, O(chunks)) UNION mark-dirty (resolve only the new markOps tail
-// since the last call, dirty every chunk each resolved interval overlaps). No
-// per-chunk fingerprint. buildMarkIndex is still paid once per call when there's
-// at least one dirty chunk (Task 9 removes that cost).
+// Mirrors projector.ts's Task 8 delta-driven dirtying (dirty = splice-dirty
+// version diff UNION mark-dirty new-op overlap, no per-chunk fingerprint) PLUS
+// Task 9's incremental mark index: the index is built ONCE (first call) and
+// `sync`ed thereafter — mark-append (resolve the new ops' anchors) + a splice
+// re-resolve bounded below by `splicedFrom` (the live-offset `lo` of the first
+// splice-dirty chunk) — instead of a full `buildMarkIndex` rebuild every call.
+// `markIndexMs` now times that sync, not a rebuild.
 const profiledProjector = (): { project(doc: Doc): PhaseTimes } => {
   let cache = new Map<ChunkId, CacheEntry>();
   let prevMarkOpCount = 0;
+  let markIndex: IncrementalMarkIndex | null = null;
 
   const project = (doc: Doc): PhaseTimes => {
     const td0 = performance.now();
@@ -221,11 +226,12 @@ const profiledProjector = (): { project(doc: Doc): PhaseTimes } => {
       lo = hi;
     }
 
-    const dirty = new Set<ChunkId>();
+    const spliceDirty = new Set<ChunkId>();
     for (const c of chunks) {
       const cached = cache.get(c.id);
-      if (!cached || cached.version !== c.version) dirty.add(c.id);
+      if (!cached || cached.version !== c.version) spliceDirty.add(c.id);
     }
+    const dirty = new Set<ChunkId>(spliceDirty);
 
     const newOps = doc.markOps.slice(prevMarkOpCount);
     for (const op of newOps) {
@@ -238,7 +244,16 @@ const profiledProjector = (): { project(doc: Doc): PhaseTimes } => {
     const dirtyDetectMs = performance.now() - td0;
 
     const tm0 = performance.now();
-    const idx = dirty.size > 0 ? buildMarkIndex(doc) : undefined;
+    if (markIndex === null) {
+      markIndex = createIncrementalMarkIndex(doc);
+    } else {
+      let splicedFrom: number | null = null;
+      for (const c of chunks) {
+        if (spliceDirty.has(c.id)) { splicedFrom = c.lo; break; }
+      }
+      markIndex.sync(doc, { newOps, splicedFrom });
+    }
+    const idx: MarkIndex = markIndex;
     const markIndexMs = performance.now() - tm0;
 
     const nextCache = new Map<ChunkId, CacheEntry>();
@@ -251,7 +266,7 @@ const profiledProjector = (): { project(doc: Doc): PhaseTimes } => {
       let items: readonly SegItem[];
       if (isDirty) {
         const tr = performance.now();
-        items = buildChunkItems(c.runs, c.lo, idx!);
+        items = buildChunkItems(c.runs, c.lo, idx);
         rebuildMs += performance.now() - tr;
         recomputeCount++;
       } else {
