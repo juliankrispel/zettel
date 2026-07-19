@@ -1,4 +1,4 @@
-import { pidEquals, type PositionId } from "@zettel/model";
+import type { PositionId } from "@zettel/model";
 
 export interface RawBlock { readonly id: PositionId; readonly blockType: string; readonly parent: PositionId | undefined }
 
@@ -6,7 +6,7 @@ export interface RawBlock { readonly id: PositionId; readonly blockType: string;
 // Order: orphaned-parent -> cycle. (invalid-nesting added in Task 3.)
 export const resolveParent = (block: RawBlock, byId: ReadonlyMap<string, RawBlock>): PositionId | undefined => {
   const key = (p: PositionId) => `${p.agent}:${p.counter}`;
-  let p = block.parent;
+  const p = block.parent;
   if (p === undefined) return undefined;
   if (!byId.has(key(p))) return undefined; // orphaned -> root
   // cycle: walk up; if we revisit `block`, break to root
