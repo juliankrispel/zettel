@@ -108,3 +108,13 @@ test("valid nesting is preserved (list-item under list)", () => {
   expect(root.children).toHaveLength(1);
   expect(root.children[0]!.children).toHaveLength(1); // list-item nested under list
 });
+
+test("projection ignores tombstoned runs", () => {
+  const d = doc(
+    marker(pid("a", 0), "paragraph"),
+    { kind: "text", startId: pid("a", 1), text: "X", attrs: {}, deleted: true }, // dead
+    text(pid("a", 2), "ab"),
+  );
+  const block = project(d).children[0]!;
+  expect(block.inline.map((i) => ("text" in i ? i.text : "")).join("")).toBe("ab"); // dead X not rendered
+});

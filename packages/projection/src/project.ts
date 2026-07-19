@@ -15,6 +15,7 @@ export const project = (doc: Doc): ProjTree => {
   };
   let offset = 0;
   for (const r of doc.runs) {
+    if (r.deleted) continue; // tombstone: invisible to projection, contributes no live offset
     if (r.kind === "marker") {
       const attrs = attributesAt(doc, offset);
       const blockType = typeof attrs["blockType"] === "string" ? (attrs["blockType"] as string) : r.markerType;
