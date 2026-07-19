@@ -11,9 +11,16 @@ of the missed latency bar + non-cheap history. This milestone incrementalizes th
 - Cheap history is **89% of O(N·n)** (7 MiB/version) — the per-version `idIndex`.
 - Two smaller project-phase residuals (mark-index insert O(marks); dirty-detect O(chunks)).
 
-**Exit bar:** re-run the end-to-end bench — **p95 < 2 ms @100k, < 8 ms @1M end-to-end**, and
-cheap-history genuinely **O(N log n)**. A documented residual with a named cause is acceptable if the
-profile shows it's below target; the numbers arbitrate every piece past the first.
+**Exit bar (numbers, not asymptotics):**
+- End-to-end keystroke: **p95 < 2 ms @100k, < 8 ms @1M**.
+- Cheap history: **≤ ~1 MiB retained per version @1M**, and a **total retention budget for N = 256
+  versions** (≈ ≤ 256 MiB over the shared base). This is a NUMBER on purpose — B-lite's flat
+  `leaf→offset` maps are asymptotically O(leaves)/version (i.e. O(N·n/64)), so an "O(N log n)" bar would
+  force route-B for *purity*, not *need*. The **verdict reports the asymptotics honestly**; the **bar is
+  the byte number**, which B-lite (compact arrays, not Maps) is expected to meet.
+
+A documented residual with a named cause is acceptable if the profile shows it's below target; the
+numbers arbitrate every piece past the first.
 
 ## Decisions (green-lit 2026-07-20, with corrections)
 
@@ -42,18 +49,17 @@ without stored routes. Therefore A and B are co-designed and land together:
 
 ### Forks to bench (do NOT decide upfront — the profile picks)
 
-Both affect entry count and GC pressure (the M2 lesson: at 1M, allocation/GC counts):
+The two forks (entry granularity × keying structure) form a 2×2, but bench only the **two natural
+pairings** — the off-diagonals are benched **only if both naturals miss**:
 
-1. **Entry granularity: per-run vs per-atom.** Per-run (`startId → leaf`, one entry per run, ~10× fewer
-   than per-atom) + a **floor query** to resolve a mid-run id (find the run whose id-range contains it),
-   vs per-atom (one entry per position, simple direct lookup). Per-run cuts the constant 10×; the floor
-   query adds lookup complexity.
-2. **HAMT keying: per-agent radix-on-counter vs string-hashed.** Ids are `(agent, counter)` with
-   **dense** per-agent counters — a radix trie grouped by agent, keyed on the counter, needs **no
-   hashing** and has dense keys, vs a string-hashed HAMT on `"agent:counter"`. Same structural sharing;
-   the radix form may cut hashing cost + GC.
+- **Pairing 1 — per-atom + string-hashed HAMT.** One entry per position, direct `hamt.get("agent:counter")`
+  lookup. Simplest; ~10× more entries.
+- **Pairing 2 — per-run + per-agent radix-on-counter + floor query.** One entry per run (`startId → leaf`,
+  ~10× fewer), keyed by a per-agent radix trie on the **dense** counter (no hashing), resolving a
+  mid-run id by a **floor query** (the run whose id-range contains it).
 
-Bench both forks under A+B-lite at 1M, report allocation/GC alongside latency, pick from the numbers.
+Bench both at 1M with allocation/GC reported alongside latency (the M2 lesson); pick from the numbers.
+Off-diagonals (per-atom+radix, per-run+HAMT) only if pairings 1 and 2 both miss the bar.
 
 ### Piece C — mark-index insert: PROFILE before building
 
@@ -65,19 +71,29 @@ an O(log) insertion (or defer ordering to query time).
 ### Piece D — dirty-detect changed-chunk signal
 
 The projector diffs `chunkId → version` over ALL chunks each keystroke (O(chunks)). Expose
-**`store.changedSince(version): ChunkId[]`** — implemented via a **per-version changed-list + parent
-walk** (each edit records the leaves it touched; `changedSince(V)` walks versions back to V accumulating).
-**The `replaceRun`/island path must feed the changed-list too** (an in-slot edit changes one chunk). The
-projector consumes the signal → O(changed) dirty detection. Build only as the profile earns it (the
-O(chunks) scan is 2–3 ms at 1M — may or may not need removing to hit < 8 ms).
+**`store.changedSince(version): ChunkId[] | null`** — each edit records the leaves it touched in a
+**changed-list that lives with its version** (no separate pruning store); `changedSince(V)` walks
+versions back to V, **deduping chunk ids across walk steps**. **Cap the parent-walk at ~32 steps** — if
+V is further back than the cap, return a **sentinel (`null`)** and the projector **falls back to the
+existing O(chunks) `chunkId→version` diff** (known-correct, already benched). The changed-lists living
+with versions means no separate pruning is needed. **The `replaceRun`/island path MUST feed its
+changed-list too** (an in-slot edit changes the island's one chunk) — that's **its own RED-first test
+case**. Build only as the profile earns it (the O(chunks) scan is 2–3 ms at 1M — may or may not need
+removing to hit < 8 ms).
 
 ## Gates (inherited + one addition)
 
 - **Differential harness** (bit-identical to `arrayStore`) + **immutability property** gate A/B — the
   HAMT and leaf-maps must not change any observable, and retained old versions must stay correct.
+- **[CRITICAL gate fix] Extend the immutability property to ID-SPACE reads on retained versions.** Today
+  it snapshots only `project()`/`materialize`, which **never read `idIndex`** — so a mutated shared HAMT
+  node would corrupt `offsetOf`/`isDeleted` on an old version **invisibly**, and the broken-HAMT proof
+  below would PASS (proving the gate blind, not the code wrong). The property MUST also snapshot and
+  re-verify, on retained versions, `offsetOf`/`isDeleted` for a **sample of ids** — **live, tombstoned,
+  and cross-agent** — so an id-space corruption is actually caught.
 - **[Addition] Broken-backend non-vacuity proof:** a deliberately **in-place-mutating** HAMT (mutates a
-  shared node instead of copying) MUST **fail the immutability property** — the house-style proof that
-  the structural-sharing gate genuinely bites (mirrors M1's `brokenOffsetStore`).
+  shared node instead of copying) MUST **fail the (now id-space-extended) immutability property** — the
+  house-style proof that the structural-sharing gate genuinely bites (mirrors M1's `brokenOffsetStore`).
 - **`attrsAt == attributesAt`** oracle gates C (if built).
 - **Bounded-dirty property** re-pointed at D's `changedSince` signal, written **RED first** (fails until
   the signal is wired), if D is built.
@@ -98,7 +114,9 @@ polymorphic; no classes.
 
 ## Open questions (resolve in the plan / by bench)
 
-- HAMT branching factor (16 vs 32) — bench for GC/depth.
-- Per-run floor-query structure if per-run wins (sorted-by-agent-then-counter vs per-agent counter map).
-- `changedSince` version-list pruning (unbounded history → the changed-lists accumulate; cap/compact,
-  or is it bounded by the projector only ever asking for the immediately-previous version?).
+- HAMT branching factor — **default 32** (matches the tree's FANOUT); bench 16 **only if GC says so**.
+- Per-run floor-query structure if pairing 2 wins (per-agent counter map with a floor query vs a
+  sorted-by-counter array) — pick in impl.
+
+(The `changedSince` pruning question is RESOLVED above: cap the walk → sentinel → O(chunks) fallback;
+lists live with versions; no separate pruning.)
