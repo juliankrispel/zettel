@@ -196,6 +196,28 @@ test("hard-shape: insert-causing-split genuinely forces a split (deterministic n
   expect(chunkLiveBounds(d.store).length).toBeGreaterThan(1); // genuinely split
 });
 
+// Task 3's Low finding, closed: a single insert whose content alone is >128
+// atoms (well past 2×LEAF_TARGET) forces splitBalanced's 3+-piece branch, which
+// the earlier insert-causing-split property (100 chars, 2-piece regime) never
+// reached. Large enough (on a doc with a 32-leaf, zero-slack root — see the
+// sumtree.test.ts unit test alongside this one) to also push a single leaf's
+// split fan-out past 2×FANOUT children, which used to break
+// rebuildAndSplit's parent-overflow split (a fixed 2-way cut, so BOTH halves
+// could still exceed FANOUT) — fixed to pack into ceil(len/FANOUT) balanced
+// groups, mirroring buildTree's own packing.
+test("hard-shape: large single paste (>128 atoms) overflows a leaf into 3+ pieces (bit-identical)", () => {
+  fc.assert(
+    fc.property(arbBigBaseRuns, (base) => {
+      const before = chunkLiveBounds(sumTree(base));
+      fc.pre(before.length >= 1);
+      const at = before[0]!.lo;
+      const insText = "X".repeat(300); // >> 2*LEAF_TARGET(64) -> forces splitBalanced's >=3-piece branch
+      differential(arrayStore, sumTree, base, [{ at, del: 0, insText }]);
+    }),
+    { numRuns: 60 },
+  );
+});
+
 test("hard-shape: delete-causing-merge empties a whole leaf, forcing neighbors to re-pack (bit-identical)", () => {
   fc.assert(
     fc.property(arbBigBaseRuns, (base) => {

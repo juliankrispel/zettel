@@ -1,7 +1,12 @@
 # 009 — Store structural sharing + stable (content/id-anchored) leaf versioning
 
-- **Status:** Proposed — the scoped follow-up milestone for the `RunStore` edit path. Surfaced by M2's
-  keystroke profile; deferred out of M2 (whose charter was projection incrementality, which is met).
+- **Status:** Shipped (end-to-end keystroke locality milestone, Tasks 2-4) — see ADR 007's restatement
+  for the implemented mechanism (path-copy `applySplice`, balanced split/no-merge id policy,
+  bounded-dirty PROPERTY). This ADR is kept as the original proposal/rationale; ADR 007 is now the
+  source of truth for the shipped design.
+- **Original status (superseded):** Proposed — the scoped follow-up milestone for the `RunStore` edit
+  path. Surfaced by M2's keystroke profile; deferred out of M2 (whose charter was projection
+  incrementality, which is met).
 - **Date:** 2026-07-19
 - **Relates to:** ADR 007 (SumTree fanout + chunk ids); [docs/m1-store-verdict.md](../m1-store-verdict.md)
   (rider 2 — "immutability as contract, structural sharing" — shipped as immutability-only, sharing

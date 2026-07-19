@@ -298,6 +298,59 @@ test("leaf split propagates through parent overflow: root splits, all reads stay
   }
 });
 
+// Task 3's Low finding, closed: a paste so large that ONE leaf's split alone
+// produces more new children than a fixed 2-way parent split can absorb
+// without EITHER half itself exceeding FANOUT (32). 2500 atoms into leaf 0 of
+// a 64-atom leaf -> ceil((64+2500)/64) = 41 pieces, so leaf 0's parent goes
+// from 32 children to 31 + 41 = 72 -- a naive 2-way cut would produce two
+// 36-child internal nodes, each still over FANOUT. rebuildAndSplit now packs
+// parent overflow into ceil(len/FANOUT) balanced groups instead (mirrors
+// buildTree's own packing) specifically to avoid that. This test only asserts
+// what's externally OBSERVABLE (every read stays correct) -- the internal
+// Node/Internal shape isn't exported, so the fanout invariant itself can't be
+// asserted directly from outside the module; the differential harness's
+// "large single paste" property (differential.test.ts) is the accompanying
+// bit-identical-to-arrayStore proof for the same shape.
+test("leaf split propagates through a HUGE parent overflow (>2x FANOUT new children): all reads stay correct", () => {
+  const runs: Run[] = [];
+  for (let i = 0; i < 32; i++) runs.push(text(pid(`L${i}`, 0), "x".repeat(64))); // 32 leaves = exactly FANOUT, no slack
+  const s = sumTree(runs);
+  const before = [...s.chunks()];
+  expect(before.length).toBe(32);
+
+  const pasteLen = 2500;
+  const s2 = s.applySplice([], pid("L0", 10), [text(pid("ins", 0), "Q".repeat(pasteLen))]);
+  const after = [...s2.chunks()];
+  expect(after.length).toBe(31 + Math.ceil((64 + pasteLen) / 64)); // leaf 0's split pieces + the other 31 untouched leaves
+
+  expect(s2.liveLength()).toBe(32 * 64 + pasteLen);
+  const materialized = [...s2.runs()].map((r) => (r.kind === "text" ? r.text : "")).join("");
+  expect(materialized.length).toBe(32 * 64 + pasteLen);
+  expect(materialized).toBe("x".repeat(11) + "Q".repeat(pasteLen) + "x".repeat(53) + "x".repeat(64).repeat(31));
+
+  // positionIdAt/offsetOf correct at every original leaf's start, straight
+  // across however many new internal-node boundaries the balanced parent
+  // packing introduced.
+  let offset = 64 + pasteLen; // end of leaf 0's combined (now split-into-many) content == start of L1
+  for (let i = 1; i < 32; i++) {
+    expect(s2.positionIdAt(offset)).toEqual(pid(`L${i}`, 0));
+    expect(s2.offsetOf(pid(`L${i}`, 0))).toBe(offset);
+    offset += 64;
+  }
+  expect(offset).toBe(s2.liveLength());
+
+  // leaf 0 kept its id (left-most split piece, version+1); every leaf from
+  // L1..L31 kept its id AND version unchanged, at whatever new array index the
+  // extra split pieces pushed it to.
+  expect(after[0]!.id).toBe(before[0]!.id);
+  expect(after[0]!.version).toBe(before[0]!.version + 1);
+  const tailStart = after.length - 31;
+  for (let i = 1; i < 32; i++) {
+    expect(after[tailStart + i - 1]!.id).toBe(before[i]!.id);
+    expect(after[tailStart + i - 1]!.version).toBe(before[i]!.version);
+  }
+});
+
 test("a long text run is split across leaves but reads/offsets stay per-id correct", () => {
   const long = "x".repeat(150);
   const s = sumTree([text(pid("a", 0), long)]);

@@ -311,6 +311,90 @@ test("insert@0 dirties <= 3 chunks (structural leaf identity, Task 3 split)", ()
   expect(p.recomputes()).toBeLessThanOrEqual(3); // structural identity: split leaf + new leaf only
 });
 
+// ── Task 4: bounded-dirty FUZZ PROPERTY — the milestone's real gate ────────────
+//
+// The differential harness (differential.test.ts) only checks OBSERVABLE
+// behavior (materialize/offsetOf/positionIdAt/blockAt/project) — it is, BY
+// DESIGN, grouping- and identity-insensitive (ADR 007), so it can never catch a
+// regression back to positional/rebuild-first chunk matching: a correct-but-
+// global rebuild is indistinguishable from a local path-copy to that harness,
+// since it never looks at chunk ids/versions. The hand-built unit tests above
+// pin specific shapes (front insert, mid-doc insert); this property instead
+// fuzzes BOTH the offset and the edit size over a real multi-chunk doc and
+// asserts the path-copy fast paths (single-leaf `tryFastSplice` + Task 4's
+// `tryFastRangeDelete`) keep `recomputes()` — the count of chunks whose
+// id/version changed since the last `project()` call, see projector.ts's
+// `dirty` set — bounded, regardless of WHERE the edit lands. This is the gate
+// the brief calls out explicitly: without it, the whole milestone's "bounded
+// dirty set" value is asserted only by inspection, never actually verified.
+//
+// Bound = 8, derived empirically (not guessed): an offline sweep of 8000
+// random (at, del, insLen) triples over this exact fixture — del in [0,200],
+// insLen in [0,150] — never exceeded 8, and the maximum recurred repeatedly
+// near the top of that range (e.g. del=194-198, insLen=139-150; also
+// del=198/insLen=150 exactly). The fan-out that produces it: LEAF_TARGET=64
+// packs ~1 block (marker+63 chars) per leaf on this fixture, so a ~350-atom
+// single-region edit's DELETE side can span several range leaves (each
+// independently re-tombstoned in place, no merge — tryFastRangeDelete), and
+// its INSERT side can push the ONE leaf that actually receives the content
+// well past LEAF_TARGET, needing splitBalanced's ceil(len/target) pieces
+// (several, for content this large) instead of a plain 2-way split. These two
+// contributions don't simply add (the split pieces REPLACE the one content
+// leaf's single chunk-count contribution, they don't add to the range-leaf
+// count), which is exactly why 8 had to be measured rather than derived by
+// hand-waving arithmetic. This test is the permanent regression gate for that
+// number: a reversion to rebuild-first (or any bug that widens the
+// replaced-leaf set beyond what the edit actually touches) makes
+// `recomputes()` jump toward a large fraction of the doc's ~220 chunks, and
+// this test goes red immediately — do NOT raise the bound to silence a
+// failure without first confirming (as here) it's the genuine path-copy
+// fan-out and not a locality regression.
+test("bounded-dirty PROPERTY: a single-region edit anywhere in the doc dirties <= 8 chunks", () => {
+  const base = alternatingBlocks(220, 63); // ~14080 live positions, ~220 leaves, each block == LEAF_TARGET
+  const n = positionCount(makeDoc(base, sumTree));
+  fc.assert(
+    fc.property(
+      fc.integer({ min: 0, max: n }), // covers every offset, incl. 0 (front) and n (end)
+      fc.integer({ min: 0, max: 200 }),
+      fc.integer({ min: 0, max: 150 }),
+      (at, del, insLen) => {
+        const p = projector();
+        let d: Doc = makeDoc(base, sumTree);
+        p.project(d);
+        const clampedDel = Math.min(del, n - at);
+        const content = insLen > 0 ? [text(pid("ins", 0), "Y".repeat(insLen))] : undefined;
+        d = applyOp(d, spliceAt(d, at, clampedDel, content));
+        p.project(d);
+        expect(p.recomputes()).toBeLessThanOrEqual(8);
+      },
+    ),
+    { numRuns: 300 },
+  );
+});
+
+// Front-edit and end-edit are the two positions most likely to hit a special-
+// cased off-by-one (no prev leaf / no next leaf in tryFastSplice's window, or
+// no prev/next range in tryFastRangeDelete) — pinned explicitly, across the
+// same del/insLen range the property above uses, so these specific boundary
+// shapes are ALWAYS exercised on every run, not just probabilistically.
+test("bounded-dirty: front-edit (at=0) and end-edit (at=doc end) stay <= 8 chunks", () => {
+  const base = alternatingBlocks(220, 63);
+  const sizes: readonly [number, number][] = [[0, 0], [1, 0], [0, 1], [20, 10], [200, 150]]; // [del, insLen]
+  for (const edge of ["front", "end"] as const) {
+    for (const [del, insLen] of sizes) {
+      const p = projector();
+      let d: Doc = makeDoc(base, sumTree);
+      p.project(d);
+      const n = positionCount(d);
+      const at = edge === "front" ? 0 : Math.max(0, n - del);
+      const content = insLen > 0 ? [text(pid("ins", 0), "Y".repeat(insLen))] : undefined;
+      d = applyOp(d, spliceAt(d, at, del, content));
+      p.project(d);
+      expect(p.recomputes()).toBeLessThanOrEqual(8);
+    }
+  }
+});
+
 // ── Task 10: block-incremental assembly — block-level identity + bounded-dirty ─
 //
 // Mirrors the chunk-level identity/bounded-dirty tests above, one layer up:
