@@ -276,6 +276,34 @@ test("hard-shape: delete-causing-merge genuinely empties a target leaf's live sp
   expect(after[0]!.lo).toBe(after[0]!.hi); // ...but the targeted leaf's live span genuinely collapsed to zero-width
 });
 
+// Full FULL-space id enumeration for a run list, tagged with liveness — used below
+// to sample live/tombstoned/cross-agent ids for the id-space immutability check.
+// (Deleted runs are RETAINED in `runs()` with `.deleted === true`, not removed —
+// see array-store.ts/sumtree.ts — so this single walk covers both live and
+// tombstoned ids without needing to track deletes as the op sequence applies.)
+const idSpaceOf = (runs: readonly Run[]): { id: PositionId; deleted: boolean }[] => {
+  const out: { id: PositionId; deleted: boolean }[] = [];
+  for (const r of runs) {
+    if (r.kind === "text") {
+      for (let i = 0; i < r.text.length; i++) {
+        out.push({ id: pid(r.startId.agent, r.startId.counter + i), deleted: r.deleted === true });
+      }
+    } else {
+      out.push({ id: r.id, deleted: r.deleted === true });
+    }
+  }
+  return out;
+};
+
+// Pick up to `n` entries spread evenly across `arr` (not just a prefix) — a cheap
+// way to get variety out of a deterministic sample.
+const spreadSample = <T,>(arr: readonly T[], n: number): T[] => {
+  if (arr.length <= n) return [...arr];
+  const out: T[] = [];
+  for (let j = 0; j < n; j++) out.push(arr[Math.floor((j * arr.length) / n)]!);
+  return out;
+};
+
 // [Finding 2, design spec] Structural sharing hides old-version corruption: the
 // differential harness above only ever checks the CURRENT doc, so an accidental
 // mutation of a shared node (breaking path-copy's immutability) would silently
@@ -296,6 +324,7 @@ test("immutability: a retained old version is never mutated by later edits", () 
       let plan = makeDoc(base, arrayStore); // op-generation oracle, never under test
       let kept: Doc | null = null;
       let keptSnap: { m: string; t: string } | null = null;
+      let keptIdSnap: { id: PositionId; off: number | null; del: boolean }[] | null = null;
       // Plain for-loop (not `specs.forEach`): the current TS toolchain narrows a
       // `let` reassigned inside a forEach callback to `never` at the post-loop use
       // site (a closure-narrowing quirk, reproduced in isolation), which a
@@ -308,12 +337,37 @@ test("immutability: a retained old version is never mutated by later edits", () 
         if (i === k) {
           kept = d;
           keptSnap = { m: materialize(d), t: stableStringify(project(d)) };
+          // ID-SPACE sample: neither `materialize` nor `project` ever reads
+          // `idIndex` (Finding 2's own scope), so a HAMT node mutated in place by a
+          // LATER edit could corrupt `offsetOf`/`isDeleted` on this retained
+          // version without the snapshot above ever noticing. Sample ~8 ids
+          // spanning live / tombstoned / cross-agent (base uses agent "base";
+          // inserts use "ins0", "ins1", ... — see specToOp) and snapshot their
+          // id-space reads too, to be re-verified after all later edits below.
+          const entries = idSpaceOf([...d.store.runs()]);
+          const liveIds = entries.filter((e) => !e.deleted).map((e) => e.id);
+          const deadIds = entries.filter((e) => e.deleted).map((e) => e.id);
+          const crossAgentIds = entries.filter((e) => e.id.agent !== "base").map((e) => e.id);
+          const sampleIds = [
+            ...spreadSample(liveIds, 3),
+            ...spreadSample(deadIds, 3),
+            ...spreadSample(crossAgentIds, 3),
+          ];
+          keptIdSnap = sampleIds.map((id) => ({ id, off: d.store.offsetOf(id), del: d.store.isDeleted(id) }));
         }
       }
       // After ALL later edits, the captured version-k Doc must still project/materialize as it did at k.
       if (kept && keptSnap) {
         expect(materialize(kept)).toBe(keptSnap.m);
         expect(stableStringify(project(kept))).toBe(keptSnap.t);
+      }
+      // ...and its ID-SPACE reads (offsetOf/isDeleted) must be unchanged too — the
+      // property materialize/project alone are blind to (see comment above).
+      if (kept && keptIdSnap) {
+        for (const s of keptIdSnap) {
+          expect(kept.store.offsetOf(s.id)).toBe(s.off);
+          expect(kept.store.isDeleted(s.id)).toBe(s.del);
+        }
       }
     }),
     { numRuns: 200 },
