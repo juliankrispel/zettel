@@ -77,14 +77,23 @@ under edits to *other* chunks** — inserting text in chunk C does not change wh
 nor their relative order, so D's memoized segment stays valid. This invariant is the thing the
 differential harness exists to falsify (D4).
 
-**The invariant's one subtle enemy — tombstone-collapse crossing a chunk line.** Deleting a marked
-span whose end anchor lives in chunk D can move that mark's *effective* boundary (its tombstone
-collapse-point) into an *earlier* chunk B that was never edited: B's version never bumps, yet B's
-rendered attributes change. The design handles this correctly **because `markFingerprint` is
-recomputed for EVERY chunk each pass** (step 1), so B's fingerprint change is caught even though its
-version did not move. This is exactly why per-chunk fingerprints **cannot be skipped for
-version-unchanged chunks** — doing so would be a correctness bug masquerading as an optimization. The
-fingerprint code carries a comment saying so, and two named regressions (see Exit criteria) pin it.
+**Why per-chunk fingerprints cannot be skipped — the mark-op-doesn't-bump-version case.** A mark
+add/remove only appends to `doc.markOps`; `applyOp` never touches `doc.store` for a mark op, so it
+changes the resolved attributes over every chunk its interval overlaps **without bumping any chunk's
+version**. The design handles this **because `markFingerprint` is recomputed for EVERY chunk each
+pass** (step 1), catching the change on a version-unchanged chunk. Skipping the fingerprint on such a
+chunk would be a correctness bug masquerading as an optimization. The fingerprint code carries a
+comment saying so, and two named regressions (see Exit criteria) pin it — a mark added across
+tombstoned/unedited chunks, and a mark whose biased anchor lands a neighbor across a shifted seam.
+
+*Refinement (verified in Task 7, independently confirmed in review):* the **inverse** hazard — a
+delete moving an *existing* mark's effective boundary (tombstone collapse-point) into an earlier,
+unedited chunk — is **provably unreachable** in this SumTree. A resolved anchor offset is a monotone
+prefix-sum of live positions bounded below by every earlier chunk's live size, and a pure delete can
+flip a live position's mark coverage only for a *deleted* anchor/position itself; an all-live unedited
+chunk therefore never changes its rendering because of a delete elsewhere. The invariant is thus
+*stronger* than first feared — but the fingerprint-every-chunk rule stands, for the mark-add/remove
+reason above.
 
 ### D3. Mark index + per-chunk fingerprint (the chosen mark mechanism)
 

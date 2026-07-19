@@ -104,10 +104,13 @@ export const projector = (): Projector => {
 
     for (const chunk of doc.store.chunks()) {
       const chunkHi = chunkLo + chunkLiveLength(chunk.runs);
-      // CORRECTNESS, not optimization: recompute the fingerprint for EVERY chunk each pass. A tombstone
-      // collapse can move a mark's effective boundary into a chunk whose version never bumped (see the
-      // projection-differential "tombstone-collapse" regression). Skipping this to save time silently
-      // corrupts attributes on an unedited chunk.
+      // CORRECTNESS, not optimization: recompute the fingerprint for EVERY chunk each pass. A mark
+      // add/remove only appends to doc.markOps (applyOp never touches doc.store for a mark op), so it
+      // changes the resolved attributes over any chunk its interval overlaps WITHOUT bumping that
+      // chunk's version. A version-only cache never sees it. Skipping the fingerprint on a
+      // version-unchanged chunk therefore serves a stale segment. (Note: the inverse hazard — a delete
+      // moving an existing mark's effective boundary into an unedited chunk — is provably unreachable
+      // here; see the mark-add regressions in projection-differential.test.ts and their NOTE.)
       const fp = fingerprint(idx, chunkLo, chunkHi);
       const cached = cache.get(chunk.id);
       const dirty = !cached || cached.version !== chunk.version || cached.fingerprint !== fp;

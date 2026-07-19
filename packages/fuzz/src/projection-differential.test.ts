@@ -301,7 +301,7 @@ test("single splice dirties <= 3 chunks (chunk-id stability, ADR 007)", () => {
 // version changes and a version-keyed cache's key is unchanged — brokenVersionOnlyProjector
 // is used below as the RED proof for both.
 
-test("regression: tombstone-collapse moves a mark boundary into an unedited chunk", () => {
+test("regression: a mark added across tombstoned/unedited chunks (version-unchanged) is caught by the fingerprint", () => {
   // 12 alternating marker+30-char-text blocks -> 6 sumTree chunks:
   // c0[0,63) c1[63,125) c2[125,187) c3[187,249) c4[249,311) c5[311,372).
   let d: Doc = makeDoc(alternatingBlocks(12, 30), sumTree);
@@ -343,7 +343,7 @@ test("regression: tombstone-collapse moves a mark boundary into an unedited chun
   expect(stableStringify(bp.project(d))).not.toBe(stableStringify(project(d))); // RED: version-only cache never saw the mark
 });
 
-test("regression: bias-neighbor hop crosses a mark boundary into a different chunk", () => {
+test("regression: a mark whose biased start anchor lands a neighbor across a shifted seam (version-unchanged chunks) is caught", () => {
   let d: Doc = makeDoc(alternatingBlocks(12, 30), sumTree);
   const before = chunkBounds(d);
   expect(before.length).toBeGreaterThan(2);
