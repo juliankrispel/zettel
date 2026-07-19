@@ -1,0 +1,117 @@
+// The differential harness: build the SAME doc + op sequence against TWO RunStore
+// backends and assert bit-identical observable behavior after every op. ArrayStore
+// is the permanent oracle — every future backend (SumTree, WASM/CRDT, ...) is
+// validated bit-for-bit against it here. See docs/decisions and
+// packages/fuzz/src/regressions/README.md for the write-up; ArrayStore is never deleted.
+import {
+  arrayStore, pid, text, materialize, positionCount, offsetOf, applyOp, spliceAt,
+  type Doc, type Op, type PositionId, type Run, type RunStore,
+} from "@zettel/model";
+import { project } from "@zettel/projection";
+
+// A backend constructor: same shape as `arrayStore` (and the future `sumTree`).
+export type StoreFactory = (runs: readonly Run[]) => RunStore;
+
+// The `makeDoc` seam: build a Doc whose `.store` comes from an arbitrary storeFactory.
+export const makeDoc = (runs: readonly Run[], storeFactory: StoreFactory): Doc =>
+  ({ store: storeFactory(runs), markOps: [] });
+
+// An abstract, backend-independent description of one splice: interpreted against
+// whatever doc state exists at that point in the sequence (offsets are clamped to
+// the CURRENT live length, so the same spec is meaningful however long the doc has
+// grown or shrunk by the time it's reached).
+export interface SpliceSpec { readonly at: number; readonly del: number; readonly insText: string }
+
+// Attrs/keys are unordered (see properties.ts) so compare with a key-sorted stringify
+// rather than plain JSON.stringify.
+export const stableStringify = (v: unknown): string => {
+  if (Array.isArray(v)) return `[${v.map(stableStringify).join(",")}]`;
+  if (v && typeof v === "object") {
+    const keys = Object.keys(v as Record<string, unknown>).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify((v as Record<string, unknown>)[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(v);
+};
+
+const idKey = (p: PositionId): string => `${p.agent}:${p.counter}`;
+
+// Every id ever present in a run list (FULL space: text expands to one id per char,
+// atoms contribute their own id) — used to seed/grow the "ids ever seen" set so
+// offsetOf gets checked for both live AND tombstoned ids.
+const idsOf = (runs: readonly Run[]): PositionId[] => {
+  const out: PositionId[] = [];
+  for (const r of runs) {
+    if (r.kind === "text") for (let i = 0; i < r.text.length; i++) out.push(pid(r.startId.agent, r.startId.counter + i));
+    else out.push(r.id);
+  }
+  return out;
+};
+
+// Turn an abstract spec into a concrete Op against `planDoc` (an independent
+// ArrayStore-backed doc advanced in lockstep, never one of the two docs under
+// test) — this way op generation itself never depends on the backend being
+// validated, so the SAME concrete op (same deleteIds/insert-after id/content) is
+// guaranteed to hit both docA and docB even if one of them is broken from op 1.
+const specToOp = (planDoc: Doc, spec: SpliceSpec, opIndex: number): Op => {
+  const n = positionCount(planDoc);
+  const offset = n === 0 ? 0 : ((spec.at % (n + 1)) + (n + 1)) % (n + 1);
+  const del = Math.max(0, Math.min(spec.del, n - offset));
+  const content = spec.insText.length ? [text(pid(`ins${opIndex}`, 0), spec.insText)] : undefined;
+  return spliceAt(planDoc, offset, del, content);
+};
+
+const insertedRuns = (op: Op): readonly Run[] => (op.op === "splice" && op.insert ? op.insert.content : []);
+
+const diff = (label: string, step: number, a: unknown, b: unknown): never => {
+  throw new Error(
+    `differential harness: ${label} mismatch at step ${step}\n  A=${JSON.stringify(a)}\n  B=${JSON.stringify(b)}`,
+  );
+};
+
+// After each op: materialize, positionCount, offsetOf (every id ever seen, live or
+// tombstoned), and the projected tree must all agree bit-for-bit between docA/docB.
+const checkStep = (docA: Doc, docB: Doc, seenIds: ReadonlyMap<string, PositionId>, step: number): void => {
+  const mA = materialize(docA), mB = materialize(docB);
+  if (mA !== mB) diff("materialize", step, mA, mB);
+
+  const cA = positionCount(docA), cB = positionCount(docB);
+  if (cA !== cB) diff("positionCount", step, cA, cB);
+
+  for (const [key, id] of seenIds) {
+    const oA = offsetOf(docA, id), oB = offsetOf(docB, id);
+    if (oA !== oB) diff(`offsetOf(${key})`, step, oA, oB);
+  }
+
+  const pA = stableStringify(project(docA)), pB = stableStringify(project(docB));
+  if (pA !== pB) diff("project", step, pA, pB);
+};
+
+// The differential checker: build a Doc on storeA and a Doc on storeB from the SAME
+// base run-list, apply the SAME sequence of splices (planned against an independent
+// ArrayStore oracle so op shape never depends on either backend under test), and
+// assert bit-identical observables after EVERY op. Throws with a labeled diff on the
+// first divergence — this is the permanent conformance gate for any RunStore backend.
+export const differential = (
+  storeA: StoreFactory,
+  storeB: StoreFactory,
+  base: readonly Run[],
+  specs: readonly SpliceSpec[],
+): void => {
+  let planDoc = makeDoc(base, arrayStore);
+  let docA = makeDoc(base, storeA);
+  let docB = makeDoc(base, storeB);
+
+  const seenIds = new Map<string, PositionId>();
+  for (const id of idsOf(base)) seenIds.set(idKey(id), id);
+
+  checkStep(docA, docB, seenIds, 0);
+
+  specs.forEach((spec, i) => {
+    const op = specToOp(planDoc, spec, i);
+    planDoc = applyOp(planDoc, op);
+    docA = applyOp(docA, op);
+    docB = applyOp(docB, op);
+    for (const id of idsOf(insertedRuns(op))) seenIds.set(idKey(id), id);
+    checkStep(docA, docB, seenIds, i + 1);
+  });
+};
