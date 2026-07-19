@@ -1,0 +1,485 @@
+# Zettel M2 — Incremental Projection Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Make re-projecting a keystroke cost O(changed chunks + blocks), not O(document), so the sequence-first model has render locality at 100k–1M positions.
+
+**Architecture:** A stateful `projector()` holds a per-chunk memo cache keyed on `(chunkId, chunkVersion, markFingerprint)`; a mark index (sorted resolved boundaries) answers "which mark ops overlap chunk C" and dirties exactly the chunks a mark change touches. Assembly caches per-block inline and re-assembles only blocks overlapping a dirty chunk. The pure `project(doc)` and `attributesAt` stay as cache-free oracles; the fuzz differential harness asserts incremental ≡ fresh bit-identically. Tracer-first: prove correctness with simple O(positions) assembly (Tasks 1–3), then thicken assembly to block-incremental for the latency bar (Task 4).
+
+**Tech Stack:** TypeScript (strict, `noUncheckedIndexedAccess`, `verbatimModuleSyntax`), pnpm monorepo, vitest, fast-check. No classes — factory functions + frozen data. ESM: import from `@zettel/model`/`@zettel/projection` with NO extension across packages, `.js` for intra-package relative imports.
+
+## Global Constraints
+
+- **No classes.** Factory functions returning frozen closures/data (house style, enforced by review).
+- **`project(doc)` and `attributesAt(doc, offset)` are permanent oracles** — never deleted, signatures unchanged. Internals of `project.ts` may be refactored (P1) but behavior/output must be identical.
+- **`Doc.store` stays polymorphic** (`RunStore`) — the projector consumes `doc.store.chunks()`/`doc.store.runs()`/`doc.markOps`, never a concrete backend (M1 rider 3).
+- **Bit-identity is by `stableStringify`** (content equality); attribute comparison uses `attrsEqual` (content, NOT reference — reference-equality drift was a real past bug).
+- **Live-space vs full-space per ADR 006.** Tombstoned runs (`r.deleted`) contribute no live offset and are invisible to projection.
+- **`sumTree` is the real multi-chunk oracle**; `arrayStore` exposes one chunk so its projector leg is a sanity pass only (bounded-dirty-set and multi-chunk assertions run on `sumTree`).
+- Fuzz `numRuns` overridable via existing env; keep default suite fast (< a few seconds/test).
+
+---
+
+## File Structure
+
+- `packages/projection/src/segment.ts` — **CREATE (P1).** The single shared block-segmentation pass: walk live runs → ordered `SegItem[]` (marker | inline) with per-marker effective blockType/parent. Consumed by `project.ts`, `repairs.ts`, and the projector.
+- `packages/projection/src/project.ts` — **MODIFY (P1).** Re-express the pure projection on top of `segment.ts` (behavior-preserving).
+- `packages/projection/src/repairs.ts` — **MODIFY (P1, P2).** `corrections()` uses the shared pass; recurse into island slot docs.
+- `packages/model/src/ops.ts` — **MODIFY (P3).** Thread + bump store version across island/path rebuilds (no reset-to-0).
+- `packages/model/src/sumtree.test.ts` / a store test — **MODIFY (P4).** Pin `blockAt` strictly-preceding semantics with a direct test.
+- `packages/projection/src/mark-index.ts` — **CREATE (T1).** Sorted resolved-boundary index over `doc.markOps`; `overlap(chunkRange)` + `attrsInChunk(...)`.
+- `packages/projection/src/projector.ts` — **CREATE (T2, T4).** `projector()` + `SegItem`/segment cache + assembly (simple in T2, block-incremental in T4) + recompute counter + eviction.
+- `packages/projection/src/index.ts` — **MODIFY (T2).** Export `projector`, `type Projector`.
+- `packages/fuzz/src/projection-differential.test.ts` — **CREATE (T2, T3).** incremental-vs-fresh over the corpus, non-vacuity self-check, named regressions, identity + bounded-dirty-set assertions.
+- `packages/fuzz/src/bench/projection-bench.ts` — **CREATE (T5).** keystroke benchmark.
+- `docs/m2-projection-verdict.md` — **CREATE (T5).** latency + recompute-distribution verdict.
+
+---
+
+## Task P1: Shared block-segmentation pass (DRY refactor, behavior-preserving)
+
+**Files:**
+- Create: `packages/projection/src/segment.ts`
+- Test: `packages/projection/src/segment.test.ts`
+- Modify: `packages/projection/src/project.ts`, `packages/projection/src/repairs.ts`
+
+**Interfaces:**
+- Consumes: `doc.store.runs()`, `attributesAt(doc, offset)` (`@zettel/model`), `Run` kinds (`text`/`marker`/`inline-object`/`island`).
+- Produces:
+  ```ts
+  // segment.ts
+  export type SegItem =
+    | { readonly kind: "marker"; readonly block: RawBlock }       // RawBlock: { id, blockType, parent }
+    | { readonly kind: "inline"; readonly node: InlineNode };      // InlineNode from tree.ts
+  export interface Segmentation { readonly items: readonly SegItem[]; readonly firstOffsetOf: ReadonlyMap<string, number> }
+  export const segment: (doc: Doc) => Segmentation;   // document-ordered, tombstones skipped
+  // The shared assembly used by BOTH project() and the projector: an ordered SegItem[] →
+  // seam-merged, block-grouped, parent-corrected forest. Extracted here so Task 2 reuses it verbatim.
+  export const assembleForest: (items: readonly SegItem[]) => ProjTree;  // seam-merge (attrsEqual) + forest build
+  ```
+  `RawBlock` is re-exported from `corrections.ts` unchanged. Island/inline-object `SegItem`s carry the same projected `InlineNode` the current `project.ts` builds (island slots recurse via `project`, not the projector — M2 keeps slot projection wholesale). `assembleForest` contains the seam-merge + parent-correction + `finalize` forest build currently inline in `project.ts` steps 2–3.
+
+- [ ] **Step 1: Write the failing test** — `segment.ts` produces ordered items matching a hand-built expectation.
+
+```ts
+import { expect, test } from "vitest";
+import { pid } from "@zettel/model";
+import { text, marker, doc } from "@zettel/model";
+import { segment } from "./segment.js";
+
+test("segment yields marker + inline items in document order with effective blockType", () => {
+  const d = doc(marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hi"));
+  const { items } = segment(d);
+  expect(items.map((i) => i.kind)).toEqual(["marker", "inline", "inline"]); // 'h','i' are 2 inline text nodes pre-merge
+  expect(items[0]).toMatchObject({ kind: "marker", block: { id: pid("b", 0), blockType: "paragraph" } });
+});
+
+test("segment skips tombstoned runs (no live item, no offset advance)", () => {
+  const base = doc(text(pid("b", 0), "abc"));
+  const d = { ...base, store: base.store.applySplice([pid("b", 1)], pid("b", 0), []) }; // delete 'b'
+  const chars = segment(d).items.filter((i) => i.kind === "inline");
+  expect(chars).toHaveLength(2); // 'a','c'
+});
+```
+
+- [ ] **Step 2: Run — expect FAIL** (`segment` not defined). Run: `pnpm -s test packages/projection/src/segment.test.ts`
+
+- [ ] **Step 3: Implement `segment.ts`** — lift the run-walk currently inline in `project.ts` (the loop building `raws`/inline in `project.ts`), returning ordered `SegItem[]`. Emit one `inline` item per character (pre-seam-merge — merging is the consumer's job so per-chunk pieces stay splittable), one `marker` item per live marker with effective `blockType`/`parent` from `attributesAt`, and island/inline-object items exactly as `project.ts` builds them today. Populate `firstOffsetOf` (idKey → first live offset) for consumers.
+
+- [ ] **Step 4: Re-express `project.ts` on `segment` + `assembleForest`** — `project(doc)` becomes `assembleForest(segment(doc).items)`. Put the seam-merge (adjacent same-attrs `TextNode`s via `attrsEqual`), block grouping at `marker` boundaries, the `IMPLICIT` empty-paragraph fallback, and the existing parent-correction + `finalize` forest build (steps 2–3 of current `project.ts`, unchanged) INSIDE `assembleForest` in `segment.ts`. `project.ts` becomes a thin re-export/wrapper. Both `project` and the Task-2 projector now share one assembly.
+
+- [ ] **Step 5: Re-express `corrections()` in `repairs.ts` on `segment`** — replace its own run-walk (building `raws`) with the `marker` items from `segment(doc)`. Behavior identical.
+
+- [ ] **Step 6: Run the whole suite — expect PASS (no behavior change).** Run: `pnpm -s test && pnpm -s typecheck`. Expected: all previously-green tests still green (project + corrections outputs unchanged).
+
+- [ ] **Step 7: Commit**
+
+```bash
+git add packages/projection/src/segment.ts packages/projection/src/segment.test.ts packages/projection/src/project.ts packages/projection/src/repairs.ts
+git commit -m "refactor(projection): single shared block-segmentation pass (segment.ts); project + corrections consume it"
+```
+
+---
+
+## Task P2: `corrections()` recurses into island slot docs
+
+**Files:**
+- Modify: `packages/projection/src/repairs.ts`
+- Test: `packages/projection/src/repairs.test.ts` (add)
+
+**Interfaces:**
+- Consumes: `segment` (P1), island `SegItem`s expose the slot `Doc`s (`IslandRun.slots: Record<SlotId, Doc>`), `corrections(doc)` (self, recursive).
+- Produces: `corrections(doc)` returns repairs for invalid nesting inside island slot docs too, with the repair `tx` scoped by `path` (the existing `MarkChange.path` mechanism — a slot path prefix).
+
+- [ ] **Step 1: Write the failing test** — an island slot containing an invalid-nested block yields a correction.
+
+```ts
+import { expect, test } from "vitest";
+import { pid, table, /* island/table fixture helpers */ } from "@zettel/model";
+import { corrections } from "./repairs.js";
+// Build a doc whose table cell slot contains a heading parented under a list-item (invalid per CONTAINMENT).
+// (Use the existing island/table fixtures; assert corrections() surfaces a repair for the in-slot block.)
+test("corrections recurses into island slot docs", () => {
+  const d = /* doc with an island slot holding an invalid-nested block */;
+  const reps = corrections(d);
+  expect(reps.some((r) => r.reason === "invalid-nesting")).toBe(true);
+  expect(reps.find((r) => r.reason === "invalid-nesting")!.tx.ops[0]!.path?.length).toBeGreaterThan(0);
+});
+```
+
+- [ ] **Step 2: Run — expect FAIL** (no in-slot correction today). Run: `pnpm -s test packages/projection/src/repairs.test.ts`
+
+- [ ] **Step 3: Implement recursion** — after emitting top-level repairs, for each `island` item walk its slot docs; call `corrections(slotDoc)` and prefix each returned repair's `path` with the slot path (`[islandId, slotId]` shape matching existing `path` usage in `ops.ts`/islands). For `table` islands, recurse only over LIVE cells (`liveRowIds`/`liveColIds`).
+
+- [ ] **Step 4: Run — expect PASS.** Run: `pnpm -s test packages/projection/src/repairs.test.ts && pnpm -s test`
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add packages/projection/src/repairs.ts packages/projection/src/repairs.test.ts
+git commit -m "fix(projection): corrections() recurses into island slot docs (path-scoped repairs)"
+```
+
+---
+
+## Task P3: Island/path rebuild version continuity (correctness pre-task)
+
+**Files:**
+- Modify: `packages/model/src/ops.ts`
+- Test: `packages/model/src/ops.test.ts` (add) or `array-store.test.ts`
+
+**Interfaces:**
+- Consumes: `doc.store` version (via `[...doc.store.chunks()][0].version` for arrayStore), `arrayStore(runs, version?)`.
+- Produces: after ANY op (splice / mark / island / path), the outer store's version is **strictly greater** than before — never reset to 0.
+
+- [ ] **Step 1: Write the failing test** — an island/path op must not reset version.
+
+```ts
+import { expect, test } from "vitest";
+import { /* build a doc with an island, apply a path-scoped island op */ } from "@zettel/model";
+test("island/path rebuild keeps store version monotonic (no reset to 0)", () => {
+  const before = /* doc after several splices so version > 0 */;
+  const v0 = [...before.store.chunks()][0]!.version;
+  const after = applyOp(before, /* an island or path-scoped op */);
+  const v1 = [...after.store.chunks()][0]!.version;
+  expect(v1).toBeGreaterThan(v0); // currently resets to 0 -> FAIL
+});
+```
+
+- [ ] **Step 2: Run — expect FAIL** (rebuild resets to 0). Run: `pnpm -s test packages/model/src/ops.test.ts`
+
+- [ ] **Step 3: Fix `ops.ts`** — the island/path branches that rebuild via `arrayStore([...doc.store.runs()])` must pass a version: `arrayStore([...doc.store.runs()], prevVersion + 1)` where `prevVersion = [...doc.store.chunks()][0]!.version` (or the max chunk version for sumTree — but island/path ops rebuild as arrayStore in M1; keep that, just carry the version). This prevents a memo-cache collision in M2 (a reset-to-0 could equal a prior real version and serve a stale segment).
+
+- [ ] **Step 4: Run — expect PASS.** Run: `pnpm -s test packages/model/src/ops.test.ts && pnpm -s test`
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add packages/model/src/ops.ts packages/model/src/ops.test.ts
+git commit -m "fix(model): island/path rebuild keeps store version monotonic (M2 memo-cache correctness)"
+```
+
+---
+
+## Task P4: Pin `blockAt` strictly-preceding semantics vs the M2 consumer
+
+**Files:**
+- Test: `packages/model/src/sumtree.test.ts` and `packages/model/src/array-store.test.ts` (add a shared-semantics test)
+
+**Interfaces:**
+- Consumes: `store.blockAt(liveOffset): PositionId | null`.
+- Produces: a committed test pinning the contract the projector relies on: `blockAt(o)` = id of the nearest LIVE marker at an offset **≤ o** whose position is **≤ o** (the block containing live offset `o`); `null` if no marker precedes. This is what the projector uses to attach a dirty chunk's inline to its containing block (T4).
+
+- [ ] **Step 1: Write the test** (both backends) — pin the boundary cases.
+
+```ts
+// For a doc: [text "ab"(0,1)] [marker M(2)] [text "cd"(3,4)]
+// blockAt(0)=null (no marker precedes 'a'); blockAt(1)=null; blockAt(2)=M (the marker's own offset);
+// blockAt(3)=M; blockAt(4)=M.
+test.each([arrayStore, sumTree])("blockAt returns the containing block marker (strictly-preceding contract)", (mk) => {
+  const s = mk([text(pid("b",0),"ab"), marker(pid("b",2),"paragraph"), text(pid("b",3),"cd")]);
+  expect(s.blockAt(0)).toBeNull();
+  expect(s.blockAt(2)).toEqual(pid("b",2));
+  expect(s.blockAt(4)).toEqual(pid("b",2));
+});
+```
+
+- [ ] **Step 2: Run.** Run: `pnpm -s test packages/model/src/sumtree.test.ts packages/model/src/array-store.test.ts`. If it FAILS, the contract differs from expectation — reconcile: adjust `blockAt` (both backends, kept bit-identical by the M1 differential harness) OR adjust the documented contract + T4's consumer to match. Whichever, the two backends must agree (the differential harness already enforces that) and the test must encode the final contract.
+
+- [ ] **Step 3: Commit**
+
+```bash
+git add packages/model/src/sumtree.test.ts packages/model/src/array-store.test.ts
+git commit -m "test(model): pin blockAt strictly-preceding contract (both backends) for M2 assembly"
+```
+
+---
+
+## Task 1: Mark index — sorted resolved boundaries, per-chunk overlap, attrs equivalence
+
+**Files:**
+- Create: `packages/projection/src/mark-index.ts`
+- Test: `packages/projection/src/mark-index.test.ts`
+
+**Interfaces:**
+- Consumes: `doc.markOps` (`MarkOp {id,type,action,start,end,value?}`), `resolveAnchor(doc, anchor): number`, `pidCompare`, `attrsEqual`, `EMPTY_ATTRS`.
+- Produces:
+  ```ts
+  export interface MarkIndex {
+    // attrs at a single live offset — MUST equal attributesAt(doc, offset) for all offsets
+    attrsAt(offset: number): Attrs;
+    // ops whose resolved [s,e) intersects [lo, hi); used to fingerprint + resolve a chunk
+    overlap(lo: number, hi: number): readonly ResolvedMark[];
+  }
+  export interface ResolvedMark { readonly op: MarkOp; readonly s: number; readonly e: number } // resolved [s,e)
+  export const buildMarkIndex: (doc: Doc) => MarkIndex;   // resolves every op's anchors once, sorts boundaries
+  ```
+
+- [ ] **Step 1: Write the failing test** — `attrsAt` equals `attributesAt` at every offset (the equivalence oracle), and `overlap` returns the right ops.
+
+```ts
+import { expect, test } from "vitest";
+import fc from "fast-check";
+import { pid, text, doc, addMark, tx, apply, attributesAt, positionCount } from "@zettel/model";
+import { buildMarkIndex } from "./mark-index.js";
+
+test("mark index attrsAt == attributesAt at every offset (overlapping marks)", () => {
+  let d = doc(text(pid("b", 0), "abcdef"));
+  d = apply(d, tx({ origin: "t", agent: "a" }, addMark(d, 1, 5, "bold", pid("a", 0), true)));
+  d = apply(d, tx({ origin: "t", agent: "b" }, addMark(d, 3, 6, "italic", pid("b", 0), true)));
+  const idx = buildMarkIndex(d);
+  for (let o = 0; o < positionCount(d); o++) expect(idx.attrsAt(o)).toEqual(attributesAt(d, o));
+});
+```
+
+- [ ] **Step 2: Run — expect FAIL** (`buildMarkIndex` undefined). Run: `pnpm -s test packages/projection/src/mark-index.test.ts`
+
+- [ ] **Step 3: Implement `mark-index.ts`** — resolve each `op.start`/`op.end` via `resolveAnchor` once into `ResolvedMark[]`. `attrsAt(offset)`: LWW fold over marks with `s <= offset < e` (winner per type by `pidCompare(op.id, cur.id) > 0`, `add` wins → value, `remove` → absent) — identical rule to `attributesAt`, just over the pre-resolved list. `overlap(lo, hi)`: return marks with `s < hi && e > lo`. First cut: a sorted array of resolved marks + linear scan in `attrsAt`/`overlap` bounded by a binary-search lower bound on `e > lo`. (Interval tree deferred — ADR only if it dominates.)
+
+- [ ] **Step 4: Run — expect PASS.** Add a fast-check property (numRuns 500) generating random marks and asserting `attrsAt(o) === attributesAt(d, o)` for all `o`. Run: `pnpm -s test packages/projection/src/mark-index.test.ts`
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add packages/projection/src/mark-index.ts packages/projection/src/mark-index.test.ts
+git commit -m "feat(projection): mark index — resolved-boundary attrsAt (== attributesAt oracle) + chunk overlap"
+```
+
+---
+
+## Task 2: `projector()` tracer — per-chunk memo + simple assembly, bit-identical to fresh
+
+**Files:**
+- Create: `packages/projection/src/projector.ts`
+- Modify: `packages/projection/src/index.ts`
+- Create: `packages/fuzz/src/projection-differential.test.ts`
+
+**Interfaces:**
+- Consumes: `segment` (P1) building blocks — but the projector needs PER-CHUNK segmentation. Provide a chunk-scoped variant: iterate `doc.store.chunks()`, and for each chunk build its `SegItem[]` from `chunk.runs` (skipping tombstones) using `buildMarkIndex(doc).overlap(chunkLo, chunkHi)` for attrs. `chunkLo` = live offset of the chunk's first live position (accumulate live lengths across chunks in order). Marker items carry effective blockType/parent via `attrsAt`.
+- Produces:
+  ```ts
+  export interface Projector { project(doc: Doc): ProjTree; recomputes(): number /* chunks recomputed on last project */ }
+  export const projector: () => Projector;
+  ```
+
+- [ ] **Step 1: Write the failing test** — a fresh projector equals `project` on a hand doc, and equals after an edit.
+
+```ts
+import { expect, test } from "vitest";
+import { pid, text, marker, doc, apply, tx, spliceAt } from "@zettel/model";
+import { project } from "@zettel/projection";
+import { projector } from "./projector.js";
+import { stableStringify } from "../../fuzz/src/conformance.js"; // or inline a deep-equal
+
+test("projector matches fresh project on first call and after an edit", () => {
+  const p = projector();
+  let d = doc(marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hello"));
+  expect(JSON.stringify(p.project(d))).toBe(JSON.stringify(project(d)));
+  d = apply(d, tx({ origin: "t", agent: "a" }, spliceAt(d, 3, 0, [text(pid("a", 0), "X")])));
+  expect(JSON.stringify(p.project(d))).toBe(JSON.stringify(project(d)));
+});
+```
+
+- [ ] **Step 2: Run — expect FAIL** (`projector` undefined). Run: `pnpm -s test packages/projection/src/projector.test.ts`
+
+- [ ] **Step 3: Implement `projector.ts` (tracer — simple assembly).**
+  - Cache: `Map<ChunkId, { version: number; fingerprint: string; items: SegItem[] }>`.
+  - `project(doc)`:
+    1. `idx = buildMarkIndex(doc)`. Walk `doc.store.chunks()` in order, tracking `chunkLo` (running live offset). For each chunk compute `fingerprint` = compact string of `overlap(chunkLo, chunkHi)` ops (each as `${idKey(op.id)}:${op.action}:${clip(s)}-${clip(e)}:${valueKey}` where `clip` is chunk-relative `s-chunkLo`, `e-chunkLo`), **for EVERY chunk** (never skipped — correctness, see spec D2).
+    2. A chunk is **dirty** if absent from cache, or `version` differs, or `fingerprint` differs. Recompute dirty chunks' `SegItem[]` (segment `chunk.runs`, attrs via `idx.attrsAt`); reuse cached `items` otherwise. Count recomputes.
+    3. Concatenate all chunks' `items` in order → flat `SegItem[]`. **Seam-merge** adjacent `inline` `TextNode`s with `attrsEqual` (this collapses per-char items AND cross-chunk seams). Group into blocks at `marker` items. Then the SAME parent-correction + forest build as `project.ts` (import the shared helper from P1's `segment.ts`/`project.ts` — extract `assembleForest(items)` so both share it).
+    4. **Evict** cache keys absent from the current chunk-id set.
+  - `recomputes()` returns the last pass's dirty-recompute count.
+
+- [ ] **Step 4: Run — expect PASS.** Run: `pnpm -s test packages/projection/src/projector.test.ts`
+
+- [ ] **Step 5: Wire the differential harness** — `packages/fuzz/src/projection-differential.test.ts`: reuse `arbBaseRuns`/`arbBigBaseRuns` + `arbSpecs` generators; build a doc on `sumTree`, hold ONE `projector()`, apply each op, and after every op assert `stableStringify(p.project(doc)) === stableStringify(project(doc))`. Run against both `arrayStore` and `sumTree` bases. numRuns 500 small + 60 large.
+
+```ts
+test("incremental projector == fresh project after every op (sumTree, deep trees)", () => {
+  fc.assert(fc.property(arbBigBaseRuns, arbBigSpecs, (base, specs) => {
+    const p = projector();
+    let d = makeDoc(base, sumTree);
+    let plan = makeDoc(base, arrayStore);
+    expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+    specs.forEach((spec, i) => {
+      const op = specToOp(plan, spec, i); plan = applyOp(plan, op); d = applyOp(d, op);
+      expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+    });
+  }), { numRuns: 60 });
+});
+```
+
+- [ ] **Step 6: Run — expect PASS.** Run: `pnpm -s test packages/fuzz/src/projection-differential.test.ts`. If red: the tracer has a memo bug (stale segment / missed fingerprint / seam) — fix until bit-identical. This is the correctness gate.
+
+- [ ] **Step 7: Export + commit.** Add `export { projector } from "./projector.js"; export type { Projector } from "./projector.js";` to `packages/projection/src/index.ts`.
+
+```bash
+git add packages/projection/src/projector.ts packages/projection/src/projector.test.ts packages/projection/src/index.ts packages/fuzz/src/projection-differential.test.ts
+git commit -m "feat(projection): projector() tracer — per-chunk memo, bit-identical to fresh project (differential gate)"
+```
+
+---
+
+## Task 3: Non-vacuity self-check, identity, bounded dirty set, named regressions
+
+**Files:**
+- Modify: `packages/fuzz/src/projection-differential.test.ts`
+- Modify: `packages/projection/src/projector.ts` (add a test-only broken-mode hook if needed for the self-check)
+
+**Interfaces:**
+- Consumes: `projector()`, `recomputes()`, `project`.
+- Produces: proof the gate can fail + the identity/bounded-dirty/regression assertions.
+
+- [ ] **Step 1: Non-vacuity self-check** — a deliberately broken projector must fail the differential. Add a `brokenProjector()` factory (dirtying disabled: never recompute after the first pass, always reuse cached items even when version/fingerprint change) in the test file and assert it diverges.
+
+```ts
+test("differential catches a broken projector (dirtying disabled)", () => {
+  const bp = brokenProjector();
+  let d = doc(text(pid("b", 0), "abc"));
+  bp.project(d);
+  d = apply(d, tx({ origin: "t", agent: "a" }, spliceAt(d, 1, 0, [text(pid("a", 0), "Z")])));
+  expect(stableStringify(bp.project(d))).not.toBe(stableStringify(project(d))); // stale -> diverges
+});
+```
+
+- [ ] **Step 2: Identity test** — 0 chunks changed AND 0 mark changes ⇒ `recomputes() === 0`.
+
+```ts
+test("identity: re-projecting an unchanged doc recomputes 0 chunks", () => {
+  const p = projector();
+  const d = /* a multi-chunk sumTree doc (>200 positions) */;
+  p.project(d);
+  p.project(d);
+  expect(p.recomputes()).toBe(0);
+});
+```
+
+- [ ] **Step 3: Bounded dirty set** — a single splice into a multi-chunk `sumTree` doc dirties ≤ k chunks (k=3). Verifies ADR 007 chunk-id stability.
+
+```ts
+test("single splice dirties <= 3 chunks (chunk-id stability, ADR 007)", () => {
+  const p = projector();
+  let d = /* sumTree doc, ~2000 positions => many leaves */;
+  p.project(d);
+  d = apply(d, tx({ origin: "t", agent: "a" }, spliceAt(d, 900, 0, [text(pid("a", 0), "X")])));
+  p.project(d);
+  expect(p.recomputes()).toBeLessThanOrEqual(3);
+});
+```
+
+- [ ] **Step 4: Named regression — boundary-hop via tombstone collapse.** Delete a marked span whose END anchor lives in a later chunk so the collapse point resolves into an earlier, unedited chunk; assert incremental == fresh (the earlier chunk's attrs changed though its version did not — caught only because fingerprints are recomputed for every chunk).
+
+```ts
+test("regression: tombstone-collapse moves a mark boundary into an unedited chunk", () => {
+  const p = projector();
+  // Build >2 chunks; a bold mark ending deep in chunk D; delete the span so the end collapses into chunk B.
+  let d = /* ... */;
+  p.project(d);
+  d = /* delete the marked span crossing the chunk line */;
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+});
+```
+
+- [ ] **Step 5: Named regression — bias-neighbor hop.** Delete a boundary-adjacent position so a mark boundary's biased anchor lands in a different chunk; assert incremental == fresh.
+
+- [ ] **Step 6: Add the "never skip fingerprints" comment** in `projector.ts` at the fingerprint loop: `// CORRECTNESS, not optimization: recompute fingerprint for EVERY chunk each pass. A tombstone` `// collapse can move a mark's effective boundary into a chunk whose version never bumped (see` `// projection-differential regressions). Skipping this to save time silently corrupts attrs.`
+
+- [ ] **Step 7: Run — expect PASS (all).** Run: `pnpm -s test packages/fuzz/src/projection-differential.test.ts`
+
+- [ ] **Step 8: Commit**
+
+```bash
+git add packages/fuzz/src/projection-differential.test.ts packages/projection/src/projector.ts
+git commit -m "test(projection): non-vacuity self-check, identity, bounded-dirty-set(<=3), tombstone/bias regressions"
+```
+
+---
+
+## Task 4: Block-incremental assembly (the latency thickening)
+
+**Files:**
+- Modify: `packages/projection/src/projector.ts`
+
+**Interfaces:**
+- Consumes: T2's chunk cache + `store.blockAt` (P4 contract), `assembleForest`.
+- Produces: assembly cost O(dirty blocks' items + blocks + chunks), not O(positions). `project`/`recomputes` signatures unchanged; the differential + Task 3 tests must stay green (correctness invariant unchanged — this is a performance refactor).
+
+- [ ] **Step 1: Add a per-block inline cache** — `Map<BlockId, InlineNode[]>` (assembled + seam-merged inline for the block). Determine each block's chunk span from marker positions; a block is dirty iff any overlapping chunk is dirty (reuse T2's dirty-chunk set). Re-assemble only dirty blocks (concatenate their chunks' cached `SegItem` inline + seam-merge); reuse cached inline for clean blocks. Rebuild the forest O(blocks). Evict vanished block ids.
+
+- [ ] **Step 2: Run the FULL correctness suite — expect PASS unchanged.** Run: `pnpm -s test packages/fuzz/src/projection-differential.test.ts packages/projection/src/projector.test.ts`. The differential + identity + bounded-dirty + regressions must all stay green (this task changes cost, not output).
+
+- [ ] **Step 3: Add a block-level identity assertion** — editing one block recomputes ≤ k blocks' inline (not all). Add to the differential test file.
+
+- [ ] **Step 4: Commit**
+
+```bash
+git add packages/projection/src/projector.ts packages/fuzz/src/projection-differential.test.ts
+git commit -m "perf(projection): block-incremental assembly — O(dirty blocks + chunks) per keystroke"
+```
+
+---
+
+## Task 5: Keystroke benchmark + verdict
+
+**Files:**
+- Create: `packages/fuzz/src/bench/projection-bench.ts`
+- Create: `docs/m2-projection-verdict.md`
+- Modify: root `package.json` (`bench:projection` script)
+
+**Interfaces:**
+- Consumes: `projector()`, `sumTree`, run/mark fixtures.
+- Produces: p50/p95/p99 edit→projection at 100k & 1M with realistic mark density + recompute distribution; the written verdict.
+
+- [ ] **Step 1: Write `projection-bench.ts`** (tsx-runnable). Build a `sumTree` doc of N positions (long text runs, a marker every ~100 positions, a mark boundary every ~20 chars with overlapping bold/italic/link) at N = 100k and 1M. Hold one `projector()`, warm up, then a **mixed keystroke loop**: insert / delete / mark-toggle / **`turnInto`** at random live offsets; time each `project(doc)` after the op with `performance.now()`. Record p50/p95/p99 and the `recomputes()` distribution (histogram). Also run **one island-bearing doc** (a table with populated cells) and report its p99 (slots re-project wholesale — the cost must be visible). Print tables.
+
+- [ ] **Step 2: Add script + run.** Root `package.json`: `"bench:projection": "tsx packages/fuzz/src/bench/projection-bench.ts"` (add `--expose-gc`/`--max-old-space-size` only if 1M needs it). Run: `pnpm bench:projection`. Paste REAL numbers.
+
+- [ ] **Step 3: Write `docs/m2-projection-verdict.md`** — the tables + a verdict against the bar: **p95 < 2 ms @100k, < 8 ms @1M**; the recompute distribution (should be tiny per keystroke — single-digit chunks); the island-doc p99; and an HONEST flag if any figure misses the budget (a miss is an architectural finding — if O(chunks) dirty-detection dominates at 1M, state that the store-side changed-chunk signal ADR is the escape, per spec). Name `project`/`attributesAt` as the retained oracles.
+
+- [ ] **Step 4: Run the full 100k fuzz suite with incrementality ON** — confirm green. Run: `ZETTEL_EXHAUSTIVE=1 pnpm -s test packages/fuzz/src/projection-differential.test.ts` (or the exhaustive harness wired to include the projector check). Record pass in the verdict.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add packages/fuzz/src/bench/projection-bench.ts docs/m2-projection-verdict.md package.json
+git commit -m "bench(projection): M2 keystroke latency + recompute-distribution verdict"
+```
+
+---
+
+## Slice exit check
+
+- [ ] `pnpm test` green (incl. the projection differential against both backends) and `pnpm typecheck` clean.
+- [ ] Incremental projector bit-identical to fresh `project` across the fuzz corpus; non-vacuity self-check proves the gate fails on a broken projector.
+- [ ] Identity: 0 changes ⇒ 0 recompute. Bounded dirty set: single splice ⇒ ≤ 3 chunks recomputed (sumTree).
+- [ ] Named regressions (tombstone-collapse boundary-hop, bias-neighbor hop) committed and green.
+- [ ] Benchmark records p50/p95/p99 @100k & 1M + recompute distribution + island-doc p99 in `docs/m2-projection-verdict.md`, with an honest pass/miss verdict.
+- [ ] Pre-tasks P1–P4 landed first; `attributesAt`/`project` retained as oracles; `Doc.store` still polymorphic.
+
+## Known limitations (log, out of scope)
+
+- Per-slot island incremental projection (slots re-project wholesale in M2; optimize only if the bench p99 demands it).
+- Interval tree for the mark index (sorted array first cut; ADR if it dominates).
+- Store-side changed-chunk signal (candidate ADR if O(chunks) dirty-detection dominates at 1M — the only legal escape, since the fingerprint pass is correctness not optimization).
+- Undo/redo (next slice), M3 UI, EditContext, store structural sharing (M1-deferred).
