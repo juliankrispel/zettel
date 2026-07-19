@@ -51,8 +51,8 @@ const markConverges = (base: ReturnType<typeof doc>, t1: Transaction, t2: Transa
   const right = apply(apply(base, t2), rebase(t1, t2));
   expect(materialize(left)).toBe(materialize(right));
   const n = Math.min(
-    (function c(d){let a=0;for(const r of d.runs)a+=r.kind==="text"?r.text.length:1;return a;})(left),
-    (function c(d){let a=0;for(const r of d.runs)a+=r.kind==="text"?r.text.length:1;return a;})(right),
+    (function c(d){let a=0;for(const r of d.store.runs())a+=r.kind==="text"?r.text.length:1;return a;})(left),
+    (function c(d){let a=0;for(const r of d.store.runs())a+=r.kind==="text"?r.text.length:1;return a;})(right),
   );
   for (let o = 0; o < n; o++) expect(attributesAt(left, o)).toEqual(attributesAt(right, o));
 };

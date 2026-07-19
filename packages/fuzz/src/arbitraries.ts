@@ -120,7 +120,7 @@ export const arbMarkerBase: fc.Arbitrary<Doc> = fc.array(
 // "root"), so self-parenting and cross-cycles are reachable via indent, not just via
 // the base's random wiring.
 const arbBlockEdit = (agent: string, base: Doc): fc.Arbitrary<Transaction> => {
-  const markerIds = base.runs.filter((r) => r.kind === "marker").map((r) => (r as { id: PositionId }).id);
+  const markerIds = [...base.store.runs()].filter((r) => r.kind === "marker").map((r) => (r as { id: PositionId }).id);
   if (markerIds.length === 0) return fc.constant(tx({ origin: agent, agent }, spliceAt(base, 0, 0, [text(pid(agent, 0), "Z")])));
   return fc.record({
     mi: fc.nat({ max: markerIds.length - 1 }),

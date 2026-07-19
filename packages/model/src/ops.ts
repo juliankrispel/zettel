@@ -1,5 +1,6 @@
 import { pid, pidEquals, type PositionId } from "./ids.js";
 import { positionIdAt, type Doc } from "./doc.js";
+import { arrayStore } from "./array-store.js";
 import { runLength, type Run, type IslandRun } from "./runs.js";
 import type { MarkOp } from "./marks.js";
 import type { Path, TableChange } from "./islands.js";
@@ -34,56 +35,69 @@ export const applyOp = (doc: Doc, op: Op): Doc => {
   const path = op.path ?? [];
   if (path.length > 0) {
     const [step, ...rest] = path;
-    const idx = doc.runs.findIndex((r) => r.kind === "island" && pidEquals(r.id, step!.islandId));
+    const runs = [...doc.store.runs()];
+    const idx = runs.findIndex((r) => r.kind === "island" && pidEquals(r.id, step!.islandId));
     if (idx < 0) return doc; // island deleted -> drop
-    const isl = doc.runs[idx] as IslandRun;
-    const slot = isl.slots[step!.slotId] ?? { runs: [], markOps: [] };
+    const isl = runs[idx] as IslandRun;
+    const slot = isl.slots[step!.slotId] ?? { store: arrayStore([]), markOps: [] };
     const newSlot = applyOp(slot, { ...op, path: rest });
-    const runs = doc.runs.slice();
     runs[idx] = { ...isl, slots: { ...isl.slots, [step!.slotId]: newSlot } };
-    return { ...doc, runs };
+    return { store: arrayStore(runs), markOps: doc.markOps };
   }
 
   if (op.op === "mark") return { ...doc, markOps: [...doc.markOps, op.markOp] };
 
   if (op.op === "island") {
-    const idx = doc.runs.findIndex((r) => r.kind === "island" && pidEquals(r.id, op.islandId));
+    const runs = [...doc.store.runs()];
+    const idx = runs.findIndex((r) => r.kind === "island" && pidEquals(r.id, op.islandId));
     if (idx < 0) return doc;
-    const runs = doc.runs.slice();
-    runs[idx] = applyTableChange(doc.runs[idx] as IslandRun, op.change);
-    return { ...doc, runs };
+    runs[idx] = applyTableChange(runs[idx] as IslandRun, op.change);
+    return { store: arrayStore(runs), markOps: doc.markOps };
   }
 
   // Mark deleted positions dead (retain as tombstones) instead of filtering them
-  // out. Because tombstones stay in the atom list, an insert's `after` id is
-  // ALWAYS found (it's never truly removed), so placement below is an exact-id
-  // match — no collapse-point / survivor-counting machinery needed.
-  const del = new Set(op.deleteIds.map(key));
+  // out, then insert content — see spliceRuns for the full rationale.
+  const insert = op.insert;
+  return { store: doc.store.applySplice(op.deleteIds, insert?.after ?? "doc-start", insert?.content ?? []), markOps: doc.markOps };
+};
+
+// Expand runs to a flat position list (FULL space), mark `deleteIds` dead as
+// tombstones (retained, not filtered), splice `content` in immediately after
+// `after`, and re-compress adjacent text atoms back into runs. Pure — no Doc
+// dependency — so both applyOp (above) and RunStore backends (array-store.ts)
+// can call it. Because tombstones stay in the atom list, an insert's `after`
+// id is ALWAYS found (it's never truly removed), so placement below is an
+// exact-id match — no collapse-point / survivor-counting machinery needed.
+export const spliceRuns = (
+  runs: readonly Run[],
+  deleteIds: readonly PositionId[],
+  after: InsertRef,
+  content: readonly Run[],
+): Run[] => {
+  const del = new Set(deleteIds.map(key));
   type Atom = { id: PositionId; run: Run; index: number; deleted: boolean };
   const atoms: Atom[] = [];
-  for (const r of doc.runs)
+  for (const r of runs)
     for (let i = 0; i < runLength(r); i++) {
       const id = idOfPositionInRun(r, i);
       atoms.push({ id, run: r, index: i, deleted: r.deleted === true || del.has(key(id)) });
     }
 
   const out: Atom[] = [];
-  const insert = op.insert;
-  const content: Atom[] = [];
-  if (insert)
-    for (const r of insert.content)
-      for (let i = 0; i < runLength(r); i++) content.push({ id: idOfPositionInRun(r, i), run: r, index: i, deleted: false });
+  const contentAtoms: Atom[] = [];
+  for (const r of content)
+    for (let i = 0; i < runLength(r); i++) contentAtoms.push({ id: idOfPositionInRun(r, i), run: r, index: i, deleted: false });
 
-  if (insert && insert.after === "doc-start") out.push(...content);
+  if (after === "doc-start") out.push(...contentAtoms);
   for (const a of atoms) {
     out.push(a);
-    // Defensive: if `after` were a foreign id (not present in this doc), the
+    // Defensive: if `after` were a foreign id (not present in these runs), the
     // insert simply wouldn't be emitted. Unreachable for well-formed ops, since
-    // tombstones guarantee any id that was ever in this doc is still present.
-    if (insert && insert.after !== "doc-start" && pidEquals(a.id, insert.after)) out.push(...content);
+    // tombstones guarantee any id that was ever present is still present.
+    if (after !== "doc-start" && pidEquals(a.id, after)) out.push(...contentAtoms);
   }
 
-  return { runs: recompress(out), markOps: doc.markOps };
+  return recompress(out);
 };
 
 const key = (p: PositionId): string => `${p.agent}:${p.counter}`;

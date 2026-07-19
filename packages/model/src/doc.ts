@@ -1,68 +1,27 @@
-import { pid, pidEquals, type PositionId } from "./ids.js";
-import { runLength, liveLength, type Run, type TextRun } from "./runs.js";
+import type { PositionId } from "./ids.js";
 import type { MarkOp } from "./marks.js";
+import type { RunStore } from "./store.js";
 
-export interface Doc { readonly runs: readonly Run[]; readonly markOps: readonly MarkOp[] }
-
-// Helper: return {found, within} for a position id within a run (scans FULL space)
-const runContains = (r: Run, id: PositionId): { found: boolean; within?: number } => {
-  if (r.kind === "text") {
-    const t = r as TextRun;
-    if (t.startId.agent === id.agent) {
-      const within = id.counter - t.startId.counter;
-      if (within >= 0 && within < t.text.length) return { found: true, within };
-    }
-    return { found: false };
-  }
-  // Atom run (marker, island, inline-object)
-  if (pidEquals(r.id, id)) return { found: true, within: 0 };
-  return { found: false };
-};
-
-// Helper: extract the id for a position within a run (text: pid at offset, atom: the run's id)
-const atomOrTextIdAt = (r: Run, i: number): PositionId => {
-  if (r.kind === "text") {
-    const t = r as TextRun;
-    return pid(t.startId.agent, t.startId.counter + i);
-  }
-  return r.id;
-};
+// Doc talks only to its store — never a raw run array. This makes Doc
+// store-agnostic (rider 3): today `store` is an ArrayStore, but any
+// RunStore-conformant backend (e.g. a future SumTree) is a drop-in.
+export interface Doc { readonly store: RunStore; readonly markOps: readonly MarkOp[] }
 
 // LIVE space: count live positions only
-export const positionCount = (doc: Doc): number => doc.runs.reduce((n, r) => n + liveLength(r), 0);
+export const positionCount = (doc: Doc): number => doc.store.liveLength();
 
 // LIVE space: walk live positions, return id at live offset
-export const positionIdAt = (doc: Doc, offset: number): PositionId => {
-  let acc = 0;
-  for (const r of doc.runs) {
-    if (r.deleted) continue; // dead runs contribute no live positions
-    const len = runLength(r);
-    if (offset < acc + len) return atomOrTextIdAt(r, offset - acc);
-    acc += len;
-  }
-  throw new RangeError(`offset ${offset} out of range (live count ${acc})`);
-};
+export const positionIdAt = (doc: Doc, offset: number): PositionId => doc.store.positionIdAt(offset);
 
 // LIVE space for live ids, collapse-point for dead ids: scans FULL space, returns LIVE offset
-export const offsetOf = (doc: Doc, id: PositionId): number | null => {
-  let acc = 0;
-  for (const r of doc.runs) {
-    const here = runContains(r, id); // does this run cover `id`? (agent+counter range for text, id equality for atoms)
-    if (here.found) {
-      if (r.deleted) return acc; // collapse point: live count before the dead id
-      return r.kind === "text" ? acc + (here.within ?? 0) : acc; // live position's own offset
-    }
-    acc += liveLength(r);
-  }
-  return null;
-};
+export const offsetOf = (doc: Doc, id: PositionId): number | null => doc.store.offsetOf(id);
 
 // FULL space: check if id is in a deleted run
-export const isDeleted = (doc: Doc, id: PositionId): boolean => {
-  for (const r of doc.runs) if (runContains(r, id).found) return r.deleted === true;
-  return false;
-};
+export const isDeleted = (doc: Doc, id: PositionId): boolean => doc.store.isDeleted(id);
 
 // LIVE space: materialize skips dead runs
 export const materialize = (doc: Doc): string =>
-  doc.runs.filter((r) => !r.deleted).map((r) => (r.kind === "text" ? r.text : r.kind === "marker" ? " " : "￼")).join("");
+  [...doc.store.runs()]
+    .filter((r) => !r.deleted)
+    .map((r) => (r.kind === "text" ? r.text : r.kind === "marker" ? " " : "￼"))
+    .join("");
