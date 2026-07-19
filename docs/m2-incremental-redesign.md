@@ -48,22 +48,28 @@ incremental diverges from fresh and the test throws.
 ## Mechanism 2 — incremental mark index (replaces the per-call `buildMarkIndex` rebuild)
 
 `buildMarkIndex(doc)` resolves ALL mark anchors every call (O(marks·log n)). Make it stateful: keep
-`resolved: ResolvedMark[]` across calls and update by the edit, not from scratch:
+`resolved: ResolvedMark[]` across calls and update by the edit, not from scratch.
 
-- **Mark add (append):** resolve the one new op's anchors (O(log n)), insert.
-- **Splice:** a splice at live offset `o` changing live length by `δ` shifts every resolved boundary
-  `≥ o` by `δ` (uniform live-offset shift; holds for insert and for delete's live collapse). Derive
-  `(o, δ)` from the projector's own change detection: `o` = live-offset start of the first
-  splice-dirty chunk, `δ` = `newLiveLength − prevLiveLength`. This is exact for one splice per call
-  (the keystroke model). If more than one region changed in a single call (batch), fall back to a
-  full `buildMarkIndex` rebuild for that call (detected: >1 disjoint dirty region) — correctness
-  preserved, only that call is O(marks).
-- The shift is O(marks past `o`) simple arithmetic (no `offsetOf`/log) — ~50× cheaper constant than
-  re-resolving; sub-0.1ms at these scales.
+> **Correction (implemented in Task 9, verified PROVABLY CORRECT in review).** The original arithmetic
+> "shift boundaries `≥ o` by `δ`" idea below is **WRONG** and was NOT shipped — it breaks on
+> `resolveAnchor`'s sentinel anchors (`doc-start`→0, `doc-end`→`positionCount`) and on `after`-bias
+> ties at the splice point (resolution is `offsetOf(id)+1`, not a linear function of a stored offset).
+> A sorted-view binary-search variant is also wrong (sentinel ties diverge, corrupting sort order).
+> **What shipped:** keep `resolved` in `doc.markOps` order (never re-sorted — preserves the LWW fold);
+> on each call **re-resolve (via the real `resolveAnchor`) every boundary at/past a safe lower bound
+> `o`, and reuse the cached resolution for boundaries strictly below `o`**; append+resolve new mark
+> ops. Delegating all bias/sentinel/tombstone logic back to `resolveAnchor` is what makes it correct.
+> `s` and `e` are re-resolved independently (straddling marks). The lower bound `o` =
+> `firstSpliceDirtyChunk.lo + commonPrefixLiveLength(prev runs, new runs)` — a true global lower bound
+> on any changed resolved offset (position ids are never reused, so the first live-id mismatch is the
+> edit point; everything below it lives in the version-unchanged prefix and cannot move). This makes
+> the **multi-region fallback unnecessary** — re-resolving the whole `≥ o` tail handles any number of
+> disjoint edits above `o`. Cost is O(marks) comparisons + O(re-resolved · log n), not "near zero" —
+> measured 3.06ms→0.59ms at 100k. Correctness proof + the two rejected designs: Task 9 report.
 
-Correctness gate: the mark-index unit oracle (`attrsAt == attributesAt`) plus the differential
-harness. If a shift is ever wrong, `attrsAt` diverges from `attributesAt` and/or incremental diverges
-from fresh.
+Correctness gate: the mark-index unit oracle (`attrsAt == attributesAt` through splices+marks) plus the
+differential harness. If a resolution is ever stale, `attrsAt` diverges from `attributesAt` and/or
+incremental diverges from fresh.
 
 ## Mechanism 3 — block-incremental assembly (replaces the full `assembleForest`)
 
