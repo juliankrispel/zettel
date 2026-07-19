@@ -14,7 +14,8 @@ export const convergence = (base: Doc, t1: Transaction, t2: Transaction): void =
 // — otherwise two docs with identical attrs but different internal merge order would report
 // a spurious "divergence" that isn't one.
 const stableStringify = (v: unknown): string => {
-  if (v && typeof v === "object" && !Array.isArray(v)) {
+  if (Array.isArray(v)) return `[${v.map(stableStringify).join(",")}]`; // preserve order, normalize element object keys
+  if (v && typeof v === "object") {
     const keys = Object.keys(v as Record<string, unknown>).sort();
     return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify((v as Record<string, unknown>)[k])}`).join(",")}}`;
   }
@@ -122,7 +123,9 @@ export const projectionTotalityRich = (base: Doc, t1: Transaction, t2: Transacti
 
 // Same doc -> identical corrected tree (determinism sanity); and both rebase orders
 // yield the same projected tree (correction determinism under concurrency).
-const treeString = (d: Doc): string => JSON.stringify(project(d), (_k, v) => v);
+// stableStringify (sorted keys) guards against merge-order-dependent Attrs key order
+// once inline marks land on projected text nodes; today attrs are {} but this is future-proof.
+const treeString = (d: Doc): string => stableStringify(project(d));
 export const correctionDeterminism = (base: Doc, t1: Transaction, t2: Transaction): void => {
   if (treeString(base) !== treeString(base)) throw new Error("projection not deterministic"); // sanity
   const l = treeString(apply(apply(base, t1), rebase(t2, t1)));

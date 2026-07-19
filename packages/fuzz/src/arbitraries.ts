@@ -94,6 +94,7 @@ export const arbMarkerBase: fc.Arbitrary<Doc> = fc.array(
   fc.record({
     type: fc.constantFrom("paragraph", "heading", "list", "list-item", "blockquote"),
     parentIdx: fc.integer({ min: -1, max: 3 }),
+    orphan: fc.integer({ min: 0, max: 4 }), // ~20% -> a dangling-id parent (stresses orphaned-parent)
     t: fc.stringMatching(/^[a-z]{0,3}$/),
   }),
   { minLength: 1, maxLength: 4 },
@@ -102,7 +103,9 @@ export const arbMarkerBase: fc.Arbitrary<Doc> = fc.array(
   let c = 0;
   const markerIds: PositionId[] = specs.map((_, i) => pid("m", i));
   specs.forEach((s, i) => {
-    const parent = s.parentIdx >= 0 && s.parentIdx < specs.length && s.parentIdx !== i ? markerIds[s.parentIdx] : undefined;
+    const wired = s.parentIdx >= 0 && s.parentIdx < specs.length && s.parentIdx !== i ? markerIds[s.parentIdx] : undefined;
+    // occasionally point at a non-existent marker so the orphaned-parent correction is exercised
+    const parent = s.orphan === 0 ? pid("ghost", 99) : wired;
     runs.push(marker(markerIds[i]!, s.type, {}, parent));
     if (s.t) { runs.push(text(pid("t", c), s.t)); c += s.t.length; }
   });
