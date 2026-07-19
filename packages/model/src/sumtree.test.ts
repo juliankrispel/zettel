@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { pid } from "./ids.js";
-import { text, marker } from "./fixtures.js";
+import { text, marker, island } from "./fixtures.js";
 import { sumTree } from "./sumtree.js";
 import { arrayStore } from "./array-store.js";
 import type { Run } from "./runs.js";
@@ -360,4 +360,43 @@ test("a long text run is split across leaves but reads/offsets stay per-id corre
   expect(s.offsetOf(pid("a", 100))).toBe(100);
   // materialized text (via runs flatten) is unchanged by the split
   expect([...s.runs()].map((r) => (r.kind === "text" ? r.text : "")).join("")).toBe(long);
+});
+
+// ── Task 5: replaceRun locality ─────────────────────────────────────────────
+//
+// The whole point of replaceRun over "delete + re-insert" (which would go through
+// applySplice) is that it path-copies ONLY the leaf holding the replaced run — every
+// other leaf, including its immediate seam neighbors, keeps both its id AND its
+// version. This is the same "bounded-dirty" guarantee the path-copy applySplice unit
+// tests above pin for inserts/splits, restated for replaceRun.
+test("replaceRun path-copies only the leaf holding the run — every other leaf keeps id AND version", () => {
+  // 3 leaves: [64-char text] [island] [64-char text] — LEAF_TARGET=64 with no slack
+  // on the text runs forces the island into its own leaf, isolated from both neighbors.
+  const islandId = pid("i", 0);
+  const isl = island(islandId, "table", { rows: 1 });
+  const runs: Run[] = [text(pid("a", 0), "x".repeat(64)), isl, text(pid("c", 0), "y".repeat(64))];
+  const s = sumTree(runs);
+  const before = [...s.chunks()];
+  expect(before.length).toBe(3); // one leaf per run, island isolated
+
+  const updated = island(islandId, "table", { rows: 2 });
+  const s2 = s.replaceRun(islandId, updated);
+  const after = [...s2.chunks()];
+
+  expect(after.length).toBe(before.length); // no split/merge
+  expect(s2.liveLength()).toBe(s.liveLength());
+  expect(s2.fullLength()).toBe(s.fullLength());
+
+  // Only the island's own leaf (index 1) changed; index 0 and 2 keep id AND version.
+  expect(after[0]!.id).toBe(before[0]!.id);
+  expect(after[0]!.version).toBe(before[0]!.version);
+  expect(after[2]!.id).toBe(before[2]!.id);
+  expect(after[2]!.version).toBe(before[2]!.version);
+
+  expect(after[1]!.id).toBe(before[1]!.id); // island's leaf keeps its id (same position, path-copy not rebuild)
+  expect(after[1]!.version).toBe(before[1]!.version + 1);
+  expect((after[1]!.runs as Run[]).find((r) => r.kind === "island")).toEqual(updated);
+
+  // old store's chunks are untouched (immutability)
+  expect([...s.chunks()][1]!.runs.find((r) => r.kind === "island")).toEqual(isl);
 });

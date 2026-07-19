@@ -73,6 +73,27 @@ const blockAt = (runs: readonly Run[], offset: number): PositionId | null => {
   return last;
 };
 
+// IN-PLACE replacement of the single-position (atom) run identified by `id`. See
+// RunStore.replaceRun's doc comment (store.ts) for the full contract. `arrayStore`
+// is the trivial reference impl: find the run, validate, splice it in, bump version.
+const replaceRun = (runs: readonly Run[], id: PositionId, newRun: Run): Run[] => {
+  const idx = runs.findIndex((r) => pidEquals(atomOrTextIdAt(r, 0), id));
+  if (idx === -1) throw new Error(`replaceRun: no run found with id ${id.agent}:${id.counter}`);
+  const oldRun = runs[idx]!;
+  if (oldRun.kind === "text") {
+    throw new Error(`replaceRun: only single-position runs (marker/island/inline-object) are supported; got a text run at ${id.agent}:${id.counter}`);
+  }
+  if (runLength(newRun) !== 1) {
+    throw new Error(`replaceRun: newRun must occupy exactly one position (got ${runLength(newRun)})`);
+  }
+  if (!pidEquals(atomOrTextIdAt(newRun, 0), id)) {
+    throw new Error(`replaceRun: newRun's id must equal the replaced run's id (${id.agent}:${id.counter})`);
+  }
+  const next = runs.slice();
+  next[idx] = newRun;
+  return next;
+};
+
 // The reference RunStore backend: wraps a flat readonly Run[]. Not a class (project rule) —
 // a frozen closure object. One chunk ("root"), version bumped on each applySplice.
 export const arrayStore = (runs: readonly Run[], version = 0): RunStore => {
@@ -86,6 +107,7 @@ export const arrayStore = (runs: readonly Run[], version = 0): RunStore => {
     isDeleted: (id) => isDeleted(runs, id),
     blockAt: (o) => blockAt(runs, o),
     applySplice: (deleteIds, after, content) => arrayStore(spliceRuns(runs, deleteIds, after, content), version + 1),
+    replaceRun: (id, newRun) => arrayStore(replaceRun(runs, id, newRun), version + 1),
   };
   return Object.freeze(store);
 };

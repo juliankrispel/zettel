@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { pid } from "./ids.js";
-import { text, marker } from "./fixtures.js";
+import { text, marker, island } from "./fixtures.js";
 import { arrayStore } from "./array-store.js";
 import { sumTree } from "./sumtree.js";
 
@@ -101,4 +101,61 @@ test.each([
   // Tombstoned marker: blockAt must skip the dead marker and return the nearest LIVE one.
   const s3 = s2.applySplice([pid("b", 2)], "doc-start", []); // tombstone the "heading" marker
   expect(s3.blockAt(2)).toEqual(pid("b", 0)); // 'y' (now live offset 2) skips the dead marker
+});
+
+// ── Task 5: replaceRun (in-place content replacement, shared across backends) ──
+test.each([
+  ["arrayStore", arrayStore],
+  ["sumTree", sumTree],
+] as const)("replaceRun swaps one run's content in place, preserving the rest and bumping version (%s)", (_name, mk) => {
+  const islandId = pid("i", 0);
+  const isl = island(islandId, "table", { rows: 1 });
+  const updated = island(islandId, "table", { rows: 2 });
+  const s = mk([text(pid("a", 0), "ab"), isl, text(pid("a", 3), "cd")]);
+  const s2 = s.replaceRun(islandId, updated);
+
+  const runsAfter = [...s2.runs()];
+  const islandAfter = runsAfter.find((r) => r.kind === "island");
+  expect(islandAfter).toEqual(updated);
+  // other runs unchanged
+  expect(runsAfter.find((r) => r.kind === "text" && r.startId.agent === "a" && r.startId.counter === 0)).toEqual(text(pid("a", 0), "ab"));
+  expect(runsAfter.find((r) => r.kind === "text" && r.startId.agent === "a" && r.startId.counter === 3)).toEqual(text(pid("a", 3), "cd"));
+
+  // position count unchanged (live and full)
+  expect(s2.liveLength()).toBe(s.liveLength());
+  expect(s2.fullLength()).toBe(s.fullLength());
+
+  // version bumped on every chunk that changed (at least one did)
+  const before = [...s.chunks()];
+  const after = [...s2.chunks()];
+  const anyBumped = after.some((c, i) => c.version !== before[i]!.version);
+  expect(anyBumped).toBe(true);
+
+  // old store unchanged (immutability)
+  expect([...s.runs()].find((r) => r.kind === "island")).toEqual(isl);
+});
+
+test.each([
+  ["arrayStore", arrayStore],
+  ["sumTree", sumTree],
+] as const)("replaceRun throws when the id is not found (%s)", (_name, mk) => {
+  const s = mk([text(pid("a", 0), "ab")]);
+  expect(() => s.replaceRun(pid("nope", 0), island(pid("nope", 0), "table", {}))).toThrow(/replaceRun/);
+});
+
+test.each([
+  ["arrayStore", arrayStore],
+  ["sumTree", sumTree],
+] as const)("replaceRun throws when the target is a text run (%s)", (_name, mk) => {
+  const s = mk([text(pid("a", 0), "ab")]);
+  expect(() => s.replaceRun(pid("a", 0), island(pid("a", 0), "table", {}))).toThrow(/text run/);
+});
+
+test.each([
+  ["arrayStore", arrayStore],
+  ["sumTree", sumTree],
+] as const)("replaceRun throws when newRun's id differs from the replaced run's id (%s)", (_name, mk) => {
+  const islandId = pid("i", 0);
+  const s = mk([island(islandId, "table", {})]);
+  expect(() => s.replaceRun(islandId, island(pid("i", 1), "table", {}))).toThrow(/id/);
 });

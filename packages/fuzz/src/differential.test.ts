@@ -3,7 +3,10 @@
 // storeB — arrayStore vs sumTree must be bit-identical over random op sequences.
 import { test, expect } from "vitest";
 import fc from "fast-check";
-import { arrayStore, sumTree, pid, text, marker, materialize, applyOp, spliceAt, liveLength, type Doc, type Run, type RunStore } from "@zettel/model";
+import {
+  arrayStore, sumTree, pid, text, marker, island, materialize, applyOp, spliceAt, liveLength,
+  type Doc, type PositionId, type Run, type RunStore,
+} from "@zettel/model";
 import { project } from "@zettel/projection";
 import { differential, makeDoc, specToOp, stableStringify, type SpliceSpec, type StoreFactory } from "./conformance.js";
 
@@ -356,4 +359,87 @@ const brokenMaterializeStore: StoreFactory = (runs) => {
 test("the differential harness catches a deliberately broken backend (materialize mismatch)", () => {
   const base = [text(pid("base", 0), "hi")];
   expect(() => differential(arrayStore, brokenMaterializeStore, base, [])).toThrow(/materialize/);
+});
+
+// ── Task 5: replaceRun differential coverage ────────────────────────────────
+//
+// replaceRun is NOT an Op — it's a direct `RunStore` method (Task 6's island content
+// updates bypass the Op/applySplice path entirely for exactly this reason: locality),
+// so it isn't covered by `differential()` above, which only drives Op sequences
+// through `applySplice`. This property instead builds a LARGE base (big text runs +
+// markers, forcing SumTree multi-leaf/multi-level shapes — same generator shape as
+// `arbBigBaseRuns`) with an island run spliced in at a random position, calls
+// `store.replaceRun` directly against BOTH an arrayStore- and a sumTree-backed Doc
+// with an updated island (same id, different props), and asserts materialize/project/
+// every id's offsetOf stay bit-identical — plus that the pre-replaceRun store is
+// never mutated (structural-sharing immutability, mirroring the applySplice
+// retained-version property above).
+const idsOfRuns = (runs: readonly Run[]): PositionId[] => {
+  const out: PositionId[] = [];
+  for (const r of runs) {
+    if (r.kind === "text") for (let i = 0; i < r.text.length; i++) out.push(pid(r.startId.agent, r.startId.counter + i));
+    else out.push(r.id);
+  }
+  return out;
+};
+
+const arbReplaceRunBase: fc.Arbitrary<{ base: Run[]; islandId: PositionId }> = fc
+  .array(fc.record({ isMarker: fc.boolean(), s: fc.stringMatching(/^[a-z]{20,120}$/) }), { minLength: 4, maxLength: 20 })
+  .chain((parts) => fc.record({ parts: fc.constant(parts), islandIdx: fc.integer({ min: 0, max: parts.length }) }))
+  .map(({ parts, islandIdx }) => {
+    const islandId = pid("isl", 0);
+    const runs: Run[] = [];
+    let c = 0;
+    parts.forEach((p, i) => {
+      if (i === islandIdx) runs.push(island(islandId, "widget", { rows: 1 })); // NOT "table" — segment.ts special-cases that islandType and expects TableProps (rowIds/colIds), which this generic props shape doesn't provide
+      if (p.isMarker) runs.push(marker(pid("base", c++), "paragraph"));
+      else { runs.push(text(pid("base", c), p.s)); c += p.s.length; }
+    });
+    if (islandIdx === parts.length) runs.push(island(islandId, "widget", { rows: 1 }));
+    return { base: runs, islandId };
+  });
+
+test("replaceRun (Task 5): direct RunStore method is bit-identical between arrayStore and sumTree, and never mutates the old store", () => {
+  fc.assert(
+    fc.property(arbReplaceRunBase, fc.integer({ min: 0, max: 99 }), ({ base, islandId }, newRows) => {
+      const docA = makeDoc(base, arrayStore);
+      const docB = makeDoc(base, sumTree);
+      const updated = island(islandId, "widget", { rows: newRows });
+
+      const storeA2 = docA.store.replaceRun(islandId, updated);
+      const storeB2 = docB.store.replaceRun(islandId, updated);
+      const docA2: Doc = { store: storeA2, markOps: docA.markOps };
+      const docB2: Doc = { store: storeB2, markOps: docB.markOps };
+
+      const mA = materialize(docA2), mB = materialize(docB2);
+      if (mA !== mB) throw new Error(`replaceRun materialize mismatch\n  A=${mA}\n  B=${mB}`);
+
+      const pA = stableStringify(project(docA2)), pB = stableStringify(project(docB2));
+      if (pA !== pB) throw new Error(`replaceRun project mismatch\n  A=${pA}\n  B=${pB}`);
+
+      expect(storeA2.liveLength()).toBe(storeB2.liveLength());
+      expect(storeA2.fullLength()).toBe(storeB2.fullLength());
+
+      for (const id of idsOfRuns(base)) {
+        expect(storeA2.offsetOf(id)).toBe(storeB2.offsetOf(id));
+        expect(storeA2.isDeleted(id)).toBe(storeB2.isDeleted(id));
+      }
+
+      // immutability: the pre-replaceRun stores are untouched by either backend
+      expect(stableStringify([...docA.store.runs()])).toBe(stableStringify(base));
+      expect(stableStringify([...docB.store.runs()])).toBe(stableStringify(base));
+    }),
+    { numRuns: 300 },
+  );
+});
+
+test("replaceRun (Task 5): throws a clear error on both backends for id-not-found / text-run / id-mismatch", () => {
+  const islandId = pid("isl", 0);
+  const base: Run[] = [text(pid("base", 0), "hello"), island(islandId, "widget", { rows: 1 })];
+  for (const factory of [arrayStore, sumTree] as const) {
+    const store = factory(base);
+    expect(() => store.replaceRun(pid("nope", 0), island(pid("nope", 0), "widget", {}))).toThrow();
+    expect(() => store.replaceRun(pid("base", 0), island(pid("base", 0), "widget", {}))).toThrow(/text run/);
+    expect(() => store.replaceRun(islandId, island(pid("other", 0), "widget", {}))).toThrow();
+  }
 });

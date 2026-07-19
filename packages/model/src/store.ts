@@ -17,4 +17,10 @@ export interface RunStore {
   isDeleted(id: PositionId): boolean;              // FULL
   blockAt(liveOffset: number): PositionId | null;  // nearest preceding marker id (summary-guided; O(n) ok in ArrayStore)
   applySplice(deleteIds: readonly PositionId[], after: InsertRef, content: readonly Run[]): RunStore;
+  // IN-PLACE content replacement of the single-position run (marker/island/inline-object)
+  // identified by `id` — same position, same id, NOT an insert/delete. Path-copies only the
+  // leaf/chunk holding it (see sumtree.ts). Throws if `id` isn't found, if the run at `id` is
+  // a text run (multi-position; unsupported by this method), if `newRun` doesn't occupy
+  // exactly one position, or if `newRun`'s own id doesn't equal `id`.
+  replaceRun(id: PositionId, newRun: Run): RunStore;
 }

@@ -753,6 +753,52 @@ const tryFastRangeDelete = (
   return { root: newRoot, leaves: newLeaves, ...indexLeaves(newLeaves), nextCounter: counter };
 };
 
+// ── replaceRun (Task 5) ──────────────────────────────────────────────────────
+//
+// IN-PLACE content replacement of the single-position (atom) run identified by
+// `id` — same position, same id, NOT an insert/delete (see RunStore.replaceRun's
+// doc comment, store.ts). Unlike applySplice, this never changes any leaf's atom
+// count, so there is no seam re-canonicalization and no split/merge to consider:
+// locate the leaf via the id index (O(1)), splice the one run inside it, path-copy
+// ONLY that leaf (id held, version+1) via `rebuildAndSplit` bounded to exactly that
+// leaf's own full-offset range (so only its ancestor path is rebuilt — every other
+// subtree, including its immediate seam neighbors, is shared by reference,
+// untouched — the locality guarantee), and reindex.
+const replaceRunInTree = (built: Built, id: PositionId, newRun: Run): Built => {
+  const { root, idIndex, leafFullStart, nextCounter } = built;
+  const leaf = idIndex.get(idKey(id));
+  if (!leaf) throw new Error(`replaceRun: no run found with id ${id.agent}:${id.counter}`);
+
+  const runs = leafRuns(leaf);
+  const idx = runs.findIndex((r) => pidEquals(atomOrTextIdAt(r, 0), id));
+  if (idx === -1) throw new Error(`replaceRun: no run found with id ${id.agent}:${id.counter}`); // unreachable: idIndex points here
+  const oldRun = runs[idx]!;
+  if (oldRun.kind === "text") {
+    throw new Error(`replaceRun: only single-position runs (marker/island/inline-object) are supported; got a text run at ${id.agent}:${id.counter}`);
+  }
+  if (runLength(newRun) !== 1) {
+    throw new Error(`replaceRun: newRun must occupy exactly one position (got ${runLength(newRun)})`);
+  }
+  if (!pidEquals(atomOrTextIdAt(newRun, 0), id)) {
+    throw new Error(`replaceRun: newRun's id must equal the replaced run's id (${id.agent}:${id.counter})`);
+  }
+
+  const newRuns = runs.slice();
+  newRuns[idx] = newRun;
+  const frozenRuns = Object.freeze(newRuns);
+  const newLeaf: Leaf = Object.freeze({ kind: "leaf", id: leaf.id, version: leaf.version + 1, runs: frozenRuns, summary: foldRuns(newRuns) });
+  const replacements = new Map<ChunkId, readonly Leaf[]>([[leaf.id, [newLeaf]]]);
+
+  const loOffset = leafFullStart.get(leaf.id)!;
+  const hiOffset = loOffset + leaf.summary.fullLen; // newRun occupies the same 1 full position — leaf width is unchanged
+  const newRootNodes = rebuildAndSplit(root, 0, loOffset, hiOffset, replacements);
+  const newRoot: Node = newRootNodes.length === 1
+    ? newRootNodes[0]!
+    : Object.freeze({ kind: "internal", children: Object.freeze(newRootNodes), summary: foldNodes(newRootNodes) } satisfies Internal); // never actually splits (no atom-count change), but stay consistent with the other path-copy call sites
+  const newLeaves = [...iterLeaves(newRoot)];
+  return { root: newRoot, leaves: newLeaves, ...indexLeaves(newLeaves), nextCounter };
+};
+
 // ── Factory ──────────────────────────────────────────────────────────────────
 
 const makeStore = (built: Built): RunStore => {
@@ -783,6 +829,7 @@ const makeStore = (built: Built): RunStore => {
       const newRuns = spliceRuns(flat, deleteIds, after, content);
       return makeStore(buildTree(newRuns, leaves, nextCounter));
     },
+    replaceRun: (id, newRun) => makeStore(replaceRunInTree(built, id, newRun)),
   };
   return Object.freeze(store);
 };
