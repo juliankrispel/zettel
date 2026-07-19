@@ -12,8 +12,12 @@ import type { RunStore, Chunk, ChunkId } from "./store.js";
 // offsetOf/isDeleted are O(1)+O(leaf). Reads (liveLength/fullLength O(1);
 // positionIdAt/blockAt summary-guided O(log n)) are the M1 headline.
 //
-// applySplice is REBUILD-FIRST (spliceRuns → re-chunk → rebuild): provably
-// bit-identical to arrayStore (same spliceRuns), O(n) per edit. See ADR 007.
+// applySplice is PATH-COPY for the common single-leaf, non-overflowing case
+// (descend to the edited leaf, copy only the root→leaf path, share every sibling
+// subtree by reference, local seam re-canonicalization at the ≤3 affected leaves —
+// see "Path-copy applySplice" below and ADR 007) and falls back to the original
+// REBUILD-FIRST path (spliceRuns → re-chunk → rebuild, O(n)) for multi-leaf spans
+// and overflow/split — both provably bit-identical to arrayStore (same spliceRuns).
 // No classes — factory functions + frozen plain-data nodes.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -139,9 +143,36 @@ interface Built {
   readonly root: Node;
   readonly leaves: readonly Leaf[];
   readonly idIndex: ReadonlyMap<string, Leaf>;
-  readonly leafStart: ReadonlyMap<ChunkId, number>;
+  readonly leafStart: ReadonlyMap<ChunkId, number>; // leaf → LIVE start offset
+  readonly leafFullStart: ReadonlyMap<ChunkId, number>; // leaf → FULL (incl. tombstones) start offset
+  readonly leafIndex: ReadonlyMap<ChunkId, number>; // leaf → position in `leaves` (left→right order)
   readonly nextCounter: number;
 }
+
+// Secondary indexes, shared by buildTree (fresh build) and the path-copy fast path
+// (rebuilt over the new leaf set — O(leaves), acceptable per the task brief; only
+// the tree nodes themselves are path-copied O(log n)).
+const indexLeaves = (
+  leaves: readonly Leaf[],
+): Pick<Built, "idIndex" | "leafStart" | "leafFullStart" | "leafIndex"> => {
+  const idIndex = new Map<string, Leaf>();
+  const leafStart = new Map<ChunkId, number>();
+  const leafFullStart = new Map<ChunkId, number>();
+  const leafIndex = new Map<ChunkId, number>();
+  let liveAcc = 0;
+  let fullAcc = 0;
+  leaves.forEach((leaf, i) => {
+    leafStart.set(leaf.id, liveAcc);
+    leafFullStart.set(leaf.id, fullAcc);
+    leafIndex.set(leaf.id, i);
+    for (const r of leafRuns(leaf)) {
+      for (let j = 0; j < runLength(r); j++) idIndex.set(idKey(atomOrTextIdAt(r, j)), leaf);
+    }
+    liveAcc += leaf.summary.liveLen;
+    fullAcc += leaf.summary.fullLen;
+  });
+  return { idIndex, leafStart, leafFullStart, leafIndex };
+};
 
 const buildTree = (runs: readonly Run[], prevLeaves: readonly Leaf[] | undefined, startCounter: number): Built => {
   const slices = chunkRuns(runs, LEAF_TARGET);
@@ -172,19 +203,7 @@ const buildTree = (runs: readonly Run[], prevLeaves: readonly Leaf[] | undefined
   }
   const root = level[0]!; // chunkRuns guarantees ≥1 leaf
 
-  // Secondary indexes: id → leaf (every id incl. tombstones); leaf → live start.
-  const idIndex = new Map<string, Leaf>();
-  const leafStart = new Map<ChunkId, number>();
-  let acc = 0;
-  for (const leaf of leaves) {
-    leafStart.set(leaf.id, acc);
-    for (const r of leafRuns(leaf)) {
-      for (let i = 0; i < runLength(r); i++) idIndex.set(idKey(atomOrTextIdAt(r, i)), leaf);
-    }
-    acc += leaf.summary.liveLen;
-  }
-
-  return { root, leaves, idIndex, leafStart, nextCounter: counter };
+  return { root, leaves, ...indexLeaves(leaves), nextCounter: counter };
 };
 
 // ── Reads ────────────────────────────────────────────────────────────────────
@@ -300,6 +319,168 @@ function* iterLeaves(root: Node): Generator<Leaf> {
   for (const child of root.children) yield* iterLeaves(child);
 }
 
+// ── Path-copy applySplice (single-leaf fast path) ───────────────────────────
+//
+// Rebuild-first (used below as the fallback for every other shape) flattens the
+// WHOLE tree and lets spliceRuns recompress it end-to-end, so leaf boundaries never
+// affect observable behavior. Path-copy touches only the edited leaf, so — per the
+// design spec's Finding 1 — it must LOCALLY re-canonicalize the seams with its
+// immediate neighbor leaves, or two adjacent same-attrs runs left on either side of
+// a leaf boundary would fail to merge and the store would diverge from arrayStore
+// (which stays globally recompressed). Mechanism: splice a WINDOW = [prev leaf's
+// last run, target leaf's runs, next leaf's first run] through spliceRuns (the same
+// canonical recompressor arrayStore relies on) and redistribute the result back
+// into ≤3 leaves by ATOM COUNT — prev/next leaves' atom counts are unchanged by the
+// edit (deletes tombstone, never remove; the edit never touches their content), only
+// their RUN GROUPING at the seam might be, so splitting the window's output at
+// exactly those unchanged counts always lands on a valid atom boundary. See ADR 007.
+
+// Split a run list at exactly `n` atoms from the front, splitting a text run if `n`
+// falls mid-run (non-text runs are always 1 atom, so `n` never lands inside one).
+const splitAtomsAt = (runs: readonly Run[], n: number): [Run[], Run[]] => {
+  const left: Run[] = [];
+  let remaining = n;
+  for (let i = 0; i < runs.length; i++) {
+    const r = runs[i]!;
+    const len = runLength(r);
+    if (remaining >= len) {
+      left.push(r);
+      remaining -= len;
+      continue;
+    }
+    if (remaining === 0) return [left, runs.slice(i)];
+    if (r.kind === "text") {
+      left.push({ ...r, text: r.text.slice(0, remaining) });
+      const rightHead: Run = { ...r, startId: pid(r.startId.agent, r.startId.counter + remaining), text: r.text.slice(remaining) };
+      return [left, [rightHead, ...runs.slice(i + 1)]];
+    }
+    throw new Error("splitAtomsAt: cannot split a non-text run mid-atom"); // unreachable: non-text runs are 1 atom
+  }
+  return [left, []];
+};
+
+const atomCount = (runs: readonly Run[]): number => runs.reduce((n, r) => n + runLength(r), 0);
+
+// Which single leaf does this edit touch? `after` only matters when inserting
+// (content non-empty) — a pure delete's `after` is always "doc-start" (ops.ts
+// omits `insert` entirely when there's no content to place), so it must NOT be used
+// to locate a delete-only edit's leaf, or a delete elsewhere in the doc would be
+// silently mis-targeted at leaf 0. Returns null (→ fallback) if the edit spans more
+// than one leaf, references an unknown id, or touches nothing at all.
+const resolveTargetLeaf = (
+  idIndex: ReadonlyMap<string, Leaf>,
+  leaves: readonly Leaf[],
+  deleteIds: readonly PositionId[],
+  after: InsertRef,
+  hasContent: boolean,
+): Leaf | null => {
+  let target: Leaf | undefined;
+  if (hasContent) {
+    target = after === "doc-start" ? leaves[0] : idIndex.get(idKey(after));
+    if (!target) return null;
+  }
+  for (const id of deleteIds) {
+    const leaf = idIndex.get(idKey(id));
+    if (!leaf) return null;
+    if (target === undefined) target = leaf;
+    else if (leaf !== target) return null; // multi-leaf span
+  }
+  return target ?? null;
+};
+
+// Rebuild only the nodes on the path(s) to the leaves in `replacements` (keyed by
+// ChunkId), sharing every other subtree BY REFERENCE. `loOffset`/`hiOffset` (FULL,
+// pre-edit offsets) bound the contiguous run of affected leaves so descent can prune
+// non-overlapping children in O(FANOUT) per level without visiting their subtrees —
+// real O(log n) path-copy, not an O(leaves) walk.
+const replaceInRange = (
+  node: Node,
+  nodeStart: number,
+  loOffset: number,
+  hiOffset: number,
+  replacements: ReadonlyMap<ChunkId, Leaf>,
+): Node => {
+  const nodeEnd = nodeStart + node.summary.fullLen;
+  if (nodeEnd <= loOffset || nodeStart >= hiOffset) return node; // no overlap — share
+  if (node.kind === "leaf") return replacements.get(node.id) ?? node;
+  let acc = nodeStart;
+  let changed = false;
+  const newChildren = node.children.map((c) => {
+    const nc = replaceInRange(c, acc, loOffset, hiOffset, replacements);
+    acc += c.summary.fullLen;
+    if (nc !== c) changed = true;
+    return nc;
+  });
+  if (!changed) return node; // share — nothing under this node moved
+  return Object.freeze({ kind: "internal", children: Object.freeze(newChildren), summary: foldNodes(newChildren) } satisfies Internal);
+};
+
+// Path-copy the single-leaf case: locate the target leaf (id index, O(1)), apply
+// the run edit + local seam re-canonicalization, path-copy the ≤3 affected leaves,
+// and rebuild only their ancestor nodes. Returns null (→ rebuild-first fallback)
+// for anything that isn't a clean single-leaf, non-overflowing edit: multi-leaf
+// spans, unknown ids, degenerate (empty) neighbor leaves, and inserts that would
+// push the leaf past LEAF_TARGET (split — Task 3/4 territory).
+const tryFastSplice = (
+  built: Built,
+  deleteIds: readonly PositionId[],
+  after: InsertRef,
+  content: readonly Run[],
+): Built | null => {
+  const { root, leaves, idIndex, leafIndex, leafFullStart, nextCounter } = built;
+  const hasContent = content.length > 0;
+  const target = resolveTargetLeaf(idIndex, leaves, deleteIds, after, hasContent);
+  if (!target) return null;
+
+  const idx = leafIndex.get(target.id)!;
+  const prevLeaf = idx > 0 ? leaves[idx - 1] : undefined;
+  const nextLeaf = idx < leaves.length - 1 ? leaves[idx + 1] : undefined;
+  if (target.runs.length === 0 || (prevLeaf && prevLeaf.runs.length === 0) || (nextLeaf && nextLeaf.runs.length === 0)) {
+    return null; // degenerate empty leaf — let rebuild-first sort it out
+  }
+
+  const contentLen = atomCount(content);
+  if (target.summary.fullLen + contentLen > LEAF_TARGET) return null; // overflow → split (fallback)
+
+  const prevLastRun = prevLeaf ? prevLeaf.runs[prevLeaf.runs.length - 1]! : undefined;
+  const nextFirstRun = nextLeaf ? nextLeaf.runs[0]! : undefined;
+  const window: Run[] = [...(prevLastRun ? [prevLastRun] : []), ...target.runs, ...(nextFirstRun ? [nextFirstRun] : [])];
+  const windowOut = spliceRuns(window, deleteIds, after, content);
+
+  const prevAtoms = prevLastRun ? runLength(prevLastRun) : 0;
+  const nextAtoms = nextFirstRun ? runLength(nextFirstRun) : 0;
+  const [newPrevTail, rest] = splitAtomsAt(windowOut, prevAtoms);
+  const [newTargetRuns, newNextHead] = splitAtomsAt(rest, atomCount(rest) - nextAtoms);
+
+  const replacements = new Map<ChunkId, Leaf>();
+  if (!runsEqual(newTargetRuns, target.runs)) {
+    const runs = Object.freeze(newTargetRuns);
+    replacements.set(target.id, Object.freeze({ kind: "leaf", id: target.id, version: target.version + 1, runs, summary: foldRuns(newTargetRuns) } satisfies Leaf));
+  }
+  if (prevLeaf) {
+    const candidate = [...prevLeaf.runs.slice(0, -1), ...newPrevTail];
+    if (!runsEqual(candidate, prevLeaf.runs)) {
+      const runs = Object.freeze(candidate);
+      replacements.set(prevLeaf.id, Object.freeze({ kind: "leaf", id: prevLeaf.id, version: prevLeaf.version + 1, runs, summary: foldRuns(candidate) } satisfies Leaf));
+    }
+  }
+  if (nextLeaf) {
+    const candidate = [...newNextHead, ...nextLeaf.runs.slice(1)];
+    if (!runsEqual(candidate, nextLeaf.runs)) {
+      const runs = Object.freeze(candidate);
+      replacements.set(nextLeaf.id, Object.freeze({ kind: "leaf", id: nextLeaf.id, version: nextLeaf.version + 1, runs, summary: foldRuns(candidate) } satisfies Leaf));
+    }
+  }
+  if (replacements.size === 0) return built; // genuine no-op (e.g. re-deleting a tombstone) — share everything
+
+  const loOffset = leafFullStart.get((prevLeaf ?? target).id)!;
+  const hiLeaf = nextLeaf ?? target;
+  const hiOffset = leafFullStart.get(hiLeaf.id)! + hiLeaf.summary.fullLen;
+  const newRoot = replaceInRange(root, 0, loOffset, hiOffset, replacements);
+  const newLeaves = [...iterLeaves(newRoot)];
+  return { root: newRoot, leaves: newLeaves, ...indexLeaves(newLeaves), nextCounter };
+};
+
 // ── Factory ──────────────────────────────────────────────────────────────────
 
 const makeStore = (built: Built): RunStore => {
@@ -318,6 +499,12 @@ const makeStore = (built: Built): RunStore => {
     isDeleted: (id) => isDeleted(idIndex, id),
     blockAt: (o) => blockAt(root, o),
     applySplice: (deleteIds, after, content) => {
+      const fast = tryFastSplice(built, deleteIds, after, content);
+      if (fast) return makeStore(fast);
+      // Fallback (multi-leaf spans, overflow/split, and anything the fast path
+      // declines): flatten the whole tree and let spliceRuns recompress it
+      // end-to-end, exactly as before path-copy existed. Tasks 3-4 narrow when
+      // this path is taken (split/merge become fast-path cases too).
       const flat = [...iterLeaves(root)].flatMap((leaf) => [...leafRuns(leaf)]);
       const newRuns = spliceRuns(flat, deleteIds, after, content);
       return makeStore(buildTree(newRuns, leaves, nextCounter));

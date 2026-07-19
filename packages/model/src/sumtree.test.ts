@@ -132,6 +132,72 @@ test("summary-guided reads over a MULTI-LEAF tree (>64 positions) stay correct",
   expect(s.blockAt(150)).toEqual(pid("a", 149)); // nearest preceding marker across leaves
 });
 
+// ── Task 2: path-copy identity ──────────────────────────────────────────────
+//
+// Rebuild-first re-chunks the WHOLE flattened run list from scratch on every edit
+// (chunkRuns packs by cumulative FULL length across the entire list), so an insert
+// anywhere before the end shifts every downstream atom's position by one and — even
+// though no leaf's actual CONTENT changed semantically — chunkRuns' positional
+// re-slicing makes runsEqual disagree with the old leaf at that index for every
+// leaf from the insertion point on, bumping ALL of their versions. That is exactly
+// the deficiency path-copy fixes: this test would fail against rebuild-first (many
+// leaves touched), and only passes once leaf identity is structural.
+test("path-copy fast path: an interior insert only bumps the target leaf's version — every other leaf keeps id AND version", () => {
+  // 8 groups of [50-char text run, 1 marker] = 51 atoms/group. LEAF_TARGET=64 packs
+  // exactly one group per leaf (a 2nd group would overflow at 102), so every leaf
+  // lands at 51/64 — 13 atoms of SLACK — leaving room for a non-overflowing insert
+  // (a fully-packed leaf, like 200 unit-length markers alone would produce, has no
+  // slack and every insert legitimately falls back to the split path instead).
+  const runs: Run[] = [];
+  let c = 0;
+  for (let i = 0; i < 8; i++) {
+    runs.push(text(pid("a", c), "x".repeat(50)));
+    c += 50;
+    runs.push(marker(pid("a", c), "paragraph"));
+    c += 1;
+  }
+  const s = sumTree(runs);
+  const before = [...s.chunks()];
+  expect(before.length).toBe(8); // genuinely multi-leaf, one group per leaf
+
+  // Insert well inside the SECOND leaf's text run (leaves[1] spans full-offsets
+  // [51, 102); id "a",70 is interior to its text run), away from both its seams.
+  const s2 = s.applySplice([], pid("a", 70), [marker(pid("z", 0), "paragraph")]);
+  const after = [...s2.chunks()];
+
+  expect(after.length).toBe(before.length); // no split/merge — pure single-leaf edit
+  let touched = 0;
+  for (let i = 0; i < before.length; i++) {
+    expect(after[i]!.id).toBe(before[i]!.id); // ids never change on this path
+    if (after[i]!.version !== before[i]!.version) {
+      touched++;
+      expect(after[i]!.version).toBe(before[i]!.version + 1);
+    }
+  }
+  expect(touched).toBe(1); // ONLY the target leaf moved — every other leaf is structurally shared
+  expect(after[1]!.version).toBe(before[1]!.version + 1); // and it's specifically leaves[1]
+});
+
+// A pure delete (no insert) always passes `after: "doc-start"` at the RunStore
+// boundary — ops.ts's spliceAt omits `insert` entirely when content is empty (see
+// ops.ts's applyOp), so `after` carries no information about WHERE the delete is.
+// A target-resolution that (mis-)used `after` to locate the edited leaf would
+// wrongly aim a delete anywhere in the doc at leaf 0. This pins the fix: leaf 0 must
+// be unaffected by a delete that lives entirely in a later leaf.
+test("a delete-only splice (after='doc-start') targets the leaf holding the deleted id, not leaf 0", () => {
+  const runs: Run[] = [];
+  for (let i = 0; i < 200; i++) runs.push(marker(pid("a", i), "paragraph"));
+  const s = sumTree(runs);
+  const before = [...s.chunks()];
+
+  const s2 = s.applySplice([pid("a", 90)], "doc-start", []); // marker 90 lives in leaves[1], not leaves[0]
+  const after = [...s2.chunks()];
+
+  expect(s2.isDeleted(pid("a", 90))).toBe(true);
+  expect(after[0]!.version).toBe(before[0]!.version); // leaf 0 explicitly unaffected
+  expect(after[1]!.version).toBe(before[1]!.version + 1); // the actually-edited leaf bumped
+});
+
 test("a long text run is split across leaves but reads/offsets stay per-id correct", () => {
   const long = "x".repeat(150);
   const s = sumTree([text(pid("a", 0), long)]);
