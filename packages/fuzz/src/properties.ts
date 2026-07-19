@@ -126,9 +126,13 @@ export const tableConvergence = (base: Doc, t1: Transaction, t2: Transaction): v
     const { rowIds, colIds } = isl.props as unknown as { rowIds: { agent: string; counter: number }[]; colIds: { agent: string; counter: number }[] };
     return `${rowIds.map((p) => `${p.agent}:${p.counter}`).join(",")}|${colIds.map((p) => `${p.agent}:${p.counter}`).join(",")}|${tableCells(isl).length}`;
   };
-  const l = grid(apply(apply(base, t1), rebase(t2, t1)));
-  const r = grid(apply(apply(base, t2), rebase(t1, t2)));
-  if (l !== r) throw new Error(`table divergence: ${l} != ${r}`);
+  const left = apply(apply(base, t1), rebase(t2, t1));
+  const right = apply(apply(base, t2), rebase(t1, t2));
+  if (grid(left) !== grid(right)) throw new Error(`table divergence: ${grid(left)} != ${grid(right)}`);
+  // Also compare the FULL projected tree — catches divergence in island `props` (e.g. the
+  // deletedRows/deletedCols tombstone set) that the live grid fingerprint alone would miss.
+  if (stableStringify(project(left)) !== stableStringify(project(right)))
+    throw new Error(`table projected-tree divergence:\n L=${stableStringify(project(left))}\n R=${stableStringify(project(right))}`);
 };
 
 export const islandTotality = (base: Doc, t1: Transaction, t2: Transaction): void => {

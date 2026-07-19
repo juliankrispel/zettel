@@ -102,3 +102,15 @@ test("regression: concurrent remove-row(middle) + add-row-after-it converge", ()
   expect(live(L)).toBe(live(R));
   expect(live(L)).toBe("a0,z0,n0"); // m tombstoned, z inserted after m's retained slot (z<n)
 });
+
+// Slice 5 regression (final-review re-review): the tombstone dead-set has no order meaning, so
+// two agents removing DIFFERENT rows must converge the full props (else project() diverges).
+test("regression: concurrent remove of different rows converges the dead-set (canonical order)", () => {
+  const base = doc(tableIsland(pid("t", 0), [pid("a", 0), pid("m", 0), pid("n", 0)], [pid("c", 0)], {}));
+  const t1 = tx(meta("x"), removeRow(pid("t", 0), pid("a", 0)));
+  const t2 = tx(meta("y"), removeRow(pid("t", 0), pid("n", 0)));
+  const dead = (d: any) => (d.runs[0].props.deletedRows as any[]).map((p) => `${p.agent}${p.counter}`).join(",");
+  const L = apply(apply(base, t1), rebase(t2, t1)), R = apply(apply(base, t2), rebase(t1, t2));
+  expect(dead(L)).toBe(dead(R)); // canonical (sorted) -> order-independent
+  expect(liveRowIds(L.runs[0] as any).map((p) => `${p.agent}${p.counter}`)).toEqual(["m0"]); // a:0,n:0 removed -> only m:0 live
+});

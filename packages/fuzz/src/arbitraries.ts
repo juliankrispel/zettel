@@ -204,5 +204,13 @@ export const arbTableStressPair = (_base: Doc): fc.Arbitrary<[Transaction, Trans
       tx({ origin: "a", agent: "a" }, removeColumn(pid("base", 1), pid("col", 1))),
       tx({ origin: "b", agent: "b" }, addColumn(pid("base", 1), pid("zz", 63), pid("col", 1))),
     ]),
+    fc.constant<[Transaction, Transaction]>([ // two agents remove DIFFERENT rows -> dead-set order must converge
+      tx({ origin: "a", agent: "a" }, removeRow(pid("base", 1), pid("row", 0))),
+      tx({ origin: "b", agent: "b" }, removeRow(pid("base", 1), pid("row", 2))),
+    ]),
+    fc.constant<[Transaction, Transaction]>([ // two agents remove DIFFERENT columns
+      tx({ origin: "a", agent: "a" }, removeColumn(pid("base", 1), pid("col", 0))),
+      tx({ origin: "b", agent: "b" }, removeColumn(pid("base", 1), pid("col", 2))),
+    ]),
   );
 };

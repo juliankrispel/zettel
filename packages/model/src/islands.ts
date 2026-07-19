@@ -24,7 +24,11 @@ export interface TableProps {
 }
 
 const hasId = (list: readonly PositionId[] | undefined, id: PositionId): boolean => (list ?? []).some((p) => pidEquals(p, id));
-const addDead = (list: readonly PositionId[] | undefined, id: PositionId): readonly PositionId[] => (hasId(list, id) ? (list ?? []) : [...(list ?? []), id]);
+// The dead-set carries NO order meaning, so keep it in canonical (sorted) order — otherwise two
+// agents removing DIFFERENT ids produce arrays in rebase-order-dependent order, and project()
+// (which forwards props verbatim) would diverge cross-agent even though the live view converges.
+const addDead = (list: readonly PositionId[] | undefined, id: PositionId): readonly PositionId[] =>
+  hasId(list, id) ? (list ?? []) : [...(list ?? []), id].slice().sort(pidCompare);
 const liveIds = (all: readonly PositionId[], dead: readonly PositionId[] | undefined): PositionId[] => all.filter((p) => !hasId(dead, p));
 
 // The visible (live) row/column ids — full list minus tombstones.
