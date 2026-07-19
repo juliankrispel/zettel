@@ -1,9 +1,9 @@
 // The differential harness (M1 Task 3): validates that a RunStore backend is
-// bit-identical to the ArrayStore oracle. In THIS task storeA === storeB === arrayStore
-// (sanity: proves the harness itself is correct); Task 4 swaps storeB for sumTree.
+// bit-identical to the ArrayStore oracle. Task 4 wires the real SumTree backend as
+// storeB — arrayStore vs sumTree must be bit-identical over random op sequences.
 import { test, expect } from "vitest";
 import fc from "fast-check";
-import { arrayStore, pid, text, marker, type Run, type RunStore } from "@zettel/model";
+import { arrayStore, sumTree, pid, text, marker, type Run, type RunStore } from "@zettel/model";
 import { differential, type SpliceSpec, type StoreFactory } from "./conformance.js";
 
 // A random base run-list: alternating paragraph markers and short text runs, ids
@@ -32,6 +32,18 @@ test("the differential harness: ArrayStore vs ArrayStore is bit-identical over r
   fc.assert(
     fc.property(arbBaseRuns, arbSpecs, (base, specs) => {
       differential(arrayStore, arrayStore, base, specs);
+    }),
+    { numRuns: 2000 },
+  );
+});
+
+// The real gate (Task 4): the SumTree backend must be bit-identical to the ArrayStore
+// oracle after every op — materialize, positionCount, offsetOf (every id, live or
+// tombstoned), and the projected tree. Any divergence is the harness doing its job.
+test("the differential harness: ArrayStore vs SumTree is bit-identical over random op sequences", () => {
+  fc.assert(
+    fc.property(arbBaseRuns, arbSpecs, (base, specs) => {
+      differential(arrayStore, sumTree, base, specs);
     }),
     { numRuns: 2000 },
   );
