@@ -28,6 +28,41 @@ const arbSpliceSpec: fc.Arbitrary<SpliceSpec> = fc.record({
 
 const arbSpecs = fc.array(arbSpliceSpec, { minLength: 0, maxLength: 15 });
 
+// A LARGE base — long text runs with markers scattered through — so the SumTree
+// reaches shapes the small generator never does: with LEAF_TARGET=64 a base of
+// hundreds→thousands of positions forces multi-child internal nodes (>3 leaves) and
+// often depth-3 / FANOUT-grouped trees (>2048 positions → >32 leaves). checkStep
+// cross-checks positionIdAt/blockAt at EVERY live offset, so this drives the summary
+// descent (the M1 headline code) against the oracle across the whole deep tree — the
+// small generator tops out at ~2 leaves and never exercises it. See M1 review.
+const arbBigBaseRuns: fc.Arbitrary<Run[]> = fc
+  .array(fc.record({ isMarker: fc.boolean(), s: fc.stringMatching(/^[a-z]{20,120}$/) }), { minLength: 16, maxLength: 40 })
+  .map((parts) => {
+    const runs: Run[] = [];
+    let c = 0;
+    for (const p of parts) {
+      if (p.isMarker) runs.push(marker(pid("base", c++), "paragraph"));
+      else { runs.push(text(pid("base", c), p.s)); c += p.s.length; }
+    }
+    return runs;
+  });
+
+// Larger splices too — deletes carve tombstones into leaves, inserts land throughout
+// (at wraps modularly in specToOp), so rebuilds re-chunk a deep tree.
+const arbBigSpecs = fc.array(
+  fc.record({ at: fc.integer({ min: 0, max: 5000 }), del: fc.integer({ min: 0, max: 12 }), insText: fc.stringMatching(/^[A-Z]{0,8}$/) }),
+  { minLength: 0, maxLength: 20 },
+);
+
+test("the differential harness: ArrayStore vs SumTree is bit-identical on LARGE docs (deep tree, FANOUT-grouped)", () => {
+  fc.assert(
+    fc.property(arbBigBaseRuns, arbBigSpecs, (base, specs) => {
+      differential(arrayStore, sumTree, base, specs);
+    }),
+    { numRuns: 60 },
+  );
+});
+
 test("the differential harness: ArrayStore vs ArrayStore is bit-identical over random op sequences (sanity)", () => {
   fc.assert(
     fc.property(arbBaseRuns, arbSpecs, (base, specs) => {
