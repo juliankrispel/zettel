@@ -49,26 +49,29 @@ docs/correction-verdict.md # CREATE (Task 7)
 
 ---
 
-### Task 1: Cross-agent divergence regression (RED) + broadened generators
+### Task 1: ADR + cross-agent divergence regression (corpus, RED) + broadened generators
 
 **Files:**
-- Create: `packages/model/src/regressions.test.ts` (or `packages/fuzz/src/regressions/002-cross-agent-reanchor.test.ts`)
+- Create: `docs/decisions/006-tombstones-cross-agent-convergence.md`, `packages/fuzz/src/regressions/002-cross-agent-reanchor.test.ts`
 - Modify: `packages/fuzz/src/arbitraries.ts`
-- Test: the above
 
 **Interfaces:**
-- Produces: a committed regression test for the "BA" divergence (currently FAILS — that is expected and correct for this task); broadened `arbMultiAgentBase` / deletion-heavy edit generators.
+- Produces: ADR 006 pinning the tombstone decision; the "BA" divergence as a named regression-corpus test (`test.fails`, so the suite stays green while documenting the bug — Task 3 flips it); broadened `arbMultiAgentBase` / deletion-heavy edit generators.
 
-- [ ] **Step 1: Write the divergence regression** — `packages/model/src/regressions.test.ts`
+- [ ] **Step 0: Write ADR 006** — `docs/decisions/006-tombstones-cross-agent-convergence.md`
+
+Terse ADR pinning, at minimum:
+- **Status/context:** the confirmed cross-agent re-anchor divergence (the "BA" case); this supersedes the "first cut" comments in `anchor.ts` (`survivorsBefore`) and `islands.ts` (`insertOrdered`).
+- **Decision — representation:** dead positions are retained as **dead runs in the sequence** (a `deleted` flag on runs; a partial delete splits the run so a run is uniformly live or dead) — NOT a side-set of ids, because a tombstone's entire value is preserving the dead position's *document order*, which a bare `Set` cannot.
+- **Decision — two address spaces:** *live/visible offset* (skips dead) vs *full order* (includes dead). Naming convention: every `doc.ts` function's doc-comment declares which space it consumes/returns; `positionCount`/`positionIdAt`/`offsetOf`/`materialize` are LIVE-space; tombstones are visible only to anchor resolution / insert placement / `isDeleted`.
+- **Decision — GC deferred:** safe tombstone compaction needs version-vector "all peers have seen this delete" machinery (sync-layer); unbounded retention is accepted for M0. Logged, not built.
+- **Consequence:** `survivorsBefore` is deleted; re-anchoring is exact.
+
+- [ ] **Step 1: Write the divergence regression** — `packages/fuzz/src/regressions/002-cross-agent-reanchor.test.ts` (uses the bare `@zettel/model` specifier)
 
 ```ts
 import { expect, test } from "vitest";
-import { pid } from "./ids.js";
-import { text, doc } from "./fixtures.js";
-import { materialize } from "./doc.js";
-import { spliceAt } from "./ops.js";
-import { tx, apply } from "./transaction.js";
-import { rebase } from "./rebase.js";
+import { pid, text, doc, materialize, spliceAt, tx, apply, rebase } from "@zettel/model";
 
 // Cross-agent re-anchor: a deleted anchor must re-anchor to its exact (tombstoned) spot.
 // KNOWN-FAILING until Task 3's tombstone fix — `test.fails` keeps the suite green while
@@ -121,10 +124,10 @@ export const arbCrossPair = (base: Doc): fc.Arbitrary<[Transaction, Transaction]
 - [ ] **Step 4: Commit the RED regression + generators**
 
 ```bash
-git add packages/model/src/regressions.test.ts packages/fuzz/src/arbitraries.ts
-git commit -m "test: RED regression for cross-agent re-anchor divergence + multi-agent generators"
+git add docs/decisions/006-tombstones-cross-agent-convergence.md packages/fuzz/src/regressions/002-cross-agent-reanchor.test.ts packages/fuzz/src/arbitraries.ts
+git commit -m "docs+test: ADR 006 tombstones + RED cross-agent re-anchor regression (test.fails) + multi-agent generators"
 ```
-> NOTE: this commit intentionally lands a FAILING test (`regressions.test.ts`). That is this task's deliverable — the RED that Task 3 turns GREEN. Do NOT wire it into a fuzz `numRuns` block that would break `pnpm test` for later tasks; keep it a standalone unit test the reviewer/controller expects to be red until Task 3. If your workflow requires a green suite between tasks, mark it `test.fails(...)` temporarily with a comment pointing to Task 3, and flip it to `test(...)` in Task 3.
+> The regression uses `test.fails` so the suite stays GREEN (the wrapper passes because the body diverges). Task 3 flips it to `test(...)` after the tombstone fix. This is the house rule: every counterexample is a committed, named regression in the corpus before the fix lands.
 
 ---
 
@@ -176,6 +179,8 @@ export const liveLength = (r: Run): number => (r.deleted ? 0 : runLength(r));
 ```
 
 - [ ] **Step 4: Update `doc.ts`** — tombstone-aware functions
+
+> ADDRESS-SPACE NAMING CONVENTION (per ADR 006): every exported `doc.ts` function gets a one-line doc-comment declaring which space it speaks — LIVE (skips tombstones: `positionCount`, `positionIdAt`, `offsetOf` return, `materialize`) vs FULL (includes tombstones: `isDeleted`, and the internal `runContains` walk). This is the main new bug surface — be explicit so callers never mix spaces.
 
 ```ts
 import { runLength, liveLength, type Run } from "./runs.js";
@@ -232,7 +237,7 @@ git commit -m "feat(model): tombstone-aware doc functions (deleted runs, liveLen
 
 **Files:**
 - Modify: `packages/model/src/ops.ts`, `packages/model/src/anchor.ts`
-- Modify: `packages/model/src/regressions.test.ts` (flip `test.fails` → `test` if Task 1 used it)
+- Modify: `packages/fuzz/src/regressions/002-cross-agent-reanchor.test.ts` (flip `test.fails` → `test`)
 - Test: `packages/model/src/ops.test.ts` (append)
 
 **Interfaces:**
@@ -319,14 +324,14 @@ export const resolveAnchor = (doc: Doc, a: Anchor): number => {
 ```
 Delete the `survivorsBefore` function entirely.
 
-- [ ] **Step 5: Flip the Task-1 regression to `test(...)` if it was `test.fails(...)`, then run.**
+- [ ] **Step 5: Flip `packages/fuzz/src/regressions/002-cross-agent-reanchor.test.ts` from `test.fails(...)` to `test(...)` (it now genuinely passes), then run.**
 
 - [ ] **Step 6: Run — expect PASS**, INCLUDING: the "BA" regression now green; the four M0 convergence tests; all Slice 2/3/4 convergence tests; full `pnpm test`; `pnpm typecheck`. If ANY prior convergence test regresses, STOP and report — the tombstone rewrite must preserve them.
 
 - [ ] **Step 7: Commit**
 
 ```bash
-git add packages/model/src/ops.ts packages/model/src/anchor.ts packages/model/src/ops.test.ts packages/model/src/regressions.test.ts
+git add packages/model/src/ops.ts packages/model/src/anchor.ts packages/model/src/ops.test.ts packages/fuzz/src/regressions/002-cross-agent-reanchor.test.ts
 git commit -m "feat(model): tombstone re-anchoring — delete marks dead, insert-after exact, survivorsBefore removed; cross-agent convergence green"
 ```
 
@@ -401,6 +406,39 @@ test("cross-agent convergence holds over multi-agent deletion-heavy pairs", () =
 ```
 
 - [ ] **Step 2: Run — expect PASS** (tombstones from Task 3 make cross-agent converge). If it FAILS, capture the shrunk counterexample, add it as a named regression, and fix the model (do NOT weaken the property). Record the RED→GREEN.
+
+- [ ] **Step 2b: Add a `nonInterleaving` property + a multi-char coincident-insert generator** — the quality oracle convergence alone misses
+
+Convergence only asserts both orders AGREE; it does NOT assert they agree on something *sensible*. Two agents concurrently inserting multi-char blocks (`"Hello"`, `"World"`) at the SAME anchor can converge to interleaved garbage (`"HWeolrllod"`). Add a generator that forces this shape and a property that asserts each agent's block lands CONTIGUOUS (Fugue's "maximal non-interleaving"):
+
+```ts
+// arbitraries.ts — two agents each insert a distinct multi-char block at the SAME offset.
+export const arbCoincidentInsertTriple = (base: Doc): fc.Arbitrary<[Transaction, Transaction, Transaction]> => {
+  const n = positionCount(base);
+  return fc.record({ at: fc.integer({ min: 0, max: n }) }).map(({ at }) => {
+    const off = Math.min(at, n);
+    return [
+      tx({ origin: "a", agent: "a" }, spliceAt(base, off, 0, [text(pid("a", 0), "AAA")])),
+      tx({ origin: "b", agent: "b" }, spliceAt(base, off, 0, [text(pid("b", 0), "BBB")])),
+      tx({ origin: "c", agent: "c" }, spliceAt(base, off, 0, [text(pid("c", 0), "CCC")])),
+    ];
+  });
+};
+```
+```ts
+// properties.ts — each agent's inserted block must appear as a contiguous substring in every
+// interleaving order (assert AAA, BBB, CCC each occur intact, none shredded).
+export const nonInterleaving = (base: Doc, t1: Transaction, t2: Transaction, t3: Transaction): void => {
+  const applyAll = (order: Transaction[]): string => { /* rebase each over composed prefix, materialize */ };
+  const orders = [[t1, t2, t3], [t3, t2, t1], [t2, t3, t1]];
+  for (const o of orders) {
+    const s = applyAll(o);
+    for (const block of ["AAA", "BBB", "CCC"]) if (!s.includes(block)) throw new Error(`interleaved: ${JSON.stringify(s)} shreds ${block}`);
+  }
+  // and convergence across the orders (all materialize equal)
+};
+```
+Wire it at numRuns 2000. **If it FAILS** (three-way interleaving is the likely culprit — the pairwise block-re-anchor tiebreak may not compose for triples), that is a genuine finding: capture the counterexample as a named regression, and fix the insert-ordering rule (a Fugue/RGA-style origin-and-side rule that composes for N-way), recording it in ADR 006. Do NOT weaken the property.
 
 - [ ] **Step 3: Stress table structural concurrency** — add concurrent same-anchor addRow/addColumn to the island generators (from Slice 3's `arbTableEdit`, allow both agents to add after the same row/col). Run `tableConvergence` over it at 2000.
 
@@ -490,10 +528,11 @@ git commit -m "docs: correction-reasonableness verdict (M0 exit) with sampled ca
 ## Slice exit check (the M0 model exit)
 
 - [ ] `pnpm test` green across all three packages; `pnpm typecheck` clean; default test run stays fast.
-- [ ] The "BA" cross-agent divergence is a committed regression and is GREEN.
-- [ ] Tombstones retained; materialize/projection/live-offsets externally unchanged; all prior convergence tests still pass.
+- [ ] The "BA" cross-agent divergence is a committed corpus regression and is GREEN; ADR 006 records the tombstone decision (representation, two address spaces + naming convention, GC deferred).
+- [ ] Tombstones retained as dead RUNS (not a side-set); materialize/projection/live-offsets externally unchanged; all prior convergence tests still pass.
 - [ ] `survivorsBefore` removed; re-anchoring is exact.
-- [ ] `pnpm fuzz:exhaustive` runs the full property set at 100k (or documented per-family caps) — CLEAN.
+- [ ] `nonInterleaving` holds — concurrent multi-char inserts land contiguous (no `HWeolrllod`), including three-way; if it required a Fugue/RGA ordering fix, that's recorded in ADR 006.
+- [ ] `pnpm fuzz:exhaustive` runs the full property set (convergence, non-interleaving, totality, determinism) at 100k over pairs AND triples (or documented per-family caps) — CLEAN.
 - [ ] `docs/correction-verdict.md` written; notable samples surfaced to Julian.
 
 ## Known limitations (log, out of scope)
