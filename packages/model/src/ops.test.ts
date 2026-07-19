@@ -1,12 +1,15 @@
 import { expect, test } from "vitest";
 import { pid } from "./ids.js";
 import { text, island, doc } from "./fixtures.js";
-import { materialize, isDeleted } from "./doc.js";
+import { materialize, isDeleted, type Doc } from "./doc.js";
 import { applyOp, spliceAt } from "./ops.js";
 import { anchorAt } from "./anchor.js";
 import type { MarkChange } from "./ops.js";
 import { addRow } from "./islands.js";
 import type { Path } from "./islands.js";
+import { sumTree } from "./sumtree.js";
+import type { Chunk } from "./store.js";
+import type { IslandRun } from "./runs.js";
 
 test("insert splits a text run and preserves ids", () => {
   const d = doc(text(pid("a", 0), "ac"));
@@ -89,4 +92,46 @@ test("path-scoped op keeps the OUTER store version monotonic (no reset to 0)", (
   const after = applyOp(advanced, op);
   const v1 = [...after.store.chunks()][0]!.version;
   expect(v1).toBeGreaterThan(v0); // currently resets to 0 -> FAIL
+});
+
+// Task 6 (M2 verdict §5): applyOp's path/island branches rebuild the outer store via
+// arrayStore([...runs]), which flattens a genuinely multi-chunk sumTree-backed outer doc
+// down to a single arrayStore chunk. An in-slot edit — the common keystroke-in-a-table-cell
+// case — must NOT collapse the outer document's chunking: it should touch only the island's
+// own chunk (replaceRun's locality contract), leaving every other chunk's id+version untouched.
+test("in-slot edit keeps the outer sumTree store multi-chunk (no collapse)", () => {
+  const islandId = pid("a", 1000);
+  const inner: Doc = doc(text(pid("s", 0), "abc"));
+  const bigText = text(pid("a", 0), "x".repeat(300)); // forces multiple sumTree leaves (LEAF_TARGET=64)
+  const islandRun = island(islandId, "figure", {}, { body: inner });
+  const store = sumTree([bigText, islandRun]);
+  const before: Doc = { store, markOps: [] };
+
+  const beforeChunks = [...before.store.chunks()];
+  expect(beforeChunks.length).toBeGreaterThan(1); // sanity: genuinely multi-chunk
+
+  const path: Path = [{ islandId, slotId: "body" }];
+  const op = { ...spliceAt(inner, 1, 0, [text(pid("c", 0), "Q")]), path };
+  const after = applyOp(before, op);
+
+  const afterChunks = [...after.store.chunks()];
+  expect(afterChunks.length).toBe(beforeChunks.length); // no collapse to 1 chunk
+
+  const isIslandChunk = (c: Chunk): boolean => c.runs.some((r) => r.kind === "island" && (r as IslandRun).id.agent === islandId.agent && (r as IslandRun).id.counter === islandId.counter);
+  const beforeIslandChunk = beforeChunks.find(isIslandChunk)!;
+  const afterIslandChunk = afterChunks.find(isIslandChunk)!;
+  expect(afterIslandChunk.id).toBe(beforeIslandChunk.id);
+  expect(afterIslandChunk.version).toBeGreaterThan(beforeIslandChunk.version); // only the island's chunk bumps
+
+  // Every other chunk keeps its exact id AND version (locality — replaceRun path-copies only
+  // the island's own leaf; every sibling subtree is shared by reference, untouched).
+  const beforeOthers = beforeChunks.filter((c) => c.id !== beforeIslandChunk.id);
+  const afterOthers = afterChunks.filter((c) => c.id !== afterIslandChunk.id);
+  expect(afterOthers.map((c) => ({ id: c.id, version: c.version }))).toEqual(
+    beforeOthers.map((c) => ({ id: c.id, version: c.version })),
+  );
+
+  // The edit itself actually landed: the island's slot doc reflects the in-slot splice.
+  const afterIsland = [...after.store.runs()].find((r) => r.kind === "island") as IslandRun;
+  expect(materialize(afterIsland.slots["body"]!)).toBe("aQbc");
 });
