@@ -9,10 +9,10 @@ import { test, expect } from "vitest";
 import fc from "fast-check";
 import {
   arrayStore, sumTree, pid, text, marker, spliceAt, addMark, removeMark, turnInto, indent,
-  positionCount, applyOp,
+  positionCount, applyOp, offsetOf,
   type Doc, type MarkerRun, type Op, type PositionId, type Run,
 } from "@zettel/model";
-import { project, projector } from "@zettel/projection";
+import { project, projector, corrections } from "@zettel/projection";
 import { makeDoc, specToOp, stableStringify, type SpliceSpec, type StoreFactory } from "./conformance.js";
 
 // One step in the corpus: either a plain splice (reuses conformance.ts's SpliceSpec
@@ -274,6 +274,42 @@ test("single splice dirties <= 3 chunks (chunk-id stability, ADR 007)", () => {
   expect(p.recomputes()).toBeLessThanOrEqual(3);
 });
 
+// ── End-to-end keystroke locality (Piece 1) — RED first ────────────────────────
+//
+// The mid-doc single-splice test above passes today because SumTree's rebuild-first
+// chunking (`chunkRuns`' greedy bin-packing, reset per leaf) happens to RESYNC after
+// only 1-2 leaves for a block size that doesn't tightly fill LEAF_TARGET (=64):
+// a front insert perturbs the packing phase briefly, but the greedy pack falls back
+// into the same periodic grouping a couple of leaves later, so most of the document
+// keeps its old chunk *content* at the same array index and no version bump fires.
+// (Verified empirically: alternatingBlocks(220, 20) — block length 21 — dirties only
+// 2/74 chunks on an insert@0; NOT a useful RED reproduction here.)
+//
+// The genuinely adversarial shape is a block size that packs EXACTLY to
+// LEAF_TARGET (63-char text + 1-char marker = 64 = LEAF_TARGET): every leaf is
+// completely full, so inserting even one character at the front forces leaf 0 to
+// SPLIT into two leaves. That inserts a new leaf into the `leaves` array, shifting
+// every subsequent leaf's ARRAY INDEX by one — and SumTree's leaf identity is
+// positional (`buildTree`'s `prevLeaves?.[i]` reuse, see sumtree.ts), so from that
+// point on every leaf is compared against the WRONG previous leaf and re-versions.
+// This is the "positional matching cascades all chunks" failure mode the design
+// spec's Piece 1 names (see design spec, Finding 1): it must FAIL against today's
+// rebuild-first store and pass ONLY once leaf identity becomes structural (path-copy
+// touches just the edited leaf's path, sharing every untouched sibling BY REFERENCE,
+// so untouched leaves keep both id and version regardless of a sibling's split).
+// `test.fails` marks it as an intentionally-red acceptance gate — CI stays green
+// because the failure itself is the expected, asserted outcome — and Task 4 removes
+// the marker once path-copy lands, at which point this assertion (kept EXACT,
+// unmodified) must pass for real.
+test.fails("RED-until-path-copy: insert@0 dirties <= 3 chunks (structural leaf identity)", () => {
+  const p = projector();
+  let d = makeDoc(alternatingBlocks(220, 63), sumTree); // >2000 positions, many leaves, each block == LEAF_TARGET
+  p.project(d);
+  d = applyOp(d, spliceAt(d, 0, 0, [text(pid("z", 0), "Z")]));
+  p.project(d);
+  expect(p.recomputes()).toBeLessThanOrEqual(3); // FAILS today (positional matching → all chunks)
+});
+
 // ── Task 10: block-incremental assembly — block-level identity + bounded-dirty ─
 //
 // Mirrors the chunk-level identity/bounded-dirty tests above, one layer up:
@@ -418,4 +454,102 @@ test("regression: a mark whose biased start anchor lands a neighbor across a shi
 
   expect(stableStringify(p.project(d))).toBe(stableStringify(project(d))); // GREEN
   expect(stableStringify(bp.project(d))).not.toBe(stableStringify(project(d))); // RED
+});
+
+// ── Cycle / orphan-chain forest regressions (Task 7's incremental valve) ───────
+//
+// Per ADR 005, `resolveParent` (packages/projection/src/corrections.ts) reparents
+// a block to ROOT the instant its ancestor chain either revisits itself (cycle) or
+// references a dead/unknown id (orphan). Design spec Finding 3: this reparenting is
+// NOT bounded to "the dirty chunk's own blocks" — a single `indent` that closes a
+// cycle, or orphans a block partway up a parent chain, can flatten blocks living in
+// chunks that never changed at all (mark ops only ever append to `doc.markOps` —
+// they never touch `doc.store`, exactly like the tombstone/bias regressions above).
+// These two regressions pin that: today's projector does a full forest rebuild
+// every call, so both trivially match fresh `project` — but they give Task 7's
+// incremental valve (dirty-blocks + direct children, falling back to a full rebuild
+// whenever that's not provably sound) a concrete acceptance gate to stay green
+// against once it lands.
+
+// Chunk index containing a live offset, via chunkBounds — used below to prove two
+// markers genuinely live in DIFFERENT (and, after their indent ops, still
+// version-unchanged) chunks, not just assumed from the fixture's block count.
+const chunkIndexOf = (bounds: { id: string; v: number; lo: number; hi: number }[], offset: number): number =>
+  bounds.findIndex((b) => offset >= b.lo && offset < b.hi);
+
+test("regression: a cycle-forming indent (A->B, then B->A) on markers in unedited chunks matches fresh project", () => {
+  const p = projector();
+  let d: Doc = makeDoc(alternatingBlocks(12, 30), sumTree); // 6 chunks, several markers per chunk
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+
+  const markerIds = [...d.store.runs()].filter(isLiveMarker).map((r) => r.id);
+  expect(markerIds.length).toBeGreaterThanOrEqual(2);
+  const A = markerIds[0]!, B = markerIds[markerIds.length - 1]!; // first and last marker
+
+  const bounds = chunkBounds(d);
+  const chunkA = chunkIndexOf(bounds, offsetOf(d, A)!), chunkB = chunkIndexOf(bounds, offsetOf(d, B)!);
+  expect(chunkA).not.toBe(chunkB); // genuinely different chunks, not just different markers
+
+  const preVersions = new Map(bounds.map((c) => [c.id, c.v]));
+  d = applyOp(d, indent(d, A, B, pid("m", 0))); // A -> B
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+
+  d = applyOp(d, indent(d, B, A, pid("m", 1))); // B -> A: closes the cycle
+  const postVersions = new Map(chunkBounds(d).map((c) => [c.id, c.v]));
+  for (const [id, v] of preVersions) expect(postVersions.get(id)).toBe(v); // both are pure mark ops — NO chunk's version changed
+
+  // Fresh `project` reparents BOTH A and B to root (cycle detected walking each
+  // one's own ancestor chain), even though neither marker's chunk — nor any other
+  // chunk in the doc — was ever edited.
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+});
+
+test("regression: an orphan-chain (A->B->ghost) matches fresh project", () => {
+  const p = projector();
+  let d: Doc = makeDoc(alternatingBlocks(12, 30), sumTree);
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+
+  const markerIds = [...d.store.runs()].filter(isLiveMarker).map((r) => r.id);
+  expect(markerIds.length).toBeGreaterThanOrEqual(2);
+  const A = markerIds[0]!, B = markerIds[markerIds.length - 1]!;
+
+  const bounds = chunkBounds(d);
+  const chunkA = chunkIndexOf(bounds, offsetOf(d, A)!), chunkB = chunkIndexOf(bounds, offsetOf(d, B)!);
+  expect(chunkA).not.toBe(chunkB);
+
+  const preVersions = new Map(bounds.map((c) => [c.id, c.v]));
+  d = applyOp(d, indent(d, A, B, pid("m", 2))); // A -> B (still valid)
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+
+  d = applyOp(d, indent(d, B, pid("ghost", 999), pid("m", 3))); // B -> an id that never existed: orphans B
+  const postVersions = new Map(chunkBounds(d).map((c) => [c.id, c.v]));
+  for (const [id, v] of preVersions) expect(postVersions.get(id)).toBe(v); // pure mark ops — no chunk touched
+
+  // B reparents to root (orphaned-parent). A's OWN corrected-parent value (B) never
+  // changes, but A must still relocate WITH B's subtree to root in the assembled
+  // tree — the chain-ripple this regression is named for.
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+});
+
+// Confirm the corpus itself is capable of reaching the cycle-closing case above —
+// otherwise "the incremental projector matches fresh project on every op" would be
+// vacuously true w.r.t. cycles if `arbOpSpec`'s `indent` never actually closed one.
+// Fixed seed for determinism (this asserts something ABOUT the generator, not a
+// property over it — one representative sample set is the point).
+test("sanity: arbOpSpec generates cycle-closing indents over a fixed seed (non-vacuity for the cycle valve)", () => {
+  const samples = fc.sample(fc.tuple(arbBaseRuns, arbSpecs), { seed: 20260719, numRuns: 300 });
+  let cycleClosingSequences = 0;
+  for (const [base, specs] of samples) {
+    let plan = makeDoc(base, arrayStore);
+    let sawCycle = false;
+    for (let i = 0; i < specs.length; i++) {
+      const spec = specs[i]!;
+      const op = specToConcreteOp(plan, spec, i);
+      plan = applyOp(plan, op);
+      if (spec.kind === "indent" && corrections(plan).some((r) => r.reason === "cycle")) sawCycle = true;
+    }
+    if (sawCycle) cycleClosingSequences++;
+  }
+  console.log(`arbOpSpec: ${cycleClosingSequences}/${samples.length} sampled sequences close at least one cycle (seed 20260719)`);
+  expect(cycleClosingSequences).toBeGreaterThan(0);
 });

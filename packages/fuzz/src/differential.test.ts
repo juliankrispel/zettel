@@ -3,8 +3,9 @@
 // storeB — arrayStore vs sumTree must be bit-identical over random op sequences.
 import { test, expect } from "vitest";
 import fc from "fast-check";
-import { arrayStore, sumTree, pid, text, marker, type Run, type RunStore } from "@zettel/model";
-import { differential, type SpliceSpec, type StoreFactory } from "./conformance.js";
+import { arrayStore, sumTree, pid, text, marker, materialize, applyOp, spliceAt, liveLength, type Doc, type Run, type RunStore } from "@zettel/model";
+import { project } from "@zettel/projection";
+import { differential, makeDoc, specToOp, stableStringify, type SpliceSpec, type StoreFactory } from "./conformance.js";
 
 // A random base run-list: alternating paragraph markers and short text runs, ids
 // allocated from agent "base". May be empty — the harness must handle that too.
@@ -60,6 +61,219 @@ test("the differential harness: ArrayStore vs SumTree is bit-identical on LARGE 
       differential(arrayStore, sumTree, base, specs);
     }),
     { numRuns: 60 },
+  );
+});
+
+// ── Hard-shape splice generators (design spec Findings 1 & 4) ──────────────────
+//
+// The random `arbBigSpecs` corpus above lands wherever `at` happens to fall — it
+// rarely, if ever, hits an EXACT chunk seam or a range that spans a precise number
+// of leaves. Piece 1's hardest code (a persistent path-copy edit) is exactly the
+// boundary cases: seam re-canonicalization on insert, multi-leaf range delete +
+// rebalance. These shapes target real seams by reading them straight off a built
+// SumTree's `[...store.chunks()]` live offsets, so they land on/across leaf
+// boundaries by construction rather than by chance.
+//
+// All of these PASS today: rebuild-first's `applySplice` always recompresses the
+// WHOLE run list globally (spliceRuns → buildTree), so it is already bit-identical
+// to arrayStore for every one of these shapes — chunk boundaries are an internal
+// packing detail, never observable. They exist here so the SAME shapes are already
+// in the corpus (and proven green against the oracle) before Tasks 2-4 swap in
+// path-copy, whose seam/range code these shapes are specifically built to exercise.
+
+// { id, live-offset [lo, hi) } per chunk of a built SumTree — mirrors the
+// `chunkBounds` helper in projection-differential.test.ts (duplicated rather than
+// shared: that helper reads a `Doc`, this one reads a bare `RunStore` straight from
+// `sumTree(base)`, before any Doc/markOps wrapping).
+const chunkLiveBounds = (store: RunStore): { id: string; lo: number; hi: number }[] => {
+  let lo = 0;
+  const out: { id: string; lo: number; hi: number }[] = [];
+  for (const c of store.chunks()) {
+    const live = c.runs.reduce((n, r) => n + liveLength(r), 0);
+    out.push({ id: c.id, lo, hi: lo + live });
+    lo += live;
+  }
+  return out;
+};
+
+test("hard-shape: insert-at-leaf-end lands exactly on a chunk seam (bit-identical)", () => {
+  fc.assert(
+    fc.property(arbBigBaseRuns, (base) => {
+      const bounds = chunkLiveBounds(sumTree(base));
+      fc.pre(bounds.length >= 2);
+      const at = bounds[0]!.hi; // exactly the end of the first leaf / start of the second
+      differential(arrayStore, sumTree, base, [{ at, del: 0, insText: "END" }]);
+    }),
+    { numRuns: 100 },
+  );
+});
+
+test("hard-shape: insert-at-leaf-start lands exactly on a chunk seam (bit-identical)", () => {
+  fc.assert(
+    fc.property(arbBigBaseRuns, (base) => {
+      const bounds = chunkLiveBounds(sumTree(base));
+      fc.pre(bounds.length >= 2);
+      const at = bounds[bounds.length - 1]!.lo; // exactly the start of the LAST leaf
+      differential(arrayStore, sumTree, base, [{ at, del: 0, insText: "START" }]);
+    }),
+    { numRuns: 100 },
+  );
+});
+
+test("hard-shape: delete-to-boundary removes a range ending exactly at a chunk seam (bit-identical)", () => {
+  fc.assert(
+    fc.property(arbBigBaseRuns, (base) => {
+      const bounds = chunkLiveBounds(sumTree(base));
+      const leaf = bounds.find((b) => b.hi - b.lo >= 2); // needs >=2 live positions to carve an interior start
+      fc.pre(leaf !== undefined);
+      const at = leaf!.lo + 1; // interior of the leaf...
+      const del = leaf!.hi - at; // ...deleted range ends exactly at the leaf's own boundary
+      differential(arrayStore, sumTree, base, [{ at, del, insText: "" }]);
+    }),
+    { numRuns: 100 },
+  );
+});
+
+test("hard-shape: delete-across-leaves removes a range spanning exactly two leaves (bit-identical)", () => {
+  fc.assert(
+    fc.property(arbBigBaseRuns, (base) => {
+      const bounds = chunkLiveBounds(sumTree(base));
+      fc.pre(bounds.length >= 2);
+      const first = bounds.find((b) => b.hi > b.lo);
+      fc.pre(first !== undefined);
+      const i = bounds.indexOf(first!);
+      fc.pre(i + 1 < bounds.length);
+      const at = Math.max(first!.lo, first!.hi - 1); // last live position of leaf i...
+      const del = bounds[i + 1]!.lo - at + 1; // ...deleted range crosses 1 position into leaf i+1
+      differential(arrayStore, sumTree, base, [{ at, del, insText: "" }]);
+    }),
+    { numRuns: 100 },
+  );
+});
+
+test("hard-shape: delete-spanning->=3-leaves removes a range crossing three leaf boundaries (bit-identical)", () => {
+  fc.assert(
+    fc.property(arbBigBaseRuns, (base) => {
+      const bounds = chunkLiveBounds(sumTree(base));
+      fc.pre(bounds.length >= 3);
+      const first = bounds.find((b, idx) => b.hi > b.lo && idx + 2 < bounds.length);
+      fc.pre(first !== undefined);
+      const i = bounds.indexOf(first!);
+      const at = Math.max(first!.lo, first!.hi - 1); // last live position of leaf i...
+      const del = bounds[i + 2]!.lo - at + 1; // ...deleted range crosses fully through leaf i+1 into leaf i+2
+      differential(arrayStore, sumTree, base, [{ at, del, insText: "" }]);
+    }),
+    { numRuns: 100 },
+  );
+});
+
+test("hard-shape: insert-causing-split overflows a leaf past LEAF_TARGET (bit-identical)", () => {
+  fc.assert(
+    fc.property(arbBigBaseRuns, (base) => {
+      const before = chunkLiveBounds(sumTree(base));
+      fc.pre(before.length >= 1);
+      const at = before[0]!.lo; // the very first leaf — content lands inside it
+      // 100 chars comfortably exceeds sumtree.ts's private LEAF_TARGET=64, so this
+      // insert cannot fit in the leaf it lands in without splitting on rebuild.
+      const insText = "X".repeat(100);
+      differential(arrayStore, sumTree, base, [{ at, del: 0, insText }]);
+    }),
+    { numRuns: 100 },
+  );
+});
+
+// Non-vacuity proof for insert-causing-split, on a HAND-BUILT fixture rather than
+// the property's random base: rebuild-first re-chunks the WHOLE document on every
+// edit (a global re-flow), so "does the leaf count increase" is not a safe general
+// property of the random corpus above (whole-document slack can absorb an insert
+// without growing the count) — but it IS true for THIS specific shape: a single
+// leaf already exactly at LEAF_TARGET, with nothing else in the doc to reflow into.
+test("hard-shape: insert-causing-split genuinely forces a split (deterministic non-vacuity proof)", () => {
+  const oneFullLeaf = [text(pid("base", 0), "x".repeat(64))]; // exactly LEAF_TARGET, one leaf, no slack anywhere
+  let d = makeDoc(oneFullLeaf, sumTree);
+  expect(chunkLiveBounds(d.store).length).toBe(1);
+  d = applyOp(d, spliceAt(d, 10, 0, [text(pid("ins", 0), "X".repeat(100))]));
+  expect(chunkLiveBounds(d.store).length).toBeGreaterThan(1); // genuinely split
+});
+
+test("hard-shape: delete-causing-merge empties a whole leaf, forcing neighbors to re-pack (bit-identical)", () => {
+  fc.assert(
+    fc.property(arbBigBaseRuns, (base) => {
+      const before = chunkLiveBounds(sumTree(base));
+      const target = before.find((b) => b.hi > b.lo);
+      fc.pre(target !== undefined);
+      const at = target!.lo;
+      const del = target!.hi - target!.lo; // annihilate this leaf's entire live content
+      differential(arrayStore, sumTree, base, [{ at, del, insText: "" }]);
+    }),
+    { numRuns: 100 },
+  );
+});
+
+// Non-vacuity proof for delete-causing-merge, on a hand-built fixture — with a
+// finding worth naming explicitly: `chunkRuns` packs leaves by FULL length
+// ("target full positions (tombstones incl.) per leaf", sumtree.ts) precisely so
+// leaf shape doesn't fluctuate with tombstone density. That means, TODAY, a
+// delete-only splice can never change the CHUNK COUNT under rebuild-first — total
+// full length is monotonically non-decreasing over a doc's lifetime (deletes
+// tombstone, never shrink runLength), so leaf count is a pure function of it.
+// "Merge" in the underflow-triggers-a-rebalance sense this shape names doesn't
+// exist yet — that's new code path-copy adds (design spec, Piece 1's split/merge
+// policy). The honest non-vacuity proof available today is narrower but still
+// real: the targeted leaf's LIVE span genuinely collapses to zero-width, which is
+// exactly the pre-condition path-copy's underflow/merge logic will later key off.
+test("hard-shape: delete-causing-merge genuinely empties a target leaf's live span (deterministic non-vacuity proof)", () => {
+  const twoFullLeaves = [text(pid("base", 0), "x".repeat(64)), text(pid("base", 64), "y".repeat(64))];
+  let d = makeDoc(twoFullLeaves, sumTree);
+  const before = chunkLiveBounds(d.store);
+  expect(before.length).toBe(2);
+  d = applyOp(d, spliceAt(d, 0, 64)); // annihilate the entire first leaf's live content
+  const after = chunkLiveBounds(d.store);
+  expect(after.length).toBe(2); // chunk count unaffected — full length (tombstones incl.) is unchanged by a delete
+  expect(after[0]!.lo).toBe(after[0]!.hi); // ...but the targeted leaf's live span genuinely collapsed to zero-width
+});
+
+// [Finding 2, design spec] Structural sharing hides old-version corruption: the
+// differential harness above only ever checks the CURRENT doc, so an accidental
+// mutation of a shared node (breaking path-copy's immutability) would silently
+// corrupt an OLDER version and go undetected. This property instead retains a
+// version-k Doc mid-sequence, keeps advancing a SEPARATE reference through every
+// remaining op, and re-verifies the retained snapshot still materializes/projects
+// exactly as it did at capture time. It passes trivially today (rebuild-first
+// shares nothing — no later edit could possibly reach an earlier Doc's nodes) and
+// MUST stay green once Piece 1's path-copy introduces sharing: a later edit that
+// mutates a node the version-k doc shares (instead of copying it) would flip this
+// property red. This is the acceptance gate that structural sharing is truly
+// persistent (design spec exit criterion 4).
+test("immutability: a retained old version is never mutated by later edits", () => {
+  fc.assert(
+    fc.property(arbBigBaseRuns, arbBigSpecs.filter((s) => s.length >= 4), (base, specs) => {
+      const k = Math.floor(specs.length / 2);
+      let d = makeDoc(base, sumTree);
+      let plan = makeDoc(base, arrayStore); // op-generation oracle, never under test
+      let kept: Doc | null = null;
+      let keptSnap: { m: string; t: string } | null = null;
+      // Plain for-loop (not `specs.forEach`): the current TS toolchain narrows a
+      // `let` reassigned inside a forEach callback to `never` at the post-loop use
+      // site (a closure-narrowing quirk, reproduced in isolation), which a
+      // same-scope for-loop does not trigger.
+      for (let i = 0; i < specs.length; i++) {
+        const spec = specs[i]!;
+        const op = specToOp(plan, spec, i);
+        plan = applyOp(plan, op);
+        d = applyOp(d, op);
+        if (i === k) {
+          kept = d;
+          keptSnap = { m: materialize(d), t: stableStringify(project(d)) };
+        }
+      }
+      // After ALL later edits, the captured version-k Doc must still project/materialize as it did at k.
+      if (kept && keptSnap) {
+        expect(materialize(kept)).toBe(keptSnap.m);
+        expect(stableStringify(project(kept))).toBe(keptSnap.t);
+      }
+    }),
+    { numRuns: 200 },
   );
 });
 
