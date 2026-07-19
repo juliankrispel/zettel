@@ -4,7 +4,7 @@ import { text, island, doc } from "./fixtures.js";
 import { materialize } from "./doc.js";
 import { applyOp, spliceAt } from "./ops.js";
 import type { Path } from "./islands.js";
-import { tableIsland, cellAt, cellKey, tableCells, addRow, removeColumn } from "./islands.js";
+import { tableIsland, cellAt, cellKey, tableCells, addRow, removeRow, removeColumn, liveRowIds, liveColIds } from "./islands.js";
 import { tx, apply } from "./transaction.js";
 import { rebase } from "./rebase.js";
 
@@ -83,8 +83,22 @@ test("concurrent add-row + delete-column converge (acid test)", () => {
   const right = apply(apply(base, t2), rebase(t1, t2));
   const grid = (d: any) => {
     const isl = d.runs[0];
-    return { rows: (isl.props.rowIds as any[]).map((p) => p.counter), cols: (isl.props.colIds as any[]).map((p) => p.counter), cells: tableCells(isl).length };
+    return { rows: liveRowIds(isl).map((p) => p.counter), cols: liveColIds(isl).map((p) => p.counter), cells: tableCells(isl).length };
   };
   expect(grid(left)).toEqual(grid(right));
   expect(grid(left)).toEqual({ rows: [0, 1], cols: [0], cells: 2 }); // 2 rows x 1 col
+});
+
+// Slice 5 regression: id-list cross-agent re-anchoring (mirror of the sequence tombstone fix).
+// removeRow(middle) concurrent with addRow-after-that-middle diverged before id-list tombstones.
+test("regression: concurrent remove-row(middle) + add-row-after-it converge", () => {
+  const base = doc(tableIsland(pid("t", 0), [pid("a", 0), pid("m", 0), pid("n", 0)], [pid("c", 0)], {}));
+  const t1 = tx(meta("x"), removeRow(pid("t", 0), pid("m", 0)));
+  const t2 = tx(meta("y"), addRow(pid("t", 0), pid("z", 0), pid("m", 0)));
+  const full = (d: any) => (d.runs[0].props.rowIds as any[]).map((p) => `${p.agent}${p.counter}`).join(",");
+  const live = (d: any) => liveRowIds(d.runs[0]).map((p) => `${p.agent}${p.counter}`).join(",");
+  const L = apply(apply(base, t1), rebase(t2, t1)), R = apply(apply(base, t2), rebase(t1, t2));
+  expect(full(L)).toBe(full(R));
+  expect(live(L)).toBe(live(R));
+  expect(live(L)).toBe("a0,z0,n0"); // m tombstoned, z inserted after m's retained slot (z<n)
 });

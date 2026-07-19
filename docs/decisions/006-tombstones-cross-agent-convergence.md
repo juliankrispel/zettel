@@ -10,7 +10,9 @@ Concurrent editing can leave an insert's anchor pointing at a position that was 
 
 The root cause is that when a position is deleted, its document order slot vanishes — when the anchor is rebased against the deletion, it has no reference point to converge to.
 
-This decision supersedes the "first cut" comments in TWO places that both re-anchor by counting survivors: `anchor.ts`'s `survivorsBefore(doc, ref)` AND `ops.ts`'s separate `survivorsBefore(atoms, ref)` (the latter, reached via `applyOp`'s collapse-index path, is the one that actually produces the "AY" divergence during insert placement). Both are deleted in the tombstone fix. Also supersedes `islands.ts`'s `insertOrdered` cross-agent fallback.
+This decision supersedes the "first cut" comments in TWO places that both re-anchor by counting survivors: `anchor.ts`'s `survivorsBefore(doc, ref)` AND `ops.ts`'s separate `survivorsBefore(atoms, ref)` (the latter, reached via `applyOp`'s collapse-index path, is the one that actually produces the "AY" divergence during insert placement). Both are deleted in the tombstone fix.
+
+The SAME principle applies to the table row/column **id-lists** (`islands.ts`): `removeRow`/`removeColumn` originally *filtered* the id out, so a concurrent `addRow`/`addColumn` after that anchor couldn't find it and diverged (`removeRow(middle) ∥ addRow after middle` → `a,n,z` vs `a,z,n`). Fixed by tombstoning the id-lists too: `rowIds`/`colIds` retain removed ids (full ordered lists), `deletedRows`/`deletedCols` mark them dead, `liveRowIds`/`liveColIds`/`tableCells`/projection expose only live ids. `insertOrdered` then finds a removed anchor's exact ordered slot in both orders → convergent. (The prior 100k fuzz missed this because the base table was 1×2, so the removed anchor was always an end element; the generator is now 3×3 with middle-anchor stress + a named regression.)
 
 ## Decision
 

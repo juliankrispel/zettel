@@ -1,4 +1,4 @@
-import { attributesAt, attrsEqual, cellKey, type Doc, type PositionId, type TableProps } from "@zettel/model";
+import { attributesAt, attrsEqual, cellKey, liveRowIds, liveColIds, type Doc, type PositionId } from "@zettel/model";
 import type { BlockNode, InlineNode, ProjTree, TextNode } from "./tree.js";
 import { resolveParent, type RawBlock } from "./corrections.js";
 
@@ -29,7 +29,7 @@ export const project = (doc: Doc): ProjTree => {
       let slots: Record<string, ProjTree> = {};
       let grid: ProjTree[][] | undefined;
       if (r.islandType === "table") {
-        const { rowIds, colIds } = r.props as unknown as TableProps;
+        const rowIds = liveRowIds(r), colIds = liveColIds(r); // render only live rows/cols (tombstones excluded)
         grid = rowIds.map((rowId) => colIds.map((colId) => project(r.slots[cellKey(rowId, colId)] ?? { runs: [], markOps: [] })));
       } else for (const [slotId, slotDoc] of Object.entries(r.slots)) slots[slotId] = project(slotDoc);
       ensure().inline.push(grid ? { kind: "island", id: r.id, islandType: r.islandType, props: r.props, slots, grid } : { kind: "island", id: r.id, islandType: r.islandType, props: r.props, slots });

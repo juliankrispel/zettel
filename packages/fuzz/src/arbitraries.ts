@@ -63,8 +63,11 @@ export const arbConcurrentPair = (base: Doc): fc.Arbitrary<[Transaction, Transac
 export const arbIslandBase: fc.Arbitrary<Doc> = fc.constant(
   doc(
     island(pid("base", 0), "figure", {}, { body: doc(text(pid("bodybase", 0), "abcd")) }),
-    tableIsland(pid("base", 1), [pid("row", 0)], [pid("col", 0), pid("col", 1)], {
+    // 3 rows x 3 cols so remove/add-after can target a MIDDLE anchor (the id-list divergence
+    // shape the 1x2 base could never reach — see the Slice 5 final review).
+    tableIsland(pid("base", 1), [pid("row", 0), pid("row", 1), pid("row", 2)], [pid("col", 0), pid("col", 1), pid("col", 2)], {
       [cellKey(pid("row", 0), pid("col", 0))]: doc(text(pid("cell", 0), "A")),
+      [cellKey(pid("row", 1), pid("col", 1))]: doc(text(pid("cell", 1), "B")),
     }),
   ),
 );
@@ -179,23 +182,27 @@ export const arbCoincidentInsertTriple = (base: Doc): fc.Arbitrary<[Transaction,
 // (a) both agents add a row/column after the SAME existing anchor; (b) one agent deletes the
 // anchor while the other concurrently inserts after that same (now possibly-dead) anchor.
 export const arbTableStressPair = (_base: Doc): fc.Arbitrary<[Transaction, Transaction]> => {
-  const colAfter = fc.constantFrom(pid("col", 0), pid("col", 1));
+  // Anchor at a MIDDLE element (row:1 / col:1) so the removed anchor has a survivor after it,
+  // and insert ids use agent "zz" (sorts AFTER "row"/"col") so insertOrdered stops right after
+  // the anchor rather than appending — the exact shape that diverged pre-id-list-tombstones.
+  const rowAfter = fc.constantFrom(pid("row", 0), pid("row", 1), pid("row", 2));
+  const colAfter = fc.constantFrom(pid("col", 0), pid("col", 1), pid("col", 2));
   return fc.oneof(
-    fc.constant<[Transaction, Transaction]>([
-      tx({ origin: "a", agent: "a" }, addRow(pid("base", 1), pid("a", 60), pid("row", 0))),
-      tx({ origin: "b", agent: "b" }, addRow(pid("base", 1), pid("b", 60), pid("row", 0))),
+    rowAfter.map((after): [Transaction, Transaction] => [
+      tx({ origin: "a", agent: "a" }, addRow(pid("base", 1), pid("zz", 60), after)),
+      tx({ origin: "b", agent: "b" }, addRow(pid("base", 1), pid("zz", 70), after)),
     ]),
     colAfter.map((after): [Transaction, Transaction] => [
-      tx({ origin: "a", agent: "a" }, addColumn(pid("base", 1), pid("a", 61), after)),
-      tx({ origin: "b", agent: "b" }, addColumn(pid("base", 1), pid("b", 61), after)),
+      tx({ origin: "a", agent: "a" }, addColumn(pid("base", 1), pid("zz", 61), after)),
+      tx({ origin: "b", agent: "b" }, addColumn(pid("base", 1), pid("zz", 71), after)),
     ]),
-    fc.constant<[Transaction, Transaction]>([
-      tx({ origin: "a", agent: "a" }, removeRow(pid("base", 1), pid("row", 0))),
-      tx({ origin: "b", agent: "b" }, addRow(pid("base", 1), pid("b", 62), pid("row", 0))),
+    fc.constant<[Transaction, Transaction]>([ // remove MIDDLE row anchor + concurrent add-after-it
+      tx({ origin: "a", agent: "a" }, removeRow(pid("base", 1), pid("row", 1))),
+      tx({ origin: "b", agent: "b" }, addRow(pid("base", 1), pid("zz", 62), pid("row", 1))),
     ]),
-    colAfter.map((after): [Transaction, Transaction] => [
-      tx({ origin: "a", agent: "a" }, removeColumn(pid("base", 1), after)),
-      tx({ origin: "b", agent: "b" }, addColumn(pid("base", 1), pid("b", 63), after)),
+    fc.constant<[Transaction, Transaction]>([ // remove MIDDLE col anchor + concurrent add-after-it
+      tx({ origin: "a", agent: "a" }, removeColumn(pid("base", 1), pid("col", 1))),
+      tx({ origin: "b", agent: "b" }, addColumn(pid("base", 1), pid("zz", 63), pid("col", 1))),
     ]),
   );
 };
