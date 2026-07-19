@@ -90,3 +90,21 @@ test("a parent cycle does not throw and flattens to root", () => {
   expect(() => project(d)).not.toThrow();
   expect(project(d).children).toHaveLength(2);      // cycle broken -> both at root
 });
+
+test("invalid nesting promotes the block to root", () => {
+  // a heading parented under a paragraph (paragraph is a leaf, cannot contain blocks)
+  const d = doc(
+    marker(pid("a", 0), "paragraph"), text(pid("a", 1), "p"),
+    marker(pid("a", 2), "heading", {}, pid("a", 0)), text(pid("a", 3), "h"),
+  );
+  const root = project(d);
+  expect(root.children).toHaveLength(2);           // heading promoted to root, not nested under paragraph
+  expect(root.children.map((b) => b.blockType)).toEqual(["paragraph", "heading"]);
+});
+
+test("valid nesting is preserved (list-item under list)", () => {
+  const d = doc(marker(pid("a", 0), "list"), marker(pid("a", 1), "list-item", {}, pid("a", 0)), text(pid("a", 2), "x"));
+  const root = project(d);
+  expect(root.children).toHaveLength(1);
+  expect(root.children[0]!.children).toHaveLength(1); // list-item nested under list
+});
