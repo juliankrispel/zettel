@@ -638,3 +638,65 @@ test("sanity: arbOpSpec generates cycle-closing indents over a fixed seed (non-v
   console.log(`arbOpSpec: ${cycleClosingSequences}/${samples.length} sampled sequences close at least one cycle (seed 20260719)`);
   expect(cycleClosingSequences).toBeGreaterThan(0);
 });
+
+// ── Block-forest identity (Task 7's incremental forest assembly) ──────────────
+//
+// `forestRecomputes()` is Task 7's accessor: how many blocks had `resolveParent`
+// invoked on the last `project()` call (0 on the fast path; the predicted-set size
+// on the valve's local-patch path; every block on a full-rebuild fallback). A plain
+// text edit contains no indent/turnInto mark op, so no block's blockType/parent can
+// have changed — the fast path applies and `resolveParent` must not run at all.
+
+test("identity: re-projecting an unchanged doc recomputes 0 forest entries", () => {
+  const p = projector();
+  const d: Doc = makeDoc(alternatingBlocks(10, 30), sumTree);
+  p.project(d);
+  p.project(d); // 0 changes -> 0 corrected parents re-derived
+  expect(p.forestRecomputes()).toBe(0);
+});
+
+test("identity: a plain text edit (no indent/turnInto) recomputes 0 forest entries — fast path, no parent recompute", () => {
+  const p = projector();
+  let d: Doc = makeDoc(alternatingBlocks(65, 30), sumTree); // 65 blocks, many chunks
+  p.project(d);
+  d = applyOp(d, spliceAt(d, 900, 0, [text(pid("ins", 0), "X")])); // pure text insert
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d))); // still correct...
+  expect(p.forestRecomputes()).toBe(0); // ...and the forest layer did ZERO resolveParent work
+});
+
+test("identity: an addMark/removeMark edit (not parent/blockType) recomputes 0 forest entries", () => {
+  const p = projector();
+  let d: Doc = makeDoc(alternatingBlocks(65, 30), sumTree);
+  p.project(d);
+  d = applyOp(d, addMark(d, 10, 400, "bold", pid("m", 0), true));
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+  expect(p.forestRecomputes()).toBe(0); // bold isn't "parent"/"blockType" — no block's corrected parent can move
+});
+
+test("valve: a single non-cycle indent recomputes only the predicted set (target + its direct children), not the whole forest", () => {
+  const p = projector();
+  let d: Doc = makeDoc(alternatingBlocks(65, 30), sumTree); // 65 blocks
+  p.project(d);
+
+  const markerIds = [...d.store.runs()].filter(isLiveMarker).map((r) => r.id);
+  const target = markerIds[0]!, parent = markerIds[1]!;
+  d = applyOp(d, indent(d, target, parent, pid("m", 0)));
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+  // Bounded: the target itself + (at most) its direct children — nowhere near all 65.
+  expect(p.forestRecomputes()).toBeGreaterThan(0);
+  expect(p.forestRecomputes()).toBeLessThan(65);
+});
+
+test("valve: a cycle-forming indent falls back to a full rebuild (forestRecomputes == block count) and still matches fresh project", () => {
+  const p = projector();
+  let d: Doc = makeDoc(alternatingBlocks(12, 30), sumTree);
+  p.project(d);
+
+  const markerIds = [...d.store.runs()].filter(isLiveMarker).map((r) => r.id);
+  const A = markerIds[0]!, B = markerIds[markerIds.length - 1]!;
+  d = applyOp(d, indent(d, A, B, pid("m", 0))); // A -> B
+  p.project(d);
+  d = applyOp(d, indent(d, B, A, pid("m", 1))); // B -> A: closes the cycle
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+  expect(p.forestRecomputes()).toBe(markerIds.length); // fallback recomputed every block, not just the predicted set
+});

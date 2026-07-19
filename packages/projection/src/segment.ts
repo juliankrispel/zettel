@@ -88,17 +88,16 @@ export interface AssembledBlock {
   readonly inline: readonly InlineNode[];
 }
 
-// Parent-correction + forest build over an already-assembled (seam-merged) block
-// list, in document order. Shared by `assembleForest` (below, grouped from a flat
-// SegItem stream) and the block-incremental projector (Task 10, which assembles
-// this list directly from its per-block cache — O(blocks) — instead of re-grouping
-// a flat item stream every call).
-export const buildForest = (blocks: readonly AssembledBlock[]): ProjTree => {
-  const byId = new Map<string, RawBlock>(blocks.map((b) => [key(b.id), { id: b.id, blockType: b.blockType, parent: b.parent }]));
-  const correctedParent = new Map<string, PositionId | undefined>();
-  for (const b of blocks) correctedParent.set(key(b.id), resolveParent({ id: b.id, blockType: b.blockType, parent: b.parent }, byId));
-
-  // Build forest in document order.
+// Build the forest in document order from an ALREADY-CORRECTED parent map (blockId key
+// -> corrected parent, `resolveParent`'s output per block). Split out from `buildForest`
+// (below) so the incremental projector (Task 7, packages/projection/src/projector.ts)
+// can build the output tree from a CACHED corrected-parent map on its fast path — reusing
+// this exact node-construction logic — without paying `buildForest`'s O(blocks)
+// `resolveParent` recompute when nothing that could change a corrected parent happened.
+export const buildForestFromCorrectedParents = (
+  blocks: readonly AssembledBlock[],
+  correctedParent: ReadonlyMap<string, PositionId | undefined>,
+): ProjTree => {
   const nodeOf = new Map<string, BlockNode & { _children: BlockNode[] }>();
   const nodes = blocks.map((b) => { const n = { kind: "block" as const, blockType: b.blockType, id: b.id, inline: b.inline, children: [] as BlockNode[], _children: [] as BlockNode[] }; nodeOf.set(key(b.id), n); return n; });
   const roots: BlockNode[] = [];
@@ -110,6 +109,18 @@ export const buildForest = (blocks: readonly AssembledBlock[]): ProjTree => {
   // freeze _children into children
   const finalize = (n: BlockNode & { _children: BlockNode[] }): BlockNode => ({ kind: "block", blockType: n.blockType, id: n.id, inline: n.inline, children: n._children.map((c) => finalize(c as BlockNode & { _children: BlockNode[] })) });
   return { kind: "root", children: roots.map((n) => finalize(n as BlockNode & { _children: BlockNode[] })) };
+};
+
+// Parent-correction + forest build over an already-assembled (seam-merged) block
+// list, in document order. Shared by `assembleForest` (below, grouped from a flat
+// SegItem stream) and the block-incremental projector (Task 10, which assembles
+// this list directly from its per-block cache — O(blocks) — instead of re-grouping
+// a flat item stream every call).
+export const buildForest = (blocks: readonly AssembledBlock[]): ProjTree => {
+  const byId = new Map<string, RawBlock>(blocks.map((b) => [key(b.id), { id: b.id, blockType: b.blockType, parent: b.parent }]));
+  const correctedParent = new Map<string, PositionId | undefined>();
+  for (const b of blocks) correctedParent.set(key(b.id), resolveParent({ id: b.id, blockType: b.blockType, parent: b.parent }, byId));
+  return buildForestFromCorrectedParents(blocks, correctedParent);
 };
 
 // 2. Group inline items into blocks at marker boundaries (falling back to one
