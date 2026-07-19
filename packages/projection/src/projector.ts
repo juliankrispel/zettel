@@ -26,10 +26,13 @@ const valueKey = (v: unknown): string => JSON.stringify(v) ?? "undefined";
 // just because a chunk shifted position (only its OWN mark coverage matters). Two
 // calls with the same overlapping mark set produce the same fingerprint; any add,
 // remove, or resolved-span change to a mark touching this chunk changes it.
+// `op.type` is included alongside `op.id`: sound only under unique ids (two distinct
+// mark ops never collide), but a cheap defensive addition so a hypothetical id reuse
+// across mark TYPES can't hide a genuine attribute change behind an unchanged tuple.
 const fingerprint = (idx: MarkIndex, chunkLo: number, chunkHi: number): string =>
   idx
     .overlap(chunkLo, chunkHi)
-    .map((m) => `${idKey(m.op.id)}:${m.op.action}:${m.s - chunkLo}-${m.e - chunkLo}:${valueKey(m.op.value)}`)
+    .map((m) => `${idKey(m.op.id)}:${m.op.type}:${m.op.action}:${m.s - chunkLo}-${m.e - chunkLo}:${valueKey(m.op.value)}`)
     .join("|");
 
 const chunkLiveLength = (runs: readonly Run[]): number => runs.reduce((n, r) => n + runLiveLength(r), 0);
@@ -101,6 +104,10 @@ export const projector = (): Projector => {
 
     for (const chunk of doc.store.chunks()) {
       const chunkHi = chunkLo + chunkLiveLength(chunk.runs);
+      // CORRECTNESS, not optimization: recompute the fingerprint for EVERY chunk each pass. A tombstone
+      // collapse can move a mark's effective boundary into a chunk whose version never bumped (see the
+      // projection-differential "tombstone-collapse" regression). Skipping this to save time silently
+      // corrupts attributes on an unedited chunk.
       const fp = fingerprint(idx, chunkLo, chunkHi);
       const cached = cache.get(chunk.id);
       const dirty = !cached || cached.version !== chunk.version || cached.fingerprint !== fp;
