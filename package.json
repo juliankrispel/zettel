@@ -7,6 +7,7 @@
     "test:watch": "vitest",
     "typecheck": "tsc -b",
     "play": "tsx packages/fuzz/src/playground.ts",
+    "bench": "node --expose-gc --max-old-space-size=24576 --import tsx packages/fuzz/src/bench/store-bench.ts",
     "sample:corrections": "tsx packages/fuzz/src/sample-corrections.ts",
     "fuzz:exhaustive": "ZETTEL_EXHAUSTIVE=1 vitest run packages/fuzz/src/exhaustive.test.ts"
   },
