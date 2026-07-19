@@ -1,4 +1,4 @@
-import { indent, tx, pid, type Doc, type PositionId, type Transaction } from "@zettel/model";
+import { indent, tx, pid, liveRowIds, liveColIds, cellKey, type Doc, type IslandRun, type Op, type Path, type PositionId, type Transaction } from "@zettel/model";
 import { resolveParent, type RawBlock } from "./corrections.js";
 import { segment } from "./segment.js";
 
@@ -19,8 +19,44 @@ export const corrections = (doc: Doc): Repair[] => {
       out.push({ reason, markerId: b.id, tx: tx({ origin: "$repair", agent: "$repair" }, indent(doc, b.id, corrected ?? "root", pid("$repair", n++))) });
     }
   }
+  out.push(...islandRepairs(doc));
   return out;
 };
+
+// Recurse into island slot docs: structurally-invalid nesting *inside* a cell/slot must be
+// repaired too, not just the top-level sequence. Each nested repair's op(s) get their `path`
+// prefixed with the slot's address ([islandId, slotId]) so applying the tx routes into the
+// right slot (mirrors applyOp's path-walk in ops.ts).
+const islandRepairs = (doc: Doc): Repair[] => {
+  const out: Repair[] = [];
+  for (const r of doc.store.runs()) {
+    if (r.deleted || r.kind !== "island") continue;
+    for (const { slotId, slotDoc } of liveSlots(r)) {
+      const path: Path = [{ islandId: r.id, slotId }];
+      for (const rep of corrections(slotDoc)) out.push({ ...rep, tx: prefixPath(rep.tx, path) });
+    }
+  }
+  return out;
+};
+
+// Live slot docs for an island run: for `table` islands, only cells at LIVE row/col
+// intersections (tombstoned rows/cols are excluded); for other island types, every slot.
+const liveSlots = (r: IslandRun): { slotId: string; slotDoc: Doc }[] => {
+  if (r.islandType !== "table") return Object.entries(r.slots).map(([slotId, slotDoc]) => ({ slotId, slotDoc }));
+  const rows = liveRowIds(r), cols = liveColIds(r);
+  const out: { slotId: string; slotDoc: Doc }[] = [];
+  for (const rowId of rows) for (const colId of cols) {
+    const slotId = cellKey(rowId, colId);
+    const slotDoc = r.slots[slotId];
+    if (slotDoc) out.push({ slotId, slotDoc });
+  }
+  return out;
+};
+
+const prefixPath = (t: Transaction, path: Path): Transaction => ({
+  ...t,
+  ops: t.ops.map((op): Op => ({ ...op, path: [...path, ...(op.path ?? [])] })),
+});
 
 const cycleOrInvalid = (b: RawBlock, byId: ReadonlyMap<string, RawBlock>): string => {
   // walk parent chain: if it revisits b -> cycle; else invalid-nesting
