@@ -1,4 +1,4 @@
-import { attributesAt, attrsEqual, cellKey, liveRowIds, liveColIds, type Doc, type PositionId } from "@zettel/model";
+import { attributesAt, attrsEqual, cellKey, liveRowIds, liveColIds, arrayStore, type Doc, type PositionId } from "@zettel/model";
 import type { BlockNode, InlineNode, ProjTree, TextNode } from "./tree.js";
 import { resolveParent, type RawBlock } from "./corrections.js";
 
@@ -14,7 +14,7 @@ export const project = (doc: Doc): ProjTree => {
     return raws[raws.length - 1]!;
   };
   let offset = 0;
-  for (const r of doc.runs) {
+  for (const r of doc.store.runs()) {
     if (r.deleted) continue; // tombstone: invisible to projection, contributes no live offset
     if (r.kind === "marker") {
       const attrs = attributesAt(doc, offset);
@@ -30,7 +30,7 @@ export const project = (doc: Doc): ProjTree => {
       let grid: ProjTree[][] | undefined;
       if (r.islandType === "table") {
         const rowIds = liveRowIds(r), colIds = liveColIds(r); // render only live rows/cols (tombstones excluded)
-        grid = rowIds.map((rowId) => colIds.map((colId) => project(r.slots[cellKey(rowId, colId)] ?? { runs: [], markOps: [] })));
+        grid = rowIds.map((rowId) => colIds.map((colId) => project(r.slots[cellKey(rowId, colId)] ?? { store: arrayStore([]), markOps: [] })));
       } else for (const [slotId, slotDoc] of Object.entries(r.slots)) slots[slotId] = project(slotDoc);
       ensure().inline.push(grid ? { kind: "island", id: r.id, islandType: r.islandType, props: r.props, slots, grid } : { kind: "island", id: r.id, islandType: r.islandType, props: r.props, slots });
       offset += 1; continue;

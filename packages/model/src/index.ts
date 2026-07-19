@@ -2,6 +2,8 @@ export * from "./ids.js";
 export * from "./attrs.js";
 export * from "./props.js";
 export * from "./runs.js";
+export * from "./store.js";
+export * from "./array-store.js";
 export * from "./doc.js";
 export * from "./islands.js";
 export * from "./fixtures.js";

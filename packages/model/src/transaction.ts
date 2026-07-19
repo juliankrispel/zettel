@@ -68,7 +68,7 @@ const idsOf = (runs: readonly Run[]): PositionId[] => {
 
 const sliceOnePosition = (doc: Doc, offset: number): Run => {
   let acc = 0;
-  for (const r of doc.runs) {
+  for (const r of doc.store.runs()) {
     const len = runLength(r);
     if (offset < acc + len) {
       if (r.kind !== "text") return r;

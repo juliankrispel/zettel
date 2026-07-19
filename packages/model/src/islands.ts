@@ -1,6 +1,7 @@
 import { pidCompare, pidEquals, type PositionId } from "./ids.js";
 import type { SlotId } from "./props.js";
 import type { Doc } from "./doc.js";
+import { arrayStore } from "./array-store.js";
 import type { IslandRun } from "./runs.js";
 import type { IslandChange } from "./ops.js"; // type-only cycle islands<->ops
 
@@ -10,7 +11,11 @@ export interface IslandStep {
 }
 export type Path = readonly IslandStep[];
 
-const EMPTY_DOC: Doc = { runs: [], markOps: [] };
+// Deferred (not a top-level constant): islands.ts <-> array-store.ts <-> ops.ts form an
+// import cycle (type-only mostly, but array-store.ts is a value import here), so calling
+// arrayStore() eagerly at module-eval time risks a TDZ depending on load order. Building
+// the empty Doc lazily, inside a function body, keeps the call safely deferred.
+const emptyDoc = (): Doc => ({ store: arrayStore([]), markOps: [] });
 const pk = (p: PositionId) => `${p.agent}:${p.counter}`;
 export const cellKey = (rowId: PositionId, colId: PositionId): SlotId => `${pk(rowId)}|${pk(colId)}`;
 
@@ -49,7 +54,7 @@ export const tableIsland = (
 });
 
 export const cellAt = (island: IslandRun, rowId: PositionId, colId: PositionId): Doc =>
-  island.slots[cellKey(rowId, colId)] ?? EMPTY_DOC;
+  island.slots[cellKey(rowId, colId)] ?? emptyDoc();
 
 // Reachable (live) cells = live rows × live cols; tombstoned rows/cols are excluded.
 export const tableCells = (

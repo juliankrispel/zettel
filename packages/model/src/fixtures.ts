@@ -1,6 +1,7 @@
 import type { PositionId } from "./ids.js";
 import { EMPTY_ATTRS, type Attrs } from "./attrs.js";
 import type { Doc } from "./doc.js";
+import { arrayStore } from "./array-store.js";
 import type { MarkerRun, Run, TextRun, IslandRun, InlineObjectRun } from "./runs.js";
 import type { Props, SlotId } from "./props.js";
 
@@ -16,4 +17,4 @@ export const island = (id: PositionId, islandType: string, props: Props = EMPTY_
 export const inlineObject = (id: PositionId, objectType: string, props: Props = EMPTY_ATTRS): InlineObjectRun =>
   ({ kind: "inline-object", id, objectType, props });
 
-export const doc = (...runs: Run[]): Doc => ({ runs, markOps: [] });
+export const doc = (...runs: Run[]): Doc => ({ store: arrayStore(runs), markOps: [] });

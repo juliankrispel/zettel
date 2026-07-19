@@ -1,5 +1,6 @@
 import { pid, pidEquals, type PositionId } from "./ids.js";
 import { positionIdAt, type Doc } from "./doc.js";
+import { arrayStore } from "./array-store.js";
 import { runLength, type Run, type IslandRun } from "./runs.js";
 import type { MarkOp } from "./marks.js";
 import type { Path, TableChange } from "./islands.js";
@@ -34,31 +35,30 @@ export const applyOp = (doc: Doc, op: Op): Doc => {
   const path = op.path ?? [];
   if (path.length > 0) {
     const [step, ...rest] = path;
-    const idx = doc.runs.findIndex((r) => r.kind === "island" && pidEquals(r.id, step!.islandId));
+    const runs = [...doc.store.runs()];
+    const idx = runs.findIndex((r) => r.kind === "island" && pidEquals(r.id, step!.islandId));
     if (idx < 0) return doc; // island deleted -> drop
-    const isl = doc.runs[idx] as IslandRun;
-    const slot = isl.slots[step!.slotId] ?? { runs: [], markOps: [] };
+    const isl = runs[idx] as IslandRun;
+    const slot = isl.slots[step!.slotId] ?? { store: arrayStore([]), markOps: [] };
     const newSlot = applyOp(slot, { ...op, path: rest });
-    const runs = doc.runs.slice();
     runs[idx] = { ...isl, slots: { ...isl.slots, [step!.slotId]: newSlot } };
-    return { ...doc, runs };
+    return { store: arrayStore(runs), markOps: doc.markOps };
   }
 
   if (op.op === "mark") return { ...doc, markOps: [...doc.markOps, op.markOp] };
 
   if (op.op === "island") {
-    const idx = doc.runs.findIndex((r) => r.kind === "island" && pidEquals(r.id, op.islandId));
+    const runs = [...doc.store.runs()];
+    const idx = runs.findIndex((r) => r.kind === "island" && pidEquals(r.id, op.islandId));
     if (idx < 0) return doc;
-    const runs = doc.runs.slice();
-    runs[idx] = applyTableChange(doc.runs[idx] as IslandRun, op.change);
-    return { ...doc, runs };
+    runs[idx] = applyTableChange(runs[idx] as IslandRun, op.change);
+    return { store: arrayStore(runs), markOps: doc.markOps };
   }
 
   // Mark deleted positions dead (retain as tombstones) instead of filtering them
   // out, then insert content — see spliceRuns for the full rationale.
   const insert = op.insert;
-  const runs = spliceRuns(doc.runs, op.deleteIds, insert?.after ?? "doc-start", insert?.content ?? []);
-  return { runs, markOps: doc.markOps };
+  return { store: doc.store.applySplice(op.deleteIds, insert?.after ?? "doc-start", insert?.content ?? []), markOps: doc.markOps };
 };
 
 // Expand runs to a flat position list (FULL space), mark `deleteIds` dead as
