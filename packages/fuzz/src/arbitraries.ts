@@ -159,3 +159,43 @@ const arbCrossEdit = (base: Doc, agent: string): fc.Arbitrary<Transaction> => {
 
 export const arbCrossPair = (base: Doc): fc.Arbitrary<[Transaction, Transaction]> =>
   fc.tuple(arbCrossEdit(base, "s"), arbCrossEdit(base, "t"));
+
+// Three agents each insert a distinct multi-char block at the SAME offset. Convergence alone
+// only asserts all three orders agree; this is the shape that lets them agree on interleaved
+// garbage ("HWeolrllod") — nonInterleaving in properties.ts asserts each block stays contiguous.
+export const arbCoincidentInsertTriple = (base: Doc): fc.Arbitrary<[Transaction, Transaction, Transaction]> => {
+  const n = positionCount(base);
+  return fc.record({ at: fc.integer({ min: 0, max: n }) }).map(({ at }) => {
+    const off = Math.min(at, n);
+    return [
+      tx({ origin: "a", agent: "a" }, spliceAt(base, off, 0, [text(pid("a", 0), "AAA")])),
+      tx({ origin: "b", agent: "b" }, spliceAt(base, off, 0, [text(pid("b", 0), "BBB")])),
+      tx({ origin: "c", agent: "c" }, spliceAt(base, off, 0, [text(pid("c", 0), "CCC")])),
+    ];
+  });
+};
+
+// Forces the two id-list structural-concurrency shapes at highest divergence risk (ADR 006):
+// (a) both agents add a row/column after the SAME existing anchor; (b) one agent deletes the
+// anchor while the other concurrently inserts after that same (now possibly-dead) anchor.
+export const arbTableStressPair = (_base: Doc): fc.Arbitrary<[Transaction, Transaction]> => {
+  const colAfter = fc.constantFrom(pid("col", 0), pid("col", 1));
+  return fc.oneof(
+    fc.constant<[Transaction, Transaction]>([
+      tx({ origin: "a", agent: "a" }, addRow(pid("base", 1), pid("a", 60), pid("row", 0))),
+      tx({ origin: "b", agent: "b" }, addRow(pid("base", 1), pid("b", 60), pid("row", 0))),
+    ]),
+    colAfter.map((after): [Transaction, Transaction] => [
+      tx({ origin: "a", agent: "a" }, addColumn(pid("base", 1), pid("a", 61), after)),
+      tx({ origin: "b", agent: "b" }, addColumn(pid("base", 1), pid("b", 61), after)),
+    ]),
+    fc.constant<[Transaction, Transaction]>([
+      tx({ origin: "a", agent: "a" }, removeRow(pid("base", 1), pid("row", 0))),
+      tx({ origin: "b", agent: "b" }, addRow(pid("base", 1), pid("b", 62), pid("row", 0))),
+    ]),
+    colAfter.map((after): [Transaction, Transaction] => [
+      tx({ origin: "a", agent: "a" }, removeColumn(pid("base", 1), after)),
+      tx({ origin: "b", agent: "b" }, addColumn(pid("base", 1), pid("b", 63), after)),
+    ]),
+  );
+};

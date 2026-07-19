@@ -8,6 +8,39 @@ export const convergence = (base: Doc, t1: Transaction, t2: Transaction): void =
     throw new Error(`divergence:\n  L=${JSON.stringify(materialize(left))}\n  R=${JSON.stringify(materialize(right))}`);
 };
 
+// Applies transactions in the given order, rebasing each one over every already-applied
+// (and already-rebased) predecessor in turn — the standard sequential-OT composition:
+// rt_i = rebase(rebase(...rebase(t_i, rt_1), rt_2)..., rt_{i-1}); acc = apply(acc, rt_i).
+const applyInOrder = (base: Doc, order: Transaction[]): Doc => {
+  let acc = base;
+  const appliedRebased: Transaction[] = [];
+  for (const t of order) {
+    let rt = t;
+    for (const prev of appliedRebased) rt = rebase(rt, prev);
+    acc = apply(acc, rt);
+    appliedRebased.push(rt);
+  }
+  return acc;
+};
+
+// Fugue's "maximal non-interleaving": convergence alone only asserts every application order
+// AGREES; it does not assert they agree on something SENSIBLE. Two-or-more agents concurrently
+// inserting distinct multi-char blocks at the SAME anchor could converge to shredded garbage
+// ("HWeolrllod") while still satisfying convergence. This asserts each agent's block survives
+// as a contiguous substring, in multiple interleaving orders, and that those orders converge.
+export const nonInterleaving = (base: Doc, t1: Transaction, t2: Transaction, t3: Transaction): void => {
+  const applyAll = (order: Transaction[]): string => materialize(applyInOrder(base, order));
+  const orders = [[t1, t2, t3], [t3, t2, t1], [t2, t3, t1]];
+  const results = orders.map(applyAll);
+  for (const s of results) {
+    for (const block of ["AAA", "BBB", "CCC"])
+      if (!s.includes(block)) throw new Error(`interleaved: ${JSON.stringify(s)} shreds ${block}`);
+  }
+  const [first, ...rest] = results;
+  for (const s of rest)
+    if (s !== first) throw new Error(`order divergence:\n  ${results.map((r) => JSON.stringify(r)).join("\n  ")}`);
+};
+
 // Attrs are an unordered set of key/value pairs (attributesAt builds the output object by
 // iterating a Map whose insertion order is an incidental artifact of merge order, not part
 // of the contract), so compare with a key-sorted stringify rather than plain JSON.stringify
