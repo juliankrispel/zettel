@@ -6,7 +6,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc -b",
-    "play": "tsx packages/fuzz/src/playground.ts"
+    "play": "tsx packages/fuzz/src/playground.ts",
+    "fuzz:exhaustive": "ZETTEL_EXHAUSTIVE=1 vitest run packages/fuzz/src/exhaustive.test.ts"
   },
   "devDependencies": {
     "@types/node": "26.1.1",
