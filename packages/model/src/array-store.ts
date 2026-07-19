@@ -1,0 +1,91 @@
+import { pid, pidEquals, type PositionId } from "./ids.js";
+import { runLength, liveLength as runLiveLength, type Run, type TextRun } from "./runs.js";
+import { spliceRuns } from "./ops.js";
+import type { RunStore, Chunk } from "./store.js";
+
+// Helper: return {found, within} for a position id within a run (scans FULL space)
+const runContains = (r: Run, id: PositionId): { found: boolean; within?: number } => {
+  if (r.kind === "text") {
+    const t = r as TextRun;
+    if (t.startId.agent === id.agent) {
+      const within = id.counter - t.startId.counter;
+      if (within >= 0 && within < t.text.length) return { found: true, within };
+    }
+    return { found: false };
+  }
+  // Atom run (marker, island, inline-object)
+  if (pidEquals(r.id, id)) return { found: true, within: 0 };
+  return { found: false };
+};
+
+// Helper: extract the id for a position within a run (text: pid at offset, atom: the run's id)
+const atomOrTextIdAt = (r: Run, i: number): PositionId => {
+  if (r.kind === "text") {
+    const t = r as TextRun;
+    return pid(t.startId.agent, t.startId.counter + i);
+  }
+  return r.id;
+};
+
+// LIVE space: walk live positions, return id at live offset
+const positionIdAt = (runs: readonly Run[], offset: number): PositionId => {
+  let acc = 0;
+  for (const r of runs) {
+    if (r.deleted) continue; // dead runs contribute no live positions
+    const len = runLength(r);
+    if (offset < acc + len) return atomOrTextIdAt(r, offset - acc);
+    acc += len;
+  }
+  throw new RangeError(`offset ${offset} out of range (live count ${acc})`);
+};
+
+// LIVE space for live ids, collapse-point for dead ids: scans FULL space, returns LIVE offset
+const offsetOf = (runs: readonly Run[], id: PositionId): number | null => {
+  let acc = 0;
+  for (const r of runs) {
+    const here = runContains(r, id); // does this run cover `id`? (agent+counter range for text, id equality for atoms)
+    if (here.found) {
+      if (r.deleted) return acc; // collapse point: live count before the dead id
+      return r.kind === "text" ? acc + (here.within ?? 0) : acc; // live position's own offset
+    }
+    acc += runLiveLength(r);
+  }
+  return null;
+};
+
+// FULL space: check if id is in a deleted run
+const isDeleted = (runs: readonly Run[], id: PositionId): boolean => {
+  for (const r of runs) if (runContains(r, id).found) return r.deleted === true;
+  return false;
+};
+
+// LIVE space: nearest preceding marker id for a live offset (O(n) scan, skips dead runs).
+// A marker AT `offset` itself doesn't count as preceding it — only markers strictly before.
+const blockAt = (runs: readonly Run[], offset: number): PositionId | null => {
+  let acc = 0;
+  let last: PositionId | null = null;
+  for (const r of runs) {
+    if (r.deleted) continue;
+    if (acc >= offset) break;
+    if (r.kind === "marker") last = r.id;
+    acc += runLength(r);
+  }
+  return last;
+};
+
+// The reference RunStore backend: wraps a flat readonly Run[]. Not a class (project rule) —
+// a frozen closure object. One chunk ("root"), version bumped on each applySplice.
+export const arrayStore = (runs: readonly Run[], version = 0): RunStore => {
+  const store: RunStore = {
+    liveLength: () => runs.reduce((n, r) => n + runLiveLength(r), 0),
+    fullLength: () => runs.reduce((n, r) => n + runLength(r), 0),
+    chunks: function* () { yield { id: "root", version, runs } satisfies Chunk; },
+    runs: () => runs,
+    positionIdAt: (o) => positionIdAt(runs, o),
+    offsetOf: (id) => offsetOf(runs, id),
+    isDeleted: (id) => isDeleted(runs, id),
+    blockAt: (o) => blockAt(runs, o),
+    applySplice: (deleteIds, after, content) => arrayStore(spliceRuns(runs, deleteIds, after, content), version + 1),
+  };
+  return Object.freeze(store);
+};
