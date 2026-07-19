@@ -63,8 +63,11 @@ export const arbConcurrentPair = (base: Doc): fc.Arbitrary<[Transaction, Transac
 export const arbIslandBase: fc.Arbitrary<Doc> = fc.constant(
   doc(
     island(pid("base", 0), "figure", {}, { body: doc(text(pid("bodybase", 0), "abcd")) }),
-    tableIsland(pid("base", 1), [pid("row", 0)], [pid("col", 0), pid("col", 1)], {
+    // 3 rows x 3 cols so remove/add-after can target a MIDDLE anchor (the id-list divergence
+    // shape the 1x2 base could never reach — see the Slice 5 final review).
+    tableIsland(pid("base", 1), [pid("row", 0), pid("row", 1), pid("row", 2)], [pid("col", 0), pid("col", 1), pid("col", 2)], {
       [cellKey(pid("row", 0), pid("col", 0))]: doc(text(pid("cell", 0), "A")),
+      [cellKey(pid("row", 1), pid("col", 1))]: doc(text(pid("cell", 1), "B")),
     }),
   ),
 );
@@ -135,3 +138,79 @@ const arbBlockEdit = (agent: string, base: Doc): fc.Arbitrary<Transaction> => {
 
 export const arbMarkerPair = (base: Doc): fc.Arbitrary<[Transaction, Transaction]> =>
   fc.tuple(arbBlockEdit("a", base), arbBlockEdit("b", base));
+
+// A base built by interleaving inserts from >=3 agents so positions from different
+// agents are adjacent in document order (the cross-agent re-anchor risk surface).
+export const arbMultiAgentBase: fc.Arbitrary<Doc> = fc.array(
+  fc.record({ agent: fc.constantFrom("p", "q", "r"), ch: fc.stringMatching(/^[a-z]$/) }),
+  { minLength: 1, maxLength: 8 },
+).map((cells) => {
+  const runs = cells.filter((c) => c.ch).map((c, i) => text(pid(c.agent, i), c.ch));
+  return doc(...runs);
+});
+
+// Deletion-heavy edit: delete a range and/or insert after an arbitrary existing position.
+const arbCrossEdit = (base: Doc, agent: string): fc.Arbitrary<Transaction> => {
+  const n = positionCount(base);
+  return fc.record({ at: fc.integer({ min: 0, max: n }), del: fc.integer({ min: 0, max: Math.min(4, n) }), ins: fc.stringMatching(/^[A-Z]{0,2}$/) })
+    .map(({ at, del, ins }) => {
+      const off = Math.min(at, n), delCount = Math.min(del, n - off);
+      const content = ins.length ? [text(pid(agent, 0), ins)] : undefined;
+      return tx({ origin: agent, agent }, spliceAt(base, off, delCount, content));
+    });
+};
+
+export const arbCrossPair = (base: Doc): fc.Arbitrary<[Transaction, Transaction]> =>
+  fc.tuple(arbCrossEdit(base, "s"), arbCrossEdit(base, "t"));
+
+// Three agents each insert a distinct multi-char block at the SAME offset. Convergence alone
+// only asserts all three orders agree; this is the shape that lets them agree on interleaved
+// garbage ("HWeolrllod") — nonInterleaving in properties.ts asserts each block stays contiguous.
+export const arbCoincidentInsertTriple = (base: Doc): fc.Arbitrary<[Transaction, Transaction, Transaction]> => {
+  const n = positionCount(base);
+  return fc.record({ at: fc.integer({ min: 0, max: n }) }).map(({ at }) => {
+    const off = Math.min(at, n);
+    return [
+      tx({ origin: "a", agent: "a" }, spliceAt(base, off, 0, [text(pid("a", 0), "AAA")])),
+      tx({ origin: "b", agent: "b" }, spliceAt(base, off, 0, [text(pid("b", 0), "BBB")])),
+      tx({ origin: "c", agent: "c" }, spliceAt(base, off, 0, [text(pid("c", 0), "CCC")])),
+    ];
+  });
+};
+
+// Forces the two id-list structural-concurrency shapes at highest divergence risk (ADR 006):
+// (a) both agents add a row/column after the SAME existing anchor; (b) one agent deletes the
+// anchor while the other concurrently inserts after that same (now possibly-dead) anchor.
+export const arbTableStressPair = (_base: Doc): fc.Arbitrary<[Transaction, Transaction]> => {
+  // Anchor at a MIDDLE element (row:1 / col:1) so the removed anchor has a survivor after it,
+  // and insert ids use agent "zz" (sorts AFTER "row"/"col") so insertOrdered stops right after
+  // the anchor rather than appending — the exact shape that diverged pre-id-list-tombstones.
+  const rowAfter = fc.constantFrom(pid("row", 0), pid("row", 1), pid("row", 2));
+  const colAfter = fc.constantFrom(pid("col", 0), pid("col", 1), pid("col", 2));
+  return fc.oneof(
+    rowAfter.map((after): [Transaction, Transaction] => [
+      tx({ origin: "a", agent: "a" }, addRow(pid("base", 1), pid("zz", 60), after)),
+      tx({ origin: "b", agent: "b" }, addRow(pid("base", 1), pid("zz", 70), after)),
+    ]),
+    colAfter.map((after): [Transaction, Transaction] => [
+      tx({ origin: "a", agent: "a" }, addColumn(pid("base", 1), pid("zz", 61), after)),
+      tx({ origin: "b", agent: "b" }, addColumn(pid("base", 1), pid("zz", 71), after)),
+    ]),
+    fc.constant<[Transaction, Transaction]>([ // remove MIDDLE row anchor + concurrent add-after-it
+      tx({ origin: "a", agent: "a" }, removeRow(pid("base", 1), pid("row", 1))),
+      tx({ origin: "b", agent: "b" }, addRow(pid("base", 1), pid("zz", 62), pid("row", 1))),
+    ]),
+    fc.constant<[Transaction, Transaction]>([ // remove MIDDLE col anchor + concurrent add-after-it
+      tx({ origin: "a", agent: "a" }, removeColumn(pid("base", 1), pid("col", 1))),
+      tx({ origin: "b", agent: "b" }, addColumn(pid("base", 1), pid("zz", 63), pid("col", 1))),
+    ]),
+    fc.constant<[Transaction, Transaction]>([ // two agents remove DIFFERENT rows -> dead-set order must converge
+      tx({ origin: "a", agent: "a" }, removeRow(pid("base", 1), pid("row", 0))),
+      tx({ origin: "b", agent: "b" }, removeRow(pid("base", 1), pid("row", 2))),
+    ]),
+    fc.constant<[Transaction, Transaction]>([ // two agents remove DIFFERENT columns
+      tx({ origin: "a", agent: "a" }, removeColumn(pid("base", 1), pid("col", 0))),
+      tx({ origin: "b", agent: "b" }, removeColumn(pid("base", 1), pid("col", 2))),
+    ]),
+  );
+};

@@ -9,6 +9,7 @@ export const corrections = (doc: Doc): Repair[] => {
   const raws: RawBlock[] = [];
   let offset = 0;
   for (const r of doc.runs) {
+    if (r.deleted) continue; // tombstone: no live block, no live-offset advance (ADR 006 live-space, mirrors project.ts)
     if (r.kind === "marker") {
       const a = attributesAt(doc, offset);
       const blockType = typeof a["blockType"] === "string" ? (a["blockType"] as string) : r.markerType;

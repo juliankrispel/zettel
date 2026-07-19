@@ -1,7 +1,13 @@
 import { test } from "vitest";
 import fc from "fast-check";
-import { arbBaseDoc, arbConcurrentPair, arbIslandBase, arbIslandPair, arbMarkerBase, arbMarkerPair } from "./arbitraries.js";
-import { convergence, markConvergence, anchorStability, projectionTotality, invariants, nestedConvergence, tableConvergence, islandTotality, projectionTotalityRich, correctionDeterminism } from "./properties.js";
+import {
+  arbBaseDoc, arbConcurrentPair, arbIslandBase, arbIslandPair, arbMarkerBase, arbMarkerPair,
+  arbMultiAgentBase, arbCrossPair, arbCoincidentInsertTriple, arbTableStressPair,
+} from "./arbitraries.js";
+import {
+  convergence, markConvergence, anchorStability, projectionTotality, invariants, nestedConvergence,
+  tableConvergence, islandTotality, projectionTotalityRich, correctionDeterminism, nonInterleaving,
+} from "./properties.js";
 
 test("M0 properties hold over concurrent splice pairs", () => {
   fc.assert(
@@ -41,6 +47,50 @@ test("marker/correction properties hold over concurrent block-property edits", (
         projectionTotalityRich(base, t1, t2);
         correctionDeterminism(base, t1, t2);
       },
+    ),
+    { numRuns: 2000 },
+  );
+});
+
+// Slice 5 Task 5: broadened cross-agent fuzz at scale. Tombstones (Task 3) make the "BA"
+// cross-agent re-anchor divergence converge — this verifies that holds over a much larger
+// sample of multi-agent, deletion-heavy interleavings, not just the one regression case.
+test("cross-agent convergence holds over multi-agent deletion-heavy pairs", () => {
+  fc.assert(
+    fc.property(
+      arbMultiAgentBase.chain((base) => arbCrossPair(base).map((pair) => ({ base, pair }))),
+      ({ base, pair: [t1, t2] }) => {
+        convergence(base, t1, t2);
+        anchorStability(base, t1, t2);
+      },
+    ),
+    { numRuns: 2000 },
+  );
+});
+
+// Convergence alone only asserts application orders AGREE; it says nothing about whether they
+// agree on something SENSIBLE. This forces three agents to insert distinct multi-char blocks at
+// the exact same anchor and asserts each block lands as a contiguous, unshredded substring
+// (Fugue's "maximal non-interleaving") across multiple interleaving orders.
+test("coincident multi-char inserts stay contiguous (non-interleaving), three-way", () => {
+  fc.assert(
+    fc.property(
+      arbBaseDoc.chain((base) => arbCoincidentInsertTriple(base).map((triple) => ({ base, triple }))),
+      ({ base, triple: [t1, t2, t3] }) => nonInterleaving(base, t1, t2, t3),
+    ),
+    { numRuns: 2000 },
+  );
+});
+
+// islands.ts's insertOrdered/removeId still filter row/col id-lists with no tombstone (ADR 006
+// flags this as a divergence risk). This forces the two highest-risk shapes — concurrent
+// same-anchor addRow/addColumn, and concurrent remove-row/insert-after-that-row — and checks
+// the id-list still converges cross-agent at scale.
+test("table row/column id-list converges under concurrent same-anchor structural edits", () => {
+  fc.assert(
+    fc.property(
+      arbIslandBase.chain((base) => arbTableStressPair(base).map((pair) => ({ base, pair }))),
+      ({ base, pair: [t1, t2] }) => tableConvergence(base, t1, t2),
     ),
     { numRuns: 2000 },
   );
