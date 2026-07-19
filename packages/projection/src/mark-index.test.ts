@@ -4,7 +4,7 @@ import {
   pid, text, marker, doc, addMark, removeMark, tx, apply, attributesAt, positionCount,
   arrayStore, sumTree, spliceAt, applyOp, type Doc, type Run, type Op, type RunStore,
 } from "@zettel/model";
-import { buildMarkIndex, createIncrementalMarkIndex, createPositionIndexedMarkIndex } from "./mark-index.js";
+import { buildMarkIndex, createPositionIndexedMarkIndex } from "./mark-index.js";
 
 test("mark index attrsAt == attributesAt at every offset (overlapping marks)", () => {
   let d = doc(text(pid("b", 0), "abcdef"));
@@ -151,28 +151,6 @@ test("property: attrsAt(o) deep-equals attributesAt(d,o) for all offsets over ra
   );
 });
 
-// --- property: the INCREMENTAL mark index (Task 9), driven directly through a
-// random sequence of splices (insert/delete) + mark add/remove applied to a real
-// doc, stays == attributesAt(currentDoc, o) at every offset after EACH step. This
-// is the direct oracle for `createIncrementalMarkIndex`'s `sync` — separate from
-// (and a precondition for) the projector's own differential gate, since it
-// exercises the index in isolation with no projector/chunk-rebuild machinery in
-// the way. ---
-
-// Mirrors projector.ts's own per-chunk lo/version bookkeeping just enough to
-// derive the SAME `splicedFrom` conservative lower bound the projector derives —
-// the incremental index takes that as an input, so this test drives it exactly
-// the way its one real caller does, rather than inventing a different contract.
-const chunkLoVersions = (d: Doc): { id: string; version: number; lo: number }[] => {
-  let lo = 0;
-  const out: { id: string; version: number; lo: number }[] = [];
-  for (const c of d.store.chunks()) {
-    out.push({ id: c.id, version: c.version, lo });
-    lo += [...c.runs].reduce((n, r) => n + (r.deleted ? 0 : r.kind === "text" ? r.text.length : 1), 0);
-  }
-  return out;
-};
-
 type IncOpSpec =
   | { readonly kind: "insert"; readonly at: number; readonly ch: string }
   | { readonly kind: "delete"; readonly at: number; readonly len: number }
@@ -221,59 +199,8 @@ const arbIncBaseRuns: fc.Arbitrary<Run[]> = fc
     return runs;
   });
 
-// Drives the incremental index through `specs`, one op + one `sync` per step,
-// asserting attrsAt == attributesAt at every offset after each step. `storeFactory`
-// lets the same op sequence exercise both the coarsest possible chunking
-// (arrayStore: always exactly one chunk, `splicedFrom` is always 0) and
-// SumTree's finer per-leaf chunking (`splicedFrom` can be > 0), since the two
-// backends give the incremental index very different `splicedFrom` inputs for
-// the same edits.
-const runIncSequence = (storeFactory: (runs: readonly Run[]) => RunStore, base: readonly Run[], specs: readonly IncOpSpec[]): void => {
-  let d: Doc = { store: storeFactory(base), markOps: [] };
-  const idx = createIncrementalMarkIndex(d);
-  let prevMarkOpCount = 0;
-  let prevChunks = chunkLoVersions(d);
-
-  specs.forEach((spec, i) => {
-    const op = incSpecToOp(d, spec, i);
-    if (op === null) return;
-    d = applyOp(d, op);
-
-    const chunks = chunkLoVersions(d);
-    const prevById = new Map(prevChunks.map((c) => [c.id, c.version]));
-    let splicedFrom: number | null = null;
-    for (const c of chunks) {
-      const prevVersion = prevById.get(c.id);
-      if (prevVersion === undefined || prevVersion !== c.version) { splicedFrom = c.lo; break; }
-    }
-    const newOps = d.markOps.slice(prevMarkOpCount);
-    idx.sync(d, { newOps, splicedFrom });
-
-    for (let o = 0; o < positionCount(d); o++) expect(idx.attrsAt(o)).toEqual(attributesAt(d, o));
-
-    prevMarkOpCount = d.markOps.length;
-    prevChunks = chunks;
-  });
-};
-
-test("property: incremental mark index attrsAt == attributesAt after every splice/mark step (arrayStore)", () => {
-  fc.assert(
-    fc.property(arbIncBaseRuns, fc.array(arbIncOpSpec, { minLength: 0, maxLength: 25 }), (base, specs) =>
-      runIncSequence(arrayStore, base, specs)),
-    { numRuns: 300 },
-  );
-});
-
-test("property: incremental mark index attrsAt == attributesAt after every splice/mark step (sumTree, multi-chunk)", () => {
-  fc.assert(
-    fc.property(arbIncBaseRuns, fc.array(arbIncOpSpec, { minLength: 0, maxLength: 25 }), (base, specs) =>
-      runIncSequence(sumTree, base, specs)),
-    { numRuns: 300 },
-  );
-});
-
 // --- property (Task 8 gate): the POSITION-INDEXED structure, driven through
-// the SAME random splice/mark sequences as the incremental index above, stays
+// the SAME random splice/mark sequences the shared arbitraries generate, stays
 // attrsAt == attributesAt(currentDoc, o) at every offset after EACH step —
 // INCLUDING steps that delete/tombstone a mark's startId or endId (deletes are
 // a normal part of `incSpecToOp`'s splice branch; no `splicedFrom`/re-resolve
