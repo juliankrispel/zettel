@@ -199,6 +199,24 @@ test("hard-shape: insert-causing-split genuinely forces a split (deterministic n
   expect(chunkLiveBounds(d.store).length).toBeGreaterThan(1); // genuinely split
 });
 
+// COMBINED shape (whole-branch review recommendation): a single splice that BOTH
+// deletes across ≥2 leaves AND inserts overflow-causing content — exercising
+// tryFastRangeDelete's buildLeafReplacement split branch (range delete + content-leaf
+// split in one op). The random corpus hits this stochastically; this is a deterministic
+// regression pinning it, bit-identical to the arrayStore oracle.
+test("hard-shape: COMBINED range-delete-across-leaves + overflow-causing insert in one splice (bit-identical)", () => {
+  const base = [text(pid("base", 0), "x".repeat(256))]; // 256/LEAF_TARGET(64) => 4 leaves
+  const bounds = chunkLiveBounds(sumTree(base));
+  expect(bounds.length).toBeGreaterThanOrEqual(3); // genuinely multi-leaf (non-vacuity)
+  // delete [50,150) spans leaf0→leaf1→into leaf2 (≥2 boundaries); insert 80 chars (>64) at 50 overflows → split
+  differential(arrayStore, sumTree, base, [{ at: 50, del: 100, insText: "Z".repeat(80) }]);
+  // and the delete-into-tombstones variant on an already-tombstoned doc (delete then combined)
+  differential(arrayStore, sumTree, base, [
+    { at: 200, del: 30, insText: "" },                 // tombstone a later range first
+    { at: 40, del: 90, insText: "W".repeat(75) },       // then a combined range-delete + overflow split
+  ]);
+});
+
 // Task 3's Low finding, closed: a single insert whose content alone is >128
 // atoms (well past 2×LEAF_TARGET) forces splitBalanced's 3+-piece branch, which
 // the earlier insert-causing-split property (100 chars, 2-piece regime) never
