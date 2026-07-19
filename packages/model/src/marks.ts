@@ -3,6 +3,7 @@ import type { Anchor } from "./anchor.js";
 import { pidCompare } from "./ids.js";
 import { EMPTY_ATTRS, type Attrs } from "./attrs.js";
 import { anchorAt, resolveAnchor, type Bias } from "./anchor.js";
+import { offsetOf } from "./doc.js";
 import type { Doc } from "./doc.js";
 import type { MarkChange } from "./ops.js";
 import type { Path } from "./islands.js";
@@ -37,6 +38,8 @@ export interface MarkTypeConfig { readonly startBias: Bias; readonly endBias: Bi
 export const DEFAULT_MARK_CONFIG: MarkTypeConfig = { startBias: "after", endBias: "before" };
 export const markConfig: Readonly<Record<string, MarkTypeConfig>> = {
   link: { startBias: "before", endBias: "after" }, // non-expanding
+  blockType: { startBias: "before", endBias: "after" },
+  parent: { startBias: "before", endBias: "after" },
 };
 export const configFor = (type: string): MarkTypeConfig => markConfig[type] ?? DEFAULT_MARK_CONFIG;
 
@@ -60,4 +63,28 @@ export const removeMark = (
   const markOp: MarkOp = { id, type, action: "remove", start: anchorAt(doc, from, c.startBias), end: anchorAt(doc, to, c.endBias) };
   const base = { op: "mark" as const, markOp };
   return path && path.length ? { ...base, path } : base;
+};
+
+export const blockTypeAt = (doc: Doc, markerOffset: number): string | undefined => {
+  const v = attributesAt(doc, markerOffset)["blockType"];
+  return typeof v === "string" ? v : undefined;
+};
+
+export const parentAt = (doc: Doc, markerOffset: number): PositionId | "root" | undefined => {
+  const v = attributesAt(doc, markerOffset)["parent"];
+  if (v === "root") return "root";
+  if (v && typeof v === "object" && "agent" in (v as object)) return v as PositionId;
+  return undefined;
+};
+
+export const turnInto = (doc: Doc, markerId: PositionId, blockType: string, id: MarkOpId, path?: Path): MarkChange => {
+  const off = offsetOf(doc, markerId);
+  if (off === null) throw new RangeError("turnInto: marker not found");
+  return addMark(doc, off, off + 1, "blockType", id, blockType, path);
+};
+
+export const indent = (doc: Doc, markerId: PositionId, parent: PositionId | "root", id: MarkOpId, path?: Path): MarkChange => {
+  const off = offsetOf(doc, markerId);
+  if (off === null) throw new RangeError("indent: marker not found");
+  return addMark(doc, off, off + 1, "parent", id, parent, path);
 };

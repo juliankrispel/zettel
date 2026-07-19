@@ -30,3 +30,28 @@ test("valued marks carry their value", () => {
   const d = applyOp(base, addMark(base, 0, 2, "link", pid("a", 0), "http://x"));
   expect(attributesAt(d, 1)).toEqual({ link: "http://x" });
 });
+
+import { turnInto, indent, blockTypeAt, parentAt } from "./marks.js";
+import { marker } from "./fixtures.js";
+import { offsetOf } from "./doc.js";
+
+test("turnInto overrides a marker's block type via a mark", () => {
+  const d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hi"));
+  const d2 = applyOp(d, turnInto(d, pid("a", 0), "heading", pid("a", 3)));
+  expect(blockTypeAt(d2, offsetOf(d2, pid("a", 0))!)).toBe("heading");
+});
+
+test("indent sets a marker's parent via a mark; 'root' clears it", () => {
+  const d = doc(marker(pid("a", 0), "list-item"), marker(pid("a", 1), "list-item"));
+  const withParent = applyOp(d, indent(d, pid("a", 1), pid("a", 0), pid("a", 3)));
+  expect(parentAt(withParent, offsetOf(withParent, pid("a", 1))!)).toEqual(pid("a", 0));
+  const rooted = applyOp(withParent, indent(withParent, pid("a", 1), "root", pid("a", 4)));
+  expect(parentAt(rooted, offsetOf(rooted, pid("a", 1))!)).toBe("root");
+});
+
+test("concurrent turnInto resolves last-writer-wins", () => {
+  const base = doc(marker(pid("a", 0), "paragraph"));
+  const t1 = applyOp(base, turnInto(base, pid("a", 0), "heading", pid("a", 5)));
+  const t2 = applyOp(t1, turnInto(t1, pid("a", 0), "quote", pid("a", 2))); // lower id -> heading (a:5) still wins
+  expect(blockTypeAt(t2, offsetOf(t2, pid("a", 0))!)).toBe("heading");
+});
