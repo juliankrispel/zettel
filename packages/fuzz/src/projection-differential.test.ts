@@ -700,3 +700,58 @@ test("valve: a cycle-forming indent falls back to a full rebuild (forestRecomput
   expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
   expect(p.forestRecomputes()).toBe(markerIds.length); // fallback recomputed every block, not just the predicted set
 });
+
+// ── Cycle-BREAK regression (the incremental valve's blind spot) ───────────────
+//
+// The valve above only ever checks whether resolving the PREDICTED set (the
+// changed/new blocks + their direct raw children) itself resolves with reason
+// "cycle" — that catches cycle FORMATION. But when an op instead BREAKS an
+// existing cycle (redirects a cycle member's raw parent so the loop opens), no
+// block in that pass's predicted set resolves via "cycle" anymore (the cycle is
+// gone), so the valve takes the local-patch path. Any block that sat OUTSIDE the
+// predicted set but was cycle-promoted to root on a PRIOR pass (e.g. because its
+// ancestor chain passed through the cyclic pair, per ADR 005/corrections.ts) keeps
+// its stale cached corrected-parent (root) forever — it never gets a chance to
+// re-attach, even though fresh `project` would nest it correctly again. Silent,
+// permanent divergence from the pure oracle.
+//
+// Trigger: three blocks with valid containment — A (list-item), B (list), W
+// (list-item). indent(W->B), indent(B->A), indent(A->B) forms a cycle between A
+// and B; W's ancestor chain (W->B->A->B...) passes through it, so ALL THREE get
+// cycle-promoted to root on that pass. Then indent(A->root) breaks the cycle: A
+// and B resolve cleanly again, but W is never revisited by the valve's predicted
+// set (W's raw parent is B, not A — the block whose raw info actually changed).
+test("regression: an indent that BREAKS an existing cycle must full-rebuild — a block outside the predicted set can't be left stranded at a stale root", () => {
+  const p = projector();
+  const A = pid("blk", 0), B = pid("blk", 1), W = pid("blk", 2);
+  let d: Doc = makeDoc(
+    [
+      marker(A, "list-item"),
+      text(pid("t", 0), "aaaa"),
+      marker(B, "list"),
+      text(pid("t", 10), "bbbb"),
+      marker(W, "list-item"),
+      text(pid("t", 20), "wwww"),
+    ],
+    sumTree,
+  );
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+
+  d = applyOp(d, indent(d, W, B, pid("m", 0))); // W -> B (valid: list contains list-item)
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+
+  d = applyOp(d, indent(d, B, A, pid("m", 1))); // B -> A (valid: list-item contains list)
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+
+  d = applyOp(d, indent(d, A, B, pid("m", 2))); // A -> B: forms the cycle A<->B; W's chain passes through it
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+
+  d = applyOp(d, indent(d, A, "root", pid("m", 3))); // A -> root: BREAKS the cycle
+  // Fresh `project`: root -> A -> B -> W (A no longer cyclic, B nests under A again,
+  // W nests under B again — none of them stay stranded at root).
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+  // The break can't be proven local (the shrinking set of formerly-cycle-promoted
+  // blocks is exactly the unbounded ripple the valve must guard against) — must
+  // force a full rebuild: every block re-derived, not just {A, B}.
+  expect(p.forestRecomputes()).toBe(3);
+});

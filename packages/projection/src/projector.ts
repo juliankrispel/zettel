@@ -179,14 +179,21 @@ const parentIdEquals = (a: PositionId | undefined, b: PositionId | undefined): b
 // block's corrected parent fresh, and build the tree from that map — bit-identical
 // to `buildForest(assembled)`, but also hands back the corrected-parent map so the
 // caller can re-seed its cache instead of throwing that work away.
+// `anyCycle`: true iff ANY block resolved with reason === "cycle" this pass —
+// the projector's cache of that fact (`hadCycle`, see below) can only be
+// refreshed on a pass that actually computes `reason` for every block, which a
+// full recompute does for free while it's already walking `assembled`.
 const fullRecompute = (
   assembled: readonly AssembledBlock[], byId: ReadonlyMap<string, RawBlock>,
-): { readonly tree: ProjTree; readonly correctedParent: Map<string, PositionId | undefined> } => {
+): { readonly tree: ProjTree; readonly correctedParent: Map<string, PositionId | undefined>; readonly anyCycle: boolean } => {
   const correctedParent = new Map<string, PositionId | undefined>();
+  let anyCycle = false;
   for (const b of assembled) {
-    correctedParent.set(blockKey(b.id), resolveParentDetailed({ id: b.id, blockType: b.blockType, parent: b.parent }, byId).parent);
+    const { parent, reason } = resolveParentDetailed({ id: b.id, blockType: b.blockType, parent: b.parent }, byId);
+    correctedParent.set(blockKey(b.id), parent);
+    if (reason === "cycle") anyCycle = true;
   }
-  return { tree: buildForestFromCorrectedParents(assembled, correctedParent), correctedParent };
+  return { tree: buildForestFromCorrectedParents(assembled, correctedParent), correctedParent, anyCycle };
 };
 
 // projector(): a stateful, per-chunk-memoized wrapper around `project` that is
@@ -217,6 +224,27 @@ export const projector = (): Projector => {
   let blockRawCache = new Map<string, RawBlock>();
   let correctedParentCache = new Map<string, PositionId | undefined>();
   let lastForestRecomputes = 0;
+
+  // True iff the MOST RECENTLY COMPUTED forest (fast path reuses the previous
+  // one verbatim, so it carries the value forward unchanged) contained any block
+  // whose corrected parent was cycle-promoted (reason === "cycle"). The valve's
+  // formation check (`cycleDetected` below) only catches a cycle being CREATED
+  // this pass — it says nothing about a cycle BREAKING. When an op instead
+  // redirects a cycle member's raw parent so the loop opens, no block in THIS
+  // pass's predicted set resolves via "cycle" anymore (the cycle is gone), so
+  // `cycleDetected` stays false — but any block that sat OUTSIDE the predicted set
+  // and was cycle-promoted to root on a PRIOR pass (its ancestor chain merely
+  // passed through the cyclic pair — ADR 005) is never revisited, and keeps its
+  // stale cached corrected-parent forever. Per the same "not provably bounded"
+  // argument as cycle formation, the shrinking set of formerly-promoted blocks is
+  // exactly the unbounded ripple the valve must guard against — so whenever the
+  // previous forest had a cycle AND this pass moves any raw parent pointer, force
+  // a full rebuild rather than trust the local patch. Only updated on passes that
+  // actually compute `reason` for every block (full rebuilds) — a blockType-only
+  // valve patch or the fast path can't change any parent chain, so they can't
+  // change cycle status either, and leaving it sticky avoids paying for an extra
+  // O(blocks) scan on those paths.
+  let hadCycle = false;
 
   const project = (doc: Doc): ProjTree => {
     // Pass 1: materialize chunk list with live-offset bounds [lo, hi) — needed both
@@ -402,10 +430,19 @@ export const projector = (): Projector => {
     // though no indent/turnInto op was involved at all — bounding exactly which
     // survivors that touches needs a reverse raw-parent index this cache doesn't
     // keep, so it's routed straight to the full fallback below rather than guessed.
+    // `anyParentChanged`: true iff an EXISTING block's raw `parent` field itself
+    // differs from last pass (as opposed to only its `blockType`, or a brand-new
+    // block with no prior cache entry to compare against). This is the specific
+    // signal the cycle-break valve (below) keys on — a parent pointer moving is
+    // the only kind of change that can open (or close) a cycle; a blockType-only
+    // change can reparent local children via invalid-nesting but can never alter
+    // any ancestor chain.
     const changedOrNewRoots = new Set<string>();
+    let anyParentChanged = false;
     for (const [k, raw] of byId) {
       const prev = blockRawCache.get(k);
       if (!prev || prev.blockType !== raw.blockType || !parentIdEquals(prev.parent, raw.parent)) changedOrNewRoots.add(k);
+      if (prev && !parentIdEquals(prev.parent, raw.parent)) anyParentChanged = true;
     }
     let removed = false;
     for (const k of blockRawCache.keys()) if (!byId.has(k)) { removed = true; break; }
@@ -424,6 +461,7 @@ export const projector = (): Projector => {
       tree = full.tree;
       correctedParentCache = full.correctedParent;
       forestRecomputeCount = assembled.length;
+      hadCycle = full.anyCycle;
     } else {
       // Valve: some block's blockType/parent changed (indent/turnInto, or a brand
       // new block). Predicted set = the changed/new blocks themselves + every block
@@ -442,23 +480,37 @@ export const projector = (): Projector => {
         if (reason === "cycle") cycleDetected = true;
       }
 
-      if (cycleDetected) {
-        // Per ADR 005 + design spec Finding 3: a cycle's root-promotion ripples to
-        // EVERY block whose ancestor chain passes through the cyclic pair, however
-        // far from the predicted set that block sits (walking up from it re-enters
-        // the same cycle and re-triggers the "revisit" check) — not provably
-        // bounded, so verify by falling back to a full rebuild rather than trust
-        // the local patch. Correctness first.
+      // Force a full rebuild either when THIS pass just formed a cycle
+      // (`cycleDetected`), or when the PREVIOUS forest had one and this pass moved
+      // a raw parent pointer (`hadCycle && anyParentChanged`) — the latter is the
+      // cycle-BREAK case: redirecting a cycle member's parent so the loop opens
+      // makes every block in `predicted` resolve cleanly again (no "cycle" reason
+      // this pass), but a block OUTSIDE `predicted` that was cycle-promoted to
+      // root last pass (its ancestor chain merely passed through the cyclic pair)
+      // is never revisited by the local patch below and would keep its stale
+      // cached corrected-parent forever.
+      if (cycleDetected || (hadCycle && anyParentChanged)) {
+        // Per ADR 005 + design spec Finding 3: a cycle's root-promotion (or its
+        // reversal) ripples to EVERY block whose ancestor chain passes through the
+        // cyclic pair, however far from the predicted set that block sits (walking
+        // up from it re-enters the same cycle and re-triggers the "revisit" check)
+        // — not provably bounded, so verify by falling back to a full rebuild
+        // rather than trust the local patch. Correctness first.
         const full = fullRecompute(assembled, byId);
         tree = full.tree;
         correctedParentCache = full.correctedParent;
         forestRecomputeCount = assembled.length;
+        hadCycle = full.anyCycle;
       } else {
         // orphaned-parent and invalid-nesting (the only other two reasons) are both
         // provably local: neither reads nor changes any OTHER block's raw info, and
         // `resolveParent` only ever consults raw blockType/parent fields — never a
         // corrected value — so nothing outside `predicted` can have moved. Patch
-        // just those entries onto the cached map.
+        // just those entries onto the cached map. Safe w.r.t. `hadCycle` too: no
+        // raw parent pointer moved outside what `predicted` already accounts for
+        // (either `anyParentChanged` is false, or `hadCycle` was already false —
+        // either way no cycle could have opened or closed anywhere else), so
+        // `hadCycle` is left exactly as it was.
         const nextCorrectedParent = new Map(correctedParentCache);
         for (const [k, v] of patched) nextCorrectedParent.set(k, v);
         tree = buildForestFromCorrectedParents(assembled, nextCorrectedParent);
