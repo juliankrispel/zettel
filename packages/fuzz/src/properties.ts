@@ -77,7 +77,7 @@ export const projectionTotality = (base: Doc, t1: Transaction, t2: Transaction):
 // (island atoms without slots, and inline-object atoms, both render as the placeholder glyph).
 const deepMaterialize = (d: Doc): string =>
   d.runs.map((r) => r.kind === "text" ? r.text : r.kind === "island"
-    ? `[${Object.entries(r.slots).sort().map(([k, s]) => `${k}:${deepMaterialize(s)}`).join(",")}]` : "￼").join("");
+    ? `[${Object.entries(r.slots).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, s]) => `${k}:${deepMaterialize(s)}`).join(",")}]` : "￼").join("");
 
 export const nestedConvergence = (base: Doc, t1: Transaction, t2: Transaction): void => {
   const left = deepMaterialize(apply(apply(base, t1), rebase(t2, t1)));
@@ -98,7 +98,9 @@ export const tableConvergence = (base: Doc, t1: Transaction, t2: Transaction): v
 };
 
 export const islandTotality = (base: Doc, t1: Transaction, t2: Transaction): void => {
-  for (const d of [base, apply(base, t1), apply(base, t2), apply(apply(base, t1), rebase(t2, t1))])
+  const states = [base, apply(base, t1), apply(base, t2),
+    apply(apply(base, t1), rebase(t2, t1)), apply(apply(base, t2), rebase(t1, t2))];
+  for (const d of states)
     try { project(d); } catch (e) { throw new Error(`projection threw on island doc: ${(e as Error).message}`); }
 };
 
