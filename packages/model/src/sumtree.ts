@@ -12,12 +12,13 @@ import type { RunStore, Chunk, ChunkId } from "./store.js";
 // offsetOf/isDeleted are O(1)+O(leaf). Reads (liveLength/fullLength O(1);
 // positionIdAt/blockAt summary-guided O(log n)) are the M1 headline.
 //
-// applySplice is PATH-COPY for the common single-leaf, non-overflowing case
-// (descend to the edited leaf, copy only the root→leaf path, share every sibling
-// subtree by reference, local seam re-canonicalization at the ≤3 affected leaves —
-// see "Path-copy applySplice" below and ADR 007) and falls back to the original
-// REBUILD-FIRST path (spliceRuns → re-chunk → rebuild, O(n)) for multi-leaf spans
-// and overflow/split — both provably bit-identical to arrayStore (same spliceRuns).
+// applySplice is PATH-COPY for the single-leaf case (descend to the edited leaf,
+// copy only the root→leaf path, share every sibling subtree by reference, local seam
+// re-canonicalization at the ≤3 affected leaves, BALANCED split on overflow with the
+// left half keeping the leaf's id and the right half(ves) getting fresh id(s) — see
+// "Path-copy applySplice" below and ADR 007) and falls back to the original
+// REBUILD-FIRST path (spliceRuns → re-chunk → rebuild, O(n)) only for multi-leaf
+// spans (Task 4) — both provably bit-identical to arrayStore (same spliceRuns).
 // No classes — factory functions + frozen plain-data nodes.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -361,6 +362,32 @@ const splitAtomsAt = (runs: readonly Run[], n: number): [Run[], Run[]] => {
 
 const atomCount = (runs: readonly Run[]): number => runs.reduce((n, r) => n + runLength(r), 0);
 
+// ── Leaf split (Task 3) ──────────────────────────────────────────────────────
+//
+// Split an oversized run list into BALANCED pieces (~target atoms each, none
+// exceeding `target`) — NOT lopsided ("target keeps everything, overflow spills
+// into a new leaf"). A balanced split never leaves an undersized leaf behind, which
+// is why no merge/rebalance is ever needed elsewhere (deletes tombstone in place —
+// ADR 006 — so a delete never shrinks a leaf either). The common case (a single
+// keystroke overflowing an already-near-full leaf) yields exactly 2 pieces of ~half
+// each; only a splice whose inserted content alone spans multiple leaf widths (a
+// large paste) yields more than 2. Never splits a non-text run mid-atom (see
+// splitAtomsAt) and never reissues an id — pieces are exact sub-slices of `runs`.
+const splitBalanced = (runs: readonly Run[], target: number): Run[][] => {
+  const total = atomCount(runs);
+  const numPieces = Math.ceil(total / target); // >= 2, since callers only invoke this when total > target
+  const pieceSize = Math.ceil(total / numPieces);
+  const pieces: Run[][] = [];
+  let rest: readonly Run[] = runs;
+  for (let i = 0; i < numPieces - 1; i++) {
+    const [left, right] = splitAtomsAt(rest, pieceSize);
+    pieces.push(left);
+    rest = right;
+  }
+  pieces.push(rest.slice());
+  return pieces;
+};
+
 // Which single leaf does this edit touch? `after` only matters when inserting
 // (content non-empty) — a pure delete's `after` is always "doc-start" (ops.ts
 // omits `insert` entirely when there's no content to place), so it must NOT be used
@@ -389,38 +416,61 @@ const resolveTargetLeaf = (
 };
 
 // Rebuild only the nodes on the path(s) to the leaves in `replacements` (keyed by
-// ChunkId), sharing every other subtree BY REFERENCE. `loOffset`/`hiOffset` (FULL,
+// ChunkId → the ONE OR MORE leaves that replace it — more than one exactly when that
+// leaf split), sharing every other subtree BY REFERENCE. `loOffset`/`hiOffset` (FULL,
 // pre-edit offsets) bound the contiguous run of affected leaves so descent can prune
 // non-overlapping children in O(FANOUT) per level without visiting their subtrees —
 // real O(log n) path-copy, not an O(leaves) walk.
-const replaceInRange = (
+//
+// Returns an ARRAY of replacement nodes for `node` (normally length 1) so a leaf
+// split can propagate: an internal node whose children grew past FANOUT (from
+// absorbing a new sibling leaf) splits itself the SAME way — balanced, into 2 new
+// internal nodes — and returns both, so its own parent absorbs one extra child in
+// turn. This is genuine multi-level propagation (not a fallback): FANOUT=32, so
+// parent overflow needs ~32 accumulated leaf-splits to trigger, but when it does,
+// this recursion handles it structurally with no special-casing — a grandparent that
+// also overflows just recurses the same way one level up, and a root split is
+// handled by the caller wrapping the returned array in a fresh root.
+const rebuildAndSplit = (
   node: Node,
   nodeStart: number,
   loOffset: number,
   hiOffset: number,
-  replacements: ReadonlyMap<ChunkId, Leaf>,
-): Node => {
+  replacements: ReadonlyMap<ChunkId, readonly Leaf[]>,
+): readonly Node[] => {
   const nodeEnd = nodeStart + node.summary.fullLen;
-  if (nodeEnd <= loOffset || nodeStart >= hiOffset) return node; // no overlap — share
-  if (node.kind === "leaf") return replacements.get(node.id) ?? node;
+  if (nodeEnd <= loOffset || nodeStart >= hiOffset) return [node]; // no overlap — share
+  if (node.kind === "leaf") return replacements.get(node.id) ?? [node];
   let acc = nodeStart;
   let changed = false;
-  const newChildren = node.children.map((c) => {
-    const nc = replaceInRange(c, acc, loOffset, hiOffset, replacements);
+  const newChildren: Node[] = [];
+  for (const c of node.children) {
+    const nc = rebuildAndSplit(c, acc, loOffset, hiOffset, replacements);
     acc += c.summary.fullLen;
-    if (nc !== c) changed = true;
-    return nc;
-  });
-  if (!changed) return node; // share — nothing under this node moved
-  return Object.freeze({ kind: "internal", children: Object.freeze(newChildren), summary: foldNodes(newChildren) } satisfies Internal);
+    if (nc.length !== 1 || nc[0] !== c) changed = true;
+    newChildren.push(...nc);
+  }
+  if (!changed) return [node]; // share — nothing under this node moved
+  if (newChildren.length <= FANOUT) {
+    return [Object.freeze({ kind: "internal", children: Object.freeze(newChildren), summary: foldNodes(newChildren) } satisfies Internal)];
+  }
+  // Parent overflow: split into 2 balanced internal nodes and propagate up.
+  const mid = Math.ceil(newChildren.length / 2);
+  const left = newChildren.slice(0, mid);
+  const right = newChildren.slice(mid);
+  return [
+    Object.freeze({ kind: "internal", children: Object.freeze(left), summary: foldNodes(left) } satisfies Internal),
+    Object.freeze({ kind: "internal", children: Object.freeze(right), summary: foldNodes(right) } satisfies Internal),
+  ];
 };
 
 // Path-copy the single-leaf case: locate the target leaf (id index, O(1)), apply
-// the run edit + local seam re-canonicalization, path-copy the ≤3 affected leaves,
-// and rebuild only their ancestor nodes. Returns null (→ rebuild-first fallback)
-// for anything that isn't a clean single-leaf, non-overflowing edit: multi-leaf
-// spans, unknown ids, degenerate (empty) neighbor leaves, and inserts that would
-// push the leaf past LEAF_TARGET (split — Task 3/4 territory).
+// the run edit + local seam re-canonicalization, SPLIT the target leaf if the edit
+// overflowed it (Task 3), path-copy the affected leaves (+ the new right leaf(s) on
+// split), and rebuild only their ancestor nodes (splitting those too on FANOUT
+// overflow — see rebuildAndSplit). Returns null (→ rebuild-first fallback) only for
+// what isn't a clean single-leaf edit at all: multi-leaf spans, unknown ids, and
+// degenerate (empty) neighbor leaves.
 const tryFastSplice = (
   built: Built,
   deleteIds: readonly PositionId[],
@@ -439,9 +489,9 @@ const tryFastSplice = (
     return null; // degenerate empty leaf — let rebuild-first sort it out
   }
 
-  const contentLen = atomCount(content);
-  if (target.summary.fullLen + contentLen > LEAF_TARGET) return null; // overflow → split (fallback)
-
+  // Seam re-canonicalization FIRST (merges cross-seam runs), THEN decide the split
+  // boundary on the (possibly-merged) result — never the other way round, or a run
+  // could straddle the split point and get double-counted/misplaced.
   const prevLastRun = prevLeaf ? prevLeaf.runs[prevLeaf.runs.length - 1]! : undefined;
   const nextFirstRun = nextLeaf ? nextLeaf.runs[0]! : undefined;
   const window: Run[] = [...(prevLastRun ? [prevLastRun] : []), ...target.runs, ...(nextFirstRun ? [nextFirstRun] : [])];
@@ -452,23 +502,38 @@ const tryFastSplice = (
   const [newPrevTail, rest] = splitAtomsAt(windowOut, prevAtoms);
   const [newTargetRuns, newNextHead] = splitAtomsAt(rest, atomCount(rest) - nextAtoms);
 
-  const replacements = new Map<ChunkId, Leaf>();
-  if (!runsEqual(newTargetRuns, target.runs)) {
+  let counter = nextCounter;
+  const replacements = new Map<ChunkId, readonly Leaf[]>();
+
+  if (atomCount(newTargetRuns) > LEAF_TARGET) {
+    // Overflow: BALANCED split, not lopsided. The left/lower piece keeps the
+    // target's ChunkId (version+1) — this is why untouched downstream leaves keep
+    // their identity, only the split leaf + the new leaf(ves) change. Every further
+    // piece gets a FRESH ChunkId from the store's monotonic counter, never reissued.
+    const pieces = splitBalanced(newTargetRuns, LEAF_TARGET);
+    const newTargetLeaves = pieces.map((runs, i) => {
+      const frozenRuns = Object.freeze(runs);
+      const id: ChunkId = i === 0 ? target.id : `c${counter++}`;
+      const version = i === 0 ? target.version + 1 : 0;
+      return Object.freeze({ kind: "leaf", id, version, runs: frozenRuns, summary: foldRuns(runs) } satisfies Leaf);
+    });
+    replacements.set(target.id, newTargetLeaves);
+  } else if (!runsEqual(newTargetRuns, target.runs)) {
     const runs = Object.freeze(newTargetRuns);
-    replacements.set(target.id, Object.freeze({ kind: "leaf", id: target.id, version: target.version + 1, runs, summary: foldRuns(newTargetRuns) } satisfies Leaf));
+    replacements.set(target.id, [Object.freeze({ kind: "leaf", id: target.id, version: target.version + 1, runs, summary: foldRuns(newTargetRuns) } satisfies Leaf)]);
   }
   if (prevLeaf) {
     const candidate = [...prevLeaf.runs.slice(0, -1), ...newPrevTail];
     if (!runsEqual(candidate, prevLeaf.runs)) {
       const runs = Object.freeze(candidate);
-      replacements.set(prevLeaf.id, Object.freeze({ kind: "leaf", id: prevLeaf.id, version: prevLeaf.version + 1, runs, summary: foldRuns(candidate) } satisfies Leaf));
+      replacements.set(prevLeaf.id, [Object.freeze({ kind: "leaf", id: prevLeaf.id, version: prevLeaf.version + 1, runs, summary: foldRuns(candidate) } satisfies Leaf)]);
     }
   }
   if (nextLeaf) {
     const candidate = [...newNextHead, ...nextLeaf.runs.slice(1)];
     if (!runsEqual(candidate, nextLeaf.runs)) {
       const runs = Object.freeze(candidate);
-      replacements.set(nextLeaf.id, Object.freeze({ kind: "leaf", id: nextLeaf.id, version: nextLeaf.version + 1, runs, summary: foldRuns(candidate) } satisfies Leaf));
+      replacements.set(nextLeaf.id, [Object.freeze({ kind: "leaf", id: nextLeaf.id, version: nextLeaf.version + 1, runs, summary: foldRuns(candidate) } satisfies Leaf)]);
     }
   }
   if (replacements.size === 0) return built; // genuine no-op (e.g. re-deleting a tombstone) — share everything
@@ -476,9 +541,12 @@ const tryFastSplice = (
   const loOffset = leafFullStart.get((prevLeaf ?? target).id)!;
   const hiLeaf = nextLeaf ?? target;
   const hiOffset = leafFullStart.get(hiLeaf.id)! + hiLeaf.summary.fullLen;
-  const newRoot = replaceInRange(root, 0, loOffset, hiOffset, replacements);
+  const newRootNodes = rebuildAndSplit(root, 0, loOffset, hiOffset, replacements);
+  const newRoot: Node = newRootNodes.length === 1
+    ? newRootNodes[0]!
+    : Object.freeze({ kind: "internal", children: Object.freeze(newRootNodes), summary: foldNodes(newRootNodes) } satisfies Internal); // old root split — new root
   const newLeaves = [...iterLeaves(newRoot)];
-  return { root: newRoot, leaves: newLeaves, ...indexLeaves(newLeaves), nextCounter };
+  return { root: newRoot, leaves: newLeaves, ...indexLeaves(newLeaves), nextCounter: counter };
 };
 
 // ── Factory ──────────────────────────────────────────────────────────────────
@@ -501,10 +569,10 @@ const makeStore = (built: Built): RunStore => {
     applySplice: (deleteIds, after, content) => {
       const fast = tryFastSplice(built, deleteIds, after, content);
       if (fast) return makeStore(fast);
-      // Fallback (multi-leaf spans, overflow/split, and anything the fast path
-      // declines): flatten the whole tree and let spliceRuns recompress it
-      // end-to-end, exactly as before path-copy existed. Tasks 3-4 narrow when
-      // this path is taken (split/merge become fast-path cases too).
+      // Fallback (multi-leaf spans and anything the fast path declines — see
+      // resolveTargetLeaf): flatten the whole tree and let spliceRuns recompress it
+      // end-to-end, exactly as before path-copy existed. Task 4 narrows this further
+      // (multi-leaf RANGE deletes become a fast-path case too, still no merge).
       const flat = [...iterLeaves(root)].flatMap((leaf) => [...leafRuns(leaf)]);
       const newRuns = spliceRuns(flat, deleteIds, after, content);
       return makeStore(buildTree(newRuns, leaves, nextCounter));

@@ -198,6 +198,106 @@ test("a delete-only splice (after='doc-start') targets the leaf holding the dele
   expect(after[1]!.version).toBe(before[1]!.version + 1); // the actually-edited leaf bumped
 });
 
+// ── Task 3: leaf split + stable ids ─────────────────────────────────────────
+//
+// Path-copy's overflow case: an insert that pushes a leaf past LEAF_TARGET splits
+// it (balanced, not lopsided) instead of falling back to rebuild-first. This is the
+// bounded-dirty guarantee for splits — the differential harness can't see leaf
+// VERSIONS (only observable behavior), so this unit test is the actual gate for
+// "only the split leaf + the new leaf changed, everything downstream is untouched".
+test("leaf split: insert overflow splits the target leaf (left keeps id+version+1, right is fresh) — downstream leaves keep id AND version", () => {
+  const runs: Run[] = [
+    text(pid("a", 0), "x".repeat(64)), // leaf 0 — exactly LEAF_TARGET, no slack: will overflow
+    text(pid("b", 0), "y".repeat(64)), // leaf 1 — seam neighbor, adjacent to the split
+    text(pid("c", 0), "z".repeat(64)), // leaf 2 — further downstream, not even a seam neighbor
+  ];
+  const s = sumTree(runs);
+  const before = [...s.chunks()];
+  expect(before.length).toBe(3); // one full leaf per run, no slack anywhere
+
+  const s2 = s.applySplice([], pid("a", 10), [text(pid("ins", 0), "Q")]); // insert 1 atom well inside leaf 0
+  const after = [...s2.chunks()];
+
+  // (a) materialize correct
+  const materialized = [...s2.runs()].map((r) => (r.kind === "text" ? r.text : "")).join("");
+  expect(materialized).toBe("x".repeat(11) + "Q" + "x".repeat(53) + "y".repeat(64) + "z".repeat(64));
+  expect(s2.liveLength()).toBe(64 + 1 + 64 + 64);
+
+  // (b) chunk count increased by exactly 1 (one leaf became two)
+  expect(after.length).toBe(before.length + 1);
+
+  // (c) the split leaf kept its id (left) with version+1; a new-id right leaf appeared
+  expect(after[0]!.id).toBe(before[0]!.id);
+  expect(after[0]!.version).toBe(before[0]!.version + 1);
+  expect(after[1]!.id).not.toBe(before[0]!.id);
+  expect(before.some((c) => c.id === after[1]!.id)).toBe(false); // genuinely fresh id, never reused
+  // both halves together reconstruct the overflowed leaf's content
+  const splitContent = (after[0]!.runs as Run[]).concat(after[1]!.runs as Run[])
+    .map((r) => (r.kind === "text" ? r.text : "")).join("");
+  expect(splitContent).toBe("x".repeat(11) + "Q" + "x".repeat(53));
+  expect(after[0]!.runs.reduce((n, r) => n + (r.kind === "text" ? r.text.length : 0), 0)).toBeLessThanOrEqual(64);
+  expect(after[1]!.runs.reduce((n, r) => n + (r.kind === "text" ? r.text.length : 0), 0)).toBeLessThanOrEqual(64);
+
+  // (d) all downstream leaves kept their id AND version — the bounded-dirty guarantee
+  expect(after[2]!.id).toBe(before[1]!.id);
+  expect(after[2]!.version).toBe(before[1]!.version);
+  expect(after[3]!.id).toBe(before[2]!.id);
+  expect(after[3]!.version).toBe(before[2]!.version);
+});
+
+// A leaf split's new right leaf is one extra CHILD for the split leaf's parent. If
+// that parent already has FANOUT (32) children, absorbing the extra one overflows it
+// — rebuildAndSplit's rare, multi-level propagation path: split the parent into 2
+// balanced internal nodes and recurse up (a new root if the OLD root itself
+// overflows, as here). This is genuine path-copy propagation, not the brief's
+// documented fallback-to-rebuild-first escape hatch — proven by construction: 32
+// leaves, each exactly LEAF_TARGET (so `buildTree` packs them under one root with
+// exactly FANOUT children, no slack), then split leaf 0 and confirm every read
+// (chunks/materialize/positionIdAt/offsetOf) is still correct across every leaf,
+// including right across the NEW internal-node boundary the parent split introduced.
+test("leaf split propagates through parent overflow: root splits, all reads stay correct across the new internal boundary", () => {
+  const runs: Run[] = [];
+  for (let i = 0; i < 32; i++) runs.push(text(pid(`L${i}`, 0), "x".repeat(64))); // 32 leaves = exactly FANOUT, no slack
+  const s = sumTree(runs);
+  const before = [...s.chunks()];
+  expect(before.length).toBe(32); // one full leaf per run — root already has FANOUT children
+
+  const s2 = s.applySplice([], pid("L0", 10), [text(pid("ins", 0), "Q")]); // overflow leaf 0 -> parent gains a 33rd child
+  const after = [...s2.chunks()];
+
+  expect(after.length).toBe(33); // leaf 0 split into 2; parent (33 children) split into 2 internal nodes under a new root
+  expect(s2.liveLength()).toBe(32 * 64 + 1);
+
+  // materialize correct end-to-end
+  const expected = "x".repeat(11) + "Q" + "x".repeat(53) + "x".repeat(64).repeat(31);
+  const materialized = [...s2.runs()].map((r) => (r.kind === "text" ? r.text : "")).join("");
+  expect(materialized).toBe(expected);
+
+  // reads stay correct at every original leaf's start, including straight across the
+  // NEW internal-node split point introduced partway through (mid ≈ 16-17 of 33
+  // leaves) — a broken parent split would misroute summary-guided descent right
+  // there. Leaf 0's original 64 atoms are now 65 (the split absorbed the insert), so
+  // leaves L1..L31 each start 1 atom later than before.
+  let offset = 65; // end of the split leaf's combined content == start of L1
+  for (let i = 1; i < 32; i++) {
+    expect(s2.positionIdAt(offset)).toEqual(pid(`L${i}`, 0));
+    expect(s2.offsetOf(pid(`L${i}`, 0))).toBe(offset);
+    offset += 64;
+  }
+  expect(offset).toBe(s2.liveLength());
+
+  // leaf 0 kept its id (left, version+1); every leaf from index 2 on (L1..L31) kept
+  // its id AND version unchanged — the split + parent restructuring touched only
+  // leaf 0's path, everything else shared by reference regardless of the new
+  // internal-node grouping above it.
+  expect(after[0]!.id).toBe(before[0]!.id);
+  expect(after[0]!.version).toBe(before[0]!.version + 1);
+  for (let i = 1; i < 32; i++) {
+    expect(after[i + 1]!.id).toBe(before[i]!.id);
+    expect(after[i + 1]!.version).toBe(before[i]!.version);
+  }
+});
+
 test("a long text run is split across leaves but reads/offsets stay per-id correct", () => {
   const long = "x".repeat(150);
   const s = sumTree([text(pid("a", 0), long)]);

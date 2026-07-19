@@ -297,17 +297,18 @@ test("single splice dirties <= 3 chunks (chunk-id stability, ADR 007)", () => {
 // rebuild-first store and pass ONLY once leaf identity becomes structural (path-copy
 // touches just the edited leaf's path, sharing every untouched sibling BY REFERENCE,
 // so untouched leaves keep both id and version regardless of a sibling's split).
-// `test.fails` marks it as an intentionally-red acceptance gate — CI stays green
-// because the failure itself is the expected, asserted outcome — and Task 4 removes
-// the marker once path-copy lands, at which point this assertion (kept EXACT,
-// unmodified) must pass for real.
-test.fails("RED-until-path-copy: insert@0 dirties <= 3 chunks (structural leaf identity)", () => {
+// `test.fails` marked this as an intentionally-red acceptance gate while SumTree was
+// still rebuild-first/positionally-matched. Task 3 (path-copy leaf split with
+// stable ids — left keeps id, right fresh, untouched siblings shared by reference)
+// makes it pass for real, so the marker is removed here and this assertion (kept
+// EXACT, unmodified) is now a permanent green gate for structural leaf identity.
+test("insert@0 dirties <= 3 chunks (structural leaf identity, Task 3 split)", () => {
   const p = projector();
   let d = makeDoc(alternatingBlocks(220, 63), sumTree); // >2000 positions, many leaves, each block == LEAF_TARGET
   p.project(d);
   d = applyOp(d, spliceAt(d, 0, 0, [text(pid("z", 0), "Z")]));
   p.project(d);
-  expect(p.recomputes()).toBeLessThanOrEqual(3); // FAILS today (positional matching → all chunks)
+  expect(p.recomputes()).toBeLessThanOrEqual(3); // structural identity: split leaf + new leaf only
 });
 
 // ── Task 10: block-incremental assembly — block-level identity + bounded-dirty ─
