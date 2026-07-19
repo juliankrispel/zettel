@@ -1,4 +1,4 @@
-# 003 — Correction order: orphaned → cycle → invalid-nesting, all resolve to root-promotion
+# 005 — Correction order: orphaned → cycle → invalid-nesting, all resolve to root-promotion
 
 - **Status:** Accepted
 - **Date:** 2026-07-19
