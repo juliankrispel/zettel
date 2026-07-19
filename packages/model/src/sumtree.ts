@@ -770,14 +770,21 @@ const replaceRunInTree = (built: Built, id: PositionId, newRun: Run): Built => {
   if (!leaf) throw new Error(`replaceRun: no run found with id ${id.agent}:${id.counter}`);
 
   const runs = leafRuns(leaf);
-  const idx = runs.findIndex((r) => pidEquals(atomOrTextIdAt(r, 0), id));
-  if (idx === -1) throw new Error(`replaceRun: no run found with id ${id.agent}:${id.counter}`); // unreachable: idIndex points here
+  // idIndex maps every position (incl. mid-text-run atoms) to this leaf, so `id` may
+  // land inside a text run whose startId != id — match by containment, not position 0,
+  // so a mid-text-run id yields the correct "text run not supported" error (below),
+  // not a misleading "no run found".
+  const idx = runs.findIndex((r) => {
+    if (r.kind === "text") return r.startId.agent === id.agent && id.counter >= r.startId.counter && id.counter < r.startId.counter + r.text.length;
+    return pidEquals(atomOrTextIdAt(r, 0), id);
+  });
+  if (idx === -1) throw new Error(`replaceRun: no run found with id ${id.agent}:${id.counter}`);
   const oldRun = runs[idx]!;
   if (oldRun.kind === "text") {
     throw new Error(`replaceRun: only single-position runs (marker/island/inline-object) are supported; got a text run at ${id.agent}:${id.counter}`);
   }
-  if (runLength(newRun) !== 1) {
-    throw new Error(`replaceRun: newRun must occupy exactly one position (got ${runLength(newRun)})`);
+  if (newRun.kind === "text" || runLength(newRun) !== 1) {
+    throw new Error(`replaceRun: newRun must be a single-position atom (marker/island/inline-object), not text or multi-position (got ${newRun.kind}, len ${runLength(newRun)})`);
   }
   if (!pidEquals(atomOrTextIdAt(newRun, 0), id)) {
     throw new Error(`replaceRun: newRun's id must equal the replaced run's id (${id.agent}:${id.counter})`);

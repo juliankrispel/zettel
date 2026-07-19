@@ -172,6 +172,11 @@ test("path-copy fast path: an interior insert only bumps the target leaf's versi
     if (after[i]!.version !== before[i]!.version) {
       touched++;
       expect(after[i]!.version).toBe(before[i]!.version + 1);
+    } else {
+      // MECHANISM proof (not just output): the untouched leaf's runs array is the SAME
+      // object — genuine reference sharing, not a rebuild that yields equal-but-new arrays
+      // (a smart-rebuild impostor would pass the id/version checks but fail this).
+      expect(after[i]!.runs).toBe(before[i]!.runs);
     }
   }
   expect(touched).toBe(1); // ONLY the target leaf moved — every other leaf is structurally shared
@@ -387,11 +392,15 @@ test("replaceRun path-copies only the leaf holding the run — every other leaf 
   expect(s2.liveLength()).toBe(s.liveLength());
   expect(s2.fullLength()).toBe(s.fullLength());
 
-  // Only the island's own leaf (index 1) changed; index 0 and 2 keep id AND version.
+  // Only the island's own leaf (index 1) changed; index 0 and 2 keep id AND version,
+  // and — MECHANISM proof — their runs arrays are the SAME objects (genuine reference
+  // sharing / path-copy, which a full rebuild yielding equal-but-new arrays would fail).
   expect(after[0]!.id).toBe(before[0]!.id);
   expect(after[0]!.version).toBe(before[0]!.version);
+  expect(after[0]!.runs).toBe(before[0]!.runs);
   expect(after[2]!.id).toBe(before[2]!.id);
   expect(after[2]!.version).toBe(before[2]!.version);
+  expect(after[2]!.runs).toBe(before[2]!.runs);
 
   expect(after[1]!.id).toBe(before[1]!.id); // island's leaf keeps its id (same position, path-copy not rebuild)
   expect(after[1]!.version).toBe(before[1]!.version + 1);
