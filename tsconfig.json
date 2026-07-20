@@ -11,6 +11,7 @@
   "references": [
     { "path": "packages/model" },
     { "path": "packages/projection" },
-    { "path": "packages/fuzz" }
+    { "path": "packages/fuzz" },
+    { "path": "packages/view-dom" }
   ]
 }
