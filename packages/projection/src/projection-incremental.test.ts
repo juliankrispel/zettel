@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
-import { pid, text, marker, doc, apply, tx, spliceAt, turnInto, sumTree, type Doc } from "@zettel/model";
+import { pid, text, marker, doc, apply, tx, spliceAt, turnInto, indent, sumTree, type Doc, type Run, type PositionId } from "@zettel/model";
 import { project } from "./project.js";
 import { projector } from "./projector.js";
+import type { BlockNode, ProjTree } from "./tree.js";
 
 // Task 4 — pass-3 block-sequence valve regressions. Every case asserts incremental
 // projector().project(doc) is bit-identical to pure project(doc) after the op (the
@@ -146,4 +147,182 @@ test("clean-block reference stability: an untouched block's AssembledBlock is ==
   expect(p.lastStructureDirty()).toBe(false);
   expect(p.blockRecomputes()).toBe(1); // block2 was NOT re-assembled
   expect(p.assembledBlocks()[1]).toBe(block2Before); // reused by reference (===)
+});
+
+// ── Task 5 — pass-4 forest structural sharing (memoized BlockNode reuse) ────────
+//
+// The projector's forest build reuses a BlockNode BY REFERENCE iff its
+// AssembledBlock is reference-identical AND every child was reused. These
+// regressions pin the load-bearing structural claims on top of the differential's
+// bit-identity: the cycle-break M2-Critical (a stale reused node would keep the
+// outside block promoted), the deep re-parent identity ripple (`!==` up the
+// ancestor chain, `===` on the untouched sibling subtree), the orphan rebuild, and
+// the inline-only-change O(dirty+depth) allocation bound with sibling reuse.
+
+// Recursively locate the BlockNode with `id` anywhere in the forest (by value equality
+// of the PositionId, since ids are stable across passes but nodes are not).
+const findNode = (t: { readonly children: readonly BlockNode[] }, id: PositionId): BlockNode | undefined => {
+  for (const c of t.children) {
+    if (c.id.agent === id.agent && c.id.counter === id.counter) return c;
+    const f = findNode(c, id);
+    if (f) return f;
+  }
+  return undefined;
+};
+const isRootChild = (t: ProjTree, id: PositionId): boolean =>
+  t.children.some((c) => c.id.agent === id.agent && c.id.counter === id.counter);
+// marker+text runs, one block per entry — 60-char text keeps each block ~61 positions
+// so SumTree (LEAF_TARGET=64) packs ~one block per leaf/chunk. That per-block chunk
+// separation is what makes clean blocks' AssembledBlocks reference-stable (Task 4),
+// which is the precondition pass-4 node reuse reads through.
+const mkRuns = (blocks: readonly { readonly id: PositionId; readonly type: string; readonly tid: PositionId; readonly txt: string }[]): Run[] =>
+  blocks.flatMap((b) => [marker(b.id, b.type), text(b.tid, b.txt)]);
+
+test("cycle formation (A->B, B->A): deep-equal to pure, full rebuild (no stale pre-cycle subtree reused)", () => {
+  const p = projector();
+  const A = pid("blk", 0), B = pid("blk", 1), C = pid("blk", 2);
+  // Valid containment so the PRE-cycle nesting is real (A nests under B), giving the
+  // memoizer a genuine cached subtree it must NOT keep once the cycle promotes both.
+  let d: Doc = { store: sumTree([marker(A, "list-item"), text(pid("t", 0), "a".repeat(40)), marker(B, "list"), text(pid("t", 40), "b".repeat(40)), marker(C, "list-item"), text(pid("t", 80), "c".repeat(40))]), markOps: [] };
+  eq(p.project(d), project(d));
+
+  d = apply(d, tx(meta, indent(d, A, B, pid("m", 0)))); // A -> B (valid: list contains list-item)
+  eq(p.project(d), project(d));
+
+  d = apply(d, tx(meta, indent(d, B, A, pid("m", 1)))); // B -> A: forms the A<->B cycle
+  const tree = p.project(d);
+  eq(tree, project(d)); // both A and B promoted to root, matching pure
+  expect(p.forestRecomputes()).toBe(3); // cycle formation forces a full rebuild (every block)
+  expect(isRootChild(tree, A)).toBe(true); // A no longer nested under B — promoted
+  expect(isRootChild(tree, B)).toBe(true);
+});
+
+test("cycle break: the formerly-promoted OUTSIDE block returns to its correct parent (deep-equal to pure)", () => {
+  const p = projector();
+  const A = pid("blk", 0), B = pid("blk", 1), W = pid("blk", 2);
+  let d: Doc = { store: sumTree([marker(A, "list-item"), text(pid("t", 0), "aaaa"), marker(B, "list"), text(pid("t", 10), "bbbb"), marker(W, "list-item"), text(pid("t", 20), "wwww")]), markOps: [] };
+  eq(p.project(d), project(d));
+
+  d = apply(d, tx(meta, indent(d, W, B, pid("m", 0)))); // W -> B (valid: list contains list-item)
+  eq(p.project(d), project(d));
+  d = apply(d, tx(meta, indent(d, B, A, pid("m", 1)))); // B -> A (valid: list-item contains list)
+  eq(p.project(d), project(d));
+  d = apply(d, tx(meta, indent(d, A, B, pid("m", 2)))); // A -> B: forms cycle A<->B; W's chain passes through it
+  const cyclic = p.project(d);
+  eq(cyclic, project(d));
+  expect(isRootChild(cyclic, W)).toBe(true); // ALL THREE promoted to root while the cycle stands
+
+  d = apply(d, tx(meta, indent(d, A, "root", pid("m", 3)))); // A -> root: BREAKS the cycle
+  const tree = p.project(d);
+  eq(tree, project(d)); // the M2-Critical: a stale reused node would keep W at root
+  // Structurally: root -> A -> B -> W. W is no longer a root child; it re-nested.
+  expect(tree.children.length).toBe(1);
+  const a = tree.children[0]!; expect(a.id).toEqual(A);
+  expect(a.children.length).toBe(1); const b = a.children[0]!; expect(b.id).toEqual(B);
+  expect(b.children.length).toBe(1); expect(b.children[0]!.id).toEqual(W);
+  expect(isRootChild(tree, W)).toBe(false); // definitively NOT stranded at the stale root
+  expect(p.forestRecomputes()).toBe(3); // cycle-break valve forced a full rebuild
+});
+
+test("deep re-parent identity ripple: every ancestor to root is a NEW node; untouched sibling subtree stays ===", () => {
+  const p = projector();
+  // G-chain (5 deep): G0(list) < G1(list-item) < G2(list) < G3(list-item) < G4(paragraph).
+  // S-chain (untouched sibling): S0(list) < S1(list-item) < S2(paragraph).
+  const G = (i: number): PositionId => pid("g", i), GT = (i: number): PositionId => pid("gt", i);
+  const S = (i: number): PositionId => pid("s", i), STid = (i: number): PositionId => pid("st", i);
+  const gTypes = ["list", "list-item", "list", "list-item", "paragraph"];
+  const sTypes = ["list", "list-item", "paragraph"];
+  // 63-char text ⇒ marker(1)+text(63) = 64 = LEAF_TARGET exactly, so every block
+  // fills its OWN leaf with its marker at the leaf start (no straddling into a
+  // neighbor's chunk) — the clean per-block chunk separation the reuse check needs.
+  const runs = mkRuns([
+    ...gTypes.map((type, i) => ({ id: G(i), type, tid: GT(i), txt: "g".repeat(63) })),
+    ...sTypes.map((type, i) => ({ id: S(i), type, tid: STid(i), txt: "s".repeat(63) })),
+  ]);
+  let d: Doc = { store: sumTree(runs), markOps: [] };
+  // Build the nesting (mark ops only — positions unchanged).
+  let opN = 0;
+  for (let i = 1; i < gTypes.length; i++) d = apply(d, tx(meta, indent(d, G(i), G(i - 1), pid("op", opN++))));
+  for (let i = 1; i < sTypes.length; i++) d = apply(d, tx(meta, indent(d, S(i), S(i - 1), pid("op", opN++))));
+
+  const tree0 = p.project(d); // cold start populates the node cache
+  eq(tree0, project(d));
+  const g0 = findNode(tree0, G(0)), g1 = findNode(tree0, G(1)), g2 = findNode(tree0, G(2)), s0 = findNode(tree0, S(0));
+  expect(g0 && g1 && g2 && s0).toBeTruthy();
+
+  // Re-parent the middle block G2 to root (valid: root contains list). Its old
+  // ancestors (G1, G0) lose a descendant subtree; G2 itself gets a fresh AssembledBlock.
+  d = apply(d, tx(meta, indent(d, G(2), "root", pid("op", opN++))));
+  const tree1 = p.project(d);
+  eq(tree1, project(d));
+  const g0b = findNode(tree1, G(0)), g1b = findNode(tree1, G(1)), g2b = findNode(tree1, G(2)), s0b = findNode(tree1, S(0));
+  // Every ancestor up to root + the moved block itself is a NEW node identity.
+  expect(g2b).not.toBe(g2);
+  expect(g1b).not.toBe(g1);
+  expect(g0b).not.toBe(g0);
+  // The untouched sibling subtree's root is reused BY REFERENCE (structural sharing).
+  expect(s0b).toBe(s0);
+});
+
+test("inline-only change reuses structure: forestNodeAllocs() <= 1+depth, sibling subtree ===", () => {
+  const p = projector();
+  const G = (i: number): PositionId => pid("g", i), GT = (i: number): PositionId => pid("gt", i);
+  const S = (i: number): PositionId => pid("s", i), STid = (i: number): PositionId => pid("st", i);
+  const gTypes = ["list", "list-item", "list", "list-item", "paragraph"]; // depth 5
+  const sTypes = ["list", "list-item", "paragraph"];
+  // 63-char text ⇒ each block exactly fills one 64-position leaf (marker at leaf
+  // start), so a keystroke in G4 dirties ONLY G4's chunk and the whole S-subtree
+  // stays clean — see the identity-ripple test above for the same fixture rationale.
+  const runs = mkRuns([
+    ...gTypes.map((type, i) => ({ id: G(i), type, tid: GT(i), txt: "g".repeat(63) })),
+    ...sTypes.map((type, i) => ({ id: S(i), type, tid: STid(i), txt: "s".repeat(63) })),
+  ]);
+  let d: Doc = { store: sumTree(runs), markOps: [] };
+  let opN = 0;
+  for (let i = 1; i < gTypes.length; i++) d = apply(d, tx(meta, indent(d, G(i), G(i - 1), pid("op", opN++))));
+  for (let i = 1; i < sTypes.length; i++) d = apply(d, tx(meta, indent(d, S(i), S(i - 1), pid("op", opN++))));
+
+  const tree0 = p.project(d);
+  eq(tree0, project(d));
+  const s0 = findNode(tree0, S(0)), s2 = findNode(tree0, S(2));
+  expect(s0 && s2).toBeTruthy();
+
+  // A text keystroke in the DEEPEST block G4. Each block is 64 positions, so G4's
+  // text spans positions 257..319; offset 280 lands inside it. Only G4's chunk goes
+  // dirty, so only G4's node + its ancestor path (G3,G2,G1,G0) re-allocate — 5 nodes.
+  d = backspace(d, 280);
+  const tree1 = p.project(d);
+  eq(tree1, project(d));
+  expect(p.lastStructureDirty()).toBe(false); // pure text edit — fast path
+  expect(p.forestNodeAllocs()).toBeGreaterThan(0);
+  expect(p.forestNodeAllocs()).toBeLessThanOrEqual(1 + gTypes.length); // <= 1 + depth (5)
+  expect(p.forestNodeAllocs()).toBeLessThan(runs.length / 2); // strictly < total blocks (8) — not O(blocks)
+  // The untouched sibling subtree is reused by reference across the keystroke.
+  expect(findNode(tree1, S(0))).toBe(s0);
+  expect(findNode(tree1, S(2))).toBe(s2);
+});
+
+test("orphaned-parent: tombstoning a parent marker reparents the orphan per pure; its node is rebuilt", () => {
+  const p = projector();
+  const A = pid("blk", 0), B = pid("blk", 1);
+  // Small single-chunk doc so deleting A's marker dirties B's chunk too (⇒ B's
+  // AssembledBlock refreshes ⇒ its node is genuinely rebuilt, not merely relocated).
+  let d: Doc = { store: sumTree([marker(A, "list"), marker(B, "list-item"), text(pid("t", 0), "bbbb")]), markOps: [] };
+  eq(p.project(d), project(d));
+
+  d = apply(d, tx(meta, indent(d, B, A, pid("m", 0)))); // B -> A (valid: list contains list-item)
+  const tree0 = p.project(d);
+  eq(tree0, project(d));
+  expect(isRootChild(tree0, A)).toBe(true); // B nested under A, so A is the sole root child
+  expect(isRootChild(tree0, B)).toBe(false);
+  const bBefore = findNode(tree0, B);
+  expect(bBefore).toBeDefined();
+
+  d = apply(d, tx(meta, spliceAt(d, 0, 1))); // delete A's marker at offset 0: A vanishes, B orphaned
+  const tree1 = p.project(d);
+  eq(tree1, project(d)); // B reparents to root (orphaned-parent), matching pure
+  const bAfter = findNode(tree1, B);
+  expect(bAfter).toBeDefined();
+  expect(bAfter).not.toBe(bBefore); // its node was rebuilt
+  expect(isRootChild(tree1, B)).toBe(true); // B promoted to root
 });

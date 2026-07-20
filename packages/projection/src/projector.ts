@@ -2,9 +2,9 @@ import {
   cellKey, liveRowIds, liveColIds, arrayStore, resolveAnchor, pidEquals, liveLength as runLiveLength,
   type ChunkId, type Doc, type PositionId, type Run,
 } from "@zettel/model";
-import type { InlineNode, ProjTree } from "./tree.js";
+import type { BlockNode, InlineNode, ProjTree } from "./tree.js";
 import {
-  IMPLICIT, key as blockKey, buildForestFromCorrectedParents, mergeInline,
+  IMPLICIT, key as blockKey, mergeInline,
   type AssembledBlock, type RawBlock, type SegItem,
 } from "./segment.js";
 import { resolveParentDetailed } from "./corrections.js";
@@ -58,6 +58,10 @@ export interface Projector {
   // identities are what the clean-block reference-stability regression checks (and
   // what pass 4 will key on next task).
   assembledBlocks(): readonly AssembledBlock[];
+  // Test-only (Task 5 — pass-4 forest structural sharing): the count of BlockNodes
+  // allocated on the last project() call. On a text edit this must stay ≤ dirty+depth
+  // (the changed block's node + its ancestor path to root), never O(blocks).
+  forestNodeAllocs(): number;
 }
 
 // A chunk's items, decomposed at its OWN local marker boundaries (Mechanism 3 —
@@ -197,16 +201,18 @@ const parentIdEquals = (a: PositionId | undefined, b: PositionId | undefined): b
 
 // The pre-Task-7 behavior, still needed as the sound fallback whenever the
 // incremental valve (below) can't prove a bounded recompute is safe: resolve every
-// block's corrected parent fresh, and build the tree from that map — bit-identical
-// to `buildForest(assembled)`, but also hands back the corrected-parent map so the
-// caller can re-seed its cache instead of throwing that work away.
+// block's corrected parent fresh, and hand back the corrected-parent map so the
+// caller can build the tree (via `buildForestIncremental`) AND re-seed its cache
+// instead of throwing that work away. Task 5 drops the tree build here: the caller
+// always routes through the memoizing builder so a full recompute still reuses any
+// unchanged BlockNodes, rather than allocating a fresh node per block.
 // `anyCycle`: true iff ANY block resolved with reason === "cycle" this pass —
 // the projector's cache of that fact (`hadCycle`, see below) can only be
 // refreshed on a pass that actually computes `reason` for every block, which a
 // full recompute does for free while it's already walking `assembled`.
 const fullRecompute = (
   assembled: readonly AssembledBlock[], byId: ReadonlyMap<string, RawBlock>,
-): { readonly tree: ProjTree; readonly correctedParent: Map<string, PositionId | undefined>; readonly anyCycle: boolean } => {
+): { readonly correctedParent: Map<string, PositionId | undefined>; readonly anyCycle: boolean } => {
   const correctedParent = new Map<string, PositionId | undefined>();
   let anyCycle = false;
   for (const b of assembled) {
@@ -214,7 +220,7 @@ const fullRecompute = (
     correctedParent.set(blockKey(b.id), parent);
     if (reason === "cycle") anyCycle = true;
   }
-  return { tree: buildForestFromCorrectedParents(assembled, correctedParent), correctedParent, anyCycle };
+  return { correctedParent, anyCycle };
 };
 
 // projector(): a stateful, per-chunk-memoized wrapper around `project` that is
@@ -288,6 +294,74 @@ export const projector = (): Projector => {
   // change cycle status either, and leaving it sticky avoids paying for an extra
   // O(blocks) scan on those paths.
   let hadCycle = false;
+
+  // Task 5 — pass-4 forest structural sharing. `nodeCache` maps a block key to the
+  // memoized BlockNode AND the AssembledBlock it was built from (kept together in one
+  // map so the reuse check below is a single lookup, not two), persisted across
+  // keystrokes. `lastForestNodeAllocs` counts BlockNodes allocated on the last pass
+  // (test-only, via `forestNodeAllocs()`) — the O(dirty) allocation the pass-4 exit
+  // bar asserts. The corrected-parent / cycle valve (above) is UNTOUCHED: it still
+  // decides the correctedParent map; this only replaces the TREE CONSTRUCTION.
+  interface CachedNode { readonly node: BlockNode; readonly ab: AssembledBlock }
+  let nodeCache = new Map<string, CachedNode>();
+  let lastForestNodeAllocs = 0;
+  const EMPTY_KIDS: readonly BlockNode[] = Object.freeze([]); // shared frozen [] for leaves
+
+  // Bit-identical to `buildForestFromCorrectedParents(assembled, correctedParent)`
+  // (segment.ts — the pure-project() ORACLE, left untouched), but reuses unchanged
+  // BlockNodes BY REFERENCE. A node is reused iff its AssembledBlock is
+  // reference-identical (pass 3 guarantees clean blocks are ref-stable and changed
+  // blocks are fresh objects) AND every child was reused (same length + each child
+  // ===) — so a reused node is deep-equal to a fresh oracle build. Dropping either
+  // condition is a correctness bug (stale inline, or a stale subtree under a moved
+  // parent). `childrenOf`/`roots` are derived EXACTLY as the oracle does — a block
+  // whose corrected parent is present is that parent's child, else a root; doc order
+  // preserved by iterating `assembled` in order. O(blocks) cheap traversal (a few
+  // reference comparisons per node, no deep allocation) + O(dirty) allocation.
+  const buildForestIncremental = (
+    assembled: readonly AssembledBlock[],
+    correctedParent: ReadonlyMap<string, PositionId | undefined>,
+  ): ProjTree => {
+    // `present`: the set of block keys in this pass (a corrected parent counts as a
+    // real parent only if its block is present — same test the oracle's
+    // `nodeOf.has(key(cp))` does). A Set (no values) is cheaper than the oracle's
+    // full node map; the AssembledBlock itself is carried in `childrenOf`/`roots`.
+    const present = new Set<string>();
+    for (const b of assembled) present.add(blockKey(b.id));
+    const childrenOf = new Map<string, AssembledBlock[]>();
+    const roots: AssembledBlock[] = [];
+    for (const b of assembled) {
+      const cp = correctedParent.get(blockKey(b.id));
+      const cpk = cp ? blockKey(cp) : undefined;
+      if (cpk !== undefined && present.has(cpk)) {
+        const arr = childrenOf.get(cpk);
+        if (arr) arr.push(b); else childrenOf.set(cpk, [b]);
+      } else roots.push(b);
+    }
+    const nextCache = new Map<string, CachedNode>();
+    let allocs = 0;
+    const buildNode = (ab: AssembledBlock): BlockNode => {
+      const k = blockKey(ab.id);
+      const childAbs = childrenOf.get(k);
+      const kids = childAbs ? childAbs.map(buildNode) : EMPTY_KIDS; // children before parent (post-order)
+      const cached = nodeCache.get(k);
+      if (cached && cached.ab === ab && cached.node.children.length === kids.length && kids.every((c, i) => c === cached.node.children[i])) {
+        nextCache.set(k, cached); // REUSE by reference — no allocation (wrapper reused too)
+        return cached.node;
+      }
+      allocs++;
+      // Field order MATCHES the oracle's `finalize` (segment.ts) exactly —
+      // kind, blockType, id, inline, children — so the output is bit-identical
+      // even under raw key-order-sensitive JSON.stringify, not just stableStringify.
+      const node = Object.freeze({ kind: "block", blockType: ab.blockType, id: ab.id, inline: ab.inline, children: kids }) as BlockNode;
+      nextCache.set(k, { node, ab });
+      return node;
+    };
+    const children = roots.map(buildNode);
+    nodeCache = nextCache;
+    lastForestNodeAllocs = allocs;
+    return { kind: "root", children };
+  };
 
   const project = (doc: Doc): ProjTree => {
     if (phasesOn) phaseAcc.calls++;
@@ -578,11 +652,11 @@ export const projector = (): Projector => {
       // Fast path: nothing that could move a corrected parent happened (plain
       // text/mark edits never touch a block's blockType/parent) — reuse the cached
       // corrected-parent map verbatim. NO resolveParent call this pass.
-      tree = buildForestFromCorrectedParents(assembled, correctedParentCache);
+      tree = buildForestIncremental(assembled, correctedParentCache);
       forestRecomputeCount = 0;
     } else if (removed) {
       const full = fullRecompute(assembled, byId);
-      tree = full.tree;
+      tree = buildForestIncremental(assembled, full.correctedParent);
       correctedParentCache = full.correctedParent;
       forestRecomputeCount = assembled.length;
       hadCycle = full.anyCycle;
@@ -621,7 +695,7 @@ export const projector = (): Projector => {
         // — not provably bounded, so verify by falling back to a full rebuild
         // rather than trust the local patch. Correctness first.
         const full = fullRecompute(assembled, byId);
-        tree = full.tree;
+        tree = buildForestIncremental(assembled, full.correctedParent);
         correctedParentCache = full.correctedParent;
         forestRecomputeCount = assembled.length;
         hadCycle = full.anyCycle;
@@ -637,7 +711,7 @@ export const projector = (): Projector => {
         // `hadCycle` is left exactly as it was.
         const nextCorrectedParent = new Map(correctedParentCache);
         for (const [k, v] of patched) nextCorrectedParent.set(k, v);
-        tree = buildForestFromCorrectedParents(assembled, nextCorrectedParent);
+        tree = buildForestIncremental(assembled, nextCorrectedParent);
         correctedParentCache = nextCorrectedParent;
         forestRecomputeCount = predicted.size;
       }
@@ -653,5 +727,6 @@ export const projector = (): Projector => {
     project, recomputes: () => lastRecomputes, blockRecomputes: () => lastBlockRecomputes,
     forestRecomputes: () => lastForestRecomputes,
     lastStructureDirty: () => lastStructureDirty, assembledBlocks: () => assembledCache,
+    forestNodeAllocs: () => lastForestNodeAllocs,
   });
 };
