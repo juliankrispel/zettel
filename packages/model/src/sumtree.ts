@@ -2,6 +2,7 @@ import { pid, pidEquals, type PositionId } from "./ids.js";
 import { runLength, liveLength as runLiveLength, type Run, type TextRun } from "./runs.js";
 import { spliceRuns, type InsertRef } from "./ops.js";
 import type { RunStore, Chunk, ChunkId } from "./store.js";
+import { idMapFromEntries, type IdMap } from "./id-hamt.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SumTree — a persistent (immutable, structurally-frozen) B+tree of run chunks.
@@ -145,23 +146,22 @@ const runsEqual = (a: readonly Run[], b: readonly Run[]): boolean =>
 
 // ── Tree construction ────────────────────────────────────────────────────────
 
-interface Built {
+export interface Built {
   readonly root: Node;
   readonly leaves: readonly Leaf[];
-  readonly idIndex: ReadonlyMap<string, Leaf>;
+  readonly idIndex: IdMap<Leaf>; // persistent HAMT (M2 Task 3) — path-copied, updated incrementally per edit
   readonly leafStart: ReadonlyMap<ChunkId, number>; // leaf → LIVE start offset
   readonly leafFullStart: ReadonlyMap<ChunkId, number>; // leaf → FULL (incl. tombstones) start offset
   readonly leafIndex: ReadonlyMap<ChunkId, number>; // leaf → position in `leaves` (left→right order)
   readonly nextCounter: number;
 }
 
-// Secondary indexes, shared by buildTree (fresh build) and the path-copy fast path
-// (rebuilt over the new leaf set — O(leaves), acceptable per the task brief; only
-// the tree nodes themselves are path-copied O(log n)).
-const indexLeaves = (
+// Flat leaf-maps (leafStart/leafFullStart/leafIndex) rebuilt over the FULL new
+// leaf set every edit — O(leaves), B-lite, deliberately NOT persistent (see task
+// brief: only the tree nodes and the idIndex HAMT need genuine path-copy sharing).
+const indexLeafMaps = (
   leaves: readonly Leaf[],
-): Pick<Built, "idIndex" | "leafStart" | "leafFullStart" | "leafIndex"> => {
-  const idIndex = new Map<string, Leaf>();
+): Pick<Built, "leafStart" | "leafFullStart" | "leafIndex"> => {
   const leafStart = new Map<ChunkId, number>();
   const leafFullStart = new Map<ChunkId, number>();
   const leafIndex = new Map<ChunkId, number>();
@@ -171,13 +171,60 @@ const indexLeaves = (
     leafStart.set(leaf.id, liveAcc);
     leafFullStart.set(leaf.id, fullAcc);
     leafIndex.set(leaf.id, i);
-    for (const r of leafRuns(leaf)) {
-      for (let j = 0; j < runLength(r); j++) idIndex.set(idKey(atomOrTextIdAt(r, j)), leaf);
-    }
     liveAcc += leaf.summary.liveLen;
     fullAcc += leaf.summary.fullLen;
   });
-  return { idIndex, leafStart, leafFullStart, leafIndex };
+  return { leafStart, leafFullStart, leafIndex };
+};
+
+// Fresh (O(leaves*atoms)) idIndex build — used by buildTree (no previous version
+// to incrementalize from) and the narrow rebuild-first fallback. Per-atom entries,
+// same shape indexLeavesIncremental below produces, just built from scratch.
+const indexLeavesFresh = (
+  leaves: readonly Leaf[],
+): Pick<Built, "idIndex" | "leafStart" | "leafFullStart" | "leafIndex"> => {
+  const entries: [string, Leaf][] = [];
+  for (const leaf of leaves) {
+    for (const r of leafRuns(leaf)) {
+      for (let j = 0; j < runLength(r); j++) entries.push([idKey(atomOrTextIdAt(r, j)), leaf]);
+    }
+  }
+  return { idIndex: idMapFromEntries(entries), ...indexLeafMaps(leaves) };
+};
+
+// Test-only instrumentation: counts individual IdMap `.set` calls made by
+// indexLeavesIncremental below, so tests can assert an edit updates O(edit)
+// idIndex entries — the atoms of the CHANGED leaves only — rather than O(all
+// leaves' atoms) (i.e. that the incremental path actually ran, not a disguised
+// full rebuild). Not part of any public contract.
+let idIndexSetCount = 0;
+export const debugIdIndexSetCount = (): number => idIndexSetCount;
+export const debugResetIdIndexSetCount = (): void => {
+  idIndexSetCount = 0;
+};
+
+// Incremental idIndex update (M2 Task 3, Step B — the win): start from the
+// PREVIOUS version's HAMT and `.set` only the atoms belonging to `changedLeaves`
+// (the leaves in a path-copy edit's `replacements` map, flattened — i.e. new
+// split pieces, re-tombstoned range-delete leaves, or the one replaceRun leaf) to
+// their new leaf object. Every atom in an UNCHANGED leaf keeps its existing HAMT
+// entry (same Leaf reference) — untouched, shared with the previous version. Leaf
+// maps still rebuild flat over the FULL new leaf set (B-lite, see indexLeafMaps).
+const indexLeavesIncremental = (
+  prevIdIndex: IdMap<Leaf>,
+  changedLeaves: readonly Leaf[],
+  allLeaves: readonly Leaf[],
+): Pick<Built, "idIndex" | "leafStart" | "leafFullStart" | "leafIndex"> => {
+  let idIndex = prevIdIndex;
+  for (const leaf of changedLeaves) {
+    for (const r of leafRuns(leaf)) {
+      for (let j = 0; j < runLength(r); j++) {
+        idIndex = idIndex.set(idKey(atomOrTextIdAt(r, j)), leaf);
+        idIndexSetCount++;
+      }
+    }
+  }
+  return { idIndex, ...indexLeafMaps(allLeaves) };
 };
 
 const buildTree = (runs: readonly Run[], prevLeaves: readonly Leaf[] | undefined, startCounter: number): Built => {
@@ -209,7 +256,7 @@ const buildTree = (runs: readonly Run[], prevLeaves: readonly Leaf[] | undefined
   }
   const root = level[0]!; // chunkRuns guarantees ≥1 leaf
 
-  return { root, leaves, ...indexLeaves(leaves), nextCounter: counter };
+  return { root, leaves, ...indexLeavesFresh(leaves), nextCounter: counter };
 };
 
 // ── Reads ────────────────────────────────────────────────────────────────────
@@ -294,7 +341,7 @@ const blockAt = (root: Node, offset: number): PositionId | null => {
 
 // LIVE offset for a live id; collapse-point (live count before it) for a dead id.
 // O(1) id-index lookup + O(leaf) in-leaf scan. null for unknown ids.
-const offsetOf = (idIndex: ReadonlyMap<string, Leaf>, leafStart: ReadonlyMap<ChunkId, number>, id: PositionId): number | null => {
+const offsetOf = (idIndex: IdMap<Leaf>, leafStart: ReadonlyMap<ChunkId, number>, id: PositionId): number | null => {
   const leaf = idIndex.get(idKey(id));
   if (!leaf) return null;
   const base = leafStart.get(leaf.id) ?? 0;
@@ -310,7 +357,7 @@ const offsetOf = (idIndex: ReadonlyMap<string, Leaf>, leafStart: ReadonlyMap<Chu
   return null; // unreachable: idIndex guarantees the id lives in this leaf
 };
 
-const isDeleted = (idIndex: ReadonlyMap<string, Leaf>, id: PositionId): boolean => {
+const isDeleted = (idIndex: IdMap<Leaf>, id: PositionId): boolean => {
   const leaf = idIndex.get(idKey(id));
   if (!leaf) return false;
   for (const r of leafRuns(leaf)) if (runContains(r, id).found) return r.deleted === true;
@@ -401,7 +448,7 @@ const splitBalanced = (runs: readonly Run[], target: number): Run[][] => {
 // rebuild-first if that also declines) if the edit spans more than one leaf,
 // references an unknown id, or touches nothing at all.
 const resolveTargetLeaf = (
-  idIndex: ReadonlyMap<string, Leaf>,
+  idIndex: IdMap<Leaf>,
   leaves: readonly Leaf[],
   deleteIds: readonly PositionId[],
   after: InsertRef,
@@ -563,7 +610,8 @@ const tryFastSplice = (
     ? newRootNodes[0]!
     : Object.freeze({ kind: "internal", children: Object.freeze(newRootNodes), summary: foldNodes(newRootNodes) } satisfies Internal); // old root split — new root
   const newLeaves = [...iterLeaves(newRoot)];
-  return { root: newRoot, leaves: newLeaves, ...indexLeaves(newLeaves), nextCounter: counter };
+  const changedLeaves = [...replacements.values()].flat();
+  return { root: newRoot, leaves: newLeaves, ...indexLeavesIncremental(idIndex, changedLeaves, newLeaves), nextCounter: counter };
 };
 
 // ── Multi-leaf RANGE DELETE path-copy (Task 4) ──────────────────────────────
@@ -750,7 +798,8 @@ const tryFastRangeDelete = (
     ? newRootNodes[0]!
     : Object.freeze({ kind: "internal", children: Object.freeze(newRootNodes), summary: foldNodes(newRootNodes) } satisfies Internal); // old root split — new root
   const newLeaves = [...iterLeaves(newRoot)];
-  return { root: newRoot, leaves: newLeaves, ...indexLeaves(newLeaves), nextCounter: counter };
+  const changedLeaves = [...replacements.values()].flat();
+  return { root: newRoot, leaves: newLeaves, ...indexLeavesIncremental(idIndex, changedLeaves, newLeaves), nextCounter: counter };
 };
 
 // ── replaceRun (Task 5) ──────────────────────────────────────────────────────
@@ -803,7 +852,7 @@ const replaceRunInTree = (built: Built, id: PositionId, newRun: Run): Built => {
     ? newRootNodes[0]!
     : Object.freeze({ kind: "internal", children: Object.freeze(newRootNodes), summary: foldNodes(newRootNodes) } satisfies Internal); // never actually splits (no atom-count change), but stay consistent with the other path-copy call sites
   const newLeaves = [...iterLeaves(newRoot)];
-  return { root: newRoot, leaves: newLeaves, ...indexLeaves(newLeaves), nextCounter };
+  return { root: newRoot, leaves: newLeaves, ...indexLeavesIncremental(idIndex, [newLeaf], newLeaves), nextCounter };
 };
 
 // ── Factory ──────────────────────────────────────────────────────────────────
