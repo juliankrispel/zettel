@@ -402,6 +402,13 @@ export const projector = (): Projector => {
       // SKIP a provably-clean subtree: text mode + not dirty + cached ⇒ the whole
       // subtree (this node and all descendants) is unchanged. Carry the cached node
       // forward with NO recursion and NO `kids` array.
+      // Perf note (correctness-safe): skipping evicts this subtree's DESCENDANT keys
+      // from `nextCache` (we don't recurse, so we never re-set them). If a later pass
+      // dirties into this subtree, its clean descendants miss `nodeCache` and rebuild
+      // once (bit-identical, just fresh references) — the differential/tests are
+      // unaffected. Acceptable because edits cluster; a jump-heavy workload is the
+      // only case that pays, and only once per re-entry. NOT a bug — do not "fix" it
+      // by recursing here (that would defeat the skip).
       if (!structureChanged && cached && !dirtySet.has(k)) { nextCache.set(k, cached); return cached.node; }
       const ab = abOf(k);
       const childKeys = childrenOfKeys.get(k);
