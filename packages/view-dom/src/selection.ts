@@ -51,6 +51,26 @@ export const domPointToOffset = (doc: Doc, map: OffsetMap, node: Node, domOffset
     // lengths of the inlines strictly before that index. (This only resolves
     // positions within the block's OWN prose -- not into nested child
     // blocks, out of scope for the tracer's prose-first model.)
+    //
+    // A CONTAINER block (a "list" wrapping "list-item" children, say) has no
+    // own inlines -- its DOM children are child block elements instead. A
+    // browser can still report a collapsed caret as (containerEl, domOffset)
+    // with domOffset indexing into those children (e.g. "between the first
+    // and second <li>"). Resolving that properly means descending into the
+    // addressed child, which is deferred to M3.1. Silently falling through
+    // to the loop below would cap at entry.inlines.length (0) and return the
+    // container's content-start offset for ANY domOffset -- a wrong answer
+    // returned with no indication anything went wrong. Fail loudly instead:
+    // this is caught by mount's caret-read try/catch, which degrades to a
+    // no-op rather than moving the caret to the wrong place.
+    if (domOffset > entry.inlines.length) {
+      const hasChildBlocks = Array.from(el.children).some((child) => map.blocks.has(child as HTMLElement));
+      if (hasChildBlocks) {
+        throw new Error(
+          `domPointToOffset: caret addressed against a container block element (childIndex ${domOffset}) -- child-descent is M3.1; not supported in the tracer`,
+        );
+      }
+    }
     let acc = start;
     for (let i = 0; i < domOffset && i < entry.inlines.length; i++) acc += entry.inlines[i]!.len;
     return acc;

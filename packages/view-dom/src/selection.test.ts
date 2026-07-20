@@ -167,3 +167,27 @@ test("domPointToOffset throws for a DOM node that belongs to no block in the map
   const foreign = document.createTextNode("nowhere");
   expect(() => domPointToOffset(d, map, foreign, 0)).toThrow();
 });
+
+test("domPointToOffset throws when a caret is addressed against a container block element's child index, instead of silently returning the container's content-start offset", () => {
+  // A "list" marker whose own inlines are empty (it has no own text) and whose
+  // DOM children are child BLOCK elements (two "list-item" <li>s). A real
+  // browser can report a collapsed caret as (containerElement, childIndex) --
+  // e.g. (ulElement, 1) meaning "between the first and second <li>". The block-
+  // element-addressed branch of domPointToOffset must not silently treat that
+  // as "content start" (which is what domOffset 0 means); child-descent isn't
+  // implemented yet (M3.1), so it must fail loudly instead of returning a
+  // wrong offset.
+  const d = doc(
+    marker(pid("g", 0), "list"),
+    marker(pid("g", 1), "list-item", {}, pid("g", 0)), text(pid("g", 2), "project"),
+    marker(pid("g", 20), "list-item", {}, pid("g", 0)), text(pid("g", 21), "render"),
+  );
+  const { root, map } = render(d, project(d));
+  const list = root.children[0] as HTMLElement;
+  expect(list.tagName).toBe("UL");
+  expect(list.children).toHaveLength(2);
+
+  // domOffset 1 addresses "before the second <li>" -- a real child-index
+  // caret, not the container's own (empty) content.
+  expect(() => domPointToOffset(d, map, list, 1)).toThrow();
+});
