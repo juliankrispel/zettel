@@ -564,19 +564,25 @@ export const undo = (h: History, doc: Doc): { doc: Doc; history: History } => {
   };
 };
 ```
-`reconcile` for the **selected outcome** (controller states which):
+**Reconciliation = OUTCOME 2** (selected by Task 1's survey: divergences only at coincident-insert anchors).
+`reconcile` rebases `U` over this agent's own edits that come **strictly after** the undone unit in the log:
 ```ts
-// OUTCOME 1 (order-free): const reconcile = (_h, _unit, U) => U;
-// OUTCOME 2: rebase U over this agent's subsequent OWN edits (those after the unit in the ORIGINAL log).
+// OUTCOME 2: rebase U over this agent's OWN edits AFTER the unit. `topUnit` always returns the
+// TAIL of the log, so for every undo THIS task exposes there are NO entries after the unit → this
+// is the identity. The reduce is kept (correctly sliced) so a later slice that exposes selective
+// undo of a NON-tail unit gets the real rebase for free. NOTE the slice: entries strictly AFTER the
+// unit = log.slice(cut + unit.length); slicing at `cut` alone would wrongly rebase U (= inv(unit))
+// over the unit's OWN ops — never do that.
 const reconcile = (h: History, unit: readonly HistoryEntry[], U: Transaction): Transaction => {
   const cut = h.log.length - unit.length;
-  const subsequentOwn = h.log.slice(cut).filter((e) => e.kind === "edit"); // (none, since unit is the tail) — placeholder for interleaved-undo case
-  return subsequentOwn.reduce((acc, e) => rebase(acc, e.tx), U);
+  const afterUnit = h.log.slice(cut + unit.length).filter((e) => e.kind === "edit"); // empty for a tail unit
+  return afterUnit.reduce((acc, e) => rebase(acc, e.tx), U);
 };
 ```
-(For the tail-unit case there are no subsequent own edits, so outcome 1 and 2 coincide; the branch matters
-only for selective undo of a non-tail unit, which this task does not expose — see Task 4 note in the spec's
-§C. Keep `reconcile` factored so a later slice swaps the body.)
+(For the tail-unit case `afterUnit` is empty, so `U` passes through unchanged — outcome 1 and 2 coincide
+here. The rebase body matters only for selective undo of a non-tail unit, deferred per spec §C. The
+remote coincident-anchor edge — a peer inserting at the same anchor `U` re-inserts after — is the documented
+v1 limitation from Task 1's survey; it is NOT reconciled here.)
 
 - [ ] **Step 5: Implement `redo` — entry-inversion one level up (§E).**
 ```ts
