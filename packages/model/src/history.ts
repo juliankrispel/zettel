@@ -37,13 +37,15 @@ export const commit = (h: History, t: Transaction, base: Doc): History => {
 // Pop the top undo UNIT: the maximal run of trailing "edit" entries sharing a defined
 // undoGroup, or a single entry if undefined/undo-kind. A barrier entry is its own unit
 // and is UNCROSSABLE: undo of a barrier is a deterministic no-op.
-const topUnit = (log: readonly HistoryEntry[]): HistoryEntry[] => {
+export const topUnit = (log: readonly HistoryEntry[]): HistoryEntry[] => {
   const last = log[log.length - 1];
   if (!last) return [];
+  if (!last.invertible) return [last]; // barrier: always its own unit, regardless of undoGroup (spec §D)
   if (last.undoGroup === undefined) return [last];
   const unit: HistoryEntry[] = [];
   for (let i = log.length - 1; i >= 0; i--) {
     const e = log[i]!;
+    if (!e.invertible) break; // never sweep a barrier into an adjacent unit
     if (e.undoGroup === last.undoGroup && e.kind === last.kind) unit.unshift(e); else break;
   }
   return unit;

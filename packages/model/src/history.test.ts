@@ -7,7 +7,7 @@ import { spliceAt } from "./ops.js";
 import { apply, tx } from "./transaction.js";
 import { addRow } from "./islands.js";
 import { addMark, attributesAt } from "./marks.js";
-import { emptyHistory, commit, undo, redo } from "./history.js";
+import { emptyHistory, commit, undo, redo, topUnit } from "./history.js";
 
 // NOTE on `treeStr`: history.test.ts lives inside @zettel/model, the package under test, so
 // (per the SAME constraint documented in mark-invert.test.ts) it cannot import
@@ -188,6 +188,39 @@ test("barrier uncrossable: undo of a barrier entry is a no-op, edit below surviv
   }).not.toThrow();
   expect(treeStr(d)).toBe(treeStr(before)); // no-op: did not skip past the barrier
   expect(materialize(d)).toBe("abc"); // the edit below the barrier is still present
+});
+
+test("a barrier entry is its own unit even with a shared undoGroup", () => {
+  let d: Doc = doc(text(pid("base", 0), "ac"));
+  let h = emptyHistory("a");
+
+  // Two invertible edits and one barrier (island op) all committed with the SAME
+  // defined undoGroup — per spec §D a barrier is uncrossable and always its own
+  // unit, so it must NOT coalesce with adjacent same-group edits.
+  const t1 = tx({ origin: "a", agent: "a", undoGroup: "burst" }, spliceAt(d, 1, 0, [text(pid("a", 0), "b")]));
+  const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
+  expect(materialize(d)).toBe("abc");
+
+  const t2 = tx({ origin: "a", agent: "a", undoGroup: "burst" }, spliceAt(d, 3, 0, [text(pid("a", 1), "d")]));
+  const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
+  expect(materialize(d)).toBe("abcd");
+
+  const t3 = tx({ origin: "a", agent: "a", undoGroup: "burst" }, addRow(pid("island", 0), pid("row", 0), "start"));
+  const base3 = d; d = apply(d, t3); h = commit(h, t3, base3);
+  expect(materialize(d)).toBe("abcd"); // island op is a no-op on this doc's content, but IS a barrier
+
+  // Structural: the top unit is the barrier ALONE — the two same-group edits below it
+  // are not swept in.
+  expect(topUnit(h.log).length).toBe(1);
+
+  const before = d;
+  const beforeLog = h.log;
+  expect(() => {
+    ({ doc: d, history: h } = undo(h, d));
+  }).not.toThrow();
+  expect(treeStr(d)).toBe(treeStr(before)); // deterministic no-op: barrier uncrossable
+  expect(materialize(d)).toBe("abcd"); // the two edits below the barrier are still present
+  expect(h.log.length).toBe(beforeLog.length); // history unchanged
 });
 
 test("tail eviction preserves redo of the head", () => {
