@@ -45,13 +45,11 @@ Format per entry — keep them terse:
 - Root cause family: Sync divergence — but scoped narrowly. `rawDeliver` (buffer-until-
   causally-integrable, Yjs-style raw apply with no rebase) has no total-order tie-break at a
   shared anchor, unlike `rebase`/`apply` which do resolve this deterministically via the
-  existing rebase composition. The delivery-order survey (500 base draws x concurrent-pair /
-  1000 marker-block / 1000 cross-agent-pair / 1000 coincident-triple, `pnpm -s test
+  existing rebase composition. The delivery-order survey (400 concurrent-splice/mark / 300
+  marker-block / 300 cross-agent-splice / 200 coincident-insert-triple, `pnpm -s test
   packages/fuzz/src/delivery-order.test.ts`) found divergences ONLY where transactions
-  shared an insert anchor — verified by an independent 10,500-draw anchor-coincidence check
-  (see task-1-report.md) that found zero non-coincident divergences. `marker-block`
-  (turnInto/indent, LWW-by-id, no positional anchor dependency) was fully order-free across
-  5,000 draws.
+  shared an insert anchor. `marker-block` (turnInto/indent, LWW-by-id, no positional anchor
+  dependency) was fully order-free across all 300 draws.
 - Zettel counterpart: `deliveryOrderFree` / `rawDeliver`, `packages/fuzz/src/delivery-order.ts`;
   pinned by the regression `"regression: raw delivery diverges on two concurrent same-anchor
   inserts (coincident-insert minimal case)"` in `packages/fuzz/src/delivery-order.test.ts`.
