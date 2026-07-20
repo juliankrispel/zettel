@@ -764,3 +764,64 @@ test("regression: an indent that BREAKS an existing cycle must full-rebuild — 
   // force a full rebuild: every block re-derived, not just {A, B}.
   expect(p.forestRecomputes()).toBe(3);
 });
+
+// ── Epoch-gap fallback (Piece D — changedChunks) ──────────────────────────────
+//
+// The projector's splice-dirty fast path trusts `store.changedChunks()` (the
+// single-step delta) ONLY when the store it's handed is the immediate epoch
+// successor of the one it last projected (`epoch === lastEpoch + 1`). When a
+// version is SKIPPED — the caller applies two ops but projects only the first and
+// the last — the delta on that later store describes the change from S1→S2, NOT
+// the S0→S2 change the projector's cache needs, so trusting it would leave the
+// chunks that changed in the SKIPPED S0→S1 step stale. This test proves the
+// non-contiguous epoch (S2.epoch !== lastEpoch + 1) correctly routes to the
+// O(chunks) version-diff fallback and stays bit-identical to a fresh project(S2).
+test("epoch-gap: projecting a store two ops later (skipping one) falls back to the version diff and stays correct", () => {
+  const p = projector();
+  let d: Doc = makeDoc(alternatingBlocks(65, 30), sumTree); // many chunks
+  const s0Epoch = d.store.epoch();
+  p.project(d); // project S0 — establishes lastEpoch = S0.epoch
+
+  // Op A → S1: edit early in the doc (a chunk the projector will NOT see change,
+  // since we skip S1). Then op B → S2: edit elsewhere.
+  d = applyOp(d, spliceAt(d, 5, 0, [text(pid("insA", 0), "AAA")])); // → S1 (NOT projected)
+  d = applyOp(d, spliceAt(d, 900, 0, [text(pid("insB", 0), "BBB")])); // → S2
+  const s2Epoch = d.store.epoch();
+
+  // Precondition: the epoch genuinely jumped by 2, so the fast path's `=== lastEpoch+1`
+  // guard is false and the fallback must fire (otherwise the S0→S1 chunk edit is missed).
+  expect(s2Epoch).toBe(s0Epoch + 2);
+
+  // Bit-identical to a fresh pure project of S2 — the skipped-step chunk edit is
+  // caught by the version diff, not lost.
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+});
+
+// --- cross-lineage: the projector must key its fast path on LINEAGE IDENTITY, not
+// epoch arithmetic. Two INDEPENDENT documents (separate sumTree lineages) share the
+// same epoch counter (both one splice from base epoch 0), and their chunk ids collide
+// (`buildTree` mints `c0,c1,…` from 0 for each). An epoch check (`epoch === lastEpoch`)
+// would treat the second doc's store as "the same store, nothing changed" → splice-dirty
+// ∅ → project it entirely against the FIRST doc's cache → a silently stale tree. The
+// lineage-identity check (`prevLineage === lastStore.lineage`) can't be fooled: the
+// unrelated store's `prevLineage` differs, so it correctly routes to the version-diff
+// fallback, which — because the two docs edited DIFFERENT chunks — catches every mismatch.
+// This is RED against the old epoch check and GREEN with the lineage token.
+test("cross-lineage: an unrelated same-epoch doc is NOT reused from cache (lineage identity beats epoch arithmetic)", () => {
+  const base = alternatingBlocks(65, 6); // several chunks, shared shape ⇒ colliding chunk ids
+  let a: Doc = makeDoc(base, sumTree);
+  let b: Doc = makeDoc(base, sumTree); // independent lineage, SAME base ⇒ same chunk ids/versions
+  // Edit DIFFERENT regions so the version diff can distinguish them (the realistic
+  // non-lineal case; the pathological same-chunk-same-version collision is documented,
+  // not tested — it's pre-existing on main).
+  a = applyOp(a, spliceAt(a, 10, 0, [text(pid("aEdit", 0), "AAAAA")]));
+  b = applyOp(b, spliceAt(b, 400, 0, [text(pid("bEdit", 0), "BBBBB")]));
+  // Preconditions: same epoch, DIFFERENT lineage identity (the exact trap).
+  expect(b.store.epoch()).toBe(a.store.epoch());
+  expect(b.store.lineage).not.toBe(a.store.lineage);
+  const p = projector();
+  p.project(a); // establishes lastLineage = A's lineage; caches A's chunks
+  // Projecting B (unrelated, same epoch) must equal a FRESH pure project of B — never
+  // A's stale cache. Epoch arithmetic returns A's tree here; lineage identity does not.
+  expect(stableStringify(p.project(b))).toBe(stableStringify(project(b)));
+});
