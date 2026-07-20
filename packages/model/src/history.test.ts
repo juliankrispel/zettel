@@ -169,43 +169,83 @@ test("redo-after-remote: deterministic, no throw", () => {
 });
 
 // Step 4 payoff (spec addendum pin e): undo of a delete REVIVES the deleted ids in
-// place rather than re-inserting a lookalike copy under fresh ids. A mark anchored to
-// the original ids therefore covers the revived text automatically — impossible under
-// re-insert, since the re-inserted copy would carry NEW ids the mark was never
-// attached to. This is the whole payoff of the revive-based invert(): marks (and any
-// other id-anchored state) survive a delete->undo round-trip bit-for-bit.
-test("payoff (pin e): bold survives delete-then-undo — marks anchored to revived ids restore exactly", () => {
+// place rather than re-inserting a lookalike copy under fresh ids.
+//
+// A PRIOR version of this test bolded exactly the deleted range ("bc" bolded, offsets
+// 1..3, then offsets 1..3 deleted). That does NOT discriminate revive from the old
+// buggy re-insert: addMark's default bias anchors bold's start/end to the boundary ids
+// JUST OUTSIDE the marked range (start binds `after` -> positionIdAt(from-1), end binds
+// `before` -> positionIdAt(to)) — so when the bolded range equals the deleted range,
+// both anchor ids ('a' and 'd') sit OUTSIDE the deleted span and are never touched by
+// the delete under either implementation. Worse, the old bug did not mint fresh ids: it
+// re-inserted the deleted content via `sliceOnePosition`, which reuses the ORIGINAL
+// ids — an id-DUPLICATION bug, not an id-freshness bug (see git 56102b8's
+// `invertSplice`). A misleading comment on the old version of this test claimed
+// "re-insertion would have produced fresh ids"; that was false.
+//
+// This version bolds "c" alone (offsets 2..3), one position INSIDE the deleted range
+// ("bc", offsets 1..3). Per addMark's bias rules, the start anchor binds `after` ->
+// positionIdAt(doc, from-1) = positionIdAt(doc, 1) = the id of 'b' — an id that the
+// delete tombstones and the undo revives. `resolveAnchor` must therefore re-resolve a
+// truly revived id, not an untouched neighbor.
+//
+// Even so, EMPIRICALLY (verified by reverting to the pre-fix `invertSplice`), the mark
+// VALUE still resolves identically under both implementations for this single local
+// delete->undo: `offsetOf`/`isDeleted` scan the full run array and return the FIRST
+// match, and the old bug's re-insertion always lands immediately adjacent to the
+// tombstone it duplicates (same `after` anchor the tombstone already sits behind) — so
+// "first array match" coincides with "true revival position" here, and the mark value
+// resolves correctly under BOTH implementations. So the assertions below keep the
+// mark-value check (it's still a real correctness property worth pinning), but the
+// GENUINE discriminator is id-uniqueness: `store.fullLength()` (live + tombstones)
+// must be UNCHANGED by a delete->undo round trip, because revive flips an existing
+// atom's liveness bit in place and mints no new atoms. The old bug instead inserted a
+// FRESH duplicate copy of "bc" (new live atoms carrying the SAME ids as the untouched
+// dead originals) ON TOP of the still-present tombstones, growing full-space size by 2.
+// That growth — not a bolded-text mismatch — is what this test pins.
+test("payoff (pin e): bold survives delete-then-undo — marks anchored to a revived id restore exactly, and no duplicate ids are created", () => {
   let d: Doc = doc(text(pid("base", 0), "abcd"));
   let h = emptyHistory("a");
 
-  // Bold "bc" (offsets 1..3).
-  const markTx = tx({ origin: "a", agent: "a" }, addMark(d, 1, 3, "bold", pid("a", 10), true));
+  // Bold "c" alone (offset 2..3). Start anchor binds `after` -> positionIdAt(doc, 1) =
+  // id of 'b', which lies INSIDE the soon-to-be-deleted "bc" span (offsets 1..3).
+  const markTx = tx({ origin: "a", agent: "a" }, addMark(d, 2, 3, "bold", pid("a", 10), true));
   const base1 = d; d = apply(d, markTx); h = commit(h, markTx, base1);
-  expect(attributesAt(d, 1)["bold"]).toBe(true);
-  expect(attributesAt(d, 2)["bold"]).toBe(true);
   expect(attributesAt(d, 0)["bold"]).toBeUndefined();
+  expect(attributesAt(d, 1)["bold"]).toBeUndefined();
+  expect(attributesAt(d, 2)["bold"]).toBe(true);
   expect(attributesAt(d, 3)["bold"]).toBeUndefined();
 
-  const preDelete = d; // "bc" is bold — the state undo must exactly restore
+  const preDelete = d; // only "c" is bold — the state undo must exactly restore
 
-  // Delete "bc" (offsets 1..3). Same-agent livenessId so the undo's revive — seeded
-  // from the same agent's allocator per the max+1 guarantee — is certain to outrank it.
+  // Delete "bc" (offsets 1..3) — this tombstones the id the bold's start anchor is
+  // bound to. Same-agent livenessId so the undo's revive — seeded from the same
+  // agent's allocator per the max+1 guarantee — is certain to outrank it.
   const delTx = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 2, undefined, undefined, undefined, pid("a", 900)));
   const base2 = d; d = apply(d, delTx); h = commit(h, delTx, base2);
   expect(materialize(d)).toBe("ad");
 
-  // Undo the delete: "bc" REVIVES (not re-inserts), so the bold mark — anchored to the
-  // ORIGINAL ids of "bc" — covers it again with no extra work.
+  // Undo the delete: "bc" REVIVES (not re-inserts) in place, so the bold mark's start
+  // anchor — bound to 'b's ORIGINAL id, which is now a revived (not fresh) atom —
+  // resolves back to the correct offset with no extra work.
   ({ doc: d, history: h } = undo(h, d));
   expect(materialize(d)).toBe("abcd");
   expect(attributesAt(d, 0)["bold"]).toBeUndefined();
-  expect(attributesAt(d, 1)["bold"]).toBe(true);
+  expect(attributesAt(d, 1)["bold"]).toBeUndefined();
   expect(attributesAt(d, 2)["bold"]).toBe(true);
   expect(attributesAt(d, 3)["bold"]).toBeUndefined();
 
   // Bit-identical to pre-delete over EVERY offset (full attribute map, not just "bold").
   for (let i = 0; i < 4; i++) expect(attributesAt(d, i)).toEqual(attributesAt(preDelete, i));
   expect(materialize(d)).toBe(materialize(preDelete));
+
+  // THE DISCRIMINATOR: full-space size (live + tombstones) is unchanged by the
+  // delete->undo round trip. Revive flips the SAME 2 atoms' liveness bit back; it
+  // mints no new atoms, so fullLength returns to exactly what it was pre-delete. The
+  // old buggy invertSplice instead re-inserted a fresh, id-duplicating copy of "bc" —
+  // 2 brand-new live atoms coexisting with the 2 still-present (never-revived) dead
+  // originals — which would grow fullLength by 2 relative to preDelete.
+  expect(d.store.fullLength()).toBe(preDelete.store.fullLength());
 });
 
 test("barrier uncrossable: undo of a barrier entry is a no-op, edit below survives", () => {
