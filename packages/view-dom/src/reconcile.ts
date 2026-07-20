@@ -75,10 +75,14 @@ const reconcileBlockInto = (
 // Otherwise (changed or brand-new block) falls to the pre-existing data-z structural path:
 // reuse-by-tag / replace-on-tag-change / create-fresh; matched or created blocks are reused
 // (same tag) or replaced (tag changed, e.g. turnInto); new blocks are freshly rendered; leftover
-// unmatched elements are removed (`counters.removed++`). All kept/created elements are appended
-// in projected order — appendChild on an already-attached node relocates it without recreating
-// it, so untouched elements keep their node identity even when siblings are inserted/removed/
-// reordered.
+// unmatched elements are removed (`counters.removed++`). All kept/created elements are placed
+// in projected order via a MINIMAL-MOVE cursor over parentEl's live children (see `cursor`
+// below): an element already sitting at the cursor position is left exactly where it is —
+// `appendChild`/`insertBefore` of an already-attached node is a remove-then-insert per the DOM
+// "insert" algorithm, which resets any live Selection/Range anchored inside it even when its
+// final position doesn't change. Only elements that are genuinely out of order, or newly
+// created, get moved/inserted, so untouched elements keep their node identity AND their live
+// DOM position when siblings are inserted/removed/reordered.
 const reconcileChildren = (
   parentEl: HTMLElement,
   blocks: readonly BlockNode[],
@@ -88,10 +92,29 @@ const reconcileChildren = (
   nodeMap: NodeMap,
   counters: { touched: number; removed: number },
 ): void => {
-  const used = new Set<string>();
+  // Remove stale (no-longer-projected) keyed elements FIRST, before placement, so the
+  // cursor walk below only ever encounters block-children that are actually going to
+  // survive this reconcile — a removed block never occupies a cursor slot that would
+  // otherwise force an untouched later sibling to move around it.
+  const used = new Set<string>(blocks.map((b) => zid(b.id)));
+  for (const [key, el] of existingByKey) {
+    if (!used.has(key)) {
+      el.remove();
+      counters.removed++;
+    }
+  }
+
+  // The moving cursor: the child of parentEl that the NEXT placed block should end up before
+  // (or immediately equal to, in the no-op case). Starts at parentEl's first keyed
+  // block-child (skipping any leading inline text/<br> nodes, which are this block's OWN
+  // content and always precede its child blocks — see captureInline/renderBlock) and only
+  // ever advances forward, since every block placed this call is finalized in order.
+  let cursor: ChildNode | null = parentEl.firstChild;
+  while (cursor && !(cursor.nodeType === Node.ELEMENT_NODE && (cursor as Element).hasAttribute("data-z"))) {
+    cursor = cursor.nextSibling;
+  }
   for (const b of blocks) {
     const key = zid(b.id);
-    used.add(key);
 
     const cached = prev?.get(b);
     let el: HTMLElement;
@@ -119,6 +142,11 @@ const reconcileChildren = (
         el = document.createElement(blockTag(b.blockType));
         el.setAttribute("data-z", key);
         const { blockChildren: oldChildren } = partitionChildren(existing);
+        // `existing` is being detached here (mid-loop, after the cursor was already
+        // established), so if it WAS the cursor, the cursor reference must be advanced
+        // first — `.remove()` nulls out a node's sibling pointers, and inserting relative
+        // to an already-detached node would throw.
+        if (existing === cursor) cursor = existing.nextSibling;
         existing.remove();
         reconcileBlockInto(el, b, map, oldChildren, prev, nodeMap, counters);
       } else {
@@ -134,12 +162,16 @@ const reconcileChildren = (
       nodeMap.set(b, { el, entry: map.blocks.get(el)! });
       counters.touched++;
     }
-    parentEl.appendChild(el);
-  }
-  for (const [key, el] of existingByKey) {
-    if (!used.has(key)) {
-      el.remove();
-      counters.removed++;
+    // MINIMAL MOVE: if `el` is already sitting at the cursor position, it's already
+    // correctly placed — leave it untouched (just advance the cursor past it). Otherwise
+    // it's out of order (or brand-new/detached) and must be moved/inserted via
+    // `insertBefore` (append, when `cursor` is null); a plain `insertBefore(el, cursor)`
+    // when `el === cursor` would still be a no-op per the DOM spec, but skipping it avoids
+    // even that redundant remove-then-insert cycle.
+    if (el === cursor) {
+      cursor = cursor.nextSibling;
+    } else {
+      parentEl.insertBefore(el, cursor);
     }
   }
 };

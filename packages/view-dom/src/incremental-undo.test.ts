@@ -149,29 +149,20 @@ test("Step 2 -- caret in a clean block survives an edit-then-undo in a DIFFERENT
   // identity IS reference-stable exactly as the projector/reconcile design promises.
   expect(root.children[CARET_BLOCK]).toBe(caretEl);
 
-  // (c) FINDING (real, not fudged -- see the task report): a live browser Selection/Range
-  // anchored inside CARET_BLOCK's OWN text node does NOT survive, even though CARET_BLOCK's
-  // element object is untouched by (b). Root cause, isolated and confirmed directly against
-  // jsdom's Range implementation (not a test artifact): reconcileChildren's loop
-  // (reconcile.ts) calls `parentEl.appendChild(el)` UNCONDITIONALLY for every block on every
-  // generation, including blocks that hit the reference-skip fast path. Per the DOM
-  // "insert" algorithm, appendChild on a node that already has a parent REMOVES it first --
-  // even when its final position is unchanged -- and per the Range spec's boundary-point
-  // fixup on node removal, any live Range whose boundary point lies inside the removed node
-  // is reset to (the node's OLD parent, index): the caret collapses up to the block
-  // CONTAINER. This is standard, spec-compliant DOM/Range behavior (every mainstream
-  // browser implements the same removal-fixup step), not a jsdom quirk. Concretely, it
-  // means EVERY reconcile() call resets a live Selection anywhere under `root` -- not only
-  // one that structurally changes the caret's own block -- so this already breaks after
-  // gen2 (the EDIT_BLOCK edit alone), before undo even runs. "Reference-stable elements"
-  // (proven by (b)) is therefore necessary but NOT sufficient for "DOM-anchored selection
-  // survives an edit elsewhere for free": a real browser Selection needs reconcileChildren
-  // to skip re-appending elements whose position hasn't changed, which it does not do
-  // today. Documented here rather than patched (view-dom src is out of scope for this
-  // test-only task) -- see the task report for the fix recommendation.
-  expect(sel.rangeCount).toBe(1); // the Selection itself is not torn down, just relocated
-  expect(sel.getRangeAt(0).startContainer).not.toBe(caretTextNode);
-  expect(sel.getRangeAt(0).startContainer).toBe(root); // collapsed all the way up to the reconciled container
+  // (c) THE payoff: a live browser Selection/Range anchored inside CARET_BLOCK's OWN text
+  // node survives an edit+undo cycle in a DIFFERENT block untouched -- not just
+  // reference-stable elements (b), but the actual caret position. This requires
+  // reconcileChildren (reconcile.ts) to skip re-appending elements whose position hasn't
+  // changed: `parentEl.appendChild(el)` on an already-attached node is a remove-then-insert
+  // per the DOM "insert" algorithm, and the Range spec's boundary-point fixup on node
+  // removal resets any live Range anchored inside the removed node up to (the node's OLD
+  // parent, index) -- even when the node's FINAL position is unchanged. A minimal-move
+  // reconcile (only `insertBefore`/move a node when its position actually changed) avoids
+  // that spurious removal for untouched, correctly-positioned blocks, so the Selection is
+  // never disturbed in the first place.
+  expect(sel.rangeCount).toBe(1);
+  expect(sel.getRangeAt(0).startContainer).toBe(caretTextNode);
+  expect(sel.getRangeAt(0).startOffset).toBe(10);
 
   document.body.removeChild(root);
 });
