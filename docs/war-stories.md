@@ -35,4 +35,31 @@ Format per entry — keep them terse:
 - Zettel counterpart:
 - Status: todo
 
+### Zettel (self) — raw causal delivery diverges on coincident-anchor concurrent inserts
+- Trigger: two (or three) concurrent transactions from distinct agents whose splice
+  `insert.after` anchors are the SAME position id (or both "doc-start") — e.g. two agents
+  typing at the same offset, or three-way coincident inserts (`arbCoincidentInsertTriple`).
+  Minimal instance: base doc `"x"`; agent a inserts "A" after doc-start; agent b inserts "B"
+  after doc-start. Delivering raw (no rebase) in order [a,b] yields "BAx"; in order [b,a]
+  yields "ABx" — order-dependent, with no tie-break rule to make it commute.
+- Root cause family: Sync divergence — but scoped narrowly. `rawDeliver` (buffer-until-
+  causally-integrable, Yjs-style raw apply with no rebase) has no total-order tie-break at a
+  shared anchor, unlike `rebase`/`apply` which do resolve this deterministically via the
+  existing rebase composition. The delivery-order survey (500 base draws x concurrent-pair /
+  1000 marker-block / 1000 cross-agent-pair / 1000 coincident-triple, `pnpm -s test
+  packages/fuzz/src/delivery-order.test.ts`) found divergences ONLY where transactions
+  shared an insert anchor — verified by an independent 10,500-draw anchor-coincidence check
+  (see task-1-report.md) that found zero non-coincident divergences. `marker-block`
+  (turnInto/indent, LWW-by-id, no positional anchor dependency) was fully order-free across
+  5,000 draws.
+- Zettel counterpart: `deliveryOrderFree` / `rawDeliver`, `packages/fuzz/src/delivery-order.ts`;
+  pinned by the regression `"regression: raw delivery diverges on two concurrent same-anchor
+  inserts (coincident-insert minimal case)"` in `packages/fuzz/src/delivery-order.test.ts`.
+- Routes to: **outcome 2** — undo reconciliation (Task 4) may rebase a transaction over its
+  own subsequent local transactions (safe, no cross-agent raw delivery involved) without
+  needing full rebase-over-everything; the remote coincident-anchor case remains a documented
+  v1 edge (two remote agents' concurrent inserts at the same anchor can still interleave
+  differently under raw delivery — out of scope for this slice, tracked separately).
+- Status: regression committed
+
 ### (add entries as they are remembered — one incident per entry, no matter how small)
