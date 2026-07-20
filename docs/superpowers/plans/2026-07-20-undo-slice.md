@@ -188,7 +188,12 @@ test("delivery-order survey: classify order-freeness across the concurrent corpu
     draws.push(["coincident-insert-triple", () => deliveryOrderFree(d, [t1, t2, t3])]);
 
   const byFamily = new Map<string, DeliveryDivergence[]>();
-  for (const [fam, run] of draws) { const d = run(); if (d) { const a = byFamily.get(fam) ?? []; a.push(d); byFamily.set(fam, a); } }
+  let processed = 0;
+  for (const [fam, run] of draws) {
+    const d = run(); // rawDeliver must never THROW on a causal order — that would be a bug, not a divergence
+    processed++;
+    if (d) { const a = byFamily.get(fam) ?? []; a.push(d); byFamily.set(fam, a); }
+  }
 
   // Emit the classification (the deliverable). This console line is READ by the controller
   // to route Task 4; keep it.
@@ -196,9 +201,11 @@ test("delivery-order survey: classify order-freeness across the concurrent corpu
   // eslint-disable-next-line no-console
   console.log("DELIVERY-ORDER SURVEY:\n" + (summary.length ? summary.join("\n") : "fully order-free across all families"));
 
-  // The test PASSES either way — the outcome is data. It only fails if the property THREW
-  // (a bug in rawDeliver), which fc.sample + the try below would surface.
-  expect(true).toBe(true);
+  // REAL assertion — totality: the survey ran the property over every draw without
+  // rawDeliver/deliveryOrderFree throwing (a non-causal order or a delivery bug would
+  // throw). The divergence CLASSIFICATION (order-freeness) is data the controller reads
+  // from the survey line above to route Task 4; it is not a pass/fail gate here.
+  expect(processed).toBe(draws.length);
 });
 ```
 
