@@ -50,6 +50,14 @@ export interface Projector {
   recomputes(): number; // chunks recomputed on the last project() call
   blockRecomputes(): number; // blocks re-assembled on the last project() call (Task 10)
   forestRecomputes(): number; // blocks whose corrected-parent was (re)computed on the last project() call (Task 7 — incremental forest assembly)
+  // Test-only (Task 4 — pass-3 valve): whether the last project() call took the
+  // structural fallback (true) or the O(dirty) fast path (false). Lets the targeted
+  // regressions assert the turnInto case really stays on the fast path.
+  lastStructureDirty(): boolean;
+  // Test-only (Task 4): the last pass's ordered AssembledBlock[] — its object
+  // identities are what the clean-block reference-stability regression checks (and
+  // what pass 4 will key on next task).
+  assembledBlocks(): readonly AssembledBlock[];
 }
 
 // A chunk's items, decomposed at its OWN local marker boundaries (Mechanism 3 —
@@ -84,20 +92,30 @@ const segmentChunkItems = (items: readonly SegItem[]): ChunkSegments => {
   return { leading, pieces };
 };
 
+// The block-sequence boundary signature of one chunk (Task 4 — pass-3 valve).
+// DERIVED from segmentChunkItems, which splits the sequence on EXACTLY
+// `item.kind === "marker"` (islands/inline-objects are kind:"inline" — inline
+// content, never boundaries). So the ONLY determinants of where this chunk's
+// block boundaries fall are (a) whether its `leading` is empty — i.e. whether the
+// chunk opens with content continuing the previously-open block or starts clean at
+// a marker — and (b) the ordered list of marker ids that start its pieces. Neither
+// a text keystroke nor a `turnInto` (a marker attr change; the id is unchanged)
+// moves a boundary, so both leave the shape identical and take the fast path.
+// If a future SegItem kind ever produces a sequence entry (a new boundary or a
+// new piece), its identity MUST be added here, or inserting one mid-block would
+// keep the shape identical, take the fast path, and produce a wrong sequence.
+interface ChunkShape { readonly leadingEmpty: boolean; readonly pieceKeys: readonly string[] }
+const chunkShape = (s: ChunkSegments): ChunkShape =>
+  ({ leadingEmpty: s.leading.length === 0, pieceKeys: s.pieces.map((p) => blockKey(p.block.id)) });
+const shapeEqual = (a: ChunkShape, b: ChunkShape): boolean =>
+  a.leadingEmpty === b.leadingEmpty && a.pieceKeys.length === b.pieceKeys.length &&
+  a.pieceKeys.every((k, i) => k === b.pieceKeys[i]);
+
 interface CacheEntry {
   readonly version: number;
   readonly items: readonly SegItem[];
   readonly segments: ChunkSegments;
-}
-
-// Per-block cache (Mechanism 3): the seam-merged inline content assembled for one
-// block, keyed by the block's marker id (or the single IMPLICIT sentinel key for
-// the doc's leading, marker-less block). Reused verbatim whenever NONE of the
-// block's contributing chunks are dirty this call — see the dirty-propagation
-// note in `project` for why that's always safe (a block whose id/contents could
-// have changed always has at least one contributing chunk in the dirty set).
-interface BlockCacheEntry {
-  readonly inline: readonly InlineNode[];
+  readonly shape: ChunkShape;
 }
 
 // One binary search per new mark op (Task 8 review, Low finding): chunks are in
@@ -213,11 +231,33 @@ const fullRecompute = (
 // state, returning a frozen object.
 export const projector = (): Projector => {
   let cache = new Map<ChunkId, CacheEntry>(); // chunk id -> {version, items}; version doubles as "prevChunkVersion"
-  let blockCache = new Map<string, BlockCacheEntry>(); // block key -> seam-merged inline (Task 10)
   let prevMarkOpCount = 0;
   let markIndex: PositionIndexedMarkIndex | null = null; // built on the first call, added to thereafter (Task 8)
   let lastRecomputes = 0;
   let lastBlockRecomputes = 0;
+  let lastStructureDirty = true; // whether the last call took the fallback (Task 4, test-only)
+
+  // Task 4 — pass-3 block-sequence valve. The four caches below let a plain text
+  // keystroke rebuild ONLY the dirty blocks' AssembledBlocks (O(dirty)) instead of
+  // re-allocating one per block (O(blocks)); they are rebuilt wholesale on the
+  // structural fallback and patched in place on the fast path.
+  //  - `blockCache`: block key -> the whole (frozen) AssembledBlock, so a clean
+  //    block is returned BY REFERENCE (the identity pass 4 will key on). Storing the
+  //    whole block, not just its inline, is what makes reference-stability possible.
+  //  - `assembledCache`: last pass's ordered AssembledBlock[] output.
+  //  - `blockIndexByKey`: block key -> its index in `assembledCache`.
+  //  - `blocksOfChunk`: chunk id -> the ordered block keys it feeds (its `leading`
+  //    continues one block; each `piece` marker starts another).
+  //  - `provenanceOfBlock`: the inverse — per block key, the ordered parts feeding
+  //    its inline, so a dirty block's inline can be rebuilt by re-fetching those
+  //    parts from the current chunk cache + mergeInline, WITHOUT the walk.
+  let blockCache = new Map<string, AssembledBlock>();
+  let assembledCache: AssembledBlock[] = [];
+  let blockIndexByKey = new Map<string, number>();
+  let blocksOfChunk = new Map<ChunkId, string[]>();
+  interface Provenance { readonly chunkId: ChunkId; readonly kind: "leading" | "piece"; readonly pieceIdx: number }
+  let provenanceOfBlock = new Map<string, Provenance[]>();
+  let prevChunkIds = new Set<ChunkId>();
 
   // Task 7 — incremental forest assembly. `blockRawCache` mirrors each block's raw
   // (uncorrected) {blockType, parent} as of the last pass; `correctedParentCache` is
@@ -319,11 +359,24 @@ export const projector = (): Projector => {
     const t0Pass2 = _t();
     const nextCache = new Map<ChunkId, CacheEntry>();
     let recomputeCount = 0;
+    // `structureDirty` (Task 4 — pass-3 valve): true iff the block SEQUENCE could
+    // have changed this pass — a dirty chunk's boundary shape changed, the chunk-id
+    // set changed (leaf split/merge), or a cold start with no caches yet. When it
+    // stays false the sequence + all four caches are provably still valid and the
+    // fast path patches only dirty blocks; otherwise the fallback rebuilds them.
+    let structureDirty = false;
     for (const c of chunks) {
       const isDirty = dirty.has(c.id);
       if (isDirty) {
         const items = buildChunkItems(c.runs, c.lo, c.hi, idx);
-        nextCache.set(c.id, { version: c.version, items, segments: segmentChunkItems(items) });
+        const segments = segmentChunkItems(items);
+        const shape = chunkShape(segments);
+        // Compare to the OLD cached shape (read from `cache` BEFORE it's overwritten
+        // by `nextCache` below). A missing old entry means a brand-new chunk id — a
+        // structural change by itself.
+        const oldShape = cache.get(c.id)?.shape;
+        if (!oldShape || !shapeEqual(oldShape, shape)) structureDirty = true;
+        nextCache.set(c.id, { version: c.version, items, segments, shape });
         recomputeCount++;
       } else {
         nextCache.set(c.id, cache.get(c.id)!);
@@ -334,84 +387,147 @@ export const projector = (): Projector => {
     prevMarkOpCount = doc.markOps.length;
     lastRecomputes = recomputeCount;
 
+    // Chunk-id-set change (leaf split/merge — O(chunks) set-diff against last pass's
+    // ids). A leaf split changes chunk ids while leaving the block sequence
+    // identical, so a vanished old id would leave blocksOfChunk/provenanceOfBlock
+    // referencing a stale chunk on the fast path; route those to the fallback, which
+    // rebuilds the maps. Flagged to be replaced by the store's changedSince/Piece D
+    // in the pass-1 cascade step, not fossilized here.
+    const currentChunkIds = new Set(chunks.map((c) => c.id));
+    if (!structureDirty) for (const id of prevChunkIds) if (!currentChunkIds.has(id)) { structureDirty = true; break; }
+    prevChunkIds = currentChunkIds;
+    if (blockIndexByKey.size === 0) structureDirty = true; // cold start: no caches yet ⇒ fallback builds them
+
     // Pass 3 (Mechanism 3 — block-incremental assembly): walk chunks in doc order,
     // using each chunk's cheap `segments` decomposition (never its raw item content
     // for CLEAN chunks) to re-derive the document's block list — O(chunks + markers),
     // not O(positions). A block's inline is only rebuilt (concat contributing chunks'
     // inline + `mergeInline` seam-merge) when at least one contributing chunk is
     // dirty; otherwise its previously-cached merged inline is reused verbatim.
-    interface BlockAgg { readonly key: string; readonly block: RawBlock; readonly parts: (readonly InlineNode[])[]; dirty: boolean }
+    // `prov`: the ordered parts feeding this block's inline, captured DURING the
+    // walk so the fast path can rebuild a dirty block's inline without re-walking.
+    interface BlockAgg { readonly key: string; readonly block: RawBlock; readonly parts: (readonly InlineNode[])[]; readonly prov: Provenance[]; dirty: boolean }
     const t0Pass3 = _t();
-    const blocksOrder: BlockAgg[] = [];
-    let current: BlockAgg | null = null;
-    const openImplicit = (): BlockAgg => {
-      if (current) return current;
-      const agg: BlockAgg = { key: blockKey(IMPLICIT), block: { id: IMPLICIT, blockType: "paragraph", parent: undefined }, parts: [], dirty: false };
-      blocksOrder.push(agg);
-      current = agg;
-      return agg;
-    };
-    for (const c of chunks) {
-      const entry = cache.get(c.id)!;
-      const isChunkDirty = dirty.has(c.id);
-      // A dirty chunk's OWN decomposition (leading vs. pieces) may itself have
-      // changed shape since last call (e.g. a marker newly inserted at its very
-      // start now makes `leading` empty where it used to carry content) — so
-      // whenever the chunk is dirty, the currently-open block must be marked
-      // dirty REGARDLESS of whether `leading` happens to be empty this call; the
-      // block's `parts` list built below (from THIS call's fresh segments) is
-      // always correct either way, this only controls whether we trust the cache.
-      if (entry.segments.leading.length > 0) {
-        const agg = openImplicit();
-        agg.parts.push(entry.segments.leading);
-        if (isChunkDirty) agg.dirty = true;
-      } else if (isChunkDirty && current) {
-        current.dirty = true;
-      }
-      for (const piece of entry.segments.pieces) {
-        const agg: BlockAgg = { key: blockKey(piece.block.id), block: piece.block, parts: [piece.inline], dirty: isChunkDirty };
+
+    // Structural fallback (O(chunks), rare — cold start / marker op / leaf split):
+    // the full walk, extended to (re)build all four caches. Byte-identical output to
+    // the pre-valve pass 3. The sound oracle whenever the fast path can't be proven.
+    const runFallback = (): AssembledBlock[] => {
+      const blocksOrder: BlockAgg[] = [];
+      let current: BlockAgg | null = null;
+      const openImplicit = (): BlockAgg => {
+        if (current) return current;
+        const agg: BlockAgg = { key: blockKey(IMPLICIT), block: { id: IMPLICIT, blockType: "paragraph", parent: undefined }, parts: [], prov: [], dirty: false };
         blocksOrder.push(agg);
         current = agg;
-      }
-    }
-    if (blocksOrder.length === 0) {
-      // Genuinely empty projection (no chunk anywhere contributed a marker or
-      // non-empty leading inline this call) — synthesize the same empty IMPLICIT
-      // paragraph `assembleForest`'s own fallback produces. MUST be forced dirty:
-      // `current` stayed null for the whole walk precisely because no chunk had
-      // non-empty leading THIS call, so no chunk ever got a chance to propagate its
-      // dirtiness into a `current` block above — including the case where the doc
-      // just became empty (e.g. the one live character was just deleted) and a
-      // stale non-empty cache entry for this exact key is still sitting in
-      // `blockCache` from before. Recomputing is O(1) here regardless (parts is
-      // always empty), so there's no cost to always doing it.
-      blocksOrder.push({ key: blockKey(IMPLICIT), block: { id: IMPLICIT, blockType: "paragraph", parent: undefined }, parts: [], dirty: true });
-    }
-
-    const nextBlockCache = new Map<string, BlockCacheEntry>();
-    let blockRecomputeCount = 0;
-    const assembled: AssembledBlock[] = blocksOrder.map((agg) => {
-      if (!agg.dirty) {
-        const cached = blockCache.get(agg.key);
-        // A non-dirty block's key always existed identically last call (none of
-        // its contributing chunks changed, so its `parts` are the same cached
-        // SegItem inline as before) — `cached` should always be set here. The
-        // `?? recompute` fallback below is defensive only: it can never change
-        // correctness (it's the exact same concat+seam-merge dirty blocks use),
-        // only cost, so it can't hide a real divergence from the differential gate.
-        if (cached) {
-          nextBlockCache.set(agg.key, cached);
-          return { id: agg.block.id, blockType: agg.block.blockType, parent: agg.block.parent, inline: cached.inline };
+        return agg;
+      };
+      for (const c of chunks) {
+        const entry = cache.get(c.id)!;
+        const isChunkDirty = dirty.has(c.id);
+        // A dirty chunk's OWN decomposition (leading vs. pieces) may itself have
+        // changed shape since last call (e.g. a marker newly inserted at its very
+        // start now makes `leading` empty where it used to carry content) — so
+        // whenever the chunk is dirty, the currently-open block must be marked
+        // dirty REGARDLESS of whether `leading` happens to be empty this call; the
+        // block's `parts` list built below (from THIS call's fresh segments) is
+        // always correct either way, this only controls whether we trust the cache.
+        if (entry.segments.leading.length > 0) {
+          const agg = openImplicit();
+          agg.parts.push(entry.segments.leading);
+          agg.prov.push({ chunkId: c.id, kind: "leading", pieceIdx: -1 });
+          if (isChunkDirty) agg.dirty = true;
+        } else if (isChunkDirty && current) {
+          current.dirty = true;
+        }
+        for (let pi = 0; pi < entry.segments.pieces.length; pi++) {
+          const piece = entry.segments.pieces[pi]!;
+          const agg: BlockAgg = { key: blockKey(piece.block.id), block: piece.block, parts: [piece.inline], prov: [{ chunkId: c.id, kind: "piece", pieceIdx: pi }], dirty: isChunkDirty };
+          blocksOrder.push(agg);
+          current = agg;
         }
       }
-      blockRecomputeCount++;
-      const flat: InlineNode[] = ([] as InlineNode[]).concat(...agg.parts);
-      const inline = mergeInline(flat);
-      nextBlockCache.set(agg.key, { inline });
-      return { id: agg.block.id, blockType: agg.block.blockType, parent: agg.block.parent, inline };
-    });
-    blockCache = nextBlockCache; // evicts any block key absent from this pass
-    lastBlockRecomputes = blockRecomputeCount;
+      if (blocksOrder.length === 0) {
+        // Genuinely empty projection (no chunk anywhere contributed a marker or
+        // non-empty leading inline this call) — synthesize the same empty IMPLICIT
+        // paragraph `assembleForest`'s own fallback produces. MUST be forced dirty:
+        // `current` stayed null for the whole walk precisely because no chunk had
+        // non-empty leading THIS call, so no chunk ever got a chance to propagate its
+        // dirtiness into a `current` block above — including the case where the doc
+        // just became empty (e.g. the one live character was just deleted) and a
+        // stale non-empty cache entry for this exact key is still sitting in
+        // `blockCache` from before. Recomputing is O(1) here regardless (parts is
+        // always empty), so there's no cost to always doing it.
+        blocksOrder.push({ key: blockKey(IMPLICIT), block: { id: IMPLICIT, blockType: "paragraph", parent: undefined }, parts: [], prov: [], dirty: true });
+      }
+
+      const nextBlockCache = new Map<string, AssembledBlock>();
+      const nextProvenance = new Map<string, Provenance[]>();
+      const nextBlocksOfChunk = new Map<ChunkId, string[]>();
+      const nextIndex = new Map<string, number>();
+      let blockRecomputeCount = 0;
+      const assembled = blocksOrder.map((agg, i) => {
+        nextIndex.set(agg.key, i);
+        nextProvenance.set(agg.key, agg.prov);
+        for (const p of agg.prov) { const arr = nextBlocksOfChunk.get(p.chunkId) ?? []; arr.push(agg.key); nextBlocksOfChunk.set(p.chunkId, arr); }
+        if (!agg.dirty) {
+          // A non-dirty block's key always existed identically last call (none of
+          // its contributing chunks changed, so its `parts` are the same cached
+          // SegItem inline as before) — `cached` should always be set here, and is
+          // returned BY REFERENCE (reference stability). The recompute below is
+          // defensive: same concat+seam-merge dirty blocks use, so it can't hide a
+          // real divergence from the differential gate, only cost.
+          const cached = blockCache.get(agg.key);
+          if (cached) { nextBlockCache.set(agg.key, cached); return cached; }
+        }
+        blockRecomputeCount++;
+        const flat: InlineNode[] = ([] as InlineNode[]).concat(...agg.parts);
+        const ab = Object.freeze({ id: agg.block.id, blockType: agg.block.blockType, parent: agg.block.parent, inline: mergeInline(flat) }) as AssembledBlock;
+        nextBlockCache.set(agg.key, ab);
+        return ab;
+      });
+      blockCache = nextBlockCache; provenanceOfBlock = nextProvenance; blocksOfChunk = nextBlocksOfChunk;
+      blockIndexByKey = nextIndex; assembledCache = assembled; lastBlockRecomputes = blockRecomputeCount;
+      return assembled;
+    };
+
+    // Fast path (`!structureDirty`) — O(dirty blocks). The sequence + all four maps
+    // are still valid: copy last pass's assembled array by reference (the sole
+    // O(blocks) residual — a raw pointer copy) and rebuild ONLY the blocks fed by a
+    // dirty chunk, from CURRENT chunk data, in place.
+    const runFastPath = (): AssembledBlock[] => {
+      const assembled = assembledCache.slice(); // one O(blocks) ref-copy — the sole non-sublinear residual
+      const dirtyBlockKeys = new Set<string>();
+      for (const c of chunks) if (dirty.has(c.id)) for (const k of (blocksOfChunk.get(c.id) ?? [])) dirtyBlockKeys.add(k);
+      let blockRecomputeCount = 0;
+      for (const key of dirtyBlockKeys) {
+        const prov = provenanceOfBlock.get(key)!;
+        const flat: InlineNode[] = [];
+        for (const p of prov) {
+          const seg = cache.get(p.chunkId)!.segments;
+          const part = p.kind === "leading" ? seg.leading : seg.pieces[p.pieceIdx]!.inline;
+          for (const n of part) flat.push(n);
+        }
+        // READ THE CURRENT RawBlock (the turnInto trap): the block's own piece
+        // marker, freshly rebuilt this pass — NEVER copy blockType/parent from the
+        // stale cached AssembledBlock. `turnInto` (paragraph→heading) changes a
+        // marker's attrs but not its id, so the shape is unchanged and it takes THIS
+        // fast path; reading the cached block would render the OLD type.
+        const start = prov.find((p) => p.kind === "piece");
+        const rb: RawBlock = start
+          ? cache.get(start.chunkId)!.segments.pieces[start.pieceIdx]!.block
+          : { id: IMPLICIT, blockType: "paragraph", parent: undefined }; // leading-only IMPLICIT block
+        const ab = Object.freeze({ id: rb.id, blockType: rb.blockType, parent: rb.parent, inline: mergeInline(flat) }) as AssembledBlock;
+        assembled[blockIndexByKey.get(key)!] = ab;
+        blockCache.set(key, ab);
+        blockRecomputeCount++;
+      }
+      assembledCache = assembled; lastBlockRecomputes = blockRecomputeCount;
+      return assembled;
+    };
+
+    const assembled = structureDirty ? runFallback() : runFastPath();
+    lastStructureDirty = structureDirty;
     _acc("pass3_blocks", t0Pass3);
 
     // Pass 4 (Task 7 — incremental forest assembly): `buildForest` recomputes
@@ -533,5 +649,6 @@ export const projector = (): Projector => {
   return Object.freeze({
     project, recomputes: () => lastRecomputes, blockRecomputes: () => lastBlockRecomputes,
     forestRecomputes: () => lastForestRecomputes,
+    lastStructureDirty: () => lastStructureDirty, assembledBlocks: () => assembledCache,
   });
 };
