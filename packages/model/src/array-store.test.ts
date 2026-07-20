@@ -15,7 +15,7 @@ test("arrayStore reports live/full length and iterates runs", () => {
 
 test("arrayStore.applySplice tombstones deletes and returns a NEW store (old unchanged)", () => {
   const s = arrayStore([text(pid("a", 0), "abc")]);
-  const s2 = s.applySplice([pid("a", 1)], pid("a", 0), []); // delete 'b'
+  const s2 = s.applySplice([pid("a", 1)], [], pid("del", 0), pid("a", 0), []); // delete 'b'
   expect([...s2.runs()].map((r: any) => r.text ?? "").join("")).not.toBe("");
   expect(s2.liveLength()).toBe(2);          // 'b' tombstoned
   expect(s.liveLength()).toBe(3);           // old store unchanged (immutability)
@@ -25,21 +25,21 @@ test("arrayStore.applySplice tombstones deletes and returns a NEW store (old unc
 test("arrayStore exposes one chunk whose version bumps on edit", () => {
   const s = arrayStore([text(pid("a", 0), "a")]);
   const v0 = [...s.chunks()][0]!.version;
-  const s2 = s.applySplice([], pid("a", 0), [text(pid("b", 0), "X")]);
+  const s2 = s.applySplice([], [], undefined, pid("a", 0), [text(pid("b", 0), "X")]);
   expect([...s2.chunks()][0]!.version).toBe(v0 + 1);
   expect([...s2.chunks()][0]!.id).toBe([...s.chunks()][0]!.id); // stable chunk id
 });
 
 test("fullLength includes tombstones, liveLength does not", () => {
   const s = arrayStore([text(pid("a", 0), "abc")]);
-  const s2 = s.applySplice([pid("a", 1)], pid("a", 0), []); // delete 'b'
+  const s2 = s.applySplice([pid("a", 1)], [], pid("del", 0), pid("a", 0), []); // delete 'b'
   expect(s2.fullLength()).toBe(3);
   expect(s2.liveLength()).toBe(2);
 });
 
 test("offsetOf returns null for a foreign id, and the collapse point for a dead id", () => {
   const s = arrayStore([text(pid("a", 0), "abc")]);
-  const s2 = s.applySplice([pid("a", 1)], pid("a", 0), []); // delete 'b'
+  const s2 = s.applySplice([pid("a", 1)], [], pid("del", 0), pid("a", 0), []); // delete 'b'
   expect(s2.offsetOf(pid("z", 9))).toBeNull();
   expect(s2.offsetOf(pid("a", 1))).toBe(1); // dead 'b' collapses to live offset before it
 });
@@ -65,7 +65,7 @@ test("blockAt finds the nearest preceding marker id, skipping dead runs", () => 
 
 test("blockAt skips a deleted marker when computing the nearest preceding one", () => {
   const s = arrayStore([marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hi")]);
-  const s2 = s.applySplice([pid("a", 0)], pid("a", 1), []); // tombstone the marker
+  const s2 = s.applySplice([pid("a", 0)], [], pid("del", 0), pid("a", 1), []); // tombstone the marker
   expect(s2.blockAt(0)).toBeNull(); // 'h', now at live offset 0, has no live preceding marker
 });
 
@@ -99,7 +99,7 @@ test.each([
   expect(s2.blockAt(3)).toEqual(pid("b", 2)); // 'y' is preceded by the SECOND marker, not the first
 
   // Tombstoned marker: blockAt must skip the dead marker and return the nearest LIVE one.
-  const s3 = s2.applySplice([pid("b", 2)], "doc-start", []); // tombstone the "heading" marker
+  const s3 = s2.applySplice([pid("b", 2)], [], pid("del", 0), "doc-start", []); // tombstone the "heading" marker
   expect(s3.blockAt(2)).toEqual(pid("b", 0)); // 'y' (now live offset 2) skips the dead marker
 });
 

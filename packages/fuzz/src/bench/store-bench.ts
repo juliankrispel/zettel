@@ -121,7 +121,7 @@ const measureStore = (store: RunStore, size: number, rnd: () => number): StoreMe
   const after: InsertRef = midId;
   let held: RunStore | null = null;
   const spliceNs = timeOp(() => {
-    held = store.applySplice([], after, content);
+    held = store.applySplice([], [], undefined, after, content);
   }, SPLICE_OPTS).nsPerOp;
   if (held) sink += (held as RunStore).fullLength() & 1;
 
@@ -151,7 +151,7 @@ const measureRetention = (factory: (r: readonly Run[]) => RunStore, n: number, e
   for (let i = 0; i < edits; i++) {
     const mid = cur.liveLength() >> 1;
     const after = cur.positionIdAt(mid);
-    cur = cur.applySplice([], after, [text(pid(`snap${i}`, 0), "z")]);
+    cur = cur.applySplice([], [], undefined, after, [text(pid(`snap${i}`, 0), "z")]);
     versions.push(cur); // retain — nothing GC'd
   }
   const wallMs = performance.now() - t0;
@@ -212,7 +212,7 @@ const harnessStep = (
       const b = store.blockAt(off);
       if (b) sink += b.counter;
     }
-    store = store.applySplice([], store.positionIdAt(live >> 1), [text(pid(`f${step}`, 0), "z")]);
+    store = store.applySplice([], [], undefined, store.positionIdAt(live >> 1), [text(pid(`f${step}`, 0), "z")]);
   };
 
   doStep(-1); // warmup (also grows doc by 1; negligible)

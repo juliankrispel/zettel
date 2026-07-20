@@ -40,6 +40,6 @@ test("projector is bit-identical to fresh project on a multi-chunk sumTree doc a
   d = apply(d, tx({ origin: "t", agent: "a" }, addMark(d, 5, 210, "bold", pid("a", 0), true))); // crosses a chunk seam
   expect(JSON.stringify(p.project(d))).toBe(JSON.stringify(project(d)));
 
-  d = apply(d, tx({ origin: "t", agent: "a" }, spliceAt(d, 250, 3, [text(pid("a", 1), "ZZZ")])));
+  d = apply(d, tx({ origin: "t", agent: "a" }, spliceAt(d, 250, 3, [text(pid("a", 1), "ZZZ")], undefined, undefined, pid("a", 900))));
   expect(JSON.stringify(p.project(d))).toBe(JSON.stringify(project(d)));
 });

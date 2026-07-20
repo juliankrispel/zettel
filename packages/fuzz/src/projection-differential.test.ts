@@ -66,6 +66,7 @@ const arbOpSpec = (maxOffset: number, maxSpan: number, maxDel: number, maxIns: n
       at: fc.integer({ min: 0, max: maxOffset }),
       del: fc.integer({ min: 0, max: maxDel }),
       insText: fc.stringMatching(new RegExp(`^[A-Z]{0,${maxIns}}$`)),
+      reviveCount: fc.nat({ max: 3 }), // Task 6: interleave revives so the projector's revive-dirtying is exercised
     }),
     fc.record({
       kind: fc.constant("addMark" as const),
@@ -372,7 +373,7 @@ test("bounded-dirty PROPERTY: a single-region edit anywhere in the doc dirties <
         p.project(d);
         const clampedDel = Math.min(del, n - at);
         const content = insLen > 0 ? [text(pid("ins", 0), "Y".repeat(insLen))] : undefined;
-        d = applyOp(d, spliceAt(d, at, clampedDel, content));
+        d = applyOp(d, spliceAt(d, at, clampedDel, content, undefined, undefined, pid("del", 0)));
         p.project(d);
         expect(p.recomputes()).toBeLessThanOrEqual(8);
       },
@@ -397,7 +398,7 @@ test("bounded-dirty: front-edit (at=0) and end-edit (at=doc end) stay <= 8 chunk
       const n = positionCount(d);
       const at = edge === "front" ? 0 : Math.max(0, n - del);
       const content = insLen > 0 ? [text(pid("ins", 0), "Y".repeat(insLen))] : undefined;
-      d = applyOp(d, spliceAt(d, at, del, content));
+      d = applyOp(d, spliceAt(d, at, del, content, undefined, undefined, pid("del", 0)));
       p.project(d);
       expect(p.recomputes()).toBeLessThanOrEqual(8);
     }
@@ -479,7 +480,7 @@ test("regression: a mark added across tombstoned/unedited chunks (version-unchan
   // producing delete. Per ADR 007 chunk-id stability, c1/c2 survive as zero-width
   // (but still present) chunks, and c3/c4/c5 shift their live windows left by 124
   // WITHOUT their own version bumping (their own runs are untouched).
-  d = applyOp(d, spliceAt(d, 63, 187 - 63));
+  d = applyOp(d, spliceAt(d, 63, 187 - 63, undefined, undefined, undefined, pid("del", 0)));
   const afterDelete = chunkBounds(d);
   expect(afterDelete.length).toBeGreaterThan(2); // still genuinely multi-chunk
   expect(afterDelete.filter((c) => c.lo === c.hi).length).toBeGreaterThanOrEqual(2); // c1, c2 collapsed to zero-width, still present
@@ -517,7 +518,7 @@ test("regression: a mark whose biased start anchor lands a neighbor across a shi
 
   // Delete c0's own LAST live character (offset 62, boundary-adjacent to the c0/c1
   // seam) — shifts the seam itself by exactly one position; c1 is not touched.
-  d = applyOp(d, spliceAt(d, 62, 1));
+  d = applyOp(d, spliceAt(d, 62, 1, undefined, undefined, undefined, pid("del", 0)));
   const afterDelete = chunkBounds(d);
   expect(afterDelete[0]!.v).not.toBe(before[0]!.v); // c0 (directly edited) bumps
   expect(afterDelete[1]!.v).toBe(before[1]!.v); // c1 (the boundary neighbor) stays untouched

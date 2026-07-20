@@ -66,12 +66,12 @@ const KIND_LABELS = ["insert", "delete", "toggleMark", "turnInto"] as const;
 const genKeystroke = (d: Doc, rnd: () => number, i: number, markerIds: readonly PositionId[]): Op => {
   const live = d.store.liveLength();
   if (rnd() < FRONT_EDIT_PROB) {
-    if (live > 0 && rnd() < 0.5) return spliceAt(d, 0, 1);
+    if (live > 0 && rnd() < 0.5) return spliceAt(d, 0, 1, undefined, undefined, undefined, pid(`del${i}`, 0));
     return spliceAt(d, 0, 0, [text(pid(`front${i}`, 0), CHARS[Math.floor(rnd() * CHARS.length)]!)]);
   }
   const kind = KIND_LABELS[Math.floor(rnd() * 4)]!;
   if (kind === "insert") return spliceAt(d, Math.floor(rnd() * (live + 1)), 0, [text(pid(`ins${i}`, 0), CHARS[Math.floor(rnd() * CHARS.length)]!)]);
-  if (kind === "delete" && live > 0) return spliceAt(d, Math.floor(rnd() * live), 1);
+  if (kind === "delete" && live > 0) return spliceAt(d, Math.floor(rnd() * live), 1, undefined, undefined, undefined, pid(`del${i}`, 0));
   if (kind === "toggleMark") {
     const wide = rnd() < WIDE_TOGGLE_PROB;
     const off = Math.floor(rnd() * live);

@@ -1,0 +1,380 @@
+import { test, expect } from "vitest";
+import { pid } from "./ids.js";
+import { doc, text } from "./fixtures.js";
+import type { Doc } from "./doc.js";
+import { materialize } from "./doc.js";
+import { spliceAt } from "./ops.js";
+import { apply, tx } from "./transaction.js";
+import { addRow } from "./islands.js";
+import { addMark, attributesAt } from "./marks.js";
+import { emptyHistory, commit, undo, redo, topUnit } from "./history.js";
+
+// NOTE on `treeStr`: history.test.ts lives inside @zettel/model, the package under test, so
+// (per the SAME constraint documented in mark-invert.test.ts) it cannot import
+// @zettel/projection's `project()` without creating a real circular workspace dependency
+// (projection already depends on model) — verified: adding @zettel/projection as a
+// devDependency of @zettel/model produces a pnpm "cyclic workspace dependencies" warning AND
+// breaks `tsc -b`. Every fixture below is plain text (no markers/blocks), so `materialize`
+// has identical discriminating power to a projected-tree comparison for these cases — this
+// mirrors the parent task's own allowance ("or materialize as the brief specifies").
+const treeStr = (d: Doc): string => materialize(d);
+
+test("commit -> undo restores the pre-edit reading; redo re-applies", () => {
+  let d: Doc = doc(text(pid("base", 0), "ac"));
+  let h = emptyHistory("a");
+  const before = d;
+  const t = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 0, [text(pid("a", 0), "b")]));
+  d = apply(d, t); h = commit(h, t, before);
+  expect(materialize(d)).toBe("abc");
+  ({ doc: d, history: h } = undo(h, d));
+  expect(treeStr(d)).toBe(treeStr(before)); // reading restored...
+  ({ doc: d, history: h } = redo(h, d));
+  expect(materialize(d)).toBe("abc");
+});
+
+test("coalesced-group exactness: one undo pops the whole burst as a unit", () => {
+  let d: Doc = doc();
+  let h = emptyHistory("a");
+  const before = d;
+
+  const t1 = tx({ origin: "a", agent: "a", undoGroup: "burst" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
+  const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
+  const t2 = tx({ origin: "a", agent: "a", undoGroup: "burst" }, spliceAt(d, 1, 0, [text(pid("a", 1), "b")]));
+  const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
+  const t3 = tx({ origin: "a", agent: "a", undoGroup: "burst" }, spliceAt(d, 2, 0, [text(pid("a", 2), "c")]));
+  const base3 = d; d = apply(d, t3); h = commit(h, t3, base3);
+  expect(materialize(d)).toBe("abc");
+
+  ({ doc: d, history: h } = undo(h, d));
+  expect(treeStr(d)).toBe(treeStr(before)); // all three popped as one unit
+});
+
+test("coalesced-group exactness is non-vacuous: distinct groups undo only the last", () => {
+  let d: Doc = doc();
+  let h = emptyHistory("a");
+
+  const t1 = tx({ origin: "a", agent: "a", undoGroup: "g1" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
+  const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
+  const t2 = tx({ origin: "a", agent: "a", undoGroup: "g2" }, spliceAt(d, 1, 0, [text(pid("a", 1), "b")]));
+  const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
+  const t3 = tx({ origin: "a", agent: "a", undoGroup: "g3" }, spliceAt(d, 2, 0, [text(pid("a", 2), "c")]));
+  const base3 = d; d = apply(d, t3); h = commit(h, t3, base3);
+  expect(materialize(d)).toBe("abc");
+
+  ({ doc: d, history: h } = undo(h, d));
+  expect(materialize(d)).toBe("ab"); // only the last (distinct-group) entry undone
+});
+
+test("group-undo composes in REVERSE order: composing forward would leave a stale value visible", () => {
+  // Both marks are WITHIN the group: e1 sets align="left" over the SUPERSET span [0,4);
+  // e2 sets align="center" over the SUBSET span [1,3), so base2 (e2's own base) shows
+  // "left" at [1,3) (from e1) — NOT undefined. Per invertMarkOp, inverting e2 against its
+  // own (correct) base therefore RE-ASSERTS "left" at [1,3) with a fresh id (not a bare
+  // remove), while inverting e1 emits a REMOVE over the full [0,4) span with a fresh id
+  // allocated from the SAME allocator.
+  //
+  // Composing in the SPEC'S order — reverse: e2's inverse allocated first (lower fresh
+  // counter), e1's inverse allocated second (higher fresh counter) — makes e1's full-span
+  // REMOVE outrank e2's re-assertion everywhere, correctly erasing align entirely (back to
+  // `before`, which predates the whole group).
+  //
+  // Composing FORWARD (e1 first, e2 second) flips which fresh id is higher: e2's
+  // re-assertion of "left" at [1,3) would then outrank e1's remove there, and "left" would
+  // incorrectly survive the group-undo at [1,3) — a concrete, observable divergence from
+  // `before`. This is a genuine RED case for "forgot to reverse", not a vacuous assertion.
+  let d: Doc = doc(text(pid("base", 0), "abcd"));
+  let h = emptyHistory("a");
+  const before = d;
+
+  const t1 = tx({ origin: "a", agent: "a", undoGroup: "g" }, addMark(d, 0, 4, "align", pid("a", 10), "left"));
+  const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
+  const t2 = tx({ origin: "a", agent: "a", undoGroup: "g" }, addMark(d, 1, 3, "align", pid("a", 20), "center"));
+  const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
+  expect(attributesAt(d, 1)["align"]).toBe("center");
+
+  ({ doc: d, history: h } = undo(h, d));
+  expect(attributesAt(d, 0)["align"]).toBeUndefined();
+  expect(attributesAt(d, 1)["align"]).toBeUndefined(); // would be "left" under forward composition
+  expect(attributesAt(d, 2)["align"]).toBeUndefined();
+  expect(attributesAt(d, 3)["align"]).toBeUndefined();
+  expect(treeStr(d)).toBe(treeStr(before));
+});
+
+test("group-undo shares ONE allocator across entries: no counter-op id collisions", () => {
+  // Per the Task 3 review's critical invariant: building a FRESH allocator per entry (both
+  // seeded from the same h.nextCounter) would hand out IDENTICAL ids to two different
+  // same-agent mark-inversions in the same group — a real, silent correctness hazard (the
+  // LWW winner between them becomes an id-comparison tie / iteration-order artifact, not a
+  // deterministic outcome). Assert directly on the produced undo transaction's ops: every
+  // mark op's id is pairwise distinct.
+  let d: Doc = doc(text(pid("base", 0), "abcd"));
+  let h = emptyHistory("a");
+
+  const t1 = tx({ origin: "a", agent: "a", undoGroup: "g" }, addMark(d, 0, 2, "bold", pid("a", 10), true));
+  const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
+  const t2 = tx({ origin: "a", agent: "a", undoGroup: "g" }, addMark(d, 1, 4, "bold", pid("a", 20), true));
+  const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
+
+  ({ doc: d, history: h } = undo(h, d));
+  const undoEntry = h.redoable[h.redoable.length - 1]!;
+  const markIds = undoEntry.tx.ops.filter((o) => o.op === "mark").map((o) => `${o.markOp.id.agent}:${o.markOp.id.counter}`);
+  expect(markIds.length).toBeGreaterThan(0); // sanity: this scenario does allocate fresh ids
+  expect(new Set(markIds).size).toBe(markIds.length); // no collisions
+});
+
+test("remote-delete-then-undo: no resurrection, no throw", () => {
+  let d: Doc = doc();
+  let h = emptyHistory("a");
+
+  const t1 = tx({ origin: "a", agent: "a" }, spliceAt(d, 0, 0, [text(pid("a", 0), "X")]));
+  const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
+  expect(materialize(d)).toBe("X");
+
+  // A remote agent deletes the "X" I just inserted.
+  const remoteDelete = tx({ origin: "remote", agent: "remote" }, spliceAt(d, 0, 1, undefined, undefined, undefined, pid("remote", 900)));
+  d = apply(d, remoteDelete);
+  expect(materialize(d)).toBe("");
+
+  const before = d;
+  expect(() => {
+    ({ doc: d, history: h } = undo(h, d));
+  }).not.toThrow();
+  expect(materialize(d)).toBe(""); // no resurrection
+  expect(treeStr(d)).toBe(treeStr(before));
+});
+
+test("redo-after-remote: deterministic, no throw", () => {
+  let d: Doc = doc(text(pid("base", 0), "ac"));
+  let h = emptyHistory("a");
+
+  const t1 = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 0, [text(pid("a", 0), "b")]));
+  const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
+  expect(materialize(d)).toBe("abc");
+
+  ({ doc: d, history: h } = undo(h, d));
+  expect(materialize(d)).toBe("ac");
+
+  // A remote edit lands on the doc in between the undo and the redo.
+  const remoteInsert = tx({ origin: "remote", agent: "remote" }, spliceAt(d, 2, 0, [text(pid("remote", 0), "Z")]));
+  d = apply(d, remoteInsert);
+  expect(materialize(d)).toBe("acZ");
+
+  expect(() => {
+    ({ doc: d, history: h } = redo(h, d));
+  }).not.toThrow();
+  // Deterministic and well-formed: the redo-reinserted content and the remote edit both
+  // present, order determined by the anchors involved — assert sanity, not exact ordering.
+  expect(materialize(d).length).toBe(4);
+  expect([...materialize(d)].sort().join("")).toBe([..."abcZ"].sort().join(""));
+});
+
+// Step 4 payoff (spec addendum pin e): undo of a delete REVIVES the deleted ids in
+// place rather than re-inserting a lookalike copy under fresh ids.
+//
+// A PRIOR version of this test bolded exactly the deleted range ("bc" bolded, offsets
+// 1..3, then offsets 1..3 deleted). That does NOT discriminate revive from the old
+// buggy re-insert: addMark's default bias anchors bold's start/end to the boundary ids
+// JUST OUTSIDE the marked range (start binds `after` -> positionIdAt(from-1), end binds
+// `before` -> positionIdAt(to)) — so when the bolded range equals the deleted range,
+// both anchor ids ('a' and 'd') sit OUTSIDE the deleted span and are never touched by
+// the delete under either implementation. Worse, the old bug did not mint fresh ids: it
+// re-inserted the deleted content via `sliceOnePosition`, which reuses the ORIGINAL
+// ids — an id-DUPLICATION bug, not an id-freshness bug (see git 56102b8's
+// `invertSplice`). A misleading comment on the old version of this test claimed
+// "re-insertion would have produced fresh ids"; that was false.
+//
+// This version bolds "c" alone (offsets 2..3), one position INSIDE the deleted range
+// ("bc", offsets 1..3). Per addMark's bias rules, the start anchor binds `after` ->
+// positionIdAt(doc, from-1) = positionIdAt(doc, 1) = the id of 'b' — an id that the
+// delete tombstones and the undo revives. `resolveAnchor` must therefore re-resolve a
+// truly revived id, not an untouched neighbor.
+//
+// Even so, EMPIRICALLY (verified by reverting to the pre-fix `invertSplice`), the mark
+// VALUE still resolves identically under both implementations for this single local
+// delete->undo: `offsetOf`/`isDeleted` scan the full run array and return the FIRST
+// match, and the old bug's re-insertion always lands immediately adjacent to the
+// tombstone it duplicates (same `after` anchor the tombstone already sits behind) — so
+// "first array match" coincides with "true revival position" here, and the mark value
+// resolves correctly under BOTH implementations. So the assertions below keep the
+// mark-value check (it's still a real correctness property worth pinning), but the
+// GENUINE discriminator is id-uniqueness: `store.fullLength()` (live + tombstones)
+// must be UNCHANGED by a delete->undo round trip, because revive flips an existing
+// atom's liveness bit in place and mints no new atoms. The old bug instead inserted a
+// FRESH duplicate copy of "bc" (new live atoms carrying the SAME ids as the untouched
+// dead originals) ON TOP of the still-present tombstones, growing full-space size by 2.
+// That growth — not a bolded-text mismatch — is what this test pins.
+test("payoff (pin e): bold survives delete-then-undo — marks anchored to a revived id restore exactly, and no duplicate ids are created", () => {
+  let d: Doc = doc(text(pid("base", 0), "abcd"));
+  let h = emptyHistory("a");
+
+  // Bold "c" alone (offset 2..3). Start anchor binds `after` -> positionIdAt(doc, 1) =
+  // id of 'b', which lies INSIDE the soon-to-be-deleted "bc" span (offsets 1..3).
+  const markTx = tx({ origin: "a", agent: "a" }, addMark(d, 2, 3, "bold", pid("a", 10), true));
+  const base1 = d; d = apply(d, markTx); h = commit(h, markTx, base1);
+  expect(attributesAt(d, 0)["bold"]).toBeUndefined();
+  expect(attributesAt(d, 1)["bold"]).toBeUndefined();
+  expect(attributesAt(d, 2)["bold"]).toBe(true);
+  expect(attributesAt(d, 3)["bold"]).toBeUndefined();
+
+  const preDelete = d; // only "c" is bold — the state undo must exactly restore
+
+  // Delete "bc" (offsets 1..3) — this tombstones the id the bold's start anchor is
+  // bound to. Same-agent livenessId so the undo's revive — seeded from the same
+  // agent's allocator per the max+1 guarantee — is certain to outrank it.
+  const delTx = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 2, undefined, undefined, undefined, pid("a", 900)));
+  const base2 = d; d = apply(d, delTx); h = commit(h, delTx, base2);
+  expect(materialize(d)).toBe("ad");
+
+  // Undo the delete: "bc" REVIVES (not re-inserts) in place, so the bold mark's start
+  // anchor — bound to 'b's ORIGINAL id, which is now a revived (not fresh) atom —
+  // resolves back to the correct offset with no extra work.
+  ({ doc: d, history: h } = undo(h, d));
+  expect(materialize(d)).toBe("abcd");
+  expect(attributesAt(d, 0)["bold"]).toBeUndefined();
+  expect(attributesAt(d, 1)["bold"]).toBeUndefined();
+  expect(attributesAt(d, 2)["bold"]).toBe(true);
+  expect(attributesAt(d, 3)["bold"]).toBeUndefined();
+
+  // Bit-identical to pre-delete over EVERY offset (full attribute map, not just "bold").
+  for (let i = 0; i < 4; i++) expect(attributesAt(d, i)).toEqual(attributesAt(preDelete, i));
+  expect(materialize(d)).toBe(materialize(preDelete));
+
+  // THE DISCRIMINATOR: full-space size (live + tombstones) is unchanged by the
+  // delete->undo round trip. Revive flips the SAME 2 atoms' liveness bit back; it
+  // mints no new atoms, so fullLength returns to exactly what it was pre-delete. The
+  // old buggy invertSplice instead re-inserted a fresh, id-duplicating copy of "bc" —
+  // 2 brand-new live atoms coexisting with the 2 still-present (never-revived) dead
+  // originals — which would grow fullLength by 2 relative to preDelete.
+  expect(d.store.fullLength()).toBe(preDelete.store.fullLength());
+});
+
+// REGRESSION (final-review Critical): redo of an undone DELETION must re-delete.
+// invertSplice must be total over ALL three splice shapes — insert, deleteIds AND
+// reviveIds. Undo of a delete produces a REVIVE tx (deleteIds:[], reviveIds:[b]);
+// redo re-inverts that stored revive via the SAME `invert`. If invertSplice ignores
+// reviveIds, the inverse of that revive is an empty splice → redo is a silent no-op
+// (b stays revived). The livenessId chain must strictly increase (L0<L1<L2) so each
+// step's LWW write outranks the prior, same-agent monotonic.
+test("redo of an undone deletion re-deletes (invertSplice total over reviveIds)", () => {
+  let d: Doc = doc(text(pid("base", 0), "abc"));
+  let h = emptyHistory("a");
+
+  // Delete "b" (offset 1). Same-agent livenessId well below History's nextCounter
+  // (1_000_000) so every undo/redo revive/delete outranks it.
+  const delTx = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 1, undefined, undefined, undefined, pid("a", 900)));
+  const base1 = d; d = apply(d, delTx); h = commit(h, delTx, base1);
+  expect(materialize(d)).toBe("ac");
+
+  ({ doc: d, history: h } = undo(h, d));
+  expect(materialize(d)).toBe("abc"); // revive — correct even pre-fix
+
+  ({ doc: d, history: h } = redo(h, d));
+  expect(materialize(d)).toBe("ac"); // BUG pre-fix: was "abc" (redo was a no-op)
+});
+
+// REGRESSION: redo of an undone REPLACE (delete+insert in ONE splice). The undo tx
+// carries BOTH deleteIds (of the inserted "X") AND reviveIds (of the deleted "b").
+// Its inverse must delete "b" AND revive "X". If invertSplice drops reviveIds it
+// re-inserts "X" but fails to re-delete "b" → "aXbc" instead of "aXc".
+test("redo of an undone replace reapplies both halves (delete + insert)", () => {
+  let d: Doc = doc(text(pid("base", 0), "abc"));
+  let h = emptyHistory("a");
+
+  // Replace "b" with "X": delete offset 1, insert "X" after 'a'.
+  const repTx = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 1, [text(pid("a", 0), "X")], undefined, undefined, pid("a", 900)));
+  const base1 = d; d = apply(d, repTx); h = commit(h, repTx, base1);
+  expect(materialize(d)).toBe("aXc");
+
+  ({ doc: d, history: h } = undo(h, d));
+  expect(materialize(d)).toBe("abc"); // X removed, b revived
+
+  ({ doc: d, history: h } = redo(h, d));
+  expect(materialize(d)).toBe("aXc"); // BUG pre-fix: was "aXbc" (delete half dropped)
+});
+
+test("barrier uncrossable: undo of a barrier entry is a no-op, edit below survives", () => {
+  let d: Doc = doc(text(pid("base", 0), "ac"));
+  let h = emptyHistory("a");
+
+  const t1 = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 0, [text(pid("a", 0), "b")]));
+  const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
+  expect(materialize(d)).toBe("abc");
+
+  // An island op against a nonexistent island is a no-op on doc content but IS a barrier
+  // (island ops are never invertible — see opInvertible).
+  const t2 = tx({ origin: "a", agent: "a" }, addRow(pid("island", 0), pid("row", 0), "start"));
+  const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
+  expect(materialize(d)).toBe("abc"); // island op was a no-op on this doc's content
+
+  const before = d;
+  expect(() => {
+    ({ doc: d, history: h } = undo(h, d));
+  }).not.toThrow();
+  expect(treeStr(d)).toBe(treeStr(before)); // no-op: did not skip past the barrier
+  expect(materialize(d)).toBe("abc"); // the edit below the barrier is still present
+});
+
+test("a barrier entry is its own unit even with a shared undoGroup", () => {
+  let d: Doc = doc(text(pid("base", 0), "ac"));
+  let h = emptyHistory("a");
+
+  // Two invertible edits and one barrier (island op) all committed with the SAME
+  // defined undoGroup — per spec §D a barrier is uncrossable and always its own
+  // unit, so it must NOT coalesce with adjacent same-group edits.
+  const t1 = tx({ origin: "a", agent: "a", undoGroup: "burst" }, spliceAt(d, 1, 0, [text(pid("a", 0), "b")]));
+  const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
+  expect(materialize(d)).toBe("abc");
+
+  const t2 = tx({ origin: "a", agent: "a", undoGroup: "burst" }, spliceAt(d, 3, 0, [text(pid("a", 1), "d")]));
+  const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
+  expect(materialize(d)).toBe("abcd");
+
+  const t3 = tx({ origin: "a", agent: "a", undoGroup: "burst" }, addRow(pid("island", 0), pid("row", 0), "start"));
+  const base3 = d; d = apply(d, t3); h = commit(h, t3, base3);
+  expect(materialize(d)).toBe("abcd"); // island op is a no-op on this doc's content, but IS a barrier
+
+  // Structural: the top unit is the barrier ALONE — the two same-group edits below it
+  // are not swept in.
+  expect(topUnit(h.log).length).toBe(1);
+
+  const before = d;
+  const beforeLog = h.log;
+  expect(() => {
+    ({ doc: d, history: h } = undo(h, d));
+  }).not.toThrow();
+  expect(treeStr(d)).toBe(treeStr(before)); // deterministic no-op: barrier uncrossable
+  expect(materialize(d)).toBe("abcd"); // the two edits below the barrier are still present
+  expect(h.log.length).toBe(beforeLog.length); // history unchanged
+});
+
+test("tail eviction preserves redo of the head", () => {
+  let d: Doc = doc();
+  let h = emptyHistory("a", { maxDepth: 2 });
+
+  const t1 = tx({ origin: "a", agent: "a" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
+  const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
+  const t2 = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 0, [text(pid("a", 1), "b")]));
+  const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
+  const t3 = tx({ origin: "a", agent: "a" }, spliceAt(d, 2, 0, [text(pid("a", 2), "c")]));
+  const base3 = d; d = apply(d, t3); h = commit(h, t3, base3);
+  expect(materialize(d)).toBe("abc");
+  expect(h.log.length).toBe(2); // oldest (t1) evicted; only t2, t3 remain
+
+  ({ doc: d, history: h } = undo(h, d));
+  expect(materialize(d)).toBe("ab"); // c undone
+  ({ doc: d, history: h } = redo(h, d));
+  expect(materialize(d)).toBe("abc"); // redo of the (non-evicted) head still works
+});
+
+test("undo of nothing / redo of nothing are no-ops", () => {
+  const d: Doc = doc(text(pid("base", 0), "ac"));
+  const h = emptyHistory("a");
+
+  const u = undo(h, d);
+  expect(u.doc).toBe(d);
+  expect(u.history).toBe(h);
+
+  const r = redo(h, d);
+  expect(r.doc).toBe(d);
+  expect(r.history).toBe(h);
+});

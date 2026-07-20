@@ -133,10 +133,17 @@ const chunkRuns = (runs: readonly Run[], target: number): Run[][] => {
 
 // ── Leaf identity (rebuild-first positional reuse; see ADR 007) ──────────────
 
+const livenessEq = (a: PositionId | undefined, b: PositionId | undefined): boolean =>
+  (a === undefined) === (b === undefined) && (a === undefined || pidEquals(a, b!));
+
 const runEqual = (a: Run, b: Run): boolean => {
   if (a === b) return true;
   if (a.kind !== b.kind) return false;
   if ((a.deleted ?? false) !== (b.deleted ?? false)) return false;
+  // A livenessId-only change (e.g. re-deleting an already-dead span with a higher-ranked
+  // op id) must still count as a changed run, or a later revive would be resolved against
+  // a stale LWW identity and the sumTree would diverge from arrayStore.
+  if (!livenessEq(a.livenessId, b.livenessId)) return false;
   if (a.kind === "text" && b.kind === "text") return pidEquals(a.startId, b.startId) && a.text === b.text && a.attrs === b.attrs;
   if (a.kind === "marker" && b.kind === "marker")
     return pidEquals(a.id, b.id) && a.markerType === b.markerType && a.attrs === b.attrs &&
@@ -551,9 +558,12 @@ const rebuildAndSplit = (
 const tryFastSplice = (
   built: Built,
   deleteIds: readonly PositionId[],
+  reviveIds: readonly PositionId[],
+  livenessId: PositionId | undefined,
   after: InsertRef,
   content: readonly Run[],
 ): { built: Built; changed: readonly ChunkId[] } | null => {
+  if (reviveIds.length > 0) return null; // revives always take the rebuild-first path (may flip liveness anywhere)
   const { root, leaves, idIndex, leafIndex, leafFullStart, nextCounter } = built;
   const hasContent = content.length > 0;
   const target = resolveTargetLeaf(idIndex, leaves, deleteIds, after, hasContent);
@@ -572,7 +582,7 @@ const tryFastSplice = (
   const prevLastRun = prevLeaf ? prevLeaf.runs[prevLeaf.runs.length - 1]! : undefined;
   const nextFirstRun = nextLeaf ? nextLeaf.runs[0]! : undefined;
   const window: Run[] = [...(prevLastRun ? [prevLastRun] : []), ...target.runs, ...(nextFirstRun ? [nextFirstRun] : [])];
-  const windowOut = spliceRuns(window, deleteIds, after, content);
+  const windowOut = spliceRuns(window, deleteIds, reviveIds, livenessId, after, content);
 
   const prevAtoms = prevLastRun ? runLength(prevLastRun) : 0;
   const nextAtoms = nextFirstRun ? runLength(nextFirstRun) : 0;
@@ -711,9 +721,12 @@ const buildLeafReplacement = (
 const tryFastRangeDelete = (
   built: Built,
   deleteIds: readonly PositionId[],
+  reviveIds: readonly PositionId[],
+  livenessId: PositionId | undefined,
   after: InsertRef,
   content: readonly Run[],
 ): { built: Built; changed: readonly ChunkId[] } | null => {
+  if (reviveIds.length > 0) return null; // revives always take the rebuild-first path
   if (deleteIds.length === 0) return null; // not a delete — the single-leaf path (or its own fallback) owns pure inserts
   const { root, leaves, idIndex, leafIndex, leafFullStart, nextCounter } = built;
   const hasContent = content.length > 0;
@@ -782,7 +795,7 @@ const tryFastRangeDelete = (
 
   rangeLeaves.forEach((leaf, i) => {
     const isContentLeaf = contentTarget?.kind === "range" && contentTarget.index === i;
-    const newRuns = spliceRuns(leaf.runs, deleteIds, isContentLeaf ? after : "doc-start", isContentLeaf ? content : []);
+    const newRuns = spliceRuns(leaf.runs, deleteIds, reviveIds, livenessId, isContentLeaf ? after : "doc-start", isContentLeaf ? content : []);
     if (runsEqual(newRuns, leaf.runs)) return; // genuinely untouched (e.g. an already-tombstoned gap leaf) — share
     const replaced = buildLeafReplacement(leaf.id, leaf.version, newRuns, counter);
     counter = replaced.counter;
@@ -791,7 +804,7 @@ const tryFastRangeDelete = (
   });
 
   if (contentTarget?.kind === "prev" && prevLeaf) {
-    const newRuns = spliceRuns(prevLeaf.runs, deleteIds, after, content); // no deleteIds of its own — prevLeaf ∉ touchedLeaves by construction
+    const newRuns = spliceRuns(prevLeaf.runs, deleteIds, reviveIds, livenessId, after, content); // no deleteIds of its own — prevLeaf ∉ touchedLeaves by construction
     if (!runsEqual(newRuns, prevLeaf.runs)) {
       const replaced = buildLeafReplacement(prevLeaf.id, prevLeaf.version, newRuns, counter);
       counter = replaced.counter;
@@ -800,7 +813,7 @@ const tryFastRangeDelete = (
     }
   }
   if (contentTarget?.kind === "next" && nextLeaf) {
-    const newRuns = spliceRuns(nextLeaf.runs, deleteIds, after, content);
+    const newRuns = spliceRuns(nextLeaf.runs, deleteIds, reviveIds, livenessId, after, content);
     if (!runsEqual(newRuns, nextLeaf.runs)) {
       const replaced = buildLeafReplacement(nextLeaf.id, nextLeaf.version, newRuns, counter);
       counter = replaced.counter;
@@ -911,8 +924,9 @@ const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], pre
     lineage,
     prevLineage,
     changedChunks: () => changed,
-    applySplice: (deleteIds, after, content) => {
-      const fast = tryFastSplice(built, deleteIds, after, content) ?? tryFastRangeDelete(built, deleteIds, after, content);
+    applySplice: (deleteIds, reviveIds, livenessId, after, content) => {
+      const fast = tryFastSplice(built, deleteIds, reviveIds, livenessId, after, content)
+        ?? tryFastRangeDelete(built, deleteIds, reviveIds, livenessId, after, content);
       if (fast) return makeStore(fast.built, epoch + 1, fast.changed, lineage);
       // Fallback (narrow — see tryFastSplice's and tryFastRangeDelete's own doc
       // comments for exactly which shapes each declines): flatten the whole tree
@@ -921,7 +935,7 @@ const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], pre
       // both fast paths together cover single-leaf edits (incl. overflow-split)
       // and multi-leaf range deletes (incl. one split on the content-receiving leaf).
       const flat = [...iterLeaves(root)].flatMap((leaf) => [...leafRuns(leaf)]);
-      const newRuns = spliceRuns(flat, deleteIds, after, content);
+      const newRuns = spliceRuns(flat, deleteIds, reviveIds, livenessId, after, content);
       const newBuilt = buildTree(newRuns, leaves, nextCounter);
       // changedChunks on this rare path: the ids of leaves whose runs actually changed vs
       // the predecessor. buildTree's positional reuse already encodes this — an unchanged

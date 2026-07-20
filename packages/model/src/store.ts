@@ -25,7 +25,11 @@ export interface RunStore {
   readonly lineage: symbol;
   readonly prevLineage: symbol | undefined;
   changedChunks(): readonly ChunkId[];             // chunk ids whose runs changed vs the IMMEDIATE predecessor store ([] on base / no-op)
-  applySplice(deleteIds: readonly PositionId[], after: InsertRef, content: readonly Run[]): RunStore;
+  // Liveness is a convergent LWW register (ADR: Task 6). `deleteIds`/`reviveIds` write
+  // it (dead / live respectively); `livenessId` is the op's LWW identity, REQUIRED
+  // whenever either id-list is non-empty (absent only for a pure insert). A write wins
+  // a position only when `livenessId` strictly outranks that position's current one.
+  applySplice(deleteIds: readonly PositionId[], reviveIds: readonly PositionId[], livenessId: PositionId | undefined, after: InsertRef, content: readonly Run[]): RunStore;
   // IN-PLACE content replacement of the single-position run (marker/island/inline-object)
   // identified by `id` — same position, same id, NOT an insert/delete. Path-copies only the
   // leaf/chunk holding it (see sumtree.ts). Throws if `id` isn't found, if the run at `id` is

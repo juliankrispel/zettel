@@ -13,4 +13,6 @@ export * from "./anchor.js";
 export * from "./marks.js";
 export * from "./ops.js";
 export * from "./transaction.js";
+export * from "./mark-invert.js";
 export * from "./rebase.js";
+export * from "./history.js";

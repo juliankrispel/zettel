@@ -149,7 +149,7 @@ const genKeystroke = (
   const live = d.store.liveLength();
 
   if (rnd() < FRONT_EDIT_PROB) {
-    if (live > 0 && rnd() < 0.5) return { op: spliceAt(d, 0, 1), kind: "delete", front: true, wide: false };
+    if (live > 0 && rnd() < 0.5) return { op: spliceAt(d, 0, 1, undefined, undefined, undefined, pid(`del${i}`, 0)), kind: "delete", front: true, wide: false };
     const ch = CHARS[Math.floor(rnd() * CHARS.length)]!;
     return { op: spliceAt(d, 0, 0, [text(pid(`front${i}`, 0), ch)]), kind: "insert", front: true, wide: false };
   }
@@ -164,7 +164,7 @@ const genKeystroke = (
   }
   if (kind === "delete" && live > 0) {
     const off = Math.floor(rnd() * live);
-    return { op: spliceAt(d, off, 1), kind, front: false, wide: false };
+    return { op: spliceAt(d, off, 1, undefined, undefined, undefined, pid(`del${i}`, 0)), kind, front: false, wide: false };
   }
   if (kind === "toggleMark") {
     // Mostly selection-sized (1-5 positions — the realistic keystroke path);
@@ -540,10 +540,10 @@ const printIslandResult = (r: IslandRunResult): void => {
 const genSpliceKeystroke = (d: Doc, rnd: () => number, i: number): Op => {
   const live = d.store.liveLength();
   if (rnd() < FRONT_EDIT_PROB) {
-    if (live > 0 && rnd() < 0.5) return spliceAt(d, 0, 1);
+    if (live > 0 && rnd() < 0.5) return spliceAt(d, 0, 1, undefined, undefined, undefined, pid(`del${i}`, 0));
     return spliceAt(d, 0, 0, [text(pid(`hfront${i}`, 0), CHARS[Math.floor(rnd() * CHARS.length)]!)]);
   }
-  if (live > 0 && rnd() < 0.4) return spliceAt(d, Math.floor(rnd() * live), 1); // delete
+  if (live > 0 && rnd() < 0.4) return spliceAt(d, Math.floor(rnd() * live), 1, undefined, undefined, undefined, pid(`del${i}`, 0)); // delete
   const off = Math.floor(rnd() * (live + 1));
   return spliceAt(d, off, 0, [text(pid(`hins${i}`, 0), CHARS[Math.floor(rnd() * CHARS.length)]!)]); // insert
 };

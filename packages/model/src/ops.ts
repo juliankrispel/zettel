@@ -1,4 +1,4 @@
-import { pid, pidEquals, type PositionId } from "./ids.js";
+import { pid, pidEquals, pidCompare, type PositionId } from "./ids.js";
 import { positionIdAt, type Doc } from "./doc.js";
 import { arrayStore } from "./array-store.js";
 import { runLength, type Run, type IslandRun } from "./runs.js";
@@ -11,6 +11,10 @@ export type InsertRef = PositionId | "doc-start";
 export interface Splice {
   readonly op: "splice";
   readonly deleteIds: readonly PositionId[];
+  readonly reviveIds?: readonly PositionId[];
+  // REQUIRED iff `deleteIds` or `reviveIds` is non-empty — the op's LWW identity for the
+  // liveness register it writes. Absent for pure inserts (creation asserts no liveness).
+  readonly livenessId?: PositionId;
   readonly insert?: { readonly after: InsertRef; readonly content: readonly Run[] };
   readonly path?: Path;
 }
@@ -61,7 +65,7 @@ export const applyOp = (doc: Doc, op: Op): Doc => {
   // Mark deleted positions dead (retain as tombstones) instead of filtering them
   // out, then insert content — see spliceRuns for the full rationale.
   const insert = op.insert;
-  return { store: doc.store.applySplice(op.deleteIds, insert?.after ?? "doc-start", insert?.content ?? []), markOps: doc.markOps };
+  return { store: doc.store.applySplice(op.deleteIds, op.reviveIds ?? [], op.livenessId, insert?.after ?? "doc-start", insert?.content ?? []), markOps: doc.markOps };
 };
 
 // Expand runs to a flat position list (FULL space), mark `deleteIds` dead as
@@ -71,23 +75,49 @@ export const applyOp = (doc: Doc, op: Op): Doc => {
 // can call it. Because tombstones stay in the atom list, an insert's `after`
 // id is ALWAYS found (it's never truly removed), so placement below is an
 // exact-id match — no collapse-point / survivor-counting machinery needed.
+// Liveness is a convergent LWW register (ADR: Task 6). Each atom carries
+// `(deleted, livenessId)`. A delete or revive of an atom wins — flipping its
+// `deleted` and stamping its `livenessId` = `opLivenessId` — ONLY when the op's id
+// STRICTLY outranks the atom's current `livenessId` by `pidCompare` (an absent
+// current livenessId is −∞, so it is always overridden). Because the winner is the
+// pidCompare-MAX op over all ops that ever touched the atom, the outcome is
+// independent of application order (deletes and revives commute) — that is the
+// convergence guarantee. `opLivenessId` is REQUIRED whenever `deleteIds`/`reviveIds`
+// is non-empty (the op's LWW identity); asserted below.
 export const spliceRuns = (
   runs: readonly Run[],
   deleteIds: readonly PositionId[],
+  reviveIds: readonly PositionId[],
+  opLivenessId: PositionId | undefined,
   after: InsertRef,
   content: readonly Run[],
 ): Run[] => {
   const del = new Set(deleteIds.map(key));
-  type Atom = { id: PositionId; run: Run; index: number; deleted: boolean };
+  const rev = new Set(reviveIds.map(key));
+  if ((del.size > 0 || rev.size > 0) && opLivenessId === undefined)
+    throw new Error("spliceRuns: livenessId is required when deleteIds or reviveIds is non-empty");
+  type Atom = { id: PositionId; run: Run; index: number; deleted: boolean; livenessId?: PositionId };
   const atoms: Atom[] = [];
   for (const r of runs)
     for (let i = 0; i < runLength(r); i++) {
       const id = idOfPositionInRun(r, i);
-      atoms.push({ id, run: r, index: i, deleted: r.deleted === true || del.has(key(id)) });
+      let deleted = r.deleted === true;
+      let livenessId = r.livenessId;
+      const k = key(id);
+      if (del.has(k) || rev.has(k)) {
+        // LWW: the op's livenessId must strictly outrank the atom's current one.
+        if (livenessId === undefined || pidCompare(opLivenessId!, livenessId) > 0) {
+          deleted = del.has(k); // delete → dead, revive → live
+          livenessId = opLivenessId;
+        }
+      }
+      atoms.push(livenessId === undefined ? { id, run: r, index: i, deleted } : { id, run: r, index: i, deleted, livenessId });
     }
 
   const out: Atom[] = [];
   const contentAtoms: Atom[] = [];
+  // Inserted atoms get NO livenessId (creation is not a liveness assertion, so any
+  // later delete kills freshly-inserted content regardless of the delete op's id).
   for (const r of content)
     for (let i = 0; i < runLength(r); i++) contentAtoms.push({ id: idOfPositionInRun(r, i), run: r, index: i, deleted: false });
 
@@ -105,17 +135,34 @@ export const spliceRuns = (
 
 const key = (p: PositionId): string => `${p.agent}:${p.counter}`;
 
-const recompress = (atoms: { id: PositionId; run: Run; index: number; deleted: boolean }[]): Run[] => {
+const livenessEq = (a: PositionId | undefined, b: PositionId | undefined): boolean =>
+  (a === undefined) === (b === undefined) && (a === undefined || pidEquals(a, b!));
+
+type Atom = { id: PositionId; run: Run; index: number; deleted: boolean; livenessId?: PositionId };
+
+// Emit a non-text run carrying the atom's resolved (deleted, livenessId). Under
+// exactOptionalPropertyTypes the livenessId key must be ABSENT (not set to
+// undefined) when there is none — so build it conditionally.
+const emitRun = <T extends Run>(run: T, deleted: boolean, livenessId: PositionId | undefined): T =>
+  livenessId === undefined ? { ...run, deleted } : { ...run, deleted, livenessId };
+
+const recompress = (atoms: Atom[]): Run[] => {
   const runs: Run[] = [];
   for (const a of atoms) {
     const last = runs[runs.length - 1];
-    if (a.run.kind !== "text") { runs.push(a.deleted ? { ...a.run, deleted: true } : { ...a.run, deleted: false }); continue; }
+    if (a.run.kind !== "text") { runs.push(emitRun(a.run, a.deleted, a.livenessId)); continue; }
     const ch = a.run.text[a.index]!;
+    // Merge only when deleted, attrs, id-contiguity AND livenessId all match — a
+    // resurrected span must not merge into a neighbor with a different LWW identity.
     if (last && last.kind === "text" && (last.deleted === true) === a.deleted && last.attrs === a.run.attrs &&
+        livenessEq(last.livenessId, a.livenessId) &&
         last.startId.agent === a.id.agent && last.startId.counter + last.text.length === a.id.counter) {
       runs[runs.length - 1] = { ...last, text: last.text + ch };
     } else {
-      runs.push(a.deleted ? { kind: "text", startId: a.id, text: ch, attrs: a.run.attrs, deleted: true } : { kind: "text", startId: a.id, text: ch, attrs: a.run.attrs });
+      const base = { kind: "text" as const, startId: a.id, text: ch, attrs: a.run.attrs };
+      runs.push(a.livenessId === undefined
+        ? (a.deleted ? { ...base, deleted: true } : base)
+        : (a.deleted ? { ...base, deleted: true, livenessId: a.livenessId } : { ...base, deleted: false, livenessId: a.livenessId }));
     }
   }
   return runs;
@@ -123,11 +170,28 @@ const recompress = (atoms: { id: PositionId; run: Run; index: number; deleted: b
 
 export const spliceAt = (
   doc: Doc, offset: number, deleteCount: number,
-  content?: readonly Run[], after?: InsertRef, path?: Path,
+  content?: readonly Run[], after?: InsertRef, path?: Path, livenessId?: PositionId,
 ): Splice => {
+  // `livenessId` is REQUIRED when deleting: it is the LWW identity stamped onto the
+  // tombstoned span. Throwing here is what forces every delete call-site to supply one.
+  if (deleteCount > 0 && livenessId === undefined)
+    throw new Error("spliceAt: livenessId is required when deleteCount > 0");
   const deleteIds: PositionId[] = [];
   for (let i = 0; i < deleteCount; i++) deleteIds.push(positionIdAt(doc, offset + i));
   const left: InsertRef = after ?? (offset === 0 ? "doc-start" : positionIdAt(doc, offset - 1));
-  const base = content && content.length ? { op: "splice" as const, deleteIds, insert: { after: left, content } } : { op: "splice" as const, deleteIds };
+  const liveness = deleteCount > 0 ? { livenessId: livenessId! } : {};
+  const base = content && content.length
+    ? { op: "splice" as const, deleteIds, ...liveness, insert: { after: left, content } }
+    : { op: "splice" as const, deleteIds, ...liveness };
+  return path && path.length ? { ...base, path } : base;
+};
+
+// Resurrect the given tombstoned positions: an LWW-register write with action=live.
+// `livenessId` is the op's identity — a revive only takes effect on a position whose
+// current livenessId it strictly outranks (so a stale revive loses to a newer delete).
+export const revive = (
+  _doc: Doc, ids: readonly PositionId[], livenessId: PositionId, path?: Path,
+): Splice => {
+  const base = { op: "splice" as const, deleteIds: [], reviveIds: ids, livenessId };
   return path && path.length ? { ...base, path } : base;
 };

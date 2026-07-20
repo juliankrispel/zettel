@@ -11,7 +11,7 @@ test("segment yields marker + inline items in document order with effective bloc
 
 test("segment skips tombstoned runs (no live item, no offset advance)", () => {
   const base = doc(text(pid("b", 0), "abc"));
-  const d = { ...base, store: base.store.applySplice([pid("b", 1)], pid("b", 0), []) }; // delete 'b'
+  const d = { ...base, store: base.store.applySplice([pid("b", 1)], [], pid("del", 0), pid("b", 0), []) }; // delete 'b'
   const chars = segment(d).items.filter((i) => i.kind === "inline");
   expect(chars).toHaveLength(2); // 'a','c'
 });

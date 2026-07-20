@@ -4,7 +4,7 @@
 // validated bit-for-bit against it here. See docs/decisions and
 // packages/fuzz/src/regressions/README.md for the write-up; ArrayStore is never deleted.
 import {
-  arrayStore, pid, text, materialize, positionCount, positionIdAt, offsetOf, applyOp, spliceAt,
+  arrayStore, pid, text, materialize, positionCount, positionIdAt, offsetOf, applyOp, spliceAt, revive,
   type Doc, type Op, type PositionId, type Run, type RunStore,
 } from "@zettel/model";
 import { project } from "@zettel/projection";
@@ -20,7 +20,11 @@ export const makeDoc = (runs: readonly Run[], storeFactory: StoreFactory): Doc =
 // whatever doc state exists at that point in the sequence (offsets are clamped to
 // the CURRENT live length, so the same spec is meaningful however long the doc has
 // grown or shrunk by the time it's reached).
-export interface SpliceSpec { readonly at: number; readonly del: number; readonly insText: string }
+// `reviveCount` (optional, Task 6): when > 0 the spec is interpreted as a REVIVE of up
+// to that many currently-tombstoned ids (sampled from the plan doc) instead of a splice
+// — so the differential exercises the non-monotone liveness register (delete → revive →
+// live), not only monotone deletes. Absent/0 ⇒ ordinary splice.
+export interface SpliceSpec { readonly at: number; readonly del: number; readonly insText: string; readonly reviveCount?: number }
 
 // Attrs/keys are unordered (see properties.ts) so compare with a key-sorted stringify
 // rather than plain JSON.stringify.
@@ -52,12 +56,30 @@ const idsOf = (runs: readonly Run[]): PositionId[] => {
 // test) — this way op generation itself never depends on the backend being
 // validated, so the SAME concrete op (same deleteIds/insert-after id/content) is
 // guaranteed to hit both docA and docB even if one of them is broken from op 1.
+// Every id ever tombstoned in a doc's FULL space — the revive candidate pool.
+const deadIdsOf = (doc: Doc): PositionId[] =>
+  idsOf([...doc.store.runs()].filter((r) => r.deleted === true));
+
 export const specToOp = (planDoc: Doc, spec: SpliceSpec, opIndex: number): Op => {
+  // Revive branch: resurrect up to `reviveCount` currently-tombstoned ids. The
+  // livenessId uses agent "rev…" which sorts AFTER "del…"/"ins…"/"base" under
+  // pidCompare (agent-first), so a revive always outranks the delete that killed the
+  // span and genuinely flips it back live — a real non-monotone liveness transition.
+  if (spec.reviveCount && spec.reviveCount > 0) {
+    const dead = deadIdsOf(planDoc);
+    if (dead.length > 0) {
+      const ids = dead.slice(0, spec.reviveCount);
+      return revive(planDoc, ids, pid(`rev${opIndex}`, 0));
+    }
+    // nothing to revive → fall through to a harmless no-op splice (del 0, no insert)
+  }
   const n = positionCount(planDoc);
   const offset = n === 0 ? 0 : ((spec.at % (n + 1)) + (n + 1)) % (n + 1);
   const del = Math.max(0, Math.min(spec.del, n - offset));
   const content = spec.insText.length ? [text(pid(`ins${opIndex}`, 0), spec.insText)] : undefined;
-  return spliceAt(planDoc, offset, del, content);
+  // livenessId for the delete: agent "del<opIndex>" (unique per step), so concurrent/
+  // repeated deletes are distinguishable and every delete outranks a fresh insert (−∞).
+  return spliceAt(planDoc, offset, del, content, undefined, undefined, pid(`del${opIndex}`, 0));
 };
 
 const insertedRuns = (op: Op): readonly Run[] => (op.op === "splice" && op.insert ? op.insert.content : []);
@@ -94,6 +116,23 @@ const checkStep = (docA: Doc, docB: Doc, seenIds: ReadonlyMap<string, PositionId
 
   const pA = stableStringify(project(docA)), pB = stableStringify(project(docB));
   if (pA !== pB) diff("project", step, pA, pB);
+
+  // Corpus-wide id-uniqueness (Task 6, pin d): no PositionId — live OR tombstoned —
+  // may occur twice on either backend. With revive in the op mix this is the gate that
+  // would catch an insert re-minting a tombstoned id (the original delete→undo bug).
+  assertIdUnique(docA, step, "A");
+  assertIdUnique(docB, step, "B");
+};
+
+const assertIdUnique = (doc: Doc, step: number, label: string): void => {
+  const seen = new Map<string, number>();
+  for (const r of doc.store.runs())
+    for (const id of idsOf([r])) {
+      const k = idKey(id);
+      seen.set(k, (seen.get(k) ?? 0) + 1);
+    }
+  const dupes = [...seen.entries()].filter(([, n]) => n > 1).map(([k, n]) => `${k}×${n}`);
+  if (dupes.length) throw new Error(`differential harness: id-uniqueness violated on ${label} at step ${step}: ${dupes.join(", ")}`);
 };
 
 // The differential checker: build a Doc on storeA and a Doc on storeB from the SAME

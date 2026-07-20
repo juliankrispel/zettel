@@ -1,8 +1,8 @@
 import fc from "fast-check";
 import {
-  pid, text, marker, doc, spliceAt, tx, positionCount, addMark, removeMark,
+  pid, text, marker, doc, spliceAt, tx, positionCount, positionIdAt, offsetOf, addMark, removeMark,
   island, tableIsland, addRow, addColumn, removeRow, removeColumn, cellKey,
-  turnInto, indent,
+  turnInto, indent, apply, emptyHistory, commit, undo,
   type Doc, type Run, type Transaction, type Path, type PositionId,
 } from "@zettel/model";
 
@@ -27,7 +27,7 @@ const MARK_TYPES = ["bold", "link"] as const;
 // Splice-or-mark op generator: yields either a splice transaction or a mark
 // (add/remove) transaction. Mark ops use pid(agent, 100) as the mark-op id,
 // distinct from splice-inserted position ids which use pid(agent, 0).
-const arbEdit = (base: Doc, agent: string): fc.Arbitrary<Transaction> => {
+export const arbEditFor = (base: Doc, agent: string): fc.Arbitrary<Transaction> => {
   const n = positionCount(base);
   const spliceArb = fc.record({
     at: fc.integer({ min: 0, max: n }),
@@ -37,7 +37,8 @@ const arbEdit = (base: Doc, agent: string): fc.Arbitrary<Transaction> => {
     const offset = Math.min(at, n);
     const delCount = Math.min(del, n - offset);
     const content = ins.length ? [text(pid(agent, 0), ins)] : undefined;
-    return tx({ origin: agent, agent }, spliceAt(base, offset, delCount, content));
+    // livenessId: the acting agent + a fresh counter (namespaced away from content/mark ids).
+    return tx({ origin: agent, agent }, spliceAt(base, offset, delCount, content, undefined, undefined, pid(agent, 900)));
   });
   const markArb = fc.record({
     from: fc.integer({ min: 0, max: n }),
@@ -57,7 +58,7 @@ const arbEdit = (base: Doc, agent: string): fc.Arbitrary<Transaction> => {
 };
 
 export const arbConcurrentPair = (base: Doc): fc.Arbitrary<[Transaction, Transaction]> =>
-  fc.tuple(arbEdit(base, "a"), arbEdit(base, "b"));
+  fc.tuple(arbEditFor(base, "a"), arbEditFor(base, "b"));
 
 // A base doc holding one editable-slot island and one small table island.
 export const arbIslandBase: fc.Arbitrary<Doc> = fc.constant(
@@ -156,7 +157,7 @@ const arbCrossEdit = (base: Doc, agent: string): fc.Arbitrary<Transaction> => {
     .map(({ at, del, ins }) => {
       const off = Math.min(at, n), delCount = Math.min(del, n - off);
       const content = ins.length ? [text(pid(agent, 0), ins)] : undefined;
-      return tx({ origin: agent, agent }, spliceAt(base, off, delCount, content));
+      return tx({ origin: agent, agent }, spliceAt(base, off, delCount, content, undefined, undefined, pid(agent, 900)));
     });
 };
 
@@ -213,4 +214,81 @@ export const arbTableStressPair = (_base: Doc): fc.Arbitrary<[Transaction, Trans
       tx({ origin: "b", agent: "b" }, removeColumn(pid("base", 1), pid("col", 2))),
     ]),
   );
+};
+
+// Undo/redo op family for the delivery survey: [localEdit, undo-counter-tx, remoteEdit].
+// The undo tx is obtained the REAL way — commit `localEdit` to a throwaway History for
+// agent "a", then call `undo` on the post-edit doc — so it carries whatever counter-ids /
+// re-inserted content the actual undo engine produces (not a hand-rolled inverse). This is
+// the shape where rawDeliver's dep-buffering on the undo tx's ids (it deletes localEdit's
+// inserted ids and/or re-inserts deleted content after a captured anchor) can bite: raw
+// delivery must buffer the undo tx until `localEdit`'s ids are present, while a concurrent
+// remoteEdit from agent "b" is free to interleave anywhere causal order allows.
+export const arbUndoTriple = (base: Doc): fc.Arbitrary<[Transaction, Transaction, Transaction]> =>
+  fc.tuple(arbEditFor(base, "a"), arbEditFor(base, "b")).map(([localEdit, remoteEdit]) => {
+    const afterLocal = apply(base, localEdit);
+    const h = commit(emptyHistory("a"), localEdit, base);
+    const { history: h2 } = undo(h, afterLocal);
+    const undoEntry = h2.log[h2.log.length - 1]!; // the freshly-appended "undo" entry (or unchanged tail if a no-op)
+    return [localEdit, undoEntry.tx, remoteEdit];
+  });
+
+// Revive family (Task 8): probes the liveness LWW register specifically — pidCompare is
+// agent-first-then-counter, so a same-agent chain is exact (monotonic counters), but a
+// cross-agent race is decided by AGENT NAME, not causal recency. Both required chains build
+// the revive op the REAL way: commit a delete to a throwaway per-agent History, apply it,
+// then `undo` — the appended entry's `.tx` is the actual engine-produced revive splice
+// (same ids, LWW livenessId from the History's own allocator), exactly like `arbUndoTriple`.
+//
+// Agent names are drawn from both sides of the alphabet so the cross-agent chain exercises
+// BOTH orderings of the asymmetry: a cross-agent delete whose agent name outranks the
+// revive's agent (e.g. "z" over "a") as well as one that is outranked by it (e.g. "a" over
+// "z") — the latter is the case where a causally-later delete could lose the LWW race to an
+// earlier revive purely because of agent-name ordering.
+const REVIVE_AGENT_PAIRS: readonly [string, string][] = [["a", "b"], ["b", "a"], ["a", "z"], ["z", "a"]];
+
+// (a) SAME-AGENT delete -> revive -> delete: one agent deletes position p, undoes (reviving p
+// in place via the real engine), then deletes p again. All three ops share one agent, so their
+// (agent, counter) ids are monotonically increasing and pidCompare resolves the chain exactly
+// regardless of delivery order — this is the control case (no cross-agent asymmetry possible).
+export const arbSameAgentDeleteReviveDelete = (base: Doc): fc.Arbitrary<[Transaction, Transaction, Transaction]> => {
+  const n = positionCount(base);
+  return fc.record({ at: fc.integer({ min: 0, max: n - 1 }), agent: fc.constantFrom("a", "z") }).map(({ at, agent }) => {
+    const targetId = positionIdAt(base, at);
+    const t1 = tx({ origin: agent, agent }, spliceAt(base, at, 1, undefined, undefined, undefined, pid(agent, 900)));
+    const afterT1 = apply(base, t1);
+    const h = commit(emptyHistory(agent), t1, base);
+    const { history: h2 } = undo(h, afterT1);
+    const t2 = h2.log[h2.log.length - 1]!.tx; // the real revive tx (same agent, higher counter)
+    const afterT2 = apply(afterT1, t2);
+    const off2 = offsetOf(afterT2, targetId)!; // targetId is live again post-revive
+    const t3 = tx({ origin: agent, agent }, spliceAt(afterT2, off2, 1, undefined, undefined, undefined, pid(agent, h2.nextCounter)));
+    return [t1, t2, t3];
+  });
+};
+
+// (b) CROSS-AGENT causally-later delete: agent A deletes p, undoes (revives p, real engine),
+// then a DIFFERENT agent B deletes p, built against the post-revive doc — so B's delete
+// observes the revived state and is causally LATER than the revive. `causalOrders` still
+// treats A and B as freely interleavable (it only preserves PER-agent order), so the survey
+// exercises delivery orders that nominally place B's delete before A's revive too; `rawDeliver`
+// buffers strictly on id PRESENCE (not liveness), so B's delete is never actually blocked by
+// A's revive — this is exactly the shape where the register's order-freeness (or lack of it)
+// gets tested for real.
+export const arbCrossAgentReviveThenDelete = (base: Doc): fc.Arbitrary<[Transaction, Transaction, Transaction]> => {
+  const n = positionCount(base);
+  return fc.record({ at: fc.integer({ min: 0, max: n - 1 }), pair: fc.constantFrom(...REVIVE_AGENT_PAIRS) }).map(({ at, pair }) => {
+    const [reviveAgent, deleteAgent] = pair;
+    const targetId = positionIdAt(base, at);
+    const t1 = tx({ origin: reviveAgent, agent: reviveAgent }, spliceAt(base, at, 1, undefined, undefined, undefined, pid(reviveAgent, 900)));
+    const afterT1 = apply(base, t1);
+    const h = commit(emptyHistory(reviveAgent), t1, base);
+    const { history: h2 } = undo(h, afterT1);
+    const t2 = h2.log[h2.log.length - 1]!.tx; // the real revive tx (agent A)
+    const afterT2 = apply(afterT1, t2);
+    const off2 = offsetOf(afterT2, targetId)!;
+    // DIFFERENT agent, causally later (built against the post-revive doc).
+    const t3 = tx({ origin: deleteAgent, agent: deleteAgent }, spliceAt(afterT2, off2, 1, undefined, undefined, undefined, pid(deleteAgent, 900)));
+    return [t1, t2, t3];
+  });
 };
