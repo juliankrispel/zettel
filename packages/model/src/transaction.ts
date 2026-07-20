@@ -3,7 +3,7 @@ import { offsetOf, positionIdAt, type Doc } from "./doc.js";
 import { runLength, type Run } from "./runs.js";
 import { applyOp, type Op, type Splice, type MarkChange } from "./ops.js";
 import type { AnchorRef } from "./anchor.js";
-import type { MarkOp } from "./marks.js";
+import { invertMarkOp } from "./mark-invert.js";
 
 export interface TxMeta { readonly origin: string; readonly agent: AgentId; readonly undoGroup?: string }
 export interface Transaction { readonly ops: readonly Op[]; readonly meta: TxMeta }
@@ -19,11 +19,6 @@ export const apply = (doc: Doc, t: Transaction): Doc => t.ops.reduce(applyOp, do
 // Splice and mark ops (no path) are invertible; island and any path-scoped op are not.
 export const opInvertible = (op: Op): boolean =>
   !(op.path && op.path.length) && (op.op === "splice" || op.op === "mark");
-
-// Temporary stub for Task 3
-const invertMarkOp = (_m: MarkOp, _d: Doc, _a?: Allocator): Op[] => {
-  throw new Error("Task 3");
-};
 
 // Invert a single splice against the doc state it was applied to.
 const invertSplice = (s: Splice, before: Doc): Splice => {
@@ -57,7 +52,7 @@ export const invert = (t: Transaction, before: Doc, alloc?: Allocator): Inverted
   const inv: Op[] = [];
   for (let i = t.ops.length - 1; i >= 0; i--) {
     const op = t.ops[i]!;
-    if (op.op === "mark") inv.push(...invertMarkOp((op as MarkChange).markOp, states[i]!, alloc)); // Task 3
+    if (op.op === "mark") inv.push(...invertMarkOp((op as MarkChange).markOp, states[i]!, alloc));
     else inv.push(invertSplice(op as Splice, states[i]!));
   }
   return { barrier: false, tx: { ops: inv, meta: { ...t.meta, origin: `invert(${t.meta.origin})` } } };
