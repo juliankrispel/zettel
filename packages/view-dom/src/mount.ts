@@ -1,0 +1,145 @@
+import { apply, createAllocator, positionCount, type Doc } from "@zettel/model";
+import { project } from "@zettel/projection";
+import { reconcile } from "./reconcile.js";
+import { domPointToOffset, offsetToDomPoint } from "./selection.js";
+import { intentOf, planEdit, isComposition } from "./input.js";
+import type { OffsetMap } from "./render.js";
+
+export interface MountHandle {
+  getDoc(): Doc;
+  escapes(): number;
+  bailed(): number;
+  destroy(): void;
+}
+
+// The model-authoritative beforeinput loop. Every controlled input event is
+// preventDefault()'d and replayed as a model transaction (planEdit); the DOM
+// is then made to match the new doc via reconcile — the browser's own
+// (uncontrolled) DOM mutation for that keystroke never happens. A
+// MutationObserver on rootEl watches for mutations we did NOT author (i.e.
+// the browser slipping a change past preventDefault, or an event we chose
+// not to intercept) — see the escape-counting comment below for how our own
+// reconcile writes are excluded from that count.
+export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts?: { agent?: string }): MountHandle => {
+  let doc = initialDoc;
+  const alloc = createAllocator(opts?.agent ?? "user", 1); // distinct agent -> no id collision with base doc
+
+  // rootEl (not a fresh element) is the editing host: make it contenteditable,
+  // clear any prior content, and populate it via reconcile against an empty
+  // root -- reconcile treats "no existing keyed children" as "render every
+  // block fresh", making the initial mount and every subsequent edit go
+  // through the exact same code path.
+  rootEl.setAttribute("contenteditable", "true");
+  while (rootEl.firstChild) rootEl.removeChild(rootEl.firstChild);
+  let map: OffsetMap = reconcile(rootEl, doc, project(doc));
+
+  let escapes = 0;
+  // `escapes` must mean exactly one thing: DOM mutations the browser made
+  // that slipped past our preventDefault control. The MutationObserver below
+  // is its SOLE source — see the comment on the bail branches in onInput for
+  // why those paths must NOT also increment `escapes` directly (that would
+  // double-count when the browser's un-prevented default goes on to mutate
+  // the DOM, since the observer would then count that very same mutation).
+  //
+  // The MutationObserver callback is async (queued as a microtask), so a
+  // boolean "self" flag toggled around the reconcile call and read inside
+  // the callback would race: the callback always runs AFTER onInput returns,
+  // by which point the flag would already be back to false, and it can't
+  // distinguish "our mutations from this call" from "a genuine escape
+  // queued right after". Instead, immediately after our own reconcile() call
+  // (still synchronously, inside onInput) we call observer.takeRecords() —
+  // this drains and DISCARDS every mutation record queued so far, which at
+  // that point is exactly the set reconcile() just produced. Anything the
+  // observer callback below ever sees was queued AFTER that drain, i.e.
+  // authored by the browser (or some other actor), not by us — that's what
+  // makes a nonzero `escapes` count meaningful.
+  const observer = new MutationObserver((muts) => {
+    escapes += muts.length;
+  });
+
+  // Informational counter, separate from `escapes`: events we chose not to
+  // intercept at all (composition, non-cancelable, or an unhandled
+  // inputType). These MAY or may not go on to mutate the DOM — that fact is
+  // captured by `escapes` via the observer, not here. Kept apart so the
+  // verdict can report "N events declined" independently from "M DOM
+  // mutations escaped."
+  let bailed = 0;
+
+  const readCaret = (): number | null => {
+    const s = window.getSelection();
+    if (!s || s.rangeCount === 0) return null;
+    const r = s.getRangeAt(0);
+    try {
+      return domPointToOffset(doc, map, r.startContainer, r.startOffset);
+    } catch {
+      return null;
+    }
+  };
+
+  const writeCaret = (offset: number): void => {
+    const p = offsetToDomPoint(doc, map, offset);
+    const s = window.getSelection();
+    if (!s) return;
+    const r = document.createRange();
+    r.setStart(p.node, p.offset);
+    r.collapse(true);
+    s.removeAllRanges();
+    s.addRange(r);
+  };
+
+  const onInput = (e: InputEvent): void => {
+    if (isComposition(e.inputType) || !e.cancelable) {
+      // Composition must not be intercepted (would break IME); a
+      // non-cancelable event can't be preventDefault()'d at all. Either way
+      // we don't control what the browser is about to do to the DOM. This is
+      // NOT counted in `escapes` directly -- if the browser's un-prevented
+      // default goes on to mutate the DOM, the MutationObserver (still
+      // attached and un-drained on this path) will count it there. Counting
+      // it here too would double-count the same mutation.
+      bailed++;
+      return;
+    }
+    const caret = readCaret();
+    if (caret === null) return; // can't resolve caret -> no-op, not an escape (we made no promise here)
+    const intent = intentOf(e.inputType, e.data, caret);
+    if (!intent) {
+      bailed++; // unhandled inputType: we let the browser's default happen uncontrolled (see note above)
+      return;
+    }
+    e.preventDefault();
+    const plan = planEdit(doc, alloc, intent);
+    if (!plan) return;
+    doc = apply(doc, plan.txn);
+    map = reconcile(rootEl, doc, project(doc));
+    // Drain mutation records generated by our own reconcile call above so
+    // the observer callback never sees (and never counts) them as escapes —
+    // this synchronous drain runs before the observer's microtask callback
+    // ever fires, so any records queued here are removed from the queue
+    // before they can reach the callback.
+    observer.takeRecords();
+    // plan.caretAfter is already an AFTER-doc offset (planEdit computes it
+    // against the post-transaction position space -- e.g. caret + inserted
+    // length for insertText/split). Nothing mutates `doc` between apply()
+    // above and here (this loop is fully synchronous), so `doc` and `map`
+    // are already the after-doc/after-map: no anchor round-trip is needed,
+    // just resolve the offset directly. (An anchor-based scheme to keep the
+    // caret durable across a re-project from another source is unnecessary
+    // for this synchronous loop and is deferred to a later slice once
+    // async/concurrent editing is in play.)
+    const clamped = Math.max(0, Math.min(plan.caretAfter, positionCount(doc)));
+    writeCaret(clamped);
+  };
+
+  rootEl.addEventListener("beforeinput", onInput as EventListener);
+  observer.observe(rootEl, { childList: true, subtree: true, characterData: true, attributes: true });
+
+  return {
+    getDoc: () => doc,
+    escapes: () => escapes,
+    bailed: () => bailed,
+    destroy: () => {
+      observer.disconnect();
+      rootEl.removeEventListener("beforeinput", onInput as EventListener);
+    },
+  };
+};
