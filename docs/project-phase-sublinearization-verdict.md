@@ -116,6 +116,10 @@ legitimately O(range). Neither is projector work.
 - `arrayStore`, `buildForestFromCorrectedParents`/`buildForest` (the oracle), `attributesAt`, and the
   corrected-parent/cycle valve are **untouched**. No classes; no deps. Full suite 203 passed / 6 skipped;
   typecheck clean.
+- One config note (final-review catch): `packages/projection/tsconfig.json` gained `"types": ["node"]`
+  so the attribution infra's `process`/`performance` typecheck. `process` is `typeof`-guarded at runtime;
+  but this widens Node globals into a package upstream of the browser view packages, so a Node-only API
+  would now typecheck and only fail at bundle time — worth narrowing when those view packages land.
 
 ## 5. Conclusion — what's done, what's next
 

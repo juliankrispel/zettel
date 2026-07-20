@@ -822,7 +822,7 @@ export const projector = (): Projector => {
   return Object.freeze({
     project, recomputes: () => lastRecomputes, blockRecomputes: () => lastBlockRecomputes,
     forestRecomputes: () => lastForestRecomputes,
-    lastStructureDirty: () => lastStructureDirty, assembledBlocks: () => assembledCache,
+    lastStructureDirty: () => lastStructureDirty, assembledBlocks: () => assembledCache.slice(), // slice: hand out a fresh container so a caster can't mutate the live cache (element identities preserved — that's what the ref-stability test checks)
     forestNodeAllocs: () => lastForestNodeAllocs, forestVisits: () => lastForestVisits,
   });
 };
