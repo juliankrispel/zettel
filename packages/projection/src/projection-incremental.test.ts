@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { pid, text, marker, doc, apply, tx, spliceAt, turnInto, indent, sumTree, type Doc, type Run, type PositionId } from "@zettel/model";
+import { pid, text, marker, doc, apply, tx, spliceAt, turnInto, indent, sumTree, emptyHistory, commit, undo, type Doc, type Run, type PositionId } from "@zettel/model";
 import { project } from "./project.js";
 import { projector } from "./projector.js";
 import type { BlockNode, ProjTree } from "./tree.js";
@@ -557,4 +557,73 @@ test("route-C cycle-forming indent stays structural (parentMapChanged fast path 
   expect(p.forestVisits()).toBe(3); // structural: every block visited (skip disabled)
   expect(isRootChild(tree, A)).toBe(true);
   expect(isRootChild(tree, B)).toBe(true);
+});
+
+// ── Task 9 (§F) — route-C ∩ undo: the turnInto round-trip seam weld ─────────────
+//
+// Route-C's fast path (parentMapChanged=false ⇒ O(dirty+depth), see the leaf
+// turnInto test above) has to survive a SECOND keystroke that undoes the first —
+// and that second keystroke's mark op isn't hand-authored, it's the REAL engine
+// output of `History.undo` (a mark counter-op restoring "paragraph"). This pins
+// that the counter-op presents to the projector IDENTICALLY to a hand-authored
+// reversal: fast path taken BOTH directions, bit-identical to pure `project` after
+// each, and the untouched sibling subtree stays === across BOTH keystrokes.
+test("route-C ∩ undo: turnInto then undo — fast path BOTH directions, blockType restored, no residue", () => {
+  const p = projector();
+  const BQ = pid("bq", 0), T = pid("t", 0);
+  const S0 = pid("s", 0), S1 = pid("s", 1), S2 = pid("s", 2);
+  // Same fixture shape as the leaf-turnInto route-C test above: BQ(blockquote) >
+  // T(paragraph) is the target chain; S0(list) > S1(list-item) > S2(paragraph) is
+  // an untouched sibling subtree, each block filling its own 64-position leaf.
+  const meta = { origin: "t", agent: "a" } as const;
+  const runs = mkRuns([
+    { id: BQ, type: "blockquote", tid: pid("bqt", 0), txt: "q".repeat(63) },
+    { id: T, type: "paragraph", tid: pid("tt", 0), txt: "t".repeat(63) },
+    { id: S0, type: "list", tid: pid("s0t", 0), txt: "a".repeat(63) },
+    { id: S1, type: "list-item", tid: pid("s1t", 0), txt: "b".repeat(63) },
+    { id: S2, type: "paragraph", tid: pid("s2t", 0), txt: "c".repeat(63) },
+  ]);
+  let d: Doc = { store: sumTree(runs), markOps: [] };
+  let opN = 0;
+  d = apply(d, tx(meta, indent(d, T, BQ, pid("op", opN++)))); // T under BQ (blockquote contains paragraph)
+  d = apply(d, tx(meta, indent(d, S1, S0, pid("op", opN++)))); // S1 under S0
+  d = apply(d, tx(meta, indent(d, S2, S1, pid("op", opN++)))); // S2 under S1
+  const tree0 = p.project(d); // cold start → structural build populates caches
+  eq(tree0, project(d));
+  const s0Before = findNode(tree0, S0);
+  expect(s0Before).toBeTruthy();
+  expect(findNode(tree0, T)!.blockType).toBe("paragraph");
+  const totalBlocks = runs.length / 2; // 5
+  const depthBQtoT = 2; // BQ > T
+
+  // paragraph → heading on T, via a real History (agent "a") so the undo below
+  // produces the engine's actual counter-op, not a hand-rolled inverse.
+  let h = emptyHistory("a");
+  const beforeTurn = d;
+  const turnTx = tx(meta, turnInto(d, T, "heading", pid("a", 0)));
+  d = apply(d, turnTx);
+  h = commit(h, turnTx, beforeTurn);
+
+  const tree1 = p.project(d);
+  eq(tree1, project(d)); // bit-identical to pure
+  // Fast path (route-C): blockquote contains heading too, so T's corrected parent
+  // (BQ) is unchanged ⇒ parentMapChanged=false ⇒ O(dirty+depth), not O(blocks).
+  expect(p.forestVisits()).toBeGreaterThan(0);
+  expect(p.forestVisits()).toBeLessThan(totalBlocks);
+  expect(p.forestVisits()).toBeLessThanOrEqual(1 + depthBQtoT);
+  expect(findNode(tree1, T)!.blockType).toBe("heading");
+  expect(findNode(tree1, S0)).toBe(s0Before); // sibling subtree untouched by the turnInto keystroke
+
+  // Undo: the REAL engine counter-op — a "blockType" mark op that removes T's
+  // "heading" override, letting attrs fall back to T's own declared markerType
+  // ("paragraph"). Structurally identical in shape to turnInto's own mark op (same
+  // marker id, single position), so it must take the SAME fast path.
+  ({ doc: d, history: h } = undo(h, d));
+  const tree2 = p.project(d);
+  eq(tree2, project(d)); // bit-identical to pure, again
+  expect(p.forestVisits()).toBeGreaterThan(0);
+  expect(p.forestVisits()).toBeLessThan(totalBlocks); // fast path taken on the undo too
+  expect(p.forestVisits()).toBeLessThanOrEqual(1 + depthBQtoT);
+  expect(findNode(tree2, T)!.blockType).toBe("paragraph"); // restored — no stale "heading" residue
+  expect(findNode(tree2, S0)).toBe(s0Before); // sibling subtree === across BOTH keystrokes
 });

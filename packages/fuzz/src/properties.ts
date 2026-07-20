@@ -1,5 +1,5 @@
-import { apply, rebase, materialize, resolveAnchor, anchorAt, positionCount, attributesAt, tableCells, spliceAt, revive, tx, type Doc, type Transaction, type PositionId } from "@zettel/model";
-import { project } from "@zettel/projection";
+import { apply, rebase, materialize, resolveAnchor, anchorAt, positionCount, attributesAt, offsetOf, tableCells, spliceAt, revive, tx, type Doc, type Transaction, type PositionId } from "@zettel/model";
+import { project, type BlockNode, type ProjTree } from "@zettel/projection";
 
 export const convergence = (base: Doc, t1: Transaction, t2: Transaction): void => {
   const left = apply(apply(base, t1), rebase(t2, t1));
@@ -168,6 +168,90 @@ export const correctionDeterminism = (base: Doc, t1: Transaction, t2: Transactio
   const l = treeString(apply(apply(base, t1), rebase(t2, t1)));
   const r = treeString(apply(apply(base, t2), rebase(t1, t2)));
   if (l !== r) throw new Error(`projected-tree divergence:\n L=${l}\n R=${r}`);
+};
+
+// ── correctionLocality (Task 9, §F) ─────────────────────────────────────────────
+// An edit whose id-set is DISJOINT from a block B's declared-parent chain must NOT
+// change B's corrected parent (ADR 005: orphaned-parent / invalid-nesting only ever
+// read a block's OWN blockType/parent and its IMMEDIATE parent's blockType; a cycle
+// can ripple further, but only by walking declared `parent` edges — so the declared
+// chain below, followed with a cycle guard, is exactly the set of ids an edit would
+// have to touch to legitimately move B's corrected parent).
+const idKey = (p: PositionId): string => `${p.agent}:${p.counter}`;
+
+// The raw (uncorrected) declared parent of a live marker: a "parent" mark-op
+// override if one applies at its offset, else the marker run's own `.parent`
+// field — the same fallback `segment.ts` uses to build a RawBlock. Returns
+// undefined for a dangling/ghost id or a tombstoned marker (chain walk stops
+// there, mirroring how `segment`/`resolveParentDetailed` treat it as unreachable).
+const rawParentOf = (doc: Doc, id: PositionId): PositionId | undefined => {
+  for (const r of doc.store.runs()) {
+    if (r.kind !== "marker" || r.deleted || r.id.agent !== id.agent || r.id.counter !== id.counter) continue;
+    const off = offsetOf(doc, id);
+    const parentAttr = off === null ? undefined : attributesAt(doc, off)["parent"];
+    return parentAttr === "root" ? undefined : (parentAttr as PositionId | undefined) ?? r.parent;
+  }
+  return undefined;
+};
+
+const declaredChain = (doc: Doc, id: PositionId): PositionId[] => {
+  const chain: PositionId[] = [id];
+  const seen = new Set<string>([idKey(id)]);
+  let cur: PositionId | undefined = id;
+  while (cur) {
+    const p = rawParentOf(doc, cur);
+    if (p === undefined || seen.has(idKey(p))) break;
+    seen.add(idKey(p));
+    chain.push(p);
+    cur = p;
+  }
+  return chain;
+};
+
+interface CorrectedEntry { readonly id: PositionId; readonly parent: PositionId | undefined }
+const flattenCorrected = (t: ProjTree): CorrectedEntry[] => {
+  const out: CorrectedEntry[] = [];
+  const walk = (nodes: readonly BlockNode[], parent: PositionId | undefined): void => {
+    for (const n of nodes) { out.push({ id: n.id, parent }); walk(n.children, n.id); }
+  };
+  walk(t.children, undefined);
+  return out;
+};
+
+// `t`'s touched id-set is read straight off its own mark ops: turnInto/indent
+// build a blockType/parent op spanning EXACTLY the touched marker's own single
+// position, and both types are configured non-expanding ({startBias:"before",
+// endBias:"after"}) — so addMark's start AND end anchors both collapse to that
+// marker's own id (see marks.ts's configFor + anchor.ts's anchorAt). A pure-splice
+// edit carries no mark ops, so there is nothing to localize against — skip.
+export const correctionLocality = (base: Doc, t: Transaction): void => {
+  const touched = new Set<string>();
+  for (const op of t.ops) {
+    if (op.op !== "mark") continue;
+    const ref = op.markOp.start.ref;
+    if (ref !== "doc-start" && ref !== "doc-end") touched.add(idKey(ref));
+  }
+  if (touched.size === 0) return;
+
+  const after = apply(base, t);
+  const beforeEntries = flattenCorrected(project(base));
+  const afterById = new Map(flattenCorrected(project(after)).map((e) => [idKey(e.id), e.parent]));
+
+  for (const e of beforeEntries) {
+    const chain = declaredChain(base, e.id);
+    if (chain.some((c) => touched.has(idKey(c)))) continue; // in scope of the edit — may legitimately change
+    const k = idKey(e.id);
+    if (!afterById.has(k)) throw new Error(`correctionLocality: block ${k} vanished after a mark-only edit`);
+    const afterP = afterById.get(k);
+    const same = e.parent === undefined ? afterP === undefined : afterP !== undefined && idKey(e.parent) === idKey(afterP);
+    if (!same) {
+      throw new Error(
+        `correction locality violated: block ${k}'s corrected parent moved from ` +
+        `${e.parent ? idKey(e.parent) : "root"} to ${afterP ? idKey(afterP) : "root"} though its declared-parent ` +
+        `chain (${chain.map(idKey).join(" -> ")}) is disjoint from the edit's touched id(s) (${[...touched].join(", ")})`,
+      );
+    }
+  }
 };
 
 // Corpus-wide id-uniqueness (Task 6, pin d) — the gate that should have existed since

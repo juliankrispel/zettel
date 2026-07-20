@@ -8,7 +8,7 @@ import {
 import {
   convergence, markConvergence, anchorStability, projectionTotality, invariants, nestedConvergence,
   tableConvergence, islandTotality, projectionTotalityRich, correctionDeterminism, nonInterleaving,
-  idUniquenessReachable, reviveRegisterConvergence,
+  idUniquenessReachable, reviveRegisterConvergence, correctionLocality,
 } from "./properties.js";
 
 test("M0 properties hold over concurrent splice pairs", () => {
@@ -51,6 +51,8 @@ test("marker/correction properties hold over concurrent block-property edits", (
         projectionTotalityRich(base, t1, t2);
         correctionDeterminism(base, t1, t2);
         idUniquenessReachable(base, t1, t2);
+        correctionLocality(base, t1);
+        correctionLocality(base, t2);
       },
     ),
     { numRuns: 2000 },
