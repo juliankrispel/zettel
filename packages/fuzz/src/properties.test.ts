@@ -1,5 +1,6 @@
 import { test } from "vitest";
 import fc from "fast-check";
+import { doc, text, pid, positionIdAt } from "@zettel/model";
 import {
   arbBaseDoc, arbConcurrentPair, arbIslandBase, arbIslandPair, arbMarkerBase, arbMarkerPair,
   arbMultiAgentBase, arbCrossPair, arbCoincidentInsertTriple, arbTableStressPair,
@@ -7,7 +8,7 @@ import {
 import {
   convergence, markConvergence, anchorStability, projectionTotality, invariants, nestedConvergence,
   tableConvergence, islandTotality, projectionTotalityRich, correctionDeterminism, nonInterleaving,
-  idUniquenessReachable,
+  idUniquenessReachable, reviveRegisterConvergence,
 } from "./properties.js";
 
 test("M0 properties hold over concurrent splice pairs", () => {
@@ -83,6 +84,23 @@ test("coincident multi-char inserts stay contiguous (non-interleaving), three-wa
       arbBaseDoc.chain((base) => arbCoincidentInsertTriple(base).map((triple) => ({ base, triple }))),
       ({ base, triple: [t1, t2, t3] }) => nonInterleaving(base, t1, t2, t3),
     ),
+    { numRuns: 2000 },
+  );
+});
+
+// Durable gate for the "liveness register through rebase" hole: two concurrent deletes of a
+// shared position (random livenessIds) + a revive (random third id) must converge on
+// materialize AND id-uniqueness across BOTH rebase orders, regardless of id ordering. The
+// interesting cases are where the revive id sits BETWEEN the two delete ids (the exact
+// divergence the fix closes), which random agent/counter ids hit densely.
+test("concurrent delete/revive of a shared position converges through rebase (register LWW-max)", () => {
+  const arbId = fc.record({ agent: fc.constantFrom("a", "b", "c", "m", "p", "q", "z"), counter: fc.nat(4) })
+    .map(({ agent, counter }) => pid(agent, counter));
+  fc.assert(
+    fc.property(arbId, arbId, arbId, (delId1, delId2, reviveId) => {
+      const base = doc(text(pid("base", 0), "a"));
+      reviveRegisterConvergence(base, positionIdAt(base, 0), delId1, delId2, reviveId);
+    }),
     { numRuns: 2000 },
   );
 });

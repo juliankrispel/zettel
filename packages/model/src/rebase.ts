@@ -26,10 +26,17 @@ const anchorEq = (a: AnchorRef, b: AnchorRef): boolean =>
   typeof a === "string" || typeof b === "string" ? a === b : pidEquals(a, b);
 
 const rebaseSplice = (s: Splice, over: Splice): Splice => {
-  const removedByOver = new Set(over.deleteIds.map(key));
-
-  // 1. Deletes are identity-based and idempotent: drop ids `over` already removed.
-  const deleteIds = s.deleteIds.filter((p) => !removedByOver.has(key(p)));
+  // 1. Deletes are identity-based and idempotent, so historically we dropped any id
+  //    `over` had already removed. That is WRONG now that liveness is a convergent LWW
+  //    register (Task 6): filtering the deleteId here drops the op's `livenessId`
+  //    register-write before applySplice ever sees it, so the surviving register value
+  //    becomes the FIRST-applied delete's id rather than the pidCompare-MAX — which
+  //    diverges once a later revive with an intermediate id competes. Re-deleting an
+  //    already-tombstoned position is a no-op for `materialize` (dead stays dead
+  //    either way) but MUST still reach applySplice so its livenessId re-competes for
+  //    the register. So keep every deleteId; applySplice's LWW idempotency is the sole
+  //    arbiter (a higher id updates the register, a lower one is a no-op).
+  const deleteIds = s.deleteIds;
 
   // 2. Insert anchor: if `over` also inserted at the same anchor, tiebreak.
   let insert = s.insert;

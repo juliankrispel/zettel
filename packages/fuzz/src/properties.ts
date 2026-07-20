@@ -1,4 +1,4 @@
-import { apply, rebase, materialize, resolveAnchor, anchorAt, positionCount, attributesAt, tableCells, type Doc, type Transaction } from "@zettel/model";
+import { apply, rebase, materialize, resolveAnchor, anchorAt, positionCount, attributesAt, tableCells, spliceAt, revive, tx, type Doc, type Transaction, type PositionId } from "@zettel/model";
 import { project } from "@zettel/projection";
 
 export const convergence = (base: Doc, t1: Transaction, t2: Transaction): void => {
@@ -210,6 +210,27 @@ export const idUniquenessReachable = (base: Doc, t1: Transaction, t2: Transactio
     apply(apply(base, t2), rebase(t1, t2)),
   ];
   for (const d of states) idUniqueness(d);
+};
+
+// Durable gate (Task 6 — liveness register THROUGH rebase). Two concurrent deletes of the
+// SAME single position with different `livenessId`s, then a revive carrying a third id.
+// Liveness is a pidCompare-MAX LWW register resolved at the applySplice layer, so the
+// surviving register value — and therefore whether the revive wins — must be independent of
+// which delete `rebase` happened to fold in first. This asserts BOTH rebase orders converge
+// on `materialize` AND on id-uniqueness. Guards against rebaseSplice ever again dropping a
+// delete/revive's register write (the "first-applied, not LWW-max" divergence).
+export const reviveRegisterConvergence = (
+  base: Doc, p: PositionId, delId1: PositionId, delId2: PositionId, reviveId: PositionId,
+): void => {
+  const t1 = tx({ origin: "a", agent: "a" }, spliceAt(base, 0, 1, undefined, undefined, undefined, delId1));
+  const t2 = tx({ origin: "b", agent: "b" }, spliceAt(base, 0, 1, undefined, undefined, undefined, delId2));
+  const t3 = tx({ origin: "c", agent: "c" }, revive(base, [p], reviveId));
+  const orderA = apply(apply(apply(base, t1), rebase(t2, t1)), t3);
+  const orderB = apply(apply(apply(base, t2), rebase(t1, t2)), t3);
+  if (materialize(orderA) !== materialize(orderB))
+    throw new Error(`revive-register divergence:\n  A=${JSON.stringify(materialize(orderA))}\n  B=${JSON.stringify(materialize(orderB))}`);
+  idUniqueness(orderA);
+  idUniqueness(orderB);
 };
 
 export const invariants = (base: Doc, t1: Transaction, t2: Transaction): void => {
