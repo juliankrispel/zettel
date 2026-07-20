@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { pid } from "./ids.js";
 import { text, marker, island } from "./fixtures.js";
-import { sumTree } from "./sumtree.js";
+import { sumTree, debugIdIndexSetCount, debugResetIdIndexSetCount } from "./sumtree.js";
 import { arrayStore } from "./array-store.js";
 import type { Run } from "./runs.js";
 
@@ -408,4 +408,66 @@ test("replaceRun path-copies only the leaf holding the run — every other leaf 
 
   // old store's chunks are untouched (immutability)
   expect([...s.chunks()][1]!.runs.find((r) => r.kind === "island")).toEqual(isl);
+});
+
+// ── M2 Task 3: idIndex is a persistent HAMT, updated INCREMENTALLY per edit ─
+//
+// The point of wiring the HAMT in (over a flat rebuilt-every-edit Map) is that a
+// path-copy edit only needs to `.set` the CHANGED leaves' atoms into the PREVIOUS
+// version's idIndex — every unchanged leaf's entries are shared, untouched. This
+// pins that mechanism two ways: (1) a counter proof that an interior edit sets
+// O(one leaf) idIndex entries, not O(every leaf in the doc) — i.e. the incremental
+// path actually ran, not a disguised full rebuild; (2) the retained OLD store's
+// id-space reads (offsetOf/isDeleted, which — unlike materialize/project — read
+// idIndex directly) stay correct after the edit, proving the incremental `.set`
+// never corrupted the version the old store still points at (mirrors the
+// differential harness's "immutability: a retained old version is never mutated
+// by later edits" property, focused specifically on idIndex).
+test("incremental idIndex update sets only the touched leaf's atoms, and a retained old version's id-space reads stay intact", () => {
+  // 20 groups of [50-char text run, 1 marker] = 51 atoms/group, one group per leaf
+  // (LEAF_TARGET=64 packs exactly one group per leaf, same shape as the path-copy
+  // identity test above) — a genuinely multi-leaf doc (1020 atoms across 20 leaves).
+  const runs: Run[] = [];
+  let c = 0;
+  const groups = 20;
+  for (let i = 0; i < groups; i++) {
+    runs.push(text(pid("a", c), "x".repeat(50)));
+    c += 50;
+    runs.push(marker(pid("a", c), "paragraph"));
+    c += 1;
+  }
+  const totalAtoms = c; // 51 * 20 = 1020
+  const s = sumTree(runs);
+  const before = [...s.chunks()];
+  expect(before.length).toBe(groups); // genuinely multi-leaf
+
+  // Sample an id in the LAST leaf, far from the edit below — its idIndex entry
+  // must be untouched by an edit to leaf[1].
+  const farId = pid("a", totalAtoms - 1); // last group's marker
+  const farOffsetBefore = s.offsetOf(farId);
+  const farDeletedBefore = s.isDeleted(farId);
+  expect(farOffsetBefore).not.toBeNull();
+
+  debugResetIdIndexSetCount();
+  // Interior insert into leaf[1] (same shape/position as the path-copy identity
+  // test above): only leaf[1] changes, no split, no seam neighbor touched.
+  const s2 = s.applySplice([], pid("a", 70), [marker(pid("z", 0), "paragraph")]);
+  const setCount = debugIdIndexSetCount();
+
+  expect([...s2.chunks()].length).toBe(before.length); // no split — single-leaf edit
+  // O(edit): only the one touched leaf's atoms (~52, post-insert) got new idIndex
+  // entries — nowhere near the full doc's 1020 atoms. A disguised full rebuild
+  // would set ~totalAtoms entries regardless of doc size; this bound only holds
+  // because the incremental path threads the PREVIOUS idIndex through and sets
+  // just the changed leaf.
+  expect(setCount).toBeGreaterThan(0);
+  expect(setCount).toBeLessThan(totalAtoms / 4);
+
+  // The retained OLD store (`s`) is untouched: its id-space reads for the far
+  // sample are unchanged, and its full chunk list is unchanged too — the real
+  // guard that the incremental HAMT `.set` used to build s2's idIndex never
+  // mutated a node s's own idIndex still references.
+  expect(s.offsetOf(farId)).toBe(farOffsetBefore);
+  expect(s.isDeleted(farId)).toBe(farDeletedBefore);
+  expect([...s.chunks()]).toEqual(before);
 });

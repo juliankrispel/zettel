@@ -349,6 +349,15 @@ test("insert@0 dirties <= 3 chunks (structural leaf identity, Task 3 split)", ()
 // this test goes red immediately — do NOT raise the bound to silence a
 // failure without first confirming (as here) it's the genuine path-copy
 // fan-out and not a locality regression.
+// Timeout bumped from vitest's 5000ms default (M2 Task 3): each of the 300
+// fc.assert iterations below calls `makeDoc(base, sumTree)` FRESH over this
+// fixture's ~14080 atoms — 300 full `idIndex` builds, not 300 incremental
+// edits. Since Task 3 wired `idIndex` to a persistent HAMT (id-hamt.ts),
+// each fresh build now path-copies+freezes a node per `.set` instead of a
+// native `Map.set`, which is a real, expected constant-factor cost for bulk
+// construction (the incremental EDIT path this property also exercises once
+// per iteration stays cheap — see sumtree.ts's `indexLeavesIncremental`).
+// The <= 8 bound itself is completely unaffected; only wall-clock time grew.
 test("bounded-dirty PROPERTY: a single-region edit anywhere in the doc dirties <= 8 chunks", () => {
   const base = alternatingBlocks(220, 63); // ~14080 live positions, ~220 leaves, each block == LEAF_TARGET
   const n = positionCount(makeDoc(base, sumTree));
@@ -370,7 +379,7 @@ test("bounded-dirty PROPERTY: a single-region edit anywhere in the doc dirties <
     ),
     { numRuns: 300 },
   );
-});
+}, 30000);
 
 // Front-edit and end-edit are the two positions most likely to hit a special-
 // cased off-by-one (no prev leaf / no next leaf in tryFastSplice's window, or

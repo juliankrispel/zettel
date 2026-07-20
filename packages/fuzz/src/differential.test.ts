@@ -4,8 +4,8 @@
 import { test, expect } from "vitest";
 import fc from "fast-check";
 import {
-  arrayStore, sumTree, pid, text, marker, island, materialize, applyOp, spliceAt, liveLength,
-  type Doc, type PositionId, type Run, type RunStore,
+  arrayStore, sumTree, pid, text, marker, island, materialize, applyOp, spliceAt, liveLength, hashKeyForTest,
+  type Doc, type PositionId, type Run, type RunStore, type IdMap,
 } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { differential, makeDoc, specToOp, stableStringify, type SpliceSpec, type StoreFactory } from "./conformance.js";
@@ -276,6 +276,34 @@ test("hard-shape: delete-causing-merge genuinely empties a target leaf's live sp
   expect(after[0]!.lo).toBe(after[0]!.hi); // ...but the targeted leaf's live span genuinely collapsed to zero-width
 });
 
+// Full FULL-space id enumeration for a run list, tagged with liveness — used below
+// to sample live/tombstoned/cross-agent ids for the id-space immutability check.
+// (Deleted runs are RETAINED in `runs()` with `.deleted === true`, not removed —
+// see array-store.ts/sumtree.ts — so this single walk covers both live and
+// tombstoned ids without needing to track deletes as the op sequence applies.)
+const idSpaceOf = (runs: readonly Run[]): { id: PositionId; deleted: boolean }[] => {
+  const out: { id: PositionId; deleted: boolean }[] = [];
+  for (const r of runs) {
+    if (r.kind === "text") {
+      for (let i = 0; i < r.text.length; i++) {
+        out.push({ id: pid(r.startId.agent, r.startId.counter + i), deleted: r.deleted === true });
+      }
+    } else {
+      out.push({ id: r.id, deleted: r.deleted === true });
+    }
+  }
+  return out;
+};
+
+// Pick up to `n` entries spread evenly across `arr` (not just a prefix) — a cheap
+// way to get variety out of a deterministic sample.
+const spreadSample = <T,>(arr: readonly T[], n: number): T[] => {
+  if (arr.length <= n) return [...arr];
+  const out: T[] = [];
+  for (let j = 0; j < n; j++) out.push(arr[Math.floor((j * arr.length) / n)]!);
+  return out;
+};
+
 // [Finding 2, design spec] Structural sharing hides old-version corruption: the
 // differential harness above only ever checks the CURRENT doc, so an accidental
 // mutation of a shared node (breaking path-copy's immutability) would silently
@@ -296,6 +324,7 @@ test("immutability: a retained old version is never mutated by later edits", () 
       let plan = makeDoc(base, arrayStore); // op-generation oracle, never under test
       let kept: Doc | null = null;
       let keptSnap: { m: string; t: string } | null = null;
+      let keptIdSnap: { id: PositionId; off: number | null; del: boolean }[] | null = null;
       // Plain for-loop (not `specs.forEach`): the current TS toolchain narrows a
       // `let` reassigned inside a forEach callback to `never` at the post-loop use
       // site (a closure-narrowing quirk, reproduced in isolation), which a
@@ -308,12 +337,37 @@ test("immutability: a retained old version is never mutated by later edits", () 
         if (i === k) {
           kept = d;
           keptSnap = { m: materialize(d), t: stableStringify(project(d)) };
+          // ID-SPACE sample: neither `materialize` nor `project` ever reads
+          // `idIndex` (Finding 2's own scope), so a HAMT node mutated in place by a
+          // LATER edit could corrupt `offsetOf`/`isDeleted` on this retained
+          // version without the snapshot above ever noticing. Sample ~8 ids
+          // spanning live / tombstoned / cross-agent (base uses agent "base";
+          // inserts use "ins0", "ins1", ... — see specToOp) and snapshot their
+          // id-space reads too, to be re-verified after all later edits below.
+          const entries = idSpaceOf([...d.store.runs()]);
+          const liveIds = entries.filter((e) => !e.deleted).map((e) => e.id);
+          const deadIds = entries.filter((e) => e.deleted).map((e) => e.id);
+          const crossAgentIds = entries.filter((e) => e.id.agent !== "base").map((e) => e.id);
+          const sampleIds = [
+            ...spreadSample(liveIds, 3),
+            ...spreadSample(deadIds, 3),
+            ...spreadSample(crossAgentIds, 3),
+          ];
+          keptIdSnap = sampleIds.map((id) => ({ id, off: d.store.offsetOf(id), del: d.store.isDeleted(id) }));
         }
       }
       // After ALL later edits, the captured version-k Doc must still project/materialize as it did at k.
       if (kept && keptSnap) {
         expect(materialize(kept)).toBe(keptSnap.m);
         expect(stableStringify(project(kept))).toBe(keptSnap.t);
+      }
+      // ...and its ID-SPACE reads (offsetOf/isDeleted) must be unchanged too — the
+      // property materialize/project alone are blind to (see comment above).
+      if (kept && keptIdSnap) {
+        for (const s of keptIdSnap) {
+          expect(kept.store.offsetOf(s.id)).toBe(s.off);
+          expect(kept.store.isDeleted(s.id)).toBe(s.del);
+        }
       }
     }),
     { numRuns: 200 },
@@ -460,4 +514,66 @@ test("replaceRun (Task 5): throws a clear error on both backends for id-not-foun
     expect(() => store.replaceRun(pid("base", 0), island(pid("base", 0), "widget", {}))).toThrow(/text run/);
     expect(() => store.replaceRun(islandId, island(pid("other", 0), "widget", {}))).toThrow();
   }
+});
+
+// ── M2 Task 2: id-hamt.ts broken-backend non-vacuity proof ─────────────────
+//
+// id-hamt.ts (the persistent HAMT that Task 3 wires in as the sum-tree's
+// idIndex) claims path-copy: `set` never mutates an existing node, only copies
+// the nodes on the root→leaf path and shares every other subtree by reference.
+// id-hamt.test.ts's persistence tests (and this file's own "immutability: a
+// retained old version is never mutated by later edits" property above, once
+// Task 3 lands) only prove the REAL implementation satisfies that — they say
+// nothing about whether the check itself would catch a genuinely broken one.
+//
+// This test builds a deliberately broken map with the same bitmap+children
+// shape as a HAMT node, but whose `set` MUTATES the shared node's `children`
+// array in place and hands back a wrapper that still points at that same
+// (now-mutated) node, instead of copying it. It proves that doing so violates
+// persistence: an OLD snapshot's `get` for a key changes after a LATER,
+// unrelated `set` — i.e. the exact failure the persistence property exists to
+// catch WOULD fire against this backend. Without this, "the real HAMT happens to
+// pass id-hamt.test.ts" would be indistinguishable from "id-hamt.test.ts never
+// actually exercises persistence at all."
+interface BrokenHamtNode {
+  readonly bitmap: number;
+  readonly children: (readonly [string, number] | undefined)[];
+}
+
+// Reuses id-hamt.ts's own hash (exported for exactly this kind of test) purely
+// for a realistic slot assignment — the bug under test is the mutation, not the
+// hashing.
+const brokenSlot = (key: string): number => hashKeyForTest(key) % 8;
+
+const makeBrokenIdMap = (node: BrokenHamtNode): IdMap<number> => ({
+  get: (key) => {
+    const slot = node.children[brokenSlot(key)];
+    return slot && slot[0] === key ? slot[1] : undefined;
+  },
+  set: (key, v) => {
+    // BUG (deliberate): a correct path-copy `set` would build a NEW node (and a
+    // new `children` array) here, leaving `node` and every existing snapshot
+    // pointing at it untouched. This mutates the shared array in place instead.
+    node.children[brokenSlot(key)] = [key, v];
+    return makeBrokenIdMap(node); // wraps the SAME (now-mutated) node — no copy
+  },
+});
+
+test("broken-backend non-vacuity proof: an in-place-mutating IdMap fails the persistence invariant", () => {
+  const empty = makeBrokenIdMap({ bitmap: 0, children: new Array(8).fill(undefined) });
+  const snapshotOld = empty.set("k", 1);
+  expect(snapshotOld.get("k")).toBe(1);
+
+  // A later `set`, unrelated from the old snapshot's point of view — a correct
+  // persistent HAMT would leave `snapshotOld` completely unaffected.
+  const snapshotNew = snapshotOld.set("k", 2);
+  expect(snapshotNew.get("k")).toBe(2);
+
+  // THE BUG surfaces here: because `set` mutated the shared node instead of
+  // copying it, the OLD snapshot's `get` picked up the later write too — this is
+  // exactly what id-hamt.test.ts's persistence tests (and the sum-tree's
+  // "retained old version" property) are built to catch. Assert it explicitly:
+  // the persistence invariant genuinely fails for this backend.
+  expect(snapshotOld.get("k")).not.toBe(1); // it should have stayed 1 — it didn't
+  expect(snapshotOld.get("k")).toBe(2); // it silently absorbed the later set
 });
