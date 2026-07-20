@@ -5,6 +5,7 @@ export * from "./runs.js";
 export * from "./store.js";
 export * from "./array-store.js";
 export * from "./sumtree.js";
+export * from "./id-hamt.js";
 export * from "./doc.js";
 export * from "./islands.js";
 export * from "./fixtures.js";
