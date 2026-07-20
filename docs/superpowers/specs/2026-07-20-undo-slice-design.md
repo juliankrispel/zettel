@@ -74,8 +74,14 @@ actually changed.
   Undo restores the **reading**, not the **record**.
 - **RED-first regression:** bold applied over already-partially-bold text; undo restores only the
   newly-bolded segment. Blanket negation fails the gate here — that is the discriminator.
-- **ADR caveat (v1 semantic):** under undo-in-company, undo's counter-ops **outrank** concurrent peers'
-  same-key marks in overlapping ranges (fresh id → LWW winner). Documented, not fixed, in v1.
+- **ADR caveat (v1 semantic — precise, asymmetric rule).** `pidCompare` is **agent-first** (`ids.ts:9`),
+  and counter-ops carry the **real undoing agent's** id (a synthetic highest-sorting agent is rejected on
+  **attribution** grounds — the op log must not lie about authorship). So:
+  - **Same-agent** (solo undo): the fresh higher counter always wins → exactness holds.
+  - **Cross-agent** (undo-in-company): standard agent-first LWW — a concurrent peer's overlapping same-key
+    mark with a **higher** agent id **survives** the undo; a **lower** one is **masked**.
+  This is undo removing only *my* contribution where a higher peer overlaps — documented, and **pinned by
+  characterization regressions in both directions** (not prose-pinned). Not "fixed" in v1; it is the semantic.
 
 ## C. `History` — pure, local-only, bounded
 

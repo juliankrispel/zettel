@@ -412,6 +412,15 @@ export both from `packages/model/src/index.ts` (already `export * from "./transa
     [1,3) bold again; tree === state-before-remove).
   - **link (non-expanding config) undo** — a `link` mark (config `startBias:"before", endBias:"after"`);
     undo restores exact boundaries (proves the counter-op inherits the type's bias config, not the default).
+  - **Cross-agent overlap — characterization, BOTH directions** (pins the v1 asymmetric LWW semantic; not
+    prose). Agent `me` adds bold `[0,4)`; a concurrent peer adds bold over an overlapping range with value
+    that differs enough to be observable (use a distinct key value, e.g. `link` "u" vs "v", or bold-vs-none):
+    - **higher-agent peer survives:** peer agent `zz` (`> "me"`); `me` undoes its mark → the overlap keeps
+      the peer's mark (counter-op carries agent `me`, loses agent-first LWW). Assert `attributesAt`/tree over
+      the overlap shows the peer's value.
+    - **lower-agent peer masked:** peer agent `aa` (`< "me"`); `me` undoes its mark → the counter-op (agent
+      `me`) wins the overlap, masking the peer. Assert the overlap reflects `me`'s restored (base) value.
+    These are **characterization** tests (they document the semantic), each with a comment naming ADR 012.
 
 - [ ] **Step 6: Non-vacuity proof (throwaway).** Replace the segment loop with a blanket
   `removeMark(before, s, e, type, id)` and confirm the partial-bold test goes RED; restore. Record the RED
@@ -735,11 +744,13 @@ git commit -m "test: correction-locality family + adoption-flip + turnInto-undo 
   `{barrier:true}`, the engine treats a barrier entry as an uncrossable unit; the **island-undo slice**
   lifts the barrier by making those ops invertible. (b) The **delivery-order** result from Tasks 1/5 —
   the measured classification, the reconciliation outcome chosen, and (if RED) the counterexample. (c) The
-  **v1 mark-LWW caveat, stated ACCURATELY per grounding:** counter-ops use the local agent's fresh higher
-  counter, so **same-agent** undo always dominates (solo exactness); against a **concurrent peer**, standard
-  **agent-first** `pidCompare` applies — a peer's overlapping same-key mark with a higher agent id survives
-  the undo, a lower one is masked. (This corrects the spec's "undo outranks peers" to the precise rule —
-  see the plan handoff flag.)
+  **v1 mark-LWW caveat, stated ACCURATELY per grounding:** counter-ops carry the **real undoing agent's**
+  id — a synthetic highest-sorting agent is **rejected on attribution grounds** (the op log must not
+  misrepresent authorship). Because `pidCompare` is **agent-first**, **same-agent** undo always dominates
+  (solo exactness); against a **concurrent peer**, standard agent-first LWW applies — a peer's overlapping
+  same-key mark with a **higher** agent id **survives** the undo, a **lower** one is **masked**. This
+  replaces the now-known-false "undo outranks peers" wording with the precise asymmetric rule, and cites the
+  **both-direction characterization regressions** (Task 3) that pin it.
 
 - [ ] **Step 2: ADR 013 (paper only).** Reserve `resolveAnchor → { position: number; exact: boolean }`,
   `exact` always `true` today; no implementation. Rationale: archival epochs land later without
