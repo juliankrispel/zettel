@@ -519,19 +519,12 @@ export const projector = (): Projector => {
       // (leaf split) is in the delta; clean chunks are absent, so their cached entries reuse.
       spliceDirty = new Set(doc.store.changedChunks());
     } else {
-      // Cold start (first call), OR a NON-LINEAL doc — a branch/undo/cross-document store
-      // whose predecessor is not the one we cached. The delta is not valid relative to our
-      // cache, so fall back to the known-correct O(chunks) version diff — new chunk id, or a
-      // version bumped vs the cached entry. (This is the branch epoch arithmetic would have
-      // wrongly skipped via `=== lastEpoch`, silently serving a wholly stale projection.)
-      // Correct for the realistic non-lineal cases: an UNDO rewinds chunks to LOWER versions
-      // (caught), and two branches editing DIFFERENT chunks have mismatched versions (caught).
-      // Residual (documented, pre-existing — `main`'s version-diff has it too): two independent
-      // lineages mint colliding chunk ids/versions (buildTree counts `c0,c1,…` from 0), so a
-      // foreign doc that edited the SAME chunk the SAME number of times with DIFFERENT content
-      // collides (same id+version) and would be reused stale. A fully-correct cross-lineage
-      // reset (clear all caches) is deferred to the undo/redo slice, which will own that
-      // contract; feeding one projector genuinely divergent same-version lineages is misuse.
+      // Reached ONLY with an EMPTY cache: the cold start (first call), or immediately after the
+      // foreign-lineage guard above ran `resetIncrementalState()` and cleared everything. So this
+      // O(chunks) version diff (new chunk id, or a version bumped vs the cached entry) sees every
+      // chunk as `!cached` ⇒ all dirty ⇒ full rebuild. (A foreign doc with a POPULATED cache never
+      // reaches here — the guard resets first. This is the case epoch arithmetic wrongly skipped via
+      // `=== lastEpoch`, silently serving a corrupted tree; identity + reset make it correct.)
       spliceDirty = new Set<ChunkId>();
       for (const c of chunks) {
         const cached = cache.get(c.id);
