@@ -241,6 +241,13 @@ const fullRecompute = (
 export const projector = (): Projector => {
   let cache = new Map<ChunkId, CacheEntry>(); // chunk id -> {version, items}; version doubles as "prevChunkVersion"
   let prevMarkOpCount = 0;
+  // The store epoch of the doc we last projected. Initialised to -2 (NOT -1) so the very
+  // FIRST project() call is NON-contiguous with the base store's epoch 0 (`0 === -2 + 1`
+  // is false) and takes the O(chunks) version-diff fallback below — which, against the
+  // empty cache, correctly dirties every chunk. With -1 the first call would read as
+  // contiguous (`0 === -1 + 1`), consume the base store's empty changedChunks, and dirty
+  // NOTHING — a stale first projection. See the design spec's cold-start note.
+  let lastEpoch = -2;
   let markIndex: PositionIndexedMarkIndex | null = null; // built on the first call, added to thereafter (Task 8)
   let lastRecomputes = 0;
   let lastBlockRecomputes = 0;
@@ -456,11 +463,33 @@ export const projector = (): Projector => {
     // cares about chunks whose RUNS actually changed, not ones dirtied solely by
     // an overlapping mark add/remove (those never move any anchor).
     const t0Splice = _t();
-    const spliceDirty = new Set<ChunkId>();
-    for (const c of chunks) {
-      const cached = cache.get(c.id);
-      if (!cached || cached.version !== c.version) spliceDirty.add(c.id);
+    const epoch = doc.store.epoch();
+    let spliceDirty: Set<ChunkId>;
+    if (epoch === lastEpoch) {
+      // The store is UNCHANGED since our last project() (a mark-only op — addMark /
+      // removeMark / turnInto / indent — appends to doc.markOps but reuses the same
+      // immutable store, so its epoch doesn't advance). No leaf's runs can have changed,
+      // so nothing is splice-dirty — skip the O(chunks) scan entirely. (Mark-dirty below
+      // still dirties the chunks the new mark ops overlap; that path is independent.)
+      spliceDirty = new Set<ChunkId>();
+    } else if (epoch === lastEpoch + 1) {
+      // Contiguous epoch: this doc's store is the immediate successor of the one we last
+      // projected, so its single-step `changedChunks()` delta IS the splice-dirty set —
+      // O(changed) rather than an O(chunks) version scan. A new chunk id (leaf split) is
+      // in the delta (it's in the store's replacements); clean chunks are absent, so their
+      // cached entries are reused.
+      spliceDirty = new Set(doc.store.changedChunks());
+    } else {
+      // Cold start (first call) or a skipped epoch: the delta is not valid relative to our
+      // cache, so fall back to the known-correct O(chunks) version diff — new chunk id, or
+      // a version bumped vs the cached entry.
+      spliceDirty = new Set<ChunkId>();
+      for (const c of chunks) {
+        const cached = cache.get(c.id);
+        if (!cached || cached.version !== c.version) spliceDirty.add(c.id);
+      }
     }
+    lastEpoch = epoch;
     const dirty = new Set<ChunkId>(spliceDirty);
     _acc("splice_dirty", t0Splice);
 

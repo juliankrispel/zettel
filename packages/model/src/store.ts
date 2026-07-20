@@ -16,6 +16,8 @@ export interface RunStore {
   offsetOf(id: PositionId): number | null;         // LIVE, collapse-point for a dead id
   isDeleted(id: PositionId): boolean;              // FULL
   blockAt(liveOffset: number): PositionId | null;  // nearest preceding marker id (summary-guided; O(n) ok in ArrayStore)
+  epoch(): number;                                 // monotonic store sequence number (+1 per applySplice/replaceRun; base = 0)
+  changedChunks(): readonly ChunkId[];             // chunk ids whose runs changed vs the IMMEDIATE predecessor store ([] on base / no-op)
   applySplice(deleteIds: readonly PositionId[], after: InsertRef, content: readonly Run[]): RunStore;
   // IN-PLACE content replacement of the single-position run (marker/island/inline-object)
   // identified by `id` — same position, same id, NOT an insert/delete. Path-copies only the

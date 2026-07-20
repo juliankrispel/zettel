@@ -764,3 +764,35 @@ test("regression: an indent that BREAKS an existing cycle must full-rebuild — 
   // force a full rebuild: every block re-derived, not just {A, B}.
   expect(p.forestRecomputes()).toBe(3);
 });
+
+// ── Epoch-gap fallback (Piece D — changedChunks) ──────────────────────────────
+//
+// The projector's splice-dirty fast path trusts `store.changedChunks()` (the
+// single-step delta) ONLY when the store it's handed is the immediate epoch
+// successor of the one it last projected (`epoch === lastEpoch + 1`). When a
+// version is SKIPPED — the caller applies two ops but projects only the first and
+// the last — the delta on that later store describes the change from S1→S2, NOT
+// the S0→S2 change the projector's cache needs, so trusting it would leave the
+// chunks that changed in the SKIPPED S0→S1 step stale. This test proves the
+// non-contiguous epoch (S2.epoch !== lastEpoch + 1) correctly routes to the
+// O(chunks) version-diff fallback and stays bit-identical to a fresh project(S2).
+test("epoch-gap: projecting a store two ops later (skipping one) falls back to the version diff and stays correct", () => {
+  const p = projector();
+  let d: Doc = makeDoc(alternatingBlocks(65, 30), sumTree); // many chunks
+  const s0Epoch = d.store.epoch();
+  p.project(d); // project S0 — establishes lastEpoch = S0.epoch
+
+  // Op A → S1: edit early in the doc (a chunk the projector will NOT see change,
+  // since we skip S1). Then op B → S2: edit elsewhere.
+  d = applyOp(d, spliceAt(d, 5, 0, [text(pid("insA", 0), "AAA")])); // → S1 (NOT projected)
+  d = applyOp(d, spliceAt(d, 900, 0, [text(pid("insB", 0), "BBB")])); // → S2
+  const s2Epoch = d.store.epoch();
+
+  // Precondition: the epoch genuinely jumped by 2, so the fast path's `=== lastEpoch+1`
+  // guard is false and the fallback must fire (otherwise the S0→S1 chunk edit is missed).
+  expect(s2Epoch).toBe(s0Epoch + 2);
+
+  // Bit-identical to a fresh pure project of S2 — the skipped-step chunk edit is
+  // caught by the version diff, not lost.
+  expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
+});

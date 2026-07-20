@@ -553,7 +553,7 @@ const tryFastSplice = (
   deleteIds: readonly PositionId[],
   after: InsertRef,
   content: readonly Run[],
-): Built | null => {
+): { built: Built; changed: readonly ChunkId[] } | null => {
   const { root, leaves, idIndex, leafIndex, leafFullStart, nextCounter } = built;
   const hasContent = content.length > 0;
   const target = resolveTargetLeaf(idIndex, leaves, deleteIds, after, hasContent);
@@ -613,7 +613,7 @@ const tryFastSplice = (
       replacements.set(nextLeaf.id, [Object.freeze({ kind: "leaf", id: nextLeaf.id, version: nextLeaf.version + 1, runs, summary: foldRuns(candidate) } satisfies Leaf)]);
     }
   }
-  if (replacements.size === 0) return built; // genuine no-op (e.g. re-deleting a tombstone) — share everything
+  if (replacements.size === 0) return { built, changed: [] }; // genuine no-op (e.g. re-deleting a tombstone) — share everything, nothing changed
 
   const loOffset = leafFullStart[leafIndex.get((prevLeaf ?? target).id)!]!;
   const hiLeaf = nextLeaf ?? target;
@@ -624,7 +624,12 @@ const tryFastSplice = (
     : Object.freeze({ kind: "internal", children: Object.freeze(newRootNodes), summary: foldNodes(newRootNodes) } satisfies Internal); // old root split — new root
   const newLeaves = [...iterLeaves(newRoot)];
   const changedLeaves = [...replacements.values()].flat();
-  return { root: newRoot, leaves: newLeaves, ...indexLeavesIncremental(idIndex, changedLeaves, newLeaves), nextCounter: counter };
+  // changedChunks (single-step delta): the id of every leaf whose runs changed vs the
+  // predecessor — the version-bumped target/seam-neighbor leaves + any fresh split-leaf
+  // ids. This is EXACTLY `replacements.values().flat()`'s leaf ids, so it's complete:
+  // no chunk whose runs changed is omitted (the projector's non-vacuity proof guards this).
+  const changed = changedLeaves.map((l) => l.id);
+  return { built: { root: newRoot, leaves: newLeaves, ...indexLeavesIncremental(idIndex, changedLeaves, newLeaves), nextCounter: counter }, changed };
 };
 
 // ── Multi-leaf RANGE DELETE path-copy (Task 4) ──────────────────────────────
@@ -708,7 +713,7 @@ const tryFastRangeDelete = (
   deleteIds: readonly PositionId[],
   after: InsertRef,
   content: readonly Run[],
-): Built | null => {
+): { built: Built; changed: readonly ChunkId[] } | null => {
   if (deleteIds.length === 0) return null; // not a delete — the single-leaf path (or its own fallback) owns pure inserts
   const { root, leaves, idIndex, leafIndex, leafFullStart, nextCounter } = built;
   const hasContent = content.length > 0;
@@ -804,7 +809,7 @@ const tryFastRangeDelete = (
     }
   }
 
-  if (replacements.size === 0) return built; // genuine no-op (e.g. re-deleting an already-fully-tombstoned range) — share everything
+  if (replacements.size === 0) return { built, changed: [] }; // genuine no-op (e.g. re-deleting an already-fully-tombstoned range) — share everything, nothing changed
 
   const newRootNodes = rebuildAndSplit(root, 0, loOffset, hiOffset, replacements);
   const newRoot: Node = newRootNodes.length === 1
@@ -812,7 +817,11 @@ const tryFastRangeDelete = (
     : Object.freeze({ kind: "internal", children: Object.freeze(newRootNodes), summary: foldNodes(newRootNodes) } satisfies Internal); // old root split — new root
   const newLeaves = [...iterLeaves(newRoot)];
   const changedLeaves = [...replacements.values()].flat();
-  return { root: newRoot, leaves: newLeaves, ...indexLeavesIncremental(idIndex, changedLeaves, newLeaves), nextCounter: counter };
+  // changedChunks (single-step delta): the re-tombstoned range leaves + any content-leaf
+  // split pieces — the id of every leaf whose runs changed vs the predecessor. Complete
+  // by construction (every touched leaf is in `replacements`).
+  const changed = changedLeaves.map((l) => l.id);
+  return { built: { root: newRoot, leaves: newLeaves, ...indexLeavesIncremental(idIndex, changedLeaves, newLeaves), nextCounter: counter }, changed };
 };
 
 // ── replaceRun (Task 5) ──────────────────────────────────────────────────────
@@ -826,7 +835,7 @@ const tryFastRangeDelete = (
 // leaf's own full-offset range (so only its ancestor path is rebuilt — every other
 // subtree, including its immediate seam neighbors, is shared by reference,
 // untouched — the locality guarantee), and reindex.
-const replaceRunInTree = (built: Built, id: PositionId, newRun: Run): Built => {
+const replaceRunInTree = (built: Built, id: PositionId, newRun: Run): { built: Built; changed: readonly ChunkId[] } => {
   const { root, idIndex, leafIndex, leafFullStart, nextCounter } = built;
   const leaf = idIndex.get(idKey(id));
   if (!leaf) throw new Error(`replaceRun: no run found with id ${id.agent}:${id.counter}`);
@@ -865,12 +874,24 @@ const replaceRunInTree = (built: Built, id: PositionId, newRun: Run): Built => {
     ? newRootNodes[0]!
     : Object.freeze({ kind: "internal", children: Object.freeze(newRootNodes), summary: foldNodes(newRootNodes) } satisfies Internal); // never actually splits (no atom-count change), but stay consistent with the other path-copy call sites
   const newLeaves = [...iterLeaves(newRoot)];
-  return { root: newRoot, leaves: newLeaves, ...indexLeavesIncremental(idIndex, [newLeaf], newLeaves), nextCounter };
+  // changedChunks: the single path-copied leaf holding `id` (version-bumped). Note this is
+  // the CHUNK (leaf) id — `newLeaf.id` — NOT the position id `id`; the brief's inline `[id]`
+  // sketch conflates the two, but changedChunks is typed `ChunkId[]` and the projector keys
+  // its cache by chunk id, so the leaf id is the correct (and only type-correct) value.
+  return { built: { root: newRoot, leaves: newLeaves, ...indexLeavesIncremental(idIndex, [newLeaf], newLeaves), nextCounter }, changed: [newLeaf.id] };
 };
 
 // ── Factory ──────────────────────────────────────────────────────────────────
 
-const makeStore = (built: Built): RunStore => {
+// `epoch` is a whole-store monotonic sequence number (+1 per applySplice/replaceRun; base
+// = 0) — NOT a leaf version — so the projector can detect whether this store is the
+// immediate successor of the one it last projected (contiguous epoch ⇒ the single-step
+// `changed` delta is valid) or whether a version was skipped (⇒ fall back to the O(chunks)
+// version diff). `changed` is the single-step changedChunks delta computed by the
+// transition that produced `built`: the ids of every leaf whose runs changed vs the
+// predecessor store ([] on the base store / a no-op edit). No prev-chain retained — just
+// this one array + the int epoch.
+const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[]): RunStore => {
   const { root, leaves, idIndex, leafIndex, leafStart, nextCounter } = built;
   const store: RunStore = {
     liveLength: () => root.summary.liveLen,
@@ -885,9 +906,11 @@ const makeStore = (built: Built): RunStore => {
     offsetOf: (id) => offsetOf(idIndex, leafIndex, leafStart, id),
     isDeleted: (id) => isDeleted(idIndex, id),
     blockAt: (o) => blockAt(root, o),
+    epoch: () => epoch,
+    changedChunks: () => changed,
     applySplice: (deleteIds, after, content) => {
       const fast = tryFastSplice(built, deleteIds, after, content) ?? tryFastRangeDelete(built, deleteIds, after, content);
-      if (fast) return makeStore(fast);
+      if (fast) return makeStore(fast.built, epoch + 1, fast.changed);
       // Fallback (narrow — see tryFastSplice's and tryFastRangeDelete's own doc
       // comments for exactly which shapes each declines): flatten the whole tree
       // and let spliceRuns recompress it end-to-end, exactly as before path-copy
@@ -896,13 +919,30 @@ const makeStore = (built: Built): RunStore => {
       // and multi-leaf range deletes (incl. one split on the content-receiving leaf).
       const flat = [...iterLeaves(root)].flatMap((leaf) => [...leafRuns(leaf)]);
       const newRuns = spliceRuns(flat, deleteIds, after, content);
-      return makeStore(buildTree(newRuns, leaves, nextCounter));
+      const newBuilt = buildTree(newRuns, leaves, nextCounter);
+      // changedChunks on this rare path: the ids of leaves whose runs actually changed vs
+      // the predecessor. buildTree's positional reuse already encodes this — an unchanged
+      // leaf keeps its (id, version); a changed leaf gets version+1; a brand-new leaf gets
+      // a fresh id at version 0 — so the changed set is exactly "new id, or version bumped
+      // vs the same-id predecessor leaf". This is the SAME predicate the projector's
+      // O(chunks) version-diff fallback applies, so it's complete (nothing changed omitted)
+      // AND bounded: a no-op or a locally-scoped edit that happens to route here reports
+      // only what moved, not all leaves (which would blow the projector's bounded-dirty
+      // budget — the design's "conservative all-ids superset" is correct but not bounded).
+      const prevVersions = new Map<ChunkId, number>();
+      for (const l of leaves) prevVersions.set(l.id, l.version);
+      const changed = newBuilt.leaves.filter((l) => prevVersions.get(l.id) !== l.version).map((l) => l.id);
+      return makeStore(newBuilt, epoch + 1, changed);
     },
-    replaceRun: (id, newRun) => makeStore(replaceRunInTree(built, id, newRun)),
+    replaceRun: (id, newRun) => {
+      const { built: b, changed: c } = replaceRunInTree(built, id, newRun);
+      return makeStore(b, epoch + 1, c);
+    },
   };
   return Object.freeze(store);
 };
 
 // A SumTree-backed RunStore over `runs`. Same shape as `arrayStore` — a drop-in
-// backend (rider 3); validated bit-identical against arrayStore by the differential harness.
-export const sumTree = (runs: readonly Run[]): RunStore => makeStore(buildTree(runs, undefined, 0));
+// backend (rider 3); validated bit-identical against arrayStore by the differential
+// harness. Base store: epoch 0, no changed chunks (nothing preceded it).
+export const sumTree = (runs: readonly Run[]): RunStore => makeStore(buildTree(runs, undefined, 0), 0, []);

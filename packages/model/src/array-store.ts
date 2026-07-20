@@ -1,7 +1,7 @@
 import { pid, pidEquals, type PositionId } from "./ids.js";
 import { runLength, liveLength as runLiveLength, type Run, type TextRun } from "./runs.js";
 import { spliceRuns } from "./ops.js";
-import type { RunStore, Chunk } from "./store.js";
+import type { RunStore, Chunk, ChunkId } from "./store.js";
 
 // Helper: return {found, within} for a position id within a run (scans FULL space)
 const runContains = (r: Run, id: PositionId): { found: boolean; within?: number } => {
@@ -101,7 +101,13 @@ const replaceRun = (runs: readonly Run[], id: PositionId, newRun: Run): Run[] =>
 
 // The reference RunStore backend: wraps a flat readonly Run[]. Not a class (project rule) —
 // a frozen closure object. One chunk ("root"), version bumped on each applySplice.
-export const arrayStore = (runs: readonly Run[], version = 0): RunStore => {
+// `version` doubles as the store `epoch` (a whole-store monotonic counter — arrayStore
+// has one chunk so its per-chunk version IS the store sequence number). `changed` is the
+// single-step changedChunks delta: this trivial backend always reports its one `"root"`
+// chunk as changed on any edit (an over-approximation is a correct HINT — completeness is
+// what matters, not minimality; see the design spec's "changedChunks is a HINT" section),
+// `[]` on the base store.
+export const arrayStore = (runs: readonly Run[], version = 0, changed: readonly ChunkId[] = []): RunStore => {
   const store: RunStore = {
     liveLength: () => runs.reduce((n, r) => n + runLiveLength(r), 0),
     fullLength: () => runs.reduce((n, r) => n + runLength(r), 0),
@@ -113,8 +119,10 @@ export const arrayStore = (runs: readonly Run[], version = 0): RunStore => {
     offsetOf: (id) => offsetOf(runs, id),
     isDeleted: (id) => isDeleted(runs, id),
     blockAt: (o) => blockAt(runs, o),
-    applySplice: (deleteIds, after, content) => arrayStore(spliceRuns(runs, deleteIds, after, content), version + 1),
-    replaceRun: (id, newRun) => arrayStore(replaceRun(runs, id, newRun), version + 1),
+    epoch: () => version,
+    changedChunks: () => changed,
+    applySplice: (deleteIds, after, content) => arrayStore(spliceRuns(runs, deleteIds, after, content), version + 1, ["root"]),
+    replaceRun: (id, newRun) => arrayStore(replaceRun(runs, id, newRun), version + 1, ["root"]),
   };
   return Object.freeze(store);
 };
