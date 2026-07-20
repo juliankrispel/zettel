@@ -3,7 +3,7 @@ import type { Run } from "./runs.js";
 import type { InsertRef } from "./ops.js";
 
 export type ChunkId = string;
-export interface Chunk { readonly id: ChunkId; readonly version: number; readonly runs: readonly Run[] }
+export interface Chunk { readonly id: ChunkId; readonly version: number; readonly runs: readonly Run[]; readonly liveLength: number }
 
 // The physical backend behind a run sequence. IMMUTABLE: applySplice returns a NEW store that
 // structurally shares with the old (rider 2). Live-space vs full-space per ADR 006.

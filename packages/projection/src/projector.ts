@@ -1,5 +1,5 @@
 import {
-  cellKey, liveRowIds, liveColIds, arrayStore, resolveAnchor, pidEquals, liveLength as runLiveLength,
+  cellKey, liveRowIds, liveColIds, arrayStore, resolveAnchor, pidEquals,
   type ChunkId, type Doc, type PositionId, type Run,
 } from "@zettel/model";
 import type { BlockNode, InlineNode, ProjTree } from "./tree.js";
@@ -139,8 +139,6 @@ const firstChunkIndexAfter = (chunks: readonly { readonly hi: number }[], s: num
   }
   return lo;
 };
-
-const chunkLiveLength = (runs: readonly Run[]): number => runs.reduce((n, r) => n + runLiveLength(r), 0);
 
 // Rebuild one chunk's SegItem[] from its runs, resolving attrs via the mark index.
 // Task 8: `idx.overlap(chunkLo, chunkHi)` is called ONCE for the whole chunk — not
@@ -447,7 +445,7 @@ export const projector = (): Projector => {
     const chunks: { id: ChunkId; runs: readonly Run[]; version: number; lo: number; hi: number }[] = [];
     let lo = 0;
     for (const chunk of doc.store.chunks()) {
-      const hi = lo + chunkLiveLength(chunk.runs);
+      const hi = lo + chunk.liveLength;
       chunks.push({ id: chunk.id, runs: chunk.runs, version: chunk.version, lo, hi });
       lo = hi;
     }

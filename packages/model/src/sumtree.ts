@@ -38,9 +38,12 @@ export interface Summary {
   readonly islandCount: number; // LIVE islands
 }
 
-// A leaf IS a Chunk (id + version + runs) plus a summary. Reached through leafRuns()
-// so a leaf could later become a lazy handle (hydration stubbed — see ADR 007).
-interface Leaf extends Chunk {
+// A leaf IS a Chunk (id + version + runs) plus a summary — but NOT `liveLength`
+// itself: that's derived O(1) from `summary.liveLen` only at the chunks() seam
+// (Piece D.1), so leaf construction sites don't need to thread it through.
+// Reached through leafRuns() so a leaf could later become a lazy handle
+// (hydration stubbed — see ADR 007).
+interface Leaf extends Omit<Chunk, "liveLength"> {
   readonly kind: "leaf";
   readonly summary: Summary;
 }
@@ -873,7 +876,7 @@ const makeStore = (built: Built): RunStore => {
     liveLength: () => root.summary.liveLen,
     fullLength: () => root.summary.fullLen,
     chunks: function* () {
-      for (const leaf of leaves) yield { id: leaf.id, version: leaf.version, runs: leaf.runs } satisfies Chunk;
+      for (const leaf of leaves) yield { id: leaf.id, version: leaf.version, runs: leaf.runs, liveLength: leaf.summary.liveLen } satisfies Chunk;
     },
     runs: function* () {
       for (const leaf of leaves) yield* leafRuns(leaf);

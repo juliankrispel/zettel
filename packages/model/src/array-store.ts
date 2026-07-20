@@ -105,7 +105,9 @@ export const arrayStore = (runs: readonly Run[], version = 0): RunStore => {
   const store: RunStore = {
     liveLength: () => runs.reduce((n, r) => n + runLiveLength(r), 0),
     fullLength: () => runs.reduce((n, r) => n + runLength(r), 0),
-    chunks: function* () { yield { id: "root", version, runs } satisfies Chunk; },
+    chunks: function* () {
+      yield { id: "root", version, runs, liveLength: runs.reduce((n, r) => n + runLiveLength(r), 0) } satisfies Chunk;
+    },
     runs: () => runs,
     positionIdAt: (o) => positionIdAt(runs, o),
     offsetOf: (id) => offsetOf(runs, id),
