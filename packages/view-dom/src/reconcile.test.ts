@@ -220,6 +220,40 @@ test("reconcile's OffsetMap orders nested block entries post-order, like render'
   expect(offset).toBe(6);
 });
 
+test("a container block's blockType change preserves descendant block element identity", () => {
+  // blockquote and list-item can both contain a paragraph child (see CONTAINMENT in
+  // @zettel/projection's corrections.ts), so retagging the container from one to the
+  // other while the child is untouched is a reachable case, not a hypothetical one.
+  const d1 = doc(
+    marker(pid("base", 0), "blockquote"),
+    marker(pid("base", 1), "paragraph", {}, pid("base", 0)), text(pid("base", 2), "hi"),
+  );
+  const { root } = render(d1, project(d1));
+  const containerEl = root.children[0]!;
+  expect(containerEl.tagName).toBe("BLOCKQUOTE");
+  const childEl = containerEl.children[0]!;
+  expect(childEl.tagName).toBe("P");
+  const childTextNode = childEl.childNodes[0]!;
+
+  const d2 = doc(
+    marker(pid("base", 0), "list-item"),
+    marker(pid("base", 1), "paragraph", {}, pid("base", 0)), text(pid("base", 2), "hi"),
+  );
+  const newMap = reconcile(root, d2, project(d2));
+
+  expect(root.children).toHaveLength(1);
+  const newContainerEl = root.children[0]!;
+  expect(newContainerEl.tagName).toBe("LI");
+  // The container's own tag changed, so its identity loss is legitimate.
+  expect(newContainerEl).not.toBe(containerEl);
+  // But the untouched child block element must be REUSED (moved), not recreated.
+  expect(newContainerEl.children[0]!).toBe(childEl);
+  expect(childEl.childNodes[0]!).toBe(childTextNode);
+  expect(childEl.textContent).toBe("hi");
+  expect(newMap.blocks.get(childEl as HTMLElement)).toBeDefined();
+  expect(newMap.blocks.get(childEl as HTMLElement)!.markerId).toEqual(pid("base", 1));
+});
+
 test("reconciling identical trees is a no-op that preserves all node identities", () => {
   const d1 = doc(
     marker(pid("base", 0), "paragraph"), text(pid("base", 1), "one"),

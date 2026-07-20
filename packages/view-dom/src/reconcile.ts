@@ -1,8 +1,6 @@
-import type { Doc, PositionId } from "@zettel/model";
+import type { Doc } from "@zettel/model";
 import type { ProjTree, BlockNode } from "@zettel/projection";
-import { blockTag, renderBlock, type OffsetMap } from "./render.js";
-
-const zid = (id: PositionId): string => `${id.agent}:${id.counter}`;
+import { blockTag, captureInline, renderBlock, zid, type OffsetMap } from "./render.js";
 
 // Splits an element's current children into (a) keyed block-child elements, indexed by their
 // data-z, and (b) everything else (the block's own inline text/placeholder nodes plus an
@@ -24,29 +22,20 @@ const partitionChildren = (el: HTMLElement): { blockChildren: Map<string, HTMLEl
   return { blockChildren, textNodes, br };
 };
 
-// Patches `el` (an already-matched, same-tag element) in place so its inline text/placeholder
-// content and caret filler match `b`, reusing existing text nodes positionally and updating
-// `.data` only where it differs. Then recurses into `b.children` via reconcileChildren.
-const reconcileBlockInto = (el: HTMLElement, b: BlockNode, map: OffsetMap): void => {
-  const { blockChildren, textNodes, br } = partitionChildren(el);
+// Patches `el` in place so its inline text/placeholder content and caret filler match `b`,
+// reusing existing text nodes positionally and updating `.data` only where it differs. Then
+// recurses into `b.children` via reconcileChildren, matched against `existingBlockChildren`
+// (defaults to `el`'s own keyed children — the normal same-tag-reuse case). Callers that just
+// created `el` fresh because the block's OWN tag changed pass the OLD element's keyed children
+// instead, so descendants whose id/blockType didn't change are moved into the new element
+// rather than recreated (appendChild of an already-attached node relocates it in place).
+const reconcileBlockInto = (el: HTMLElement, b: BlockNode, map: OffsetMap, existingBlockChildren?: Map<string, HTMLElement>): void => {
+  const { blockChildren: ownBlockChildren, textNodes, br } = partitionChildren(el);
+  const blockChildren = existingBlockChildren ?? ownBlockChildren;
 
-  const targetTexts = b.inline.map((inl) => (inl.kind === "text" ? inl.text : "￼"));
-  const anyText = targetTexts.some((t) => t.length > 0);
-  const needsBr = !anyText && b.children.length === 0;
-
-  const inlines: { node: Node; len: number }[] = [];
-  for (let i = 0; i < targetTexts.length; i++) {
-    const target = targetTexts[i]!;
-    const existing = textNodes[i];
-    const node = existing ?? document.createTextNode(target);
-    if (node.data !== target) node.data = target;
-    el.appendChild(node);
-    inlines.push({ node, len: target.length });
-  }
-  for (let i = targetTexts.length; i < textNodes.length; i++) textNodes[i]!.remove();
-
-  if (needsBr) el.appendChild(br ?? document.createElement("br"));
-  else if (br) br.remove();
+  // Same inline-capture logic render.ts's create path uses, just fed this block's PREVIOUS
+  // text/br nodes so it patches them in place instead of always creating fresh ones.
+  const inlines = captureInline(el, b, { texts: textNodes, br });
 
   // Recurse into children BEFORE recording this block's own map entry: map.blocks must
   // iterate in post-order (children before their parent) — see the note on captureInline
@@ -71,11 +60,22 @@ const reconcileChildren = (parentEl: HTMLElement, blocks: readonly BlockNode[], 
     if (existing && existing.tagName.toLowerCase() === blockTag(b.blockType)) {
       el = existing;
       reconcileBlockInto(el, b, map);
+    } else if (existing) {
+      // Matched id, but blockType (hence tag) changed: a tag change requires a new element
+      // (the DOM has no way to change an element's tagName in place), so the block's OWN
+      // identity is legitimately lost. But the projection's containment rules allow a
+      // container to retag while its children stay validly nested (e.g. blockquote/list-item
+      // both accept a paragraph child), so any descendants of `existing` may be unchanged and
+      // must NOT be recreated along with it. Reuse `existing`'s own children as the match pool
+      // for the new element's children, same as the normal reconcile path, instead of
+      // rendering the whole subtree fresh via renderBlock.
+      el = document.createElement(blockTag(b.blockType));
+      el.setAttribute("data-z", key);
+      const { blockChildren: oldChildren } = partitionChildren(existing);
+      existing.remove();
+      reconcileBlockInto(el, b, map, oldChildren);
     } else {
-      // No existing element for this id, or its blockType (hence tag) changed: a tag change
-      // requires a new element (the DOM has no way to change an element's tagName in place),
-      // so this is the one case where a matched id does NOT preserve node identity.
-      if (existing) existing.remove();
+      // No existing element for this id at all: nothing to reuse.
       el = renderBlock(b, map);
     }
     parentEl.appendChild(el);
