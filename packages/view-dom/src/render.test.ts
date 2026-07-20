@@ -70,4 +70,38 @@ test("OffsetMap records marker id and ordered inline (node,len) per block", () =
   expect(entry!.inlines).toHaveLength(1);
   expect(entry!.inlines[0]!.len).toBe(2);
   expect(entry!.inlines[0]!.node.textContent).toBe("hi");
+  // Load-bearing: the mapped node must be the SAME node instance as the actual
+  // DOM text node in the tree, not merely one with equal textContent.
+  expect(entry!.inlines[0]!.node).toBe(p.childNodes[0]);
+});
+
+test("a container block (empty own-text, non-empty children) gets no <br> filler, and children come first", () => {
+  // list(L) > item(I1)"a", item(I2)"b" -- the list marker itself has no own inline
+  // text but does have children, so it must NOT get a caret-filler <br>.
+  const d = doc(
+    marker(pid("a", 0), "list"),
+    marker(pid("a", 1), "list-item", {}, pid("a", 0)), text(pid("a", 2), "a"),
+    marker(pid("a", 3), "list-item", {}, pid("a", 0)), text(pid("a", 4), "b"),
+  );
+  const { root, map } = render(d, project(d));
+  expect(root.children).toHaveLength(1);
+  const list = root.children[0]!;
+  expect(list.tagName).toBe("UL");
+  expect(list.getAttribute("data-z")).toBe("a:0");
+
+  // No stray <br> anywhere inside the container.
+  expect(list.querySelector("br")).toBeNull();
+
+  // First child element must be the first list-item, not a <br>.
+  expect(list.children).toHaveLength(2);
+  expect(list.children[0]!.tagName).toBe("LI");
+  expect(list.children[0]!.textContent).toBe("a");
+  expect(list.children[1]!.tagName).toBe("LI");
+  expect(list.children[1]!.textContent).toBe("b");
+
+  // Child blocks are present and mapped in the OffsetMap.
+  expect(map.blocks.get(list.children[0] as HTMLElement)).toBeDefined();
+  expect(map.blocks.get(list.children[1] as HTMLElement)).toBeDefined();
+  expect(map.blocks.get(list.children[0] as HTMLElement)!.markerId).toEqual(pid("a", 1));
+  expect(map.blocks.get(list.children[1] as HTMLElement)!.markerId).toEqual(pid("a", 3));
 });

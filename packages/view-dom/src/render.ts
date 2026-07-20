@@ -16,7 +16,9 @@ const renderBlock = (b: BlockNode, map: OffsetMap): HTMLElement => {
     // inline-object / island: tracer prose-only — render a placeholder text node (islands are M4)
     else { const t = document.createTextNode("￼"); el.appendChild(t); inlines.push({ node: t, len: 1 }); anyText = true; }
   }
-  if (!anyText) el.appendChild(document.createElement("br")); // contenteditable caret filler
+  // Caret filler only for a leaf block with no own text: a container (has children)
+  // gets no <br>, since a real child block element exists for the caret to land on.
+  if (!anyText && b.children.length === 0) el.appendChild(document.createElement("br"));
   for (const child of b.children) el.appendChild(renderBlock(child, map));
   map.blocks.set(el, { markerId: b.id, inlines });
   return el;
