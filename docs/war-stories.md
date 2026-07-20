@@ -60,4 +60,38 @@ Format per entry — keep them terse:
   differently under raw delivery — out of scope for this slice, tracked separately).
 - Status: regression committed
 
+### Zettel (self) — cross-agent liveness LWW race is agent-name-ordered, not causally-ordered (does NOT diverge)
+- Trigger: agent Z deletes position p, then undoes (revives p in place — real engine, same ids);
+  a DIFFERENT agent A, whose name sorts BEFORE Z's, then deletes p again, causally AFTER the
+  revive (built against the post-revive doc). Minimal instance: base `"p"`; agent "z" deletes,
+  undoes; agent "a" deletes the revived `p` afterward.
+- Root cause family: not one of the table's families exactly — a comparator-semantics gap.
+  `pidCompare` (`packages/model/src/ids.ts`) is AGENT-FIRST then counter, so the liveness
+  register's LWW winner is decided by agent name, not by causal recency. A same-agent chain is
+  exact (monotonic counters), but a causally-later CROSS-agent write is only guaranteed to win
+  when its agent name also outranks the earlier op's agent name. In the adversarial pairing
+  above, "a" < "z" by pidCompare, so agent A's causally-later delete silently LOSES the race —
+  `p` stays live, contrary to naive "last write wins" intuition.
+- Delivery-order impact: re-ran the Task 1 survey (`packages/fuzz/src/delivery-order.test.ts`)
+  with two new revive-family generators (`arbSameAgentDeleteReviveDelete`,
+  `arbCrossAgentReviveThenDelete` in `packages/fuzz/src/arbitraries.ts`; 300 draws each,
+  covering BOTH agent-name orderings) — **zero divergences**, run repeatedly. The asymmetry does
+  NOT bite as a raw-vs-raw or raw-vs-rebase divergence: because the register's winner is the
+  pidCompare-max over ALL ops that ever touch an atom (`spliceRuns`,
+  `packages/model/src/ops.ts`), and max is commutative/idempotent, every causal delivery order
+  agrees on the same (surprising-but-consistent) outcome regardless of interleaving. Pinned by
+  `"regression: revive-family cross-agent race is order-free even in the adversarial agent-name
+  pairing (asymmetry does not bite as a divergence)"` in `delivery-order.test.ts`.
+- Zettel counterpart: `arbSameAgentDeleteReviveDelete` / `arbCrossAgentReviveThenDelete`,
+  `packages/fuzz/src/arbitraries.ts`; the regression above, `delivery-order.test.ts`.
+- Routes to: **outcome 2 stands** (Task 1's Bucket-2 classification is unchanged — divergences
+  are still only at coincident-insert anchors). Task 8's escalation criterion (a genuine
+  order-dependent divergence) was NOT triggered, so the counter-first Lamport-seeded comparator
+  switch was intentionally NOT implemented in this slice. Flagged here so Task 10's ADR 012 can
+  document the asymmetry itself as a known semantic caveat of the current agent-first
+  comparator — a real "wrong-looking but convergent" edge, independent of whether it ever
+  becomes a delivery-order bug.
+- Status: property exists (regression committed); comparator switch not implemented (capture,
+  not fix — time-boxed per the Task 8 brief).
+
 ### (add entries as they are remembered — one incident per entry, no matter how small)

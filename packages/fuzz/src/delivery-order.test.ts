@@ -1,7 +1,10 @@
 import { test, expect } from "vitest";
 import fc from "fast-check";
 import { doc, text, pid, tx, spliceAt, materialize, apply, emptyHistory, commit, undo, type Transaction } from "@zettel/model";
-import { arbBaseDoc, arbConcurrentPair, arbMarkerBase, arbMarkerPair, arbMultiAgentBase, arbCrossPair, arbCoincidentInsertTriple, arbUndoTriple } from "./arbitraries.js";
+import {
+  arbBaseDoc, arbConcurrentPair, arbMarkerBase, arbMarkerPair, arbMultiAgentBase, arbCrossPair,
+  arbCoincidentInsertTriple, arbUndoTriple, arbSameAgentDeleteReviveDelete, arbCrossAgentReviveThenDelete,
+} from "./arbitraries.js";
 import { deliveryOrderFree, rawDeliver, type DeliveryDivergence } from "./delivery-order.js";
 
 test("delivery-order survey: classify order-freeness across the concurrent corpus", () => {
@@ -21,6 +24,16 @@ test("delivery-order survey: classify order-freeness across the concurrent corpu
   // depends on localEdit's inserted ids and/or a captured anchor) actually gets exercised.
   for (const [d, [t1, t2, t3]] of fc.sample(arbBaseDoc.chain((b) => fc.tuple(fc.constant(b), arbUndoTriple(b))), 300))
     draws.push(["undo-local-remote", () => deliveryOrderFree(d, [t1, t2, t3])]);
+  // Revive family (Task 8): re-runs the survey now that undo-of-delete REVIVES (a liveness LWW
+  // register write) instead of re-inserting a lookalike copy. Pin (a): same-agent
+  // delete->revive->delete (control — pidCompare's counter tie-break should make this exact
+  // regardless of delivery order). Pin (b): a causally-later CROSS-agent delete after the
+  // revive — the shape where pidCompare's agent-first comparator could disagree with causal
+  // recency; both agent-name orderings are drawn (see REVIVE_AGENT_PAIRS in arbitraries.ts).
+  for (const [d, [t1, t2, t3]] of fc.sample(arbBaseDoc.chain((b) => fc.tuple(fc.constant(b), arbSameAgentDeleteReviveDelete(b))), 300))
+    draws.push(["revive-same-agent-chain", () => deliveryOrderFree(d, [t1, t2, t3])]);
+  for (const [d, [t1, t2, t3]] of fc.sample(arbBaseDoc.chain((b) => fc.tuple(fc.constant(b), arbCrossAgentReviveThenDelete(b))), 300))
+    draws.push(["revive-cross-agent-delete", () => deliveryOrderFree(d, [t1, t2, t3])]);
 
   const byFamily = new Map<string, DeliveryDivergence[]>();
   let processed = 0;
@@ -96,4 +109,38 @@ test("regression: undo's revive-in-place no longer duplicates a third party's an
 
   const divergence = deliveryOrderFree(base, [t1, undoTx, t3]);
   expect(divergence).toBeNull(); // no divergence of any kind — revive-in-place is order-free here
+});
+
+// NON-VACUITY (Task 8, Step 4): the revive family (600 draws: 300 same-agent chain + 300
+// cross-agent chain, both agent-name orderings) found ZERO divergences — this pins the
+// ADVERSARIAL cross-agent pairing by hand so that result isn't just "the interesting case
+// never got drawn". pidCompare is agent-first-then-counter (packages/model/src/ids.ts), so
+// the liveness register's winner is decided by AGENT NAME, not causal recency. Here agent "z"
+// deletes p and undoes (revives p, real engine via commit+undo); agent "a" — whose name sorts
+// BEFORE "z" — then deletes p again, built against the POST-REVIVE doc, so it is causally
+// LATER than the revive. Because "a" < "z" by pidCompare, the causally-later delete does NOT
+// outrank the earlier revive's livenessId: p survives as LIVE. That is a real semantic
+// asymmetry (a causally-later cross-agent write can silently lose to an earlier one — see
+// docs/war-stories.md) worth documenting for Task 10's ADR, but it is NOT a delivery-order
+// divergence: every causal delivery order agrees on the same (surprising but consistent)
+// outcome, so `deliveryOrderFree` is null and Task 8's escalation criterion is NOT triggered.
+test("regression: revive-family cross-agent race is order-free even in the adversarial agent-name pairing (asymmetry does not bite as a divergence)", () => {
+  const base = doc(text(pid("base", 0), "p"));
+  const t1 = tx({ origin: "z", agent: "z" }, spliceAt(base, 0, 1, undefined, undefined, undefined, pid("z", 900))); // agent "z" deletes p
+  const afterT1 = apply(base, t1);
+  const h = commit(emptyHistory("z"), t1, base);
+  const { history: h2 } = undo(h, afterT1);
+  const t2: Transaction = h2.log[h2.log.length - 1]!.tx; // agent "z" undoes -> revives p (real engine, same ids)
+  const afterT2 = apply(afterT1, t2);
+  // Agent "a" (sorts BEFORE "z") deletes p, causally LATER than the revive (built off afterT2).
+  const t3 = tx({ origin: "a", agent: "a" }, spliceAt(afterT2, 0, 1, undefined, undefined, undefined, pid("a", 900)));
+
+  // Every causal delivery order agrees: "a"'s causally-later delete loses the LWW race to
+  // "z"'s earlier revive (agent-first pidCompare), so p stays live in ALL of them.
+  expect(materialize(rawDeliver(base, [t1, t2, t3]))).toBe("p");
+  expect(materialize(rawDeliver(base, [t1, t3, t2]))).toBe("p");
+  expect(materialize(rawDeliver(base, [t3, t1, t2]))).toBe("p");
+
+  const divergence = deliveryOrderFree(base, [t1, t2, t3]);
+  expect(divergence).toBeNull(); // order-free — the asymmetry is consistent, not order-dependent
 });

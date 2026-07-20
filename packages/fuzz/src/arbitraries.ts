@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import {
-  pid, text, marker, doc, spliceAt, tx, positionCount, addMark, removeMark,
+  pid, text, marker, doc, spliceAt, tx, positionCount, positionIdAt, offsetOf, addMark, removeMark,
   island, tableIsland, addRow, addColumn, removeRow, removeColumn, cellKey,
   turnInto, indent, apply, emptyHistory, commit, undo,
   type Doc, type Run, type Transaction, type Path, type PositionId,
@@ -232,3 +232,63 @@ export const arbUndoTriple = (base: Doc): fc.Arbitrary<[Transaction, Transaction
     const undoEntry = h2.log[h2.log.length - 1]!; // the freshly-appended "undo" entry (or unchanged tail if a no-op)
     return [localEdit, undoEntry.tx, remoteEdit];
   });
+
+// Revive family (Task 8): probes the liveness LWW register specifically — pidCompare is
+// agent-first-then-counter, so a same-agent chain is exact (monotonic counters), but a
+// cross-agent race is decided by AGENT NAME, not causal recency. Both required chains build
+// the revive op the REAL way: commit a delete to a throwaway per-agent History, apply it,
+// then `undo` — the appended entry's `.tx` is the actual engine-produced revive splice
+// (same ids, LWW livenessId from the History's own allocator), exactly like `arbUndoTriple`.
+//
+// Agent names are drawn from both sides of the alphabet so the cross-agent chain exercises
+// BOTH orderings of the asymmetry: a cross-agent delete whose agent name outranks the
+// revive's agent (e.g. "z" over "a") as well as one that is outranked by it (e.g. "a" over
+// "z") — the latter is the case where a causally-later delete could lose the LWW race to an
+// earlier revive purely because of agent-name ordering.
+const REVIVE_AGENT_PAIRS: readonly [string, string][] = [["a", "b"], ["b", "a"], ["a", "z"], ["z", "a"]];
+
+// (a) SAME-AGENT delete -> revive -> delete: one agent deletes position p, undoes (reviving p
+// in place via the real engine), then deletes p again. All three ops share one agent, so their
+// (agent, counter) ids are monotonically increasing and pidCompare resolves the chain exactly
+// regardless of delivery order — this is the control case (no cross-agent asymmetry possible).
+export const arbSameAgentDeleteReviveDelete = (base: Doc): fc.Arbitrary<[Transaction, Transaction, Transaction]> => {
+  const n = positionCount(base);
+  return fc.record({ at: fc.integer({ min: 0, max: n - 1 }), agent: fc.constantFrom("a", "z") }).map(({ at, agent }) => {
+    const targetId = positionIdAt(base, at);
+    const t1 = tx({ origin: agent, agent }, spliceAt(base, at, 1, undefined, undefined, undefined, pid(agent, 900)));
+    const afterT1 = apply(base, t1);
+    const h = commit(emptyHistory(agent), t1, base);
+    const { history: h2 } = undo(h, afterT1);
+    const t2 = h2.log[h2.log.length - 1]!.tx; // the real revive tx (same agent, higher counter)
+    const afterT2 = apply(afterT1, t2);
+    const off2 = offsetOf(afterT2, targetId)!; // targetId is live again post-revive
+    const t3 = tx({ origin: agent, agent }, spliceAt(afterT2, off2, 1, undefined, undefined, undefined, pid(agent, h2.nextCounter)));
+    return [t1, t2, t3];
+  });
+};
+
+// (b) CROSS-AGENT causally-later delete: agent A deletes p, undoes (revives p, real engine),
+// then a DIFFERENT agent B deletes p, built against the post-revive doc — so B's delete
+// observes the revived state and is causally LATER than the revive. `causalOrders` still
+// treats A and B as freely interleavable (it only preserves PER-agent order), so the survey
+// exercises delivery orders that nominally place B's delete before A's revive too; `rawDeliver`
+// buffers strictly on id PRESENCE (not liveness), so B's delete is never actually blocked by
+// A's revive — this is exactly the shape where the register's order-freeness (or lack of it)
+// gets tested for real.
+export const arbCrossAgentReviveThenDelete = (base: Doc): fc.Arbitrary<[Transaction, Transaction, Transaction]> => {
+  const n = positionCount(base);
+  return fc.record({ at: fc.integer({ min: 0, max: n - 1 }), pair: fc.constantFrom(...REVIVE_AGENT_PAIRS) }).map(({ at, pair }) => {
+    const [reviveAgent, deleteAgent] = pair;
+    const targetId = positionIdAt(base, at);
+    const t1 = tx({ origin: reviveAgent, agent: reviveAgent }, spliceAt(base, at, 1, undefined, undefined, undefined, pid(reviveAgent, 900)));
+    const afterT1 = apply(base, t1);
+    const h = commit(emptyHistory(reviveAgent), t1, base);
+    const { history: h2 } = undo(h, afterT1);
+    const t2 = h2.log[h2.log.length - 1]!.tx; // the real revive tx (agent A)
+    const afterT2 = apply(afterT1, t2);
+    const off2 = offsetOf(afterT2, targetId)!;
+    // DIFFERENT agent, causally later (built against the post-revive doc).
+    const t3 = tx({ origin: deleteAgent, agent: deleteAgent }, spliceAt(afterT2, off2, 1, undefined, undefined, undefined, pid(deleteAgent, 900)));
+    return [t1, t2, t3];
+  });
+};
