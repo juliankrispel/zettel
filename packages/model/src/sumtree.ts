@@ -891,8 +891,9 @@ const replaceRunInTree = (built: Built, id: PositionId, newRun: Run): { built: B
 // transition that produced `built`: the ids of every leaf whose runs changed vs the
 // predecessor store ([] on the base store / a no-op edit). No prev-chain retained — just
 // this one array + the int epoch.
-const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[]): RunStore => {
+const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], prevLineage: symbol | undefined): RunStore => {
   const { root, leaves, idIndex, leafIndex, leafStart, nextCounter } = built;
+  const lineage = Symbol("store"); // process-unique identity for THIS store version
   const store: RunStore = {
     liveLength: () => root.summary.liveLen,
     fullLength: () => root.summary.fullLen,
@@ -907,10 +908,12 @@ const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[]): Ru
     isDeleted: (id) => isDeleted(idIndex, id),
     blockAt: (o) => blockAt(root, o),
     epoch: () => epoch,
+    lineage,
+    prevLineage,
     changedChunks: () => changed,
     applySplice: (deleteIds, after, content) => {
       const fast = tryFastSplice(built, deleteIds, after, content) ?? tryFastRangeDelete(built, deleteIds, after, content);
-      if (fast) return makeStore(fast.built, epoch + 1, fast.changed);
+      if (fast) return makeStore(fast.built, epoch + 1, fast.changed, lineage);
       // Fallback (narrow — see tryFastSplice's and tryFastRangeDelete's own doc
       // comments for exactly which shapes each declines): flatten the whole tree
       // and let spliceRuns recompress it end-to-end, exactly as before path-copy
@@ -932,11 +935,11 @@ const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[]): Ru
       const prevVersions = new Map<ChunkId, number>();
       for (const l of leaves) prevVersions.set(l.id, l.version);
       const changed = newBuilt.leaves.filter((l) => prevVersions.get(l.id) !== l.version).map((l) => l.id);
-      return makeStore(newBuilt, epoch + 1, changed);
+      return makeStore(newBuilt, epoch + 1, changed, lineage);
     },
     replaceRun: (id, newRun) => {
       const { built: b, changed: c } = replaceRunInTree(built, id, newRun);
-      return makeStore(b, epoch + 1, c);
+      return makeStore(b, epoch + 1, c, lineage);
     },
   };
   return Object.freeze(store);
@@ -945,4 +948,4 @@ const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[]): Ru
 // A SumTree-backed RunStore over `runs`. Same shape as `arrayStore` — a drop-in
 // backend (rider 3); validated bit-identical against arrayStore by the differential
 // harness. Base store: epoch 0, no changed chunks (nothing preceded it).
-export const sumTree = (runs: readonly Run[]): RunStore => makeStore(buildTree(runs, undefined, 0), 0, []);
+export const sumTree = (runs: readonly Run[]): RunStore => makeStore(buildTree(runs, undefined, 0), 0, [], undefined);

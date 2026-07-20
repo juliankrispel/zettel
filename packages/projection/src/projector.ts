@@ -241,13 +241,14 @@ const fullRecompute = (
 export const projector = (): Projector => {
   let cache = new Map<ChunkId, CacheEntry>(); // chunk id -> {version, items}; version doubles as "prevChunkVersion"
   let prevMarkOpCount = 0;
-  // The store epoch of the doc we last projected. Initialised to -2 (NOT -1) so the very
-  // FIRST project() call is NON-contiguous with the base store's epoch 0 (`0 === -2 + 1`
-  // is false) and takes the O(chunks) version-diff fallback below — which, against the
-  // empty cache, correctly dirties every chunk. With -1 the first call would read as
-  // contiguous (`0 === -1 + 1`), consume the base store's empty changedChunks, and dirty
-  // NOTHING — a stale first projection. See the design spec's cold-start note.
-  let lastEpoch = -2;
+  // The LINEAGE token of the store we last projected — its process-unique identity, used to
+  // verify TRUE succession before trusting the store's single-step `changedChunks()` delta.
+  // Epoch arithmetic (`epoch === lastEpoch + 1`) is NOT enough: a sibling/branch/undo store
+  // can share an epoch with an unrelated store and silently pass an arithmetic check, reusing
+  // this projector's cache against the wrong document (silent stale projection). Identity
+  // can't be spoofed. `undefined` at cold start ⇒ neither branch matches ⇒ the O(chunks)
+  // version-diff fallback fires against the empty cache and correctly dirties every chunk.
+  let lastLineage: symbol | undefined = undefined;
   let markIndex: PositionIndexedMarkIndex | null = null; // built on the first call, added to thereafter (Task 8)
   let lastRecomputes = 0;
   let lastBlockRecomputes = 0;
@@ -333,6 +334,34 @@ export const projector = (): Projector => {
   let rootKeys: string[] = [];
   let presentKeys = new Set<string>();
   let lastForestVisits = 0;
+
+  // Reset EVERY incremental cache to its cold-start value. Called when project() is handed a
+  // store from a FOREIGN lineage — one that is neither the same as, nor the immediate successor
+  // of, the store we last projected (a branch / undo / cross-document doc). Chunk ids AND block
+  // keys COLLIDE across independent lineages (`buildTree` mints `c0,c1,…` from 0 for every doc),
+  // so reusing ANY of these caches against a foreign doc corrupts the output — dirty-detection
+  // alone is not enough, because pass-3/pass-4's structure caches (assembledCache, blockIndexByKey,
+  // provenanceOfBlock, nodeCache, childrenOfKeys, …) assume forward lineage. After this the pass
+  // runs exactly as a fresh projector()'s first call would (empty caches ⇒ everything rebuilt).
+  const resetIncrementalState = (): void => {
+    cache = new Map();
+    prevMarkOpCount = 0;
+    markIndex = null;
+    lastStructureDirty = true;
+    blockCache = new Map();
+    assembledCache = [];
+    blockIndexByKey = new Map();
+    blocksOfChunk = new Map();
+    provenanceOfBlock = new Map();
+    prevChunkIds = new Set();
+    blockRawCache = new Map();
+    correctedParentCache = new Map();
+    hadCycle = false;
+    nodeCache = new Map();
+    childrenOfKeys = new Map();
+    rootKeys = [];
+    presentKeys = new Set();
+  };
 
   // Bit-identical to `buildForestFromCorrectedParents(assembled, correctedParent)`
   // (segment.ts — the pure-project() ORACLE, left untouched). Route-A reused unchanged
@@ -463,33 +492,53 @@ export const projector = (): Projector => {
     // cares about chunks whose RUNS actually changed, not ones dirtied solely by
     // an overlapping mark add/remove (those never move any anchor).
     const t0Splice = _t();
-    const epoch = doc.store.epoch();
+    const lineage = doc.store.lineage;
+    // FOREIGN-lineage guard: this store is neither the same as, nor the immediate successor of,
+    // the one we last projected (a branch / undo / cross-document doc). Our incremental caches
+    // key on ids that collide across lineages, so reusing them would corrupt the output — reset
+    // to cold start and fall through to the version-diff branch below (now against an EMPTY cache,
+    // so every chunk is dirty and the whole doc is rebuilt correctly). This is what epoch
+    // arithmetic could not detect: a same-epoch foreign store passed the fast path and served a
+    // stale (indeed corrupted) tree.
+    if (lastLineage !== undefined && lineage !== lastLineage && doc.store.prevLineage !== lastLineage) {
+      resetIncrementalState();
+      lastLineage = undefined; // treat the remainder of this pass as a cold start
+    }
     let spliceDirty: Set<ChunkId>;
-    if (epoch === lastEpoch) {
-      // The store is UNCHANGED since our last project() (a mark-only op — addMark /
-      // removeMark / turnInto / indent — appends to doc.markOps but reuses the same
-      // immutable store, so its epoch doesn't advance). No leaf's runs can have changed,
-      // so nothing is splice-dirty — skip the O(chunks) scan entirely. (Mark-dirty below
-      // still dirties the chunks the new mark ops overlap; that path is independent.)
+    if (lastLineage !== undefined && lineage === lastLineage) {
+      // SAME store OBJECT as our last project() (a mark-only op — addMark / removeMark /
+      // turnInto / indent — appends to doc.markOps but reuses the same immutable store, so
+      // its identity is unchanged). No leaf's runs can have changed, so nothing is
+      // splice-dirty — skip the O(chunks) scan. (Mark-dirty below still dirties the chunks
+      // the new mark ops overlap; that path is independent.)
       spliceDirty = new Set<ChunkId>();
-    } else if (epoch === lastEpoch + 1) {
-      // Contiguous epoch: this doc's store is the immediate successor of the one we last
-      // projected, so its single-step `changedChunks()` delta IS the splice-dirty set —
-      // O(changed) rather than an O(chunks) version scan. A new chunk id (leaf split) is
-      // in the delta (it's in the store's replacements); clean chunks are absent, so their
-      // cached entries are reused.
+    } else if (lastLineage !== undefined && doc.store.prevLineage === lastLineage) {
+      // TRUE immediate successor (this store's predecessor IS the one we last projected —
+      // identity-verified, not epoch arithmetic): its single-step `changedChunks()` delta IS
+      // the splice-dirty set — O(changed), not an O(chunks) version scan. A new chunk id
+      // (leaf split) is in the delta; clean chunks are absent, so their cached entries reuse.
       spliceDirty = new Set(doc.store.changedChunks());
     } else {
-      // Cold start (first call) or a skipped epoch: the delta is not valid relative to our
-      // cache, so fall back to the known-correct O(chunks) version diff — new chunk id, or
-      // a version bumped vs the cached entry.
+      // Cold start (first call), OR a NON-LINEAL doc — a branch/undo/cross-document store
+      // whose predecessor is not the one we cached. The delta is not valid relative to our
+      // cache, so fall back to the known-correct O(chunks) version diff — new chunk id, or a
+      // version bumped vs the cached entry. (This is the branch epoch arithmetic would have
+      // wrongly skipped via `=== lastEpoch`, silently serving a wholly stale projection.)
+      // Correct for the realistic non-lineal cases: an UNDO rewinds chunks to LOWER versions
+      // (caught), and two branches editing DIFFERENT chunks have mismatched versions (caught).
+      // Residual (documented, pre-existing — `main`'s version-diff has it too): two independent
+      // lineages mint colliding chunk ids/versions (buildTree counts `c0,c1,…` from 0), so a
+      // foreign doc that edited the SAME chunk the SAME number of times with DIFFERENT content
+      // collides (same id+version) and would be reused stale. A fully-correct cross-lineage
+      // reset (clear all caches) is deferred to the undo/redo slice, which will own that
+      // contract; feeding one projector genuinely divergent same-version lineages is misuse.
       spliceDirty = new Set<ChunkId>();
       for (const c of chunks) {
         const cached = cache.get(c.id);
         if (!cached || cached.version !== c.version) spliceDirty.add(c.id);
       }
     }
-    lastEpoch = epoch;
+    lastLineage = lineage;
     const dirty = new Set<ChunkId>(spliceDirty);
     _acc("splice_dirty", t0Splice);
 

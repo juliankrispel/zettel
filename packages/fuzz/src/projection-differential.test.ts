@@ -796,3 +796,32 @@ test("epoch-gap: projecting a store two ops later (skipping one) falls back to t
   // caught by the version diff, not lost.
   expect(stableStringify(p.project(d))).toBe(stableStringify(project(d)));
 });
+
+// --- cross-lineage: the projector must key its fast path on LINEAGE IDENTITY, not
+// epoch arithmetic. Two INDEPENDENT documents (separate sumTree lineages) share the
+// same epoch counter (both one splice from base epoch 0), and their chunk ids collide
+// (`buildTree` mints `c0,c1,…` from 0 for each). An epoch check (`epoch === lastEpoch`)
+// would treat the second doc's store as "the same store, nothing changed" → splice-dirty
+// ∅ → project it entirely against the FIRST doc's cache → a silently stale tree. The
+// lineage-identity check (`prevLineage === lastStore.lineage`) can't be fooled: the
+// unrelated store's `prevLineage` differs, so it correctly routes to the version-diff
+// fallback, which — because the two docs edited DIFFERENT chunks — catches every mismatch.
+// This is RED against the old epoch check and GREEN with the lineage token.
+test("cross-lineage: an unrelated same-epoch doc is NOT reused from cache (lineage identity beats epoch arithmetic)", () => {
+  const base = alternatingBlocks(65, 6); // several chunks, shared shape ⇒ colliding chunk ids
+  let a: Doc = makeDoc(base, sumTree);
+  let b: Doc = makeDoc(base, sumTree); // independent lineage, SAME base ⇒ same chunk ids/versions
+  // Edit DIFFERENT regions so the version diff can distinguish them (the realistic
+  // non-lineal case; the pathological same-chunk-same-version collision is documented,
+  // not tested — it's pre-existing on main).
+  a = applyOp(a, spliceAt(a, 10, 0, [text(pid("aEdit", 0), "AAAAA")]));
+  b = applyOp(b, spliceAt(b, 400, 0, [text(pid("bEdit", 0), "BBBBB")]));
+  // Preconditions: same epoch, DIFFERENT lineage identity (the exact trap).
+  expect(b.store.epoch()).toBe(a.store.epoch());
+  expect(b.store.lineage).not.toBe(a.store.lineage);
+  const p = projector();
+  p.project(a); // establishes lastLineage = A's lineage; caches A's chunks
+  // Projecting B (unrelated, same epoch) must equal a FRESH pure project of B — never
+  // A's stale cache. Epoch arithmetic returns A's tree here; lineage identity does not.
+  expect(stableStringify(p.project(b))).toBe(stableStringify(project(b)));
+});

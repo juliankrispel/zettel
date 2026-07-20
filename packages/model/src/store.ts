@@ -16,7 +16,14 @@ export interface RunStore {
   offsetOf(id: PositionId): number | null;         // LIVE, collapse-point for a dead id
   isDeleted(id: PositionId): boolean;              // FULL
   blockAt(liveOffset: number): PositionId | null;  // nearest preceding marker id (summary-guided; O(n) ok in ArrayStore)
-  epoch(): number;                                 // monotonic store sequence number (+1 per applySplice/replaceRun; base = 0)
+  epoch(): number;                                 // a monotonic edit COUNTER (+1 per applySplice/replaceRun). NOT proof of lineage — a sibling/branch/undo store can share an epoch. Use `lineage`/`prevLineage` to verify true succession.
+  // Process-unique identity of THIS store version, and its immediate predecessor's identity.
+  // `changedChunks()` is the single-step delta from the predecessor, so it is valid ONLY when
+  // consumed by someone whose last store IS that predecessor — verified by
+  // `store.prevLineage === lastStore.lineage` (identity), which epoch arithmetic cannot prove.
+  // A symbol is not the predecessor store, so this retains no history.
+  readonly lineage: symbol;
+  readonly prevLineage: symbol | undefined;
   changedChunks(): readonly ChunkId[];             // chunk ids whose runs changed vs the IMMEDIATE predecessor store ([] on base / no-op)
   applySplice(deleteIds: readonly PositionId[], after: InsertRef, content: readonly Run[]): RunStore;
   // IN-PLACE content replacement of the single-position run (marker/island/inline-object)

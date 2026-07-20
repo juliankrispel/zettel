@@ -107,7 +107,8 @@ const replaceRun = (runs: readonly Run[], id: PositionId, newRun: Run): Run[] =>
 // chunk as changed on any edit (an over-approximation is a correct HINT — completeness is
 // what matters, not minimality; see the design spec's "changedChunks is a HINT" section),
 // `[]` on the base store.
-export const arrayStore = (runs: readonly Run[], version = 0, changed: readonly ChunkId[] = []): RunStore => {
+export const arrayStore = (runs: readonly Run[], version = 0, changed: readonly ChunkId[] = [], prevLineage: symbol | undefined = undefined): RunStore => {
+  const lineage = Symbol("store"); // process-unique identity for THIS store version
   const store: RunStore = {
     liveLength: () => runs.reduce((n, r) => n + runLiveLength(r), 0),
     fullLength: () => runs.reduce((n, r) => n + runLength(r), 0),
@@ -120,9 +121,11 @@ export const arrayStore = (runs: readonly Run[], version = 0, changed: readonly 
     isDeleted: (id) => isDeleted(runs, id),
     blockAt: (o) => blockAt(runs, o),
     epoch: () => version,
+    lineage,
+    prevLineage,
     changedChunks: () => changed,
-    applySplice: (deleteIds, after, content) => arrayStore(spliceRuns(runs, deleteIds, after, content), version + 1, ["root"]),
-    replaceRun: (id, newRun) => arrayStore(replaceRun(runs, id, newRun), version + 1, ["root"]),
+    applySplice: (deleteIds, after, content) => arrayStore(spliceRuns(runs, deleteIds, after, content), version + 1, ["root"], lineage),
+    replaceRun: (id, newRun) => arrayStore(replaceRun(runs, id, newRun), version + 1, ["root"], lineage),
   };
   return Object.freeze(store);
 };
