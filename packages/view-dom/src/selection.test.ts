@@ -1,0 +1,169 @@
+// @vitest-environment jsdom
+import { expect, test } from "vitest";
+import { doc, marker, text, inlineObject, pid } from "@zettel/model";
+import { project } from "@zettel/projection";
+import { render } from "./render.js";
+import { domPointToOffset, offsetToDomPoint } from "./selection.js";
+
+// Fixture A: two sibling leaf blocks, each with a single text run.
+// Ids are spaced out (agent "a", gaps of >=20) so no text run's counter range
+// ever overlaps a later run's id -- see selection: run ids that fall inside an
+// earlier text run's [startId, startId+len) window resolve via offsetOf's
+// agent+counter arithmetic to a position INSIDE that earlier run, not to the
+// run that actually owns the id. render.test.ts's fixtures use tight ids
+// (fine there, since render.ts never calls offsetOf) but selection.ts's
+// domPointToOffset/offsetToDomPoint go through offsetOf, so colliding ids
+// would silently corrupt the mapping. Live offsets for fixture A:
+//   0=marker(block1) 1='a' 2='b' 3='c' 4=marker(block2) 5='w' 6='x' 7='y' 8='z'
+const twoBlockDoc = () =>
+  doc(
+    marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abc"),
+    marker(pid("a", 20), "heading"), text(pid("a", 21), "wxyz"),
+  );
+
+test("caret in block 2's text at intra-offset 1 maps to the correct model offset, and round-trips", () => {
+  const d = twoBlockDoc();
+  const { root, map } = render(d, project(d));
+  const block2Text = root.children[1]!.childNodes[0]!;
+  expect(block2Text.textContent).toBe("wxyz");
+
+  const offset = domPointToOffset(d, map, block2Text, 1);
+  expect(offset).toBe(6); // blockStart(5) + 1 = 'x'
+
+  const point = offsetToDomPoint(d, map, offset);
+  expect(point.node).toBe(block2Text);
+  expect(point.offset).toBe(1);
+});
+
+test("caret at a block boundary (offset 0 of a block's text) maps to the block's content-start offset, and round-trips", () => {
+  const d = twoBlockDoc();
+  const { root, map } = render(d, project(d));
+  const block1Text = root.children[0]!.childNodes[0]!;
+
+  const offset = domPointToOffset(d, map, block1Text, 0);
+  expect(offset).toBe(1); // right after the block1 marker
+
+  const point = offsetToDomPoint(d, map, offset);
+  expect(point.node).toBe(block1Text);
+  expect(point.offset).toBe(0);
+});
+
+test("caret at the end of a block's text round-trips to the end of that block's own text node (not the next block's start)", () => {
+  const d = twoBlockDoc();
+  const { root, map } = render(d, project(d));
+  const block1Text = root.children[0]!.childNodes[0]!;
+
+  const offset = domPointToOffset(d, map, block1Text, 3); // end of "abc"
+  expect(offset).toBe(4);
+
+  // Offset 4 is the boundary between block1's end and block2's marker position.
+  // Pinned behavior: it resolves to block1's end (map iteration hits the earlier
+  // block first), not to "before block2's first char".
+  const point = offsetToDomPoint(d, map, offset);
+  expect(point.node).toBe(block1Text);
+  expect(point.offset).toBe(3);
+});
+
+test("caret addressed to the block element itself (not a text node) resolves via child-index accounting", () => {
+  const d = twoBlockDoc();
+  const { root, map } = render(d, project(d));
+  const block1El = root.children[0] as HTMLElement;
+  const block1Text = block1El.childNodes[0]!;
+  expect(block1El.childNodes).toHaveLength(1);
+
+  // domOffset 0 on the element == "before childNodes[0]" == same logical caret
+  // as (block1Text, 0).
+  expect(domPointToOffset(d, map, block1El, 0)).toBe(domPointToOffset(d, map, block1Text, 0));
+  // domOffset 1 (== childNodes.length) == "after the last child" == same
+  // logical caret as (block1Text, 3) (end of text).
+  expect(domPointToOffset(d, map, block1El, 1)).toBe(domPointToOffset(d, map, block1Text, 3));
+});
+
+test("empty block (rendered as <br>, empty inlines) maps to its content-start offset regardless of whether the <p> or the <br> is addressed, and round-trips to the <p> element", () => {
+  const d = doc(marker(pid("e", 0), "paragraph"));
+  const { root, map } = render(d, project(d));
+  const p = root.children[0] as HTMLElement;
+  const br = p.childNodes[0]!;
+  expect(p.innerHTML).toBe("<br>");
+
+  const expected = 1; // offsetOf(marker e:0) == 0, content starts at +1
+  expect(domPointToOffset(d, map, p, 0)).toBe(expected);
+  expect(domPointToOffset(d, map, br, 0)).toBe(expected);
+
+  const point = offsetToDomPoint(d, map, expected);
+  // Must land on a node that is actually part of the rendered tree (the <p>
+  // itself), not a freshly-allocated detached text node -- a detached node
+  // cannot be used as a real Selection endpoint.
+  expect(point.node).toBe(p);
+  expect(point.offset).toBe(0);
+  expect(root.contains(point.node)).toBe(true);
+
+  // And that round-trips back to the same model offset.
+  expect(domPointToOffset(d, map, point.node, point.offset)).toBe(expected);
+});
+
+test("multi-inline block (text, inline-object placeholder, text): boundary offsets round-trip and prefer the end of the earlier inline", () => {
+  const d = doc(
+    marker(pid("c", 0), "paragraph"),
+    text(pid("c", 1), "ab"),
+    inlineObject(pid("c", 20), "widget"),
+    text(pid("c", 21), "cd"),
+  );
+  const { root, map } = render(d, project(d));
+  const p = root.children[0] as HTMLElement;
+  expect(p.childNodes).toHaveLength(3);
+  const [abNode, widgetNode, cdNode] = p.childNodes as unknown as [Node, Node, Node];
+  expect(abNode.textContent).toBe("ab");
+  expect(widgetNode.textContent).toBe("￼");
+  expect(cdNode.textContent).toBe("cd");
+
+  // Two different DOM points denote the same logical boundary (end of "ab" ==
+  // start of the inline-object's one position).
+  const endOfAb = domPointToOffset(d, map, abNode, 2);
+  const startOfWidget = domPointToOffset(d, map, widgetNode, 0);
+  expect(endOfAb).toBe(3);
+  expect(startOfWidget).toBe(3);
+
+  // The canonical (pinned) round-trip target for that shared offset is the
+  // end of the earlier text node, not the start of the widget placeholder.
+  const point = offsetToDomPoint(d, map, 3);
+  expect(point.node).toBe(abNode);
+  expect(point.offset).toBe(2);
+
+  // Intra-offset within the trailing text run, after the widget.
+  const midCd = domPointToOffset(d, map, cdNode, 1);
+  expect(midCd).toBe(5);
+  const midCdPoint = offsetToDomPoint(d, map, 5);
+  expect(midCdPoint.node).toBe(cdNode);
+  expect(midCdPoint.offset).toBe(1);
+});
+
+test("nested blocks: caret inside a list-item's text resolves to the deepest (list-item) block, not the outer list", () => {
+  const d = doc(
+    marker(pid("b", 0), "list"),
+    marker(pid("b", 1), "list-item", {}, pid("b", 0)), text(pid("b", 2), "aa"),
+    marker(pid("b", 20), "list-item", {}, pid("b", 0)), text(pid("b", 21), "bb"),
+  );
+  const { root, map } = render(d, project(d));
+  const list = root.children[0]!;
+  const item2 = list.children[1]!;
+  const item2Text = item2.childNodes[0]!;
+  expect(item2Text.textContent).toBe("bb");
+
+  const offset = domPointToOffset(d, map, item2Text, 1);
+  // If findBlock incorrectly matched the outer <ul> (whose own inlines are
+  // empty) instead of the <li>, this would come back as 1 (the list's own
+  // content-start) instead of 6.
+  expect(offset).toBe(6);
+
+  const point = offsetToDomPoint(d, map, offset);
+  expect(point.node).toBe(item2Text);
+  expect(point.offset).toBe(1);
+});
+
+test("domPointToOffset throws for a DOM node that belongs to no block in the map", () => {
+  const d = twoBlockDoc();
+  const { map } = render(d, project(d));
+  const foreign = document.createTextNode("nowhere");
+  expect(() => domPointToOffset(d, map, foreign, 0)).toThrow();
+});

@@ -1,0 +1,89 @@
+import { offsetOf } from "@zettel/model";
+import type { Doc, PositionId } from "@zettel/model";
+import type { OffsetMap } from "./render.js";
+
+type BlockEntry = { markerId: PositionId; inlines: { node: Node; len: number }[] };
+
+// A block's marker occupies exactly one live position; its own content
+// (and, for a container, its first child block) starts immediately after.
+const blockStartOffset = (doc: Doc, markerId: PositionId): number => {
+  const m = offsetOf(doc, markerId);
+  if (m === null) throw new Error(`block marker ${markerId.agent}:${markerId.counter} not in doc`);
+  return m + 1;
+};
+
+// Find the block that owns `node`. map.blocks iterates in the same order
+// render.ts inserted entries: post-order (every child block is set into the
+// map before its parent — see render.ts's renderBlock, which recurses into
+// b.children and only calls map.blocks.set(el, ...) afterward). That means a
+// deeper (nested) block's entry is always visited before any of its
+// ancestors', so the first entry whose own inlines directly contain `node`
+// is necessarily the deepest match — no extra depth-tracking needed here.
+const findBlock = (map: OffsetMap, node: Node): { el: HTMLElement; entry: BlockEntry } => {
+  for (const [el, entry] of map.blocks) {
+    if (!el.contains(node)) continue;
+    const direct = entry.inlines.some((i) => i.node === node || i.node.contains?.(node));
+    // A block with no own inlines (empty leaf with a <br> filler, or a
+    // container whose content lives entirely in child blocks) matches any
+    // node it contains that no deeper block already claimed.
+    if (direct || entry.inlines.length === 0) return { el, entry };
+  }
+  let cur: Node | null = node;
+  while (cur) {
+    if (cur instanceof HTMLElement && map.blocks.has(cur)) return { el: cur, entry: map.blocks.get(cur)! };
+    cur = cur.parentNode;
+  }
+  throw new Error("no block for DOM node");
+};
+
+export const domPointToOffset = (doc: Doc, map: OffsetMap, node: Node, domOffset: number): number => {
+  const { el, entry } = findBlock(map, node);
+  const start = blockStartOffset(doc, entry.markerId);
+
+  if (node === el) {
+    // The caret is addressed to the block element itself rather than one of
+    // its inline text nodes -- browsers report this for a collapsed
+    // selection landing "before childNodes[domOffset]" (e.g. domOffset 0 at
+    // the very start of a non-empty block, or domOffset === childNodes.length
+    // at its end). render.ts appends the block's own inline nodes before any
+    // child block elements, so domOffset indexes directly into `entry.inlines`
+    // for as long as it stays within the block's own content; sum the
+    // lengths of the inlines strictly before that index. (This only resolves
+    // positions within the block's OWN prose -- not into nested child
+    // blocks, out of scope for the tracer's prose-first model.)
+    let acc = start;
+    for (let i = 0; i < domOffset && i < entry.inlines.length; i++) acc += entry.inlines[i]!.len;
+    return acc;
+  }
+
+  let acc = start;
+  for (const inl of entry.inlines) {
+    if (inl.node === node) return acc + domOffset;
+    acc += inl.len;
+  }
+  // node is inside this block (findBlock matched it) but isn't one of its
+  // tracked inlines and isn't the block element -- defensive fallback to
+  // content start; not reachable from render.ts's output today.
+  return acc;
+};
+
+export const offsetToDomPoint = (doc: Doc, map: OffsetMap, offset: number): { node: Node; offset: number } => {
+  for (const [el, entry] of map.blocks) {
+    const start = blockStartOffset(doc, entry.markerId);
+    const len = entry.inlines.reduce((n, i) => n + i.len, 0);
+    if (offset < start || offset > start + len) continue;
+    let rem = offset - start;
+    for (const inl of entry.inlines) {
+      if (rem <= inl.len) return { node: inl.node, offset: rem };
+      rem -= inl.len;
+    }
+    // Empty block (no inline content: a <br>-filler leaf, or a container
+    // whose content is entirely in child blocks): land on the block element
+    // itself, right before its first child. This MUST be a node that is
+    // actually part of the rendered tree -- returning a freshly-created
+    // detached text node here would not be a usable Selection endpoint and
+    // would break the round-trip contract.
+    return { node: el, offset: 0 };
+  }
+  throw new Error(`offset ${offset} maps to no block`);
+};
