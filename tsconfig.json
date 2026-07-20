@@ -8,6 +8,15 @@
     "skipLibCheck": true,
     "lib": ["ES2022"]
   },
+  // Solution-style root: no files of its own, purely a `tsc -b` orchestrator
+  // for the referenced projects below. Without `"files": []`, a bare
+  // `references`-only config still defaults to globbing `**/*.ts` from this
+  // directory, which swept up packages/view-dom/demo and e2e (outside any
+  // project's own `include: ["src"]`) the moment those directories were
+  // added -- those .ts files use DOM/Node globals this root has no `lib`/
+  // `types` for, and don't belong to this compile unit at all: they're
+  // Playwright/browser-run files, not part of the `tsc -b` package graph.
+  "files": [],
   "references": [
     { "path": "packages/model" },
     { "path": "packages/projection" },

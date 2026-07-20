@@ -6,3 +6,7 @@ dist
 *.tsbuildinfo
 vitest.config.d.ts
 vitest.config.js
+packages/view-dom/demo/bundle.js
+test-results
+playwright-report
+blob-report
