@@ -62,6 +62,11 @@ export interface Projector {
   // allocated on the last project() call. On a text edit this must stay ≤ dirty+depth
   // (the changed block's node + its ancestor path to root), never O(blocks).
   forestNodeAllocs(): number;
+  // Test-only (Task 6 — pass-4 route-B): the count of `buildNode` invocations
+  // (subtree roots visited) on the last project() call. On a text keystroke route-B
+  // must keep this ≤ dirty+depth (skipping clean sibling subtrees without recursion),
+  // NOT O(blocks) as route-A did.
+  forestVisits(): number;
 }
 
 // A chunk's items, decomposed at its OWN local marker boundaries (Mechanism 3 —
@@ -307,52 +312,106 @@ export const projector = (): Projector => {
   let lastForestNodeAllocs = 0;
   const EMPTY_KIDS: readonly BlockNode[] = Object.freeze([]); // shared frozen [] for leaves
 
+  // Task 6 — pass-4 route-B (O(dirty+depth) traversal). The forest STRUCTURE is
+  // persisted as block KEYS (never AssembledBlocks — those swap out on a text edit;
+  // the current AB for a key is resolved O(1) as `assembled[blockIndexByKey.get(k)!]`).
+  // Persisting keys across fast-path keystrokes is sound because blockIndexByKey is
+  // unchanged on a pass-3 fast path and `assembled` carries the swapped dirty blocks.
+  // Rebuilt (route-A's oracle-identical derivation) ONLY when `structureChanged`.
+  //  - `childrenOfKeys`: parent key -> child keys (doc order).
+  //  - `rootKeys`: root block keys (doc order).
+  //  - `presentKeys`: the set of block keys present this pass.
+  // `nodeCache` (above) stays exactly as route-A. `lastForestVisits` counts buildNode
+  // invocations (test-only, via `forestVisits()`) — the O(dirty+depth) traversal the
+  // route-B exit bar asserts (route-A visited every block).
+  let childrenOfKeys = new Map<string, string[]>();
+  let rootKeys: string[] = [];
+  let presentKeys = new Set<string>();
+  let lastForestVisits = 0;
+
   // Bit-identical to `buildForestFromCorrectedParents(assembled, correctedParent)`
-  // (segment.ts — the pure-project() ORACLE, left untouched), but reuses unchanged
-  // BlockNodes BY REFERENCE. A node is reused iff its AssembledBlock is
-  // reference-identical (pass 3 guarantees clean blocks are ref-stable and changed
-  // blocks are fresh objects) AND every child was reused (same length + each child
-  // ===) — so a reused node is deep-equal to a fresh oracle build. Dropping either
-  // condition is a correctness bug (stale inline, or a stale subtree under a moved
-  // parent). `childrenOf`/`roots` are derived EXACTLY as the oracle does — a block
-  // whose corrected parent is present is that parent's child, else a root; doc order
-  // preserved by iterating `assembled` in order. O(blocks) cheap traversal (a few
-  // reference comparisons per node, no deep allocation) + O(dirty) allocation.
+  // (segment.ts — the pure-project() ORACLE, left untouched). Route-A reused unchanged
+  // BlockNodes BY REFERENCE but rebuilt the key structure and VISITED every block each
+  // pass (O(blocks) traversal). Route-B keeps route-A's reuse condition + frozen-node
+  // contract UNCHANGED and adds two things:
+  //   1. the key structure (`childrenOfKeys`/`rootKeys`/`presentKeys`) is PERSISTED
+  //      across fast-path keystrokes and only rebuilt when `structureChanged`; and
+  //   2. on a `!structureChanged` pass it SKIPS provably-clean subtrees without
+  //      recursing into them, via up-front dirty propagation — so the traversal is
+  //      O(dirty + ancestor depth), not O(blocks).
+  //
+  // The two modes:
+  //   • `structureChanged` (rare — marker/indent/leaf-split/cycle): rebuild the key
+  //     structure EXACTLY as the oracle does (a block whose corrected parent is
+  //     present is that parent's child, else a root; doc order from iterating
+  //     `assembled`), then run buildNode over the whole forest with the skip DISABLED.
+  //     This IS route-A's proven-correct structural path.
+  //   • `!structureChanged` (the common text keystroke): `dirtySet` = the dirty
+  //     blocks (AssembledBlock changed this pass) ∪ their ancestors (walk up
+  //     `correctedParent`). Completeness: on a non-structural pass a node's `children`
+  //     array changes iff a DESCENDANT's AssembledBlock changed (no child was
+  //     added/removed/reordered — that would be structural), so AB-changed ∪ ancestors
+  //     is EXACTLY the set of nodes needing a rebuild; every other subtree is provably
+  //     byte-identical to last pass and is grafted forward from `nodeCache`.
+  //
+  // `abOf(k)` resolves a key's CURRENT AssembledBlock in O(1) via pass 3's
+  // `blockIndexByKey` + `assembled` — never rebuilt here. `structureChanged` MUST be
+  // conservative (any doubt ⇒ true ⇒ the full structural path); a wrongly-false value
+  // would serve a stale skipped subtree (guarded by the non-vacuity proof).
   const buildForestIncremental = (
     assembled: readonly AssembledBlock[],
     correctedParent: ReadonlyMap<string, PositionId | undefined>,
+    structureChanged: boolean,
+    dirtyBlockKeys: ReadonlySet<string>,
+    indexByKey: ReadonlyMap<string, number>,
   ): ProjTree => {
-    // `present`: the set of block keys in this pass (a corrected parent counts as a
-    // real parent only if its block is present — same test the oracle's
-    // `nodeOf.has(key(cp))` does). A Set (no values) is cheaper than the oracle's
-    // full node map; the AssembledBlock itself is carried in `childrenOf`/`roots`.
-    const present = new Set<string>();
-    for (const b of assembled) present.add(blockKey(b.id));
-    const childrenOf = new Map<string, AssembledBlock[]>();
-    const roots: AssembledBlock[] = [];
-    for (const b of assembled) {
-      const cp = correctedParent.get(blockKey(b.id));
-      const cpk = cp ? blockKey(cp) : undefined;
-      if (cpk !== undefined && present.has(cpk)) {
-        const arr = childrenOf.get(cpk);
-        if (arr) arr.push(b); else childrenOf.set(cpk, [b]);
-      } else roots.push(b);
+    const abOf = (k: string): AssembledBlock => assembled[indexByKey.get(k)!]!; // O(1) current AB
+    if (structureChanged) {
+      // Rebuild the persisted key structure (the oracle's membership test).
+      childrenOfKeys = new Map(); rootKeys = []; presentKeys = new Set();
+      for (const b of assembled) presentKeys.add(blockKey(b.id));
+      for (const b of assembled) {
+        const k = blockKey(b.id);
+        const cp = correctedParent.get(k);
+        const cpk = cp ? blockKey(cp) : undefined;
+        if (cpk !== undefined && presentKeys.has(cpk)) {
+          const a = childrenOfKeys.get(cpk);
+          if (a) a.push(k); else childrenOfKeys.set(cpk, [k]);
+        } else rootKeys.push(k);
+      }
+    }
+    // Dirty propagation (text mode only; in structural mode the skip is disabled so
+    // this is unused). For each dirty key, walk up the corrected-parent chain adding
+    // each ancestor, stopping at root or an already-marked node — O(dirty × depth).
+    const dirtySet = new Set<string>();
+    if (!structureChanged) {
+      for (const k of dirtyBlockKeys) {
+        let cur: string | undefined = k;
+        while (cur !== undefined && !dirtySet.has(cur)) {
+          dirtySet.add(cur);
+          const cp = correctedParent.get(cur);
+          cur = cp ? blockKey(cp) : undefined; // walk up to root
+        }
+      }
     }
     const nextCache = new Map<string, CachedNode>();
-    let allocs = 0;
-    const buildNode = (ab: AssembledBlock): BlockNode => {
-      const k = blockKey(ab.id);
-      const childAbs = childrenOf.get(k);
-      const kids = childAbs ? childAbs.map(buildNode) : EMPTY_KIDS; // children before parent (post-order)
+    let allocs = 0, visits = 0;
+    const buildNode = (k: string): BlockNode => {
+      visits++;
       const cached = nodeCache.get(k);
-      // A node is reused iff its AssembledBlock is ref-identical AND every child was
-      // reused. Note this reuses a node even when it MOVED to a different parent this
-      // pass (e.g. after a cycle break, a block whose own content/children are
-      // unchanged but whose corrected parent changed): correct, because a BlockNode
-      // stores NO parent — parent identity lives only in ancestors' `children` arrays,
-      // so only the OLD and NEW ancestor chains re-allocate; the moved node's own
-      // subtree is byte-identical and legitimately shared. The cycle-break regression
-      // proves this — do not "fix" it by also keying reuse on the parent.
+      // SKIP a provably-clean subtree: text mode + not dirty + cached ⇒ the whole
+      // subtree (this node and all descendants) is unchanged. Carry the cached node
+      // forward with NO recursion and NO `kids` array.
+      if (!structureChanged && cached && !dirtySet.has(k)) { nextCache.set(k, cached); return cached.node; }
+      const ab = abOf(k);
+      const childKeys = childrenOfKeys.get(k);
+      const kids = childKeys ? childKeys.map(buildNode) : EMPTY_KIDS; // children before parent
+      // Route-A reuse (UNCHANGED): reuse iff this node's AB is ref-identical AND every
+      // child was reused. Still fires for a pure-ancestor node whose own AB is
+      // unchanged but a descendant changed — it rebuilds because a `kids` element
+      // differs. Reuses a MOVED node's own subtree too (a BlockNode stores no parent;
+      // only ancestor `children` arrays carry parentage), which is why the cycle-break
+      // regression holds — do NOT key reuse on the parent.
       if (cached && cached.ab === ab && cached.node.children.length === kids.length && kids.every((c, i) => c === cached.node.children[i])) {
         nextCache.set(k, cached); // REUSE by reference — no allocation (wrapper reused too)
         return cached.node;
@@ -365,9 +424,10 @@ export const projector = (): Projector => {
       nextCache.set(k, { node, ab });
       return node;
     };
-    const children = roots.map(buildNode);
+    const children = rootKeys.map(buildNode);
     nodeCache = nextCache;
     lastForestNodeAllocs = allocs;
+    lastForestVisits = visits;
     return { kind: "root", children };
   };
 
@@ -493,6 +553,13 @@ export const projector = (): Projector => {
     interface BlockAgg { readonly key: string; readonly block: RawBlock; readonly parts: (readonly InlineNode[])[]; readonly prov: Provenance[]; dirty: boolean }
     const t0Pass3 = _t();
 
+    // Task 6 — the set of block keys whose AssembledBlock changed this pass, exposed
+    // to pass 4's route-B traversal (the leaves of forest change on a fast path).
+    // The fast path fills it with the blocks it rebuilt; the structural fallback
+    // records the blocks it recomputed (though pass 4 ignores it there — a structural
+    // pass 3 forces `structureChanged` true, disabling the skip that reads this).
+    let dirtyBlockKeys = new Set<string>();
+
     // Structural fallback (O(chunks), rare — cold start / marker op / leaf split):
     // the full walk, extended to (re)build all four caches. Byte-identical output to
     // the pre-valve pass 3. The sound oracle whenever the fast path can't be proven.
@@ -565,6 +632,7 @@ export const projector = (): Projector => {
           if (cached) { nextBlockCache.set(agg.key, cached); return cached; }
         }
         blockRecomputeCount++;
+        dirtyBlockKeys.add(agg.key); // record the recomputed key (Task 6)
         const flat: InlineNode[] = ([] as InlineNode[]).concat(...agg.parts);
         const ab = Object.freeze({ id: agg.block.id, blockType: agg.block.blockType, parent: agg.block.parent, inline: mergeInline(flat) }) as AssembledBlock;
         nextBlockCache.set(agg.key, ab);
@@ -581,7 +649,7 @@ export const projector = (): Projector => {
     // dirty chunk, from CURRENT chunk data, in place.
     const runFastPath = (): AssembledBlock[] => {
       const assembled = assembledCache.slice(); // one O(blocks) ref-copy — the sole non-sublinear residual
-      const dirtyBlockKeys = new Set<string>();
+      dirtyBlockKeys = new Set<string>(); // Task 6: hoisted — pass 4 reads this for the route-B skip
       // Iterate the dirty SET (O(dirty)), not all chunks — this is the O(dirty blocks) path.
       for (const id of dirty) for (const k of (blocksOfChunk.get(id) ?? [])) dirtyBlockKeys.add(k);
       let blockRecomputeCount = 0;
@@ -660,11 +728,20 @@ export const projector = (): Projector => {
       // Fast path: nothing that could move a corrected parent happened (plain
       // text/mark edits never touch a block's blockType/parent) — reuse the cached
       // corrected-parent map verbatim. NO resolveParent call this pass.
-      tree = buildForestIncremental(assembled, correctedParentCache);
+      //
+      // Task 6: this is the ONLY branch where the corrected-parent structure is
+      // provably unchanged, so `parentStructureChanged = false`. Route-B's skip-clean
+      // traversal runs iff pass 3 was ALSO non-structural
+      // (`structureChanged = structureDirty || false`); if pass 3 rebuilt the block
+      // sequence (`structureDirty`), the full structural path runs — conservative.
+      const structureChanged = structureDirty; // parentStructureChanged = false here
+      tree = buildForestIncremental(assembled, correctedParentCache, structureChanged, dirtyBlockKeys, blockIndexByKey);
       forestRecomputeCount = 0;
     } else if (removed) {
       const full = fullRecompute(assembled, byId);
-      tree = buildForestIncremental(assembled, full.correctedParent);
+      // parentStructureChanged = true (a block was removed / parents moved) ⇒
+      // structureChanged is necessarily true ⇒ the full route-A structural path runs.
+      tree = buildForestIncremental(assembled, full.correctedParent, true, dirtyBlockKeys, blockIndexByKey);
       correctedParentCache = full.correctedParent;
       forestRecomputeCount = assembled.length;
       hadCycle = full.anyCycle;
@@ -703,7 +780,9 @@ export const projector = (): Projector => {
         // — not provably bounded, so verify by falling back to a full rebuild
         // rather than trust the local patch. Correctness first.
         const full = fullRecompute(assembled, byId);
-        tree = buildForestIncremental(assembled, full.correctedParent);
+        // parentStructureChanged = true (a cycle formed/broke) ⇒ structureChanged
+        // true ⇒ full route-A structural path (the skip is disabled, W not stranded).
+        tree = buildForestIncremental(assembled, full.correctedParent, true, dirtyBlockKeys, blockIndexByKey);
         correctedParentCache = full.correctedParent;
         forestRecomputeCount = assembled.length;
         hadCycle = full.anyCycle;
@@ -719,7 +798,9 @@ export const projector = (): Projector => {
         // `hadCycle` is left exactly as it was.
         const nextCorrectedParent = new Map(correctedParentCache);
         for (const [k, v] of patched) nextCorrectedParent.set(k, v);
-        tree = buildForestIncremental(assembled, nextCorrectedParent);
+        // parentStructureChanged = true (indent/turnInto/new block moved a corrected
+        // parent) ⇒ structureChanged true ⇒ full route-A structural path.
+        tree = buildForestIncremental(assembled, nextCorrectedParent, true, dirtyBlockKeys, blockIndexByKey);
         correctedParentCache = nextCorrectedParent;
         forestRecomputeCount = predicted.size;
       }
@@ -735,6 +816,6 @@ export const projector = (): Projector => {
     project, recomputes: () => lastRecomputes, blockRecomputes: () => lastBlockRecomputes,
     forestRecomputes: () => lastForestRecomputes,
     lastStructureDirty: () => lastStructureDirty, assembledBlocks: () => assembledCache,
-    forestNodeAllocs: () => lastForestNodeAllocs,
+    forestNodeAllocs: () => lastForestNodeAllocs, forestVisits: () => lastForestVisits,
   });
 };

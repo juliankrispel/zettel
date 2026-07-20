@@ -302,6 +302,60 @@ test("inline-only change reuses structure: forestNodeAllocs() <= 1+depth, siblin
   expect(findNode(tree1, S(2))).toBe(s2);
 });
 
+// ── Task 6 — pass-4 route-B (O(dirty+depth) forest traversal) ───────────────────
+//
+// Route-A reused BlockNodes by reference but still VISITED every block each pass
+// (O(blocks) traversal — the ~15% wall-time regression). Route-B skips a
+// provably-clean subtree WITHOUT recursing into it, so a text keystroke touches only
+// O(dirty + ancestor depth) nodes. `forestVisits()` counts buildNode invocations;
+// this is the regression that distinguishes route-B from route-A (which would visit
+// all blocks). The structural path (cycle-break / marker / leaf-split) is route-A
+// verbatim and is covered by the tests above — this pins the fast-path skip.
+
+test("route-B deep text edit: forestVisits() <= dirty+depth (sibling subtree skipped, not visited)", () => {
+  const p = projector();
+  const G = (i: number): PositionId => pid("g", i), GT = (i: number): PositionId => pid("gt", i);
+  const S = (i: number): PositionId => pid("s", i), STid = (i: number): PositionId => pid("st", i);
+  const gTypes = ["list", "list-item", "list", "list-item", "paragraph"]; // 5-deep G chain
+  const sTypes = ["list", "list-item", "paragraph"];                       // 3-deep sibling chain
+  // 63-char text ⇒ each block fills its own 64-position leaf (see the identity-ripple
+  // test above), so a keystroke in G4 dirties ONLY G4's chunk; the whole S-subtree
+  // stays clean and MUST be grafted forward without a single buildNode recursion.
+  const runs = mkRuns([
+    ...gTypes.map((type, i) => ({ id: G(i), type, tid: GT(i), txt: "g".repeat(63) })),
+    ...sTypes.map((type, i) => ({ id: S(i), type, tid: STid(i), txt: "s".repeat(63) })),
+  ]);
+  let d: Doc = { store: sumTree(runs), markOps: [] };
+  let opN = 0;
+  for (let i = 1; i < gTypes.length; i++) d = apply(d, tx(meta, indent(d, G(i), G(i - 1), pid("op", opN++))));
+  for (let i = 1; i < sTypes.length; i++) d = apply(d, tx(meta, indent(d, S(i), S(i - 1), pid("op", opN++))));
+
+  const tree0 = p.project(d); // cold start → structural build (visits every block)
+  eq(tree0, project(d));
+  const s0 = findNode(tree0, S(0)), s1 = findNode(tree0, S(1)), s2 = findNode(tree0, S(2));
+  expect(s0 && s1 && s2).toBeTruthy();
+
+  // A text keystroke in the DEEPEST G block. Only G4's chunk dirties, so dirtySet =
+  // {G4} ∪ ancestors {G3,G2,G1,G0} (5 nodes). Route-B visits those 5 + the one clean
+  // sibling ROOT S0 (visited once, then skipped with NO recursion) = 6. Route-A would
+  // have visited all 8 blocks (recursing S0→S1→S2).
+  d = backspace(d, 280);
+  const tree1 = p.project(d);
+  eq(tree1, project(d));
+  expect(p.lastStructureDirty()).toBe(false); // pure text edit ⇒ fast path ⇒ skip enabled
+  const totalBlocks = runs.length / 2; // 8
+  // dirty(1) + G-chain ancestor depth(5) is the visit budget; the clean sibling root
+  // is visited-then-skipped, so the bound the exit bar asserts is ≤ dirty+depth.
+  expect(p.forestVisits()).toBeGreaterThan(0);
+  expect(p.forestVisits()).toBeLessThanOrEqual(1 + gTypes.length); // ≤ dirty + depth
+  expect(p.forestVisits()).toBeLessThan(totalBlocks); // strictly sub-O(blocks): S1/S2 never visited
+  // The sibling subtree is grafted forward WHOLE by reference — root AND its deep
+  // descendants are === (proof the skip returned the cached subtree without rebuilding).
+  expect(findNode(tree1, S(0))).toBe(s0);
+  expect(findNode(tree1, S(1))).toBe(s1);
+  expect(findNode(tree1, S(2))).toBe(s2);
+});
+
 test("orphaned-parent: tombstoning a parent marker reparents the orphan per pure; its node is rebuilt", () => {
   const p = projector();
   const A = pid("blk", 0), B = pid("blk", 1);
