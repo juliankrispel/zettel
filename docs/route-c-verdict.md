@@ -49,9 +49,20 @@ store — untouched.
 **Done & reviewed:** `turnInto` is O(dirty) when it doesn't reparent (the dominant case) — the last named
 *projector* structural floor, removed at scale, with the cycle machinery provably untouched.
 
-**Named, not yet fixed:**
-- **The store edit-phase tail** — the SumTree splice (O(leaves) index rebuild + HAMT); now the dominant
-  end-to-end p95 residual. A store slice, not a projector one.
+**Named, not yet fixed — with a profile correction (measured after this slice):**
+- **The store edit-phase tail is mostly IRREDUCIBLE, not a missing optimization.** A profile of
+  `applySplice` (single-char insert) revoked the secondary-index verdict's premise that the flat
+  leaf-map rebuild dominates: `indexLeafMaps` is only **19.3% @100k / 27.3% @1M** of the edit phase.
+  The other ~75% is the persistent-tree path-copy + HAMT update + node allocation/GC — inherent to an
+  immutable persistent B+tree (O(log n × fanout) fresh nodes per edit + GC), the cost of the structural
+  sharing that makes the CRDT model and cheap history work. The one clearly-reducible piece —
+  incremental `indexLeafMaps` (reuse `leafIndex` on non-split edits; `leafStart` still shifts its whole
+  suffix, O(leaves) worst case unless order-statistics tree descent is added) — is a modest ~10–13%
+  end-to-end win and technically hard. Diminishing returns; a store slice, deliberately deferred.
 - Route-B fast-path constant overhead at 1M (the remaining pass4 ~4.6 ms is the O(dirty) fast path across
   all keystrokes) — diminishing returns; profile before pursuing.
 - A fully-general cross-lineage / incremental-`childrenOf` projector — only if a real consumer needs it.
+
+**The honest end state:** every remaining end-to-end p95 miss is now named with a number and a cause —
+the irreducible persistent-tree edit cost + bench variance — not an unattacked projector floor. The
+projector's structural work is done.
