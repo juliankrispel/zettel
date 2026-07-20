@@ -113,6 +113,9 @@ redo(history: History, doc: Doc):  { doc: Doc; history: History }
 - **Bounded depth**, with **measured bytes/entry** recorded in the verdict. `base` snapshots are cheap
   via persistent structural sharing (ADR 009) but *cheap ≠ free* — profile the incremental retained
   bytes per entry; do not assume.
+- **Eviction drops from the tail only** (the oldest entries), releasing their `base` snapshots for GC,
+  and **never disturbs redo eligibility at the head**. The redo marker lives at the head; tail eviction
+  is independent of it.
 
 ## D. Coalescing & barriers
 
@@ -123,6 +126,10 @@ and supplies the group label.
 - `undoGroup === undefined` ⇒ its own unit.
 - A **barrier** entry (`invertible: false`) is its own unit and is **uncrossable**: `undo` stops at it
   and is a deterministic no-op (does not throw, does not skip past it).
+- **Group-undo construction:** undoing a coalesced group `[t1 … tN]` (each with its own stored `base`)
+  builds `U = compose(inv(tN, baseN), …, inv(t1, base1))` — **reverse order, each op inverted against its
+  own base** (never a single blanket base for the group). The solo-exactness gate (§B) gains a
+  **coalesced-group case**: `project(apply(base1, U)) === project(base1)`.
 
 ## E. Redo — standard entry-inversion one level up
 
@@ -150,6 +157,11 @@ the moment anything landed after the undo. Instead:
 - **Remote-delete-then-undo:** my insert; a concurrent remote delete removes its content; I undo my
   insert → **deterministic no-op** (the inverse delete targets an already-tombstoned id) — no
   resurrection, no throw.
+- **turnInto round-trip regression (welds undo to route-C at their seam):** paragraph → heading → undo.
+  The blockType is restored by §B's counter-op; **route-C's fast path is taken in both directions**
+  (`parentMapChanged === false` twice, `forestVisits ≤ dirty + depth`); no cache residue. This is the
+  route-C A→B→A toggle reborn as an *undo* test — the undo's counter-op must present to the projector
+  identically to a hand-authored reversal.
 - **Undo/redo fuzz op family:** extend the differential/fuzz corpus with random undo depths interleaved
   with concurrent edits, in both orders.
 
@@ -159,7 +171,18 @@ Pin (a) of §C — local-only History being *selective by construction* — **de
 order-free. So this runs first and gates §C's reconciliation strategy.
 
 Assert across the corpus (existing concurrent-pair families + the new undo/redo family):
-**`apply ops in any order ≡ rebase-delivery`.**
+**`apply ops in any causal-order-respecting delivery ≡ rebase-delivery`.**
+
+**"Any order" means causal-order-respecting delivery, NOT arbitrary permutation.** An arbitrary shuffle
+can deliver an op before the op that created its anchor/target — a counterexample **no real transport can
+produce**, which would falsely push §C to outcome 3. The property, and the shuffle generator, are pinned:
+
+- **per-agent order preserved** (an agent's ops arrive in the order it issued them);
+- **cross-agent concurrent ops in any interleaving**;
+- **ops with missing dependencies buffer until integrable** (Yjs-style) — never applied against a state
+  lacking their anchor/target.
+
+The ADR states the property **with this qualifier**.
 
 - **Holds →** write the ADR: *transport is order-free op delivery; rebase is a purely local instrument*
   (undo, staging, composition). This settles the sync open question's hardest fork. §C picks outcome 1
@@ -188,7 +211,8 @@ current `number`-returning signature. **No implementation this slice** — the A
 4. **Redo round-trips:** `edit → undo → redo` restores the pre-undo projection; `undo → remote → redo` is
    deterministic (§E).
 5. **No resurrection:** undo of an edit whose content was concurrently deleted is a no-op (§F).
-6. **Delivery order-freeness** holds over the corpus, or its failure is a captured counterexample (§G).
+6. **Delivery order-freeness** (over *causal-order-respecting* deliveries, §G) holds over the corpus, or
+   its failure is a captured counterexample.
 
 ## Testing strategy
 
