@@ -150,26 +150,30 @@ export interface Built {
   readonly root: Node;
   readonly leaves: readonly Leaf[];
   readonly idIndex: IdMap<Leaf>; // persistent HAMT (M2 Task 3) — path-copied, updated incrementally per edit
-  readonly leafStart: ReadonlyMap<ChunkId, number>; // leaf → LIVE start offset
-  readonly leafFullStart: ReadonlyMap<ChunkId, number>; // leaf → FULL (incl. tombstones) start offset
-  readonly leafIndex: ReadonlyMap<ChunkId, number>; // leaf → position in `leaves` (left→right order)
+  readonly leafStart: readonly number[]; // leaf position → LIVE start offset (parallel to `leaves`)
+  readonly leafFullStart: readonly number[]; // leaf position → FULL (incl. tombstones) start offset (parallel to `leaves`)
+  readonly leafIndex: ReadonlyMap<ChunkId, number>; // leaf id → position in `leaves` (left→right order) — the bridge from id to array index
   readonly nextCounter: number;
 }
 
 // Flat leaf-maps (leafStart/leafFullStart/leafIndex) rebuilt over the FULL new
 // leaf set every edit — O(leaves), B-lite, deliberately NOT persistent (see task
 // brief: only the tree nodes and the idIndex HAMT need genuine path-copy sharing).
+// leafStart/leafFullStart are plain number arrays indexed by leaf POSITION (not
+// ChunkId) — ~10x cheaper per entry than a string-keyed Map, which matters since
+// these are rebuilt from scratch every edit; leafIndex (ChunkId → position) is the
+// bridge every ChunkId-keyed read site uses to get from a Leaf to its array slot.
 const indexLeafMaps = (
   leaves: readonly Leaf[],
 ): Pick<Built, "leafStart" | "leafFullStart" | "leafIndex"> => {
-  const leafStart = new Map<ChunkId, number>();
-  const leafFullStart = new Map<ChunkId, number>();
+  const leafStart: number[] = new Array(leaves.length);
+  const leafFullStart: number[] = new Array(leaves.length);
   const leafIndex = new Map<ChunkId, number>();
   let liveAcc = 0;
   let fullAcc = 0;
   leaves.forEach((leaf, i) => {
-    leafStart.set(leaf.id, liveAcc);
-    leafFullStart.set(leaf.id, fullAcc);
+    leafStart[i] = liveAcc;
+    leafFullStart[i] = fullAcc;
     leafIndex.set(leaf.id, i);
     liveAcc += leaf.summary.liveLen;
     fullAcc += leaf.summary.fullLen;
@@ -340,11 +344,17 @@ const blockAt = (root: Node, offset: number): PositionId | null => {
 };
 
 // LIVE offset for a live id; collapse-point (live count before it) for a dead id.
-// O(1) id-index lookup + O(leaf) in-leaf scan. null for unknown ids.
-const offsetOf = (idIndex: IdMap<Leaf>, leafStart: ReadonlyMap<ChunkId, number>, id: PositionId): number | null => {
+// O(1) id-index lookup + O(1) leafIndex bridge + O(leaf) in-leaf scan. null for
+// unknown ids.
+const offsetOf = (
+  idIndex: IdMap<Leaf>,
+  leafIndex: ReadonlyMap<ChunkId, number>,
+  leafStart: readonly number[],
+  id: PositionId,
+): number | null => {
   const leaf = idIndex.get(idKey(id));
   if (!leaf) return null;
-  const base = leafStart.get(leaf.id) ?? 0;
+  const base = leafStart[leafIndex.get(leaf.id)!] ?? 0;
   let acc = 0;
   for (const r of leafRuns(leaf)) {
     const here = runContains(r, id);
@@ -602,9 +612,9 @@ const tryFastSplice = (
   }
   if (replacements.size === 0) return built; // genuine no-op (e.g. re-deleting a tombstone) — share everything
 
-  const loOffset = leafFullStart.get((prevLeaf ?? target).id)!;
+  const loOffset = leafFullStart[leafIndex.get((prevLeaf ?? target).id)!]!;
   const hiLeaf = nextLeaf ?? target;
-  const hiOffset = leafFullStart.get(hiLeaf.id)! + hiLeaf.summary.fullLen;
+  const hiOffset = leafFullStart[leafIndex.get(hiLeaf.id)!]! + hiLeaf.summary.fullLen;
   const newRootNodes = rebuildAndSplit(root, 0, loOffset, hiOffset, replacements);
   const newRoot: Node = newRootNodes.length === 1
     ? newRootNodes[0]!
@@ -757,7 +767,7 @@ const tryFastRangeDelete = (
   let loOffset = Infinity;
   let hiOffset = -Infinity;
   const noteBounds = (leaf: Leaf): void => {
-    const start = leafFullStart.get(leaf.id)!;
+    const start = leafFullStart[leafIndex.get(leaf.id)!]!;
     loOffset = Math.min(loOffset, start);
     hiOffset = Math.max(hiOffset, start + leaf.summary.fullLen);
   };
@@ -814,7 +824,7 @@ const tryFastRangeDelete = (
 // subtree, including its immediate seam neighbors, is shared by reference,
 // untouched — the locality guarantee), and reindex.
 const replaceRunInTree = (built: Built, id: PositionId, newRun: Run): Built => {
-  const { root, idIndex, leafFullStart, nextCounter } = built;
+  const { root, idIndex, leafIndex, leafFullStart, nextCounter } = built;
   const leaf = idIndex.get(idKey(id));
   if (!leaf) throw new Error(`replaceRun: no run found with id ${id.agent}:${id.counter}`);
 
@@ -845,7 +855,7 @@ const replaceRunInTree = (built: Built, id: PositionId, newRun: Run): Built => {
   const newLeaf: Leaf = Object.freeze({ kind: "leaf", id: leaf.id, version: leaf.version + 1, runs: frozenRuns, summary: foldRuns(newRuns) });
   const replacements = new Map<ChunkId, readonly Leaf[]>([[leaf.id, [newLeaf]]]);
 
-  const loOffset = leafFullStart.get(leaf.id)!;
+  const loOffset = leafFullStart[leafIndex.get(leaf.id)!]!;
   const hiOffset = loOffset + leaf.summary.fullLen; // newRun occupies the same 1 full position — leaf width is unchanged
   const newRootNodes = rebuildAndSplit(root, 0, loOffset, hiOffset, replacements);
   const newRoot: Node = newRootNodes.length === 1
@@ -858,7 +868,7 @@ const replaceRunInTree = (built: Built, id: PositionId, newRun: Run): Built => {
 // ── Factory ──────────────────────────────────────────────────────────────────
 
 const makeStore = (built: Built): RunStore => {
-  const { root, leaves, idIndex, leafStart, nextCounter } = built;
+  const { root, leaves, idIndex, leafIndex, leafStart, nextCounter } = built;
   const store: RunStore = {
     liveLength: () => root.summary.liveLen,
     fullLength: () => root.summary.fullLen,
@@ -869,7 +879,7 @@ const makeStore = (built: Built): RunStore => {
       for (const leaf of leaves) yield* leafRuns(leaf);
     },
     positionIdAt: (o) => positionIdAt(root, o),
-    offsetOf: (id) => offsetOf(idIndex, leafStart, id),
+    offsetOf: (id) => offsetOf(idIndex, leafIndex, leafStart, id),
     isDeleted: (id) => isDeleted(idIndex, id),
     blockAt: (o) => blockAt(root, o),
     applySplice: (deleteIds, after, content) => {
