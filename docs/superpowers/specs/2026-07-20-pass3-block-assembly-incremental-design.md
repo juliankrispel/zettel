@@ -45,12 +45,32 @@ keystroke, the sequence is byte-identical to last time and exactly one block's i
 
 ### Structural-change detection (in pass 2, where dirty chunks are already rebuilt)
 
-Add a cheap **shape signature** to each `CacheEntry`: `{ leadingEmpty: boolean; pieceKeys: string[] }`
-(the ordered `blockKey` of each piece marker + whether `leading` is empty). In pass 2, when a chunk is
-dirty, compare its new shape to the **old** cached entry's shape (captured before overwrite). Set
-`structureDirty = true` if any dirty chunk's shape changed, OR the chunk-id set changed vs last pass
-(new/removed chunk id — a leaf split/merge). Text edits never change the shape → `structureDirty` stays
-false.
+**The shape signature is DERIVED from `segmentChunkItems`, not paralleled.** `segmentChunkItems` splits
+the block sequence on **exactly one thing** — `item.kind === "marker"` (islands and inline-objects are
+emitted as `kind:"inline"`, i.e. inline *content*, never boundaries). So define, co-located with
+`segmentChunkItems`, a pure function of ITS output:
+
+```ts
+const chunkShape = (s: ChunkSegments): ChunkShape =>
+  ({ leadingEmpty: s.leading.length === 0, pieceKeys: s.pieces.map((p) => blockKey(p.block.id)) });
+```
+
+with a pinned comment: *this must enumerate every determinant of the block-sequence boundaries that
+`segmentChunkItems` produces — today that is exactly the piece markers (`kind:"marker"`) plus leading
+emptiness; if a future `SegItem` kind ever creates a sequence entry, its identity MUST be added here or
+inserting one mid-block would keep the shape identical, take the fast path, and produce a wrong
+sequence.* Store `chunkShape(segments)` on each `CacheEntry`. In pass 2, when a chunk is dirty, compare
+its new shape to the **old** cached entry's shape (captured before overwrite). Set `structureDirty` if
+any dirty chunk's shape changed, OR the chunk-id set changed vs last pass (leaf split/merge — see below).
+Text edits (and `turnInto`, which changes a marker's attrs but not its id — see the regression) never
+change the shape → `structureDirty` stays false.
+
+**Chunk-id-set change detection is an O(chunks) set-diff against last pass's `cache` keys** — NOT a store
+delta today. A leaf split/merge changes chunk ids while leaving the block sequence identical, so a dirty
+chunk with a brand-new id (or a vanished old id) would leave `blocksOfChunk`/`provenanceOfBlock`
+referencing stale chunk ids on the fast path; the set-diff routes those to the fallback, which rebuilds
+the maps. This O(chunks) check is acceptable for now (pass 1 is already O(chunks)); **flagged to be
+replaced by the store's `changedSince`/Piece D in the pass-1 cascade step**, not fossilized here.
 
 ### Fast path (`!structureDirty`) — O(dirty blocks)
 
@@ -59,9 +79,15 @@ The sequence + all four maps are still valid.
 2. `assembled = assembledCache.slice()` — one O(blocks) **reference-array copy** (raw pointer copy, the
    single non-sublinear residual; ~µs even at 1M, and truly-incremental persistent-vector patching isn't
    worth its complexity — noted honestly, not hidden).
-3. For each dirty block key: rebuild its inline from `provenanceOfBlock` (re-fetch each part from the
-   current `cache`, concat, `mergeInline`), make ONE new `AssembledBlock`, write it at
-   `blockIndexByKey[key]` in `assembled`, update `blockCache`. O(dirty blocks × their chunk-span).
+3. For each dirty block key: rebuild the **whole `AssembledBlock` from current chunk data** —
+   `{ id, blockType, parent }` re-read from the block's starting **piece's current `RawBlock`** (in the
+   freshly-rebuilt segments of its starting chunk), and `inline` from `provenanceOfBlock` (re-fetch each
+   part from the current `cache`, concat, `mergeInline`). **Never copy `blockType`/`parent`/attrs from
+   the stale cached `AssembledBlock`** — `turnInto` (paragraph→heading) is an in-place attr change that
+   leaves `pieceKeys`/`leadingEmpty` unchanged, so it correctly takes the fast path; if the rebuild
+   copied type/attrs from the cached block it would render the OLD type and only the differential would
+   catch it (see the regression). Write the new block at `blockIndexByKey[key]` in `assembled`; update
+   `blockCache`. O(dirty blocks × their chunk-span).
 4. Clean blocks are the **same `AssembledBlock` objects** as last pass (reference-identical) — the
    invariant pass 4 will exploit.
 
@@ -76,13 +102,22 @@ Caches empty ⇒ treat as `structureDirty` ⇒ fallback builds everything. (Same
 
 ## Correctness invariants (pin in comments)
 
+- **Chunk-locality of `AssembledBlock`.** An `AssembledBlock` may contain ONLY data derivable from its
+  own provenance chunks — id, blockType, and the **raw `parent` ref** (as read from its marker's
+  segments), plus inline. It must NEVER carry a corrected/cross-chunk-derived datum; **parent CORRECTION
+  stays entirely in pass 4**. This is what makes "all provenance chunks clean ⇒ block clean ⇒ reuse by
+  reference" sound; if any cross-chunk-derived value leaked into the cached block, reference stability
+  would be silently wrong (a sibling's change could invalidate this block without dirtying its chunks).
 - **A clean block's `AssembledBlock` is reference-stable across a fast-path keystroke.** Its
-  `provenance` chunks were all clean (else it'd be in `dirtyBlockKeys`), so its inline is unchanged.
+  `provenance` chunks were all clean (else it'd be in `dirtyBlockKeys`), so — given chunk-locality —
+  every field is unchanged.
 - **`assembled` is byte-identical to the current full-walk output** every keystroke — the differential
   harness proves this (it compares incremental `projector()` to pure `project()`).
 - **The fallback is the sound oracle**: whenever the fast path's preconditions can't be proven
   (structure changed, chunk set changed, cold start), fall back — correctness first, exactly the forest
   valve's discipline.
+- **Cached `AssembledBlock`s are `Object.freeze`d** (see gates) so pass 4's imminent reference-sharing
+  can never silently mutate a shared block.
 
 ## Files
 - **Modify** `packages/projection/src/projector.ts`: pass-2 shape-signature capture + `structureDirty`;
@@ -97,6 +132,12 @@ Caches empty ⇒ treat as `structureDirty` ⇒ fallback builds everything. (Same
 2. **Targeted regressions (the M2 lesson — the corpus missed the cycle-break; name the hard cases):**
    - **Text edit inside a block that spans multiple chunks** — fast path must rebuild inline from ALL
      the block's provenance chunks (not just the dirty one), via `mergeInline` across the chunk seam.
+   - **`turnInto` on a marker (attr change in place — paragraph→heading) — the FAST-PATH marker case.**
+     `pieceKeys`/`leadingEmpty` are unchanged, so assert `structureDirty === false` (fast path taken)
+     AND the rebuilt block's `blockType`/attrs/parent are **current** (heading), not the stale cached
+     type — proving the rebuild reads current chunk data, not the cached block. (Every OTHER marker case
+     below hits the fallback; this is the one that stays on the fast path and would silently render stale
+     without step-3's "read current `RawBlock`".)
    - **Marker inserted mid-block** — shape changes ⇒ structural fallback ⇒ the block splits in two.
    - **Marker deleted** — the two blocks merge; fallback.
    - **`leading` flips empty↔non-empty** (edit at a chunk's very start around a marker) — shape change ⇒
@@ -104,10 +145,16 @@ Caches empty ⇒ treat as `structureDirty` ⇒ fallback builds everything. (Same
    - **Store leaf split** (a chunk id changes / one chunk becomes two with identical markers) — chunk-set
      change ⇒ fallback rebuilds the maps; block sequence unchanged.
    - **Doc becomes empty / single IMPLICIT block** — the empty-projection path still forced-dirty.
-   - **Clean-block reference stability** — assert a clean block's `AssembledBlock` (or at least its
-     inline) is `===` across a fast-path keystroke, proving reuse actually happens (a bench of
-     `blockRecomputes()` staying ≤ dirty count, not O(blocks)).
-3. Full suite + typecheck green.
+   - **Clean-block reference stability** — assert a clean block's `AssembledBlock` is `===` across a
+     fast-path keystroke, proving reuse actually happens (`blockRecomputes()` ≤ dirty count, not
+     O(blocks)).
+3. **Non-vacuity proof for the valve (the forest-valve discipline / the broken-HAMT lesson):** a
+   throwaway diagnostic that temporarily FORCES the fast path on a structural edit (bypasses
+   `structureDirty`) MUST make the differential go RED — proving the gate reads through the cache it
+   guards, not around it. Restore after. Every gate must read through the structure it claims to check.
+4. **`Object.freeze` the cached `AssembledBlock`s** (at least under dev/test) so a later mutation of a
+   shared block throws at the mutation site, not as a distant differential divergence.
+5. Full suite + typecheck green.
 
 ## Sequence
 1. Pass-2 shape signature + `structureDirty` detection (no behavior change yet; fallback always taken).
