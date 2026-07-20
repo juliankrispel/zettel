@@ -261,34 +261,54 @@ external log, or O(log n) queries die):**
 - Each `Run` gains `livenessId?: PositionId` — the id of the highest delete/revive op that set this
   span's liveness (absent ⇒ never explicitly touched ⇒ lowest priority). `recompress` merges spans only
   when `livenessId` matches too (alongside `deleted`/`attrs`/contiguity).
-- **Delete and revive both carry a liveness op-id** (symmetric — pin (a) requires both race directions).
-  A position's liveness = the action (`delete`→dead / `revive`→live) of the **`pidCompare`-max** op that
-  has targeted it. `applySplice` overrides a span's `deleted`+`livenessId` only when the incoming op-id
-  wins `pidCompare`. This threads a liveness op-id through delete construction (a real ripple: `spliceAt`
-  and delete call-sites gain an id source, from the acting agent's allocator, like mark counter-ops).
+- **Delete and revive both carry a liveness op-id, REQUIRED at construction** (symmetric — pin (a) needs
+  both race directions). A position's liveness = the action (`delete`→dead / `revive`→live) of the
+  **`pidCompare`-max** op that has targeted it. `applySplice` overrides a span's `deleted`+`livenessId`
+  only when the incoming op-id wins `pidCompare`. The id is threaded through delete construction from the
+  acting agent's allocator (like mark counter-ops). **Required, not optional:** optional would re-ship this
+  very bug class — `delete → undo → delete` where the second (id-less) delete loses to the revive
+  permanently, making undone content undeletable in ordinary solo editing. Requiredness also makes the
+  ripple *safe*: the compiler enumerates every delete-constructing call site, so no legacy path survives
+  silently, and it closes the model's last anonymous op (attributed deletes also feed the future
+  agent-withdrawal story).
+  - **Required-on-ops ≠ rewrite-old-state:** a legacy deleted run with **no** `livenessId` compares as
+    **−∞** — any id-carrying op overrides it. We do not retrofit existing tombstones; only new delete/
+    revive *construction* must carry an id.
 - Revive is carried as an extension of `Splice` (`reviveIds?: PositionId[]` + the op's `livenessId`),
   reusing the `applySplice` path — not a new op type. A pure revive is `{op:"splice", deleteIds:[],
   reviveIds:[…], livenessId}`.
 
 **How each pin is satisfied:**
 - **(a) resolution rule:** `pidCompare` LWW over delete/revive ids per position; **both race directions**
-  (delete-newer→dead, revive-newer→live) as characterization tests.
+  (delete-newer→dead, revive-newer→live) as characterization tests. **Plus the cross-agent edge:**
+  `pidCompare` is agent-first, so a *causally-later cross-agent* delete does **not** automatically win
+  over a lower-agent revive — same-agent chains stay exact via `max+1` seeding, but a causally-later
+  cross-agent delete case is a required characterization test (documenting, not fixing, the asymmetry).
+  **Pre-committed escalation:** if R3's survey shows this edge actually biting, the liveness-op family
+  switches to **counter-first compare with Lamport-seeded counters** — a comparator-local change for the
+  liveness ops only, NOT a `pidCompare` rewrite.
 - **(b) re-measure delivery:** re-run Task 1's delivery-order survey with revive ops in the generator —
-  the Bucket-2 classification was measured on a corpus without them, and Task 4 builds on it.
+  the Bucket-2 classification was measured on a corpus without them, and Task 4 builds on it. The survey
+  must include a **same-agent `delete→revive→delete` chain AND a causally-later-cross-agent-delete chain**
+  (the edge from pin (a)).
 - **(c) store integration:** revive flows through `liveLength`/`epoch`/`changedChunks` (a revived span
   changes its chunk). Non-vacuity RED: suppress revive's leaf-touch reporting → the projection
   differential must fail.
 - **(d) no-growth + id-uniqueness:** `delete→undo→redo` cycles keep `positionCount` constant (revive
   flips liveness, never inserts); the **id-uniqueness invariant** (no `PositionId` appears twice in the
-  sequence) is asserted corpus-wide — this is the gate that catches the original bug.
+  sequence, live or dead) is **the gate that should have existed since M0** — assert it **corpus-wide**
+  (add it to the existing differential/convergence harness, not only the new revive tests).
 - **(e) payoff:** bolded-then-deleted-then-undone text comes back with its marks covering it
   bit-for-bit (revive restores the exact ids the marks anchor to — impossible with re-insert).
 
 **Scope:** three tasks inserted before the current Task 6 — **R1** liveness register + revive op
-(runs/ops/spliceRuns + store integration, pins a/c/d), **R2** `invertSplice` emits revive for the delete
-case (pins d/e; updates Task 5's dup-regression to assert NO duplication; solo-exactness still holds),
-**R3** re-run the delivery survey with revive + reclassify (pin b). ADR 012 records the register + the
-symmetric-LWW rule.
+(runs/ops/spliceRuns + store integration + the corpus-wide id-uniqueness invariant, pins a/c/d), **R2**
+`invertSplice` emits revive for the delete case (pins d/e; updates Task 5's dup-regression to assert NO
+duplication; solo-exactness still holds), **R3** re-run the delivery survey with revive (incl. the
+same-agent and cross-agent chains) + reclassify (pin b). ADR 012 records the register + the symmetric-LWW
+rule + the pre-committed counter-first-Lamport escalation. **Task 8** discloses span-merge fragmentation
+(merge now also requires matching `livenessId`, so tombstone-adjacent spans fragment more) in the memory
+bytes/entry numbers.
 
 ## Sequencing
 
