@@ -695,7 +695,183 @@ git commit -m "test(fuzz): undo/redo op family + delivery survey with undo ops (
 
 ---
 
-## Task 6: Correction-locality family + adoption-flip + turnInto round-trip + mark-expansion (§F)
+## Task 6: Liveness register + revive op (spec Addendum, pins a/c/d)
+
+Deletion becomes non-monotone: per-position liveness is a **convergent LWW register**. Each `Run` carries
+the id of the highest delete/revive op that set its liveness; a later op overrides only if its id wins
+`pidCompare`. This is the widest task in the slice — it changes the `RunStore.applySplice` signature and
+threads a **required** liveness op-id through delete construction (the compiler enumerates every delete site).
+
+**Files:** Modify `packages/model/src/runs.ts`, `ops.ts`, `store.ts`, `array-store.ts`, `sumtree.ts`,
+`doc.ts` (if it re-exports), and every delete call-site the compiler flags; `packages/fuzz/src/conformance.ts`
+(the differential harness op-builder) + a new corpus-wide invariant. Tests: `ops.test.ts`,
+`packages/fuzz/src/differential.test.ts`, `packages/fuzz/src/properties.ts`.
+
+**Interfaces produced (later tasks consume):**
+- `Run` gains `readonly livenessId?: PositionId` (absent ⇒ never contested ⇒ −∞ priority).
+- `Splice` gains `readonly reviveIds?: readonly PositionId[]` and `readonly livenessId?: PositionId`
+  (REQUIRED when `deleteIds` or `reviveIds` is non-empty; absent for pure inserts).
+- `RunStore.applySplice(deleteIds, reviveIds, livenessId, after, content)` — new 5-arg signature.
+- `spliceRuns(runs, deleteIds, reviveIds, livenessId, after, content)`.
+- `revive(doc, ids, livenessId, path?) : Splice` and `spliceAt(...)` gains a required liveness id when deleting.
+- `idUniqueness(doc)` invariant helper (fuzz).
+
+- [ ] **Step 1: Extend the data model.** `runs.ts`: add `readonly livenessId?: PositionId` to `TextRun`,
+  `MarkerRun`, `IslandRun`, `InlineObjectRun`. `ops.ts`: extend `Splice`:
+```ts
+export interface Splice {
+  readonly op: "splice";
+  readonly deleteIds: readonly PositionId[];
+  readonly reviveIds?: readonly PositionId[];
+  readonly livenessId?: PositionId; // REQUIRED iff deleteIds or reviveIds non-empty; the op's LWW identity
+  readonly insert?: { readonly after: InsertRef; readonly content: readonly Run[] };
+  readonly path?: Path;
+}
+```
+
+- [ ] **Step 2: LWW resolution in `spliceRuns`.** Rewrite the atom-liveness step so a delete/revive only
+  wins when its id outranks the atom's current `livenessId` (absent = −∞). Inserted atoms get
+  `livenessId: undefined` (creation is not a liveness assertion, so any later delete kills them). The
+  atom carries `(deleted, livenessId)`; `recompress` merges spans only when BOTH match (plus attrs/kind/
+  contiguity). Core:
+```ts
+import { pidCompare } from "./ids.js";
+// per atom `id` with current (deleted, livenessId):
+const del = new Set(deleteIds.map(key)), rev = new Set(reviveIds.map(key));
+let deleted = r.deleted === true;
+let livenessId = r.livenessId;
+if (del.has(key(id)) || rev.has(key(id))) {
+  // LWW: the op's livenessId must strictly outrank the atom's current one (absent ⇒ always overridden)
+  if (livenessId === undefined || pidCompare(opLivenessId!, livenessId) > 0) {
+    deleted = del.has(key(id)); // delete → dead, revive → live
+    livenessId = opLivenessId;
+  }
+}
+```
+  Assert `opLivenessId` is defined when `del`/`rev` are non-empty (contract). `recompress` carries
+  `livenessId` onto the emitted run and gates merging on it.
+
+- [ ] **Step 3: Signature ripple — `RunStore.applySplice` + both backends + `applyOp`.** `store.ts`:
+  `applySplice(deleteIds, reviveIds, livenessId, after, content)`. `array-store.ts` + `sumtree.ts`: thread
+  `reviveIds`/`livenessId` into `spliceRuns`; **`sumtree`'s liveLen summary and `changedChunks` must treat a
+  revived span as a changed chunk** (a revive that flips `deleted` alters `liveLength` — pin c). `ops.ts`
+  `applyOp` (splice branch): `doc.store.applySplice(op.deleteIds, op.reviveIds ?? [], op.livenessId, after, content)`.
+  `spliceAt(doc, offset, deleteCount, content?, after?, path?, livenessId?)`: **require** `livenessId` when
+  `deleteCount > 0` (throw if missing) so the compiler/tests flag every delete site; add `revive(doc, ids,
+  livenessId, path?)` building `{op:"splice", deleteIds:[], reviveIds: ids, livenessId}`.
+
+- [ ] **Step 4: Update every delete call-site the compiler flags** — `spliceAt(...)` calls with a positive
+  `deleteCount` across `packages/model` and `packages/fuzz` (arbitraries/conformance) must now pass a
+  liveness id (from the acting agent's allocator; in fuzz, from the transaction's agent + a fresh counter).
+  Run `pnpm -s typecheck` and fix until clean — this enumeration is the point of requiredness.
+
+- [ ] **Step 5: Keep the differential harness green + carry `livenessId` through the store.** `conformance.ts`
+  builds ops for the arrayStore-vs-sumTree differential — thread `reviveIds`/`livenessId`. Add revive to the
+  generated op mix so the harness exercises it. `pnpm -s test packages/fuzz/src/differential.test.ts`:
+  arrayStore ≡ sumTree bit-identical WITH revive ops and `livenessId` on runs.
+
+- [ ] **Step 6: Convergence characterization tests (pin a) — BOTH race directions + cross-agent edge.**
+  In `ops.test.ts` (or a new `liveness-register.test.ts`):
+  - **delete-newer-than-revive → dead:** position p; revive(p, id r) then delete(p, id d) with `d > r`
+    (same agent, higher counter) → p dead, and the reverse application order converges to the same.
+  - **revive-newer-than-delete → live:** delete(p, id d) then revive(p, id r) with `r > d` → p live, both orders.
+  - **cross-agent edge (characterization, documents the asymmetry):** agent "a" revives p (id a:100),
+    agent "z" deletes p CAUSALLY LATER (id z:50). Because `pidCompare` is agent-first, `z:50 > a:100`
+    (agent "z" > "a"), so the causally-later delete DOES win here — but construct the mirror where the
+    causally-later delete has the LOWER agent (agent "a" deletes later at a:200, "z" revived at z:10 —
+    then a:200 < z:10 by agent-first, so the causally-later delete LOSES). Assert the actual (LWW, not
+    causal) outcome in both, with a comment that this is the documented v1 asymmetry and the Task 10 ADR
+    records the counter-first-Lamport escalation.
+
+- [ ] **Step 7: Corpus-wide id-uniqueness invariant (pin d) — the gate that should have existed since M0.**
+  Add `idUniqueness(doc)` to `packages/fuzz/src/properties.ts`: walk the full atom space; assert no
+  `PositionId` appears more than once (live or dead). Wire it into the EXISTING convergence/differential
+  property runners (not just revive tests) so every reachable doc in the corpus is checked. It passes today;
+  it will catch any future id-duplication (it is exactly what would have caught the original delete-undo bug).
+
+- [ ] **Step 8: No-growth property (pin d).** A test: for a random doc, `delete(range)` then `revive(sameIds)`
+  keeps `positionCount` and `fullLength` constant vs the post-delete/pre-delete states appropriately (revive
+  restores live count, never grows full length; no new ids).
+
+- [ ] **Step 9: Store-incremental non-vacuity (pin c).** A throwaway: make `sumtree`'s `changedChunks` OMIT a
+  chunk whose only change was a revive; confirm the projection differential (`packages/fuzz/src/projection-differential.test.ts`)
+  goes RED (a revived-but-unreported chunk → stale projection). Restore; record the RED. Do NOT commit the broken version.
+
+- [ ] **Step 10: Verify + commit.** `pnpm -s typecheck && pnpm -s test` green.
+```bash
+git add -A && git commit -m "feat(model): liveness as a convergent LWW register — revive op, required delete op-ids, id-uniqueness invariant"
+```
+
+---
+
+## Task 7: `invertSplice` emits revive for the delete case (spec Addendum, pins d/e)
+
+**Files:** Modify `packages/model/src/transaction.ts` (`invertSplice`); Modify
+`packages/fuzz/src/delivery-order.test.ts` (flip Task 5's dup-regression to assert NO duplication); Tests in
+`packages/model/src/transaction.test.ts` + `packages/model/src/history.test.ts`.
+
+- [ ] **Step 1: RED-first — the pure-local dup regression, now expecting NO duplication.** Add to
+  `transaction.test.ts`: type `"ajvea"`, delete `"vea"` (with a livenessId), undo, then insert `"X"` at the
+  revived `v` → assert `materialize` is `"ajvXea"` (single X) AND `idUniqueness` holds (no duplicate ids).
+  Run it: with the current re-insert `invertSplice` it FAILS (`"ajvXeaX"`). Record the RED.
+
+- [ ] **Step 2: Rewrite `invertSplice`'s delete-inverse to REVIVE, not re-insert.** For the deleted ids of a
+  splice, the inverse is now `{ op:"splice", deleteIds:[], reviveIds: <the deleted ids>, livenessId: <fresh
+  from alloc> }` — NO content re-insertion. The inverse of the splice's INSERT stays a delete of the inserted
+  ids (with a fresh livenessId). Both halves draw from the SAME allocator passed to `invert` (the Task-3/4
+  shared-allocator invariant). `sliceOnePosition`/content-gathering for the delete case is removed.
+
+- [ ] **Step 3: GREEN + flip the fuzz regression.** Step 1 test passes (single X, ids unique). In
+  `delivery-order.test.ts`, update Task 5's `undo-id-reuse-duplication` regression: the revive-based undo no
+  longer duplicates, so it should now assert `deliveryOrderFree` returns null (or the dup no longer occurs)
+  for that shape. Keep it as a pinning regression of the FIX.
+
+- [ ] **Step 4: Payoff regression (pin e) — marks survive delete→undo.** `history.test.ts`: bold `"bc"` in
+  `"abcd"`, delete `"bc"`, undo → the revived `"bc"` is bold again, `attributesAt` bit-identical to
+  pre-delete over those offsets (revive restores the exact ids the bold anchors to — impossible under
+  re-insert). Deep-equal the projected tree to pre-delete.
+
+- [ ] **Step 5: Group + solo exactness still hold.** Re-run `packages/model` — the solo/group undo exactness
+  gates (projection equality) from Tasks 3/4 stay green with revive-based delete-undo.
+
+- [ ] **Step 6: Verify + commit.** `pnpm -s typecheck && pnpm -s test` green.
+```bash
+git add -A && git commit -m "fix(model): undo of a delete REVIVES in place (no id-reusing re-insert) — marks + ids restored exactly"
+```
+
+---
+
+## Task 8: Re-run the delivery survey with revive ops (spec Addendum, pin b)
+
+**Files:** Modify `packages/fuzz/src/arbitraries.ts` (add revive/liveness chains to the undo family) +
+`packages/fuzz/src/delivery-order.test.ts` (survey includes them); possibly `docs/war-stories.md`.
+
+- [ ] **Step 1: Add the required chains to the survey corpus.** Extend the undo op family so the delivery
+  survey includes: (a) a **same-agent `delete→revive→delete`** chain; (b) a **causally-later cross-agent
+  delete** chain (agent A deletes, agent B revives, agent A deletes again — across agents). Build the
+  revive ops via the real `invert`/`History` path (as Task 5 did for undo txns).
+
+- [ ] **Step 2: Re-run the survey FOREGROUND, record verbatim, RECLASSIFY.** `pnpm -s test
+  packages/fuzz/src/delivery-order.test.ts`. Compare the divergence classes now that revive is in the corpus
+  vs Task 1's Bucket-2. Record whether the cross-agent edge (pin a) actually BITES (produces a raw-vs-rebase
+  or raw-vs-raw divergence beyond coincident-anchor). 
+
+- [ ] **Step 3: Route the outcome.** If revive-family divergences are ONLY coincident-anchor (as before),
+  the outcome-2 reconciliation stands — note it. If the **cross-agent edge bites**, this triggers the
+  pre-committed escalation: record the counterexample as a regression + a `war-stories.md` entry, and flag
+  in the report that Task 10's ADR 012 must document the **counter-first Lamport-seeded** comparator switch
+  for the liveness-op family (comparator-local; do NOT implement the switch in this slice unless the edge is
+  shown to break convergence outright — capture-not-fix, time-boxed, exactly like Task 1).
+
+- [ ] **Step 4: Commit.**
+```bash
+git add packages/fuzz/src/arbitraries.ts packages/fuzz/src/delivery-order.test.ts docs/war-stories.md
+git commit -m "test(fuzz): delivery survey with revive ops — reclassify order-freeness, cross-agent edge captured"
+```
+
+---
+
+## Task 9: Correction-locality family + adoption-flip + turnInto round-trip + mark-expansion (§F)
 
 **Files:**
 - Modify: `packages/fuzz/src/properties.ts` (`correctionLocality`) + wire into a differential test
@@ -747,7 +923,7 @@ git commit -m "test: correction-locality family + adoption-flip + turnInto-undo 
 
 ---
 
-## Task 7: ADRs — barrier deferral + delivery outcome (012), anchor exactness (013)
+## Task 10: ADRs — barrier deferral + delivery outcome (012), anchor exactness (013)
 
 **Files:**
 - Create: `docs/decisions/012-undo-barriers-and-delivery-order.md`
@@ -764,6 +940,13 @@ git commit -m "test: correction-locality family + adoption-flip + turnInto-undo 
   same-key mark with a **higher** agent id **survives** the undo, a **lower** one is **masked**. This
   replaces the now-known-false "undo outranks peers" wording with the precise asymmetric rule, and cites the
   **both-direction characterization regressions** (Task 3) that pin it.
+  (d) **The liveness register (spec Addendum):** deletion is non-monotone; per-position liveness is a
+  convergent LWW register keyed on a **required** delete/revive op-id; undo of a delete **revives in place**
+  (no id-reusing re-insert). Record the symmetric-LWW rule, the cross-agent asymmetry (agent-first
+  `pidCompare`, same-agent chains exact via `max+1` seeding), and the **pre-committed escalation**: if Task
+  8's survey shows the cross-agent edge biting, the liveness-op family switches to **counter-first compare
+  with Lamport-seeded counters** (comparator-local, not a `pidCompare` rewrite). Cite the id-uniqueness
+  invariant (Task 6) as the gate that closes the original delete-undo duplication bug.
 
 - [ ] **Step 2: ADR 013 (paper only).** Reserve `resolveAnchor → { position: number; exact: boolean }`,
   `exact` always `true` today; no implementation. Rationale: archival epochs land later without
@@ -778,7 +961,7 @@ git commit -m "docs(adr): 012 undo barriers + delivery-order outcome; 013 anchor
 
 ---
 
-## Task 8: Verdict
+## Task 11: Verdict
 
 **Files:** Create `docs/undo-slice-verdict.md` (template: `docs/m2-projection-verdict.md` — honest-miss
 framing, precise cause attribution, real numbers).
@@ -786,20 +969,30 @@ framing, precise cause attribution, real numbers).
 - [ ] **Step 1: Measure History bytes/entry (§C).** Write a throwaway bench: build a doc, commit N edits,
   measure retained heap delta per entry (`process.memoryUsage().heapUsed` before/after, GC-forced if
   `--expose-gc`; else report node count of retained `base` snapshots as a proxy). Record the real number.
+- [ ] **Step 1b: Disclose span-merge fragmentation (spec Addendum, rider 3).** `recompress` now also gates
+  merging on matching `livenessId`, so tombstone-adjacent spans fragment more than before. Measure and report
+  the fragmentation effect in the bytes/entry numbers (e.g. run count / chunk count before vs after a
+  delete→undo cycle), so the memory figure is honest about the register's cost.
 - [ ] **Step 2: Write the verdict.** Cover: the delivery-order classification + which reconciliation outcome
-  it selected (the headline result); solo/group undo exactness (projection gate); barrier semantics; the
-  measured bytes/entry; the mark-LWW v1 caveat (accurate wording); what's deferred (island/path undo →
-  island-undo slice; selective undo of a non-tail unit → whenever a consumer needs it). Name every miss
-  with a number and a cause.
+  it selected (the headline result), **including the revive re-run (Task 8) and whether the cross-agent edge
+  bit**; solo/group undo exactness (projection gate); the **liveness register** (revive-in-place fixing the
+  delete-undo duplication, the id-uniqueness invariant, the symmetric-LWW rule + Lamport escalation);
+  barrier semantics; the measured bytes/entry **and the fragmentation disclosure**; the mark-LWW v1 caveat
+  (accurate wording); the **app-level invariant** that undo's `counterStart` must exceed user mark counters;
+  what's deferred (island/path undo → island-undo slice; selective undo of a non-tail unit → whenever a
+  consumer needs it; the Lamport comparator switch if the edge bit). Name every miss with a number and a cause.
 - [ ] **Step 3: Commit.** `git add docs/undo-slice-verdict.md && git commit -m "docs: undo-slice verdict — delivery-order result, undo exactness, bytes/entry, deferrals"`
 
 ---
 
 ## Self-Review notes
 
-- **Spec coverage:** §A Task 2; §B Task 3; §C/§D/§E Task 4; §F Tasks 5+6; §G Task 1 (first, gating Task 4);
-  §H Task 7. Correctness-invariant spine (spec) → Task 3 (solo), Task 4 (group/redo/barrier/no-resurrection),
-  Task 6 (locality/adoption/expansion), Task 1+5 (delivery). Verdict Task 8 (bytes/entry, deferrals).
+- **Spec coverage:** §A Task 2; §B Task 3; §C/§D/§E Task 4; §F Tasks 5+9; §G Task 1 (first, gating Task 4);
+  §H Task 10. **Addendum (revive/liveness register)** → Task 6 (register + revive op + id-uniqueness), Task 7
+  (invert emits revive; marks/ids restored), Task 8 (delivery re-run with revive). Correctness-invariant
+  spine (spec) → Task 3 (solo), Task 4 (group/redo/barrier/no-resurrection), Task 9 (locality/adoption/
+  expansion), Task 1+5+8 (delivery), Task 6+7 (id-uniqueness/no-growth/revive-exactness). Verdict Task 11
+  (bytes/entry + fragmentation, deferrals).
 - **Placeholder scan:** the reconciliation `reconcile` body is *deliberately* branch-selected by Task 1's
   measured outcome — the plan spells out all three branches and the selection rule; not a placeholder.
 - **Type consistency:** `Inverted` union (Task 2) consumed by `invert` (Task 3) and `commit`/`undo`/`redo`
