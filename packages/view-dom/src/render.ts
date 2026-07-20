@@ -1,7 +1,10 @@
 import type { Doc, PositionId } from "@zettel/model";
 import type { ProjTree, BlockNode } from "@zettel/projection";
 
-export interface OffsetMap { blocks: Map<HTMLElement, { markerId: PositionId; inlines: { node: Node; len: number }[] }> }
+// Named so reconcile.ts's NodeMap (BlockNode -> { el, entry }) can reference the exact same
+// per-block entry shape without duplicating it structurally.
+export interface OffsetMapEntry { markerId: PositionId; inlines: { node: Node; len: number }[] }
+export interface OffsetMap { blocks: Map<HTMLElement, OffsetMapEntry> }
 
 const TAGS: Record<string, string> = { paragraph: "p", heading: "h1", "list-item": "li", blockquote: "blockquote", list: "ul" };
 export const blockTag = (blockType: string): string => TAGS[blockType] ?? "p";
