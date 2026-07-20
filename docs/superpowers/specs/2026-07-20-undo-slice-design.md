@@ -242,6 +242,54 @@ current `number`-returning signature. **No implementation this slice** — the A
   outcome (ADR or, on failure, a `war-stories.md` entry).
 - `docs/decisions/013-anchor-resolve-exactness.md` *(new)* — paper-only `{position, exact}` reservation.
 
+## Addendum (2026-07-20, mid-execution) — Revive-in-place: liveness becomes a convergent register
+
+**Why:** Task 5's fuzz surfaced a Critical correctness bug. `invertSplice` undoes a delete by
+**re-inserting** the deleted content **reusing its original position ids**. Because tombstones retain
+those ids forever (ADR 006), the resurrected content collides with its own tombstone — one `PositionId`
+now appears twice — and `spliceRuns` (which anchors inserts after *every* atom matching an id) then
+double-applies anything anchored there. Confirmed in **pure local use**: type `"ajvea"`, delete `"vea"`,
+undo, insert `"X"` at the revived `v` → `"ajvXeaX"` (the `X` duplicated). `materialize`/`project` show
+the correct *reading*, so every prior gate missed it — the corruption is in the **id-space**.
+
+**Decision (ADR 006-consistent): undo restores identity, not a lookalike.** Undo of a delete does NOT
+re-insert; it **revives the tombstones in place**. This makes deletion **non-monotone**, so per-position
+liveness becomes a **convergent LWW register**.
+
+**Mechanism (forced by the sumtree's perf model — liveness must stay materialized on the run, not in an
+external log, or O(log n) queries die):**
+- Each `Run` gains `livenessId?: PositionId` — the id of the highest delete/revive op that set this
+  span's liveness (absent ⇒ never explicitly touched ⇒ lowest priority). `recompress` merges spans only
+  when `livenessId` matches too (alongside `deleted`/`attrs`/contiguity).
+- **Delete and revive both carry a liveness op-id** (symmetric — pin (a) requires both race directions).
+  A position's liveness = the action (`delete`→dead / `revive`→live) of the **`pidCompare`-max** op that
+  has targeted it. `applySplice` overrides a span's `deleted`+`livenessId` only when the incoming op-id
+  wins `pidCompare`. This threads a liveness op-id through delete construction (a real ripple: `spliceAt`
+  and delete call-sites gain an id source, from the acting agent's allocator, like mark counter-ops).
+- Revive is carried as an extension of `Splice` (`reviveIds?: PositionId[]` + the op's `livenessId`),
+  reusing the `applySplice` path — not a new op type. A pure revive is `{op:"splice", deleteIds:[],
+  reviveIds:[…], livenessId}`.
+
+**How each pin is satisfied:**
+- **(a) resolution rule:** `pidCompare` LWW over delete/revive ids per position; **both race directions**
+  (delete-newer→dead, revive-newer→live) as characterization tests.
+- **(b) re-measure delivery:** re-run Task 1's delivery-order survey with revive ops in the generator —
+  the Bucket-2 classification was measured on a corpus without them, and Task 4 builds on it.
+- **(c) store integration:** revive flows through `liveLength`/`epoch`/`changedChunks` (a revived span
+  changes its chunk). Non-vacuity RED: suppress revive's leaf-touch reporting → the projection
+  differential must fail.
+- **(d) no-growth + id-uniqueness:** `delete→undo→redo` cycles keep `positionCount` constant (revive
+  flips liveness, never inserts); the **id-uniqueness invariant** (no `PositionId` appears twice in the
+  sequence) is asserted corpus-wide — this is the gate that catches the original bug.
+- **(e) payoff:** bolded-then-deleted-then-undone text comes back with its marks covering it
+  bit-for-bit (revive restores the exact ids the marks anchor to — impossible with re-insert).
+
+**Scope:** three tasks inserted before the current Task 6 — **R1** liveness register + revive op
+(runs/ops/spliceRuns + store integration, pins a/c/d), **R2** `invertSplice` emits revive for the delete
+case (pins d/e; updates Task 5's dup-regression to assert NO duplication; solo-exactness still holds),
+**R3** re-run the delivery survey with revive + reclassify (pin b). ADR 012 records the register + the
+symmetric-LWW rule.
+
 ## Sequencing
 
 1. **§G delivery-order experiment first** — its measured outcome selects §C's reconciliation strategy.
