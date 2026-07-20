@@ -380,3 +380,181 @@ test("orphaned-parent: tombstoning a parent marker reparents the orphan per pure
   expect(bAfter).not.toBe(bBefore); // its node was rebuilt
   expect(isRootChild(tree1, B)).toBe(true); // B promoted to root
 });
+
+// ── Route-C — leaf `turnInto` skips the structural rebuild (parentMapChanged) ────
+//
+// The valve's local-patch branch (turnInto/indent/new-block) used to hardcode
+// structureChanged=true → an O(blocks) route-A rebuild for EVERY marker op, even a
+// leaf `turnInto` where NO corrected parent moved. Route-C keys structural-ness on
+// whether the corrected-parent MAP actually changed (`parentMapChanged`): a leaf
+// retype takes route-B's O(dirty+depth) fast path; a retype that reparents a child
+// stays structural. `forestVisits() === totalBlocks` is the structural discriminator
+// (the structural path disables route-B's skip, so it visits EVERY block); a fast
+// path visits < totalBlocks (clean sibling subtrees are visited-then-skipped). Each
+// case also deep-equals pure `project`, the same bit-identity the fuzz differential
+// enforces. RED against the pre-route-C hardcoded-true (which forced full visits).
+
+test("route-C leaf turnInto: no corrected parent moves ⇒ fast path, sibling subtree ===, CURRENT type", () => {
+  const p = projector();
+  const BQ = pid("bq", 0), T = pid("t", 0);
+  const S0 = pid("s", 0), S1 = pid("s", 1), S2 = pid("s", 2);
+  // BQ(blockquote) > T(paragraph) is the target chain; S0(list) > S1(list-item) >
+  // S2(paragraph) is an untouched sibling subtree. 63-char text ⇒ one block per leaf,
+  // so retyping T dirties ONLY T's chunk — the S subtree stays clean and reusable.
+  const runs = mkRuns([
+    { id: BQ, type: "blockquote", tid: pid("bqt", 0), txt: "q".repeat(63) },
+    { id: T, type: "paragraph", tid: pid("tt", 0), txt: "t".repeat(63) },
+    { id: S0, type: "list", tid: pid("s0t", 0), txt: "a".repeat(63) },
+    { id: S1, type: "list-item", tid: pid("s1t", 0), txt: "b".repeat(63) },
+    { id: S2, type: "paragraph", tid: pid("s2t", 0), txt: "c".repeat(63) },
+  ]);
+  let d: Doc = { store: sumTree(runs), markOps: [] };
+  let opN = 0;
+  d = apply(d, tx(meta, indent(d, T, BQ, pid("op", opN++)))); // T under BQ (blockquote contains paragraph)
+  d = apply(d, tx(meta, indent(d, S1, S0, pid("op", opN++)))); // S1 under S0
+  d = apply(d, tx(meta, indent(d, S2, S1, pid("op", opN++)))); // S2 under S1
+  const tree0 = p.project(d); // cold start → structural build populates caches
+  eq(tree0, project(d));
+  const s0Before = findNode(tree0, S0);
+  expect(s0Before).toBeTruthy();
+
+  // paragraph → heading on the childless leaf T. blockquote contains heading too, so
+  // T's corrected parent (BQ) is UNCHANGED ⇒ parentMapChanged=false ⇒ fast path.
+  d = apply(d, tx(meta, turnInto(d, T, "heading", pid("m", 0))));
+  const tree1 = p.project(d);
+  eq(tree1, project(d)); // bit-identical to pure
+  const totalBlocks = runs.length / 2; // 5
+  // Fast path: the clean S subtree is visited-then-skipped, never recursed. A
+  // structural rebuild (the pre-route-C behavior) would visit all 5 blocks.
+  expect(p.forestVisits()).toBeGreaterThan(0);
+  expect(p.forestVisits()).toBeLessThan(totalBlocks); // strictly sub-O(blocks): S1/S2 never visited
+  expect(p.forestVisits()).toBeLessThanOrEqual(1 + 2); // ≤ dirty(T) + depth(BQ>T = 2)
+  expect(findNode(tree1, T)!.blockType).toBe("heading"); // CURRENT type, not stale "paragraph"
+  expect(findNode(tree1, S0)).toBe(s0Before); // untouched sibling subtree root reused BY REFERENCE
+});
+
+test("route-C turnInto on a parent WITH children, containment HOLDS ⇒ fast AND children hang off the retyped node", () => {
+  const p = projector();
+  const P = pid("p", 0), C = pid("c", 0);
+  const S0 = pid("s", 0), S1 = pid("s", 1), S2 = pid("s", 2);
+  // P has a real child C. Both blockquote and list-item contain `paragraph`, so
+  // retyping P blockquote→list-item does NOT flip C's containment: C stays under P.
+  // The leaf case (above) cannot express a stale-children bug; this one can.
+  const runs = mkRuns([
+    { id: P, type: "blockquote", tid: pid("pt", 0), txt: "p".repeat(63) },
+    { id: C, type: "paragraph", tid: pid("ct", 0), txt: "c".repeat(63) },
+    { id: S0, type: "list", tid: pid("s0t", 0), txt: "a".repeat(63) },
+    { id: S1, type: "list-item", tid: pid("s1t", 0), txt: "b".repeat(63) },
+    { id: S2, type: "paragraph", tid: pid("s2t", 0), txt: "d".repeat(63) },
+  ]);
+  let d: Doc = { store: sumTree(runs), markOps: [] };
+  let opN = 0;
+  d = apply(d, tx(meta, indent(d, C, P, pid("op", opN++)))); // C under P (blockquote contains paragraph)
+  d = apply(d, tx(meta, indent(d, S1, S0, pid("op", opN++))));
+  d = apply(d, tx(meta, indent(d, S2, S1, pid("op", opN++))));
+  const tree0 = p.project(d);
+  eq(tree0, project(d));
+  const cBefore = findNode(tree0, C);
+  expect(cBefore).toBeTruthy();
+  expect(isRootChild(tree0, C)).toBe(false); // C nested under P
+
+  d = apply(d, tx(meta, turnInto(d, P, "list-item", pid("m", 0)))); // list-item still contains paragraph
+  const tree1 = p.project(d);
+  eq(tree1, project(d)); // bit-identical to pure (child NOT stranded)
+  const totalBlocks = runs.length / 2; // 5
+  expect(p.forestVisits()).toBeLessThan(totalBlocks); // fast path (S subtree skipped)
+  const pNode = findNode(tree1, P)!;
+  expect(pNode.blockType).toBe("list-item"); // retyped node carries the new type
+  expect(pNode.children.some((ch) => ch.id.agent === C.agent && ch.id.counter === C.counter)).toBe(true); // C still hangs off P
+  expect(isRootChild(tree1, C)).toBe(false);
+  expect(findNode(tree1, C)).toBe(cBefore); // C's clean node reused by reference (only fast path can)
+});
+
+test("route-C turnInto that REPARENTS a child (containment FLIPS) ⇒ structural + correct", () => {
+  const p = projector();
+  const P = pid("p", 0), C = pid("c", 0);
+  const S0 = pid("s", 0), S1 = pid("s", 1), S2 = pid("s", 2);
+  // P(list) contains C(list-item). Retyping P list→paragraph makes C invalidly nested
+  // (paragraph contains nothing) ⇒ C reparents to root ⇒ parentMapChanged=true ⇒
+  // structural. The S subtree stays clean; a structural rebuild visits it anyway.
+  const runs = mkRuns([
+    { id: P, type: "list", tid: pid("pt", 0), txt: "p".repeat(63) },
+    { id: C, type: "list-item", tid: pid("ct", 0), txt: "c".repeat(63) },
+    { id: S0, type: "list", tid: pid("s0t", 0), txt: "a".repeat(63) },
+    { id: S1, type: "list-item", tid: pid("s1t", 0), txt: "b".repeat(63) },
+    { id: S2, type: "paragraph", tid: pid("s2t", 0), txt: "d".repeat(63) },
+  ]);
+  let d: Doc = { store: sumTree(runs), markOps: [] };
+  let opN = 0;
+  d = apply(d, tx(meta, indent(d, C, P, pid("op", opN++)))); // C under P (list contains list-item)
+  d = apply(d, tx(meta, indent(d, S1, S0, pid("op", opN++))));
+  d = apply(d, tx(meta, indent(d, S2, S1, pid("op", opN++))));
+  const tree0 = p.project(d);
+  eq(tree0, project(d));
+  expect(isRootChild(tree0, C)).toBe(false); // C nested under P
+
+  d = apply(d, tx(meta, turnInto(d, P, "paragraph", pid("m", 0)))); // paragraph can't contain list-item
+  const tree1 = p.project(d);
+  eq(tree1, project(d)); // bit-identical to pure — C reparented to root
+  const totalBlocks = runs.length / 2; // 5
+  // Structural: parentMapChanged routed here, which disables route-B's skip, so EVERY
+  // block is visited (the clean S subtree is NOT skipped). A fast path would be < 5.
+  // (forestRecomputes() here = predicted.size = |{P, C}| = 2, NOT all blocks — both
+  // local-patch branches set predicted.size, so forestVisits is the structural signal.)
+  expect(p.forestVisits()).toBe(totalBlocks);
+  expect(isRootChild(tree1, C)).toBe(true); // C promoted to root (reparented)
+  expect(isRootChild(tree1, P)).toBe(true);
+  expect(findNode(tree1, P)!.children.length).toBe(0); // P (now paragraph) has no corrected children
+});
+
+test("route-C A→B→A toggle: both keystrokes fast, deep-equal pure, no cached-type residue", () => {
+  const p = projector();
+  const T = pid("t", 0);
+  const S0 = pid("s", 0), S1 = pid("s", 1), S2 = pid("s", 2);
+  const runs = mkRuns([
+    { id: T, type: "paragraph", tid: pid("tt", 0), txt: "t".repeat(63) },
+    { id: S0, type: "list", tid: pid("s0t", 0), txt: "a".repeat(63) },
+    { id: S1, type: "list-item", tid: pid("s1t", 0), txt: "b".repeat(63) },
+    { id: S2, type: "paragraph", tid: pid("s2t", 0), txt: "c".repeat(63) },
+  ]);
+  let d: Doc = { store: sumTree(runs), markOps: [] };
+  let opN = 0;
+  d = apply(d, tx(meta, indent(d, S1, S0, pid("op", opN++))));
+  d = apply(d, tx(meta, indent(d, S2, S1, pid("op", opN++))));
+  eq(p.project(d), project(d)); // cold start
+  const totalBlocks = runs.length / 2; // 4
+
+  d = apply(d, tx(meta, turnInto(d, T, "heading", pid("m", 0)))); // A(paragraph) → B(heading)
+  const treeB = p.project(d);
+  eq(treeB, project(d));
+  expect(p.forestVisits()).toBeLessThan(totalBlocks); // fast
+  expect(findNode(treeB, T)!.blockType).toBe("heading");
+
+  d = apply(d, tx(meta, turnInto(d, T, "paragraph", pid("m", 1)))); // B(heading) → A(paragraph)
+  const treeA = p.project(d);
+  eq(treeA, project(d));
+  expect(p.forestVisits()).toBeLessThan(totalBlocks); // fast again
+  expect(findNode(treeA, T)!.blockType).toBe("paragraph"); // back to A — no stale "heading" residue
+});
+
+test("route-C cycle-forming indent stays structural (parentMapChanged fast path NOT taken)", () => {
+  const p = projector();
+  const A = pid("blk", 0), B = pid("blk", 1), C = pid("blk", 2);
+  // Valid pre-cycle nesting (A under B: list contains list-item) so the memoizer holds
+  // a real cached subtree the cycle must invalidate.
+  let d: Doc = { store: sumTree([marker(A, "list-item"), text(pid("t", 0), "a".repeat(40)), marker(B, "list"), text(pid("t", 40), "b".repeat(40)), marker(C, "list-item"), text(pid("t", 80), "c".repeat(40))]), markOps: [] };
+  eq(p.project(d), project(d));
+  d = apply(d, tx(meta, indent(d, A, B, pid("m", 0)))); // A -> B
+  eq(p.project(d), project(d));
+
+  d = apply(d, tx(meta, indent(d, B, A, pid("m", 1)))); // B -> A: forms A<->B cycle
+  const tree = p.project(d);
+  eq(tree, project(d)); // both promoted to root, matching pure
+  // The cycle branch (NOT the parentMapChanged local-patch) handles this: it sets
+  // forestRecomputeCount = assembled.length. The local-patch branches set predicted.size
+  // (here |{A,B}| = 2 < 3), so forestRecomputes() === 3 proves the cycle machinery ran.
+  expect(p.forestRecomputes()).toBe(3); // all blocks — full rebuild via the cycle branch
+  expect(p.forestVisits()).toBe(3); // structural: every block visited (skip disabled)
+  expect(isRootChild(tree, A)).toBe(true);
+  expect(isRootChild(tree, B)).toBe(true);
+});

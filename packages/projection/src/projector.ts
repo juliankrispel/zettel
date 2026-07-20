@@ -872,13 +872,33 @@ export const projector = (): Projector => {
         // (either `anyParentChanged` is false, or `hadCycle` was already false —
         // either way no cycle could have opened or closed anywhere else), so
         // `hadCycle` is left exactly as it was.
-        const nextCorrectedParent = new Map(correctedParentCache);
-        for (const [k, v] of patched) nextCorrectedParent.set(k, v);
-        // parentStructureChanged = true (indent/turnInto/new block moved a corrected
-        // parent) ⇒ structureChanged true ⇒ full route-A structural path.
-        tree = buildForestIncremental(assembled, nextCorrectedParent, true, dirtyBlockKeys, blockIndexByKey);
-        correctedParentCache = nextCorrectedParent;
-        forestRecomputeCount = predicted.size;
+        // Route-C: did any recomputed corrected-parent ACTUALLY differ from the cache? Domain = the full
+        // `predicted` set (the branch has already proven nothing outside it can move). `.has(k)` is
+        // load-bearing — Map.get aliases absent (a NEW block ⇒ structural) with present-as-undefined (root);
+        // parentIdEquals handles PositionId↔undefined (had-a-parent ↔ root) transitions.
+        let parentMapChanged = false;
+        for (const k of predicted) {
+          if (!correctedParentCache.has(k) || !parentIdEquals(correctedParentCache.get(k), patched.get(k))) { parentMapChanged = true; break; }
+        }
+        if (!parentMapChanged) {
+          // INVARIANT: the corrected-parent map is byte-identical to the cache ⇒ no reparent, no orphan flip,
+          // and no cycle (a cycle-forming patch is a difference AND is caught by `cycleDetected` above, which
+          // routes structural before this code). So route-B's persisted childrenOfKeys/rootKeys/presentKeys are
+          // valid and structural-ness is driven only by pass 3. Reuse the cache VERBATIM — no O(blocks) copy
+          // (this is a leaf-`turnInto`: blockType changed, no parent moved; the retyped block's new blockType is
+          // in `dirtyBlockKeys` from pass 3, so route-B rebuilds its node and reuses its children by reference).
+          tree = buildForestIncremental(assembled, correctedParentCache, structureDirty, dirtyBlockKeys, blockIndexByKey);
+          forestRecomputeCount = predicted.size; // resolveParent still ran for `predicted`
+          // correctedParentCache unchanged (values identical); hadCycle untouched (as in this branch today).
+        } else {
+          // A corrected-parent moved (indent, or a containment-flipping turnInto) — patch the map, rebuild
+          // structurally (`structureChanged = true`), exactly as before route-C.
+          const nextCorrectedParent = new Map(correctedParentCache);
+          for (const [k, v] of patched) nextCorrectedParent.set(k, v);
+          tree = buildForestIncremental(assembled, nextCorrectedParent, true, dirtyBlockKeys, blockIndexByKey);
+          correctedParentCache = nextCorrectedParent;
+          forestRecomputeCount = predicted.size;
+        }
       }
     }
     blockRawCache = byId;
