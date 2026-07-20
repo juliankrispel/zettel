@@ -65,12 +65,16 @@ Window `[lo,hi)` is in **live-offset space**. The query resolves **only two boun
    value (end-rank) `>= loEndRank` — **pure integer comparison, zero resolves**, pruning any subtree
    whose `maxEndRank < loEndRank`. O(log marks + k') where k' = reported count.
 4. For each of the (small) reported marks, resolve its exact `[s,e)` via `resolveAnchor` (O(k')
-   resolves) and return `{op, s, e}` **sorted by `seq`** (doc.markOps order — `foldAttrsAt`'s LWW
-   tie-break contract, exactly as today). `foldAttrsAt` then discards any that don't cover a given
-   offset — so a boundary superset is harmless.
+   resolves), **apply the exact overlap filter `s < hi && e > lo`** (the resolves are already in hand),
+   and return the survivors as `{op, s, e}` **sorted by `seq`** (doc.markOps order — `foldAttrsAt`'s LWW
+   tie-break contract, exactly as today). **`overlap()`'s public contract stays EXACT** — it returns
+   precisely the truly-overlapping marks, never a superset. Rounding (step 1–2) prevents an omission from
+   entering step 4; this filter prevents a false positive from leaving it. Keeping the contract exact
+   means no audit obligation lands on any current or future consumer.
 
-**Total resolves per query: O(log marks + k)** — the two boundary searches + the k results. Zero
-per-candidate, zero per-node. The 39 ms candidate-walk resolves are gone.
+**Total resolves per query: O(log marks + k)** — the two boundary searches + the k candidates (of which
+the filter keeps only the true overlaps). Zero per-candidate, zero per-node. The 39 ms candidate-walk
+resolves are gone.
 
 ### Space discipline (the correctness spine — pin verbatim in code comments)
 
@@ -82,9 +86,14 @@ per-candidate, zero per-node. The 39 ms candidate-walk resolves are gone.
   (ADR 006: a dead id resolves to its collapse point — the live count before its dead run), so several
   distinct ranks can share a boundary's live offset (**rank order ≠ resolved order at ties**). Both
   boundary searches must round so no truly-overlapping mark is excluded: `hiRank` includes any start
-  that could resolve `< hi`; `loEndRank` includes any end that could resolve `> lo`. A **superset** is
-  safe — `foldAttrsAt` re-tests `offset < s || offset >= e` exactly and drops non-overlaps. An
-  **omission** is the bug. When in doubt, widen.
+  that could resolve `< hi`; `loEndRank` includes any end that could resolve `> lo`. An **omission** is
+  the bug; the step-4 exact filter removes any false positive the rounding admits. When in doubt, widen.
+- **Within a resolved-tie group, `byStart`/`byEnd` internal order is ARBITRARY.** `insertSorted`
+  resolves via `orderKey` at *insert time*, so two marks that resolve to the same offset sit in
+  whatever relative order insertion history produced — not a document-structural order. Correctness
+  **never depends on it**: rounding spans the *entire* tie group (all ranks sharing the boundary offset
+  are on the inclusive side), so which member the binary search happens to land on is immaterial. The
+  RED regression must construct a tie group **inserted in reverse document order** to prove exactly this.
 
 ### Cost per keystroke class (no regression anywhere)
 
@@ -97,6 +106,21 @@ per-candidate, zero per-node. The 39 ms candidate-walk resolves are gone.
   the `endRankOf` array per mark-add. Measured in the re-attribution. Route-B escalation
   (incrementally-maintained balanced BST, O(log) insert) is built **only if** this GC misses.
 
+### Projector-local, mutable, NOT retained per version (documented-vacuous rider)
+
+*This paragraph is to be reproduced verbatim as a header comment on the mark-index structure — a
+vacuous rider documented on purpose is how the next person avoids un-vacuating it silently.*
+
+> The mark index (`byStart`/`byEnd`, `endRankOf`, the `maxEndRank` segment tree) is **projector closure
+> state**: mutable, rebuilt via `addOps`, and **never part of a retained `Doc` version**. The
+> immutability property's id-space reads therefore do **not** — and need not — read through it: no
+> retained old version shares any of this structure, so nothing here can corrupt an old version's
+> `attrsAt`/`overlap`. That rider is **vacuously satisfied, and stated as vacuous on purpose**. The
+> trap: whoever later makes this structure persistent/shared across `Doc` versions (e.g. to make history
+> carry its own resolved mark index) **re-activates the rider** and MUST extend the immutability gate to
+> read `attrsAt`/`overlap` through the retained structure — exactly as ADR 010's id-space extension did
+> for the store's HAMT.
+
 ## Files
 
 - **Modify** `packages/projection/src/mark-index.ts`: add the rank/segment-tree fields to
@@ -108,33 +132,51 @@ per-candidate, zero per-node. The 39 ms candidate-walk resolves are gone.
   regression (below). The existing `runPositionIndexedSequence` property suites (arrayStore + sumTree,
   300 runs each, already drive tombstone sequences through `overlap` via `attrsAt`) gate the rest for
   free — they must stay green.
-- **Modify** `packages/fuzz/src/bench/projection-bench.ts` (or a small diagnostic bench): re-run the
-  sub-phase attribution to produce the after-number for the verdict. The instrumentation itself is
-  diagnostic-only and not committed (as in the profile pass).
+- **Add — permanent sub-phase attribution, committed, behind an env flag.** Three milestones now have
+  hand-instrumented `project()`, measured, and reverted (M2, secondary-index, this one). A measurement
+  needed three times is infrastructure, not scratch. So this milestone **commits** the sub-phase timers:
+  - `packages/projection/src/projector.ts`: the per-pass timers (pass 1 / splice-dirty / mark-dirty /
+    addOps / pass 2 split into `overlap` vs fold / pass 3 / pass 4) guarded by a single module-level flag
+    read once from `process.env` (e.g. `ZETTEL_PROJ_PHASES`). **Zero-cost when off** — a boolean check
+    per pass, no `performance.now()` calls unless enabled; must not perturb the normal-path numbers (a
+    quick before/after project-mean check confirms it). An exported accessor returns the accumulator.
+  - `packages/fuzz/src/bench/project-phase-attribution.ts`: the committed attribution bench (replays the
+    `projection-bench` fixture/op-stream with the flag on, prints the per-phase µs/keystroke + shares).
+    Added as a root `bench:attrib` script. This is what produces the milestone's before/after numbers.
+  The zero-cost-when-off requirement is itself a gate (below).
 
 ## Gates (RED-first)
 
 1. **Tombstone-collapse-at-boundary regression (NEW, RED-first).** A hand-built deterministic doc where
    two or more **distinct tombstoned end-anchors collapse to the same live offset exactly at a query
-   window boundary**. Assert `overlap(lo,hi)` returns the full superset of truly-overlapping marks (none
-   omitted) and `attrsAt(o) == attributesAt(d,o)` across the window. Written to FAIL until the
-   inclusion-rounding is correct (a naive strict-rank boundary omits one of the tied marks).
+   window boundary**, with the tie group **inserted in reverse document order** (proving the arbitrary
+   internal `byStart`/`byEnd` order within a tie group is immaterial — rounding spans the whole group).
+   Assert `overlap(lo,hi)` returns **exactly** the truly-overlapping marks (none omitted — the rounding;
+   none spurious — the step-4 filter) and `attrsAt(o) == attributesAt(d,o)` across the window. Written to
+   FAIL against the strict-boundary increment (a naive strict-rank boundary omits one of the tied marks).
 2. **`attrsAt == attributesAt` property suites** (`runPositionIndexedSequence`, arrayStore + sumTree) —
    unchanged, must stay green. These already interleave splices that tombstone mark endpoints.
 3. **Duplicate-id LWW fold-order property** — unchanged, must stay green (the `seq`-sorted return
    preserves it).
 4. **Projection differential harness** (`projection-differential.test.ts`) — incremental `projector()`
    stays bit-identical to the pure `project()` oracle. Green throughout.
-5. **Full suite + typecheck** green.
+5. **Attribution instrumentation is zero-cost when off.** With `ZETTEL_PROJ_PHASES` unset, the project
+   mean must match the pre-instrumentation baseline within noise (a before/after `projection-bench`
+   project-mean check) — the committed timers must not perturb the normal path.
+6. **Full suite + typecheck** green.
 
 ## Sequence
 
+0. Commit the permanent env-flagged sub-phase instrumentation + the `bench:attrib` bench, and capture
+   the **before** attribution number (reproducing the 60.2% overlap share). This lands first so the same
+   committed tool measures before and after.
 1. Add `endRankOf` + `maxEndRank` segment tree; rebuild in `addOps` behind `dirty`.
 2. Rewrite `overlap` to boundary-resolve + segment-tree descent, **with strict (non-rounded)
-   boundaries first** — the intermediate, deliberately-incomplete increment.
-3. Write the tombstone-collapse-at-boundary regression. It goes **RED against that strict increment**
-   (the tied dead-end mark is omitted), which is the honest RED-first: the real WIP code fails it, not a
-   throwaway stub. The property suites may also flag it.
+   boundaries first** — the intermediate, deliberately-incomplete increment. Apply the step-4 exact
+   filter (`s < hi && e > lo`) from the start so the contract stays exact.
+3. Write the tombstone-collapse-at-boundary regression (reverse-order tie group). It goes **RED against
+   that strict increment** (the tied dead-end mark is omitted), which is the honest RED-first: the real
+   WIP code fails it, not a throwaway stub. The property suites may also flag it.
 4. Add inclusion-rounding to both boundary searches → the regression and the property suites go green.
 5. Re-run the sub-phase attribution → record the after-number.
 6. **Decision gate (no new design):** if the re-profile still misses the bar (expected at 1M), the
