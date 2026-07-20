@@ -179,7 +179,7 @@ const incSpecToOp = (d: Doc, spec: IncOpSpec, opIndex: number): Op | null => {
     if (n === 0) return null;
     const at = Math.min(spec.at, n - 1);
     const len = Math.min(spec.len, n - at);
-    return len === 0 ? null : spliceAt(d, at, len);
+    return len === 0 ? null : spliceAt(d, at, len, undefined, undefined, undefined, pid(`del${opIndex}`, 0));
   }
   const lo = n === 0 ? 0 : Math.min(spec.from, n);
   const hi = Math.min(n, lo + spec.span);
@@ -285,7 +285,7 @@ test("property: position-indexed attrsAt matches attributesAt with a genuine dup
           const at = Math.min(splice.at, n - 1);
           const len = Math.min(splice.len, n - at);
           if (len > 0) {
-            d = applyOp(d, spliceAt(d, at, len));
+            d = applyOp(d, spliceAt(d, at, len, undefined, undefined, undefined, pid("del", 0)));
             // No new markOps, but `addOps` is also how the index learns the CURRENT
             // doc for resolution (see its doc comment) — a splice-only step still
             // needs this call (with an empty newOps) so `attrsAt`/`overlap` resolve

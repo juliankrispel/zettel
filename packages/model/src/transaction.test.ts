@@ -25,7 +25,7 @@ test("invert undoes an insert", () => {
 
 test("invert undoes a delete", () => {
   const d = doc(text(pid("a", 0), "abc"));
-  const t = tx(meta, spliceAt(d, 1, 1));
+  const t = tx(meta, spliceAt(d, 1, 1, undefined, undefined, undefined, pid("del", 0)));
   const after = apply(d, t);
   const inv = invert(t, d);
   if (inv.barrier) throw new Error("unexpected barrier");

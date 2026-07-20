@@ -7,6 +7,7 @@ import {
 import {
   convergence, markConvergence, anchorStability, projectionTotality, invariants, nestedConvergence,
   tableConvergence, islandTotality, projectionTotalityRich, correctionDeterminism, nonInterleaving,
+  idUniquenessReachable,
 } from "./properties.js";
 
 test("M0 properties hold over concurrent splice pairs", () => {
@@ -19,6 +20,7 @@ test("M0 properties hold over concurrent splice pairs", () => {
         anchorStability(base, t1, t2);
         projectionTotality(base, t1, t2);
         invariants(base, t1, t2);
+        idUniquenessReachable(base, t1, t2);
       },
     ),
     { numRuns: 2000 }, // raised toward 100k in Task/Slice 5
@@ -33,6 +35,7 @@ test("island properties hold over concurrent nested + structural edits", () => {
         nestedConvergence(base, t1, t2);
         tableConvergence(base, t1, t2);
         islandTotality(base, t1, t2);
+        idUniquenessReachable(base, t1, t2);
       },
     ),
     { numRuns: 2000 },
@@ -46,6 +49,7 @@ test("marker/correction properties hold over concurrent block-property edits", (
       ({ base, pair: [t1, t2] }) => {
         projectionTotalityRich(base, t1, t2);
         correctionDeterminism(base, t1, t2);
+        idUniquenessReachable(base, t1, t2);
       },
     ),
     { numRuns: 2000 },
@@ -62,6 +66,7 @@ test("cross-agent convergence holds over multi-agent deletion-heavy pairs", () =
       ({ base, pair: [t1, t2] }) => {
         convergence(base, t1, t2);
         anchorStability(base, t1, t2);
+        idUniquenessReachable(base, t1, t2);
       },
     ),
     { numRuns: 2000 },

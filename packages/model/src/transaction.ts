@@ -1,4 +1,5 @@
 import type { AgentId, PositionId, Allocator } from "./ids.js";
+import { createAllocator } from "./ids.js";
 import { offsetOf, positionIdAt, type Doc } from "./doc.js";
 import { runLength, type Run } from "./runs.js";
 import { applyOp, type Op, type Splice, type MarkChange } from "./ops.js";
@@ -20,8 +21,10 @@ export const apply = (doc: Doc, t: Transaction): Doc => t.ops.reduce(applyOp, do
 export const opInvertible = (op: Op): boolean =>
   !(op.path && op.path.length) && (op.op === "splice" || op.op === "mark");
 
-// Invert a single splice against the doc state it was applied to.
-const invertSplice = (s: Splice, before: Doc): Splice => {
+// Invert a single splice against the doc state it was applied to. When the original
+// inserted content, its inverse DELETES those inserted ids — a delete now REQUIRES an
+// LWW `livenessId`, so we allocate one from the acting agent's allocator (`alloc`).
+const invertSplice = (s: Splice, before: Doc, alloc: Allocator): Splice => {
   // Re-insert whatever was deleted, after the surviving left neighbour of the deleted range.
   const deleted: Run[] = [];
   let after: AnchorRef = "doc-start";
@@ -37,15 +40,26 @@ const invertSplice = (s: Splice, before: Doc): Splice => {
   }
   // The inverse: delete the ids we inserted, and re-insert the ids we deleted.
   const insertedIds = s.insert ? idsOf(s.insert.content) : [];
+  const liveness = insertedIds.length > 0 ? { livenessId: alloc.alloc(1)[0]! } : {};
   return {
     op: "splice",
     deleteIds: insertedIds,
+    ...liveness,
     ...(deleted.length ? { insert: { after, content: deleted } } : {}),
   };
 };
 
 export const invert = (t: Transaction, before: Doc, alloc?: Allocator): Inverted => {
   if (!t.ops.every(opInvertible)) return { barrier: true };
+  // The inverse of an insert is a delete, which needs a fresh LWW livenessId — so a
+  // splice inversion consumes allocator ids too (not only mark inversion). Mark
+  // inversion keeps its own precisely-seeded per-op default when `alloc` is absent
+  // (undoAllocator, for same-agent LWW dominance); only the splice path needs a
+  // guaranteed allocator, so lazily mint an agent-scoped default (seeded high to
+  // avoid clashes) for the no-`alloc` callers (e.g. commit's barrier-only probe,
+  // which never applies the result).
+  let spliceAlloc = alloc;
+  const spliceAllocFor = (): Allocator => (spliceAlloc ??= createAllocator(t.meta.agent, 2_000_000));
   // Walk forward capturing intermediate states, then invert each op in reverse.
   const states: Doc[] = [before];
   for (const op of t.ops) states.push(applyOp(states[states.length - 1]!, op));
@@ -53,7 +67,7 @@ export const invert = (t: Transaction, before: Doc, alloc?: Allocator): Inverted
   for (let i = t.ops.length - 1; i >= 0; i--) {
     const op = t.ops[i]!;
     if (op.op === "mark") inv.push(...invertMarkOp((op as MarkChange).markOp, states[i]!, alloc));
-    else inv.push(invertSplice(op as Splice, states[i]!));
+    else inv.push(invertSplice(op as Splice, states[i]!, spliceAllocFor()));
   }
   return { barrier: false, tx: { ops: inv, meta: { ...t.meta, origin: `invert(${t.meta.origin})` } } };
 };

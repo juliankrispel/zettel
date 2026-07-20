@@ -18,7 +18,7 @@ const meta = { origin: "t", agent: "a" } as const;
 // and the chunk's block shape is unchanged, so this must stay on the fast path.
 // (A delete+insert would instead grow the leaf's full length and can force a split.)
 const backspace = (d: Doc, offset: number): Doc =>
-  apply(d, tx(meta, spliceAt(d, offset, 1)));
+  apply(d, tx(meta, spliceAt(d, offset, 1, undefined, undefined, undefined, pid("del", offset))));
 
 test("multi-chunk-block text edit: fast path re-merges inline across ALL provenance chunks", () => {
   const p = projector();
@@ -75,7 +75,7 @@ test("marker deleted: shape change ⇒ fallback ⇒ the two blocks merge", () =>
   eq(p.project(d), project(d));
   expect(p.assembledBlocks().length).toBe(2);
 
-  d = apply(d, tx(meta, spliceAt(d, 6, 1))); // delete marker m:0 at offset 6
+  d = apply(d, tx(meta, spliceAt(d, 6, 1, undefined, undefined, undefined, pid("del", 6)))); // delete marker m:0 at offset 6
   eq(p.project(d), project(d));
   expect(p.lastStructureDirty()).toBe(true); // fallback
   expect(p.assembledBlocks().length).toBe(1);
@@ -125,7 +125,7 @@ test("doc becomes empty: deep-equal to pure (forced-dirty empty projection)", ()
   let d: Doc = doc(text(pid("b", 0), "a"));
   eq(p.project(d), project(d));
 
-  d = apply(d, tx(meta, spliceAt(d, 0, 1))); // delete the one live char
+  d = apply(d, tx(meta, spliceAt(d, 0, 1, undefined, undefined, undefined, pid("del", 0)))); // delete the one live char
   eq(p.project(d), project(d)); // empty IMPLICIT paragraph, matching pure
 });
 
@@ -372,7 +372,7 @@ test("orphaned-parent: tombstoning a parent marker reparents the orphan per pure
   const bBefore = findNode(tree0, B);
   expect(bBefore).toBeDefined();
 
-  d = apply(d, tx(meta, spliceAt(d, 0, 1))); // delete A's marker at offset 0: A vanishes, B orphaned
+  d = apply(d, tx(meta, spliceAt(d, 0, 1, undefined, undefined, undefined, pid("del", 0)))); // delete A's marker at offset 0: A vanishes, B orphaned
   const tree1 = p.project(d);
   eq(tree1, project(d)); // B reparents to root (orphaned-parent), matching pure
   const bAfter = findNode(tree1, B);

@@ -83,7 +83,10 @@ export const undo = (h: History, doc: Doc): { doc: Doc; history: History } => {
   //    fall back to outcome 2 + a war-story note.
   U = reconcile(h, unit, U); // implements the selected branch (see dispatch note)
 
-  const usedIds = U.ops.filter((o) => o.op === "mark").length;
+  // Allocator ids consumed by invert: one per emitted mark-change op AND one per
+  // inverted-insert splice (its LWW livenessId). Advancing nextCounter by this keeps
+  // subsequent undos' ids collision-free.
+  const usedIds = U.ops.filter((o) => o.op === "mark" || (o.op === "splice" && o.livenessId !== undefined)).length;
   const preUndoDoc = doc;
   const doc2 = apply(doc, U);
   const undoEntry: HistoryEntry = Object.freeze({ tx: U, base: preUndoDoc, undoGroup: undefined, kind: "undo" as const, invertible: true });
@@ -100,7 +103,7 @@ export const redo = (h: History, doc: Doc): { doc: Doc; history: History } => {
   const alloc = createAllocator(h.agent, h.nextCounter);
   const r = invert(entry.tx, entry.base, alloc); // entry.base = doc-before-the-undo; SAME code path, SAME gates
   if (r.barrier) return { doc, history: h }; // undo entries are always invertible; defensive
-  const usedIds = r.tx.ops.filter((o) => o.op === "mark").length;
+  const usedIds = r.tx.ops.filter((o) => o.op === "mark" || (o.op === "splice" && o.livenessId !== undefined)).length;
   const doc2 = apply(doc, r.tx);
   const redoEntry: HistoryEntry = Object.freeze({ tx: r.tx, base: doc, undoGroup: undefined, kind: "undo" as const, invertible: true });
   return {

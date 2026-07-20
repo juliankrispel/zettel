@@ -131,7 +131,7 @@ test("remote-delete-then-undo: no resurrection, no throw", () => {
   expect(materialize(d)).toBe("X");
 
   // A remote agent deletes the "X" I just inserted.
-  const remoteDelete = tx({ origin: "remote", agent: "remote" }, spliceAt(d, 0, 1));
+  const remoteDelete = tx({ origin: "remote", agent: "remote" }, spliceAt(d, 0, 1, undefined, undefined, undefined, pid("remote", 900)));
   d = apply(d, remoteDelete);
   expect(materialize(d)).toBe("");
 

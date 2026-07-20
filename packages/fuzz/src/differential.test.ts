@@ -28,6 +28,7 @@ const arbSpliceSpec: fc.Arbitrary<SpliceSpec> = fc.record({
   at: fc.integer({ min: 0, max: 40 }),
   del: fc.integer({ min: 0, max: 5 }),
   insText: fc.stringMatching(/^[A-Z]{0,4}$/),
+  reviveCount: fc.nat({ max: 3 }), // Task 6: occasionally resurrect tombstoned ids (non-monotone liveness)
 });
 
 const arbSpecs = fc.array(arbSpliceSpec, { minLength: 0, maxLength: 15 });
@@ -54,7 +55,7 @@ const arbBigBaseRuns: fc.Arbitrary<Run[]> = fc
 // Larger splices too — deletes carve tombstones into leaves, inserts land throughout
 // (at wraps modularly in specToOp), so rebuilds re-chunk a deep tree.
 const arbBigSpecs = fc.array(
-  fc.record({ at: fc.integer({ min: 0, max: 5000 }), del: fc.integer({ min: 0, max: 12 }), insText: fc.stringMatching(/^[A-Z]{0,8}$/) }),
+  fc.record({ at: fc.integer({ min: 0, max: 5000 }), del: fc.integer({ min: 0, max: 12 }), insText: fc.stringMatching(/^[A-Z]{0,8}$/), reviveCount: fc.nat({ max: 4 }) }),
   { minLength: 0, maxLength: 20 },
 );
 
@@ -270,7 +271,7 @@ test("hard-shape: delete-causing-merge genuinely empties a target leaf's live sp
   let d = makeDoc(twoFullLeaves, sumTree);
   const before = chunkLiveBounds(d.store);
   expect(before.length).toBe(2);
-  d = applyOp(d, spliceAt(d, 0, 64)); // annihilate the entire first leaf's live content
+  d = applyOp(d, spliceAt(d, 0, 64, undefined, undefined, undefined, pid("del", 0))); // annihilate the entire first leaf's live content
   const after = chunkLiveBounds(d.store);
   expect(after.length).toBe(2); // chunk count unaffected — full length (tombstones incl.) is unchanged by a delete
   expect(after[0]!.lo).toBe(after[0]!.hi); // ...but the targeted leaf's live span genuinely collapsed to zero-width
@@ -407,8 +408,8 @@ const brokenOffsetStore: StoreFactory = (runs) => {
       const o = real.offsetOf(id);
       return o === null ? null : o + 1; // wrong on purpose
     },
-    applySplice: (deleteIds, after, content) =>
-      brokenOffsetStore([...real.applySplice(deleteIds, after, content).runs()]),
+    applySplice: (deleteIds, reviveIds, livenessId, after, content) =>
+      brokenOffsetStore([...real.applySplice(deleteIds, reviveIds, livenessId, after, content).runs()]),
   };
   return store;
 };

@@ -37,7 +37,8 @@ export const arbEditFor = (base: Doc, agent: string): fc.Arbitrary<Transaction> 
     const offset = Math.min(at, n);
     const delCount = Math.min(del, n - offset);
     const content = ins.length ? [text(pid(agent, 0), ins)] : undefined;
-    return tx({ origin: agent, agent }, spliceAt(base, offset, delCount, content));
+    // livenessId: the acting agent + a fresh counter (namespaced away from content/mark ids).
+    return tx({ origin: agent, agent }, spliceAt(base, offset, delCount, content, undefined, undefined, pid(agent, 900)));
   });
   const markArb = fc.record({
     from: fc.integer({ min: 0, max: n }),
@@ -156,7 +157,7 @@ const arbCrossEdit = (base: Doc, agent: string): fc.Arbitrary<Transaction> => {
     .map(({ at, del, ins }) => {
       const off = Math.min(at, n), delCount = Math.min(del, n - off);
       const content = ins.length ? [text(pid(agent, 0), ins)] : undefined;
-      return tx({ origin: agent, agent }, spliceAt(base, off, delCount, content));
+      return tx({ origin: agent, agent }, spliceAt(base, off, delCount, content, undefined, undefined, pid(agent, 900)));
     });
 };
 

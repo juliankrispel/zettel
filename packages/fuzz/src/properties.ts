@@ -170,6 +170,48 @@ export const correctionDeterminism = (base: Doc, t1: Transaction, t2: Transactio
   if (l !== r) throw new Error(`projected-tree divergence:\n L=${l}\n R=${r}`);
 };
 
+// Corpus-wide id-uniqueness (Task 6, pin d) — the gate that should have existed since
+// M0. Walk the FULL atom space (live AND dead), recursing into island slot docs, and
+// assert no PositionId occurs more than once. Liveness is now a non-monotone LWW register:
+// a delete tombstones a position and a revive brings the SAME id back — so an insert must
+// NEVER re-mint an id that already exists as a tombstone (that was the original delete→undo
+// bug). This invariant is exactly what would have caught it, wired below into every
+// reachable doc of the convergence/differential corpora.
+const collectIds = (doc: Doc, seen: Map<string, number>): void => {
+  for (const r of doc.store.runs()) {
+    if (r.kind === "text") {
+      for (let i = 0; i < r.text.length; i++) {
+        const k = `${r.startId.agent}:${r.startId.counter + i}`;
+        seen.set(k, (seen.get(k) ?? 0) + 1);
+      }
+    } else {
+      const k = `${r.id.agent}:${r.id.counter}`;
+      seen.set(k, (seen.get(k) ?? 0) + 1);
+      if (r.kind === "island") for (const slot of Object.values(r.slots)) collectIds(slot, seen);
+    }
+  }
+};
+
+export const idUniqueness = (doc: Doc): void => {
+  const seen = new Map<string, number>();
+  collectIds(doc, seen);
+  const dupes = [...seen.entries()].filter(([, n]) => n > 1).map(([k, n]) => `${k}×${n}`);
+  if (dupes.length) throw new Error(`id-uniqueness violated: ${dupes.join(", ")}`);
+};
+
+// Every reachable doc (base, either single edit, and BOTH rebase orders) must satisfy
+// id-uniqueness. Companion to projectionTotality — same reachable-state coverage.
+export const idUniquenessReachable = (base: Doc, t1: Transaction, t2: Transaction): void => {
+  const states = [
+    base,
+    apply(base, t1),
+    apply(base, t2),
+    apply(apply(base, t1), rebase(t2, t1)),
+    apply(apply(base, t2), rebase(t1, t2)),
+  ];
+  for (const d of states) idUniqueness(d);
+};
+
 export const invariants = (base: Doc, t1: Transaction, t2: Transaction): void => {
   // Check both rebase orders: no zero-length text run may survive recompress.
   const docs = [apply(apply(base, t1), rebase(t2, t1)), apply(apply(base, t2), rebase(t1, t2))];

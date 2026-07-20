@@ -44,7 +44,16 @@ const rebaseSplice = (s: Splice, over: Splice): Splice => {
   // 3. If my anchor position was deleted by `over`, the apply's re-anchoring
   //    (via the collapse-point rule in applyOp) handles placement; the anchor id
   //    stays stable, so no rewrite is needed here.
-  const base = insert ? { op: "splice" as const, deleteIds, insert } : { op: "splice" as const, deleteIds };
+  // Carry the LWW liveness fields (Task 6) through unchanged: a rebased delete/revive
+  // keeps its op identity (`livenessId`) and any `reviveIds`, or it would lose its
+  // register write / throw the required-livenessId contract on apply.
+  const liveness = {
+    ...(s.reviveIds && s.reviveIds.length ? { reviveIds: s.reviveIds } : {}),
+    ...(s.livenessId ? { livenessId: s.livenessId } : {}),
+  };
+  const base = insert
+    ? { op: "splice" as const, deleteIds, ...liveness, insert }
+    : { op: "splice" as const, deleteIds, ...liveness };
   return s.path ? { ...base, path: s.path } : base;
 };
 

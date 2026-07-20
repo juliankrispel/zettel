@@ -79,7 +79,7 @@ test("regression: raw delivery diverges on two concurrent same-anchor inserts (c
 // independently inserts "R" anchored after base:4 (a legitimate anchor into the shared base).
 test("regression: undo's id-reusing resurrection duplicates a third party's anchored insert (new divergence class, not coincident-anchor)", () => {
   const base = doc(text(pid("base", 0), "ajvea"));
-  const t1 = tx({ origin: "a", agent: "a" }, spliceAt(base, 2, 3)); // delete "vea"
+  const t1 = tx({ origin: "a", agent: "a" }, spliceAt(base, 2, 3, undefined, undefined, undefined, pid("a", 900))); // delete "vea"
   const afterLocal = apply(base, t1);
   const h = commit(emptyHistory("a"), t1, base);
   const { history: h2 } = undo(h, afterLocal);

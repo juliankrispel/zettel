@@ -33,15 +33,15 @@ test("coincident inserts converge and order by agent tiebreak", () => {
 
 test("insert into a concurrently deleted range survives", () => {
   const base = doc(text(pid("base", 0), "abc"));
-  const t1 = tx(meta("a"), spliceAt(base, 0, 3)); // delete all
+  const t1 = tx(meta("a"), spliceAt(base, 0, 3, undefined, undefined, undefined, pid("a", 900))); // delete all
   const t2 = tx(meta("b"), spliceAt(base, 1, 0, [text(pid("b", 0), "X")]));
   expect(converges(base, t1, t2)).toBe("X");
 });
 
 test("overlapping deletes remove the intersection once", () => {
   const base = doc(text(pid("base", 0), "abcd"));
-  const t1 = tx(meta("a"), spliceAt(base, 0, 3)); // abc
-  const t2 = tx(meta("b"), spliceAt(base, 1, 3)); // bcd
+  const t1 = tx(meta("a"), spliceAt(base, 0, 3, undefined, undefined, undefined, pid("a", 900))); // abc
+  const t2 = tx(meta("b"), spliceAt(base, 1, 3, undefined, undefined, undefined, pid("b", 900))); // bcd
   expect(converges(base, t1, t2)).toBe("");
 });
 

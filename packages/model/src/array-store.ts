@@ -124,7 +124,7 @@ export const arrayStore = (runs: readonly Run[], version = 0, changed: readonly 
     lineage,
     prevLineage,
     changedChunks: () => changed,
-    applySplice: (deleteIds, after, content) => arrayStore(spliceRuns(runs, deleteIds, after, content), version + 1, ["root"], lineage),
+    applySplice: (deleteIds, reviveIds, livenessId, after, content) => arrayStore(spliceRuns(runs, deleteIds, reviveIds, livenessId, after, content), version + 1, ["root"], lineage),
     replaceRun: (id, newRun) => arrayStore(replaceRun(runs, id, newRun), version + 1, ["root"], lineage),
   };
   return Object.freeze(store);

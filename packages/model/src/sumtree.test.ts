@@ -19,7 +19,7 @@ test("sumTree reports live/full length and iterates runs", () => {
 
 test("sumTree.applySplice tombstones deletes and returns a NEW store (old unchanged)", () => {
   const s = sumTree([text(pid("a", 0), "abc")]);
-  const s2 = s.applySplice([pid("a", 1)], pid("a", 0), []); // delete 'b'
+  const s2 = s.applySplice([pid("a", 1)], [], pid("del", 0), pid("a", 0), []); // delete 'b'
   expect(s2.liveLength()).toBe(2); // 'b' tombstoned
   expect(s.liveLength()).toBe(3); // old store unchanged (immutability)
   expect(s2.isDeleted(pid("a", 1))).toBe(true);
@@ -27,14 +27,14 @@ test("sumTree.applySplice tombstones deletes and returns a NEW store (old unchan
 
 test("fullLength includes tombstones, liveLength does not", () => {
   const s = sumTree([text(pid("a", 0), "abc")]);
-  const s2 = s.applySplice([pid("a", 1)], pid("a", 0), []);
+  const s2 = s.applySplice([pid("a", 1)], [], pid("del", 0), pid("a", 0), []);
   expect(s2.fullLength()).toBe(3);
   expect(s2.liveLength()).toBe(2);
 });
 
 test("offsetOf returns null for a foreign id, and the collapse point for a dead id", () => {
   const s = sumTree([text(pid("a", 0), "abc")]);
-  const s2 = s.applySplice([pid("a", 1)], pid("a", 0), []); // delete 'b'
+  const s2 = s.applySplice([pid("a", 1)], [], pid("del", 0), pid("a", 0), []); // delete 'b'
   expect(s2.offsetOf(pid("z", 9))).toBeNull();
   expect(s2.offsetOf(pid("a", 1))).toBe(1); // dead 'b' collapses to live offset before it
 });
@@ -65,7 +65,7 @@ test("blockAt finds the nearest preceding marker id, skipping dead runs", () => 
 
 test("blockAt skips a deleted marker when computing the nearest preceding one", () => {
   const s = sumTree([marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hi")]);
-  const s2 = s.applySplice([pid("a", 0)], pid("a", 1), []); // tombstone the marker
+  const s2 = s.applySplice([pid("a", 0)], [], pid("del", 0), pid("a", 1), []); // tombstone the marker
   expect(s2.blockAt(0)).toBeNull(); // 'h', now at live offset 0, has no live preceding marker
 });
 
@@ -99,7 +99,7 @@ test.each([
   expect(s2.blockAt(3)).toEqual(pid("b", 2)); // 'y' is preceded by the SECOND marker, not the first
 
   // Tombstoned marker: blockAt must skip the dead marker and return the nearest LIVE one.
-  const s3 = s2.applySplice([pid("b", 2)], "doc-start", []); // tombstone the "heading" marker
+  const s3 = s2.applySplice([pid("b", 2)], [], pid("del", 0), "doc-start", []); // tombstone the "heading" marker
   expect(s3.blockAt(2)).toEqual(pid("b", 0)); // 'y' (now live offset 2) skips the dead marker
 });
 
@@ -108,12 +108,12 @@ test("chunks() yields leaves with stable ids; version bumps on run change, holds
   const c0 = [...s.chunks()][0]!;
   expect(c0.version).toBe(0);
 
-  const s2 = s.applySplice([], pid("a", 0), [text(pid("b", 0), "X")]); // leaf runs change
+  const s2 = s.applySplice([], [], undefined, pid("a", 0), [text(pid("b", 0), "X")]); // leaf runs change
   const c1 = [...s2.chunks()][0]!;
   expect(c1.id).toBe(c0.id); // stable chunk id (positional reuse)
   expect(c1.version).toBe(1); // bumped
 
-  const s3 = s2.applySplice([], "doc-start", []); // no-op splice: leaf runs unchanged
+  const s3 = s2.applySplice([], [], undefined, "doc-start", []); // no-op splice: leaf runs unchanged
   const c2 = [...s3.chunks()][0]!;
   expect(c2.id).toBe(c1.id);
   expect(c2.version).toBe(1); // held (content-equal to previous)
@@ -162,7 +162,7 @@ test("path-copy fast path: an interior insert only bumps the target leaf's versi
 
   // Insert well inside the SECOND leaf's text run (leaves[1] spans full-offsets
   // [51, 102); id "a",70 is interior to its text run), away from both its seams.
-  const s2 = s.applySplice([], pid("a", 70), [marker(pid("z", 0), "paragraph")]);
+  const s2 = s.applySplice([], [], undefined, pid("a", 70), [marker(pid("z", 0), "paragraph")]);
   const after = [...s2.chunks()];
 
   expect(after.length).toBe(before.length); // no split/merge — pure single-leaf edit
@@ -195,7 +195,7 @@ test("a delete-only splice (after='doc-start') targets the leaf holding the dele
   const s = sumTree(runs);
   const before = [...s.chunks()];
 
-  const s2 = s.applySplice([pid("a", 90)], "doc-start", []); // marker 90 lives in leaves[1], not leaves[0]
+  const s2 = s.applySplice([pid("a", 90)], [], pid("del", 0), "doc-start", []); // marker 90 lives in leaves[1], not leaves[0]
   const after = [...s2.chunks()];
 
   expect(s2.isDeleted(pid("a", 90))).toBe(true);
@@ -220,7 +220,7 @@ test("leaf split: insert overflow splits the target leaf (left keeps id+version+
   const before = [...s.chunks()];
   expect(before.length).toBe(3); // one full leaf per run, no slack anywhere
 
-  const s2 = s.applySplice([], pid("a", 10), [text(pid("ins", 0), "Q")]); // insert 1 atom well inside leaf 0
+  const s2 = s.applySplice([], [], undefined, pid("a", 10), [text(pid("ins", 0), "Q")]); // insert 1 atom well inside leaf 0
   const after = [...s2.chunks()];
 
   // (a) materialize correct
@@ -267,7 +267,7 @@ test("leaf split propagates through parent overflow: root splits, all reads stay
   const before = [...s.chunks()];
   expect(before.length).toBe(32); // one full leaf per run — root already has FANOUT children
 
-  const s2 = s.applySplice([], pid("L0", 10), [text(pid("ins", 0), "Q")]); // overflow leaf 0 -> parent gains a 33rd child
+  const s2 = s.applySplice([], [], undefined, pid("L0", 10), [text(pid("ins", 0), "Q")]); // overflow leaf 0 -> parent gains a 33rd child
   const after = [...s2.chunks()];
 
   expect(after.length).toBe(33); // leaf 0 split into 2; parent (33 children) split into 2 internal nodes under a new root
@@ -324,7 +324,7 @@ test("leaf split propagates through a HUGE parent overflow (>2x FANOUT new child
   expect(before.length).toBe(32);
 
   const pasteLen = 2500;
-  const s2 = s.applySplice([], pid("L0", 10), [text(pid("ins", 0), "Q".repeat(pasteLen))]);
+  const s2 = s.applySplice([], [], undefined, pid("L0", 10), [text(pid("ins", 0), "Q".repeat(pasteLen))]);
   const after = [...s2.chunks()];
   expect(after.length).toBe(31 + Math.ceil((64 + pasteLen) / 64)); // leaf 0's split pieces + the other 31 untouched leaves
 
@@ -451,7 +451,7 @@ test("incremental idIndex update sets only the touched leaf's atoms, and a retai
   debugResetIdIndexSetCount();
   // Interior insert into leaf[1] (same shape/position as the path-copy identity
   // test above): only leaf[1] changes, no split, no seam neighbor touched.
-  const s2 = s.applySplice([], pid("a", 70), [marker(pid("z", 0), "paragraph")]);
+  const s2 = s.applySplice([], [], undefined, pid("a", 70), [marker(pid("z", 0), "paragraph")]);
   const setCount = debugIdIndexSetCount();
 
   expect([...s2.chunks()].length).toBe(before.length); // no split — single-leaf edit

@@ -19,13 +19,13 @@ test("insert splits a text run and preserves ids", () => {
 
 test("delete removes exactly the targeted positions by id", () => {
   const d = doc(text(pid("a", 0), "abc"));
-  const op = spliceAt(d, 1, 1); // delete 'b'
+  const op = spliceAt(d, 1, 1, undefined, undefined, undefined, pid("del", 0)); // delete 'b'
   expect(materialize(applyOp(d, op))).toBe("ac");
 });
 
 test("delete is idempotent for already-absent ids", () => {
   const d = doc(text(pid("a", 0), "ac"));
-  const op: Parameters<typeof applyOp>[1] = { op: "splice", deleteIds: [pid("a", 9)] };
+  const op: Parameters<typeof applyOp>[1] = { op: "splice", deleteIds: [pid("a", 9)], livenessId: pid("del", 0) };
   expect(materialize(applyOp(d, op))).toBe("ac");
 });
 
@@ -53,14 +53,14 @@ test("splice preserves existing markOps", () => {
 
 test("delete marks positions dead (retained as tombstones), not removed", () => {
   const d = doc(text(pid("a", 0), "abc"));
-  const d2 = applyOp(d, spliceAt(d, 1, 1)); // delete 'b'
+  const d2 = applyOp(d, spliceAt(d, 1, 1, undefined, undefined, undefined, pid("del", 0))); // delete 'b'
   expect(materialize(d2)).toBe("ac");
   expect(isDeleted(d2, pid("a", 1))).toBe(true);  // 'b' retained as tombstone
 });
 
 test("insert after a deleted anchor lands exactly at the tombstone", () => {
   const base = doc(text(pid("b", 0), "B"), text(pid("a", 0), "A"));
-  const deleted = applyOp(base, spliceAt(base, 0, 1)); // tombstone b:0
+  const deleted = applyOp(base, spliceAt(base, 0, 1, undefined, undefined, undefined, pid("del", 0))); // tombstone b:0
   const op = { op: "splice" as const, deleteIds: [], insert: { after: pid("b", 0), content: [text(pid("y", 0), "Y")] } };
   expect(materialize(applyOp(deleted, op))).toBe("YA"); // Y goes where B was, before A
 });

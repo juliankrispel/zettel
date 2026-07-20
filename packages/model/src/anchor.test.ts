@@ -22,7 +22,7 @@ test("resolveAnchor round-trips within one version", () => {
 test("resolveAnchor re-anchors to the exact tombstone point when ref is deleted", () => {
   // a:1 ('b') is deleted and RETAINED as a tombstone (Slice 5: tombstone re-anchoring).
   const base = doc(text(pid("a", 0), "abc"));
-  const deleted = applyOp(base, spliceAt(base, 1, 1));
+  const deleted = applyOp(base, spliceAt(base, 1, 1, undefined, undefined, undefined, pid("del", 0)));
   // anchor was (ref a:1, after) = "between b and c"; after deleting b it collapses
   // to "between a and c" = offset 1 (dead ref: exact collapse point, bias has no live width).
   expect(resolveAnchor(deleted, { ref: pid("a", 1), bias: "after" })).toBe(1);
