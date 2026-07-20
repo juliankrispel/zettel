@@ -892,9 +892,7 @@ export const projector = (): Projector => {
           // correctedParentCache unchanged (values identical); hadCycle untouched (as in this branch today).
         } else {
           // A corrected-parent moved (indent, or a containment-flipping turnInto) — patch the map, rebuild
-          // structurally, exactly as before.
-          // parentStructureChanged = true (indent/turnInto/new block moved a corrected
-          // parent) ⇒ structureChanged true ⇒ full route-A structural path.
+          // structurally (`structureChanged = true`), exactly as before route-C.
           const nextCorrectedParent = new Map(correctedParentCache);
           for (const [k, v] of patched) nextCorrectedParent.set(k, v);
           tree = buildForestIncremental(assembled, nextCorrectedParent, true, dirtyBlockKeys, blockIndexByKey);
