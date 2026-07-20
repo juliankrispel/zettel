@@ -11,6 +11,31 @@ import { resolveParentDetailed } from "./corrections.js";
 import { createPositionIndexedMarkIndex, foldAttrsAt, type PositionIndexedMarkIndex, type MarkIndex } from "./mark-index.js";
 import { project as projectPure } from "./project.js";
 
+// ── Sub-phase attribution (committed, env-flagged; zero-cost when off) ─────────
+// Third milestone to need project() sub-phase attribution (M2, secondary-index,
+// project-phase-sublinearization). A measurement needed three times is
+// infrastructure, not scratch. `ZETTEL_PROJ_PHASES=1` (or setProjPhases(true))
+// enables per-pass wall-time accumulation; OFF by default with only a boolean
+// check per pass (no performance.now() calls) so it cannot perturb normal-path
+// numbers. `setProjPhases`/`resetProjPhases`/`projPhaseTimings` are the bench API.
+export interface ProjPhaseTimings {
+  pass1_chunklist: number; splice_dirty: number; mark_dirty: number; addops: number;
+  pass2_overlap: number; pass2_fold: number; pass2_total: number;
+  pass3_blocks: number; pass4_forest: number; calls: number;
+}
+const phaseAcc: ProjPhaseTimings = {
+  pass1_chunklist: 0, splice_dirty: 0, mark_dirty: 0, addops: 0,
+  pass2_overlap: 0, pass2_fold: 0, pass2_total: 0, pass3_blocks: 0, pass4_forest: 0, calls: 0,
+};
+let phasesOn = process.env["ZETTEL_PROJ_PHASES"] === "1";
+export const setProjPhases = (on: boolean): void => { phasesOn = on; };
+export const resetProjPhases = (): void => {
+  (Object.keys(phaseAcc) as (keyof ProjPhaseTimings)[]).forEach((k) => { phaseAcc[k] = 0; });
+};
+export const projPhaseTimings = (): ProjPhaseTimings => ({ ...phaseAcc });
+const _t = (): number => (phasesOn ? performance.now() : 0);
+const _acc = (k: keyof ProjPhaseTimings, t0: number): void => { if (phasesOn) phaseAcc[k] += performance.now() - t0; };
+
 export interface Projector {
   project(doc: Doc): ProjTree;
   recomputes(): number; // chunks recomputed on the last project() call
@@ -93,8 +118,11 @@ const chunkLiveLength = (runs: readonly Run[]): number => runs.reduce((n, r) => 
 // per-run item shape so the output slots into assembleForest unchanged.
 const buildChunkItems = (runs: readonly Run[], chunkLo: number, chunkHi: number, idx: MarkIndex): SegItem[] => {
   const items: SegItem[] = [];
+  const t0Overlap = _t();
   const overlapping = idx.overlap(chunkLo, chunkHi);
+  _acc("pass2_overlap", t0Overlap);
   let offset = chunkLo;
+  const t0Fold = _t();
   for (const r of runs) {
     if (r.deleted) continue; // tombstone: invisible to projection, no offset advance
     if (r.kind === "marker") {
@@ -131,6 +159,7 @@ const buildChunkItems = (runs: readonly Run[], chunkLo: number, chunkHi: number,
       items.push({ kind: "inline", node: { kind: "text", text: ch, attrs } });
     }
   }
+  _acc("pass2_fold", t0Fold);
   return items;
 };
 
@@ -212,9 +241,11 @@ export const projector = (): Projector => {
   let hadCycle = false;
 
   const project = (doc: Doc): ProjTree => {
+    if (phasesOn) phaseAcc.calls++;
     // Pass 1: materialize chunk list with live-offset bounds [lo, hi) — needed both
     // for splice-dirty (version diff) and for mark-dirty (interval-overlap test).
     // O(chunks); replaces the old O(chunks) loop that ALSO paid for a fingerprint.
+    const t0Pass1 = _t();
     const chunks: { id: ChunkId; runs: readonly Run[]; version: number; lo: number; hi: number }[] = [];
     let lo = 0;
     for (const chunk of doc.store.chunks()) {
@@ -222,17 +253,20 @@ export const projector = (): Projector => {
       chunks.push({ id: chunk.id, runs: chunk.runs, version: chunk.version, lo, hi });
       lo = hi;
     }
+    _acc("pass1_chunklist", t0Pass1);
 
     // Splice-dirty: new chunk id, or version bumped vs the cached entry. Tracked
     // separately from mark-dirty below — the mark index's sync (Mechanism 2) only
     // cares about chunks whose RUNS actually changed, not ones dirtied solely by
     // an overlapping mark add/remove (those never move any anchor).
+    const t0Splice = _t();
     const spliceDirty = new Set<ChunkId>();
     for (const c of chunks) {
       const cached = cache.get(c.id);
       if (!cached || cached.version !== c.version) spliceDirty.add(c.id);
     }
     const dirty = new Set<ChunkId>(spliceDirty);
+    _acc("splice_dirty", t0Splice);
 
     // Mark-dirty: resolve ONLY the new ops appended since the last call (markOps is
     // append-only), and dirty every chunk each one's resolved [s,e) overlaps. Anchors
@@ -240,6 +274,7 @@ export const projector = (): Projector => {
     // prebuilt index needed). Chunks are visited via `firstChunkIndexAfter`'s binary
     // search + a forward walk bounded by `e`, not a full linear scan (Task 8 review,
     // Low finding) — O(log chunks + overlapped) per op instead of O(chunks).
+    const t0Mark = _t();
     const newOps = doc.markOps.slice(prevMarkOpCount);
     for (const op of newOps) {
       const s = resolveAnchor(doc, op.start);
@@ -250,6 +285,7 @@ export const projector = (): Projector => {
         i++;
       }
     }
+    _acc("mark_dirty", t0Mark);
 
     // Advance the mark index (Task 8): the first call builds it fresh from `doc`
     // (nothing to add from yet); every later call just indexes the new tail of
@@ -260,15 +296,18 @@ export const projector = (): Projector => {
     // cached here can go stale when only `runs` change. `addOps` is still called
     // every pass (with `newOps` possibly empty) purely to hand the index the
     // current `doc` for future `attrsAt`/`overlap` resolution.
+    const t0Addops = _t();
     if (markIndex === null) {
       markIndex = createPositionIndexedMarkIndex(doc);
     } else {
       markIndex.addOps(doc, newOps);
     }
     const idx: MarkIndex = markIndex;
+    _acc("addops", t0Addops);
 
     // Pass 2: rebuild dirty chunks' SegItem[] (and their local block decomposition —
     // Mechanism 3), reuse cached entries for clean chunks. O(dirty chunks' content).
+    const t0Pass2 = _t();
     const nextCache = new Map<ChunkId, CacheEntry>();
     let recomputeCount = 0;
     for (const c of chunks) {
@@ -281,6 +320,7 @@ export const projector = (): Projector => {
         nextCache.set(c.id, cache.get(c.id)!);
       }
     }
+    _acc("pass2_total", t0Pass2);
     cache = nextCache; // evicts any chunk id absent from this pass
     prevMarkOpCount = doc.markOps.length;
     lastRecomputes = recomputeCount;
@@ -292,6 +332,7 @@ export const projector = (): Projector => {
     // inline + `mergeInline` seam-merge) when at least one contributing chunk is
     // dirty; otherwise its previously-cached merged inline is reused verbatim.
     interface BlockAgg { readonly key: string; readonly block: RawBlock; readonly parts: (readonly InlineNode[])[]; dirty: boolean }
+    const t0Pass3 = _t();
     const blocksOrder: BlockAgg[] = [];
     let current: BlockAgg | null = null;
     const openImplicit = (): BlockAgg => {
@@ -362,6 +403,7 @@ export const projector = (): Projector => {
     });
     blockCache = nextBlockCache; // evicts any block key absent from this pass
     lastBlockRecomputes = blockRecomputeCount;
+    _acc("pass3_blocks", t0Pass3);
 
     // Pass 4 (Task 7 — incremental forest assembly): `buildForest` recomputes
     // `resolveParent` for EVERY block and rebuilds the whole tree every call — the
@@ -370,6 +412,7 @@ export const projector = (): Projector => {
     // needs re-deriving. Cache blockId -> {raw, correctedParent} across calls (the
     // closure vars above) and skip the recompute whenever nothing that could move a
     // corrected parent happened.
+    const t0Pass4 = _t();
     const byId = new Map<string, RawBlock>(
       assembled.map((b) => [blockKey(b.id), { id: b.id, blockType: b.blockType, parent: b.parent }]),
     );
@@ -473,6 +516,7 @@ export const projector = (): Projector => {
     }
     blockRawCache = byId;
     lastForestRecomputes = forestRecomputeCount;
+    _acc("pass4_forest", t0Pass4);
 
     return tree;
   };

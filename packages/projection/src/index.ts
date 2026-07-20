@@ -4,3 +4,5 @@ export { corrections } from "./repairs.js";
 export type { Repair } from "./repairs.js";
 export { projector } from "./projector.js";
 export type { Projector } from "./projector.js";
+export { setProjPhases, resetProjPhases, projPhaseTimings } from "./projector.js";
+export type { ProjPhaseTimings } from "./projector.js";
