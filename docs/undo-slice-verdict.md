@@ -137,8 +137,33 @@ per-entry-fresh allocator was injected and produced colliding ids — `Set` size
 RED confirmed directly on the id count), barrier-uncrossable (above), tail eviction
 (`evict` drops oldest entries past `maxDepth`, releasing their `base` snapshots for GC, never
 touching the head where redo eligibility lives), and redo via the stored `entry.base` (the
-doc-before-the-undo, so redo re-runs the exact same `invert` code path with the exact same
-gates — no separate redo logic to independently get wrong).
+doc-before-the-undo, so redo re-runs the same `invert` code path).
+
+*Corrected in final review — an earlier draft of this section overclaimed.* It read "redo
+re-runs the exact same `invert` code path with the exact same gates — **no separate redo logic
+to independently get wrong**," and used *that* to argue redo needed no independent scrutiny.
+That reasoning was exactly what made a real Critical invisible: reusing `invert` is only safe if
+`invert` is **total over every splice shape it will be asked to invert**, and it was not.
+`invertSplice` inverted `insert` (→ delete of the inserted ids) and `deleteIds` (→ revive of
+those ids) but **silently ignored `reviveIds`** — so the inverse of a REVIVE was an *empty*
+splice. Undo of a deletion produces a revive tx; redo re-inverts that stored revive through the
+same `invert`; inverting a revive yielded nothing, so **redo of an undone deletion was a silent
+no-op** (`"abc"` → delete `"b"` → `"ac"`; undo → `"abc"`; redo → `"abc"`, should be `"ac"`). The
+same gap broke redo of a delete+insert "replace" (its undo tx carries *both* `deleteIds` and
+`reviveIds`; dropping the latter re-inserted but failed to re-delete → `"aXbc"` for `"aXc"`).
+The bug hid precisely because redo was only ever tested on undone *inserts*, whose inverse is a
+delete→revive that `invertSplice` *did* handle — no test committed a DELETE to `History` and
+redid it. **Fix:** `invertSplice` is now total — the inverse deletes `insertedIds ∪ s.reviveIds`
+and revives `s.deleteIds`, drawing a fresh `livenessId` from the same threaded allocator whenever
+it writes the register. Redo works BECAUSE `invert` is total over all three splice shapes
+(insert/delete/revive), not because "reuse can't be wrong." Pinned RED-first by
+`"redo of an undone deletion re-deletes (invertSplice total over reviveIds)"` and
+`"redo of an undone replace reapplies both halves (delete + insert)"` in `history.test.ts`
+(both confirmed RED — `"abc"`/`"aXbc"` — before the fix), and the `undo-differential` fuzz's
+`E` step now sometimes deletes (targeting a pristine atom) so a redo-of-deletion divergence
+can't regress. The same-agent liveness chain stays strictly increasing across the round trip
+(delete `L0` < undo-revive `L1` < redo-delete `L2`), so each step's LWW write out-ranks the
+prior.
 
 ### The liveness register — the slice's Critical fix
 
@@ -382,13 +407,16 @@ doesn't have to re-derive them:
 
 ## 6. Correctness — the gate
 
-Full monorepo suite, this run: `pnpm -s test` → **251 passed, 6 skipped (31 files passed, 1
+Full monorepo suite, this run: `pnpm -s test` → **253 passed, 6 skipped (31 files passed, 1
 skipped)**; `pnpm -s typecheck` → clean, no output. The 6 skips are the pre-existing
 `ZETTEL_EXHAUSTIVE`-gated suite, unrelated to this slice. Every task in the slice landed with
 its own green run recorded in `.superpowers/sdd/task-{1..10}-report.md`, and every fix reported
 above (barrier/`undoGroup`, `undoAllocator` collision, rebase liveness filter, `invertSplice`
-re-insert→revive, payoff-test discrimination) followed RED→GREEN with the RED output captured
-verbatim in its task report before the fix landed — not asserted after the fact.
+re-insert→revive, `invertSplice` totality over `reviveIds`, payoff-test discrimination) followed
+RED→GREEN with the RED output captured verbatim before the fix landed — not asserted after the
+fact. The two redo-of-deletion regressions and the strengthened `undo-differential` fuzz (its
+`E` step now sometimes deletes) were the final-review additions that pin the `reviveIds`-totality
+fix; the `+2` over the prior 251 are exactly those two `history.test.ts` cases.
 
 ---
 

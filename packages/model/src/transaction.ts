@@ -33,14 +33,27 @@ export const opInvertible = (op: Op): boolean =>
 // groups (one deleted, one revived) is exactly what a single LWW-register write means.
 // A delete or revive now REQUIRES that livenessId, allocated from the acting agent's
 // allocator (`alloc`) — the SAME allocator instance threaded through by `invert`.
+//
+// Totality over the THREE splice shapes a `Splice` can carry (insert, deleteIds,
+// reviveIds), each independently:
+//   · insert    → inverse DELETEs the inserted ids.
+//   · reviveIds → inverse DELETEs those ids (a revive resurrected them; undoing it
+//                 tombstones them again). Missing this made the inverse of a revive an
+//                 empty splice, so REDO of an undone deletion (whose undo tx is a
+//                 revive) was a silent no-op.
+//   · deleteIds → inverse REVIVEs those ids.
+// So the inverse deletes `insertedIds ∪ s.reviveIds` and revives `s.deleteIds`. The
+// livenessId is drawn whenever the inverse writes the register — i.e. whenever EITHER
+// its deleteIds or its reviveIds is non-empty.
 const invertSplice = (s: Splice, alloc: Allocator): Splice => {
   const insertedIds = s.insert ? idsOf(s.insert.content) : [];
-  const liveness = insertedIds.length > 0 || s.deleteIds.length > 0 ? { livenessId: alloc.alloc(1)[0]! } : {};
+  const invDeleteIds = [...insertedIds, ...(s.reviveIds ?? [])];
+  const writesRegister = invDeleteIds.length > 0 || s.deleteIds.length > 0;
   return {
     op: "splice",
-    deleteIds: insertedIds,
+    deleteIds: invDeleteIds,
     ...(s.deleteIds.length > 0 ? { reviveIds: s.deleteIds } : {}),
-    ...liveness,
+    ...(writesRegister ? { livenessId: alloc.alloc(1)[0]! } : {}),
   };
 };
 

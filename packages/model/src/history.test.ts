@@ -248,6 +248,50 @@ test("payoff (pin e): bold survives delete-then-undo — marks anchored to a rev
   expect(d.store.fullLength()).toBe(preDelete.store.fullLength());
 });
 
+// REGRESSION (final-review Critical): redo of an undone DELETION must re-delete.
+// invertSplice must be total over ALL three splice shapes — insert, deleteIds AND
+// reviveIds. Undo of a delete produces a REVIVE tx (deleteIds:[], reviveIds:[b]);
+// redo re-inverts that stored revive via the SAME `invert`. If invertSplice ignores
+// reviveIds, the inverse of that revive is an empty splice → redo is a silent no-op
+// (b stays revived). The livenessId chain must strictly increase (L0<L1<L2) so each
+// step's LWW write outranks the prior, same-agent monotonic.
+test("redo of an undone deletion re-deletes (invertSplice total over reviveIds)", () => {
+  let d: Doc = doc(text(pid("base", 0), "abc"));
+  let h = emptyHistory("a");
+
+  // Delete "b" (offset 1). Same-agent livenessId well below History's nextCounter
+  // (1_000_000) so every undo/redo revive/delete outranks it.
+  const delTx = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 1, undefined, undefined, undefined, pid("a", 900)));
+  const base1 = d; d = apply(d, delTx); h = commit(h, delTx, base1);
+  expect(materialize(d)).toBe("ac");
+
+  ({ doc: d, history: h } = undo(h, d));
+  expect(materialize(d)).toBe("abc"); // revive — correct even pre-fix
+
+  ({ doc: d, history: h } = redo(h, d));
+  expect(materialize(d)).toBe("ac"); // BUG pre-fix: was "abc" (redo was a no-op)
+});
+
+// REGRESSION: redo of an undone REPLACE (delete+insert in ONE splice). The undo tx
+// carries BOTH deleteIds (of the inserted "X") AND reviveIds (of the deleted "b").
+// Its inverse must delete "b" AND revive "X". If invertSplice drops reviveIds it
+// re-inserts "X" but fails to re-delete "b" → "aXbc" instead of "aXc".
+test("redo of an undone replace reapplies both halves (delete + insert)", () => {
+  let d: Doc = doc(text(pid("base", 0), "abc"));
+  let h = emptyHistory("a");
+
+  // Replace "b" with "X": delete offset 1, insert "X" after 'a'.
+  const repTx = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 1, [text(pid("a", 0), "X")], undefined, undefined, pid("a", 900)));
+  const base1 = d; d = apply(d, repTx); h = commit(h, repTx, base1);
+  expect(materialize(d)).toBe("aXc");
+
+  ({ doc: d, history: h } = undo(h, d));
+  expect(materialize(d)).toBe("abc"); // X removed, b revived
+
+  ({ doc: d, history: h } = redo(h, d));
+  expect(materialize(d)).toBe("aXc"); // BUG pre-fix: was "aXbc" (delete half dropped)
+});
+
 test("barrier uncrossable: undo of a barrier entry is a no-op, edit below survives", () => {
   let d: Doc = doc(text(pid("base", 0), "ac"));
   let h = emptyHistory("a");
