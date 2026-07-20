@@ -18,16 +18,25 @@ import { project as projectPure } from "./project.js";
 // enables per-pass wall-time accumulation; OFF by default with only a boolean
 // check per pass (no performance.now() calls) so it cannot perturb normal-path
 // numbers. `setProjPhases`/`resetProjPhases`/`projPhaseTimings` are the bench API.
+// NOTE: `pass2_total` WRAPS the whole pass-2 loop, so it already INCLUDES
+// `pass2_overlap` + `pass2_fold` (which are the split inside `buildChunkItems`).
+// Do NOT sum all fields — that double-counts pass 2. To get a non-overlapping
+// total, use `pass2_total` OR (`pass2_overlap` + `pass2_fold` + pass-2 overhead),
+// not both (see the bench's `base = summed - pass2Inner`).
 export interface ProjPhaseTimings {
   pass1_chunklist: number; splice_dirty: number; mark_dirty: number; addops: number;
-  pass2_overlap: number; pass2_fold: number; pass2_total: number;
+  pass2_overlap: number; pass2_fold: number; pass2_total: number; // pass2_total ⊇ overlap + fold
   pass3_blocks: number; pass4_forest: number; calls: number;
 }
 const phaseAcc: ProjPhaseTimings = {
   pass1_chunklist: 0, splice_dirty: 0, mark_dirty: 0, addops: 0,
   pass2_overlap: 0, pass2_fold: 0, pass2_total: 0, pass3_blocks: 0, pass4_forest: 0, calls: 0,
 };
-let phasesOn = process.env["ZETTEL_PROJ_PHASES"] === "1";
+// `typeof process` guard: @zettel/projection is upstream of the browser view
+// packages; a bare `process.env` at module load would throw ReferenceError when
+// bundled without a process shim. The flag just defaults off there — setProjPhases
+// still works.
+let phasesOn = typeof process !== "undefined" && process.env["ZETTEL_PROJ_PHASES"] === "1";
 export const setProjPhases = (on: boolean): void => { phasesOn = on; };
 export const resetProjPhases = (): void => {
   (Object.keys(phaseAcc) as (keyof ProjPhaseTimings)[]).forEach((k) => { phaseAcc[k] = 0; });
