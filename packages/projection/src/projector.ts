@@ -345,6 +345,14 @@ export const projector = (): Projector => {
       const childAbs = childrenOf.get(k);
       const kids = childAbs ? childAbs.map(buildNode) : EMPTY_KIDS; // children before parent (post-order)
       const cached = nodeCache.get(k);
+      // A node is reused iff its AssembledBlock is ref-identical AND every child was
+      // reused. Note this reuses a node even when it MOVED to a different parent this
+      // pass (e.g. after a cycle break, a block whose own content/children are
+      // unchanged but whose corrected parent changed): correct, because a BlockNode
+      // stores NO parent — parent identity lives only in ancestors' `children` arrays,
+      // so only the OLD and NEW ancestor chains re-allocate; the moved node's own
+      // subtree is byte-identical and legitimately shared. The cycle-break regression
+      // proves this — do not "fix" it by also keying reuse on the parent.
       if (cached && cached.ab === ab && cached.node.children.length === kids.length && kids.every((c, i) => c === cached.node.children[i])) {
         nextCache.set(k, cached); // REUSE by reference — no allocation (wrapper reused too)
         return cached.node;
