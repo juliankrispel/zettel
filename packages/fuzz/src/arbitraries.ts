@@ -2,7 +2,7 @@ import fc from "fast-check";
 import {
   pid, text, marker, doc, spliceAt, tx, positionCount, addMark, removeMark,
   island, tableIsland, addRow, addColumn, removeRow, removeColumn, cellKey,
-  turnInto, indent,
+  turnInto, indent, apply, emptyHistory, commit, undo,
   type Doc, type Run, type Transaction, type Path, type PositionId,
 } from "@zettel/model";
 
@@ -27,7 +27,7 @@ const MARK_TYPES = ["bold", "link"] as const;
 // Splice-or-mark op generator: yields either a splice transaction or a mark
 // (add/remove) transaction. Mark ops use pid(agent, 100) as the mark-op id,
 // distinct from splice-inserted position ids which use pid(agent, 0).
-const arbEdit = (base: Doc, agent: string): fc.Arbitrary<Transaction> => {
+export const arbEditFor = (base: Doc, agent: string): fc.Arbitrary<Transaction> => {
   const n = positionCount(base);
   const spliceArb = fc.record({
     at: fc.integer({ min: 0, max: n }),
@@ -57,7 +57,7 @@ const arbEdit = (base: Doc, agent: string): fc.Arbitrary<Transaction> => {
 };
 
 export const arbConcurrentPair = (base: Doc): fc.Arbitrary<[Transaction, Transaction]> =>
-  fc.tuple(arbEdit(base, "a"), arbEdit(base, "b"));
+  fc.tuple(arbEditFor(base, "a"), arbEditFor(base, "b"));
 
 // A base doc holding one editable-slot island and one small table island.
 export const arbIslandBase: fc.Arbitrary<Doc> = fc.constant(
@@ -214,3 +214,20 @@ export const arbTableStressPair = (_base: Doc): fc.Arbitrary<[Transaction, Trans
     ]),
   );
 };
+
+// Undo/redo op family for the delivery survey: [localEdit, undo-counter-tx, remoteEdit].
+// The undo tx is obtained the REAL way — commit `localEdit` to a throwaway History for
+// agent "a", then call `undo` on the post-edit doc — so it carries whatever counter-ids /
+// re-inserted content the actual undo engine produces (not a hand-rolled inverse). This is
+// the shape where rawDeliver's dep-buffering on the undo tx's ids (it deletes localEdit's
+// inserted ids and/or re-inserts deleted content after a captured anchor) can bite: raw
+// delivery must buffer the undo tx until `localEdit`'s ids are present, while a concurrent
+// remoteEdit from agent "b" is free to interleave anywhere causal order allows.
+export const arbUndoTriple = (base: Doc): fc.Arbitrary<[Transaction, Transaction, Transaction]> =>
+  fc.tuple(arbEditFor(base, "a"), arbEditFor(base, "b")).map(([localEdit, remoteEdit]) => {
+    const afterLocal = apply(base, localEdit);
+    const h = commit(emptyHistory("a"), localEdit, base);
+    const { history: h2 } = undo(h, afterLocal);
+    const undoEntry = h2.log[h2.log.length - 1]!; // the freshly-appended "undo" entry (or unchanged tail if a no-op)
+    return [localEdit, undoEntry.tx, remoteEdit];
+  });
