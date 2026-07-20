@@ -1,11 +1,29 @@
-import { doc, marker, text, pid, materialize, offsetOf } from "@zettel/model";
+import { sumTree, marker, text, pid, materialize, offsetOf, type Doc } from "@zettel/model";
 import { mount } from "../src/index.js";
 
 // Demo/tracer harness: mounts the model-authoritative contenteditable loop on
 // a real DOM element and exposes instrumentation on `window` for the
 // Playwright e2e (see ../e2e/tracer.e2e.ts) to read back. This file is demo
 // wiring only -- no view-dom src logic lives here.
-const start = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hello"));
+//
+// sumTree-backed (not the arrayStore `doc(...)` fixture): sumTree is what
+// gives project() chunk identity to key its incremental cache on, so the
+// demo exercises the same backing store the incremental view targets.
+// Multi-block on purpose (several paragraphs, not just one) so the e2e
+// (Task 5) has more than a single block to prove incrementality against;
+// the first block's text stays "hello" so the existing "type hello world /
+// split / merge" e2e steps are unaffected.
+const start: Doc = {
+  store: sumTree([
+    marker(pid("base", 0), "paragraph"),
+    text(pid("base", 1), "hello"),
+    marker(pid("base", 2), "paragraph"),
+    text(pid("base", 3), "second paragraph"),
+    marker(pid("base", 4), "paragraph"),
+    text(pid("base", 5), "third paragraph"),
+  ]),
+  markOps: [],
+};
 const host = document.getElementById("editor")!;
 const handle = mount(host as HTMLElement, start);
 
