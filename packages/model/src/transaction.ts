@@ -1,9 +1,8 @@
 import type { AgentId, PositionId, Allocator } from "./ids.js";
 import { createAllocator } from "./ids.js";
-import { offsetOf, positionIdAt, type Doc } from "./doc.js";
-import { runLength, type Run } from "./runs.js";
+import type { Doc } from "./doc.js";
+import type { Run } from "./runs.js";
 import { applyOp, type Op, type Splice, type MarkChange } from "./ops.js";
-import type { AnchorRef } from "./anchor.js";
 import { invertMarkOp } from "./mark-invert.js";
 
 export interface TxMeta { readonly origin: string; readonly agent: AgentId; readonly undoGroup?: string }
@@ -21,31 +20,27 @@ export const apply = (doc: Doc, t: Transaction): Doc => t.ops.reduce(applyOp, do
 export const opInvertible = (op: Op): boolean =>
   !(op.path && op.path.length) && (op.op === "splice" || op.op === "mark");
 
-// Invert a single splice against the doc state it was applied to. When the original
-// inserted content, its inverse DELETES those inserted ids — a delete now REQUIRES an
-// LWW `livenessId`, so we allocate one from the acting agent's allocator (`alloc`).
-const invertSplice = (s: Splice, before: Doc, alloc: Allocator): Splice => {
-  // Re-insert whatever was deleted, after the surviving left neighbour of the deleted range.
-  const deleted: Run[] = [];
-  let after: AnchorRef = "doc-start";
-  if (s.deleteIds.length > 0) {
-    const firstOff = offsetOf(before, s.deleteIds[0]!);
-    after = firstOff && firstOff > 0 ? positionIdAt(before, firstOff - 1) : "doc-start";
-    // gather deleted content as single-position runs (recompressed on apply)
-    for (const id of s.deleteIds) {
-      const off = offsetOf(before, id);
-      if (off === null) continue;
-      deleted.push(sliceOnePosition(before, off));
-    }
-  }
-  // The inverse: delete the ids we inserted, and re-insert the ids we deleted.
+// Invert a single splice. The inverse of an INSERT is a delete of the inserted ids;
+// the inverse of a DELETE is a REVIVE of the deleted ids — NOT a re-insertion of
+// reconstructed content. Re-inserting would mint a fresh copy of the deleted text
+// under the OLD ids (via a content-preserving slice), producing two atoms sharing an
+// id (a dead tombstone at the old slot, a live one at the resurrected slot) — the
+// id-uniqueness bug this revive-based inverse fixes. Reviving instead flips the
+// existing tombstones back to live in place: same ids, same mark anchors, no
+// duplication. Both the delete-of-inserted and revive-of-deleted actions are one
+// splice op sharing ONE `livenessId` (the type only carries one), which is fine — the
+// liveness register is per-atom, so the same op identity stamping two disjoint atom
+// groups (one deleted, one revived) is exactly what a single LWW-register write means.
+// A delete or revive now REQUIRES that livenessId, allocated from the acting agent's
+// allocator (`alloc`) — the SAME allocator instance threaded through by `invert`.
+const invertSplice = (s: Splice, alloc: Allocator): Splice => {
   const insertedIds = s.insert ? idsOf(s.insert.content) : [];
-  const liveness = insertedIds.length > 0 ? { livenessId: alloc.alloc(1)[0]! } : {};
+  const liveness = insertedIds.length > 0 || s.deleteIds.length > 0 ? { livenessId: alloc.alloc(1)[0]! } : {};
   return {
     op: "splice",
     deleteIds: insertedIds,
+    ...(s.deleteIds.length > 0 ? { reviveIds: s.deleteIds } : {}),
     ...liveness,
-    ...(deleted.length ? { insert: { after, content: deleted } } : {}),
   };
 };
 
@@ -67,7 +62,7 @@ export const invert = (t: Transaction, before: Doc, alloc?: Allocator): Inverted
   for (let i = t.ops.length - 1; i >= 0; i--) {
     const op = t.ops[i]!;
     if (op.op === "mark") inv.push(...invertMarkOp((op as MarkChange).markOp, states[i]!, alloc));
-    else inv.push(invertSplice(op as Splice, states[i]!, spliceAllocFor()));
+    else inv.push(invertSplice(op as Splice, spliceAllocFor()));
   }
   return { barrier: false, tx: { ops: inv, meta: { ...t.meta, origin: `invert(${t.meta.origin})` } } };
 };
@@ -86,18 +81,4 @@ const idsOf = (runs: readonly Run[]): PositionId[] => {
     else
       out.push(r.id);
   return out;
-};
-
-const sliceOnePosition = (doc: Doc, offset: number): Run => {
-  let acc = 0;
-  for (const r of doc.store.runs()) {
-    const len = runLength(r);
-    if (offset < acc + len) {
-      if (r.kind !== "text") return r;
-      const i = offset - acc;
-      return { kind: "text", startId: { agent: r.startId.agent, counter: r.startId.counter + i }, text: r.text[i]!, attrs: r.attrs };
-    }
-    acc += len;
-  }
-  throw new RangeError("offset out of range");
 };

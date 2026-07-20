@@ -168,6 +168,46 @@ test("redo-after-remote: deterministic, no throw", () => {
   expect([...materialize(d)].sort().join("")).toBe([..."abcZ"].sort().join(""));
 });
 
+// Step 4 payoff (spec addendum pin e): undo of a delete REVIVES the deleted ids in
+// place rather than re-inserting a lookalike copy under fresh ids. A mark anchored to
+// the original ids therefore covers the revived text automatically — impossible under
+// re-insert, since the re-inserted copy would carry NEW ids the mark was never
+// attached to. This is the whole payoff of the revive-based invert(): marks (and any
+// other id-anchored state) survive a delete->undo round-trip bit-for-bit.
+test("payoff (pin e): bold survives delete-then-undo — marks anchored to revived ids restore exactly", () => {
+  let d: Doc = doc(text(pid("base", 0), "abcd"));
+  let h = emptyHistory("a");
+
+  // Bold "bc" (offsets 1..3).
+  const markTx = tx({ origin: "a", agent: "a" }, addMark(d, 1, 3, "bold", pid("a", 10), true));
+  const base1 = d; d = apply(d, markTx); h = commit(h, markTx, base1);
+  expect(attributesAt(d, 1)["bold"]).toBe(true);
+  expect(attributesAt(d, 2)["bold"]).toBe(true);
+  expect(attributesAt(d, 0)["bold"]).toBeUndefined();
+  expect(attributesAt(d, 3)["bold"]).toBeUndefined();
+
+  const preDelete = d; // "bc" is bold — the state undo must exactly restore
+
+  // Delete "bc" (offsets 1..3). Same-agent livenessId so the undo's revive — seeded
+  // from the same agent's allocator per the max+1 guarantee — is certain to outrank it.
+  const delTx = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 2, undefined, undefined, undefined, pid("a", 900)));
+  const base2 = d; d = apply(d, delTx); h = commit(h, delTx, base2);
+  expect(materialize(d)).toBe("ad");
+
+  // Undo the delete: "bc" REVIVES (not re-inserts), so the bold mark — anchored to the
+  // ORIGINAL ids of "bc" — covers it again with no extra work.
+  ({ doc: d, history: h } = undo(h, d));
+  expect(materialize(d)).toBe("abcd");
+  expect(attributesAt(d, 0)["bold"]).toBeUndefined();
+  expect(attributesAt(d, 1)["bold"]).toBe(true);
+  expect(attributesAt(d, 2)["bold"]).toBe(true);
+  expect(attributesAt(d, 3)["bold"]).toBeUndefined();
+
+  // Bit-identical to pre-delete over EVERY offset (full attribute map, not just "bold").
+  for (let i = 0; i < 4; i++) expect(attributesAt(d, i)).toEqual(attributesAt(preDelete, i));
+  expect(materialize(d)).toBe(materialize(preDelete));
+});
+
 test("barrier uncrossable: undo of a barrier entry is a no-op, edit below survives", () => {
   let d: Doc = doc(text(pid("base", 0), "ac"));
   let h = emptyHistory("a");
