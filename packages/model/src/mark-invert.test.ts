@@ -26,10 +26,10 @@ const attrsSnapshot = (d: Doc): unknown[] => {
 };
 const treeStr = (d: Doc): string => JSON.stringify(attrsSnapshot(d));
 
-// NOTE: deliberately NOT using the exported `undoAllocator(before, agent)` here — see the
-// "undoAllocator collision" comment block below the tests for why it's unsound as a default
-// for the very scenarios these tests construct. A hardcoded high starting counter per agent
-// sidesteps that entirely and is what these tests actually need to exercise.
+// NOTE: deliberately NOT using the exported `undoAllocator(before, markOp)` here — these
+// tests want a fixed, obviously-safe high starting counter per agent, independent of
+// whatever `undoAllocator` itself computes (see mark-invert.ts for its now-fixed collision
+// history and the "default allocator" regression test below that exercises it directly).
 const undoTx = (t: Transaction, before: Doc): Transaction => {
   const i = invert(t, before, createAllocator(t.meta.agent, 1_000_000));
   if (i.barrier) throw new Error("barrier");
@@ -98,6 +98,26 @@ test("cross-agent overlap, ADR 012: higher-agent peer survives the undo", () => 
   // peer's op at the overlap: [1,3) shows the peer's value "u", not "me"'s restored value.
   expect(attributesAt(undone, 1)["link"]).toBe("u");
   expect(attributesAt(undone, 2)["link"]).toBe("u");
+  expect(treeStr(undone)).toBe(treeStr(before));
+});
+
+// Regression for the `undoAllocator` collision documented in mark-invert.ts: the DEFAULT
+// allocator path (no explicit `alloc` passed to `invert`) must still produce a counter-op
+// that OUTRANKS the op it's undoing, even in the common case of undoing the agent's own
+// most-recent mark op with sequentially-allocated (no-gap) counters. Deliberately does NOT
+// seed `createAllocator` — that's the whole point of exercising `undoAllocator`'s fallback.
+test("default allocator: undoing agent's own most-recent mark op is not a no-op", () => {
+  let d: Doc = doc(text(pid("base", 0), "abcd"));
+  // agent "a" adds bold [0,2) as op #0, then bold [1,4) as op #1 (the op to undo).
+  d = apply(d, tx({ origin: "a", agent: "a" }, addMark(d, 0, 2, "bold", pid("a", 0), true)));
+  const before = d;
+  const t = tx({ origin: "a", agent: "a" }, addMark(before, 1, 4, "bold", pid("a", 1), true));
+  const after = apply(before, t);
+  const i = invert(t, before); // NO explicit allocator: exercises the default `undoAllocator` fallback.
+  if (i.barrier) throw new Error("barrier");
+  const undone = apply(after, i.tx);
+  // [2,4) must NOT still be bold after the undo.
+  expect(attributesAt(undone, 2)["bold"]).toBeUndefined();
   expect(treeStr(undone)).toBe(treeStr(before));
 });
 
