@@ -387,12 +387,14 @@ export const projector = (): Projector => {
     prevMarkOpCount = doc.markOps.length;
     lastRecomputes = recomputeCount;
 
-    // Chunk-id-set change (leaf split/merge — O(chunks) set-diff against last pass's
-    // ids). A leaf split changes chunk ids while leaving the block sequence
-    // identical, so a vanished old id would leave blocksOfChunk/provenanceOfBlock
-    // referencing a stale chunk on the fast path; route those to the fallback, which
-    // rebuilds the maps. Flagged to be replaced by the store's changedSince/Piece D
-    // in the pass-1 cascade step, not fossilized here.
+    // Chunk-id REMOVAL (a vanished old id) — O(chunks) set-diff against last pass's ids.
+    // NOTE (near-unreachable today, kept as future-proofing): the current sumTree never
+    // MERGES leaves and a split keeps the left id + mints a fresh RIGHT id, so no op
+    // removes a chunk id — a leaf split is already caught by the added-id path (a new
+    // chunk id misses `cache`, is spliceDirty, has no oldShape ⇒ structureDirty above).
+    // This arm only bites for a hypothetical MERGING store; it rides the fuzz corpus
+    // rather than an isolated regression. To be replaced by the store's changedSince/
+    // Piece D in the pass-1 cascade step — the honest reason it's O(chunks), not fossil.
     const currentChunkIds = new Set(chunks.map((c) => c.id));
     if (!structureDirty) for (const id of prevChunkIds) if (!currentChunkIds.has(id)) { structureDirty = true; break; }
     prevChunkIds = currentChunkIds;
@@ -498,7 +500,8 @@ export const projector = (): Projector => {
     const runFastPath = (): AssembledBlock[] => {
       const assembled = assembledCache.slice(); // one O(blocks) ref-copy — the sole non-sublinear residual
       const dirtyBlockKeys = new Set<string>();
-      for (const c of chunks) if (dirty.has(c.id)) for (const k of (blocksOfChunk.get(c.id) ?? [])) dirtyBlockKeys.add(k);
+      // Iterate the dirty SET (O(dirty)), not all chunks — this is the O(dirty blocks) path.
+      for (const id of dirty) for (const k of (blocksOfChunk.get(id) ?? [])) dirtyBlockKeys.add(k);
       let blockRecomputeCount = 0;
       for (const key of dirtyBlockKeys) {
         const prov = provenanceOfBlock.get(key)!;
