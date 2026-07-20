@@ -68,26 +68,28 @@ export const buildMarkIndex = (doc: Doc): MarkIndex => {
 // Two sorted arrays are kept: `byStart` (ordered by `op.start.ref`'s document
 // position) and `byEnd` (ordered by `op.end.ref`'s) — so `overlap(lo,hi)` can
 // bound BOTH ends of the query interval instead of only one:
-//   - byStart's PREFIX up to the first start >= hi bounds "start could be < hi".
-//   - byEnd's SUFFIX from the first end >= lo bounds "end could be > lo".
-// The true overlap set is the intersection of those two candidate sets. Rather
-// than materialize and intersect both, `overlap` walks whichever candidate set
-// is SMALLER and exact-checks the OTHER bound per candidate directly (no set
-// lookup needed — the exact resolved value is compared right there). That
-// bounds the walk to O(min(|prefix|, |suffix|)) resolutions, which is always a
-// safe upper bound on (and in the common case close to) the number of marks
-// that actually overlap — never the whole document, unlike the removed
-// incremental index's unbounded re-resolve tail.
+//   - byStart's PREFIX up to the first start-key > hi bounds "start could be < hi".
+//   - byEnd's SUFFIX from the first end-key >= lo bounds "end could be > lo".
+// The true overlap set is the intersection of those two candidate sets. This
+// index is an AUGMENTED INTERVAL TREE (Task 2 / ADR 011): a `max`-of-`endRank`
+// segment tree over `byStart` order (each mark's `endRank` = its index in
+// `byEnd`, i.e. its full-space end position). `overlap` upper-bounds `hiRank` on
+// `byStart` and lower-bounds `loEndRank` on `byEnd` (two O(log marks) `offsetOf`
+// searches), then descends the segment tree reporting exactly the leaves in
+// `[0, hiRank)` whose `endRank >= loEndRank` — pruning any subtree whose max end
+// falls short. That is O(log marks + k), k = reported candidates: no per-candidate
+// and no per-node resolve, only the two boundary searches and one exact `[s,e)`
+// filter per reported hit. It supersedes an earlier two-sorted-arrays design that
+// walked whichever candidate set was smaller — O(min(|prefix|,|suffix|)) resolves,
+// still linear in a doc of many small non-overlapping marks straddling one bound.
 //
-// [Tradeoff] A fully worst-case-optimal interval-stabbing query is
-// O(log n + k) via an augmented interval tree (max-end per subtree, rebalanced
-// under insertion). This two-sorted-arrays approach is NOT that in the worst
-// case — a doc with many small, non-overlapping marks whose starts all precede
-// `hi` (or whose ends all follow `lo`) still costs O(min(|prefix|,|suffix|))
-// even though few of them truly overlap. It's the deliberate "correct first,
-// don't hand-build a balanced augmented tree under a differential gate"
-// tradeoff called out in the task brief; see task-8-report.md for the measured
-// complexity and the tree-based alternative this leaves on the table.
+// The ranks are SPLICE-STABLE: `endRank`/the segment tree are a pure function of
+// document order, which a splice never perturbs (ADR 006/007), so a splice pass
+// (empty `newOps`) leaves the tree valid and untouched. Only a mark-ADD dirties
+// it, triggering one O(marks) `rebuild()` — offset-free, integer ranks only — on
+// the next `overlap`. Mark-adds are the rare keystroke class; the frequent splices
+// pay nothing. (Route-B escalation to a balanced BST with O(log) insertion is left
+// on the table in ADR 011 should the static rebuild's GC on mark-add ever miss.)
 //
 // [Finding 5] Comparing two ids' document order is `store.offsetOf` — O(log n)
 // via the store's ID index (O(1) index lookup + O(leaf) scan on sumTree), NOT a
@@ -119,7 +121,11 @@ const orderKey = (doc: Doc, ref: AnchorRef): number => {
 
 // `seq` = index in doc.markOps at insertion time (append order) — the LWW
 // fold-order tie-break key `foldAttrsAt` restores before folding (see below).
-interface MarkEntry { readonly op: MarkOp; readonly seq: number }
+// `endRank` = this entry's index in `byEnd` (document-order rank of its END
+// anchor), assigned on each rebuild. Splice-stable between mark-adds (document
+// order is stable under splice); mutated in place on rebuild to avoid a
+// per-rebuild Map alloc.
+interface MarkEntry { readonly op: MarkOp; readonly seq: number; endRank: number }
 
 // Binary-search insertion into a document-order-sorted array. `keyOf` picks
 // which anchor (start or end) this particular array is sorted by. O(log
@@ -145,6 +151,16 @@ const lowerBoundIdx = (doc: Doc, arr: readonly MarkEntry[], keyOf: (op: MarkOp) 
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
     if (orderKey(doc, keyOf(arr[mid]!.op)) < target) lo = mid + 1; else hi = mid;
+  }
+  return lo;
+};
+
+// First index i in a document-order-sorted array with orderKey(keyOf(arr[i])) > target.
+const upperBoundIdx = (doc: Doc, arr: readonly MarkEntry[], keyOf: (op: MarkOp) => AnchorRef, target: number): number => {
+  let lo = 0, hi = arr.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (orderKey(doc, keyOf(arr[mid]!.op)) <= target) lo = mid + 1; else hi = mid;
   }
   return lo;
 };
@@ -192,9 +208,38 @@ export const createPositionIndexedMarkIndex = (doc: Doc): PositionIndexedMarkInd
   let seq = 0;
   let currentDoc = doc;
 
+  // ---- rank-keyed augmented interval tree (ADR 011) --------------------------
+  // Projector-local, mutable, NOT retained per version. The mark index (and its
+  // interval tree) is projector closure state, rebuilt via `addOps`, never part
+  // of a retained `Doc` version. So the immutability property's id-space reads do
+  // not (and need not) read through it — that rider is vacuous here, and
+  // documented as vacuous on purpose: whoever later makes this structure
+  // persistent across versions re-activates the rider and must extend the
+  // immutability gate to read through it.
+  let dirty = true;            // rebuild the rank/segment tree lazily on the next overlap after a mark-add
+  let seg = new Int32Array(0); // heap-indexed segment tree over byStart order; leaf i = byStart[i].endRank, internal = max
+  let segSize = 0;             // number of leaves rounded up to a power of two
+
+  // Rebuild the end-rank of every entry and the max-end-rank segment tree over
+  // byStart order. O(marks), offset-free (integer ranks only; NO resolveAnchor).
+  // Called lazily from overlap() when `dirty` (i.e. after a mark-add). Splices never
+  // dirty it: document order — hence every byEnd index / rank — is stable under a
+  // splice (ADR 006/007), so the tree stays valid until a mark is actually added.
+  const rebuild = (): void => {
+    for (let r = 0; r < byEnd.length; r++) byEnd[r]!.endRank = r; // end-rank = byEnd index
+    const n = byStart.length;
+    let size = 1;
+    while (size < n) size <<= 1;
+    segSize = size;
+    seg = new Int32Array(2 * size).fill(-1); // -1 = padding/empty leaf: never satisfies endRank >= loEndRank (>=0)
+    for (let i = 0; i < n; i++) seg[size + i] = byStart[i]!.endRank;
+    for (let i = size - 1; i >= 1; i--) seg[i] = Math.max(seg[2 * i]!, seg[2 * i + 1]!);
+    dirty = false;
+  };
+
   const indexOps = (ops: readonly MarkOp[]): void => {
     for (const op of ops) {
-      const entry: MarkEntry = { op, seq: seq++ };
+      const entry: MarkEntry = { op, seq: seq++, endRank: -1 };
       insertSorted(currentDoc, byStart, entry, (o) => o.start.ref);
       insertSorted(currentDoc, byEnd, entry, (o) => o.end.ref);
     }
@@ -202,36 +247,51 @@ export const createPositionIndexedMarkIndex = (doc: Doc): PositionIndexedMarkInd
 
   const addOps = (newDoc: Doc, newOps: readonly MarkOp[]): void => {
     currentDoc = newDoc; // resolve the new ops' insertion position, and every future query, against the current doc
-    indexOps(newOps);
+    if (newOps.length > 0) { indexOps(newOps); dirty = true; } // a pure splice pass (empty newOps) must NOT dirty the tree
   };
   indexOps(doc.markOps); // seed from whatever the doc already carries (mirrors buildMarkIndex's from-scratch build)
 
-  // See the header comment: candidates = byStart's prefix (start-key < hi)
-  // intersected with byEnd's suffix (end-key >= lo); walk whichever candidate
-  // set is smaller, exact-checking the OTHER bound per candidate via
-  // `resolveAnchor` — the real bias/sentinel/live-vs-dead logic (`orderKey` is
-  // only ever a coarse, provably-safe pre-filter, off by at most the anchor's
-  // own +1 bias — see `orderKey`'s header comment).
+  // Correctness spine — SPACE DISCIPLINE (pinned in the spec): ranks compare
+  // FULL-SPACE (document order, strict — the segment tree / endRank test below),
+  // boundaries resolve LIVE-SPACE (the query window — the exact `[s,e)` filter),
+  // and boundary ties RESOLVE TOWARD INCLUSION — a superset is safe because the
+  // step-4 filter re-tests `[s,e)` exactly and discards non-overlaps; an omission
+  // is the bug. The named RED-first regression is a resolved-value inversion at a
+  // query boundary (rank order ≠ resolved order at ties). Within a resolved-tie
+  // group, `byStart`/`byEnd` internal order is ARBITRARY — correctness never
+  // depends on it because inclusion-rounding spans the whole group (a tie group
+  // inserted in reverse document order lands wholly on one side of the query,
+  // just the same).
+
+  // report leaves in [0, hiRank) with endRank >= thr; integer-only, prune subtree max < thr. O(log n + k).
+  const reportGE = (node: number, nl: number, nr: number, hiRank: number, thr: number, out: MarkEntry[]): void => {
+    if (nl >= hiRank || seg[node]! < thr) return;          // out of prefix, or subtree max below threshold
+    if (nr - nl === 1) { out.push(byStart[nl]!); return; } // qualifying real leaf (nl < hiRank <= n)
+    const mid = (nl + nr) >> 1;
+    reportGE(2 * node, nl, mid, hiRank, thr, out);
+    reportGE(2 * node + 1, mid, nr, hiRank, thr, out);
+  };
+
   const overlap = (lo: number, hi: number): readonly ResolvedMark[] => {
-    const hiIdx = lowerBoundIdx(currentDoc, byStart, (o) => o.start.ref, hi); // byStart[0..hiIdx): start-key < hi
-    const loIdx = lowerBoundIdx(currentDoc, byEnd, (o) => o.end.ref, lo);     // byEnd[loIdx..): end-key >= lo
+    if (dirty) rebuild();
+    const n = byStart.length;
+    if (n === 0) return [];
+    // INCLUSION-rounded, full-space boundaries (orderKey = offsetOf collapse-point, monotonic along the
+    // sorted arrays and CONSTANT across a resolved-tie group, so a whole tie group lands on one side):
+    //   hiRank    : first byStart index whose start could NOT be < hi  => prefix [0,hiRank) = starts that
+    //               could be < hi. orderKey(start) <= true start <= orderKey(start)+1, so upper-bounding on
+    //               orderKey(start) at hi includes every start truly < hi (superset; step-4 filter cleans).
+    //   loEndRank : first byEnd index whose end could exceed lo (orderKey(end) >= lo). endRank >= loEndRank
+    //               is the integer test the segment tree runs — pure full-space rank comparison.
+    const hiRank = upperBoundIdx(currentDoc, byStart, (o) => o.start.ref, hi);
+    const loEndRank = lowerBoundIdx(currentDoc, byEnd, (o) => o.end.ref, lo);
+    const hits: MarkEntry[] = [];
+    if (hiRank > 0) reportGE(1, 0, segSize, hiRank, loEndRank, hits);
     const out: (ResolvedMark & { readonly seq: number })[] = [];
-    if (hiIdx <= byEnd.length - loIdx) {
-      for (let i = 0; i < hiIdx; i++) {
-        const { op, seq: s0 } = byStart[i]!;
-        const s = resolveAnchor(currentDoc, op.start);
-        if (s >= hi) continue; // coarse false positive (see orderKey) — exact check rejects it
-        const e = resolveAnchor(currentDoc, op.end);
-        if (e > lo) out.push({ op, s, e, seq: s0 });
-      }
-    } else {
-      for (let i = loIdx; i < byEnd.length; i++) {
-        const { op, seq: s0 } = byEnd[i]!;
-        const e = resolveAnchor(currentDoc, op.end);
-        if (e <= lo) continue;
-        const s = resolveAnchor(currentDoc, op.start);
-        if (s < hi) out.push({ op, s, e, seq: s0 });
-      }
+    for (const entry of hits) {
+      const s = resolveAnchor(currentDoc, entry.op.start);
+      const e = resolveAnchor(currentDoc, entry.op.end);
+      if (s < hi && e > lo) out.push({ op: entry.op, s, e, seq: entry.seq }); // exact filter — contract stays EXACT
     }
     out.sort((a, b) => a.seq - b.seq); // restore doc.markOps order for foldAttrsAt's LWW tie-break contract
     return out.map(({ op, s, e }) => ({ op, s, e })); // strip the internal `seq` — not part of the public ResolvedMark shape
