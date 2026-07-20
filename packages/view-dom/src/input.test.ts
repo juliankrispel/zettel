@@ -1,7 +1,10 @@
+// @vitest-environment jsdom
 import { expect, test } from "vitest";
 import { doc, marker, text, pid, materialize, apply, createAllocator } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { planEdit, intentOf, isComposition } from "./input.js";
+import { render } from "./render.js";
+import { offsetToDomPoint, domPointToOffset } from "./selection.js";
 
 // Fixture: two paragraph blocks, "ab" and "cd". Ids spaced by agent (base
 // doc uses agent "a") so the allocator's "user" agent never collides.
@@ -20,6 +23,14 @@ test("insertText 'x' at caret inserts a text run and advances the caret by 1", (
   const after = apply(d, plan!.txn);
   expect(plan!.caretAfter).toBe(3);
   expect(materialize(after)).toBe(" axb cd"); // marker renders as space in materialize
+  // mount.ts writes the caret via offsetToDomPoint(afterDoc, afterMap, plan.caretAfter)
+  // directly (no anchor round-trip -- see mount.ts's onInput comment). Confirm that
+  // resolves to a real, correctly-positioned DOM point: offset 3 in the after-doc is
+  // immediately after the inserted "x" (before "b"), so round-tripping through
+  // domPointToOffset must yield 3 right back.
+  const { map } = render(after, project(after));
+  const point = offsetToDomPoint(after, map, plan!.caretAfter);
+  expect(domPointToOffset(after, map, point.node, point.offset)).toBe(3);
 });
 
 test("backspace at caret > block start deletes the character before the caret", () => {
@@ -71,6 +82,11 @@ test("Enter (split) inserts a paragraph marker at the caret and advances by 1", 
   expect(tree.children[0]!.inline.map((i) => (i.kind === "text" ? i.text : "")).join("")).toBe("ab");
   expect(tree.children[1]!.inline.length).toBe(0);
   expect(tree.children[2]!.inline.map((i) => (i.kind === "text" ? i.text : "")).join("")).toBe("cd");
+  // Same round-trip check as the insertText test above: offset 4 in the after-doc is
+  // the start of the freshly-split (empty) middle block.
+  const { map } = render(after, tree);
+  const point = offsetToDomPoint(after, map, plan!.caretAfter);
+  expect(domPointToOffset(after, map, point.node, point.offset)).toBe(4);
 });
 
 test("each delete's transaction op carries a livenessId, so apply/spliceAt never throws", () => {
