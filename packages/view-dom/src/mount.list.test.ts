@@ -35,6 +35,18 @@ const twoItemListDoc = (s1: string, s2: string) =>
     text(pid("b", 1), s2),
   );
 
+// A two-item list whose SECOND item is empty (no text run at all --
+// `pid("b",0)`'s marker is the doc's very last run): `<ul><li>abc</li><li></li></ul>`
+// (the second <li> renders with a caret-filler <br>, per render.ts). Used by
+// Task 2's empty-item-exit test.
+const listWithEmptyLastItemDoc = () =>
+  doc(
+    marker(pid("a", 0), "list"),
+    marker(pid("a", 1), "list-item", {}, pid("a", 0)),
+    text(pid("a", 2), "abc"),
+    marker(pid("b", 0), "list-item", {}, pid("a", 0)),
+  );
+
 let root: HTMLElement;
 let handle: MountHandle | undefined;
 
@@ -79,6 +91,33 @@ const selectIn = (el: Element, charOffset: number): void => {
   if (!sel) throw new Error("no window Selection available");
   sel.removeAllRanges();
   sel.addRange(range);
+};
+
+// Places a real, collapsed DOM Selection element-addressed AT `el` itself
+// (domOffset 0) -- for an EMPTY item, whose only child is a caret-filler
+// <br>, not a text node (domPointAt above would throw). Mirrors
+// mount.nested.test.ts's placeCaretInLi.
+const placeCaretIn = (el: Element, domOffset: number): void => {
+  const range = document.createRange();
+  range.setStart(el, domOffset);
+  range.collapse(true);
+  const sel = window.getSelection();
+  if (!sel) throw new Error("no window Selection available");
+  sel.removeAllRanges();
+  sel.addRange(range);
+};
+
+// Dispatches a real, cancelable, bubbling beforeinput InputEvent at rootEl --
+// same shape mount.input.test.ts's fireBeforeInput uses, generalized to Enter
+// (insertParagraph, no data) and a following typed character.
+const fireEnter = (): void => {
+  const event = new InputEvent("beforeinput", { inputType: "insertParagraph", cancelable: true, bubbles: true });
+  root.dispatchEvent(event);
+};
+
+const fireInsertText = (data: string): void => {
+  const event = new InputEvent("beforeinput", { inputType: "insertText", data, cancelable: true, bubbles: true });
+  root.dispatchEvent(event);
 };
 
 // --- toggle ON: NEW list ---
@@ -245,4 +284,96 @@ test("activeMarks().blockType reports paragraph vs list-item at the caret", () =
   const li = root.querySelector("li")!;
   selectIn(li, 1);
   expect(handle.activeMarks().blockType).toBe("list-item");
+});
+
+// --- Task 2: context-aware split (Enter in a list) ---
+
+test("Enter at the end of a list-item creates a new same-type sibling, and the new item is where typing lands", () => {
+  handle = mount(root, oneItemListDoc("abc"));
+  const li = root.querySelector("li")!;
+  selectIn(li, 3); // caret at the end of "abc"
+
+  fireEnter();
+
+  // ONE list, TWO items -- the second starts empty.
+  expect(root.querySelectorAll("ul")).toHaveLength(1);
+  let items = root.querySelectorAll("li");
+  expect(items).toHaveLength(2);
+  expect(items[0]!.textContent).toBe("abc");
+  expect(items[1]!.textContent).toBe("");
+
+  // Caret lands INSIDE the new (second) item.
+  const selAfterSplit = window.getSelection()!;
+  expect(items[1]!.contains(selAfterSplit.anchorNode)).toBe(true);
+  expect(handle.activeMarks().blockType).toBe("list-item");
+
+  // Typing "d" lands in that new item -- DOM ends up <ul><li>abc</li><li>d</li></ul>.
+  fireInsertText("d");
+  expect(root.querySelectorAll("ul")).toHaveLength(1);
+  items = root.querySelectorAll("li");
+  expect(items).toHaveLength(2);
+  expect(items[0]!.textContent).toBe("abc");
+  expect(items[1]!.textContent).toBe("d");
+});
+
+test("Enter mid-item splits the text at the caret into two same-type siblings under the same list", () => {
+  handle = mount(root, oneItemListDoc("abc"));
+  const li = root.querySelector("li")!;
+  selectIn(li, 1); // caret after 'a'
+
+  fireEnter();
+
+  expect(root.querySelectorAll("ul")).toHaveLength(1); // still ONE list, not two
+  const items = root.querySelectorAll("li");
+  expect(items).toHaveLength(2);
+  expect(items[0]!.textContent).toBe("a");
+  expect(items[1]!.textContent).toBe("bc");
+
+  // Both halves are still list-items (same list, not a stray paragraph).
+  selectIn(items[0]!, 0);
+  expect(handle.activeMarks().blockType).toBe("list-item");
+  selectIn(items[1]!, 0);
+  expect(handle.activeMarks().blockType).toBe("list-item");
+});
+
+test("Enter in an EMPTY list-item EXITS the list to a root paragraph; a preceding item is unaffected", () => {
+  handle = mount(root, listWithEmptyLastItemDoc());
+  const itemsBefore = root.querySelectorAll("li");
+  expect(itemsBefore).toHaveLength(2);
+  const emptyLi = itemsBefore[1]!;
+  placeCaretIn(emptyLi, 0); // element-addressed -- the item's only child is a caret-filler <br>
+
+  fireEnter();
+
+  // Only ONE <li> remains (the exited item is no longer a list-item at all);
+  // the preceding item is untouched.
+  const itemsAfter = root.querySelectorAll("li");
+  expect(itemsAfter).toHaveLength(1);
+  expect(itemsAfter[0]!.textContent).toBe("abc");
+  const ul = root.querySelector("ul");
+  expect(ul).not.toBeNull(); // the list itself survives -- it still has one live item
+  expect(ul!.children).toHaveLength(1);
+
+  // The exited item is now a root <p>, empty, with the caret inside it.
+  const p = root.querySelector("p");
+  expect(p).not.toBeNull();
+  expect(p!.textContent).toBe("");
+  const sel = window.getSelection()!;
+  expect(p!.contains(sel.anchorNode)).toBe(true);
+  expect(handle.activeMarks().blockType ?? "paragraph").toBe("paragraph");
+});
+
+test("Enter in a non-list paragraph splits into two paragraphs, unchanged (regression -- no list behavior)", () => {
+  handle = mount(root, oneBlockDoc("xy"));
+  const p = root.querySelector("p")!;
+  selectIn(p, 1); // caret after 'x'
+
+  fireEnter();
+
+  expect(root.querySelector("ul")).toBeNull();
+  expect(root.querySelector("li")).toBeNull();
+  const ps = root.querySelectorAll("p");
+  expect(ps).toHaveLength(2);
+  expect(ps[0]!.textContent).toBe("x");
+  expect(ps[1]!.textContent).toBe("y");
 });

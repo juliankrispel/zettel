@@ -293,6 +293,29 @@ export const mount = (
     return infoForMarker(markerId);
   };
 
+  // True iff the block whose marker is `bi.markerId` has NO content of its
+  // own -- i.e. the marker run is immediately followed (in doc/run order,
+  // skipping tombstones) by another marker, or by nothing at all (doc end).
+  // A text/island/inline-object run right after it means real content, so
+  // it's non-empty. Used by onInput's split routing (Task 2) to decide
+  // list-item Enter's continue-vs-exit behavior -- see the brief: "no text
+  // run between this marker and the next block boundary" is exactly this
+  // adjacency check, expressed directly over doc.store.runs() rather than
+  // via offset arithmetic (positionCount/blockAt alone can't distinguish
+  // "another marker sits right here" from "there's one char of content
+  // here" without re-deriving this same run scan anyway).
+  const isBlockEmpty = (bi: { markerId: PositionId }): boolean => {
+    const runsArr = [...doc.store.runs()];
+    const idx = runsArr.findIndex((r) => r.kind === "marker" && !r.deleted && pidEquals(r.id, bi.markerId));
+    if (idx === -1) return true; // defensive: marker not found (shouldn't happen -- bi came from a live blockAt lookup)
+    for (let j = idx + 1; j < runsArr.length; j++) {
+      const r = runsArr[j]!;
+      if (r.deleted) continue;
+      return r.kind === "marker"; // immediately followed by another marker -> empty; text/island/inline-object -> has content
+    }
+    return true; // nothing live follows at all -> doc end -> empty
+  };
+
   // The live selection's collapsed caret offset, or -1 for "no resolvable
   // selection" OR "a real (non-collapsed) range" -- either way, not a single
   // caret offset onSelectionChange below could meaningfully compare against
@@ -920,10 +943,29 @@ export const mount = (
       }
     }
 
-    const intent = intentOf(e.inputType, e.data, lo, hi);
+    let intent = intentOf(e.inputType, e.data, lo, hi);
     if (!intent) {
       bailed++; // unhandled inputType: we let the browser's default happen uncontrolled (see note above)
       return;
+    }
+
+    // Context-aware split (Task 2 of the m3.1c-list-input slice): intentOf
+    // (above) has no `doc` to consult, so it always hands back the bare
+    // `{kind:"split", lo, hi}` shape -- here, where `blockInfo`/`doc` already
+    // live, is where the CURRENT block's context (read against `doc` as it
+    // stands BEFORE this edit applies -- exactly what "the current block" at
+    // the caret means) gets folded in as `sibling`/`emptyExit` before
+    // planEdit ever sees it. Every other intent kind passes through
+    // untouched. A list-item's parent is always a real marker id, never
+    // "root" (see toggleList's identical comment above) -- the `!== "root"`
+    // guard is defensive/type-narrowing, not an expected-false branch.
+    if (intent.kind === "split") {
+      const bi = blockInfo(lo);
+      if (bi && bi.type === "list-item" && bi.parent !== "root") {
+        intent = isBlockEmpty(bi)
+          ? { ...intent, emptyExit: { markerId: bi.markerId } }
+          : { ...intent, sibling: { type: "list-item", parent: bi.parent } };
+      }
     }
 
     // Coalescing burst policy (§C.1): CONTINUE the current undo group iff
