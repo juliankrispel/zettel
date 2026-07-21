@@ -87,23 +87,39 @@ const reconcileBlockInto = (
   // render.ts). Without this, a marked run's now-emptied old wrapper element would be left
   // behind as an orphaned sibling instead of being replaced, corrupting the DOM (this is the
   // known critical bug: reconciling a marked run duplicated its text and stranded the stale
-  // wrapper). The block-child elements are NOT removed here — captureInline never touches
-  // them — except in the (currently unreachable, given this projection's containment rules,
-  // but not structurally forbidden) case where this block has BOTH its own inline content and
-  // block children: captureInline's appends would otherwise land after the still-attached
-  // block children, putting a block's own text behind its child blocks in document order
-  // (inline content must precede child blocks — see renderBlock and the cursor comment in
-  // reconcileChildren below). Detaching them here in that case is safe: `blockChildren` above
-  // already holds direct references, and reconcileChildren re-attaches each one in projected
-  // order regardless of their current DOM position.
+  // wrapper). The block-child elements are NEVER touched here, combined-content block or not:
+  // this projection's containment rules make it entirely reachable for a block to have BOTH
+  // its own inline content and block children (e.g. a list-item with its own text plus a
+  // nested sub-list — see the "combined content" tests below), and detaching an unchanged
+  // child block just to fix ordering would be a remove-then-insert of a subtree nothing about
+  // it changed, collapsing any live Selection/Range anchored inside it — exactly the
+  // regression 018c4b3's MINIMAL-MOVE guarantee exists to prevent. Ordering is fixed up AFTER
+  // captureInline runs instead, below, without ever detaching a block-child element.
   for (const node of staleInlineNodes) node.remove();
-  if (b.inline.length > 0 && blockChildren.size > 0) {
-    for (const child of blockChildren.values()) child.remove();
-  }
 
   // Same inline-capture logic render.ts's create path uses, just fed this block's PREVIOUS
   // text/br nodes so it patches them in place instead of always creating fresh ones.
+  // captureInline only ever APPENDS to `el`, so when `el` still has block-child elements
+  // attached (the combined-content case above) the freshly-built inline nodes land AFTER
+  // them — the wrong document order (a block's own inline content must precede its child
+  // blocks — see renderBlock and the cursor comment in reconcileChildren below).
+  // `firstBlockChildEl`, captured before the call, is where they actually belong.
+  const firstBlockChildEl = Array.from(ownBlockChildren.values())[0];
   const inlines = captureInline(el, b, { texts: textNodes, br });
+  if (firstBlockChildEl) {
+    // Move every non-block-child node captureInline just appended back in front of the block
+    // children, preserving their relative order — `insertBefore(node, firstBlockChildEl)` for
+    // each one in document order lands them contiguously right before it. This only ever
+    // relocates BRAND-NEW nodes (captureInline never reuses a wrapper element, and any reused
+    // Text node was already detached above by the staleInlineNodes removal) before anything
+    // else has observed them this call, so it costs nothing selection-wise. The block-child
+    // elements themselves are only ever the (untouched) reference node here, never the node
+    // being moved.
+    for (const node of Array.from(el.childNodes)) {
+      const isBlockChild = node.nodeType === Node.ELEMENT_NODE && (node as Element).hasAttribute("data-z");
+      if (!isBlockChild) el.insertBefore(node, firstBlockChildEl);
+    }
+  }
 
   // Recurse into children BEFORE recording this block's own map entry: map.blocks must
   // iterate in post-order (children before their parent) — see the note on captureInline

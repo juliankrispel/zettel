@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { doc, marker, text, pid, applyOp, addMark, removeMark } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { render } from "./render.js";
@@ -110,6 +110,41 @@ test("reconciling marked inline content: a block with BOTH its own inline text a
   expect(outerItemEl.childNodes[1]!).toBe(nestedListEl);
   expect(nestedListEl.children[0]!).toBe(nestedItemEl);
   expect(nestedItemEl.textContent).toBe("sub");
+});
+
+test("reconciling marked inline content: a block with own inline text AND a child block does NOT detach the unchanged child block when only the parent's own text changes (minimal-move, not detach-all)", () => {
+  // Same combined-content shape as the test above (list-item with its own text plus a nested
+  // sub-list), but this one asserts the actual DOM-mutation MECHANISM, not just that the
+  // element reference survives -- `.remove()` followed by re-`insertBefore` leaves the SAME
+  // object reference (`===` still passes) but is a detach+reattach cycle that collapses any
+  // live Selection/Range anchored inside the child (see 018c4b3's MINIMAL-MOVE guarantee).
+  // Spying on the nested list element's own `remove` method catches that cycle directly,
+  // which a bare `===` identity check on the element cannot.
+  const d1base = doc(
+    marker(pid("a", 0), "list"),
+    marker(pid("a", 1), "list-item", {}, pid("a", 0)), text(pid("a", 2), "item"),
+    marker(pid("a", 10), "list", {}, pid("a", 1)),
+    marker(pid("a", 11), "list-item", {}, pid("a", 10)), text(pid("a", 12), "sub"),
+  );
+  const { root } = render(d1base, project(d1base));
+  const outerItemEl = root.children[0]!.children[0] as HTMLElement; // <li data-z="a:1">
+  const nestedListEl = outerItemEl.children[0] as HTMLElement; // the nested <ul>, UNCHANGED below
+  const removeSpy = vi.spyOn(nestedListEl, "remove");
+
+  // Mark the outer list-item's own text italic; the nested list is UNCHANGED.
+  const d2base = doc(
+    marker(pid("a", 0), "list"),
+    marker(pid("a", 1), "list-item", {}, pid("a", 0)), text(pid("a", 2), "item"),
+    marker(pid("a", 10), "list", {}, pid("a", 1)),
+    marker(pid("a", 11), "list-item", {}, pid("a", 10)), text(pid("a", 12), "sub"),
+  );
+  const d2 = applyOp(d2base, addMark(d2base, 2, 6, "italic", pid("a", 20), true)); // italic over "item"
+  reconcile(root, project(d2));
+
+  expect(removeSpy).not.toHaveBeenCalled();
+  expect(outerItemEl.children[1]!).toBe(nestedListEl);
+  expect(outerItemEl.childNodes[0]!.nodeName).toBe("EM");
+  expect(outerItemEl.childNodes[1]!).toBe(nestedListEl);
 });
 
 test("reconciling marked inline content: block element identity is preserved on a format toggle", () => {
