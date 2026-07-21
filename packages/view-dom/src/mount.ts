@@ -424,6 +424,16 @@ export const mount = (
       }
       return;
     }
+    // A mod-key keydown gesture we already handled (Ctrl+K link, Ctrl+B/I format, Ctrl+Z undo)
+    // can be accompanied by a residual NATIVE beforeinput for the same physical gesture -- most
+    // notably macOS's Ctrl+K "kill to end of line" (deleteHardLineForward). The format/undo
+    // branches above already consult `handled` for their own inputTypes; any OTHER inputType
+    // arriving while `handled` is set is such a residual native edit and must NOT be replayed as
+    // a model edit. Suppress it (preventDefault so the browser's native edit doesn't happen either).
+    if (handled) {
+      e.preventDefault();
+      return;
+    }
     if (isComposition(e.inputType) || !e.cancelable) {
       // Composition must not be intercepted (would break IME); a
       // non-cancelable event can't be preventDefault()'d at all. Either way

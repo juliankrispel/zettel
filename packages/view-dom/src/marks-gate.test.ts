@@ -201,7 +201,7 @@ test("Gate 1b -- partial-bold: bolding an already-partially-bold range, then und
 // expectation."
 // ---------------------------------------------------------------------------
 
-test("Gate 2a -- insert a char at the END of a bold run: absorbed into bold (expanding), rendered inside <strong>", () => {
+test("Gate 2a -- insert a char at the END of a bold run: absorbed into bold (expanding), rendered inside <strong>", async () => {
   handle = mount(root, oneBlockDoc("hello world"));
   selectRange(0, 5); // "hello" -> model [1,6)
   fireFormatBeforeInput("formatBold");
@@ -212,6 +212,8 @@ test("Gate 2a -- insert a char at the END of a bold run: absorbed into bold (exp
   expect(strong).not.toBeNull();
   expect(strong!.textContent).toBe("hello");
   const strongText = strong!.firstChild!;
+
+  await Promise.resolve(); // separate gesture -- let the exactly-once guard clear
 
   // Collapsed caret at the END of the bold text node ("hello"|" world") --
   // the model's end boundary of the bold run -- then type a char there.
@@ -226,12 +228,14 @@ test("Gate 2a -- insert a char at the END of a bold run: absorbed into bold (exp
   expect(strongAfter!.textContent).toBe("helloX");
 });
 
-test("Gate 2b -- insert a char at the START of a bold run: ALSO absorbed into bold under the DEFAULT (both-edges-expanding) config, rendered inside <strong>", () => {
+test("Gate 2b -- insert a char at the START of a bold run: ALSO absorbed into bold under the DEFAULT (both-edges-expanding) config, rendered inside <strong>", async () => {
   handle = mount(root, oneBlockDoc("hello world"));
   selectRange(0, 5); // "hello" -> model [1,6)
   fireFormatBeforeInput("formatBold");
   const strong = root.querySelector("strong")!;
   const strongText = strong.firstChild!;
+
+  await Promise.resolve(); // separate gesture -- let the exactly-once guard clear
 
   // Collapsed caret at the very START of the bold text node -- the model's
   // start boundary of the bold run -- then type a char there.

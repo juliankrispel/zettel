@@ -153,6 +153,34 @@ test("collapsed selection + Ctrl+K is a no-op and bailed() increments", () => {
   expect(called).toBe(false);
 });
 
+test("Ctrl+K followed synchronously by a residual native deleteHardLineForward beforeinput (macOS kill-line) links without deleting", () => {
+  // On macOS, Ctrl+K is ALSO the native Emacs "kill to end of line" binding.
+  // The browser can deliver a `deleteHardLineForward` beforeinput for the
+  // very same physical keypress that our onKeyDown already routed to the
+  // link gesture. That beforeinput must be suppressed, not replayed as a
+  // model edit -- otherwise the link gesture silently deletes text instead
+  // of (or in addition to) linking it.
+  handle = mount(root, oneBlockDoc("hello world"), { promptFor: () => "https://x" });
+  // " hello world" (leading marker char at model offset 0) -- select "hello" -> model [1,6)
+  selectRange(0, 5);
+  fireLinkKeydown();
+
+  // Synchronously (same tick, before any await) simulate the residual native
+  // beforeinput the OS/browser fires for the Ctrl+K kill-line binding.
+  const p = root.querySelector("p")!;
+  const deleteEvent = new InputEvent("beforeinput", {
+    inputType: "deleteHardLineForward",
+    cancelable: true,
+    bubbles: true,
+  });
+  p.dispatchEvent(deleteEvent);
+
+  const d = handle.getDoc();
+  expect(materialize(d)).toBe(" hello world"); // nothing deleted (leading char is the block marker)
+  expect(attributesAt(d, 1)["link"]).toBe("https://x"); // link WAS applied
+  expect(handle.escapes()).toBe(0);
+});
+
 test("add link then undo -- link gone (value-exact)", () => {
   handle = mount(root, oneBlockDoc("hello"), { promptFor: () => "https://x" });
   selectRange(0, 5);
