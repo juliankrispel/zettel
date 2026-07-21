@@ -1,4 +1,4 @@
-import type { Doc, PositionId } from "@zettel/model";
+import type { Doc, PositionId, Attrs } from "@zettel/model";
 import type { ProjTree, BlockNode } from "@zettel/projection";
 
 // Named so reconcile.ts's NodeMap (BlockNode -> { el, entry }) can reference the exact same
@@ -12,6 +12,24 @@ export const blockTag = (blockType: string): string => TAGS[blockType] ?? "p";
 // The single source of truth for the `data-z` key format, shared by render.ts (which writes
 // it) and reconcile.ts (which both writes and reads it to match blocks across reconciles).
 export const zid = (id: PositionId): string => `${id.agent}:${id.counter}`;
+
+// Canonical inline-mark nesting: OUTER first. strong wraps em.
+const MARK_TAGS: readonly (readonly [attr: string, tag: string])[] = [["bold", "strong"], ["italic", "em"]];
+
+// Wraps `textNode` in fresh mark elements per `attrs`, canonically nested (strong outside
+// em). Returns the outermost wrapper, or the bare `textNode` itself when no marks apply.
+const wrapByAttrs = (textNode: Text, attrs: Attrs): Node => {
+  let node: Node = textNode;
+  for (let i = MARK_TAGS.length - 1; i >= 0; i--) { // innermost first, so the last (i=0) wrap is outermost
+    const [attr, tag] = MARK_TAGS[i]!;
+    if (attrs[attr] === true) {
+      const w = document.createElement(tag);
+      w.appendChild(node);
+      node = w;
+    }
+  }
+  return node;
+};
 
 // Builds the inline (text/placeholder) DOM nodes for `b.inline` into `el`, along with the
 // caret-filler <br> when the block is a childless leaf with no own text. Returns the
@@ -43,7 +61,10 @@ export const captureInline = (
     const target = inl.kind === "text" ? inl.text : "￼";
     const node = existingTexts[i] ?? document.createTextNode(target);
     if (node.data !== target) node.data = target;
-    el.appendChild(node);
+    // Wrap by attrs (bold->strong, italic->em, canonically nested); bare text node when
+    // unmarked. Re-wrapped fresh every time — the wrapper is cheap; the TEXT node identity
+    // (recorded below) is what selection needs preserved across reconcile.
+    el.appendChild(inl.kind === "text" ? wrapByAttrs(node, inl.attrs) : node);
     inlines.push({ node, len: target.length });
     anyText = anyText || target.length > 0;
   }

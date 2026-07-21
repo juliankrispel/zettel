@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import { doc, marker, text, pid } from "@zettel/model";
+import { doc, marker, text, pid, applyOp, addMark } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { render, blockTag } from "./render.js";
 
@@ -104,4 +104,55 @@ test("a container block (empty own-text, non-empty children) gets no <br> filler
   expect(map.blocks.get(list.children[1] as HTMLElement)).toBeDefined();
   expect(map.blocks.get(list.children[0] as HTMLElement)!.markerId).toEqual(pid("a", 1));
   expect(map.blocks.get(list.children[1] as HTMLElement)!.markerId).toEqual(pid("a", 3));
+});
+
+test("renders bold/italic marks as canonically-nested <strong>/<em> wrappers", () => {
+  let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "abc"));
+  // offsets: marker@0, a@1, b@2, c@3 (text spans 1..4)
+  d = applyOp(d, addMark(d, 2, 3, "bold", pid("base", 5), true)); // bold over "b"
+  d = applyOp(d, addMark(d, 3, 4, "bold", pid("base", 6), true)); // bold over "c"
+  d = applyOp(d, addMark(d, 3, 4, "italic", pid("base", 7), true)); // italic over "c"
+  const { root, map } = render(d, project(d));
+  const p = root.children[0]!;
+  expect(p.tagName).toBe("P");
+  expect(p.textContent).toBe("abc");
+
+  // Structure: bare text "a", <strong>b</strong>, <strong><em>c</em></strong> (strong outside em).
+  expect(p.childNodes).toHaveLength(3);
+  const [n0, n1, n2] = Array.from(p.childNodes) as [Node, HTMLElement, HTMLElement];
+  expect(n0.nodeType).toBe(Node.TEXT_NODE);
+  expect(n0.textContent).toBe("a");
+
+  expect(n1.tagName).toBe("STRONG");
+  expect(n1.textContent).toBe("b");
+  expect(n1.childNodes).toHaveLength(1);
+  expect(n1.childNodes[0]!.nodeType).toBe(Node.TEXT_NODE);
+
+  expect(n2.tagName).toBe("STRONG");
+  expect(n2.textContent).toBe("c");
+  expect(n2.childNodes).toHaveLength(1);
+  const em = n2.childNodes[0] as HTMLElement;
+  expect(em.tagName).toBe("EM");
+  expect(em.childNodes).toHaveLength(1);
+  expect(em.childNodes[0]!.nodeType).toBe(Node.TEXT_NODE);
+
+  // OffsetMap records the (nested) TEXT nodes, not the wrappers, in document order.
+  const entry = map.blocks.get(p as HTMLElement)!;
+  expect(entry.inlines).toHaveLength(3);
+  expect(entry.inlines.map((i) => i.len)).toEqual([1, 1, 1]);
+  expect(entry.inlines[0]!.node).toBe(n0);
+  expect(entry.inlines[1]!.node).toBe(n1.childNodes[0]);
+  expect(entry.inlines[2]!.node).toBe(em.childNodes[0]);
+  for (const i of entry.inlines) expect(i.node.nodeType).toBe(Node.TEXT_NODE);
+});
+
+test("renders an italic-only run as <em> (no <strong>)", () => {
+  let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));
+  d = applyOp(d, addMark(d, 1, 3, "italic", pid("base", 5), true)); // italic over "hi"
+  const { root } = render(d, project(d));
+  const p = root.children[0]!;
+  expect(p.childNodes).toHaveLength(1);
+  const em = p.childNodes[0] as HTMLElement;
+  expect(em.tagName).toBe("EM");
+  expect(em.textContent).toBe("hi");
 });
