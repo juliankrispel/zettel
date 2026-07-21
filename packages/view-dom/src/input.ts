@@ -11,7 +11,7 @@ export type Intent =
   | { kind: "replace"; lo: number; hi: number; text: string }
   | { kind: "delete"; lo: number; hi: number }
   | { kind: "split"; lo: number; hi: number }
-  | { kind: "mark"; markType: "bold" | "italic"; action: "add" | "remove"; lo: number; hi: number };
+  | { kind: "mark"; markType: "bold" | "italic" | "link"; action: "add" | "remove"; lo: number; hi: number; value?: string };
 
 // Pure intent -> transaction planner. The view is itself a CRDT agent: every
 // insert mints fresh PositionIds from `alloc`, and every delete mints a fresh
@@ -53,7 +53,7 @@ export const planEdit = (
       if (del === 0) return null; // collapsed selection -> no-op, caller bails
       const id = alloc.alloc(1)[0]!;
       const change = intent.action === "add"
-        ? addMark(doc, lo, hi, intent.markType, id)
+        ? addMark(doc, lo, hi, intent.markType, id, intent.value)
         : removeMark(doc, lo, hi, intent.markType, id);
       // A mark op restores the RANGE it was applied to, not a collapsed
       // caret -- caretAfter is unused by the mark call site but kept
@@ -119,6 +119,16 @@ export const markIntentOf = (
   if (lo === hi) return null;
   const action = rangeFullyMarked(doc, lo, hi, markType) ? "remove" : "add";
   return { kind: "mark", markType, action, lo, hi };
+};
+
+// The single link value covering [lo,hi), or undefined if the range is unlinked or
+// spans differing link values (so the prompt only prefills when it's unambiguous).
+export const uniformLinkValue = (doc: Doc, lo: number, hi: number): string | undefined => {
+  if (hi <= lo) return undefined;
+  const first = attributesAt(doc, lo)["link"];
+  if (typeof first !== "string") return undefined;
+  for (let o = lo + 1; o < hi; o++) if (attributesAt(doc, o)["link"] !== first) return undefined;
+  return first;
 };
 
 // Composition (IME) events must not be intercepted mid-composition -- their
