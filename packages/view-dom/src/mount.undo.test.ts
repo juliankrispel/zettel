@@ -314,11 +314,14 @@ test("doc-purity: a HistoryEntry produced by @zettel/model's commit() (the exact
 // Unknown inputType
 // ---------------------------------------------------------------------------
 
-test("unknown inputType (formatBold) bails -- bailed() increments, no doc change", () => {
+test("collapsed formatBold stores a pending mark -- no bail, no doc change (M3.2b pending-format)", () => {
   handle = mount(root, oneBlockDoc());
   const before = materialize(handle.getDoc());
   fireBeforeInput(0, "formatBold");
-  expect(handle.bailed()).toBe(1);
+  // M3.2b replaces the old collapsed-format bail with a transient, view-only
+  // pending mark (see mount.pending.test.ts): the event is "handled"
+  // (preventDefault, no bailed() increment) even though the Doc is untouched.
+  expect(handle.bailed()).toBe(0);
   expect(materialize(handle.getDoc())).toBe(before);
 });
 

@@ -17,6 +17,7 @@ declare global {
   interface Window {
     __editor: {
       escapes(): number;
+      bailed(): number;
       toggleMark(markType: "bold" | "italic"): void;
       link(url: string | null): void;
       activeMarks(): { bold?: boolean; italic?: boolean; link?: string };
@@ -139,4 +140,117 @@ test("link: click #tb-link with a prompted URL -> sanitized <a href> renders, #t
   await expect(tbLink).toHaveClass(/active/);
 
   await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
+});
+
+// M3.2b Task 3: pending format (stored marks) end to end in a REAL Chromium.
+// mount.pending.test.ts and mount.marks.test.ts already prove this logic
+// under jsdom, but jsdom cannot fire a genuine dual keydown+formatBold
+// signal for one physical Ctrl+B keypress, nor a genuine native
+// `selectionchange` in response to a real Selection/Range mutation -- both
+// are simulated there by manually constructing and dispatching synthetic
+// events back to back. This is the first place the collapsed-caret pending
+// mark (arm -> persist across a typed burst -> clear on caret move without
+// typing) gets proven against real Chromium timing. Two scenarios below
+// drive the SAME lifecycle via the two different signals mount.ts listens
+// on for a bold toggle: the toolbar's `click` (single signal) and a real
+// `Control+b` keypress (the dual keydown+formatBold signal the Task-1 fix's
+// `handled` guard exists for).
+const START_TEXT = "Select me and use the toolbar.";
+
+test("pending bold (toolbar click): collapsed caret arms a pending mark (view state, doc unchanged) -> typed run renders <strong> across the whole burst -> caret move without typing clears it -> next char not bold, real Chromium, 0 escapes", async ({
+  page,
+}) => {
+  await page.goto("/playground.html");
+  const host = page.locator("#editor");
+  const block = host.locator("[data-z]").first();
+  const tbBold = page.locator("#tb-bold");
+
+  await expect.poll(() => block.innerText()).toBe(START_TEXT);
+
+  // --- place a COLLAPSED caret (no selection) at the end of the block's
+  // text -- End lands at the absolute end of the block's single line ---
+  await block.click();
+  await page.keyboard.press("End");
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.isCollapsed)).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("");
+
+  // --- click #tb-bold: arms a PENDING bold mark. This is view state only
+  // -- the toolbar lights up and activeMarks() agrees, but the doc itself
+  // must stay untouched until something is actually typed ---
+  await tbBold.click();
+  await expect(tbBold).toHaveAttribute("aria-pressed", "true");
+  await expect(tbBold).toHaveClass(/active/);
+  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().bold)).toBe(true);
+
+  // --- doc UNCHANGED: no <strong> yet, block text identical to the start ---
+  await expect.poll(() => block.locator("strong").count()).toBe(0);
+  await expect.poll(() => block.innerText()).toBe(START_TEXT);
+
+  // --- type a word: the pending mark persists across the WHOLE typed
+  // burst (one undo unit), not just the first character ---
+  await page.keyboard.type("bold");
+  await expect.poll(() => block.locator("strong").count()).toBe(1);
+  await expect.poll(() => block.locator("strong").innerText()).toBe("bold");
+  await expect.poll(() => block.innerText()).toBe(START_TEXT + "bold");
+  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().bold)).toBe(true);
+
+  // --- move the caret WITHOUT typing, to a position unambiguously outside
+  // the bold run: Home lands right after the block's own marker, before
+  // "Select" -- the selectionchange-driven lifecycle (../demo/playground.ts's
+  // `refresh`, mount.ts's onSelectionChange) clears the pending mark ---
+  await page.keyboard.press("Home");
+  await expect.poll(() => tbBold.getAttribute("aria-pressed")).toBe("false");
+  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().bold)).toBeUndefined();
+
+  // --- typing now does NOT inherit bold: the new char lands outside any
+  // <strong>, and the original "bold" run is untouched ---
+  await page.keyboard.type("X");
+  await expect.poll(() => block.locator("strong").count()).toBe(1);
+  await expect.poll(() => block.locator("strong").innerText()).toBe("bold");
+  await expect.poll(() => block.innerText()).toBe("X" + START_TEXT + "bold");
+
+  const escapes = await page.evaluate(() => window.__editor.escapes());
+  const bailed = await page.evaluate(() => window.__editor.bailed());
+  expect(escapes, `bailed=${bailed}`).toBe(0);
+});
+
+test("pending bold (keyboard Control+b, dual keydown+formatBold signal): collapsed caret arms the pending mark EXACTLY ONCE -> doc unchanged -> typed run renders <strong>, real Chromium, 0 escapes", async ({
+  page,
+}) => {
+  await page.goto("/playground.html");
+  const host = page.locator("#editor");
+  const block = host.locator("[data-z]").first();
+  const tbBold = page.locator("#tb-bold");
+
+  // --- place a COLLAPSED caret at the end of the block's text ---
+  await block.click();
+  await page.keyboard.press("End");
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.isCollapsed)).toBe(true);
+
+  // --- Control+b: a real browser can fire BOTH a keydown AND a formatBold
+  // beforeinput for one physical keypress on a contenteditable (see
+  // mount.ts's onKeyDown/onInput, which share a single `tryFormat` gated
+  // by an exactly-once `handled` guard). This is the Task-1 double-toggle
+  // bug's real-Chromium proof: if that guard regressed, the two signals
+  // would toggle the pending mark ON then OFF again, and #tb-bold would
+  // come back UNLIT below instead of lit -- a silent no-op, not a crash ---
+  await page.keyboard.press("Control+b");
+  await expect(tbBold).toHaveAttribute("aria-pressed", "true");
+  await expect(tbBold).toHaveClass(/active/);
+  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().bold)).toBe(true);
+
+  // --- doc UNCHANGED: pending is view state, not a doc edit yet ---
+  await expect.poll(() => block.locator("strong").count()).toBe(0);
+  await expect.poll(() => block.innerText()).toBe(START_TEXT);
+
+  // --- the typed run picks up the pending mark, same as the click-driven
+  // scenario above ---
+  await page.keyboard.type("bold");
+  await expect.poll(() => block.locator("strong").count()).toBe(1);
+  await expect.poll(() => block.locator("strong").innerText()).toBe("bold");
+  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().bold)).toBe(true);
+
+  const escapes = await page.evaluate(() => window.__editor.escapes());
+  const bailed = await page.evaluate(() => window.__editor.bailed());
+  expect(escapes, `bailed=${bailed}`).toBe(0);
 });
