@@ -276,6 +276,99 @@ test("selection through inline-mark elements: nested text nodes, boundaries, and
   expect(domPointToOffset(d, map, em, 1)).toBe(12); // end of "bi"
 });
 
+// Fixture: one paragraph, text "plainlinktail" (13 chars, model offsets 1..13 after the
+// marker@0), with "link" (offsets 6-10) wrapped in a link mark, and "li" (offsets 6-8, the
+// FIRST two chars of the link run) ALSO bold -- i.e. an overlapping link+bold run. The
+// projection splits inline content into runs by distinct attrs combination (same as
+// adjacent-but-differently-marked bold/italic runs elsewhere in this file): "plain" (bare),
+// "li" (link+bold), "nk" (link-only), "tail" (bare). captureInline COALESCES consecutive runs
+// sharing the same link value under one shared <a>, so "li" and "nk" render inside a SINGLE
+// <a>: "plain" (bare text), <a href>[<strong>li</strong>, "nk" text]</a>, "tail" (bare text).
+// This proves selection.ts (domPointToOffset/offsetToDomPoint) is tag-agnostic: it never
+// special-cased <strong>/<em>/<a> by tag name or nesting depth, so the coalesced <a> --
+// including a nested <a><strong> plus sibling bare text inside the same <a> -- resolves for
+// free, with ZERO changes to selection.ts.
+const linkDoc = () => {
+  let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "plainlinktail"));
+  d = applyOp(d, addMark(d, 6, 10, "link", pid("base", 20), "https://example.com")); // "link"
+  d = applyOp(d, addMark(d, 6, 8, "bold", pid("base", 21), true)); // "li" (nested inside the link)
+  return d;
+};
+
+test("selection through a valued link mark: a point inside <a>'s plain text maps to the right offset and inverts, including the link/plain boundary and a nested <a><strong>", () => {
+  const d = linkDoc();
+  const { root, map } = render(d, project(d));
+  const p = root.children[0] as HTMLElement;
+  expect(p.textContent).toBe("plainlinktail");
+  // Structure: "plain" (bare text), <a href>[<strong>li</strong>, "nk"]</a> (coalesced), "tail".
+  expect(p.childNodes).toHaveLength(3);
+  const [plainText, a, tailText] = Array.from(p.childNodes) as [Node, HTMLElement, Node];
+  expect(plainText.textContent).toBe("plain");
+  expect(a.tagName).toBe("A");
+  expect(a.getAttribute("href")).toBe("https://example.com");
+  expect(tailText.textContent).toBe("tail");
+
+  expect(a.childNodes).toHaveLength(2);
+  const strong = a.childNodes[0] as HTMLElement;
+  expect(strong.tagName).toBe("STRONG");
+  expect(strong.textContent).toBe("li");
+  const liText = strong.childNodes[0]!;
+  expect(liText.nodeType).toBe(Node.TEXT_NODE);
+
+  const nkText = a.childNodes[1]!;
+  expect(nkText.nodeType).toBe(Node.TEXT_NODE);
+  expect(nkText.textContent).toBe("nk");
+
+  // A point inside the plain "nk" text node, nested one level (<a> only).
+  expect(domPointToOffset(d, map, nkText, 0)).toBe(8); // start of "nk" -- same offset as end of "li"
+  expect(domPointToOffset(d, map, nkText, 1)).toBe(9); // "n|k"
+  expect(domPointToOffset(d, map, nkText, 2)).toBe(10); // end of "link"
+  let point = offsetToDomPoint(d, map, 9);
+  expect(point.node).toBe(nkText);
+  expect(point.offset).toBe(1);
+  expect(domPointToOffset(d, map, point.node, point.offset)).toBe(9);
+
+  // The plain/link boundary: end of "plain" (offset 6) == start of the link run's nested
+  // <strong> text. Pinned to the end of the EARLIER (plain) run, consistent with the
+  // existing boundary-pinning behavior tested elsewhere in this file.
+  expect(domPointToOffset(d, map, plainText, 5)).toBe(6);
+  expect(domPointToOffset(d, map, liText, 0)).toBe(6);
+  point = offsetToDomPoint(d, map, 6);
+  expect(point.node).toBe(plainText);
+  expect(point.offset).toBe(5);
+
+  // A point nested two levels deep, inside <a><strong>: the "li" text node.
+  expect(domPointToOffset(d, map, liText, 1)).toBe(7); // "l|i"
+  point = offsetToDomPoint(d, map, 7);
+  expect(point.node).toBe(liText);
+  expect(point.offset).toBe(1);
+  expect(domPointToOffset(d, map, point.node, point.offset)).toBe(7);
+
+  // The boundary BETWEEN the two coalesced runs INSIDE the same <a> (li/nk, same href,
+  // different attrs): end of "li" (offset 8) == start of "nk". Pinned to the end of the
+  // earlier run.
+  expect(domPointToOffset(d, map, liText, 2)).toBe(8);
+  expect(domPointToOffset(d, map, nkText, 0)).toBe(8);
+  point = offsetToDomPoint(d, map, 8);
+  expect(point.node).toBe(liText);
+  expect(point.offset).toBe(2);
+
+  // The link/tail boundary: end of "link" (offset 10) == start of "tail".
+  expect(domPointToOffset(d, map, nkText, 2)).toBe(10);
+  expect(domPointToOffset(d, map, tailText, 0)).toBe(10);
+  point = offsetToDomPoint(d, map, 10);
+  expect(point.node).toBe(nkText);
+  expect(point.offset).toBe(2);
+
+  // Element-addressed points against the (coalesced) <a> and the nested <strong> wrapper.
+  // `a` now spans BOTH runs (li + nk): domOffset 0 is its start (6), any domOffset > 0 is
+  // its end (10) -- the whole coalesced span, per the "just after it" element-address rule.
+  expect(domPointToOffset(d, map, a, 0)).toBe(6); // start of "li"
+  expect(domPointToOffset(d, map, a, 1)).toBe(10); // end of "nk" (childNodes.length === 2)
+  expect(domPointToOffset(d, map, strong, 0)).toBe(6);
+  expect(domPointToOffset(d, map, strong, 1)).toBe(8);
+});
+
 test("domPointToOffset still throws for a caret addressed against a container block element's child index, even in a doc with marks elsewhere (inline-mark handling must not swallow the container-block case)", () => {
   const listDoc = doc(
     marker(pid("h", 0), "list"),

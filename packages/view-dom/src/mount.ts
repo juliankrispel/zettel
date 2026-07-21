@@ -2,7 +2,7 @@ import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo
 import { projector } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint } from "./selection.js";
-import { intentOf, markIntentOf, planEdit, isComposition, type Intent } from "./input.js";
+import { intentOf, markIntentOf, uniformLinkValue, planEdit, isComposition, type Intent } from "./input.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
 import type { OffsetMap } from "./render.js";
@@ -44,9 +44,17 @@ export interface MountHandle {
 // the browser slipping a change past preventDefault, or an event we chose
 // not to intercept) — see the escape-counting comment below for how our own
 // reconcile writes are excluded from that count.
-export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts?: { agent?: string }): MountHandle => {
+export const mount = (
+  rootEl: HTMLElement,
+  initialDoc: Doc,
+  opts?: { agent?: string; promptFor?: (current: string | undefined) => string | null },
+): MountHandle => {
   let doc = initialDoc;
   const alloc = createAllocator(opts?.agent ?? "user", 1); // distinct agent -> no id collision with base doc
+  // The Ctrl/Cmd+K gesture's URL source -- defaults to the browser's native
+  // window.prompt (prefilled with the current link, if any), injectable so
+  // tests never touch a real prompt dialog.
+  const promptFor = opts?.promptFor ?? ((current: string | undefined) => window.prompt("Link URL:", current ?? ""));
   // The session's History: the view is itself the local agent (same id the
   // allocator above uses), and every committed edit AND every undo/redo
   // becomes one HistoryEntry -- see history.ts. `history` carries NO
@@ -328,6 +336,37 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts?: { agent?: str
     return true;
   };
 
+  // Ctrl/Cmd+K: prompt to add/edit/remove a link over the selected range.
+  // Keydown-only gesture (no beforeinput counterpart to dedupe against, so
+  // this doesn't need chooseRange's targetRanges arm -- the live Selection,
+  // via readSelectionRange, is the only span source, same as tryFormat's
+  // keydown path). Collapsed selection or no resolvable range -> false, a
+  // genuine bail the caller counts; a real range is always "handled" (even a
+  // cancel), matching tryFormat's handled-guard contract.
+  const tryLink = (): boolean => {
+    const selRange = readSelectionRange();
+    const { range } = chooseRange([], selRange);
+    if (range === null) return false;
+    let lo: number;
+    let hi: number;
+    try {
+      ({ lo, hi } = targetRangeToModel(range, doc, map));
+    } catch {
+      return false;
+    }
+    if (hi <= lo) return false; // collapsed -> bail (counted by caller)
+    if (handled) return true; // other signal already handled it
+    markHandled();
+    const current = uniformLinkValue(doc, lo, hi);
+    const url = promptFor(current);
+    if (url === null) return true; // cancel -> no-op (still "handled")
+    const intent: Extract<Intent, { kind: "mark" }> = url.length === 0
+      ? { kind: "mark", markType: "link", action: "remove", lo, hi }
+      : { kind: "mark", markType: "link", action: "add", lo, hi, value: url };
+    doMark(intent); // reuse doMark: own group, resetBurst, restore range
+    return true;
+  };
+
   const onKeyDown = (e: KeyboardEvent): void => {
     const mod = e.metaKey || e.ctrlKey;
     if (!mod) return;
@@ -347,6 +386,20 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts?: { agent?: str
       // authoritative getTargetRanges() span on its own dispatch instead).
       const markType = key === "b" ? "bold" : "italic";
       if (tryFormat(markType, [])) e.preventDefault();
+      return;
+    }
+    if (key === "k") {
+      // Always preventDefault: on macOS Ctrl+K is the native "kill to end of line"
+      // (deleteHardLineForward) -- suppress it whether or not we end up linking.
+      e.preventDefault();
+      if (!tryLink()) {
+        // Collapsed/no-range: a genuine bail (a link needs a range in this slice). Still
+        // markHandled() so onInput's guard suppresses the RESIDUAL native kill-line
+        // beforeinput that can leak past this keydown's preventDefault -- otherwise a
+        // collapsed Ctrl+K would delete a character forward on macOS.
+        markHandled();
+        bailed++;
+      }
       return;
     }
   };
@@ -378,6 +431,16 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts?: { agent?: str
       } else {
         bailed++; // collapsed selection, or no resolvable range -- no-op, browser default stays uncontrolled
       }
+      return;
+    }
+    // A mod-key keydown gesture we already handled (Ctrl+K link, Ctrl+B/I format, Ctrl+Z undo)
+    // can be accompanied by a residual NATIVE beforeinput for the same physical gesture -- most
+    // notably macOS's Ctrl+K "kill to end of line" (deleteHardLineForward). The format/undo
+    // branches above already consult `handled` for their own inputTypes; any OTHER inputType
+    // arriving while `handled` is set is such a residual native edit and must NOT be replayed as
+    // a model edit. Suppress it (preventDefault so the browser's native edit doesn't happen either).
+    if (handled) {
+      e.preventDefault();
       return;
     }
     if (isComposition(e.inputType) || !e.cancelable) {

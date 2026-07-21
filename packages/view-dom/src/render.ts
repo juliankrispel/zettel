@@ -16,9 +16,28 @@ export const zid = (id: PositionId): string => `${id.agent}:${id.counter}`;
 // Canonical inline-mark nesting: OUTER first. strong wraps em.
 const MARK_TAGS: readonly (readonly [attr: string, tag: string])[] = [["bold", "strong"], ["italic", "em"]];
 
+// Allow only safe href schemes; the projection keeps the raw value, the VIEW sanitizes here.
+// Blocks javascript:/data:/vbscript: (incl. case + control-char/whitespace obfuscation).
+export const safeHref = (url: unknown): string | undefined => {
+  if (typeof url !== "string" || url.length === 0) return undefined;
+  // strip ASCII control chars (\u0000-\u001F) and spaces before scheme-sniffing (the classic
+  // javascript: obfuscation trick: "java\tscript:", "  javascript:", etc.)
+  const stripped = url.replace(/[\u0000-\u0020]/g, ""); // remove ASCII control chars + spaces
+  const m = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(stripped);
+  if (m) {
+    const scheme = m[1]!.toLowerCase();
+    if (scheme !== "http" && scheme !== "https" && scheme !== "mailto") return undefined;
+  }
+  // no scheme => relative (or fragment/query) => allowed
+  return url;
+};
+
 // Wraps `textNode` in fresh mark elements per `attrs`, canonically nested (strong outside
 // em). Returns the outermost wrapper, or the bare `textNode` itself when no marks apply.
-const wrapByAttrs = (textNode: Text, attrs: Attrs): Node => {
+// Boolean marks ONLY -- the valued `link` mark is handled separately by captureInline, which
+// coalesces consecutive runs sharing the same link value under one shared <a> (see below)
+// rather than wrapping each run's marks in its own anchor.
+const wrapMarks = (textNode: Text, attrs: Attrs): Node => {
   let node: Node = textNode;
   for (let i = MARK_TAGS.length - 1; i >= 0; i--) { // innermost first, so the last (i=0) wrap is outermost
     const [attr, tag] = MARK_TAGS[i]!;
@@ -29,6 +48,13 @@ const wrapByAttrs = (textNode: Text, attrs: Attrs): Node => {
     }
   }
   return node;
+};
+
+// Reads a run's `link` attr value, or undefined when absent/empty/non-string (island runs,
+// whose attrs are always `{}`, likewise yield undefined).
+const linkOf = (attrs: Attrs): string | undefined => {
+  const link = attrs["link"];
+  return typeof link === "string" && link.length > 0 ? link : undefined;
 };
 
 // Builds the inline (text/placeholder) DOM nodes for `b.inline` into `el`, along with the
@@ -55,16 +81,40 @@ export const captureInline = (
   const existingTexts = existing?.texts ?? [];
   const inlines: { node: Node; len: number }[] = [];
   let anyText = false;
+  // The anchor currently open for coalescing, and the link value it was opened for. A run
+  // whose link matches `openLink` gets appended INTO `openAnchor` instead of getting its own
+  // <a> -- this is what turns link[1,10)+bold[4,7)'s three projected runs (link / link+bold /
+  // link) back into ONE continuous anchor with a nested <strong>, instead of three adjacent
+  // <a> elements. Any run with a different (or absent) link value closes it.
+  let openAnchor: HTMLAnchorElement | undefined;
+  let openLink: string | undefined;
   for (let i = 0; i < b.inline.length; i++) {
     const inl = b.inline[i]!;
     // inline-object / island: tracer prose-only — render a placeholder text node (islands are M4)
     const target = inl.kind === "text" ? inl.text : "￼";
     const node = existingTexts[i] ?? document.createTextNode(target);
     if (node.data !== target) node.data = target;
-    // Wrap by attrs (bold->strong, italic->em, canonically nested); bare text node when
-    // unmarked. Re-wrapped fresh every time — the wrapper is cheap; the TEXT node identity
-    // (recorded below) is what selection needs preserved across reconcile.
-    el.appendChild(inl.kind === "text" ? wrapByAttrs(node, inl.attrs) : node);
+    // Wrap by boolean marks (bold->strong, italic->em, canonically nested); bare text node
+    // when unmarked. Re-wrapped fresh every time — the wrapper is cheap; the TEXT node
+    // identity (recorded below) is what selection needs preserved across reconcile.
+    const inner = inl.kind === "text" ? wrapMarks(node, inl.attrs) : node;
+    const link = inl.kind === "text" ? linkOf(inl.attrs) : undefined;
+    if (link !== undefined) {
+      if (!openAnchor || openLink !== link) {
+        // Blocked scheme => <a> with no href (inert, no href) so the text/selection is
+        // unaffected. New anchor is appended to `el` now, OUTERMOST relative to `inner`'s marks.
+        openAnchor = document.createElement("a");
+        const href = safeHref(link);
+        if (href !== undefined) openAnchor.setAttribute("href", href);
+        el.appendChild(openAnchor);
+        openLink = link;
+      }
+      openAnchor.appendChild(inner);
+    } else {
+      openAnchor = undefined;
+      openLink = undefined;
+      el.appendChild(inner);
+    }
     inlines.push({ node, len: target.length });
     anyText = anyText || target.length > 0;
   }
