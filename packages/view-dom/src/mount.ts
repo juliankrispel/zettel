@@ -1,4 +1,4 @@
-import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, attributesAt, addMark, tx, type Doc, type History } from "@zettel/model";
+import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, type Doc, type History, type PositionId } from "@zettel/model";
 import { projector } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset } from "./selection.js";
@@ -35,7 +35,8 @@ export interface MountHandle {
   redo(): void;
   toggleMark(markType: "bold" | "italic"): void;
   link(url: string | null): void;
-  activeMarks(): { bold?: boolean; italic?: boolean; link?: string };
+  toggleList(): void;
+  activeMarks(): { bold?: boolean; italic?: boolean; link?: string; blockType?: string };
   subscribe(listener: () => void): () => void;
   destroy(): void;
   // TEST/DEBUG ONLY -- not part of the editing API surface. Real Chromium
@@ -256,6 +257,40 @@ export const mount = (
     } catch {
       return null;
     }
+  };
+
+  // Effective blockType/parent for a KNOWN marker id -- shared by blockInfo
+  // (below, which first has to FIND the marker) and toggleList's
+  // preceding-block lookup (which already has the marker id in hand and must
+  // NOT re-derive it via blockAt on the marker's own offset -- see the
+  // FINDING in this file's git history / the task report: blockAt's contract
+  // is strictly-preceding, so calling blockAt(offsetOf(markerId)) to ask
+  // "what is THIS marker" returns the block BEFORE it instead, off by one
+  // block). "Effective" mirrors segment.ts's own rule for projecting a
+  // marker's block: the MARK (turnInto/indent, i.e. a blockType/parent
+  // addMark over the marker's own [off, off+1) position) wins when present,
+  // falling back to the marker RUN's own markerType/parent field otherwise (a
+  // `parent` field of "root" -- not present as a mark -- reads as no parent,
+  // i.e. top-level).
+  const infoForMarker = (markerId: PositionId): { markerId: PositionId; off: number; type: string; parent: PositionId | "root" } | null => {
+    const off = offsetOf(doc, markerId);
+    if (off === null) return null;
+    const run = [...doc.store.runs()].find((r) => r.kind === "marker" && r.id.agent === markerId.agent && r.id.counter === markerId.counter) as { markerType: string; parent?: PositionId } | undefined;
+    const type = blockTypeAt(doc, off) ?? run?.markerType ?? "paragraph";
+    const pMark = parentAt(doc, off); // "root" | PositionId | undefined (the MARK)
+    const parent: PositionId | "root" = pMark !== undefined ? pMark : (run?.parent ?? "root");
+    return { markerId, off, type, parent };
+  };
+
+  // The block owning `caretOffset`: its marker id/offset, effective blockType,
+  // and effective parent -- the nearest PRECEDING marker (doc.store.blockAt's
+  // strictly-preceding contract), read via infoForMarker above. Returns null
+  // when the caret has no preceding block marker at all (nothing precedes it
+  // in the doc).
+  const blockInfo = (caretOffset: number): { markerId: PositionId; off: number; type: string; parent: PositionId | "root" } | null => {
+    const markerId = doc.store.blockAt(caretOffset);
+    if (markerId === null) return null;
+    return infoForMarker(markerId);
   };
 
   // The live selection's collapsed caret offset, or -1 for "no resolvable
@@ -607,10 +642,81 @@ export const mount = (
     doMark(intent);
   };
 
-  const activeMarks = (): { bold?: boolean; italic?: boolean; link?: string } => {
-    const out: { bold?: boolean; italic?: boolean; link?: string } = {};
+  // Turns the current block into a bullet list, joins it onto a PRECEDING
+  // list-item's list, or toggles a list-item back to a top-level paragraph --
+  // composed entirely from existing ops (turnInto/indent, plus spliceAt for a
+  // brand-new list marker), committed as ONE compound transaction and its own
+  // undo unit (fresh group, resetBurst -- same shape as doMark). Anchors for
+  // the turnInto/indent MarkChange ops below are built against the PRE-splice
+  // `doc` (by anchorAt, called inside turnInto/indent/addMark), but they
+  // resolve by PositionId (see anchor.ts), not by offset -- `bi.markerId`
+  // itself is never touched by the splice (a splice only ever inserts NEW
+  // positions or tombstones existing ones), so those anchors still resolve
+  // correctly once `apply` has run the splice first. Tried and verified
+  // empirically (see mount.list.test.ts's new-list/join-preceding gates): the
+  // single-tx form is sound, no need for an apply-splice-then-mark split.
+  const toggleList = (): void => {
+    const r = resolveRange();
+    if (r === null) return;
+    const bi = blockInfo(r.lo);
+    if (bi === null) return;
+    const group = `group-${groupSeq++}`;
+    const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+    const before = doc;
+    let ops;
+    let caretShift = 0;
+    if (bi.type === "list-item") {
+      // toggle OFF: leave the list -> a root paragraph
+      ops = [turnInto(doc, bi.markerId, "paragraph", alloc.alloc(1)[0]!), indent(doc, bi.markerId, "root", alloc.alloc(1)[0]!)];
+    } else {
+      // toggle ON: join a PRECEDING list-item's list, else insert a new list marker
+      const prev = bi.off > 0 ? doc.store.blockAt(bi.off - 1) : null;
+      const prevInfo = prev ? infoForMarker(prev) : null;
+      if (prevInfo && prevInfo.type === "list-item" && prevInfo.parent !== "root") {
+        ops = [turnInto(doc, bi.markerId, "list-item", alloc.alloc(1)[0]!), indent(doc, bi.markerId, prevInfo.parent, alloc.alloc(1)[0]!)];
+      } else {
+        const listId = alloc.alloc(1)[0]!;
+        // insert a `list` container marker just before this block's marker; the marks below
+        // reference bi.markerId by ID (stable across the splice), so order is fine.
+        ops = [spliceAt(doc, bi.off, 0, [marker(listId, "list")]), turnInto(doc, bi.markerId, "list-item", alloc.alloc(1)[0]!), indent(doc, bi.markerId, listId, alloc.alloc(1)[0]!)];
+        caretShift = 1; // the inserted list marker shifts every later position +1
+      }
+    }
+    const txn = tx(meta, ...ops);
+    doc = apply(doc, txn);
+    history = commit(history, txn, before);
+    syncDom();
+    writeSelection({ lo: r.lo + caretShift, hi: r.hi + caretShift });
+    undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo + caretShift, hi: r.hi + caretShift } });
+    if (undoStack.length > history.maxDepth) undoStack.shift();
+    redoStack = [];
+    resetBurst();
+  };
+
+  const activeMarks = (): { bold?: boolean; italic?: boolean; link?: string; blockType?: string } => {
+    const out: { bold?: boolean; italic?: boolean; link?: string; blockType?: string } = {};
     const r = resolveRange();
     if (r === null) return Object.freeze(out);
+    // blockType is orthogonal to bold/italic/link and to the pending-toggle
+    // machinery below (a bold/italic pending toggle never touches blockType),
+    // so it's read straight from the caret's block via blockInfo, at the
+    // selection start (r.lo), and folded into EVERY return below including
+    // the pending-override branch.
+    //
+    // FINDING (deviates from the brief's literal `if (bi) out.blockType =
+    // bi.type` -- see the task report): bi is non-null for virtually every
+    // caret in a real doc (blockAt finds the leading marker), so an
+    // unconditional assign would add `blockType: "paragraph"` to the OUTPUT
+    // of every plain-paragraph activeMarks() call -- breaking every
+    // pre-existing exact-`toEqual` test in mount.api.test.ts/mount.marks.test.ts/
+    // mount.pending.test.ts (e.g. `toEqual({ bold: true })`), none of which
+    // this task may touch. The brief's own spec for this field is explicitly
+    // "paragraph" (or undefined -> paragraph)" for the paragraph case, so
+    // omitting it there is conformant: only a NON-default blockType (e.g.
+    // "list-item") is reported; a caller reads a missing key as "paragraph",
+    // exactly as the brief's own OFF-toggle test phrases it.
+    const bi = blockInfo(r.lo);
+    if (bi && bi.type !== "paragraph") out.blockType = bi.type;
     if (r.hi <= r.lo) {
       // collapsed: a pending toggle (if one is in effect AT this exact
       // caret) overrides the Doc's real marks-at-caret -- this is what makes
@@ -621,7 +727,7 @@ export const mount = (
       // pending toggle just emptied out here" from "no pending toggle has
       // happened at all", which must still fall through to the Doc read).
       if (pendingCaret === r.lo) {
-        return Object.freeze({ ...pendingMarks });
+        return Object.freeze(out.blockType !== undefined ? { ...pendingMarks, blockType: out.blockType } : { ...pendingMarks });
       }
       // no pending toggle at this caret: marks AT the caret, straight from the Doc
       const a = attributesAt(doc, r.lo);
@@ -944,6 +1050,7 @@ export const mount = (
     redo: () => doRedo(),
     toggleMark: (markType) => toggleMark(markType),
     link: (url) => link(url),
+    toggleList: () => toggleList(),
     activeMarks: () => activeMarks(),
     subscribe: (listener) => subscribe(listener),
     debugResolveDomPoint: (node, offset) => domPointToOffset(doc, map, node, offset),
