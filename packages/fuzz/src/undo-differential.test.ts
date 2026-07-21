@@ -7,12 +7,13 @@ import { project } from "@zettel/projection";
 // Live offset of the first "pristine" position — a live atom whose run carries no
 // livenessId yet (never touched by any delete/revive). A fresh delete's LWW write is
 // then guaranteed to win, and History's undo (revive) and redo (delete) each out-rank
-// the prior via its monotonically-advancing counter — the design's clean same-agent
-// chain (delete L0 < undo-revive L1 < redo-delete L2). Deleting an atom that a prior
-// History undo/redo already stamped (≥ nextCounter) would need an id above that stamp,
-// which a low app-level delete id can't provide — that's the unenforced two-counter
-// invariant the verdict documents (§3), not something this fuzz should fight. Returns -1
-// if no pristine live atom exists (→ the delete falls back to an insert).
+// the prior via the shared session Allocator's monotonically-advancing counter — the
+// design's clean same-agent chain (delete L0 < undo-revive L1 < redo-delete L2).
+// Deleting an atom that a prior History undo/redo already stamped (≥ the allocator's
+// current counter) would need an id above that stamp, which a low app-level delete id
+// can't provide — that's the unenforced two-counter invariant the verdict documents
+// (§3), not something this fuzz should fight. Returns -1 if no pristine live atom
+// exists (→ the delete falls back to an insert).
 const firstPristineLiveOffset = (d: Doc): number => {
   let liveOff = 0;
   for (const r of d.store.runs() as readonly Run[]) {

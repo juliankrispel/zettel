@@ -22,6 +22,11 @@ const sameMarkValue = (a: unknown, b: unknown): boolean =>
 // losing tie, not a win. Passing `markOp` in and seeding
 // `Math.max(scannedMax, markOp.id.counter) + 1` closes that gap for both the common
 // undo-the-latest-op case and any case where `before` happens to contain a higher counter.
+//
+// `History.undo`/`redo` no longer rely on this: they pass an explicit shared session
+// `Allocator` (the unified id clock) into `invert`/`invertMarkOp`, which dominates by
+// construction. This remains only as the default fallback below for direct,
+// allocator-less `invertMarkOp`/`invert` calls (e.g. `mark-invert.test.ts`).
 export const undoAllocator = (before: Doc, markOp: MarkOp): Allocator => {
   const agent = markOp.id.agent;
   let max = markOp.id.counter;

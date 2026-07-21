@@ -49,8 +49,9 @@ test("adoption-flip: undoing an indent that adopts an unparented marker B under 
   // The local edit: agent "me" adopts B under A via indent — this is the
   // orphan-adoption the regression undoes. The op id's AGENT must be "me" (same as
   // the acting/History agent): pidCompare is agent-name-first, so undo's
-  // same-agent-LWW-dominance guarantee (undoAllocator seeds strictly past this
-  // agent's own highest counter) only outranks an op sharing this agent's name —
+  // same-agent-LWW-dominance guarantee — here driven by the explicit shared `alloc`
+  // (createAllocator("me", 1_000_000), seeded far past any op counter in this test)
+  // passed into History.undo below — only outranks an op sharing this agent's name;
   // a differently-NAMED id (even an unrelated mnemonic string) can outrank "me" on
   // agent-lexicographic order alone, regardless of counter/recency.
   let h = emptyHistory("me");

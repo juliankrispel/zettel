@@ -124,12 +124,13 @@ test("group-undo composes in REVERSE order: composing forward would leave a stal
 });
 
 test("group-undo shares ONE allocator across entries: no counter-op id collisions", () => {
-  // Per the Task 3 review's critical invariant: building a FRESH allocator per entry (both
-  // seeded from the same h.nextCounter) would hand out IDENTICAL ids to two different
-  // same-agent mark-inversions in the same group — a real, silent correctness hazard (the
-  // LWW winner between them becomes an id-comparison tie / iteration-order artifact, not a
-  // deterministic outcome). Assert directly on the produced undo transaction's ops: every
-  // mark op's id is pairwise distinct.
+  // Per the Task 3 review's critical invariant: `undo` passes ONE shared `alloc` (the
+  // caller-supplied session Allocator) into every entry's `invert` call in the group.
+  // Minting a FRESH allocator per entry instead — even each seeded from the same starting
+  // counter — would hand out IDENTICAL ids to two different same-agent mark-inversions in
+  // the same group: a real, silent correctness hazard (the LWW winner between them becomes
+  // an id-comparison tie / iteration-order artifact, not a deterministic outcome). Assert
+  // directly on the produced undo transaction's ops: every mark op's id is pairwise distinct.
   let d: Doc = doc(text(pid("base", 0), "abcd"));
   let h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);
@@ -287,8 +288,8 @@ test("redo of an undone deletion re-deletes (invertSplice total over reviveIds)"
   let h = emptyHistory("a");
   const alloc = createAllocator("a", 1_000_000);
 
-  // Delete "b" (offset 1). Same-agent livenessId well below History's nextCounter
-  // (1_000_000) so every undo/redo revive/delete outranks it.
+  // Delete "b" (offset 1). Same-agent livenessId well below the `alloc` passed to
+  // undo/redo below (seeded at 1_000_000) so every undo/redo revive/delete outranks it.
   const delTx = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 1, undefined, undefined, undefined, pid("a", 900)));
   const base1 = d; d = apply(d, delTx); h = commit(h, delTx, base1);
   expect(materialize(d)).toBe("ac");
