@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import { expect, test, vi } from "vitest";
-import { doc, marker, text, pid, applyOp, addMark, removeMark } from "@zettel/model";
-import { project } from "@zettel/projection";
+import {
+  doc, marker, text, pid, applyOp, addMark, removeMark,
+  sumTree, spliceAt, createAllocator, offsetOf, type Doc,
+} from "@zettel/model";
+import { project, projector } from "@zettel/projection";
 import { render } from "./render.js";
 import { reconcile } from "./reconcile.js";
-import { domPointToOffset } from "./selection.js";
+import { domPointToOffset, offsetToDomPoint } from "./selection.js";
 
 test("reconciling marked inline content: adding a mark to an unmarked run does not duplicate the untouched marked run (CRITICAL repro)", () => {
   // d1: "a" (unmarked) + "b" (bold) -> DOM: a<strong>b</strong>
@@ -512,4 +515,92 @@ test("reconciling identical trees is a no-op that preserves all node identities"
   expect(root.children[1]!).toBe(block2El);
   expect(block1El.childNodes[0]!).toBe(text1Node);
   expect(block2El.childNodes[0]!).toBe(text2Node);
+});
+
+// Regression test (M3.1c reconcile fix). `reconcile` rebuilds a FRESH `map.blocks` every call
+// (see the file-level comment on `reconcile`). The reference-skip FAST PATH in
+// `reconcileChildren` (`if (cached) { el = cached.el; map.blocks.set(el, cached.entry); ... }`)
+// used to copy ONLY the reference-skipped block's OWN entry into that fresh map -- never its
+// descendants'. For a LEAF block that's harmless (no descendants to lose). For a CONTAINER
+// block (a `list` with `list-item` children) that gets reference-skipped because the edit
+// landed in a SIBLING container instead, its children's entries were silently dropped from
+// the fresh `map.blocks` every subsequent reconcile: `domPointToOffset` for a caret in that
+// untouched container's child collapses to the container's own start, and `offsetToDomPoint`
+// for an offset inside that child throws "offset maps to no block" -- both reachable on the
+// production sumTree store (e.g. undo/redo restoring a selection into an untouched sibling
+// list). Needs a sumTree fixture (not arrayStore) so the reference-skip fast path actually
+// engages -- mirrors reconcile.incremental.test.ts's and incremental-gate.test.ts's leaf-sizing
+// recipe and mount.nested.test.ts's nestedSumTreeDoc.
+const twoSiblingListsDoc = (): Doc => {
+  // List A: 2 items, sized to exactly fill 2 sumTree leaves -- list-marker + item0-marker +
+  // item0-text(62) == 64 atoms; item1-marker + item1-text(63) == 64 atoms alone (identical
+  // recipe to mount.nested.test.ts's nestedSumTreeDoc). List A totals exactly 128 atoms (2
+  // leaves), so list B below starts on a fresh leaf boundary and is NEVER touched by an edit
+  // confined to list A's leaves -- the precondition for list B's whole subtree (including its
+  // children) to come back reference-identical from the projector.
+  const runs = [
+    marker(pid("a", 0), "list"),
+    marker(pid("a", 10), "list-item", {}, pid("a", 0)),
+    text(pid("a", 11), "AAA" + "a".repeat(59)), // 62 chars
+    marker(pid("a", 100), "list-item", {}, pid("a", 0)),
+    text(pid("a", 101), "BBB" + "b".repeat(60)), // 63 chars
+    // List B: same shape, its own leaves, untouched by every edit below.
+    marker(pid("b", 0), "list"),
+    marker(pid("b", 10), "list-item", {}, pid("b", 0)),
+    text(pid("b", 11), "CCC" + "c".repeat(59)), // 62 chars
+    marker(pid("b", 100), "list-item", {}, pid("b", 0)),
+    text(pid("b", 101), "DDD" + "d".repeat(60)), // 63 chars
+  ];
+  return { store: sumTree(runs), markOps: [] };
+};
+
+test("reference-skipped CONTAINER re-records its children into the fresh OffsetMap: a caret in an untouched sibling list's second item resolves to that item (not the list's own start), and offsetToDomPoint into it does not throw", () => {
+  const doc1 = twoSiblingListsDoc();
+  const p = projector();
+  const tree1 = p.project(doc1);
+
+  const root = document.createElement("div");
+  const gen1 = reconcile(root, tree1, undefined);
+  expect(gen1.removed).toBe(0);
+
+  const listBEl = root.children[1]!;
+  expect(listBEl.tagName).toBe("UL");
+  const itemB1ElBefore = listBEl.children[1]!;
+
+  // Edit ONLY inside list A's second item: a same-length-preserving delete (no leaf split),
+  // well inside item A1's text -- list B's leaves are untouched, so the projector hands back
+  // the SAME list-B BlockNode object (whole subtree, including its children) by reference.
+  const alloc = createAllocator("edit", 1000);
+  const lid = alloc.alloc(1)[0]!;
+  const itemA1TextOffset = offsetOf(doc1, pid("a", 101))! + 5; // well inside item A1's text
+  const doc2 = applyOp(doc1, spliceAt(doc1, itemA1TextOffset, 1, undefined, undefined, undefined, lid));
+
+  const tree2 = p.project(doc2);
+  // Precondition: list B's BlockNode is reference-identical across the edit -- the fast path's
+  // trigger. If this ever fails, the assertions below would pass/fail for the wrong reason.
+  expect(tree2.children[1]).toBe(tree1.children[1]);
+
+  const gen2 = reconcile(root, tree2, gen1.nodeMap);
+  const map = gen2.offsetMap;
+
+  const listBElAfter = root.children[1]!;
+  expect(listBElAfter).toBe(listBEl); // list B's own element survives by reference
+  const itemB1El = listBElAfter.children[1]!;
+  expect(itemB1El).toBe(itemB1ElBefore); // item B1's element also survives by reference
+
+  // domPointToOffset for a caret addressed AT item B1 itself (the reviewer's repro: an
+  // element-addressed collapsed selection landing at the block, e.g. `(li, 0)`) must resolve
+  // to item B1's OWN content-start -- not list B's start (the pre-fix collapse).
+  const itemB1Start = offsetOf(doc2, pid("b", 100))! + 1; // item B1's marker position + 1
+  const listBStart = offsetOf(doc2, pid("b", 0))! + 1; // list B's own marker position + 1
+  expect(itemB1Start).not.toBe(listBStart); // sanity: these really are different offsets
+  const itemB1Text = "DDD" + "d".repeat(60);
+  expect(domPointToOffset(doc2, map, itemB1El, 0)).toBe(itemB1Start);
+  expect(domPointToOffset(doc2, map, itemB1El, 1)).toBe(itemB1Start + itemB1Text.length);
+
+  // offsetToDomPoint for an offset inside item B1's text must resolve INTO item B1, not throw
+  // "offset maps to no block" (the pre-fix crash reachable via writeCaret/writeSelection).
+  const midB1Offset = itemB1Start + 3; // a few chars into item B1's own text
+  const point = offsetToDomPoint(doc2, map, midB1Offset);
+  expect(itemB1El.contains(point.node)).toBe(true);
 });
