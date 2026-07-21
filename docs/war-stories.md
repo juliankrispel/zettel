@@ -94,4 +94,35 @@ Format per entry — keep them terse:
 - Status: property exists (regression committed); comparator switch not implemented (capture,
   not fix — time-boxed per the Task 8 brief).
 
+### Zettel (self) — the round-trip gates couldn't distinguish toggle from walk-back
+- Trigger: every undo gate written before M3.1b's range-selection burst-coalescing tests asserted
+  a ROUND TRIP — edit → undo → doc restored to the pre-edit state; undo → redo → doc restored to
+  the post-edit state. `History`'s real behavior is single-level (`topUnit` always reads the
+  log's tail; `undo()` appends its inverse as an `"undo"`-kind tail entry, so a second consecutive
+  `undo()` with no edit in between REDOES the unit just undone instead of walking back further —
+  see ADR 012's Consequences). Every existing gate passed anyway, because a single-level toggle
+  satisfies a round-trip assertion just as well as a real multi-level walk-back would: undo once,
+  the doc is restored; undo-then-redo, the doc comes back. The gate could not tell "this system
+  walks a stack" from "this system toggles one item" because it never asked the question a second
+  time in a row.
+- Root cause family: Undo corruption — but inverted from the table's framing. The table's entry
+  worries about normalization injecting un-undoable mutations; this incident is about a *test
+  design* blind spot — a correct, working undo engine (single-level, by design, per ADR 012) whose
+  real scope boundary went unpinned for slices because nothing ever chained two undos of distinct
+  units and checked where the second one landed.
+- Zettel counterpart: `packages/view-dom/src/mount.undo.test.ts` — the passing characterization
+  `"v1 undo engine is single-level: consecutive undo toggles the last edit (redoes it) -- accepted
+  limitation, see follow-up"` plus the skipped RED
+  `test.skip("[FOLLOW-UP: undo-engine multi-level] two edits in separate bursts: undo, undo -> both
+  undone; redo, redo -> both back")`, and ADR 012's new Consequences entry documenting the same
+  limitation for the undo engine itself.
+- Lesson: a round-trip assertion (`edit → undo → restored`, `undo → redo → back`) is structurally
+  blind to whether undo walks a stack or toggles a single slot — both satisfy it identically. Only
+  a **multi-step, monotonic-progress assertion** (two edits, two undos, check the doc reflects
+  *neither* edit, not just "not the last one") can distinguish them. Any future undo/history
+  surface needs at least one gate shaped like that, not just a round trip, or a single-level
+  engine can ship for milestones while every existing test insists it's already multi-level.
+- Status: regression committed (characterization + skipped-RED pair); ADR 012 updated;
+  multi-level walk-back itself deferred to the named follow-up slice ("undo-engine multi-level").
+
 ### (add entries as they are remembered — one incident per entry, no matter how small)

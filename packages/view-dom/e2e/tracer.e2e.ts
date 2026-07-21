@@ -26,6 +26,21 @@ declare global {
       bailed(): number;
       touched(): number;
       removed(): number;
+      // Task 5: the valve's informational counters (valve.ts's chooseRange) --
+      // `fallbacks` counts every beforeinput where getTargetRanges() reported
+      // nothing (so onInput fell back to getSelection()); `multiRange` counts
+      // every event with MORE than one target range. Real Chromium populates
+      // getTargetRanges() (unlike jsdom, which has no such method at all --
+      // see mount.ts's onInput comment), so this e2e is what actually proves
+      // the "target" source arm, not just the fallback arm every jsdom-based
+      // unit test is confined to.
+      fallbacks(): number;
+      multiRange(): number;
+      // Task 3's session undo/redo, routed here via keydown (Cmd/Ctrl+Z) --
+      // exposed directly too so a test can drive it without relying solely on
+      // the real keyboard gesture.
+      undo(): void;
+      redo(): void;
     };
     __materialize(): string;
     __offsetOf(agent: string, counter: number): number | null;
@@ -201,6 +216,203 @@ test("incremental loop: a same-length edit inside the MIDDLE block touches exact
   expect(removed).toBe(0);
 
   // --- still fully controlled: nothing escaped our preventDefault ---
+  const escapes = await page.evaluate(() => window.__editor.escapes());
+  const bailed = await page.evaluate(() => window.__editor.bailed());
+  expect(escapes, `bailed=${bailed}`).toBe(0);
+});
+
+// M3.1b headline: real getTargetRanges() plumbing. Every test above only ever
+// drives a COLLAPSED caret (a single keystroke's target range, if the browser
+// even reports one, always has startContainer===endContainer with
+// startOffset===endOffset there). The tests below are the first in this
+// suite to put a genuine non-collapsed Selection in front of a real browser
+// before firing beforeinput -- exactly the shape jsdom's InputEvent can never
+// produce (it has no getTargetRanges() method at all -- see mount.ts's
+// onInput comment), so this is the only place the valve's "target" source arm
+// (valve.ts's chooseRange) gets proven end-to-end instead of only unit-tested
+// against the getSelection() fallback arm.
+//
+// Each scenario reports fallbacks()/multiRange() (see the declare-global
+// comment above) rather than hard-asserting them to 0: the brief's own
+// framing is that a nonzero value here is a REAL FINDING to surface, not a
+// bug to paper over by weakening the assertion.
+const reportValveCounters = async (page: Page, label: string): Promise<void> => {
+  const fallbacks = await page.evaluate(() => window.__editor.fallbacks());
+  const multiRange = await page.evaluate(() => window.__editor.multiRange());
+  // eslint-disable-next-line no-console
+  console.log(`[valve:${label}] fallbacks=${fallbacks} multiRange=${multiRange}`);
+};
+
+test("range selection: select a word (Shift+Arrow) + type over it REPLACES the selection (not inserted alongside) — DOM/model/caret agree, 0 escapes, real getTargetRanges", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const host = page.locator("#editor");
+  const block1 = host.locator('[data-z="base:0"]');
+
+  // --- select "hello" (block 1's entire content) via keyboard: Home then 5x
+  // Shift+ArrowRight -- a REAL non-collapsed Selection built the same way a
+  // user's Shift+Arrow gesture would, not one this test constructs by hand
+  // through the DOM Range API. (Two alternatives were tried and dropped: a
+  // mouse double-click proved coordinate-fragile -- the demo's bare <p> has
+  // no CSS sizing, so it renders full-width and a double-click at its
+  // bounding-box CENTER, Playwright's default click point, lands well past
+  // the 5-character word "hello" and misses the text entirely; Shift+End
+  // proved to be a DIFFERENT command from plain End on this platform --
+  // verified directly: it selects to the end of the whole editable region,
+  // not the end of the current line/block, a genuine Chromium/macOS
+  // key-binding asymmetry unrelated to view-dom. Shift+ArrowRight has none of
+  // that ambiguity and is exactly the brief's own "Shift+Arrow" option.) ---
+  await block1.click();
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("hello");
+
+  // --- type over the selection: "hello" must be REPLACED by "X", never left
+  // in place alongside an inserted "X" ---
+  await page.keyboard.type("X");
+  await expect.poll(() => blockTexts(page)).toEqual([{ tag: "p", text: "X" }, ...TAIL_BLOCKS]);
+  await expect.poll(() => page.evaluate(() => window.__materialize())).toBe(" X" + TAIL_MATERIALIZE);
+  await expect.poll(() => readModelCaret(page)).toBe(2); // marker(1) + "X"(1)
+
+  const escapes = await page.evaluate(() => window.__editor.escapes());
+  const bailed = await page.evaluate(() => window.__editor.bailed());
+  expect(escapes, `bailed=${bailed}`).toBe(0);
+  await reportValveCounters(page, "type-over-selection");
+});
+
+test("range selection: select a span inside a block + Backspace removes exactly that span — DOM/model/caret agree, 0 escapes, real getTargetRanges", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const host = page.locator("#editor");
+  const block2 = host.locator('[data-z="base:10"]');
+
+  // --- select MID_TEXT[10:15] ("agrap") via keyboard: Home, 10x Right to the
+  // start of the span, 5x Shift+Right to extend the (real, non-collapsed)
+  // Selection over it ---
+  await block2.click();
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 10; i++) await page.keyboard.press("ArrowRight");
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe(MID_TEXT.slice(10, 15));
+
+  await page.keyboard.press("Backspace");
+
+  const expectedMid = MID_TEXT.slice(0, 10) + MID_TEXT.slice(15);
+  await expect.poll(() => blockTexts(page)).toEqual([
+    { tag: "p", text: "hello" },
+    { tag: "p", text: expectedMid },
+    { tag: "p", text: "third paragraph" },
+  ]);
+  await expect
+    .poll(() => page.evaluate(() => window.__materialize()))
+    .toBe(" hello " + expectedMid + " third paragraph");
+  await expect.poll(() => readModelCaret(page)).toBe(7 + 10); // block2 start (7) + the span's start domOffset
+
+  const escapes = await page.evaluate(() => window.__editor.escapes());
+  const bailed = await page.evaluate(() => window.__editor.bailed());
+  expect(escapes, `bailed=${bailed}`).toBe(0);
+  await reportValveCounters(page, "delete-selection");
+});
+
+test("range selection: a CROSS-BLOCK selection + Backspace merges the two blocks — DOM/model/caret agree, 0 escapes, real getTargetRanges", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const host = page.locator("#editor");
+  const block1 = host.locator('[data-z="base:0"]');
+
+  await block1.click();
+  await page.keyboard.press("End"); // caret at model offset 6, end of "hello"
+
+  // --- extend the selection across the block boundary into block 2's text:
+  // block 1's <p> and block 2's <p> are separate DOM elements, so ONE
+  // Shift+ArrowRight from the end of block 1 crosses straight to the start of
+  // block 2 (the paragraph marker itself is never an addressable DOM caret
+  // stop -- consistent with the existing merge scenario's Backspace-at-start
+  // behavior above); 5 more consume "secon" (MID_TEXT[0:5]) ---
+  for (let i = 0; i < 6; i++) await page.keyboard.press("Shift+ArrowRight");
+  // Not asserting the exact toString() here: crossing a block boundary may or
+  // may not render as a literal "\n" in Selection.toString() depending on the
+  // browser, so pin only what matters -- a real, non-collapsed selection --
+  // and let the post-Backspace DOM/model assertions below do the real work.
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.getRangeAt(0).collapsed)).toBe(false);
+
+  await page.keyboard.press("Backspace");
+
+  const expectedMerged = "hello" + MID_TEXT.slice(5);
+  await expect.poll(() => blockTexts(page)).toEqual([
+    { tag: "p", text: expectedMerged },
+    { tag: "p", text: "third paragraph" },
+  ]);
+  await expect
+    .poll(() => page.evaluate(() => window.__materialize()))
+    .toBe(" " + expectedMerged + " third paragraph");
+  await expect.poll(() => readModelCaret(page)).toBe(6); // caret lands at the join point
+
+  const escapes = await page.evaluate(() => window.__editor.escapes());
+  const bailed = await page.evaluate(() => window.__editor.bailed());
+  expect(escapes, `bailed=${bailed}`).toBe(0);
+  await reportValveCounters(page, "cross-block-delete");
+});
+
+test("the undo gesture: select a word, type over it, Cmd/Ctrl+Z REVIVES the original word + restores the selection; redo re-applies — real Chromium", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const host = page.locator("#editor");
+  const block1 = host.locator('[data-z="base:0"]');
+
+  // Keyboard-based word selection (Home + 5x Shift+ArrowRight) -- see the
+  // identical note on the type-over test above for why a mouse dblclick and
+  // Shift+End were both dropped in favor of this deterministic gesture.
+  await block1.click();
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("hello");
+
+  await page.keyboard.type("Y");
+  await expect.poll(() => blockTexts(page)).toEqual([{ tag: "p", text: "Y" }, ...TAIL_BLOCKS]);
+  await expect.poll(() => page.evaluate(() => window.__materialize())).toBe(" Y" + TAIL_MATERIALIZE);
+
+  // --- Cmd/Ctrl+Z: the mount's keydown handler checks `e.metaKey ||
+  // e.ctrlKey` (see mount.ts's onKeyDown), so Meta+z alone exercises it
+  // regardless of the host platform's usual convention ---
+  await page.keyboard.press("Meta+z");
+  await expect.poll(() => blockTexts(page)).toEqual([{ tag: "p", text: "hello" }, ...TAIL_BLOCKS]);
+  await expect.poll(() => page.evaluate(() => window.__materialize())).toBe(" hello" + TAIL_MATERIALIZE);
+  // --- selection restored to the pre-edit span, not just a collapsed caret ---
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("hello");
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.getRangeAt(0).collapsed)).toBe(false);
+
+  // --- redo re-applies the type-over ---
+  await page.keyboard.press("Meta+Shift+Z");
+  await expect.poll(() => blockTexts(page)).toEqual([{ tag: "p", text: "Y" }, ...TAIL_BLOCKS]);
+  await expect.poll(() => page.evaluate(() => window.__materialize())).toBe(" Y" + TAIL_MATERIALIZE);
+
+  const escapes = await page.evaluate(() => window.__editor.escapes());
+  const bailed = await page.evaluate(() => window.__editor.bailed());
+  expect(escapes, `bailed=${bailed}`).toBe(0);
+  await reportValveCounters(page, "undo-gesture");
+});
+
+test("within-burst coalescing: typing 3 chars + ONE Cmd/Ctrl+Z removes all 3 as a single undo unit — real Chromium", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const host = page.locator("#editor");
+  const block1 = host.locator('[data-z="base:0"]');
+
+  await block1.click();
+  await page.keyboard.press("End"); // caret at model offset 6, end of "hello"
+  await page.keyboard.type("abc"); // 3 separate keystrokes, same block, carets adjacent -> one burst
+  await expect.poll(() => blockTexts(page)).toEqual([{ tag: "p", text: "helloabc" }, ...TAIL_BLOCKS]);
+
+  await page.keyboard.press("Meta+z");
+  await expect.poll(() => blockTexts(page)).toEqual([{ tag: "p", text: "hello" }, ...TAIL_BLOCKS]);
+  await expect.poll(() => page.evaluate(() => window.__materialize())).toBe(" hello" + TAIL_MATERIALIZE);
+
   const escapes = await page.evaluate(() => window.__editor.escapes());
   const bailed = await page.evaluate(() => window.__editor.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);

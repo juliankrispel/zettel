@@ -42,6 +42,23 @@ const start: Doc = {
   markOps: [],
 };
 const host = document.getElementById("editor")!;
+// Task 5 finding: with default `white-space: normal`, a real browser's
+// whitespace-collapsing model renders a trailing space at the very end of a
+// block's text with zero width -- so the CARET POSITION AFTER that trailing
+// space visually coincides with the position BEFORE it. That collapses
+// getTargetRanges()'s (and Chromium's underlying selection-affinity) notion
+// of "where the next keystroke lands" back to the pre-space offset, so a
+// character typed right after a trailing space at block-end lands BEFORE the
+// space instead of after it (verified in real Chromium: "hello" + Space + "w"
+// silently produced "hellow " -- reordering, not just a cosmetic artifact).
+// A mid-text space is unaffected (verified) -- only a TRAILING one collapses.
+// `white-space: pre-wrap` is the standard fix every contenteditable-based
+// editor applies to its editable root for exactly this reason (it stops the
+// browser from collapsing/rendering-away whitespace, including a trailing
+// space, so the DOM's logical caret position and its rendered/hit-tested
+// position always agree). This is demo/host setup, not a view-dom src fix --
+// see task-5-report.md for the full root-cause writeup.
+(host as HTMLElement).style.whiteSpace = "pre-wrap";
 const handle = mount(host as HTMLElement, start);
 
 (window as any).__editor = handle;
