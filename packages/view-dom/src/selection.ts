@@ -20,6 +20,19 @@ const blockStartOffset = (doc: Doc, markerId: PositionId): number => {
 // ancestors', so the first entry whose own inlines directly contain `node`
 // is necessarily the deepest match — no extra depth-tracking needed here.
 const findBlock = (map: OffsetMap, node: Node): { el: HTMLElement; entry: BlockEntry } => {
+  // `node` IS a registered block element (not one of ITS OWN recorded inline
+  // nodes, and not necessarily addressed via any inline content at all --
+  // e.g. a leaf block's <li> itself, or a container's <ul>). Resolve to it
+  // directly. This must run BEFORE the containment scan below: for a block
+  // with non-empty own inlines that's nested under a container ancestor
+  // (whose own inlines are empty), the scan's `direct` check fails on the
+  // block's OWN entry (node is the element, not one of its recorded text
+  // nodes) and falls through to match the ANCESTOR's entry instead (empty
+  // inlines match ANY contained node unconditionally) -- silently resolving
+  // a self-addressed leaf to the wrong (shallower) block. Checking identity
+  // first removes the ambiguity entirely, for every registered block
+  // (leaf or container), nested or not.
+  if (node instanceof HTMLElement && map.blocks.has(node)) return { el: node, entry: map.blocks.get(node)! };
   for (const [el, entry] of map.blocks) {
     if (!el.contains(node)) continue;
     const direct = entry.inlines.some((i) => i.node === node || i.node.contains?.(node));
@@ -28,7 +41,7 @@ const findBlock = (map: OffsetMap, node: Node): { el: HTMLElement; entry: BlockE
     // node it contains that no deeper block already claimed.
     if (direct || entry.inlines.length === 0) return { el, entry };
   }
-  let cur: Node | null = node;
+  let cur: Node | null = node.parentNode;
   while (cur) {
     if (cur instanceof HTMLElement && map.blocks.has(cur)) return { el: cur, entry: map.blocks.get(cur)! };
     cur = cur.parentNode;
@@ -48,29 +61,33 @@ export const domPointToOffset = (doc: Doc, map: OffsetMap, node: Node, domOffset
     // at its end). render.ts appends the block's own inline nodes before any
     // child block elements, so domOffset indexes directly into `entry.inlines`
     // for as long as it stays within the block's own content; sum the
-    // lengths of the inlines strictly before that index. (This only resolves
-    // positions within the block's OWN prose -- not into nested child
-    // blocks, out of scope for the tracer's prose-first model.)
+    // lengths of the inlines strictly before that index.
     //
     // A CONTAINER block (a "list" wrapping "list-item" children, say) has no
     // own inlines -- its DOM children are child block elements instead. A
-    // browser can still report a collapsed caret as (containerEl, domOffset)
-    // with domOffset indexing into those children (e.g. "between the first
-    // and second <li>"). Resolving that properly means descending into the
-    // addressed child, which is deferred to M3.1. Silently falling through
-    // to the loop below would cap at entry.inlines.length (0) and return the
-    // container's content-start offset for ANY domOffset -- a wrong answer
-    // returned with no indication anything went wrong. Fail loudly instead:
-    // this is caught by mount's caret-read try/catch, which degrades to a
-    // no-op rather than moving the caret to the wrong place.
-    if (domOffset > entry.inlines.length) {
-      const hasChildBlocks = Array.from(el.children).some((child) => map.blocks.has(child as HTMLElement));
-      if (hasChildBlocks) {
-        throw new Error(
-          `domPointToOffset: caret addressed against a container block element (childIndex ${domOffset}) -- child-descent is M3.1; not supported in the tracer`,
-        );
-      }
+    // browser can report a collapsed caret as (containerEl, domOffset) with
+    // domOffset indexing into those children directly (e.g. "between the
+    // first and second <li>"). domOffset indexes the children directly here
+    // (this must fire for ALL domOffset, including 0 -- (ul, 0) means "before
+    // item 0", i.e. item 0's content start, NOT the container's own start),
+    // so DESCEND into the addressed child. Recursion re-enters this function
+    // with node set to the child block ELEMENT, which findBlock now resolves
+    // to that child's own entry (see findBlock's identity short-circuit
+    // above) -- bottoming out at a leaf (no child blocks) via the own-inline
+    // -sum path below.
+    const childBlocks = Array.from(el.children).filter((c) => map.blocks.has(c as HTMLElement)) as HTMLElement[];
+    if (childBlocks.length > 0 && entry.inlines.length === 0) {
+      if (domOffset < childBlocks.length) return domPointToOffset(doc, map, childBlocks[domOffset]!, 0);
+      const last = childBlocks[childBlocks.length - 1]!;
+      return domPointToOffset(doc, map, last, last.childNodes.length);
     }
+    // COMBINED-CONTENT (own inlines AND child blocks): degrade to the
+    // block's own content-start rather than mis-splitting domOffset between
+    // own inlines and child elements (wrapper-vs-text-node counting is
+    // subtle -- own inlines may be mark-wrapped, so domOffset doesn't index
+    // entry.inlines 1:1). Never throws; bounded within this block.
+    if (childBlocks.length > 0 && entry.inlines.length > 0) return start;
+    // OWN content (leaf, or domOffset within this block's own inlines): sum inline lengths.
     let acc = start;
     for (let i = 0; i < domOffset && i < entry.inlines.length; i++) acc += entry.inlines[i]!.len;
     return acc;
@@ -130,12 +147,23 @@ export const offsetToDomPoint = (doc: Doc, map: OffsetMap, offset: number): { no
       rem -= inl.len;
     }
     // Empty block (no inline content: a <br>-filler leaf, or a container
-    // whose content is entirely in child blocks): land on the block element
-    // itself, right before its first child. This MUST be a node that is
+    // whose content is entirely in child blocks): land on a node that is
     // actually part of the rendered tree -- returning a freshly-created
     // detached text node here would not be a usable Selection endpoint and
     // would break the round-trip contract.
-    return { node: el, offset: 0 };
+    //
+    // Container boundary: descend to the deepest first-descendant leaf and
+    // land on its text node (browsers want a text-addressed caret; a bare
+    // container element is a poor endpoint).
+    let cur: HTMLElement = el;
+    for (;;) {
+      const firstChild = Array.from(cur.children).find((c) => map.blocks.has(c as HTMLElement)) as HTMLElement | undefined;
+      if (!firstChild) break;
+      cur = firstChild;
+    }
+    const leafEntry = map.blocks.get(cur);
+    if (leafEntry && leafEntry.inlines.length > 0) return { node: leafEntry.inlines[0]!.node, offset: 0 };
+    return { node: cur, offset: 0 }; // empty leaf (<br> filler, or no filler at all): the element itself is a valid endpoint
   }
   throw new Error(`offset ${offset} maps to no block`);
 };
