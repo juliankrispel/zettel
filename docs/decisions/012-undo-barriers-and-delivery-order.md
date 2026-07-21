@@ -83,16 +83,22 @@ dependency) were fully order-free across all draws. See the `docs/war-stories.md
 regression and minimal counterexample.
 
 Per the classification rule (Bucket 2 ⇒ **outcome 2**), `History.undo`'s reconciliation
-(`reconcile`, `history.ts:60-64`) rebases the undo's composed inverse `U` over **the acting
-agent's own subsequent local edits** after the undone unit — not over remote transactions,
-which would require storing and threading through every peer's ops (outcome 3, out of scope).
-For every undo `topUnit` currently exposes (always the tail of the log — selective undo of a
-non-tail unit is a later slice), `afterUnit` is empty, so this reconciliation is the
-**identity**: `U` applies unchanged. The reduce is kept correctly sliced
-(`log.slice(cut + unit.length)`, never `log.slice(cut)`, which would wrongly rebase `U` over
-the unit's own ops) so a future selective-undo slice gets the real rebase for free without
-touching this function. The **remote coincident-anchor case remains a documented v1 edge**:
-two remote agents' concurrent inserts at the same anchor can still interleave differently
+(`reconcileOverLive`, `history.ts`) rebases the undo's composed inverse `U` over **the acting
+agent's own subsequent local edits that are still live** — not over remote transactions, which
+would require storing and threading through every peer's ops (outcome 3, out of scope), and not
+over an intervening edit that has itself already been undone (its effect is not in the current
+doc, so rebasing over it would over-rebase). Updated by the `undo-engine-multilevel` slice (part
+(e) below) to reason about the log-derived frontier rather than a tail-only one: `undo` now
+targets `topUnitToUndo` (the most-recent **live** unit, not necessarily the log's literal tail),
+so by construction no live edit can follow it — `reconcileOverLive`'s filtered set is **provably
+always empty for sequential undo/redo**, making the reconciliation the **identity**: `U` applies
+unchanged (see `history.ts`'s own dormancy comment on `reconcileOverLive`, and the walk fuzz,
+which instruments and confirms the `rebase` branch fires zero times across the suite). This
+non-identity path is kept, not stripped, as the pre-built machinery the still-deferred
+**selective** (non-contiguous) undo case will need — undoing an older unit while a newer one
+stays live is the case where `afterLive` is genuinely non-empty; that path remains unvalidated,
+owned by the selective-undo slice. The **remote coincident-anchor case remains a documented v1
+edge**: two remote agents' concurrent inserts at the same anchor can still interleave differently
 under raw delivery, independent of undo — tracked in war-stories, not fixed by this slice.
 
 A second delivery-order survey, re-run with revive-family generators
@@ -207,13 +213,70 @@ reachable state (base, either single edit, and both rebase orders). This invaria
 enough that it should have existed since M0; the delete-undo duplication bug is simply the
 first concrete violation that motivated wiring it in as a standing corpus-wide gate.
 
+### (e) Multi-level undo (resolved by the `undo-engine-multilevel` slice)
+
+M3.1b surfaced a real v1 limitation: `topUnit` always read the log's **tail**, and `undo()`
+appended its inverse to that tail as an `"undo"`-kind entry — so a *second*, immediately-
+following `undo()` with no edit committed in between targeted that `"undo"`-kind entry and
+**redid** the unit just undone, rather than walking back to an older one. `History` gave
+single-level undo/redo, not a multi-level stack: consecutive `undo()` calls toggled, they did
+not walk (pinned by `packages/view-dom/src/mount.undo.test.ts`'s then-passing characterization,
+`"v1 undo engine is single-level: consecutive undo toggles the last edit (redoes it)"`, plus a
+skipped RED, `test.skip("[FOLLOW-UP: undo-engine multi-level] ...")`, naming the walk-back
+behavior actually wanted).
+
+The `undo-engine-multilevel` slice closed this by replacing `History`'s tail-only `topUnit` with
+a **log-derived, skip-undone frontier**: `topUnitToUndo` (`packages/model/src/history.ts`) walks
+the log from the tail backward, skipping any entry that is itself of `kind: "undo"` *and* any
+entry that a later `"undo"`-kind entry has already neutralized, and returns the most-recent unit
+that is still **net-live** — i.e. has been undone strictly fewer times than it has been
+(re-)applied, counting from the log alone. No separate cursor, stack, or pointer field was added
+to `History`'s state; the frontier is a pure function of the existing append-only log, computed
+fresh on each call. This was chosen over a parallel redo-stack or an explicit undo-cursor for the
+same reason `History` was log-derived from the start: it keeps a single source of truth (the
+log), and the bookkeeping this requires — walking the log to determine which units are
+net-undone — doubles as exactly the machinery selective undo-in-company (undoing a non-tail
+unit, named as deferred in part (b) above) will also need, so this slice pays down that debt
+rather than adding a second, parallel mechanism that selective undo would have to reconcile with
+later.
+
+`undo()` now targets `topUnitToUndo`'s result (the most-recent live edit unit, which may not be
+the tail if the tail is itself already an `"undo"`-kind entry or a fully-undone unit), and
+appends its own `"undo"`-kind entry marking that unit undone. Consecutive `undo()` calls, with no
+edit committed in between, therefore **walk backward** through progressively older live units
+rather than toggling the same one. `redo()` is the mirror: `topUnitToRedo` walks the log for the
+most-recently-undone unit that has not since been re-applied (or superseded by an intervening
+edit — see below), and consecutive `redo()` calls walk forward again. Single-level undo/redo
+(`k = 1`, one edit — one undo — one redo) is the degenerate case of this walk and continues to
+work unchanged; no existing single-undo test needed to change.
+
+**Redo-branch semantics.** A fresh edit committed after an undo clears redo eligibility for
+everything that was undone before it: `topUnitToRedo` returns `null` once any new edit follows
+the undo in the log, exactly like a conventional editor's undo stack (the "redo branch" is
+discarded the moment the user starts a new edit instead of redoing). Critically, this is
+**eligibility**, not **deletion** — the undone log entries are never truncated or removed. They
+remain in the append-only log, permanently: unreachable through `undo`/`redo` from the new edit
+onward, but still present, still attributed, still part of the durable history. This matters for
+the same reason the rest of `History` is append-only (see the log-derived design above and
+ADR 006's tombstone precedent): a CRDT's op log is a shared, causally-ordered record, and
+silently truncating part of it the moment a local user starts a new edit would make that record
+agent-dependent — a peer who received the undone-then-abandoned ops before the new edit landed
+would have a log a truncating implementation could no longer agree with. Never deleting keeps
+`History` consistent with the rest of the model's convergence discipline: append, never rewrite.
+
+Pinned by `packages/fuzz/src/`'s undo/redo walk property family (`undo^k` composes to the correct
+inverse of the last `k` live units, `redo^j` walks forward, both interleaved with remote
+delivery) and the now-un-skipped `packages/view-dom/src/mount.undo.test.ts` regressions (see its
+"Multi-level undo (walk-back) -- RESOLVED" section).
+
 ## Consequences
 
 - Island and path-scoped ops cannot be undone in v1; a transaction mixing invertible and
   un-invertible ops is a whole-unit barrier, never a partial undo. Product-level UI must treat
   "undo did nothing" as a valid, expected outcome when the top history entry is a barrier.
-- Undo's reconciliation only ever rebases over the acting agent's own subsequent edits
-  (currently a no-op, since undo only targets the log's tail); the remote coincident-insert
+- Undo's reconciliation only ever rebases over the acting agent's own subsequent **live** edits
+  (currently a no-op for sequential undo/redo, since `undo` always targets the most-recent live
+  unit, so no live edit can follow it — see part (e)); the remote coincident-insert
   delivery-order edge is out of scope and tracked, not fixed.
 - Mark undo is exact only intra-agent; cross-agent overlaps resolve by ordinary agent-first
   LWW with no undo-specific override — this must be documented as user-facing behavior
@@ -228,19 +291,9 @@ first concrete violation that motivated wiring it in as a standing corpus-wide g
   matter in practice.
 - `idUniqueness` is now a permanent, corpus-wide fuzz gate — any future op family that mints or
   moves ids must keep it green.
-- **Single-level undo (v1 limitation, surfaced by M3.1b).** `topUnit` always reads the log's
-  **tail**, and `undo()` itself appends its inverse to that tail as an `"undo"`-kind entry — so a
-  *second*, immediately-following `undo()` with no edit committed in between targets that
-  `"undo"`-kind entry and **redoes** the unit just undone, rather than walking back to an older
-  one. `History` gives single-level undo/redo, not a multi-level stack: consecutive `undo()`
-  calls toggle, they do not walk. This was implicit in `topUnit`'s tail-only read from the start
-  but went unpinned until M3.1b's range-selection burst-coalescing tests were the first to chain
-  two sequential undos of *distinct* units back to back
-  (`packages/view-dom/src/mount.undo.test.ts`: a passing characterization,
-  `"v1 undo engine is single-level: consecutive undo toggles the last edit (redoes it)"`, plus a
-  skipped RED, `test.skip("[FOLLOW-UP: undo-engine multi-level] ...")`, pinning the walk-back
-  behavior actually wanted). Multi-level sequential undo is deferred to a named follow-up slice
-  ("undo-engine multi-level"), favoring a **skip-undone** design — `topUnit` walks past its own
-  `"undo"`-kind tail entries to the next real edit — over a separate cursor or parallel redo
-  stack, because it keeps `History` log-derived and its bookkeeping doubles as what selective
-  undo-in-company (undoing a non-tail unit, already named above as deferred) will also need.
+- **Single-level undo (v1 limitation, surfaced by M3.1b) — RESOLVED, see part (e) above and the
+  `undo-engine-multilevel` slice.** `History` now walks a log-derived, skip-undone frontier
+  (`topUnitToUndo`/`topUnitToRedo`) instead of reading only the log's tail, so consecutive
+  `undo()`/`redo()` calls walk back/forward through distinct units rather than toggling the same
+  one; a fresh edit clears redo eligibility without truncating the log. Single-level undo
+  (`k = 1`) remains the degenerate case and needed no changes.

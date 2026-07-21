@@ -89,25 +89,18 @@ test("coalescing: a caret move between bursts breaks the group into TWO distinct
   handle.undo();
   expect(materialize(handle.getDoc())).toBe(" ab");
 
-  // A second, immediately-following undo() does NOT reach group-0's "ab".
-  // This is a real, verified boundary of @zettel/model's History
-  // (packages/model/src/history.ts), not a mount.ts bug: `topUnit` returns
-  // the log's TAIL entry whenever its undoGroup is undefined -- which is
-  // true both for an ordinary single edit AND for the "undo"-kind entry
-  // `undo()` itself just appended. So a second undo() call, with no edit
-  // committed in between, inverts THAT entry -- i.e. redoes the unit just
-  // undone -- instead of walking back to the next-older one. Confirmed by a
-  // standalone probe directly against @zettel/model's `undo`/`commit`
-  // (two distinct undoGroups, two consecutive `undo()` calls: the second
-  // reliably restores what the first had just removed). This matches
-  // docs/undo-slice-verdict.md's own acknowledged v1 scope boundary:
-  // "Selective undo of a non-tail unit is deferred... to whenever a
-  // consumer needs to undo something other than the most recent unit" --
-  // that consumer would be this task, and `History` is out of scope to
-  // modify here. Asserting the REAL behavior rather than the naive
-  // "walks back forever" expectation.
+  // A second, immediately-following undo() now WALKS BACK to group-0 and
+  // removes it too, instead of redoing group-1. @zettel/model's History
+  // (packages/model/src/history.ts) derives `topUnit`/`topUnitToUndo` from
+  // the log's net (skip-undone) frontier, not a tail-only read, so it steps
+  // past its own "undo"-kind entry to the next real, still-live edit. This
+  // is exactly the proof this test exists for: group-0 ("ab") and group-1
+  // ("X") were genuinely two distinct units, now demonstrated cleanly by
+  // undoing both in sequence rather than by a same-unit redo toggle. See
+  // ADR 012's "Multi-level undo" note (RESOLVED) and the
+  // undo-engine-multilevel slice.
   handle.undo();
-  expect(materialize(handle.getDoc())).toBe(" Xab"); // redoes group-1, does not touch group-0
+  expect(materialize(handle.getDoc())).toBe(" "); // walks back and removes group-0 too
 });
 
 test("coalescing: a range op (non-collapsed replace) does not continue a prior burst", () => {
@@ -133,12 +126,12 @@ test("coalescing: a range op (non-collapsed replace) does not continue a prior b
   handle.undo(); // pops only the range replace -- its own unit, did not merge with the prior insert
   expect(materialize(handle.getDoc())).toBe(" xya");
   // See the identical note in the "caret move between bursts" test above: a
-  // second, immediately-following undo() re-does the unit just undone
-  // (History's tail-only `topUnit`), rather than reaching further back to
-  // the original insert -- a verified @zettel/model v1 boundary, not a
-  // mount.ts bug.
+  // second, immediately-following undo() now WALKS BACK past its own
+  // "undo"-kind tail entry to the next real, still-live edit -- group-0 (the
+  // "a" insert) -- rather than redoing the range replace. Proves the range
+  // replace and the prior insert were genuinely two distinct units.
   handle.undo();
-  expect(materialize(handle.getDoc())).toBe(" xZ");
+  expect(materialize(handle.getDoc())).toBe(" xy");
 });
 
 // Fixed-review bug: the burst continue-check used `lo === lastCaretAfter` for
@@ -330,29 +323,24 @@ test("unknown inputType (formatBold) bails -- bailed() increments, no doc change
 });
 
 // ---------------------------------------------------------------------------
-// Known limitation: single-level undo (accepted v1 scope)
+// Multi-level undo (walk-back) -- RESOLVED, see ADR 012
 //
-// @zettel/model's History (packages/model/src/history.ts) is single-level
-// only: `undo()` appends its inverse to the log's tail as an "undo"-kind
-// entry, and `topUnit` always reads the tail -- so a SECOND consecutive
-// undo(), with no edit committed in between, targets that "undo"-kind entry
-// and REDOES the last unit rather than walking back to an older one. This is
-// the same behavior already noted next to the "caret move between bursts"
-// and "range op" coalescing tests above; the two tests below pin it as its
-// own explicit, greppable, standalone spec pair -- one RED (skipped) for the
-// multi-level behavior we actually want, one PASSING characterization of
-// today's real (accepted) v1 toggle semantics -- independent of coalescing.
-// See the user decision recorded for this slice: ship single-level undo now,
-// fix multi-level walk-back in a named follow-up slice ("undo-engine
-// multi-level").
+// @zettel/model's History (packages/model/src/history.ts) used to be
+// single-level only: `undo()` appended its inverse to the log's tail as an
+// "undo"-kind entry, and `topUnit` always read the tail -- so a SECOND
+// consecutive undo(), with no edit committed in between, targeted that
+// "undo"-kind entry and REDOED the last unit rather than walking back to an
+// older one. The "undo-engine multi-level" slice closed this: `History` now
+// derives `topUnitToUndo`/`topUnitToRedo` from the log's net (skip-undone)
+// frontier, so consecutive undos genuinely walk back through distinct units,
+// and consecutive redos walk forward again -- until a fresh edit is
+// committed, which clears redo eligibility for everything before it (the
+// undone entries stay in the append-only log, unreachable but not deleted).
+// See ADR 012's "Single-level undo" note (now RESOLVED) and the fuzz walk
+// property in packages/fuzz.
 // ---------------------------------------------------------------------------
 
-test.skip("[FOLLOW-UP: undo-engine multi-level] two edits in separate bursts: undo, undo -> both undone; redo, redo -> both back", () => {
-  // TARGET behavior for the follow-up "undo-engine multi-level" slice: this
-  // is written as the behavior we WANT, not what History currently does --
-  // it fails today (see the passing characterization test right below for
-  // why) and stays skipped until that slice teaches `topUnit` to walk back
-  // past its own tail "undo"-kind entries to an older edit. Un-skip it there.
+test("[undo-engine multi-level] two edits in separate bursts: undo, undo -> both undone; redo, redo -> both back", () => {
   handle = mount(root, oneBlockDoc());
 
   // Edit A: its own burst.
@@ -365,42 +353,43 @@ test.skip("[FOLLOW-UP: undo-engine multi-level] two edits in separate bursts: un
   fireBeforeInput(0, "insertText", "X"); // new, separate burst (edit B)
   expect(materialize(handle.getDoc())).toBe(" Xa");
 
-  // TARGET: two consecutive undos walk back through BOTH bursts, fully to
-  // the pre-edit doc -- not toggle between the last two states.
+  // Two consecutive undos walk back through BOTH bursts, fully to the
+  // pre-edit doc -- not toggle between the last two states.
   handle.undo();
   handle.undo();
   expect(materialize(handle.getDoc())).toBe(" ");
 
-  // TARGET: two consecutive redos restore both bursts.
+  // Two consecutive redos restore both bursts.
   handle.redo();
   handle.redo();
   expect(materialize(handle.getDoc())).toBe(" Xa");
 });
 
-test("v1 undo engine is single-level: consecutive undo toggles the last edit (redoes it) -- accepted limitation, see follow-up", () => {
+test("[undo-engine multi-level] three edits in separate bursts: three consecutive undos progressively walk back through each one", () => {
   handle = mount(root, oneBlockDoc());
 
   // Edit A: its own burst.
   fireBeforeInput(0, "insertText", "a"); // caret 0 -> 1
   expect(materialize(handle.getDoc())).toBe(" a");
 
-  // Move the caret (lo=0 != lastCaretAfter=1) -- edit B is a separate burst.
+  // Edit B: caret reset to 0 breaks the burst (lo=0 != lastCaretAfter=1).
   fireBeforeInput(0, "insertText", "X");
   expect(materialize(handle.getDoc())).toBe(" Xa");
 
-  // undo #1: pops the most-recent unit (edit B) -- back to the state right
-  // after edit A.
-  handle.undo();
-  expect(materialize(handle.getDoc())).toBe(" a");
+  // Edit C: caret reset to 0 again breaks the burst a second time
+  // (lo=0 != lastCaretAfter=1 from edit B).
+  fireBeforeInput(0, "insertText", "Q");
+  expect(materialize(handle.getDoc())).toBe(" QXa");
 
-  // undo #2: does NOT reach edit A. History's `topUnit`
-  // (packages/model/src/history.ts) always reads the log's TAIL, which by
-  // now is the "undo"-kind entry the FIRST undo() just appended -- so this
-  // second, immediately-following undo() inverts THAT entry, i.e. REDOES
-  // edit B, landing back on the exact post-B state instead of walking
-  // further back to edit A. Accepted v1 limitation (single-level undo);
-  // see the follow-up "undo-engine multi-level" slice and its skipped RED
-  // spec directly above, which pins the behavior we actually want instead.
+  // Each undo walks back exactly one unit, in order, past its own prior
+  // "undo"-kind tail entries -- not a two-state toggle. Asserting each
+  // intermediate state (not just the final one) is what distinguishes this
+  // from the pair test above: it pins that the walk is a genuine multi-step
+  // stack, not just "undo reaches one step further than before".
   handle.undo();
-  expect(materialize(handle.getDoc())).toBe(" Xa");
+  expect(materialize(handle.getDoc())).toBe(" Xa"); // pops edit C
+  handle.undo();
+  expect(materialize(handle.getDoc())).toBe(" a"); // pops edit B
+  handle.undo();
+  expect(materialize(handle.getDoc())).toBe(" "); // pops edit A -- back to the pre-edit doc
 });
