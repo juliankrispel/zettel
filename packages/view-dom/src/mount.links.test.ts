@@ -181,6 +181,25 @@ test("Ctrl+K followed synchronously by a residual native deleteHardLineForward b
   expect(handle.escapes()).toBe(0);
 });
 
+test("COLLAPSED Ctrl+K + residual native deleteHardLineForward (macOS kill-line) does NOT delete a char", () => {
+  // A collapsed Ctrl+K bails the link (a link needs a range), but must STILL suppress the
+  // residual native kill-line beforeinput -- otherwise a Ctrl+K with the caret in text would
+  // silently delete a character forward on macOS. onKeyDown markHandled()s even on the bail so
+  // onInput's guard catches the residual.
+  handle = mount(root, oneBlockDoc("hello world"), { promptFor: () => "https://x" });
+  selectRange(2, 2); // collapsed caret (model offset ~3, inside "hello")
+  fireLinkKeydown();
+
+  const p = root.querySelector("p")!;
+  p.dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteHardLineForward", cancelable: true, bubbles: true }));
+
+  const d = handle.getDoc();
+  expect(materialize(d)).toBe(" hello world"); // nothing deleted
+  expect(attributesAt(d, 1)["link"]).toBeUndefined(); // no link (collapsed bailed)
+  expect(handle.bailed()).toBe(1); // the collapsed Ctrl+K counted as a bail
+  expect(handle.escapes()).toBe(0);
+});
+
 test("add link then undo -- link gone (value-exact)", () => {
   handle = mount(root, oneBlockDoc("hello"), { promptFor: () => "https://x" });
   selectRange(0, 5);

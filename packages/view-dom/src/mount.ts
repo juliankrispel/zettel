@@ -389,8 +389,17 @@ export const mount = (
       return;
     }
     if (key === "k") {
-      if (tryLink()) e.preventDefault();
-      else bailed++; // collapsed/no-range -> a genuine bail, counted (mirrors the format bail contract)
+      // Always preventDefault: on macOS Ctrl+K is the native "kill to end of line"
+      // (deleteHardLineForward) -- suppress it whether or not we end up linking.
+      e.preventDefault();
+      if (!tryLink()) {
+        // Collapsed/no-range: a genuine bail (a link needs a range in this slice). Still
+        // markHandled() so onInput's guard suppresses the RESIDUAL native kill-line
+        // beforeinput that can leak past this keydown's preventDefault -- otherwise a
+        // collapsed Ctrl+K would delete a character forward on macOS.
+        markHandled();
+        bailed++;
+      }
       return;
     }
   };
