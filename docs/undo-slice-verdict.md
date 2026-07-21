@@ -338,6 +338,11 @@ measured — flagged as a gap, not claimed either way.
   under `1_000_000`. This is a gap for whoever wires `History` into the real editor: either seed
   `counterStart` from a scan of the acting agent's actual max-used counter at `History`
   creation, or otherwise guarantee the two sequences can never cross.
+  **RESOLVED (2026-07-21, [unified-id-clock](unified-id-clock-verdict.md)).** This gap bit in the real
+  editor — the two sequences crossed from the direction predicted (app ids vs `nextCounter`) *and* the
+  inverse (a redo inflating a mark-op id the app's fresh low-id op could never out-rank), freezing marks.
+  Fixed structurally: `undo`/`redo` now mint corrections from the caller's single shared `Allocator`, and
+  `nextCounter`/`counterStart`/the `1_000_000` seed are retired — there is no second counter to cross.
 
 - **Island/path ops are undo barriers — uncrossable, no-op, by design in v1.** A transaction
   containing any island or path-scoped op cannot be undone; a *mixed* transaction (invertible
