@@ -18,7 +18,7 @@ import { mount } from "../src/index.js";
 // container-addressed boundary (a <li> whose only child is a <br> filler,
 // not a text node) to click into.
 //
-// Counters within the list are gapped by >=20 past each text run's own
+// Counters within the list are gapped by >=19 past each text run's own
 // length -- e.g. text(pid("base",102), "first item") is 10 chars, so it
 // silently claims counters 102..111; the next marker must start at >= 112.
 // A first attempt at this fixture used pid("base",110)/pid("base",111) for
