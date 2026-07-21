@@ -2,7 +2,7 @@ import { test, expect } from "vitest";
 import fc from "fast-check";
 import {
   emptyHistory, commit, undo, redo, apply, materialize, positionCount, tx, spliceAt, text, pid,
-  addRow, createAllocator, type Doc,
+  addRow, createAllocator, addMark, removeMark, attributesAt, type Doc,
 } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { arbBaseDoc } from "./arbitraries.js";
@@ -19,8 +19,27 @@ import { stableStringify } from "./properties.js";
 
 // A total content+structure fingerprint: materialize (fast, catches most divergence) plus the
 // full corrected projected tree (stableStringify sorts object keys — see properties.ts — so
-// merge-order artifacts never produce a spurious mismatch).
-const snap = (d: Doc): string => `${materialize(d)}\u0000${stableStringify(project(d))}`;
+// merge-order artifacts never produce a spurious mismatch) PLUS a per-offset attributesAt fold.
+//
+// The attributesAt fold is REQUIRED, not belt-and-suspenders: project(d)'s tree does NOT fully
+// reflect per-offset marks in every case. For live TEXT offsets, segment.ts stamps the exact
+// attributesAt(doc, offset) result onto each TextNode's `attrs`
+// (packages/projection/src/segment.ts:54) — so text-offset marks ARE fully covered by
+// stableStringify(project(d)) alone. But for a MARKER-run offset, segment.ts's marker branch
+// reads only `blockType` and `parent` off attributesAt and discards everything else
+// (packages/projection/src/segment.ts:30-36; the emitted `block` node carries no generic attrs
+// field at all) — so e.g. a `bold` mark applied over a marker's own offset changes
+// attributesAt(d, o) but is INVISIBLE to project(d). This is not hypothetical: it was caught
+// empirically by this very property (fast-check counterexample: a marker-only base doc with a
+// single mark unit — addMark(d, 0, 1, "bold", id, true) — committed a real, LWW-winning markOp
+// that changed attributesAt(d, 0).bold from undefined to true, yet left project(d) and
+// materialize(d) both unchanged, so the old text-only snap saw two consecutive walkStates as
+// equal and failed the strict-monotonicity assertion below). The fold closes that gap.
+const snap = (d: Doc): string => {
+  const attrs: string[] = [];
+  for (let o = 0; o < positionCount(d); o++) attrs.push(stableStringify(attributesAt(d, o)));
+  return `${materialize(d)}\u0000${stableStringify(project(d))}\u0000${attrs.join("|")}`;
+};
 
 const LOWER = "abcdefghijklmnopqrstuvwxyz".split("");
 const arbChar = fc.constantFrom(...LOWER);
@@ -32,12 +51,40 @@ const arbChar = fc.constantFrom(...LOWER);
 // per-entry at EXECUTION time against the real, live doc (never pre-resolved), so every
 // generated transaction is valid regardless of how earlier steps in the same run shaped the
 // doc.
-const arbUnitSpec = fc.record({
+const arbInsertUnitSpec = fc.record({
+  kind: fc.constant("insert" as const),
   burst: fc.integer({ min: 1, max: 3 }),
   namedSingleton: fc.boolean(),
   atEnd: fc.array(fc.boolean(), { minLength: 3, maxLength: 3 }),
   chars: fc.array(arbChar, { minLength: 3, maxLength: 3 }),
 });
+
+// A mark unit (addMark/removeMark of bold/italic over a range of the CURRENT live doc). This
+// is the coverage gap the mark id-race bug exploited: the walk used to be splice-only. `rawLo`
+// / `rawHi` are unclamped and resolved (clamped to positionCount(d), then min/max'd into
+// [lo,hi)) at EXECUTION time — never pre-resolved — matching how `atEnd`/`chars` are consumed
+// above. If the resolved range is empty (hi<=lo) the unit is a no-op and does not count toward
+// k (see the execution loop below); this can never break the walk's assertions because k is
+// computed from the number of units that ACTUALLY committed, not from plan.units.length.
+//
+// The mark op itself toggles by the CURRENT resolved attrs over the range (add if any offset
+// in range lacks the mark, remove if the whole range already has it) — exactly the "toggle by
+// current state" shape used against this same LWW register in
+// packages/model/src/history.idclock.test.ts's property test. This is REQUIRED, not
+// stylistic: marks are LWW-by-id (packages/model/src/marks.ts's attributesAt), so a fresh,
+// higher-id add over a range that is ALREADY fully added would be a real committed op with ZERO
+// visible effect — which would break the walk's strict-monotonicity assertion (every undo call
+// must actually change the doc). Toggling-by-current-state guarantees every committed mark unit
+// is a real, visible change.
+const arbMarkUnitSpec = fc.record({
+  kind: fc.constant("mark" as const),
+  namedSingleton: fc.boolean(),
+  markType: fc.constantFrom("bold", "italic"),
+  rawLo: fc.nat({ max: 30 }),
+  rawHi: fc.nat({ max: 30 }),
+});
+
+const arbUnitSpec = fc.oneof(arbInsertUnitSpec, arbMarkUnitSpec);
 
 const arbPlan = fc.record({
   base: arbBaseDoc,
@@ -50,8 +97,13 @@ test("undo^k reverts exactly the last k local units (composed inverse, not a tog
   fc.assert(fc.property(arbPlan, (plan) => {
     let d: Doc = plan.base;
     let h = emptyHistory("me");
-    const alloc = createAllocator("me", 1_000_000);
-    let idc = 0;
+    // ONE shared allocator for every id this scenario mints: content inserts, mark ops, AND
+    // undo/redo (below) — mirroring the real view (one monotonic allocator for content +
+    // marks + undo/redo). A LOW seed (not the old 1_000_000) is essential: it is exactly what
+    // lets a mark unit AFTER an undo mint an id that out-ranks the undo's own LWW correction,
+    // which is the id-race this file's coverage gap let ship (see the brief).
+    const alloc = createAllocator("me", 1);
+    let unitIdx = 0; // per-spec index, used only to build unique undoGroup labels (not an id)
 
     // localSnapshots[i] = the REAL doc state after the first i local units were committed
     // (i=0 is the doc before any unit — property 1's oracle). Pure local walk: no remote
@@ -59,19 +111,41 @@ test("undo^k reverts exactly the last k local units (composed inverse, not a tog
     // the design rationale in this file's next test for why the two are kept separate).
     const localSnapshots: Doc[] = [d];
     for (const spec of plan.units) {
-      const group = spec.burst > 1 ? `grp-${idc}` : spec.namedSingleton ? `single-${idc}` : undefined;
-      for (let e = 0; e < spec.burst; e++) {
+      const uid = unitIdx++;
+      if (spec.kind === "mark") {
+        const n = positionCount(d);
+        const a = Math.min(spec.rawLo, n), b = Math.min(spec.rawHi, n);
+        const lo = Math.min(a, b), hi = Math.max(a, b);
+        if (hi <= lo) continue; // empty range: no-op, does not count as a unit (see k below)
+        let full = true;
+        for (let o = lo; o < hi; o++) if (attributesAt(d, o)[spec.markType] !== true) { full = false; break; }
+        const id = alloc.alloc(1)[0]!;
+        const change = full ? removeMark(d, lo, hi, spec.markType, id) : addMark(d, lo, hi, spec.markType, id, true);
+        const meta = spec.namedSingleton ? { origin: "me", agent: "me", undoGroup: `single-${uid}` } : { origin: "me", agent: "me" };
         const before = d;
-        const off = spec.atEnd[e % spec.atEnd.length]! ? positionCount(d) : 0;
-        const ch = spec.chars[e % spec.chars.length]!;
-        const meta = group !== undefined ? { origin: "me", agent: "me", undoGroup: group } : { origin: "me", agent: "me" };
-        const t = tx(meta, spliceAt(d, off, 0, [text(pid("me", idc++), ch)]));
+        const t = tx(meta, change);
         d = apply(d, t);
         h = commit(h, t, before);
+        localSnapshots.push(d);
+      } else {
+        const group = spec.burst > 1 ? `grp-${uid}` : spec.namedSingleton ? `single-${uid}` : undefined;
+        for (let e = 0; e < spec.burst; e++) {
+          const before = d;
+          const off = spec.atEnd[e % spec.atEnd.length]! ? positionCount(d) : 0;
+          const ch = spec.chars[e % spec.chars.length]!;
+          const meta = group !== undefined ? { origin: "me", agent: "me", undoGroup: group } : { origin: "me", agent: "me" };
+          const t = tx(meta, spliceAt(d, off, 0, [text(alloc.alloc(1)[0]!, ch)]));
+          d = apply(d, t);
+          h = commit(h, t, before);
+        }
+        localSnapshots.push(d);
       }
-      localSnapshots.push(d);
     }
-    const k = plan.units.length;
+    // k = the number of units that ACTUALLY committed (not plan.units.length): a skipped
+    // empty-range mark unit contributes neither a localSnapshots entry nor a history log
+    // entry, so it must not be counted, or the undo^k / redo^j / monotonicity assertions below
+    // would desync from the real (shorter) history.
+    const k = localSnapshots.length - 1;
 
     // ── undo^k ≡ composed inverse of last k units (property 1), generalized to EVERY
     // intermediate step (property 3, monotonic progress): walkStates[i] (after i undo()
