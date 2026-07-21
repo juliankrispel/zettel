@@ -1,14 +1,18 @@
 import { apply, createAllocator, positionCount, type Doc } from "@zettel/model";
 import { projector } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
-import { domPointToOffset, offsetToDomPoint } from "./selection.js";
+import { offsetToDomPoint } from "./selection.js";
 import { intentOf, planEdit, isComposition } from "./input.js";
+import { targetRangeToModel, type StaticRangeLike } from "./range.js";
+import { chooseRange } from "./valve.js";
 import type { OffsetMap } from "./render.js";
 
 export interface MountHandle {
   getDoc(): Doc;
   escapes(): number;
   bailed(): number;
+  fallbacks(): number;
+  multiRange(): number;
   touched(): number;
   removed(): number;
   destroy(): void;
@@ -84,15 +88,27 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts?: { agent?: str
   // mutations escaped."
   let bailed = 0;
 
-  const readCaret = (): number | null => {
+  // Counted by the valve (chooseRange, valve.ts): `fallbacks` is every
+  // beforeinput event where getTargetRanges() reported no ranges at all, so
+  // onInput fell back to the live Selection instead; `multiRange` is every
+  // event where getTargetRanges() reported MORE than one range (a multi-range
+  // Selection), where v1 takes just the first and drops the rest. Both are
+  // informational, same spirit as `bailed` -- they don't affect correctness
+  // of the edit itself, just how the span was obtained.
+  let fallbacks = 0;
+  let multiRange = 0;
+
+  // The current live Selection's range, as a StaticRangeLike -- the valve's
+  // fallback source when getTargetRanges() reports nothing (jsdom always;
+  // some real browsers for some event types). Unlike the old readCaret, this
+  // is NOT collapsed to a single offset here: a non-collapsed Selection must
+  // survive into targetRangeToModel as a real [lo,hi) span, not get flattened
+  // to a caret before the valve even sees it.
+  const readSelectionRange = (): StaticRangeLike | null => {
     const s = window.getSelection();
     if (!s || s.rangeCount === 0) return null;
     const r = s.getRangeAt(0);
-    try {
-      return domPointToOffset(doc, map, r.startContainer, r.startOffset);
-    } catch {
-      return null;
-    }
+    return { startContainer: r.startContainer, startOffset: r.startOffset, endContainer: r.endContainer, endOffset: r.endOffset };
   };
 
   const writeCaret = (offset: number): void => {
@@ -118,44 +134,64 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts?: { agent?: str
       bailed++;
       return;
     }
-    const caret = readCaret();
-    if (caret === null) return; // can't resolve caret -> no-op, not an escape (we made no promise here)
-    // PRE-VALVE stopgap (Task 2's getTargetRanges valve replaces this): with
-    // no real DOM-reported span to consult yet, a plain keystroke's range has
-    // to be synthesized from the collapsed caret alone. insertText/
-    // insertReplacementText/insertParagraph are fine with the degenerate
-    // lo===hi===caret span -- replace/split don't need a pre-existing span to
-    // act on. The delete family is different: planEdit's delete case treats
-    // hi-lo===0 as "nothing selected, no-op" (by design -- see input.ts), so
-    // handing it a collapsed span would make EVERY Backspace/Delete a no-op,
-    // even though mount had already preventDefault()'d the browser's native
-    // delete (intent itself was non-null). So for deletes we synthesize a
-    // directional 1-char span around the caret -- exactly the character
+    // THE VALVE (valve.ts's chooseRange): getTargetRanges() is the primary
+    // source -- it's the browser's own account of what DOM span this edit
+    // will affect, authoritative for non-collapsed selections, word-deletes,
+    // line-deletes, anything. jsdom's InputEvent has no getTargetRanges
+    // method at all (hence the typeof guard, not just an empty-array return
+    // value), so jsdom-driven tests always fall through to the getSelection
+    // fallback below -- that's expected, not a gap: the real getTargetRanges
+    // plumbing is proven against a real browser in the e2e suite.
+    const targetRanges: readonly StaticRangeLike[] =
+      typeof e.getTargetRanges === "function" ? e.getTargetRanges() : [];
+    const selRange = readSelectionRange();
+    const { range, source } = chooseRange(targetRanges, selRange);
+    if (source === "fallback") fallbacks++;
+    else if (source === "multi-first") multiRange++;
+    if (range === null) return; // no target range and no live selection -> no-op, not an escape
+
+    let lo: number;
+    let hi: number;
+    try {
+      ({ lo, hi } = targetRangeToModel(range, doc, map));
+    } catch {
+      return; // container-addressed range (M3.1 territory) -> degrade to no-op, not a throw
+    }
+
+    // FALLBACK-ARM DEGRADATION (pin 5): when the valve had to fall back to
+    // getSelection() (no getTargetRanges() span), a collapsed selection maps
+    // to lo === hi. planEdit's delete case treats hi-lo === 0 as "nothing
+    // selected, no-op" (by design -- see input.ts), which would silently swallow
+    // every Backspace/Delete on a browser (or jsdom) that reports no target
+    // ranges -- mount had already preventDefault()'d the event (intent itself
+    // is non-null), so nothing would happen at all. To honor at least a
+    // single-char delete in this degraded case, synthesize a directional
+    // 1-char span around the collapsed offset -- exactly the character
     // M3.0/M3.1a's caret+direction model used to delete -- guarded at the doc
     // boundary so a boundary Backspace/Delete still degrades to a genuine
-    // no-op (not a lost keystroke) instead of going out of range. Once Task 2
-    // lands, getTargetRanges() supplies the real span for browsers that
-    // report one, and this directional synthesis becomes its empty-range
-    // fallback arm.
-    const isBackwardDelete =
-      e.inputType === "deleteContentBackward" ||
-      e.inputType === "deleteWordBackward" ||
-      e.inputType === "deleteHardLineBackward" ||
-      e.inputType === "deleteSoftLineBackward";
-    const isForwardDelete =
-      e.inputType === "deleteContentForward" ||
-      e.inputType === "deleteWordForward" ||
-      e.inputType === "deleteHardLineForward" ||
-      e.inputType === "deleteSoftLineForward";
-    let lo = caret;
-    let hi = caret;
-    if (isBackwardDelete) {
-      lo = caret - 1;
-      hi = caret;
-    } else if (isForwardDelete) {
-      lo = caret;
-      hi = caret + 1;
+    // no-op (not a lost keystroke) instead of going out of range. This ONLY
+    // applies on the fallback arm: when getTargetRanges() gives a real range
+    // (source "target"), it's used as-is -- the browser's own span, including
+    // non-collapsed selections and word/line deletes, is authoritative and
+    // must not be second-guessed here.
+    if (source === "fallback" && lo === hi) {
+      const isBackwardDelete =
+        e.inputType === "deleteContentBackward" ||
+        e.inputType === "deleteWordBackward" ||
+        e.inputType === "deleteHardLineBackward" ||
+        e.inputType === "deleteSoftLineBackward";
+      const isForwardDelete =
+        e.inputType === "deleteContentForward" ||
+        e.inputType === "deleteWordForward" ||
+        e.inputType === "deleteHardLineForward" ||
+        e.inputType === "deleteSoftLineForward";
+      if (isBackwardDelete) {
+        lo = lo - 1;
+      } else if (isForwardDelete) {
+        hi = hi + 1;
+      }
     }
+
     const intent = intentOf(e.inputType, e.data, lo, hi);
     if (!intent) {
       bailed++; // unhandled inputType: we let the browser's default happen uncontrolled (see note above)
@@ -196,6 +232,8 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts?: { agent?: str
     getDoc: () => doc,
     escapes: () => escapes,
     bailed: () => bailed,
+    fallbacks: () => fallbacks,
+    multiRange: () => multiRange,
     touched: () => lastTouched,
     removed: () => lastRemoved,
     destroy: () => {

@@ -97,3 +97,64 @@ test("Enter (insertParagraph) via a real dispatched beforeinput splits the block
   fireBeforeInput(1, "insertParagraph"); // caret between 'a' and 'b'
   expect(materialize(handle.getDoc())).toBe(" a b"); // two blocks now: "a" then "b"
 });
+
+// Task 2: jsdom's InputEvent has no getTargetRanges method at all (not even one
+// that returns []), so every event dispatched through fireBeforeInput above hits
+// the valve's fallback arm (chooseRange, valve.ts) and is counted by fallbacks().
+// This is the expected, correct behavior for jsdom -- the real getTargetRanges
+// plumbing is exercised against a real browser in the Task 5 Playwright e2e, not
+// here.
+test("fallbacks() counts every event routed through the getSelection fallback (jsdom never reports target ranges)", () => {
+  handle = mount(root, oneBlockDoc());
+  fireBeforeInput(1, "insertText", "X");
+  expect(handle.fallbacks()).toBe(1);
+  expect(handle.multiRange()).toBe(0);
+  fireBeforeInput(2, "deleteContentBackward");
+  expect(handle.fallbacks()).toBe(2);
+});
+
+// Places a real, NON-collapsed DOM Selection spanning [startOffset, endOffset) in
+// the "ab" text node, then dispatches beforeinput -- exercising the valve's
+// fallback arm with a genuine selection span (not a synthesized collapsed caret).
+const fireBeforeInputWithSelection = (
+  startOffset: number,
+  endOffset: number,
+  inputType: string,
+  data: string | null = null,
+): void => {
+  const p = root.querySelector("p");
+  if (!p) throw new Error("expected a rendered <p>");
+  const textNode = p.firstChild;
+  if (!textNode) throw new Error("expected the <p> to have a text child");
+  const range = document.createRange();
+  range.setStart(textNode, startOffset);
+  range.setEnd(textNode, endOffset);
+  const sel = window.getSelection();
+  if (!sel) throw new Error("no window Selection available");
+  sel.removeAllRanges();
+  sel.addRange(range);
+
+  const event = new InputEvent("beforeinput", { inputType, data, cancelable: true, bubbles: true });
+  root.dispatchEvent(event);
+};
+
+// THE non-collapsed-selection witness (Task 2's headline capability): with a
+// real, non-collapsed Selection, getTargetRanges()'s empty-array fallback still
+// resolves to the FULL selected span (lo=1, hi=3 -- the whole "ab"), not a
+// synthesized 1-char span -- the fallback-arm degradation in mount.ts only
+// kicks in when lo === hi (a collapsed selection), so a genuine selection is
+// deleted in full via the ordinary delete path.
+test("non-collapsed selection: deleteContentBackward removes the entire selected span, not just 1 character", () => {
+  handle = mount(root, oneBlockDoc()); // " ab" -- marker + "ab"
+  fireBeforeInputWithSelection(0, 2, "deleteContentBackward"); // select "ab" entirely
+  expect(materialize(handle.getDoc())).toBe(" "); // just the marker's literal space left
+  expect(handle.fallbacks()).toBe(1); // still routed through the fallback arm (jsdom)
+});
+
+// Same non-collapsed-selection path, but for plain typing: a selected span gets
+// replaced (type-over), not just the caret position getting an insert.
+test("non-collapsed selection: insertText types over the entire selected span", () => {
+  handle = mount(root, oneBlockDoc()); // " ab"
+  fireBeforeInputWithSelection(0, 2, "insertText", "Z"); // select "ab" entirely, type "Z"
+  expect(materialize(handle.getDoc())).toBe(" Z");
+});
