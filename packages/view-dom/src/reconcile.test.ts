@@ -1,10 +1,130 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import { doc, marker, text, pid } from "@zettel/model";
+import { doc, marker, text, pid, applyOp, addMark, removeMark } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { render } from "./render.js";
 import { reconcile } from "./reconcile.js";
 import { domPointToOffset } from "./selection.js";
+
+test("reconciling marked inline content: adding a mark to an unmarked run does not duplicate the untouched marked run (CRITICAL repro)", () => {
+  // d1: "a" (unmarked) + "b" (bold) -> DOM: a<strong>b</strong>
+  const d1base = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "a"), text(pid("base", 2), "b"));
+  const d1 = applyOp(d1base, addMark(d1base, 2, 3, "bold", pid("base", 5), true)); // bold over "b"
+  const { root } = render(d1, project(d1));
+  const p = root.children[0] as HTMLElement;
+  expect(p.tagName).toBe("P");
+  const strongEl = p.querySelector("strong")!;
+  expect(strongEl).not.toBeNull();
+  const boldTextNode = strongEl.childNodes[0]!;
+  expect(boldTextNode.textContent).toBe("b");
+
+  // d2: same bold-over-"b" mark (UNCHANGED), plus a NEW italic-over-"a" mark.
+  const d2base = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "a"), text(pid("base", 2), "b"));
+  let d2 = applyOp(d2base, addMark(d2base, 2, 3, "bold", pid("base", 5), true)); // same bold mark
+  d2 = applyOp(d2, addMark(d2, 1, 2, "italic", pid("base", 6), true)); // italic over "a"
+  reconcile(root, project(d2));
+
+  // Block element identity preserved.
+  expect(root.children[0]!).toBe(p);
+  // No duplication: exactly two top-level inline nodes, <em> and <strong>.
+  expect(p.childNodes).toHaveLength(2);
+  const [n0, n1] = Array.from(p.childNodes) as [HTMLElement, HTMLElement];
+  expect(n0.tagName).toBe("EM");
+  expect(n0.textContent).toBe("a");
+  expect(n1.tagName).toBe("STRONG");
+  expect(n1.textContent).toBe("b");
+  // The bold run's text node identity is preserved (unchanged run reuses its text node).
+  expect(n1.childNodes[0]!).toBe(boldTextNode);
+  expect(p.textContent).toBe("ab");
+});
+
+test("reconciling marked inline content: toggling bold off removes the <strong> wrapper and keeps the text", () => {
+  const d1base = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "a"), text(pid("base", 2), "b"));
+  const d1 = applyOp(d1base, addMark(d1base, 2, 3, "bold", pid("base", 5), true)); // bold over "b"
+  const { root } = render(d1, project(d1));
+  const p = root.children[0] as HTMLElement;
+  expect(p.querySelector("strong")).not.toBeNull();
+
+  const d2base = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "a"), text(pid("base", 2), "b"));
+  let d2 = applyOp(d2base, addMark(d2base, 2, 3, "bold", pid("base", 5), true));
+  d2 = applyOp(d2, removeMark(d2, 2, 3, "bold", pid("base", 6)));
+  reconcile(root, project(d2));
+
+  expect(root.children[0]!).toBe(p);
+  expect(p.querySelector("strong")).toBeNull();
+  expect(p.textContent).toBe("ab");
+});
+
+test("reconciling marked inline content: a text edit inside a bold run (same attrs) preserves the bold text node's identity", () => {
+  const d1base = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "a"), text(pid("base", 2), "bold"));
+  const d1 = applyOp(d1base, addMark(d1base, 2, 6, "bold", pid("base", 5), true)); // bold over "bold"
+  const { root } = render(d1, project(d1));
+  const p = root.children[0] as HTMLElement;
+  const strongEl = p.querySelector("strong")!;
+  const boldTextNode = strongEl.childNodes[0]!;
+  expect(boldTextNode.textContent).toBe("bold");
+
+  const d2base = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "a"), text(pid("base", 2), "BOLDER"));
+  const d2 = applyOp(d2base, addMark(d2base, 2, 8, "bold", pid("base", 5), true)); // bold over "BOLDER"
+  reconcile(root, project(d2));
+
+  expect(root.children[0]!).toBe(p);
+  const newStrongEl = p.querySelector("strong")!;
+  expect(newStrongEl.childNodes[0]!).toBe(boldTextNode);
+  expect(boldTextNode.textContent).toBe("BOLDER");
+});
+
+test("reconciling marked inline content: a block with BOTH its own inline text and a child block keeps the inline content before the child in document order", () => {
+  // list-item can contain a nested list (see CONTAINMENT in @zettel/projection's
+  // corrections.ts: "list-item": ["paragraph", "list"]) while also carrying its own inline
+  // text -- a block can legitimately have non-empty `inline` AND non-empty `children` at once.
+  const d1base = doc(
+    marker(pid("a", 0), "list"),
+    marker(pid("a", 1), "list-item", {}, pid("a", 0)), text(pid("a", 2), "item"),
+    marker(pid("a", 10), "list", {}, pid("a", 1)),
+    marker(pid("a", 11), "list-item", {}, pid("a", 10)), text(pid("a", 12), "sub"),
+  );
+  const { root } = render(d1base, project(d1base));
+  const outerItemEl = root.children[0]!.children[0] as HTMLElement; // <li data-z="a:1">
+  expect(outerItemEl.tagName).toBe("LI");
+  const nestedListEl = outerItemEl.children[0] as HTMLElement; // the nested <ul>
+  expect(nestedListEl.tagName).toBe("UL");
+  const nestedItemEl = nestedListEl.children[0] as HTMLElement;
+
+  // Mark the outer list-item's own text italic; the nested list is UNCHANGED.
+  const d2base = doc(
+    marker(pid("a", 0), "list"),
+    marker(pid("a", 1), "list-item", {}, pid("a", 0)), text(pid("a", 2), "item"),
+    marker(pid("a", 10), "list", {}, pid("a", 1)),
+    marker(pid("a", 11), "list-item", {}, pid("a", 10)), text(pid("a", 12), "sub"),
+  );
+  const d2 = applyOp(d2base, addMark(d2base, 2, 6, "italic", pid("a", 20), true)); // italic over "item"
+  reconcile(root, project(d2));
+
+  expect(root.children[0]!.children[0]!).toBe(outerItemEl);
+  // Document order: the outer item's own inline content (now <em>item</em>) precedes its
+  // child block (the nested <ul>) -- NOT the other way around.
+  expect(outerItemEl.childNodes).toHaveLength(2);
+  expect(outerItemEl.childNodes[0]!.nodeName).toBe("EM");
+  expect(outerItemEl.childNodes[0]!.textContent).toBe("item");
+  expect(outerItemEl.childNodes[1]!).toBe(nestedListEl);
+  expect(nestedListEl.children[0]!).toBe(nestedItemEl);
+  expect(nestedItemEl.textContent).toBe("sub");
+});
+
+test("reconciling marked inline content: block element identity is preserved on a format toggle", () => {
+  const d1 = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));
+  const { root } = render(d1, project(d1));
+  const p = root.children[0] as HTMLElement;
+
+  const d2base = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));
+  const d2 = applyOp(d2base, addMark(d2base, 1, 3, "bold", pid("base", 5), true)); // bold over "hi"
+  reconcile(root, project(d2));
+
+  expect(root.children[0]!).toBe(p);
+  expect(p.querySelector("strong")).not.toBeNull();
+  expect(p.textContent).toBe("hi");
+});
 
 test("text-only change in block 2 preserves block 1's element and updates block 2's text node data", () => {
   const d1 = doc(
