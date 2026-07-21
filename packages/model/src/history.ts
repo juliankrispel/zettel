@@ -76,10 +76,20 @@ const entriesStrictlyAfter = (
 };
 
 // RECONCILE-over-live (the multi-level extension of the undo slice's outcome-2). U is the
-// composed inverse of a NON-tail unit; rebase it over the entries strictly after that unit
+// composed inverse of the target unit; rebase it over the entries strictly after that unit
 // that are `kind:"edit"` AND whose unit is CURRENTLY LIVE (net-undone === 0). An already-undone
 // intervening edit's effect is NOT in the current doc, so rebasing U over it would OVER-rebase —
-// it must be excluded. For a tail unit `afterLive` is empty → identity (k=1 preserved).
+// it must be excluded.
+//
+// DORMANT under the current API: for SEQUENTIAL undo/redo (this slice), `afterLive` is provably
+// ALWAYS empty → this is the identity. Reason: `undo` targets `topUnitToUndo` = the MOST-RECENT
+// live edit unit, so no live edit can follow it; `redo` targets the latest undo whose successor
+// has no edit. So the `rebase` branch never fires and is unexercised by the walk fuzz (verified:
+// instrumenting it warns zero times across the whole undo suite). It is the pre-built machinery
+// for the DEFERRED *selective* (non-contiguous) undo case — undoing an older unit while newer
+// units stay live → `afterLive` non-empty. That path is NOT validated by this slice; the
+// selective-undo slice owns proving it. Kept (not stripped) per the undo slice's "free for later"
+// design, with this honesty note so the dormancy is explicit, not silently trusted.
 const reconcileOverLive = (h: History, unitEntries: readonly HistoryEntry[], U: Transaction): Transaction => {
   const net = netUndone(h.log);
   const afterLive = entriesStrictlyAfter(h.log, unitEntries).filter(
