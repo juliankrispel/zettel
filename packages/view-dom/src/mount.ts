@@ -1,4 +1,4 @@
-import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, type Doc, type History, type PositionId } from "@zettel/model";
+import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, type Doc, type History, type PositionId } from "@zettel/model";
 import { projector } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset } from "./selection.js";
@@ -666,8 +666,35 @@ export const mount = (
     let ops;
     let caretShift = 0;
     if (bi.type === "list-item") {
-      // toggle OFF: leave the list -> a root paragraph
-      ops = [turnInto(doc, bi.markerId, "paragraph", alloc.alloc(1)[0]!), indent(doc, bi.markerId, "root", alloc.alloc(1)[0]!)];
+      // toggle OFF: leave the list -> a root paragraph. If this item was the
+      // list's ONLY remaining live child, ALSO splice out the now-childless
+      // `list` marker in this SAME compound tx -- a childless `list` is NOT
+      // elided by the projection (segment.ts emits every marker regardless
+      // of children, render.ts renders `list` -> <ul> + a <br> filler), so
+      // leaving it behind strands a visible, empty <ul><br></ul> on screen
+      // (post-review FINDING; see the task report). A MULTI-item list keeps
+      // its `list` marker -- the other items are still parented under it.
+      const listId = bi.parent; // a list-item's parent is always the list's marker id (never "root")
+      const otherLiveItems = listId === "root" ? [] : [...doc.store.runs()].filter((r) => {
+        if (r.kind !== "marker" || r.markerType !== "list-item" || r.deleted === true) return false;
+        if (pidEquals(r.id, bi.markerId)) return false; // this item itself, not an "other" one
+        const info = infoForMarker(r.id);
+        return info !== null && info.parent !== "root" && pidEquals(info.parent, listId);
+      });
+      if (listId !== "root" && otherLiveItems.length === 0) {
+        // The list marker sits BEFORE this item's own content (offsetOf(listId)
+        // < bi.off) -- removing it shifts everything from the item's content
+        // onward down by one position, hence caretShift = -1 below.
+        const listOff = offsetOf(doc, listId)!;
+        ops = [
+          turnInto(doc, bi.markerId, "paragraph", alloc.alloc(1)[0]!),
+          indent(doc, bi.markerId, "root", alloc.alloc(1)[0]!),
+          spliceAt(doc, listOff, 1, [], undefined, undefined, alloc.alloc(1)[0]!),
+        ];
+        caretShift = -1;
+      } else {
+        ops = [turnInto(doc, bi.markerId, "paragraph", alloc.alloc(1)[0]!), indent(doc, bi.markerId, "root", alloc.alloc(1)[0]!)];
+      }
     } else {
       // toggle ON: join a PRECEDING list-item's list, else insert a new list marker
       const prev = bi.off > 0 ? doc.store.blockAt(bi.off - 1) : null;

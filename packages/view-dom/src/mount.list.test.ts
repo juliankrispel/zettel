@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid, blockTypeAt, parentAt, offsetOf } from "@zettel/model";
+import { doc, marker, text, pid, blockTypeAt, parentAt, offsetOf, isDeleted } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
 
 // Task 1 of the m3.1c-list-input slice: toggleList() -- a paragraph <->
@@ -23,6 +23,16 @@ const oneItemListDoc = (str: string) =>
     marker(pid("a", 0), "list"),
     marker(pid("a", 1), "list-item", {}, pid("a", 0)),
     text(pid("a", 2), str),
+  );
+
+// Two list-items sharing one list: `<ul><li>s1</li><li>s2</li></ul>`.
+const twoItemListDoc = (s1: string, s2: string) =>
+  doc(
+    marker(pid("a", 0), "list"),
+    marker(pid("a", 1), "list-item", {}, pid("a", 0)),
+    text(pid("a", 2), s1),
+    marker(pid("b", 0), "list-item", {}, pid("a", 0)),
+    text(pid("b", 1), s2),
   );
 
 let root: HTMLElement;
@@ -152,12 +162,14 @@ test("toggleList() on a list-item toggles it back to a top-level paragraph", () 
 
   handle.toggleList();
 
-  // No more <li> -- the item is a top-level paragraph again. (This is a
-  // SINGLE-item list, so the now-childless `list` marker itself is left in
-  // the doc/DOM as an empty <ul> -- Task 1's toggle-off is turnInto+indent
-  // ONLY, composed from existing ops; pruning an orphaned empty container is
-  // out of scope here, per the brief. Not asserted null.)
+  // No more <li> -- the item is a top-level paragraph again. This was a
+  // SINGLE-item list, so its now-childless `list` marker is ALSO spliced out
+  // in the same compound tx (post-review fix) -- segment.ts emits every
+  // marker regardless of children, and render.ts renders a childless `list`
+  // as a visible, empty <ul><br></ul>, so leaving it in place would strand a
+  // stray empty box on screen. No <ul> at all should remain.
   expect(root.querySelector("li")).toBeNull();
+  expect(root.querySelector("ul")).toBeNull();
   const p = root.querySelector("p");
   expect(p).not.toBeNull();
   expect(p!.textContent).toBe("abc");
@@ -167,7 +179,57 @@ test("toggleList() on a list-item toggles it back to a top-level paragraph", () 
   expect(blockTypeAt(d, off) ?? "paragraph").toBe("paragraph");
   expect(parentAt(d, off)).toBe("root");
 
+  // The `list` marker itself is now tombstoned -- offsetOf still returns a
+  // LIVE collapse-point for a dead id (see doc.ts's offsetOf contract), so
+  // "removed" is checked via isDeleted, not a null offset.
+  expect(isDeleted(d, pid("a", 0))).toBe(true);
+
   expect(handle.activeMarks().blockType ?? "paragraph").toBe("paragraph");
+
+  // Caret lands back in the paragraph's text, at the same visual position.
+  const sel = window.getSelection()!;
+  expect(sel.anchorNode!.parentElement).toBe(p);
+  expect(sel.anchorOffset).toBe(1);
+});
+
+test("toggleList() on ONE item of a two-item list keeps the list (other item stays in its <ul>)", () => {
+  handle = mount(root, twoItemListDoc("s1", "s2"));
+  const items = root.querySelectorAll("li");
+  expect(items).toHaveLength(2);
+  const firstLi = items[0]!;
+  selectIn(firstLi, 1);
+
+  handle.toggleList(); // toggle OFF just the first item
+
+  // The <ul> REMAINS -- the second item is still a live list-item inside it.
+  const ul = root.querySelector("ul");
+  expect(ul).not.toBeNull();
+  expect(ul!.children).toHaveLength(1);
+  expect(ul!.children[0]!.tagName).toBe("LI");
+  expect(ul!.textContent).toBe("s2");
+
+  // The toggled item is now a top-level paragraph.
+  const p = root.querySelector("p");
+  expect(p).not.toBeNull();
+  expect(p!.textContent).toBe("s1");
+
+  const d = handle.getDoc();
+  // The list marker itself is NOT removed -- it still has a live position.
+  const listOff = offsetOf(d, pid("a", 0));
+  expect(listOff).not.toBeNull();
+
+  const firstOff = offsetOf(d, pid("a", 1))!;
+  expect(blockTypeAt(d, firstOff) ?? "paragraph").toBe("paragraph");
+  expect(parentAt(d, firstOff)).toBe("root");
+
+  // The second item's own marker run was never explicitly turnInto'd (its
+  // "list-item" comes from the fixture's run-level markerType, not a mark),
+  // so its EFFECTIVE type/parent -- mark ?? run field, exactly infoForMarker's
+  // rule -- is checked the same way the mount itself reports it: via
+  // activeMarks() at a caret placed inside it.
+  const remainingLi = root.querySelector("li")!;
+  selectIn(remainingLi, 1);
+  expect(handle.activeMarks().blockType).toBe("list-item");
 });
 
 // --- activeMarks().blockType ---
