@@ -16,6 +16,22 @@ export const zid = (id: PositionId): string => `${id.agent}:${id.counter}`;
 // Canonical inline-mark nesting: OUTER first. strong wraps em.
 const MARK_TAGS: readonly (readonly [attr: string, tag: string])[] = [["bold", "strong"], ["italic", "em"]];
 
+// Allow only safe href schemes; the projection keeps the raw value, the VIEW sanitizes here.
+// Blocks javascript:/data:/vbscript: (incl. case + control-char/whitespace obfuscation).
+export const safeHref = (url: unknown): string | undefined => {
+  if (typeof url !== "string" || url.length === 0) return undefined;
+  // strip ASCII control chars (\u0000-\u001F) and spaces before scheme-sniffing (the classic
+  // javascript: obfuscation trick: "java\tscript:", "  javascript:", etc.)
+  const stripped = url.replace(/[\u0000-\u0020]/g, ""); // remove ASCII control chars + spaces
+  const m = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(stripped);
+  if (m) {
+    const scheme = m[1]!.toLowerCase();
+    if (scheme !== "http" && scheme !== "https" && scheme !== "mailto") return undefined;
+  }
+  // no scheme => relative (or fragment/query) => allowed
+  return url;
+};
+
 // Wraps `textNode` in fresh mark elements per `attrs`, canonically nested (strong outside
 // em). Returns the outermost wrapper, or the bare `textNode` itself when no marks apply.
 const wrapByAttrs = (textNode: Text, attrs: Attrs): Node => {
@@ -27,6 +43,16 @@ const wrapByAttrs = (textNode: Text, attrs: Attrs): Node => {
       w.appendChild(node);
       node = w;
     }
+  }
+  // link is a VALUED mark, wrapped OUTERMOST (a link containing formatted text). Even a
+  // blocked-scheme link still renders <a> (inert, no href) so the text/selection is unaffected.
+  const link = attrs["link"];
+  if (typeof link === "string" && link.length > 0) {
+    const a = document.createElement("a");
+    const href = safeHref(link);
+    if (href !== undefined) a.setAttribute("href", href);
+    a.appendChild(node);
+    node = a;
   }
   return node;
 };

@@ -409,6 +409,33 @@ test("a container block's blockType change preserves descendant block element id
   expect(newMap.blocks.get(childEl as HTMLElement)!.markerId).toEqual(pid("base", 1));
 });
 
+test("reconciling a link mark's URL change: block identity preserved, touched === 1, new href shown (proves reconcile.ts is tag-agnostic for <a>, zero changes needed)", () => {
+  const d1base = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));
+  const d1 = applyOp(d1base, addMark(d1base, 1, 3, "link", pid("base", 5), "https://old.example"));
+  const { root } = render(d1, project(d1));
+  const p = root.children[0] as HTMLElement;
+  const oldA = p.querySelector("a")!;
+  expect(oldA).not.toBeNull();
+  expect(oldA.getAttribute("href")).toBe("https://old.example");
+  const linkTextNode = oldA.childNodes[0]!;
+  expect(linkTextNode.textContent).toBe("hi");
+
+  // Same block, URL changed: remove the old link mark and add a new one with a higher id
+  // (a fresh addMark supersedes, same as removeMark + addMark would).
+  const d2base = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));
+  let d2 = applyOp(d2base, addMark(d2base, 1, 3, "link", pid("base", 5), "https://old.example"));
+  d2 = applyOp(d2, removeMark(d2, 1, 3, "link", pid("base", 6)));
+  d2 = applyOp(d2, addMark(d2, 1, 3, "link", pid("base", 7), "https://new.example"));
+  const result = reconcile(root, project(d2));
+
+  expect(result.touched).toBe(1);
+  expect(root.children[0]!).toBe(p); // block element identity preserved
+  const newA = p.querySelector("a")!;
+  expect(newA).not.toBeNull();
+  expect(newA.getAttribute("href")).toBe("https://new.example");
+  expect(newA.textContent).toBe("hi");
+});
+
 test("reconciling identical trees is a no-op that preserves all node identities", () => {
   const d1 = doc(
     marker(pid("base", 0), "paragraph"), text(pid("base", 1), "one"),

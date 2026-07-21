@@ -2,7 +2,7 @@
 import { expect, test } from "vitest";
 import { doc, marker, text, pid, applyOp, addMark } from "@zettel/model";
 import { project } from "@zettel/projection";
-import { render, blockTag } from "./render.js";
+import { render, blockTag, safeHref } from "./render.js";
 
 test("renders a paragraph block with text content", () => {
   const d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));
@@ -155,4 +155,63 @@ test("renders an italic-only run as <em> (no <strong>)", () => {
   const em = p.childNodes[0] as HTMLElement;
   expect(em.tagName).toBe("EM");
   expect(em.textContent).toBe("hi");
+});
+
+test("safeHref allows http/https/mailto/relative, blocks script/data schemes", () => {
+  expect(safeHref("https://example.com")).toBe("https://example.com");
+  expect(safeHref("http://x")).toBe("http://x");
+  expect(safeHref("mailto:a@b.c")).toBe("mailto:a@b.c");
+  expect(safeHref("/rel/path")).toBe("/rel/path");
+  expect(safeHref("#frag")).toBe("#frag");
+  expect(safeHref("javascript:alert(1)")).toBeUndefined();
+  expect(safeHref("JavaScript:alert(1)")).toBeUndefined(); // case
+  expect(safeHref("java\tscript:alert(1)")).toBeUndefined(); // control-char obfuscation
+  expect(safeHref("  javascript:alert(1)")).toBeUndefined(); // leading whitespace
+  expect(safeHref("data:text/html,<script>")).toBeUndefined();
+  expect(safeHref("vbscript:msgbox")).toBeUndefined();
+  expect(safeHref("")).toBeUndefined();
+  expect(safeHref(42)).toBeUndefined(); // non-string
+});
+
+test("renders a link mark as a sanitized <a href> wrapping the linked text", () => {
+  let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "abc"));
+  // offsets: marker@0, a@1, b@2, c@3 (text spans 1..4); link "bc" (offsets 2..4)
+  d = applyOp(d, addMark(d, 2, 4, "link", pid("base", 5), "https://x"));
+  const { root } = render(d, project(d));
+  const p = root.children[0]!;
+  expect(p.textContent).toBe("abc");
+  expect(p.childNodes).toHaveLength(2);
+  const [n0, n1] = Array.from(p.childNodes) as [Node, HTMLElement];
+  expect(n0.nodeType).toBe(Node.TEXT_NODE);
+  expect(n0.textContent).toBe("a");
+  expect(n1.tagName).toBe("A");
+  expect(n1.getAttribute("href")).toBe("https://x");
+  expect(n1.textContent).toBe("bc");
+});
+
+test("an overlapping link+bold run renders <a href><strong>...</strong></a> (link outside strong)", () => {
+  let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));
+  d = applyOp(d, addMark(d, 1, 3, "bold", pid("base", 5), true)); // bold over "hi"
+  d = applyOp(d, addMark(d, 1, 3, "link", pid("base", 6), "https://y")); // link over "hi"
+  const { root } = render(d, project(d));
+  const p = root.children[0]!;
+  expect(p.childNodes).toHaveLength(1);
+  const a = p.childNodes[0] as HTMLElement;
+  expect(a.tagName).toBe("A");
+  expect(a.getAttribute("href")).toBe("https://y");
+  expect(a.childNodes).toHaveLength(1);
+  const strong = a.childNodes[0] as HTMLElement;
+  expect(strong.tagName).toBe("STRONG");
+  expect(strong.textContent).toBe("hi");
+});
+
+test("a javascript: link renders <a> with NO href attribute but the text is still present", () => {
+  let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));
+  d = applyOp(d, addMark(d, 1, 3, "link", pid("base", 5), "javascript:alert(1)"));
+  const { root } = render(d, project(d));
+  const p = root.children[0]!;
+  const a = p.childNodes[0] as HTMLElement;
+  expect(a.tagName).toBe("A");
+  expect(a.hasAttribute("href")).toBe(false);
+  expect(a.textContent).toBe("hi");
 });
