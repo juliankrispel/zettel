@@ -205,6 +205,74 @@ test("an overlapping link+bold run renders <a href><strong>...</strong></a> (lin
   expect(strong.textContent).toBe("hi");
 });
 
+test("a link that is only PARTIALLY bold renders as ONE continuous <a>, not multiple adjacent <a> elements", () => {
+  // link[1,10) over "linktext" split by projection into three runs -- link / link+bold /
+  // link -- since bold only covers the middle "kte". Coalescing must merge all three back
+  // under a single shared <a> (link outermost, bold nested inside the middle run).
+  let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "linktext"));
+  // offsets: marker@0, text spans 1..9 ("linktext", 8 chars)
+  d = applyOp(d, addMark(d, 1, 9, "link", pid("base", 5), "https://z")); // whole text linked
+  d = applyOp(d, addMark(d, 4, 7, "bold", pid("base", 6), true)); // "kte" (middle) bold
+  const { root, map } = render(d, project(d));
+  const p = root.children[0]!;
+  expect(p.textContent).toBe("linktext");
+
+  // Exactly ONE <a> element, spanning the whole linked text.
+  expect(p.childNodes).toHaveLength(1);
+  const a = p.childNodes[0] as HTMLElement;
+  expect(a.tagName).toBe("A");
+  expect(a.getAttribute("href")).toBe("https://z");
+  expect(a.textContent).toBe("linktext");
+
+  // Nested structure inside the single <a>: bare "lin", <strong>kte</strong>, bare "xt".
+  expect(a.childNodes).toHaveLength(3);
+  const [pre, strong, post] = Array.from(a.childNodes) as [Node, HTMLElement, Node];
+  expect(pre.nodeType).toBe(Node.TEXT_NODE);
+  expect(pre.textContent).toBe("lin");
+  expect(strong.tagName).toBe("STRONG");
+  expect(strong.textContent).toBe("kte");
+  expect(post.nodeType).toBe(Node.TEXT_NODE);
+  expect(post.textContent).toBe("xt");
+
+  // OffsetMap still records each individual TEXT node (three runs), in document order --
+  // coalescing changes only the wrapper structure, never which text nodes are tracked.
+  const entry = map.blocks.get(p as HTMLElement)!;
+  expect(entry.inlines).toHaveLength(3);
+  expect(entry.inlines.map((i) => i.node.textContent)).toEqual(["lin", "kte", "xt"]);
+});
+
+test("two adjacent runs with DIFFERENT link values render as TWO separate <a> elements", () => {
+  let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "onetwo"));
+  // offsets: marker@0, text spans 1..7; "one" = 1..4, "two" = 4..7
+  d = applyOp(d, addMark(d, 1, 4, "link", pid("base", 5), "https://one"));
+  d = applyOp(d, addMark(d, 4, 7, "link", pid("base", 6), "https://two"));
+  const { root } = render(d, project(d));
+  const p = root.children[0]!;
+  expect(p.childNodes).toHaveLength(2);
+  const [a1, a2] = Array.from(p.childNodes) as [HTMLElement, HTMLElement];
+  expect(a1.tagName).toBe("A");
+  expect(a1.getAttribute("href")).toBe("https://one");
+  expect(a1.textContent).toBe("one");
+  expect(a2.tagName).toBe("A");
+  expect(a2.getAttribute("href")).toBe("https://two");
+  expect(a2.textContent).toBe("two");
+});
+
+test("a link run followed by an unlinked run closes the anchor: one <a> then bare text", () => {
+  let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "linkplain"));
+  // offsets: marker@0, text spans 1..10; "link" = 1..5, "plain" = 5..10 (unlinked)
+  d = applyOp(d, addMark(d, 1, 5, "link", pid("base", 5), "https://x"));
+  const { root } = render(d, project(d));
+  const p = root.children[0]!;
+  expect(p.childNodes).toHaveLength(2);
+  const [a, tail] = Array.from(p.childNodes) as [HTMLElement, Node];
+  expect(a.tagName).toBe("A");
+  expect(a.getAttribute("href")).toBe("https://x");
+  expect(a.textContent).toBe("link");
+  expect(tail.nodeType).toBe(Node.TEXT_NODE);
+  expect(tail.textContent).toBe("plain");
+});
+
 test("a javascript: link renders <a> with NO href attribute but the text is still present", () => {
   let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));
   d = applyOp(d, addMark(d, 1, 3, "link", pid("base", 5), "javascript:alert(1)"));

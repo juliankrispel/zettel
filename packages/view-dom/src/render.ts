@@ -34,7 +34,10 @@ export const safeHref = (url: unknown): string | undefined => {
 
 // Wraps `textNode` in fresh mark elements per `attrs`, canonically nested (strong outside
 // em). Returns the outermost wrapper, or the bare `textNode` itself when no marks apply.
-const wrapByAttrs = (textNode: Text, attrs: Attrs): Node => {
+// Boolean marks ONLY -- the valued `link` mark is handled separately by captureInline, which
+// coalesces consecutive runs sharing the same link value under one shared <a> (see below)
+// rather than wrapping each run's marks in its own anchor.
+const wrapMarks = (textNode: Text, attrs: Attrs): Node => {
   let node: Node = textNode;
   for (let i = MARK_TAGS.length - 1; i >= 0; i--) { // innermost first, so the last (i=0) wrap is outermost
     const [attr, tag] = MARK_TAGS[i]!;
@@ -44,17 +47,14 @@ const wrapByAttrs = (textNode: Text, attrs: Attrs): Node => {
       node = w;
     }
   }
-  // link is a VALUED mark, wrapped OUTERMOST (a link containing formatted text). Even a
-  // blocked-scheme link still renders <a> (inert, no href) so the text/selection is unaffected.
-  const link = attrs["link"];
-  if (typeof link === "string" && link.length > 0) {
-    const a = document.createElement("a");
-    const href = safeHref(link);
-    if (href !== undefined) a.setAttribute("href", href);
-    a.appendChild(node);
-    node = a;
-  }
   return node;
+};
+
+// Reads a run's `link` attr value, or undefined when absent/empty/non-string (island runs,
+// whose attrs are always `{}`, likewise yield undefined).
+const linkOf = (attrs: Attrs): string | undefined => {
+  const link = attrs["link"];
+  return typeof link === "string" && link.length > 0 ? link : undefined;
 };
 
 // Builds the inline (text/placeholder) DOM nodes for `b.inline` into `el`, along with the
@@ -81,16 +81,40 @@ export const captureInline = (
   const existingTexts = existing?.texts ?? [];
   const inlines: { node: Node; len: number }[] = [];
   let anyText = false;
+  // The anchor currently open for coalescing, and the link value it was opened for. A run
+  // whose link matches `openLink` gets appended INTO `openAnchor` instead of getting its own
+  // <a> -- this is what turns link[1,10)+bold[4,7)'s three projected runs (link / link+bold /
+  // link) back into ONE continuous anchor with a nested <strong>, instead of three adjacent
+  // <a> elements. Any run with a different (or absent) link value closes it.
+  let openAnchor: HTMLAnchorElement | undefined;
+  let openLink: string | undefined;
   for (let i = 0; i < b.inline.length; i++) {
     const inl = b.inline[i]!;
     // inline-object / island: tracer prose-only — render a placeholder text node (islands are M4)
     const target = inl.kind === "text" ? inl.text : "￼";
     const node = existingTexts[i] ?? document.createTextNode(target);
     if (node.data !== target) node.data = target;
-    // Wrap by attrs (bold->strong, italic->em, canonically nested); bare text node when
-    // unmarked. Re-wrapped fresh every time — the wrapper is cheap; the TEXT node identity
-    // (recorded below) is what selection needs preserved across reconcile.
-    el.appendChild(inl.kind === "text" ? wrapByAttrs(node, inl.attrs) : node);
+    // Wrap by boolean marks (bold->strong, italic->em, canonically nested); bare text node
+    // when unmarked. Re-wrapped fresh every time — the wrapper is cheap; the TEXT node
+    // identity (recorded below) is what selection needs preserved across reconcile.
+    const inner = inl.kind === "text" ? wrapMarks(node, inl.attrs) : node;
+    const link = inl.kind === "text" ? linkOf(inl.attrs) : undefined;
+    if (link !== undefined) {
+      if (!openAnchor || openLink !== link) {
+        // Blocked scheme => <a> with no href (inert, no href) so the text/selection is
+        // unaffected. New anchor is appended to `el` now, OUTERMOST relative to `inner`'s marks.
+        openAnchor = document.createElement("a");
+        const href = safeHref(link);
+        if (href !== undefined) openAnchor.setAttribute("href", href);
+        el.appendChild(openAnchor);
+        openLink = link;
+      }
+      openAnchor.appendChild(inner);
+    } else {
+      openAnchor = undefined;
+      openLink = undefined;
+      el.appendChild(inner);
+    }
     inlines.push({ node, len: target.length });
     anyText = anyText || target.length > 0;
   }

@@ -436,6 +436,65 @@ test("reconciling a link mark's URL change: block identity preserved, touched ==
   expect(newA.textContent).toBe("hi");
 });
 
+test("reconciling a bold edit to the MIDDLE of a fully-linked run: the run enters the shared anchor (still ONE <a>, now with a nested <strong>), touched === 1, block identity preserved, and text-node identities preserved for the unchanged link segments -- then the reverse (removing the bold) collapses back to one <a> with no <strong>", () => {
+  // d1: whole text "linktext" under one link mark, no bold -> DOM: one <a> wrapping a single
+  // bare text node.
+  const d1base = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "linktext"));
+  const d1 = applyOp(d1base, addMark(d1base, 1, 9, "link", pid("base", 5), "https://z"));
+  const { root } = render(d1, project(d1));
+  const p = root.children[0] as HTMLElement;
+  expect(p.querySelectorAll("a")).toHaveLength(1);
+  const oldA = p.querySelector("a")!;
+  expect(oldA.childNodes).toHaveLength(1);
+  const wholeTextNode = oldA.childNodes[0]!;
+  expect(wholeTextNode.textContent).toBe("linktext");
+  expect(p.querySelector("strong")).toBeNull();
+
+  // d2: same link, PLUS bold over the middle "kte" (offsets 4..7) -- the projector now splits
+  // this into three runs (link / link+bold / link) that must coalesce back under one <a>.
+  const d2base = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "linktext"));
+  let d2 = applyOp(d2base, addMark(d2base, 1, 9, "link", pid("base", 5), "https://z"));
+  d2 = applyOp(d2, addMark(d2, 4, 7, "bold", pid("base", 6), true));
+  const result2 = reconcile(root, project(d2));
+
+  expect(result2.touched).toBe(1); // one changed block
+  expect(root.children[0]!).toBe(p); // block identity preserved
+
+  expect(p.querySelectorAll("a")).toHaveLength(1); // still ONE anchor, not three
+  const midA = p.querySelector("a")!;
+  expect(midA.getAttribute("href")).toBe("https://z");
+  expect(midA.textContent).toBe("linktext");
+  expect(midA.childNodes).toHaveLength(3);
+  const [pre, strong, post] = Array.from(midA.childNodes) as [Node, HTMLElement, Node];
+  expect(pre.nodeType).toBe(Node.TEXT_NODE);
+  expect(pre.textContent).toBe("lin");
+  expect(strong.tagName).toBe("STRONG");
+  expect(strong.textContent).toBe("kte");
+  expect(post.nodeType).toBe(Node.TEXT_NODE);
+  expect(post.textContent).toBe("xt");
+  // Positional reuse: run 0 ("lin"/prefix of the old whole-text node) and the tail segment
+  // are patched from the SAME original text node instance where positional index lines up.
+  // The original single run (index 0, "linktext") is reused as index 0's node ("lin") --
+  // same Text instance, `.data` patched down to the new run's slice.
+  expect(pre).toBe(wholeTextNode);
+
+  // d3: remove the bold -> back to one <a>, no <strong>, single bare text node.
+  const d3base = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "linktext"));
+  let d3 = applyOp(d3base, addMark(d3base, 1, 9, "link", pid("base", 5), "https://z"));
+  d3 = applyOp(d3, addMark(d3, 4, 7, "bold", pid("base", 6), true));
+  d3 = applyOp(d3, removeMark(d3, 4, 7, "bold", pid("base", 7)));
+  const result3 = reconcile(root, project(d3));
+
+  expect(result3.touched).toBe(1);
+  expect(root.children[0]!).toBe(p);
+  expect(p.querySelectorAll("a")).toHaveLength(1);
+  const finalA = p.querySelector("a")!;
+  expect(finalA.getAttribute("href")).toBe("https://z");
+  expect(finalA.textContent).toBe("linktext");
+  expect(p.querySelector("strong")).toBeNull();
+  expect(finalA.childNodes).toHaveLength(1);
+});
+
 test("reconciling identical trees is a no-op that preserves all node identities", () => {
   const d1 = doc(
     marker(pid("base", 0), "paragraph"), text(pid("base", 1), "one"),
