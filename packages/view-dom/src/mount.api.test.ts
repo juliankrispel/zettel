@@ -303,20 +303,21 @@ test("subscribe: no further calls after destroy()", () => {
   expect(calls).toBe(1);
 });
 
-test("subscribe: listener sees fresh getDoc()/activeMarks() post-edit state", () => {
+test("subscribe: listener sees the post-edit DOC (getDoc() is authoritative inside a listener)", () => {
   handle = mount(root, oneBlockDoc("hello"));
-  let seenBold: boolean | undefined;
   let seenAttrBold: unknown;
   handle.subscribe(() => {
+    // getDoc() is the post-edit doc -- `doc` is reassigned BEFORE syncDom/notify.
     seenAttrBold = attributesAt(handle!.getDoc(), 1)["bold"];
-    seenBold = handle!.activeMarks().bold;
   });
 
   selectRange(0, 5);
   handle.toggleMark("bold");
-  // activeMarks() is read again immediately after toggleMark, selection
-  // still over the (now bold) range -- inside the listener it must already
-  // reflect the post-edit doc.
   expect(seenAttrBold).toBe(true);
-  expect(seenBold).toBe(true);
+  // NB (ordering): notify() fires at the end of syncDom, BEFORE the mutating path's
+  // trailing writeSelection restores the range. So `subscribe` is a DOC-change signal;
+  // activeMarks() (which is SELECTION-derived) is not reliably fresh inside a listener in
+  // a real browser (reconcile may have collapsed the selection by then) -- selection-derived
+  // UI pairs subscribe with the DOM `selectionchange` event, as the playground toolbar does.
+  // This test therefore asserts only the doc-derived read, not activeMarks(), inside the listener.
 });

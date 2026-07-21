@@ -249,6 +249,17 @@ export const mount = (
     // syncDom exactly once per edit -- this is the single choke point where
     // subscribers (a toolbar's refresh signal) get notified, always AFTER
     // doc/map/nodeMap are already the post-edit generation.
+    //
+    // ORDERING NOTE: notify() fires here, at the END of syncDom -- which the
+    // mutating paths call BEFORE their trailing writeSelection/writeCaret. So a
+    // `subscribe` listener observes the post-edit DOC (getDoc() is authoritative)
+    // but the DOM Selection is NOT YET restored to the caret/range the edit
+    // implies (reconcile may have just collapsed it). `subscribe` is therefore a
+    // DOC-CHANGE signal only; UI that depends on the SELECTION (e.g. activeMarks()
+    // over the caret) must ALSO listen to the DOM `selectionchange` event, which
+    // fires after the selection is restored -- exactly what the playground toolbar
+    // does. (Enforced-nothing: listeners must not synchronously mutate the doc, or
+    // they re-enter syncDom -> notify unbounded; a refresh that only reads is safe.)
     notify();
   };
 
