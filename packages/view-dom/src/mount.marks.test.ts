@@ -144,13 +144,17 @@ test("exactly-once: a formatBold beforeinput AND a Cmd+B keydown for the SAME ge
   expect(materialize(handle.getDoc())).toBe(before);
 });
 
-test("collapsed selection + formatBold is a no-op and bailed() increments", () => {
+test("collapsed selection + formatBold stores a pending mark -- not a bail, doc unchanged (M3.2b pending-format)", () => {
   handle = mount(root, oneBlockDoc("hello"));
   selectRange(2, 2); // collapsed
   const before = materialize(handle.getDoc());
   fireFormatBeforeInput("formatBold");
 
-  expect(handle.bailed()).toBe(1);
+  // M3.2b replaces the old collapsed-format bail with a transient, view-only
+  // pending mark (see mount.pending.test.ts) -- the gesture is "handled"
+  // (preventDefault, no bailed() increment), but the Doc itself is untouched.
+  expect(handle.bailed()).toBe(0);
+  expect(handle.activeMarks()).toEqual({ bold: true });
   expect(materialize(handle.getDoc())).toBe(before);
 });
 

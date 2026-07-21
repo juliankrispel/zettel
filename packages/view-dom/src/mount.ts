@@ -145,6 +145,23 @@ export const mount = (
   let undoStack: UndoUnit[] = [];
   let redoStack: UndoUnit[] = [];
 
+  // Pending format (M3.2b, this task's own state): a collapsed Ctrl+B/I (or
+  // the programmatic toggleMark) with nothing selected has historically been
+  // a no-op (markIntentOf returns null for lo===hi) -- there's no range to
+  // mark. Instead of bailing, it stores the intended mark here, transiently,
+  // view-side ONLY: `pendingMarks` is NEVER written to the Doc (Doc-purity,
+  // same guarantee as Sel/UndoUnit above) -- a later task makes the next
+  // typed run consume it via a real addMark. `null` = no pending toggle in
+  // effect; a record = the mark set the next typed char would receive.
+  // `pendingCaret` mirrors the offset the last setPendingToggle ran at --
+  // consulted by activeMarks() below to tell "no pending toggle has ever
+  // happened here" (fall through to the Doc's real marks-at-caret) apart from
+  // "a pending toggle just emptied out AT this exact caret" (report the
+  // empty set, not the caret's real marks -- otherwise toggling bold OFF from
+  // inside a bold run would misreport {bold:true} right back).
+  let pendingMarks: { bold?: true; italic?: true } | null = null;
+  let pendingCaret = -1;
+
   // Doc-change subscribers (the toolbar's refresh signal): notified from the
   // single choke point every doc-changing path (onInput edit, doMark,
   // doUndo, doRedo) already runs -- see notify()'s call site at the end of
@@ -348,6 +365,35 @@ export const mount = (
     });
   };
 
+  // The caret's current bold/italic marks, projected from attributesAt (which
+  // returns the FULL Attrs record, including e.g. link) down to just the two
+  // pending-eligible mark types -- the seed setPendingToggle starts from when
+  // there's no pending set active yet (init-from-caret, see the design spec).
+  const marksAtCaret = (o: number): { bold?: true; italic?: true } => {
+    const a = attributesAt(doc, o);
+    const out: { bold?: true; italic?: true } = {};
+    if (a["bold"] === true) out.bold = true;
+    if (a["italic"] === true) out.italic = true;
+    return out;
+  };
+
+  // Toggles `markType` in the pending set (seeding from the current pending
+  // set if one's already active, else from the caret's real marks --
+  // init-from-caret) and stores the result. Shared by tryFormat's (keyboard)
+  // and toggleMark's (programmatic) collapsed-selection routing below, so a
+  // toolbar click and a keyboard gesture over a collapsed caret behave
+  // identically. Deliberately does NOT touch the Doc, History, or
+  // undo/redo/notify.
+  const setPendingToggle = (markType: "bold" | "italic", caret: number): void => {
+    const base = pendingMarks ?? marksAtCaret(caret);
+    const next: { bold?: true; italic?: true } = { ...base };
+    if (next[markType]) delete next[markType];
+    else next[markType] = true;
+    pendingMarks = next.bold || next.italic ? next : null;
+    pendingCaret = caret;
+    notify(); // refresh activeMarks-driven UI (the toolbar)
+  };
+
   // Resolves the model span a format-toggle gesture applies to, tries
   // markIntentOf against it, and -- if there's something to toggle -- routes
   // through the SAME `handled` guard doUndo/doRedo use, so a keydown and a
@@ -371,8 +417,15 @@ export const mount = (
     } catch {
       return false;
     }
+    if (lo === hi) {
+      // Collapsed selection: store/update the pending mark instead of
+      // bailing (markIntentOf would return null here) -- "handled" (the
+      // caller preventDefault()s) even though no doc mutation happens.
+      setPendingToggle(markType, lo);
+      return true;
+    }
     const intent = markIntentOf(doc, markType, lo, hi);
-    if (!intent) return false; // collapsed selection -> nothing to toggle
+    if (!intent) return false; // defensive: markIntentOf only returns null for lo===hi, already routed to pending above
     if (!handled) {
       markHandled();
       doMark(intent);
@@ -411,7 +464,14 @@ export const mount = (
   const toggleMark = (markType: "bold" | "italic"): void => {
     const r = resolveRange();
     if (r === null) return;
-    const intent = markIntentOf(doc, markType, r.lo, r.hi); // null if collapsed -> no-op
+    if (r.hi <= r.lo) {
+      // Collapsed selection: same pending-mark routing as tryFormat's
+      // keyboard path -- a toolbar Bold click with no selection behaves
+      // identically to Ctrl+B.
+      setPendingToggle(markType, r.lo);
+      return;
+    }
+    const intent = markIntentOf(doc, markType, r.lo, r.hi); // null if nothing to toggle -> no-op
     if (intent) doMark(intent);
   };
 
@@ -429,7 +489,18 @@ export const mount = (
     const r = resolveRange();
     if (r === null) return Object.freeze(out);
     if (r.hi <= r.lo) {
-      // collapsed: marks AT the caret
+      // collapsed: a pending toggle (if one is in effect AT this exact
+      // caret) overrides the Doc's real marks-at-caret -- this is what makes
+      // toggling bold OFF from inside a bold run report {} rather than
+      // echoing the caret's still-bold Doc attribute right back (pendingMarks
+      // itself collapses to null once emptied, so pendingCaret -- set
+      // unconditionally by setPendingToggle -- is what distinguishes "a
+      // pending toggle just emptied out here" from "no pending toggle has
+      // happened at all", which must still fall through to the Doc read).
+      if (pendingCaret === r.lo) {
+        return Object.freeze({ ...pendingMarks });
+      }
+      // no pending toggle at this caret: marks AT the caret, straight from the Doc
       const a = attributesAt(doc, r.lo);
       if (a["bold"] === true) out.bold = true;
       if (a["italic"] === true) out.italic = true;
