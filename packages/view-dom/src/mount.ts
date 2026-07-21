@@ -120,7 +120,11 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts?: { agent?: str
     }
     const caret = readCaret();
     if (caret === null) return; // can't resolve caret -> no-op, not an escape (we made no promise here)
-    const intent = intentOf(e.inputType, e.data, caret);
+    // Collapsed range: a plain keystroke has no browser-reported selection to
+    // consult here, so lo === hi === caret, matching M3.0/M3.1a behavior
+    // exactly. Consuming the real getTargetRanges()-derived [lo,hi) span is
+    // Task 2 (the valve); this mount loop intentionally stays caret-only.
+    const intent = intentOf(e.inputType, e.data, caret, caret);
     if (!intent) {
       bailed++; // unhandled inputType: we let the browser's default happen uncontrolled (see note above)
       return;
