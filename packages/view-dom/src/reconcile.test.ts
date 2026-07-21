@@ -20,7 +20,7 @@ test("text-only change in block 2 preserves block 1's element and updates block 
     marker(pid("base", 0), "paragraph"), text(pid("base", 1), "one"),
     marker(pid("base", 3), "paragraph"), text(pid("base", 4), "TWO changed"),
   );
-  const newMap = reconcile(root, d2, project(d2));
+  const newMap = reconcile(root, project(d2)).offsetMap;
 
   expect(root.children).toHaveLength(2);
   expect(root.children[0]!).toBe(block1El);
@@ -51,7 +51,7 @@ test("inserting a block between two preserves the originals and places the new o
     marker(pid("base", 5), "paragraph"), text(pid("base", 6), "second"),
     marker(pid("base", 3), "paragraph"), text(pid("base", 4), "third"),
   );
-  const newMap = reconcile(root, d2, project(d2));
+  const newMap = reconcile(root, project(d2)).offsetMap;
 
   expect(root.children).toHaveLength(3);
   expect(root.children[0]!).toBe(firstEl);
@@ -77,7 +77,7 @@ test("removing a block removes its element and preserves the siblings' node iden
     marker(pid("base", 0), "paragraph"), text(pid("base", 1), "first"),
     marker(pid("base", 3), "paragraph"), text(pid("base", 4), "third"),
   );
-  const newMap = reconcile(root, d2, project(d2));
+  const newMap = reconcile(root, project(d2)).offsetMap;
 
   expect(root.children).toHaveLength(2);
   expect(root.children[0]!).toBe(firstEl);
@@ -100,7 +100,7 @@ test("reordering two blocks preserves both elements' identity and swaps DOM orde
     marker(pid("base", 3), "paragraph"), text(pid("base", 4), "beta"),
     marker(pid("base", 0), "paragraph"), text(pid("base", 1), "alpha"),
   );
-  reconcile(root, d2, project(d2));
+  reconcile(root, project(d2));
 
   expect(root.children).toHaveLength(2);
   expect(root.children[0]!).toBe(betaEl);
@@ -123,7 +123,7 @@ test("reconciling a nested child block's text preserves parent and sibling child
     marker(pid("a", 1), "list-item", {}, pid("a", 0)), text(pid("a", 2), "one"),
     marker(pid("a", 3), "list-item", {}, pid("a", 0)), text(pid("a", 4), "TWO"),
   );
-  reconcile(root, d2, project(d2));
+  reconcile(root, project(d2));
 
   expect(root.children[0]!).toBe(listEl);
   expect(listEl.children[0]!).toBe(item1El);
@@ -145,7 +145,7 @@ test("a nested child block being inserted preserves the parent and the existing 
     marker(pid("a", 1), "list-item", {}, pid("a", 0)), text(pid("a", 2), "one"),
     marker(pid("a", 5), "list-item", {}, pid("a", 0)), text(pid("a", 6), "two"),
   );
-  reconcile(root, d2, project(d2));
+  reconcile(root, project(d2));
 
   expect(root.children[0]!).toBe(listEl);
   expect(listEl.children).toHaveLength(2);
@@ -160,7 +160,7 @@ test("a block whose blockType changed keeps the same data-z but gets a new eleme
   expect(originalEl.tagName).toBe("P");
 
   const d2 = doc(marker(pid("base", 0), "heading"), text(pid("base", 1), "hi"));
-  const newMap = reconcile(root, d2, project(d2));
+  const newMap = reconcile(root, project(d2)).offsetMap;
 
   expect(root.children).toHaveLength(1);
   const newEl = root.children[0]!;
@@ -179,12 +179,12 @@ test("reconcile on an empty block adds and removes the <br> filler consistently 
   expect(el.querySelector("br")).toBeNull();
 
   const d2 = doc(marker(pid("base", 0), "paragraph"));
-  reconcile(root, d2, project(d2));
+  reconcile(root, project(d2));
   expect(root.children[0]!).toBe(el);
   expect(el.innerHTML).toBe("<br>");
 
   const d3 = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "back"));
-  reconcile(root, d3, project(d3));
+  reconcile(root, project(d3));
   expect(root.children[0]!).toBe(el);
   expect(el.querySelector("br")).toBeNull();
   expect(el.textContent).toBe("back");
@@ -207,7 +207,7 @@ test("reconcile's OffsetMap orders nested block entries post-order, like render'
     marker(pid("b", 1), "list-item", {}, pid("b", 0)), text(pid("b", 2), "aa"),
     marker(pid("b", 20), "list-item", {}, pid("b", 0)), text(pid("b", 21), "bb changed"),
   );
-  const map = reconcile(root, d2, project(d2));
+  const map = reconcile(root, project(d2)).offsetMap;
 
   const item2 = root.children[0]!.children[1]!;
   const item2Text = item2.childNodes[0]!;
@@ -239,7 +239,7 @@ test("a container block's blockType change preserves descendant block element id
     marker(pid("base", 0), "list-item"),
     marker(pid("base", 1), "paragraph", {}, pid("base", 0)), text(pid("base", 2), "hi"),
   );
-  const newMap = reconcile(root, d2, project(d2));
+  const newMap = reconcile(root, project(d2)).offsetMap;
 
   expect(root.children).toHaveLength(1);
   const newContainerEl = root.children[0]!;
@@ -265,7 +265,7 @@ test("reconciling identical trees is a no-op that preserves all node identities"
   const text1Node = block1El.childNodes[0]!;
   const text2Node = block2El.childNodes[0]!;
 
-  reconcile(root, d1, project(d1));
+  reconcile(root, project(d1));
 
   expect(root.children[0]!).toBe(block1El);
   expect(root.children[1]!).toBe(block2El);

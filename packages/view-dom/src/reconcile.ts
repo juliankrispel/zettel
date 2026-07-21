@@ -1,6 +1,13 @@
-import type { Doc } from "@zettel/model";
 import type { ProjTree, BlockNode } from "@zettel/projection";
-import { blockTag, captureInline, renderBlock, zid, type OffsetMap } from "./render.js";
+import { blockTag, captureInline, renderBlock, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
+
+// Two-generation node map: BlockNode (the projector's own object identity) -> the element +
+// offset entry it produced. `reconcile` builds a FRESH one every call and hands it back; the
+// caller (mount) threads it in as next call's `prev` and drops the old reference. Nothing here
+// ever accumulates across generations -- only "previous" and "current" exist at once. A
+// persistent map would pin every historical ProjTree's BlockNodes (and their DOM elements)
+// alive forever, the History-depth retention leak reborn in the view.
+export type NodeMap = Map<BlockNode, { el: HTMLElement; entry: OffsetMapEntry }>;
 
 // Splits an element's current children into (a) keyed block-child elements, indexed by their
 // data-z, and (b) everything else (the block's own inline text/placeholder nodes plus an
@@ -29,7 +36,18 @@ const partitionChildren = (el: HTMLElement): { blockChildren: Map<string, HTMLEl
 // created `el` fresh because the block's OWN tag changed pass the OLD element's keyed children
 // instead, so descendants whose id/blockType didn't change are moved into the new element
 // rather than recreated (appendChild of an already-attached node relocates it in place).
-const reconcileBlockInto = (el: HTMLElement, b: BlockNode, map: OffsetMap, existingBlockChildren?: Map<string, HTMLElement>): void => {
+// `prev`/`nodeMap`/`counters` are threaded straight through to the recursive reconcileChildren
+// call so a child block can hit the reference-skip fast path independently of whether its
+// parent did (a parent that changed doesn't imply its children did).
+const reconcileBlockInto = (
+  el: HTMLElement,
+  b: BlockNode,
+  map: OffsetMap,
+  existingBlockChildren: Map<string, HTMLElement> | undefined,
+  prev: NodeMap | undefined,
+  nodeMap: NodeMap,
+  counters: { touched: number; removed: number },
+): void => {
   const { blockChildren: ownBlockChildren, textNodes, br } = partitionChildren(el);
   const blockChildren = existingBlockChildren ?? ownBlockChildren;
 
@@ -40,54 +58,138 @@ const reconcileBlockInto = (el: HTMLElement, b: BlockNode, map: OffsetMap, exist
   // Recurse into children BEFORE recording this block's own map entry: map.blocks must
   // iterate in post-order (children before their parent) — see the note on captureInline
   // in render.ts and findBlock in selection.ts, which relies on that order.
-  reconcileChildren(el, b.children, blockChildren, map);
+  reconcileChildren(el, b.children, blockChildren, map, prev, nodeMap, counters);
   map.blocks.set(el, { markerId: b.id, inlines });
 };
 
 // Reconciles `parentEl`'s block-element children against `blocks` (in projected order), given
-// `existingByKey` (data-z -> element) captured from parentEl before this call. Matched blocks
-// are reused (same tag) or replaced (tag changed, e.g. turnInto); new blocks are freshly
-// rendered; leftover unmatched elements are removed. All kept/created elements are appended in
-// projected order — appendChild on an already-attached node relocates it without recreating it,
-// so untouched elements keep their node identity even when siblings are inserted/removed/reordered.
-const reconcileChildren = (parentEl: HTMLElement, blocks: readonly BlockNode[], existingByKey: Map<string, HTMLElement>, map: OffsetMap): void => {
-  const used = new Set<string>();
+// `existingByKey` (data-z -> element) captured from parentEl before this call. For each
+// projected block `b`, first tries the REFERENCE-SKIP fast path: if the projector returned the
+// SAME BlockNode object as last generation (`prev?.get(b)` hits), this block's whole projection
+// is unchanged, so its element + offset entry are reused verbatim with no content patch, and
+// `counters.touched` is NOT incremented (the whole point — an unchanged block costs only the
+// pointer comparison, not a DOM patch). Only nested subtree-skip is deferred (M3.1c): a block
+// that DOES take the slow path still recurses into its own children via reconcileBlockInto,
+// so an unchanged child of a changed parent can still hit the fast path on its own.
+//
+// Otherwise (changed or brand-new block) falls to the pre-existing data-z structural path:
+// reuse-by-tag / replace-on-tag-change / create-fresh; matched or created blocks are reused
+// (same tag) or replaced (tag changed, e.g. turnInto); new blocks are freshly rendered; leftover
+// unmatched elements are removed (`counters.removed++`). All kept/created elements are placed
+// in projected order via a MINIMAL-MOVE cursor over parentEl's live children (see `cursor`
+// below): an element already sitting at the cursor position is left exactly where it is —
+// `appendChild`/`insertBefore` of an already-attached node is a remove-then-insert per the DOM
+// "insert" algorithm, which resets any live Selection/Range anchored inside it even when its
+// final position doesn't change. Only elements that are genuinely out of order, or newly
+// created, get moved/inserted, so untouched elements keep their node identity AND their live
+// DOM position when siblings are inserted/removed/reordered.
+const reconcileChildren = (
+  parentEl: HTMLElement,
+  blocks: readonly BlockNode[],
+  existingByKey: Map<string, HTMLElement>,
+  map: OffsetMap,
+  prev: NodeMap | undefined,
+  nodeMap: NodeMap,
+  counters: { touched: number; removed: number },
+): void => {
+  // Remove stale (no-longer-projected) keyed elements FIRST, before placement, so the
+  // cursor walk below only ever encounters block-children that are actually going to
+  // survive this reconcile — a removed block never occupies a cursor slot that would
+  // otherwise force an untouched later sibling to move around it.
+  const used = new Set<string>(blocks.map((b) => zid(b.id)));
+  for (const [key, el] of existingByKey) {
+    if (!used.has(key)) {
+      el.remove();
+      counters.removed++;
+    }
+  }
+
+  // The moving cursor: the child of parentEl that the NEXT placed block should end up before
+  // (or immediately equal to, in the no-op case). Starts at parentEl's first keyed
+  // block-child (skipping any leading inline text/<br> nodes, which are this block's OWN
+  // content and always precede its child blocks — see captureInline/renderBlock) and only
+  // ever advances forward, since every block placed this call is finalized in order.
+  let cursor: ChildNode | null = parentEl.firstChild;
+  while (cursor && !(cursor.nodeType === Node.ELEMENT_NODE && (cursor as Element).hasAttribute("data-z"))) {
+    cursor = cursor.nextSibling;
+  }
   for (const b of blocks) {
     const key = zid(b.id);
-    used.add(key);
-    const existing = existingByKey.get(key);
+
+    const cached = prev?.get(b);
     let el: HTMLElement;
-    if (existing && existing.tagName.toLowerCase() === blockTag(b.blockType)) {
-      el = existing;
-      reconcileBlockInto(el, b, map);
-    } else if (existing) {
-      // Matched id, but blockType (hence tag) changed: a tag change requires a new element
-      // (the DOM has no way to change an element's tagName in place), so the block's OWN
-      // identity is legitimately lost. But the projection's containment rules allow a
-      // container to retag while its children stay validly nested (e.g. blockquote/list-item
-      // both accept a paragraph child), so any descendants of `existing` may be unchanged and
-      // must NOT be recreated along with it. Reuse `existing`'s own children as the match pool
-      // for the new element's children, same as the normal reconcile path, instead of
-      // rendering the whole subtree fresh via renderBlock.
-      el = document.createElement(blockTag(b.blockType));
-      el.setAttribute("data-z", key);
-      const { blockChildren: oldChildren } = partitionChildren(existing);
-      existing.remove();
-      reconcileBlockInto(el, b, map, oldChildren);
+    if (cached) {
+      // FAST PATH: reuse the exact element + offset entry from last generation, and carry the
+      // cache entry forward into the NEW generation's nodeMap so a later reconcile can still
+      // hit it as long as the projector keeps handing back this same BlockNode object.
+      el = cached.el;
+      map.blocks.set(el, cached.entry);
+      nodeMap.set(b, cached);
     } else {
-      // No existing element for this id at all: nothing to reuse.
-      el = renderBlock(b, map);
+      const existing = existingByKey.get(key);
+      if (existing && existing.tagName.toLowerCase() === blockTag(b.blockType)) {
+        el = existing;
+        reconcileBlockInto(el, b, map, undefined, prev, nodeMap, counters);
+      } else if (existing) {
+        // Matched id, but blockType (hence tag) changed: a tag change requires a new element
+        // (the DOM has no way to change an element's tagName in place), so the block's OWN
+        // identity is legitimately lost. But the projection's containment rules allow a
+        // container to retag while its children stay validly nested (e.g. blockquote/list-item
+        // both accept a paragraph child), so any descendants of `existing` may be unchanged and
+        // must NOT be recreated along with it. Reuse `existing`'s own children as the match pool
+        // for the new element's children, same as the normal reconcile path, instead of
+        // rendering the whole subtree fresh via renderBlock.
+        el = document.createElement(blockTag(b.blockType));
+        el.setAttribute("data-z", key);
+        const { blockChildren: oldChildren } = partitionChildren(existing);
+        // `existing` is being detached here (mid-loop, after the cursor was already
+        // established), so if it WAS the cursor, the cursor reference must be advanced
+        // first — `.remove()` nulls out a node's sibling pointers, and inserting relative
+        // to an already-detached node would throw.
+        if (existing === cursor) cursor = existing.nextSibling;
+        existing.remove();
+        reconcileBlockInto(el, b, map, oldChildren, prev, nodeMap, counters);
+      } else {
+        // No existing element for this id at all: nothing to reuse. Its descendants (if any)
+        // aren't individually recorded into nodeMap here — a freshly-inserted subtree's
+        // children only become reference-skip candidates once the projector's cache has had a
+        // chance to hand back stable BlockNode objects for them on some later call.
+        el = renderBlock(b, map);
+      }
+      // CHANGED / NEW: record the freshly-built entry and count the touch. map.blocks.get(el)
+      // is guaranteed set by this point — every branch above sets it (reconcileBlockInto sets it
+      // after recursing into children; renderBlock sets it for the whole fresh subtree).
+      nodeMap.set(b, { el, entry: map.blocks.get(el)! });
+      counters.touched++;
     }
-    parentEl.appendChild(el);
-  }
-  for (const [key, el] of existingByKey) {
-    if (!used.has(key)) el.remove();
+    // MINIMAL MOVE: if `el` is already sitting at the cursor position, it's already
+    // correctly placed — leave it untouched (just advance the cursor past it). Otherwise
+    // it's out of order (or brand-new/detached) and must be moved/inserted via
+    // `insertBefore` (append, when `cursor` is null); a plain `insertBefore(el, cursor)`
+    // when `el === cursor` would still be a no-op per the DOM spec, but skipping it avoids
+    // even that redundant remove-then-insert cycle.
+    if (el === cursor) {
+      cursor = cursor.nextSibling;
+    } else {
+      parentEl.insertBefore(el, cursor);
+    }
   }
 };
 
-export const reconcile = (root: HTMLElement, _doc: Doc, tree: ProjTree): OffsetMap => {
+// `prev` is the PREVIOUS generation's NodeMap (undefined on first mount, or whenever the
+// caller has no prior generation to compare against — everything renders fresh in that case,
+// so `touched === ` the total block count and `removed === 0`). Builds and returns a brand-new
+// NodeMap every call: the caller is responsible for discarding its old reference after passing
+// it in as `prev` for the next call, keeping exactly two generations alive at once.
+export const reconcile = (
+  root: HTMLElement,
+  tree: ProjTree,
+  prev?: NodeMap,
+): { offsetMap: OffsetMap; nodeMap: NodeMap; touched: number; removed: number } => {
   const map: OffsetMap = { blocks: new Map() };
+  const nodeMap: NodeMap = new Map();
+  const counters = { touched: 0, removed: 0 };
   const { blockChildren } = partitionChildren(root);
-  reconcileChildren(root, tree.children, blockChildren, map);
-  return map;
+  reconcileChildren(root, tree.children, blockChildren, map, prev, nodeMap, counters);
+  return { offsetMap: map, nodeMap, touched: counters.touched, removed: counters.removed };
 };
