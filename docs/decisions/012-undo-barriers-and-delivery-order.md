@@ -228,3 +228,19 @@ first concrete violation that motivated wiring it in as a standing corpus-wide g
   matter in practice.
 - `idUniqueness` is now a permanent, corpus-wide fuzz gate — any future op family that mints or
   moves ids must keep it green.
+- **Single-level undo (v1 limitation, surfaced by M3.1b).** `topUnit` always reads the log's
+  **tail**, and `undo()` itself appends its inverse to that tail as an `"undo"`-kind entry — so a
+  *second*, immediately-following `undo()` with no edit committed in between targets that
+  `"undo"`-kind entry and **redoes** the unit just undone, rather than walking back to an older
+  one. `History` gives single-level undo/redo, not a multi-level stack: consecutive `undo()`
+  calls toggle, they do not walk. This was implicit in `topUnit`'s tail-only read from the start
+  but went unpinned until M3.1b's range-selection burst-coalescing tests were the first to chain
+  two sequential undos of *distinct* units back to back
+  (`packages/view-dom/src/mount.undo.test.ts`: a passing characterization,
+  `"v1 undo engine is single-level: consecutive undo toggles the last edit (redoes it)"`, plus a
+  skipped RED, `test.skip("[FOLLOW-UP: undo-engine multi-level] ...")`, pinning the walk-back
+  behavior actually wanted). Multi-level sequential undo is deferred to a named follow-up slice
+  ("undo-engine multi-level"), favoring a **skip-undone** design — `topUnit` walks past its own
+  `"undo"`-kind tail entries to the next real edit — over a separate cursor or parallel redo
+  stack, because it keeps `History` log-derived and its bookkeeping doubles as what selective
+  undo-in-company (undoing a non-tail unit, already named above as deferred) will also need.
