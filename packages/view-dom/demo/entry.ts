@@ -13,14 +13,31 @@ import { mount } from "../src/index.js";
 // (Task 5) has more than a single block to prove incrementality against;
 // the first block's text stays "hello" so the existing "type hello world /
 // split / merge" e2e steps are unaffected.
+//
+// The middle block's text is sized to EXACTLY 64 characters (marker + 63
+// would be the usual "block owns one sumTree leaf" recipe -- see
+// packages/view-dom/src/incremental-gate.test.ts's Gate 1 -- but here the
+// middle block's own marker gets absorbed into block 1's small leaf instead,
+// since block 1 is short; the leaf that isolates the middle block's TEXT is
+// the one that matters for the e2e's touched()===1 assertion, so the text
+// alone must fill it: 7 (marker0+hello+marker10) forces a fresh leaf, and
+// exactly 64 chars of text forces marker100 out into ANOTHER fresh leaf --
+// see the leaf dump in the e2e comment for the verified chunk layout).
+// PositionId counters are given generous gaps (0/1, 10/11, 100/101) instead
+// of the tightly-packed 0..5 the single-block doc used -- packed counters
+// collide once a run is more than 1 atom long (text(pid(a,1),"hello") already
+// claims counters 1..5, so a literal next marker at counter 2 would alias
+// the 'e' in "hello" and become unreachable via offsetOf -- verified against
+// the actual model, not asserted from memory).
+const MID_TEXT = "second paragraph, sized to fill exactly one sumTree leaf (64)!!!";
 const start: Doc = {
   store: sumTree([
     marker(pid("base", 0), "paragraph"),
     text(pid("base", 1), "hello"),
-    marker(pid("base", 2), "paragraph"),
-    text(pid("base", 3), "second paragraph"),
-    marker(pid("base", 4), "paragraph"),
-    text(pid("base", 5), "third paragraph"),
+    marker(pid("base", 10), "paragraph"),
+    text(pid("base", 11), MID_TEXT),
+    marker(pid("base", 100), "paragraph"),
+    text(pid("base", 101), "third paragraph"),
   ]),
   markOps: [],
 };
