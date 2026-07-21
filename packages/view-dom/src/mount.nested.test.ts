@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid, materialize } from "@zettel/model";
+import { doc, marker, text, pid, materialize, sumTree, type Doc } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
 
 // Task 2 of the m3.1c-nested-selection slice: proves the LIVE loop through
@@ -202,6 +202,139 @@ test("backspace within an item stays within the item: only that item's text shor
   expect(li1.contains(r.startContainer)).toBe(true);
   expect(r.startContainer.textContent).toBe("bb");
   expect(r.startOffset).toBe(0); // caret sits where the deleted 'b' was
+
+  expect(handle.escapes()).toBe(0);
+});
+
+// MEASUREMENT (follow-up to Task 2, recommended by review): the tests above use
+// `doc()` (arrayStore-backed), whose `changedChunks` HINT always reports its
+// single root chunk changed -- so touched()===4 there proves NOTHING about
+// nested-store locality, only arrayStore's known non-vacuity (Gate 2). This
+// test swaps in a sumTree-backed fixture, built leaf-by-leaf exactly like
+// incremental-gate.test.ts's flatRuns recipe, to measure the REAL number for a
+// CONTAINER-CHILD edit on a locality-aware store.
+//
+// Leaf layout (LEAF_TARGET=64, see sumtree.ts): greedy chunkRuns packs runs
+// leaf-by-leaf with no lookahead, so a lone 1-atom container marker always
+// merges into whatever leaf follows it -- there is no way to give the `list`
+// marker a private leaf without an artificial padding run (which would itself
+// become spurious block content). Instead the fixture accepts that leaf 0
+// holds [list marker, item0 marker, item0 text] (64 atoms exactly: item0's
+// text is 62 chars, 1 shorter than the flat convention, to absorb the list
+// marker's 1 atom) -- and gives items 1 and 2 the textbook flat-block shape
+// (marker + 63-char text = 64 atoms), each alone in its own leaf:
+//   leaf0: list-marker + item0-marker + item0-text(62)  == 64 atoms
+//   leaf1: item1-marker + item1-text(63)                == 64 atoms  <- edited
+//   leaf2: item2-marker + item2-text(63)                == 64 atoms
+// PositionId counters use 100-wide gaps per item (0, 10/11, 100/101, 200/201)
+// so no packed counter range can alias another.
+const nestedSumTreeDoc = (): Doc => {
+  const listId = pid("a", 0);
+  const runs = [
+    marker(listId, "list"),
+    marker(pid("a", 10), "list-item", {}, listId),
+    text(pid("a", 11), "AAA" + "a".repeat(59)), // 62 chars: fills leaf 0 alongside the 2 markers above
+    marker(pid("a", 100), "list-item", {}, listId),
+    text(pid("a", 101), "BBB" + "b".repeat(60)), // 63 chars: item 1 alone fills leaf 1 exactly
+    marker(pid("a", 200), "list-item", {}, listId),
+    text(pid("a", 201), "CCC" + "c".repeat(60)), // 63 chars: item 2 alone fills leaf 2 exactly
+  ];
+  return { store: sumTree(runs), markOps: [] };
+};
+
+// THE MEASUREMENT (real numbers, verified by direct instrumentation before
+// writing these assertions -- not guessed): touched() for a nested-block edit
+// depends on whether reconcile's NodeMap cache has been "warmed" for this
+// container's children yet, and does NOT depend on sumTree leaf overflow --
+// a same-length backspace (no leaf split at all) shows the identical pattern.
+//
+// Root cause (traced in reconcile.ts): on the very first mount, the whole
+// `list` subtree has no prior DOM to match against, so the top-level block
+// loop takes reconcileChildren's "no existing element at all" branch and
+// builds the ENTIRE <ul>+3<li> subtree in one `renderBlock` call -- which
+// (per its own comment) does NOT register the 3 nested list-item BlockNodes
+// into `nodeMap` individually, only the `list` block itself is recorded.
+// So immediately after mount, `nodeMap` has zero entries for any list-item.
+//
+// EDIT 1 (right after mount -- "cold cache"): even though the projector
+// gives item 0 and item 2 back the SAME BlockNode reference they had before
+// (verified independently: only `list` and item 1 get fresh objects), the
+// reference-skip fast path in reconcileChildren (`cached = prev?.get(b)`)
+// MISSES for every list-item regardless, because `prev` (mount's nodeMap
+// from the initial render) never had entries for them to hit. All 4 blocks
+// (the `list` wrapper + all 3 `list-item`s) fall through to the slow path
+// and get counted as touched -- touched===4, matching arrayStore's Gate-2
+// non-vacuity number, but for a completely different, real reason (a
+// one-time cold-cache gap, not an over-approximating HINT).
+//
+// EDIT 2 (same shape, right after edit 1 -- "warm cache"): edit 1's slow
+// path DID register each list-item into ITS OWN nodeMap entry (the ordinary
+// "CHANGED/NEW" branch's `nodeMap.set(b, ...)`), so by edit 2 the cache is
+// primed. Now the fast path hits for item 0 and item 2 (stable BlockNode
+// refs, per the projector), and only `list` (its `children` array is a new
+// object on every projection, so it's never reference-stable) and item 1
+// (the actually-edited block) fall through -- touched===2. This is the
+// nested-store analogue of Gate 1's flat touched===1: not literally 1,
+// because a container's own wrapper BlockNode is inherently unstable across
+// ANY child edit, but genuinely O(dirty) -- exactly 1 (container) + 1 (the
+// edited child), with untouched siblings truly skipped, not just DOM-stable.
+//
+// So the answer to "O(dirty) or conservative" is BOTH, sequenced: the first
+// post-mount edit to a freshly-mounted container is unconditionally
+// conservative (O(container's children), a one-time cost from how the
+// initial subtree was built); every edit after that is O(dirty) again, just
+// with a container's fixed +1 overhead for the ever-new wrapper object.
+test("MEASUREMENT -- nested sumTree locality: touched()/removed() for two sequential middle-item edits (cold cache, then warm cache), and which elements stay reference-stable", () => {
+  handle = mount(root, nestedSumTreeDoc());
+  const ul = root.querySelector("ul")!;
+  expect(ul.children).toHaveLength(3);
+  expect(ul.children[0]!.textContent).toBe("AAA" + "a".repeat(59));
+  expect(ul.children[1]!.textContent).toBe("BBB" + "b".repeat(60));
+  expect(ul.children[2]!.textContent).toBe("CCC" + "c".repeat(60));
+
+  const ulAtMount = ul;
+  const item0AtMount = ul.children[0];
+  const item2AtMount = ul.children[2];
+
+  // EDIT 1: a same-length-preserving backspace (not insertText) well inside
+  // item 1's text -- deliberately NOT a leaf-overflowing edit (see the
+  // header comment: overflow/split is not what drives this number).
+  selectInItem(1, 5);
+  fireBackspace();
+
+  const ulAfter1 = root.querySelector("ul")!;
+  expect(ulAfter1).toBe(ulAtMount); // the <ul> element itself survives by reference
+  expect(ulAfter1.children).toHaveLength(3);
+  expect(ulAfter1.children[1]!.textContent).toBe("BBBb" + "b".repeat(58)); // one char deleted
+
+  expect(handle.touched()).toBe(4); // cold cache: container + all 3 items, see header comment
+  expect(handle.removed()).toBe(0);
+  // Even though item 0/item 2 were COUNTED as touched (revisited/patched),
+  // reconcile's key-based reuse means their DOM ELEMENTS never needed to
+  // change -- "touched" means "revisited", not "recreated".
+  expect(ulAfter1.children[0]).toBe(item0AtMount);
+  expect(ulAfter1.children[2]).toBe(item2AtMount);
+
+  const item0AfterEdit1 = ulAfter1.children[0];
+  const item2AfterEdit1 = ulAfter1.children[2];
+
+  // EDIT 2: the identical shape of edit, now against a WARM nodeMap cache.
+  selectInItem(1, 4);
+  fireBackspace();
+
+  const ulAfter2 = root.querySelector("ul")!;
+  expect(ulAfter2).toBe(ulAtMount);
+  expect(ulAfter2.children).toHaveLength(3);
+  expect(ulAfter2.children[1]!.textContent).toBe("BBBb" + "b".repeat(57)); // a second char deleted
+  expect(materialize(handle.getDoc())).toContain("BBBb" + "b".repeat(57));
+
+  expect(handle.touched()).toBe(2); // warm cache: container wrapper + item 1 only -- the O(dirty) number
+  expect(handle.removed()).toBe(0);
+  // The real proof reconcile genuinely SKIPPED item 0/item 2 this time (not
+  // merely reused their element after revisiting them, as in edit 1): same
+  // reference-stability check, now meaningful at the "not even touched" level.
+  expect(ulAfter2.children[0]).toBe(item0AfterEdit1);
+  expect(ulAfter2.children[2]).toBe(item2AfterEdit1);
 
   expect(handle.escapes()).toBe(0);
 });
