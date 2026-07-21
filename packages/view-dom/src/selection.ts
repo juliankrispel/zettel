@@ -76,6 +76,38 @@ export const domPointToOffset = (doc: Doc, map: OffsetMap, node: Node, domOffset
     return acc;
   }
 
+  // A point addressed to an INLINE-MARK element (a <strong>/<em> wrapper
+  // captureInline built around a recorded text node -- not the block itself,
+  // and not one of the recorded text nodes directly). Browsers report
+  // selection endpoints this way at the edge of a mark, e.g. (strongEl, 0)
+  // for "just before the bold text" or (strongEl, 1) for "just after it"
+  // (childOffset indexes strongEl.childNodes, which holds exactly one child:
+  // either the text node itself, or the next wrapper in, for a
+  // multiply-marked run like <strong><em>bi</em></strong>). Unlike the
+  // container-BLOCK case above, this is always resolvable: find the
+  // contiguous run of recorded inline entries this element wraps (by
+  // ancestry, via Node.contains) and resolve domOffset 0 to the start of that
+  // run's text, anything greater to its end. `!map.blocks.has(node)` keeps
+  // this from ever firing for a child BLOCK element addressed by node
+  // identity -- that case is already handled by `node === el` above whenever
+  // findBlock resolves a block element to itself.
+  if (node instanceof HTMLElement && !map.blocks.has(node)) {
+    let firstIdx = -1;
+    let lastIdx = -1;
+    for (let i = 0; i < entry.inlines.length; i++) {
+      if (node.contains(entry.inlines[i]!.node)) {
+        if (firstIdx === -1) firstIdx = i;
+        lastIdx = i;
+      }
+    }
+    if (firstIdx !== -1) {
+      let acc = start;
+      for (let i = 0; i < firstIdx; i++) acc += entry.inlines[i]!.len;
+      if (domOffset > 0) for (let i = firstIdx; i <= lastIdx; i++) acc += entry.inlines[i]!.len;
+      return acc;
+    }
+  }
+
   let acc = start;
   for (const inl of entry.inlines) {
     if (inl.node === node) return acc + domOffset;

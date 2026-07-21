@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import { doc, marker, text, inlineObject, pid } from "@zettel/model";
+import { doc, marker, text, inlineObject, pid, applyOp, addMark } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { render } from "./render.js";
 import { domPointToOffset, offsetToDomPoint } from "./selection.js";
@@ -190,4 +190,100 @@ test("domPointToOffset throws when a caret is addressed against a container bloc
   // domOffset 1 addresses "before the second <li>" -- a real child-index
   // caret, not the container's own (empty) content.
   expect(() => domPointToOffset(d, map, list, 1)).toThrow();
+});
+
+// Fixture: one paragraph, text "plainboldbi" (11 chars, model offsets 1..11
+// after the marker@0), with "bold" (offsets 6-9) marked bold and "bi"
+// (offsets 10-11) marked bold+italic. Renders as three siblings:
+//   "plain" (bare text), <strong>bold</strong>, <strong><em>bi</em></strong>
+const marksDoc = () => {
+  let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "plainboldbi"));
+  d = applyOp(d, addMark(d, 6, 10, "bold", pid("base", 20), true)); // "bold"
+  d = applyOp(d, addMark(d, 10, 12, "bold", pid("base", 21), true)); // "bi"
+  d = applyOp(d, addMark(d, 10, 12, "italic", pid("base", 22), true)); // "bi"
+  return d;
+};
+
+test("selection through inline-mark elements: nested text nodes, boundaries, and element-addressed points all round-trip", () => {
+  const d = marksDoc();
+  const { root, map } = render(d, project(d));
+  const p = root.children[0] as HTMLElement;
+  expect(p.textContent).toBe("plainboldbi");
+  expect(p.childNodes).toHaveLength(3);
+
+  const [plainText, strongBold, strongBI] = Array.from(p.childNodes) as [Node, HTMLElement, HTMLElement];
+  expect(plainText.nodeType).toBe(Node.TEXT_NODE);
+  expect(plainText.textContent).toBe("plain");
+
+  expect(strongBold.tagName).toBe("STRONG");
+  expect(strongBold.textContent).toBe("bold");
+  expect(strongBold.childNodes).toHaveLength(1);
+  const boldText = strongBold.childNodes[0]!;
+  expect(boldText.nodeType).toBe(Node.TEXT_NODE);
+
+  expect(strongBI.tagName).toBe("STRONG");
+  expect(strongBI.childNodes).toHaveLength(1);
+  const em = strongBI.childNodes[0] as HTMLElement;
+  expect(em.tagName).toBe("EM");
+  expect(em.textContent).toBe("bi");
+  expect(em.childNodes).toHaveLength(1);
+  const biText = em.childNodes[0]!;
+  expect(biText.nodeType).toBe(Node.TEXT_NODE);
+
+  // --- Baseline: caret inside a nested text node (already worked pre-task). ---
+  expect(domPointToOffset(d, map, plainText, 0)).toBe(1);
+  expect(domPointToOffset(d, map, plainText, 5)).toBe(6); // end of "plain"
+  expect(domPointToOffset(d, map, boldText, 0)).toBe(6); // start of "bold" -- same offset as end of "plain"
+  expect(domPointToOffset(d, map, boldText, 2)).toBe(8); // "bo|ld"
+  expect(domPointToOffset(d, map, boldText, 4)).toBe(10); // end of "bold"
+  expect(domPointToOffset(d, map, biText, 0)).toBe(10); // start of "bi" -- same offset as end of "bold"
+  expect(domPointToOffset(d, map, biText, 1)).toBe(11); // "b|i"
+  expect(domPointToOffset(d, map, biText, 2)).toBe(12); // end of "bi"
+
+  // Round trip: an interior offset of a nested run resolves back to that same
+  // nested text node.
+  let point = offsetToDomPoint(d, map, 8);
+  expect(point.node).toBe(boldText);
+  expect(point.offset).toBe(2);
+  expect(domPointToOffset(d, map, point.node, point.offset)).toBe(8);
+
+  point = offsetToDomPoint(d, map, 11);
+  expect(point.node).toBe(biText);
+  expect(point.offset).toBe(1);
+  expect(domPointToOffset(d, map, point.node, point.offset)).toBe(11);
+
+  // Boundary offsets (plain<->bold, bold<->bold-italic) are pinned to the end
+  // of the EARLIER run (consistent with the multi-inline pinned-boundary
+  // behavior already tested above).
+  point = offsetToDomPoint(d, map, 6);
+  expect(point.node).toBe(plainText);
+  expect(point.offset).toBe(5);
+
+  point = offsetToDomPoint(d, map, 10);
+  expect(point.node).toBe(boldText);
+  expect(point.offset).toBe(4);
+
+  // --- Addition: a DOM point addressed to an inline-mark ELEMENT, not a text
+  // node (browsers report selection endpoints like (strongEl, 0)/(strongEl, 1)
+  // for a caret landing at the edge of a mark). Must resolve, not throw. ---
+  expect(domPointToOffset(d, map, strongBold, 0)).toBe(6); // start of "bold"
+  expect(domPointToOffset(d, map, strongBold, 1)).toBe(10); // end of "bold" (childNodes.length === 1)
+
+  expect(domPointToOffset(d, map, strongBI, 0)).toBe(10); // start of "bi"
+  expect(domPointToOffset(d, map, strongBI, 1)).toBe(12); // end of "bi" (childNodes.length === 1)
+
+  expect(domPointToOffset(d, map, em, 0)).toBe(10); // start of "bi", addressed via the inner <em>
+  expect(domPointToOffset(d, map, em, 1)).toBe(12); // end of "bi"
+});
+
+test("domPointToOffset still throws for a caret addressed against a container block element's child index, even in a doc with marks elsewhere (inline-mark handling must not swallow the container-block case)", () => {
+  const listDoc = doc(
+    marker(pid("h", 0), "list"),
+    marker(pid("h", 1), "list-item", {}, pid("h", 0)), text(pid("h", 2), "x"),
+    marker(pid("h", 20), "list-item", {}, pid("h", 0)), text(pid("h", 21), "y"),
+  );
+  const { root: listRoot, map: listMap } = render(listDoc, project(listDoc));
+  const ul = listRoot.children[0] as HTMLElement;
+  expect(ul.tagName).toBe("UL");
+  expect(() => domPointToOffset(listDoc, listMap, ul, 1)).toThrow();
 });
