@@ -59,7 +59,18 @@ const host = document.getElementById("editor")!;
 // position always agree). This is demo/host setup, not a view-dom src fix --
 // see task-5-report.md for the full root-cause writeup.
 (host as HTMLElement).style.whiteSpace = "pre-wrap";
-const handle = mount(host as HTMLElement, start);
+// Task 3: a deterministic Ctrl/Cmd+K prompt source for the e2e -- the real
+// window.prompt() never opens a dialog in Playwright's headless Chromium
+// (it would hang the test), so the e2e stages an answer on
+// window.__nextPromptResult before dispatching the gesture; `undefined`
+// (nothing staged) reads back as `null`, matching promptFor's own
+// "null = cancel" contract (see mount.ts's tryLink).
+const handle = mount(host as HTMLElement, start, {
+  promptFor: () => {
+    const v = (window as any).__nextPromptResult;
+    return v === undefined ? null : v;
+  },
+});
 
 (window as any).__editor = handle;
 

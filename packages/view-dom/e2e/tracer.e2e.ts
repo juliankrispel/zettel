@@ -49,6 +49,12 @@ declare global {
     // e2e can read back the mark state a Ctrl/Cmd+B/I gesture writes, without
     // view-dom having a real toolbar/format-query UI yet.
     __attributesAt(offset: number): Record<string, unknown>;
+    // Task 3 (M3.2b): the Ctrl/Cmd+K link gesture's deterministic prompt
+    // source (see ../demo/entry.ts) -- the e2e stages an answer here before
+    // dispatching the gesture instead of a real window.prompt() dialog
+    // (which would hang headless Chromium). undefined (nothing staged) reads
+    // back as a cancel (null), matching promptFor's own contract.
+    __nextPromptResult: string | null | undefined;
   }
 }
 
@@ -360,6 +366,102 @@ test("range selection: a CROSS-BLOCK selection + Backspace merges the two blocks
   const bailed = await page.evaluate(() => window.__editor.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
   await reportValveCounters(page, "cross-block-delete");
+});
+
+// M3.2b Task 3: the link slice's Ctrl/Cmd+K input end to end in a REAL
+// browser -- select a word, Ctrl+K add a link, Ctrl+K remove it, undo the
+// remove (value-exact restore), then a blocked `javascript:` URL renders an
+// inert <a> (no href) rather than letting it through. Every prior link
+// assertion (mount.links.test.ts) fires the keydown synthetically under
+// jsdom; this is the first place the gesture is proven against a real
+// Selection/Range + hit-tested DOM, matching this file's format-toggle test
+// below.
+test("link toggle: Ctrl+K adds a sanitized <a href>, removes it, undo value-exact-restores it, and a javascript: URL renders with no href — DOM/model/caret agree, 0 escapes, real Chromium", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const host = page.locator("#editor");
+  const block1 = host.locator('[data-z="base:0"]');
+
+  // --- select "hello" (model offsets [1,6), block 1's entire content) via
+  // keyboard, exactly as the format-toggle scenario below ---
+  await block1.click();
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("hello");
+  await expect.poll(() => readModelCaret(page)).toBe(1); // start of "hello"
+
+  // --- stage the URL the injected promptFor() will return, then Ctrl+K.
+  // Control+k (not Meta+k) is what drives it in real Chromium here -- same
+  // finding as the format-toggle test's Control+b/i below (mount.ts's
+  // onKeyDown checks `e.metaKey || e.ctrlKey`, so either modifier is
+  // accepted; Control is simply the one exercised across this platform). ---
+  await page.evaluate(() => {
+    window.__nextPromptResult = "https://example.com";
+  });
+  await page.keyboard.press("Control+k");
+
+  // --- DOM: block 1 now renders <a href="https://example.com">hello</a> ---
+  const addedLink = host.locator('a[href="https://example.com"]');
+  await expect.poll(() => addedLink.count()).toBe(1);
+  await expect.poll(() => addedLink.innerText()).toBe("hello");
+  await expect.poll(() => blockTexts(page)).toEqual([{ tag: "p", text: "hello" }, ...TAIL_BLOCKS]); // tag/text unaffected by marks
+
+  // --- model: attributesAt carries the link value across the whole word ---
+  await expect.poll(() => page.evaluate(() => window.__attributesAt(1)["link"])).toBe("https://example.com");
+  await expect.poll(() => page.evaluate(() => window.__attributesAt(5)["link"])).toBe("https://example.com");
+
+  // --- caret/selection: still the whole word, not collapsed (doMark restores
+  // the range, mirroring the format-toggle gesture) ---
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("hello");
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.getRangeAt(0).collapsed)).toBe(false);
+  await expect.poll(() => readModelCaret(page)).toBe(1);
+
+  // --- Ctrl+K again with an empty-string result: REMOVES the link (mount.ts's
+  // tryLink treats url.length === 0 as a remove, not an add of "") ---
+  await page.evaluate(() => {
+    window.__nextPromptResult = "";
+  });
+  await page.keyboard.press("Control+k");
+
+  await expect.poll(() => host.locator("a").count()).toBe(0);
+  await expect.poll(() => page.evaluate(() => window.__attributesAt(1)["link"])).toBe(undefined);
+  await expect.poll(() => blockTexts(page)).toEqual([{ tag: "p", text: "hello" }, ...TAIL_BLOCKS]);
+
+  // --- Ctrl+Z: each link op (add, remove) is its own undo unit (doMark's own
+  // group, same contract as the format-toggle marks) -- this reverts ONLY the
+  // remove, restoring the link's ORIGINAL value, not just re-adding a link ---
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => addedLink.count()).toBe(1);
+  await expect.poll(() => addedLink.innerText()).toBe("hello");
+  await expect.poll(() => page.evaluate(() => window.__attributesAt(1)["link"])).toBe("https://example.com");
+
+  // --- a blocked scheme: re-select "hello" (still linked, but re-selecting
+  // keeps this step deterministic rather than relying on undo's range
+  // restore), stage a javascript: URL, Ctrl+K -- render.ts's safeHref() must
+  // block it: an <a> still renders (so text/selection stay intact) but with
+  // NO href attribute, never letting the unsafe scheme reach the DOM ---
+  await block1.click();
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("hello");
+
+  await page.evaluate(() => {
+    window.__nextPromptResult = "javascript:alert(1)";
+  });
+  await page.keyboard.press("Control+k");
+
+  await expect.poll(() => host.locator("a").count()).toBe(1);
+  const blockedHref = await host.locator("a").getAttribute("href");
+  expect(blockedHref).toBeNull(); // sanitized away -- no href attribute at all
+  await expect.poll(() => host.locator("a").innerText()).toBe("hello"); // text intact
+  await expect.poll(() => blockTexts(page)).toEqual([{ tag: "p", text: "hello" }, ...TAIL_BLOCKS]);
+
+  // --- nothing escaped our preventDefault control across the whole scenario ---
+  const escapes = await page.evaluate(() => window.__editor.escapes());
+  const bailed = await page.evaluate(() => window.__editor.bailed());
+  expect(escapes, `bailed=${bailed}`).toBe(0);
+  await reportValveCounters(page, "link-toggle-add-remove-undo-sanitize");
 });
 
 test("the undo gesture: select a word, type over it, Cmd/Ctrl+Z REVIVES the original word + restores the selection; redo re-applies — real Chromium", async ({
