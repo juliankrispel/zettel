@@ -1,4 +1,4 @@
-import { spliceAt, text, marker, tx, positionCount, addMark, removeMark, attributesAt, type Doc, type Allocator, type Transaction } from "@zettel/model";
+import { spliceAt, text, marker, tx, positionCount, addMark, removeMark, attributesAt, turnInto, indent, type Doc, type Allocator, type Transaction, type PositionId } from "@zettel/model";
 
 // Range-based intent: every intent now carries the model-offset span
 // [lo, hi) that the DOM reported as affected (via getTargetRanges(), mapped
@@ -7,10 +7,28 @@ import { spliceAt, text, marker, tx, positionCount, addMark, removeMark, attribu
 // degenerate case lo === hi; a real selection, a double-click word delete, or
 // a triple-click line delete all show up as hi > lo with no inference needed
 // on the view's part.
+// The split intent is context-aware (Task 2 of the m3.1c-list-input slice):
+// `intentOf` itself has no `doc` to consult, so it always produces the bare
+// `{kind:"split", lo, hi}` shape (see below) -- the caller (mount.ts's
+// onInput, which HAS the doc via blockInfo) augments it with `sibling`/
+// `emptyExit` BEFORE handing it to planEdit, reading the CURRENT block's
+// context at split time. Both fields are optional and mutually exclusive:
+//  - `sibling` set: the current block is a NON-empty list-item -- planEdit
+//    inserts a new marker of `sibling.type` parented under `sibling.parent`
+//    (a same-type sibling; today always {type:"list-item", parent:<the
+//    list's marker id>}, but left general rather than a boolean so a future
+//    nested-list-type could reuse this without changing the shape again).
+//  - `emptyExit` set: the current block is an EMPTY list-item -- planEdit
+//    does NOT insert a marker at all; instead it turns `emptyExit.markerId`
+//    itself into a root paragraph (turnInto + indent), exiting the list.
+//  - neither set: the existing, unchanged behavior -- a plain
+//    `marker(newId, "paragraph")` split (paragraph, heading, or any other
+//    non-list block; also intentOf's own bare-split output before mount.ts
+//    ever inspects it, and every pre-existing input.test.ts split fixture).
 export type Intent =
   | { kind: "replace"; lo: number; hi: number; text: string }
   | { kind: "delete"; lo: number; hi: number }
-  | { kind: "split"; lo: number; hi: number }
+  | { kind: "split"; lo: number; hi: number; sibling?: { type: string; parent: PositionId }; emptyExit?: { markerId: PositionId } }
   | { kind: "mark"; markType: "bold" | "italic" | "link"; action: "add" | "remove"; lo: number; hi: number; value?: string };
 
 // Pure intent -> transaction planner. The view is itself a CRDT agent: every
@@ -47,8 +65,31 @@ export const planEdit = (
       if (del === 0) return null; // nothing selected and no implied range -> no-op
       return { txn: tx(meta, spliceAt(doc, lo, del, undefined, undefined, undefined, lid)), caretAfter: lo };
     }
-    case "split":
-      return { txn: tx(meta, spliceAt(doc, lo, del, [marker(alloc.alloc(1)[0]!, "paragraph")], undefined, undefined, lid)), caretAfter: lo + 1 };
+    case "split": {
+      if (intent.emptyExit) {
+        // Empty list-item -> EXIT the list: the item's OWN marker becomes a
+        // root paragraph (no new marker inserted, nothing spliced) -- caret
+        // stays put at `lo` (the marker's content boundary hasn't moved).
+        // Two mark ops, one tx: still a single undo unit.
+        const { markerId } = intent.emptyExit;
+        return {
+          txn: tx(
+            meta,
+            turnInto(doc, markerId, "paragraph", alloc.alloc(1)[0]!),
+            indent(doc, markerId, "root", alloc.alloc(1)[0]!),
+          ),
+          caretAfter: lo,
+        };
+      }
+      // Non-empty list-item -> a new SAME-TYPE sibling marker (fields, not
+      // marks -- segment.ts reads markerType/parent straight off the run);
+      // any other block (no `sibling`, incl. intentOf's bare split output)
+      // -> the original, unchanged plain-paragraph split.
+      const newMarker = intent.sibling
+        ? marker(alloc.alloc(1)[0]!, intent.sibling.type, {}, intent.sibling.parent)
+        : marker(alloc.alloc(1)[0]!, "paragraph");
+      return { txn: tx(meta, spliceAt(doc, lo, del, [newMarker], undefined, undefined, lid)), caretAfter: lo + 1 };
+    }
     case "mark": {
       if (del === 0) return null; // collapsed selection -> no-op, caller bails
       const id = alloc.alloc(1)[0]!;

@@ -55,13 +55,14 @@ const handle = mount(host as HTMLElement, start);
 const bBold = document.getElementById("tb-bold")!;
 const bItalic = document.getElementById("tb-italic")!;
 const bLink = document.getElementById("tb-link")!;
+const bList = document.getElementById("tb-list")!;
 
 // Focus/selection preservation: preventDefault on mousedown so clicking a
 // toolbar button does NOT blur the contenteditable / collapse the selection
 // before the command runs (a plain click would otherwise fire mousedown ->
 // browser moves focus/caret toward the button -> click handler sees a
 // collapsed or wrong selection).
-for (const b of [bBold, bItalic, bLink]) b.addEventListener("mousedown", (e) => e.preventDefault());
+for (const b of [bBold, bItalic, bLink, bList]) b.addEventListener("mousedown", (e) => e.preventDefault());
 
 bBold.addEventListener("click", () => handle.toggleMark("bold"));
 bItalic.addEventListener("click", () => handle.toggleMark("italic"));
@@ -70,6 +71,7 @@ bLink.addEventListener("click", () => {
   const url = window.prompt("Link URL:", active.link ?? "");
   if (url !== null) handle.link(url); // "" removes; null (cancel) is a no-op
 });
+bList.addEventListener("click", () => handle.toggleList());
 
 const refresh = (): void => {
   const m = handle.activeMarks();
@@ -79,6 +81,8 @@ const refresh = (): void => {
   bItalic.setAttribute("aria-pressed", String(m.italic === true));
   bLink.classList.toggle("active", typeof m.link === "string");
   bLink.setAttribute("aria-pressed", String(typeof m.link === "string"));
+  bList.classList.toggle("active", m.blockType === "list-item");
+  bList.setAttribute("aria-pressed", String(m.blockType === "list-item"));
 };
 
 handle.subscribe(refresh); // doc changes
