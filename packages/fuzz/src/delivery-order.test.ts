@@ -1,6 +1,6 @@
 import { test, expect } from "vitest";
 import fc from "fast-check";
-import { doc, text, pid, tx, spliceAt, materialize, apply, emptyHistory, commit, undo, type Transaction } from "@zettel/model";
+import { doc, text, pid, tx, spliceAt, materialize, apply, emptyHistory, commit, undo, createAllocator, type Transaction } from "@zettel/model";
 import {
   arbBaseDoc, arbConcurrentPair, arbMarkerBase, arbMarkerPair, arbMultiAgentBase, arbCrossPair,
   arbCoincidentInsertTriple, arbUndoTriple, arbSameAgentDeleteReviveDelete, arbCrossAgentReviveThenDelete,
@@ -98,7 +98,8 @@ test("regression: undo's revive-in-place no longer duplicates a third party's an
   const t1 = tx({ origin: "a", agent: "a" }, spliceAt(base, 2, 3, undefined, undefined, undefined, pid("a", 900))); // delete "vea"
   const afterLocal = apply(base, t1);
   const h = commit(emptyHistory("a"), t1, base);
-  const { history: h2 } = undo(h, afterLocal);
+  const alloc = createAllocator("a", 1_000_000);
+  const { history: h2 } = undo(h, afterLocal, alloc);
   const undoTx: Transaction = h2.log[h2.log.length - 1]!.tx; // the real undo tx (revives base:2..4 in place, same ids)
   const t3 = tx({ origin: "b", agent: "b" }, spliceAt(base, 5, 0, [text(pid("b", 0), "R")]));
 
@@ -129,7 +130,8 @@ test("regression: revive-family cross-agent race is order-free even in the adver
   const t1 = tx({ origin: "z", agent: "z" }, spliceAt(base, 0, 1, undefined, undefined, undefined, pid("z", 900))); // agent "z" deletes p
   const afterT1 = apply(base, t1);
   const h = commit(emptyHistory("z"), t1, base);
-  const { history: h2 } = undo(h, afterT1);
+  const alloc = createAllocator("z", 1_000_000);
+  const { history: h2 } = undo(h, afterT1, alloc);
   const t2: Transaction = h2.log[h2.log.length - 1]!.tx; // agent "z" undoes -> revives p (real engine, same ids)
   const afterT2 = apply(afterT1, t2);
   // Agent "a" (sorts BEFORE "z") deletes p, causally LATER than the revive (built off afterT2).

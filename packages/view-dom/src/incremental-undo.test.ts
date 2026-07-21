@@ -74,7 +74,8 @@ test("Step 1 -- undo of a one-block edit touches <= 1: the counter-op/revive flo
 
   // Now undo the edit through the SAME history/undo machinery history.test.ts exercises
   // (commit -> apply -> undo), then drive it through project + reconcile.
-  const { doc: doc3, history: h2 } = undo(h, doc2);
+  const undoAlloc = createAllocator("user", 1_000_000);
+  const { doc: doc3, history: h2 } = undo(h, doc2, undoAlloc);
   void h2;
 
   const tree3 = p.project(doc3);
@@ -136,7 +137,8 @@ test("Step 2 -- caret in a clean block survives an edit-then-undo in a DIFFERENT
   expect(gen2.touched).toBe(1);
   expect(root.children[CARET_BLOCK]).toBe(caretEl); // untouched by the edit itself
 
-  const { doc: doc3, history: h2 } = undo(h, doc2);
+  const undoAlloc = createAllocator("user", 1_000_000);
+  const { doc: doc3, history: h2 } = undo(h, doc2, undoAlloc);
   void h2;
   const tree3 = p.project(doc3);
   const gen3 = reconcile(root, tree3, gen2.nodeMap);

@@ -1,7 +1,7 @@
 import { test, expect } from "vitest";
 import fc from "fast-check";
 import { arbBaseDoc, arbEditFor } from "./arbitraries.js"; // arbEditFor exported in Step 2
-import { emptyHistory, commit, undo, redo, apply, materialize, runLength, tx, spliceAt, text, pid, type Doc, type Run } from "@zettel/model";
+import { emptyHistory, commit, undo, redo, apply, materialize, runLength, tx, spliceAt, text, pid, createAllocator, type Doc, type Run } from "@zettel/model";
 import { project } from "@zettel/projection";
 
 // Live offset of the first "pristine" position — a live atom whose run carries no
@@ -40,6 +40,7 @@ test("undo/redo differential: round-trips restore, projection always well-formed
     fc.array(fc.boolean(), { minLength: 25, maxLength: 25 }),
     (base, steps, editIsDelete) => {
       let d: Doc = base, h = emptyHistory("me");
+      const alloc = createAllocator("me", 1_000_000);
       let localCounter = 0, remoteCounter = 0, editIndex = 0;
       for (const step of steps) {
         if (step === "E") {
@@ -51,11 +52,11 @@ test("undo/redo differential: round-trips restore, projection always well-formed
             : tx({ origin: "me", agent: "me" }, spliceAt(d, 0, 0, [text(pid("me", localCounter++), "x")]));
           d = apply(d, t); h = commit(h, t, before);
           const postE = JSON.stringify(project(d)); // tree AFTER the edit (delete or insert)
-          const preU = JSON.stringify(project(before)); ({ doc: d, history: h } = undo(h, d)); expect(JSON.stringify(project(d))).toBe(preU); // immediate round-trip
-          ({ doc: d, history: h } = redo(h, d)); expect(JSON.stringify(project(d))).toBe(postE); // redo restores the post-edit tree (pins redo-of-delete)
+          const preU = JSON.stringify(project(before)); ({ doc: d, history: h } = undo(h, d, alloc)); expect(JSON.stringify(project(d))).toBe(preU); // immediate round-trip
+          ({ doc: d, history: h } = redo(h, d, alloc)); expect(JSON.stringify(project(d))).toBe(postE); // redo restores the post-edit tree (pins redo-of-delete)
         }
-        else if (step === "U") ({ doc: d, history: h } = undo(h, d));
-        else if (step === "R") ({ doc: d, history: h } = redo(h, d));
+        else if (step === "U") ({ doc: d, history: h } = undo(h, d, alloc));
+        else if (step === "R") ({ doc: d, history: h } = redo(h, d, alloc));
         else { d = apply(d, tx({ origin: "peer", agent: "peer" }, spliceAt(d, 0, 0, [text(pid("peer", remoteCounter++), "R")]))); }
         expect(() => project(d)).not.toThrow(); // totality after every step
       }

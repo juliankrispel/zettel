@@ -225,7 +225,7 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts?: { agent?: str
 
   const doUndo = (): void => {
     const before = history;
-    const result = undo(history, doc);
+    const result = undo(history, doc, alloc);
     if (result.history === before) return; // nothing to undo -- exact no-op (undo() hands back the SAME history ref)
     doc = result.doc;
     history = result.history;
@@ -240,7 +240,7 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts?: { agent?: str
 
   const doRedo = (): void => {
     const before = history;
-    const result = redo(history, doc);
+    const result = redo(history, doc, alloc);
     if (result.history === before) return; // nothing to redo
     doc = result.doc;
     history = result.history;

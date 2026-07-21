@@ -1,5 +1,4 @@
-import type { AgentId } from "./ids.js";
-import { createAllocator } from "./ids.js";
+import type { AgentId, Allocator } from "./ids.js";
 import type { Doc } from "./doc.js";
 import { apply, invert, compose, type Transaction } from "./transaction.js";
 import { rebase } from "./rebase.js";
@@ -21,12 +20,11 @@ export interface HistoryEntry {
 export interface History {
   readonly log: readonly HistoryEntry[];       // local edits + committed undos/redos, oldest→newest (append-only)
   readonly agent: AgentId;
-  readonly nextCounter: number;                 // monotonic id source for undo counter-ops (pure)
   readonly maxDepth: number;
   readonly nextUnit: number;                    // monotonic id source for synthetic unitIds (pure)
 }
-export const emptyHistory = (agent: AgentId, opts?: { maxDepth?: number; counterStart?: number }): History =>
-  Object.freeze({ log: [], agent, nextCounter: opts?.counterStart ?? 1_000_000, maxDepth: opts?.maxDepth ?? 100, nextUnit: 0 });
+export const emptyHistory = (agent: AgentId, opts?: { maxDepth?: number }): History =>
+  Object.freeze({ log: [], agent, maxDepth: opts?.maxDepth ?? 100, nextUnit: 0 });
 
 // Drop oldest entries past maxDepth, releasing their `base` snapshots for GC. Never
 // touches the head (where redo eligibility lives), never reorders.
@@ -102,7 +100,8 @@ const reconcileOverLive = (h: History, unitEntries: readonly HistoryEntry[], U: 
   return afterLive.reduce((acc, e) => rebase(acc, e.tx), U);
 };
 
-export const undo = (h: History, doc: Doc): { doc: Doc; history: History } => {
+export const undo = (h: History, doc: Doc, alloc: Allocator): { doc: Doc; history: History } => {
+  if (alloc.agent !== h.agent) throw new Error("undo: allocator agent must match history agent");
   // Walk the log-derived frontier: the most-recent LIVE edit unit (NOT the tail), so a second
   // consecutive undo reaches the edit BELOW the just-undone one instead of toggling it back.
   const unit = topUnitToUndo(h.log);
@@ -110,17 +109,11 @@ export const undo = (h: History, doc: Doc): { doc: Doc; history: History } => {
   if (unit.some((e) => !e.invertible)) return { doc, history: h }; // barrier: uncrossable no-op
 
   // Group undo: U = compose(inv(tN, baseN), …, inv(t1, base1)) — reverse order, each vs its OWN base.
-  const alloc = createAllocator(h.agent, h.nextCounter);
   const invs = [...unit].reverse().map((e) => {
     const r = invert(e.tx, e.base, alloc); // r.barrier already excluded above
     return (r as { barrier: false; tx: Transaction }).tx;
   });
   let U = invs.reduce((acc, x) => (acc ? compose(acc, x) : x));
-
-  // Allocator ids consumed by invert: one per emitted mark-change op AND one per inverted-insert
-  // splice (its LWW livenessId). Counted on the composed inverse BEFORE reconcile — reconcile's
-  // rebase mints no ids from `alloc`, and may drop ops, so counting post-rebase could undercount.
-  const usedIds = U.ops.filter((o) => o.op === "mark" || (o.op === "splice" && o.livenessId !== undefined)).length;
 
   // RECONCILE over the currently-LIVE edits strictly after the unit (multi-level outcome-2).
   U = reconcileOverLive(h, unit, U);
@@ -133,21 +126,20 @@ export const undo = (h: History, doc: Doc): { doc: Doc; history: History } => {
   const undoEntry: HistoryEntry = Object.freeze({ tx: U, base: preUndoDoc, undoGroup: undefined, kind: "undo" as const, invertible: true, unitId: `unit-${h.nextUnit}`, targetUnit: unit[0]!.unitId });
   return {
     doc: doc2,
-    history: Object.freeze({ ...h, log: [...h.log, undoEntry], nextCounter: h.nextCounter + usedIds, nextUnit: h.nextUnit + 1 }),
+    history: Object.freeze({ ...h, log: [...h.log, undoEntry], nextUnit: h.nextUnit + 1 }),
   };
 };
 
-export const redo = (h: History, doc: Doc): { doc: Doc; history: History } => {
+export const redo = (h: History, doc: Doc, alloc: Allocator): { doc: Doc; history: History } => {
+  if (alloc.agent !== h.agent) throw new Error("redo: allocator agent must match history agent");
   // Log-derived redo frontier: the most-recently-undone-not-redone unit + its undo entry.
   const top = topUnitToRedo(h.log);
   if (!top) return { doc, history: h }; // nothing undone, or a fresh edit cleared redo
   const { unit, undoEntry } = top;
   if (undoEntry.targetUnit === undefined) return { doc, history: h }; // defensive; topUnitToRedo guarantees it
-  const alloc = createAllocator(h.agent, h.nextCounter);
   const r = invert(undoEntry.tx, undoEntry.base, alloc); // invert the undo one level up = re-apply the edit
   if (r.barrier) return { doc, history: h }; // undo entries are always invertible; defensive
   let R = r.tx;
-  const usedIds = R.ops.filter((o) => o.op === "mark" || (o.op === "splice" && o.livenessId !== undefined)).length;
   // RECONCILE the re-applied edit over the currently-LIVE edits strictly after the unit — the
   // symmetric counterpart to undo's reconcile.
   R = reconcileOverLive(h, unit, R);
@@ -156,7 +148,7 @@ export const redo = (h: History, doc: Doc): { doc: Doc; history: History } => {
   const redoEntry: HistoryEntry = Object.freeze({ tx: R, base: doc, undoGroup: undefined, kind: "redo" as const, invertible: true, unitId: `unit-${h.nextUnit}`, targetUnit: undoEntry.targetUnit });
   return {
     doc: doc2,
-    history: Object.freeze({ ...h, log: [...h.log, redoEntry], nextCounter: h.nextCounter + usedIds, nextUnit: h.nextUnit + 1 }),
+    history: Object.freeze({ ...h, log: [...h.log, redoEntry], nextUnit: h.nextUnit + 1 }),
   };
 };
 
