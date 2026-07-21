@@ -141,6 +141,52 @@ test("coalescing: a range op (non-collapsed replace) does not continue a prior b
   expect(materialize(handle.getDoc())).toBe(" xZ");
 });
 
+// Fixed-review bug: the burst continue-check used `lo === lastCaretAfter` for
+// BOTH the pure-insert case and the collapsed-backward-delete case. That's
+// correct for an insert (the insert starts AT the last caret), but wrong for
+// a backward delete -- a collapsed Backspace's target range is
+// [caret-1, caret), so its `lo` is caret-1, never equal to `lastCaretAfter`
+// (the resting caret itself). The right comparison for a backward delete is
+// `hi === lastCaretAfter`: the delete ENDS at the last caret position, and
+// after it the caret sits at `lo` -- exactly the next backspace's `hi`. Using
+// a pre-existing "abc" (not freshly typed) keeps this test isolated from the
+// insert burst: `lastGroup` starts null, so the FIRST backspace can never
+// "continue" anything regardless of the bug -- only the 2nd and 3rd
+// backspaces exercise the caret-adjacency check this fix changes.
+test("coalescing: 3 consecutive backspaces (deleteContentBackward) collapse into ONE undo unit -- one undo() restores all 3 chars", () => {
+  handle = mount(root, doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abc")));
+  fireBeforeInput(3, "deleteContentBackward"); // caret 3 -> 2, deletes 'c' (fresh group -- no prior burst)
+  fireBeforeInput(2, "deleteContentBackward"); // caret 2 -> 1, deletes 'b' (should continue: hi === lastCaretAfter)
+  fireBeforeInput(1, "deleteContentBackward"); // caret 1 -> 0, deletes 'a' (should continue)
+  expect(materialize(handle.getDoc())).toBe(" ");
+
+  handle.undo();
+  expect(materialize(handle.getDoc())).toBe(" abc"); // all three popped as ONE unit
+});
+
+// Control assertion: a caret move between backspaces must still BREAK the
+// burst -- proves the fix's `hi === lastCaretAfter` check is a genuine
+// adjacency test, not something that accidentally coalesces unrelated
+// deletes.
+test("coalescing: a caret move between backspaces breaks the group into TWO distinct undo units", () => {
+  handle = mount(root, doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abcde")));
+  fireBeforeInput(5, "deleteContentBackward"); // caret 5 -> 4, deletes 'e' (fresh group)
+  fireBeforeInput(4, "deleteContentBackward"); // caret 4 -> 3, deletes 'd' (continues: hi === lastCaretAfter)
+  expect(materialize(handle.getDoc())).toBe(" abc");
+
+  // A caret move: dispatched at offset 1, not offset 3 (lastCaretAfter) --
+  // this edit's hi (1) does not equal lastCaretAfter (3), which must break
+  // the burst into a separate unit.
+  fireBeforeInput(1, "deleteContentBackward"); // deletes 'a' -> "bc"
+  expect(materialize(handle.getDoc())).toBe(" bc");
+
+  // ONE undo pops only the most-recent unit (the lone 'a' delete) -- proof
+  // the caret move genuinely started a SEPARATE unit from the "e"/"d" burst,
+  // not that everything merged into one.
+  handle.undo();
+  expect(materialize(handle.getDoc())).toBe(" abc");
+});
+
 // ---------------------------------------------------------------------------
 // Exactly-once undo/redo routing (pin 4)
 // ---------------------------------------------------------------------------

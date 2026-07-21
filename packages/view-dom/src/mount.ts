@@ -370,17 +370,27 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts?: { agent?: str
     // Coalescing burst policy (§C.1): CONTINUE the current undo group iff
     // this edit is a pure insert (a "replace" that deletes nothing) or a
     // collapsed backward delete, in the SAME block, with the caret picking
-    // up exactly where the last edit in this burst left it (lo ===
-    // lastCaretAfter -- a caret move, even to a spot that happens to look
-    // adjacent, breaks the burst since it wouldn't satisfy this equality
-    // unless it truly is the last caret). A range op (hi>lo replace/delete),
-    // a split, a different block, or no prior burst at all all fall through
-    // to starting a fresh group.
+    // up exactly where the last edit in this burst left it. The
+    // caret-adjacency check differs by kind, since an insert and a backward
+    // delete relate to `lastCaretAfter` in opposite ways:
+    //  - pure insert: the insert STARTS at the last caret, so lo ===
+    //    lastCaretAfter.
+    //  - collapsed backward delete: its target range is [caret-1, caret) --
+    //    it ENDS at the last caret, so hi === lastCaretAfter (after it, the
+    //    caret rests at lo, which is exactly the NEXT backspace's hi). Using
+    //    lo === lastCaretAfter here (the insert check) can never hold for a
+    //    backward delete, since its lo is always caret-1, never caret --
+    //    that was the bug: consecutive backspaces never coalesced.
+    // A caret move, even to a spot that happens to look adjacent, breaks the
+    // burst since it wouldn't satisfy the relevant equality unless it truly
+    // is the last caret. A range op (hi>lo replace/delete), a split, a
+    // different block, or no prior burst at all all fall through to
+    // starting a fresh group.
     const curBlock = blockKeyOf(range.startContainer);
     const isPureInsert = intent.kind === "replace" && hi === lo;
     const isCollapsedBackDelete = intent.kind === "delete" && e.inputType === "deleteContentBackward" && hi - lo <= 1;
-    const continues =
-      lastGroup !== null && curBlock !== null && curBlock === lastBlock && lo === lastCaretAfter && (isPureInsert || isCollapsedBackDelete);
+    const caretAdjacent = isPureInsert ? lo === lastCaretAfter : isCollapsedBackDelete ? hi === lastCaretAfter : false;
+    const continues = lastGroup !== null && curBlock !== null && curBlock === lastBlock && caretAdjacent;
     const group = continues ? lastGroup! : `group-${groupSeq++}`;
     const selBefore: Sel = { lo, hi }; // the DOM-reported span THIS edit affects, pre-edit -- exactly what undo must restore
 
