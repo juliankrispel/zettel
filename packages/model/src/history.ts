@@ -36,6 +36,10 @@ const evict = (log: HistoryEntry[], maxDepth: number): HistoryEntry[] =>
 export const commit = (h: History, t: Transaction, base: Doc): History => {
   const inv = invert(t, base); // barrier probe only; ids not needed here
   const synthesized = t.meta.undoGroup === undefined;
+  // INVARIANT: `unitId` must be unique per edit UNIT. `netUndone`/`topUnitToUndo`/`topUnitToRedo`
+  // key liveness on it, so a caller must NOT reuse one `undoGroup` string across two NON-contiguous
+  // bursts — that would conflate their liveness (undoing one would read as both undone). The view
+  // mints `group-${seq++}` monotonically, so it holds; synthetic singletons use the monotonic `unit-${n}`.
   const unitId = t.meta.undoGroup ?? `unit-${h.nextUnit}`; // grouped edits share the undoGroup as unitId
   const entry: HistoryEntry = Object.freeze({ tx: t, base, undoGroup: t.meta.undoGroup, kind: "edit" as const, invertible: !inv.barrier, unitId });
   const log = evict([...h.log, entry], h.maxDepth); // tail-only eviction (Step 6)
