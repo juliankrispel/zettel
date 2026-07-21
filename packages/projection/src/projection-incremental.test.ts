@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { pid, text, marker, doc, apply, tx, spliceAt, turnInto, indent, sumTree, emptyHistory, commit, undo, type Doc, type Run, type PositionId } from "@zettel/model";
+import { pid, text, marker, doc, apply, tx, spliceAt, turnInto, indent, sumTree, emptyHistory, commit, undo, createAllocator, type Doc, type Run, type PositionId } from "@zettel/model";
 import { project } from "./project.js";
 import { projector } from "./projector.js";
 import type { BlockNode, ProjTree } from "./tree.js";
@@ -599,6 +599,7 @@ test("route-C ∩ undo: turnInto then undo — fast path BOTH directions, blockT
   // paragraph → heading on T, via a real History (agent "a") so the undo below
   // produces the engine's actual counter-op, not a hand-rolled inverse.
   let h = emptyHistory("a");
+  const alloc = createAllocator("a", 1_000_000);
   const beforeTurn = d;
   const turnTx = tx(meta, turnInto(d, T, "heading", pid("a", 0)));
   d = apply(d, turnTx);
@@ -618,7 +619,7 @@ test("route-C ∩ undo: turnInto then undo — fast path BOTH directions, blockT
   // "heading" override, letting attrs fall back to T's own declared markerType
   // ("paragraph"). Structurally identical in shape to turnInto's own mark op (same
   // marker id, single position), so it must take the SAME fast path.
-  ({ doc: d, history: h } = undo(h, d));
+  ({ doc: d, history: h } = undo(h, d, alloc));
   const tree2 = p.project(d);
   eq(tree2, project(d)); // bit-identical to pure, again
   expect(p.forestVisits()).toBeGreaterThan(0);

@@ -2,7 +2,7 @@ import { test, expect } from "vitest";
 import fc from "fast-check";
 import {
   emptyHistory, commit, undo, redo, apply, materialize, positionCount, tx, spliceAt, text, pid,
-  addRow, type Doc,
+  addRow, createAllocator, addMark, removeMark, attributesAt, type Doc,
 } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { arbBaseDoc } from "./arbitraries.js";
@@ -19,8 +19,27 @@ import { stableStringify } from "./properties.js";
 
 // A total content+structure fingerprint: materialize (fast, catches most divergence) plus the
 // full corrected projected tree (stableStringify sorts object keys — see properties.ts — so
-// merge-order artifacts never produce a spurious mismatch).
-const snap = (d: Doc): string => `${materialize(d)}\u0000${stableStringify(project(d))}`;
+// merge-order artifacts never produce a spurious mismatch) PLUS a per-offset attributesAt fold.
+//
+// The attributesAt fold is REQUIRED, not belt-and-suspenders: project(d)'s tree does NOT fully
+// reflect per-offset marks in every case. For live TEXT offsets, segment.ts stamps the exact
+// attributesAt(doc, offset) result onto each TextNode's `attrs`
+// (packages/projection/src/segment.ts:54) — so text-offset marks ARE fully covered by
+// stableStringify(project(d)) alone. But for a MARKER-run offset, segment.ts's marker branch
+// reads only `blockType` and `parent` off attributesAt and discards everything else
+// (packages/projection/src/segment.ts:30-36; the emitted `block` node carries no generic attrs
+// field at all) — so e.g. a `bold` mark applied over a marker's own offset changes
+// attributesAt(d, o) but is INVISIBLE to project(d). This is not hypothetical: it was caught
+// empirically by this very property (fast-check counterexample: a marker-only base doc with a
+// single mark unit — addMark(d, 0, 1, "bold", id, true) — committed a real, LWW-winning markOp
+// that changed attributesAt(d, 0).bold from undefined to true, yet left project(d) and
+// materialize(d) both unchanged, so the old text-only snap saw two consecutive walkStates as
+// equal and failed the strict-monotonicity assertion below). The fold closes that gap.
+const snap = (d: Doc): string => {
+  const attrs: string[] = [];
+  for (let o = 0; o < positionCount(d); o++) attrs.push(stableStringify(attributesAt(d, o)));
+  return `${materialize(d)}\u0000${stableStringify(project(d))}\u0000${attrs.join("|")}`;
+};
 
 const LOWER = "abcdefghijklmnopqrstuvwxyz".split("");
 const arbChar = fc.constantFrom(...LOWER);
@@ -32,12 +51,40 @@ const arbChar = fc.constantFrom(...LOWER);
 // per-entry at EXECUTION time against the real, live doc (never pre-resolved), so every
 // generated transaction is valid regardless of how earlier steps in the same run shaped the
 // doc.
-const arbUnitSpec = fc.record({
+const arbInsertUnitSpec = fc.record({
+  kind: fc.constant("insert" as const),
   burst: fc.integer({ min: 1, max: 3 }),
   namedSingleton: fc.boolean(),
   atEnd: fc.array(fc.boolean(), { minLength: 3, maxLength: 3 }),
   chars: fc.array(arbChar, { minLength: 3, maxLength: 3 }),
 });
+
+// A mark unit (addMark/removeMark of bold/italic over a range of the CURRENT live doc). This
+// is the coverage gap the mark id-race bug exploited: the walk used to be splice-only. `rawLo`
+// / `rawHi` are unclamped and resolved (clamped to positionCount(d), then min/max'd into
+// [lo,hi)) at EXECUTION time — never pre-resolved — matching how `atEnd`/`chars` are consumed
+// above. If the resolved range is empty (hi<=lo) the unit is a no-op and does not count toward
+// k (see the execution loop below); this can never break the walk's assertions because k is
+// computed from the number of units that ACTUALLY committed, not from plan.units.length.
+//
+// The mark op itself toggles by the CURRENT resolved attrs over the range (add if any offset
+// in range lacks the mark, remove if the whole range already has it) — exactly the "toggle by
+// current state" shape used against this same LWW register in
+// packages/model/src/history.idclock.test.ts's property test. This is REQUIRED, not
+// stylistic: marks are LWW-by-id (packages/model/src/marks.ts's attributesAt), so a fresh,
+// higher-id add over a range that is ALREADY fully added would be a real committed op with ZERO
+// visible effect — which would break the walk's strict-monotonicity assertion (every undo call
+// must actually change the doc). Toggling-by-current-state guarantees every committed mark unit
+// is a real, visible change.
+const arbMarkUnitSpec = fc.record({
+  kind: fc.constant("mark" as const),
+  namedSingleton: fc.boolean(),
+  markType: fc.constantFrom("bold", "italic"),
+  rawLo: fc.nat({ max: 30 }),
+  rawHi: fc.nat({ max: 30 }),
+});
+
+const arbUnitSpec = fc.oneof(arbInsertUnitSpec, arbMarkUnitSpec);
 
 const arbPlan = fc.record({
   base: arbBaseDoc,
@@ -50,7 +97,18 @@ test("undo^k reverts exactly the last k local units (composed inverse, not a tog
   fc.assert(fc.property(arbPlan, (plan) => {
     let d: Doc = plan.base;
     let h = emptyHistory("me");
-    let idc = 0;
+    // ONE shared allocator for every id this scenario mints: content inserts, mark ops, AND
+    // undo/redo (below) — mirroring the real view (one monotonic allocator for content +
+    // marks + undo/redo). A LOW seed (not the old 1_000_000) matches production usage. NOTE:
+    // this property's mark units are all applied in the FORWARD phase (before any undo) — it
+    // exercises mark-unit undo/redo convergence as part of the walk corpus, but it does NOT
+    // by itself exercise the after-undo id-race (a fresh mark edit minted AFTER an undo, whose
+    // id must out-rank the undo's own LWW correction). That is covered by the dedicated
+    // "fresh mark toggle right after undo" property further down this file, and by
+    // packages/model/src/history.idclock.test.ts and
+    // packages/fuzz/src/splice-liveness-idclock.test.ts.
+    const alloc = createAllocator("me", 1);
+    let unitIdx = 0; // per-spec index, used only to build unique undoGroup labels (not an id)
 
     // localSnapshots[i] = the REAL doc state after the first i local units were committed
     // (i=0 is the doc before any unit — property 1's oracle). Pure local walk: no remote
@@ -58,19 +116,41 @@ test("undo^k reverts exactly the last k local units (composed inverse, not a tog
     // the design rationale in this file's next test for why the two are kept separate).
     const localSnapshots: Doc[] = [d];
     for (const spec of plan.units) {
-      const group = spec.burst > 1 ? `grp-${idc}` : spec.namedSingleton ? `single-${idc}` : undefined;
-      for (let e = 0; e < spec.burst; e++) {
+      const uid = unitIdx++;
+      if (spec.kind === "mark") {
+        const n = positionCount(d);
+        const a = Math.min(spec.rawLo, n), b = Math.min(spec.rawHi, n);
+        const lo = Math.min(a, b), hi = Math.max(a, b);
+        if (hi <= lo) continue; // empty range: no-op, does not count as a unit (see k below)
+        let full = true;
+        for (let o = lo; o < hi; o++) if (attributesAt(d, o)[spec.markType] !== true) { full = false; break; }
+        const id = alloc.alloc(1)[0]!;
+        const change = full ? removeMark(d, lo, hi, spec.markType, id) : addMark(d, lo, hi, spec.markType, id, true);
+        const meta = spec.namedSingleton ? { origin: "me", agent: "me", undoGroup: `single-${uid}` } : { origin: "me", agent: "me" };
         const before = d;
-        const off = spec.atEnd[e % spec.atEnd.length]! ? positionCount(d) : 0;
-        const ch = spec.chars[e % spec.chars.length]!;
-        const meta = group !== undefined ? { origin: "me", agent: "me", undoGroup: group } : { origin: "me", agent: "me" };
-        const t = tx(meta, spliceAt(d, off, 0, [text(pid("me", idc++), ch)]));
+        const t = tx(meta, change);
         d = apply(d, t);
         h = commit(h, t, before);
+        localSnapshots.push(d);
+      } else {
+        const group = spec.burst > 1 ? `grp-${uid}` : spec.namedSingleton ? `single-${uid}` : undefined;
+        for (let e = 0; e < spec.burst; e++) {
+          const before = d;
+          const off = spec.atEnd[e % spec.atEnd.length]! ? positionCount(d) : 0;
+          const ch = spec.chars[e % spec.chars.length]!;
+          const meta = group !== undefined ? { origin: "me", agent: "me", undoGroup: group } : { origin: "me", agent: "me" };
+          const t = tx(meta, spliceAt(d, off, 0, [text(alloc.alloc(1)[0]!, ch)]));
+          d = apply(d, t);
+          h = commit(h, t, before);
+        }
+        localSnapshots.push(d);
       }
-      localSnapshots.push(d);
     }
-    const k = plan.units.length;
+    // k = the number of units that ACTUALLY committed (not plan.units.length): a skipped
+    // empty-range mark unit contributes neither a localSnapshots entry nor a history log
+    // entry, so it must not be counted, or the undo^k / redo^j / monotonicity assertions below
+    // would desync from the real (shorter) history.
+    const k = localSnapshots.length - 1;
 
     // ── undo^k ≡ composed inverse of last k units (property 1), generalized to EVERY
     // intermediate step (property 3, monotonic progress): walkStates[i] (after i undo()
@@ -78,7 +158,7 @@ test("undo^k reverts exactly the last k local units (composed inverse, not a tog
     // endpoints. A toggle engine fails this at i=2 already (see the report's non-vacuity RED).
     const walkStates: Doc[] = [d];
     for (let i = 0; i < k; i++) {
-      ({ doc: d, history: h } = undo(h, d));
+      ({ doc: d, history: h } = undo(h, d, alloc));
       walkStates.push(d);
     }
     for (let i = 0; i <= k; i++) expect(snap(walkStates[i]!)).toBe(snap(localSnapshots[k - i]!));
@@ -92,7 +172,7 @@ test("undo^k reverts exactly the last k local units (composed inverse, not a tog
     // never wrap back around to redoing anything — the toggle bug).
     for (let extra = 0; extra < 3; extra++) {
       const stateBefore = d, hBefore = h;
-      expect(() => { ({ doc: d, history: h } = undo(h, d)); }).not.toThrow();
+      expect(() => { ({ doc: d, history: h } = undo(h, d, alloc)); }).not.toThrow();
       expect(snap(d)).toBe(snap(stateBefore));
       expect(h).toBe(hBefore);
     }
@@ -106,7 +186,7 @@ test("undo^k reverts exactly the last k local units (composed inverse, not a tog
     let rd = walkStates[k]!, rh = h; // fully-undone state (k undos already applied above)
     const redoStates: Doc[] = [rd];
     for (let j = 0; j < k; j++) {
-      ({ doc: rd, history: rh } = redo(rh, rd));
+      ({ doc: rd, history: rh } = redo(rh, rd, alloc));
       redoStates.push(rd);
     }
     for (let j = 0; j <= k; j++) expect(snap(redoStates[j]!)).toBe(snap(walkStates[k - j]!));
@@ -115,11 +195,105 @@ test("undo^k reverts exactly the last k local units (composed inverse, not a tog
     // Redo frontier empty: further redo calls are deterministic, idempotent no-ops.
     for (let extra = 0; extra < 3; extra++) {
       const stateBefore = rd, hBefore = rh;
-      expect(() => { ({ doc: rd, history: rh } = redo(rh, rd)); }).not.toThrow();
+      expect(() => { ({ doc: rd, history: rh } = redo(rh, rd, alloc)); }).not.toThrow();
       expect(snap(rd)).toBe(snap(stateBefore));
       expect(rh).toBe(hBefore);
     }
   }), { numRuns: 5000 });
+});
+
+// ── Property 1b: fresh mark toggle right after undo out-ranks the undo's correction ────────
+// The property above never applies a mark unit AFTER an undo — every mark unit in that walk is
+// forward (pre-undo) content. This property closes that gap directly: commit a mix of insert
+// and mark units, undo j (>=1) of them, then apply a FRESH mark toggle against the resulting
+// live doc, using a NEW id minted from the SAME shared low-seed allocator undo/redo mint their
+// corrections from. Pre-Task-1 (undo/redo minting corrections from a separate ~1e6 counter
+// instead of the caller's shared allocator), the undo's correction id would out-rank this
+// fresh, low-numbered toggle id and the toggle would be silently swallowed by the marks LWW
+// register (packages/model/src/marks.ts's attributesAt) — this property would go RED. Post-fix
+// (packages/model/src/history.ts's undo/redo thread `alloc` through to `invert`), the shared
+// allocator is monotonic across edits AND undo/redo, so the fresh id is always minted strictly
+// after — and therefore out-ranks — every id in the undo's correction. Confirmed via direct
+// reasoning against history.ts's `undo`/`redo` (both call `invert(e.tx, e.base, alloc)` with
+// the CALLER's allocator, never an internal one) — see the Task 3 report for the full
+// non-vacuity argument.
+test("fresh mark toggle right after undo out-ranks the undo's correction (the id-race Task 1 fixed)", () => {
+  fc.assert(fc.property(
+    arbPlan,
+    fc.nat(), // picks j (# of undos), clamped to [1, committed] at execution time
+    fc.record({
+      rawLo: fc.nat({ max: 30 }),
+      rawHi: fc.nat({ max: 30 }),
+      markType: fc.constantFrom("bold", "italic"),
+    }),
+    (plan, jSeed, toggle) => {
+      let d: Doc = plan.base;
+      let h = emptyHistory("me");
+      // ONE shared low-seed allocator for EVERY id below: edits, undo corrections, AND the
+      // fresh post-undo toggle — mirroring the real view and exactly what makes the fresh
+      // toggle's id out-rank the undo's correction (see the property's header comment).
+      const alloc = createAllocator("me", 1);
+      let unitIdx = 0;
+      let committed = 0; // units that actually committed (empty-range mark units are no-ops)
+      for (const spec of plan.units) {
+        const uid = unitIdx++;
+        if (spec.kind === "mark") {
+          const n = positionCount(d);
+          const a = Math.min(spec.rawLo, n), b = Math.min(spec.rawHi, n);
+          const lo = Math.min(a, b), hi = Math.max(a, b);
+          if (hi <= lo) continue; // empty range: no-op, not a committed unit
+          let full = true;
+          for (let o = lo; o < hi; o++) if (attributesAt(d, o)[spec.markType] !== true) { full = false; break; }
+          const id = alloc.alloc(1)[0]!;
+          const change = full ? removeMark(d, lo, hi, spec.markType, id) : addMark(d, lo, hi, spec.markType, id, true);
+          const meta = spec.namedSingleton ? { origin: "me", agent: "me", undoGroup: `single-${uid}` } : { origin: "me", agent: "me" };
+          const before = d;
+          const t = tx(meta, change);
+          d = apply(d, t); h = commit(h, t, before);
+          committed++;
+        } else {
+          const group = spec.burst > 1 ? `grp-${uid}` : spec.namedSingleton ? `single-${uid}` : undefined;
+          for (let e = 0; e < spec.burst; e++) {
+            const before = d;
+            const off = spec.atEnd[e % spec.atEnd.length]! ? positionCount(d) : 0;
+            const ch = spec.chars[e % spec.chars.length]!;
+            const meta = group !== undefined ? { origin: "me", agent: "me", undoGroup: group } : { origin: "me", agent: "me" };
+            const t = tx(meta, spliceAt(d, off, 0, [text(alloc.alloc(1)[0]!, ch)]));
+            d = apply(d, t); h = commit(h, t, before);
+          }
+          committed++;
+        }
+      }
+      if (committed === 0) return; // vacuous plan (every mark unit was an empty-range no-op): skip
+
+      const j = 1 + (jSeed % committed); // at least ONE undo — the after-undo id-race requires it
+      for (let i = 0; i < j; i++) ({ doc: d, history: h } = undo(h, d, alloc));
+
+      // The fresh toggle: resolved against the CURRENT (post-undo) live doc — never
+      // pre-resolved — same discipline as arbMarkUnitSpec's forward mark units above.
+      const n = positionCount(d);
+      const a = Math.min(toggle.rawLo, n), b = Math.min(toggle.rawHi, n);
+      const lo = Math.min(a, b), hi = Math.max(a, b);
+      if (hi <= lo) return; // empty range on this particular post-undo doc: nothing to assert
+
+      let full = true;
+      for (let o = lo; o < hi; o++) if (attributesAt(d, o)[toggle.markType] !== true) { full = false; break; }
+      const freshId = alloc.alloc(1)[0]!; // minted strictly AFTER the undo(s) above, from the same shared allocator
+      const change = full ? removeMark(d, lo, hi, toggle.markType, freshId) : addMark(d, lo, hi, toggle.markType, freshId, true);
+      const before = d;
+      const t = tx({ origin: "me", agent: "me" }, change);
+      d = apply(d, t); h = commit(h, t, before);
+
+      // THE ASSERTION: the fresh toggle actually took effect everywhere in its range. This is
+      // the exact shape that goes RED on pre-Task-1 code (undo's ~1e6-counter correction would
+      // out-rank this fresh low-id toggle, so attributesAt would still report the PRE-toggle
+      // state) and GREEN post-fix (the shared allocator makes the fresh id the highest-ranked
+      // id in play, so it wins the marks LWW register unconditionally).
+      for (let o = lo; o < hi; o++) {
+        expect(attributesAt(d, o)[toggle.markType], `offset ${o} after fresh ${full ? "remove" : "add"} post-undo`).toBe(full ? undefined : true);
+      }
+    },
+  ), { numRuns: 2000 });
 });
 
 // ── Property 4: interleaved remote (undo-in-company) ────────────────────────────────────────
@@ -140,6 +314,7 @@ test("interleaved remote (undo-in-company): the undo walk reverts only local uni
     (base, hasRemoteAfter) => {
       let d: Doc = base;
       let h = emptyHistory("me");
+      const alloc = createAllocator("me", 1_000_000);
       let localCounter = 0, remoteCounter = 0;
       const localMarkers: string[] = [];
       const remoteMarkers: string[] = [];
@@ -163,7 +338,7 @@ test("interleaved remote (undo-in-company): the undo walk reverts only local uni
 
       const k = hasRemoteAfter.length;
       for (let i = 0; i < k; i++) {
-        ({ doc: d, history: h } = undo(h, d));
+        ({ doc: d, history: h } = undo(h, d, alloc));
         expect(() => project(d)).not.toThrow();
       }
       const finalText = materialize(d);
@@ -185,6 +360,7 @@ test("barrier stops the walk: undo is uncrossable and deterministic, older conte
     (base, below, above) => {
       let d: Doc = base;
       let h = emptyHistory("me");
+      const alloc = createAllocator("me", 1_000_000);
       let idc = 0;
       const insertOne = (ch: string) => {
         const before = d;
@@ -203,13 +379,13 @@ test("barrier stops the walk: undo is uncrossable and deterministic, older conte
       for (let i = 0; i < above; i++) insertOne("a");
 
       // Undo `above` times unwinds everything above the barrier, landing exactly at it.
-      for (let i = 0; i < above; i++) ({ doc: d, history: h } = undo(h, d));
+      for (let i = 0; i < above; i++) ({ doc: d, history: h } = undo(h, d, alloc));
       expect(snap(d)).toBe(snap(preBarrier));
 
       // Every further undo attempt is a no-op: below-barrier content is NEVER reached.
       for (let i = 0; i < below + 3; i++) {
         const stateBefore = d, hBefore = h;
-        expect(() => { ({ doc: d, history: h } = undo(h, d)); }).not.toThrow();
+        expect(() => { ({ doc: d, history: h } = undo(h, d, alloc)); }).not.toThrow();
         expect(snap(d)).toBe(snap(stateBefore));
         expect(h).toBe(hBefore);
       }
@@ -231,6 +407,7 @@ test("eviction: undoing past a partly-evicted history (low maxDepth) is a bounde
     (base, maxDepth, totalUnits) => {
       let d: Doc = base;
       let h = emptyHistory("me", { maxDepth });
+      const alloc = createAllocator("me", 1_000_000);
       let idc = 0;
       for (let i = 0; i < totalUnits; i++) {
         const before = d;
@@ -241,11 +418,11 @@ test("eviction: undoing past a partly-evicted history (low maxDepth) is a bounde
 
       // Undo far more times than the live (post-eviction) history could possibly support.
       for (let i = 0; i < totalUnits + 5; i++) {
-        expect(() => { ({ doc: d, history: h } = undo(h, d)); }).not.toThrow();
+        expect(() => { ({ doc: d, history: h } = undo(h, d, alloc)); }).not.toThrow();
         expect(() => project(d)).not.toThrow();
       }
       const stateBefore = d, hBefore = h;
-      ({ doc: d, history: h } = undo(h, d)); // one more: idempotent
+      ({ doc: d, history: h } = undo(h, d, alloc)); // one more: idempotent
       expect(snap(d)).toBe(snap(stateBefore));
       expect(h).toBe(hBefore);
     },

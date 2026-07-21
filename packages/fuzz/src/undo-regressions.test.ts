@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import {
   pid, text, marker, doc, sumTree, apply, tx, spliceAt, indent, turnInto, addMark,
-  resolveAnchor, attributesAt, emptyHistory, commit, undo,
+  resolveAnchor, attributesAt, emptyHistory, commit, undo, createAllocator,
   type Doc, type PositionId,
 } from "@zettel/model";
 import { project, projector, type BlockNode, type ProjTree } from "@zettel/projection";
@@ -49,11 +49,13 @@ test("adoption-flip: undoing an indent that adopts an unparented marker B under 
   // The local edit: agent "me" adopts B under A via indent — this is the
   // orphan-adoption the regression undoes. The op id's AGENT must be "me" (same as
   // the acting/History agent): pidCompare is agent-name-first, so undo's
-  // same-agent-LWW-dominance guarantee (undoAllocator seeds strictly past this
-  // agent's own highest counter) only outranks an op sharing this agent's name —
+  // same-agent-LWW-dominance guarantee — here driven by the explicit shared `alloc`
+  // (createAllocator("me", 1_000_000), seeded far past any op counter in this test)
+  // passed into History.undo below — only outranks an op sharing this agent's name;
   // a differently-NAMED id (even an unrelated mnemonic string) can outrank "me" on
   // agent-lexicographic order alone, regardless of counter/recency.
   let h = emptyHistory("me");
+  const alloc = createAllocator("me", 1_000_000);
   const adoptTx = tx({ origin: "me", agent: "me" }, indent(d, B, A, pid("me", 20)));
   const beforeAdopt = d;
   d = apply(d, adoptTx);
@@ -76,7 +78,7 @@ test("adoption-flip: undoing an indent that adopts an unparented marker B under 
   // commit+undo the edit that created B's orphan-adoption. The counter-op is the
   // REAL engine output (a "parent" mark counter-op), obtained via History.undo —
   // never hand-authored.
-  ({ doc: d, history: h } = undo(h, d));
+  ({ doc: d, history: h } = undo(h, d, alloc));
   const treeAfterUndo = p.project(d);
   eq(treeAfterUndo, project(d)); // bit-identical to the pure oracle
 
@@ -99,6 +101,7 @@ test("adoption-flip: undoing an indent that adopts an unparented marker B under 
 test("mark-expansion-boundary: undoing an insert at an expanding mark's end boundary restores the exact pre-insert anchors and attrs (ADR 002)", () => {
   let d: Doc = doc(text(pid("base", 0), "abcdef"));
   let h = emptyHistory("me");
+  const alloc = createAllocator("me", 1_000_000);
 
   // Bold "bcd" (offsets 1..4) with the DEFAULT (expanding) mark config: start binds
   // `after`, end binds `before` — the config that makes an insert exactly at the
@@ -122,7 +125,7 @@ test("mark-expansion-boundary: undoing an insert at an expanding mark's end boun
   expect(attributesAt(d, 4)["bold"]).toBe(true); // the inserted 'X' is bold (expansion)
 
   // commit+undo the insert — the REAL engine counter-op (a delete of the inserted id).
-  ({ doc: d, history: h } = undo(h, d));
+  ({ doc: d, history: h } = undo(h, d, alloc));
 
   // Bit-identical to pre-insert: same resolved [start,end) AND the same projected
   // text-node attrs (ADR 002's expansion boundary is restored exactly, not just

@@ -2,7 +2,7 @@ import fc from "fast-check";
 import {
   pid, text, marker, doc, spliceAt, tx, positionCount, positionIdAt, offsetOf, addMark, removeMark,
   island, tableIsland, addRow, addColumn, removeRow, removeColumn, cellKey,
-  turnInto, indent, apply, emptyHistory, commit, undo,
+  turnInto, indent, apply, emptyHistory, commit, undo, createAllocator,
   type Doc, type Run, type Transaction, type Path, type PositionId,
 } from "@zettel/model";
 
@@ -228,7 +228,8 @@ export const arbUndoTriple = (base: Doc): fc.Arbitrary<[Transaction, Transaction
   fc.tuple(arbEditFor(base, "a"), arbEditFor(base, "b")).map(([localEdit, remoteEdit]) => {
     const afterLocal = apply(base, localEdit);
     const h = commit(emptyHistory("a"), localEdit, base);
-    const { history: h2 } = undo(h, afterLocal);
+    const alloc = createAllocator("a", 1_000_000);
+    const { history: h2 } = undo(h, afterLocal, alloc);
     const undoEntry = h2.log[h2.log.length - 1]!; // the freshly-appended "undo" entry (or unchanged tail if a no-op)
     return [localEdit, undoEntry.tx, remoteEdit];
   });
@@ -258,11 +259,12 @@ export const arbSameAgentDeleteReviveDelete = (base: Doc): fc.Arbitrary<[Transac
     const t1 = tx({ origin: agent, agent }, spliceAt(base, at, 1, undefined, undefined, undefined, pid(agent, 900)));
     const afterT1 = apply(base, t1);
     const h = commit(emptyHistory(agent), t1, base);
-    const { history: h2 } = undo(h, afterT1);
+    const alloc = createAllocator(agent, 1_000_000);
+    const { history: h2 } = undo(h, afterT1, alloc);
     const t2 = h2.log[h2.log.length - 1]!.tx; // the real revive tx (same agent, higher counter)
     const afterT2 = apply(afterT1, t2);
     const off2 = offsetOf(afterT2, targetId)!; // targetId is live again post-revive
-    const t3 = tx({ origin: agent, agent }, spliceAt(afterT2, off2, 1, undefined, undefined, undefined, pid(agent, h2.nextCounter)));
+    const t3 = tx({ origin: agent, agent }, spliceAt(afterT2, off2, 1, undefined, undefined, undefined, alloc.alloc(1)[0]!));
     return [t1, t2, t3];
   });
 };
@@ -283,7 +285,8 @@ export const arbCrossAgentReviveThenDelete = (base: Doc): fc.Arbitrary<[Transact
     const t1 = tx({ origin: reviveAgent, agent: reviveAgent }, spliceAt(base, at, 1, undefined, undefined, undefined, pid(reviveAgent, 900)));
     const afterT1 = apply(base, t1);
     const h = commit(emptyHistory(reviveAgent), t1, base);
-    const { history: h2 } = undo(h, afterT1);
+    const alloc = createAllocator(reviveAgent, 1_000_000);
+    const { history: h2 } = undo(h, afterT1, alloc);
     const t2 = h2.log[h2.log.length - 1]!.tx; // the real revive tx (agent A)
     const afterT2 = apply(afterT1, t2);
     const off2 = offsetOf(afterT2, targetId)!;
