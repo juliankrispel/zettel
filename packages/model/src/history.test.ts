@@ -135,7 +135,7 @@ test("group-undo shares ONE allocator across entries: no counter-op id collision
   const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
 
   ({ doc: d, history: h } = undo(h, d));
-  const undoEntry = h.redoable[h.redoable.length - 1]!;
+  const undoEntry = h.log[h.log.length - 1]!; // the appended undo entry (redoable stack retired)
   const markIds = undoEntry.tx.ops.filter((o) => o.op === "mark").map((o) => `${o.markOp.id.agent}:${o.markOp.id.counter}`);
   expect(markIds.length).toBeGreaterThan(0); // sanity: this scenario does allocate fresh ids
   expect(new Set(markIds).size).toBe(markIds.length); // no collisions
@@ -482,6 +482,63 @@ test("k=1 preservation: single-entry (no undoGroup) tail unit matches topUnit", 
 
   expect(topUnitToUndo(h.log)).toEqual(topUnit(h.log));
   expect(topUnitToUndo(h.log)).toEqual([h.log[1]]);
+});
+
+// --- Task 2: multi-level undo/redo walk + reconcile-over-live ------------------------------
+
+test("multi-level: undo,undo walks back through BOTH edits (no toggle); redo,redo restores both", () => {
+  let d: Doc = doc();
+  let h = emptyHistory("a");
+  const before = d; // "" (base)
+
+  // E1 and E2 are DISTINCT units (no undoGroup -> synthetic unit-<n>).
+  const t1 = tx({ origin: "a", agent: "a" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
+  const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
+  const afterE1 = d; // "a"
+  const t2 = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 0, [text(pid("a", 1), "b")]));
+  const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
+  expect(materialize(d)).toBe("ab");
+
+  // undo #1 -> E2 undone; doc reads after E1.
+  ({ doc: d, history: h } = undo(h, d));
+  expect(treeStr(d)).toBe(treeStr(afterE1));
+  expect(materialize(d)).toBe("a");
+
+  // undo #2 -> E1 ALSO undone (walk back), NOT E2 redone (the old toggle bug).
+  ({ doc: d, history: h } = undo(h, d));
+  expect(treeStr(d)).toBe(treeStr(before));
+  expect(materialize(d)).toBe("");
+
+  // redo #1 -> E1 restored; doc reads after E1.
+  ({ doc: d, history: h } = redo(h, d));
+  expect(materialize(d)).toBe("a");
+
+  // redo #2 -> E2 restored; doc reads "ab".
+  ({ doc: d, history: h } = redo(h, d));
+  expect(materialize(d)).toBe("ab");
+});
+
+test("fresh edit after an undo clears redo (pin 2): undo, commit, redo is a no-op", () => {
+  let d: Doc = doc();
+  let h = emptyHistory("a");
+  const t1 = tx({ origin: "a", agent: "a" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
+  const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
+
+  ({ doc: d, history: h } = undo(h, d));
+  expect(materialize(d)).toBe("");
+
+  // A fresh edit lands after the undo -> the undone unit is no longer at the redo frontier.
+  const t2 = tx({ origin: "a", agent: "a" }, spliceAt(d, 0, 0, [text(pid("a", 1), "Z")]));
+  const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
+  expect(materialize(d)).toBe("Z");
+
+  // redo is a deterministic no-op: doc AND history are returned unchanged (===).
+  const before = d;
+  const beforeH = h;
+  ({ doc: d, history: h } = redo(h, d));
+  expect(d).toBe(before);
+  expect(h).toBe(beforeH);
+  expect(materialize(d)).toBe("Z");
 });
 
 test("commit stamps unitId: the undoGroup when defined, else a fresh synthetic unit-<n>", () => {
