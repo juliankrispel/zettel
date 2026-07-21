@@ -336,3 +336,75 @@ test("clearPending resets pendingCaret: toggling bold OFF inside a bold run, the
   selectRange(2, 2);
   expect(handle.activeMarks()).toEqual({ bold: true });
 });
+
+// ---------------------------------------------------------------------------
+// Hardening (final whole-branch review): pending must clear EXPLICITLY on a
+// non-collapsed format toggle and the burst-consume gate must verify the
+// insert lands exactly at the armed caret -- both make the state machine
+// robust-by-construction rather than dependent on real-browser
+// `selectionchange` timing (jsdom, this file's environment, never fires it
+// on its own -- these two tests are the only ones that would catch a
+// regression here).
+// ---------------------------------------------------------------------------
+
+// Fix 1 (spec §B/§D): applying a mark to a real, non-collapsed RANGE --
+// whether via the keyboard's non-collapsed tryFormat branch or the
+// programmatic toggleMark's non-collapsed branch, both of which route
+// through doMark -- must explicitly clear any pending toggle armed
+// elsewhere. In a real browser this happens "for free" because selecting a
+// range fires selectionchange before the toggle; jsdom does not, so this
+// test exercises the explicit clear doMark must now perform.
+test("Fix 1: a non-collapsed toggleMark explicitly clears an unrelated armed pending toggle (no selectionchange)", async () => {
+  handle = mount(root, oneBlockDoc("hello"));
+  selectRange(0, 0); // collapsed caret at the start, away from the range below
+  fireFormatKeydown("b"); // arms pendingCaret=0, pendingMarks={bold:true}
+  expect(handle.activeMarks()).toEqual({ bold: true });
+  await Promise.resolve(); // let the exactly-once `handled` guard clear
+
+  // WITHOUT firing selectionchange: select a real range elsewhere (leaving
+  // the doc's first text node -- and hence fireInsertText's plain-text
+  // assumption at offset 0 below -- untouched) and apply a DIFFERENT mark
+  // via the programmatic (non-collapsed) toggleMark path.
+  selectRange(3, 5); // "lo"
+  handle.toggleMark("italic");
+  expect(root.querySelector("em")?.textContent).toBe("lo"); // the range toggle itself took effect
+
+  // The stale pending toggle at offset 0 must be gone: activeMarks() back at
+  // the original armed caret must NOT echo the stale {bold:true} -- it must
+  // fall through to the Doc's real (empty) marks-at-caret there.
+  selectRange(0, 0);
+  expect(handle.activeMarks()).toEqual({});
+
+  // A subsequently-typed char at that caret is NOT bold either.
+  fireInsertText(0, "Z");
+  expect(root.querySelector("strong")).toBeNull();
+  expect(root.querySelector("p")?.textContent).toBe("Zhello");
+});
+
+// Fix 2 (defensive): the insert-consume gate must additionally verify the
+// insert lands exactly at `pendingExpectedCaret` -- if the caret somehow
+// moved without a selectionchange ever firing (unreachable in a real
+// browser, but jsdom lets us force it), pending must NOT be wrongly applied
+// to a run at the wrong offset; instead the insert away from the armed caret
+// ends the pending intent.
+test("Fix 2: an insert at an offset OTHER than the armed caret does not consume pending (no selectionchange)", async () => {
+  handle = mount(root, oneBlockDoc("hello"));
+  selectRange(0, 0); // collapsed caret at offset 0
+  fireFormatKeydown("b"); // arms pendingCaret=0, pendingExpectedCaret=0
+  expect(handle.activeMarks()).toEqual({ bold: true });
+  await Promise.resolve(); // let the exactly-once `handled` guard clear
+
+  // WITHOUT firing selectionchange, insert at a DIFFERENT offset (4) --
+  // simulates the caret having moved out from under the armed pending toggle
+  // with no selectionchange notification ever reaching mount.
+  fireInsertText(4, "Z");
+
+  // The inserted char must NOT be bold -- pending must not wrongly apply at
+  // the mismatched offset.
+  expect(root.querySelector("strong")).toBeNull();
+  expect(root.querySelector("p")?.textContent).toBe("hellZo");
+
+  // Pending must also be fully cleared as a result (the else-branch ends the
+  // pending intent rather than leaving it stale).
+  expect(handle.activeMarks()).toEqual({});
+});

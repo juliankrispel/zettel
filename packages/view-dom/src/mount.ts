@@ -410,6 +410,19 @@ export const mount = (
   // apply-then-syncDom-then-writeSelection shape, just with its own group and
   // no coalescing.
   const doMark = (intent: Extract<Intent, { kind: "mark" }>): void => {
+    // Spec §B/§D: applying a mark to a real, non-collapsed range explicitly
+    // ends any pending toggle, regardless of where it's armed. doMark is
+    // reached ONLY from the two non-collapsed apply paths -- tryFormat's
+    // lo<hi branch and toggleMark's non-collapsed branch (both call
+    // markIntentOf first, which returns null for lo===hi) -- never from the
+    // pending-CONSUME path in onInput below, which builds its addMark/tx
+    // ops directly and never calls doMark. So this clear can never
+    // self-cancel the very toggle it's meant to consume; it only ever fires
+    // for a genuine range apply, which is exactly when a real browser's own
+    // selectionchange (fired when the range was selected, before the
+    // gesture) would already have cleared it -- this makes that guarantee
+    // explicit rather than incidental to selectionchange timing.
+    if (pendingCaret !== -1) clearPending();
     const group = `group-${groupSeq++}`;
     const plan = planEdit(doc, alloc, intent, group);
     if (!plan) return; // shouldn't happen (markIntentOf already checked lo<hi), defensive no-op
@@ -809,7 +822,16 @@ export const mount = (
     // A non-insert edit (delete, split, a real range replace) while pending
     // is active ends the pending intent instead -- it was never "typing a
     // char right after the toggle", so nothing should silently inherit it.
-    if (pendingMarks !== null && intent.kind === "replace" && hi === lo && plan.caretAfter > lo) {
+    // Defensive: the insert must additionally land exactly at
+    // `pendingExpectedCaret` -- the armed caret (or, mid-burst, wherever the
+    // burst's own last insert advanced it to). In a real browser a caret
+    // move away from that spot always fires selectionchange BEFORE the next
+    // edit reaches here, which clearPending()s pending on its own; this
+    // guard makes that guarantee explicit rather than relying on
+    // selectionchange timing, so a pending toggle can never be applied to a
+    // run at the wrong offset. A pending-active insert that fails this check
+    // falls into the else-if below, which ends the pending intent instead.
+    if (pendingMarks !== null && intent.kind === "replace" && hi === lo && plan.caretAfter > lo && lo === pendingExpectedCaret) {
       const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
       const ops = [];
       if (pendingMarks.bold) ops.push(addMark(doc, lo, plan.caretAfter, "bold", alloc.alloc(1)[0]!, true));
