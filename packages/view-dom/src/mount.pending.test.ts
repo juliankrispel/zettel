@@ -75,6 +75,11 @@ const fireFormatKeydown = (key: "b" | "i"): void => {
   root.dispatchEvent(event);
 };
 
+const fireFormatBeforeInput = (inputType: "formatBold" | "formatItalic"): void => {
+  const event = new InputEvent("beforeinput", { inputType, cancelable: true, bubbles: true });
+  root.dispatchEvent(event);
+};
+
 // --- collapsed Ctrl+B/I stores a pending mark ---
 
 test("collapsed Ctrl+B stores a pending bold mark: activeMarks() reflects it, doc is unchanged", () => {
@@ -128,6 +133,27 @@ test("both marks: collapsed Ctrl+B then collapsed Ctrl+I -> activeMarks() report
   fireFormatKeydown("i");
 
   expect(handle.activeMarks()).toEqual({ bold: true, italic: true });
+});
+
+// Post-review regression (exactly-once guard for the COLLAPSED path): on a
+// real browser, ONE Ctrl+B keypress over a collapsed caret fires BOTH a
+// keydown (-> onKeyDown -> tryFormat) AND a browser-synthesized formatBold
+// beforeinput (-> onInput -> tryFormat) for that SAME gesture -- exactly the
+// dual-signal mount.marks.test.ts's "exactly-once" test exercises for the
+// non-collapsed path. Without routing the collapsed branch through the same
+// `handled` guard, setPendingToggle would run twice for one gesture --
+// toggling the pending mark on, then immediately back off -- a silent net
+// no-op. Both signals are dispatched SYNCHRONOUSLY (no await between them),
+// simulating one real gesture's dual signal within a single tick.
+test("exactly-once: a collapsed Ctrl+B keydown AND its formatBold beforeinput (one gesture) toggle the pending mark only ONCE", () => {
+  handle = mount(root, oneBlockDoc("hello"));
+  selectRange(2, 2); // collapsed caret
+
+  fireFormatKeydown("b");
+  fireFormatBeforeInput("formatBold");
+
+  // A single toggle took effect -- NOT the double-toggle no-op ({}).
+  expect(handle.activeMarks()).toEqual({ bold: true });
 });
 
 test("programmatic parity: toggleMark('bold') with a collapsed selection sets pending identically to the keydown", () => {

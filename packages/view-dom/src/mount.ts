@@ -420,8 +420,20 @@ export const mount = (
     if (lo === hi) {
       // Collapsed selection: store/update the pending mark instead of
       // bailing (markIntentOf would return null here) -- "handled" (the
-      // caller preventDefault()s) even though no doc mutation happens.
-      setPendingToggle(markType, lo);
+      // caller preventDefault()s) even though no doc mutation happens. Routed
+      // through the SAME exactly-once `handled` guard as the non-collapsed
+      // branch below: on a real browser, one Ctrl+B/I gesture fires BOTH a
+      // keydown (-> onKeyDown -> tryFormat) and a formatBold/formatItalic
+      // beforeinput (-> onInput -> tryFormat) for the SAME gesture. Without
+      // this guard, setPendingToggle would run twice -- toggling the pending
+      // mark on then immediately back off -- a silent net no-op. The first
+      // signal arms the guard and applies the toggle; the second is
+      // suppressed but still returns true so its beforeinput is also
+      // preventDefault()'d.
+      if (!handled) {
+        markHandled();
+        setPendingToggle(markType, lo);
+      }
       return true;
     }
     const intent = markIntentOf(doc, markType, lo, hi);
