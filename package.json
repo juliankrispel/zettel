@@ -13,6 +13,7 @@
     "sample:corrections": "tsx packages/fuzz/src/sample-corrections.ts",
     "fuzz:exhaustive": "ZETTEL_EXHAUSTIVE=1 vitest run packages/fuzz/src/exhaustive.test.ts",
     "demo:build": "esbuild packages/view-dom/demo/entry.ts --bundle --format=esm --outfile=packages/view-dom/demo/bundle.js",
+    "demo:build:playground": "esbuild packages/view-dom/demo/playground.ts --bundle --format=esm --outfile=packages/view-dom/demo/playground.bundle.js",
     "test:e2e": "playwright test"
   },
   "devDependencies": {

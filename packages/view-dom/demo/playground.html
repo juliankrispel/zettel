@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>zettel view-dom playground</title>
+    <style>
+      :root {
+        color-scheme: light;
+      }
+      body {
+        margin: 0;
+        padding: 2.5rem 1.5rem;
+        background: #f7f5f0;
+        color: #1f1c17;
+        font-family:
+          "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+        display: flex;
+        justify-content: center;
+      }
+      main {
+        width: 100%;
+        max-width: 42rem;
+      }
+      h1 {
+        font-size: 1.25rem;
+        font-weight: 600;
+        margin: 0 0 0.25rem;
+      }
+      .subtitle {
+        margin: 0 0 1.5rem;
+        color: #6b6255;
+        font-size: 0.9rem;
+      }
+      .toolbar {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        margin-bottom: 0.75rem;
+      }
+      .toolbar button {
+        appearance: none;
+        border: 1px solid #cabfa8;
+        background: #fffdf9;
+        color: #1f1c17;
+        border-radius: 6px;
+        min-width: 2.25rem;
+        height: 2.25rem;
+        font-size: 1rem;
+        cursor: pointer;
+        line-height: 1;
+      }
+      .toolbar button:hover {
+        background: #f0ead9;
+      }
+      .toolbar button#tb-bold {
+        font-weight: 700;
+      }
+      .toolbar button#tb-italic {
+        font-style: italic;
+      }
+      .toolbar button.active {
+        background: #3a5a40;
+        border-color: #3a5a40;
+        color: #ffffff;
+      }
+      .hint {
+        margin: 0 0 1rem;
+        color: #8a8071;
+        font-size: 0.8rem;
+      }
+      #editor {
+        background: #fffdf9;
+        border: 1px solid #cabfa8;
+        border-radius: 8px;
+        padding: 1.25rem 1.5rem;
+        min-height: 10rem;
+        font-size: 1.05rem;
+        line-height: 1.6;
+        white-space: pre-wrap;
+        outline: none;
+      }
+      #editor:focus {
+        border-color: #3a5a40;
+        box-shadow: 0 0 0 2px rgba(58, 90, 64, 0.2);
+      }
+      #editor strong {
+        font-weight: 700;
+      }
+      #editor em {
+        font-style: italic;
+      }
+      #editor a {
+        color: #2b5aa7;
+        text-decoration: underline;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>zettel playground</h1>
+      <p class="subtitle">A readable demo of the model-authoritative contenteditable loop with a bold/italic/link toolbar.</p>
+      <div class="toolbar">
+        <button id="tb-bold" type="button" aria-pressed="false" title="Bold">B</button>
+        <button id="tb-italic" type="button" aria-pressed="false" title="Italic">I</button>
+        <button id="tb-link" type="button" aria-pressed="false" title="Link">&#128279;</button>
+      </div>
+      <p class="hint">Select some text, then click a toolbar button. &#8984;K / Ctrl+K to link.</p>
+      <div id="editor"></div>
+    </main>
+    <script type="module" src="./playground.bundle.js"></script>
+  </body>
+</html>
