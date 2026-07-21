@@ -282,3 +282,79 @@ test("unknown inputType (formatBold) bails -- bailed() increments, no doc change
   expect(handle.bailed()).toBe(1);
   expect(materialize(handle.getDoc())).toBe(before);
 });
+
+// ---------------------------------------------------------------------------
+// Known limitation: single-level undo (accepted v1 scope)
+//
+// @zettel/model's History (packages/model/src/history.ts) is single-level
+// only: `undo()` appends its inverse to the log's tail as an "undo"-kind
+// entry, and `topUnit` always reads the tail -- so a SECOND consecutive
+// undo(), with no edit committed in between, targets that "undo"-kind entry
+// and REDOES the last unit rather than walking back to an older one. This is
+// the same behavior already noted next to the "caret move between bursts"
+// and "range op" coalescing tests above; the two tests below pin it as its
+// own explicit, greppable, standalone spec pair -- one RED (skipped) for the
+// multi-level behavior we actually want, one PASSING characterization of
+// today's real (accepted) v1 toggle semantics -- independent of coalescing.
+// See the user decision recorded for this slice: ship single-level undo now,
+// fix multi-level walk-back in a named follow-up slice ("undo-engine
+// multi-level").
+// ---------------------------------------------------------------------------
+
+test.skip("[FOLLOW-UP: undo-engine multi-level] two edits in separate bursts: undo, undo -> both undone; redo, redo -> both back", () => {
+  // TARGET behavior for the follow-up "undo-engine multi-level" slice: this
+  // is written as the behavior we WANT, not what History currently does --
+  // it fails today (see the passing characterization test right below for
+  // why) and stays skipped until that slice teaches `topUnit` to walk back
+  // past its own tail "undo"-kind entries to an older edit. Un-skip it there.
+  handle = mount(root, oneBlockDoc());
+
+  // Edit A: its own burst.
+  fireBeforeInput(0, "insertText", "a"); // caret 0 -> 1
+  expect(materialize(handle.getDoc())).toBe(" a");
+
+  // Move the caret: the next edit's lo (0) does not equal edit A's
+  // lastCaretAfter (1), which is exactly what breaks the burst into a
+  // separate group -- per the "caret move between bursts" test above.
+  fireBeforeInput(0, "insertText", "X"); // new, separate burst (edit B)
+  expect(materialize(handle.getDoc())).toBe(" Xa");
+
+  // TARGET: two consecutive undos walk back through BOTH bursts, fully to
+  // the pre-edit doc -- not toggle between the last two states.
+  handle.undo();
+  handle.undo();
+  expect(materialize(handle.getDoc())).toBe(" ");
+
+  // TARGET: two consecutive redos restore both bursts.
+  handle.redo();
+  handle.redo();
+  expect(materialize(handle.getDoc())).toBe(" Xa");
+});
+
+test("v1 undo engine is single-level: consecutive undo toggles the last edit (redoes it) -- accepted limitation, see follow-up", () => {
+  handle = mount(root, oneBlockDoc());
+
+  // Edit A: its own burst.
+  fireBeforeInput(0, "insertText", "a"); // caret 0 -> 1
+  expect(materialize(handle.getDoc())).toBe(" a");
+
+  // Move the caret (lo=0 != lastCaretAfter=1) -- edit B is a separate burst.
+  fireBeforeInput(0, "insertText", "X");
+  expect(materialize(handle.getDoc())).toBe(" Xa");
+
+  // undo #1: pops the most-recent unit (edit B) -- back to the state right
+  // after edit A.
+  handle.undo();
+  expect(materialize(handle.getDoc())).toBe(" a");
+
+  // undo #2: does NOT reach edit A. History's `topUnit`
+  // (packages/model/src/history.ts) always reads the log's TAIL, which by
+  // now is the "undo"-kind entry the FIRST undo() just appended -- so this
+  // second, immediately-following undo() inverts THAT entry, i.e. REDOES
+  // edit B, landing back on the exact post-B state instead of walking
+  // further back to edit A. Accepted v1 limitation (single-level undo);
+  // see the follow-up "undo-engine multi-level" slice and its skipped RED
+  // spec directly above, which pins the behavior we actually want instead.
+  handle.undo();
+  expect(materialize(handle.getDoc())).toBe(" Xa");
+});
