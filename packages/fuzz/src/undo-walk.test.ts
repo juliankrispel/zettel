@@ -99,9 +99,14 @@ test("undo^k reverts exactly the last k local units (composed inverse, not a tog
     let h = emptyHistory("me");
     // ONE shared allocator for every id this scenario mints: content inserts, mark ops, AND
     // undo/redo (below) — mirroring the real view (one monotonic allocator for content +
-    // marks + undo/redo). A LOW seed (not the old 1_000_000) is essential: it is exactly what
-    // lets a mark unit AFTER an undo mint an id that out-ranks the undo's own LWW correction,
-    // which is the id-race this file's coverage gap let ship (see the brief).
+    // marks + undo/redo). A LOW seed (not the old 1_000_000) matches production usage. NOTE:
+    // this property's mark units are all applied in the FORWARD phase (before any undo) — it
+    // exercises mark-unit undo/redo convergence as part of the walk corpus, but it does NOT
+    // by itself exercise the after-undo id-race (a fresh mark edit minted AFTER an undo, whose
+    // id must out-rank the undo's own LWW correction). That is covered by the dedicated
+    // "fresh mark toggle right after undo" property further down this file, and by
+    // packages/model/src/history.idclock.test.ts and
+    // packages/fuzz/src/splice-liveness-idclock.test.ts.
     const alloc = createAllocator("me", 1);
     let unitIdx = 0; // per-spec index, used only to build unique undoGroup labels (not an id)
 
@@ -195,6 +200,100 @@ test("undo^k reverts exactly the last k local units (composed inverse, not a tog
       expect(rh).toBe(hBefore);
     }
   }), { numRuns: 5000 });
+});
+
+// ── Property 1b: fresh mark toggle right after undo out-ranks the undo's correction ────────
+// The property above never applies a mark unit AFTER an undo — every mark unit in that walk is
+// forward (pre-undo) content. This property closes that gap directly: commit a mix of insert
+// and mark units, undo j (>=1) of them, then apply a FRESH mark toggle against the resulting
+// live doc, using a NEW id minted from the SAME shared low-seed allocator undo/redo mint their
+// corrections from. Pre-Task-1 (undo/redo minting corrections from a separate ~1e6 counter
+// instead of the caller's shared allocator), the undo's correction id would out-rank this
+// fresh, low-numbered toggle id and the toggle would be silently swallowed by the marks LWW
+// register (packages/model/src/marks.ts's attributesAt) — this property would go RED. Post-fix
+// (packages/model/src/history.ts's undo/redo thread `alloc` through to `invert`), the shared
+// allocator is monotonic across edits AND undo/redo, so the fresh id is always minted strictly
+// after — and therefore out-ranks — every id in the undo's correction. Confirmed via direct
+// reasoning against history.ts's `undo`/`redo` (both call `invert(e.tx, e.base, alloc)` with
+// the CALLER's allocator, never an internal one) — see the Task 3 report for the full
+// non-vacuity argument.
+test("fresh mark toggle right after undo out-ranks the undo's correction (the id-race Task 1 fixed)", () => {
+  fc.assert(fc.property(
+    arbPlan,
+    fc.nat(), // picks j (# of undos), clamped to [1, committed] at execution time
+    fc.record({
+      rawLo: fc.nat({ max: 30 }),
+      rawHi: fc.nat({ max: 30 }),
+      markType: fc.constantFrom("bold", "italic"),
+    }),
+    (plan, jSeed, toggle) => {
+      let d: Doc = plan.base;
+      let h = emptyHistory("me");
+      // ONE shared low-seed allocator for EVERY id below: edits, undo corrections, AND the
+      // fresh post-undo toggle — mirroring the real view and exactly what makes the fresh
+      // toggle's id out-rank the undo's correction (see the property's header comment).
+      const alloc = createAllocator("me", 1);
+      let unitIdx = 0;
+      let committed = 0; // units that actually committed (empty-range mark units are no-ops)
+      for (const spec of plan.units) {
+        const uid = unitIdx++;
+        if (spec.kind === "mark") {
+          const n = positionCount(d);
+          const a = Math.min(spec.rawLo, n), b = Math.min(spec.rawHi, n);
+          const lo = Math.min(a, b), hi = Math.max(a, b);
+          if (hi <= lo) continue; // empty range: no-op, not a committed unit
+          let full = true;
+          for (let o = lo; o < hi; o++) if (attributesAt(d, o)[spec.markType] !== true) { full = false; break; }
+          const id = alloc.alloc(1)[0]!;
+          const change = full ? removeMark(d, lo, hi, spec.markType, id) : addMark(d, lo, hi, spec.markType, id, true);
+          const meta = spec.namedSingleton ? { origin: "me", agent: "me", undoGroup: `single-${uid}` } : { origin: "me", agent: "me" };
+          const before = d;
+          const t = tx(meta, change);
+          d = apply(d, t); h = commit(h, t, before);
+          committed++;
+        } else {
+          const group = spec.burst > 1 ? `grp-${uid}` : spec.namedSingleton ? `single-${uid}` : undefined;
+          for (let e = 0; e < spec.burst; e++) {
+            const before = d;
+            const off = spec.atEnd[e % spec.atEnd.length]! ? positionCount(d) : 0;
+            const ch = spec.chars[e % spec.chars.length]!;
+            const meta = group !== undefined ? { origin: "me", agent: "me", undoGroup: group } : { origin: "me", agent: "me" };
+            const t = tx(meta, spliceAt(d, off, 0, [text(alloc.alloc(1)[0]!, ch)]));
+            d = apply(d, t); h = commit(h, t, before);
+          }
+          committed++;
+        }
+      }
+      if (committed === 0) return; // vacuous plan (every mark unit was an empty-range no-op): skip
+
+      const j = 1 + (jSeed % committed); // at least ONE undo — the after-undo id-race requires it
+      for (let i = 0; i < j; i++) ({ doc: d, history: h } = undo(h, d, alloc));
+
+      // The fresh toggle: resolved against the CURRENT (post-undo) live doc — never
+      // pre-resolved — same discipline as arbMarkUnitSpec's forward mark units above.
+      const n = positionCount(d);
+      const a = Math.min(toggle.rawLo, n), b = Math.min(toggle.rawHi, n);
+      const lo = Math.min(a, b), hi = Math.max(a, b);
+      if (hi <= lo) return; // empty range on this particular post-undo doc: nothing to assert
+
+      let full = true;
+      for (let o = lo; o < hi; o++) if (attributesAt(d, o)[toggle.markType] !== true) { full = false; break; }
+      const freshId = alloc.alloc(1)[0]!; // minted strictly AFTER the undo(s) above, from the same shared allocator
+      const change = full ? removeMark(d, lo, hi, toggle.markType, freshId) : addMark(d, lo, hi, toggle.markType, freshId, true);
+      const before = d;
+      const t = tx({ origin: "me", agent: "me" }, change);
+      d = apply(d, t); h = commit(h, t, before);
+
+      // THE ASSERTION: the fresh toggle actually took effect everywhere in its range. This is
+      // the exact shape that goes RED on pre-Task-1 code (undo's ~1e6-counter correction would
+      // out-rank this fresh low-id toggle, so attributesAt would still report the PRE-toggle
+      // state) and GREEN post-fix (the shared allocator makes the fresh id the highest-ranked
+      // id in play, so it wins the marks LWW register unconditionally).
+      for (let o = lo; o < hi; o++) {
+        expect(attributesAt(d, o)[toggle.markType], `offset ${o} after fresh ${full ? "remove" : "add"} post-undo`).toBe(full ? undefined : true);
+      }
+    },
+  ), { numRuns: 2000 });
 });
 
 // ── Property 4: interleaved remote (undo-in-company) ────────────────────────────────────────
