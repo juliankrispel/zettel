@@ -1,4 +1,4 @@
-import { apply, createAllocator, positionCount, type Doc } from "@zettel/model";
+import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, type Doc, type History } from "@zettel/model";
 import { projector } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint } from "./selection.js";
@@ -6,6 +6,22 @@ import { intentOf, planEdit, isComposition } from "./input.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
 import type { OffsetMap } from "./render.js";
+
+// A model-offset span -- lo===hi is a collapsed caret, hi>lo a real
+// selection. This is the ONLY place a caret lives: view-side, never on the
+// model (Doc-purity, pin 2 -- see the DOC-PURITY test in mount.undo.test.ts).
+interface Sel {
+  lo: number;
+  hi: number;
+}
+// The view's own mirror of one History undo UNIT (history.ts's topUnit): a
+// coalesced burst of edits shares one `group` and hence one entry here,
+// carrying exactly the selection data the engine must never see.
+interface UndoUnit {
+  group: string;
+  selBefore: Sel;
+  selAfter: Sel;
+}
 
 export interface MountHandle {
   getDoc(): Doc;
@@ -15,6 +31,8 @@ export interface MountHandle {
   multiRange(): number;
   touched(): number;
   removed(): number;
+  undo(): void;
+  redo(): void;
   destroy(): void;
 }
 
@@ -29,6 +47,11 @@ export interface MountHandle {
 export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts?: { agent?: string }): MountHandle => {
   let doc = initialDoc;
   const alloc = createAllocator(opts?.agent ?? "user", 1); // distinct agent -> no id collision with base doc
+  // The session's History: the view is itself the local agent (same id the
+  // allocator above uses), and every committed edit AND every undo/redo
+  // becomes one HistoryEntry -- see history.ts. `history` carries NO
+  // caret/selection field, ever; that's the whole point of pin 2.
+  let history: History = emptyHistory(alloc.agent);
   // One session projector() per mount() call: it caches per-chunk projection
   // state across every project(doc) call in this loop (initial mount +
   // every onInput edit below), preserving BlockNode reference identity for
@@ -98,6 +121,35 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts?: { agent?: str
   let fallbacks = 0;
   let multiRange = 0;
 
+  // --- Coalescing burst state (§C.1) + view-side undo/redo selection stacks
+  // (pin 2). `undoStack`/`redoStack` MIRROR History's undo units 1:1 --
+  // one entry per group -- but live only here, in the view: this is the
+  // Doc-purity guard the reviewer checks (see mount.undo.test.ts's
+  // DOC-PURITY test).
+  let lastGroup: string | null = null;
+  let lastCaretAfter = -1; // no previous edit yet -- never equals a real lo
+  let lastBlock: string | null = null;
+  let groupSeq = 0;
+  let undoStack: UndoUnit[] = [];
+  let redoStack: UndoUnit[] = [];
+
+  // The nearest ancestor-or-self data-z key for `node`. render.ts/reconcile.ts's
+  // invariant is that block-child elements are the ONLY elements ever carrying
+  // data-z (see reconcile.ts's partitionChildren doc comment), so walking up
+  // from any point inside a block's own content lands on exactly that block's
+  // key. Used only to detect a block change for the burst policy below --
+  // never touches the model.
+  const blockKeyOf = (node: Node): string | null => {
+    let cur: Node | null = node;
+    while (cur && cur !== rootEl) {
+      if (cur.nodeType === Node.ELEMENT_NODE && (cur as Element).hasAttribute("data-z")) {
+        return (cur as Element).getAttribute("data-z");
+      }
+      cur = cur.parentNode;
+    }
+    return null;
+  };
+
   // The current live Selection's range, as a StaticRangeLike -- the valve's
   // fallback source when getTargetRanges() reports nothing (jsdom always;
   // some real browsers for some event types). Unlike the old readCaret, this
@@ -122,7 +174,124 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts?: { agent?: str
     s.addRange(r);
   };
 
+  // Restores a FULL Sel -- collapsed (a caret, via writeCaret) or a real
+  // [lo,hi) span (undo/redo restoring a pre-edit selection that had a range
+  // selected, e.g. the type-over headline gesture). Both endpoints go through
+  // the same offsetToDomPoint writeCaret already trusts.
+  const writeSelection = (sel: Sel): void => {
+    if (sel.lo === sel.hi) {
+      writeCaret(sel.lo);
+      return;
+    }
+    const a = offsetToDomPoint(doc, map, sel.lo);
+    const b = offsetToDomPoint(doc, map, sel.hi);
+    const s = window.getSelection();
+    if (!s) return;
+    const r = document.createRange();
+    r.setStart(a.node, a.offset);
+    r.setEnd(b.node, b.offset);
+    s.removeAllRanges();
+    s.addRange(r);
+  };
+
+  // Shared by onInput's edit path and doUndo/doRedo: apply a transaction to
+  // `doc`, then bring the DOM back in sync via the SAME incremental
+  // reconcile + observer-drain both paths need (undo's DOM cost is O(dirty)
+  // through this exact path -- see incremental-undo.test.ts at the model
+  // layer for the underlying guarantee).
+  const syncDom = (): void => {
+    gen = reconcile(rootEl, p.project(doc), nodeMap); // `nodeMap` here is still the PREVIOUS generation
+    map = gen.offsetMap;
+    nodeMap = gen.nodeMap; // replace, not merge -- the old generation's map is now unreachable
+    lastTouched = gen.touched;
+    lastRemoved = gen.removed;
+    // See the identical comment on the onInput path below: drains records our
+    // own reconcile call just produced so the MutationObserver callback never
+    // sees (and never counts) them as escapes.
+    observer.takeRecords();
+  };
+
+  // An undo/redo always starts a fresh burst: whatever `lastGroup` pointed at
+  // no longer sits at the tail of History's log the way it did (undo replaces
+  // the unit with an "undo"-kind entry; redo appends a fresh one), so letting
+  // a subsequent edit "continue" it would be a stale, meaningless label. Not
+  // a correctness bug (topUnit's kind check would still isolate it), but this
+  // keeps the burst state honest.
+  const resetBurst = (): void => {
+    lastGroup = null;
+    lastCaretAfter = -1;
+    lastBlock = null;
+  };
+
+  const doUndo = (): void => {
+    const before = history;
+    const result = undo(history, doc);
+    if (result.history === before) return; // nothing to undo -- exact no-op (undo() hands back the SAME history ref)
+    doc = result.doc;
+    history = result.history;
+    syncDom();
+    const entry = undoStack.pop();
+    resetBurst();
+    if (entry) {
+      redoStack.push(entry);
+      writeSelection(entry.selBefore);
+    }
+  };
+
+  const doRedo = (): void => {
+    const before = history;
+    const result = redo(history, doc);
+    if (result.history === before) return; // nothing to redo
+    doc = result.doc;
+    history = result.history;
+    syncDom();
+    const entry = redoStack.pop();
+    resetBurst();
+    if (entry) {
+      undoStack.push(entry);
+      writeSelection(entry.selAfter);
+    }
+  };
+
+  // Exactly-once undo/redo dedupe (pin 4): one Cmd+Z keypress can reach mount
+  // via TWO independent signals -- the keydown itself, and a beforeinput
+  // historyUndo the browser synthesizes for the same gesture in a real
+  // contenteditable. `handled` is set by whichever signal arrives first and
+  // cleared on a microtask (queueMicrotask runs after both signals of a
+  // single synchronous keypress dispatch, before anything else async), so
+  // the second signal still gets preventDefault()'d but does NOT call
+  // History.undo/redo a second time.
+  let handled = false;
+  const markHandled = (): void => {
+    handled = true;
+    queueMicrotask(() => {
+      handled = false;
+    });
+  };
+
+  const onKeyDown = (e: KeyboardEvent): void => {
+    const mod = e.metaKey || e.ctrlKey;
+    if (!mod || e.key.toLowerCase() !== "z") return;
+    e.preventDefault();
+    if (handled) return; // the other signal of this gesture already routed it
+    markHandled();
+    if (e.shiftKey) doRedo();
+    else doUndo();
+  };
+
   const onInput = (e: InputEvent): void => {
+    if (e.inputType === "historyUndo" || e.inputType === "historyRedo") {
+      // Routed straight to History -- NEVER through the range reader/valve
+      // below (pin 4): an undo/redo has no model span of its own to compute,
+      // and reading one from a stale/synthetic target range would be wrong.
+      e.preventDefault();
+      if (!handled) {
+        markHandled();
+        if (e.inputType === "historyUndo") doUndo();
+        else doRedo();
+      }
+      return;
+    }
     if (isComposition(e.inputType) || !e.cancelable) {
       // Composition must not be intercepted (would break IME); a
       // non-cancelable event can't be preventDefault()'d at all. Either way
@@ -197,21 +366,31 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts?: { agent?: str
       bailed++; // unhandled inputType: we let the browser's default happen uncontrolled (see note above)
       return;
     }
-    const plan = planEdit(doc, alloc, intent);
+
+    // Coalescing burst policy (§C.1): CONTINUE the current undo group iff
+    // this edit is a pure insert (a "replace" that deletes nothing) or a
+    // collapsed backward delete, in the SAME block, with the caret picking
+    // up exactly where the last edit in this burst left it (lo ===
+    // lastCaretAfter -- a caret move, even to a spot that happens to look
+    // adjacent, breaks the burst since it wouldn't satisfy this equality
+    // unless it truly is the last caret). A range op (hi>lo replace/delete),
+    // a split, a different block, or no prior burst at all all fall through
+    // to starting a fresh group.
+    const curBlock = blockKeyOf(range.startContainer);
+    const isPureInsert = intent.kind === "replace" && hi === lo;
+    const isCollapsedBackDelete = intent.kind === "delete" && e.inputType === "deleteContentBackward" && hi - lo <= 1;
+    const continues =
+      lastGroup !== null && curBlock !== null && curBlock === lastBlock && lo === lastCaretAfter && (isPureInsert || isCollapsedBackDelete);
+    const group = continues ? lastGroup! : `group-${groupSeq++}`;
+    const selBefore: Sel = { lo, hi }; // the DOM-reported span THIS edit affects, pre-edit -- exactly what undo must restore
+
+    const plan = planEdit(doc, alloc, intent, group);
     if (!plan) return; // genuine no-op (e.g. Backspace/Delete at a doc boundary) -- browser default stays uncontrolled, nothing was promised
     e.preventDefault();
+    const preEditDoc = doc; // History.commit wants the doc the transaction was applied to
     doc = apply(doc, plan.txn);
-    gen = reconcile(rootEl, p.project(doc), nodeMap); // `nodeMap` here is still the PREVIOUS generation
-    map = gen.offsetMap;
-    nodeMap = gen.nodeMap; // replace, not merge -- the old generation's map is now unreachable
-    lastTouched = gen.touched;
-    lastRemoved = gen.removed;
-    // Drain mutation records generated by our own reconcile call above so
-    // the observer callback never sees (and never counts) them as escapes —
-    // this synchronous drain runs before the observer's microtask callback
-    // ever fires, so any records queued here are removed from the queue
-    // before they can reach the callback.
-    observer.takeRecords();
+    history = commit(history, plan.txn, preEditDoc);
+    syncDom();
     // plan.caretAfter is already an AFTER-doc offset (planEdit computes it
     // against the post-transaction position space -- e.g. caret + inserted
     // length for insertText/split). Nothing mutates `doc` between apply()
@@ -223,9 +402,33 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts?: { agent?: str
     // async/concurrent editing is in play.)
     const clamped = Math.max(0, Math.min(plan.caretAfter, positionCount(doc)));
     writeCaret(clamped);
+
+    // View-side selection snapshot (pin 2): mirror History's undo unit here,
+    // in the view -- the engine's Doc/Transaction/History carry no caret
+    // field at all (Doc-purity). Every commit, continuing or not, starts a
+    // fresh redo horizon, same as History.commit() unconditionally clearing
+    // `redoable`.
+    const selAfter: Sel = { lo: clamped, hi: clamped };
+    if (continues && undoStack.length > 0) {
+      undoStack[undoStack.length - 1]!.selAfter = selAfter;
+    } else {
+      undoStack.push({ group, selBefore, selAfter });
+      // Bounded with History: history.ts's evict() is tail-only (drops the
+      // oldest entries past maxDepth), so mirror that here rather than
+      // letting the view-side stack grow unbounded.
+      if (undoStack.length > history.maxDepth) undoStack.shift();
+    }
+    redoStack = [];
+
+    lastGroup = group;
+    lastCaretAfter = clamped;
+    lastBlock = blockKeyOf(offsetToDomPoint(doc, map, clamped).node);
   };
 
   rootEl.addEventListener("beforeinput", onInput as EventListener);
+  // capture:true isn't needed -- rootEl IS the target for a Cmd+Z pressed
+  // while focus is inside it (keydown bubbles), same as beforeinput above.
+  rootEl.addEventListener("keydown", onKeyDown);
   observer.observe(rootEl, { childList: true, subtree: true, characterData: true, attributes: true });
 
   return {
@@ -236,9 +439,12 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts?: { agent?: str
     multiRange: () => multiRange,
     touched: () => lastTouched,
     removed: () => lastRemoved,
+    undo: () => doUndo(),
+    redo: () => doRedo(),
     destroy: () => {
       observer.disconnect();
       rootEl.removeEventListener("beforeinput", onInput as EventListener);
+      rootEl.removeEventListener("keydown", onKeyDown);
     },
   };
 };
