@@ -1,4 +1,4 @@
-import { sumTree, marker, text, pid, materialize, offsetOf, type Doc } from "@zettel/model";
+import { sumTree, marker, text, pid, materialize, offsetOf, attributesAt, type Doc } from "@zettel/model";
 import { mount } from "../src/index.js";
 
 // Demo/tracer harness: mounts the model-authoritative contenteditable loop on
@@ -73,3 +73,12 @@ const handle = mount(host as HTMLElement, start);
 // expected caret model-offset from window.getSelection(), without reaching
 // into view-dom's internals.
 (window as any).__offsetOf = (agent: string, counter: number) => offsetOf(handle.getDoc(), pid(agent, counter));
+
+// Task 6: a toolbar-less format-inspection path -- attributesAt() over the
+// CURRENT doc at a given model offset, for the e2e's "model says bold/italic"
+// leg of its three-way (DOM / model / caret) agreement check. There is no
+// real toolbar/format-query UI yet (that's a later slice); this is the
+// narrowest possible window hook the brief allows to observe the mark state
+// the keydown/beforeinput format-toggle path (mount.ts's tryFormat) already
+// writes into markOps, without reaching into view-dom internals.
+(window as any).__attributesAt = (offset: number) => attributesAt(handle.getDoc(), offset);

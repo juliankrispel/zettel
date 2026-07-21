@@ -2,7 +2,7 @@ import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo
 import { projector } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint } from "./selection.js";
-import { intentOf, planEdit, isComposition } from "./input.js";
+import { intentOf, markIntentOf, planEdit, isComposition, type Intent } from "./input.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
 import type { OffsetMap } from "./render.js";
@@ -253,6 +253,33 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts?: { agent?: str
     }
   };
 
+  // Applies a mark Intent (already resolved by markIntentOf -- lo<hi, action
+  // decided) as its OWN undo unit: a fresh, never-reused undoGroup (never
+  // `lastGroup`, never joined to a typing burst's group), and `resetBurst()`
+  // afterward so a LATER keystroke can't mistakenly "continue" into this
+  // gesture's group either (lastGroup/lastCaretAfter/lastBlock would
+  // otherwise still point at whatever typing burst preceded the format
+  // toggle). Selection is restored as the RANGE the mark was applied to
+  // (plan.selAfter), never collapsed -- mirrors doUndo/doRedo's shared
+  // apply-then-syncDom-then-writeSelection shape, just with its own group and
+  // no coalescing.
+  const doMark = (intent: Extract<Intent, { kind: "mark" }>): void => {
+    const group = `group-${groupSeq++}`;
+    const plan = planEdit(doc, alloc, intent, group);
+    if (!plan) return; // shouldn't happen (markIntentOf already checked lo<hi), defensive no-op
+    const preEditDoc = doc;
+    doc = apply(doc, plan.txn);
+    history = commit(history, plan.txn, preEditDoc);
+    syncDom();
+    const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
+    writeSelection(selAfter);
+
+    undoStack.push({ group, selBefore: { lo: intent.lo, hi: intent.hi }, selAfter });
+    if (undoStack.length > history.maxDepth) undoStack.shift();
+    redoStack = [];
+    resetBurst(); // a format op breaks any typing burst, both before and after it
+  };
+
   // Exactly-once undo/redo dedupe (pin 4): one Cmd+Z keypress can reach mount
   // via TWO independent signals -- the keydown itself, and a beforeinput
   // historyUndo the browser synthesizes for the same gesture in a real
@@ -269,14 +296,59 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts?: { agent?: str
     });
   };
 
+  // Resolves the model span a format-toggle gesture applies to, tries
+  // markIntentOf against it, and -- if there's something to toggle -- routes
+  // through the SAME `handled` guard doUndo/doRedo use, so a keydown and a
+  // beforeinput for the SAME gesture apply the mark exactly once. Returns
+  // whether the gesture was recognized as an actionable format toggle (a
+  // real range with something to add/remove) -- the caller preventDefault()s
+  // iff this returns true, regardless of whether THIS call was the one that
+  // actually invoked doMark (the other signal may have already won the
+  // guard); an unrecognized/collapsed gesture is a genuine bail, same
+  // contract as intentOf's null case.
+  const tryFormat = (markType: "bold" | "italic", targetRanges: readonly StaticRangeLike[]): boolean => {
+    const selRange = readSelectionRange();
+    const { range, source } = chooseRange(targetRanges, selRange);
+    if (source === "fallback") fallbacks++;
+    else if (source === "multi-first") multiRange++;
+    if (range === null) return false;
+    let lo: number;
+    let hi: number;
+    try {
+      ({ lo, hi } = targetRangeToModel(range, doc, map));
+    } catch {
+      return false;
+    }
+    const intent = markIntentOf(doc, markType, lo, hi);
+    if (!intent) return false; // collapsed selection -> nothing to toggle
+    if (!handled) {
+      markHandled();
+      doMark(intent);
+    }
+    return true;
+  };
+
   const onKeyDown = (e: KeyboardEvent): void => {
     const mod = e.metaKey || e.ctrlKey;
-    if (!mod || e.key.toLowerCase() !== "z") return;
-    e.preventDefault();
-    if (handled) return; // the other signal of this gesture already routed it
-    markHandled();
-    if (e.shiftKey) doRedo();
-    else doUndo();
+    if (!mod) return;
+    const key = e.key.toLowerCase();
+    if (key === "z") {
+      e.preventDefault();
+      if (handled) return; // the other signal of this gesture already routed it
+      markHandled();
+      if (e.shiftKey) doRedo();
+      else doUndo();
+      return;
+    }
+    if (key === "b" || key === "i") {
+      // KeyboardEvent has no getTargetRanges() -- the live Selection is the
+      // only span source available on this signal (the accompanying
+      // beforeinput, if the browser fires one for this gesture, supplies the
+      // authoritative getTargetRanges() span on its own dispatch instead).
+      const markType = key === "b" ? "bold" : "italic";
+      if (tryFormat(markType, [])) e.preventDefault();
+      return;
+    }
   };
 
   const onInput = (e: InputEvent): void => {
@@ -289,6 +361,22 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts?: { agent?: str
         markHandled();
         if (e.inputType === "historyUndo") doUndo();
         else doRedo();
+      }
+      return;
+    }
+    if (e.inputType === "formatBold" || e.inputType === "formatItalic") {
+      // The mark route (Task 4): resolved via the SAME valve (getTargetRanges
+      // + getSelection fallback) the typing edit path below uses, but
+      // deliberately NOT run through that path's coalescing/burst-group
+      // logic -- a format toggle is never part of a typing burst, and
+      // doMark above always mints its own fresh undoGroup.
+      const markType = e.inputType === "formatBold" ? "bold" : "italic";
+      const targetRanges: readonly StaticRangeLike[] =
+        typeof e.getTargetRanges === "function" ? e.getTargetRanges() : [];
+      if (tryFormat(markType, targetRanges)) {
+        e.preventDefault();
+      } else {
+        bailed++; // collapsed selection, or no resolvable range -- no-op, browser default stays uncontrolled
       }
       return;
     }

@@ -44,6 +44,11 @@ declare global {
     };
     __materialize(): string;
     __offsetOf(agent: string, counter: number): number | null;
+    // Task 6: a toolbar-less format-inspection path (see ../demo/entry.ts) --
+    // attributesAt() over the current doc at a model offset, exposed so this
+    // e2e can read back the mark state a Ctrl/Cmd+B/I gesture writes, without
+    // view-dom having a real toolbar/format-query UI yet.
+    __attributesAt(offset: number): Record<string, unknown>;
   }
 }
 
@@ -395,6 +400,96 @@ test("the undo gesture: select a word, type over it, Cmd/Ctrl+Z REVIVES the orig
   const bailed = await page.evaluate(() => window.__editor.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
   await reportValveCounters(page, "undo-gesture");
+});
+
+// M3.2a capstone: the boolean-marks slice's format-toggle input (Task 4) end
+// to end in a REAL browser -- select a word, Ctrl+B, Ctrl+I, then walk the
+// undo stack back, checking DOM/model/caret agree at every step. Every prior
+// mark assertion in this codebase (mount.marks.test.ts) runs under jsdom,
+// which has no real Selection/Range rendering and no genuine nested-element
+// hit-testing -- this is the first place bold/italic gets proven against an
+// actual Chromium layout + selection engine.
+test("format toggle: select a word, Ctrl+B bolds it, Ctrl+I nests <em> inside <strong>, undo walks both back — DOM/model/caret agree, 0 escapes, real Chromium", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const host = page.locator("#editor");
+  const block1 = host.locator('[data-z="base:0"]');
+
+  // --- select "hello" (model offsets [1,6), block 1's entire content) via
+  // keyboard, exactly as the range-selection scenarios above ---
+  await block1.click();
+  await page.keyboard.press("Home");
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("hello");
+  const caretStartBefore = await readModelCaret(page);
+  expect(caretStartBefore).toBe(1); // start of "hello", right after block 1's marker
+
+  // --- Ctrl+B: mount.ts's onKeyDown checks `e.metaKey || e.ctrlKey`, so
+  // Control+b alone exercises it regardless of host-platform convention --
+  // verified to be the signal that actually drives this gesture in real
+  // Chromium (Meta+b was not needed): the keydown handler's own
+  // e.preventDefault() (mount.ts:349) fires before any beforeinput would, so
+  // formatBold beforeinput -- if the browser even synthesizes one for a
+  // plain Ctrl+B contenteditable gesture -- never gets a chance to double
+  // apply (the exactly-once `handled` guard is proven directly by
+  // mount.marks.test.ts's "exactly-once" unit test; this e2e just confirms
+  // the keydown arm alone is sufficient in a real browser). ---
+  await page.keyboard.press("Control+b");
+
+  // --- DOM: block 1 now renders <strong>hello</strong> ---
+  await expect.poll(() => block1.locator("strong").count()).toBe(1);
+  await expect.poll(() => block1.locator("strong").innerText()).toBe("hello");
+  await expect.poll(() => blockTexts(page)).toEqual([{ tag: "p", text: "hello" }, ...TAIL_BLOCKS]); // tag/text unaffected by marks
+
+  // --- model: attributesAt is bold across the whole word (marks don't move
+  // positions, so the word's offsets are still [1,6)) ---
+  await expect.poll(() => page.evaluate(() => window.__attributesAt(1)["bold"])).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__attributesAt(5)["bold"])).toBe(true);
+
+  // --- caret/selection: still the whole word, not collapsed ---
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("hello");
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.getRangeAt(0).collapsed)).toBe(false);
+  await expect.poll(() => readModelCaret(page)).toBe(1); // selection start still resolves to the word's start
+
+  // --- Ctrl+I on the already-bold selection: nests <em> INSIDE <strong> --
+  // canonical order (strong outside, em inside), NOT a sibling ---
+  await page.keyboard.press("Control+i");
+
+  await expect.poll(() => block1.locator("strong > em").count()).toBe(1); // em is a DIRECT child of strong
+  await expect.poll(() => block1.locator("strong em").innerText()).toBe("hello");
+  await expect.poll(() => block1.locator("em").count()).toBe(1); // exactly one em, not duplicated
+  await expect
+    .poll(() => page.evaluate(() => ({ bold: window.__attributesAt(1)["bold"], italic: window.__attributesAt(1)["italic"] })))
+    .toEqual({ bold: true, italic: true });
+  await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("hello");
+
+  // --- Ctrl+Z (1st): format ops are each their own undo unit (mount.ts's
+  // doMark / mount.marks.test.ts's "format op is its own undo unit" test) --
+  // this reverts ONLY the last one, italic, leaving bold intact ---
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => block1.locator("em").count()).toBe(0);
+  await expect.poll(() => block1.locator("strong").count()).toBe(1);
+  await expect.poll(() => block1.locator("strong").innerText()).toBe("hello");
+  await expect
+    .poll(() => page.evaluate(() => ({ bold: window.__attributesAt(1)["bold"], italic: window.__attributesAt(1)["italic"] })))
+    .toEqual({ bold: true, italic: undefined });
+
+  // --- Ctrl+Z (2nd): walks back one more undo unit, un-bolding too -- back
+  // to plain "hello" with neither mark ---
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => block1.locator("strong").count()).toBe(0);
+  await expect.poll(() => block1.locator("em").count()).toBe(0);
+  await expect.poll(() => blockTexts(page)).toEqual([{ tag: "p", text: "hello" }, ...TAIL_BLOCKS]);
+  await expect
+    .poll(() => page.evaluate(() => ({ bold: window.__attributesAt(1)["bold"], italic: window.__attributesAt(1)["italic"] })))
+    .toEqual({ bold: undefined, italic: undefined });
+
+  // --- nothing escaped our preventDefault control across the whole scenario ---
+  const escapes = await page.evaluate(() => window.__editor.escapes());
+  const bailed = await page.evaluate(() => window.__editor.bailed());
+  expect(escapes, `bailed=${bailed}`).toBe(0);
+  await reportValveCounters(page, "format-toggle-bold-italic-undo");
 });
 
 test("within-burst coalescing: typing 3 chars + ONE Cmd/Ctrl+Z removes all 3 as a single undo unit — real Chromium", async ({

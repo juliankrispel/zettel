@@ -13,20 +13,50 @@ export type NodeMap = Map<BlockNode, { el: HTMLElement; entry: OffsetMapEntry }>
 // data-z, and (b) everything else (the block's own inline text/placeholder nodes plus an
 // optional caret-filler <br>). Block-child elements are always the elements carrying data-z;
 // nothing else in the tree does.
-const partitionChildren = (el: HTMLElement): { blockChildren: Map<string, HTMLElement>; textNodes: Text[]; br: HTMLBRElement | undefined } => {
+//
+// The block's own inline content is a FLAT list of (bare-text | mark-wrapper) nodes at the
+// top level, but a marked run's text node lives INSIDE its <strong>/<em> wrapper(s) (see
+// wrapByAttrs in render.ts) rather than being a direct child itself. So `textNodes` walks
+// each top-level non-block-child, non-<br> node and recurses into element wrappers to collect
+// the TEXT node(s) nested inside, in document order — this is what lets captureInline below
+// reuse a marked run's text node positionally instead of only ever seeing bare (unmarked)
+// direct-child text nodes and creating a duplicate for every marked run.
+const collectInlineTextNodes = (node: Node, out: Text[]): void => {
+  if (node.nodeType === Node.TEXT_NODE) out.push(node as Text);
+  else for (const child of Array.from(node.childNodes)) collectInlineTextNodes(child, out);
+};
+
+const partitionChildren = (el: HTMLElement): { blockChildren: Map<string, HTMLElement>; textNodes: Text[]; br: HTMLBRElement | undefined; staleInlineNodes: ChildNode[] } => {
   const blockChildren = new Map<string, HTMLElement>();
   const textNodes: Text[] = [];
+  const staleInlineNodes: ChildNode[] = [];
   let br: HTMLBRElement | undefined;
   for (const node of Array.from(el.childNodes)) {
     if (node.nodeType === Node.ELEMENT_NODE) {
       const key = (node as Element).getAttribute("data-z");
-      if (key !== null) blockChildren.set(key, node as HTMLElement);
-      else if ((node as Element).tagName === "BR") br = node as HTMLBRElement;
+      if (key !== null) {
+        blockChildren.set(key, node as HTMLElement);
+        continue;
+      }
+      if ((node as Element).tagName === "BR") {
+        br = node as HTMLBRElement;
+        staleInlineNodes.push(node);
+        continue;
+      }
+      // A mark wrapper (<strong>/<em>, possibly nested) — not a block child, not the <br>
+      // filler, so it's part of this block's OWN inline content. Its text node(s) belong in
+      // `textNodes` (in document order) so captureInline can reuse them positionally; the
+      // wrapper ELEMENT itself goes in `staleInlineNodes` for removal (captureInline always
+      // creates a FRESH wrapper per run -- see wrapByAttrs in render.ts -- so the old one would
+      // otherwise be orphaned in place, empty, once its text node is reused into the new one).
+      staleInlineNodes.push(node);
+      collectInlineTextNodes(node, textNodes);
     } else if (node.nodeType === Node.TEXT_NODE) {
       textNodes.push(node as Text);
+      staleInlineNodes.push(node);
     }
   }
-  return { blockChildren, textNodes, br };
+  return { blockChildren, textNodes, br, staleInlineNodes };
 };
 
 // Patches `el` in place so its inline text/placeholder content and caret filler match `b`,
@@ -48,12 +78,48 @@ const reconcileBlockInto = (
   nodeMap: NodeMap,
   counters: { touched: number; removed: number },
 ): void => {
-  const { blockChildren: ownBlockChildren, textNodes, br } = partitionChildren(el);
+  const { blockChildren: ownBlockChildren, textNodes, br, staleInlineNodes } = partitionChildren(el);
   const blockChildren = existingBlockChildren ?? ownBlockChildren;
+
+  // Remove the block's OLD inline nodes (bare text, mark wrappers, and the <br> filler) —
+  // captureInline (below) only ever APPENDS, reusing the TEXT node instances captured in
+  // `textNodes` but always building fresh mark wrappers around them (see wrapByAttrs in
+  // render.ts). Without this, a marked run's now-emptied old wrapper element would be left
+  // behind as an orphaned sibling instead of being replaced, corrupting the DOM (this is the
+  // known critical bug: reconciling a marked run duplicated its text and stranded the stale
+  // wrapper). The block-child elements are NEVER touched here, combined-content block or not:
+  // this projection's containment rules make it entirely reachable for a block to have BOTH
+  // its own inline content and block children (e.g. a list-item with its own text plus a
+  // nested sub-list — see the "combined content" tests below), and detaching an unchanged
+  // child block just to fix ordering would be a remove-then-insert of a subtree nothing about
+  // it changed, collapsing any live Selection/Range anchored inside it — exactly the
+  // regression 018c4b3's MINIMAL-MOVE guarantee exists to prevent. Ordering is fixed up AFTER
+  // captureInline runs instead, below, without ever detaching a block-child element.
+  for (const node of staleInlineNodes) node.remove();
 
   // Same inline-capture logic render.ts's create path uses, just fed this block's PREVIOUS
   // text/br nodes so it patches them in place instead of always creating fresh ones.
+  // captureInline only ever APPENDS to `el`, so when `el` still has block-child elements
+  // attached (the combined-content case above) the freshly-built inline nodes land AFTER
+  // them — the wrong document order (a block's own inline content must precede its child
+  // blocks — see renderBlock and the cursor comment in reconcileChildren below).
+  // `firstBlockChildEl`, captured before the call, is where they actually belong.
+  const firstBlockChildEl = Array.from(ownBlockChildren.values())[0];
   const inlines = captureInline(el, b, { texts: textNodes, br });
+  if (firstBlockChildEl) {
+    // Move every non-block-child node captureInline just appended back in front of the block
+    // children, preserving their relative order — `insertBefore(node, firstBlockChildEl)` for
+    // each one in document order lands them contiguously right before it. This only ever
+    // relocates BRAND-NEW nodes (captureInline never reuses a wrapper element, and any reused
+    // Text node was already detached above by the staleInlineNodes removal) before anything
+    // else has observed them this call, so it costs nothing selection-wise. The block-child
+    // elements themselves are only ever the (untouched) reference node here, never the node
+    // being moved.
+    for (const node of Array.from(el.childNodes)) {
+      const isBlockChild = node.nodeType === Node.ELEMENT_NODE && (node as Element).hasAttribute("data-z");
+      if (!isBlockChild) el.insertBefore(node, firstBlockChildEl);
+    }
+  }
 
   // Recurse into children BEFORE recording this block's own map entry: map.blocks must
   // iterate in post-order (children before their parent) — see the note on captureInline
