@@ -7,7 +7,26 @@ import { spliceAt } from "./ops.js";
 import { apply, tx } from "./transaction.js";
 import { addRow } from "./islands.js";
 import { addMark, attributesAt } from "./marks.js";
-import { emptyHistory, commit, undo, redo, topUnit } from "./history.js";
+import { emptyHistory, commit, undo, redo, topUnit, topUnitToUndo, topUnitToRedo } from "./history.js";
+import type { EntryKind, HistoryEntry } from "./history.js";
+
+// Hand-built entry for pure net-derivation tests (Task 1): topUnitToUndo/topUnitToRedo are
+// pure functions of `log`, and today's commit/undo/redo do NOT yet append undo/redo entries
+// with a stamped `targetUnit` (that's Task 2) — so scenarios that hinge on log-derived
+// undone/redone state are constructed directly rather than by driving undo()/redo().
+const mkEntry = (over: { kind: EntryKind; unitId: string; targetUnit?: string; invertible?: boolean }): HistoryEntry => {
+  const base: Doc = doc();
+  const t = tx({ origin: "a", agent: "a" }, spliceAt(base, 0, 0, [text(pid("a", 0), "x")]));
+  return Object.freeze({
+    tx: t,
+    base,
+    undoGroup: undefined,
+    kind: over.kind,
+    invertible: over.invertible ?? true,
+    unitId: over.unitId,
+    targetUnit: over.targetUnit,
+  });
+};
 
 // NOTE on `treeStr`: history.test.ts lives inside @zettel/model, the package under test, so
 // (per the SAME constraint documented in mark-invert.test.ts) it cannot import
@@ -377,4 +396,103 @@ test("undo of nothing / redo of nothing are no-ops", () => {
   const r = redo(h, d);
   expect(r.doc).toBe(d);
   expect(r.history).toBe(h);
+});
+
+// --- Task 1: log-derived frontier (net-derivation) ---------------------------------------
+
+test("topUnitToUndo picks the most-recent LIVE edit unit (net-derived), skipping past undone units", () => {
+  const e1 = mkEntry({ kind: "edit", unitId: "u1" });
+  const e2 = mkEntry({ kind: "edit", unitId: "u2" });
+  const e3 = mkEntry({ kind: "edit", unitId: "u3" });
+  const undo1 = mkEntry({ kind: "undo", unitId: "undo-1", targetUnit: "u3" });
+
+  // After one undo (of u3): u2 is the next live unit — NOT the undo entry itself.
+  let log: HistoryEntry[] = [e1, e2, e3, undo1];
+  expect(topUnitToUndo(log)).toEqual([e2]);
+
+  // After a second undo (of u2): u1 is the next live unit.
+  const undo2 = mkEntry({ kind: "undo", unitId: "undo-2", targetUnit: "u2" });
+  log = [...log, undo2];
+  expect(topUnitToUndo(log)).toEqual([e1]);
+
+  // After a redo (of u2): u2 is live again and is the most-recent live unit.
+  const redo1 = mkEntry({ kind: "redo", unitId: "redo-1", targetUnit: "u2" });
+  log = [...log, redo1];
+  expect(topUnitToUndo(log)).toEqual([e2]);
+});
+
+test("topUnitToRedo returns the most-recently-undone unit plus its undo entry", () => {
+  const e1 = mkEntry({ kind: "edit", unitId: "u1" });
+  const e2 = mkEntry({ kind: "edit", unitId: "u2" });
+  const e3 = mkEntry({ kind: "edit", unitId: "u3" });
+  const undo1 = mkEntry({ kind: "undo", unitId: "undo-1", targetUnit: "u3" });
+
+  let log: HistoryEntry[] = [e1, e2, e3, undo1];
+  expect(topUnitToRedo(log)).toEqual({ unit: [e3], undoEntry: undo1 });
+
+  const undo2 = mkEntry({ kind: "undo", unitId: "undo-2", targetUnit: "u2" });
+  log = [...log, undo2];
+  expect(topUnitToRedo(log)).toEqual({ unit: [e2], undoEntry: undo2 });
+});
+
+test("topUnitToRedo returns null once nothing is undone", () => {
+  const e1 = mkEntry({ kind: "edit", unitId: "u1" });
+  expect(topUnitToRedo([e1])).toBeNull();
+  expect(topUnitToRedo([])).toBeNull();
+});
+
+test("topUnitToRedo returns null once a fresh edit follows the undo (pin 2: redo cleared by new edit)", () => {
+  const e1 = mkEntry({ kind: "edit", unitId: "u1" });
+  const undo1 = mkEntry({ kind: "undo", unitId: "undo-1", targetUnit: "u1" });
+  const e2 = mkEntry({ kind: "edit", unitId: "u2" });
+  const log: HistoryEntry[] = [e1, undo1, e2];
+  expect(topUnitToRedo(log)).toBeNull();
+});
+
+test("topUnitToUndo groups contiguous same-unitId edits into one unit, and a barrier is its own unit that stops the walk", () => {
+  const g1 = mkEntry({ kind: "edit", unitId: "burst" });
+  const g2 = mkEntry({ kind: "edit", unitId: "burst" });
+  const barrier = mkEntry({ kind: "edit", unitId: "unit-x", invertible: false });
+
+  expect(topUnitToUndo([g1, g2])).toEqual([g1, g2]);
+  expect(topUnitToUndo([g1, g2, barrier])).toEqual([barrier]);
+});
+
+test("k=1 preservation: on a log of only edit entries, topUnitToUndo matches topUnit exactly", () => {
+  let d: Doc = doc();
+  let h = emptyHistory("a");
+  const t1 = tx({ origin: "a", agent: "a" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
+  const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
+  const t2 = tx({ origin: "a", agent: "a", undoGroup: "g" }, spliceAt(d, 1, 0, [text(pid("a", 1), "b")]));
+  const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
+  const t3 = tx({ origin: "a", agent: "a", undoGroup: "g" }, spliceAt(d, 2, 0, [text(pid("a", 2), "c")]));
+  const base3 = d; d = apply(d, t3); h = commit(h, t3, base3);
+
+  expect(topUnitToUndo(h.log)).toEqual(topUnit(h.log));
+  expect(topUnitToUndo(h.log)).toEqual([h.log[1], h.log[2]]); // the coalesced "g" group
+});
+
+test("k=1 preservation: single-entry (no undoGroup) tail unit matches topUnit", () => {
+  let d: Doc = doc();
+  let h = emptyHistory("a");
+  const t1 = tx({ origin: "a", agent: "a" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
+  const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
+  const t2 = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 0, [text(pid("a", 1), "b")]));
+  const base2 = d; h = commit(h, t2, base2);
+
+  expect(topUnitToUndo(h.log)).toEqual(topUnit(h.log));
+  expect(topUnitToUndo(h.log)).toEqual([h.log[1]]);
+});
+
+test("commit stamps unitId: the undoGroup when defined, else a fresh synthetic unit-<n>", () => {
+  let d: Doc = doc();
+  let h = emptyHistory("a");
+  const t1 = tx({ origin: "a", agent: "a" }, spliceAt(d, 0, 0, [text(pid("a", 0), "a")]));
+  const base1 = d; h = commit(h, t1, base1);
+  const t2 = tx({ origin: "a", agent: "a", undoGroup: "g" }, spliceAt(d, 0, 0, [text(pid("a", 1), "b")]));
+  h = commit(h, t2, d);
+
+  expect(h.log[0]!.unitId).not.toBe("g");
+  expect(h.log[1]!.unitId).toBe("g");
+  expect(h.log[0]!.unitId).not.toBe(h.log[1]!.unitId);
 });
