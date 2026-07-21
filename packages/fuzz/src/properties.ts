@@ -46,7 +46,7 @@ export const nonInterleaving = (base: Doc, t1: Transaction, t2: Transaction, t3:
 // of the contract), so compare with a key-sorted stringify rather than plain JSON.stringify
 // — otherwise two docs with identical attrs but different internal merge order would report
 // a spurious "divergence" that isn't one.
-const stableStringify = (v: unknown): string => {
+export const stableStringify = (v: unknown): string => {
   if (Array.isArray(v)) return `[${v.map(stableStringify).join(",")}]`; // preserve order, normalize element object keys
   if (v && typeof v === "object") {
     const keys = Object.keys(v as Record<string, unknown>).sort();
