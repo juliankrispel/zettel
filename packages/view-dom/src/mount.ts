@@ -275,7 +275,7 @@ export const mount = (
   const infoForMarker = (markerId: PositionId): { markerId: PositionId; off: number; type: string; parent: PositionId | "root" } | null => {
     const off = offsetOf(doc, markerId);
     if (off === null) return null;
-    const run = [...doc.store.runs()].find((r) => r.kind === "marker" && r.id.agent === markerId.agent && r.id.counter === markerId.counter) as { markerType: string; parent?: PositionId } | undefined;
+    const run = [...doc.store.runs()].find((r) => r.kind === "marker" && !r.deleted && r.id.agent === markerId.agent && r.id.counter === markerId.counter) as { markerType: string; parent?: PositionId } | undefined;
     const type = blockTypeAt(doc, off) ?? run?.markerType ?? "paragraph";
     const pMark = parentAt(doc, off); // "root" | PositionId | undefined (the MARK)
     const parent: PositionId | "root" = pMark !== undefined ? pMark : (run?.parent ?? "root");
@@ -698,11 +698,22 @@ export const mount = (
       // (post-review FINDING; see the task report). A MULTI-item list keeps
       // its `list` marker -- the other items are still parented under it.
       const listId = bi.parent; // a list-item's parent is always the list's marker id (never "root")
+      // Counted by EFFECTIVE type/parent (mark ?? field, via infoForMarker) --
+      // NOT the run's own `markerType` field. toggleList's toggle-ON path
+      // (above) builds a list-item via turnInto/indent, which are pure MARK
+      // ops: the underlying run keeps `markerType: "paragraph"`, and
+      // "list-item" exists only as a blockType MARK. Gating on `r.markerType`
+      // here would silently exclude every sibling actually produced by
+      // toggleList() itself (new-list or join-preceding) from this count,
+      // making a list with live mark-parented children look childless and
+      // get spliced out from under them (post-review FINDING; see the task
+      // report -- regression tests in mount.list.test.ts reproduce this via
+      // the real gesture, not a field-parented fixture).
       const otherLiveItems = listId === "root" ? [] : [...doc.store.runs()].filter((r) => {
-        if (r.kind !== "marker" || r.markerType !== "list-item" || r.deleted === true) return false;
+        if (r.kind !== "marker" || r.deleted === true) return false;
         if (pidEquals(r.id, bi.markerId)) return false; // this item itself, not an "other" one
         const info = infoForMarker(r.id);
-        return info !== null && info.parent !== "root" && pidEquals(info.parent, listId);
+        return info !== null && info.type === "list-item" && info.parent !== "root" && pidEquals(info.parent, listId);
       });
       if (listId !== "root" && otherLiveItems.length === 0) {
         // The list marker sits BEFORE this item's own content (offsetOf(listId)

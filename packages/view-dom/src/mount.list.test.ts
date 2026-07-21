@@ -271,6 +271,100 @@ test("toggleList() on ONE item of a two-item list keeps the list (other item sta
   expect(handle.activeMarks().blockType).toBe("list-item");
 });
 
+// --- toggle OFF: MARK-parented siblings (the real toggleList()/Enter gesture,
+// not a field-parented fixture) ---
+//
+// The two tests above ("keeps the list" / oneItemListDoc's fixtures) build
+// their list-items via `marker(id, "list-item", {}, parent)` -- i.e.
+// FIELD-parented (`run.markerType === "list-item"` directly). But
+// toggleList()'s own toggle-ON path (see toggleList's comment in mount.ts)
+// builds a list-item via `turnInto` + `indent`, which are pure MARK ops
+// (addMark): the underlying marker RUN keeps `markerType: "paragraph"`, and
+// "list-item" only ever exists as a blockType MARK over that run's own
+// position. So every sibling item actually produced by toggleList() (new-list
+// or join-preceding) is MARK-parented, never field-parented -- these two
+// tests reproduce that real shape and guard against a regression where the
+// toggle-OFF childless-list detector undercounts mark-parented siblings
+// (gating on `r.markerType` instead of the EFFECTIVE type/parent) and
+// wrongly splices out a `list` marker that a surviving item is still
+// (mark-)parented under, orphaning that item to root as a bare <li>.
+
+test("toggleList() OFF on one item of a JOINED (mark-parented) two-item list keeps the list -- the other item stays a <li> in a surviving <ul>", () => {
+  handle = mount(root, twoBlockDoc("p1", "p2"));
+  const firstP = root.querySelectorAll("p")[0]!;
+  selectIn(firstP, 1);
+  handle.toggleList(); // p1 -> new list (mark-parented list-item)
+
+  const secondP = root.querySelector("p")!;
+  selectIn(secondP, 1);
+  handle.toggleList(); // p2 -> JOINS p1's list (also mark-parented)
+
+  // Sanity: one <ul>, two mark-parented <li>s before toggling anything off.
+  expect(root.querySelectorAll("ul")).toHaveLength(1);
+  expect(root.querySelectorAll("li")).toHaveLength(2);
+
+  const firstLi = root.querySelectorAll("li")[0]!;
+  selectIn(firstLi, 1);
+  handle.toggleList(); // toggle p1 OFF
+
+  // p1 is a root paragraph again.
+  const ps = root.querySelectorAll("p");
+  expect(ps).toHaveLength(1);
+  expect(ps[0]!.textContent).toBe("p1");
+
+  // p2 must STILL be a <li> inside a surviving <ul> -- NOT an orphaned bare
+  // <li> promoted to root (the bug: the list marker gets wrongly spliced out
+  // because p2's mark-parented list-item-ness was undercounted as "no other
+  // live children").
+  const uls = root.querySelectorAll("ul");
+  expect(uls).toHaveLength(1);
+  expect(uls[0]!.querySelectorAll("li")).toHaveLength(1);
+  expect(uls[0]!.textContent).toBe("p2");
+
+  // No bare <li> sitting directly under root (i.e. NOT wrapped in a <ul>).
+  const rootLis = [...root.children].filter((c) => c.tagName === "LI");
+  expect(rootLis).toHaveLength(0);
+
+  const d = handle.getDoc();
+  const offB = offsetOf(d, pid("b", 0))!;
+  expect(blockTypeAt(d, offB)).toBe("list-item");
+  expect(parentAt(d, offB)).not.toBe("root");
+});
+
+test("toggleList() OFF on the second (Enter-created) item of a list keeps the first (mark-parented) item as a <li> in a surviving <ul>", () => {
+  handle = mount(root, oneBlockDoc("abc"));
+  const p = root.querySelector("p")!;
+  selectIn(p, 3);
+  handle.toggleList(); // -> new list, one MARK-parented item "abc"
+
+  const li = root.querySelector("li")!;
+  selectIn(li, 3); // caret at the end of "abc"
+  fireEnter(); // adds item 2 (empty, field-parented sibling), same list
+
+  expect(root.querySelectorAll("li")).toHaveLength(2);
+
+  const items = root.querySelectorAll("li");
+  placeCaretIn(items[1]!, 0); // item 2 is empty (only a caret-filler <br>) -- element-addressed, like listWithEmptyLastItemDoc's test
+  handle.toggleList(); // toggle item 2 OFF
+
+  // Item 1 ("abc") must STILL be a <li> inside a surviving <ul> -- not an
+  // orphaned bare <li> at root, and the list must not have been destroyed
+  // (the bug: item 1 is mark-parented, so it was undercounted as "no other
+  // live children" and the list marker got spliced out from under it).
+  const uls = root.querySelectorAll("ul");
+  expect(uls).toHaveLength(1);
+  expect(uls[0]!.querySelectorAll("li")).toHaveLength(1);
+  expect(uls[0]!.textContent).toBe("abc");
+
+  const rootLis = [...root.children].filter((c) => c.tagName === "LI");
+  expect(rootLis).toHaveLength(0);
+
+  const d = handle.getDoc();
+  const offA = offsetOf(d, pid("a", 0))!;
+  expect(blockTypeAt(d, offA)).toBe("list-item");
+  expect(parentAt(d, offA)).not.toBe("root");
+});
+
 // --- activeMarks().blockType ---
 
 test("activeMarks().blockType reports paragraph vs list-item at the caret", () => {
