@@ -120,18 +120,50 @@ export const mount = (rootEl: HTMLElement, initialDoc: Doc, opts?: { agent?: str
     }
     const caret = readCaret();
     if (caret === null) return; // can't resolve caret -> no-op, not an escape (we made no promise here)
-    // Collapsed range: a plain keystroke has no browser-reported selection to
-    // consult here, so lo === hi === caret, matching M3.0/M3.1a behavior
-    // exactly. Consuming the real getTargetRanges()-derived [lo,hi) span is
-    // Task 2 (the valve); this mount loop intentionally stays caret-only.
-    const intent = intentOf(e.inputType, e.data, caret, caret);
+    // PRE-VALVE stopgap (Task 2's getTargetRanges valve replaces this): with
+    // no real DOM-reported span to consult yet, a plain keystroke's range has
+    // to be synthesized from the collapsed caret alone. insertText/
+    // insertReplacementText/insertParagraph are fine with the degenerate
+    // lo===hi===caret span -- replace/split don't need a pre-existing span to
+    // act on. The delete family is different: planEdit's delete case treats
+    // hi-lo===0 as "nothing selected, no-op" (by design -- see input.ts), so
+    // handing it a collapsed span would make EVERY Backspace/Delete a no-op,
+    // even though mount had already preventDefault()'d the browser's native
+    // delete (intent itself was non-null). So for deletes we synthesize a
+    // directional 1-char span around the caret -- exactly the character
+    // M3.0/M3.1a's caret+direction model used to delete -- guarded at the doc
+    // boundary so a boundary Backspace/Delete still degrades to a genuine
+    // no-op (not a lost keystroke) instead of going out of range. Once Task 2
+    // lands, getTargetRanges() supplies the real span for browsers that
+    // report one, and this directional synthesis becomes its empty-range
+    // fallback arm.
+    const isBackwardDelete =
+      e.inputType === "deleteContentBackward" ||
+      e.inputType === "deleteWordBackward" ||
+      e.inputType === "deleteHardLineBackward" ||
+      e.inputType === "deleteSoftLineBackward";
+    const isForwardDelete =
+      e.inputType === "deleteContentForward" ||
+      e.inputType === "deleteWordForward" ||
+      e.inputType === "deleteHardLineForward" ||
+      e.inputType === "deleteSoftLineForward";
+    let lo = caret;
+    let hi = caret;
+    if (isBackwardDelete) {
+      lo = caret - 1;
+      hi = caret;
+    } else if (isForwardDelete) {
+      lo = caret;
+      hi = caret + 1;
+    }
+    const intent = intentOf(e.inputType, e.data, lo, hi);
     if (!intent) {
       bailed++; // unhandled inputType: we let the browser's default happen uncontrolled (see note above)
       return;
     }
-    e.preventDefault();
     const plan = planEdit(doc, alloc, intent);
-    if (!plan) return;
+    if (!plan) return; // genuine no-op (e.g. Backspace/Delete at a doc boundary) -- browser default stays uncontrolled, nothing was promised
+    e.preventDefault();
     doc = apply(doc, plan.txn);
     gen = reconcile(rootEl, p.project(doc), nodeMap); // `nodeMap` here is still the PREVIOUS generation
     map = gen.offsetMap;
