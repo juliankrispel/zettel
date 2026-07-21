@@ -168,15 +168,14 @@ test("domPointToOffset throws for a DOM node that belongs to no block in the map
   expect(() => domPointToOffset(d, map, foreign, 0)).toThrow();
 });
 
-test("domPointToOffset throws when a caret is addressed against a container block element's child index, instead of silently returning the container's content-start offset", () => {
+test("domPointToOffset descends when a caret is addressed against a container block element's child index, instead of throwing or returning the container's content-start offset", () => {
   // A "list" marker whose own inlines are empty (it has no own text) and whose
   // DOM children are child BLOCK elements (two "list-item" <li>s). A real
   // browser can report a collapsed caret as (containerElement, childIndex) --
   // e.g. (ulElement, 1) meaning "between the first and second <li>". The block-
-  // element-addressed branch of domPointToOffset must not silently treat that
-  // as "content start" (which is what domOffset 0 means); child-descent isn't
-  // implemented yet (M3.1), so it must fail loudly instead of returning a
-  // wrong offset.
+  // element-addressed branch of domPointToOffset descends into the addressed
+  // child block instead of silently treating this as "content start" (domOffset
+  // 0's meaning for a leaf) or throwing.
   const d = doc(
     marker(pid("g", 0), "list"),
     marker(pid("g", 1), "list-item", {}, pid("g", 0)), text(pid("g", 2), "project"),
@@ -186,10 +185,16 @@ test("domPointToOffset throws when a caret is addressed against a container bloc
   const list = root.children[0] as HTMLElement;
   expect(list.tagName).toBe("UL");
   expect(list.children).toHaveLength(2);
+  const item1Text = list.children[0]!.childNodes[0]!;
+  const item2Text = list.children[1]!.childNodes[0]!;
 
-  // domOffset 1 addresses "before the second <li>" -- a real child-index
-  // caret, not the container's own (empty) content.
-  expect(() => domPointToOffset(d, map, list, 1)).toThrow();
+  // domOffset 0 addresses "before the first <li>" -- item 0's content start.
+  expect(domPointToOffset(d, map, list, 0)).toBe(domPointToOffset(d, map, item1Text, 0));
+  // domOffset 1 addresses "before the second <li>" -- item 1's content start,
+  // NOT the (empty) list's own content start.
+  expect(domPointToOffset(d, map, list, 1)).toBe(domPointToOffset(d, map, item2Text, 0));
+  // domOffset === childCount addresses "after the last <li>" -- item 1's end.
+  expect(domPointToOffset(d, map, list, 2)).toBe(domPointToOffset(d, map, item2Text, 6));
 });
 
 // Fixture: one paragraph, text "plainboldbi" (11 chars, model offsets 1..11
@@ -369,7 +374,7 @@ test("selection through a valued link mark: a point inside <a>'s plain text maps
   expect(domPointToOffset(d, map, strong, 1)).toBe(8);
 });
 
-test("domPointToOffset still throws for a caret addressed against a container block element's child index, even in a doc with marks elsewhere (inline-mark handling must not swallow the container-block case)", () => {
+test("domPointToOffset still descends (not throws) for a caret addressed against a container block element's child index, even in a doc with marks elsewhere (inline-mark handling must not swallow the container-block case)", () => {
   const listDoc = doc(
     marker(pid("h", 0), "list"),
     marker(pid("h", 1), "list-item", {}, pid("h", 0)), text(pid("h", 2), "x"),
@@ -378,5 +383,152 @@ test("domPointToOffset still throws for a caret addressed against a container bl
   const { root: listRoot, map: listMap } = render(listDoc, project(listDoc));
   const ul = listRoot.children[0] as HTMLElement;
   expect(ul.tagName).toBe("UL");
-  expect(() => domPointToOffset(listDoc, listMap, ul, 1)).toThrow();
+  const item2Text = ul.children[1]!.childNodes[0]!;
+  expect(domPointToOffset(listDoc, listMap, ul, 1)).toBe(domPointToOffset(listDoc, listMap, item2Text, 0));
+});
+
+// --- Nested-block selection: container-addressed child-descent (task 1 of the
+// m3.1c-nested-selection slice). Ids gapped by >=20 within each agent, following
+// this file's established convention (see twoBlockDoc's comment above), so no
+// text run's counter range ever collides with a later marker's own id.
+const threeItemListDoc = () =>
+  doc(
+    marker(pid("a", 0), "list"),
+    marker(pid("a", 1), "list-item", {}, pid("a", 0)), text(pid("a", 2), "aaa"),
+    marker(pid("a", 20), "list-item", {}, pid("a", 0)), text(pid("a", 21), "bbb"),
+    marker(pid("a", 40), "list-item", {}, pid("a", 0)), text(pid("a", 41), "ccc"),
+  ); // projects to <ul><li>aaa</li><li>bbb</li><li>ccc</li></ul>
+
+test("container-addressed descent: (ul, k) for each item index resolves to that item's content start, and (ul, numItems) resolves to the last item's end -- none throw", () => {
+  const d = threeItemListDoc();
+  const { root, map } = render(d, project(d));
+  const ul = root.children[0] as HTMLElement;
+  expect(ul.tagName).toBe("UL");
+  expect(ul.children).toHaveLength(3);
+  const [item0, item1, item2] = Array.from(ul.children) as HTMLElement[];
+  const item0Text = item0!.childNodes[0]!;
+  const item1Text = item1!.childNodes[0]!;
+  const item2Text = item2!.childNodes[0]!;
+
+  expect(domPointToOffset(d, map, ul, 0)).toBe(domPointToOffset(d, map, item0Text, 0));
+  expect(domPointToOffset(d, map, ul, 1)).toBe(domPointToOffset(d, map, item1Text, 0));
+  expect(domPointToOffset(d, map, ul, 2)).toBe(domPointToOffset(d, map, item2Text, 0));
+  expect(domPointToOffset(d, map, ul, 3)).toBe(domPointToOffset(d, map, item2Text, 3)); // === numItems -> last item's END
+});
+
+test("no-throw sweep: domPointToOffset(ul, k) does not throw for any k in 0..childCount", () => {
+  const d = threeItemListDoc();
+  const { root, map } = render(d, project(d));
+  const ul = root.children[0] as HTMLElement;
+  for (let k = 0; k <= ul.children.length; k++) {
+    expect(() => domPointToOffset(d, map, ul, k)).not.toThrow();
+  }
+});
+
+test("round-trip: a caret inside an item's text survives domPointToOffset -> offsetToDomPoint", () => {
+  const d = threeItemListDoc();
+  const { root, map } = render(d, project(d));
+  const ul = root.children[0] as HTMLElement;
+  const item1Text = ul.children[1]!.childNodes[0]!;
+
+  const offset = domPointToOffset(d, map, item1Text, 1);
+  const point = offsetToDomPoint(d, map, offset);
+  expect(point.node).toBe(item1Text);
+  expect(point.offset).toBe(1);
+});
+
+test("offsetToDomPoint at a container boundary lands inside the right <li>'s text, not the bare <ul>", () => {
+  const d = threeItemListDoc();
+  const { root, map } = render(d, project(d));
+  const ul = root.children[0] as HTMLElement;
+  const item0Text = ul.children[0]!.childNodes[0]!;
+
+  const offset = domPointToOffset(d, map, ul, 0); // item 0's content start
+  const point = offsetToDomPoint(d, map, offset);
+  expect(point.node).toBe(item0Text);
+  expect(point.offset).toBe(0);
+});
+
+test("empty item: a list-item with no own text (marker only, <br> filler) resolves without throwing, whether addressed via the <li> or the containing <ul>", () => {
+  const d = doc(marker(pid("i", 0), "list"), marker(pid("i", 1), "list-item", {}, pid("i", 0)));
+  const { root, map } = render(d, project(d));
+  const ul = root.children[0] as HTMLElement;
+  const li = ul.children[0] as HTMLElement;
+  expect(li.innerHTML).toBe("<br>");
+
+  expect(() => domPointToOffset(d, map, ul, 0)).not.toThrow();
+  expect(() => domPointToOffset(d, map, li, 0)).not.toThrow();
+  expect(domPointToOffset(d, map, ul, 0)).toBe(domPointToOffset(d, map, li, 0));
+
+  const point = offsetToDomPoint(d, map, domPointToOffset(d, map, li, 0));
+  expect(root.contains(point.node)).toBe(true);
+});
+
+test("nested list: a list-item with NO own text but a nested list child descends through to the deepest leaf's start, and round-trips", () => {
+  // outer list -> list-item (no own text) -> nested list -> list-item -> text "deep"
+  const d = doc(
+    marker(pid("j", 0), "list"),
+    marker(pid("j", 1), "list-item", {}, pid("j", 0)),
+    marker(pid("j", 2), "list", {}, pid("j", 1)),
+    marker(pid("j", 3), "list-item", {}, pid("j", 2)), text(pid("j", 4), "deep"),
+  );
+  const { root, map } = render(d, project(d));
+  const outerUl = root.children[0] as HTMLElement;
+  const outerLi = outerUl.children[0] as HTMLElement;
+  const innerUl = outerLi.children[0] as HTMLElement;
+  const innerLi = innerUl.children[0] as HTMLElement;
+  const innerLiText = innerLi.childNodes[0]!;
+  expect(innerLiText.textContent).toBe("deep");
+
+  const offset = domPointToOffset(d, map, outerUl, 0);
+  expect(offset).toBe(domPointToOffset(d, map, innerLiText, 0));
+
+  const point = offsetToDomPoint(d, map, offset);
+  expect(point.node).toBe(innerLiText);
+  expect(point.offset).toBe(0);
+});
+
+test("blockquote with paragraph children round-trips a caret through container descent", () => {
+  const d = doc(
+    marker(pid("k", 0), "blockquote"),
+    marker(pid("k", 1), "paragraph", {}, pid("k", 0)), text(pid("k", 2), "one"),
+    marker(pid("k", 20), "paragraph", {}, pid("k", 0)), text(pid("k", 21), "two"),
+  );
+  const { root, map } = render(d, project(d));
+  const bq = root.children[0] as HTMLElement;
+  expect(bq.tagName).toBe("BLOCKQUOTE");
+  expect(bq.children).toHaveLength(2);
+  const [p0, p1] = Array.from(bq.children) as HTMLElement[];
+  const p0Text = p0!.childNodes[0]!;
+  const p1Text = p1!.childNodes[0]!;
+
+  expect(domPointToOffset(d, map, bq, 0)).toBe(domPointToOffset(d, map, p0Text, 0));
+  expect(domPointToOffset(d, map, bq, 1)).toBe(domPointToOffset(d, map, p1Text, 0));
+
+  const offset = domPointToOffset(d, map, p1Text, 2);
+  const point = offsetToDomPoint(d, map, offset);
+  expect(point.node).toBe(p1Text);
+  expect(point.offset).toBe(2);
+});
+
+test("combined-content (own text AND a nested child block): domPointToOffset degrades to the block's own content-start instead of throwing or mis-splitting domOffset", () => {
+  // list-item (own text "own") with a nested list child (list-item "sub") --
+  // CONTAINMENT allows list-item -> [paragraph, list], so a list-item may carry
+  // both its own inline content and a nested block.
+  const d = doc(
+    marker(pid("m", 0), "list"),
+    marker(pid("m", 1), "list-item", {}, pid("m", 0)), text(pid("m", 2), "own"),
+    marker(pid("m", 20), "list", {}, pid("m", 1)),
+    marker(pid("m", 21), "list-item", {}, pid("m", 20)), text(pid("m", 22), "sub"),
+  );
+  const { root, map } = render(d, project(d));
+  const outerLi = root.children[0]!.children[0] as HTMLElement;
+  expect(outerLi.childNodes).toHaveLength(2); // own text "own", then the nested <ul>
+  expect(outerLi.childNodes[0]!.textContent).toBe("own");
+
+  const expectedStart = domPointToOffset(d, map, outerLi.childNodes[0]!, 0); // block's own content-start
+  for (const k of [0, 1, 2]) {
+    expect(() => domPointToOffset(d, map, outerLi, k)).not.toThrow();
+    expect(domPointToOffset(d, map, outerLi, k)).toBe(expectedStart); // bounded, in-block result
+  }
 });

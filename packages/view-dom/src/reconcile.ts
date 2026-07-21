@@ -184,13 +184,36 @@ const reconcileChildren = (
 
     const cached = prev?.get(b);
     let el: HTMLElement;
-    if (cached) {
-      // FAST PATH: reuse the exact element + offset entry from last generation, and carry the
-      // cache entry forward into the NEW generation's nodeMap so a later reconcile can still
-      // hit it as long as the projector keeps handing back this same BlockNode object.
+    if (cached && b.children.length === 0) {
+      // FAST PATH: a reference-skipped LEAF block (no descendants to lose) -- reuse the exact
+      // element + offset entry from last generation verbatim, and carry the cache entry forward
+      // into the NEW generation's nodeMap so a later reconcile can still hit it as long as the
+      // projector keeps handing back this same BlockNode object. Safe ONLY for a leaf: `map` is
+      // a FRESH OffsetMap built from scratch every `reconcile` call (see the file header), so
+      // this is the only branch that copies an entry across generations rather than recording
+      // one afresh -- and a leaf's single entry is its ENTIRE contribution to the map.
       el = cached.el;
       map.blocks.set(el, cached.entry);
       nodeMap.set(b, cached);
+    } else if (cached) {
+      // A reference-skipped CONTAINER (has children): the leaf-only fast path above must NOT
+      // fire here -- copying only `b`'s own entry would silently drop every descendant block's
+      // entry from the fresh `map.blocks` (nothing else ever re-records them), so a caret
+      // inside an untouched child of this container would collapse to the container's own
+      // start (domPointToOffset) or make offsetToDomPoint throw "offset maps to no block".
+      // Reuse the cached element but recurse via reconcileBlockInto so every nested block's
+      // entry is re-recorded into the fresh maps -- same as the `existing && sameTag` branch
+      // below, just sourcing `el` from the cache instead of `existingByKey`. Recursion makes
+      // this correct at every depth: a nested container child also takes this branch (or the
+      // leaf fast path) and re-records ITS OWN descendants in turn. Falls through to the
+      // shared CHANGED/NEW bookkeeping below like every other non-fast-path branch -- a
+      // reference-skipped container still counts as "touched" (it was revisited/re-patched,
+      // even though nothing in its own content actually changed; see the report for the
+      // resulting touched()-count trade-off).
+      el = cached.el;
+      reconcileBlockInto(el, b, map, undefined, prev, nodeMap, counters);
+      nodeMap.set(b, { el, entry: map.blocks.get(el)! });
+      counters.touched++;
     } else {
       const existing = existingByKey.get(key);
       if (existing && existing.tagName.toLowerCase() === blockTag(b.blockType)) {

@@ -1,7 +1,7 @@
 import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, attributesAt, addMark, tx, type Doc, type History } from "@zettel/model";
 import { projector } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
-import { offsetToDomPoint } from "./selection.js";
+import { offsetToDomPoint, domPointToOffset } from "./selection.js";
 import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, type Intent } from "./input.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
@@ -38,6 +38,22 @@ export interface MountHandle {
   activeMarks(): { bold?: boolean; italic?: boolean; link?: string };
   subscribe(listener: () => void): () => void;
   destroy(): void;
+  // TEST/DEBUG ONLY -- not part of the editing API surface. Real Chromium
+  // beforeinput's getTargetRanges() self-normalizes a container-addressed
+  // (element, k) selection down to an equivalent text-node range BEFORE
+  // mount ever sees it (verified empirically: typing at a live (ul,1)
+  // Selection dispatches beforeinput with getTargetRanges()[0].startContainer
+  // already a #text node, even though window.getSelection() itself still
+  // reports the raw (ul,1) point) -- so no real keystroke can exercise
+  // selection.ts's container-addressed child-descent branch end-to-end
+  // through the normal event path in an e2e test. This accessor calls the
+  // SAME domPointToOffset mount.ts's own onInput/resolveRange use, against
+  // this instance's live `doc`/`map`, so an e2e test can drive the real
+  // descent logic directly with a genuine container-addressed DOM point
+  // (e.g. the `<ul>` element itself at a child index) without needing a
+  // browser code path that normalizes it away first. See
+  // ../e2e/nested.e2e.ts's container-addressed regression-guard test.
+  debugResolveDomPoint(node: Node, offset: number): number;
 }
 
 // The model-authoritative beforeinput loop. Every controlled input event is
@@ -930,6 +946,7 @@ export const mount = (
     link: (url) => link(url),
     activeMarks: () => activeMarks(),
     subscribe: (listener) => subscribe(listener),
+    debugResolveDomPoint: (node, offset) => domPointToOffset(doc, map, node, offset),
     destroy: () => {
       observer.disconnect();
       rootEl.removeEventListener("beforeinput", onInput as EventListener);
