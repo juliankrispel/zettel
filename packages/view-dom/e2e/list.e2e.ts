@@ -212,3 +212,63 @@ test("List: toggling a single-item list off (#tb-list again) returns it to a pla
   const bailed = await page.evaluate(() => window.__editor.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });
+
+// Post-review coverage gap: every scenario above flips #tb-list via a DOC
+// MUTATION (toggleList()/Enter-exit), which routes through handle.subscribe.
+// #tb-bold already has a dedicated proof (../e2e/toolbar.e2e.ts, "moving the
+// caret out of the bold run flips #tb-bold back to inactive") that its
+// active-state ALSO refreshes on a pure caret move -- no doc mutation, just
+// `document`'s own `selectionchange` firing refresh() (see
+// ../demo/playground.ts's `document.addEventListener("selectionchange",
+// refresh)`). #tb-list had no equivalent: nothing here proved blockType's
+// active-state reacts to selectionchange alone. This test closes that gap
+// using the playground's PRE-EXISTING fixture list (../demo/playground.ts's
+// three-item <ul>, appended by ../e2e/nested.e2e.ts's Task after block 0) --
+// so no toggleList()/typing/Enter is needed at all, only two caret moves.
+test("List: #tb-list's active-state reacts to a PURE caret move (selectionchange only, no doc mutation) -- moving into the fixture list's item lights it, moving back to the paragraph clears it, 0 escapes", async ({
+  page,
+}) => {
+  await page.goto("/playground.html");
+  const host = page.locator("#editor");
+  const tbList = page.locator("#tb-list");
+  const block0 = host.locator("[data-z]").first(); // the paragraph, "Select me and use the toolbar."
+  const fixtureItem = host.locator("ul li").first(); // the fixture list's "first item" (see playground.ts)
+
+  // --- caret in the PARAGRAPH: #tb-list starts (and stays) inactive ---
+  await block0.click();
+  await page.keyboard.press("End");
+  await expect(tbList).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().blockType)).toBeUndefined();
+
+  // --- a REAL click into the fixture list's first item: native hit-testing
+  // places a genuine collapsed caret inside that <li>'s text node (the same
+  // technique ../e2e/nested.e2e.ts's first scenario uses) -- this fires
+  // ONLY `selectionchange`, no beforeinput/doc mutation ---
+  await fixtureItem.click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const sel = window.getSelection();
+        const li = document.querySelector("#editor ul li");
+        return !!sel && sel.isCollapsed && !!li && li.contains(sel.anchorNode);
+      }),
+    )
+    .toBe(true);
+
+  // --- #tb-list lights up from THAT caret move alone (async: the toolbar's
+  // selectionchange listener runs refresh() off the native event, so poll) ---
+  await expect.poll(() => tbList.getAttribute("aria-pressed")).toBe("true");
+  await expect.poll(() => tbList.evaluate((el) => el.classList.contains("active"))).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().blockType)).toBe("list-item");
+
+  // --- move the caret back OUT to the paragraph -- another pure caret move,
+  // still no typing/toggleList() in between -- #tb-list goes inactive again ---
+  await block0.click();
+  await page.keyboard.press("End");
+  await expect.poll(() => tbList.getAttribute("aria-pressed")).toBe("false");
+  await expect.poll(() => tbList.evaluate((el) => el.classList.contains("active"))).toBe(false);
+  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().blockType)).toBeUndefined();
+
+  // --- selection-only: no edit ever happened ---
+  await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
+});
