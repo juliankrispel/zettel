@@ -1,0 +1,322 @@
+// @vitest-environment jsdom
+import { test, expect, beforeEach, afterEach } from "vitest";
+import { doc, marker, text, pid, materialize, attributesAt } from "@zettel/model";
+import { mount, type MountHandle } from "./mount.js";
+
+// Task 1: the programmatic mark API (toggleMark/link/activeMarks/subscribe)
+// -- the headless command/query/subscribe surface a toolbar needs. Mirrors
+// mount.marks.test.ts's mount + real-Selection harness throughout; these
+// tests drive the SAME selection-resolution path the keyboard gestures use,
+// just via the new methods instead of dispatched events.
+const oneBlockDoc = (str: string) => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), str));
+
+let root: HTMLElement;
+let handle: MountHandle | undefined;
+
+beforeEach(() => {
+  root = document.createElement("div");
+  document.body.appendChild(root);
+});
+
+afterEach(() => {
+  handle?.destroy();
+  handle = undefined;
+  root.remove();
+});
+
+// Resolves a character offset (within the <p>'s full text content, counting
+// across whatever mark-wrapper elements -- <strong>/<em>/<a> -- currently
+// split it up) to a {node, offset} DOM point.
+const domPointAt = (p: Element, charOffset: number): { node: Node; offset: number } => {
+  const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+  let remaining = charOffset;
+  let node = walker.nextNode();
+  let last: Text | null = null;
+  while (node) {
+    const text = node as unknown as Text;
+    const len = text.data.length;
+    if (remaining <= len) return { node: text, offset: remaining };
+    remaining -= len;
+    last = text;
+    node = walker.nextNode();
+  }
+  if (last) return { node: last, offset: last.data.length };
+  throw new Error("expected the <p> to have a text child");
+};
+
+// Selects the range spanning charOffset `from` to `to` inside the mounted
+// <p> (a real, non-collapsed DOM Selection when from !== to) -- walks text
+// nodes so it works whether or not the span is currently wrapped in a mark
+// element (<strong>/<em>/<a>).
+const selectRange = (from: number, to: number): void => {
+  const p = root.querySelector("p");
+  if (!p) throw new Error("expected a rendered <p>");
+  const start = domPointAt(p, from);
+  const end = domPointAt(p, to);
+  const range = document.createRange();
+  range.setStart(start.node, start.offset);
+  range.setEnd(end.node, end.offset);
+  const sel = window.getSelection();
+  if (!sel) throw new Error("no window Selection available");
+  sel.removeAllRanges();
+  sel.addRange(range);
+};
+
+const clearSelection = (): void => {
+  const sel = window.getSelection();
+  sel?.removeAllRanges();
+};
+
+const fireFormatKeydown = (key: "b" | "i", opts?: { metaKey?: boolean; ctrlKey?: boolean }): void => {
+  const event = new KeyboardEvent("keydown", {
+    key,
+    metaKey: opts?.metaKey ?? true,
+    ctrlKey: opts?.ctrlKey ?? false,
+    cancelable: true,
+    bubbles: true,
+  });
+  root.dispatchEvent(event);
+};
+
+// --- toggleMark ---
+
+test("toggleMark(bold) over a selection adds bold: attributesAt + <strong>", () => {
+  handle = mount(root, oneBlockDoc("hello"));
+  // " hello" (leading marker char at model offset 0) -- select "hello" -> model [1,6)
+  selectRange(0, 5);
+  handle.toggleMark("bold");
+
+  const d = handle.getDoc();
+  expect(attributesAt(d, 1)["bold"]).toBe(true);
+  expect(attributesAt(d, 5)["bold"]).toBe(true);
+  expect(root.querySelector("strong")).not.toBeNull();
+});
+
+test("toggleMark(bold) again over the now-fully-bold range removes bold", () => {
+  handle = mount(root, oneBlockDoc("hello"));
+  selectRange(0, 5);
+  handle.toggleMark("bold");
+  expect(root.querySelector("strong")).not.toBeNull();
+
+  // Re-select the (now bold-wrapped) text -- entire range is bold, so this
+  // second toggle must REMOVE the mark.
+  selectRange(0, 5);
+
+  handle.toggleMark("bold");
+
+  const d = handle.getDoc();
+  expect(attributesAt(d, 1)["bold"]).toBeUndefined();
+  expect(root.querySelector("strong")).toBeNull();
+});
+
+test("toggleMark(bold) with a collapsed selection is a no-op", () => {
+  handle = mount(root, oneBlockDoc("hello"));
+  selectRange(2, 2); // collapsed
+  const before = materialize(handle.getDoc());
+  handle.toggleMark("bold");
+
+  expect(materialize(handle.getDoc())).toBe(before);
+});
+
+test("equivalence: toggleMark(bold) produces the same doc as a Ctrl+B keydown gesture", async () => {
+  const viaApi = mount(root, oneBlockDoc("hello"));
+  selectRange(0, 5);
+  viaApi.toggleMark("bold");
+  const apiDoc = materialize(viaApi.getDoc());
+  const apiAttrs = [1, 2, 3, 4, 5].map((o) => attributesAt(viaApi.getDoc(), o)["bold"]);
+  viaApi.destroy();
+  root.remove();
+
+  // Fresh root + mount for the keyboard gesture, same starting doc.
+  root = document.createElement("div");
+  document.body.appendChild(root);
+  await Promise.resolve(); // separate gesture from any prior -- let the exactly-once guard clear
+  const viaKeyboard = mount(root, oneBlockDoc("hello"));
+  selectRange(0, 5);
+  fireFormatKeydown("b", { ctrlKey: true, metaKey: false });
+  const kbdDoc = materialize(viaKeyboard.getDoc());
+  const kbdAttrs = [1, 2, 3, 4, 5].map((o) => attributesAt(viaKeyboard.getDoc(), o)["bold"]);
+  viaKeyboard.destroy();
+
+  expect(apiDoc).toBe(kbdDoc);
+  expect(apiAttrs).toEqual(kbdAttrs);
+
+  handle = undefined; // both handles already destroyed above
+});
+
+// --- link ---
+
+test("link(url) over a selection adds a link: attributesAt + <a href>", () => {
+  handle = mount(root, oneBlockDoc("hello"));
+  selectRange(0, 5);
+  handle.link("https://x");
+
+  const d = handle.getDoc();
+  expect(attributesAt(d, 1)["link"]).toBe("https://x");
+  const a = root.querySelector("a");
+  expect(a).not.toBeNull();
+  expect(a?.getAttribute("href")).toBe("https://x");
+});
+
+test("link('') removes an existing link", () => {
+  handle = mount(root, oneBlockDoc("hello"));
+  selectRange(0, 5);
+  handle.link("https://x");
+  expect(root.querySelector("a")).not.toBeNull();
+
+  selectRange(0, 5);
+
+  handle.link("");
+
+  expect(attributesAt(handle.getDoc(), 1)["link"]).toBeUndefined();
+  expect(root.querySelector("a")).toBeNull();
+});
+
+test("link(null) removes an existing link", () => {
+  handle = mount(root, oneBlockDoc("hello"));
+  selectRange(0, 5);
+  handle.link("https://x");
+  expect(root.querySelector("a")).not.toBeNull();
+
+  selectRange(0, 5);
+
+  handle.link(null);
+
+  expect(attributesAt(handle.getDoc(), 1)["link"]).toBeUndefined();
+  expect(root.querySelector("a")).toBeNull();
+});
+
+test("link(url) with a collapsed selection is a no-op", () => {
+  handle = mount(root, oneBlockDoc("hello"));
+  selectRange(2, 2); // collapsed
+  const before = materialize(handle.getDoc());
+  handle.link("https://x");
+
+  expect(materialize(handle.getDoc())).toBe(before);
+  expect(root.querySelector("a")).toBeNull();
+});
+
+// --- activeMarks ---
+
+test("activeMarks: an all-bold range reports {bold:true}", () => {
+  handle = mount(root, oneBlockDoc("hello"));
+  selectRange(0, 5);
+  handle.toggleMark("bold");
+  selectRange(0, 5);
+
+  expect(handle.activeMarks()).toEqual({ bold: true });
+});
+
+test("activeMarks: a partially-bold range omits bold", () => {
+  handle = mount(root, oneBlockDoc("hello"));
+  selectRange(0, 3); // bold only "hel"
+  handle.toggleMark("bold");
+  selectRange(0, 5); // full range, only partially bold
+
+  expect(handle.activeMarks().bold).toBeUndefined();
+});
+
+test("activeMarks: a uniformly-linked range reports {link:url}", () => {
+  handle = mount(root, oneBlockDoc("hello"));
+  selectRange(0, 5);
+  handle.link("https://x");
+  selectRange(0, 5);
+
+  expect(handle.activeMarks()).toEqual({ link: "https://x" });
+});
+
+test("activeMarks: a mixed-link range omits link", () => {
+  handle = mount(root, oneBlockDoc("hello world"));
+  selectRange(0, 5); // "hello"
+  handle.link("https://x");
+  selectRange(0, 11); // "hello world" -- only part linked
+
+  expect(handle.activeMarks().link).toBeUndefined();
+});
+
+test("activeMarks: a collapsed caret inside a bold run reports {bold:true}", () => {
+  handle = mount(root, oneBlockDoc("hello"));
+  selectRange(0, 5);
+  handle.toggleMark("bold");
+  selectRange(2, 2); // collapsed, inside the bold run
+
+  expect(handle.activeMarks()).toEqual({ bold: true });
+});
+
+test("activeMarks: no selection reports {}", () => {
+  handle = mount(root, oneBlockDoc("hello"));
+  clearSelection();
+
+  expect(handle.activeMarks()).toEqual({});
+});
+
+// --- subscribe ---
+
+test("subscribe: listener fires once after a toggleMark", () => {
+  handle = mount(root, oneBlockDoc("hello"));
+  let calls = 0;
+  handle.subscribe(() => {
+    calls++;
+  });
+
+  selectRange(0, 5);
+  handle.toggleMark("bold");
+
+  expect(calls).toBe(1);
+});
+
+test("subscribe: the returned unsubscribe stops further calls", () => {
+  handle = mount(root, oneBlockDoc("hello"));
+  let calls = 0;
+  const unsubscribe = handle.subscribe(() => {
+    calls++;
+  });
+
+  selectRange(0, 5);
+  handle.toggleMark("bold");
+  expect(calls).toBe(1);
+
+  unsubscribe();
+
+  selectRange(0, 5);
+  handle.toggleMark("bold"); // removes bold -- should NOT notify the unsubscribed listener
+
+  expect(calls).toBe(1);
+});
+
+test("subscribe: no further calls after destroy()", () => {
+  handle = mount(root, oneBlockDoc("hello"));
+  let calls = 0;
+  handle.subscribe(() => {
+    calls++;
+  });
+
+  selectRange(0, 5);
+  handle.toggleMark("bold");
+  expect(calls).toBe(1);
+
+  const h = handle;
+  handle = undefined;
+  h.destroy();
+  // destroy() itself must not notify, and nothing can be dispatched into a
+  // destroyed handle to trigger further notification either.
+  expect(calls).toBe(1);
+});
+
+test("subscribe: listener sees fresh getDoc()/activeMarks() post-edit state", () => {
+  handle = mount(root, oneBlockDoc("hello"));
+  let seenBold: boolean | undefined;
+  let seenAttrBold: unknown;
+  handle.subscribe(() => {
+    seenAttrBold = attributesAt(handle!.getDoc(), 1)["bold"];
+    seenBold = handle!.activeMarks().bold;
+  });
+
+  selectRange(0, 5);
+  handle.toggleMark("bold");
+  // activeMarks() is read again immediately after toggleMark, selection
+  // still over the (now bold) range -- inside the listener it must already
+  // reflect the post-edit doc.
+  expect(seenAttrBold).toBe(true);
+  expect(seenBold).toBe(true);
+});

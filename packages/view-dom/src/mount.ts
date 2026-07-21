@@ -1,8 +1,8 @@
-import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, type Doc, type History } from "@zettel/model";
+import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, attributesAt, type Doc, type History } from "@zettel/model";
 import { projector } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint } from "./selection.js";
-import { intentOf, markIntentOf, uniformLinkValue, planEdit, isComposition, type Intent } from "./input.js";
+import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, type Intent } from "./input.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
 import type { OffsetMap } from "./render.js";
@@ -33,6 +33,10 @@ export interface MountHandle {
   removed(): number;
   undo(): void;
   redo(): void;
+  toggleMark(markType: "bold" | "italic"): void;
+  link(url: string | null): void;
+  activeMarks(): { bold?: boolean; italic?: boolean; link?: string };
+  subscribe(listener: () => void): () => void;
   destroy(): void;
 }
 
@@ -141,6 +145,17 @@ export const mount = (
   let undoStack: UndoUnit[] = [];
   let redoStack: UndoUnit[] = [];
 
+  // Doc-change subscribers (the toolbar's refresh signal): notified from the
+  // single choke point every doc-changing path (onInput edit, doMark,
+  // doUndo, doRedo) already runs -- see notify()'s call site at the end of
+  // syncDom(). A Set so a listener can only ever be registered once; iterated
+  // via a snapshot ([...listeners]) so a listener unsubscribing itself
+  // mid-notify doesn't perturb the iteration in progress.
+  const listeners = new Set<() => void>();
+  const notify = (): void => {
+    for (const l of [...listeners]) l();
+  };
+
   // The nearest ancestor-or-self data-z key for `node`. render.ts/reconcile.ts's
   // invariant is that block-child elements are the ONLY elements ever carrying
   // data-z (see reconcile.ts's partitionChildren doc comment), so walking up
@@ -169,6 +184,19 @@ export const mount = (
     if (!s || s.rangeCount === 0) return null;
     const r = s.getRangeAt(0);
     return { startContainer: r.startContainer, startOffset: r.startOffset, endContainer: r.endContainer, endOffset: r.endOffset };
+  };
+
+  // The current selection as a model [lo,hi), or null if there's no resolvable
+  // selection. Shared by the programmatic API and the keydown link path. Collapsed
+  // selections resolve to lo === hi (NOT null) so activeMarks can report at-caret marks.
+  const resolveRange = (): { lo: number; hi: number } | null => {
+    const { range } = chooseRange([], readSelectionRange());
+    if (range === null) return null;
+    try {
+      return targetRangeToModel(range, doc, map);
+    } catch {
+      return null;
+    }
   };
 
   const writeCaret = (offset: number): void => {
@@ -217,6 +245,11 @@ export const mount = (
     // own reconcile call just produced so the MutationObserver callback never
     // sees (and never counts) them as escapes.
     observer.takeRecords();
+    // Every doc-changing path (onInput edit, doMark, doUndo, doRedo) runs
+    // syncDom exactly once per edit -- this is the single choke point where
+    // subscribers (a toolbar's refresh signal) get notified, always AFTER
+    // doc/map/nodeMap are already the post-edit generation.
+    notify();
   };
 
   // An undo/redo always starts a fresh burst: whatever `lastGroup` pointed at
@@ -344,16 +377,9 @@ export const mount = (
   // genuine bail the caller counts; a real range is always "handled" (even a
   // cancel), matching tryFormat's handled-guard contract.
   const tryLink = (): boolean => {
-    const selRange = readSelectionRange();
-    const { range } = chooseRange([], selRange);
-    if (range === null) return false;
-    let lo: number;
-    let hi: number;
-    try {
-      ({ lo, hi } = targetRangeToModel(range, doc, map));
-    } catch {
-      return false;
-    }
+    const r = resolveRange();
+    if (r === null) return false;
+    const { lo, hi } = r;
     if (hi <= lo) return false; // collapsed -> bail (counted by caller)
     if (handled) return true; // other signal already handled it
     markHandled();
@@ -365,6 +391,50 @@ export const mount = (
       : { kind: "mark", markType: "link", action: "add", lo, hi, value: url };
     doMark(intent); // reuse doMark: own group, resetBurst, restore range
     return true;
+  };
+
+  // The programmatic mark API (a toolbar's command/query surface): all four
+  // methods resolve the CURRENT selection via resolveRange and reuse doMark
+  // for the actual commit, so a toolbar click and the equivalent keyboard
+  // gesture produce identical transactions.
+  const toggleMark = (markType: "bold" | "italic"): void => {
+    const r = resolveRange();
+    if (r === null) return;
+    const intent = markIntentOf(doc, markType, r.lo, r.hi); // null if collapsed -> no-op
+    if (intent) doMark(intent);
+  };
+
+  const link = (url: string | null): void => {
+    const r = resolveRange();
+    if (r === null || r.hi <= r.lo) return; // no selection / collapsed -> no-op
+    const intent: Extract<Intent, { kind: "mark" }> = (url === null || url.length === 0)
+      ? { kind: "mark", markType: "link", action: "remove", lo: r.lo, hi: r.hi }
+      : { kind: "mark", markType: "link", action: "add", lo: r.lo, hi: r.hi, value: url };
+    doMark(intent);
+  };
+
+  const activeMarks = (): { bold?: boolean; italic?: boolean; link?: string } => {
+    const out: { bold?: boolean; italic?: boolean; link?: string } = {};
+    const r = resolveRange();
+    if (r === null) return Object.freeze(out);
+    if (r.hi <= r.lo) {
+      // collapsed: marks AT the caret
+      const a = attributesAt(doc, r.lo);
+      if (a["bold"] === true) out.bold = true;
+      if (a["italic"] === true) out.italic = true;
+      if (typeof a["link"] === "string") out.link = a["link"];
+      return Object.freeze(out);
+    }
+    if (rangeFullyMarked(doc, r.lo, r.hi, "bold")) out.bold = true;
+    if (rangeFullyMarked(doc, r.lo, r.hi, "italic")) out.italic = true;
+    const lv = uniformLinkValue(doc, r.lo, r.hi);
+    if (lv !== undefined) out.link = lv;
+    return Object.freeze(out);
+  };
+
+  const subscribe = (listener: () => void): (() => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
   };
 
   const onKeyDown = (e: KeyboardEvent): void => {
@@ -602,10 +672,15 @@ export const mount = (
     removed: () => lastRemoved,
     undo: () => doUndo(),
     redo: () => doRedo(),
+    toggleMark: (markType) => toggleMark(markType),
+    link: (url) => link(url),
+    activeMarks: () => activeMarks(),
+    subscribe: (listener) => subscribe(listener),
     destroy: () => {
       observer.disconnect();
       rootEl.removeEventListener("beforeinput", onInput as EventListener);
       rootEl.removeEventListener("keydown", onKeyDown);
+      listeners.clear();
     },
   };
 };
