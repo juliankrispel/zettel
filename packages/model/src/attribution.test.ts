@@ -17,6 +17,20 @@ test("authorship of a single-author doc is one segment", () => {
   expect(authorship(d, 0, 3)).toEqual([{ from: 0, to: 3, agent: "x" }]);
 });
 
+test("authorship clamps a partial range [from,to) — within a run and across a run boundary", () => {
+  // [A "abc"][B "de"] : offsets 0..2 = A, 3..4 = B.
+  const d = doc(text(pid("A", 0), "abc"), text(pid("B", 0), "de"));
+  // (a) partial WITHIN A's run: [1,3) -> just "bc" of A
+  expect(authorship(d, 1, 3)).toEqual([{ from: 1, to: 3, agent: "A" }]);
+  // (b) partial ACROSS the A|B boundary: [2,4) -> A's "c" then B's "d", clamped
+  expect(authorship(d, 2, 4)).toEqual([
+    { from: 2, to: 3, agent: "A" },
+    { from: 3, to: 4, agent: "B" },
+  ]);
+  // (c) partial WITHIN B's run: [4,5) -> just "e" of B
+  expect(authorship(d, 4, 5)).toEqual([{ from: 4, to: 5, agent: "B" }]);
+});
+
 test("markAuthorOf on an unmarked offset is undefined", () => {
   const d = doc(text(pid("x", 0), "abcd"));
   expect(markAuthorOf(d, 0, "bold")).toBeUndefined();
