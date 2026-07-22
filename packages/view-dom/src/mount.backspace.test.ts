@@ -302,6 +302,121 @@ test("Backspace at start of an EMPTY later item dissolves the bullet, caret to p
   expect(sel.anchorOffset).toBe(3);
 });
 
+test("Backspace-merge targets the visually-preceding block, not the previous SIBLING (cousin merge)", () => {
+  // ["one" > (sub-a "sub-a"), "two"] built via REAL gestures (mark-parented):
+  // "one", Enter -> "sub-a" (sibling of "one"), Enter -> "two" (sibling of "one"),
+  // then Tab "sub-a" (no shift) to nest it under "one" -- leaving "sub-a" as a
+  // CHILD of "one" and "two" as "one"'s next SIBLING, with "sub-a" sitting
+  // immediately BEFORE "two" in document/render order.
+  handle = mount(root, oneBlockDoc("one"));
+  const p = root.querySelector("p")!;
+  selectIn(p, p.textContent!.length);
+  handle.toggleList(); // "one" -> list item1
+  let li = root.querySelector("li")!;
+  selectIn(li, li.textContent!.length);
+  fireEnter();
+  fireInsertText("sub-a"); // item2 "sub-a", sibling of "one"
+  let items = root.querySelectorAll("li");
+  selectIn(items[1]!, items[1]!.textContent!.length);
+  fireEnter();
+  fireInsertText("two"); // item3 "two", sibling of "one"/"sub-a"
+
+  items = root.querySelectorAll("li");
+  expect(items).toHaveLength(3);
+  selectIn(items[1]!, 1); // caret in "sub-a"
+  fireTab(); // Tab (no shift) nests "sub-a" under "one" (previous sibling)
+
+  // DOM shape check: "one" now has a nested <ul><li>sub-a</li></ul>, then a
+  // sibling <li>two</li>.
+  const outerUl = root.querySelector("ul")!;
+  const outerItems = outerUl.children;
+  expect(outerItems).toHaveLength(2); // "one", "two" at the top level
+  const oneLi = outerItems[0]!;
+  expect(oneLi.firstChild!.textContent).toBe("one");
+  const nestedUl = oneLi.querySelector("ul")!;
+  expect(nestedUl).toBeTruthy();
+  expect(nestedUl.children).toHaveLength(1);
+  expect(nestedUl.children[0]!.textContent).toBe("sub-a");
+  expect(outerItems[1]!.textContent).toBe("two");
+
+  // Caret at START of "two", Backspace.
+  const twoLi = outerItems[1]!;
+  selectIn(twoLi, 0);
+  const e = fireBackspace();
+  expect(e.defaultPrevented).toBe(true);
+
+  // "two" merged into the VISUALLY-PRECEDING "sub-a" (NOT "one"): a <li> reads
+  // "sub-atwo".
+  const allLis = root.querySelectorAll("li");
+  const merged = [...allLis].find((el) => el.textContent === "sub-atwo");
+  expect(merged).toBeTruthy();
+  expect(root.querySelectorAll("li")).toHaveLength(2); // "one", "sub-atwo"
+
+  // Caret at the join: offset 5, right after "sub-a".
+  const sel = window.getSelection()!;
+  expect(merged!.contains(sel.anchorNode)).toBe(true);
+  expect(sel.anchorOffset).toBe(5);
+});
+
+test("Backspace-merge: redo re-applies the merge", () => {
+  handle = mount(root, oneBlockDoc("one"));
+  buildTwoItemList();
+  const beforeMerge = materialize(handle.getDoc());
+
+  const items = root.querySelectorAll("li");
+  selectIn(items[1]!, 0);
+  fireBackspace();
+  const afterMerge = materialize(handle.getDoc());
+  expect(afterMerge).not.toBe(beforeMerge);
+
+  handle.undo();
+  expect(materialize(handle.getDoc())).toBe(beforeMerge);
+
+  handle.redo();
+  expect(materialize(handle.getDoc())).toBe(afterMerge); // redo re-applies the merge
+});
+
+test("Backspace-merge of an item that OWNS a child PARAGRAPH is a controlled no-op (pins the generalized child-block bail)", () => {
+  // No gesture in this slice nests a paragraph under a list-item (Tab always
+  // produces a sub-LIST), so this fixture is built DIRECTLY with field-parented
+  // markers: a 2-item list ["one","two"], where item2 ("two") owns a child
+  // PARAGRAPH ("kid") -- CONTAINMENT list-item->[paragraph,list] allows this
+  // shape even though the UI can't produce it via gestures. Counters are
+  // spaced 10 apart (not the literal 0..6 run) so each text run's IMPLICIT
+  // per-character position ids (startId.counter + 0..len-1 -- text("one") at
+  // counter 2 silently claims 2,3,4) never collide with a later marker's own
+  // id; a naive contiguous 0..6 numbering here collides "one"'s claimed
+  // counter 3/4 with item2's marker id and "two"'s startId, corrupting
+  // offsetOf for every id from item2 onward (caught via failing assertions
+  // below during verification -- see task report).
+  handle = mount(
+    root,
+    doc(
+      marker(pid("a", 0), "list"),
+      marker(pid("a", 1), "list-item", {}, pid("a", 0)),
+      text(pid("a", 2), "one"),
+      marker(pid("a", 10), "list-item", {}, pid("a", 0)),
+      text(pid("a", 11), "two"),
+      marker(pid("a", 20), "paragraph", {}, pid("a", 10)),
+      text(pid("a", 21), "kid"),
+    ),
+  );
+
+  const before = materialize(handle.getDoc());
+  const bailedBefore = handle.bailed();
+
+  const items = root.querySelectorAll("li");
+  expect(items).toHaveLength(2);
+  const twoLi = [...items].find((li) => li.firstChild && li.firstChild.textContent === "two")!;
+  selectIn(twoLi, 0); // caret at content-start of item2 ("two")
+
+  const e = fireBackspace();
+
+  expect(e.defaultPrevented).toBe(true); // controlled no-op
+  expect(materialize(handle.getDoc())).toBe(before); // doc UNCHANGED
+  expect(handle.bailed()).toBe(bailedBefore + 1); // bail counted
+});
+
 test("Backspace at start of an EMPTY first (only) item outdents to a paragraph", () => {
   handle = mount(root, oneBlockDoc(""));
   const p = root.querySelector("p")!;

@@ -712,6 +712,22 @@ export const mount = (
     return null;
   };
 
+  // True iff any live marker's EFFECTIVE parent is `itemId` -- i.e. this
+  // list-item owns a child block (a sub-list OR, per CONTAINMENT
+  // list-item->[paragraph,list], a child paragraph). Used by Backspace to bail
+  // the merge-with-children case robustly: deleting the item's own marker would
+  // orphan ANY such child (resolveParent promotes it to root, de-nesting it) --
+  // not just a sub-list. Effective type/parent (infoForMarker), skip tombstones.
+  const hasChildBlock = (itemId: PositionId): boolean => {
+    for (const rr of doc.store.runs()) {
+      if (rr.kind !== "marker" || rr.deleted === true) continue;
+      const info = infoForMarker(rr.id);
+      if (info === null || info.parent === "root" || !pidEquals(info.parent, itemId)) continue;
+      return true;
+    }
+    return false;
+  };
+
   // When a list-item leaves its list `L`: relocate the SAME-list siblings
   // AFTER it into a NEW root `list` marker inserted just before the first of
   // them, so document order = render order (buildForestFromCorrectedParents
@@ -926,8 +942,8 @@ export const mount = (
   // becomes the previous block -> the merge. Caret lands at the join
   // (bi.off = r.lo - 1, the previous block's content end). One undo unit;
   // mirrors outdentItem's commit/caret/undoStack/resetBurst tail. Only called
-  // when the item HAS a preceding same-list sibling AND owns no child sub-list
-  // (a child-owning merge would orphan the sub-list -> deferred, see onKeyDown).
+  // when the item HAS a preceding same-list sibling AND owns no child block
+  // (a child-owning merge would orphan the child -> deferred, see onKeyDown).
   const mergeIntoPrevious = (bi: { markerId: PositionId; off: number }, r: { lo: number; hi: number }): void => {
     const group = `group-${groupSeq++}`;
     const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
@@ -1033,8 +1049,8 @@ export const mount = (
         outdentItem(); // first item in its list -> lift one level (== Shift+Tab)
         return;
       }
-      if (subListChildOf(bi.markerId) !== null) {
-        bailed++; // deferred: merging an item that owns a child sub-list would de-nest the grandchild (orphan->root) -- controlled no-op
+      if (hasChildBlock(bi.markerId)) {
+        bailed++; // deferred: merging an item that owns a child block (sub-list or paragraph) would de-nest the grandchild (orphan->root) -- controlled no-op
         return;
       }
       mergeIntoPrevious(bi, r);
