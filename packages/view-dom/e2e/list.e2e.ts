@@ -272,3 +272,236 @@ test("List: #tb-list's active-state reacts to a PURE caret move (selectionchange
   // --- selection-only: no edit ever happened ---
   await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
 });
+
+// M3.1c Task 3 (list depth): Tab/Shift+Tab driven by a REAL keydown in
+// Chromium, against Tasks 1-2's list-depth core (indentItem/outdentItem --
+// see ../src/mount.listdepth.test.ts for the jsdom-level proof of the exact
+// DOM/model shapes asserted below). jsdom can dispatch a synthetic Tab
+// keydown and inspect `defaultPrevented`, but it cannot prove the thing that
+// actually matters in a browser: that preventDefault() genuinely SUPPRESSES
+// Chromium's native Tab behavior (moving focus to the next focusable element
+// on the page -- here, the toolbar's #tb-bold button) rather than merely
+// being *called*. This file is the first place that gets checked against a
+// real focus-management engine.
+//
+// Reuses the playground's pre-existing fixture list (../demo/playground.ts):
+//   <ul>
+//     <li>first item</li>
+//     <li>second item</li>
+//     <li></li>            -- empty, <br> filler only
+//   </ul>
+// Every scenario below operates on this fixture list (or block 0, the
+// paragraph) in a FRESH page (page.goto per test), so no other test's
+// mutations (e.g. toggling block 0 into its own list) can leak in.
+
+const clickFixtureItem = async (host: Locator, index: number): Promise<Locator> => {
+  const item = host.locator("ul li").nth(index);
+  await item.click();
+  return item;
+};
+
+test("List depth: Tab in a NON-first fixture item nests it under its previous sibling (new nested <ul>); Shift+Tab outdents it straight back to a flat sibling; caret stays throughout; 0 escapes", async ({
+  page,
+}) => {
+  const consoleErrors: string[] = [];
+  const pageErrors: string[] = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") consoleErrors.push(m.text());
+  });
+  page.on("pageerror", (e) => pageErrors.push(String(e)));
+
+  await page.goto("/playground.html");
+  const host = page.locator("#editor");
+
+  // --- baseline: exactly one flat <ul> with 3 items ---
+  await expect(host.locator("ul")).toHaveCount(1);
+  await expect(host.locator("ul li")).toHaveCount(3);
+
+  // --- real click into the SECOND item ("second item", index 1 -- not the
+  // first item, which has no previous sibling to indent under) ---
+  await clickFixtureItem(host, 1);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const sel = window.getSelection();
+        const li = document.querySelectorAll("#editor ul li")[1];
+        return !!sel && sel.isCollapsed && !!li && li.contains(sel.anchorNode);
+      }),
+    )
+    .toBe(true);
+
+  // --- Tab: a REAL keydown, dispatched by the OS/browser's own key handling
+  // (not a synthetic event constructed in test code) ---
+  await page.keyboard.press("Tab");
+
+  // --- DOM: <ul><li>first item<ul><li>second item</li></ul></li><li></li></ul>
+  // -- item 1 ("second item") is now NESTED under item 0 ("first item"); the
+  // empty item (was index 2) is still a flat sibling at the top level. Read
+  // via page.evaluate for the same precision mount.listdepth.test.ts's jsdom
+  // proof uses (childNodes[0] to isolate the outer <li>'s OWN text from its
+  // nested list's text). ---
+  const nested = await page.evaluate(() => {
+    const outerUl = document.querySelector("#editor ul")!;
+    const outerLis = Array.from(outerUl.children).filter((c) => c.tagName === "LI") as HTMLElement[];
+    const firstOuterLi = outerLis[0]!;
+    const nestedUl = firstOuterLi.querySelector("ul");
+    const nestedLis = nestedUl ? Array.from(nestedUl.children) : [];
+    return {
+      outerLiCount: outerLis.length,
+      firstOuterLiOwnText: firstOuterLi.childNodes[0]?.textContent ?? "",
+      nestedUlCountUnderFirst: firstOuterLi.querySelectorAll("ul").length,
+      nestedLiCount: nestedLis.length,
+      nestedLiText: nestedLis[0]?.textContent ?? "",
+    };
+  });
+  expect(nested.outerLiCount).toBe(2); // "first item" (now wrapping a sub-list), the empty item
+  expect(nested.firstOuterLiOwnText).toBe("first item");
+  expect(nested.nestedUlCountUnderFirst).toBe(1); // ONE nested <ul>, not left as a sibling
+  expect(nested.nestedLiCount).toBe(1);
+  expect(nested.nestedLiText).toBe("second item");
+
+  // --- model agrees: materialize() still contains the (unchanged) item text
+  // -- indent is a pure MARK change, no text is touched ---
+  await expect.poll(() => page.evaluate(() => window.__materialize())).toContain("second item");
+  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().blockType)).toBe("list-item");
+
+  // --- caret stays INSIDE the (now nested) item ---
+  const caretInNested = await page.evaluate(() => {
+    const sel = window.getSelection();
+    const outerUl = document.querySelector("#editor ul")!;
+    const nestedLi = outerUl.querySelector("ul li");
+    return !!sel && sel.isCollapsed && !!nestedLi && nestedLi.contains(sel.anchorNode);
+  });
+  expect(caretInNested).toBe(true);
+
+  const escapesAfterTab = await page.evaluate(() => window.__editor.escapes());
+  const bailedAfterTab = await page.evaluate(() => window.__editor.bailed());
+  expect(escapesAfterTab, `bailed=${bailedAfterTab}`).toBe(0);
+
+  // --- Shift+Tab: outdents straight back to a flat, 3-item list -- the
+  // now-childless nested <ul> is removed, not left behind empty ---
+  await page.keyboard.press("Shift+Tab");
+
+  await expect(host.locator("ul")).toHaveCount(1); // no nested <ul> survives
+  const flat = await page.evaluate(() => {
+    const outerUl = document.querySelector("#editor ul")!;
+    return {
+      liCount: outerUl.querySelectorAll("li").length,
+      nestedUlCount: outerUl.querySelectorAll("ul").length,
+      texts: Array.from(outerUl.children)
+        .filter((c) => c.tagName === "LI")
+        .map((li) => li.textContent),
+    };
+  });
+  expect(flat.liCount).toBe(3);
+  expect(flat.nestedUlCount).toBe(0);
+  expect(flat.texts).toEqual(["first item", "second item", ""]); // original flat order restored
+
+  await expect.poll(() => page.evaluate(() => window.__materialize())).toContain("second item");
+
+  // --- caret stays INSIDE the item (now flat again) ---
+  const caretInFlat = await page.evaluate(() => {
+    const sel = window.getSelection();
+    const li = document.querySelectorAll("#editor ul li")[1];
+    return !!sel && sel.isCollapsed && !!li && li.contains(sel.anchorNode);
+  });
+  expect(caretInFlat).toBe(true);
+
+  const escapesFinal = await page.evaluate(() => window.__editor.escapes());
+  const bailedFinal = await page.evaluate(() => window.__editor.bailed());
+  expect(escapesFinal, `bailed=${bailedFinal}`).toBe(0);
+
+  expect(pageErrors).toEqual([]);
+  expect(consoleErrors).toEqual([]);
+});
+
+test("List depth: Tab in the FIRST fixture item (no previous sibling to indent under) is a no-op -- doc/DOM unchanged, and focus is NOT lost to the next focusable element (preventDefault suppresses Chromium's native Tab focus-move), 0 escapes", async ({
+  page,
+}) => {
+  await page.goto("/playground.html");
+  const host = page.locator("#editor");
+
+  await expect(host.locator("ul")).toHaveCount(1);
+  await expect(host.locator("ul li")).toHaveCount(3);
+
+  await clickFixtureItem(host, 0); // the FIRST item -- no previous sibling
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const sel = window.getSelection();
+        const li = document.querySelectorAll("#editor ul li")[0];
+        return !!sel && sel.isCollapsed && !!li && li.contains(sel.anchorNode);
+      }),
+    )
+    .toBe(true);
+
+  const bailedBefore = await page.evaluate(() => window.__editor.bailed());
+  const activeElementBefore = await page.evaluate(() => document.activeElement?.id);
+  expect(activeElementBefore).toBe("editor"); // #editor itself is the contenteditable (mount.ts's rootEl)
+
+  await page.keyboard.press("Tab");
+
+  // --- doc/DOM unchanged: no bailed indent leaves ANY trace ---
+  await expect(host.locator("ul")).toHaveCount(1);
+  await expect(host.locator("ul li")).toHaveCount(3);
+  await expect.poll(() => page.evaluate(() => window.__editor.bailed())).toBe(bailedBefore + 1);
+  await expect.poll(() => host.locator("ul li").nth(0).textContent()).toBe("first item");
+
+  // --- THE real-browser check: focus did NOT leave #editor. A bare Tab
+  // keydown in a contenteditable natively moves focus to the next focusable
+  // element on the page (here, the toolbar's #tb-bold button) UNLESS
+  // preventDefault() genuinely suppresses it -- jsdom cannot prove this
+  // (it never implements native Tab focus traversal to begin with), so this
+  // assertion is the crux of the whole task. ---
+  const activeElementAfter = await page.evaluate(() => document.activeElement?.id);
+  expect(activeElementAfter).toBe("editor");
+
+  // --- a corroborating check: focus being merely reported as #editor could
+  // in principle still coexist with a lost/collapsed selection -- confirm a
+  // SUBSEQUENT keystroke still lands in the item's own text, proving the
+  // caret (not just DOM focus) survived intact ---
+  await page.keyboard.type("Z");
+  await expect.poll(() => host.locator("ul li").nth(0).textContent()).toBe("first itemZ");
+  await expect.poll(() => host.locator("ul li").nth(1).textContent()).toBe("second item"); // sibling untouched
+
+  const escapesFinal = await page.evaluate(() => window.__editor.escapes());
+  const bailedFinal = await page.evaluate(() => window.__editor.bailed());
+  expect(escapesFinal, `bailed=${bailedFinal}`).toBe(0);
+});
+
+test("List depth: Tab in a PARAGRAPH (block 0, outside any list) is a no-op -- doc/DOM unchanged, focus stays in #editor, 0 escapes", async ({
+  page,
+}) => {
+  await page.goto("/playground.html");
+  const host = page.locator("#editor");
+  const block0 = host.locator("[data-z]").first();
+
+  await clickBlock0End(page, host);
+
+  const bailedBefore = await page.evaluate(() => window.__editor.bailed());
+  const activeElementBefore = await page.evaluate(() => document.activeElement?.id);
+  expect(activeElementBefore).toBe("editor");
+
+  await page.keyboard.press("Tab");
+
+  // --- doc/DOM unchanged: still exactly the fixture's ONE <ul>, block 0 is
+  // still the SAME single plain paragraph with its original text, no list
+  // was created from it ---
+  await expect(host.locator("ul")).toHaveCount(1);
+  await expect(host.locator("p")).toHaveCount(1); // block 0 itself -- unchanged, still the only <p>
+  await expect(block0).toHaveText(START_TEXT);
+  await expect.poll(() => page.evaluate(() => window.__editor.bailed())).toBe(bailedBefore + 1);
+  await expect.poll(() => page.evaluate(() => window.__editor.activeMarks().blockType)).toBeUndefined();
+
+  // --- focus NOT lost to the next focusable element ---
+  const activeElementAfter = await page.evaluate(() => document.activeElement?.id);
+  expect(activeElementAfter).toBe("editor");
+
+  // --- caret survived: a subsequent keystroke still lands in the paragraph ---
+  await page.keyboard.type("Z");
+  await expect(block0).toHaveText(START_TEXT + "Z");
+
+  const escapesFinal = await page.evaluate(() => window.__editor.escapes());
+  const bailedFinal = await page.evaluate(() => window.__editor.bailed());
+  expect(escapesFinal, `bailed=${bailedFinal}`).toBe(0);
+});
