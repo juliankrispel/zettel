@@ -16,6 +16,12 @@ const assertNoIsland = (runs: readonly Run[]): void => {
   }
 };
 
+// Serialize a Doc to a v1 JSON string. CONTRACT: run `attrs` and inline-object
+// `props` must be JSON-serializable values (strings/numbers/booleans/null/
+// plain objects/arrays). The model only ever emits such attrs today, so this
+// holds; a non-JSON value (Date, Map, function, undefined) would round-trip
+// lossily via JSON.stringify rather than throw -- if a future run type admits
+// arbitrary props, add a JSON-safety guard alongside assertNoIsland.
 export const serialize = (d: Doc): string => {
   const runs = [...d.store.runs()];
   assertNoIsland(runs);

@@ -22,6 +22,13 @@ const genAgent = (): string =>
 
 const emptyDocFor = (agent: string): Doc => ({ store: sumTree([marker({ agent, counter: 0 }, "paragraph")]), markOps: [] });
 
+// Create an editor. `opts.agent` defaults to a fresh opaque id (so two editors,
+// and a reloaded editor over a saved doc, never collide ids). WARNING: when
+// loading a saved doc via `opts.doc`, do NOT also pass an `opts.agent` equal to
+// that doc's own authoring agent -- the new session's allocator starts at
+// counter 1 under `agent` and would collide with the loaded doc's existing
+// counters. The default (omit `opts.agent` on reload -> fresh id) is always
+// safe; only explicit reuse of the loaded doc's agent is the footgun.
 export const createEditor = (opts?: { agent?: string; doc?: Doc }): Editor => {
   const agent = opts?.agent ?? genAgent();
   const seed: Doc = opts?.doc ?? emptyDocFor(agent);
