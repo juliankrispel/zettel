@@ -29,7 +29,7 @@ export type Decoration = { readonly from: number; readonly to: number; readonly 
 // ALL covering decorations' classNames split on whitespace, collected into a Set, sorted,
 // and joined by a single space -- so equal coverage produces an equal string, which is what
 // `mergeInline`'s attrsEqual seam-merge needs to coalesce runs correctly.
-const buildClassAt = (decorations: readonly Decoration[]): ((offset: number) => string | undefined) => {
+export const buildClassAt = (decorations: readonly Decoration[]): ((offset: number) => string | undefined) => {
   if (decorations.length === 0) return () => undefined;
   const classesAt = new Map<number, Set<string>>();
   for (const d of decorations) {

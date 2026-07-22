@@ -4,8 +4,8 @@ import {
 } from "@zettel/model";
 import type { BlockNode, InlineNode, ProjTree } from "./tree.js";
 import {
-  IMPLICIT, key as blockKey, mergeInline,
-  type AssembledBlock, type RawBlock, type SegItem,
+  IMPLICIT, key as blockKey, mergeInline, buildClassAt,
+  type AssembledBlock, type Decoration, type RawBlock, type SegItem,
 } from "./segment.js";
 import { resolveParentDetailed } from "./corrections.js";
 import { createPositionIndexedMarkIndex, foldAttrsAt, type PositionIndexedMarkIndex, type MarkIndex } from "./mark-index.js";
@@ -46,7 +46,14 @@ const _t = (): number => (phasesOn ? performance.now() : 0);
 const _acc = (k: keyof ProjPhaseTimings, t0: number): void => { if (phasesOn) phaseAcc[k] += performance.now() - t0; };
 
 export interface Projector {
-  project(doc: Doc): ProjTree;
+  // `decorations` (Task 2 — paint slice): an OPTIONAL per-offset `class` overlay
+  // applied to covered text offsets AFTER the incremental block assembly. Omitted
+  // or empty ⇒ byte-identical + reference-stable to the pre-decoration projector
+  // (the no-deco path is completely untouched). Non-empty ⇒ exactly the blocks the
+  // decorations overlap are re-assembled with the overlay; all other blocks keep
+  // their cached (reference-stable) BlockNodes, and an UNCHANGED decoration set
+  // across two projects yields reference-stable decorated blocks too (anti-churn).
+  project(doc: Doc, decorations?: readonly Decoration[]): ProjTree;
   recomputes(): number; // chunks recomputed on the last project() call
   blockRecomputes(): number; // blocks re-assembled on the last project() call (Task 10)
   forestRecomputes(): number; // blocks whose corrected-parent was (re)computed on the last project() call (Task 7 — incremental forest assembly)
@@ -335,6 +342,19 @@ export const projector = (): Projector => {
   let presentKeys = new Set<string>();
   let lastForestVisits = 0;
 
+  // Task 2 — paint decorations. The decoration overlay is a POST-PASS layered on
+  // top of the untouched no-deco tree: `projectBase` runs exactly as before and its
+  // caches are never perturbed; `applyDecorations` (below) transforms the resulting
+  // tree, replacing ONLY the inline of blocks the decorations overlap. `decoNodeCache`
+  // is keyed by block key and holds, per block, the base BlockNode it was derived from
+  // (`input` — ref-identity detects an underlying content change), the applied
+  // per-block class SIGNATURE (`sig` — detects a decoration-coverage change), and the
+  // resulting decorated BlockNode (`out`). Reuse `out` by reference whenever `input`,
+  // `sig`, AND all decorated children are unchanged ⇒ an unchanged decoration set over
+  // an unchanged doc yields reference-stable decorated blocks (the anti-churn guarantee).
+  interface DecoNode { readonly input: BlockNode; readonly sig: string; readonly out: BlockNode }
+  let decoNodeCache = new Map<string, DecoNode>();
+
   // Reset EVERY incremental cache to its cold-start value. Called when project() is handed a
   // store from a FOREIGN lineage — one that is neither the same as, nor the immediate successor
   // of, the store we last projected (a branch / undo / cross-document doc). Chunk ids AND block
@@ -361,6 +381,96 @@ export const projector = (): Projector => {
     childrenOfKeys = new Map();
     rootKeys = [];
     presentKeys = new Set();
+    decoNodeCache = new Map();
+  };
+
+  // Number of doc-live offsets an inline node occupies: one per UTF-16 code unit of
+  // a text node (matching `segment`'s per-character offset advance), one for an
+  // inline-object or island. Used to reconstruct each block's absolute offset span.
+  const inlineSpan = (inline: readonly InlineNode[]): number => {
+    let n = 0;
+    for (const node of inline) n += node.kind === "text" ? node.text.length : 1;
+    return n;
+  };
+
+  // Rebuild ONE block's inline WITH the decoration class overlay. Expands the
+  // already-seam-merged inline back to per-offset nodes (matching `segment`'s
+  // per-character stream), overlays `class` on each covered text offset exactly as
+  // Task 1's pure path does (`cls === undefined ? base : { ...base, class: cls }`;
+  // class is never applied to inline-objects/islands), then re-seam-merges. Byte-
+  // identical to `project(doc, decorations)` for this block because the base inline's
+  // per-char attrs equal `attributesAt` and the class logic + `mergeInline` match.
+  const decoratedInline = (
+    inline: readonly InlineNode[], start: number, classAt: (offset: number) => string | undefined,
+  ): readonly InlineNode[] => {
+    const expanded: InlineNode[] = [];
+    let offset = start;
+    for (const node of inline) {
+      if (node.kind === "text") {
+        for (let i = 0; i < node.text.length; i++) {
+          const cls = classAt(offset++);
+          const attrs = cls === undefined ? node.attrs : { ...node.attrs, class: cls };
+          expanded.push({ kind: "text", text: node.text[i]!, attrs });
+        }
+      } else {
+        expanded.push(node);
+        offset += 1;
+      }
+    }
+    return mergeInline(expanded);
+  };
+
+  // Task 2 post-pass: overlay decorations onto the no-deco `base` tree. Uses
+  // `assembledCache` (the base pass's ordered blocks) to reconstruct each block's
+  // absolute inline-start offset — a marker consumes one offset, then the block's
+  // inline follows — WITHOUT threading offsets through any incremental cache, so the
+  // no-deco path stays pristine. Every block gets a per-block class signature (its
+  // covered offsets, relative to the block start, so a pure positional shift with
+  // unchanged relative coverage still reuses); a block is re-inlined iff its signature
+  // is non-empty, and its decorated node is reused by reference whenever base node +
+  // signature + decorated children are all unchanged.
+  const applyDecorations = (base: ProjTree, decorations: readonly Decoration[]): ProjTree => {
+    const classAt = buildClassAt(decorations);
+    // Absolute inline-start offset per block key (doc order = `assembledCache` order).
+    const inlineStart = new Map<string, number>();
+    let off = 0;
+    for (const b of assembledCache) {
+      if (!pidEquals(b.id, IMPLICIT)) off += 1; // real blocks have a marker offset; IMPLICIT (leading) has none
+      inlineStart.set(blockKey(b.id), off);
+      off += inlineSpan(b.inline);
+    }
+    const nextDecoCache = new Map<string, DecoNode>();
+    const transform = (node: BlockNode): BlockNode => {
+      const k = blockKey(node.id);
+      const start = inlineStart.get(k) ?? 0;
+      const end = start + inlineSpan(node.inline);
+      // Per-block class signature over [start, end), keyed by RELATIVE offset so a
+      // block whose absolute offsets merely shifted (an edit in an earlier block) but
+      // whose base node + relative coverage are unchanged still reuses its cached node.
+      let sig = "";
+      for (let o = start; o < end; o++) {
+        const cls = classAt(o);
+        if (cls !== undefined) sig += `${o - start}:${cls};`;
+      }
+      const kids = node.children.map(transform);
+      const childrenSame = kids.length === node.children.length && kids.every((c, i) => c === node.children[i]);
+      const cached = decoNodeCache.get(k);
+      if (cached && cached.input === node && cached.sig === sig && childrenSame) {
+        nextDecoCache.set(k, cached);
+        return cached.out;
+      }
+      const inline = sig === "" ? node.inline : decoratedInline(node.inline, start, classAt);
+      // No change at all (no overlay on this block, children unchanged) ⇒ hand back the
+      // base node itself — keeps undecorated blocks reference-stable with the base tree.
+      const out = childrenSame && inline === node.inline
+        ? node
+        : Object.freeze({ kind: "block", blockType: node.blockType, id: node.id, inline, children: kids }) as BlockNode;
+      nextDecoCache.set(k, { input: node, sig, out });
+      return out;
+    };
+    const children = base.children.map(transform);
+    decoNodeCache = nextDecoCache;
+    return { kind: "root", children };
   };
 
   // Bit-identical to `buildForestFromCorrectedParents(assembled, correctedParent)`
@@ -472,7 +582,7 @@ export const projector = (): Projector => {
     return { kind: "root", children };
   };
 
-  const project = (doc: Doc): ProjTree => {
+  const projectBase = (doc: Doc): ProjTree => {
     if (phasesOn) phaseAcc.calls++;
     // Pass 1: materialize chunk list with live-offset bounds [lo, hi) — needed both
     // for splice-dirty (version diff) and for mark-dirty (interval-overlap test).
@@ -906,6 +1016,17 @@ export const projector = (): Projector => {
     _acc("pass4_forest", t0Pass4);
 
     return tree;
+  };
+
+  // Public entry: run the (untouched) no-deco incremental projection, then — only
+  // when decorations are supplied — overlay them in a post-pass. Omitted/empty
+  // decorations return the base tree verbatim, so the no-deco path and all its
+  // counters (recomputes / blockRecomputes / forestRecomputes / reference-skip) are
+  // byte-for-byte unchanged.
+  const project = (doc: Doc, decorations?: readonly Decoration[]): ProjTree => {
+    const base = projectBase(doc);
+    if (decorations === undefined || decorations.length === 0) return base;
+    return applyDecorations(base, decorations);
   };
 
   return Object.freeze({
