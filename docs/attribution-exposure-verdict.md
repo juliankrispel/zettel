@@ -60,13 +60,22 @@ same day.
 
 ## Findings named
 
-**No Critical, Important, or Minor findings across all four reviews.** Task 1 (sonnet) confirmed `markAuthorOf`
-is byte-for-byte `attributesAt`'s LWW fold and each pin is non-vacuous; Task 2 (sonnet) confirmed the corpus
+**No Critical or Important findings across all reviews.** Task 1 (sonnet) confirmed `markAuthorOf` is
+byte-for-byte `attributesAt`'s LWW fold and each pin is non-vacuous; Task 2 (sonnet) confirmed the corpus
 genuinely interleaves multiple authors and the differential uses an independent oracle; Task 3 (sonnet)
 confirmed the e2e binds each class to its own text (not "two classes exist"). Implementation was verbatim from
 the plan with no deviations that needed fixing — the one real-world snag (a seeded `<p>` block collided with
 `list.e2e.ts`'s one-`<p>` assertion) was caught by running the full suite before commit and resolved by seeding
 a `blockquote` instead, weakening nothing.
+
+**Final whole-branch review (opus): MERGE-READY, no Critical/Important.** It traced every reader against the
+store internals (`array-store.ts`) — confirming the full-space/live-space boundary (`authorship` aligns with
+`positionIdAt` even with a tombstone mid-run; `deleterOf`'s owns-check matches `runContains`; `addedSince` is
+full-space), `markAuthorOf` == `attributesAt` across all edge cases (empty resolved range, `remove`-wins,
+half-open boundary, tombstoned anchor), the differential's independence on the boundary axis (with `arbCrossPair`
+supplying tombstones), and zero existing-model-function change. One actionable Minor — `authorship`'s
+partial-range clamping (`from>0`/`to<count`) was untested (traced correct, a coverage gap on a public reader) —
+**closed** (commit `508faaa`) with a within-run + cross-boundary clamping test.
 
 ## Deferrals (each with a cause)
 
