@@ -48,6 +48,27 @@ test("parse rejects reserved (non-digit-start), leading-zero counter, missing do
   expect(() => parsePositionId("42.dXNlcg==")).toThrow();
 });
 
+test("serialize rejects lone (unpaired) UTF-16 surrogates rather than silently colliding", () => {
+  // TextEncoder.encode maps every lone surrogate to the same U+FFFD replacement bytes,
+  // so without this guard "\uD800", "\uDC00", "\uDFFF" would all serialize to the same
+  // token despite being distinct agents -- a silent map-key collision. Each must throw.
+  expect(() => serializePositionId({ agent: "\uD800", counter: 1 })).toThrow(/surrogate/i);
+  expect(() => serializePositionId({ agent: "\uDC00", counter: 1 })).toThrow(/surrogate/i);
+  expect(() => serializePositionId({ agent: "\uDFFF", counter: 1 })).toThrow(/surrogate/i);
+});
+
+test("serialize does not over-reject a valid surrogate pair (emoji agent round-trips)", () => {
+  const id = { agent: "😀", counter: 7 }; // U+1F600, a valid high+low surrogate pair
+  const t = serializePositionId(id);
+  expect(pidEquals(parsePositionId(t), id)).toBe(true);
+});
+
+test("large agent exercises the chunked fromCharCode path (crosses V8's ~131k spread-arg limit)", () => {
+  const big = "a".repeat(200_000); // 200K ASCII bytes > CHUNK-spread-limit threshold
+  const id = { agent: big, counter: 7 };
+  expect(pidEquals(parsePositionId(serializePositionId(id)), id)).toBe(true);
+});
+
 test("digit-start canonical token round-trips a known value", () => {
   const id = { agent: "user-a1b2", counter: 42 };
   const t = serializePositionId(id);

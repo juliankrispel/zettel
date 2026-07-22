@@ -51,6 +51,12 @@ canonical tokens and **rejects** everything else rather than normalizing it:
   wouldn't have been what `serializePositionId` produced.
 - an empty agent (id-side) is rejected by both `serializePositionId` and `parsePositionId`
   — there is no valid token for `{ agent: "" }`.
+- agent ids **must be well-formed Unicode** (no unpaired UTF-16 surrogates):
+  `serializePositionId` rejects a non-well-formed agent rather than silently collapsing it.
+  `TextEncoder.encode` maps every lone surrogate to the same U+FFFD replacement bytes, so
+  without this guard distinct agents like `"\uD800"`, `"\uDC00"`, `"\uDFFF"` would all
+  serialize to the identical token — a silent collision that breaks token≡id canonicality.
+  This is a precondition on the otherwise-unvalidated `AgentId = string` type.
 
 Implementation uses `TextEncoder`/`TextDecoder` and `btoa`/`atob` — available as globals in
 both browsers and Node — rather than Node's `Buffer`, keeping `@zettel/model` environment-

@@ -48,9 +48,30 @@ const fromBase64Url = (t: string): string => {
   return new TextDecoder().decode(bytes);
 };
 
+// Detects unpaired UTF-16 surrogates (a non-well-formed string). TextEncoder.encode
+// silently maps every lone surrogate to the U+FFFD replacement bytes (ef bf bd), so
+// e.g. "\uD800", "\uDC00", "\uDFFF" would all encode identically -- a silent token
+// collision that breaks the token<->id canonicality contract (ADR 014). Reject rather
+// than let that collapse happen. A manual scan is used instead of the newer
+// String.prototype.isWellFormed, which isn't guaranteed available on all targets.
+const hasLoneSurrogate = (s: string): boolean => {
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff) { // high surrogate: must be followed by a low
+      const next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i++; // valid pair -- skip the low half
+    } else if (c >= 0xdc00 && c <= 0xdfff) {
+      return true; // low surrogate not preceded by a high
+    }
+  }
+  return false;
+};
+
 export const serializePositionId = (id: PositionId): string => {
   if (id.agent.length === 0) throw new Error("serializePositionId: empty agent id is invalid");
   if (!Number.isInteger(id.counter) || id.counter < 0) throw new Error(`serializePositionId: counter must be a non-negative integer, got ${id.counter}`);
+  if (hasLoneSurrogate(id.agent)) throw new Error("serializePositionId: agent id must be well-formed Unicode (no unpaired surrogates)");
   return `${id.counter}.${toBase64Url(id.agent)}`; // String(counter) is canonical decimal (no leading zeros)
 };
 
