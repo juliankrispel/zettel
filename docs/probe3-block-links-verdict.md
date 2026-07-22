@@ -58,10 +58,22 @@ ids (no marker/text-counter collision), the split shape faithful to the real edi
    agent test makes the base64url chunking genuinely load-bearing; ADR 014 records the well-formed-Unicode
    precondition. The ambient-`declare` workaround for the DOM-less model tsconfig was adjudicated acceptable
    (module-scoped, correct signatures, runtime-safe).
-2. **No other Critical/Important.** Task 2 (opus) confirmed every edit-matrix row is non-vacuous and the split
-   shape faithful; Task 3 (sonnet) traced the probe's merge as a genuine block-2 marker delete (independent of
-   the report) and found one Minor — a misattributed corroborating-test citation in a comment, **fixed** (commit
+2. **Task 2/3 clean.** Task 2 (opus) confirmed every edit-matrix row is non-vacuous and the split shape
+   faithful; Task 3 (sonnet) traced the probe's merge as a genuine block-2 marker delete (independent of the
+   report) and found one Minor — a misattributed corroborating-test citation in a comment, **fixed** (commit
    `e18b351`).
+3. **Final whole-branch review (opus): one Important + two Minors, all fixed (commit `c3dfe8f`).** The Important
+   was the *same class* of blind spot as the surrogate bug, on the counter field: `parsePositionId` validated
+   the counter's shape but not its magnitude, then `Number(counterStr)` — so two distinct tokens with counters
+   above 2⁵³ (`"9007199254740992.QQ"` / `"…993.QQ"`) both parsed to one id, violating the ADR's absolute
+   `serialize(parse(t)) === t`. `fc.nat()` (≤ 2³¹) never generated a large counter, so the property tests missed
+   it. **Fixed:** the counter is bounded to the JS safe-integer range — `serialize` rejects `> MAX_SAFE_INTEGER`,
+   and `parse` rejects any counter that doesn't round-trip through `Number` **and** any `> MAX_SAFE_INTEGER`
+   (the fixer caught that `2⁵³` itself round-trips cleanly yet exceeds the safe bound — both checks are needed to
+   keep serialize/parse symmetric). Pinned by deterministic large-counter throw/round-trip tests. The two Minors:
+   a length-≡1-mod-4 base64 segment leaked a `DOMException` from `atob` (not `instanceof Error` in browsers) →
+   now re-thrown as a clean `Error`; and `resolveBlockHandle`'s JSDoc omitted the parse-throws path → documented.
+   ADR 014 records the safe-integer counter bound and the clean-`Error` guarantee.
 
 ## Deferrals (each with a cause)
 
