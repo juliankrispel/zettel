@@ -1,5 +1,5 @@
-import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, type Doc, type History, type PositionId, type Op } from "@zettel/model";
-import { projector, type Decoration } from "@zettel/projection";
+import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, type Doc, type History, type PositionId, type Op, type Transaction, type Path } from "@zettel/model";
+import { projector, type Decoration, type ProjTree } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset } from "./selection.js";
 import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, type Intent } from "./input.js";
@@ -58,6 +58,30 @@ export interface MountHandle {
   debugResolveDomPoint(node: Node, offset: number): number;
 }
 
+// The per-host binding's doc-view + commit seam. `createBinding` (below) owns
+// nothing authoritative -- it reads the doc THIS host projects/edits via
+// `getDoc()`, projects it via `project()`, and routes every edit through
+// `commit()`/`applyHistory()`, which mutate the ONE authoritative doc +
+// history owned by `mount`. `pathPrefix` addresses this host's sub-tree in
+// the outer doc ([] for the root; a cell path in a later task). This is the
+// only parameterization the input/selection/sync loop needs to be reused for
+// a nested editing host (an editable table cell) without forking the loop.
+interface BindingCtx {
+  getDoc(): Doc;
+  project(doc: Doc): ProjTree;
+  pathPrefix: Path;
+  // Apply a forward-edit transaction to the authoritative doc + record it in
+  // history (for the root: today's `apply` + history `commit` on the outer
+  // doc). Called once per transaction; a two-transaction edit (a typed insert
+  // that also consumes a pending mark) calls it twice, each capturing the
+  // then-current doc as the pre-edit doc -- exactly as the inline code did.
+  commit(txn: Transaction): void;
+  // Undo/redo a step of the authoritative history (whole-editor scope). Returns
+  // false (an exact no-op) when there's nothing to undo/redo -- the same signal
+  // History.undo/redo give by handing back the SAME history ref.
+  applyHistory(kind: "undo" | "redo"): boolean;
+}
+
 // The model-authoritative beforeinput loop. Every controlled input event is
 // preventDefault()'d and replayed as a model transaction (planEdit); the DOM
 // is then made to match the new doc via reconcile — the browser's own
@@ -104,23 +128,6 @@ export const mount = (
   // full recompute.
   const p = projector();
 
-  // rootEl (not a fresh element) is the editing host: make it contenteditable,
-  // clear any prior content, and populate it via reconcile against an empty
-  // root -- reconcile treats "no existing keyed children" as "render every
-  // block fresh", making the initial mount and every subsequent edit go
-  // through the exact same code path.
-  rootEl.setAttribute("contenteditable", "true");
-  while (rootEl.firstChild) rootEl.removeChild(rootEl.firstChild);
-  // Two-generation NodeMap discipline (see reconcile.ts's NodeMap doc comment): `nodeMap` here
-  // is always exactly THIS generation's map. Each reconcile call below is handed the current
-  // `nodeMap` as `prev` and its return immediately REPLACES this binding -- the old generation's
-  // reference is dropped right here, never retained alongside the new one.
-  let gen = reconcile(rootEl, p.project(doc, currentDecorations()), undefined);
-  let map: OffsetMap = gen.offsetMap;
-  let nodeMap: NodeMap = gen.nodeMap;
-  let lastTouched = gen.touched;
-  let lastRemoved = gen.removed;
-
   let escapes = 0;
   // `escapes` must mean exactly one thing: DOM mutations the browser made
   // that slipped past our preventDefault control. The MutationObserver below
@@ -163,43 +170,16 @@ export const mount = (
   let fallbacks = 0;
   let multiRange = 0;
 
-  // --- Coalescing burst state (§C.1) + view-side undo/redo selection stacks
-  // (pin 2). `undoStack`/`redoStack` MIRROR History's undo units 1:1 --
-  // one entry per group -- but live only here, in the view: this is the
-  // Doc-purity guard the reviewer checks (see mount.undo.test.ts's
-  // DOC-PURITY test).
-  let lastGroup: string | null = null;
-  let lastCaretAfter = -1; // no previous edit yet -- never equals a real lo
-  let lastBlock: string | null = null;
+  // View-side undo/redo selection stacks (pin 2), owned by mount because a
+  // session has ONE undo history spanning every editing host. They MIRROR
+  // History's undo units 1:1 -- one entry per group -- but live only here, in
+  // the view: this is the Doc-purity guard the reviewer checks (see
+  // mount.undo.test.ts's DOC-PURITY test). `groupSeq` mints the monotonic
+  // group ids those units are keyed by, likewise session-wide so no two
+  // bursts (in any host) collide.
   let groupSeq = 0;
   let undoStack: UndoUnit[] = [];
   let redoStack: UndoUnit[] = [];
-
-  // Pending format (M3.2b, this task's own state): a collapsed Ctrl+B/I (or
-  // the programmatic toggleMark) with nothing selected has historically been
-  // a no-op (markIntentOf returns null for lo===hi) -- there's no range to
-  // mark. Instead of bailing, it stores the intended mark here, transiently,
-  // view-side ONLY: `pendingMarks` is NEVER written to the Doc (Doc-purity,
-  // same guarantee as Sel/UndoUnit above) -- a later task makes the next
-  // typed run consume it via a real addMark. `null` = no pending toggle in
-  // effect; a record = the mark set the next typed char would receive.
-  // `pendingCaret` mirrors the offset the last setPendingToggle ran at --
-  // consulted by activeMarks() below to tell "no pending toggle has ever
-  // happened here" (fall through to the Doc's real marks-at-caret) apart from
-  // "a pending toggle just emptied out AT this exact caret" (report the
-  // empty set, not the caret's real marks -- otherwise toggling bold OFF from
-  // inside a bold run would misreport {bold:true} right back).
-  let pendingMarks: { bold?: true; italic?: true } | null = null;
-  let pendingCaret = -1;
-  // The caret offset a pending toggle EXPECTS the next selectionchange to
-  // land at -- either where setPendingToggle armed it, or (once a typed
-  // insert has consumed it) the caret position that insert just advanced to.
-  // onSelectionChange (below) compares the live caret against this to tell
-  // "the burst's own typing moved the caret forward" (keep pending) apart
-  // from "something else moved the caret" (arrow key, click, etc. -- clear
-  // pending). See clearPending()'s doc comment for why pendingCaret and
-  // pendingExpectedCaret are ALWAYS reset together.
-  let pendingExpectedCaret = -1;
 
   // Doc-change subscribers (the toolbar's refresh signal): notified from the
   // single choke point every doc-changing path (onInput edit, doMark,
@@ -212,344 +192,6 @@ export const mount = (
     for (const l of [...listeners]) l();
   };
 
-  // The ONLY way pending is ever cleared: nulls pendingMarks AND resets both
-  // caret trackers together, then notifies. This pairing is load-bearing --
-  // activeMarks()'s collapsed-caret branch gates its pending read on
-  // `pendingCaret === r.lo`, so a clear that nulled pendingMarks but left a
-  // stale pendingCaret pointing at the CURRENT caret would make activeMarks
-  // wrongly return `{}` there (falling through to the Doc read is skipped)
-  // instead of the caret's real Doc marks. Every call site that ends the
-  // pending intent (a non-typing selectionchange, a non-insert edit, an
-  // undo/redo) must go through this helper rather than assigning
-  // `pendingMarks = null` directly.
-  const clearPending = (): void => {
-    pendingMarks = null;
-    pendingCaret = -1;
-    pendingExpectedCaret = -1;
-    notify();
-  };
-
-  // The nearest ancestor-or-self data-z key for `node`. render.ts/reconcile.ts's
-  // invariant is that block-child elements are the ONLY elements ever carrying
-  // data-z (see reconcile.ts's partitionChildren doc comment), so walking up
-  // from any point inside a block's own content lands on exactly that block's
-  // key. Used only to detect a block change for the burst policy below --
-  // never touches the model.
-  const blockKeyOf = (node: Node): string | null => {
-    let cur: Node | null = node;
-    while (cur && cur !== rootEl) {
-      if (cur.nodeType === Node.ELEMENT_NODE && (cur as Element).hasAttribute("data-z")) {
-        return (cur as Element).getAttribute("data-z");
-      }
-      cur = cur.parentNode;
-    }
-    return null;
-  };
-
-  // The current live Selection's range, as a StaticRangeLike -- the valve's
-  // fallback source when getTargetRanges() reports nothing (jsdom always;
-  // some real browsers for some event types). Unlike the old readCaret, this
-  // is NOT collapsed to a single offset here: a non-collapsed Selection must
-  // survive into targetRangeToModel as a real [lo,hi) span, not get flattened
-  // to a caret before the valve even sees it.
-  const readSelectionRange = (): StaticRangeLike | null => {
-    const s = window.getSelection();
-    if (!s || s.rangeCount === 0) return null;
-    const r = s.getRangeAt(0);
-    return { startContainer: r.startContainer, startOffset: r.startOffset, endContainer: r.endContainer, endOffset: r.endOffset };
-  };
-
-  // The current selection as a model [lo,hi), or null if there's no resolvable
-  // selection. Shared by the programmatic API and the keydown link path. Collapsed
-  // selections resolve to lo === hi (NOT null) so activeMarks can report at-caret marks.
-  const resolveRange = (): { lo: number; hi: number } | null => {
-    const { range } = chooseRange([], readSelectionRange());
-    if (range === null) return null;
-    try {
-      return targetRangeToModel(range, doc, map);
-    } catch {
-      return null;
-    }
-  };
-
-  // Effective blockType/parent for a KNOWN marker id -- shared by blockInfo
-  // (below, which first has to FIND the marker) and toggleList's
-  // preceding-block lookup (which already has the marker id in hand and must
-  // NOT re-derive it via blockAt on the marker's own offset -- see the
-  // FINDING in this file's git history / the task report: blockAt's contract
-  // is strictly-preceding, so calling blockAt(offsetOf(markerId)) to ask
-  // "what is THIS marker" returns the block BEFORE it instead, off by one
-  // block). "Effective" mirrors segment.ts's own rule for projecting a
-  // marker's block: the MARK (turnInto/indent, i.e. a blockType/parent
-  // addMark over the marker's own [off, off+1) position) wins when present,
-  // falling back to the marker RUN's own markerType/parent field otherwise (a
-  // `parent` field of "root" -- not present as a mark -- reads as no parent,
-  // i.e. top-level).
-  const infoForMarker = (markerId: PositionId): { markerId: PositionId; off: number; type: string; parent: PositionId | "root" } | null => {
-    const off = offsetOf(doc, markerId);
-    if (off === null) return null;
-    const run = [...doc.store.runs()].find((r) => r.kind === "marker" && !r.deleted && r.id.agent === markerId.agent && r.id.counter === markerId.counter) as { markerType: string; parent?: PositionId } | undefined;
-    const type = blockTypeAt(doc, off) ?? run?.markerType ?? "paragraph";
-    const pMark = parentAt(doc, off); // "root" | PositionId | undefined (the MARK)
-    const parent: PositionId | "root" = pMark !== undefined ? pMark : (run?.parent ?? "root");
-    return { markerId, off, type, parent };
-  };
-
-  // The block owning `caretOffset`: its marker id/offset, effective blockType,
-  // and effective parent -- the nearest PRECEDING marker (doc.store.blockAt's
-  // strictly-preceding contract), read via infoForMarker above. Returns null
-  // when the caret has no preceding block marker at all (nothing precedes it
-  // in the doc).
-  const blockInfo = (caretOffset: number): { markerId: PositionId; off: number; type: string; parent: PositionId | "root" } | null => {
-    const markerId = doc.store.blockAt(caretOffset);
-    if (markerId === null) return null;
-    return infoForMarker(markerId);
-  };
-
-  // True iff the block whose marker is `bi.markerId` has NO content of its
-  // own -- i.e. the marker run is immediately followed (in doc/run order,
-  // skipping tombstones) by another marker, or by nothing at all (doc end).
-  // A text/island/inline-object run right after it means real content, so
-  // it's non-empty. Used by onInput's split routing (Task 2) to decide
-  // list-item Enter's continue-vs-exit behavior -- see the brief: "no text
-  // run between this marker and the next block boundary" is exactly this
-  // adjacency check, expressed directly over doc.store.runs() rather than
-  // via offset arithmetic (positionCount/blockAt alone can't distinguish
-  // "another marker sits right here" from "there's one char of content
-  // here" without re-deriving this same run scan anyway).
-  const isBlockEmpty = (bi: { markerId: PositionId }): boolean => {
-    const runsArr = [...doc.store.runs()];
-    const idx = runsArr.findIndex((r) => r.kind === "marker" && !r.deleted && pidEquals(r.id, bi.markerId));
-    if (idx === -1) return true; // defensive: marker not found (shouldn't happen -- bi came from a live blockAt lookup)
-    for (let j = idx + 1; j < runsArr.length; j++) {
-      const r = runsArr[j]!;
-      if (r.deleted) continue;
-      return r.kind === "marker"; // immediately followed by another marker -> empty; text/island/inline-object -> has content
-    }
-    return true; // nothing live follows at all -> doc end -> empty
-  };
-
-  // The live selection's collapsed caret offset, or -1 for "no resolvable
-  // selection" OR "a real (non-collapsed) range" -- either way, not a single
-  // caret offset onSelectionChange below could meaningfully compare against
-  // pendingExpectedCaret (a range selection or no selection is never "the
-  // burst's own typing", so it always looks like a move).
-  const currentCaret = (): number => {
-    const r = resolveRange();
-    return r !== null && r.hi === r.lo ? r.lo : -1;
-  };
-
-  // Pending's other clear trigger, alongside a non-insert edit: the DOM's own
-  // selectionchange event, which fires for EVERY caret/selection move --
-  // typing included (writeCaret below moves the caret on every insert, and
-  // that move fires this same event). The two are told apart by comparing the
-  // live caret against pendingExpectedCaret: the insert-consume block in
-  // onInput (above resolveRange in file order, but earlier in a keystroke's
-  // execution) advances pendingExpectedCaret to plan.caretAfter BEFORE
-  // writeCaret runs, so the selectionchange writeCaret triggers sees
-  // currentCaret() === pendingExpectedCaret and does nothing -- "the burst's
-  // own typing", not a move. A caret landing anywhere ELSE (arrow key, click,
-  // Home/End) means something other than this pending intent's own typing
-  // moved the caret, and clears it.
-  //
-  // The guard below is `pendingCaret === -1`, deliberately NOT `pendingMarks
-  // === null`: setPendingToggle's emptied-in-place case (toggling a mark OFF
-  // from inside a run that already has it -- see activeMarks()'s doc comment)
-  // ALSO sets pendingMarks to null while intentionally leaving pendingCaret
-  // (and pendingExpectedCaret) pointing at that caret -- that's what lets
-  // activeMarks() report `{}` there instead of the run's real Doc marks. If
-  // this guard used `pendingMarks === null`, a caret move away from that spot
-  // would short-circuit and never reach clearPending(), leaving pendingCaret
-  // stale -- exactly the bug the pendingCaret-reset invariant exists to
-  // prevent: a LATER, unrelated caret returning to that same offset would
-  // then wrongly hit `pendingCaret === r.lo` in activeMarks() and report `{}`
-  // over what may by then be a genuinely-marked run. `pendingCaret` (set only
-  // by setPendingToggle, reset only by clearPending) is the correct "is
-  // anything armed at all" signal in every case, independent of whether
-  // pendingMarks itself currently holds a record or null.
-  const onSelectionChange = (): void => {
-    if (pendingCaret === -1) return;
-    if (currentCaret() !== pendingExpectedCaret) clearPending();
-  };
-
-  const writeCaret = (offset: number): void => {
-    const p = offsetToDomPoint(doc, map, offset);
-    const s = window.getSelection();
-    if (!s) return;
-    const r = document.createRange();
-    r.setStart(p.node, p.offset);
-    r.collapse(true);
-    s.removeAllRanges();
-    s.addRange(r);
-  };
-
-  // Restores a FULL Sel -- collapsed (a caret, via writeCaret) or a real
-  // [lo,hi) span (undo/redo restoring a pre-edit selection that had a range
-  // selected, e.g. the type-over headline gesture). Both endpoints go through
-  // the same offsetToDomPoint writeCaret already trusts.
-  const writeSelection = (sel: Sel): void => {
-    if (sel.lo === sel.hi) {
-      writeCaret(sel.lo);
-      return;
-    }
-    const a = offsetToDomPoint(doc, map, sel.lo);
-    const b = offsetToDomPoint(doc, map, sel.hi);
-    const s = window.getSelection();
-    if (!s) return;
-    const r = document.createRange();
-    r.setStart(a.node, a.offset);
-    r.setEnd(b.node, b.offset);
-    s.removeAllRanges();
-    s.addRange(r);
-  };
-
-  // Shared by onInput's edit path and doUndo/doRedo: apply a transaction to
-  // `doc`, then bring the DOM back in sync via the SAME incremental
-  // reconcile + observer-drain both paths need (undo's DOM cost is O(dirty)
-  // through this exact path -- see incremental-undo.test.ts at the model
-  // layer for the underlying guarantee).
-  const syncDom = (): void => {
-    gen = reconcile(rootEl, p.project(doc, currentDecorations()), nodeMap); // `nodeMap` here is still the PREVIOUS generation
-    map = gen.offsetMap;
-    nodeMap = gen.nodeMap; // replace, not merge -- the old generation's map is now unreachable
-    lastTouched = gen.touched;
-    lastRemoved = gen.removed;
-    // See the identical comment on the onInput path below: drains records our
-    // own reconcile call just produced so the MutationObserver callback never
-    // sees (and never counts) them as escapes.
-    observer.takeRecords();
-    // Every doc-changing path (onInput edit, doMark, doUndo, doRedo) runs
-    // syncDom exactly once per edit -- this is the single choke point where
-    // subscribers (a toolbar's refresh signal) get notified, always AFTER
-    // doc/map/nodeMap are already the post-edit generation.
-    //
-    // ORDERING NOTE: notify() fires here, at the END of syncDom -- which the
-    // mutating paths call BEFORE their trailing writeSelection/writeCaret. So a
-    // `subscribe` listener observes the post-edit DOC (getDoc() is authoritative)
-    // but the DOM Selection is NOT YET restored to the caret/range the edit
-    // implies (reconcile may have just collapsed it). `subscribe` is therefore a
-    // DOC-CHANGE signal only; UI that depends on the SELECTION (e.g. activeMarks()
-    // over the caret) must ALSO listen to the DOM `selectionchange` event, which
-    // fires after the selection is restored -- exactly what the playground toolbar
-    // does. (Enforced-nothing: listeners must not synchronously mutate the doc, or
-    // they re-enter syncDom -> notify unbounded; a refresh that only reads is safe.)
-    notify();
-  };
-
-  // An undo/redo always starts a fresh burst: whatever `lastGroup` pointed at
-  // no longer sits at the tail of History's log the way it did (undo replaces
-  // the unit with an "undo"-kind entry; redo appends a fresh one), so letting
-  // a subsequent edit "continue" it would be a stale, meaningless label. Not
-  // a correctness bug (topUnit's kind check would still isolate it), but this
-  // keeps the burst state honest.
-  const resetBurst = (): void => {
-    lastGroup = null;
-    lastCaretAfter = -1;
-    lastBlock = null;
-  };
-
-  const doUndo = (): void => {
-    // Undo ends any pending format intent -- it isn't "typing right after the
-    // toggle" (the burst this pending mark belongs to is exactly what's about
-    // to be unwound). Guarded on pendingCaret (not pendingMarks) so an
-    // emptied-in-place toggle (pendingMarks null, pendingCaret still armed --
-    // see onSelectionChange's comment) is also fully cleared here.
-    if (pendingCaret !== -1) clearPending();
-    const before = history;
-    const result = undo(history, doc, alloc);
-    if (result.history === before) return; // nothing to undo -- exact no-op (undo() hands back the SAME history ref)
-    doc = result.doc;
-    history = result.history;
-    syncDom();
-    const entry = undoStack.pop();
-    resetBurst();
-    if (entry) {
-      redoStack.push(entry);
-      writeSelection(entry.selBefore);
-    }
-  };
-
-  const doRedo = (): void => {
-    // Same reasoning as doUndo above: redo ends the pending intent too.
-    if (pendingCaret !== -1) clearPending();
-    const before = history;
-    const result = redo(history, doc, alloc);
-    if (result.history === before) return; // nothing to redo
-    doc = result.doc;
-    history = result.history;
-    syncDom();
-    const entry = redoStack.pop();
-    resetBurst();
-    if (entry) {
-      undoStack.push(entry);
-      writeSelection(entry.selAfter);
-    }
-  };
-
-  // Applies a mark Intent (already resolved by markIntentOf -- lo<hi, action
-  // decided) as its OWN undo unit: a fresh, never-reused undoGroup (never
-  // `lastGroup`, never joined to a typing burst's group), and `resetBurst()`
-  // afterward so a LATER keystroke can't mistakenly "continue" into this
-  // gesture's group either (lastGroup/lastCaretAfter/lastBlock would
-  // otherwise still point at whatever typing burst preceded the format
-  // toggle). Selection is restored as the RANGE the mark was applied to
-  // (plan.selAfter), never collapsed -- mirrors doUndo/doRedo's shared
-  // apply-then-syncDom-then-writeSelection shape, just with its own group and
-  // no coalescing.
-  const doMark = (intent: Extract<Intent, { kind: "mark" }>): void => {
-    // Spec §B/§D: applying a mark to a real, non-collapsed range explicitly
-    // ends any pending toggle, regardless of where it's armed. doMark is
-    // reached ONLY from the two non-collapsed apply paths -- tryFormat's
-    // lo<hi branch and toggleMark's non-collapsed branch (both call
-    // markIntentOf first, which returns null for lo===hi) -- never from the
-    // pending-CONSUME path in onInput below, which builds its addMark/tx
-    // ops directly and never calls doMark. So this clear can never
-    // self-cancel the very toggle it's meant to consume; it only ever fires
-    // for a genuine range apply, which is exactly when a real browser's own
-    // selectionchange (fired when the range was selected, before the
-    // gesture) would already have cleared it -- this makes that guarantee
-    // explicit rather than incidental to selectionchange timing.
-    if (pendingCaret !== -1) clearPending();
-    const group = `group-${groupSeq++}`;
-    const plan = planEdit(doc, alloc, intent, group);
-    if (!plan) return; // shouldn't happen (markIntentOf already checked lo<hi), defensive no-op
-    const preEditDoc = doc;
-    doc = apply(doc, plan.txn);
-    history = commit(history, plan.txn, preEditDoc);
-    syncDom();
-    const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
-    writeSelection(selAfter);
-
-    undoStack.push({ group, selBefore: { lo: intent.lo, hi: intent.hi }, selAfter });
-    if (undoStack.length > history.maxDepth) undoStack.shift();
-    redoStack = [];
-    resetBurst(); // a format op breaks any typing burst, both before and after it
-  };
-
-  // Programmatic model-authoritative insert (the DX façade's `type` delegates
-  // here). Mirrors doMark's plan/apply/commit/syncDom/writeSelection/undo tail.
-  // Inserts at the current selection; with NO resolvable selection (e.g. right
-  // after mount, before any user caret) it falls back to the doc's LIVE end so
-  // `editor.type()` works immediately. One undo unit.
-  const insertText = (str: string): void => {
-    if (str.length === 0) return;
-    const r = resolveRange() ?? { lo: positionCount(doc), hi: positionCount(doc) };
-    const intent: Intent = { kind: "replace", lo: r.lo, hi: r.hi, text: str };
-    const group = `group-${groupSeq++}`;
-    const plan = planEdit(doc, alloc, intent, group);
-    if (!plan) return;
-    const preEditDoc = doc;
-    doc = apply(doc, plan.txn);
-    history = commit(history, plan.txn, preEditDoc);
-    syncDom();
-    const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
-    writeSelection(selAfter);
-    undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter });
-    if (undoStack.length > history.maxDepth) undoStack.shift();
-    redoStack = [];
-    resetBurst();
-  };
-
   // Exactly-once undo/redo dedupe (pin 4): one Cmd+Z keypress can reach mount
   // via TWO independent signals -- the keydown itself, and a beforeinput
   // historyUndo the browser synthesizes for the same gesture in a real
@@ -557,7 +199,8 @@ export const mount = (
   // cleared on a microtask (queueMicrotask runs after both signals of a
   // single synchronous keypress dispatch, before anything else async), so
   // the second signal still gets preventDefault()'d but does NOT call
-  // History.undo/redo a second time.
+  // History.undo/redo a second time. Session-wide (the two signals of one
+  // physical gesture are dispatched at the document/root level).
   let handled = false;
   const markHandled = (): void => {
     handled = true;
@@ -566,965 +209,1416 @@ export const mount = (
     });
   };
 
-  // The caret's current bold/italic marks, projected from attributesAt (which
-  // returns the FULL Attrs record, including e.g. link) down to just the two
-  // pending-eligible mark types -- the seed setPendingToggle starts from when
-  // there's no pending set active yet (init-from-caret, see the design spec).
-  const marksAtCaret = (o: number): { bold?: true; italic?: true } => {
-    const a = attributesAt(doc, o);
-    const out: { bold?: true; italic?: true } = {};
-    if (a["bold"] === true) out.bold = true;
-    if (a["italic"] === true) out.italic = true;
-    return out;
-  };
-
-  // Toggles `markType` in the pending set (seeding from the current pending
-  // set if one's already active, else from the caret's real marks --
-  // init-from-caret) and stores the result. Shared by tryFormat's (keyboard)
-  // and toggleMark's (programmatic) collapsed-selection routing below, so a
-  // toolbar click and a keyboard gesture over a collapsed caret behave
-  // identically. Deliberately does NOT touch the Doc, History, or
-  // undo/redo/notify.
-  const setPendingToggle = (markType: "bold" | "italic", caret: number): void => {
-    const base = pendingMarks ?? marksAtCaret(caret);
-    const next: { bold?: true; italic?: true } = { ...base };
-    if (next[markType]) delete next[markType];
-    else next[markType] = true;
-    pendingMarks = next.bold || next.italic ? next : null;
-    pendingCaret = caret;
-    // Arm the expected caret at this same offset: a selectionchange that
-    // fires here (the DOM Selection hasn't actually moved -- this gesture
-    // doesn't call writeCaret) still sees currentCaret() === caret and keeps
-    // pending rather than clearing it.
-    pendingExpectedCaret = caret;
-    notify(); // refresh activeMarks-driven UI (the toolbar)
-  };
-
-  // Resolves the model span a format-toggle gesture applies to, tries
-  // markIntentOf against it, and -- if there's something to toggle -- routes
-  // through the SAME `handled` guard doUndo/doRedo use, so a keydown and a
-  // beforeinput for the SAME gesture apply the mark exactly once. Returns
-  // whether the gesture was recognized as an actionable format toggle (a
-  // real range with something to add/remove) -- the caller preventDefault()s
-  // iff this returns true, regardless of whether THIS call was the one that
-  // actually invoked doMark (the other signal may have already won the
-  // guard); an unrecognized/collapsed gesture is a genuine bail, same
-  // contract as intentOf's null case.
-  const tryFormat = (markType: "bold" | "italic", targetRanges: readonly StaticRangeLike[]): boolean => {
-    const selRange = readSelectionRange();
-    const { range, source } = chooseRange(targetRanges, selRange);
-    if (source === "fallback") fallbacks++;
-    else if (source === "multi-first") multiRange++;
-    if (range === null) return false;
-    let lo: number;
-    let hi: number;
-    try {
-      ({ lo, hi } = targetRangeToModel(range, doc, map));
-    } catch {
-      return false;
-    }
-    if (lo === hi) {
-      // Collapsed selection: store/update the pending mark instead of
-      // bailing (markIntentOf would return null here) -- "handled" (the
-      // caller preventDefault()s) even though no doc mutation happens. Routed
-      // through the SAME exactly-once `handled` guard as the non-collapsed
-      // branch below: on a real browser, one Ctrl+B/I gesture fires BOTH a
-      // keydown (-> onKeyDown -> tryFormat) and a formatBold/formatItalic
-      // beforeinput (-> onInput -> tryFormat) for the SAME gesture. Without
-      // this guard, setPendingToggle would run twice -- toggling the pending
-      // mark on then immediately back off -- a silent net no-op. The first
-      // signal arms the guard and applies the toggle; the second is
-      // suppressed but still returns true so its beforeinput is also
-      // preventDefault()'d.
-      if (!handled) {
-        markHandled();
-        setPendingToggle(markType, lo);
-      }
-      return true;
-    }
-    const intent = markIntentOf(doc, markType, lo, hi);
-    if (!intent) return false; // defensive: markIntentOf only returns null for lo===hi, already routed to pending above
-    if (!handled) {
-      markHandled();
-      doMark(intent);
-    }
-    return true;
-  };
-
-  // Ctrl/Cmd+K: prompt to add/edit/remove a link over the selected range.
-  // Keydown-only gesture (no beforeinput counterpart to dedupe against, so
-  // this doesn't need chooseRange's targetRanges arm -- the live Selection,
-  // via readSelectionRange, is the only span source, same as tryFormat's
-  // keydown path). Collapsed selection or no resolvable range -> false, a
-  // genuine bail the caller counts; a real range is always "handled" (even a
-  // cancel), matching tryFormat's handled-guard contract.
-  const tryLink = (): boolean => {
-    const r = resolveRange();
-    if (r === null) return false;
-    const { lo, hi } = r;
-    if (hi <= lo) return false; // collapsed -> bail (counted by caller)
-    if (handled) return true; // other signal already handled it
-    markHandled();
-    const current = uniformLinkValue(doc, lo, hi);
-    const url = promptFor(current);
-    if (url === null) return true; // cancel -> no-op (still "handled")
-    const intent: Extract<Intent, { kind: "mark" }> = url.length === 0
-      ? { kind: "mark", markType: "link", action: "remove", lo, hi }
-      : { kind: "mark", markType: "link", action: "add", lo, hi, value: url };
-    doMark(intent); // reuse doMark: own group, resetBurst, restore range
-    return true;
-  };
-
-  // The programmatic mark API (a toolbar's command/query surface): all four
-  // methods resolve the CURRENT selection via resolveRange and reuse doMark
-  // for the actual commit, so a toolbar click and the equivalent keyboard
-  // gesture produce identical transactions.
-  const toggleMark = (markType: "bold" | "italic"): void => {
-    const r = resolveRange();
-    if (r === null) return;
-    if (r.hi <= r.lo) {
-      // Collapsed selection: same pending-mark routing as tryFormat's
-      // keyboard path -- a toolbar Bold click with no selection behaves
-      // identically to Ctrl+B.
-      setPendingToggle(markType, r.lo);
-      return;
-    }
-    const intent = markIntentOf(doc, markType, r.lo, r.hi); // null if nothing to toggle -> no-op
-    if (intent) doMark(intent);
-  };
-
-  const link = (url: string | null): void => {
-    const r = resolveRange();
-    if (r === null || r.hi <= r.lo) return; // no selection / collapsed -> no-op
-    const intent: Extract<Intent, { kind: "mark" }> = (url === null || url.length === 0)
-      ? { kind: "mark", markType: "link", action: "remove", lo: r.lo, hi: r.hi }
-      : { kind: "mark", markType: "link", action: "add", lo: r.lo, hi: r.hi, value: url };
-    doMark(intent);
-  };
-
-  // Turns the current block into a bullet list, joins it onto a PRECEDING
-  // list-item's list, or toggles a list-item back to a top-level paragraph --
-  // composed entirely from existing ops (turnInto/indent, plus spliceAt for a
-  // brand-new list marker), committed as ONE compound transaction and its own
-  // undo unit (fresh group, resetBurst -- same shape as doMark). Anchors for
-  // the turnInto/indent MarkChange ops below are built against the PRE-splice
-  // `doc` (by anchorAt, called inside turnInto/indent/addMark), but they
-  // resolve by PositionId (see anchor.ts), not by offset -- `bi.markerId`
-  // itself is never touched by the splice (a splice only ever inserts NEW
-  // positions or tombstones existing ones), so those anchors still resolve
-  // correctly once `apply` has run the splice first. Tried and verified
-  // empirically (see mount.list.test.ts's new-list/join-preceding gates): the
-  // single-tx form is sound, no need for an apply-splice-then-mark split.
-  // True iff NO OTHER live list-item is parented (effectively) to `listId` --
-  // i.e. removing `excludeId` would leave `listId` childless. Counted by
-  // EFFECTIVE type/parent (mark ?? field, via infoForMarker) -- NOT the run's
-  // own `markerType` field. toggleList's toggle-ON path builds a list-item
-  // via turnInto/indent, which are pure MARK ops: the underlying run keeps
-  // `markerType: "paragraph"`, and "list-item" exists only as a blockType
-  // MARK. Gating on `r.markerType` here would silently exclude every sibling
-  // actually produced by toggleList() itself (new-list or join-preceding)
-  // from this count, making a list with live mark-parented children look
-  // childless and get spliced out from under them (post-review FINDING; see
-  // the task report -- regression tests in mount.list.test.ts reproduce this
-  // via the real gesture, not a field-parented fixture). Excludes
-  // `excludeId` by id and skips tombstones.
-  const listIsChildlessExcept = (listId: PositionId, excludeId: PositionId): boolean => {
-    for (const r of doc.store.runs()) {
-      if (r.kind !== "marker" || r.deleted === true) continue;
-      if (pidEquals(r.id, excludeId)) continue;
-      const info = infoForMarker(r.id);
-      if (info !== null && info.type === "list-item" && info.parent !== "root" && pidEquals(info.parent, listId)) return false;
-    }
-    return true;
-  };
-
-  // The `list` marker (effective type "list") whose effective parent is
-  // `itemId`, or null if `itemId` has no sub-list of its own yet.
-  const subListChildOf = (itemId: PositionId): PositionId | null => {
-    for (const r of doc.store.runs()) {
-      if (r.kind !== "marker" || r.deleted === true) continue;
-      const info = infoForMarker(r.id);
-      if (info !== null && info.type === "list" && info.parent !== "root" && pidEquals(info.parent, itemId)) return r.id;
-    }
-    return null;
-  };
-
-  // The leaving item's DIRECT child blocks: live markers whose EFFECTIVE parent
-  // (infoForMarker, mark ?? field) pid-equals `itemId`, in document order,
-  // skipping tombstones. A list-item may own a sub-list and/or (per CONTAINMENT
-  // list-item->[paragraph,list]) a child paragraph. Backspace reparents these
-  // onto the merge host before deleting the item's marker, so they follow the
-  // merged text instead of orphaning (resolveParent would promote an orphan to
-  // root, de-nesting a grandchild). `.length > 0` is the old hasChildBlock test.
-  const childBlocksOf = (itemId: PositionId): PositionId[] => {
-    const out: { id: PositionId; off: number }[] = [];
-    for (const rr of doc.store.runs()) {
-      if (rr.kind !== "marker" || rr.deleted === true) continue;
-      const info = infoForMarker(rr.id);
-      if (info === null || info.parent === "root" || !pidEquals(info.parent, itemId)) continue;
-      out.push({ id: rr.id, off: info.off });
-    }
-    out.sort((a, b) => a.off - b.off);
-    return out.map((x) => x.id);
-  };
-
-  // The block a merged item's text joins: the live marker with the GREATEST
-  // offset strictly less than `beforeOff` (the nearest preceding marker). After
-  // the leaving item's marker is deleted, its text runs' nearest preceding
-  // marker becomes this host -- so it is both the text's merge target AND where
-  // the children must re-home to stay with the text. null only if nothing
-  // precedes (impossible in the merge case, which requires a preceding sibling).
-  const mergeHost = (beforeOff: number): PositionId | null => {
-    let best: PositionId | null = null;
-    let bestOff = -1;
-    for (const rr of doc.store.runs()) {
-      if (rr.kind !== "marker" || rr.deleted === true) continue;
-      const off = offsetOf(doc, rr.id);
-      if (off === null || off >= beforeOff) continue;
-      if (off > bestOff) { bestOff = off; best = rr.id; }
-    }
-    return best;
-  };
-
-  // The next block after the caret: the live marker with the SMALLEST offset
-  // >= caretOff (via offsetOf, skipping tombstones), read through infoForMarker
-  // (EFFECTIVE type/parent). At the END of a block this is the marker that
-  // follows its content (off === caretOff); mid-text it's farther (off >
-  // caretOff); at doc end it's null. Used by forward Delete to find the block
-  // to pull up.
-  const nextMarkerAt = (caretOff: number): { markerId: PositionId; off: number; type: string; parent: PositionId | "root" } | null => {
-    let bestId: PositionId | null = null;
-    let bestOff = Infinity;
-    for (const rr of doc.store.runs()) {
-      if (rr.kind !== "marker" || rr.deleted === true) continue;
-      const off = offsetOf(doc, rr.id);
-      if (off === null || off < caretOff) continue;
-      if (off < bestOff) { bestOff = off; bestId = rr.id; }
-    }
-    return bestId === null ? null : infoForMarker(bestId);
-  };
-
-  // When a list-item leaves its list `L`: relocate the SAME-list siblings
-  // AFTER it into a NEW root `list` marker inserted just before the first of
-  // them, so document order = render order (buildForestFromCorrectedParents
-  // orders by marker position); and if `L` has NO items BEFORE the leaving
-  // one, remove `L` (now childless). Returns the extra ops to append to the
-  // un-list tx + the caret shift they contribute. All ops are id-anchored, so
-  // building them against the pre-tx `doc` is correct.
-  const unlistSplitOps = (leavingId: PositionId, listId: PositionId, leavingOff: number): { ops: Op[]; caretShift: number } => {
-    const trailing: { id: PositionId; off: number }[] = [];
-    let hasPre = false;
-    for (const rr of doc.store.runs()) {
-      if (rr.kind !== "marker" || rr.deleted === true) continue;
-      if (pidEquals(rr.id, leavingId)) continue;
-      const info = infoForMarker(rr.id);
-      if (info === null || info.type !== "list-item" || info.parent === "root" || !pidEquals(info.parent, listId)) continue;
-      const off = offsetOf(doc, rr.id)!;
-      if (off > leavingOff) trailing.push({ id: rr.id, off });
-      else hasPre = true;
-    }
-    const ops: Op[] = [];
-    if (trailing.length > 0) {
-      trailing.sort((a, b) => a.off - b.off); // document order (runs() is already ordered; belt-and-suspenders)
-      const newListId = alloc.alloc(1)[0]!;
-      // new ROOT list (no parent field), inserted just before the first trailing sibling -- i.e. after
-      // the leaving item's content, so it renders below the paragraph. This is AFTER the caret, so it
-      // contributes NO caret shift.
-      ops.push(spliceAt(doc, trailing[0]!.off, 0, [marker(newListId, "list")]));
-      for (const t of trailing) ops.push(indent(doc, t.id, newListId, alloc.alloc(1)[0]!));
-    }
-    let caretShift = 0;
-    if (!hasPre) {
-      // `L` keeps only pre-items; there are none -> childless -> remove it. `L`'s marker sits BEFORE
-      // the leaving item's content, so removing it shifts the caret -1.
-      ops.push(spliceAt(doc, offsetOf(doc, listId)!, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
-      caretShift = -1;
-    }
-    return { ops, caretShift };
-  };
-
-  // True iff list `listId` has a live list-item child whose marker sits BEFORE
-  // `beforeOff` in document order -- i.e. the item at `beforeOff` is NOT the
-  // first item in its list. Effective type/parent (infoForMarker, mark ??
-  // field), skipping tombstones -- the same discipline as unlistSplitOps'
-  // pre-items scan. Drives Backspace's outdent-vs-merge decision: NO preceding
-  // sibling -> first item -> outdent; else -> merge. NOTE: not "is the block
-  // immediately before me my sibling" -- a cousin's deep child can sit
-  // immediately before me in document order while I am still the first item in
-  // MY list.
-  const hasPrecedingSibling = (listId: PositionId, beforeOff: number): boolean => {
-    for (const rr of doc.store.runs()) {
-      if (rr.kind !== "marker" || rr.deleted === true) continue;
-      const info = infoForMarker(rr.id);
-      if (info === null || info.type !== "list-item" || info.parent === "root" || !pidEquals(info.parent, listId)) continue;
-      if (info.off < beforeOff) return true;
-    }
-    return false;
-  };
-
-  const toggleList = (): void => {
-    const r = resolveRange();
-    if (r === null) return;
-    const bi = blockInfo(r.lo);
-    if (bi === null) return;
-    const group = `group-${groupSeq++}`;
-    const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
-    const before = doc;
-    let ops: Op[];
-    let caretShift = 0;
-    if (bi.type === "list-item") {
-      // toggle OFF: leave the list -> a root paragraph. Any SAME-list
-      // siblings that come AFTER this item (in document order) get relocated
-      // into a NEW list marker inserted just before them, so document order
-      // still matches render order (buildForestFromCorrectedParents orders
-      // siblings by marker position) -- otherwise the whole remaining list
-      // would render first, teleporting this item's paragraph below it (the
-      // reported bug; see unlistSplitOps above). If this item had no
-      // preceding same-list siblings, the original `list` marker is now
-      // childless and is ALSO spliced out in this SAME compound tx -- a
-      // childless `list` is NOT elided by the projection (segment.ts emits
-      // every marker regardless of children, render.ts renders `list` -> <ul>
-      // + a <br> filler), so leaving it behind strands a visible, empty
-      // <ul><br></ul> on screen (post-review FINDING; see the task report).
-      const listId = bi.parent; // a list-item's parent is always the list's marker id (never "root")
-      ops = [turnInto(doc, bi.markerId, "paragraph", alloc.alloc(1)[0]!), indent(doc, bi.markerId, "root", alloc.alloc(1)[0]!)];
-      if (listId !== "root") {
-        const un = unlistSplitOps(bi.markerId, listId, bi.off);
-        ops.push(...un.ops);
-        caretShift = un.caretShift;
-      }
-    } else {
-      // toggle ON: join a PRECEDING list-item's list, else insert a new list marker
-      const prev = bi.off > 0 ? doc.store.blockAt(bi.off - 1) : null;
-      const prevInfo = prev ? infoForMarker(prev) : null;
-      if (prevInfo && prevInfo.type === "list-item" && prevInfo.parent !== "root") {
-        ops = [turnInto(doc, bi.markerId, "list-item", alloc.alloc(1)[0]!), indent(doc, bi.markerId, prevInfo.parent, alloc.alloc(1)[0]!)];
-      } else {
-        const listId = alloc.alloc(1)[0]!;
-        // insert a `list` container marker just before this block's marker; the marks below
-        // reference bi.markerId by ID (stable across the splice), so order is fine.
-        ops = [spliceAt(doc, bi.off, 0, [marker(listId, "list")]), turnInto(doc, bi.markerId, "list-item", alloc.alloc(1)[0]!), indent(doc, bi.markerId, listId, alloc.alloc(1)[0]!)];
-        caretShift = 1; // the inserted list marker shifts every later position +1
-      }
-    }
-    const txn = tx(meta, ...ops);
-    doc = apply(doc, txn);
-    history = commit(history, txn, before);
-    syncDom();
-    writeSelection({ lo: r.lo + caretShift, hi: r.hi + caretShift });
-    undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo + caretShift, hi: r.hi + caretShift } });
-    if (undoStack.length > history.maxDepth) undoStack.shift();
-    redoStack = [];
-    resetBurst();
-  };
-
-  // Tab: nests the current list-item under its previous SIBLING list-item
-  // (same effective parent list) -- a `list-item` can't hold a `list-item`
-  // directly (CONTAINMENT: list-item -> [paragraph, list]), so indenting
-  // moves the item into a SUB-LIST under the previous sibling instead: either
-  // JOINING that sibling's existing sub-list, or inserting a brand-new one.
-  // Composed entirely from existing ops (indent/spliceAt/marker), committed
-  // as ONE compound tx / own undo unit -- mirrors toggleList's exact
-  // commit/caret/undoStack/resetBurst tail above.
-  const indentItem = (): void => {
-    const r = resolveRange();
-    if (r === null) return;
-    const bi = blockInfo(r.lo);
-    if (bi === null || bi.type !== "list-item") { bailed++; return; }
-    const prev = bi.off > 0 ? doc.store.blockAt(bi.off - 1) : null;
-    const prevInfo = prev ? infoForMarker(prev) : null;
-    // previous SIBLING = a list-item with the SAME parent list. No such
-    // sibling (this is the first item in its list) -> bail.
-    if (prev === null || prevInfo === null || prevInfo.type !== "list-item" || prevInfo.parent === "root" || !pidEquals(prevInfo.parent, bi.parent as PositionId)) {
-      bailed++; return;
-    }
-    const group = `group-${groupSeq++}`;
-    const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
-    const before = doc;
-    let ops; let caretShift = 0;
-    const existingSubList = subListChildOf(prev);
-    if (existingSubList !== null) {
-      ops = [indent(doc, bi.markerId, existingSubList, alloc.alloc(1)[0]!)]; // join prev's sub-list
-    } else {
-      const subListId = alloc.alloc(1)[0]!;
-      ops = [spliceAt(doc, bi.off, 0, [marker(subListId, "list", {}, prev)]), indent(doc, bi.markerId, subListId, alloc.alloc(1)[0]!)];
-      caretShift = 1; // inserted sub-list marker shifts later positions +1
-    }
-    const txn = tx(meta, ...ops);
-    doc = apply(doc, txn); history = commit(history, txn, before); syncDom();
-    writeSelection({ lo: r.lo + caretShift, hi: r.hi + caretShift });
-    undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo + caretShift, hi: r.hi + caretShift } });
-    if (undoStack.length > history.maxDepth) undoStack.shift();
-    redoStack = []; resetBurst();
-  };
-
-  // Shift+Tab: outdents the current list-item one level -- the inverse of
-  // indentItem above. Two cases, told apart by the item's LIST's OWN parent
-  // (LP, via infoForMarker on L = bi.parent, the item's list marker):
-  //   - LP is a list-item (L is a SUB-list): reparent the item to LP's own
-  //     parent list (the grandparent), making it a SIBLING of LP -- pure
-  //     `indent`, no turnInto (it's still a list-item, just one level up).
-  //   - LP is "root" (L is a TOP-level list): same shape as toggleList's
-  //     toggle-OFF path -- item -> root paragraph (turnInto + indent("root")).
-  // Either way, if removing this item leaves `L` childless (by
-  // listIsChildlessExcept, EFFECTIVE type/parent, exclude-by-id, skip
-  // tombstones -- same discipline as toggleList/indentItem above), the
-  // now-empty `L` marker is spliced out in the SAME compound tx so no
-  // orphaned empty <ul> is left on screen (mirrors toggleList's OFF-path
-  // finding). Composed entirely from existing ops, one undo unit -- mirrors
-  // indentItem/toggleList's exact commit/caret/undoStack/resetBurst tail.
-  const outdentItem = (): void => {
-    const r = resolveRange();
-    if (r === null) return;
-    const bi = blockInfo(r.lo);
-    if (bi === null || bi.type !== "list-item" || bi.parent === "root") { bailed++; return; }
-    const L = bi.parent as PositionId; // the item's list marker id
-    const lInfo = infoForMarker(L);
-    const LP = lInfo ? lInfo.parent : "root"; // the list's own parent: a list-item (sub-list) or root
-    const group = `group-${groupSeq++}`;
-    const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
-    const before = doc;
-    let ops: Op[]; let caretShift = 0;
-    if (LP !== "root") {
-      // sub-list case: LP is a list-item; reparent item to LP's parent list (the grandparent list),
-      // becoming a sibling of LP.
-      const lpInfo = infoForMarker(LP);
-      const grandparentList: PositionId | "root" = lpInfo ? lpInfo.parent : "root";
-      ops = [indent(doc, bi.markerId, grandparentList, alloc.alloc(1)[0]!)];
-      if (listIsChildlessExcept(L, bi.markerId)) {
-        ops.push(spliceAt(doc, offsetOf(doc, L)!, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
-        caretShift = -1; // the removed sub-list marker sits before the item's content
-      }
-    } else {
-      // top-level: item -> root paragraph (same as toggleList off), splitting
-      // any SAME-list siblings that come AFTER it into a new list marker so
-      // document order still matches render order -- see unlistSplitOps.
-      ops = [turnInto(doc, bi.markerId, "paragraph", alloc.alloc(1)[0]!), indent(doc, bi.markerId, "root", alloc.alloc(1)[0]!)];
-      const un = unlistSplitOps(bi.markerId, L, bi.off);
-      ops.push(...un.ops);
-      caretShift = un.caretShift;
-    }
-    const txn = tx(meta, ...ops);
-    doc = apply(doc, txn); history = commit(history, txn, before); syncDom();
-    writeSelection({ lo: r.lo + caretShift, hi: r.hi + caretShift });
-    undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo + caretShift, hi: r.hi + caretShift } });
-    if (undoStack.length > history.maxDepth) undoStack.shift();
-    redoStack = []; resetBurst();
-  };
-
-  // Backspace at the content-start of a LATER list-item: merge it into the
-  // block visually above by deleting its OWN marker (a 1-wide splice). The
-  // item's text runs stay in the sequence; their nearest preceding marker
-  // becomes the previous block -> the merge. Caret lands at the join
-  // (bi.off = r.lo - 1, the previous block's content end). One undo unit;
-  // mirrors outdentItem's commit/caret/undoStack/resetBurst tail. Only called
-  // when the item HAS a preceding same-list sibling AND owns no child block
-  // (a child-owning merge would orphan the child -> deferred, see onKeyDown).
-  const mergeIntoPrevious = (bi: { markerId: PositionId; off: number }, r: { lo: number; hi: number }): void => {
-    const group = `group-${groupSeq++}`;
-    const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
-    const before = doc;
-    const txn = tx(meta, spliceAt(doc, bi.off, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
-    doc = apply(doc, txn); history = commit(history, txn, before); syncDom();
-    const after = { lo: r.lo - 1, hi: r.lo - 1 };
-    writeSelection(after);
-    undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: after });
-    if (undoStack.length > history.maxDepth) undoStack.shift();
-    redoStack = []; resetBurst();
-  };
-
-  // Backspace-merge of a later list-item that OWNS child blocks: reparent each
-  // child (a sub-list and/or a child paragraph) onto the merge host `host`,
-  // THEN delete the leaving item's marker -- so the children follow the merged
-  // text under the host and nothing orphans/de-nests. One tx, one undo unit.
-  // The indent ops are mark changes (they occupy NO positions), so the only
-  // offset shift is the 1-wide marker delete: caret lands at the join
-  // (r.lo - 1 = bi.off), identical to the flat mergeIntoPrevious. `host` is
-  // always a list-item in the gesture-reachable universe (see the onKeyDown
-  // guard), which can contain both a list and a paragraph -> no de-nest.
-  const mergeWithChildren = (bi: { markerId: PositionId; off: number }, r: { lo: number; hi: number }, kids: PositionId[], host: PositionId): void => {
-    const group = `group-${groupSeq++}`;
-    const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
-    const before = doc;
-    const ops: Op[] = kids.map((k) => indent(doc, k, host, alloc.alloc(1)[0]!));
-    ops.push(spliceAt(doc, bi.off, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
-    const txn = tx(meta, ...ops);
-    doc = apply(doc, txn); history = commit(history, txn, before); syncDom();
-    const after = { lo: r.lo - 1, hi: r.lo - 1 };
-    writeSelection(after);
-    undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: after });
-    if (undoStack.length > history.maxDepth) undoStack.shift();
-    redoStack = []; resetBurst();
-  };
-
-  // Forward Delete at the END of list-item `x`: pull the next block `y` up into
-  // `x` by reparenting `y`'s children onto `x` (always the host -- after `y`'s
-  // marker is deleted, `y`'s text's nearest preceding marker is `x`, since
-  // nothing lies between `x`'s text and `y`) and deleting `y`'s marker. `x` is
-  // a list-item -> contains list+paragraph, so reparenting is always valid (no
-  // host-type gate). The caret is UNCHANGED (caretShift 0): `y`'s marker sits
-  // at r.lo, AFTER the caret, so deleting it doesn't move the caret -- it stays
-  // at the join. One tx, one undo unit; mirrors mergeWithChildren's tail.
-  const mergeForward = (x: { markerId: PositionId }, y: { markerId: PositionId; off: number }, r: { lo: number; hi: number }): void => {
-    const group = `group-${groupSeq++}`;
-    const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
-    const before = doc;
-    const kids = childBlocksOf(y.markerId);
-    const ops: Op[] = kids.map((k) => indent(doc, k, x.markerId, alloc.alloc(1)[0]!));
-    ops.push(spliceAt(doc, y.off, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
-    const txn = tx(meta, ...ops);
-    doc = apply(doc, txn); history = commit(history, txn, before); syncDom();
-    const after = { lo: r.lo, hi: r.lo };
-    writeSelection(after);
-    undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: after });
-    if (undoStack.length > history.maxDepth) undoStack.shift();
-    redoStack = []; resetBurst();
-  };
-
-  const activeMarks = (): { bold?: boolean; italic?: boolean; link?: string; blockType?: string } => {
-    const out: { bold?: boolean; italic?: boolean; link?: string; blockType?: string } = {};
-    const r = resolveRange();
-    if (r === null) return Object.freeze(out);
-    // blockType is orthogonal to bold/italic/link and to the pending-toggle
-    // machinery below (a bold/italic pending toggle never touches blockType),
-    // so it's read straight from the caret's block via blockInfo, at the
-    // selection start (r.lo), and folded into EVERY return below including
-    // the pending-override branch.
-    //
-    // FINDING (deviates from the brief's literal `if (bi) out.blockType =
-    // bi.type` -- see the task report): bi is non-null for virtually every
-    // caret in a real doc (blockAt finds the leading marker), so an
-    // unconditional assign would add `blockType: "paragraph"` to the OUTPUT
-    // of every plain-paragraph activeMarks() call -- breaking every
-    // pre-existing exact-`toEqual` test in mount.api.test.ts/mount.marks.test.ts/
-    // mount.pending.test.ts (e.g. `toEqual({ bold: true })`), none of which
-    // this task may touch. The brief's own spec for this field is explicitly
-    // "paragraph" (or undefined -> paragraph)" for the paragraph case, so
-    // omitting it there is conformant: only a NON-default blockType (e.g.
-    // "list-item") is reported; a caller reads a missing key as "paragraph",
-    // exactly as the brief's own OFF-toggle test phrases it.
-    const bi = blockInfo(r.lo);
-    if (bi && bi.type !== "paragraph") out.blockType = bi.type;
-    if (r.hi <= r.lo) {
-      // collapsed: a pending toggle (if one is in effect AT this exact
-      // caret) overrides the Doc's real marks-at-caret -- this is what makes
-      // toggling bold OFF from inside a bold run report {} rather than
-      // echoing the caret's still-bold Doc attribute right back (pendingMarks
-      // itself collapses to null once emptied, so pendingCaret -- set
-      // unconditionally by setPendingToggle -- is what distinguishes "a
-      // pending toggle just emptied out here" from "no pending toggle has
-      // happened at all", which must still fall through to the Doc read).
-      if (pendingCaret === r.lo) {
-        return Object.freeze(out.blockType !== undefined ? { ...pendingMarks, blockType: out.blockType } : { ...pendingMarks });
-      }
-      // no pending toggle at this caret: marks AT the caret, straight from the Doc
-      const a = attributesAt(doc, r.lo);
-      if (a["bold"] === true) out.bold = true;
-      if (a["italic"] === true) out.italic = true;
-      if (typeof a["link"] === "string") out.link = a["link"];
-      return Object.freeze(out);
-    }
-    if (rangeFullyMarked(doc, r.lo, r.hi, "bold")) out.bold = true;
-    if (rangeFullyMarked(doc, r.lo, r.hi, "italic")) out.italic = true;
-    const lv = uniformLinkValue(doc, r.lo, r.hi);
-    if (lv !== undefined) out.link = lv;
-    return Object.freeze(out);
-  };
-
   const subscribe = (listener: () => void): (() => void) => {
     listeners.add(listener);
     return () => listeners.delete(listener);
   };
 
-  const onKeyDown = (e: KeyboardEvent): void => {
-    const key = e.key.toLowerCase();
-    if (key === "tab" && !e.metaKey && !e.ctrlKey && !e.altKey) {
-      // Only a PLAIN Tab/Shift+Tab is captured here -- Ctrl/Cmd/Alt+Tab are
-      // OS/browser gestures (tab-switching, app-switching) that must fall
-      // through untouched (past this branch, to the mod-gated branches below
-      // or the `if (!mod) return` bail -- neither of which recognizes "tab"
-      // either, so it ends up a genuine no-op, un-preventDefaulted). Prior to
-      // this guard the branch fired on ANY Tab regardless of modifiers,
-      // preventDefault()ing (and indenting/outdenting under) a Ctrl+Tab too
-      // (post-Task-1-review finding).
-      e.preventDefault(); // ALWAYS -- a bare Tab in a contenteditable would move focus out of the editor
-      if (e.shiftKey) outdentItem();
-      else indentItem();
-      return;
-    }
-    if (key === "backspace" && !e.metaKey && !e.ctrlKey && !e.altKey) {
-      // Structural Backspace at a list-item's content start. The FIRST item
-      // outdents (identical to Shift+Tab); a LATER item merges into the block
-      // above (delete its own marker). Fires ONLY for a COLLAPSED caret at
-      // content-start of a list-item -- every other Backspace (mid-item, a
-      // range, a non-list block) returns WITHOUT preventDefault so onInput's
-      // delete path (or the browser) handles it. Ctrl/Cmd/Alt+Backspace
-      // (word/line delete) is likewise not captured.
-      const r = resolveRange();
-      if (r === null || r.lo !== r.hi) return; // a real range -> normal delete path
-      const bi = blockInfo(r.lo);
-      if (bi === null || bi.type !== "list-item") return; // non-list -> unchanged
-      if (r.lo !== bi.off + 1) return; // not at content-start -> ordinary char delete
-      // This IS a structural Backspace.
-      e.preventDefault();
-      markHandled(); // defensive: suppress a residual native deleteContentBackward beforeinput (the Ctrl+K precedent)
-      const L = bi.parent as PositionId; // a list-item's parent is always a real list marker, never "root"
-      if (!hasPrecedingSibling(L, bi.off)) {
-        outdentItem(); // first item in its list -> lift one level (== Shift+Tab)
-        return;
-      }
-      const kids = childBlocksOf(bi.markerId);
-      if (kids.length > 0) {
-        const host = mergeHost(bi.off);
-        if (host === null || infoForMarker(host)?.type !== "list-item") {
-          bailed++; // pathological (not gesture-reachable): the merge host can't contain the children -> controlled no-op
-          return;
-        }
-        mergeWithChildren(bi, r, kids, host);
-        return;
-      }
-      mergeIntoPrevious(bi, r); // flat item: unchanged (delete own marker)
-      return;
-    }
-    if (key === "delete" && !e.metaKey && !e.ctrlKey && !e.altKey) {
-      // Structural forward Delete at a list-item's content END: pull the next
-      // block up into it (the merge mirror of Backspace). Fires ONLY for a
-      // COLLAPSED caret at the END of a list-item whose next marker is a CONTENT
-      // block. Cases that are NOT this gesture (mid-item, a range, a non-list
-      // block, doc end) fall through WITHOUT preventDefault so onInput handles an
-      // ordinary forward delete. Ctrl/Cmd/Alt+Delete (word/line) is not captured.
-      const r = resolveRange();
-      if (r === null || r.lo !== r.hi) return; // range -> normal delete path
-      const x = blockInfo(r.lo);
-      if (x === null || x.type !== "list-item") return; // non-list -> unchanged
-      const y = nextMarkerAt(r.lo);
-      if (y === null || y.off !== r.lo) return; // caret not at end (text after it) or doc end -> ordinary forward delete
-      // Merge only when the next block holds its OWN text -- a LEAF: list-item /
-      // paragraph / heading. If it's a CONTAINER (list or blockquote -- holds
-      // blocks, not text, per CONTAINMENT) the next visible line is nested
-      // BEHIND it: merging would strand text (list) or silently demolish the
-      // wrapper (blockquote). Deferred as a CONTROLLED no-op (preventDefault +
-      // markHandled + bailed++, NOT a fall-through -- onInput's generic delete
-      // would target the container marker and corrupt). A whitelist (not just
-      // `=== "list"`) so blockquote and any future container defer safely.
-      const mergeableNext = y.type === "list-item" || y.type === "paragraph" || y.type === "heading";
-      if (!mergeableNext) {
-        e.preventDefault();
-        markHandled();
-        bailed++;
-        return;
-      }
-      e.preventDefault();
-      markHandled(); // defensive: suppress a residual native deleteContentForward beforeinput (the Ctrl+K precedent)
-      mergeForward(x, y, r);
-      return;
-    }
-    const mod = e.metaKey || e.ctrlKey;
-    if (!mod) return;
-    if (key === "z") {
-      e.preventDefault();
-      if (handled) return; // the other signal of this gesture already routed it
-      markHandled();
-      if (e.shiftKey) doRedo();
-      else doUndo();
-      return;
-    }
-    if (key === "b" || key === "i") {
-      // KeyboardEvent has no getTargetRanges() -- the live Selection is the
-      // only span source available on this signal (the accompanying
-      // beforeinput, if the browser fires one for this gesture, supplies the
-      // authoritative getTargetRanges() span on its own dispatch instead).
-      const markType = key === "b" ? "bold" : "italic";
-      if (tryFormat(markType, [])) e.preventDefault();
-      return;
-    }
-    if (key === "k") {
-      // Always preventDefault: on macOS Ctrl+K is the native "kill to end of line"
-      // (deleteHardLineForward) -- suppress it whether or not we end up linking.
-      e.preventDefault();
-      if (!tryLink()) {
-        // Collapsed/no-range: a genuine bail (a link needs a range in this slice). Still
-        // markHandled() so onInput's guard suppresses the RESIDUAL native kill-line
-        // beforeinput that can leak past this keydown's preventDefault -- otherwise a
-        // collapsed Ctrl+K would delete a character forward on macOS.
-        markHandled();
-        bailed++;
-      }
-      return;
-    }
-  };
+  // rootEl (not a fresh element) is the editing host: make it contenteditable
+  // and clear any prior content, then hand it to createBinding below, which
+  // populates it via reconcile against an empty root -- reconcile treats "no
+  // existing keyed children" as "render every block fresh", making the
+  // initial mount and every subsequent edit go through the exact same code
+  // path.
+  rootEl.setAttribute("contenteditable", "true");
+  while (rootEl.firstChild) rootEl.removeChild(rootEl.firstChild);
 
-  const onInput = (e: InputEvent): void => {
-    if (e.inputType === "historyUndo" || e.inputType === "historyRedo") {
-      // Routed straight to History -- NEVER through the range reader/valve
-      // below (pin 4): an undo/redo has no model span of its own to compute,
-      // and reading one from a stale/synthetic target range would be wrong.
-      e.preventDefault();
+  // The per-host input/selection/sync loop, parameterized by (host element,
+  // doc-view ctx). Constructed once for the root here; a later task
+  // constructs one per editable table cell with a cell-scoped ctx, reusing
+  // this exact loop instead of forking it. Everything AUTHORITATIVE (doc,
+  // history, allocator, undo/redo stacks, the MutationObserver, the
+  // dedupe/counter state above) stays owned by `mount` and is reached through
+  // `ctx` or closed over; everything PER-HOST (this host's offset/node maps,
+  // its burst + pending-format state, its selection read/write) lives here.
+  const createBinding = (hostEl: HTMLElement, ctx: BindingCtx) => {
+    // Two-generation NodeMap discipline (see reconcile.ts's NodeMap doc comment): `nodeMap` here
+    // is always exactly THIS generation's map. Each reconcile call below is handed the current
+    // `nodeMap` as `prev` and its return immediately REPLACES this binding -- the old generation's
+    // reference is dropped right here, never retained alongside the new one.
+    let gen = reconcile(hostEl, ctx.project(ctx.getDoc()), undefined);
+    let map: OffsetMap = gen.offsetMap;
+    let nodeMap: NodeMap = gen.nodeMap;
+    let lastTouched = gen.touched;
+    let lastRemoved = gen.removed;
+
+    // --- Coalescing burst state (§C.1): a coalesced typing burst is contiguous
+    // to THIS host, so this state is per-binding. The undo/redo STACKS it feeds
+    // are mount-owned (session-wide) -- this is only the "does the next edit
+    // continue the current group" bookkeeping.
+    let lastGroup: string | null = null;
+    let lastCaretAfter = -1; // no previous edit yet -- never equals a real lo
+    let lastBlock: string | null = null;
+
+    // Pending format (M3.2b): a collapsed Ctrl+B/I (or the programmatic
+    // toggleMark) with nothing selected has historically been a no-op
+    // (markIntentOf returns null for lo===hi) -- there's no range to mark.
+    // Instead of bailing, it stores the intended mark here, transiently,
+    // view-side ONLY: `pendingMarks` is NEVER written to the Doc (Doc-purity,
+    // same guarantee as Sel/UndoUnit above) -- the next typed run consumes it
+    // via a real addMark. `null` = no pending toggle in effect; a record = the
+    // mark set the next typed char would receive. `pendingCaret` mirrors the
+    // offset the last setPendingToggle ran at -- consulted by activeMarks()
+    // below to tell "no pending toggle has ever happened here" (fall through to
+    // the Doc's real marks-at-caret) apart from "a pending toggle just emptied
+    // out AT this exact caret" (report the empty set, not the caret's real
+    // marks -- otherwise toggling bold OFF from inside a bold run would
+    // misreport {bold:true} right back).
+    let pendingMarks: { bold?: true; italic?: true } | null = null;
+    let pendingCaret = -1;
+    // The caret offset a pending toggle EXPECTS the next selectionchange to
+    // land at -- either where setPendingToggle armed it, or (once a typed
+    // insert has consumed it) the caret position that insert just advanced to.
+    // onSelectionChange (below) compares the live caret against this to tell
+    // "the burst's own typing moved the caret forward" (keep pending) apart
+    // from "something else moved the caret" (arrow key, click, etc. -- clear
+    // pending). See clearPending()'s doc comment for why pendingCaret and
+    // pendingExpectedCaret are ALWAYS reset together.
+    let pendingExpectedCaret = -1;
+
+    // The ONLY way pending is ever cleared: nulls pendingMarks AND resets both
+    // caret trackers together, then notifies. This pairing is load-bearing --
+    // activeMarks()'s collapsed-caret branch gates its pending read on
+    // `pendingCaret === r.lo`, so a clear that nulled pendingMarks but left a
+    // stale pendingCaret pointing at the CURRENT caret would make activeMarks()
+    // wrongly return `{}` there (falling through to the Doc read is skipped)
+    // instead of the caret's real Doc marks. Every call site that ends the
+    // pending intent (a non-typing selectionchange, a non-insert edit, an
+    // undo/redo) must go through this helper rather than assigning
+    // `pendingMarks = null` directly.
+    const clearPending = (): void => {
+      pendingMarks = null;
+      pendingCaret = -1;
+      pendingExpectedCaret = -1;
+      notify();
+    };
+
+    // The nearest ancestor-or-self data-z key for `node`. render.ts/reconcile.ts's
+    // invariant is that block-child elements are the ONLY elements ever carrying
+    // data-z (see reconcile.ts's partitionChildren doc comment), so walking up
+    // from any point inside a block's own content lands on exactly that block's
+    // key. Used only to detect a block change for the burst policy below --
+    // never touches the model. Stops at THIS binding's hostEl (for the root,
+    // rootEl; for a cell, the cell host) so a point inside a nested editing
+    // host resolves against the nested host's own blocks, not the outer root's.
+    const blockKeyOf = (node: Node): string | null => {
+      let cur: Node | null = node;
+      while (cur && cur !== hostEl) {
+        if (cur.nodeType === Node.ELEMENT_NODE && (cur as Element).hasAttribute("data-z")) {
+          return (cur as Element).getAttribute("data-z");
+        }
+        cur = cur.parentNode;
+      }
+      return null;
+    };
+
+    // The current live Selection's range, as a StaticRangeLike -- the valve's
+    // fallback source when getTargetRanges() reports nothing (jsdom always;
+    // some real browsers for some event types). Unlike the old readCaret, this
+    // is NOT collapsed to a single offset here: a non-collapsed Selection must
+    // survive into targetRangeToModel as a real [lo,hi) span, not get flattened
+    // to a caret before the valve even sees it.
+    const readSelectionRange = (): StaticRangeLike | null => {
+      const s = window.getSelection();
+      if (!s || s.rangeCount === 0) return null;
+      const r = s.getRangeAt(0);
+      return { startContainer: r.startContainer, startOffset: r.startOffset, endContainer: r.endContainer, endOffset: r.endOffset };
+    };
+
+    // The current selection as a model [lo,hi), or null if there's no resolvable
+    // selection. Shared by the programmatic API and the keydown link path. Collapsed
+    // selections resolve to lo === hi (NOT null) so activeMarks can report at-caret marks.
+    // Resolves against THIS binding's doc-view (ctx.getDoc()) + its OffsetMap.
+    const resolveRange = (): { lo: number; hi: number } | null => {
+      const doc = ctx.getDoc();
+      const { range } = chooseRange([], readSelectionRange());
+      if (range === null) return null;
+      try {
+        return targetRangeToModel(range, doc, map);
+      } catch {
+        return null;
+      }
+    };
+
+    // Effective blockType/parent for a KNOWN marker id -- shared by blockInfo
+    // (below, which first has to FIND the marker) and toggleList's
+    // preceding-block lookup (which already has the marker id in hand and must
+    // NOT re-derive it via blockAt on the marker's own offset -- see the
+    // FINDING in this file's git history / the task report: blockAt's contract
+    // is strictly-preceding, so calling blockAt(offsetOf(markerId)) to ask
+    // "what is THIS marker" returns the block BEFORE it instead, off by one
+    // block). "Effective" mirrors segment.ts's own rule for projecting a
+    // marker's block: the MARK (turnInto/indent, i.e. a blockType/parent
+    // addMark over the marker's own [off, off+1) position) wins when present,
+    // falling back to the marker RUN's own markerType/parent field otherwise (a
+    // `parent` field of "root" -- not present as a mark -- reads as no parent,
+    // i.e. top-level).
+    const infoForMarker = (markerId: PositionId): { markerId: PositionId; off: number; type: string; parent: PositionId | "root" } | null => {
+      const doc = ctx.getDoc();
+      const off = offsetOf(doc, markerId);
+      if (off === null) return null;
+      const run = [...doc.store.runs()].find((r) => r.kind === "marker" && !r.deleted && r.id.agent === markerId.agent && r.id.counter === markerId.counter) as { markerType: string; parent?: PositionId } | undefined;
+      const type = blockTypeAt(doc, off) ?? run?.markerType ?? "paragraph";
+      const pMark = parentAt(doc, off); // "root" | PositionId | undefined (the MARK)
+      const parent: PositionId | "root" = pMark !== undefined ? pMark : (run?.parent ?? "root");
+      return { markerId, off, type, parent };
+    };
+
+    // The block owning `caretOffset`: its marker id/offset, effective blockType,
+    // and effective parent -- the nearest PRECEDING marker (doc.store.blockAt's
+    // strictly-preceding contract), read via infoForMarker above. Returns null
+    // when the caret has no preceding block marker at all (nothing precedes it
+    // in the doc).
+    const blockInfo = (caretOffset: number): { markerId: PositionId; off: number; type: string; parent: PositionId | "root" } | null => {
+      const doc = ctx.getDoc();
+      const markerId = doc.store.blockAt(caretOffset);
+      if (markerId === null) return null;
+      return infoForMarker(markerId);
+    };
+
+    // True iff the block whose marker is `bi.markerId` has NO content of its
+    // own -- i.e. the marker run is immediately followed (in doc/run order,
+    // skipping tombstones) by another marker, or by nothing at all (doc end).
+    // A text/island/inline-object run right after it means real content, so
+    // it's non-empty. Used by onInput's split routing (Task 2) to decide
+    // list-item Enter's continue-vs-exit behavior -- see the brief: "no text
+    // run between this marker and the next block boundary" is exactly this
+    // adjacency check, expressed directly over doc.store.runs() rather than
+    // via offset arithmetic (positionCount/blockAt alone can't distinguish
+    // "another marker sits right here" from "there's one char of content
+    // here" without re-deriving this same run scan anyway).
+    const isBlockEmpty = (bi: { markerId: PositionId }): boolean => {
+      const doc = ctx.getDoc();
+      const runsArr = [...doc.store.runs()];
+      const idx = runsArr.findIndex((r) => r.kind === "marker" && !r.deleted && pidEquals(r.id, bi.markerId));
+      if (idx === -1) return true; // defensive: marker not found (shouldn't happen -- bi came from a live blockAt lookup)
+      for (let j = idx + 1; j < runsArr.length; j++) {
+        const r = runsArr[j]!;
+        if (r.deleted) continue;
+        return r.kind === "marker"; // immediately followed by another marker -> empty; text/island/inline-object -> has content
+      }
+      return true; // nothing live follows at all -> doc end -> empty
+    };
+
+    // The live selection's collapsed caret offset, or -1 for "no resolvable
+    // selection" OR "a real (non-collapsed) range" -- either way, not a single
+    // caret offset onSelectionChange below could meaningfully compare against
+    // pendingExpectedCaret (a range selection or no selection is never "the
+    // burst's own typing", so it always looks like a move).
+    const currentCaret = (): number => {
+      const r = resolveRange();
+      return r !== null && r.hi === r.lo ? r.lo : -1;
+    };
+
+    // Pending's other clear trigger, alongside a non-insert edit: the DOM's own
+    // selectionchange event, which fires for EVERY caret/selection move --
+    // typing included (writeCaret below moves the caret on every insert, and
+    // that move fires this same event). The two are told apart by comparing the
+    // live caret against pendingExpectedCaret: the insert-consume block in
+    // onInput (above resolveRange in file order, but earlier in a keystroke's
+    // execution) advances pendingExpectedCaret to plan.caretAfter BEFORE
+    // writeCaret runs, so the selectionchange writeCaret triggers sees
+    // currentCaret() === pendingExpectedCaret and does nothing -- "the burst's
+    // own typing", not a move. A caret landing anywhere ELSE (arrow key, click,
+    // Home/End) means something other than this pending intent's own typing
+    // moved the caret, and clears it.
+    //
+    // The guard below is `pendingCaret === -1`, deliberately NOT `pendingMarks
+    // === null`: setPendingToggle's emptied-in-place case (toggling a mark OFF
+    // from inside a run that already has it -- see activeMarks()'s doc comment)
+    // ALSO sets pendingMarks to null while intentionally leaving pendingCaret
+    // (and pendingExpectedCaret) pointing at that caret -- that's what lets
+    // activeMarks() report `{}` there instead of the run's real Doc marks. If
+    // this guard used `pendingMarks === null`, a caret move away from that spot
+    // would short-circuit and never reach clearPending(), leaving pendingCaret
+    // stale -- exactly the bug the pendingCaret-reset invariant exists to
+    // prevent: a LATER, unrelated caret returning to that same offset would
+    // then wrongly hit `pendingCaret === r.lo` in activeMarks() and report `{}`
+    // over what may by then be a genuinely-marked run. `pendingCaret` (set only
+    // by setPendingToggle, reset only by clearPending) is the correct "is
+    // anything armed at all" signal in every case, independent of whether
+    // pendingMarks itself currently holds a record or null.
+    const onSelectionChange = (): void => {
+      if (pendingCaret === -1) return;
+      if (currentCaret() !== pendingExpectedCaret) clearPending();
+    };
+
+    const writeCaret = (offset: number): void => {
+      const doc = ctx.getDoc();
+      const p = offsetToDomPoint(doc, map, offset);
+      const s = window.getSelection();
+      if (!s) return;
+      const r = document.createRange();
+      r.setStart(p.node, p.offset);
+      r.collapse(true);
+      s.removeAllRanges();
+      s.addRange(r);
+    };
+
+    // Restores a FULL Sel -- collapsed (a caret, via writeCaret) or a real
+    // [lo,hi) span (undo/redo restoring a pre-edit selection that had a range
+    // selected, e.g. the type-over headline gesture). Both endpoints go through
+    // the same offsetToDomPoint writeCaret already trusts.
+    const writeSelection = (sel: Sel): void => {
+      const doc = ctx.getDoc();
+      if (sel.lo === sel.hi) {
+        writeCaret(sel.lo);
+        return;
+      }
+      const a = offsetToDomPoint(doc, map, sel.lo);
+      const b = offsetToDomPoint(doc, map, sel.hi);
+      const s = window.getSelection();
+      if (!s) return;
+      const r = document.createRange();
+      r.setStart(a.node, a.offset);
+      r.setEnd(b.node, b.offset);
+      s.removeAllRanges();
+      s.addRange(r);
+    };
+
+    // Shared by onInput's edit path and doUndo/doRedo: re-project THIS host's
+    // doc-view and bring its DOM back in sync via the SAME incremental
+    // reconcile + observer-drain both paths need (undo's DOM cost is O(dirty)
+    // through this exact path -- see incremental-undo.test.ts at the model
+    // layer for the underlying guarantee).
+    const syncDom = (): void => {
+      gen = reconcile(hostEl, ctx.project(ctx.getDoc()), nodeMap); // `nodeMap` here is still the PREVIOUS generation
+      map = gen.offsetMap;
+      nodeMap = gen.nodeMap; // replace, not merge -- the old generation's map is now unreachable
+      lastTouched = gen.touched;
+      lastRemoved = gen.removed;
+      // See the identical comment on the onInput path below: drains records our
+      // own reconcile call just produced so the MutationObserver callback never
+      // sees (and never counts) them as escapes.
+      observer.takeRecords();
+      // Every doc-changing path (onInput edit, doMark, doUndo, doRedo) runs
+      // syncDom exactly once per edit -- this is the single choke point where
+      // subscribers (a toolbar's refresh signal) get notified, always AFTER
+      // doc/map/nodeMap are already the post-edit generation.
+      //
+      // ORDERING NOTE: notify() fires here, at the END of syncDom -- which the
+      // mutating paths call BEFORE their trailing writeSelection/writeCaret. So a
+      // `subscribe` listener observes the post-edit DOC (getDoc() is authoritative)
+      // but the DOM Selection is NOT YET restored to the caret/range the edit
+      // implies (reconcile may have just collapsed it). `subscribe` is therefore a
+      // DOC-CHANGE signal only; UI that depends on the SELECTION (e.g. activeMarks()
+      // over the caret) must ALSO listen to the DOM `selectionchange` event, which
+      // fires after the selection is restored -- exactly what the playground toolbar
+      // does. (Enforced-nothing: listeners must not synchronously mutate the doc, or
+      // they re-enter syncDom -> notify unbounded; a refresh that only reads is safe.)
+      notify();
+    };
+
+    // An undo/redo always starts a fresh burst: whatever `lastGroup` pointed at
+    // no longer sits at the tail of History's log the way it did (undo replaces
+    // the unit with an "undo"-kind entry; redo appends a fresh one), so letting
+    // a subsequent edit "continue" it would be a stale, meaningless label. Not
+    // a correctness bug (topUnit's kind check would still isolate it), but this
+    // keeps the burst state honest.
+    const resetBurst = (): void => {
+      lastGroup = null;
+      lastCaretAfter = -1;
+      lastBlock = null;
+    };
+
+    const doUndo = (): void => {
+      // Undo ends any pending format intent -- it isn't "typing right after the
+      // toggle" (the burst this pending mark belongs to is exactly what's about
+      // to be unwound). Guarded on pendingCaret (not pendingMarks) so an
+      // emptied-in-place toggle (pendingMarks null, pendingCaret still armed --
+      // see onSelectionChange's comment) is also fully cleared here.
+      if (pendingCaret !== -1) clearPending();
+      if (!ctx.applyHistory("undo")) return; // nothing to undo -- exact no-op
+      syncDom();
+      const entry = undoStack.pop();
+      resetBurst();
+      if (entry) {
+        redoStack.push(entry);
+        writeSelection(entry.selBefore);
+      }
+    };
+
+    const doRedo = (): void => {
+      // Same reasoning as doUndo above: redo ends the pending intent too.
+      if (pendingCaret !== -1) clearPending();
+      if (!ctx.applyHistory("redo")) return; // nothing to redo
+      syncDom();
+      const entry = redoStack.pop();
+      resetBurst();
+      if (entry) {
+        undoStack.push(entry);
+        writeSelection(entry.selAfter);
+      }
+    };
+
+    // Applies a mark Intent (already resolved by markIntentOf -- lo<hi, action
+    // decided) as its OWN undo unit: a fresh, never-reused undoGroup (never
+    // `lastGroup`, never joined to a typing burst's group), and `resetBurst()`
+    // afterward so a LATER keystroke can't mistakenly "continue" into this
+    // gesture's group either (lastGroup/lastCaretAfter/lastBlock would
+    // otherwise still point at whatever typing burst preceded the format
+    // toggle). Selection is restored as the RANGE the mark was applied to
+    // (plan.selAfter), never collapsed -- mirrors doUndo/doRedo's shared
+    // apply-then-syncDom-then-writeSelection shape, just with its own group and
+    // no coalescing.
+    const doMark = (intent: Extract<Intent, { kind: "mark" }>): void => {
+      const doc = ctx.getDoc();
+      // Spec §B/§D: applying a mark to a real, non-collapsed range explicitly
+      // ends any pending toggle, regardless of where it's armed. doMark is
+      // reached ONLY from the two non-collapsed apply paths -- tryFormat's
+      // lo<hi branch and toggleMark's non-collapsed branch (both call
+      // markIntentOf first, which returns null for lo===hi) -- never from the
+      // pending-CONSUME path in onInput below, which builds its addMark/tx
+      // ops directly and never calls doMark. So this clear can never
+      // self-cancel the very toggle it's meant to consume; it only ever fires
+      // for a genuine range apply, which is exactly when a real browser's own
+      // selectionchange (fired when the range was selected, before the
+      // gesture) would already have cleared it -- this makes that guarantee
+      // explicit rather than incidental to selectionchange timing.
+      if (pendingCaret !== -1) clearPending();
+      const group = `group-${groupSeq++}`;
+      const plan = planEdit(doc, alloc, intent, group);
+      if (!plan) return; // shouldn't happen (markIntentOf already checked lo<hi), defensive no-op
+      ctx.commit(plan.txn);
+      syncDom();
+      const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
+      writeSelection(selAfter);
+
+      undoStack.push({ group, selBefore: { lo: intent.lo, hi: intent.hi }, selAfter });
+      if (undoStack.length > history.maxDepth) undoStack.shift();
+      redoStack = [];
+      resetBurst(); // a format op breaks any typing burst, both before and after it
+    };
+
+    // Programmatic model-authoritative insert (the DX façade's `type` delegates
+    // here). Mirrors doMark's plan/apply/commit/syncDom/writeSelection/undo tail.
+    // Inserts at the current selection; with NO resolvable selection (e.g. right
+    // after mount, before any user caret) it falls back to the doc's LIVE end so
+    // `editor.type()` works immediately. One undo unit.
+    const insertText = (str: string): void => {
+      const doc = ctx.getDoc();
+      if (str.length === 0) return;
+      const r = resolveRange() ?? { lo: positionCount(doc), hi: positionCount(doc) };
+      const intent: Intent = { kind: "replace", lo: r.lo, hi: r.hi, text: str };
+      const group = `group-${groupSeq++}`;
+      const plan = planEdit(doc, alloc, intent, group);
+      if (!plan) return;
+      ctx.commit(plan.txn);
+      syncDom();
+      const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
+      writeSelection(selAfter);
+      undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter });
+      if (undoStack.length > history.maxDepth) undoStack.shift();
+      redoStack = [];
+      resetBurst();
+    };
+
+    // The caret's current bold/italic marks, projected from attributesAt (which
+    // returns the FULL Attrs record, including e.g. link) down to just the two
+    // pending-eligible mark types -- the seed setPendingToggle starts from when
+    // there's no pending set active yet (init-from-caret, see the design spec).
+    const marksAtCaret = (o: number): { bold?: true; italic?: true } => {
+      const doc = ctx.getDoc();
+      const a = attributesAt(doc, o);
+      const out: { bold?: true; italic?: true } = {};
+      if (a["bold"] === true) out.bold = true;
+      if (a["italic"] === true) out.italic = true;
+      return out;
+    };
+
+    // Toggles `markType` in the pending set (seeding from the current pending
+    // set if one's already active, else from the caret's real marks --
+    // init-from-caret) and stores the result. Shared by tryFormat's (keyboard)
+    // and toggleMark's (programmatic) collapsed-selection routing below, so a
+    // toolbar click and a keyboard gesture over a collapsed caret behave
+    // identically. Deliberately does NOT touch the Doc, History, or
+    // undo/redo/notify.
+    const setPendingToggle = (markType: "bold" | "italic", caret: number): void => {
+      const base = pendingMarks ?? marksAtCaret(caret);
+      const next: { bold?: true; italic?: true } = { ...base };
+      if (next[markType]) delete next[markType];
+      else next[markType] = true;
+      pendingMarks = next.bold || next.italic ? next : null;
+      pendingCaret = caret;
+      // Arm the expected caret at this same offset: a selectionchange that
+      // fires here (the DOM Selection hasn't actually moved -- this gesture
+      // doesn't call writeCaret) still sees currentCaret() === caret and keeps
+      // pending rather than clearing it.
+      pendingExpectedCaret = caret;
+      notify(); // refresh activeMarks-driven UI (the toolbar)
+    };
+
+    // Resolves the model span a format-toggle gesture applies to, tries
+    // markIntentOf against it, and -- if there's something to toggle -- routes
+    // through the SAME `handled` guard doUndo/doRedo use, so a keydown and a
+    // beforeinput for the SAME gesture apply the mark exactly once. Returns
+    // whether the gesture was recognized as an actionable format toggle (a
+    // real range with something to add/remove) -- the caller preventDefault()s
+    // iff this returns true, regardless of whether THIS call was the one that
+    // actually invoked doMark (the other signal may have already won the
+    // guard); an unrecognized/collapsed gesture is a genuine bail, same
+    // contract as intentOf's null case.
+    const tryFormat = (markType: "bold" | "italic", targetRanges: readonly StaticRangeLike[]): boolean => {
+      const doc = ctx.getDoc();
+      const selRange = readSelectionRange();
+      const { range, source } = chooseRange(targetRanges, selRange);
+      if (source === "fallback") fallbacks++;
+      else if (source === "multi-first") multiRange++;
+      if (range === null) return false;
+      let lo: number;
+      let hi: number;
+      try {
+        ({ lo, hi } = targetRangeToModel(range, doc, map));
+      } catch {
+        return false;
+      }
+      if (lo === hi) {
+        // Collapsed selection: store/update the pending mark instead of
+        // bailing (markIntentOf would return null here) -- "handled" (the
+        // caller preventDefault()s) even though no doc mutation happens. Routed
+        // through the SAME exactly-once `handled` guard as the non-collapsed
+        // branch below: on a real browser, one Ctrl+B/I gesture fires BOTH a
+        // keydown (-> onKeyDown -> tryFormat) and a formatBold/formatItalic
+        // beforeinput (-> onInput -> tryFormat) for the SAME gesture. Without
+        // this guard, setPendingToggle would run twice -- toggling the pending
+        // mark on then immediately back off -- a silent net no-op. The first
+        // signal arms the guard and applies the toggle; the second is
+        // suppressed but still returns true so its beforeinput is also
+        // preventDefault()'d.
+        if (!handled) {
+          markHandled();
+          setPendingToggle(markType, lo);
+        }
+        return true;
+      }
+      const intent = markIntentOf(doc, markType, lo, hi);
+      if (!intent) return false; // defensive: markIntentOf only returns null for lo===hi, already routed to pending above
       if (!handled) {
         markHandled();
-        if (e.inputType === "historyUndo") doUndo();
-        else doRedo();
+        doMark(intent);
       }
-      return;
-    }
-    if (e.inputType === "formatBold" || e.inputType === "formatItalic") {
-      // The mark route (Task 4): resolved via the SAME valve (getTargetRanges
-      // + getSelection fallback) the typing edit path below uses, but
-      // deliberately NOT run through that path's coalescing/burst-group
-      // logic -- a format toggle is never part of a typing burst, and
-      // doMark above always mints its own fresh undoGroup.
-      const markType = e.inputType === "formatBold" ? "bold" : "italic";
+      return true;
+    };
+
+    // Ctrl/Cmd+K: prompt to add/edit/remove a link over the selected range.
+    // Keydown-only gesture (no beforeinput counterpart to dedupe against, so
+    // this doesn't need chooseRange's targetRanges arm -- the live Selection,
+    // via readSelectionRange, is the only span source, same as tryFormat's
+    // keydown path). Collapsed selection or no resolvable range -> false, a
+    // genuine bail the caller counts; a real range is always "handled" (even a
+    // cancel), matching tryFormat's handled-guard contract.
+    const tryLink = (): boolean => {
+      const doc = ctx.getDoc();
+      const r = resolveRange();
+      if (r === null) return false;
+      const { lo, hi } = r;
+      if (hi <= lo) return false; // collapsed -> bail (counted by caller)
+      if (handled) return true; // other signal already handled it
+      markHandled();
+      const current = uniformLinkValue(doc, lo, hi);
+      const url = promptFor(current);
+      if (url === null) return true; // cancel -> no-op (still "handled")
+      const intent: Extract<Intent, { kind: "mark" }> = url.length === 0
+        ? { kind: "mark", markType: "link", action: "remove", lo, hi }
+        : { kind: "mark", markType: "link", action: "add", lo, hi, value: url };
+      doMark(intent); // reuse doMark: own group, resetBurst, restore range
+      return true;
+    };
+
+    // The programmatic mark API (a toolbar's command/query surface): all four
+    // methods resolve the CURRENT selection via resolveRange and reuse doMark
+    // for the actual commit, so a toolbar click and the equivalent keyboard
+    // gesture produce identical transactions.
+    const toggleMark = (markType: "bold" | "italic"): void => {
+      const doc = ctx.getDoc();
+      const r = resolveRange();
+      if (r === null) return;
+      if (r.hi <= r.lo) {
+        // Collapsed selection: same pending-mark routing as tryFormat's
+        // keyboard path -- a toolbar Bold click with no selection behaves
+        // identically to Ctrl+B.
+        setPendingToggle(markType, r.lo);
+        return;
+      }
+      const intent = markIntentOf(doc, markType, r.lo, r.hi); // null if nothing to toggle -> no-op
+      if (intent) doMark(intent);
+    };
+
+    const link = (url: string | null): void => {
+      const r = resolveRange();
+      if (r === null || r.hi <= r.lo) return; // no selection / collapsed -> no-op
+      const intent: Extract<Intent, { kind: "mark" }> = (url === null || url.length === 0)
+        ? { kind: "mark", markType: "link", action: "remove", lo: r.lo, hi: r.hi }
+        : { kind: "mark", markType: "link", action: "add", lo: r.lo, hi: r.hi, value: url };
+      doMark(intent);
+    };
+
+    // Turns the current block into a bullet list, joins it onto a PRECEDING
+    // list-item's list, or toggles a list-item back to a top-level paragraph --
+    // composed entirely from existing ops (turnInto/indent, plus spliceAt for a
+    // brand-new list marker), committed as ONE compound transaction and its own
+    // undo unit (fresh group, resetBurst -- same shape as doMark). Anchors for
+    // the turnInto/indent MarkChange ops below are built against the PRE-splice
+    // `doc` (by anchorAt, called inside turnInto/indent/addMark), but they
+    // resolve by PositionId (see anchor.ts), not by offset -- `bi.markerId`
+    // itself is never touched by the splice (a splice only ever inserts NEW
+    // positions or tombstones existing ones), so those anchors still resolve
+    // correctly once `apply` has run the splice first. Tried and verified
+    // empirically (see mount.list.test.ts's new-list/join-preceding gates): the
+    // single-tx form is sound, no need for an apply-splice-then-mark split.
+    // True iff NO OTHER live list-item is parented (effectively) to `listId` --
+    // i.e. removing `excludeId` would leave `listId` childless. Counted by
+    // EFFECTIVE type/parent (mark ?? field, via infoForMarker) -- NOT the run's
+    // own `markerType` field. toggleList's toggle-ON path builds a list-item
+    // via turnInto/indent, which are pure MARK ops: the underlying run keeps
+    // `markerType: "paragraph"`, and "list-item" exists only as a blockType
+    // MARK. Gating on `r.markerType` here would silently exclude every sibling
+    // actually produced by toggleList() itself (new-list or join-preceding)
+    // from this count, making a list with live mark-parented children look
+    // childless and get spliced out from under them (post-review FINDING; see
+    // the task report -- regression tests in mount.list.test.ts reproduce this
+    // via the real gesture, not a field-parented fixture). Excludes
+    // `excludeId` by id and skips tombstones.
+    const listIsChildlessExcept = (listId: PositionId, excludeId: PositionId): boolean => {
+      const doc = ctx.getDoc();
+      for (const r of doc.store.runs()) {
+        if (r.kind !== "marker" || r.deleted === true) continue;
+        if (pidEquals(r.id, excludeId)) continue;
+        const info = infoForMarker(r.id);
+        if (info !== null && info.type === "list-item" && info.parent !== "root" && pidEquals(info.parent, listId)) return false;
+      }
+      return true;
+    };
+
+    // The `list` marker (effective type "list") whose effective parent is
+    // `itemId`, or null if `itemId` has no sub-list of its own yet.
+    const subListChildOf = (itemId: PositionId): PositionId | null => {
+      const doc = ctx.getDoc();
+      for (const r of doc.store.runs()) {
+        if (r.kind !== "marker" || r.deleted === true) continue;
+        const info = infoForMarker(r.id);
+        if (info !== null && info.type === "list" && info.parent !== "root" && pidEquals(info.parent, itemId)) return r.id;
+      }
+      return null;
+    };
+
+    // The leaving item's DIRECT child blocks: live markers whose EFFECTIVE parent
+    // (infoForMarker, mark ?? field) pid-equals `itemId`, in document order,
+    // skipping tombstones. A list-item may own a sub-list and/or (per CONTAINMENT
+    // list-item->[paragraph,list]) a child paragraph. Backspace reparents these
+    // onto the merge host before deleting the item's marker, so they follow the
+    // merged text instead of orphaning (resolveParent would promote an orphan to
+    // root, de-nesting a grandchild). `.length > 0` is the old hasChildBlock test.
+    const childBlocksOf = (itemId: PositionId): PositionId[] => {
+      const doc = ctx.getDoc();
+      const out: { id: PositionId; off: number }[] = [];
+      for (const rr of doc.store.runs()) {
+        if (rr.kind !== "marker" || rr.deleted === true) continue;
+        const info = infoForMarker(rr.id);
+        if (info === null || info.parent === "root" || !pidEquals(info.parent, itemId)) continue;
+        out.push({ id: rr.id, off: info.off });
+      }
+      out.sort((a, b) => a.off - b.off);
+      return out.map((x) => x.id);
+    };
+
+    // The block a merged item's text joins: the live marker with the GREATEST
+    // offset strictly less than `beforeOff` (the nearest preceding marker). After
+    // the leaving item's marker is deleted, its text runs' nearest preceding
+    // marker becomes this host -- so it is both the text's merge target AND where
+    // the children must re-home to stay with the text. null only if nothing
+    // precedes (impossible in the merge case, which requires a preceding sibling).
+    const mergeHost = (beforeOff: number): PositionId | null => {
+      const doc = ctx.getDoc();
+      let best: PositionId | null = null;
+      let bestOff = -1;
+      for (const rr of doc.store.runs()) {
+        if (rr.kind !== "marker" || rr.deleted === true) continue;
+        const off = offsetOf(doc, rr.id);
+        if (off === null || off >= beforeOff) continue;
+        if (off > bestOff) { bestOff = off; best = rr.id; }
+      }
+      return best;
+    };
+
+    // The next block after the caret: the live marker with the SMALLEST offset
+    // >= caretOff (via offsetOf, skipping tombstones), read through infoForMarker
+    // (EFFECTIVE type/parent). At the END of a block this is the marker that
+    // follows its content (off === caretOff); mid-text it's farther (off >
+    // caretOff); at doc end it's null. Used by forward Delete to find the block
+    // to pull up.
+    const nextMarkerAt = (caretOff: number): { markerId: PositionId; off: number; type: string; parent: PositionId | "root" } | null => {
+      const doc = ctx.getDoc();
+      let bestId: PositionId | null = null;
+      let bestOff = Infinity;
+      for (const rr of doc.store.runs()) {
+        if (rr.kind !== "marker" || rr.deleted === true) continue;
+        const off = offsetOf(doc, rr.id);
+        if (off === null || off < caretOff) continue;
+        if (off < bestOff) { bestOff = off; bestId = rr.id; }
+      }
+      return bestId === null ? null : infoForMarker(bestId);
+    };
+
+    // When a list-item leaves its list `L`: relocate the SAME-list siblings
+    // AFTER it into a NEW root `list` marker inserted just before the first of
+    // them, so document order = render order (buildForestFromCorrectedParents
+    // orders by marker position); and if `L` has NO items BEFORE the leaving
+    // one, remove `L` (now childless). Returns the extra ops to append to the
+    // un-list tx + the caret shift they contribute. All ops are id-anchored, so
+    // building them against the pre-tx `doc` is correct.
+    const unlistSplitOps = (leavingId: PositionId, listId: PositionId, leavingOff: number): { ops: Op[]; caretShift: number } => {
+      const doc = ctx.getDoc();
+      const trailing: { id: PositionId; off: number }[] = [];
+      let hasPre = false;
+      for (const rr of doc.store.runs()) {
+        if (rr.kind !== "marker" || rr.deleted === true) continue;
+        if (pidEquals(rr.id, leavingId)) continue;
+        const info = infoForMarker(rr.id);
+        if (info === null || info.type !== "list-item" || info.parent === "root" || !pidEquals(info.parent, listId)) continue;
+        const off = offsetOf(doc, rr.id)!;
+        if (off > leavingOff) trailing.push({ id: rr.id, off });
+        else hasPre = true;
+      }
+      const ops: Op[] = [];
+      if (trailing.length > 0) {
+        trailing.sort((a, b) => a.off - b.off); // document order (runs() is already ordered; belt-and-suspenders)
+        const newListId = alloc.alloc(1)[0]!;
+        // new ROOT list (no parent field), inserted just before the first trailing sibling -- i.e. after
+        // the leaving item's content, so it renders below the paragraph. This is AFTER the caret, so it
+        // contributes NO caret shift.
+        ops.push(spliceAt(doc, trailing[0]!.off, 0, [marker(newListId, "list")]));
+        for (const t of trailing) ops.push(indent(doc, t.id, newListId, alloc.alloc(1)[0]!));
+      }
+      let caretShift = 0;
+      if (!hasPre) {
+        // `L` keeps only pre-items; there are none -> childless -> remove it. `L`'s marker sits BEFORE
+        // the leaving item's content, so removing it shifts the caret -1.
+        ops.push(spliceAt(doc, offsetOf(doc, listId)!, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
+        caretShift = -1;
+      }
+      return { ops, caretShift };
+    };
+
+    // True iff list `listId` has a live list-item child whose marker sits BEFORE
+    // `beforeOff` in document order -- i.e. the item at `beforeOff` is NOT the
+    // first item in its list. Effective type/parent (infoForMarker, mark ??
+    // field), skipping tombstones -- the same discipline as unlistSplitOps'
+    // pre-items scan. Drives Backspace's outdent-vs-merge decision: NO preceding
+    // sibling -> first item -> outdent; else -> merge. NOTE: not "is the block
+    // immediately before me my sibling" -- a cousin's deep child can sit
+    // immediately before me in document order while I am still the first item in
+    // MY list.
+    const hasPrecedingSibling = (listId: PositionId, beforeOff: number): boolean => {
+      for (const rr of ctx.getDoc().store.runs()) {
+        if (rr.kind !== "marker" || rr.deleted === true) continue;
+        const info = infoForMarker(rr.id);
+        if (info === null || info.type !== "list-item" || info.parent === "root" || !pidEquals(info.parent, listId)) continue;
+        if (info.off < beforeOff) return true;
+      }
+      return false;
+    };
+
+    const toggleList = (): void => {
+      const doc = ctx.getDoc();
+      const r = resolveRange();
+      if (r === null) return;
+      const bi = blockInfo(r.lo);
+      if (bi === null) return;
+      const group = `group-${groupSeq++}`;
+      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      let ops: Op[];
+      let caretShift = 0;
+      if (bi.type === "list-item") {
+        // toggle OFF: leave the list -> a root paragraph. Any SAME-list
+        // siblings that come AFTER this item (in document order) get relocated
+        // into a NEW list marker inserted just before them, so document order
+        // still matches render order (buildForestFromCorrectedParents orders
+        // siblings by marker position) -- otherwise the whole remaining list
+        // would render first, teleporting this item's paragraph below it (the
+        // reported bug; see unlistSplitOps above). If this item had no
+        // preceding same-list siblings, the original `list` marker is now
+        // childless and is ALSO spliced out in this SAME compound tx -- a
+        // childless `list` is NOT elided by the projection (segment.ts emits
+        // every marker regardless of children, render.ts renders `list` -> <ul>
+        // + a <br> filler), so leaving it behind strands a visible, empty
+        // <ul><br></ul> on screen (post-review FINDING; see the task report).
+        const listId = bi.parent; // a list-item's parent is always the list's marker id (never "root")
+        ops = [turnInto(doc, bi.markerId, "paragraph", alloc.alloc(1)[0]!), indent(doc, bi.markerId, "root", alloc.alloc(1)[0]!)];
+        if (listId !== "root") {
+          const un = unlistSplitOps(bi.markerId, listId, bi.off);
+          ops.push(...un.ops);
+          caretShift = un.caretShift;
+        }
+      } else {
+        // toggle ON: join a PRECEDING list-item's list, else insert a new list marker
+        const prev = bi.off > 0 ? doc.store.blockAt(bi.off - 1) : null;
+        const prevInfo = prev ? infoForMarker(prev) : null;
+        if (prevInfo && prevInfo.type === "list-item" && prevInfo.parent !== "root") {
+          ops = [turnInto(doc, bi.markerId, "list-item", alloc.alloc(1)[0]!), indent(doc, bi.markerId, prevInfo.parent, alloc.alloc(1)[0]!)];
+        } else {
+          const listId = alloc.alloc(1)[0]!;
+          // insert a `list` container marker just before this block's marker; the marks below
+          // reference bi.markerId by ID (stable across the splice), so order is fine.
+          ops = [spliceAt(doc, bi.off, 0, [marker(listId, "list")]), turnInto(doc, bi.markerId, "list-item", alloc.alloc(1)[0]!), indent(doc, bi.markerId, listId, alloc.alloc(1)[0]!)];
+          caretShift = 1; // the inserted list marker shifts every later position +1
+        }
+      }
+      const txn = tx(meta, ...ops);
+      ctx.commit(txn);
+      syncDom();
+      writeSelection({ lo: r.lo + caretShift, hi: r.hi + caretShift });
+      undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo + caretShift, hi: r.hi + caretShift } });
+      if (undoStack.length > history.maxDepth) undoStack.shift();
+      redoStack = [];
+      resetBurst();
+    };
+
+    // Tab: nests the current list-item under its previous SIBLING list-item
+    // (same effective parent list) -- a `list-item` can't hold a `list-item`
+    // directly (CONTAINMENT: list-item -> [paragraph, list]), so indenting
+    // moves the item into a SUB-LIST under the previous sibling instead: either
+    // JOINING that sibling's existing sub-list, or inserting a brand-new one.
+    // Composed entirely from existing ops (indent/spliceAt/marker), committed
+    // as ONE compound tx / own undo unit -- mirrors toggleList's exact
+    // commit/caret/undoStack/resetBurst tail above.
+    const indentItem = (): void => {
+      const doc = ctx.getDoc();
+      const r = resolveRange();
+      if (r === null) return;
+      const bi = blockInfo(r.lo);
+      if (bi === null || bi.type !== "list-item") { bailed++; return; }
+      const prev = bi.off > 0 ? doc.store.blockAt(bi.off - 1) : null;
+      const prevInfo = prev ? infoForMarker(prev) : null;
+      // previous SIBLING = a list-item with the SAME parent list. No such
+      // sibling (this is the first item in its list) -> bail.
+      if (prev === null || prevInfo === null || prevInfo.type !== "list-item" || prevInfo.parent === "root" || !pidEquals(prevInfo.parent, bi.parent as PositionId)) {
+        bailed++; return;
+      }
+      const group = `group-${groupSeq++}`;
+      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      let ops; let caretShift = 0;
+      const existingSubList = subListChildOf(prev);
+      if (existingSubList !== null) {
+        ops = [indent(doc, bi.markerId, existingSubList, alloc.alloc(1)[0]!)]; // join prev's sub-list
+      } else {
+        const subListId = alloc.alloc(1)[0]!;
+        ops = [spliceAt(doc, bi.off, 0, [marker(subListId, "list", {}, prev)]), indent(doc, bi.markerId, subListId, alloc.alloc(1)[0]!)];
+        caretShift = 1; // inserted sub-list marker shifts later positions +1
+      }
+      const txn = tx(meta, ...ops);
+      ctx.commit(txn); syncDom();
+      writeSelection({ lo: r.lo + caretShift, hi: r.hi + caretShift });
+      undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo + caretShift, hi: r.hi + caretShift } });
+      if (undoStack.length > history.maxDepth) undoStack.shift();
+      redoStack = []; resetBurst();
+    };
+
+    // Shift+Tab: outdents the current list-item one level -- the inverse of
+    // indentItem above. Two cases, told apart by the item's LIST's OWN parent
+    // (LP, via infoForMarker on L = bi.parent, the item's list marker):
+    //   - LP is a list-item (L is a SUB-list): reparent the item to LP's own
+    //     parent list (the grandparent), making it a SIBLING of LP -- pure
+    //     `indent`, no turnInto (it's still a list-item, just one level up).
+    //   - LP is "root" (L is a TOP-level list): same shape as toggleList's
+    //     toggle-OFF path -- item -> root paragraph (turnInto + indent("root")).
+    // Either way, if removing this item leaves `L` childless (by
+    // listIsChildlessExcept, EFFECTIVE type/parent, exclude-by-id, skip
+    // tombstones -- same discipline as toggleList/indentItem above), the
+    // now-empty `L` marker is spliced out in the SAME compound tx so no
+    // orphaned empty <ul> is left on screen (mirrors toggleList's OFF-path
+    // finding). Composed entirely from existing ops, one undo unit -- mirrors
+    // indentItem/toggleList's exact commit/caret/undoStack/resetBurst tail.
+    const outdentItem = (): void => {
+      const doc = ctx.getDoc();
+      const r = resolveRange();
+      if (r === null) return;
+      const bi = blockInfo(r.lo);
+      if (bi === null || bi.type !== "list-item" || bi.parent === "root") { bailed++; return; }
+      const L = bi.parent as PositionId; // the item's list marker id
+      const lInfo = infoForMarker(L);
+      const LP = lInfo ? lInfo.parent : "root"; // the list's own parent: a list-item (sub-list) or root
+      const group = `group-${groupSeq++}`;
+      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      let ops: Op[]; let caretShift = 0;
+      if (LP !== "root") {
+        // sub-list case: LP is a list-item; reparent item to LP's parent list (the grandparent list),
+        // becoming a sibling of LP.
+        const lpInfo = infoForMarker(LP);
+        const grandparentList: PositionId | "root" = lpInfo ? lpInfo.parent : "root";
+        ops = [indent(doc, bi.markerId, grandparentList, alloc.alloc(1)[0]!)];
+        if (listIsChildlessExcept(L, bi.markerId)) {
+          ops.push(spliceAt(doc, offsetOf(doc, L)!, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
+          caretShift = -1; // the removed sub-list marker sits before the item's content
+        }
+      } else {
+        // top-level: item -> root paragraph (same as toggleList off), splitting
+        // any SAME-list siblings that come AFTER it into a new list marker so
+        // document order still matches render order -- see unlistSplitOps.
+        ops = [turnInto(doc, bi.markerId, "paragraph", alloc.alloc(1)[0]!), indent(doc, bi.markerId, "root", alloc.alloc(1)[0]!)];
+        const un = unlistSplitOps(bi.markerId, L, bi.off);
+        ops.push(...un.ops);
+        caretShift = un.caretShift;
+      }
+      const txn = tx(meta, ...ops);
+      ctx.commit(txn); syncDom();
+      writeSelection({ lo: r.lo + caretShift, hi: r.hi + caretShift });
+      undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo + caretShift, hi: r.hi + caretShift } });
+      if (undoStack.length > history.maxDepth) undoStack.shift();
+      redoStack = []; resetBurst();
+    };
+
+    // Backspace at the content-start of a LATER list-item: merge it into the
+    // block visually above by deleting its OWN marker (a 1-wide splice). The
+    // item's text runs stay in the sequence; their nearest preceding marker
+    // becomes the previous block -> the merge. Caret lands at the join
+    // (bi.off = r.lo - 1, the previous block's content end). One undo unit;
+    // mirrors outdentItem's commit/caret/undoStack/resetBurst tail. Only called
+    // when the item HAS a preceding same-list sibling AND owns no child block
+    // (a child-owning merge would orphan the child -> deferred, see onKeyDown).
+    const mergeIntoPrevious = (bi: { markerId: PositionId; off: number }, r: { lo: number; hi: number }): void => {
+      const doc = ctx.getDoc();
+      const group = `group-${groupSeq++}`;
+      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      const txn = tx(meta, spliceAt(doc, bi.off, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
+      ctx.commit(txn); syncDom();
+      const after = { lo: r.lo - 1, hi: r.lo - 1 };
+      writeSelection(after);
+      undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: after });
+      if (undoStack.length > history.maxDepth) undoStack.shift();
+      redoStack = []; resetBurst();
+    };
+
+    // Backspace-merge of a later list-item that OWNS child blocks: reparent each
+    // child (a sub-list and/or a child paragraph) onto the merge host `host`,
+    // THEN delete the leaving item's marker -- so the children follow the merged
+    // text under the host and nothing orphans/de-nests. One tx, one undo unit.
+    // The indent ops are mark changes (they occupy NO positions), so the only
+    // offset shift is the 1-wide marker delete: caret lands at the join
+    // (r.lo - 1 = bi.off), identical to the flat mergeIntoPrevious. `host` is
+    // always a list-item in the gesture-reachable universe (see the onKeyDown
+    // guard), which can contain both a list and a paragraph -> no de-nest.
+    const mergeWithChildren = (bi: { markerId: PositionId; off: number }, r: { lo: number; hi: number }, kids: PositionId[], host: PositionId): void => {
+      const doc = ctx.getDoc();
+      const group = `group-${groupSeq++}`;
+      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      const ops: Op[] = kids.map((k) => indent(doc, k, host, alloc.alloc(1)[0]!));
+      ops.push(spliceAt(doc, bi.off, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
+      const txn = tx(meta, ...ops);
+      ctx.commit(txn); syncDom();
+      const after = { lo: r.lo - 1, hi: r.lo - 1 };
+      writeSelection(after);
+      undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: after });
+      if (undoStack.length > history.maxDepth) undoStack.shift();
+      redoStack = []; resetBurst();
+    };
+
+    // Forward Delete at the END of list-item `x`: pull the next block `y` up into
+    // `x` by reparenting `y`'s children onto `x` (always the host -- after `y`'s
+    // marker is deleted, `y`'s text's nearest preceding marker is `x`, since
+    // nothing lies between `x`'s text and `y`) and deleting `y`'s marker. `x` is
+    // a list-item -> contains list+paragraph, so reparenting is always valid (no
+    // host-type gate). The caret is UNCHANGED (caretShift 0): `y`'s marker sits
+    // at r.lo, AFTER the caret, so deleting it doesn't move the caret -- it stays
+    // at the join. One tx, one undo unit; mirrors mergeWithChildren's tail.
+    const mergeForward = (x: { markerId: PositionId }, y: { markerId: PositionId; off: number }, r: { lo: number; hi: number }): void => {
+      const doc = ctx.getDoc();
+      const group = `group-${groupSeq++}`;
+      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      const kids = childBlocksOf(y.markerId);
+      const ops: Op[] = kids.map((k) => indent(doc, k, x.markerId, alloc.alloc(1)[0]!));
+      ops.push(spliceAt(doc, y.off, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
+      const txn = tx(meta, ...ops);
+      ctx.commit(txn); syncDom();
+      const after = { lo: r.lo, hi: r.lo };
+      writeSelection(after);
+      undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: after });
+      if (undoStack.length > history.maxDepth) undoStack.shift();
+      redoStack = []; resetBurst();
+    };
+
+    const activeMarks = (): { bold?: boolean; italic?: boolean; link?: string; blockType?: string } => {
+      const doc = ctx.getDoc();
+      const out: { bold?: boolean; italic?: boolean; link?: string; blockType?: string } = {};
+      const r = resolveRange();
+      if (r === null) return Object.freeze(out);
+      // blockType is orthogonal to bold/italic/link and to the pending-toggle
+      // machinery below (a bold/italic pending toggle never touches blockType),
+      // so it's read straight from the caret's block via blockInfo, at the
+      // selection start (r.lo), and folded into EVERY return below including
+      // the pending-override branch.
+      //
+      // FINDING (deviates from the brief's literal `if (bi) out.blockType =
+      // bi.type` -- see the task report): bi is non-null for virtually every
+      // caret in a real doc (blockAt finds the leading marker), so an
+      // unconditional assign would add `blockType: "paragraph"` to the OUTPUT
+      // of every plain-paragraph activeMarks() call -- breaking every
+      // pre-existing exact-`toEqual` test in mount.api.test.ts/mount.marks.test.ts/
+      // mount.pending.test.ts (e.g. `toEqual({ bold: true })`), none of which
+      // this task may touch. The brief's own spec for this field is explicitly
+      // "paragraph" (or undefined -> paragraph)" for the paragraph case, so
+      // omitting it there is conformant: only a NON-default blockType (e.g.
+      // "list-item") is reported; a caller reads a missing key as "paragraph",
+      // exactly as the brief's own OFF-toggle test phrases it.
+      const bi = blockInfo(r.lo);
+      if (bi && bi.type !== "paragraph") out.blockType = bi.type;
+      if (r.hi <= r.lo) {
+        // collapsed: a pending toggle (if one is in effect AT this exact
+        // caret) overrides the Doc's real marks-at-caret -- this is what makes
+        // toggling bold OFF from inside a bold run report {} rather than
+        // echoing the caret's still-bold Doc attribute right back (pendingMarks
+        // itself collapses to null once emptied, so pendingCaret -- set
+        // unconditionally by setPendingToggle -- is what distinguishes "a
+        // pending toggle just emptied out here" from "no pending toggle has
+        // happened at all", which must still fall through to the Doc read).
+        if (pendingCaret === r.lo) {
+          return Object.freeze(out.blockType !== undefined ? { ...pendingMarks, blockType: out.blockType } : { ...pendingMarks });
+        }
+        // no pending toggle at this caret: marks AT the caret, straight from the Doc
+        const a = attributesAt(doc, r.lo);
+        if (a["bold"] === true) out.bold = true;
+        if (a["italic"] === true) out.italic = true;
+        if (typeof a["link"] === "string") out.link = a["link"];
+        return Object.freeze(out);
+      }
+      if (rangeFullyMarked(doc, r.lo, r.hi, "bold")) out.bold = true;
+      if (rangeFullyMarked(doc, r.lo, r.hi, "italic")) out.italic = true;
+      const lv = uniformLinkValue(doc, r.lo, r.hi);
+      if (lv !== undefined) out.link = lv;
+      return Object.freeze(out);
+    };
+
+    const onKeyDown = (e: KeyboardEvent): void => {
+      const key = e.key.toLowerCase();
+      if (key === "tab" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        // Only a PLAIN Tab/Shift+Tab is captured here -- Ctrl/Cmd/Alt+Tab are
+        // OS/browser gestures (tab-switching, app-switching) that must fall
+        // through untouched (past this branch, to the mod-gated branches below
+        // or the `if (!mod) return` bail -- neither of which recognizes "tab"
+        // either, so it ends up a genuine no-op, un-preventDefaulted). Prior to
+        // this guard the branch fired on ANY Tab regardless of modifiers,
+        // preventDefault()ing (and indenting/outdenting under) a Ctrl+Tab too
+        // (post-Task-1-review finding).
+        e.preventDefault(); // ALWAYS -- a bare Tab in a contenteditable would move focus out of the editor
+        if (e.shiftKey) outdentItem();
+        else indentItem();
+        return;
+      }
+      if (key === "backspace" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        // Structural Backspace at a list-item's content start. The FIRST item
+        // outdents (identical to Shift+Tab); a LATER item merges into the block
+        // above (delete its own marker). Fires ONLY for a COLLAPSED caret at
+        // content-start of a list-item -- every other Backspace (mid-item, a
+        // range, a non-list block) returns WITHOUT preventDefault so onInput's
+        // delete path (or the browser) handles it. Ctrl/Cmd/Alt+Backspace
+        // (word/line delete) is likewise not captured.
+        const r = resolveRange();
+        if (r === null || r.lo !== r.hi) return; // a real range -> normal delete path
+        const bi = blockInfo(r.lo);
+        if (bi === null || bi.type !== "list-item") return; // non-list -> unchanged
+        if (r.lo !== bi.off + 1) return; // not at content-start -> ordinary char delete
+        // This IS a structural Backspace.
+        e.preventDefault();
+        markHandled(); // defensive: suppress a residual native deleteContentBackward beforeinput (the Ctrl+K precedent)
+        const L = bi.parent as PositionId; // a list-item's parent is always a real list marker, never "root"
+        if (!hasPrecedingSibling(L, bi.off)) {
+          outdentItem(); // first item in its list -> lift one level (== Shift+Tab)
+          return;
+        }
+        const kids = childBlocksOf(bi.markerId);
+        if (kids.length > 0) {
+          const host = mergeHost(bi.off);
+          if (host === null || infoForMarker(host)?.type !== "list-item") {
+            bailed++; // pathological (not gesture-reachable): the merge host can't contain the children -> controlled no-op
+            return;
+          }
+          mergeWithChildren(bi, r, kids, host);
+          return;
+        }
+        mergeIntoPrevious(bi, r); // flat item: unchanged (delete own marker)
+        return;
+      }
+      if (key === "delete" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        // Structural forward Delete at a list-item's content END: pull the next
+        // block up into it (the merge mirror of Backspace). Fires ONLY for a
+        // COLLAPSED caret at the END of a list-item whose next marker is a CONTENT
+        // block. Cases that are NOT this gesture (mid-item, a range, a non-list
+        // block, doc end) fall through WITHOUT preventDefault so onInput handles an
+        // ordinary forward delete. Ctrl/Cmd/Alt+Delete (word/line) is not captured.
+        const r = resolveRange();
+        if (r === null || r.lo !== r.hi) return; // range -> normal delete path
+        const x = blockInfo(r.lo);
+        if (x === null || x.type !== "list-item") return; // non-list -> unchanged
+        const y = nextMarkerAt(r.lo);
+        if (y === null || y.off !== r.lo) return; // caret not at end (text after it) or doc end -> ordinary forward delete
+        // Merge only when the next block holds its OWN text -- a LEAF: list-item /
+        // paragraph / heading. If it's a CONTAINER (list or blockquote -- holds
+        // blocks, not text, per CONTAINMENT) the next visible line is nested
+        // BEHIND it: merging would strand text (list) or silently demolish the
+        // wrapper (blockquote). Deferred as a CONTROLLED no-op (preventDefault +
+        // markHandled + bailed++, NOT a fall-through -- onInput's generic delete
+        // would target the container marker and corrupt). A whitelist (not just
+        // `=== "list"`) so blockquote and any future container defer safely.
+        const mergeableNext = y.type === "list-item" || y.type === "paragraph" || y.type === "heading";
+        if (!mergeableNext) {
+          e.preventDefault();
+          markHandled();
+          bailed++;
+          return;
+        }
+        e.preventDefault();
+        markHandled(); // defensive: suppress a residual native deleteContentForward beforeinput (the Ctrl+K precedent)
+        mergeForward(x, y, r);
+        return;
+      }
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      if (key === "z") {
+        e.preventDefault();
+        if (handled) return; // the other signal of this gesture already routed it
+        markHandled();
+        if (e.shiftKey) doRedo();
+        else doUndo();
+        return;
+      }
+      if (key === "b" || key === "i") {
+        // KeyboardEvent has no getTargetRanges() -- the live Selection is the
+        // only span source available on this signal (the accompanying
+        // beforeinput, if the browser fires one for this gesture, supplies the
+        // authoritative getTargetRanges() span on its own dispatch instead).
+        const markType = key === "b" ? "bold" : "italic";
+        if (tryFormat(markType, [])) e.preventDefault();
+        return;
+      }
+      if (key === "k") {
+        // Always preventDefault: on macOS Ctrl+K is the native "kill to end of line"
+        // (deleteHardLineForward) -- suppress it whether or not we end up linking.
+        e.preventDefault();
+        if (!tryLink()) {
+          // Collapsed/no-range: a genuine bail (a link needs a range in this slice). Still
+          // markHandled() so onInput's guard suppresses the RESIDUAL native kill-line
+          // beforeinput that can leak past this keydown's preventDefault -- otherwise a
+          // collapsed Ctrl+K would delete a character forward on macOS.
+          markHandled();
+          bailed++;
+        }
+        return;
+      }
+    };
+
+    const onInput = (e: InputEvent): void => {
+      if (e.inputType === "historyUndo" || e.inputType === "historyRedo") {
+        // Routed straight to History -- NEVER through the range reader/valve
+        // below (pin 4): an undo/redo has no model span of its own to compute,
+        // and reading one from a stale/synthetic target range would be wrong.
+        e.preventDefault();
+        if (!handled) {
+          markHandled();
+          if (e.inputType === "historyUndo") doUndo();
+          else doRedo();
+        }
+        return;
+      }
+      if (e.inputType === "formatBold" || e.inputType === "formatItalic") {
+        // The mark route (Task 4): resolved via the SAME valve (getTargetRanges
+        // + getSelection fallback) the typing edit path below uses, but
+        // deliberately NOT run through that path's coalescing/burst-group
+        // logic -- a format toggle is never part of a typing burst, and
+        // doMark above always mints its own fresh undoGroup.
+        const markType = e.inputType === "formatBold" ? "bold" : "italic";
+        const targetRanges: readonly StaticRangeLike[] =
+          typeof e.getTargetRanges === "function" ? e.getTargetRanges() : [];
+        if (tryFormat(markType, targetRanges)) {
+          e.preventDefault();
+        } else {
+          bailed++; // collapsed selection, or no resolvable range -- no-op, browser default stays uncontrolled
+        }
+        return;
+      }
+      // A mod-key keydown gesture we already handled (Ctrl+K link, Ctrl+B/I format, Ctrl+Z undo)
+      // can be accompanied by a residual NATIVE beforeinput for the same physical gesture -- most
+      // notably macOS's Ctrl+K "kill to end of line" (deleteHardLineForward). The format/undo
+      // branches above already consult `handled` for their own inputTypes; any OTHER inputType
+      // arriving while `handled` is set is such a residual native edit and must NOT be replayed as
+      // a model edit. Suppress it (preventDefault so the browser's native edit doesn't happen either).
+      if (handled) {
+        e.preventDefault();
+        return;
+      }
+      if (isComposition(e.inputType) || !e.cancelable) {
+        // Composition must not be intercepted (would break IME); a
+        // non-cancelable event can't be preventDefault()'d at all. Either way
+        // we don't control what the browser is about to do to the DOM. This is
+        // NOT counted in `escapes` directly -- if the browser's un-prevented
+        // default goes on to mutate the DOM, the MutationObserver (still
+        // attached and un-drained on this path) will count it there. Counting
+        // it here too would double-count the same mutation.
+        bailed++;
+        return;
+      }
+      const doc = ctx.getDoc();
+      // THE VALVE (valve.ts's chooseRange): getTargetRanges() is the primary
+      // source -- it's the browser's own account of what DOM span this edit
+      // will affect, authoritative for non-collapsed selections, word-deletes,
+      // line-deletes, anything. jsdom's InputEvent has no getTargetRanges
+      // method at all (hence the typeof guard, not just an empty-array return
+      // value), so jsdom-driven tests always fall through to the getSelection
+      // fallback below -- that's expected, not a gap: the real getTargetRanges
+      // plumbing is proven against a real browser in the e2e suite.
       const targetRanges: readonly StaticRangeLike[] =
         typeof e.getTargetRanges === "function" ? e.getTargetRanges() : [];
-      if (tryFormat(markType, targetRanges)) {
-        e.preventDefault();
-      } else {
-        bailed++; // collapsed selection, or no resolvable range -- no-op, browser default stays uncontrolled
+      const selRange = readSelectionRange();
+      const { range, source } = chooseRange(targetRanges, selRange);
+      if (source === "fallback") fallbacks++;
+      else if (source === "multi-first") multiRange++;
+      if (range === null) return; // no target range and no live selection -> no-op, not an escape
+
+      let lo: number;
+      let hi: number;
+      try {
+        ({ lo, hi } = targetRangeToModel(range, doc, map));
+      } catch {
+        return; // container-addressed range (M3.1 territory) -> degrade to no-op, not a throw
       }
-      return;
-    }
-    // A mod-key keydown gesture we already handled (Ctrl+K link, Ctrl+B/I format, Ctrl+Z undo)
-    // can be accompanied by a residual NATIVE beforeinput for the same physical gesture -- most
-    // notably macOS's Ctrl+K "kill to end of line" (deleteHardLineForward). The format/undo
-    // branches above already consult `handled` for their own inputTypes; any OTHER inputType
-    // arriving while `handled` is set is such a residual native edit and must NOT be replayed as
-    // a model edit. Suppress it (preventDefault so the browser's native edit doesn't happen either).
-    if (handled) {
+
+      // FALLBACK-ARM DEGRADATION (pin 5): when the valve had to fall back to
+      // getSelection() (no getTargetRanges() span), a collapsed selection maps
+      // to lo === hi. planEdit's delete case treats hi-lo === 0 as "nothing
+      // selected, no-op" (by design -- see input.ts), which would silently swallow
+      // every Backspace/Delete on a browser (or jsdom) that reports no target
+      // ranges -- mount had already preventDefault()'d the event (intent itself
+      // is non-null), so nothing would happen at all. To honor at least a
+      // single-char delete in this degraded case, synthesize a directional
+      // 1-char span around the collapsed offset -- exactly the character
+      // M3.0/M3.1a's caret+direction model used to delete -- guarded at the doc
+      // boundary so a boundary Backspace/Delete still degrades to a genuine
+      // no-op (not a lost keystroke) instead of going out of range. This ONLY
+      // applies on the fallback arm: when getTargetRanges() gives a real range
+      // (source "target"), it's used as-is -- the browser's own span, including
+      // non-collapsed selections and word/line deletes, is authoritative and
+      // must not be second-guessed here.
+      if (source === "fallback" && lo === hi) {
+        const isBackwardDelete =
+          e.inputType === "deleteContentBackward" ||
+          e.inputType === "deleteWordBackward" ||
+          e.inputType === "deleteHardLineBackward" ||
+          e.inputType === "deleteSoftLineBackward";
+        const isForwardDelete =
+          e.inputType === "deleteContentForward" ||
+          e.inputType === "deleteWordForward" ||
+          e.inputType === "deleteHardLineForward" ||
+          e.inputType === "deleteSoftLineForward";
+        if (isBackwardDelete) {
+          lo = lo - 1;
+        } else if (isForwardDelete) {
+          hi = hi + 1;
+        }
+      }
+
+      let intent = intentOf(e.inputType, e.data, lo, hi);
+      if (!intent) {
+        bailed++; // unhandled inputType: we let the browser's default happen uncontrolled (see note above)
+        return;
+      }
+
+      // Context-aware split (Task 2 of the m3.1c-list-input slice): intentOf
+      // (above) has no `doc` to consult, so it always hands back the bare
+      // `{kind:"split", lo, hi}` shape -- here, where `blockInfo`/`doc` already
+      // live, is where the CURRENT block's context (read against `doc` as it
+      // stands BEFORE this edit applies -- exactly what "the current block" at
+      // the caret means) gets folded in as `sibling`/`emptyExit` before
+      // planEdit ever sees it. Every other intent kind passes through
+      // untouched. A list-item's parent is always a real marker id, never
+      // "root" (see toggleList's identical comment above) -- the `!== "root"`
+      // guard is defensive/type-narrowing, not an expected-false branch.
+      if (intent.kind === "split") {
+        const bi = blockInfo(lo);
+        if (bi && bi.type === "list-item" && bi.parent !== "root") {
+          intent = isBlockEmpty(bi)
+            ? { ...intent, emptyExit: { markerId: bi.markerId } }
+            : { ...intent, sibling: { type: "list-item", parent: bi.parent } };
+        }
+      }
+
+      // Coalescing burst policy (§C.1): CONTINUE the current undo group iff
+      // this edit is a pure insert (a "replace" that deletes nothing) or a
+      // collapsed backward delete, in the SAME block, with the caret picking
+      // up exactly where the last edit in this burst left it. The
+      // caret-adjacency check differs by kind, since an insert and a backward
+      // delete relate to `lastCaretAfter` in opposite ways:
+      //  - pure insert: the insert STARTS at the last caret, so lo ===
+      //    lastCaretAfter.
+      //  - collapsed backward delete: its target range is [caret-1, caret) --
+      //    it ENDS at the last caret, so hi === lastCaretAfter (after it, the
+      //    caret rests at lo, which is exactly the NEXT backspace's hi). Using
+      //    lo === lastCaretAfter here (the insert check) can never hold for a
+      //    backward delete, since its lo is always caret-1, never caret --
+      //    that was the bug: consecutive backspaces never coalesced.
+      // A caret move, even to a spot that happens to look adjacent, breaks the
+      // burst since it wouldn't satisfy the relevant equality unless it truly
+      // is the last caret. A range op (hi>lo replace/delete), a split, a
+      // different block, or no prior burst at all all fall through to
+      // starting a fresh group.
+      const curBlock = blockKeyOf(range.startContainer);
+      const isPureInsert = intent.kind === "replace" && hi === lo;
+      const isCollapsedBackDelete = intent.kind === "delete" && e.inputType === "deleteContentBackward" && hi - lo <= 1;
+      const caretAdjacent = isPureInsert ? lo === lastCaretAfter : isCollapsedBackDelete ? hi === lastCaretAfter : false;
+      const continues = lastGroup !== null && curBlock !== null && curBlock === lastBlock && caretAdjacent;
+      const group = continues ? lastGroup! : `group-${groupSeq++}`;
+      const selBefore: Sel = { lo, hi }; // the DOM-reported span THIS edit affects, pre-edit -- exactly what undo must restore
+
+      const plan = planEdit(doc, alloc, intent, group);
+      if (!plan) return; // genuine no-op (e.g. Backspace/Delete at a doc boundary) -- browser default stays uncontrolled, nothing was promised
       e.preventDefault();
-      return;
-    }
-    if (isComposition(e.inputType) || !e.cancelable) {
-      // Composition must not be intercepted (would break IME); a
-      // non-cancelable event can't be preventDefault()'d at all. Either way
-      // we don't control what the browser is about to do to the DOM. This is
-      // NOT counted in `escapes` directly -- if the browser's un-prevented
-      // default goes on to mutate the DOM, the MutationObserver (still
-      // attached and un-drained on this path) will count it there. Counting
-      // it here too would double-count the same mutation.
-      bailed++;
-      return;
-    }
-    // THE VALVE (valve.ts's chooseRange): getTargetRanges() is the primary
-    // source -- it's the browser's own account of what DOM span this edit
-    // will affect, authoritative for non-collapsed selections, word-deletes,
-    // line-deletes, anything. jsdom's InputEvent has no getTargetRanges
-    // method at all (hence the typeof guard, not just an empty-array return
-    // value), so jsdom-driven tests always fall through to the getSelection
-    // fallback below -- that's expected, not a gap: the real getTargetRanges
-    // plumbing is proven against a real browser in the e2e suite.
-    const targetRanges: readonly StaticRangeLike[] =
-      typeof e.getTargetRanges === "function" ? e.getTargetRanges() : [];
-    const selRange = readSelectionRange();
-    const { range, source } = chooseRange(targetRanges, selRange);
-    if (source === "fallback") fallbacks++;
-    else if (source === "multi-first") multiRange++;
-    if (range === null) return; // no target range and no live selection -> no-op, not an escape
+      ctx.commit(plan.txn);
 
-    let lo: number;
-    let hi: number;
-    try {
-      ({ lo, hi } = targetRangeToModel(range, doc, map));
-    } catch {
-      return; // container-addressed range (M3.1 territory) -> degrade to no-op, not a throw
-    }
-
-    // FALLBACK-ARM DEGRADATION (pin 5): when the valve had to fall back to
-    // getSelection() (no getTargetRanges() span), a collapsed selection maps
-    // to lo === hi. planEdit's delete case treats hi-lo === 0 as "nothing
-    // selected, no-op" (by design -- see input.ts), which would silently swallow
-    // every Backspace/Delete on a browser (or jsdom) that reports no target
-    // ranges -- mount had already preventDefault()'d the event (intent itself
-    // is non-null), so nothing would happen at all. To honor at least a
-    // single-char delete in this degraded case, synthesize a directional
-    // 1-char span around the collapsed offset -- exactly the character
-    // M3.0/M3.1a's caret+direction model used to delete -- guarded at the doc
-    // boundary so a boundary Backspace/Delete still degrades to a genuine
-    // no-op (not a lost keystroke) instead of going out of range. This ONLY
-    // applies on the fallback arm: when getTargetRanges() gives a real range
-    // (source "target"), it's used as-is -- the browser's own span, including
-    // non-collapsed selections and word/line deletes, is authoritative and
-    // must not be second-guessed here.
-    if (source === "fallback" && lo === hi) {
-      const isBackwardDelete =
-        e.inputType === "deleteContentBackward" ||
-        e.inputType === "deleteWordBackward" ||
-        e.inputType === "deleteHardLineBackward" ||
-        e.inputType === "deleteSoftLineBackward";
-      const isForwardDelete =
-        e.inputType === "deleteContentForward" ||
-        e.inputType === "deleteWordForward" ||
-        e.inputType === "deleteHardLineForward" ||
-        e.inputType === "deleteSoftLineForward";
-      if (isBackwardDelete) {
-        lo = lo - 1;
-      } else if (isForwardDelete) {
-        hi = hi + 1;
+      // Pending-format consumption (M3.2b, Task 2): a pure insert (this edit
+      // added text and deleted nothing -- hi===lo, and the insert actually grew
+      // the doc) while a pending mark is armed applies that mark over EXACTLY
+      // the just-inserted run [lo, plan.caretAfter), as a SECOND transaction in
+      // the SAME undoGroup (`group`) as the insert -- one undo unit removes
+      // both the text and its marks together. Anchors are computed against the
+      // POST-insert `doc` (the authoritative doc after the commit above), which
+      // is correct: the marks must bind to the run that now exists, not the
+      // pre-insert doc.
+      // A non-insert edit (delete, split, a real range replace) while pending
+      // is active ends the pending intent instead -- it was never "typing a
+      // char right after the toggle", so nothing should silently inherit it.
+      // Defensive: the insert must additionally land exactly at
+      // `pendingExpectedCaret` -- the armed caret (or, mid-burst, wherever the
+      // burst's own last insert advanced it to). In a real browser a caret
+      // move away from that spot always fires selectionchange BEFORE the next
+      // edit reaches here, which clearPending()s pending on its own; this
+      // guard makes that guarantee explicit rather than relying on
+      // selectionchange timing, so a pending toggle can never be applied to a
+      // run at the wrong offset. A pending-active insert that fails this check
+      // falls into the else-if below, which ends the pending intent instead.
+      if (pendingMarks !== null && intent.kind === "replace" && hi === lo && plan.caretAfter > lo && lo === pendingExpectedCaret) {
+        const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+        const postInsert = ctx.getDoc();
+        const ops = [];
+        if (pendingMarks.bold) ops.push(addMark(postInsert, lo, plan.caretAfter, "bold", alloc.alloc(1)[0]!, true));
+        if (pendingMarks.italic) ops.push(addMark(postInsert, lo, plan.caretAfter, "italic", alloc.alloc(1)[0]!, true));
+        if (ops.length > 0) {
+          const mtx = tx(meta, ...ops); // tx is varargs (meta, ...ops: Op[]) -- spread, each addMark call returns ONE op
+          ctx.commit(mtx);
+        }
+        // Pending persists across the rest of this burst: advance BOTH caret
+        // trackers to where THIS insert left it, BEFORE writeCaret runs below
+        // -- see the ORDERING note on onSelectionChange for why this must
+        // happen first. pendingCaret must move in lockstep with
+        // pendingExpectedCaret here, not just the latter: activeMarks()'s
+        // collapsed-caret branch gates its pending read on `pendingCaret ===
+        // r.lo`, and attributesAt's half-open [s,e) mark ranges mean the Doc
+        // read at the NEW caret (sitting right after the just-typed, just-
+        // marked run) would report the FOLLOWING, not-yet-typed character's
+        // marks instead -- wrongly empty for plain text right after a bold
+        // run. Leaving pendingCaret at the ARMING offset while only advancing
+        // pendingExpectedCaret would fail that gate on every insert past the
+        // first and misreport activeMarks() mid-burst even though pending is
+        // still very much in effect.
+        const advancedCaret = Math.max(0, Math.min(plan.caretAfter, positionCount(ctx.getDoc())));
+        pendingCaret = advancedCaret;
+        pendingExpectedCaret = advancedCaret;
+      } else if (pendingCaret !== -1) {
+        // Guarded on pendingCaret (not pendingMarks) so an emptied-in-place
+        // toggle (pendingMarks already null, pendingCaret still armed -- see
+        // onSelectionChange's comment above) is ALSO cleared here rather than
+        // left stale: this edit -- insert or not -- is not "the burst this
+        // pending intent belongs to" continuing, so the intent is over either
+        // way.
+        clearPending();
       }
-    }
 
-    let intent = intentOf(e.inputType, e.data, lo, hi);
-    if (!intent) {
-      bailed++; // unhandled inputType: we let the browser's default happen uncontrolled (see note above)
-      return;
-    }
+      syncDom();
+      // plan.caretAfter is already an AFTER-doc offset (planEdit computes it
+      // against the post-transaction position space -- e.g. caret + inserted
+      // length for insertText/split). Nothing mutates `doc` between the commit
+      // above and here (this loop is fully synchronous), so ctx.getDoc()/`map`
+      // are already the after-doc/after-map: no anchor round-trip is needed,
+      // just resolve the offset directly. (An anchor-based scheme to keep the
+      // caret durable across a re-project from another source is unnecessary
+      // for this synchronous loop and is deferred to a later slice once
+      // async/concurrent editing is in play.)
+      const clamped = Math.max(0, Math.min(plan.caretAfter, positionCount(ctx.getDoc())));
+      writeCaret(clamped);
 
-    // Context-aware split (Task 2 of the m3.1c-list-input slice): intentOf
-    // (above) has no `doc` to consult, so it always hands back the bare
-    // `{kind:"split", lo, hi}` shape -- here, where `blockInfo`/`doc` already
-    // live, is where the CURRENT block's context (read against `doc` as it
-    // stands BEFORE this edit applies -- exactly what "the current block" at
-    // the caret means) gets folded in as `sibling`/`emptyExit` before
-    // planEdit ever sees it. Every other intent kind passes through
-    // untouched. A list-item's parent is always a real marker id, never
-    // "root" (see toggleList's identical comment above) -- the `!== "root"`
-    // guard is defensive/type-narrowing, not an expected-false branch.
-    if (intent.kind === "split") {
-      const bi = blockInfo(lo);
-      if (bi && bi.type === "list-item" && bi.parent !== "root") {
-        intent = isBlockEmpty(bi)
-          ? { ...intent, emptyExit: { markerId: bi.markerId } }
-          : { ...intent, sibling: { type: "list-item", parent: bi.parent } };
+      // View-side selection snapshot (pin 2): mirror History's undo unit here,
+      // in the view -- the engine's Doc/Transaction/History carry no caret
+      // field at all (Doc-purity). Every commit, continuing or not, starts a
+      // fresh redo horizon, same as History.commit() unconditionally clearing
+      // `redoable`.
+      const selAfter: Sel = { lo: clamped, hi: clamped };
+      if (continues && undoStack.length > 0) {
+        undoStack[undoStack.length - 1]!.selAfter = selAfter;
+      } else {
+        undoStack.push({ group, selBefore, selAfter });
+        // Bounded with History: history.ts's evict() is tail-only (drops the
+        // oldest entries past maxDepth), so mirror that here rather than
+        // letting the view-side stack grow unbounded.
+        if (undoStack.length > history.maxDepth) undoStack.shift();
       }
-    }
+      redoStack = [];
 
-    // Coalescing burst policy (§C.1): CONTINUE the current undo group iff
-    // this edit is a pure insert (a "replace" that deletes nothing) or a
-    // collapsed backward delete, in the SAME block, with the caret picking
-    // up exactly where the last edit in this burst left it. The
-    // caret-adjacency check differs by kind, since an insert and a backward
-    // delete relate to `lastCaretAfter` in opposite ways:
-    //  - pure insert: the insert STARTS at the last caret, so lo ===
-    //    lastCaretAfter.
-    //  - collapsed backward delete: its target range is [caret-1, caret) --
-    //    it ENDS at the last caret, so hi === lastCaretAfter (after it, the
-    //    caret rests at lo, which is exactly the NEXT backspace's hi). Using
-    //    lo === lastCaretAfter here (the insert check) can never hold for a
-    //    backward delete, since its lo is always caret-1, never caret --
-    //    that was the bug: consecutive backspaces never coalesced.
-    // A caret move, even to a spot that happens to look adjacent, breaks the
-    // burst since it wouldn't satisfy the relevant equality unless it truly
-    // is the last caret. A range op (hi>lo replace/delete), a split, a
-    // different block, or no prior burst at all all fall through to
-    // starting a fresh group.
-    const curBlock = blockKeyOf(range.startContainer);
-    const isPureInsert = intent.kind === "replace" && hi === lo;
-    const isCollapsedBackDelete = intent.kind === "delete" && e.inputType === "deleteContentBackward" && hi - lo <= 1;
-    const caretAdjacent = isPureInsert ? lo === lastCaretAfter : isCollapsedBackDelete ? hi === lastCaretAfter : false;
-    const continues = lastGroup !== null && curBlock !== null && curBlock === lastBlock && caretAdjacent;
-    const group = continues ? lastGroup! : `group-${groupSeq++}`;
-    const selBefore: Sel = { lo, hi }; // the DOM-reported span THIS edit affects, pre-edit -- exactly what undo must restore
+      lastGroup = group;
+      lastCaretAfter = clamped;
+      lastBlock = blockKeyOf(offsetToDomPoint(ctx.getDoc(), map, clamped).node);
+    };
 
-    const plan = planEdit(doc, alloc, intent, group);
-    if (!plan) return; // genuine no-op (e.g. Backspace/Delete at a doc boundary) -- browser default stays uncontrolled, nothing was promised
-    e.preventDefault();
-    const preEditDoc = doc; // History.commit wants the doc the transaction was applied to
-    doc = apply(doc, plan.txn);
-    history = commit(history, plan.txn, preEditDoc);
+    hostEl.addEventListener("beforeinput", onInput as EventListener);
+    // capture:true isn't needed -- hostEl IS the target for a Cmd+Z pressed
+    // while focus is inside it (keydown bubbles), same as beforeinput above.
+    hostEl.addEventListener("keydown", onKeyDown);
+    // selectionchange is a document-level event (Selection is global, not
+    // scoped to hostEl) -- fires for every caret/selection move anywhere,
+    // including outside hostEl entirely; onSelectionChange's own
+    // pendingCaret===-1 short-circuit makes that harmless (a no-op check)
+    // rather than something that needs filtering here.
+    document.addEventListener("selectionchange", onSelectionChange);
 
-    // Pending-format consumption (M3.2b, Task 2): a pure insert (this edit
-    // added text and deleted nothing -- hi===lo, and the insert actually grew
-    // the doc) while a pending mark is armed applies that mark over EXACTLY
-    // the just-inserted run [lo, plan.caretAfter), as a SECOND transaction in
-    // the SAME undoGroup (`group`) as the insert -- one undo unit removes
-    // both the text and its marks together. Anchors are computed against the
-    // POST-insert `doc` (already reassigned above), which is correct: the
-    // marks must bind to the run that now exists, not the pre-insert doc.
-    // A non-insert edit (delete, split, a real range replace) while pending
-    // is active ends the pending intent instead -- it was never "typing a
-    // char right after the toggle", so nothing should silently inherit it.
-    // Defensive: the insert must additionally land exactly at
-    // `pendingExpectedCaret` -- the armed caret (or, mid-burst, wherever the
-    // burst's own last insert advanced it to). In a real browser a caret
-    // move away from that spot always fires selectionchange BEFORE the next
-    // edit reaches here, which clearPending()s pending on its own; this
-    // guard makes that guarantee explicit rather than relying on
-    // selectionchange timing, so a pending toggle can never be applied to a
-    // run at the wrong offset. A pending-active insert that fails this check
-    // falls into the else-if below, which ends the pending intent instead.
-    if (pendingMarks !== null && intent.kind === "replace" && hi === lo && plan.caretAfter > lo && lo === pendingExpectedCaret) {
-      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
-      const ops = [];
-      if (pendingMarks.bold) ops.push(addMark(doc, lo, plan.caretAfter, "bold", alloc.alloc(1)[0]!, true));
-      if (pendingMarks.italic) ops.push(addMark(doc, lo, plan.caretAfter, "italic", alloc.alloc(1)[0]!, true));
-      if (ops.length > 0) {
-        const mtx = tx(meta, ...ops); // tx is varargs (meta, ...ops: Op[]) -- spread, each addMark call returns ONE op
-        const beforeMark = doc;
-        doc = apply(doc, mtx);
-        history = commit(history, mtx, beforeMark);
-      }
-      // Pending persists across the rest of this burst: advance BOTH caret
-      // trackers to where THIS insert left it, BEFORE writeCaret runs below
-      // -- see the ORDERING note on onSelectionChange for why this must
-      // happen first. pendingCaret must move in lockstep with
-      // pendingExpectedCaret here, not just the latter: activeMarks()'s
-      // collapsed-caret branch gates its pending read on `pendingCaret ===
-      // r.lo`, and attributesAt's half-open [s,e) mark ranges mean the Doc
-      // read at the NEW caret (sitting right after the just-typed, just-
-      // marked run) would report the FOLLOWING, not-yet-typed character's
-      // marks instead -- wrongly empty for plain text right after a bold
-      // run. Leaving pendingCaret at the ARMING offset while only advancing
-      // pendingExpectedCaret would fail that gate on every insert past the
-      // first and misreport activeMarks() mid-burst even though pending is
-      // still very much in effect.
-      const advancedCaret = Math.max(0, Math.min(plan.caretAfter, positionCount(doc)));
-      pendingCaret = advancedCaret;
-      pendingExpectedCaret = advancedCaret;
-    } else if (pendingCaret !== -1) {
-      // Guarded on pendingCaret (not pendingMarks) so an emptied-in-place
-      // toggle (pendingMarks already null, pendingCaret still armed -- see
-      // onSelectionChange's comment above) is ALSO cleared here rather than
-      // left stale: this edit -- insert or not -- is not "the burst this
-      // pending intent belongs to" continuing, so the intent is over either
-      // way.
-      clearPending();
-    }
-
-    syncDom();
-    // plan.caretAfter is already an AFTER-doc offset (planEdit computes it
-    // against the post-transaction position space -- e.g. caret + inserted
-    // length for insertText/split). Nothing mutates `doc` between apply()
-    // above and here (this loop is fully synchronous), so `doc` and `map`
-    // are already the after-doc/after-map: no anchor round-trip is needed,
-    // just resolve the offset directly. (An anchor-based scheme to keep the
-    // caret durable across a re-project from another source is unnecessary
-    // for this synchronous loop and is deferred to a later slice once
-    // async/concurrent editing is in play.)
-    const clamped = Math.max(0, Math.min(plan.caretAfter, positionCount(doc)));
-    writeCaret(clamped);
-
-    // View-side selection snapshot (pin 2): mirror History's undo unit here,
-    // in the view -- the engine's Doc/Transaction/History carry no caret
-    // field at all (Doc-purity). Every commit, continuing or not, starts a
-    // fresh redo horizon, same as History.commit() unconditionally clearing
-    // `redoable`.
-    const selAfter: Sel = { lo: clamped, hi: clamped };
-    if (continues && undoStack.length > 0) {
-      undoStack[undoStack.length - 1]!.selAfter = selAfter;
-    } else {
-      undoStack.push({ group, selBefore, selAfter });
-      // Bounded with History: history.ts's evict() is tail-only (drops the
-      // oldest entries past maxDepth), so mirror that here rather than
-      // letting the view-side stack grow unbounded.
-      if (undoStack.length > history.maxDepth) undoStack.shift();
-    }
-    redoStack = [];
-
-    lastGroup = group;
-    lastCaretAfter = clamped;
-    lastBlock = blockKeyOf(offsetToDomPoint(doc, map, clamped).node);
+    return {
+      touched: (): number => lastTouched,
+      removed: (): number => lastRemoved,
+      undo: doUndo,
+      redo: doRedo,
+      toggleMark,
+      link,
+      toggleList,
+      insertText,
+      activeMarks,
+      debugResolveDomPoint: (node: Node, offset: number): number => domPointToOffset(ctx.getDoc(), map, node, offset),
+      destroy: (): void => {
+        hostEl.removeEventListener("beforeinput", onInput as EventListener);
+        hostEl.removeEventListener("keydown", onKeyDown);
+        document.removeEventListener("selectionchange", onSelectionChange);
+      },
+    };
   };
 
-  rootEl.addEventListener("beforeinput", onInput as EventListener);
-  // capture:true isn't needed -- rootEl IS the target for a Cmd+Z pressed
-  // while focus is inside it (keydown bubbles), same as beforeinput above.
-  rootEl.addEventListener("keydown", onKeyDown);
+  // The ROOT binding: pathPrefix [], doc-view = the outer doc, project via the
+  // session projector against the current decorations, and commit/applyHistory
+  // mutating the outer doc + history exactly as the inline loop did before this
+  // extraction. This is the ONLY binding this task constructs.
+  const rootBinding = createBinding(rootEl, {
+    getDoc: () => doc,
+    project: (d) => p.project(d, currentDecorations()),
+    pathPrefix: [],
+    commit: (txn) => {
+      const before = doc; // History.commit wants the doc the transaction was applied to
+      doc = apply(doc, txn);
+      history = commit(history, txn, before);
+    },
+    applyHistory: (kind) => {
+      const before = history;
+      const result = kind === "undo" ? undo(history, doc, alloc) : redo(history, doc, alloc);
+      if (result.history === before) return false; // nothing to undo/redo -- undo()/redo() hand back the SAME history ref
+      doc = result.doc;
+      history = result.history;
+      return true;
+    },
+  });
+
   observer.observe(rootEl, { childList: true, subtree: true, characterData: true, attributes: true });
-  // selectionchange is a document-level event (Selection is global, not
-  // scoped to rootEl) -- fires for every caret/selection move anywhere,
-  // including outside rootEl entirely; onSelectionChange's own
-  // pendingMarks===null short-circuit makes that harmless (a no-op check)
-  // rather than something that needs filtering here.
-  document.addEventListener("selectionchange", onSelectionChange);
 
   return {
     getDoc: () => doc,
@@ -1532,22 +1626,20 @@ export const mount = (
     bailed: () => bailed,
     fallbacks: () => fallbacks,
     multiRange: () => multiRange,
-    touched: () => lastTouched,
-    removed: () => lastRemoved,
-    undo: () => doUndo(),
-    redo: () => doRedo(),
-    toggleMark: (markType) => toggleMark(markType),
-    link: (url) => link(url),
-    toggleList: () => toggleList(),
-    insertText: (text) => insertText(text),
-    activeMarks: () => activeMarks(),
+    touched: () => rootBinding.touched(),
+    removed: () => rootBinding.removed(),
+    undo: () => rootBinding.undo(),
+    redo: () => rootBinding.redo(),
+    toggleMark: (markType) => rootBinding.toggleMark(markType),
+    link: (url) => rootBinding.link(url),
+    toggleList: () => rootBinding.toggleList(),
+    insertText: (text) => rootBinding.insertText(text),
+    activeMarks: () => rootBinding.activeMarks(),
     subscribe: (listener) => subscribe(listener),
-    debugResolveDomPoint: (node, offset) => domPointToOffset(doc, map, node, offset),
+    debugResolveDomPoint: (node, offset) => rootBinding.debugResolveDomPoint(node, offset),
     destroy: () => {
       observer.disconnect();
-      rootEl.removeEventListener("beforeinput", onInput as EventListener);
-      rootEl.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("selectionchange", onSelectionChange);
+      rootBinding.destroy();
       listeners.clear();
     },
   };
