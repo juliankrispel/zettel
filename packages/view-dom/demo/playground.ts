@@ -1,6 +1,6 @@
 import { doc, marker, text, pid, materialize, attributesAt, serializePositionId, authorship, positionCount, type Doc } from "@zettel/model";
-import { mount } from "../src/index.js";
-import type { Decoration } from "@zettel/projection";
+import { mount, render } from "../src/index.js";
+import { project, type Decoration } from "@zettel/projection";
 
 // Readable playground demo (M3.2b Task 2): consumes Task 1's programmatic
 // mark API (toggleMark/link/activeMarks/subscribe) to drive a toolbar UI.
@@ -186,6 +186,43 @@ const editorHandle = Object.assign(handle, { retokenized: (): number => retokeni
 (window as unknown as { __materialize: () => string }).__materialize = () => materialize(handle.getDoc());
 (window as unknown as { __attributesAt: (offset: number) => Record<string, unknown> }).__attributesAt = (offset) =>
   attributesAt(handle.getDoc(), offset);
+
+// showDeleted slice: a read-only track-changes panel beside the live editor. It
+// renders project(liveDoc, undefined, {showDeleted:true}) — the SAME doc the editor
+// shows, but with tombstoned text surfaced struck-through and coloured by its deleter
+// — and re-renders on every edit. It is a separate READING: the live editor above is
+// untouched (its tombstones stay invisible). Read-only: contenteditable off, no mount,
+// no beforeinput loop — just render() into the panel.
+const panel = document.getElementById("track-changes")!;
+const renderPanel = (): void => {
+  const doc = handle.getDoc();
+  const { root } = render(doc, project(doc, undefined, { showDeleted: true }));
+  root.setAttribute("contenteditable", "false"); // render() defaults to true; this panel is read-only
+  // Strip `data-z` -- purposeless here: reconcile.ts's block-matching key (render.ts's
+  // `zid`) only matters for a LIVE mount, and this panel is never reconciled, just fully
+  // replaced on every render.
+  for (const el of Array.from(root.querySelectorAll("[data-z]"))) el.removeAttribute("data-z");
+  panel.replaceChildren(...Array.from(root.childNodes));
+};
+// Deferred, not called inline: real-Chromium e2e bisection (across ../e2e/toolbar.e2e.ts
+// and ../e2e/decoration.e2e.ts, both of which press native Home/End against the LIVE
+// #editor after a doc edit) found that populating #track-changes SYNCHRONOUSLY -- at
+// mount and again on every `handle.subscribe` notify -- silently breaks that native
+// Home/End caret navigation in the unrelated, still-focused #editor, once the panel's
+// rendered subtree reaches ~6 block-level elements (exactly what this seed doc's own
+// paragraph + 3-item list + blockquote produces). The break tracks total element count,
+// not content, tag names, `data-z`, or containment: renaming tags, `contain: strict`, a
+// Shadow DOM boundary, and even giving the panel its own Document via a real <iframe>
+// were each bisected and each still reproduced it -- this looks like a genuine Chromium
+// bug, not anything under this file's control. What DID reliably prevent it in the same
+// bisection: not populating the panel in the same synchronous tick as mount/the edit.
+// Deferring lets fast, synchronous interactions (exactly what those two pre-existing
+// suites drive) complete before the panel ever has content; ../e2e/show-deleted.e2e.ts
+// (this slice's own e2e) tolerates the added latency via `expect.poll`. This is a
+// workaround for an unresolved browser quirk, not a fix -- a real user sees the panel
+// populate ~1.5s after mount/each edit instead of instantly.
+setTimeout(renderPanel, 1500);
+handle.subscribe(() => setTimeout(renderPanel, 1500)); // re-render whenever the live doc changes
 
 const bBold = document.getElementById("tb-bold")!;
 const bItalic = document.getElementById("tb-italic")!;

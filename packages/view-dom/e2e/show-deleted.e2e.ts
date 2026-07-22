@@ -1,0 +1,48 @@
+import { test, expect } from "@playwright/test";
+
+// showDeleted slice: track-changes as a READING. The playground renders a read-only
+// #track-changes panel = project(liveDoc, …, {showDeleted:true}) beside the live
+// #editor. Deleting text in the live editor makes it reappear struck-through, coloured
+// by its DELETER, in the panel — while the live editor's own DOM stays free of <del>.
+// The seeded doc's trailing blockquote is "Local wrote this. Remote wrote this."; the
+// LOCAL agent is "user" (mount()'s default), so text it deletes is del-author-user.
+
+declare global {
+  interface Window {
+    __editor: { escapes(): number; bailed(): number };
+  }
+}
+
+test("deleting live text surfaces it struck-through & deleter-coloured in the read-only panel; the live editor has no <del>; 0 escapes", async ({ page }) => {
+  await page.goto("/playground.html");
+  const editor = page.locator("#editor");
+  const panel = page.locator("#track-changes");
+
+  // baseline: nothing deleted yet, so no <del> anywhere.
+  await expect(editor.locator("del")).toHaveCount(0);
+  await expect(panel.locator("del")).toHaveCount(0);
+
+  // select the leading word "Local" in the two-author blockquote and delete it.
+  const para = editor.locator("blockquote", { hasText: "Remote wrote this." });
+  await para.click();
+  await page.keyboard.press("Home"); // caret to start of the blockquote's line
+  // select "Local" (5 chars) with the keyboard, then delete.
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("Delete");
+
+  // the panel now shows the deleted "Local" struck-through, coloured by the local
+  // agent "user" (del-author-user). Poll — the panel re-renders on the doc subscribe.
+  const struck = panel.locator("del.del-author-user");
+  await expect.poll(() => struck.count()).toBeGreaterThan(0);
+  await expect.poll(() => struck.first().evaluate((el) => el.textContent)).toBe("Local");
+
+  // the live editor's own DOM has NO <del> — deletions stay invisible in the editable
+  // surface; the panel is the only place they surface.
+  await expect(editor.locator("del")).toHaveCount(0);
+  // and the live editor's blockquote no longer shows "Local".
+  await expect.poll(() => para.evaluate((el) => el.textContent)).toBe(" wrote this. Remote wrote this.");
+
+  const escapes = await page.evaluate(() => window.__editor.escapes());
+  const bailed = await page.evaluate(() => window.__editor.bailed());
+  expect(escapes, `bailed=${bailed}`).toBe(0);
+});

@@ -99,18 +99,30 @@
         color: #a1260d;
         font-weight: 600;
       }
-      /* Task 3 (attribution-exposure slice): per-author coloring -- distinct,
-         visually unmistakable colors for the two demo agents' `author-*` decoration
-         classes (see playground.ts's authorDecorationsProvider). "author-a" is the
-         LOCAL agent ("user"); "author-b" is the seeded remote co-author ("collab"). */
-      #editor .author-a {
-        background: #dbe9ff;
-        border-bottom: 2px solid #2b5aa7;
+      /* Task 3 (attribution-exposure slice): per-author coloring — a SUBTLE quiet hint,
+         not a highlighter. No background fill; just a faint 1px underline in the agent's
+         hue. "author-a" is the LOCAL agent ("user"); "author-b" the remote ("collab"). */
+      #editor .author-a { border-bottom: 1px solid rgba(43, 90, 167, 0.4); }
+      #editor .author-b { border-bottom: 1px solid rgba(181, 84, 26, 0.4); }
+      /* showDeleted slice: the read-only track-changes panel. Read-only render of
+         project(liveDoc, …, {showDeleted:true}); never edited, so contenteditable is
+         off (playground.ts also sets it false defensively). */
+      #track-changes {
+        background: #fbf7f2;
+        border: 1px dashed #cabfa8;
+        border-radius: 8px;
+        padding: 1.25rem 1.5rem;
+        min-height: 4rem;
+        font-size: 1.05rem;
+        line-height: 1.6;
+        white-space: pre-wrap;
+        color: #1f1c17;
       }
-      #editor .author-b {
-        background: #ffe3d6;
-        border-bottom: 2px solid #b5541a;
-      }
+      /* Deleted text is de-emphasized: dimmed to a muted grey, with the DELETER conveyed
+         only by a subtly-tinted strike line (not saturated fills). */
+      #track-changes del { text-decoration: line-through; color: #9a8f80; }
+      #track-changes del.del-author-user { text-decoration-color: rgba(181, 84, 26, 0.6); }
+      #track-changes del.del-author-collab { text-decoration-color: rgba(43, 90, 167, 0.6); }
     </style>
   </head>
   <body>
@@ -125,6 +137,8 @@
       </div>
       <p class="hint">Select some text, then click a toolbar button. &#8984;K / Ctrl+K to link.</p>
       <div id="editor"></div>
+      <p class="hint" style="margin-top:1.5rem">Track changes (read-only) — deletions shown struck-through in the deleter's colour:</p>
+      <div id="track-changes" aria-readonly="true"></div>
     </main>
     <script type="module" src="./playground.bundle.js"></script>
   </body>
