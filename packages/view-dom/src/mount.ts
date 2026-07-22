@@ -1,4 +1,4 @@
-import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, type Doc, type History, type PositionId } from "@zettel/model";
+import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, type Doc, type History, type PositionId, type Op } from "@zettel/model";
 import { projector } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset } from "./selection.js";
@@ -811,6 +811,59 @@ export const mount = (
     redoStack = []; resetBurst();
   };
 
+  // Shift+Tab: outdents the current list-item one level -- the inverse of
+  // indentItem above. Two cases, told apart by the item's LIST's OWN parent
+  // (LP, via infoForMarker on L = bi.parent, the item's list marker):
+  //   - LP is a list-item (L is a SUB-list): reparent the item to LP's own
+  //     parent list (the grandparent), making it a SIBLING of LP -- pure
+  //     `indent`, no turnInto (it's still a list-item, just one level up).
+  //   - LP is "root" (L is a TOP-level list): same shape as toggleList's
+  //     toggle-OFF path -- item -> root paragraph (turnInto + indent("root")).
+  // Either way, if removing this item leaves `L` childless (by
+  // listIsChildlessExcept, EFFECTIVE type/parent, exclude-by-id, skip
+  // tombstones -- same discipline as toggleList/indentItem above), the
+  // now-empty `L` marker is spliced out in the SAME compound tx so no
+  // orphaned empty <ul> is left on screen (mirrors toggleList's OFF-path
+  // finding). Composed entirely from existing ops, one undo unit -- mirrors
+  // indentItem/toggleList's exact commit/caret/undoStack/resetBurst tail.
+  const outdentItem = (): void => {
+    const r = resolveRange();
+    if (r === null) return;
+    const bi = blockInfo(r.lo);
+    if (bi === null || bi.type !== "list-item" || bi.parent === "root") { bailed++; return; }
+    const L = bi.parent as PositionId; // the item's list marker id
+    const lInfo = infoForMarker(L);
+    const LP = lInfo ? lInfo.parent : "root"; // the list's own parent: a list-item (sub-list) or root
+    const group = `group-${groupSeq++}`;
+    const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+    const before = doc;
+    let ops: Op[]; let caretShift = 0;
+    if (LP !== "root") {
+      // sub-list case: LP is a list-item; reparent item to LP's parent list (the grandparent list),
+      // becoming a sibling of LP.
+      const lpInfo = infoForMarker(LP);
+      const grandparentList: PositionId | "root" = lpInfo ? lpInfo.parent : "root";
+      ops = [indent(doc, bi.markerId, grandparentList, alloc.alloc(1)[0]!)];
+      if (listIsChildlessExcept(L, bi.markerId)) {
+        ops.push(spliceAt(doc, offsetOf(doc, L)!, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
+        caretShift = -1; // the removed sub-list marker sits before the item's content
+      }
+    } else {
+      // top-level: item -> root paragraph (same as toggleList off)
+      ops = [turnInto(doc, bi.markerId, "paragraph", alloc.alloc(1)[0]!), indent(doc, bi.markerId, "root", alloc.alloc(1)[0]!)];
+      if (listIsChildlessExcept(L, bi.markerId)) {
+        ops.push(spliceAt(doc, offsetOf(doc, L)!, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
+        caretShift = -1;
+      }
+    }
+    const txn = tx(meta, ...ops);
+    doc = apply(doc, txn); history = commit(history, txn, before); syncDom();
+    writeSelection({ lo: r.lo + caretShift, hi: r.hi + caretShift });
+    undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo + caretShift, hi: r.hi + caretShift } });
+    if (undoStack.length > history.maxDepth) undoStack.shift();
+    redoStack = []; resetBurst();
+  };
+
   const activeMarks = (): { bold?: boolean; italic?: boolean; link?: string; blockType?: string } => {
     const out: { bold?: boolean; italic?: boolean; link?: string; blockType?: string } = {};
     const r = resolveRange();
@@ -868,11 +921,17 @@ export const mount = (
 
   const onKeyDown = (e: KeyboardEvent): void => {
     const key = e.key.toLowerCase();
-    if (key === "tab") {
-      // No modifier gate -- Tab/Shift+Tab are bare (no Ctrl/Cmd), unlike the
-      // mod-gated gestures below.
+    if (key === "tab" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      // Only a PLAIN Tab/Shift+Tab is captured here -- Ctrl/Cmd/Alt+Tab are
+      // OS/browser gestures (tab-switching, app-switching) that must fall
+      // through untouched (past this branch, to the mod-gated branches below
+      // or the `if (!mod) return` bail -- neither of which recognizes "tab"
+      // either, so it ends up a genuine no-op, un-preventDefaulted). Prior to
+      // this guard the branch fired on ANY Tab regardless of modifiers,
+      // preventDefault()ing (and indenting/outdenting under) a Ctrl+Tab too
+      // (post-Task-1-review finding).
       e.preventDefault(); // ALWAYS -- a bare Tab in a contenteditable would move focus out of the editor
-      if (e.shiftKey) { bailed++; /* outdent = Task 2 */ }
+      if (e.shiftKey) outdentItem();
       else indentItem();
       return;
     }

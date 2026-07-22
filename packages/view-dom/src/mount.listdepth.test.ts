@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid, blockTypeAt, parentAt, offsetOf, type Doc, type PositionId } from "@zettel/model";
+import { doc, marker, text, pid, blockTypeAt, parentAt, offsetOf, materialize, type Doc, type PositionId } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
 
 // Task 1 of the m3.1c-list-depth slice: Tab indents the current list-item
@@ -79,10 +79,13 @@ const effectiveInfo = (d: Doc, id: PositionId): { type: string; parent: Position
   return { type, parent };
 };
 
-// Dispatches a real, cancelable, bubbling keydown Tab event at rootEl.
-const fireTab = (shiftKey = false): void => {
-  const event = new KeyboardEvent("keydown", { key: "Tab", shiftKey, cancelable: true, bubbles: true });
+// Dispatches a real, cancelable, bubbling keydown Tab event at rootEl. Returns
+// the event so callers can inspect `defaultPrevented` (used by the
+// Ctrl+Tab-not-captured regression test below).
+const fireTab = (shiftKey = false, opts?: { ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean }): KeyboardEvent => {
+  const event = new KeyboardEvent("keydown", { key: "Tab", shiftKey, ctrlKey: opts?.ctrlKey ?? false, metaKey: opts?.metaKey ?? false, altKey: opts?.altKey ?? false, cancelable: true, bubbles: true });
   root.dispatchEvent(event);
+  return event;
 };
 
 // Builds a 2-item list ("a", "b") via the REAL toggleList()+Enter gesture, so
@@ -243,7 +246,160 @@ test("Tab in a non-list paragraph bails", () => {
   expect(p.contains(sel.anchorNode)).toBe(true);
 });
 
-test("Shift+Tab in a list-item temporarily bails (outdent is Task 2) -- doc unchanged", () => {
+// Task 2: Shift+Tab now OUTDENTS a top-level list-item (updates the Task-1
+// placeholder test, which only asserted the temporary bail). item2 here is
+// TOP-LEVEL (flat 2-item list, not nested) and shares its list with item1 --
+// so item2 -> root paragraph, and the list marker survives (item1 still
+// lives there, so listIsChildlessExcept is false).
+test("Shift+Tab on a top-level list-item outdents it to a root paragraph (list survives -- sibling still present)", () => {
+  handle = mount(root, oneBlockDoc("a"));
+  buildTwoItemList(); // item1 "a", item2 "b" -- both top-level, same list
+
+  const items = root.querySelectorAll("li");
+  selectIn(items[1]!, 1); // caret in item2 ("b")
+
+  fireTab(true); // Shift+Tab
+
+  // DOM: <ul><li>a</li></ul><p>b</p> -- list keeps item1, item2 becomes a root <p>.
+  const uls = root.querySelectorAll("ul");
+  expect(uls).toHaveLength(1);
+  expect(uls[0]!.children).toHaveLength(1);
+  expect(uls[0]!.children[0]!.textContent).toBe("a");
+  const ps = root.querySelectorAll("p");
+  expect(ps).toHaveLength(1);
+  expect(ps[0]!.textContent).toBe("b");
+
+  // Caret stays on "b".
+  const sel = window.getSelection()!;
+  expect(ps[0]!.contains(sel.anchorNode)).toBe(true);
+});
+
+test("Shift+Tab outdents a nested item to its grandparent list, removing the now-childless sub-list", () => {
+  handle = mount(root, oneBlockDoc("a"));
+  buildTwoItemList(); // item1 "a", item2 "b" -- both top-level, same list
+
+  // Nest item2 under item1 via Tab (Task 1's real gesture): item1 gets a
+  // sub-list containing item2.
+  let items = root.querySelectorAll("li");
+  selectIn(items[1]!, 1);
+  fireTab();
+
+  let outerUl = root.querySelector("ul")!;
+  let outerLi = outerUl.children[0]!;
+  expect(outerLi.querySelector("ul")).not.toBeNull(); // sanity: nested before outdent
+
+  // Re-select item2 (now inside the sub-list) and Shift+Tab it back out.
+  const innerLi = outerLi.querySelector("ul")!.children[0]!;
+  selectIn(innerLi, 1);
+  fireTab(true); // Shift+Tab
+
+  // DOM: back to a flat <ul><li>a</li><li>b</li></ul> -- item2 is now a
+  // SIBLING of item1, and the now-childless sub-list is gone entirely (no
+  // empty nested <ul> left behind).
+  outerUl = root.querySelector("ul")!;
+  expect(outerUl.children).toHaveLength(2);
+  expect(outerUl.querySelectorAll("ul")).toHaveLength(0); // no nested <ul> survives
+  expect(outerUl.children[0]!.textContent).toBe("a");
+  expect(outerUl.children[1]!.textContent).toBe("b");
+  expect(root.querySelectorAll("p")).toHaveLength(0); // still a list-item, not a paragraph
+
+  // Model: item2's effective parent is now the TOP list (item1's own former
+  // list marker), not a sub-list under item1.
+  const item2Key = outerUl.children[1]!.getAttribute("data-z")!;
+  const [item2Agent, item2CounterStr] = item2Key.split(":");
+  const item2Id = pid(item2Agent!, Number(item2CounterStr));
+  const d = handle.getDoc();
+  const item2Info = effectiveInfo(d, item2Id);
+  expect(item2Info.type).toBe("list-item");
+  expect(item2Info.parent).not.toBe("root");
+
+  const item1Key = outerUl.children[0]!.getAttribute("data-z")!;
+  const [item1Agent, item1CounterStr] = item1Key.split(":");
+  const item1Id = pid(item1Agent!, Number(item1CounterStr));
+  const item1Info = effectiveInfo(d, item1Id);
+  // item2 and item1 share the SAME effective parent list now (siblings).
+  expect(item2Info.parent).toEqual(item1Info.parent);
+
+  // Caret stays in item2 (still shows "b").
+  const sel = window.getSelection()!;
+  expect(outerUl.children[1]!.contains(sel.anchorNode)).toBe(true);
+});
+
+test("Shift+Tab on a lone top-level list-item outdents to a paragraph and removes the now-childless list", () => {
+  handle = mount(root, oneBlockDoc("a"));
+  const p = root.querySelector("p")!;
+  selectIn(p, 1);
+  handle.toggleList(); // "a" -> a ONE-item list
+
+  expect(root.querySelectorAll("ul")).toHaveLength(1);
+  expect(root.querySelectorAll("li")).toHaveLength(1);
+
+  const li = root.querySelector("li")!;
+  selectIn(li, 1);
+  fireTab(true); // Shift+Tab
+
+  // The list had exactly this one child -> the list marker is spliced out
+  // entirely, leaving a single root <p>, same as toggleList's OFF path.
+  expect(root.querySelectorAll("ul")).toHaveLength(0);
+  expect(root.querySelectorAll("li")).toHaveLength(0);
+  const ps = root.querySelectorAll("p");
+  expect(ps).toHaveLength(1);
+  expect(ps[0]!.textContent).toBe("a");
+
+  const sel = window.getSelection()!;
+  expect(ps[0]!.contains(sel.anchorNode)).toBe(true);
+});
+
+test("Round-trip: Tab then Shift+Tab on the same item restores the original flat list", () => {
+  handle = mount(root, oneBlockDoc("a"));
+  buildTwoItemList(); // item1 "a", item2 "b"
+
+  const beforeMaterialize = materialize(handle.getDoc());
+
+  let items = root.querySelectorAll("li");
+  selectIn(items[1]!, 1);
+  fireTab(); // nest item2 under item1
+
+  items = root.querySelectorAll("li"); // re-query: item2 now lives inside the sub-list
+  selectIn(items[1]!, 1);
+  fireTab(true); // Shift+Tab -- outdent item2 back out
+
+  // Structure identical to the original flat list.
+  const outerUl = root.querySelector("ul")!;
+  expect(root.querySelectorAll("ul")).toHaveLength(1); // exactly one <ul>, no nesting survives
+  expect(outerUl.children).toHaveLength(2);
+  expect(outerUl.children[0]!.tagName).toBe("LI");
+  expect(outerUl.children[1]!.tagName).toBe("LI");
+  expect(outerUl.children[0]!.textContent).toBe("a");
+  expect(outerUl.children[1]!.textContent).toBe("b");
+  expect(root.querySelectorAll("p")).toHaveLength(0);
+
+  // Textual content round-trips exactly.
+  expect(materialize(handle.getDoc())).toBe(beforeMaterialize);
+});
+
+test("Shift+Tab in a non-list paragraph bails", () => {
+  handle = mount(root, oneBlockDoc("abc"));
+  const p = root.querySelector("p")!;
+  selectIn(p, 1);
+
+  const docBefore = handle.getDoc();
+  const bailedBefore = handle.bailed();
+
+  fireTab(true); // Shift+Tab
+
+  expect(handle.getDoc()).toBe(docBefore);
+  expect(handle.bailed()).toBe(bailedBefore + 1);
+  const sel = window.getSelection()!;
+  expect(p.contains(sel.anchorNode)).toBe(true);
+});
+
+// Minor fix (folded in from the Task-1 review): the Tab branch used to fire
+// on ANY Tab keydown regardless of modifiers (it only checked `key ===
+// "tab"`), so a Ctrl+Tab (browser tab-switching) or Cmd+Tab (app-switching)
+// would get preventDefault()'d and misrouted into indent/outdent. Only a
+// PLAIN Tab/Shift+Tab (no Ctrl/Cmd/Alt) may be captured here.
+test("Ctrl+Tab is NOT captured by the Tab branch -- not preventDefaulted, doc unchanged", () => {
   handle = mount(root, oneBlockDoc("a"));
   buildTwoItemList(); // item1 "a", item2 "b"
 
@@ -253,10 +409,11 @@ test("Shift+Tab in a list-item temporarily bails (outdent is Task 2) -- doc unch
   const docBefore = handle.getDoc();
   const bailedBefore = handle.bailed();
 
-  fireTab(true); // Shift+Tab
+  const event = fireTab(false, { ctrlKey: true });
 
+  expect(event.defaultPrevented).toBe(false);
   expect(handle.getDoc()).toBe(docBefore);
-  expect(handle.bailed()).toBe(bailedBefore + 1);
+  expect(handle.bailed()).toBe(bailedBefore); // not even routed to the bail counter -- an ordinary un-handled key
   expect(root.querySelectorAll("ul")).toHaveLength(1);
   expect(root.querySelectorAll("li")).toHaveLength(2);
 });
