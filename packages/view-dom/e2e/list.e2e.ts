@@ -788,3 +788,157 @@ test("List: Backspace at the START of the FIRST fixture item outdents it to a pa
   const bailed = await page.evaluate(() => window.__editor.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });
+
+// M3.1c "reparent-children-first" slice (Task 2): reproduces, in a REAL
+// browser, the scenario Task 1 fixed (commit 0b6a999, ../src/mount.ts) --
+// Backspace at the START of a LATER list-item that itself OWNS a nested
+// sub-list used to de-nest that sub-list to a top-level bullet when the
+// owning item's marker was deleted; the fix reparents the nested children
+// onto the merge target FIRST, then deletes the marker, so they re-home
+// under the target instead. See ../src/mount.backspace.test.ts (or
+// equivalent) for the jsdom-level proof; this file is the first place it's
+// checked against a real DOM/selection/keydown pipeline.
+//
+// Builds ON TOP OF the same pre-existing fixture list used by the "List
+// depth" scenarios above (../demo/playground.ts): <ul><li>first item</li>
+// <li>second item</li><li></li></ul>, in a FRESH page (page.goto per test).
+// The empty THIRD item is typed into and Tab-nested under the SECOND item
+// (the same click+Tab technique the "List depth" scenario above uses to nest
+// item 1 under item 0 -- just one index over) so the LATER top-level item
+// ("second item") ends up OWNING a nested sub-list, matching the exact shape
+// Task 1's fix targets.
+test("List: Backspace at the START of a LATER item that OWNS a nested sub-list re-homes the nested child onto the merge target instead of de-nesting it to a top-level bullet -- top-level <li> count shrinks by exactly one (the merged item, none promoted), the child stays nested under the target, merged text is the exact concatenation, 0 escapes", async ({
+  page,
+}) => {
+  await page.goto("/playground.html");
+  const host = page.locator("#editor");
+
+  // --- baseline: exactly one flat <ul> with 3 items ---
+  await expect(host.locator("ul")).toHaveCount(1);
+  await expect(host.locator("ul li")).toHaveCount(3);
+
+  // --- build the nested state: type into the THIRD (empty) fixture item so
+  // the nested child has recognizable content, then Tab to nest it under its
+  // previous sibling ("second item") -- leaving the LATER top-level item
+  // ("second item") owning a nested sub-list ---
+  const thirdItem = await clickFixtureItem(host, 2);
+  await page.keyboard.type("child item");
+  await expect.poll(() => thirdItem.textContent()).toBe("child item");
+  await page.keyboard.press("Tab");
+
+  // --- BEFORE: <ul><li>first item</li><li>second item<ul><li>child item</li></ul></li></ul>
+  // -- 2 top-level items, the second owning a 1-item nested sub-list ---
+  const readState = () =>
+    page.evaluate(() => {
+      const outerUl = document.querySelector("#editor ul")!;
+      const outerLis = Array.from(outerUl.children).filter((c) => c.tagName === "LI") as HTMLElement[];
+      const allLis = Array.from(document.querySelectorAll("#editor ul li")) as HTMLElement[];
+      const childLi = allLis.find((li) => li.textContent === "child item") ?? null;
+      return {
+        topLevelLiCount: outerLis.length,
+        topLevelOwnTexts: outerLis.map((li) => li.childNodes[0]?.textContent ?? ""),
+        childFound: !!childLi,
+        childIsTopLevel: childLi ? outerLis.includes(childLi) : null,
+        // "still nested" == the child's nearest <ul> ancestor is NOT the
+        // top-level <ul> itself (i.e. it's wrapped inside some <li>)
+        childStillNested: childLi ? childLi.closest("ul") !== outerUl : null,
+        totalUlCount: document.querySelectorAll("#editor ul").length,
+      };
+    });
+
+  const before = await readState();
+  expect(before.topLevelLiCount).toBe(2); // "first item", "second item" (now owning a sub-list)
+  expect(before.topLevelOwnTexts).toEqual(["first item", "second item"]);
+  expect(before.childFound).toBe(true);
+  expect(before.childIsTopLevel).toBe(false);
+  expect(before.childStillNested).toBe(true);
+  expect(before.totalUlCount).toBe(2); // outer <ul> + the new nested <ul>
+
+  const escapesAfterTab = await page.evaluate(() => window.__editor.escapes());
+  const bailedAfterTab = await page.evaluate(() => window.__editor.bailed());
+  expect(escapesAfterTab, `bailed=${bailedAfterTab}`).toBe(0);
+
+  // --- place the caret at the START of "second item" -- the LATER top-level
+  // item that OWNS the nested sub-list. Click near its top-left corner (its
+  // own text renders as the FIRST line, with the nested <ul> as a block
+  // BELOW it) so the click hits the item's own text, not the nested list;
+  // then Home, polled and confirmed (collapsed, anchorOffset 0, inside the
+  // item but NOT inside its nested <ul>) before pressing Backspace ---
+  const secondItem = host.locator("ul li").nth(1);
+  await secondItem.click({ position: { x: 2, y: 2 } });
+  await page.keyboard.press("Home");
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const sel = window.getSelection();
+        const outerUl = document.querySelector("#editor ul")!;
+        const outerLis = Array.from(outerUl.children).filter((c) => c.tagName === "LI") as HTMLElement[];
+        const li = outerLis[1];
+        if (!li) return false;
+        const nestedUl = li.querySelector("ul");
+        const inNested = !!(nestedUl && sel?.anchorNode && nestedUl.contains(sel.anchorNode));
+        return !!sel && sel.isCollapsed && li.contains(sel.anchorNode) && sel.anchorOffset === 0 && !inNested;
+      }),
+    )
+    .toBe(true);
+
+  // --- Backspace: a REAL keydown dispatched by the OS/browser's own key
+  // handling (not a synthetic event constructed in test code) ---
+  await page.keyboard.press("Backspace");
+
+  const after = await readState();
+
+  // --- (a) the later item's text merged into the line above -- exact
+  // concatenation, no dropped/clobbered char at the join ---
+  expect(after.topLevelOwnTexts[0]).toBe("first item" + "second item");
+
+  // --- (b) THE fix: the nested child did NOT de-nest to a top-level bullet.
+  // Top-level <li> count shrinks by exactly the ONE merged item (none
+  // promoted) -- "did not increase" per the task's own criterion, made
+  // exact/stronger here since a promoted child would otherwise still satisfy
+  // a bare non-increase check (2 -> 2, same count) without this ---
+  expect(after.topLevelLiCount).toBeLessThanOrEqual(before.topLevelLiCount);
+  expect(after.topLevelLiCount).toBe(before.topLevelLiCount - 1);
+  expect(after.childFound).toBe(true);
+  expect(after.childIsTopLevel).toBe(false); // NOT promoted to a root <li>
+  expect(after.childStillNested).toBe(true); // still wrapped inside a nested <ul>
+  expect(after.totalUlCount).toBe(2); // outer <ul> + the (re-homed) nested <ul> -- no stray extra <ul>
+
+  // --- the re-homed nested <ul> now lives under the MERGE TARGET ("first
+  // item"'s <li>, the only remaining top-level item), still containing
+  // "child item" ---
+  const reparented = await page.evaluate(() => {
+    const outerUl = document.querySelector("#editor ul")!;
+    const outerLis = Array.from(outerUl.children).filter((c) => c.tagName === "LI") as HTMLElement[];
+    const targetLi = outerLis[0]!;
+    const nestedUl = targetLi.querySelector("ul");
+    const nestedLis = nestedUl ? Array.from(nestedUl.children) : [];
+    return {
+      nestedUnderTarget: !!nestedUl,
+      nestedLiCount: nestedLis.length,
+      nestedLiText: nestedLis[0]?.textContent ?? "",
+    };
+  });
+  expect(reparented.nestedUnderTarget).toBe(true);
+  expect(reparented.nestedLiCount).toBe(1);
+  expect(reparented.nestedLiText).toBe("child item");
+
+  // --- model agrees with the DOM ---
+  await expect.poll(() => page.evaluate(() => window.__materialize())).toContain("first itemsecond item");
+  await expect.poll(() => page.evaluate(() => window.__materialize())).toContain("child item");
+
+  // --- caret lands inside the merged item ---
+  const caretInMerged = await page.evaluate(() => {
+    const sel = window.getSelection();
+    const outerUl = document.querySelector("#editor ul")!;
+    const outerLis = Array.from(outerUl.children).filter((c) => c.tagName === "LI") as HTMLElement[];
+    const li = outerLis[0];
+    return !!sel && sel.isCollapsed && !!li && li.contains(sel.anchorNode);
+  });
+  expect(caretInMerged).toBe(true);
+
+  // --- (c) 0 escapes ---
+  const escapesFinal = await page.evaluate(() => window.__editor.escapes());
+  const bailedFinal = await page.evaluate(() => window.__editor.bailed());
+  expect(escapesFinal, `bailed=${bailedFinal}`).toBe(0);
+});
