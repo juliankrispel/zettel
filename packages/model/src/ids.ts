@@ -15,3 +15,56 @@ export const createAllocator = (agent: AgentId, start = 0): Allocator => {
   let next = start;
   return { agent, alloc: (n) => Array.from({ length: n }, () => pid(agent, next++)) };
 };
+
+// Ambient globals for TextEncoder/TextDecoder/btoa/atob: this package targets
+// "ES2022" lib only (no "DOM", no Node @types) so it stays environment-agnostic
+// (browser + Node both provide these as globals; we must not assume either's
+// full ambient lib, and must NOT use Node's `Buffer` — see ADR 014).
+declare const TextEncoder: new () => { encode(input: string): Uint8Array };
+declare const TextDecoder: new () => { decode(input: Uint8Array): string };
+declare function btoa(data: string): string;
+declare function atob(data: string): string;
+
+// URL-safe, CANONICAL serialization of a PositionId (ADR 014). Format:
+// `${counter}.${base64urlUnpadded(utf8(agent))}`. Canonical so token
+// string-equality === id equality (tokens are map keys: backlink indexes,
+// anchor caches). Digit-start identifies this format; non-digit-start tokens
+// are reserved for future formats (version dispatch, no prefix today).
+const toBase64Url = (s: string): string => {
+  const bytes = new TextEncoder().encode(s);
+  let bin = "";
+  const CHUNK = 0x8000; // chunk fromCharCode to avoid arg-count limits on large agents
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+};
+const fromBase64Url = (t: string): string => {
+  const b64 = t.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+  const bin = atob(padded);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+};
+
+export const serializePositionId = (id: PositionId): string => {
+  if (id.agent.length === 0) throw new Error("serializePositionId: empty agent id is invalid");
+  if (!Number.isInteger(id.counter) || id.counter < 0) throw new Error(`serializePositionId: counter must be a non-negative integer, got ${id.counter}`);
+  return `${id.counter}.${toBase64Url(id.agent)}`; // String(counter) is canonical decimal (no leading zeros)
+};
+
+export const parsePositionId = (token: string): PositionId => {
+  if (!/^[0-9]/.test(token)) throw new Error(`parsePositionId: non-digit-start token is a reserved/unknown format: ${JSON.stringify(token)}`);
+  const dot = token.indexOf("."); // split on the FIRST dot; base64url never contains "."
+  if (dot === -1) throw new Error(`parsePositionId: missing separator in ${JSON.stringify(token)}`);
+  const counterStr = token.slice(0, dot);
+  const agentB64 = token.slice(dot + 1);
+  if (!/^(0|[1-9][0-9]*)$/.test(counterStr)) throw new Error(`parsePositionId: non-canonical counter ${JSON.stringify(counterStr)}`);
+  if (agentB64.length === 0) throw new Error("parsePositionId: empty agent segment");
+  if (!/^[A-Za-z0-9_-]+$/.test(agentB64)) throw new Error(`parsePositionId: invalid base64url in agent segment`);
+  const agent = fromBase64Url(agentB64);
+  if (agent.length === 0) throw new Error("parsePositionId: empty agent id is invalid");
+  if (toBase64Url(agent) !== agentB64) throw new Error("parsePositionId: non-canonical base64url (padding/encoding)");
+  return { agent, counter: Number(counterStr) };
+};
