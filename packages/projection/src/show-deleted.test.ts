@@ -60,3 +60,48 @@ test("showDeleted does NOT advance the live offset (a deleted run adds no live p
   expect(shown.map((n) => n.text)).toEqual(["a", "b", "Z"]); // 'b' reappears between 'a' and 'Z'
   expect(shown[1]!.attrs).toEqual({ deleted: true, deletedBy: "B" });
 });
+
+test("showDeleted interleaves deletions per-block across a block boundary, each scoped to its own deleter", () => {
+  // Two paragraphs, each = one live run + one deleted run (different deleters).
+  const d0 = doc(
+    marker(pid("m", 0), "paragraph"),
+    text(pid("A", 10), "keep"), // A:10..13 live
+    text(pid("X", 20), "gone"), // X:20..23 deleted by B
+    marker(pid("m", 1), "paragraph"),
+    text(pid("C", 30), "stay"), // C:30..33 live
+    text(pid("Y", 40), "dead"), // Y:40..43 deleted by D
+  );
+  const d1 = applyOp(
+    applyOp(d0, { op: "splice", deleteIds: [pid("X", 20), pid("X", 21), pid("X", 22), pid("X", 23)], livenessId: pid("B", 100) }),
+    { op: "splice", deleteIds: [pid("Y", 40), pid("Y", 41), pid("Y", 42), pid("Y", 43)], livenessId: pid("D", 100) },
+  );
+  const tree = project(d1, undefined, { showDeleted: true });
+  expect(tree.children).toHaveLength(2);
+  const textOf = (blockIdx: number) => tree.children[blockIdx]!.inline.filter((n): n is TextNode => n.kind === "text");
+  // block 0: live "keep" then its OWN deleted "gone" (by B) — deletion does not bleed into block 1
+  const b0 = textOf(0);
+  expect(b0.map((n) => n.text)).toEqual(["keep", "gone"]);
+  expect(b0[1]!.attrs).toEqual({ deleted: true, deletedBy: "B" });
+  // block 1: live "stay" then its OWN deleted "dead" (by a DIFFERENT deleter D)
+  const b1 = textOf(1);
+  expect(b1.map((n) => n.text)).toEqual(["stay", "dead"]);
+  expect(b1[1]!.attrs).toEqual({ deleted: true, deletedBy: "D" });
+  // the LIVE projection is unaffected: two blocks, "keep" / "stay", no deletions
+  const live = project(d1).children.map((b) => b.inline.filter((n): n is TextNode => n.kind === "text").map((n) => n.text).join(""));
+  expect(live).toEqual(["keep", "stay"]);
+});
+
+test("showDeleted composes with decorations: the class overlays LIVE offsets only; deleted nodes get no class", () => {
+  const d = twoDeleted();
+  // Live offsets: the paragraph MARKER consumes offset 0, so "one" = 1,2,3 and (the
+  // deleted "two" advancing none) "three" = 4..8. Decorate exactly "one".
+  const deco = [{ from: 1, to: 4, className: "kw" }];
+  const nodes = inlineText(project(d, deco, { showDeleted: true }));
+  expect(nodes.map((n) => n.text)).toEqual(["one", "two", "three"]);
+  expect(nodes[0]!.attrs).toEqual({ class: "kw" }); // live "one" decorated
+  expect(nodes[1]!.attrs).toEqual({ deleted: true, deletedBy: "B" }); // deleted "two": NO class overlay
+  expect(nodes[2]!.attrs).toEqual({}); // live "three" outside the decoration
+  // the decoration path itself is untouched by showDeleted: same deco with the flag OFF is
+  // byte-identical to passing no opts at all.
+  expect(JSON.stringify(project(d, deco, { showDeleted: false }))).toBe(JSON.stringify(project(d, deco)));
+});
