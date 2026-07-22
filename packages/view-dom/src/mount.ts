@@ -1,5 +1,5 @@
-import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, type Doc, type History, type PositionId, type Op, type Transaction, type Path } from "@zettel/model";
-import { projector, type Decoration, type ProjTree } from "@zettel/projection";
+import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, type Doc, type History, type PositionId, type Op, type Transaction, type Path, type SlotId } from "@zettel/model";
+import { project, projector, type Decoration, type ProjTree } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset } from "./selection.js";
 import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, type Intent } from "./input.js";
@@ -56,6 +56,13 @@ export interface MountHandle {
   // browser code path that normalizes it away first. See
   // ../e2e/nested.e2e.ts's container-addressed regression-guard test.
   debugResolveDomPoint(node: Node, offset: number): number;
+  // TEST/DEBUG ONLY (Task 6) -- not part of the editing API surface. Returns the
+  // per-cell reconcile diagnostics for the cell binding whose `<td>` host carries
+  // `data-z-cell === key` (the render.ts key format `islandZid|rowZid|colZid`),
+  // or undefined if no such live cell binding exists. Lets a test assert a cell
+  // edit's incremental discipline (touched/removed) and the host element it owns
+  // without exposing the mount-owned cell-binding map itself.
+  debugCell?(key: string): { touched(): number; removed(): number; host: HTMLElement } | undefined;
 }
 
 // The per-host binding's doc-view + commit seam. `createBinding` (below) owns
@@ -80,6 +87,14 @@ interface BindingCtx {
   // false (an exact no-op) when there's nothing to undo/redo -- the same signal
   // History.undo/redo give by handing back the SAME history ref.
   applyHistory(kind: "undo" | "redo"): boolean;
+  // Cross-binding refresh hook (Task 6): called by syncDom AFTER this host's own
+  // reconcile + observer-drain, BEFORE notify -- so a commit on ANY host brings
+  // every OTHER live host's DOM back in sync with the one outer doc. For the
+  // root: reconcile the cell layer (create/update/destroy cell bindings). For a
+  // cell: re-sync the root shell + every cell. Only ever calls the plain
+  // `update()` (reconcile-only) on other bindings, never their syncDom, so there
+  // is no notify/onCommitted cascade. Absent -> no cross-binding work.
+  onCommitted?(): void;
 }
 
 // The model-authoritative beforeinput loop. Every controlled input event is
@@ -325,6 +340,41 @@ export const mount = (
       return { startContainer: r.startContainer, startOffset: r.startOffset, endContainer: r.endContainer, endOffset: r.endOffset };
     };
 
+    // The live selection's anchor node, or null when there's no selection. The
+    // node a routing decision (below) is made against -- NOT the event target,
+    // which in a real browser is the ce=true editing host but in jsdom tests is
+    // wherever `dispatchEvent` was called, so the selection is the reliable
+    // "where is this edit happening" signal both share.
+    const selAnchor = (): Node | null => {
+      const s = window.getSelection();
+      return s && s.rangeCount > 0 ? s.getRangeAt(0).startContainer : null;
+    };
+
+    // ROUTING (Task 6, carry-in 3): a `<td>` cell host is ce=true INSIDE the
+    // ce=false table shell, itself under rootEl -- so a beforeinput/keydown fired
+    // at a cell BUBBLES to rootEl and reaches the ROOT binding's listener too.
+    // Exactly one binding must act. `isForeign(node)` is true when `node` lives
+    // in a DIFFERENT binding's host than this one: walking up from `node`, the
+    // FIRST `[data-z-cell]` ancestor is the owning cell host (a node's owner is
+    // its nearest cell host, else rootEl). This binding owns the event iff that
+    // owner IS its own hostEl; otherwise it bails. For the root (hostEl===rootEl)
+    // this bails on any node inside a cell and handles everything else -- and for
+    // a plain (table-less) doc there are no `[data-z-cell]` elements at all, so
+    // every node's owner is rootEl and the root never bails (zero behaviour
+    // change on the flat path). A null node (no selection) is never foreign, so
+    // selection-free signals (e.g. a historyUndo) route unchanged.
+    const isForeign = (node: Node | null): boolean => {
+      if (node === null) return false;
+      let cur: Node | null = node;
+      while (cur && cur !== rootEl) {
+        if (cur.nodeType === Node.ELEMENT_NODE && (cur as Element).hasAttribute("data-z-cell")) {
+          return cur !== hostEl; // inside a cell host -> foreign unless it's mine
+        }
+        cur = cur.parentNode;
+      }
+      return hostEl !== rootEl; // reached rootEl with no cell host between: mine iff I AM the root
+    };
+
     // The current selection as a model [lo,hi), or null if there's no resolvable
     // selection. Shared by the programmatic API and the keydown link path. Collapsed
     // selections resolve to lo === hi (NOT null) so activeMarks can report at-caret marks.
@@ -439,6 +489,11 @@ export const mount = (
     // anything armed at all" signal in every case, independent of whether
     // pendingMarks itself currently holds a record or null.
     const onSelectionChange = (): void => {
+      // selectionchange is document-level: every binding's listener fires for a
+      // caret move anywhere. Only the binding that OWNS the current selection
+      // should act on it (route to its own pending-format bookkeeping); a caret
+      // that moved into another host is not this binding's concern.
+      if (isForeign(selAnchor())) return;
       if (pendingCaret === -1) return;
       if (currentCaret() !== pendingExpectedCaret) clearPending();
     };
@@ -481,16 +536,36 @@ export const mount = (
     // reconcile + observer-drain both paths need (undo's DOM cost is O(dirty)
     // through this exact path -- see incremental-undo.test.ts at the model
     // layer for the underlying guarantee).
-    const syncDom = (): void => {
+    // Reconcile-only: bring THIS host's DOM back in sync with its doc-view and
+    // refresh its offset/node maps + touched/removed counters, then drain the
+    // shared observer of the records this reconcile just produced. Carries NO
+    // cross-binding or notify side effects, so it is the safe primitive another
+    // binding's onCommitted (or the mount-level cell-layer refresh) calls to
+    // re-sync a host it does NOT own without triggering a syncDom cascade. The
+    // observer is mount-owned + rootEl-scoped and shared by every binding; a
+    // cell binding's reconcile happens inside its `<td>` (which IS under rootEl),
+    // so its mutations flow to this SAME observer -- draining them here (via
+    // takeRecords, exactly as the root path does) is what keeps them from being
+    // miscounted as escapes with two (or more) bindings live.
+    const reconcileHost = (): void => {
       gen = reconcile(hostEl, ctx.project(ctx.getDoc()), nodeMap); // `nodeMap` here is still the PREVIOUS generation
       map = gen.offsetMap;
       nodeMap = gen.nodeMap; // replace, not merge -- the old generation's map is now unreachable
       lastTouched = gen.touched;
       lastRemoved = gen.removed;
-      // See the identical comment on the onInput path below: drains records our
-      // own reconcile call just produced so the MutationObserver callback never
-      // sees (and never counts) them as escapes.
+      // Drains records our own reconcile call just produced so the
+      // MutationObserver callback never sees (and never counts) them as escapes.
       observer.takeRecords();
+    };
+
+    const syncDom = (): void => {
+      reconcileHost();
+      // Cross-binding refresh (Task 6): a commit on THIS host may have changed
+      // the outer doc in a way OTHER live hosts must reflect (a cell edit changes
+      // the outer doc's island slot; the root shell + sibling cells re-sync).
+      // Runs AFTER this host's own reconcile so the editing host is already
+      // current, and BEFORE notify so subscribers observe a fully-synced view.
+      ctx.onCommitted?.();
       // Every doc-changing path (onInput edit, doMark, doUndo, doRedo) runs
       // syncDom exactly once per edit -- this is the single choke point where
       // subscribers (a toolbar's refresh signal) get notified, always AFTER
@@ -1189,6 +1264,10 @@ export const mount = (
     };
 
     const onKeyDown = (e: KeyboardEvent): void => {
+      // ROUTING: a keydown while the caret is in another binding's host bubbles
+      // to rootEl too (structural Tab/Backspace/Delete, Cmd+Z, Cmd+B/I/K). Bail
+      // unless the selection is ours -- the owning binding handles it.
+      if (isForeign(selAnchor())) return;
       const key = e.key.toLowerCase();
       if (key === "tab" && !e.metaKey && !e.ctrlKey && !e.altKey) {
         // Only a PLAIN Tab/Shift+Tab is captured here -- Ctrl/Cmd/Alt+Tab are
@@ -1307,6 +1386,13 @@ export const mount = (
     };
 
     const onInput = (e: InputEvent): void => {
+      // ROUTING (carry-in 3): a beforeinput fired at a cell host bubbles to
+      // rootEl, so the root binding's listener also fires. Bail unless the
+      // selection is inside THIS binding's host -- the owning binding acts (and
+      // preventDefault()s) alone. Bailing here does NOT preventDefault: the
+      // owning binding already did (or will), and a foreign event is not this
+      // binding's edit to control or count.
+      if (isForeign(selAnchor())) return;
       if (e.inputType === "historyUndo" || e.inputType === "historyRedo") {
         // Routed straight to History -- NEVER through the range reader/valve
         // below (pin 4): an undo/redo has no model span of its own to compute,
@@ -1577,6 +1663,12 @@ export const mount = (
     document.addEventListener("selectionchange", onSelectionChange);
 
     return {
+      host: hostEl,
+      // Reconcile-only re-sync of THIS host against the current outer doc, with
+      // no cross-binding/notify side effects -- the primitive the mount-level
+      // cell-layer refresh and a sibling's onCommitted call to keep every live
+      // host consistent after any commit (see reconcileHost's doc comment).
+      update: reconcileHost,
       touched: (): number => lastTouched,
       removed: (): number => lastRemoved,
       undo: doUndo,
@@ -1595,28 +1687,141 @@ export const mount = (
     };
   };
 
+  // The ONE authoritative doc+history mutation seam, shared by EVERY binding's
+  // commit (the root's directly; a cell's after path-prefixing). Applies the
+  // transaction to the outer doc and records it in the shared history -- exactly
+  // what the root's inline commit did before, now factored out so a cell edit
+  // travels the identical apply+history path (unified undo/attribution/
+  // convergence). ONE doc, ONE history, ONE allocator: cell bindings own none.
+  const applyTxn = (txn: Transaction): void => {
+    const before = doc; // History.commit wants the doc the transaction was applied to
+    doc = apply(doc, txn);
+    history = commit(history, txn, before);
+  };
+  // Whole-editor undo/redo of the shared history, shared verbatim by root + cell
+  // bindings (undo/redo is session-wide, never per-host). Returns false (exact
+  // no-op) when nothing is left to undo/redo -- undo()/redo() hand back the SAME
+  // history ref.
+  const applyHistoryShared = (kind: "undo" | "redo"): boolean => {
+    const before = history;
+    const result = kind === "undo" ? undo(history, doc, alloc) : redo(history, doc, alloc);
+    if (result.history === before) return false;
+    doc = result.doc;
+    history = result.history;
+    return true;
+  };
+
+  // Live cell bindings, keyed by their `<td>` host's `data-z-cell` value
+  // (render.ts's `islandZid|rowZid|colZid`). Mount-owned; each entry is a SECOND
+  // createBinding instance whose doc-view is one table cell's slot doc and whose
+  // commit path-prefixes onto the outer doc.
+  type CellEntry = { binding: ReturnType<typeof createBinding> };
+  const cellBindings = new Map<string, CellEntry>();
+
   // The ROOT binding: pathPrefix [], doc-view = the outer doc, project via the
-  // session projector against the current decorations, and commit/applyHistory
-  // mutating the outer doc + history exactly as the inline loop did before this
-  // extraction. This is the ONLY binding this task constructs.
+  // session projector against the current decorations, commit/applyHistory via
+  // the shared seams above. onCommitted refreshes the cell layer so a ROOT edit
+  // (or undo/redo) keeps every cell binding in sync with the new outer doc.
   const rootBinding = createBinding(rootEl, {
     getDoc: () => doc,
     project: (d) => p.project(d, currentDecorations()),
     pathPrefix: [],
-    commit: (txn) => {
-      const before = doc; // History.commit wants the doc the transaction was applied to
-      doc = apply(doc, txn);
-      history = commit(history, txn, before);
-    },
-    applyHistory: (kind) => {
-      const before = history;
-      const result = kind === "undo" ? undo(history, doc, alloc) : redo(history, doc, alloc);
-      if (result.history === before) return false; // nothing to undo/redo -- undo()/redo() hand back the SAME history ref
-      doc = result.doc;
-      history = result.history;
-      return true;
-    },
+    commit: applyTxn,
+    applyHistory: applyHistoryShared,
+    onCommitted: () => refreshCellLayer(),
   });
+
+  // `data-z-cell` (render.ts) is `islandZid|rowZid|colZid`; the slot path is
+  // [{islandId, slotId}] where slotId is `rowZid|colZid` (cellKey's format). Both
+  // zids are `agent:counter` -- parse the agent as everything before the LAST
+  // colon so an agent containing a colon still round-trips. null on a malformed
+  // key (defensive: render.ts always emits the canonical shape).
+  const parseZid = (s: string): PositionId | null => {
+    const i = s.lastIndexOf(":");
+    if (i <= 0 || i === s.length - 1) return null;
+    const counter = Number(s.slice(i + 1));
+    if (!Number.isFinite(counter)) return null;
+    return { agent: s.slice(0, i), counter };
+  };
+  const parseCellKey = (key: string): { islandId: PositionId; slotId: SlotId } | null => {
+    const parts = key.split("|");
+    if (parts.length !== 3) return null;
+    const islandId = parseZid(parts[0]!);
+    if (islandId === null) return null;
+    return { islandId, slotId: `${parts[1]}|${parts[2]}` as SlotId };
+  };
+
+  // Constructs a cell binding on the `<td>` host `td`, addressing the outer doc's
+  // cell slot at [{islandId, slotId}]. The path-prefixing lives in THIS commit
+  // CLOSURE (carry-in 1): each op the binding built in the SLOT doc's own offset
+  // space gets its `path` prefixed here before the shared apply+history runs, so
+  // the op lands in the outer doc's cell slot. getDoc reads the CURRENT slot doc
+  // (docAtPath over the live outer doc) every call; project uses the PURE
+  // `project` (its OWN projection, never the root's session projector, so no
+  // lineage-cache collision); applyHistory delegates to the whole-editor shared
+  // history; onCommitted re-syncs the root shell + all cells.
+  const makeCellBinding = (td: HTMLElement, islandId: PositionId, slotId: SlotId): CellEntry => {
+    const prefix: Path = [{ islandId, slotId }];
+    const binding = createBinding(td, {
+      getDoc: () => docAtPath(doc, prefix),
+      project: (d) => project(d),
+      pathPrefix: prefix,
+      commit: (txn) => {
+        const prefixed: Transaction = {
+          meta: txn.meta,
+          ops: txn.ops.map((op): Op => ({ ...op, path: [...prefix, ...(op.path ?? [])] })),
+        };
+        applyTxn(prefixed);
+      },
+      applyHistory: applyHistoryShared,
+      onCommitted: () => {
+        rootBinding.update(); // re-sync the root shell (reuses the table verbatim)
+        refreshCellLayer();
+      },
+    });
+    return { binding };
+  };
+
+  // Cell-binding lifecycle: after any outer-doc change, ensure exactly one cell
+  // binding per LIVE cell `<td>` host. render.ts only emits a `<td>` (with
+  // data-z-cell) for a live row x live col, so the rendered hosts under rootEl
+  // ARE the live cells -- CREATE a binding on a host's first appearance, and
+  // DESTROY one whose host has left the tree (a removed row/col, or the table
+  // itself). For a plain (table-less) doc there are no such hosts, so this is a
+  // no-op and the flat path is untouched.
+  const ensureCells = (): void => {
+    const wanted = new Set<string>();
+    for (const el of rootEl.querySelectorAll<HTMLElement>("[data-z-cell]")) {
+      const key = el.getAttribute("data-z-cell")!;
+      wanted.add(key);
+      if (!cellBindings.has(key)) {
+        const parsed = parseCellKey(key);
+        if (parsed !== null) cellBindings.set(key, makeCellBinding(el, parsed.islandId, parsed.slotId));
+      }
+    }
+    for (const [key, entry] of [...cellBindings]) {
+      if (!wanted.has(key) || !rootEl.contains(entry.binding.host)) {
+        entry.binding.destroy();
+        cellBindings.delete(key);
+      }
+    }
+  };
+
+  // Reconcile the whole cell layer against the current outer doc: reconcile the
+  // create/destroy set, then UPDATE (reconcile-only) every live cell so each
+  // cell's `<td>` interior reflects the current slot doc. Called from a binding's
+  // onCommitted after ANY commit.
+  const refreshCellLayer = (): void => {
+    ensureCells();
+    for (const entry of cellBindings.values()) entry.binding.update();
+  };
+
+  // Initial cell bindings for the table(s) the root binding just rendered.
+  // BEFORE observer.observe so the cell bindings' first reconcile (which merely
+  // reconciles the interior render.ts already built into each `<td>`) is not
+  // observed and miscounted as an escape -- exactly why the root binding is
+  // constructed before observe as well.
+  ensureCells();
 
   observer.observe(rootEl, { childList: true, subtree: true, characterData: true, attributes: true });
 
@@ -1637,8 +1842,14 @@ export const mount = (
     activeMarks: () => rootBinding.activeMarks(),
     subscribe: (listener) => subscribe(listener),
     debugResolveDomPoint: (node, offset) => rootBinding.debugResolveDomPoint(node, offset),
+    debugCell: (key) => {
+      const entry = cellBindings.get(key);
+      return entry ? { touched: entry.binding.touched, removed: entry.binding.removed, host: entry.binding.host } : undefined;
+    },
     destroy: () => {
       observer.disconnect();
+      for (const entry of cellBindings.values()) entry.binding.destroy();
+      cellBindings.clear();
       rootBinding.destroy();
       listeners.clear();
     },
