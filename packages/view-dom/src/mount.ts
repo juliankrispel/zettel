@@ -749,6 +749,24 @@ export const mount = (
     return best;
   };
 
+  // The next block after the caret: the live marker with the SMALLEST offset
+  // >= caretOff (via offsetOf, skipping tombstones), read through infoForMarker
+  // (EFFECTIVE type/parent). At the END of a block this is the marker that
+  // follows its content (off === caretOff); mid-text it's farther (off >
+  // caretOff); at doc end it's null. Used by forward Delete to find the block
+  // to pull up.
+  const nextMarkerAt = (caretOff: number): { markerId: PositionId; off: number; type: string; parent: PositionId | "root" } | null => {
+    let bestId: PositionId | null = null;
+    let bestOff = Infinity;
+    for (const rr of doc.store.runs()) {
+      if (rr.kind !== "marker" || rr.deleted === true) continue;
+      const off = offsetOf(doc, rr.id);
+      if (off === null || off < caretOff) continue;
+      if (off < bestOff) { bestOff = off; bestId = rr.id; }
+    }
+    return bestId === null ? null : infoForMarker(bestId);
+  };
+
   // When a list-item leaves its list `L`: relocate the SAME-list siblings
   // AFTER it into a NEW root `list` marker inserted just before the first of
   // them, so document order = render order (buildForestFromCorrectedParents
@@ -1002,6 +1020,30 @@ export const mount = (
     redoStack = []; resetBurst();
   };
 
+  // Forward Delete at the END of list-item `x`: pull the next block `y` up into
+  // `x` by reparenting `y`'s children onto `x` (always the host -- after `y`'s
+  // marker is deleted, `y`'s text's nearest preceding marker is `x`, since
+  // nothing lies between `x`'s text and `y`) and deleting `y`'s marker. `x` is
+  // a list-item -> contains list+paragraph, so reparenting is always valid (no
+  // host-type gate). The caret is UNCHANGED (caretShift 0): `y`'s marker sits
+  // at r.lo, AFTER the caret, so deleting it doesn't move the caret -- it stays
+  // at the join. One tx, one undo unit; mirrors mergeWithChildren's tail.
+  const mergeForward = (x: { markerId: PositionId }, y: { markerId: PositionId; off: number }, r: { lo: number; hi: number }): void => {
+    const group = `group-${groupSeq++}`;
+    const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+    const before = doc;
+    const kids = childBlocksOf(y.markerId);
+    const ops: Op[] = kids.map((k) => indent(doc, k, x.markerId, alloc.alloc(1)[0]!));
+    ops.push(spliceAt(doc, y.off, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
+    const txn = tx(meta, ...ops);
+    doc = apply(doc, txn); history = commit(history, txn, before); syncDom();
+    const after = { lo: r.lo, hi: r.lo };
+    writeSelection(after);
+    undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: after });
+    if (undoStack.length > history.maxDepth) undoStack.shift();
+    redoStack = []; resetBurst();
+  };
+
   const activeMarks = (): { bold?: boolean; italic?: boolean; link?: string; blockType?: string } => {
     const out: { bold?: boolean; italic?: boolean; link?: string; blockType?: string } = {};
     const r = resolveRange();
@@ -1105,6 +1147,36 @@ export const mount = (
         return;
       }
       mergeIntoPrevious(bi, r); // flat item: unchanged (delete own marker)
+      return;
+    }
+    if (key === "delete" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      // Structural forward Delete at a list-item's content END: pull the next
+      // block up into it (the merge mirror of Backspace). Fires ONLY for a
+      // COLLAPSED caret at the END of a list-item whose next marker is a CONTENT
+      // block. Cases that are NOT this gesture (mid-item, a range, a non-list
+      // block, doc end) fall through WITHOUT preventDefault so onInput handles an
+      // ordinary forward delete. Ctrl/Cmd/Alt+Delete (word/line) is not captured.
+      const r = resolveRange();
+      if (r === null || r.lo !== r.hi) return; // range -> normal delete path
+      const x = blockInfo(r.lo);
+      if (x === null || x.type !== "list-item") return; // non-list -> unchanged
+      const y = nextMarkerAt(r.lo);
+      if (y === null || y.off !== r.lo) return; // caret not at end (text after it) or doc end -> ordinary forward delete
+      if (y.type === "list") {
+        // DEFERRED: the next visible line is behind a container (a nested
+        // own-child or an adjacent sibling list). Pulling it up strands text /
+        // needs a two-marker delete. A CONTROLLED no-op -- NOT a fall-through:
+        // onInput's generic delete would target the container marker and strand
+        // the sub-list. preventDefault + markHandled suppress both native and
+        // the residual beforeinput.
+        e.preventDefault();
+        markHandled();
+        bailed++;
+        return;
+      }
+      e.preventDefault();
+      markHandled(); // defensive: suppress a residual native deleteContentForward beforeinput (the Ctrl+K precedent)
+      mergeForward(x, y, r);
       return;
     }
     const mod = e.metaKey || e.ctrlKey;
