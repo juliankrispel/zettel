@@ -49,16 +49,22 @@ app-level, explicitly out of the ADR. **Probe 2** (mentions), **`@zettel/react`*
 
 ## Architecture
 
-### A. `resolveBlock(doc, handle): { position, exact }` (`@zettel/model`)
+### A. `resolveBlock(doc, handle): { position, exact } | null` (`@zettel/model`)
 ```
 const at = offsetOf(doc, handle);
-if (at === null) return { position: positionCount(doc), exact: false }; // foreign id (never in this doc)
+if (at === null) return null;                                 // foreign id: this name was NEVER in this doc
 return { position: at, exact: !isDeleted(doc, handle) };
 ```
-`exact: true` — the block still exists; `position` is its live marker offset. `exact: false` — the block's
-marker is tombstoned (merged/deleted); `position` is the collapse point (its former offset), which after a
-merge falls inside the surviving/merged block — the neighborhood the brief names. Sits beside `resolveAnchor`
-(ADR 013); block-level, not between-character.
+Three distinct outcomes, deliberately kept apart (the deferred dead-link UX needs exactly this distinction):
+- **`{ exact: true }`** — the block still exists; `position` is its live marker offset.
+- **`{ exact: false }`** — the block WAS here and died (its marker is tombstoned by a merge/delete); `position`
+  is the collapse point (its former offset), which after a merge falls inside the surviving/merged block — the
+  neighborhood the brief names.
+- **`null`** — the id was **never in this document** (a foreign/unknown handle) — no throw, no crash. This is
+  categorically different from a dead-but-known block, and callers (and dead-link UX) must be able to tell
+  "gone" from "not mine".
+
+Sits beside `resolveAnchor` (ADR 013); block-level, not between-character.
 
 ### B. `serializePositionId` / `parsePositionId` (`@zettel/model`) — the mini-ADR format
 **Format:** `` `${counter}.${base64urlUnpadded(utf8(agent))}` ``. **Canonical, mandated** so that **token
@@ -75,13 +81,19 @@ string-equality ≡ id equality** (tokens are map keys — backlink indexes, anc
   and `serialize(parse(t)) ≡ t` for every canonical token (parse throws on non-canonical).
 - The **ADR** documents this, records that the base64url-of-JSON alternative was **rejected** (JSON-stringify
   canonicalization isn't guaranteed cross-language, breaking token≡id), states the digit-start version-dispatch
-  reservation, and notes in one sentence that URL *context* (fragment conventions like `#b:<token>`) is
-  app-level and out of scope — the token is the bare id.
+  reservation, notes in one sentence that URL *context* (fragment conventions like `#b:<token>`) is app-level
+  and out of scope — the token is the bare id — and carries two `resolveBlock`-contract margins: **`null` means
+  the id was never in this doc; `{exact:false}` means it was here and died** (the distinction dead-link UX
+  needs), and **a handle names the marker, not the prose** (the split-at-start characterization).
 
 ### C. `@zettel/editor` userland surface
-- `editor.blockHandleAt(offset: number): string` = `serializePositionId(blockAt(editor.doc, offset))` — the
-  URL-safe handle for the block whose content covers `offset` (`blockAt` = nearest preceding marker).
-- `editor.resolveBlockHandle(token: string): { position, exact }` =
+- `editor.blockHandleAt(offset: number): string | null` — `const m = blockAt(editor.doc, offset); return m ===
+  null ? null : serializePositionId(m)`. The URL-safe handle for the block whose content covers `offset`
+  (`blockAt` = nearest preceding marker). Returns **`null` for the implicit head block** — an offset with NO
+  preceding marker (text in an unmarked head region) is **unlinkable** (there is no marker to name). Documented
+  and tested, regardless of whether the façade currently seeds a leading paragraph marker (defensive by
+  contract, not by the seed's happenstance).
+- `editor.resolveBlockHandle(token: string): { position, exact } | null` =
   `resolveBlock(editor.doc, parsePositionId(token))`.
 - Both require mount (the `need()` guard, like the other commands). Thin one-liners; no new engine state.
 
@@ -100,8 +112,14 @@ web base64. No model/projection behavior change; convergence/undo untouched.
   `handle = P2`:
   - **text edit** in P1 → `resolveBlock` `{exact: true}`, position shifted by the insert width; id unchanged.
   - **`turnInto(P2, "heading")`** → `{exact: true}`, position unchanged, id unchanged.
-  - **split** P1 (Enter mid-"one") → the ORIGINAL P1 marker stays with the first half; a handle to P1 resolves
-    to the first half `{exact: true}`; the second half is a NEW marker (different id).
+  - **split** P1 (Enter mid-"one", e.g. "on|e") → the ORIGINAL P1 marker stays with the first half; a handle
+    to P1 resolves to the first half `{exact: true}`; the second half is a NEW marker (different id).
+  - **split-at-start** P1 (Enter at the CONTENT START of "one") → characterization: the split moves ALL the
+    prose under the NEW marker, leaving P1's marker heading an EMPTY block. A handle to P1 resolves
+    `{exact: true}` to that now-empty block — the handle names the MARKER, not the prose (which moved). Pin the
+    observed behavior; the ADR margin notes "a handle names the marker, not the prose", and this implies an
+    app-level healing option (detect an empty-block handle, re-point to the moved prose) for the dead-link
+    conversation later.
   - **merge** (P2's marker spliced out, e.g. Backspace/Delete) → handle to P2 → `{exact: false}`, position =
     the collapse point inside the merged "onetwo" block (a valid in-doc offset, not null).
   - **delete** P2 (marker tombstoned) → `{exact: false}`.
@@ -109,11 +127,15 @@ web base64. No model/projection behavior change; convergence/undo untouched.
     place; the copy has a DIFFERENT id/token.
   - **concurrent** (a remote agent's edits rebased in) → the local handle's resolve is unchanged (agent-scoped
     ids; nothing the remote did touches P2's id).
-- **`resolveBlock` foreign id:** a `PositionId` never in the doc → `{exact: false}` (defensive, no throw/crash).
+- **`resolveBlock` foreign id:** a `PositionId` never in the doc → **`null`** (no throw/crash) — distinct from
+  a dead-but-known block's `{exact: false}`.
+- **`blockHandleAt` head block:** an offset with no preceding marker (an implicit/unmarked head block) →
+  **`null`** (unlinkable), tested explicitly (construct a doc whose first content has no leading marker).
 - **Userland probe (`@zettel/editor`, ~20 lines):** `createEditor()` → mount → type two blocks →
-  `const h = editor.blockHandleAt(<offset in block 2>)` → edit block 1 (type) → `editor.resolveBlockHandle(h)`
-  still `{exact: true}` and points into block 2 → merge block 2 away → `resolveBlockHandle(h)` `{exact: false}`
-  in the neighborhood. The handle is a plain string that survived real edits.
+  `const h = editor.blockHandleAt(<offset in block 2>)` (a non-null string) → edit block 1 (type) →
+  `editor.resolveBlockHandle(h)` still `{exact: true}` and points into block 2 → merge block 2 away →
+  `resolveBlockHandle(h)` `{exact: false}` in the neighborhood. The handle is a plain string that survived real
+  edits.
 
 ## Success criteria / verdict
 A marker `PositionId` is a permanent block handle: `resolveBlock` returns `{position, exact}` (ADR-013's
