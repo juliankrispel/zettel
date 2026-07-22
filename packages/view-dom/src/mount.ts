@@ -751,6 +751,25 @@ export const mount = (
     return { ops, caretShift };
   };
 
+  // True iff list `listId` has a live list-item child whose marker sits BEFORE
+  // `beforeOff` in document order -- i.e. the item at `beforeOff` is NOT the
+  // first item in its list. Effective type/parent (infoForMarker, mark ??
+  // field), skipping tombstones -- the same discipline as unlistSplitOps'
+  // pre-items scan. Drives Backspace's outdent-vs-merge decision: NO preceding
+  // sibling -> first item -> outdent; else -> merge. NOTE: not "is the block
+  // immediately before me my sibling" -- a cousin's deep child can sit
+  // immediately before me in document order while I am still the first item in
+  // MY list.
+  const hasPrecedingSibling = (listId: PositionId, beforeOff: number): boolean => {
+    for (const rr of doc.store.runs()) {
+      if (rr.kind !== "marker" || rr.deleted === true) continue;
+      const info = infoForMarker(rr.id);
+      if (info === null || info.type !== "list-item" || info.parent === "root" || !pidEquals(info.parent, listId)) continue;
+      if (info.off < beforeOff) return true;
+    }
+    return false;
+  };
+
   const toggleList = (): void => {
     const r = resolveRange();
     if (r === null) return;
@@ -901,6 +920,27 @@ export const mount = (
     redoStack = []; resetBurst();
   };
 
+  // Backspace at the content-start of a LATER list-item: merge it into the
+  // block visually above by deleting its OWN marker (a 1-wide splice). The
+  // item's text runs stay in the sequence; their nearest preceding marker
+  // becomes the previous block -> the merge. Caret lands at the join
+  // (bi.off = r.lo - 1, the previous block's content end). One undo unit;
+  // mirrors outdentItem's commit/caret/undoStack/resetBurst tail. Only called
+  // when the item HAS a preceding same-list sibling AND owns no child sub-list
+  // (a child-owning merge would orphan the sub-list -> deferred, see onKeyDown).
+  const mergeIntoPrevious = (bi: { markerId: PositionId; off: number }, r: { lo: number; hi: number }): void => {
+    const group = `group-${groupSeq++}`;
+    const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+    const before = doc;
+    const txn = tx(meta, spliceAt(doc, bi.off, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
+    doc = apply(doc, txn); history = commit(history, txn, before); syncDom();
+    const after = { lo: r.lo - 1, hi: r.lo - 1 };
+    writeSelection(after);
+    undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: after });
+    if (undoStack.length > history.maxDepth) undoStack.shift();
+    redoStack = []; resetBurst();
+  };
+
   const activeMarks = (): { bold?: boolean; italic?: boolean; link?: string; blockType?: string } => {
     const out: { bold?: boolean; italic?: boolean; link?: string; blockType?: string } = {};
     const r = resolveRange();
@@ -970,6 +1010,34 @@ export const mount = (
       e.preventDefault(); // ALWAYS -- a bare Tab in a contenteditable would move focus out of the editor
       if (e.shiftKey) outdentItem();
       else indentItem();
+      return;
+    }
+    if (key === "backspace" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      // Structural Backspace at a list-item's content start. The FIRST item
+      // outdents (identical to Shift+Tab); a LATER item merges into the block
+      // above (delete its own marker). Fires ONLY for a COLLAPSED caret at
+      // content-start of a list-item -- every other Backspace (mid-item, a
+      // range, a non-list block) returns WITHOUT preventDefault so onInput's
+      // delete path (or the browser) handles it. Ctrl/Cmd/Alt+Backspace
+      // (word/line delete) is likewise not captured.
+      const r = resolveRange();
+      if (r === null || r.lo !== r.hi) return; // a real range -> normal delete path
+      const bi = blockInfo(r.lo);
+      if (bi === null || bi.type !== "list-item") return; // non-list -> unchanged
+      if (r.lo !== bi.off + 1) return; // not at content-start -> ordinary char delete
+      // This IS a structural Backspace.
+      e.preventDefault();
+      markHandled(); // defensive: suppress a residual native deleteContentBackward beforeinput (the Ctrl+K precedent)
+      const L = bi.parent as PositionId; // a list-item's parent is always a real list marker, never "root"
+      if (!hasPrecedingSibling(L, bi.off)) {
+        outdentItem(); // first item in its list -> lift one level (== Shift+Tab)
+        return;
+      }
+      if (subListChildOf(bi.markerId) !== null) {
+        bailed++; // deferred: merging an item that owns a child sub-list would de-nest the grandchild (orphan->root) -- controlled no-op
+        return;
+      }
+      mergeIntoPrevious(bi, r);
       return;
     }
     const mod = e.metaKey || e.ctrlKey;
