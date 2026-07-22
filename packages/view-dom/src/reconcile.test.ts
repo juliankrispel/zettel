@@ -2,7 +2,7 @@
 import { expect, test, vi } from "vitest";
 import {
   doc, marker, text, pid, applyOp, addMark, removeMark,
-  sumTree, spliceAt, createAllocator, offsetOf, type Doc,
+  sumTree, spliceAt, createAllocator, offsetOf, tableIsland, cellKey, type Doc,
 } from "@zettel/model";
 import { project, projector } from "@zettel/projection";
 import { render } from "./render.js";
@@ -31,7 +31,7 @@ test("reconciling marked inline content: adding a mark to an unmarked run does n
   expect(root.children[0]!).toBe(p);
   // No duplication: exactly two top-level inline nodes, <em> and <strong>.
   expect(p.childNodes).toHaveLength(2);
-  const [n0, n1] = Array.from(p.childNodes) as [HTMLElement, HTMLElement];
+  const [n0, n1] = Array.from(p.childNodes) as [HTMLTableCellElement, HTMLTableCellElement];
   expect(n0.tagName).toBe("EM");
   expect(n0.textContent).toBe("a");
   expect(n1.tagName).toBe("STRONG");
@@ -603,4 +603,54 @@ test("reference-skipped CONTAINER re-records its children into the fresh OffsetM
   const midB1Offset = itemB1Start + 3; // a few chars into item B1's own text
   const point = offsetToDomPoint(doc2, map, midB1Offset);
   expect(itemB1El.contains(point.node)).toBe(true);
+});
+
+test("reconcile keeps a table island's <table> shell and <td> cell hosts reference-stable (interior untouched) across an edit to a DIFFERENT, outer paragraph", () => {
+  const T = pid("t", 0), R = pid("r", 0), C0 = pid("c", 0), C1 = pid("c", 1);
+  const tableCells = {
+    [cellKey(R, C0)]: doc(marker(pid("p0", 0), "paragraph"), text(pid("p0", 1), "A")),
+    [cellKey(R, C1)]: doc(marker(pid("p1", 0), "paragraph"), text(pid("p1", 1), "B")),
+  };
+  const d1 = doc(
+    marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"), // the outer paragraph (will be edited)
+    marker(pid("base", 10), "paragraph"), tableIsland(T, [R], [C0, C1], tableCells), // the table (untouched)
+  );
+  const { root } = render(d1, project(d1));
+  expect(root.children).toHaveLength(2);
+
+  const table = root.querySelector("table")!;
+  expect(table).not.toBeNull();
+  const [td0, td1] = Array.from(table.querySelectorAll("td")) as [HTMLTableCellElement, HTMLTableCellElement];
+  expect(td0.textContent).toBe("A");
+  expect(td1.textContent).toBe("B");
+  const td0Para = td0.querySelector("p")!; // the cell's OWN interior element (rendered by renderBlock)
+  const td1Para = td1.querySelector("p")!;
+
+  // Edit ONLY the outer paragraph's text: "hi" -> "hiya". The table (and its cells' content)
+  // is byte-for-byte the same run in d2 as in d1.
+  const d2 = doc(
+    marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hiya"),
+    marker(pid("base", 10), "paragraph"), tableIsland(T, [R], [C0, C1], tableCells),
+  );
+  reconcile(root, project(d2));
+
+  // The outer paragraph's own edit actually landed.
+  expect(root.children[0]!.textContent).toBe("hiya");
+
+  // The table shell + its cell hosts are the SAME element instances as before the reconcile --
+  // never torn down and rebuilt just because a SIBLING block's content changed.
+  const tableAfter = root.querySelector("table")!;
+  expect(tableAfter).toBe(table);
+  expect(tableAfter.getAttribute("contenteditable")).toBe("false");
+  const [td0After, td1After] = Array.from(tableAfter.querySelectorAll("td")) as [HTMLTableCellElement, HTMLTableCellElement];
+  expect(td0After).toBe(td0);
+  expect(td1After).toBe(td1);
+  expect(td0After.getAttribute("contenteditable")).toBe("true");
+
+  // The cells' INTERIOR was never touched (not even re-rendered in place): same child element
+  // instances, same content, proving reconcile never descended into a cell host.
+  expect(td0After.querySelector("p")).toBe(td0Para);
+  expect(td1After.querySelector("p")).toBe(td1Para);
+  expect(td0After.textContent).toBe("A");
+  expect(td1After.textContent).toBe("B");
 });

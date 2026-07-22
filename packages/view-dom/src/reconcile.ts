@@ -26,16 +26,29 @@ const collectInlineTextNodes = (node: Node, out: Text[]): void => {
   else for (const child of Array.from(node.childNodes)) collectInlineTextNodes(child, out);
 };
 
-const partitionChildren = (el: HTMLElement): { blockChildren: Map<string, HTMLElement>; textNodes: Text[]; br: HTMLBRElement | undefined; staleInlineNodes: ChildNode[] } => {
+const partitionChildren = (el: HTMLElement): { blockChildren: Map<string, HTMLElement>; textNodes: Text[]; br: HTMLBRElement | undefined; staleInlineNodes: ChildNode[]; islands: Map<string, HTMLElement> } => {
   const blockChildren = new Map<string, HTMLElement>();
   const textNodes: Text[] = [];
   const staleInlineNodes: ChildNode[] = [];
+  const islands = new Map<string, HTMLElement>();
   let br: HTMLBRElement | undefined;
   for (const node of Array.from(el.childNodes)) {
     if (node.nodeType === Node.ELEMENT_NODE) {
       const key = (node as Element).getAttribute("data-z");
       if (key !== null) {
         blockChildren.set(key, node as HTMLElement);
+        continue;
+      }
+      const islandKey = (node as Element).getAttribute("data-z-island");
+      if (islandKey !== null) {
+        // A table-island shell (render.ts's captureInline table branch): reference-stable
+        // across outer edits, keyed separately from block children/text so it's neither
+        // swept into staleInlineNodes (which would detach + never re-attach it, since
+        // captureInline's table branch only reuses via `existing.islands`, not `existingTexts`)
+        // nor walked by collectInlineTextNodes (which would otherwise harvest the cell
+        // interior's text nodes as if they were this block's OWN inline content). Its interior
+        // (cell hosts + their content) is NEVER reconciled here -- Task 6's binding owns it.
+        islands.set(islandKey, node as HTMLElement);
         continue;
       }
       if ((node as Element).tagName === "BR") {
@@ -56,7 +69,7 @@ const partitionChildren = (el: HTMLElement): { blockChildren: Map<string, HTMLEl
       staleInlineNodes.push(node);
     }
   }
-  return { blockChildren, textNodes, br, staleInlineNodes };
+  return { blockChildren, textNodes, br, staleInlineNodes, islands };
 };
 
 // Patches `el` in place so its inline text/placeholder content and caret filler match `b`,
@@ -78,7 +91,7 @@ const reconcileBlockInto = (
   nodeMap: NodeMap,
   counters: { touched: number; removed: number },
 ): void => {
-  const { blockChildren: ownBlockChildren, textNodes, br, staleInlineNodes } = partitionChildren(el);
+  const { blockChildren: ownBlockChildren, textNodes, br, staleInlineNodes, islands } = partitionChildren(el);
   const blockChildren = existingBlockChildren ?? ownBlockChildren;
 
   // Remove the block's OLD inline nodes (bare text, mark wrappers, and the <br> filler) —
@@ -105,7 +118,7 @@ const reconcileBlockInto = (
   // blocks — see renderBlock and the cursor comment in reconcileChildren below).
   // `firstBlockChildEl`, captured before the call, is where they actually belong.
   const firstBlockChildEl = Array.from(ownBlockChildren.values())[0];
-  const inlines = captureInline(el, b, { texts: textNodes, br });
+  const inlines = captureInline(el, b, { texts: textNodes, br, islands });
   if (firstBlockChildEl) {
     // Move every non-block-child node captureInline just appended back in front of the block
     // children, preserving their relative order — `insertBefore(node, firstBlockChildEl)` for
