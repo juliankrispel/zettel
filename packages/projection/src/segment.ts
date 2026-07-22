@@ -25,6 +25,11 @@ export const key = (p: PositionId): string => `${p.agent}:${p.counter}`;
 // range [from, to). Purely additive: never overrides a real mark attr.
 export type Decoration = { readonly from: number; readonly to: number; readonly className: string };
 
+// showDeleted (a read-only track-changes READING): when true, `segment`/`project` emit
+// deleted TEXT runs as {deleted:true, deletedBy} TextNodes at their document position,
+// WITHOUT advancing the live offset. Absent / false ⇒ byte-identical to the live projection.
+export interface ProjectOpts { readonly showDeleted?: boolean }
+
 // Sweep decorations into a per-offset canonical class lookup: for an offset, the class is
 // ALL covering decorations' classNames split on whitespace, collected into a Set, sorted,
 // and joined by a single space -- so equal coverage produces an equal string, which is what
@@ -46,12 +51,25 @@ export const buildClassAt = (decorations: readonly Decoration[]): ((offset: numb
 
 // 1. Walk the run list once, skipping tombstones, emitting one SegItem per marker /
 // inline-object / island, and one SegItem per character for text runs (pre-merge).
-export const segment = (doc: Doc, decorations: readonly Decoration[] = []): Segmentation => {
+export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?: ProjectOpts): Segmentation => {
   const items: SegItem[] = [];
   const classAt = buildClassAt(decorations);
   let offset = 0;
   for (const r of doc.store.runs()) {
-    if (r.deleted) continue; // tombstone: invisible to projection, contributes no live offset
+    if (r.deleted === true) {
+      // showDeleted READING: surface a deleted TEXT run at its document position,
+      // one node per char (assembleForest's mergeInline coalesces adjacent equal
+      // ones), carrying ONLY {deleted, deletedBy}. deletedBy is the run's livenessId
+      // agent (the deleter, ADR 006) — never a live-space mark fold, since a
+      // tombstone has no live offset (its marks are a named deferral). Deleted
+      // markers/islands/inline-objects stay fully skipped (v1 = text).
+      if (opts?.showDeleted === true && r.kind === "text") {
+        for (const ch of r.text) {
+          items.push({ kind: "inline", node: { kind: "text", text: ch, attrs: { deleted: true, deletedBy: r.livenessId?.agent } } });
+        }
+      }
+      continue; // a tombstone advances NO live offset (offset only counts live positions)
+    }
     if (r.kind === "marker") {
       const attrs = attributesAt(doc, offset);
       const blockType = typeof attrs["blockType"] === "string" ? (attrs["blockType"] as string) : r.markerType;

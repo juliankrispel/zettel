@@ -66,6 +66,15 @@ const classOf = (attrs: Attrs): string | undefined => {
   return typeof c === "string" && c.length > 0 ? c : undefined;
 };
 
+// A deleted TextNode's deleter agent → a CSS-class slug for `del-author-<slug>`
+// (the showDeleted reading colours struck text by its deleter). Non-string / empty
+// ⇒ undefined ⇒ a bare <del> with no colour class.
+const slugOf = (deletedBy: unknown): string | undefined => {
+  if (typeof deletedBy !== "string" || deletedBy.length === 0) return undefined;
+  const s = deletedBy.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return s.length > 0 ? s : undefined;
+};
+
 // Builds the inline (text/placeholder) DOM nodes for `b.inline` into `el`, along with the
 // caret-filler <br> when the block is a childless leaf with no own text. Returns the
 // (node,len) capture read into the block's OffsetMap entry. Shared by render.ts's create path
@@ -119,7 +128,19 @@ export const captureInline = (
     // Wrap by boolean marks (bold->strong, italic->em, canonically nested); bare
     // text/span node when unmarked. Re-wrapped fresh every time — the wrapper is cheap; the
     // TEXT node identity (recorded below) is what selection needs preserved across reconcile.
-    const inner = inl.kind === "text" ? wrapMarks(core, inl.attrs) : node;
+    let inner = inl.kind === "text" ? wrapMarks(core, inl.attrs) : node;
+    // showDeleted reading: a tombstoned text node is struck through. <del> is the
+    // semantic strike; `del-author-<slug>` colours it by its deleter. Deleted nodes
+    // carry no marks/link/class (Task 1 emits only {deleted, deletedBy}), so `inner`
+    // here is the bare text node — the <del> is its sole wrapper. Live nodes never
+    // enter this branch, so the live editor's DOM has no <del>.
+    if (inl.kind === "text" && inl.attrs["deleted"] === true) {
+      const del = document.createElement("del");
+      const slug = slugOf(inl.attrs["deletedBy"]);
+      if (slug !== undefined) del.className = `del-author-${slug}`;
+      del.appendChild(inner);
+      inner = del;
+    }
     const link = inl.kind === "text" ? linkOf(inl.attrs) : undefined;
     if (link !== undefined) {
       if (!openAnchor || openLink !== link) {

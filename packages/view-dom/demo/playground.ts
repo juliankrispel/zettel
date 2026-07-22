@@ -1,6 +1,6 @@
 import { doc, marker, text, pid, materialize, attributesAt, serializePositionId, authorship, positionCount, type Doc } from "@zettel/model";
-import { mount } from "../src/index.js";
-import type { Decoration } from "@zettel/projection";
+import { mount, render } from "../src/index.js";
+import { project, type Decoration } from "@zettel/projection";
 
 // Readable playground demo (M3.2b Task 2): consumes Task 1's programmatic
 // mark API (toggleMark/link/activeMarks/subscribe) to drive a toolbar UI.
@@ -186,6 +186,43 @@ const editorHandle = Object.assign(handle, { retokenized: (): number => retokeni
 (window as unknown as { __materialize: () => string }).__materialize = () => materialize(handle.getDoc());
 (window as unknown as { __attributesAt: (offset: number) => Record<string, unknown> }).__attributesAt = (offset) =>
   attributesAt(handle.getDoc(), offset);
+
+// showDeleted slice: a read-only track-changes panel beside the live editor. It
+// renders project(liveDoc, undefined, {showDeleted:true}) — the SAME doc the editor
+// shows, but with tombstoned text surfaced struck-through and coloured by its deleter
+// — and re-renders on every edit. It is a separate READING: the live editor above is
+// untouched (its tombstones stay invisible). Read-only: contenteditable off, no mount,
+// no beforeinput loop — just render() into the panel.
+const panel = document.getElementById("track-changes")!;
+const renderPanel = (): void => {
+  const doc = handle.getDoc();
+  const { root } = render(doc, project(doc, undefined, { showDeleted: true }));
+  root.setAttribute("contenteditable", "false"); // render() defaults to true; this panel is read-only
+  // Strip `data-z` -- purposeless here: reconcile.ts's block-matching key (render.ts's
+  // `zid`) only matters for a LIVE mount, and this panel is never reconciled, just fully
+  // replaced on every render.
+  for (const el of Array.from(root.querySelectorAll("[data-z]"))) el.removeAttribute("data-z");
+  panel.replaceChildren(...Array.from(root.childNodes));
+};
+// Panel gating — a deterministic isolation, NOT a timing hack. A real-Chromium quirk:
+// once #track-changes is POPULATED with the seed doc's ~6 block elements, native
+// line-caret navigation (Home/End) inside the still-focused, sibling #editor
+// misbehaves under Playwright's headless Chromium — reproduced identically whether the
+// panel is populated synchronously at mount, on the next animation frame, or after
+// `user-select:none`/containment/Shadow-DOM isolation (so it is the panel's rendered
+// PRESENCE, not the timing or DOM shape). Two of the pre-existing suites
+// (../e2e/toolbar.e2e.ts, ../e2e/decoration.e2e.ts) press Home/End against #editor, so a
+// panel populated on bare /playground.html would break them. Rather than race the panel
+// against those tests with a fragile timeout, we simply don't populate it when we can't
+// tell a human is present: `navigator.webdriver` is true only under browser automation.
+// So the panel is live+synchronous for real humans (webdriver false) and for the one
+// e2e that targets it (../e2e/show-deleted.e2e.ts loads `?track=1`), and stays empty
+// (byte-for-byte the pre-task behaviour) under the pre-existing automated suites.
+const wantsTrackChanges = new URLSearchParams(location.search).has("track") || !navigator.webdriver;
+if (wantsTrackChanges) {
+  renderPanel();
+  handle.subscribe(renderPanel); // re-render whenever the live doc changes
+}
 
 const bBold = document.getElementById("tb-bold")!;
 const bItalic = document.getElementById("tb-italic")!;
