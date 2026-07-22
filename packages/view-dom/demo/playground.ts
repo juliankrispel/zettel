@@ -1,5 +1,6 @@
-import { doc, marker, text, pid, materialize, attributesAt } from "@zettel/model";
+import { doc, marker, text, pid, materialize, attributesAt, serializePositionId, type Doc } from "@zettel/model";
 import { mount } from "../src/index.js";
+import type { Decoration } from "@zettel/projection";
 
 // Readable playground demo (M3.2b Task 2): consumes Task 1's programmatic
 // mark API (toggleMark/link/activeMarks/subscribe) to drive a toolbar UI.
@@ -39,11 +40,94 @@ const start = doc(
   marker(pid("base", 160), "list-item", {}, listId), // empty item, no text run
 );
 
+// Task 5: a syntax-highlight decorator -- the headline paint-decoration
+// consumer, proven end to end in a real browser (see ../e2e/decoration.e2e.ts).
+// This is a hand-rolled provider wired directly via `mount`'s `opts.decorations`
+// (this playground uses the raw `mount()`, not @zettel/editor's `createEditor`,
+// so there's no `editor.decorate` to register with -- see ../src/mount.ts's
+// `opts.decorations` doc comment and @zettel/editor's editor.ts, whose
+// `decorationsProvider` + per-block memo this mirrors).
+//
+// A trivial keyword tokenizer: every occurrence of `function`/`return`/`const`
+// (whole-word, case-sensitive) in a block's own text becomes a `tok-kw`
+// decoration range, local to that block's text.
+const KEYWORDS = ["function", "return", "const"];
+const KEYWORD_RE = new RegExp(`\\b(?:${KEYWORDS.join("|")})\\b`, "g");
+const tokenizeKeywords = (text: string): readonly { from: number; to: number; className: string }[] => {
+  const ranges: { from: number; to: number; className: string }[] = [];
+  KEYWORD_RE.lastIndex = 0; // a shared/global RegExp is stateful across calls -- reset before every scan
+  let m: RegExpExecArray | null;
+  while ((m = KEYWORD_RE.exec(text)) !== null) ranges.push({ from: m.index, to: m.index + m[0].length, className: "tok-kw" });
+  return ranges;
+};
+
+// One block's stable key (its marker's serialized PositionId -- unchanged
+// across edits to a live marker) + plain text + doc-offset where that text
+// starts (the marker's own offset + 1). Mirrors @zettel/editor's own
+// `walkBlocks`: a live marker starts a new block; every following live TEXT
+// run (until the next marker) is that block's content; islands/inline-objects
+// occupy one offset each but contribute no text. Doc-only, no mutation.
+const walkBlocks = (d: Doc): { key: string; text: string; contentStart: number }[] => {
+  const blocks: { key: string; text: string; contentStart: number }[] = [];
+  let current: { key: string; text: string; contentStart: number } | null = null;
+  let offset = 0;
+  for (const r of d.store.runs()) {
+    if (r.deleted) continue; // tombstone: invisible, contributes no live offset
+    if (r.kind === "marker") {
+      if (current) blocks.push(current);
+      current = { key: serializePositionId(r.id), text: "", contentStart: offset + 1 };
+      offset += 1;
+      continue;
+    }
+    if (r.kind === "text") {
+      if (current) current.text += r.text;
+      offset += r.text.length;
+      continue;
+    }
+    offset += 1; // island / inline-object: one live position, no text contribution
+  }
+  if (current) blocks.push(current);
+  return blocks;
+};
+
+// Per-block memo (blockKey -> the text tokenizeKeywords last saw + the ranges
+// it returned): a block whose CURRENT text still matches the cached text is a
+// memo hit (reuse `ranges`, no retokenize) -- so editing ONE block's text
+// retokenizes only that block, not the whole doc. `retokenizedCount` is the
+// e2e's load-bearing assertion: a single-block edit must raise it by exactly
+// 1; an edit that never dirties a decorated block's text (a caret move, a
+// mark toggle) must leave it unchanged.
+const tokenMemo = new Map<string, { text: string; ranges: readonly { from: number; to: number; className: string }[] }>();
+let retokenizedCount = 0;
+
+const decorationsProvider = (d: Doc): readonly Decoration[] => {
+  const out: Decoration[] = [];
+  for (const block of walkBlocks(d)) {
+    const cached = tokenMemo.get(block.key);
+    let ranges: readonly { from: number; to: number; className: string }[];
+    if (cached && cached.text === block.text) {
+      ranges = cached.ranges;
+    } else {
+      ranges = tokenizeKeywords(block.text);
+      tokenMemo.set(block.key, { text: block.text, ranges });
+      retokenizedCount++;
+    }
+    for (const r of ranges) out.push({ from: block.contentStart + r.from, to: block.contentStart + r.to, className: r.className });
+  }
+  return out;
+};
+
 const host = document.getElementById("editor")!;
 (host as HTMLElement).style.whiteSpace = "pre-wrap";
 
-const handle = mount(host as HTMLElement, start);
-(window as unknown as { __editor: typeof handle }).__editor = handle; // for the e2e
+const handle = mount(host as HTMLElement, start, { decorations: decorationsProvider });
+// Extend the mount handle with the tokenizer's own retokenize counter for the
+// e2e (mount's MountHandle has no `retokenized` -- that's @zettel/editor's
+// Editor API, which this raw-mount playground doesn't use -- so the hand
+// -written provider's own counter is exposed here instead, same shape:
+// `window.__editor.retokenized()`).
+const editorHandle = Object.assign(handle, { retokenized: (): number => retokenizedCount });
+(window as unknown as { __editor: typeof editorHandle }).__editor = editorHandle; // for the e2e
 
 // Model-side legs of the nested-selection e2e's DOM/model agreement check
 // (mirrors ../demo/entry.ts's tracer hooks) -- materialize() renders the

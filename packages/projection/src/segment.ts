@@ -20,10 +20,35 @@ export interface Segmentation {
 export const IMPLICIT = { agent: "$implicit", counter: 0 } as const;
 export const key = (p: PositionId): string => `${p.agent}:${p.counter}`;
 
+// A paint decoration overlays a computed `class` attr onto the covered text offsets
+// at render time, WITHOUT touching the record (doc/markOps are never mutated). Half-open
+// range [from, to). Purely additive: never overrides a real mark attr.
+export type Decoration = { readonly from: number; readonly to: number; readonly className: string };
+
+// Sweep decorations into a per-offset canonical class lookup: for an offset, the class is
+// ALL covering decorations' classNames split on whitespace, collected into a Set, sorted,
+// and joined by a single space -- so equal coverage produces an equal string, which is what
+// `mergeInline`'s attrsEqual seam-merge needs to coalesce runs correctly.
+export const buildClassAt = (decorations: readonly Decoration[]): ((offset: number) => string | undefined) => {
+  if (decorations.length === 0) return () => undefined;
+  const classesAt = new Map<number, Set<string>>();
+  for (const d of decorations) {
+    for (let off = d.from; off < d.to; off++) {
+      let set = classesAt.get(off);
+      if (!set) { set = new Set<string>(); classesAt.set(off, set); }
+      for (const cls of d.className.split(/\s+/)) if (cls) set.add(cls);
+    }
+  }
+  const resolved = new Map<number, string>();
+  for (const [off, set] of classesAt) resolved.set(off, [...set].sort().join(" "));
+  return (offset) => resolved.get(offset);
+};
+
 // 1. Walk the run list once, skipping tombstones, emitting one SegItem per marker /
 // inline-object / island, and one SegItem per character for text runs (pre-merge).
-export const segment = (doc: Doc): Segmentation => {
+export const segment = (doc: Doc, decorations: readonly Decoration[] = []): Segmentation => {
   const items: SegItem[] = [];
+  const classAt = buildClassAt(decorations);
   let offset = 0;
   for (const r of doc.store.runs()) {
     if (r.deleted) continue; // tombstone: invisible to projection, contributes no live offset
@@ -51,7 +76,10 @@ export const segment = (doc: Doc): Segmentation => {
     }
     // text: one inline item per character (pre-seam-merge)
     for (let i = 0; i < r.text.length; i++) {
-      const ch = r.text[i]!, a = attributesAt(doc, offset++);
+      const ch = r.text[i]!, off = offset++;
+      const base = attributesAt(doc, off);
+      const cls = classAt(off);
+      const a = cls === undefined ? base : { ...base, class: cls };
       items.push({ kind: "inline", node: { kind: "text", text: ch, attrs: a } });
     }
   }

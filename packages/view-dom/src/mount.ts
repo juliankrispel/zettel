@@ -1,5 +1,5 @@
 import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, type Doc, type History, type PositionId, type Op } from "@zettel/model";
-import { projector } from "@zettel/projection";
+import { projector, type Decoration } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset } from "./selection.js";
 import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, type Intent } from "./input.js";
@@ -69,9 +69,21 @@ export interface MountHandle {
 export const mount = (
   rootEl: HTMLElement,
   initialDoc: Doc,
-  opts?: { agent?: string; promptFor?: (current: string | undefined) => string | null },
+  opts?: {
+    agent?: string;
+    promptFor?: (current: string | undefined) => string | null;
+    // Paint-decoration provider (editor's per-block tokenize memo, Task 4):
+    // called with the CURRENT `doc` on every `p.project(doc, ...)` call below
+    // (initial mount + each syncDom re-project), so it always sees
+    // post-edit state. Omitted -> `p.project(doc)` with no decorations arg,
+    // byte-identical to pre-Task-4 behavior (project.ts's own guarantee).
+    decorations?: (doc: Doc) => readonly Decoration[];
+  },
 ): MountHandle => {
   let doc = initialDoc;
+  // Re-reads `opts.decorations` against the CURRENT `doc` closure variable --
+  // called fresh at each project() call site below, never memoized here.
+  const currentDecorations = (): readonly Decoration[] | undefined => opts?.decorations ? opts.decorations(doc) : undefined;
   const alloc = createAllocator(opts?.agent ?? "user", 1); // distinct agent -> no id collision with base doc
   // The Ctrl/Cmd+K gesture's URL source -- defaults to the browser's native
   // window.prompt (prefilled with the current link, if any), injectable so
@@ -103,7 +115,7 @@ export const mount = (
   // is always exactly THIS generation's map. Each reconcile call below is handed the current
   // `nodeMap` as `prev` and its return immediately REPLACES this binding -- the old generation's
   // reference is dropped right here, never retained alongside the new one.
-  let gen = reconcile(rootEl, p.project(doc), undefined);
+  let gen = reconcile(rootEl, p.project(doc, currentDecorations()), undefined);
   let map: OffsetMap = gen.offsetMap;
   let nodeMap: NodeMap = gen.nodeMap;
   let lastTouched = gen.touched;
@@ -397,7 +409,7 @@ export const mount = (
   // through this exact path -- see incremental-undo.test.ts at the model
   // layer for the underlying guarantee).
   const syncDom = (): void => {
-    gen = reconcile(rootEl, p.project(doc), nodeMap); // `nodeMap` here is still the PREVIOUS generation
+    gen = reconcile(rootEl, p.project(doc, currentDecorations()), nodeMap); // `nodeMap` here is still the PREVIOUS generation
     map = gen.offsetMap;
     nodeMap = gen.nodeMap; // replace, not merge -- the old generation's map is now unreachable
     lastTouched = gen.touched;

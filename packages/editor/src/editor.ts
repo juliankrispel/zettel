@@ -1,5 +1,13 @@
-import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, type Doc } from "@zettel/model";
+import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, blockTypeAt, type Doc } from "@zettel/model";
 import { mount, type MountHandle } from "@zettel/view-dom";
+import type { Decoration } from "@zettel/projection";
+
+// A tokenizer's own local ranges -- offsets WITHIN the block's plain text, not doc
+// offsets. `editor.decorate`'s provider (below) maps these to real `Decoration`s
+// (doc-offset [from,to) + className) once per block, via each block's content-start
+// offset (the marker's own offset + 1).
+export type TokenRange = { readonly from: number; readonly to: number; readonly className: string };
+export type Tokenize = (text: string) => readonly TokenRange[];
 
 export interface Editor {
   readonly agent: string;
@@ -31,12 +39,72 @@ export interface Editor {
   // non-canonical counter) THROWS rather than returning null -- callers
   // handling untrusted/foreign tokens must guard for that separately.
   resolveBlockHandle(token: string): { position: number; exact: boolean } | null;
+  // Registers `tokenize` as the paint-decoration source for every block whose
+  // EFFECTIVE blockType (blockTypeAt mark ?? the marker run's own markerType)
+  // equals `blockType`. Callable BEFORE mount (stored in a map the mount-time
+  // decorations provider reads) or after -- either way it takes effect on the
+  // NEXT project() call (initial mount, or the next syncDom re-project if
+  // called post-mount). Registering again for the same blockType replaces the
+  // prior tokenizer.
+  decorate(blockType: string, tokenize: Tokenize): void;
+  // Cumulative count of per-block `tokenize()` calls across this editor's
+  // lifetime (mount + every edit) -- the memo-miss counter. A single-block
+  // edit must raise this by exactly 1 (that block's cached text no longer
+  // matches); an edit that never dirties a decorated block's text -- a mark
+  // toggle, a caret move, an edit to a block with no registered tokenizer --
+  // must leave it unchanged. This is the load-bearing retokenized<=dirty gate.
+  retokenized(): number;
+  // TEST/DEBUG ONLY, mirrors MountHandle.escapes() -- see its doc comment in
+  // @zettel/view-dom's mount.ts. Exposed here so decoration tests can assert
+  // a decorated caret's typing never slips a DOM mutation past our control.
+  escapes(): number;
 }
 
 const genAgent = (): string =>
   (typeof crypto !== "undefined" && "randomUUID" in crypto) ? crypto.randomUUID() : `agent-${Math.random().toString(36).slice(2)}`;
 
 const emptyDocFor = (agent: string): Doc => ({ store: sumTree([marker({ agent, counter: 0 }, "paragraph")]), markOps: [] });
+
+// One block's identity (its marker's serialized PositionId -- stable across
+// edits, since an edit never changes a live marker's own id), effective
+// blockType, plain text content, and content-start doc offset (the marker's
+// own offset + 1 -- text immediately follows the marker it belongs to).
+interface BlockSpan {
+  readonly key: string;
+  readonly type: string;
+  readonly text: string;
+  readonly contentStart: number;
+}
+
+// Walks `doc.store.runs()` once, in document order, mirroring segment.ts's own
+// rule for what starts a block: a live marker starts a new block at its
+// offset; every following live TEXT run (until the next marker) is that
+// block's content. Islands/inline-objects occupy one offset each but
+// contribute no text (a decorated block is plain-text-only, same scope as
+// segment.ts's per-block text). Doc-only, no view/model-mutation: pure read.
+const walkBlocks = (doc: Doc): BlockSpan[] => {
+  const blocks: BlockSpan[] = [];
+  let current: { key: string; type: string; text: string; contentStart: number } | null = null;
+  let offset = 0;
+  for (const r of doc.store.runs()) {
+    if (r.deleted) continue; // tombstone: invisible, contributes no live offset
+    if (r.kind === "marker") {
+      if (current) blocks.push(current);
+      const type = blockTypeAt(doc, offset) ?? r.markerType; // effective type: mark wins, falls back to the run's own field
+      current = { key: serializePositionId(r.id), type, text: "", contentStart: offset + 1 };
+      offset += 1;
+      continue;
+    }
+    if (r.kind === "text") {
+      if (current) current.text += r.text;
+      offset += r.text.length;
+      continue;
+    }
+    offset += 1; // island / inline-object: one live position, no text contribution
+  }
+  if (current) blocks.push(current);
+  return blocks;
+};
 
 // Create an editor. `opts.agent` defaults to a fresh opaque id (so two editors,
 // and a reloaded editor over a saved doc, never collide ids). WARNING: when
@@ -56,10 +124,52 @@ export const createEditor = (opts?: { agent?: string; doc?: Doc }): Editor => {
     return handle;
   };
 
+  // `decorate()`'s registry -- effective blockType -> tokenize. Callable
+  // before OR after mount (see the Editor.decorate doc comment); the
+  // decorations provider below reads it live on every project() call, so a
+  // tokenizer registered pre-mount is already in effect for the initial
+  // render, and one registered post-mount takes effect on the next edit.
+  const tokenizers = new Map<string, Tokenize>();
+  // Per-block memo: blockKey -> the text `tokenize()` last saw + the ranges it
+  // returned. A block whose CURRENT text still matches the cached text is a
+  // memo hit (reuse `ranges`, no retokenize) -- this is the incrementality
+  // guarantee (retokenized rises only for blocks whose text actually changed
+  // since their last tokenize). Entries for blocks no longer in the doc are
+  // simply never read again (harmless, bounded by live edit history's block
+  // churn -- not pruned, same spirit as other append-only session state here
+  // like undoStack).
+  const memo = new Map<string, { text: string; ranges: readonly TokenRange[] }>();
+  let retokenizedCount = 0;
+
+  // The decorations provider handed to `mount` (Task 4's wiring): walks every
+  // block in `d`, and for each one whose effective type has a registered
+  // tokenizer, consults the memo -- reusing cached ranges on a text-unchanged
+  // hit, else calling `tokenize` and counting a retokenize. Each returned
+  // LOCAL range (offsets within the block's own text) is mapped to a real
+  // doc-offset `Decoration` via `contentStart + local offset`.
+  const decorationsProvider = (d: Doc): readonly Decoration[] => {
+    const out: Decoration[] = [];
+    for (const block of walkBlocks(d)) {
+      const tokenize = tokenizers.get(block.type);
+      if (!tokenize) continue;
+      const cached = memo.get(block.key);
+      let ranges: readonly TokenRange[];
+      if (cached && cached.text === block.text) {
+        ranges = cached.ranges;
+      } else {
+        ranges = tokenize(block.text);
+        memo.set(block.key, { text: block.text, ranges });
+        retokenizedCount++;
+      }
+      for (const r of ranges) out.push({ from: block.contentStart + r.from, to: block.contentStart + r.to, className: r.className });
+    }
+    return out;
+  };
+
   const editor: Editor = {
     get agent() { return agent; },
     get doc() { return handle ? handle.getDoc() : seed; },
-    mount(el) { handle = mount(el, seed, { agent }); rootEl = el; return editor; },
+    mount(el) { handle = mount(el, seed, { agent, decorations: decorationsProvider }); rootEl = el; return editor; },
     type(text) { need().insertText(text); },
     bold() { need().toggleMark("bold"); },
     italic() { need().toggleMark("italic"); },
@@ -109,6 +219,9 @@ export const createEditor = (opts?: { agent?: string; doc?: Doc }): Editor => {
       return resolveBlock(need().getDoc(), parsePositionId(token));
     },
     destroy() { handle?.destroy(); handle = null; },
+    decorate(blockType, tokenize) { tokenizers.set(blockType, tokenize); },
+    retokenized() { return retokenizedCount; },
+    escapes() { return need().escapes(); },
   };
   return editor;
 };
