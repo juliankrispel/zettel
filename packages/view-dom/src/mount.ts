@@ -712,6 +712,45 @@ export const mount = (
     return null;
   };
 
+  // When a list-item leaves its list `L`: relocate the SAME-list siblings
+  // AFTER it into a NEW root `list` marker inserted just before the first of
+  // them, so document order = render order (buildForestFromCorrectedParents
+  // orders by marker position); and if `L` has NO items BEFORE the leaving
+  // one, remove `L` (now childless). Returns the extra ops to append to the
+  // un-list tx + the caret shift they contribute. All ops are id-anchored, so
+  // building them against the pre-tx `doc` is correct.
+  const unlistSplitOps = (leavingId: PositionId, listId: PositionId, leavingOff: number): { ops: Op[]; caretShift: number } => {
+    const trailing: { id: PositionId; off: number }[] = [];
+    let hasPre = false;
+    for (const rr of doc.store.runs()) {
+      if (rr.kind !== "marker" || rr.deleted === true) continue;
+      if (pidEquals(rr.id, leavingId)) continue;
+      const info = infoForMarker(rr.id);
+      if (info === null || info.type !== "list-item" || info.parent === "root" || !pidEquals(info.parent, listId)) continue;
+      const off = offsetOf(doc, rr.id)!;
+      if (off > leavingOff) trailing.push({ id: rr.id, off });
+      else hasPre = true;
+    }
+    const ops: Op[] = [];
+    if (trailing.length > 0) {
+      trailing.sort((a, b) => a.off - b.off); // document order (runs() is already ordered; belt-and-suspenders)
+      const newListId = alloc.alloc(1)[0]!;
+      // new ROOT list (no parent field), inserted just before the first trailing sibling -- i.e. after
+      // the leaving item's content, so it renders below the paragraph. This is AFTER the caret, so it
+      // contributes NO caret shift.
+      ops.push(spliceAt(doc, trailing[0]!.off, 0, [marker(newListId, "list")]));
+      for (const t of trailing) ops.push(indent(doc, t.id, newListId, alloc.alloc(1)[0]!));
+    }
+    let caretShift = 0;
+    if (!hasPre) {
+      // `L` keeps only pre-items; there are none -> childless -> remove it. `L`'s marker sits BEFORE
+      // the leaving item's content, so removing it shifts the caret -1.
+      ops.push(spliceAt(doc, offsetOf(doc, listId)!, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
+      caretShift = -1;
+    }
+    return { ops, caretShift };
+  };
+
   const toggleList = (): void => {
     const r = resolveRange();
     if (r === null) return;
@@ -720,31 +759,28 @@ export const mount = (
     const group = `group-${groupSeq++}`;
     const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
     const before = doc;
-    let ops;
+    let ops: Op[];
     let caretShift = 0;
     if (bi.type === "list-item") {
-      // toggle OFF: leave the list -> a root paragraph. If this item was the
-      // list's ONLY remaining live child, ALSO splice out the now-childless
-      // `list` marker in this SAME compound tx -- a childless `list` is NOT
-      // elided by the projection (segment.ts emits every marker regardless
-      // of children, render.ts renders `list` -> <ul> + a <br> filler), so
-      // leaving it behind strands a visible, empty <ul><br></ul> on screen
-      // (post-review FINDING; see the task report). A MULTI-item list keeps
-      // its `list` marker -- the other items are still parented under it.
+      // toggle OFF: leave the list -> a root paragraph. Any SAME-list
+      // siblings that come AFTER this item (in document order) get relocated
+      // into a NEW list marker inserted just before them, so document order
+      // still matches render order (buildForestFromCorrectedParents orders
+      // siblings by marker position) -- otherwise the whole remaining list
+      // would render first, teleporting this item's paragraph below it (the
+      // reported bug; see unlistSplitOps above). If this item had no
+      // preceding same-list siblings, the original `list` marker is now
+      // childless and is ALSO spliced out in this SAME compound tx -- a
+      // childless `list` is NOT elided by the projection (segment.ts emits
+      // every marker regardless of children, render.ts renders `list` -> <ul>
+      // + a <br> filler), so leaving it behind strands a visible, empty
+      // <ul><br></ul> on screen (post-review FINDING; see the task report).
       const listId = bi.parent; // a list-item's parent is always the list's marker id (never "root")
-      if (listId !== "root" && listIsChildlessExcept(listId, bi.markerId)) {
-        // The list marker sits BEFORE this item's own content (offsetOf(listId)
-        // < bi.off) -- removing it shifts everything from the item's content
-        // onward down by one position, hence caretShift = -1 below.
-        const listOff = offsetOf(doc, listId)!;
-        ops = [
-          turnInto(doc, bi.markerId, "paragraph", alloc.alloc(1)[0]!),
-          indent(doc, bi.markerId, "root", alloc.alloc(1)[0]!),
-          spliceAt(doc, listOff, 1, [], undefined, undefined, alloc.alloc(1)[0]!),
-        ];
-        caretShift = -1;
-      } else {
-        ops = [turnInto(doc, bi.markerId, "paragraph", alloc.alloc(1)[0]!), indent(doc, bi.markerId, "root", alloc.alloc(1)[0]!)];
+      ops = [turnInto(doc, bi.markerId, "paragraph", alloc.alloc(1)[0]!), indent(doc, bi.markerId, "root", alloc.alloc(1)[0]!)];
+      if (listId !== "root") {
+        const un = unlistSplitOps(bi.markerId, listId, bi.off);
+        ops.push(...un.ops);
+        caretShift = un.caretShift;
       }
     } else {
       // toggle ON: join a PRECEDING list-item's list, else insert a new list marker
@@ -849,12 +885,13 @@ export const mount = (
         caretShift = -1; // the removed sub-list marker sits before the item's content
       }
     } else {
-      // top-level: item -> root paragraph (same as toggleList off)
+      // top-level: item -> root paragraph (same as toggleList off), splitting
+      // any SAME-list siblings that come AFTER it into a new list marker so
+      // document order still matches render order -- see unlistSplitOps.
       ops = [turnInto(doc, bi.markerId, "paragraph", alloc.alloc(1)[0]!), indent(doc, bi.markerId, "root", alloc.alloc(1)[0]!)];
-      if (listIsChildlessExcept(L, bi.markerId)) {
-        ops.push(spliceAt(doc, offsetOf(doc, L)!, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
-        caretShift = -1;
-      }
+      const un = unlistSplitOps(bi.markerId, L, bi.off);
+      ops.push(...un.ops);
+      caretShift = un.caretShift;
     }
     const txn = tx(meta, ...ops);
     doc = apply(doc, txn); history = commit(history, txn, before); syncDom();
