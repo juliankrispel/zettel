@@ -2,6 +2,7 @@
 import { expect, test } from "vitest";
 import { doc, marker, text, pid, applyOp, addMark } from "@zettel/model";
 import { project } from "@zettel/projection";
+import type { ProjTree } from "@zettel/projection";
 import { render, blockTag, safeHref } from "./render.js";
 
 test("renders a paragraph block with text content", () => {
@@ -282,4 +283,41 @@ test("a javascript: link renders <a> with NO href attribute but the text is stil
   expect(a.tagName).toBe("A");
   expect(a.hasAttribute("href")).toBe(false);
   expect(a.textContent).toBe("hi");
+});
+
+// A one-block tree with a live run, a deleted run (deletedBy "B"), and a deleted run
+// with NO deletedBy — the three render outcomes the gate pins.
+const tree = (): ProjTree => ({
+  kind: "root",
+  children: [
+    {
+      kind: "block", blockType: "paragraph", id: pid("m", 0), children: [],
+      inline: [
+        { kind: "text", text: "live", attrs: {} },
+        { kind: "text", text: "gone", attrs: { deleted: true, deletedBy: "B" } },
+        { kind: "text", text: "anon", attrs: { deleted: true } },
+      ],
+    },
+  ],
+});
+
+test("a deleted TextNode renders inside <del>, coloured by its deleter's slug", () => {
+  const { root } = render({} as never, tree());
+  const dels = root.querySelectorAll("del");
+  expect(dels.length).toBe(2); // the two deleted runs, not the live one
+  const withDeleter = root.querySelector("del.del-author-b");
+  expect(withDeleter).not.toBeNull();
+  expect(withDeleter!.textContent).toBe("gone");
+});
+
+test("a live TextNode renders NO <del>; a deleted node with no deletedBy renders a bare <del> (no colour class)", () => {
+  const { root } = render({} as never, tree());
+  // live text is not inside any <del>
+  const live = [...root.querySelectorAll("p")][0]!;
+  expect(live.textContent).toBe("livegoneanon");
+  // the anonymous-deleter <del> has NO class
+  const anon = [...root.querySelectorAll("del")].find((d) => d.textContent === "anon")!;
+  expect(anon.className).toBe("");
+  // exactly one classed del
+  expect(root.querySelectorAll("del[class]").length).toBe(1);
 });
