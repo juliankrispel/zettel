@@ -78,10 +78,12 @@ export const invert = (t: Transaction, before: Doc, alloc?: Allocator): Inverted
     const op = t.ops[i]!;
     const path = op.path && op.path.length ? op.path : undefined;
     if (op.op === "mark") {
-      // Task 2 finishes the path case (resolve the slot doc along `path`). For an
-      // un-pathed mark this is unchanged; for a pathed mark, carrying the path is
-      // necessary but not sufficient until Task 2 resolves `before` along it.
-      const invs = invertMarkOp((op as MarkChange).markOp, states[i]!, alloc);
+      // A path-scoped mark's anchors live in the SLOT doc's offset space, and
+      // invertMarkOp reads prior mark state from `before` — so `before` must be
+      // the slot doc reached by the path, not the outer doc. Resolve it, invert
+      // there, then re-attach the path so each inverse op targets the same slot.
+      const markBefore = path ? docAtPath(states[i]!, path) : states[i]!;
+      const invs = invertMarkOp((op as MarkChange).markOp, markBefore, alloc);
       inv.push(...(path ? invs.map((m) => ({ ...m, path })) : invs));
     } else {
       const invS = invertSplice(op as Splice, spliceAllocFor());

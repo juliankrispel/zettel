@@ -4,6 +4,7 @@ import { text, doc } from "./fixtures.js";
 import { tableIsland, cellKey, cellAt, docAtPath } from "./islands.js";
 import { spliceAt } from "./ops.js";
 import { tx, apply, invert, opInvertible } from "./transaction.js";
+import { addMark, attributesAt } from "./marks.js";
 import type { Path } from "./islands.js";
 
 // A 1x1 table whose single cell holds "AB".
@@ -41,6 +42,30 @@ test("apply(invert(cell insert)) returns the doc to its exact prior state", () =
     // structural equality back to `before` — the cell reads "AB" again and the inserted id is a tombstone
     const islBack = [...restored.store.runs()].find((r) => r.kind === "island")!;
     expect([...cellAt(islBack as never, rowId, colId).store.runs()].filter((r) => !r.deleted).map((r) => (r.kind === "text" ? r.text : "")).join("")).toBe("AB");
+  }
+});
+
+test("a path-scoped MARK op inverts along the path and round-trips (bold on cell text)", () => {
+  const before = tableDoc(); // cell = "AB"
+  const slot = docAtPath(before, cellPath);
+  // Bold just offset [1,2) ("B"). Using a non-zero start forces the mark's start anchor
+  // onto a real in-doc position ref (not the universal "doc-start" sentinel), so resolving
+  // it against the wrong doc (the outer doc instead of the cell's slot doc) genuinely
+  // produces a different — wrong — offset instead of coincidentally landing on the same
+  // sentinel value in both docs.
+  const op = { ...addMark(slot, 1, 2, "bold", pid("me", 0), true), path: cellPath }; // bold "B" in the cell
+  const t = tx({ origin: "bold", agent: "me" }, op);
+  const after = apply(before, t);
+  // the cell's offset 1 ("B") is now bold
+  const islAfter = [...after.store.runs()].find((r) => r.kind === "island")!;
+  expect(attributesAt(cellAt(islAfter as never, rowId, colId), 1)["bold"]).toBe(true);
+  const inv = invert(t, before);
+  expect(inv.barrier).toBe(false);
+  if (inv.barrier === false) {
+    // every inverse op still targets the cell
+    for (const m of inv.tx.ops) expect((m as { path?: unknown }).path).toEqual(cellPath);
+    const islBack = [...apply(after, inv.tx).store.runs()].find((r) => r.kind === "island")!;
+    expect(attributesAt(cellAt(islBack as never, rowId, colId), 1)["bold"]).toBeUndefined(); // bold removed → prior state
   }
 });
 
