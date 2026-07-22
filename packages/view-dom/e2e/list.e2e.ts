@@ -942,3 +942,94 @@ test("List: Backspace at the START of a LATER item that OWNS a nested sub-list r
   const bailedFinal = await page.evaluate(() => window.__editor.bailed());
   expect(escapesFinal, `bailed=${bailedFinal}`).toBe(0);
 });
+
+// M3.1c "forward-delete-merge" slice (Task 2): the mirror of the
+// Backspace-merge scenario above -- Delete pressed at a list-item's own
+// content END, driven by a REAL keydown in Chromium, against Task 1's
+// structural handling (../src/mount.ts's Delete branch) -- see
+// ../src/mount.forwarddelete.test.ts for the jsdom-level proof of the
+// identical scenario ("flat: Delete at END of a list-item pulls the next item
+// up (delete its marker)"). jsdom can dispatch a synthetic Delete keydown and
+// inspect defaultPrevented, but it can't prove the thing that actually
+// matters here: that Chromium's own native delete-forward NEVER also fires
+// alongside the structural op (which would show up as a dropped/clobbered
+// character right at the merge join) -- only preventDefault()'d being
+// correctly suppressed in a real browser proves that. This file is the first
+// place this scenario is checked against a real DOM/selection/keydown
+// pipeline rather than a synthetic jsdom dispatch.
+//
+// Reuses the same pre-existing fixture list as the "List depth"/Backspace
+// scenarios above (../demo/playground.ts): <ul><li>first item</li><li>second
+// item</li><li></li></ul>, in a FRESH page (page.goto per test).
+test("List: Delete at the END of an EARLIER fixture item pulls the NEXT item up into it -- one fewer <li>, the merged text is the EXACT concatenation (no dropped/clobbered char at the join, i.e. no residual native forward-delete alongside the structural op), 0 escapes", async ({
+  page,
+}) => {
+  await page.goto("/playground.html");
+  const host = page.locator("#editor");
+
+  // --- baseline: exactly one flat <ul> with 3 items ---
+  await expect(host.locator("ul")).toHaveCount(1);
+  await expect(host.locator("ul li")).toHaveCount(3);
+  await expect(host.locator("ul li").nth(0)).toHaveText("first item");
+  await expect(host.locator("ul li").nth(1)).toHaveText("second item");
+
+  // --- real click into the FIRST item (which IS followed by another item),
+  // then End to land the caret at its own content END (the same technique
+  // ../e2e/toolbar.e2e.ts/nested.e2e.ts use for deterministic caret
+  // placement without depending on click pixel geometry) -- polled and
+  // confirmed (collapsed, anchor inside item 0, anchorOffset === its text
+  // length) before pressing Delete ---
+  await clickFixtureItem(host, 0);
+  await page.keyboard.press("End");
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const sel = window.getSelection();
+        const li = document.querySelectorAll("#editor ul li")[0];
+        return (
+          !!sel &&
+          sel.isCollapsed &&
+          !!li &&
+          li.contains(sel.anchorNode) &&
+          sel.anchorOffset === (li.textContent?.length ?? -1)
+        );
+      }),
+    )
+    .toBe(true);
+
+  // --- Delete: a REAL keydown dispatched by the OS/browser's own key
+  // handling (not a synthetic event constructed in test code) ---
+  await page.keyboard.press("Delete");
+
+  // --- one fewer <li>: item 1 ("second item") merged INTO item 0 ("first
+  // item") by deleting item 1's own marker; the remaining empty item (was
+  // index 2) is still a flat sibling, untouched. No stray <ul> left behind
+  // either. ---
+  await expect(host.locator("ul")).toHaveCount(1);
+  const list = host.locator("ul").first();
+  await expect.poll(() => list.locator("li").count()).toBe(2);
+
+  // --- THE load-bearing assertion: the merged item's text is the EXACT
+  // concatenation thisItemText + nextItemText -- no character dropped or
+  // clobbered at the join. A residual native forward-delete leaking in
+  // alongside the structural op would show up here (e.g. "first itemecond
+  // item" losing the "s", or "first itmsecond item" losing the "e" right
+  // before the join). ---
+  await expect.poll(() => list.locator("li").nth(0).textContent()).toBe("first item" + "second item");
+  await expect.poll(() => list.locator("li").nth(1).textContent()).toBe(""); // untouched sibling
+
+  // --- model agrees with the DOM ---
+  await expect.poll(() => page.evaluate(() => window.__materialize())).toContain("first itemsecond item");
+
+  // --- caret lands inside the merged item (at the join) ---
+  const caretInMerged = await page.evaluate(() => {
+    const sel = window.getSelection();
+    const li = document.querySelectorAll("#editor ul li")[0];
+    return !!sel && sel.isCollapsed && !!li && li.contains(sel.anchorNode);
+  });
+  expect(caretInMerged).toBe(true);
+
+  const escapes = await page.evaluate(() => window.__editor.escapes());
+  const bailed = await page.evaluate(() => window.__editor.bailed());
+  expect(escapes, `bailed=${bailed}`).toBe(0);
+});
