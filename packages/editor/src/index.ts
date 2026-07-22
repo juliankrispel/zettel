@@ -1,2 +1,2 @@
 export { serialize, deserialize } from "./serialize.js";
-// createEditor + type Editor are added in Task 3.
+export { createEditor, type Editor } from "./editor.js";
