@@ -32,13 +32,15 @@ export const safeHref = (url: unknown): string | undefined => {
   return url;
 };
 
-// Wraps `textNode` in fresh mark elements per `attrs`, canonically nested (strong outside
-// em). Returns the outermost wrapper, or the bare `textNode` itself when no marks apply.
+// Wraps `core` in fresh mark elements per `attrs`, canonically nested (strong outside
+// em). Returns the outermost wrapper, or `core` itself when no marks apply. `core` is
+// normally the bare text node, but may already be a `<span class>` decoration wrapper
+// (see captureInline) -- marks always wrap OUTSIDE the decoration span.
 // Boolean marks ONLY -- the valued `link` mark is handled separately by captureInline, which
 // coalesces consecutive runs sharing the same link value under one shared <a> (see below)
 // rather than wrapping each run's marks in its own anchor.
-const wrapMarks = (textNode: Text, attrs: Attrs): Node => {
-  let node: Node = textNode;
+const wrapMarks = (core: Node, attrs: Attrs): Node => {
+  let node: Node = core;
   for (let i = MARK_TAGS.length - 1; i >= 0; i--) { // innermost first, so the last (i=0) wrap is outermost
     const [attr, tag] = MARK_TAGS[i]!;
     if (attrs[attr] === true) {
@@ -55,6 +57,13 @@ const wrapMarks = (textNode: Text, attrs: Attrs): Node => {
 const linkOf = (attrs: Attrs): string | undefined => {
   const link = attrs["link"];
   return typeof link === "string" && link.length > 0 ? link : undefined;
+};
+
+// Reads a run's `class` attr value (decoration overlay, Task 1-2), or undefined when
+// absent/empty/non-string. Mirrors linkOf.
+const classOf = (attrs: Attrs): string | undefined => {
+  const c = attrs["class"];
+  return typeof c === "string" && c.length > 0 ? c : undefined;
 };
 
 // Builds the inline (text/placeholder) DOM nodes for `b.inline` into `el`, along with the
@@ -94,10 +103,23 @@ export const captureInline = (
     const target = inl.kind === "text" ? inl.text : "￼";
     const node = existingTexts[i] ?? document.createTextNode(target);
     if (node.data !== target) node.data = target;
-    // Wrap by boolean marks (bold->strong, italic->em, canonically nested); bare text node
-    // when unmarked. Re-wrapped fresh every time — the wrapper is cheap; the TEXT node
-    // identity (recorded below) is what selection needs preserved across reconcile.
-    const inner = inl.kind === "text" ? wrapMarks(node, inl.attrs) : node;
+    // Decoration (`class` attr) wraps the text node in an INNERMOST <span class> --
+    // before marks, so marks wrap the span (e.g. <strong><span class="kw">…</span></strong>).
+    // Re-wrapped fresh every time (no reuse across a class change), same as marks below.
+    // `node` itself -- what gets recorded into `inlines` below -- is untouched: the
+    // OffsetMap always records the TEXT node, never the span.
+    let core: Node = node;
+    const cls = inl.kind === "text" ? classOf(inl.attrs) : undefined;
+    if (cls !== undefined) {
+      const s = document.createElement("span");
+      s.className = cls;
+      s.appendChild(node);
+      core = s;
+    }
+    // Wrap by boolean marks (bold->strong, italic->em, canonically nested); bare
+    // text/span node when unmarked. Re-wrapped fresh every time — the wrapper is cheap; the
+    // TEXT node identity (recorded below) is what selection needs preserved across reconcile.
+    const inner = inl.kind === "text" ? wrapMarks(core, inl.attrs) : node;
     const link = inl.kind === "text" ? linkOf(inl.attrs) : undefined;
     if (link !== undefined) {
       if (!openAnchor || openLink !== link) {
