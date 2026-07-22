@@ -105,10 +105,12 @@ test("Probe 3 -- blockHandleAt/resolveBlockHandle: handle survives an edit elsew
 
   // Merge block 2 away: Backspace at block 2's content start. For a plain
   // (non-list) block this is an ordinary deleteContentBackward whose deleted
-  // position IS the block's own marker (mount.ts's structural-Backspace
-  // branch only fires for list-items; a plain paragraph's content-start
-  // Backspace falls straight through to this real char-delete, which is
-  // exactly the merge -- see mount.backspace.test.ts's REGRESSION test).
+  // position IS the block's own marker (mount.ts's structural-Backspace branch
+  // only fires for list-items; a plain paragraph's content-start Backspace
+  // falls straight through onInput's generic delete path -- input.ts's plain
+  // spliceAt -- which removes the marker, exactly as @zettel/model's own
+  // block-link.test.ts "merge/delete" row exercises: deleting a block's marker
+  // yields resolveBlock {exact:false} at the collapse point).
   selectAt(el.querySelectorAll("p")[1]!, 0); // content-start of block 2
   fireBeforeInput(el, "deleteContentBackward");
 
