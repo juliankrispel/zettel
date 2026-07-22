@@ -15,3 +15,93 @@ export const createAllocator = (agent: AgentId, start = 0): Allocator => {
   let next = start;
   return { agent, alloc: (n) => Array.from({ length: n }, () => pid(agent, next++)) };
 };
+
+// Ambient globals for TextEncoder/TextDecoder/btoa/atob: this package targets
+// "ES2022" lib only (no "DOM", no Node @types) so it stays environment-agnostic
+// (browser + Node both provide these as globals; we must not assume either's
+// full ambient lib, and must NOT use Node's `Buffer` — see ADR 014).
+declare const TextEncoder: new () => { encode(input: string): Uint8Array };
+declare const TextDecoder: new () => { decode(input: Uint8Array): string };
+declare function btoa(data: string): string;
+declare function atob(data: string): string;
+
+// URL-safe, CANONICAL serialization of a PositionId (ADR 014). Format:
+// `${counter}.${base64urlUnpadded(utf8(agent))}`. Canonical so token
+// string-equality === id equality (tokens are map keys: backlink indexes,
+// anchor caches). Digit-start identifies this format; non-digit-start tokens
+// are reserved for future formats (version dispatch, no prefix today).
+const toBase64Url = (s: string): string => {
+  const bytes = new TextEncoder().encode(s);
+  let bin = "";
+  const CHUNK = 0x8000; // chunk fromCharCode to avoid arg-count limits on large agents
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+};
+const fromBase64Url = (t: string): string => {
+  const b64 = t.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+  // atob throws a DOMException (not `instanceof Error` in browsers) on malformed input
+  // (e.g. a base64url segment of length ≡ 1 mod 4). Re-throw as a clean Error so callers
+  // filtering on `instanceof Error` per ADR 014's "catch the thrown error" contract don't
+  // miss this failure mode.
+  let bin: string;
+  try { bin = atob(padded); } catch { throw new Error("parsePositionId: invalid base64url encoding"); }
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+};
+
+// Detects unpaired UTF-16 surrogates (a non-well-formed string). TextEncoder.encode
+// silently maps every lone surrogate to the U+FFFD replacement bytes (ef bf bd), so
+// e.g. "\uD800", "\uDC00", "\uDFFF" would all encode identically -- a silent token
+// collision that breaks the token<->id canonicality contract (ADR 014). Reject rather
+// than let that collapse happen. A manual scan is used instead of the newer
+// String.prototype.isWellFormed, which isn't guaranteed available on all targets.
+const hasLoneSurrogate = (s: string): boolean => {
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff) { // high surrogate: must be followed by a low
+      const next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i++; // valid pair -- skip the low half
+    } else if (c >= 0xdc00 && c <= 0xdfff) {
+      return true; // low surrogate not preceded by a high
+    }
+  }
+  return false;
+};
+
+export const serializePositionId = (id: PositionId): string => {
+  if (id.agent.length === 0) throw new Error("serializePositionId: empty agent id is invalid");
+  if (!Number.isInteger(id.counter) || id.counter < 0 || id.counter > Number.MAX_SAFE_INTEGER) throw new Error(`serializePositionId: counter must be a non-negative safe integer, got ${id.counter}`);
+  if (hasLoneSurrogate(id.agent)) throw new Error("serializePositionId: agent id must be well-formed Unicode (no unpaired surrogates)");
+  return `${id.counter}.${toBase64Url(id.agent)}`; // String(counter) is canonical decimal (no leading zeros)
+};
+
+export const parsePositionId = (token: string): PositionId => {
+  if (!/^[0-9]/.test(token)) throw new Error(`parsePositionId: non-digit-start token is a reserved/unknown format: ${JSON.stringify(token)}`);
+  const dot = token.indexOf("."); // split on the FIRST dot; base64url never contains "."
+  if (dot === -1) throw new Error(`parsePositionId: missing separator in ${JSON.stringify(token)}`);
+  const counterStr = token.slice(0, dot);
+  const agentB64 = token.slice(dot + 1);
+  if (!/^(0|[1-9][0-9]*)$/.test(counterStr)) throw new Error(`parsePositionId: non-canonical counter ${JSON.stringify(counterStr)}`);
+  // Shape alone isn't enough: Number(counterStr) rounds lossily above 2^53-1, so e.g.
+  // "9007199254740992" and "9007199254740993" would both parse to the same counter --
+  // a collision that breaks token<->id canonicality (ADR 014), mirroring the
+  // toBase64Url(agent) !== agentB64 re-encode check below for the agent segment. The
+  // round-trip check alone is NOT sufficient: 2^53 itself (9007199254740992) is evenly
+  // representable as a double, so it round-trips through String(Number(_)) despite being
+  // > MAX_SAFE_INTEGER -- parsing it would then hand back a counter that
+  // serializePositionId's own MAX_SAFE_INTEGER bound refuses to re-emit, breaking
+  // serialize(parse(t)) === t for that token. The explicit magnitude check closes that gap.
+  const counterNum = Number(counterStr);
+  if (String(counterNum) !== counterStr || counterNum > Number.MAX_SAFE_INTEGER) throw new Error(`parsePositionId: counter out of safe-integer range: ${counterStr}`);
+  if (agentB64.length === 0) throw new Error("parsePositionId: empty agent segment");
+  if (!/^[A-Za-z0-9_-]+$/.test(agentB64)) throw new Error(`parsePositionId: invalid base64url in agent segment`);
+  const agent = fromBase64Url(agentB64);
+  if (agent.length === 0) throw new Error("parsePositionId: empty agent id is invalid");
+  if (toBase64Url(agent) !== agentB64) throw new Error("parsePositionId: non-canonical base64url (padding/encoding)");
+  return { agent, counter: counterNum };
+};

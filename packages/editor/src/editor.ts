@@ -1,4 +1,4 @@
-import { marker, sumTree, type Doc } from "@zettel/model";
+import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, type Doc } from "@zettel/model";
 import { mount, type MountHandle } from "@zettel/view-dom";
 
 export interface Editor {
@@ -15,6 +15,22 @@ export interface Editor {
   redo(): void;
   subscribe(listener: () => void): () => void;
   destroy(): void;
+  // A URL-safe handle for the block whose marker most closely precedes
+  // `offset` (the nearest STRICTLY preceding marker -- see @zettel/model's
+  // store.blockAt). `offset` sits AT the implicit head block when no marker
+  // precedes it (e.g. offset 0, always -- nothing is ever strictly before
+  // the very first position): that block is unlinkable, so this returns
+  // null rather than a handle. Use `resolveBlockHandle` to turn the handle
+  // back into a live position later.
+  blockHandleAt(offset: number): string | null;
+  // Resolve a block handle minted by `blockHandleAt` against the CURRENT
+  // doc. {exact:true} -> the block is still live, `position` is its offset
+  // now. {exact:false} -> the block existed and died (merge/delete);
+  // `position` is the collapse point. null -> this id was never in the doc.
+  // A MALFORMED token (fails `parsePositionId`, e.g. bad base64 or a
+  // non-canonical counter) THROWS rather than returning null -- callers
+  // handling untrusted/foreign tokens must guard for that separately.
+  resolveBlockHandle(token: string): { position: number; exact: boolean } | null;
 }
 
 const genAgent = (): string =>
@@ -84,6 +100,14 @@ export const createEditor = (opts?: { agent?: string; doc?: Doc }): Editor => {
     undo() { need().undo(); },
     redo() { need().redo(); },
     subscribe(listener) { return need().subscribe(listener); },
+    blockHandleAt(offset) {
+      const d = need().getDoc();
+      const m = d.store.blockAt(offset);
+      return m === null ? null : serializePositionId(m);
+    },
+    resolveBlockHandle(token) {
+      return resolveBlock(need().getDoc(), parsePositionId(token));
+    },
     destroy() { handle?.destroy(); handle = null; },
   };
   return editor;
