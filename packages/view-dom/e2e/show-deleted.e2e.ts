@@ -14,7 +14,10 @@ declare global {
 }
 
 test("deleting live text surfaces it struck-through & deleter-coloured in the read-only panel; the live editor has no <del>; 0 escapes", async ({ page }) => {
-  await page.goto("/playground.html");
+  // `?track=1` opts this automated run into the track-changes panel (see playground.ts's
+  // `wantsTrackChanges` — the panel is live for humans and for this test, but stays empty
+  // under the other automated suites so it can't perturb their native Home/End caret nav).
+  await page.goto("/playground.html?track=1");
   const editor = page.locator("#editor");
   const panel = page.locator("#track-changes");
 
