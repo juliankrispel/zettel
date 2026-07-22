@@ -465,7 +465,17 @@ After the `#editor` div (line ~127), add a read-only panel:
       <div id="track-changes" aria-readonly="true"></div>
 ```
 
-In the `<style>` block, after the `.author-b` rules (line ~113), add:
+First, **soften the existing per-author live coloring** — replace the heavy background-fill `.author-a`/`.author-b` rules (lines ~106–113) with faint underlines only:
+
+```css
+      /* Task 3 (attribution-exposure slice): per-author coloring — a SUBTLE quiet hint,
+         not a highlighter. No background fill; just a faint 1px underline in the agent's
+         hue. "author-a" is the LOCAL agent ("user"); "author-b" the remote ("collab"). */
+      #editor .author-a { border-bottom: 1px solid rgba(43, 90, 167, 0.4); }
+      #editor .author-b { border-bottom: 1px solid rgba(181, 84, 26, 0.4); }
+```
+
+Then, after those rules, add the panel + track-changes styling (also subtle — deleted content is de-emphasized):
 
 ```css
       /* showDeleted slice: the read-only track-changes panel. Read-only render of
@@ -482,11 +492,11 @@ In the `<style>` block, after the `.author-b` rules (line ~113), add:
         white-space: pre-wrap;
         color: #1f1c17;
       }
-      #track-changes del { text-decoration: line-through; }
-      /* deleter colours: the local agent "user" (mount()'s default) → del-author-user;
-         the seeded remote co-author "collab" → del-author-collab. */
-      #track-changes del.del-author-user { color: #b5541a; text-decoration-color: #b5541a; }
-      #track-changes del.del-author-collab { color: #2b5aa7; text-decoration-color: #2b5aa7; }
+      /* Deleted text is de-emphasized: dimmed to a muted grey, with the DELETER conveyed
+         only by a subtly-tinted strike line (not saturated fills). */
+      #track-changes del { text-decoration: line-through; color: #9a8f80; }
+      #track-changes del.del-author-user { text-decoration-color: rgba(181, 84, 26, 0.6); }
+      #track-changes del.del-author-collab { text-decoration-color: rgba(43, 90, 167, 0.6); }
 ```
 
 - [ ] **Step 3: Render the panel from the live doc, re-rendering on each edit, in `playground.ts`**
