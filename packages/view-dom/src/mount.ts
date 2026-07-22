@@ -712,20 +712,41 @@ export const mount = (
     return null;
   };
 
-  // True iff any live marker's EFFECTIVE parent is `itemId` -- i.e. this
-  // list-item owns a child block (a sub-list OR, per CONTAINMENT
-  // list-item->[paragraph,list], a child paragraph). Used by Backspace to bail
-  // the merge-with-children case robustly: deleting the item's own marker would
-  // orphan ANY such child (resolveParent promotes it to root, de-nesting it) --
-  // not just a sub-list. Effective type/parent (infoForMarker), skip tombstones.
-  const hasChildBlock = (itemId: PositionId): boolean => {
+  // The leaving item's DIRECT child blocks: live markers whose EFFECTIVE parent
+  // (infoForMarker, mark ?? field) pid-equals `itemId`, in document order,
+  // skipping tombstones. A list-item may own a sub-list and/or (per CONTAINMENT
+  // list-item->[paragraph,list]) a child paragraph. Backspace reparents these
+  // onto the merge host before deleting the item's marker, so they follow the
+  // merged text instead of orphaning (resolveParent would promote an orphan to
+  // root, de-nesting a grandchild). `.length > 0` is the old hasChildBlock test.
+  const childBlocksOf = (itemId: PositionId): PositionId[] => {
+    const out: { id: PositionId; off: number }[] = [];
     for (const rr of doc.store.runs()) {
       if (rr.kind !== "marker" || rr.deleted === true) continue;
       const info = infoForMarker(rr.id);
       if (info === null || info.parent === "root" || !pidEquals(info.parent, itemId)) continue;
-      return true;
+      out.push({ id: rr.id, off: info.off });
     }
-    return false;
+    out.sort((a, b) => a.off - b.off);
+    return out.map((x) => x.id);
+  };
+
+  // The block a merged item's text joins: the live marker with the GREATEST
+  // offset strictly less than `beforeOff` (the nearest preceding marker). After
+  // the leaving item's marker is deleted, its text runs' nearest preceding
+  // marker becomes this host -- so it is both the text's merge target AND where
+  // the children must re-home to stay with the text. null only if nothing
+  // precedes (impossible in the merge case, which requires a preceding sibling).
+  const mergeHost = (beforeOff: number): PositionId | null => {
+    let best: PositionId | null = null;
+    let bestOff = -1;
+    for (const rr of doc.store.runs()) {
+      if (rr.kind !== "marker" || rr.deleted === true) continue;
+      const off = offsetOf(doc, rr.id);
+      if (off === null || off >= beforeOff) continue;
+      if (off > bestOff) { bestOff = off; best = rr.id; }
+    }
+    return best;
   };
 
   // When a list-item leaves its list `L`: relocate the SAME-list siblings
@@ -957,6 +978,30 @@ export const mount = (
     redoStack = []; resetBurst();
   };
 
+  // Backspace-merge of a later list-item that OWNS child blocks: reparent each
+  // child (a sub-list and/or a child paragraph) onto the merge host `host`,
+  // THEN delete the leaving item's marker -- so the children follow the merged
+  // text under the host and nothing orphans/de-nests. One tx, one undo unit.
+  // The indent ops are mark changes (they occupy NO positions), so the only
+  // offset shift is the 1-wide marker delete: caret lands at the join
+  // (r.lo - 1 = bi.off), identical to the flat mergeIntoPrevious. `host` is
+  // always a list-item in the gesture-reachable universe (see the onKeyDown
+  // guard), which can contain both a list and a paragraph -> no de-nest.
+  const mergeWithChildren = (bi: { markerId: PositionId; off: number }, r: { lo: number; hi: number }, kids: PositionId[], host: PositionId): void => {
+    const group = `group-${groupSeq++}`;
+    const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+    const before = doc;
+    const ops: Op[] = kids.map((k) => indent(doc, k, host, alloc.alloc(1)[0]!));
+    ops.push(spliceAt(doc, bi.off, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
+    const txn = tx(meta, ...ops);
+    doc = apply(doc, txn); history = commit(history, txn, before); syncDom();
+    const after = { lo: r.lo - 1, hi: r.lo - 1 };
+    writeSelection(after);
+    undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: after });
+    if (undoStack.length > history.maxDepth) undoStack.shift();
+    redoStack = []; resetBurst();
+  };
+
   const activeMarks = (): { bold?: boolean; italic?: boolean; link?: string; blockType?: string } => {
     const out: { bold?: boolean; italic?: boolean; link?: string; blockType?: string } = {};
     const r = resolveRange();
@@ -1049,11 +1094,17 @@ export const mount = (
         outdentItem(); // first item in its list -> lift one level (== Shift+Tab)
         return;
       }
-      if (hasChildBlock(bi.markerId)) {
-        bailed++; // deferred: merging an item that owns a child block (sub-list or paragraph) would de-nest the grandchild (orphan->root) -- controlled no-op
+      const kids = childBlocksOf(bi.markerId);
+      if (kids.length > 0) {
+        const host = mergeHost(bi.off);
+        if (host === null || infoForMarker(host)?.type !== "list-item") {
+          bailed++; // pathological (not gesture-reachable): the merge host can't contain the children -> controlled no-op
+          return;
+        }
+        mergeWithChildren(bi, r, kids, host);
         return;
       }
-      mergeIntoPrevious(bi, r);
+      mergeIntoPrevious(bi, r); // flat item: unchanged (delete own marker)
       return;
     }
     const mod = e.metaKey || e.ctrlKey;
