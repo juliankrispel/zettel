@@ -36,6 +36,7 @@ export interface MountHandle {
   toggleMark(markType: "bold" | "italic"): void;
   link(url: string | null): void;
   toggleList(): void;
+  insertText(text: string): void;
   activeMarks(): { bold?: boolean; italic?: boolean; link?: string; blockType?: string };
   subscribe(listener: () => void): () => void;
   destroy(): void;
@@ -511,6 +512,30 @@ export const mount = (
     if (undoStack.length > history.maxDepth) undoStack.shift();
     redoStack = [];
     resetBurst(); // a format op breaks any typing burst, both before and after it
+  };
+
+  // Programmatic model-authoritative insert (the DX façade's `type` delegates
+  // here). Mirrors doMark's plan/apply/commit/syncDom/writeSelection/undo tail.
+  // Inserts at the current selection; with NO resolvable selection (e.g. right
+  // after mount, before any user caret) it falls back to the doc's LIVE end so
+  // `editor.type()` works immediately. One undo unit.
+  const insertText = (str: string): void => {
+    if (str.length === 0) return;
+    const r = resolveRange() ?? { lo: positionCount(doc), hi: positionCount(doc) };
+    const intent: Intent = { kind: "replace", lo: r.lo, hi: r.hi, text: str };
+    const group = `group-${groupSeq++}`;
+    const plan = planEdit(doc, alloc, intent, group);
+    if (!plan) return;
+    const preEditDoc = doc;
+    doc = apply(doc, plan.txn);
+    history = commit(history, plan.txn, preEditDoc);
+    syncDom();
+    const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
+    writeSelection(selAfter);
+    undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter });
+    if (undoStack.length > history.maxDepth) undoStack.shift();
+    redoStack = [];
+    resetBurst();
   };
 
   // Exactly-once undo/redo dedupe (pin 4): one Cmd+Z keypress can reach mount
@@ -1502,6 +1527,7 @@ export const mount = (
     toggleMark: (markType) => toggleMark(markType),
     link: (url) => link(url),
     toggleList: () => toggleList(),
+    insertText: (text) => insertText(text),
     activeMarks: () => activeMarks(),
     subscribe: (listener) => subscribe(listener),
     debugResolveDomPoint: (node, offset) => domPointToOffset(doc, map, node, offset),

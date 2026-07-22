@@ -21,6 +21,7 @@
     { "path": "packages/model" },
     { "path": "packages/projection" },
     { "path": "packages/fuzz" },
-    { "path": "packages/view-dom" }
+    { "path": "packages/view-dom" },
+    { "path": "packages/editor" }
   ]
 }
