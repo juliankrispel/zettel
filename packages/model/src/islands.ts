@@ -95,3 +95,15 @@ export const addRow = (islandId: PositionId, id: PositionId, after: PositionId |
 export const addColumn = (islandId: PositionId, id: PositionId, after: PositionId | "start", path?: Path): IslandChange => change(islandId, { kind: "addColumn", id, after }, path);
 export const removeRow = (islandId: PositionId, id: PositionId, path?: Path): IslandChange => change(islandId, { kind: "removeRow", id }, path);
 export const removeColumn = (islandId: PositionId, id: PositionId, path?: Path): IslandChange => change(islandId, { kind: "removeColumn", id }, path);
+
+// Resolve the slot Doc reached by walking `path` (each step: the island run with
+// islandId, then its slots[slotId]; a missing island/slot yields an empty doc).
+// Empty path returns the doc itself. Mirrors applyOp's own path recursion, read-only.
+export const docAtPath = (doc: Doc, path: Path): Doc => {
+  let d = doc;
+  for (const step of path) {
+    const isl = [...d.store.runs()].find((r) => r.kind === "island" && pidEquals(r.id, step.islandId)) as IslandRun | undefined;
+    d = isl?.slots[step.slotId] ?? emptyDoc();
+  }
+  return d;
+};
