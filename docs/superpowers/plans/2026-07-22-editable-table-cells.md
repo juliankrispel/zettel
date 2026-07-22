@@ -525,12 +525,17 @@ git commit -m "feat(view-dom): editable cell bindings — a cell edit lifts a pa
 ### Task 7: Demo page + real-Chromium e2e (undo seam, cross-boundary characterization, convergence)
 
 **Files:**
+- Modify: `packages/view-dom/src/mount.ts` (cross-host undo caret restoration — see Step 0)
 - Create: `packages/view-dom/demo/table.html`, `packages/view-dom/demo/table.ts` (a SEPARATE demo page — NOT the playground — so it cannot perturb the existing playground e2e suites, per the showDeleted lesson)
 - Modify: root `package.json` (`demo:build:table` esbuild script, mirroring `demo:build:playground`), and `playwright.config.ts`'s `webServer.command` to also build the table bundle
-- Create: `packages/view-dom/e2e/table.e2e.ts`
+- Create: `packages/view-dom/e2e/table.e2e.ts`; extend `packages/view-dom/src/mount.table.test.ts` for the undo-caret unit gate
 
 **Interfaces:**
 - Consumes: `mount` + a seeded fixed table doc (a fixture, e.g. 2×2 with short cell text authored by distinct agents). Expose `window.__editor` (escapes/getDoc/undo) as the other demos do, plus a `__apply(remoteOpJson)` hook for the convergence test (apply a second agent's transaction), mirroring the tracer/convergence harness pattern in existing e2e files.
+
+- [ ] **Step 0: FIX cross-host undo caret restoration (surfaced by the Task 6 review — REQUIRED before the undo-seam e2e can pass)**
+
+The shared mount-level `undoStack`/`redoStack` store each `UndoUnit`'s `selBefore`/`selAfter` in the PUSHING binding's offset space (slot-local for a cell edit). `doUndo`/`doRedo` currently restore the selection via the ACTING binding's map (chosen by the current DOM selection), so after the first cross-host undo the offsets are interpreted against the wrong host. Model state reverts correctly (path-scoped inversion converges); only the view caret is wrong. Fix: tag each `UndoUnit` with its owning binding (e.g. the host element or a binding id / the pathPrefix), and on undo/redo route `writeSelection` to THAT binding's `writeSelection`/map (focus the owning host first if needed), not the acting binding's. Add a jsdom unit gate in `mount.table.test.ts`: type in cell A, then in the outer text, then in cell B; undo three times; assert each undo restores the caret into the correct host (cell B, then outer, then cell A) at the right offset, and `getDoc()` matches the expected intermediate doc at each step. Run: `pnpm -w exec vitest run packages/view-dom/src/mount.table.test.ts` green; then the FULL view-dom unit suite green (the flat-path single-binding undo must stay identical — a table-less doc has one binding, so the owning binding IS the root). Typecheck clean.
 
 - [ ] **Step 1: Build the demo page**
 
