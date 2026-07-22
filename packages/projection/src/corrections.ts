@@ -4,6 +4,14 @@ export interface RawBlock { readonly id: PositionId; readonly blockType: string;
 
 // Which block types may contain which. Absent key => leaf (contains no blocks).
 // "root" is the implicit top level.
+//
+// NOTE (gesture authors): these corrections guarantee a valid *reading* of any
+// doc -- every block gets a coherent parent, orphaned/cyclic/invalid parents
+// promote to root -- NOT a gesture's intended *semantics*. Deleting a parent
+// item's marker yields a valid reading (its child sub-list reads as a top-level
+// list) that is the WRONG merge outcome; a gesture that needs a specific child
+// outcome must compose the ops to achieve it (see the Backspace-merge deferral
+// in view-dom's mount.ts).
 export const CONTAINMENT: Readonly<Record<string, readonly string[]>> = {
   root: ["paragraph", "heading", "list", "blockquote"],
   list: ["list-item"],

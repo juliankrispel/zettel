@@ -623,3 +623,168 @@ test("List: Shift+Tab on the FIRST fixture item un-lists it IN PLACE as a paragr
   const bailedFinal = await page.evaluate(() => window.__editor.bailed());
   expect(escapesFinal, `bailed=${bailedFinal}`).toBe(0);
 });
+
+// M3.1c "Backspace-at-item-start" slice (Task 2): Backspace pressed at a
+// list-item's own content start, driven by a REAL keydown in Chromium,
+// against Task 1's structural handling (../src/mount.ts) -- see
+// ../src/mount.backspace.test.ts for the jsdom-level proof of the identical
+// scenarios (its "merges it into the item above" and "outdents it (equal to
+// Shift+Tab)" tests). jsdom can dispatch a synthetic Backspace keydown and
+// inspect defaultPrevented, but it can't prove the thing that actually
+// matters here: that Chromium's own native delete-backward NEVER also fires
+// alongside the structural op (which would show up as a dropped/clobbered
+// character right at the merge join) -- only preventDefault()'d being
+// correctly suppressed in a real browser proves that. This file is the first
+// place these two scenarios get checked against a real DOM/selection/keydown
+// pipeline rather than a synthetic jsdom dispatch.
+//
+// Reuses the same pre-existing fixture list as the "List depth" scenarios
+// above (../demo/playground.ts): <ul><li>first item</li><li>second
+// item</li><li></li></ul>, in a FRESH page (page.goto per test).
+test("List: Backspace at the START of a LATER fixture item merges it into the item above -- one fewer <li>, the merged text is the EXACT concatenation (no dropped/clobbered char at the join, i.e. no residual native delete alongside the structural op), 0 escapes", async ({
+  page,
+}) => {
+  await page.goto("/playground.html");
+  const host = page.locator("#editor");
+
+  // --- baseline: exactly one flat <ul> with 3 items ---
+  await expect(host.locator("ul")).toHaveCount(1);
+  await expect(host.locator("ul li")).toHaveCount(3);
+  await expect(host.locator("ul li").nth(0)).toHaveText("first item");
+  await expect(host.locator("ul li").nth(1)).toHaveText("second item");
+
+  // --- real click into the SECOND (LATER) item, then Home to land the caret
+  // at its own START (the same technique ../e2e/nested.e2e.ts's first
+  // scenario uses to get a deterministic offset-0 landing instead of wherever
+  // the click's exact pixel happened to hit-test into the middle of the
+  // text) -- polled and confirmed (anchorOffset === 0, inside item 1) before
+  // pressing Backspace ---
+  await clickFixtureItem(host, 1);
+  await page.keyboard.press("Home");
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const sel = window.getSelection();
+        const li = document.querySelectorAll("#editor ul li")[1];
+        return !!sel && sel.isCollapsed && !!li && li.contains(sel.anchorNode) && sel.anchorOffset === 0;
+      }),
+    )
+    .toBe(true);
+
+  // --- Backspace: a REAL keydown dispatched by the OS/browser's own key
+  // handling (not a synthetic event constructed in test code) ---
+  await page.keyboard.press("Backspace");
+
+  // --- one fewer <li>: item 1 ("second item") merged INTO item 0 ("first
+  // item") by deleting its own marker; the remaining empty item (was index 2)
+  // is still a flat sibling, untouched. No stray <ul> left behind either. ---
+  await expect(host.locator("ul")).toHaveCount(1);
+  const list = host.locator("ul").first();
+  await expect.poll(() => list.locator("li").count()).toBe(2);
+
+  // --- THE load-bearing assertion: the merged item's text is the EXACT
+  // concatenation previousText + currentText -- no character dropped or
+  // clobbered at the join. A residual native delete leaking in alongside the
+  // structural op would show up here (e.g. "first itemecond item" losing the
+  // "s", or "first itmsecond item" losing the "e" right before the join). ---
+  await expect.poll(() => list.locator("li").nth(0).textContent()).toBe("first item" + "second item");
+  await expect.poll(() => list.locator("li").nth(1).textContent()).toBe(""); // untouched sibling
+
+  // --- model agrees with the DOM ---
+  await expect.poll(() => page.evaluate(() => window.__materialize())).toContain("first itemsecond item");
+
+  // --- caret lands inside the merged item (at the join) ---
+  const caretInMerged = await page.evaluate(() => {
+    const sel = window.getSelection();
+    const li = document.querySelectorAll("#editor ul li")[0];
+    return !!sel && sel.isCollapsed && !!li && li.contains(sel.anchorNode);
+  });
+  expect(caretInMerged).toBe(true);
+
+  const escapes = await page.evaluate(() => window.__editor.escapes());
+  const bailed = await page.evaluate(() => window.__editor.bailed());
+  expect(escapes, `bailed=${bailed}`).toBe(0);
+});
+
+test("List: Backspace at the START of the FIRST fixture item outdents it to a paragraph IN PLACE (not teleported to the bottom) -- same #editor child-order check as the Shift+Tab outdent-split scenario above, 0 escapes", async ({
+  page,
+}) => {
+  await page.goto("/playground.html");
+  const host = page.locator("#editor");
+
+  // --- baseline: exactly one flat <ul> with 3 items ---
+  await expect(host.locator("ul")).toHaveCount(1);
+  await expect(host.locator("ul li")).toHaveCount(3);
+
+  // --- real click into the FIRST item, then Home to land the caret at its
+  // own START -- polled and confirmed before pressing Backspace ---
+  await clickFixtureItem(host, 0);
+  await page.keyboard.press("Home");
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const sel = window.getSelection();
+        const li = document.querySelectorAll("#editor ul li")[0];
+        return !!sel && sel.isCollapsed && !!li && li.contains(sel.anchorNode) && sel.anchorOffset === 0;
+      }),
+    )
+    .toBe(true);
+
+  // --- Backspace: a REAL keydown dispatched by the OS/browser's own key
+  // handling (not a synthetic event constructed in test code) ---
+  await page.keyboard.press("Backspace");
+
+  // --- the item is now a <p> under #editor (not inside any <ul>/<li>) ---
+  const unlistedP = host.locator("> p", { hasText: "first item" });
+  await expect(unlistedP).toHaveCount(1);
+  await expect.poll(() => unlistedP.textContent()).toBe("first item");
+
+  // --- THE load-bearing assertion, the one that catches the teleport (same
+  // technique as the Shift+Tab outdent-split scenario above): read #editor's
+  // DIRECT children in document order and find the child-index of the newly
+  // un-listed paragraph vs. the child-index of the <ul> holding the remaining
+  // items -- the paragraph must come FIRST (in place, not appended at the
+  // bottom after the <ul>) ---
+  const order = await page.evaluate(() => {
+    const editor = document.getElementById("editor")!;
+    const children = Array.from(editor.children);
+    const pIdx = children.findIndex((c) => c.tagName === "P" && c.textContent === "first item");
+    const ulIdx = children.findIndex((c) => c.tagName === "UL");
+    return { pIdx, ulIdx, tags: children.map((c) => c.tagName) };
+  });
+  expect(order.pIdx, `#editor children were [${order.tags.join(", ")}]`).toBeGreaterThanOrEqual(0);
+  expect(order.ulIdx, `#editor children were [${order.tags.join(", ")}]`).toBeGreaterThanOrEqual(0);
+  expect(
+    order.pIdx,
+    `un-listed <p> must come BEFORE the remaining-items <ul> (in place, not teleported to the bottom) -- #editor children were [${order.tags.join(", ")}]`,
+  ).toBeLessThan(order.ulIdx);
+
+  // --- no item lost: exactly ONE <ul> remains, with the two remaining items,
+  // in their original relative order ---
+  await expect(host.locator("ul")).toHaveCount(1);
+  const remainingUl = host.locator("ul").first();
+  await expect(remainingUl.locator("li")).toHaveCount(2);
+  await expect.poll(() => remainingUl.locator("li").nth(0).textContent()).toBe("second item");
+  await expect.poll(() => remainingUl.locator("li").nth(1).textContent()).toBe("");
+
+  // --- model agrees with the DOM: materialize() still contains both items'
+  // text, in the SAME order the DOM now renders them (paragraph's text
+  // before the remaining list's first item's text) ---
+  const materialized = await page.evaluate(() => window.__materialize());
+  expect(materialized).toContain("first item");
+  expect(materialized).toContain("second item");
+  expect(materialized.indexOf("first item")).toBeLessThan(materialized.indexOf("second item"));
+
+  // --- caret stays inside the un-listed paragraph ---
+  const caretInP = await page.evaluate(() => {
+    const sel = window.getSelection();
+    const editor = document.getElementById("editor")!;
+    const p = Array.from(editor.children).find((c) => c.tagName === "P" && c.textContent === "first item");
+    return !!sel && sel.isCollapsed && !!p && p.contains(sel.anchorNode);
+  });
+  expect(caretInP).toBe(true);
+
+  const escapes = await page.evaluate(() => window.__editor.escapes());
+  const bailed = await page.evaluate(() => window.__editor.bailed());
+  expect(escapes, `bailed=${bailed}`).toBe(0);
+});
