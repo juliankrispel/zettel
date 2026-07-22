@@ -27,6 +27,9 @@ export interface Editor {
   // doc. {exact:true} -> the block is still live, `position` is its offset
   // now. {exact:false} -> the block existed and died (merge/delete);
   // `position` is the collapse point. null -> this id was never in the doc.
+  // A MALFORMED token (fails `parsePositionId`, e.g. bad base64 or a
+  // non-canonical counter) THROWS rather than returning null -- callers
+  // handling untrusted/foreign tokens must guard for that separately.
   resolveBlockHandle(token: string): { position: number; exact: boolean } | null;
 }
 

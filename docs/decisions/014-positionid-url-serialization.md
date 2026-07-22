@@ -51,6 +51,17 @@ canonical tokens and **rejects** everything else rather than normalizing it:
   wouldn't have been what `serializePositionId` produced.
 - an empty agent (id-side) is rejected by both `serializePositionId` and `parsePositionId`
   — there is no valid token for `{ agent: "" }`.
+- the counter is bounded to the JS safe-integer range `[0, 2^53-1]`
+  (`Number.MAX_SAFE_INTEGER`): `serializePositionId` rejects an out-of-range counter, and
+  `parsePositionId` rejects any token whose counter segment isn't a canonical safe integer
+  — shape (`0|[1-9][0-9]*`) alone isn't enough, since `Number(counterStr)` rounds lossily
+  above `2^53-1` and would otherwise let two distinct out-of-range counter strings collide
+  on the same parsed id, so `serialize(parse(t)) === t` holds for every token
+  `parsePositionId` accepts.
+- `parsePositionId` always throws a clean `Error` on a malformed token — including a
+  malformed base64url segment, which would otherwise reach `atob` and throw a
+  `DOMException` (not `instanceof Error` in browsers); the implementation re-throws that
+  as an `Error` so callers filtering on `instanceof Error` never miss it.
 - agent ids **must be well-formed Unicode** (no unpaired UTF-16 surrogates):
   `serializePositionId` rejects a non-well-formed agent rather than silently collapsing it.
   `TextEncoder.encode` maps every lone surrogate to the same U+FFFD replacement bytes, so

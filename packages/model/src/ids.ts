@@ -42,7 +42,12 @@ const toBase64Url = (s: string): string => {
 const fromBase64Url = (t: string): string => {
   const b64 = t.replace(/-/g, "+").replace(/_/g, "/");
   const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
-  const bin = atob(padded);
+  // atob throws a DOMException (not `instanceof Error` in browsers) on malformed input
+  // (e.g. a base64url segment of length ≡ 1 mod 4). Re-throw as a clean Error so callers
+  // filtering on `instanceof Error` per ADR 014's "catch the thrown error" contract don't
+  // miss this failure mode.
+  let bin: string;
+  try { bin = atob(padded); } catch { throw new Error("parsePositionId: invalid base64url encoding"); }
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return new TextDecoder().decode(bytes);
@@ -70,7 +75,7 @@ const hasLoneSurrogate = (s: string): boolean => {
 
 export const serializePositionId = (id: PositionId): string => {
   if (id.agent.length === 0) throw new Error("serializePositionId: empty agent id is invalid");
-  if (!Number.isInteger(id.counter) || id.counter < 0) throw new Error(`serializePositionId: counter must be a non-negative integer, got ${id.counter}`);
+  if (!Number.isInteger(id.counter) || id.counter < 0 || id.counter > Number.MAX_SAFE_INTEGER) throw new Error(`serializePositionId: counter must be a non-negative safe integer, got ${id.counter}`);
   if (hasLoneSurrogate(id.agent)) throw new Error("serializePositionId: agent id must be well-formed Unicode (no unpaired surrogates)");
   return `${id.counter}.${toBase64Url(id.agent)}`; // String(counter) is canonical decimal (no leading zeros)
 };
@@ -82,10 +87,21 @@ export const parsePositionId = (token: string): PositionId => {
   const counterStr = token.slice(0, dot);
   const agentB64 = token.slice(dot + 1);
   if (!/^(0|[1-9][0-9]*)$/.test(counterStr)) throw new Error(`parsePositionId: non-canonical counter ${JSON.stringify(counterStr)}`);
+  // Shape alone isn't enough: Number(counterStr) rounds lossily above 2^53-1, so e.g.
+  // "9007199254740992" and "9007199254740993" would both parse to the same counter --
+  // a collision that breaks token<->id canonicality (ADR 014), mirroring the
+  // toBase64Url(agent) !== agentB64 re-encode check below for the agent segment. The
+  // round-trip check alone is NOT sufficient: 2^53 itself (9007199254740992) is evenly
+  // representable as a double, so it round-trips through String(Number(_)) despite being
+  // > MAX_SAFE_INTEGER -- parsing it would then hand back a counter that
+  // serializePositionId's own MAX_SAFE_INTEGER bound refuses to re-emit, breaking
+  // serialize(parse(t)) === t for that token. The explicit magnitude check closes that gap.
+  const counterNum = Number(counterStr);
+  if (String(counterNum) !== counterStr || counterNum > Number.MAX_SAFE_INTEGER) throw new Error(`parsePositionId: counter out of safe-integer range: ${counterStr}`);
   if (agentB64.length === 0) throw new Error("parsePositionId: empty agent segment");
   if (!/^[A-Za-z0-9_-]+$/.test(agentB64)) throw new Error(`parsePositionId: invalid base64url in agent segment`);
   const agent = fromBase64Url(agentB64);
   if (agent.length === 0) throw new Error("parsePositionId: empty agent id is invalid");
   if (toBase64Url(agent) !== agentB64) throw new Error("parsePositionId: non-canonical base64url (padding/encoding)");
-  return { agent, counter: Number(counterStr) };
+  return { agent, counter: counterNum };
 };

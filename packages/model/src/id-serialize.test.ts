@@ -76,3 +76,58 @@ test("digit-start canonical token round-trips a known value", () => {
   expect(t.includes(".")).toBe(true);
   expect(pidEquals(parsePositionId(t), id)).toBe(true);
 });
+
+test("parse rejects counters beyond Number.MAX_SAFE_INTEGER rather than silently colliding", () => {
+  // Number(counterStr) rounds lossily above 2^53-1: "9007199254740992" (2^53) and
+  // "9007199254740993" (2^53+1) would otherwise both parse to counter 9007199254740992 --
+  // two distinct tokens colliding on one id, violating serialize(parse(t)) === t.
+  const agentB64 = serializePositionId({ agent: "a", counter: 0 }).split(".")[1];
+  expect(() => parsePositionId(`9007199254740992.${agentB64}`)).toThrow();
+  expect(() => parsePositionId(`9007199254740993.${agentB64}`)).toThrow();
+});
+
+test("large counters do not collide on parse: each is rejected independently, not merged into one id", () => {
+  const agentB64 = serializePositionId({ agent: "a", counter: 0 }).split(".")[1];
+  let firstResult: PositionId | undefined;
+  let firstThrew = false;
+  try {
+    firstResult = parsePositionId(`9007199254740992.${agentB64}`);
+  } catch {
+    firstThrew = true;
+  }
+  let secondThrew = false;
+  try {
+    parsePositionId(`9007199254740993.${agentB64}`);
+  } catch {
+    secondThrew = true;
+  }
+  // Both must throw (neither silently resolves to a shared counter value).
+  expect(firstThrew).toBe(true);
+  expect(secondThrew).toBe(true);
+  expect(firstResult).toBeUndefined();
+});
+
+test("serialize rejects a counter above Number.MAX_SAFE_INTEGER", () => {
+  expect(() => serializePositionId({ agent: "a", counter: Number.MAX_SAFE_INTEGER + 1 })).toThrow();
+});
+
+test("serialize/parse round-trip Number.MAX_SAFE_INTEGER itself (a valid safe integer boundary)", () => {
+  const id = { agent: "a", counter: Number.MAX_SAFE_INTEGER };
+  const t = serializePositionId(id);
+  expect(pidEquals(parsePositionId(t), id)).toBe(true);
+  expect(serializePositionId(parsePositionId(t))).toBe(t);
+});
+
+test("atob failure surfaces as a clean Error, not a bare DOMException", () => {
+  // A base64url segment of length ≡ 1 (mod 4) is unpaddable and reaches atob, which
+  // throws a DOMException in browsers -- NOT `instanceof Error`. ADR 014's "catch the
+  // thrown error" contract requires callers filtering on `instanceof Error` to catch this.
+  expect(() => parsePositionId("1.X")).toThrow(Error);
+  let caught: unknown;
+  try {
+    parsePositionId("1.X");
+  } catch (e) {
+    caught = e;
+  }
+  expect(caught).toBeInstanceOf(Error);
+});
