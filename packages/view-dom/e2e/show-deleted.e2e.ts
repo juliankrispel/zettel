@@ -49,3 +49,17 @@ test("deleting live text surfaces it struck-through & deleter-coloured in the re
   const bailed = await page.evaluate(() => window.__editor.bailed());
   expect(escapes, `bailed=${bailed}`).toBe(0);
 });
+
+// Guard the gating contract (see playground.ts's `wantsTrackChanges`): under automation
+// WITHOUT `?track`, the panel must stay EMPTY. This is what keeps the panel from
+// perturbing the other suites' native Home/End caret nav. If a future playwright.config
+// change ever made `navigator.webdriver` read false under automation (e.g. a stealth
+// flag), the panel would silently populate everywhere and reintroduce that regression —
+// this test fails FIRST, with a direct pointer to the cause, instead of a mystery
+// bisection across toolbar/decoration.
+test("track-changes panel stays empty under automation without ?track (the isolation contract)", async ({ page }) => {
+  await page.goto("/playground.html"); // no ?track
+  const panel = page.locator("#track-changes");
+  await expect(panel).toHaveCount(1); // the container exists
+  await expect(panel.locator("*")).toHaveCount(0); // …but is never populated under automation
+});
