@@ -17,3 +17,4 @@ export * from "./transaction.js";
 export * from "./mark-invert.js";
 export * from "./rebase.js";
 export * from "./history.js";
+export * from "./attribution.js";

@@ -99,6 +99,18 @@
         color: #a1260d;
         font-weight: 600;
       }
+      /* Task 3 (attribution-exposure slice): per-author coloring -- distinct,
+         visually unmistakable colors for the two demo agents' `author-*` decoration
+         classes (see playground.ts's authorDecorationsProvider). "author-a" is the
+         LOCAL agent ("user"); "author-b" is the seeded remote co-author ("collab"). */
+      #editor .author-a {
+        background: #dbe9ff;
+        border-bottom: 2px solid #2b5aa7;
+      }
+      #editor .author-b {
+        background: #ffe3d6;
+        border-bottom: 2px solid #b5541a;
+      }
     </style>
   </head>
   <body>

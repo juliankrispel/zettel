@@ -1,4 +1,4 @@
-import { doc, marker, text, pid, materialize, attributesAt, serializePositionId, type Doc } from "@zettel/model";
+import { doc, marker, text, pid, materialize, attributesAt, serializePositionId, authorship, positionCount, type Doc } from "@zettel/model";
 import { mount } from "../src/index.js";
 import type { Decoration } from "@zettel/projection";
 
@@ -29,6 +29,24 @@ import type { Decoration } from "@zettel/projection";
 // report). This is the same convention ../demo/entry.ts and
 // ../src/selection.test.ts's threeItemListDoc already document.
 const listId = pid("base", 100);
+// Task 3 (attribution-exposure slice): a trailing paragraph seeded with text from TWO
+// agents -- "user" (the LOCAL agent: mount()'s default `opts.agent ?? "user"`, so text
+// typed later in this block lands under the same identity) and "collab" (a stand-in
+// remote co-author, never allocated locally). Two separate PositionId agent spaces means
+// no counter collision is possible between them regardless of overlap -- see ids.ts's
+// `pid(agent, counter)`, whose identity is the (agent, counter) PAIR, not counter alone.
+// This is what ../e2e/attribution.e2e.ts exercises: authorship() below turns this run
+// pair into two adjacent `author-*` decorations, proving per-author coloring attributes
+// the RIGHT class to the RIGHT text, not just "some coloring happened somewhere".
+//
+// blockType is "blockquote" (renders `<blockquote>`, see render.ts's TAGS map), NOT
+// "paragraph" -- several ../e2e/list.e2e.ts scenarios assert `host.locator("p")` has
+// EXACTLY ONE match (block 0, toggled in and out of list-item-hood) as proof no stray
+// paragraph was left behind; a second permanent top-level `<p>` here would silently
+// break that count in tests this file has no business touching.
+const authorParaId = pid("base", 200);
+const localTextId = pid("user", 300);
+const remoteTextId = pid("collab", 400);
 const start = doc(
   marker(pid("base", 0), "paragraph"),
   text(pid("base", 1), "Select me and use the toolbar."),
@@ -38,6 +56,9 @@ const start = doc(
   marker(pid("base", 130), "list-item", {}, listId),
   text(pid("base", 131), "second item"), // claims counters 131..141
   marker(pid("base", 160), "list-item", {}, listId), // empty item, no text run
+  marker(authorParaId, "blockquote"),
+  text(localTextId, "Local wrote this. "), // agent "user" -> author-a
+  text(remoteTextId, "Remote wrote this."), // agent "collab" -> author-b
 );
 
 // Task 5: a syntax-highlight decorator -- the headline paint-decoration
@@ -100,7 +121,7 @@ const walkBlocks = (d: Doc): { key: string; text: string; contentStart: number }
 const tokenMemo = new Map<string, { text: string; ranges: readonly { from: number; to: number; className: string }[] }>();
 let retokenizedCount = 0;
 
-const decorationsProvider = (d: Doc): readonly Decoration[] => {
+const tokenizeDecorationsProvider = (d: Doc): readonly Decoration[] => {
   const out: Decoration[] = [];
   for (const block of walkBlocks(d)) {
     const cached = tokenMemo.get(block.key);
@@ -116,6 +137,36 @@ const decorationsProvider = (d: Doc): readonly Decoration[] => {
   }
   return out;
 };
+
+// Task 3 (attribution-exposure slice): a per-author decorator -- the second paint-
+// decoration consumer alongside the keyword tokenizer above, composed into the SAME
+// `opts.decorations` provider (mount() accepts exactly one; see ../src/mount.ts's
+// `decorations?: (doc: Doc) => readonly Decoration[]`). `authorship(doc, 0, positionCount
+// (doc))` (@zettel/model) walks the WHOLE live doc and returns maximal same-agent segments
+// in live-offset space -- exactly the `{from, to}` shape a `Decoration` needs, just missing
+// a `className`. A small, deterministic agent -> class map covers the demo's two agents;
+// any OTHER agent (e.g. "base", the seed content's own agent for block 0/the list) maps to
+// no class at all, so those blocks stay uncolored -- the coloring is scoped to the
+// two-author paragraph on purpose, not a blanket "everything gets a color" overlay.
+const AGENT_CLASS: Readonly<Record<string, string>> = { user: "author-a", collab: "author-b" };
+const classForAgent = (agent: string): string | undefined => AGENT_CLASS[agent];
+
+const authorDecorationsProvider = (d: Doc): readonly Decoration[] => {
+  const segments = authorship(d, 0, positionCount(d));
+  const out: Decoration[] = [];
+  for (const seg of segments) {
+    const className = classForAgent(seg.agent);
+    if (className !== undefined) out.push({ from: seg.from, to: seg.to, className });
+  }
+  return out;
+};
+
+// Merge both decorators into the single provider `mount()` accepts. `buildClassAt`
+// (../../projection/src/segment.ts) unions classes per-offset, so this composes safely
+// even if a future decorator's range overlapped another's -- here the two never do
+// (keyword spans live in block 0/list text authored by "base", author spans live in the
+// trailing two-author paragraph authored by "user"/"collab").
+const decorationsProvider = (d: Doc): readonly Decoration[] => [...tokenizeDecorationsProvider(d), ...authorDecorationsProvider(d)];
 
 const host = document.getElementById("editor")!;
 (host as HTMLElement).style.whiteSpace = "pre-wrap";
