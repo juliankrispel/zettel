@@ -241,11 +241,19 @@ test("Backspace-merge of an item that OWNS a child sub-list is a controlled no-o
   items = root.querySelectorAll("li");
   const twoLi = [...items].find((li) => li.firstChild && li.firstChild.textContent === "two")!;
   selectIn(twoLi, 0); // caret at START of "two"
+  const selBefore = window.getSelection()!;
+  const anchorNodeBefore = selBefore.anchorNode;
+  const anchorOffsetBefore = selBefore.anchorOffset;
   const e = fireBackspace();
 
   expect(e.defaultPrevented).toBe(true); // controlled (no native delete)
   expect(materialize(handle.getDoc())).toBe(before); // doc UNCHANGED
   expect(handle.bailed()).toBe(bailedBefore + 1); // bail counted
+  // Caret UNMOVED: the bail path never calls writeSelection (all three of the
+  // spec's no-op assertions -- doc unchanged, bailed +1, caret unmoved).
+  const selAfter = window.getSelection()!;
+  expect(selAfter.anchorNode).toBe(anchorNodeBefore);
+  expect(selAfter.anchorOffset).toBe(anchorOffsetBefore);
 });
 
 test("Backspace one char INTO an item is an ordinary delete, not the structural branch (not preventDefault'd here)", () => {
