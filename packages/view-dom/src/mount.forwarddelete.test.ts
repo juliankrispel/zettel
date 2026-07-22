@@ -168,6 +168,63 @@ test("container-next is a CONTROLLED no-op (deferred): item owns a sub-list", ()
   expect(handle.bailed()).toBe(bailedBefore + 1);
 });
 
+test("blockquote-next is a CONTROLLED no-op (deferred): a container, not a leaf, per CONTAINMENT", () => {
+  // No gesture in this slice builds a blockquote, so this fixture is built
+  // DIRECTLY with field-parented markers: a top-level list [one] followed by a
+  // top-level blockquote wrapping a paragraph [two]. Ids are spaced 10 apart so
+  // each text run's implicit per-character position ids never collide with a
+  // later marker's own id (see the "OWNS a child PARAGRAPH" fixture above for
+  // why). Delete at END of "one" (next marker = the blockquote's OWN marker,
+  // a CONTAINER per CONTAINMENT: blockquote -> [paragraph, heading, list], it
+  // holds blocks not text) must defer, not reparent "two" onto "one" and
+  // silently demolish the blockquote wrapper.
+  handle = mount(
+    root,
+    doc(
+      marker(pid("a", 0), "list"),
+      marker(pid("a", 1), "list-item", {}, pid("a", 0)),
+      text(pid("a", 2), "one"),
+      marker(pid("a", 10), "blockquote"),
+      marker(pid("a", 20), "paragraph", {}, pid("a", 10)),
+      text(pid("a", 21), "two"),
+    ),
+  );
+
+  const before = materialize(handle.getDoc());
+  const bailedBefore = handle.bailed();
+
+  const oneLi = [...root.querySelectorAll("li")].find((el) => el.firstChild && el.firstChild.textContent === "one")!;
+  selectIn(oneLi, oneLi.firstChild!.textContent!.length); // caret at END of "one" (next marker = the blockquote container)
+  const e = fireDelete();
+
+  expect(e.defaultPrevented).toBe(true); // controlled
+  expect(materialize(handle.getDoc())).toBe(before); // no-op: did not demolish the blockquote wrapper
+  expect(handle.bailed()).toBe(bailedBefore + 1);
+});
+
+test("top-level paragraph-next STILL merges (guards against over-broadening the whitelist)", () => {
+  // A top-level paragraph following the list is a LEAF (holds its own text),
+  // so this must still merge -- confirms the leaf/container whitelist didn't
+  // accidentally defer a valid merge.
+  handle = mount(
+    root,
+    doc(
+      marker(pid("a", 0), "list"),
+      marker(pid("a", 1), "list-item", {}, pid("a", 0)),
+      text(pid("a", 2), "one"),
+      marker(pid("a", 10), "paragraph"),
+      text(pid("a", 11), "two"),
+    ),
+  );
+
+  const li = root.querySelector("li")!;
+  selectIn(li, li.firstChild!.textContent!.length); // caret at END of "one"
+  const e = fireDelete();
+
+  expect(e.defaultPrevented).toBe(true);
+  expect(forestShape(handle.getDoc())).toBe('root\n  list\n    list-item "onetwo"');
+});
+
 test("undo seam: forward-merge is one undo unit; undo restores the two items; redo re-applies", () => {
   handle = mount(root, oneBlockDoc("one"));
   buildTwoItemList();

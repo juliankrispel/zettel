@@ -1162,13 +1162,16 @@ export const mount = (
       if (x === null || x.type !== "list-item") return; // non-list -> unchanged
       const y = nextMarkerAt(r.lo);
       if (y === null || y.off !== r.lo) return; // caret not at end (text after it) or doc end -> ordinary forward delete
-      if (y.type === "list") {
-        // DEFERRED: the next visible line is behind a container (a nested
-        // own-child or an adjacent sibling list). Pulling it up strands text /
-        // needs a two-marker delete. A CONTROLLED no-op -- NOT a fall-through:
-        // onInput's generic delete would target the container marker and strand
-        // the sub-list. preventDefault + markHandled suppress both native and
-        // the residual beforeinput.
+      // Merge only when the next block holds its OWN text -- a LEAF: list-item /
+      // paragraph / heading. If it's a CONTAINER (list or blockquote -- holds
+      // blocks, not text, per CONTAINMENT) the next visible line is nested
+      // BEHIND it: merging would strand text (list) or silently demolish the
+      // wrapper (blockquote). Deferred as a CONTROLLED no-op (preventDefault +
+      // markHandled + bailed++, NOT a fall-through -- onInput's generic delete
+      // would target the container marker and corrupt). A whitelist (not just
+      // `=== "list"`) so blockquote and any future container defer safely.
+      const mergeableNext = y.type === "list-item" || y.type === "paragraph" || y.type === "heading";
+      if (!mergeableNext) {
         e.preventDefault();
         markHandled();
         bailed++;
