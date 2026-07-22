@@ -72,6 +72,16 @@ including the tombstone the undo left behind.
    the round-trip check; pnpm's strict linking requires a direct workspace-dependency declaration, and this
    monorepo has no `devDependencies` split (every dep, test-only or not, lives in `dependencies`, following
    `@zettel/view-dom`'s own precedent). Declaring it is the repo-consistent choice, not a miscategorization.
+4. **Final whole-branch review (opus): MERGE-READY, no Critical/Important.** It re-verified serialization
+   completeness (walked every `Run`/`MarkOp` field across the JSON boundary — all JSON-able; island is the only
+   non-serializable shape, correctly thrown), Probe-1 non-vacuity, and zero substrate change. Five Minors; two
+   were closed with doc-contract notes (commit `d534fd6`): (a) `serialize` only guards islands, not a non-JSON
+   `attrs`/`props` value (Date/Map/function) — not reachable today (the model emits only JSON-safe attrs), now
+   documented as the format's contract; (b) an explicit-agent-reuse footgun — `createEditor({agent:"x", doc:
+   <authored by x>})` collides with the loaded doc's counters — now documented (the default fresh-agent reload
+   path is always safe). The other three need no action: the projection test-dep (finding #3), a cosmetic
+   spec/impl `mapRuns` drift, and `insertText` ignoring pending-format state (spec-intended for the programmatic
+   façade).
 
 ## Deferrals (each with a cause)
 
