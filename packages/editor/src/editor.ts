@@ -1,6 +1,8 @@
 import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, blockTypeAt, type Doc } from "@zettel/model";
 import { mount, type MountHandle } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
+import { registerTableIsland } from "@zettel/island-table";
+import { registerFigureIsland } from "@zettel/island-figure";
 
 // A tokenizer's own local ranges -- offsets WITHIN the block's plain text, not doc
 // offsets. `editor.decorate`'s provider (below) maps these to real `Decoration`s
@@ -113,7 +115,18 @@ const walkBlocks = (doc: Doc): BlockSpan[] => {
 // counter 1 under `agent` and would collide with the loaded doc's existing
 // counters. The default (omit `opts.agent` on reload -> fresh id) is always
 // safe; only explicit reuse of the loaded doc's agent is the footgun.
-export const createEditor = (opts?: { agent?: string; doc?: Doc }): Editor => {
+export const createEditor = (opts?: { agent?: string; doc?: Doc; registerBuiltinIslands?: boolean }): Editor => {
+  // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic, no
+  // auto-registration -- see mount.ts), createEditor registers the built-in island types
+  // (table + figure) by default, BEFORE the first project/mount below, so a consumer using
+  // `@zettel/editor` gets working islands out of the box. `registerBuiltinIslands: false`
+  // opts out (e.g. an app that wants to register its OWN island set exclusively). Both
+  // register calls are idempotent (defineIsland* is a Map.set), so this is always safe to
+  // run even if the app also registers explicitly elsewhere.
+  if (opts?.registerBuiltinIslands !== false) {
+    registerTableIsland();
+    registerFigureIsland();
+  }
   const agent = opts?.agent ?? genAgent();
   const seed: Doc = opts?.doc ?? emptyDocFor(agent);
   let handle: MountHandle | null = null;

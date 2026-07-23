@@ -4,5 +4,5 @@
   "type": "module",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
-  "dependencies": { "@zettel/model": "workspace:*", "@zettel/projection": "workspace:*", "@zettel/view-dom": "workspace:*" }
+  "dependencies": { "@zettel/model": "workspace:*", "@zettel/projection": "workspace:*", "@zettel/view-dom": "workspace:*", "@zettel/island-table": "workspace:*", "@zettel/island-figure": "workspace:*" }
 }

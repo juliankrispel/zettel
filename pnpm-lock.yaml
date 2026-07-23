@@ -35,6 +35,12 @@ importers:
 
   packages/editor:
     dependencies:
+      '@zettel/island-figure':
+        specifier: workspace:*
+        version: link:../island-figure
+      '@zettel/island-table':
+        specifier: workspace:*
+        version: link:../island-table
       '@zettel/model':
         specifier: workspace:*
         version: link:../model
