@@ -1079,6 +1079,24 @@ export const mount = (
       return false;
     };
 
+    // The nearest PRECEDING list-item whose EFFECTIVE parent is `parentListId`
+    // -- the true previous sibling in the same list. NOT the block immediately
+    // before us (bi.off-1): a sub-list a cousin/earlier-sibling owns can sit
+    // immediately before us in document order while our real sibling is
+    // further back (mirrors hasPrecedingSibling's own note above). null = no
+    // such sibling (we're the first item in our list). Used by indentItem
+    // below in place of the buggy `blockAt(bi.off - 1)` lookup.
+    const previousSiblingItem = (parentListId: PositionId, beforeOff: number): PositionId | null => {
+      let best: { id: PositionId; off: number } | null = null;
+      for (const rr of ctx.getDoc().store.runs()) {
+        if (rr.kind !== "marker" || rr.deleted === true) continue;
+        const info = infoForMarker(rr.id);
+        if (info === null || info.type !== "list-item" || info.parent === "root" || !pidEquals(info.parent, parentListId)) continue;
+        if (info.off < beforeOff && (best === null || info.off > best.off)) best = { id: rr.id, off: info.off };
+      }
+      return best ? best.id : null;
+    };
+
     const toggleList = (): void => {
       const doc = ctx.getDoc();
       const r = resolveRange();
@@ -1147,13 +1165,13 @@ export const mount = (
       if (r === null) return;
       const bi = blockInfo(r.lo);
       if (bi === null || bi.type !== "list-item") { bailed++; return; }
-      const prev = bi.off > 0 ? doc.store.blockAt(bi.off - 1) : null;
-      const prevInfo = prev ? infoForMarker(prev) : null;
-      // previous SIBLING = a list-item with the SAME parent list. No such
-      // sibling (this is the first item in its list) -> bail.
-      if (prev === null || prevInfo === null || prevInfo.type !== "list-item" || prevInfo.parent === "root" || !pidEquals(prevInfo.parent, bi.parent as PositionId)) {
-        bailed++; return;
-      }
+      // previous SIBLING = nearest preceding list-item with the SAME parent
+      // list (skips descendants of earlier siblings -- see
+      // previousSiblingItem's own note). `bi.parent` is never "root" here: a
+      // list-item's parent is always a real list marker (see outdentItem's
+      // own note above). No such sibling (first item in its list) -> bail.
+      const prev = previousSiblingItem(bi.parent as PositionId, bi.off);
+      if (prev === null) { bailed++; return; }
       const group = `group-${groupSeq++}`;
       const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
       let ops; let caretShift = 0;
