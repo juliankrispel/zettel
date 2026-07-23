@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import { doc, marker, text, pid, applyOp, addMark } from "@zettel/model";
+import { doc, marker, text, pid, applyOp, addMark, tableIsland, cellKey, island } from "@zettel/model";
 import { project } from "@zettel/projection";
 import type { ProjTree } from "@zettel/projection";
 import { render, blockTag, safeHref } from "./render.js";
@@ -320,4 +320,35 @@ test("a live TextNode renders NO <del>; a deleted node with no deletedBy renders
   expect(anon.className).toBe("");
   // exactly one classed del
   expect(root.querySelectorAll("del[class]").length).toBe(1);
+});
+
+test("a table island renders as a ce=false <table> with ce=true cell hosts keyed by islandId|slotId", () => {
+  const R = pid("r", 0), C0 = pid("c", 0), C1 = pid("c", 1), T = pid("t", 0);
+  const d = doc(
+    marker(pid("m", 0), "paragraph"), text(pid("m", 1), "x"),
+    tableIsland(T, [R], [C0, C1], {
+      [cellKey(R, C0)]: doc(marker(pid("p0", 0), "paragraph"), text(pid("p0", 1), "A")),
+      [cellKey(R, C1)]: doc(marker(pid("p1", 0), "paragraph"), text(pid("p1", 1), "B")),
+    }),
+  );
+  const { root } = render(d, project(d));
+  const table = root.querySelector("table")!;
+  expect(table).not.toBeNull();
+  expect(table.getAttribute("contenteditable")).toBe("false");
+  const cells = table.querySelectorAll("td");
+  expect(cells.length).toBe(2);
+  expect(cells[0]!.getAttribute("contenteditable")).toBe("true");
+  expect(cells[0]!.getAttribute("data-z-cell")).toBe(`${T.agent}:${T.counter}|${cellKey(R, C0)}`);
+  expect(cells[0]!.textContent).toBe("A");
+  expect(cells[1]!.getAttribute("data-z-cell")).toBe(`${T.agent}:${T.counter}|${cellKey(R, C1)}`);
+  expect(cells[1]!.textContent).toBe("B");
+});
+
+test("a non-table island still renders the ￼ placeholder (unchanged)", () => {
+  const inner = doc(marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hi"));
+  const d = doc(marker(pid("a", 0), "paragraph"), island(pid("a", 1), "figure", {}, { caption: inner }));
+  const { root } = render(d, project(d));
+  expect(root.querySelector("table")).toBeNull();
+  const p = root.children[0]!;
+  expect(p.textContent).toContain("￼");
 });

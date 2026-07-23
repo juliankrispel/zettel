@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>zettel view-dom editable tables</title>
+    <style>
+      :root {
+        color-scheme: light;
+      }
+      body {
+        margin: 0;
+        padding: 2.5rem 1.5rem;
+        background: #f7f5f0;
+        color: #1f1c17;
+        font-family:
+          "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+        display: flex;
+        justify-content: center;
+      }
+      main {
+        width: 100%;
+        max-width: 42rem;
+      }
+      h1 {
+        font-size: 1.25rem;
+        font-weight: 600;
+        margin: 0 0 0.25rem;
+      }
+      .subtitle {
+        margin: 0 0 1.5rem;
+        color: #6b6255;
+        font-size: 0.9rem;
+      }
+      #table-editor {
+        background: #fffdf9;
+        border: 1px solid #cabfa8;
+        border-radius: 8px;
+        padding: 1.25rem 1.5rem;
+        min-height: 8rem;
+        font-size: 1.05rem;
+        line-height: 1.6;
+        white-space: pre-wrap;
+        outline: none;
+      }
+      #table-editor:focus {
+        border-color: #3a5a40;
+        box-shadow: 0 0 0 2px rgba(58, 90, 64, 0.2);
+      }
+      /* The table shell (ce=false) with its ce=true cell hosts (see render.ts). */
+      #table-editor table {
+        border-collapse: collapse;
+        margin: 0.5rem 0;
+      }
+      #table-editor td {
+        border: 1px solid #cabfa8;
+        padding: 0.35rem 0.6rem;
+        min-width: 3rem;
+        vertical-align: top;
+        white-space: pre-wrap;
+        outline: none;
+      }
+      #table-editor td:focus {
+        background: #f0ead9;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>zettel editable tables</h1>
+      <p class="subtitle">A 2&times;2 table of editable cells (distinct authors) above and below one outer text block, on the model-authoritative loop.</p>
+      <div id="table-editor"></div>
+    </main>
+    <script type="module" src="./table.bundle.js"></script>
+  </body>
+</html>

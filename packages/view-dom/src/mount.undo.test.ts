@@ -227,11 +227,16 @@ test("exactly-once: Cmd+Shift+Z redoes", async () => {
   fireCmdZ();
   expect(materialize(handle.getDoc())).toBe(" ");
   // The undo above and the redo below are TWO SEPARATE user gestures, not
-  // two signals of the same one -- flush the microtask queue between them so
-  // the exactly-once `handled` guard (cleared via queueMicrotask, by design:
-  // see mount.ts) has actually reset, exactly as it would between two real,
-  // separately-dispatched browser keydowns.
-  await Promise.resolve();
+  // two signals of the same one. This test fires a BARE keydown (no paired
+  // beforeinput), so the exactly-once undo/redo guard (`urHandled`, see
+  // mount.ts) can only be cleared by its safety-net reset -- a MACROTASK
+  // (setTimeout 0), chosen so the guard survives the task boundary a real
+  // cross-host Cmd+Z's keydown/beforeinput pair straddles. Flush a macrotask
+  // between the two gestures, exactly as real time would separate two
+  // separately-dispatched browser keydowns. (A real Chromium Cmd+Z fires BOTH
+  // signals, so the pair consumes the guard immediately and this reset never
+  // even gates it -- see markUrHandled's doc comment.)
+  await new Promise((resolve) => setTimeout(resolve, 0));
   fireCmdZ(/* shiftKey */ true);
   expect(materialize(handle.getDoc())).toBe(" a");
 });

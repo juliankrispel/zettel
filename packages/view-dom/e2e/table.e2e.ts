@@ -1,0 +1,182 @@
+import { test, expect, type Page } from "@playwright/test";
+
+// Editable-tables slice, real-Chromium e2e (Task 7). Loads the SEPARATE
+// /table.html demo (a 2x2 table of distinct-author cells above/below one outer
+// text block — see ../demo/table.ts), and proves three things the jsdom unit
+// tests cannot on their own: (pin 4) the undo seam unwinds edits across cell
+// and outer hosts with the caret restored into the OWNING host; (pin 2) a
+// mouse drag from the outer text into a cell does NOT produce a selection
+// spanning both hosts — captured, not interpreted; (pin 6) two agents editing
+// converge order-independently through the real bundled @zettel/model.
+
+declare global {
+  interface Window {
+    __editor: {
+      escapes(): number;
+      bailed(): number;
+      getDoc(): string;
+      undo(): void;
+    };
+    // pin 6: apply local + remote cell edits in both orders, return the
+    // convergent dump. (sameCell, localFirst).
+    __apply(sameCell: boolean, localFirst: boolean): string;
+  }
+}
+
+const KEY_A = "tbl:0|row:0|col:0"; // cell A (R0,C0)
+const KEY_B = "tbl:0|row:0|col:1"; // cell B (R0,C1)
+
+// Which host currently holds the collapsed caret: a cell (with its key), the
+// outer text, or nothing. Read straight off window.getSelection().
+const caretHost = (page: Page) =>
+  page.evaluate(() => {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return { host: "none" as const };
+    const n = sel.getRangeAt(0).startContainer;
+    const el = n.nodeType === Node.ELEMENT_NODE ? (n as Element) : n.parentElement;
+    const cell = el?.closest("[data-z-cell]");
+    if (cell) return { host: "cell" as const, key: cell.getAttribute("data-z-cell") };
+    return { host: el?.closest("#table-editor") ? ("outer" as const) : ("none" as const) };
+  });
+
+test("undo seam (pin 4): edits in cell A / outer / cell B unwind in reverse with the caret restored into the correct host each time; 0 escapes", async ({ page }) => {
+  await page.goto("/table.html");
+  const editor = page.locator("#table-editor");
+  await expect(editor).toHaveAttribute("contenteditable", "true");
+
+  const cellA = page.locator(`[data-z-cell="${KEY_A}"]`);
+  const cellB = page.locator(`[data-z-cell="${KEY_B}"]`);
+  const outer = editor.locator("> p").first();
+
+  await expect(cellA).toHaveText("A0");
+  await expect(cellB).toHaveText("B0");
+  await expect(outer).toHaveText("Outer");
+
+  // --- three edits across three hosts (End first so each char appends) ---
+  await cellA.click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("L");
+  await expect(cellA).toHaveText("A0L");
+
+  // Type at the START of the outer text (Home), not the end: end-of-"Outer"
+  // coincides with the following table block's boundary offset, an inherently
+  // ambiguous caret spot that resolves into the table. The start is
+  // unambiguously inside the outer text node, so the undo's restored caret is a
+  // clean "outer host" signal.
+  await outer.click();
+  await page.keyboard.press("Home");
+  await page.keyboard.type("Z");
+  await expect(outer).toHaveText("ZOuter");
+
+  await cellB.click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("R");
+  await expect(cellB).toHaveText("B0R");
+
+  await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
+
+  // Each Cmd+Z must fire exactly ONE undo across the host boundary (a cross-host
+  // restore that shifted focus synchronously used to double-unwind — see
+  // mount.ts's restoreSel). expect.poll on the DOM text is enough to prove the
+  // single-step unwind, since a double-step would revert an extra host.
+
+  // --- undo 1: unwinds cell B; caret restored into cell B ---
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(cellB).toHaveText("B0");
+  await expect(cellA).toHaveText("A0L"); // NOT double-unwound
+  await expect(outer).toHaveText("ZOuter"); // NOT double-unwound
+  await expect.poll(() => caretHost(page)).toEqual({ host: "cell", key: KEY_B });
+
+  // --- undo 2: unwinds the outer edit; caret restored into the outer text ---
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(outer).toHaveText("Outer");
+  await expect(cellA).toHaveText("A0L"); // NOT double-unwound
+  await expect.poll(() => caretHost(page)).toEqual({ host: "outer" });
+
+  // --- undo 3: unwinds cell A; caret restored into cell A ---
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(cellA).toHaveText("A0");
+  await expect.poll(() => caretHost(page)).toEqual({ host: "cell", key: KEY_A });
+
+  const escapes = await page.evaluate(() => window.__editor.escapes());
+  const bailed = await page.evaluate(() => window.__editor.bailed());
+  expect(escapes, `bailed=${bailed}`).toBe(0);
+});
+
+test("cross-boundary selection (pin 2): a mouse drag from the outer text into a cell does NOT yield a selection spanning both hosts — the observed shape is recorded and asserted", async ({ page }) => {
+  await page.goto("/table.html");
+  const editor = page.locator("#table-editor");
+  const outer = editor.locator("> p").first();
+  const cellA = page.locator(`[data-z-cell="${KEY_A}"]`);
+
+  await expect(outer).toHaveText("Outer");
+  await expect(cellA).toHaveText("A0");
+
+  const outerBox = (await outer.boundingBox())!;
+  const cellBox = (await cellA.boundingBox())!;
+
+  // Real mouse drag: press inside the outer text, move into cell A, release.
+  await page.mouse.move(outerBox.x + 8, outerBox.y + outerBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(outerBox.x + outerBox.width / 2, outerBox.y + outerBox.height / 2);
+  await page.mouse.move(cellBox.x + cellBox.width / 2, cellBox.y + cellBox.height / 2, { steps: 8 });
+  await page.mouse.up();
+
+  const shape = await page.evaluate(() => {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return { rangeCount: 0, collapsed: true, anchorHost: "none", focusHost: "none", spansHosts: false };
+    const hostOf = (n: Node | null): string => {
+      const el = n && n.nodeType === Node.ELEMENT_NODE ? (n as Element) : n?.parentElement ?? null;
+      const cell = el?.closest("[data-z-cell]");
+      if (cell) return "cell:" + cell.getAttribute("data-z-cell");
+      return el?.closest("#table-editor") ? "outer" : "none";
+    };
+    const anchorHost = hostOf(sel.anchorNode);
+    const focusHost = hostOf(sel.focusNode);
+    return {
+      rangeCount: sel.rangeCount,
+      collapsed: sel.getRangeAt(0).collapsed,
+      anchorHost,
+      focusHost,
+      spansHosts: anchorHost !== focusHost,
+    };
+  });
+
+  // RECORDED (real Chromium, captured not interpreted): dragging from the outer
+  // text into cell A yields a single, NON-collapsed range that stays ENTIRELY
+  // within the outer host — the browser clamps the selection to the host the
+  // drag began in and refuses to extend it across the ce=true cell-host
+  // boundary, so anchor and focus are BOTH "outer" and the selection never
+  // spans both hosts. The exact observed values below are baked in so any
+  // future change to this behavior fails here loudly.
+  expect(shape.rangeCount).toBe(1);
+  expect(shape.collapsed).toBe(false);
+  expect(shape.anchorHost).toBe("outer");
+  expect(shape.focusHost).toBe("outer");
+  expect(shape.spansHosts).toBe(false);
+
+  await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
+});
+
+test("convergence (pin 6): two agents editing DIFFERENT cells converge order-independently; both editing the SAME cell converge per the slot CRDT", async ({ page }) => {
+  await page.goto("/table.html");
+  await expect(page.locator(`[data-z-cell="${KEY_A}"]`)).toHaveText("A0");
+
+  // --- different cells (cell A local, cell B remote): both apply orders yield
+  // the SAME doc, and both edits survive ---
+  const diffLocalFirst = await page.evaluate(() => window.__apply(false, true));
+  const diffRemoteFirst = await page.evaluate(() => window.__apply(false, false));
+  expect(diffLocalFirst).toBe(diffRemoteFirst);
+  expect(diffLocalFirst).toContain("A0L"); // local edit landed in cell A
+  expect(diffLocalFirst).toContain("B0R"); // remote edit landed in cell B
+
+  // --- same cell (both edit cell A's slot): converges per the slot CRDT,
+  // order-independent, with BOTH characters present ---
+  const sameLocalFirst = await page.evaluate(() => window.__apply(true, true));
+  const sameRemoteFirst = await page.evaluate(() => window.__apply(true, false));
+  expect(sameLocalFirst).toBe(sameRemoteFirst);
+  expect(sameLocalFirst).toContain("L");
+  expect(sameLocalFirst).toContain("R");
+
+  await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
+});

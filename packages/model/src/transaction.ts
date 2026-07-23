@@ -4,6 +4,7 @@ import type { Doc } from "./doc.js";
 import type { Run } from "./runs.js";
 import { applyOp, type Op, type Splice, type MarkChange } from "./ops.js";
 import { invertMarkOp } from "./mark-invert.js";
+import { docAtPath } from "./islands.js";
 
 export interface TxMeta { readonly origin: string; readonly agent: AgentId; readonly undoGroup?: string }
 export interface Transaction { readonly ops: readonly Op[]; readonly meta: TxMeta }
@@ -16,9 +17,10 @@ export const tx = (meta: TxMeta, ...ops: Op[]): Transaction => ({ ops, meta });
 
 export const apply = (doc: Doc, t: Transaction): Doc => t.ops.reduce(applyOp, doc);
 
-// Splice and mark ops (no path) are invertible; island and any path-scoped op are not.
-export const opInvertible = (op: Op): boolean =>
-  !(op.path && op.path.length) && (op.op === "splice" || op.op === "mark");
+// Splice and mark ops are invertible — INCLUDING path-scoped ones (a cell edit),
+// whose inverse carries the same path (see invert). `island` (structural) ops are
+// still non-invertible (a barrier) — structural table undo is a separate slice.
+export const opInvertible = (op: Op): boolean => op.op === "splice" || op.op === "mark";
 
 // Invert a single splice. The inverse of an INSERT is a delete of the inserted ids;
 // the inverse of a DELETE is a REVIVE of the deleted ids — NOT a re-insertion of
@@ -74,8 +76,19 @@ export const invert = (t: Transaction, before: Doc, alloc?: Allocator): Inverted
   const inv: Op[] = [];
   for (let i = t.ops.length - 1; i >= 0; i--) {
     const op = t.ops[i]!;
-    if (op.op === "mark") inv.push(...invertMarkOp((op as MarkChange).markOp, states[i]!, alloc));
-    else inv.push(invertSplice(op as Splice, spliceAllocFor()));
+    const path = op.path && op.path.length ? op.path : undefined;
+    if (op.op === "mark") {
+      // A path-scoped mark's anchors live in the SLOT doc's offset space, and
+      // invertMarkOp reads prior mark state from `before` — so `before` must be
+      // the slot doc reached by the path, not the outer doc. Resolve it, invert
+      // there, then re-attach the path so each inverse op targets the same slot.
+      const markBefore = path ? docAtPath(states[i]!, path) : states[i]!;
+      const invs = invertMarkOp((op as MarkChange).markOp, markBefore, alloc);
+      inv.push(...(path ? invs.map((m) => ({ ...m, path })) : invs));
+    } else {
+      const invS = invertSplice(op as Splice, spliceAllocFor());
+      inv.push(path ? { ...invS, path } : invS);
+    }
   }
   return { barrier: false, tx: { ops: inv, meta: { ...t.meta, origin: `invert(${t.meta.origin})` } } };
 };

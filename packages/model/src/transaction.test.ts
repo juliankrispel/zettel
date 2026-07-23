@@ -102,10 +102,13 @@ test("invert of an island op returns a barrier (no tx)", () => {
   expect("tx" in inv).toBe(false);
 });
 
-test("invert of a path-scoped splice returns a barrier", () => {
+test("invert of a path-scoped splice is invertible — the inverse carries the same path", () => {
   const d = doc(island(pid("i", 0), "figure", {}, { body: doc(text(pid("b", 0), "x")) }));
-  const t = tx({ origin: "a", agent: "a" }, { ...spliceAt(doc(text(pid("b", 0), "x")), 1, 0, [text(pid("a", 0), "Y")]), path: [{ islandId: pid("i", 0), slotId: "body" }] });
-  expect(invert(t, d).barrier).toBe(true);
+  const path = [{ islandId: pid("i", 0), slotId: "body" }];
+  const t = tx({ origin: "a", agent: "a" }, { ...spliceAt(doc(text(pid("b", 0), "x")), 1, 0, [text(pid("a", 0), "Y")]), path });
+  const inv = invert(t, d);
+  expect(inv.barrier).toBe(false);
+  if (inv.barrier === false) expect(inv.tx.ops[0]!.path).toEqual(path);
 });
 
 test("invert of a MIXED txn (splice + island) is a whole-txn barrier", () => {

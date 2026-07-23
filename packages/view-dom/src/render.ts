@@ -1,4 +1,4 @@
-import type { Doc, PositionId, Attrs } from "@zettel/model";
+import { cellKey, pidEquals, type Doc, type PositionId, type Attrs } from "@zettel/model";
 import type { ProjTree, BlockNode } from "@zettel/projection";
 
 // Named so reconcile.ts's NodeMap (BlockNode -> { el, entry }) can reference the exact same
@@ -75,6 +75,51 @@ const slugOf = (deletedBy: unknown): string | undefined => {
   return s.length > 0 ? s : undefined;
 };
 
+// The live (non-tombstoned) ids from a table island's full id list + its dead-set (TableProps'
+// rowIds/deletedRows or colIds/deletedCols, forwarded verbatim onto IslandNode.props by
+// projection -- see segment.ts's island branch). Recomputed here rather than read off the
+// IslandNode (option (a) from the task brief: no projection change) -- `grid`'s row/col order
+// already matches this exact same live filter, so `liveIds(rowIds,deletedRows)[i]` is grid
+// row i's rowId.
+const liveIds = (all: readonly PositionId[], dead: readonly PositionId[] | undefined): PositionId[] =>
+  all.filter((p) => !(dead ?? []).some((d) => pidEquals(d, p)));
+
+// Builds a fresh `<table>` shell for a "table" IslandNode: one `<tr>` per grid row, one
+// `ce=true` `<td>` per cell keyed `data-z-cell="<islandId>|<slotId>"`, its interior rendered
+// via `renderBlock` same as top-level content. Each cell gets its OWN throwaway OffsetMap
+// that this function's caller (captureInline) never merges into the root's OffsetMap -- the
+// root records the whole table as ONE opaque inline position (an island is one live offset;
+// see the table branch in captureInline below), so the root's caret/offset space never sees
+// a cell-interior node. Task 6 gives each cell its own live OffsetMap when it mounts a
+// binding; this render is otherwise static.
+const buildTableElement = (
+  id: PositionId,
+  props: Readonly<Record<string, unknown>>,
+  grid: readonly (readonly ProjTree[])[],
+): HTMLTableElement => {
+  const table = document.createElement("table");
+  table.setAttribute("data-z-island", zid(id));
+  table.setAttribute("contenteditable", "false");
+  const rowIds = liveIds((props["rowIds"] as PositionId[] | undefined) ?? [], props["deletedRows"] as PositionId[] | undefined);
+  const colIds = liveIds((props["colIds"] as PositionId[] | undefined) ?? [], props["deletedCols"] as PositionId[] | undefined);
+  for (let r = 0; r < grid.length; r++) {
+    const tr = document.createElement("tr");
+    const row = grid[r]!;
+    for (let c = 0; c < row.length; c++) {
+      const rowId = rowIds[r], colId = colIds[c];
+      const slotId = rowId && colId ? cellKey(rowId, colId) : `${r}:${c}`; // defensive: grid/id-list length mismatch shouldn't happen
+      const td = document.createElement("td");
+      td.setAttribute("contenteditable", "true");
+      td.setAttribute("data-z-cell", `${zid(id)}|${slotId}`);
+      const cellMap: OffsetMap = { blocks: new Map() }; // throwaway -- root map never merges this
+      for (const child of row[c]!.children) td.appendChild(renderBlock(child, cellMap));
+      tr.appendChild(td);
+    }
+    table.appendChild(tr);
+  }
+  return table;
+};
+
 // Builds the inline (text/placeholder) DOM nodes for `b.inline` into `el`, along with the
 // caret-filler <br> when the block is a childless leaf with no own text. Returns the
 // (node,len) capture read into the block's OffsetMap entry. Shared by render.ts's create path
@@ -85,7 +130,9 @@ const slugOf = (deletedBy: unknown): string | undefined => {
 // positionally (updating `.data` only where it differs) instead of always creating fresh
 // ones — this is what lets reconcile preserve inline-node identity across a text-only edit.
 // Omit it (render's create path, and reconcile's tag-change path building a brand-new
-// element) to always create fresh nodes.
+// element) to always create fresh nodes. `existing.islands`, when given, similarly lets a
+// patch reuse a previous table-island's `<table>` element (and its ENTIRE interior)
+// verbatim, keyed by its `data-z-island` value -- see the table branch below.
 //
 // Deliberately does NOT touch `map` itself: callers must call `map.blocks.set(el, ...)` only
 // AFTER recursing into `b.children` (see findBlock in selection.ts, which relies on map.blocks
@@ -94,9 +141,14 @@ const slugOf = (deletedBy: unknown): string | undefined => {
 export const captureInline = (
   el: HTMLElement,
   b: BlockNode,
-  existing?: { readonly texts: readonly Text[]; readonly br: HTMLBRElement | undefined },
+  existing?: { readonly texts: readonly Text[]; readonly br: HTMLBRElement | undefined; readonly islands?: ReadonlyMap<string, HTMLElement> },
 ): { node: Node; len: number }[] => {
   const existingTexts = existing?.texts ?? [];
+  const existingIslands = existing?.islands;
+  const usedIslandKeys = new Set<string>();
+  let ti = 0; // index into existingTexts -- advances only for non-table-island inline items (a
+  // table island consumes NO existingTexts slot; see the table branch below), so it can drift
+  // from the loop index `i` once a table island has been seen.
   const inlines: { node: Node; len: number }[] = [];
   let anyText = false;
   // The anchor currently open for coalescing, and the link value it was opened for. A run
@@ -108,9 +160,25 @@ export const captureInline = (
   let openLink: string | undefined;
   for (let i = 0; i < b.inline.length; i++) {
     const inl = b.inline[i]!;
+    // "table" island: a `ce=false` <table> shell with `ce=true` cell hosts (see
+    // buildTableElement above), reused verbatim (interior untouched) when a previous
+    // generation's table with the same islandId is available. This is BEFORE the generic
+    // placeholder branch below, which still handles every OTHER (non-table) island/inline-object.
+    if (inl.kind === "island" && inl.islandType === "table" && inl.grid) {
+      openAnchor = undefined; // an island can't sit inside a coalesced link run
+      openLink = undefined;
+      const key = zid(inl.id);
+      usedIslandKeys.add(key);
+      const table = existingIslands?.get(key) ?? buildTableElement(inl.id, inl.props, inl.grid);
+      el.appendChild(table); // reused table: this just relocates it back into position (a no-op
+      // move when it's already there); its interior is NEVER touched here.
+      inlines.push({ node: table, len: 1 }); // ONE opaque inline position, same as a live island offset
+      anyText = true;
+      continue;
+    }
     // inline-object / island: tracer prose-only — render a placeholder text node (islands are M4)
     const target = inl.kind === "text" ? inl.text : "￼";
-    const node = existingTexts[i] ?? document.createTextNode(target);
+    const node = existingTexts[ti] ?? document.createTextNode(target);
     if (node.data !== target) node.data = target;
     // Decoration (`class` attr) wraps the text node in an INNERMOST <span class> --
     // before marks, so marks wrap the span (e.g. <strong><span class="kw">…</span></strong>).
@@ -160,8 +228,12 @@ export const captureInline = (
     }
     inlines.push({ node, len: target.length });
     anyText = anyText || target.length > 0;
+    ti++;
   }
-  for (let i = b.inline.length; i < existingTexts.length; i++) existingTexts[i]!.remove();
+  for (let i = ti; i < existingTexts.length; i++) existingTexts[i]!.remove();
+  // Any previous-generation table island not re-matched above (its islandId is no longer
+  // among `b.inline`, e.g. removed) is genuinely gone — remove its shell from the DOM.
+  if (existingIslands) for (const [key, tableEl] of existingIslands) if (!usedIslandKeys.has(key)) tableEl.remove();
 
   // Caret filler only for a leaf block with no own text: a container (has children)
   // gets no <br>, since a real child block element exists for the caret to land on.
