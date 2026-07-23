@@ -5,6 +5,7 @@ import { tableIsland, registerBuiltinIslandsForTest, cellKey } from "@zettel/tes
 import { project } from "@zettel/projection";
 import type { ProjTree } from "@zettel/projection";
 import { render, blockTag, safeHref } from "./render.js";
+import { getIslandView } from "./islands/island-registry.js";
 
 registerBuiltinIslandsForTest();
 
@@ -341,10 +342,39 @@ test("a table island renders as a ce=false <table> with ce=true cell hosts keyed
   const cells = table.querySelectorAll("td");
   expect(cells.length).toBe(2);
   expect(cells[0]!.getAttribute("contenteditable")).toBe("true");
-  expect(cells[0]!.getAttribute("data-z-cell")).toBe(`${T.agent}:${T.counter}|${cellKey(R, C0)}`);
+  expect(cells[0]!.getAttribute("data-z-slot")).toBe(`${T.agent}:${T.counter}|${cellKey(R, C0)}`);
   expect(cells[0]!.textContent).toBe("A");
-  expect(cells[1]!.getAttribute("data-z-cell")).toBe(`${T.agent}:${T.counter}|${cellKey(R, C1)}`);
+  expect(cells[1]!.getAttribute("data-z-slot")).toBe(`${T.agent}:${T.counter}|${cellKey(R, C1)}`);
   expect(cells[1]!.textContent).toBe("B");
+});
+
+test("enumerateHosts cross-capture filter: a foreign island's nested host (same data-z-slot attribute, a DIFFERENT island's zid) inside a table cell is NOT captured as one of the table's own cells", () => {
+  const R = pid("r", 0), C0 = pid("c", 0), C1 = pid("c", 1), T = pid("t", 0);
+  const d = doc(
+    marker(pid("m", 0), "paragraph"),
+    tableIsland(T, [R], [C0, C1], {
+      [cellKey(R, C0)]: doc(marker(pid("p0", 0), "paragraph"), text(pid("p0", 1), "A")),
+      [cellKey(R, C1)]: doc(marker(pid("p1", 0), "paragraph"), text(pid("p1", 1), "B")),
+    }),
+  );
+  const { root } = render(d, project(d));
+  const tableEl = root.querySelector("table")!;
+  expect(tableEl).not.toBeNull();
+
+  // Inject a FOREIGN host inside a cell -- e.g. a figure's <figcaption> nested in this
+  // table cell would carry `data-z-slot="<figureZid>|caption"`. Give it a value that
+  // strict-parses to table's OWN 3-part shape but leads with a DIFFERENT island's zid, so
+  // a filter that only checks `parts.length === 3` (and not the leading zid) would still
+  // wrongly capture it.
+  const firstCell = tableEl.querySelector("td")!;
+  firstCell.insertAdjacentHTML("beforeend", '<span data-z-slot="zzz:9|foo|bar"></span>');
+
+  const hosts = getIslandView("table")!.binding!.enumerateHosts(tableEl, T);
+  expect(hosts.length).toBe(2); // only the table's own two cells
+  for (const { host } of hosts) {
+    expect(host.tagName).toBe("TD");
+    expect(host.getAttribute("data-z-slot")!.startsWith(`${T.agent}:${T.counter}|`)).toBe(true);
+  }
 });
 
 test("a non-table island still renders the ￼ placeholder (unchanged)", () => {

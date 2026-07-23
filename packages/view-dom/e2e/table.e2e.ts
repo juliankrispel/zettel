@@ -34,8 +34,8 @@ const caretHost = (page: Page) =>
     if (!sel || sel.rangeCount === 0) return { host: "none" as const };
     const n = sel.getRangeAt(0).startContainer;
     const el = n.nodeType === Node.ELEMENT_NODE ? (n as Element) : n.parentElement;
-    const cell = el?.closest("[data-z-cell]");
-    if (cell) return { host: "cell" as const, key: cell.getAttribute("data-z-cell") };
+    const cell = el?.closest("[data-z-slot]");
+    if (cell) return { host: "cell" as const, key: cell.getAttribute("data-z-slot") };
     return { host: el?.closest("#table-editor") ? ("outer" as const) : ("none" as const) };
   });
 
@@ -44,8 +44,8 @@ test("undo seam (pin 4): edits in cell A / outer / cell B unwind in reverse with
   const editor = page.locator("#table-editor");
   await expect(editor).toHaveAttribute("contenteditable", "true");
 
-  const cellA = page.locator(`[data-z-cell="${KEY_A}"]`);
-  const cellB = page.locator(`[data-z-cell="${KEY_B}"]`);
+  const cellA = page.locator(`[data-z-slot="${KEY_A}"]`);
+  const cellB = page.locator(`[data-z-slot="${KEY_B}"]`);
   const outer = editor.locator("> p").first();
 
   await expect(cellA).toHaveText("A0");
@@ -107,7 +107,7 @@ test("cross-boundary selection (pin 2): a mouse drag from the outer text into a 
   await page.goto("/table.html");
   const editor = page.locator("#table-editor");
   const outer = editor.locator("> p").first();
-  const cellA = page.locator(`[data-z-cell="${KEY_A}"]`);
+  const cellA = page.locator(`[data-z-slot="${KEY_A}"]`);
 
   await expect(outer).toHaveText("Outer");
   await expect(cellA).toHaveText("A0");
@@ -127,8 +127,8 @@ test("cross-boundary selection (pin 2): a mouse drag from the outer text into a 
     if (!sel || sel.rangeCount === 0) return { rangeCount: 0, collapsed: true, anchorHost: "none", focusHost: "none", spansHosts: false };
     const hostOf = (n: Node | null): string => {
       const el = n && n.nodeType === Node.ELEMENT_NODE ? (n as Element) : n?.parentElement ?? null;
-      const cell = el?.closest("[data-z-cell]");
-      if (cell) return "cell:" + cell.getAttribute("data-z-cell");
+      const cell = el?.closest("[data-z-slot]");
+      if (cell) return "cell:" + cell.getAttribute("data-z-slot");
       return el?.closest("#table-editor") ? "outer" : "none";
     };
     const anchorHost = hostOf(sel.anchorNode);
@@ -160,7 +160,7 @@ test("cross-boundary selection (pin 2): a mouse drag from the outer text into a 
 
 test("convergence (pin 6): two agents editing DIFFERENT cells converge order-independently; both editing the SAME cell converge per the slot CRDT", async ({ page }) => {
   await page.goto("/table.html");
-  await expect(page.locator(`[data-z-cell="${KEY_A}"]`)).toHaveText("A0");
+  await expect(page.locator(`[data-z-slot="${KEY_A}"]`)).toHaveText("A0");
 
   // --- different cells (cell A local, cell B remote): both apply orders yield
   // the SAME doc, and both edits survive ---

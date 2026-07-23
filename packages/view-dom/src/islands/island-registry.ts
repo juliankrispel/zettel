@@ -4,9 +4,9 @@
 // The VIEW facet of an island type: how a projected IslandNode becomes its DOM shell
 // (a table's `<table>`), and — for an island with nested editing hosts (a table's cells)
 // — how to DISCOVER those hosts from the built element. Host discovery is a FACET, not a
-// core mount convention: the facet OWNS its host attribute (table: `data-z-cell`) and how
+// core mount convention: the facet OWNS its host attribute (table: `data-z-slot`) and how
 // to turn a host into a slot `Path`. Core `mount` only ever asks the facet — it never
-// queries `data-z-cell` itself.
+// queries `data-z-slot` itself.
 //
 // Co-located under `islands/` (not `src/`) so the reference module (`islands/table.ts`)
 // reaches the seam via a `./island-registry.js` sibling import — never a `../` escape
@@ -33,8 +33,8 @@ export interface IslandViewFacet {
   readonly render: (node: IslandNode, ctx: IslandRenderCtx) => HTMLElement; // the DOM shell; emits its own host attrs
   readonly binding?: {
     // Host discovery is a FACET, not a core convention: the facet knows its own host
-    // attribute (table: data-z-cell) and how to turn a host into a slot Path. Core mount
-    // only ever asks the facet — it never queries data-z-cell.
+    // attribute (table: data-z-slot) and how to turn a host into a slot Path. Core mount
+    // only ever asks the facet — it never queries data-z-slot.
     readonly enumerateHosts: (islandEl: HTMLElement, islandId: PositionId) => { host: HTMLElement; slotPath: Path }[];
   };
 }
