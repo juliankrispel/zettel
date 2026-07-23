@@ -6,8 +6,6 @@ import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, i
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
 import type { OffsetMap } from "./render.js";
-import { registerTableIsland } from "./islands/table.js";
-import { registerFigureIsland } from "./islands/figure.js";
 import { getIslandView } from "./islands/island-registry.js";
 
 // A model-offset span -- lo===hi is a collapsed caret, hi>lo a real
@@ -137,12 +135,11 @@ export const mount = (
     decorations?: (doc: Doc) => readonly Decoration[];
   },
 ): MountHandle => {
-  // Pin 2: registration is an explicit call, never an import side effect. Idempotent
-  // (a map set), so a mount consumer gets tables without any global bootstrap.
-  registerTableIsland();
-  // Registration ONLY -- figure works through the UNCHANGED host-discovery path (mount
-  // never dispatches per-island-type). This is the sole mount edit for the figure slice.
-  registerFigureIsland();
+  // Core view-dom is island-AGNOSTIC: mount() names no island type and registers none.
+  // Island types are registered by an explicit `register<Type>Island()` call the CONSUMER
+  // makes (e.g. `@zettel/editor`'s createEditor by default, or a test's setup) BEFORE
+  // mount projects/renders -- registration writes the same module-level facet Maps
+  // `getIslandView` (below) reads. mount imports NOTHING from any island package.
   let doc = initialDoc;
   // Re-reads `opts.decorations` against the CURRENT `doc` closure variable --
   // called fresh at each project() call site below, never memoized here.

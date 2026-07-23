@@ -1,16 +1,18 @@
-// Tests-only. Re-exports the table reference module's registration + constructors so
+// Tests-only. Re-exports the built-in island packages' registration + constructors so
 // UPSTREAM core tests (model/projection/fuzz) don't import @zettel/view-dom directly. The
-// model→test-islands→view-dom(table)→model cycle is a DEV/TEST-graph cycle only (core prod
-// deps stay acyclic; resolution is source-based via main:src) — pnpm + vitest tolerate it.
+// model→test-islands→island-table→view-dom→model chain is a DEV/TEST-graph cycle only (core
+// prod deps stay acyclic; resolution is source-based via main:src) — pnpm + vitest tolerate it.
 //
-// It imports the DOM-free reference module (islands/table.ts) via a RELATIVE path rather
-// than the @zettel/view-dom package ENTRY on purpose: the entry re-exports mount/render
+// It imports the island packages via their PACKAGE ENTRY (@zettel/island-table /
+// @zettel/island-figure), NOT the @zettel/view-dom barrel: the barrel re-exports mount/render
 // (DOM-typed source), which — pulled into a DOM-less upstream tsc program (model/projection/
-// fuzz) via source resolution — errors on HTMLElement/window. table.ts imports only
-// @zettel/model, so pulling just it keeps `tsc -b` green. This is the spec's sanctioned
-// "relative cross-package import, tests-only" fallback, confined to this single file.
-import { registerTableIsland } from "../../view-dom/src/islands/table.js";
-import { registerFigureIsland } from "../../view-dom/src/islands/figure.js";
+// fuzz) via source resolution — would error on HTMLElement/window. Each island package's entry
+// imports only the @zettel/model / @zettel/projection seams + the @zettel/view-dom/island-registry
+// subpath (which surfaces the view seam WITHOUT mount/render), and carries its own
+// `/// <reference lib="dom" />`, so pulling just it keeps `tsc -b` green across the DOM-less
+// upstream programs.
+import { registerTableIsland } from "@zettel/island-table";
+import { registerFigureIsland } from "@zettel/island-figure";
 
 // Registers BOTH built-in island types (table + figure) for upstream core tests. Idempotent
 // (each defineIsland* is a map set), so a test's setup gets every built-in type in one call.
@@ -23,5 +25,5 @@ export {
   tableIsland, addRow, addColumn, removeRow, removeColumn,
   cellKey, liveRowIds, liveColIds, cellAt, tableCells,
   type TableChange, type TableProps,
-} from "../../view-dom/src/islands/table.js";
-export { figureIsland } from "../../view-dom/src/islands/figure.js";
+} from "@zettel/island-table";
+export { figureIsland } from "@zettel/island-figure";

@@ -17,8 +17,8 @@ import { arrayStore, defineIslandModel } from "@zettel/model";
 import type { PositionId, SlotId, Doc, IslandRun, Path } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
-import { defineIslandView } from "./island-registry.js";
-import type { IslandRenderCtx } from "./island-registry.js";
+import { defineIslandView } from "@zettel/view-dom/island-registry";
+import type { IslandRenderCtx } from "@zettel/view-dom/island-registry";
 
 // A figure has exactly two named slots — neither is a grid cell. `media` is read-only
 // (rendered but never bound as an editing host); `caption` is the single editable host.

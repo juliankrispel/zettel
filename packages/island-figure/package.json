@@ -1,0 +1,17 @@
+{
+  "name": "@zettel/island-figure",
+  "version": "0.0.0",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "peerDependencies": {
+    "@zettel/model": "workspace:*",
+    "@zettel/projection": "workspace:*",
+    "@zettel/view-dom": "workspace:*"
+  },
+  "devDependencies": {
+    "@zettel/model": "workspace:*",
+    "@zettel/projection": "workspace:*",
+    "@zettel/view-dom": "workspace:*"
+  }
+}

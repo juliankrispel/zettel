@@ -9,5 +9,5 @@
     "./island-registry": { "types": "./src/islands/island-registry.ts", "default": "./src/islands/island-registry.ts" }
   },
   "dependencies": { "@zettel/model": "workspace:*", "@zettel/projection": "workspace:*" },
-  "devDependencies": { "@zettel/test-islands": "workspace:*" }
+  "devDependencies": { "@zettel/test-islands": "workspace:*", "@zettel/island-table": "workspace:*", "@zettel/island-figure": "workspace:*" }
 }

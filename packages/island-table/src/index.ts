@@ -15,8 +15,8 @@ import { pidEquals, pidCompare, defineIslandModel, arrayStore } from "@zettel/mo
 import type { PositionId, SlotId, Doc, IslandRun, Path, IslandChange } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
-import { defineIslandView } from "./island-registry.js";
-import type { IslandRenderCtx } from "./island-registry.js";
+import { defineIslandView } from "@zettel/view-dom/island-registry";
+import type { IslandRenderCtx } from "@zettel/view-dom/island-registry";
 
 export interface TableProps {
   // rowIds/colIds are the FULL ordered id-lists (including tombstoned ids, retained for
