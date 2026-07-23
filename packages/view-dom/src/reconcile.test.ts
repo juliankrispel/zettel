@@ -2,9 +2,9 @@
 import { expect, test, vi } from "vitest";
 import {
   doc, marker, text, pid, applyOp, addMark, removeMark,
-  sumTree, spliceAt, createAllocator, offsetOf, cellKey, type Doc,
+  sumTree, spliceAt, createAllocator, offsetOf, type Doc,
 } from "@zettel/model";
-import { tableIsland, registerBuiltinIslandsForTest } from "@zettel/test-islands";
+import { tableIsland, registerBuiltinIslandsForTest, cellKey } from "@zettel/test-islands";
 import { project, projector } from "@zettel/projection";
 import { render } from "./render.js";
 import { reconcile } from "./reconcile.js";

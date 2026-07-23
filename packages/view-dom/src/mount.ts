@@ -1,4 +1,4 @@
-import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, type Doc, type History, type PositionId, type Op, type Transaction, type Path, type SlotId } from "@zettel/model";
+import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, type Doc, type History, type PositionId, type Op, type Transaction, type Path } from "@zettel/model";
 import { project, projector, type Decoration, type ProjTree } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset } from "./selection.js";
@@ -7,6 +7,7 @@ import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
 import type { OffsetMap } from "./render.js";
 import { registerTableIsland } from "./islands/table.js";
+import { getIslandView } from "./islands/island-registry.js";
 
 // A model-offset span -- lo===hi is a collapsed caret, hi>lo a real
 // selection. This is the ONLY place a caret lives: view-side, never on the
@@ -72,11 +73,12 @@ export interface MountHandle {
   // ../e2e/nested.e2e.ts's container-addressed regression-guard test.
   debugResolveDomPoint(node: Node, offset: number): number;
   // TEST/DEBUG ONLY (Task 6) -- not part of the editing API surface. Returns the
-  // per-cell reconcile diagnostics for the cell binding whose `<td>` host carries
-  // `data-z-cell === key` (the render.ts key format `islandZid|rowZid|colZid`),
-  // or undefined if no such live cell binding exists. Lets a test assert a cell
-  // edit's incremental discipline (touched/removed) and the host element it owns
-  // without exposing the mount-owned cell-binding map itself.
+  // per-cell reconcile diagnostics for the nested-host binding whose slot-Path key
+  // equals `key` (mount's `pathKey`, which for a table cell is `islandZid|rowZid|colZid`
+  // -- the same string the table facet emits as its host attribute), or undefined if no
+  // such live binding exists. Lets a test assert a cell edit's incremental discipline
+  // (touched/removed) and the host element it owns without exposing the mount-owned
+  // nested-host binding map itself.
   debugCell?(key: string): { touched(): number; removed(): number; host: HTMLElement } | undefined;
 }
 
@@ -284,6 +286,13 @@ export const mount = (
   rootEl.setAttribute("contenteditable", "true");
   while (rootEl.firstChild) rootEl.removeChild(rootEl.firstChild);
 
+  // The set of live NESTED editing-host elements (a table's cell `<td>`s), maintained by
+  // ensureCells below (add on create, remove on destroy). This is how a binding's routing
+  // (isForeign) tells "inside another host" from "my own content" WITHOUT knowing any
+  // island's host attribute: a host is exactly an element mount has a nested binding for.
+  // Empty for a plain (table-less) doc, so the flat routing path is untouched.
+  const cellHostEls = new Set<HTMLElement>();
+
   // The per-host input/selection/sync loop, parameterized by (host element,
   // doc-view ctx). Constructed once for the root here; a later task
   // constructs one per editable table cell with a cell-scoped ctx, reusing
@@ -396,29 +405,31 @@ export const mount = (
       return s && s.rangeCount > 0 ? s.getRangeAt(0).startContainer : null;
     };
 
-    // ROUTING (Task 6, carry-in 3): a `<td>` cell host is ce=true INSIDE the
+    // ROUTING (Task 6, carry-in 3): a cell `<td>` host is ce=true INSIDE the
     // ce=false table shell, itself under rootEl -- so a beforeinput/keydown fired
     // at a cell BUBBLES to rootEl and reaches the ROOT binding's listener too.
     // Exactly one binding must act. `isForeign(node)` is true when `node` lives
     // in a DIFFERENT binding's host than this one: walking up from `node`, the
-    // FIRST `[data-z-cell]` ancestor is the owning cell host (a node's owner is
-    // its nearest cell host, else rootEl). This binding owns the event iff that
-    // owner IS its own hostEl; otherwise it bails. For the root (hostEl===rootEl)
-    // this bails on any node inside a cell and handles everything else -- and for
-    // a plain (table-less) doc there are no `[data-z-cell]` elements at all, so
-    // every node's owner is rootEl and the root never bails (zero behaviour
-    // change on the flat path). A null node (no selection) is never foreign, so
-    // selection-free signals (e.g. a historyUndo) route unchanged.
+    // FIRST ancestor that is a live nested host (`cellHostEls`, mount-owned) is the
+    // owning host (a node's owner is its nearest nested host, else rootEl). This
+    // binding owns the event iff that owner IS its own hostEl; otherwise it bails.
+    // For the root (hostEl===rootEl) this bails on any node inside a cell and
+    // handles everything else -- and for a plain (table-less) doc `cellHostEls` is
+    // empty, so every node's owner is rootEl and the root never bails (zero
+    // behaviour change on the flat path). Mount never queries a host attribute
+    // itself: the host set is populated only from the island facet's enumerated
+    // hosts. A null node (no selection) is never foreign, so selection-free signals
+    // (e.g. a historyUndo) route unchanged.
     const isForeign = (node: Node | null): boolean => {
       if (node === null) return false;
       let cur: Node | null = node;
       while (cur && cur !== rootEl) {
-        if (cur.nodeType === Node.ELEMENT_NODE && (cur as Element).hasAttribute("data-z-cell")) {
-          return cur !== hostEl; // inside a cell host -> foreign unless it's mine
+        if (cur.nodeType === Node.ELEMENT_NODE && cellHostEls.has(cur as HTMLElement)) {
+          return cur !== hostEl; // inside a nested host -> foreign unless it's mine
         }
         cur = cur.parentNode;
       }
-      return hostEl !== rootEl; // reached rootEl with no cell host between: mine iff I AM the root
+      return hostEl !== rootEl; // reached rootEl with no nested host between: mine iff I AM the root
     };
 
     // The current selection as a model [lo,hi), or null if there's no resolvable
@@ -1795,12 +1806,18 @@ export const mount = (
     return true;
   };
 
-  // Live cell bindings, keyed by their `<td>` host's `data-z-cell` value
-  // (render.ts's `islandZid|rowZid|colZid`). Mount-owned; each entry is a SECOND
-  // createBinding instance whose doc-view is one table cell's slot doc and whose
-  // commit path-prefixes onto the outer doc.
+  // Live nested-host bindings (a table's cells), keyed by a canonical serialization of
+  // the host's slot Path (`pathKey` below). Mount-owned; each entry is a SECOND
+  // createBinding instance whose doc-view is one slot's doc and whose commit
+  // path-prefixes onto the outer doc.
   type CellEntry = { binding: ReturnType<typeof createBinding> };
   const cellBindings = new Map<string, CellEntry>();
+
+  // A stable string key for a slot Path. For a single-step cell path [{islandId, slotId}]
+  // this is `<islandZid>|<slotId>` = `<islandZid>|<rowZid>|<colZid>` -- byte-identical to
+  // the table facet's own host-attribute value, so `debugCell(key)` keeps its existing key
+  // contract without mount ever naming that attribute.
+  const pathKey = (prefix: Path): string => prefix.map((s) => `${s.islandId.agent}:${s.islandId.counter}|${s.slotId}`).join("/");
 
   // The ROOT binding: pathPrefix [], doc-view = the outer doc, project via the
   // session projector against the current decorations, commit/applyHistory via
@@ -1815,38 +1832,17 @@ export const mount = (
     onCommitted: () => refreshCellLayer(),
   });
 
-  // `data-z-cell` (render.ts) is `islandZid|rowZid|colZid`; the slot path is
-  // [{islandId, slotId}] where slotId is `rowZid|colZid` (cellKey's format). Both
-  // zids are `agent:counter` -- parse the agent as everything before the LAST
-  // colon so an agent containing a colon still round-trips. null on a malformed
-  // key (defensive: render.ts always emits the canonical shape).
-  const parseZid = (s: string): PositionId | null => {
-    const i = s.lastIndexOf(":");
-    if (i <= 0 || i === s.length - 1) return null;
-    const counter = Number(s.slice(i + 1));
-    if (!Number.isFinite(counter)) return null;
-    return { agent: s.slice(0, i), counter };
-  };
-  const parseCellKey = (key: string): { islandId: PositionId; slotId: SlotId } | null => {
-    const parts = key.split("|");
-    if (parts.length !== 3) return null;
-    const islandId = parseZid(parts[0]!);
-    if (islandId === null) return null;
-    return { islandId, slotId: `${parts[1]}|${parts[2]}` as SlotId };
-  };
-
-  // Constructs a cell binding on the `<td>` host `td`, addressing the outer doc's
-  // cell slot at [{islandId, slotId}]. The path-prefixing lives in THIS commit
-  // CLOSURE (carry-in 1): each op the binding built in the SLOT doc's own offset
-  // space gets its `path` prefixed here before the shared apply+history runs, so
-  // the op lands in the outer doc's cell slot. getDoc reads the CURRENT slot doc
-  // (docAtPath over the live outer doc) every call; project uses the PURE
+  // Constructs a nested-host binding on `host`, addressing the outer doc's slot at
+  // `prefix` (the Path the island's view facet handed back for this host). The
+  // path-prefixing lives in THIS commit CLOSURE (carry-in 1): each op the binding built
+  // in the SLOT doc's own offset space gets its `path` prefixed here before the shared
+  // apply+history runs, so the op lands in the outer doc's slot. getDoc reads the CURRENT
+  // slot doc (docAtPath over the live outer doc) every call; project uses the PURE
   // `project` (its OWN projection, never the root's session projector, so no
   // lineage-cache collision); applyHistory delegates to the whole-editor shared
   // history; onCommitted re-syncs the root shell + all cells.
-  const makeCellBinding = (td: HTMLElement, islandId: PositionId, slotId: SlotId): CellEntry => {
-    const prefix: Path = [{ islandId, slotId }];
-    const binding = createBinding(td, {
+  const makeHostBinding = (host: HTMLElement, prefix: Path): CellEntry => {
+    const binding = createBinding(host, {
       getDoc: () => docAtPath(doc, prefix),
       project: (d) => project(d),
       pathPrefix: prefix,
@@ -1866,25 +1862,47 @@ export const mount = (
     return { binding };
   };
 
-  // Cell-binding lifecycle: after any outer-doc change, ensure exactly one cell
-  // binding per LIVE cell `<td>` host. render.ts only emits a `<td>` (with
-  // data-z-cell) for a live row x live col, so the rendered hosts under rootEl
-  // ARE the live cells -- CREATE a binding on a host's first appearance, and
-  // DESTROY one whose host has left the tree (a removed row/col, or the table
-  // itself). For a plain (table-less) doc there are no such hosts, so this is a
-  // no-op and the flat path is untouched.
+  // Every live nested editing host across all islands, learned ONLY from the islands'
+  // VIEW facets: for each island run in the outer doc, mount locates its DOM shell by the
+  // generic `data-z-island` key and asks the facet's `binding.enumerateHosts` for its
+  // {host, slotPath} pairs. Mount stays type-agnostic -- the facet owns its own host
+  // attribute and the slot-Path shape; mount only serializes the
+  // Path into a binding key. Only top-level island runs are walked, matching the
+  // single-step slot prefixes these bindings address. Empty for a table-less doc.
+  const enumerateHostBindings = (): { key: string; host: HTMLElement; prefix: Path }[] => {
+    const out: { key: string; host: HTMLElement; prefix: Path }[] = [];
+    for (const run of doc.store.runs()) {
+      if (run.kind !== "island") continue;
+      const facet = getIslandView(run.islandType);
+      if (facet?.binding === undefined) continue;
+      const islandEl = rootEl.querySelector<HTMLElement>(`[data-z-island="${run.id.agent}:${run.id.counter}"]`);
+      if (islandEl === null) continue;
+      for (const { host, slotPath } of facet.binding.enumerateHosts(islandEl, run.id)) {
+        out.push({ key: pathKey(slotPath), host, prefix: slotPath });
+      }
+    }
+    return out;
+  };
+
+  // Nested-host-binding lifecycle: after any outer-doc change, ensure exactly one binding
+  // per LIVE host. The facet only enumerates hosts for a live slot (a table facet returns
+  // a host per live row x live col), so the enumerated set IS the live hosts -- CREATE a
+  // binding on a host's first appearance, and DESTROY one whose host has left the tree (a
+  // removed row/col, or the island itself). `cellHostEls` (used by isForeign routing) is
+  // kept in lockstep here. For a plain (table-less) doc the enumeration is empty, so this
+  // is a no-op and the flat path is untouched.
   const ensureCells = (): void => {
     const wanted = new Set<string>();
-    for (const el of rootEl.querySelectorAll<HTMLElement>("[data-z-cell]")) {
-      const key = el.getAttribute("data-z-cell")!;
+    for (const { key, host, prefix } of enumerateHostBindings()) {
       wanted.add(key);
       if (!cellBindings.has(key)) {
-        const parsed = parseCellKey(key);
-        if (parsed !== null) cellBindings.set(key, makeCellBinding(el, parsed.islandId, parsed.slotId));
+        cellBindings.set(key, makeHostBinding(host, prefix));
+        cellHostEls.add(host);
       }
     }
     for (const [key, entry] of [...cellBindings]) {
       if (!wanted.has(key) || !rootEl.contains(entry.binding.host)) {
+        cellHostEls.delete(entry.binding.host);
         entry.binding.destroy();
         cellBindings.delete(key);
       }

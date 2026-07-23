@@ -1,11 +1,11 @@
 import fc from "fast-check";
 import {
   pid, text, marker, doc, spliceAt, tx, positionCount, positionIdAt, offsetOf, addMark, removeMark,
-  island, cellKey,
+  island,
   turnInto, indent, apply, emptyHistory, commit, undo, createAllocator,
   type Doc, type Run, type Transaction, type Path, type PositionId,
 } from "@zettel/model";
-import { tableIsland, addRow, addColumn, removeRow, removeColumn } from "@zettel/test-islands";
+import { tableIsland, addRow, addColumn, removeRow, removeColumn, cellKey } from "@zettel/test-islands";
 
 // Build a base doc: alternating paragraph markers and short text, ids from agent "base".
 // Filtered to be non-empty so every generated pair exercises the delete/anchor paths

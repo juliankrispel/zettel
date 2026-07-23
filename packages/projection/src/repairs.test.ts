@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { pid, marker, text, doc, apply, cellKey } from "@zettel/model";
-import { tableIsland } from "@zettel/test-islands";
+import { pid, marker, text, doc, apply } from "@zettel/model";
+import { tableIsland, cellKey } from "@zettel/test-islands";
 import { corrections } from "./repairs.js";
 import { project } from "./project.js";
 

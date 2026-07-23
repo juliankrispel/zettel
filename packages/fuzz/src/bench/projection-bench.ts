@@ -34,10 +34,10 @@
 
 import {
   sumTree, arrayStore, pid, text, marker, addMark, removeMark, turnInto, spliceAt, applyOp,
-  cellKey, materialize,
+  materialize,
   type Run, type Doc, type Op, type PositionId,
 } from "@zettel/model";
-import { tableIsland } from "@zettel/test-islands";
+import { tableIsland, cellKey } from "@zettel/test-islands";
 import { projector, project } from "@zettel/projection";
 import { stableStringify } from "../conformance.js";
 import { PerformanceObserver } from "node:perf_hooks";

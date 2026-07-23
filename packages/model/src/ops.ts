@@ -29,7 +29,7 @@ export interface IslandChange {
   readonly islandId: PositionId;
   // Opaque to core: the per-type structural change, reduced by the island's model facet
   // (island-registry.ts). Core never inspects it — the shape is owned by the island type
-  // (e.g. table's TableChange, in the reference module).
+  // (e.g. the table island's change type, in the reference module).
   readonly change: unknown;
 }
 export type Op = Splice | MarkChange | IslandChange;

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid, materialize, positionCount, cellKey, docAtPath, type Doc } from "@zettel/model";
-import { tableIsland } from "@zettel/test-islands";
+import { doc, marker, text, pid, materialize, positionCount, docAtPath, type Doc } from "@zettel/model";
+import { tableIsland, cellKey } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 
 // Task 6 (editable-table-cells slice): a beforeinput inside a `ce=true` <td>

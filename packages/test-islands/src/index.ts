@@ -12,6 +12,6 @@
 export {
   registerTableIsland as registerBuiltinIslandsForTest,
   tableIsland, addRow, addColumn, removeRow, removeColumn,
+  cellKey, liveRowIds, liveColIds, cellAt, tableCells,
   type TableChange, type TableProps,
 } from "../../view-dom/src/islands/table.js";
-export { cellKey } from "@zettel/model";

@@ -1,5 +1,7 @@
-import { cellKey, pidEquals, type Doc, type PositionId, type Attrs } from "@zettel/model";
+import type { Doc, PositionId, Attrs } from "@zettel/model";
 import type { ProjTree, BlockNode } from "@zettel/projection";
+import { getIslandView } from "./islands/island-registry.js";
+import type { IslandRenderCtx } from "./islands/island-registry.js";
 
 // Named so reconcile.ts's NodeMap (BlockNode -> { el, entry }) can reference the exact same
 // per-block entry shape without duplicating it structurally.
@@ -75,49 +77,15 @@ const slugOf = (deletedBy: unknown): string | undefined => {
   return s.length > 0 ? s : undefined;
 };
 
-// The live (non-tombstoned) ids from a table island's full id list + its dead-set (TableProps'
-// rowIds/deletedRows or colIds/deletedCols, forwarded verbatim onto IslandNode.props by
-// projection -- see segment.ts's island branch). Recomputed here rather than read off the
-// IslandNode (option (a) from the task brief: no projection change) -- `grid`'s row/col order
-// already matches this exact same live filter, so `liveIds(rowIds,deletedRows)[i]` is grid
-// row i's rowId.
-const liveIds = (all: readonly PositionId[], dead: readonly PositionId[] | undefined): PositionId[] =>
-  all.filter((p) => !(dead ?? []).some((d) => pidEquals(d, p)));
-
-// Builds a fresh `<table>` shell for a "table" IslandNode: one `<tr>` per grid row, one
-// `ce=true` `<td>` per cell keyed `data-z-cell="<islandId>|<slotId>"`, its interior rendered
-// via `renderBlock` same as top-level content. Each cell gets its OWN throwaway OffsetMap
-// that this function's caller (captureInline) never merges into the root's OffsetMap -- the
-// root records the whole table as ONE opaque inline position (an island is one live offset;
-// see the table branch in captureInline below), so the root's caret/offset space never sees
-// a cell-interior node. Task 6 gives each cell its own live OffsetMap when it mounts a
-// binding; this render is otherwise static.
-const buildTableElement = (
-  id: PositionId,
-  props: Readonly<Record<string, unknown>>,
-  grid: readonly (readonly ProjTree[])[],
-): HTMLTableElement => {
-  const table = document.createElement("table");
-  table.setAttribute("data-z-island", zid(id));
-  table.setAttribute("contenteditable", "false");
-  const rowIds = liveIds((props["rowIds"] as PositionId[] | undefined) ?? [], props["deletedRows"] as PositionId[] | undefined);
-  const colIds = liveIds((props["colIds"] as PositionId[] | undefined) ?? [], props["deletedCols"] as PositionId[] | undefined);
-  for (let r = 0; r < grid.length; r++) {
-    const tr = document.createElement("tr");
-    const row = grid[r]!;
-    for (let c = 0; c < row.length; c++) {
-      const rowId = rowIds[r], colId = colIds[c];
-      const slotId = rowId && colId ? cellKey(rowId, colId) : `${r}:${c}`; // defensive: grid/id-list length mismatch shouldn't happen
-      const td = document.createElement("td");
-      td.setAttribute("contenteditable", "true");
-      td.setAttribute("data-z-cell", `${zid(id)}|${slotId}`);
-      const cellMap: OffsetMap = { blocks: new Map() }; // throwaway -- root map never merges this
-      for (const child of row[c]!.children) td.appendChild(renderBlock(child, cellMap));
-      tr.appendChild(td);
-    }
-    table.appendChild(tr);
-  }
-  return table;
+// The render ctx handed to an island VIEW facet (islands/island-registry.ts): the block→DOM
+// renderer + the `data-z` key format + a throwaway per-cell OffsetMap factory, so a facet
+// (islands/table.ts) builds its own DOM shell (a `<table>`) WITHOUT importing a render.ts
+// internal. `renderBlock` is referenced lazily (an arrow) since it is a `const` declared
+// below this point -- the ctx object itself never calls it at construction time.
+const islandRenderCtx: IslandRenderCtx = {
+  zid,
+  renderBlock: (b, map) => renderBlock(b, map),
+  newOffsetMap: () => ({ blocks: new Map() }),
 };
 
 // Builds the inline (text/placeholder) DOM nodes for `b.inline` into `el`, along with the
@@ -160,21 +128,25 @@ export const captureInline = (
   let openLink: string | undefined;
   for (let i = 0; i < b.inline.length; i++) {
     const inl = b.inline[i]!;
-    // "table" island: a `ce=false` <table> shell with `ce=true` cell hosts (see
-    // buildTableElement above), reused verbatim (interior untouched) when a previous
-    // generation's table with the same islandId is available. This is BEFORE the generic
-    // placeholder branch below, which still handles every OTHER (non-table) island/inline-object.
-    if (inl.kind === "island" && inl.islandType === "table" && inl.grid) {
-      openAnchor = undefined; // an island can't sit inside a coalesced link run
-      openLink = undefined;
-      const key = zid(inl.id);
-      usedIslandKeys.add(key);
-      const table = existingIslands?.get(key) ?? buildTableElement(inl.id, inl.props, inl.grid);
-      el.appendChild(table); // reused table: this just relocates it back into position (a no-op
-      // move when it's already there); its interior is NEVER touched here.
-      inlines.push({ node: table, len: 1 }); // ONE opaque inline position, same as a live island offset
-      anyText = true;
-      continue;
+    // A registered island VIEW facet (islands/island-registry.ts) owns this island's DOM
+    // shell (a table's `ce=false` <table> with `ce=true` cell hosts, built by the facet's
+    // render), reused verbatim (interior untouched) when a previous generation's shell with
+    // the same islandId is available. This is BEFORE the generic placeholder branch below,
+    // which still handles every island/inline-object with NO registered view facet.
+    if (inl.kind === "island") {
+      const facet = getIslandView(inl.islandType);
+      if (facet) {
+        openAnchor = undefined; // an island can't sit inside a coalesced link run
+        openLink = undefined;
+        const key = zid(inl.id);
+        usedIslandKeys.add(key);
+        const islandEl = existingIslands?.get(key) ?? facet.render(inl, islandRenderCtx);
+        el.appendChild(islandEl); // reused shell: this just relocates it back into position (a
+        // no-op move when it's already there); its interior is NEVER touched here.
+        inlines.push({ node: islandEl, len: 1 }); // ONE opaque inline position, same as a live island offset
+        anyText = true;
+        continue;
+      }
     }
     // inline-object / island: tracer prose-only — render a placeholder text node (islands are M4)
     const target = inl.kind === "text" ? inl.text : "￼";

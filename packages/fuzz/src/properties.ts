@@ -1,5 +1,6 @@
-import { apply, rebase, materialize, resolveAnchor, anchorAt, positionCount, attributesAt, offsetOf, tableCells, spliceAt, revive, tx, type Doc, type Transaction, type PositionId } from "@zettel/model";
+import { apply, rebase, materialize, resolveAnchor, anchorAt, positionCount, attributesAt, offsetOf, spliceAt, revive, tx, type Doc, type Transaction, type PositionId } from "@zettel/model";
 import { project, type BlockNode, type ProjTree } from "@zettel/projection";
+import { tableCells } from "@zettel/test-islands";
 
 export const convergence = (base: Doc, t1: Transaction, t2: Transaction): void => {
   const left = apply(apply(base, t1), rebase(t2, t1));
