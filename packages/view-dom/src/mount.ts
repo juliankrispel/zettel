@@ -939,17 +939,6 @@ export const mount = (
     // the task report -- regression tests in mount.list.test.ts reproduce this
     // via the real gesture, not a field-parented fixture). Excludes
     // `excludeId` by id and skips tombstones.
-    const listIsChildlessExcept = (listId: PositionId, excludeId: PositionId): boolean => {
-      const doc = ctx.getDoc();
-      for (const r of doc.store.runs()) {
-        if (r.kind !== "marker" || r.deleted === true) continue;
-        if (pidEquals(r.id, excludeId)) continue;
-        const info = infoForMarker(r.id);
-        if (info !== null && info.type === "list-item" && info.parent !== "root" && pidEquals(info.parent, listId)) return false;
-      }
-      return true;
-    };
-
     // The `list` marker (effective type "list") whose effective parent is
     // `itemId`, or null if `itemId` has no sub-list of its own yet.
     const subListChildOf = (itemId: PositionId): PositionId | null => {
@@ -1230,8 +1219,9 @@ export const mount = (
         // becoming a sibling of LP. Same-sublist siblings that come AFTER the item (in document order)
         // must follow it as ITS OWN children -- mirrors the top-level branch below via unlistSplitOps,
         // passing the outdented item's own id as `newListParent` instead of the default (root). Without
-        // this, trailing siblings strand under LP and render ABOVE the outdented item (BUG B). The old
-        // `listIsChildlessExcept` removal is superseded by unlistSplitOps' own `!hasPre` removal.
+        // this, trailing siblings strand under LP and render ABOVE the outdented item (BUG B). The
+        // now-empty `L` (if the item was its only pre-child) is removed by unlistSplitOps' own
+        // `!hasPre` cleanup -- no separate childless-check needed.
         const lpInfo = infoForMarker(LP);
         const grandparentList: PositionId | "root" = lpInfo ? lpInfo.parent : "root";
         ops = [indent(doc, bi.markerId, grandparentList, alloc.alloc(1)[0]!)];
