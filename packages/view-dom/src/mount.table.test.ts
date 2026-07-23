@@ -75,7 +75,7 @@ const fireInsertTextOn = (host: HTMLElement, data: string): void => {
 
 test("cell edit lifts a path-prefixed splice onto the outer doc's cell slot; top-level offset space is unchanged; the <td> re-renders; escapes()===0", () => {
   handle = mount(root, oneByOneTableDoc());
-  const td = root.querySelector<HTMLElement>(`[data-z-cell="${cellDataZ(cellKey(ROW0, COL0))}"]`)!;
+  const td = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL0))}"]`)!;
   expect(td).toBeTruthy();
   expect(td.textContent).toBe("A");
 
@@ -107,8 +107,8 @@ test("cell edit lifts a path-prefixed splice onto the outer doc's cell slot; top
 
 test("per-cell incremental: editing one cell touches only its own dirty blocks, leaves the sibling cell's DOM reference-stable, and the caret survives the edited cell reconciling", () => {
   handle = mount(root, twoCellTableDoc());
-  const tdA = root.querySelector<HTMLElement>(`[data-z-cell="${cellDataZ(cellKey(ROW0, COL0))}"]`)!;
-  const tdB = root.querySelector<HTMLElement>(`[data-z-cell="${cellDataZ(cellKey(ROW0, COL1))}"]`)!;
+  const tdA = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL0))}"]`)!;
+  const tdB = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL1))}"]`)!;
   expect(tdA.textContent).toBe("AA");
   expect(tdB.textContent).toBe("BB");
 
@@ -132,7 +132,7 @@ test("per-cell incremental: editing one cell touches only its own dirty blocks, 
 
   // NON-VACUITY TWIN: the sibling cell's host <td> AND its interior <p>/text
   // node survive by reference across the edit -- reconcile never rebuilt it.
-  expect(root.querySelector(`[data-z-cell="${cellDataZ(cellKey(ROW0, COL1))}"]`)).toBe(tdBElBefore);
+  expect(root.querySelector(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL1))}"]`)).toBe(tdBElBefore);
   expect(tdB.querySelector("p")).toBe(tdBParaBefore);
   expect(tdB.querySelector("p")!.firstChild).toBe(tdBTextBefore);
 
@@ -172,10 +172,10 @@ const undoSeamDoc = (): Doc => {
 };
 
 // The top-level "OUT" paragraph: the first <p> under root that is NOT inside a
-// cell host (cells' own <p>s carry a [data-z-cell] ancestor).
+// cell host (cells' own <p>s carry a [data-z-slot] ancestor).
 const outerPara = (root: HTMLElement): HTMLParagraphElement => {
   for (const p of root.querySelectorAll("p")) {
-    if (!p.closest("[data-z-cell]")) return p as HTMLParagraphElement;
+    if (!p.closest("[data-z-slot]")) return p as HTMLParagraphElement;
   }
   throw new Error("expected a top-level (non-cell) <p>");
 };
@@ -197,8 +197,8 @@ const slotText = (h: MountHandle, rowCol: string): string =>
 
 test("cross-host undo restores the caret into the OWNING host: type in cell A, outer, cell B; undo x3 unwinds B/outer/A with the caret in the right host each time", () => {
   handle = mount(root, undoSeamDoc());
-  const tdA = root.querySelector<HTMLElement>(`[data-z-cell="${cellDataZ(cellKey(ROW0, COL0))}"]`)!;
-  const tdB = root.querySelector<HTMLElement>(`[data-z-cell="${cellDataZ(cellKey(ROW0, COL1))}"]`)!;
+  const tdA = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL0))}"]`)!;
+  const tdB = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL1))}"]`)!;
   const outer = outerPara(root);
   expect(tdA.textContent).toBe("AA");
   expect(tdB.textContent).toBe("BB");
@@ -288,8 +288,8 @@ test("cross-host undo restores the caret into the OWNING host: type in cell A, o
 // the three edits are three independent undo units.
 test("burst-continue is gated on the undo tail: type B, type A, return to END of B and type contiguously, then undo x3 -- each undo reverts exactly ONE edit (B's first edit stays undoable) with the caret in the owning host", () => {
   handle = mount(root, twoCellTableDoc());
-  const tdA = root.querySelector<HTMLElement>(`[data-z-cell="${cellDataZ(cellKey(ROW0, COL0))}"]`)!;
-  const tdB = root.querySelector<HTMLElement>(`[data-z-cell="${cellDataZ(cellKey(ROW0, COL1))}"]`)!;
+  const tdA = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL0))}"]`)!;
+  const tdB = root.querySelector<HTMLElement>(`[data-z-slot="${cellDataZ(cellKey(ROW0, COL1))}"]`)!;
   expect(tdA.textContent).toBe("AA");
   expect(tdB.textContent).toBe("BB");
 

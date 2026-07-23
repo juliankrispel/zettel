@@ -15,6 +15,7 @@
     "demo:build": "esbuild packages/view-dom/demo/entry.ts --bundle --format=esm --outfile=packages/view-dom/demo/bundle.js",
     "demo:build:playground": "esbuild packages/view-dom/demo/playground.ts --bundle --format=esm --outfile=packages/view-dom/demo/playground.bundle.js",
     "demo:build:table": "esbuild packages/view-dom/demo/table.ts --bundle --format=esm --outfile=packages/view-dom/demo/table.bundle.js",
+    "demo:build:figure": "esbuild packages/view-dom/demo/figure.ts --bundle --format=esm --outfile=packages/view-dom/demo/figure.bundle.js",
     "test:e2e": "playwright test"
   },
   "devDependencies": {

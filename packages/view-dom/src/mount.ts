@@ -7,6 +7,7 @@ import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
 import type { OffsetMap } from "./render.js";
 import { registerTableIsland } from "./islands/table.js";
+import { registerFigureIsland } from "./islands/figure.js";
 import { getIslandView } from "./islands/island-registry.js";
 
 // A model-offset span -- lo===hi is a collapsed caret, hi>lo a real
@@ -139,6 +140,9 @@ export const mount = (
   // Pin 2: registration is an explicit call, never an import side effect. Idempotent
   // (a map set), so a mount consumer gets tables without any global bootstrap.
   registerTableIsland();
+  // Registration ONLY -- figure works through the UNCHANGED host-discovery path (mount
+  // never dispatches per-island-type). This is the sole mount edit for the figure slice.
+  registerFigureIsland();
   let doc = initialDoc;
   // Re-reads `opts.decorations` against the CURRENT `doc` closure variable --
   // called fresh at each project() call site below, never memoized here.

@@ -9,9 +9,19 @@
 // fuzz) via source resolution — errors on HTMLElement/window. table.ts imports only
 // @zettel/model, so pulling just it keeps `tsc -b` green. This is the spec's sanctioned
 // "relative cross-package import, tests-only" fallback, confined to this single file.
+import { registerTableIsland } from "../../view-dom/src/islands/table.js";
+import { registerFigureIsland } from "../../view-dom/src/islands/figure.js";
+
+// Registers BOTH built-in island types (table + figure) for upstream core tests. Idempotent
+// (each defineIsland* is a map set), so a test's setup gets every built-in type in one call.
+export const registerBuiltinIslandsForTest = (): void => {
+  registerTableIsland();
+  registerFigureIsland();
+};
+
 export {
-  registerTableIsland as registerBuiltinIslandsForTest,
   tableIsland, addRow, addColumn, removeRow, removeColumn,
   cellKey, liveRowIds, liveColIds, cellAt, tableCells,
   type TableChange, type TableProps,
 } from "../../view-dom/src/islands/table.js";
+export { figureIsland } from "../../view-dom/src/islands/figure.js";

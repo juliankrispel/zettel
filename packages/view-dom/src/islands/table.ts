@@ -138,13 +138,15 @@ const liveTableSlots = (island: IslandRun): { slotId: string; slotDoc: Doc }[] =
 };
 
 // VIEW facet — render: build a fresh `<table>` shell for a "table" IslandNode: one `<tr>`
-// per grid row, one `ce=true` `<td>` per cell keyed `data-z-cell="<islandZid>|<slotId>"`
+// per grid row, one `ce=true` `<td>` per cell keyed `data-z-slot="<islandZid>|<slotId>"`
 // (slotId is cellKey's `<rowZid>|<colZid>`), its interior rendered via `ctx.renderBlock`
 // the same as top-level content. Each cell gets its OWN throwaway OffsetMap
 // (`ctx.newOffsetMap()`) that render.ts never merges into the root's map — the root records
 // the whole table as ONE opaque inline position, so its caret/offset space never sees a
-// cell-interior node. This is where `data-z-cell` is EMITTED (Task 3): the attribute name
-// lives in this facet, both written here and (below) read by `binding.enumerateHosts`.
+// cell-interior node. This is where `data-z-slot` is EMITTED: the attribute name is the
+// GENERIC cross-island-type host marker (a nested foreign island's host — e.g. a figure's
+// `<figcaption>` — carries the same attribute name with a different value format), lives in
+// this facet, both written here and (below) read by `binding.enumerateHosts`.
 const renderTable = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   const props = node.props;
   const grid = node.grid ?? [];
@@ -162,7 +164,7 @@ const renderTable = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
       const slotId = rowId && colId ? cellKey(rowId, colId) : `${r}:${c}`; // defensive: grid/id-list length mismatch shouldn't happen
       const td = document.createElement("td");
       td.setAttribute("contenteditable", "true");
-      td.setAttribute("data-z-cell", `${islandZid}|${slotId}`);
+      td.setAttribute("data-z-slot", `${islandZid}|${slotId}`);
       const cellMap = ctx.newOffsetMap(); // throwaway -- root map never merges this
       for (const child of row[c]!.children) td.appendChild(ctx.renderBlock(child, cellMap));
       tr.appendChild(td);
@@ -173,17 +175,27 @@ const renderTable = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
 };
 
 // VIEW facet — host discovery: the cells a table exposes as nested editing hosts. The
-// facet OWNS the `data-z-cell` selector + the `<islandZid>|<rowZid>|<colZid>` parse: it
-// reads each `<td>`'s `data-z-cell`, strips the leading islandZid, and returns the slot
+// facet OWNS the `data-z-slot` selector + the `<islandZid>|<rowZid>|<colZid>` parse: it
+// reads each `<td>`'s `data-z-slot`, strips the leading islandZid, and returns the slot
 // `Path` [{islandId, slotId}] (slotId = `<rowZid>|<colZid>`, cellKey's format). Core mount
-// consumes {host, slotPath} generically and never names `data-z-cell`.
+// consumes {host, slotPath} generically and never names `data-z-slot`.
+//
+// `data-z-slot` is GENERIC across island types (islands are recursive — a figure nested
+// inside a table cell puts a `<figcaption data-z-slot="figureZid|caption">` INSIDE the
+// table's element), so a plain `querySelectorAll("[data-z-slot]")` would cross-capture a
+// nested foreign island's host. The filter below rejects any host whose value doesn't
+// STRICT-PARSE to table's own 3-part `<islandZid>|<rowZid>|<colZid>` shape with a leading
+// zid equal to THIS island's — a figure's 2-part `<figureZid>|caption` value never matches.
 const enumerateTableHosts = (islandEl: HTMLElement, islandId: PositionId): { host: HTMLElement; slotPath: Path }[] => {
+  const islandZid = `${islandId.agent}:${islandId.counter}`;
   const out: { host: HTMLElement; slotPath: Path }[] = [];
-  for (const td of islandEl.querySelectorAll<HTMLElement>("[data-z-cell]")) {
-    const key = td.getAttribute("data-z-cell");
+  for (const td of islandEl.querySelectorAll<HTMLElement>("[data-z-slot]")) {
+    const key = td.getAttribute("data-z-slot");
     if (key === null) continue;
     const parts = key.split("|");
-    if (parts.length !== 3) continue; // defensive: renderTable always emits the canonical 3-part shape
+    // keep only hosts that strict-parse to table's own 3-part shape AND lead with THIS
+    // island's zid -- rejects both a foreign island type's shape and another table's cells.
+    if (parts.length !== 3 || parts[0] !== islandZid) continue;
     const slotId = `${parts[1]}|${parts[2]}` as SlotId;
     out.push({ host: td, slotPath: [{ islandId, slotId }] });
   }
