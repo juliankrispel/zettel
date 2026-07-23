@@ -20,3 +20,5 @@ export * from "./mark-invert.js";
 export * from "./rebase.js";
 export * from "./history.js";
 export * from "./attribution.js";
+export * from "./canonical-json.js";
+export * from "./serialize.js";
