@@ -32,6 +32,14 @@ const TYPE_ORDER: Record<string, number> = { bold: 0, italic: 1, link: 2, code: 
 const pidCompare = (a: PositionId, b: PositionId): number =>
   a.agent < b.agent ? -1 : a.agent > b.agent ? 1 : a.counter - b.counter;
 
+// The store (packages/model/src/sumtree.ts) fragments text runs longer than
+// LEAF_TARGET full positions into ≤LEAF_TARGET pieces at position boundaries. ADR 015
+// v1 emits runs AS-STORED (rule 6 coalescing is reserved/inactive), so a byte-canonical
+// document must already carry that fragmentation — the importer mirrors LEAF_TARGET so
+// `serialize(deserialize(out)) === out` holds. This coupling to a store constant is the
+// ADR-015 ambiguity flagged in the report; rule 6 (coalescing) would remove it.
+const LEAF_TARGET = 64;
+
 class Builder {
   private counter = 0;
   private readonly runs: object[] = [];
@@ -63,7 +71,14 @@ class Builder {
     const base = this.positions.length;
     const startId = this.alloc();
     for (let k = 1; k < len; k++) this.alloc(); // reserve the run's remaining per-char counters
-    this.runs.push({ kind: "text", startId, text: inline.text, attrs: {} });
+    // Emit as ≤LEAF_TARGET text-run pieces (store fragmentation) so output is byte-canonical.
+    for (let off = 0; off < len; off += LEAF_TARGET)
+      this.runs.push({
+        kind: "text",
+        startId: { agent: this.agent, counter: startId.counter + off },
+        text: inline.text.slice(off, off + LEAF_TARGET),
+        attrs: {},
+      });
     for (let k = 0; k < len; k++) this.positions.push({ agent: this.agent, counter: startId.counter + k });
     for (const sp of inline.spans)
       this.marks.push({ type: sp.type, from: base + sp.from, to: base + sp.to, value: sp.value });

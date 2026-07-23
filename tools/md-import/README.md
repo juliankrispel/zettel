@@ -28,7 +28,9 @@ Every id is minted `{agent, counter}` from **one sequential counter space**; mar
 
 ## Canonical output (ADR 015)
 
-Object keys sorted in UTF-16 order; `runs` positional; `markOps` sorted by id; numbers via ECMAScript `Number→String`; **no `undefined`/`NaN`** (rejected, never emitted). The output is a canonical fixpoint — `serialize(deserialize(out)) === out` holds for the model.
+Object keys sorted in UTF-16 order; `runs` positional; `markOps` sorted by id; numbers via ECMAScript `Number→String`; **no `undefined`/`NaN`** (rejected, never emitted). The output is a canonical fixpoint — `serialize(deserialize(out)) === out` holds for the **real** `@zettel/model` (see the cross-validation gate below).
+
+**Store fragmentation:** ADR-015 v1 emits runs *as-stored*, and the model's sumTree splits text runs longer than `LEAF_TARGET` (64) positions. So the importer pre-splits text runs at 64-position boundaries to be byte-canonical. This couples a registry-independent writer to a store constant — the ADR-015 ambiguity flagged in the report; ADR-015 rule 6 (run coalescing, currently reserved) would remove the coupling.
 
 ## Scope & deviations
 
@@ -39,7 +41,10 @@ Object keys sorted in UTF-16 order; `runs` positional; `markOps` sorted by id; n
 ## Test
 
 ```sh
-npm test        # node --test, zero deps; requires Node ≥ 22.18
+npm test            # zero-dep suite (node --test) + the model cross-validation gate
+npm run test:zero-dep   # just the standalone suite (Node ≥ 22.18, no deps)
+npm run test:model      # just the cross-validation gate (tsx loader + workspace model)
 ```
 
-Golden-file test (`rich.md` → `rich.json`, link + nested list + code fence), exact tiny-input structure with hand-verified anchors, shared-counter-space, canonical-fixpoint, determinism, markOp id ordering, the inline parser, and a smoke import of a copy of `docs/first-principles.md`.
+- **Zero-dep suite:** golden-file (`rich.md` → `rich.json`, link + nested list + code fence), exact tiny-input structure with hand-verified anchors, shared-counter-space, canonical-fixpoint, determinism, markOp id ordering, the inline parser, and a smoke import of a copy of `docs/first-principles.md`.
+- **Cross-validation gate** (`test/crossval/`): imports the **real** `@zettel/model` (by relative path, run under `tsx`) and asserts `serialize(deserialize(out)) === out` and that our standalone stringifier is byte-identical to the model's, for both fixtures. Needs the rebased workspace present; no node_modules symlink required.

@@ -9,7 +9,9 @@
   },
   "scripts": {
     "start": "node src/index.ts",
-    "test": "node --test test/*.test.ts"
+    "test": "node --test test/*.test.ts && npm run test:model",
+    "test:zero-dep": "node --test test/*.test.ts",
+    "test:model": "node --import tsx --test test/crossval/*.test.ts"
   },
   "engines": {
     "node": ">=22.18"
