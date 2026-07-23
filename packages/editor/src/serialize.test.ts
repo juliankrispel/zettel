@@ -27,9 +27,18 @@ test("deserialize rejects an unknown format version", () => {
   expect(() => deserialize(bad)).toThrow();
 });
 
-test("serialize throws on an island run (named deferral, no silent corruption)", () => {
+test("serialize round-trips a doc containing an island run (@zettel/model handles slots recursively)", () => {
   // Build a doc containing an island (a run whose slots nest full Docs).
   const slotDoc = doc(marker(pid("s", 0), "paragraph"), text(pid("s", 1), "cap"));
   const d = doc(marker(pid("a", 0), "paragraph"), island(pid("a", 1), "figure", {}, { caption: slotDoc }));
-  expect(() => serialize(d)).toThrow(/island/i);
+  const s = serialize(d);
+  expect(serialize(deserialize(s))).toBe(s); // byte fixpoint
+
+  // semantic check: the island run and its nested slot Doc are reconstructed
+  const back = deserialize(s);
+  const isl = [...back.store.runs()].find((r) => r.kind === "island") as import("@zettel/model").IslandRun | undefined;
+  if (!isl) throw new Error("expected island run to survive round-trip");
+  const captionDoc = isl.slots["caption"];
+  if (!captionDoc) throw new Error("expected caption slot");
+  expect([...captionDoc.store.runs()].some((r) => r.kind === "text" && r.text === "cap")).toBe(true);
 });
