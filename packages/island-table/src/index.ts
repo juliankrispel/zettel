@@ -278,6 +278,14 @@ const liveTableSlots = (island: IslandRun): { slotId: string; slotDoc: Doc }[] =
 // GENERIC cross-island-type host marker (a nested foreign island's host — e.g. a figure's
 // `<figcaption>` — carries the same attribute name with a different value format), lives in
 // this facet, both written here and (below) read by `binding.enumerateHosts`.
+//
+// Span-aware (Task 3): reads Task 2's `resolveMerges` off the SAME props the grid was
+// projected from. A cell in `covered` is OMITTED entirely — no `<td>`, so it never becomes a
+// host (binding below reads only rendered `[data-z-slot]` elements, no separate gate needed)
+// — while its slot content stays untouched in `slots` (unmerge restores it later, unchanged
+// by render). A cell that is an effective anchor gets `colspan`/`rowspan` set to the
+// resolved span (attribute OMITTED, not "1", when that dimension is 1 -- keeps a no-merge
+// table's markup byte-identical to pre-Task-3 output).
 const renderTable = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   const props = node.props;
   const grid = node.grid ?? [];
@@ -287,15 +295,24 @@ const renderTable = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   table.setAttribute("contenteditable", "false");
   const rowIds = liveIds((props["rowIds"] as PositionId[] | undefined) ?? [], props["deletedRows"] as PositionId[] | undefined);
   const colIds = liveIds((props["colIds"] as PositionId[] | undefined) ?? [], props["deletedCols"] as PositionId[] | undefined);
+  const { merges: effMerges, covered } = resolveMerges(props as unknown as TableProps);
+  const anchors = new Map<SlotId, EffectiveMerge>();
+  for (const m of effMerges) anchors.set(cellKey(m.anchorRow, m.anchorCol), m);
   for (let r = 0; r < grid.length; r++) {
     const tr = document.createElement("tr");
     const row = grid[r]!;
     for (let c = 0; c < row.length; c++) {
       const rowId = rowIds[r], colId = colIds[c];
       const slotId = rowId && colId ? cellKey(rowId, colId) : `${r}:${c}`; // defensive: grid/id-list length mismatch shouldn't happen
+      if (covered.has(slotId)) continue; // hidden under another cell's span -- no <td>; slot content stays in the doc
       const td = document.createElement("td");
       td.setAttribute("contenteditable", "true");
       td.setAttribute("data-z-slot", `${islandZid}|${slotId}`);
+      const anchor = anchors.get(slotId);
+      if (anchor) {
+        if (anchor.colSpan > 1) td.setAttribute("colspan", String(anchor.colSpan));
+        if (anchor.rowSpan > 1) td.setAttribute("rowspan", String(anchor.rowSpan));
+      }
       const cellMap = ctx.newOffsetMap(); // throwaway -- root map never merges this
       for (const child of row[c]!.children) td.appendChild(ctx.renderBlock(child, cellMap));
       tr.appendChild(td);
@@ -317,6 +334,10 @@ const renderTable = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
 // nested foreign island's host. The filter below rejects any host whose value doesn't
 // STRICT-PARSE to table's own 3-part `<islandZid>|<rowZid>|<colZid>` shape with a leading
 // zid equal to THIS island's — a figure's 2-part `<figureZid>|caption` value never matches.
+//
+// Span-aware (Task 3): needed NO change here — it queries RENDERED `[data-z-slot]`
+// elements, and `renderTable` above already omits a `<td>` for any covered cell, so a
+// covered cell naturally yields no host. No separate `covered` gate required.
 const enumerateTableHosts = (islandEl: HTMLElement, islandId: PositionId): { host: HTMLElement; slotPath: Path }[] => {
   const islandZid = `${islandId.agent}:${islandId.counter}`;
   const out: { host: HTMLElement; slotPath: Path }[] = [];

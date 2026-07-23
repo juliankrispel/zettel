@@ -1,9 +1,19 @@
+// @vitest-environment jsdom
 // mergeCells/unmergeCells: merges APPEND (order-agnostic — overlap resolution is a READ-time
 // concern for Task 2); unmerge TOMBSTONES via the existing addDead (never pruned), so a merge's
 // cell content survives an unmerge. Mirrors the rows/cols append/tombstone pattern 1:1.
+//
+// (jsdom environment is declared file-wide above because Task 3's render tests, appended at
+// the bottom, build real DOM `<table>`s — the pure resolveMerges tests above don't need DOM
+// and are unaffected by running under jsdom.)
 import { expect, test } from "vitest";
-import { pid } from "@zettel/model";
-import { tableIsland, applyTableChange, resolveMerges, cellKey, type TableProps } from "./index.js";
+import { pid, doc, marker, text } from "@zettel/model";
+import { project } from "@zettel/projection";
+import { render } from "@zettel/view-dom";
+import { getIslandView } from "@zettel/view-dom/island-registry";
+import { tableIsland, applyTableChange, resolveMerges, cellKey, registerTableIsland, type TableProps } from "./index.js";
+
+registerTableIsland(); // idempotent; render()-based tests below need the view facet registered
 
 const propsOf = (island: ReturnType<typeof applyTableChange>): TableProps => island.props as unknown as TableProps;
 
@@ -171,4 +181,97 @@ test("resolveMerges: deterministic — repeated calls on the same props are iden
   expect(a.merges).toEqual(b.merges);
   expect([...a.covered]).toEqual([...b.covered]);
   expect(a.notes).toEqual(b.notes);
+});
+
+// --- Task 3: span-aware renderTable + binding (jsdom render units). Builds a real doc via
+// project()+render() (the same pipeline mount.ts drives) and inspects the resulting DOM.
+
+const ISLAND = pid("t", 0);
+const cellDoc = (txt: string, agent: string): ReturnType<typeof doc> =>
+  doc(marker(pid(`${agent}m`, 0), "paragraph"), text(pid(`${agent}x`, 0), txt));
+
+// A table island wrapped in a top-level doc, ready for project()+render().
+const wrap = (island: ReturnType<typeof applyTableChange>) => doc(marker(pid("p", 0), "paragraph"), island);
+
+test("renderTable: a 1x2 merge renders exactly ONE <td colspan=2> in the row; the covered cell's <td> is absent", () => {
+  const [r0, c0, c1, mId] = [pid("r", 0), pid("c", 0), pid("c", 1), pid("mg", 0)];
+  const t = tableIsland(ISLAND, [r0], [c0, c1], {
+    [cellKey(r0, c0)]: cellDoc("A", "a"),
+    [cellKey(r0, c1)]: cellDoc("B", "b"),
+  });
+  const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r0, anchorCol: c0, rows: [r0], cols: [c0, c1] });
+  const d = wrap(merged);
+  const { root } = render(d, project(d));
+
+  const trs = root.querySelectorAll("tr");
+  expect(trs).toHaveLength(1);
+  const tds = trs[0]!.querySelectorAll("td");
+  expect(tds).toHaveLength(1); // the covered cell's <td> is omitted
+  expect(tds[0]!.getAttribute("colspan")).toBe("2");
+  expect(tds[0]!.getAttribute("rowspan")).toBeNull(); // rowSpan 1 -> attribute omitted
+  expect(tds[0]!.textContent).toBe("A");
+  expect(tds[0]!.getAttribute("data-z-slot")).toBe(`${ISLAND.agent}:${ISLAND.counter}|${cellKey(r0, c0)}`);
+});
+
+test("renderTable: a 2x1 merge renders <td rowspan=2> at the anchor; the covered cell's row lacks that column's <td>", () => {
+  const [r0, r1, c0, mId] = [pid("r", 0), pid("r", 1), pid("c", 0), pid("mg", 0)];
+  const t = tableIsland(ISLAND, [r0, r1], [c0], {
+    [cellKey(r0, c0)]: cellDoc("A", "a"),
+    [cellKey(r1, c0)]: cellDoc("B", "b"),
+  });
+  const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r0, anchorCol: c0, rows: [r0, r1], cols: [c0] });
+  const d = wrap(merged);
+  const { root } = render(d, project(d));
+
+  const trs = root.querySelectorAll("tr");
+  expect(trs).toHaveLength(2);
+  const row0Tds = trs[0]!.querySelectorAll("td");
+  expect(row0Tds).toHaveLength(1);
+  expect(row0Tds[0]!.getAttribute("rowspan")).toBe("2");
+  expect(row0Tds[0]!.getAttribute("colspan")).toBeNull(); // colSpan 1 -> attribute omitted
+  expect(row0Tds[0]!.textContent).toBe("A");
+  const row1Tds = trs[1]!.querySelectorAll("td");
+  expect(row1Tds).toHaveLength(0); // the only column in row 1 is covered -> no <td> at all
+});
+
+test("renderTable: a plain table (no merges) renders identically to before — every cell a <td>, no colspan/rowspan attrs", () => {
+  const [r0, c0, c1] = [pid("r", 0), pid("c", 0), pid("c", 1)];
+  const t = tableIsland(ISLAND, [r0], [c0, c1], {
+    [cellKey(r0, c0)]: cellDoc("A", "a"),
+    [cellKey(r0, c1)]: cellDoc("B", "b"),
+  });
+  const d = wrap(t);
+  const { root } = render(d, project(d));
+
+  const trs = root.querySelectorAll("tr");
+  expect(trs).toHaveLength(1);
+  const tds = trs[0]!.querySelectorAll("td");
+  expect(tds).toHaveLength(2); // both cells rendered -- nothing covered
+  for (const td of tds) {
+    expect(td.getAttribute("colspan")).toBeNull();
+    expect(td.getAttribute("rowspan")).toBeNull();
+  }
+  expect(tds[0]!.textContent).toBe("A");
+  expect(tds[1]!.textContent).toBe("B");
+});
+
+test("enumerateHosts: returns a host for the merge anchor but NONE for the covered cell (its slot content stays in the doc, un-hosted)", () => {
+  const [r0, c0, c1, mId] = [pid("r", 0), pid("c", 0), pid("c", 1), pid("mg", 0)];
+  const t = tableIsland(ISLAND, [r0], [c0, c1], {
+    [cellKey(r0, c0)]: cellDoc("A", "a"),
+    [cellKey(r0, c1)]: cellDoc("B", "b"),
+  });
+  const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r0, anchorCol: c0, rows: [r0], cols: [c0, c1] });
+  const d = wrap(merged);
+  const { root } = render(d, project(d));
+  const tableEl = root.querySelector("table")!;
+  expect(tableEl).toBeTruthy();
+
+  const hosts = getIslandView("table")!.binding!.enumerateHosts(tableEl, ISLAND);
+  expect(hosts).toHaveLength(1); // only the anchor -- the covered cell has no <td>, hence no host
+  expect(hosts[0]!.slotPath).toEqual([{ islandId: ISLAND, slotId: cellKey(r0, c0) }]);
+  expect(hosts[0]!.host.textContent).toBe("A");
+
+  // the covered cell's content is still in the doc's slots -- it's un-rendered, not deleted
+  expect(merged.slots[cellKey(r0, c1)]).toBeDefined();
 });
