@@ -50,12 +50,22 @@ work in — each entry inverts against its own stored base, then composes/rebase
    `before`'s** — same ids, same CRDT order, so offset `o` in `D` and in `before` name the *same atom*.
    `D` still carries all of `t`'s appended mark ops (marks are append-only; splice inverses never
    touch `markOps`).
-3. **Diff marks `before` vs `D`.** For each `(path, type)` the transaction's mark ops touched, walk the
-   slot's live offsets and compare `attributesAt(before-slot, o)[type]` against
-   `attributesAt(D-slot, o)[type]`; over each maximal segment where they differ, emit a **fresh-id,
+3. **Diff marks `before` vs `D` — over a RESTRICTED domain, not the whole slot.** For each `(path,
+   type)` the transaction's mark ops touched, restrict the diff to the **union of (a) the offset ranges
+   that type's mark ops span in `D` and (b) the revived segments** (atoms `t` deleted and the inverse
+   revived) for that slot; over each maximal segment *within that union* where
+   `attributesAt(before-slot, o)[type] !== attributesAt(D-slot, o)[type]`, emit a **fresh-id,
    dominating counter-op** (`addMark`/`removeMark`) restoring `before`'s per-offset value, anchored in
    `D` (the final live config — always resolvable). Path-scoped types diff against the **slot's own
    base** (`docAtPath(before, path)` vs `docAtPath(D, path)`), carrying `path` on each counter-op.
+
+   **Locality lemma (why the restriction is safe):** outside that union, `before` and `D` agree for the
+   type. Mark ops are append-only, so `D` carries exactly `before`'s mark ops plus `t`'s; a type `t`
+   didn't touch is byte-identical in both. For a type `t` did touch, boundary expansion can only reach
+   *new* atoms (which `spliceInvs` removes from `D`) or *revived* atoms (segment (b)); revive restores
+   coverage from an **unchanged** op set, so any residual difference lives inside (a)∪(b). A single mark
+   toggle in a 100k-block doc therefore diffs O(touched range), not O(document) — the fix stays as local
+   as the telescoping it replaces.
 4. **Inverse tx = `spliceInvs ++ markCounterOps`** (splices first, then marks), meta
    `origin: invert(<origin>)`.
 
@@ -67,6 +77,16 @@ round-trip oracle. Redundant marks, revive-widening, and dead anchors all dissol
 reads the transaction's *net* mark effect against `before` over a common atom set, never the fragile
 per-op forward states. Extra tombstones (undo-of-insert leaves an in-place tombstone) are expected and
 already ignored by the differential's live-only atom dump.
+
+### The full-slot walk is kept as the oracle (restriction can never silently diverge)
+The restricted domain (step 3) is the *optimization*; the *definition* is the full-slot walk (diff
+every offset of every touched slot). Ship a `@zettel/fuzz` differential asserting **restricted-diff
+`invert` ≡ full-walk `invert`** over the uncapped corpus — the arrayStore-vs-sumTree move applied to
+inversion. It costs one test file and guarantees the local path can never drift from the total
+definition. **Totality of the round-trip gate:** the round-trip oracle (pin 1) compares **all marks on
+all paths**, not only the `(path, type)` pairs `t` touched — so if the locality lemma has a crack (some
+untouched type's effective coverage *did* move), the round-trip fuzz fails, independent of the
+equivalence differential. Both nets are total; the restriction is guarded twice.
 
 ### Allocator
 One allocator serves the whole `invert` call — splice `livenessId`s and mark counter-op ids alike.
@@ -92,8 +112,11 @@ undo, latent for allocless calls) in favor of one uniformly-dominating seed.
 4. **Counter-ops keep their attribution.** The undo's ops are authored by the undoer; cross-agent LWW
    characterizations (ADR 012) stay green with **no assertion changes**. Any assertion that must change
    is by definition part of the bug family and is called out as such in the verdict.
-5. **Measure, don't assume, the diff cost.** One bench row in the verdict — undo latency on a large doc
-   with heavy marks. Expected boring; the profiler decides.
+5. **Measure, don't assume, the diff cost — pointed at the right shape.** The workload that exposes the
+   walk is a **small transaction on a large document** (one mark toggle undone at 100k blocks — the
+   everyday case), which is why step 3 restricts the domain. **Two bench rows** in the verdict:
+   *small-txn / large-doc* (the local-cost proof) and *large-txn / heavy-marks* (the diff-throughput
+   row). The profiler decides; it just has to be aimed at both.
 
 ## Scope
 
@@ -108,8 +131,21 @@ undo, latent for allocless calls) in favor of one uniformly-dominating seed.
 
 **In (`packages/fuzz`):** remove the `arbOpDesc` mark cap; the uncapped round-trip property is the gate.
 
-**In (`packages/model` tests):** the named regression (the reproduced counterexample, RED-first), an
-island-cell mark-undo test (pin 2), an undo→redo→undo exactness test (pin 3).
+**In (`packages/fuzz`):** remove the `arbOpDesc` mark cap (the uncapped round-trip property is the
+gate), AND add the **restricted-diff ≡ full-walk equivalence differential** over the uncapped corpus
+(the oracle that pins the locality optimization to the total definition).
+
+**In (`packages/model` tests):** the named regression (the reproduced counterexample, RED-first), run
+**under BOTH allocator paths** — the shared session allocator *and* the allocator-less fallback with
+its new uniform seeding. The repro deliberately isolated semantics from seeding; the regression must
+forever guard both, so no future allocator change can re-mask the semantic gap. Plus an island-cell
+mark-undo test (pin 2) and an undo→redo→undo exactness test (pin 3).
+
+**In (`docs/war-stories.md`):** this slice's generalizable lesson — *"If you find yourself capping the
+harness to keep it green, you've found a bug."* The defect lived in the drift away from the blessed
+base-diff design, and the fuzz cap was the tell: the corpus had to be narrowed to stay green, which is
+exactly the signal that should page the architect. Written down so the next narrowing-to-stay-green is
+read as a bug report, not a scope decision.
 
 **Out (deferred, with cause):**
 - **The island-op undo-barrier lift + structural-commands surface** — the *next* slice; this fix welds
@@ -119,20 +155,27 @@ island-cell mark-undo test (pin 2), an undo→redo→undo exactness test (pin 3)
 
 ## Gates
 - **Uncapped round-trip fuzz** (`path-invert-differential.test.ts`, cap removed) — generous `numRuns`,
-  green.
+  green; comparison **total** (all marks, all paths — pin C).
+- **Restricted-diff ≡ full-walk equivalence differential** — over the uncapped corpus, the shipped
+  local diff matches the full-slot-walk definition on every case.
 - **Named regression** — the reproduced multi-mark+delete+revive burst, asserted RED against current
-  `HEAD` first (proving it catches the defect), green after the fix.
+  `HEAD` first (proving it catches the defect), green after — under **both** allocator paths (shared +
+  allocless-fallback).
 - **Island-cell mark-undo** (pin 2) — a path-scoped multi-mark burst inside a table cell round-trips;
   the diff is against the slot base.
 - **Undo → redo → undo exactness** (pin 3) — via `History`, projection/doc stable across the cycle.
 - **ADR 012 cross-agent LWW characterizations** — unchanged assertions stay green (pin 4).
 - **Full `packages/model` + `packages/fuzz` suites, `tsc -b` clean.**
-- **Bench row** (pin 5) — undo latency, large doc, heavy marks, recorded in the verdict.
+- **Two bench rows** (pin 5) — *small-txn/large-doc* and *large-txn/heavy-marks* undo latency, recorded
+  in the verdict.
 
 ## Success criteria / verdict
 `invert` restores `before` exactly (live atoms + effective marks) for arbitrary splice+mark
 transactions, including multi-mark / delete+revive / path-scoped bursts, proven by the **uncapped**
-corpus and a RED-first named regression. Redo exactness and ADR 012 attribution stay green with no
+corpus (total comparison) and a RED-first named regression guarding both allocator paths. The shipped
+**local** diff is proven equivalent to the full-walk definition by a standing differential, so the
+optimization can't drift from the definition. Redo exactness and ADR 012 attribution stay green with no
 assertion changes. The verdict confirms the base-diff rewrite (not a symptom patch), names the
-island-cell seam test as the weld to the barrier-lift slice, and records the measured undo-latency
-bench row.
+island-cell seam test as the weld to the barrier-lift slice, records **both** measured bench rows
+(small-txn/large-doc + large-txn/heavy-marks), and includes the war-stories entry (*capping the harness
+= a bug report*).
