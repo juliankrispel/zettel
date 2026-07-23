@@ -1236,11 +1236,11 @@ export const mount = (
     //     lookup -- exactly what the pre-batch single-item path used via
     //     blockInfo(r.lo), so a collapsed caret mid-item still resolves to
     //     THAT item even though the marker's own offset sits before `lo`),
-    //     plus every list-item marker positioned in (lo, hi] (a later item the
-    //     selection's end has reached into or past). Both endpoints of a real
-    //     DOM range always land INSIDE a block's content (blockStartOffset in
-    //     selection.ts is marker-offset + 1), never ON a marker's own offset,
-    //     so this pairing is exactly "every block the selection touches".
+    //     plus every list-item marker positioned in (lo, hi) -- STRICTLY
+    //     inside the selection's exclusive content span (a later item the
+    //     selection's end has reached INTO). A marker sitting exactly at
+    //     off === hi is the NEXT sibling, none of whose content is selected,
+    //     so it is excluded, not collected.
     //  2. REDUCE to roots: drop any collected item whose effective
     //     parent-chain passes through ANOTHER collected item -- its
     //     descendants follow automatically (indentOne/outdentOne move a
@@ -1263,7 +1263,11 @@ export const mount = (
       for (const rr of doc.store.runs()) {
         if (rr.kind !== "marker" || rr.deleted === true) continue;
         const off = offsetOf(doc, rr.id);
-        if (off === null || off <= lo || off > hi) continue;
+        // `hi` is the EXCLUSIVE content boundary: a marker sitting exactly at
+        // off === hi is the NEXT sibling, none of whose content is selected
+        // (e.g. selecting only item b's full text in [a,b,c] yields hi === c's
+        // marker offset) -- so it must be excluded here, not just off > hi.
+        if (off === null || off <= lo || off >= hi) continue;
         addIfListItem(rr.id);
       }
       items.sort((a, b) => a.off - b.off);

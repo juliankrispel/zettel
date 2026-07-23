@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize } from "@zettel/model";
+import type { Doc } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { mount, type MountHandle } from "./mount.js";
 
@@ -249,4 +250,75 @@ test("repeated Tab keeps indenting the same selected blocks (selection restorati
     'root\n  list\n    list-item "a"\n      list\n        list-item "b"\n          list\n            list-item "c"'
   );
   expect(materialize(handle!.getDoc())).toMatch(/^\s*a\s+b\s+c\s*$/);
+});
+
+// REGRESSION (code review, Important): selectedRootItems' upper bound used to
+// collect a marker sitting exactly at `hi` -- but `hi` is the EXCLUSIVE
+// content boundary, so a marker AT `hi` is the NEXT sibling with ZERO of its
+// content selected. Selecting only item "b"'s full text in flat ["a","b","c"]
+// makes hi land exactly on "c"'s own marker offset (b is a single char, c's
+// marker sits immediately after it) -- the off-by-one wrongly swept "c" into
+// the batch too, silently indenting a block the user never selected.
+test("selection-exact boundary: selecting ONLY item b's full text indents b alone, c stays at top level", () => {
+  buildThreeItemList(); // ["a","b","c"] flat
+  expect(forestShape(handle!.getDoc())).toBe(
+    'root\n  list\n    list-item "a"\n    list-item "b"\n    list-item "c"'
+  );
+
+  const items = root.querySelectorAll("li");
+  // Select ONLY "b"'s full text -- start and end both inside item b, NOT
+  // reaching into "c". Because "b" is a single char, this selection's
+  // exclusive end (hi) lands exactly on "c"'s marker offset -- the boundary
+  // this fix must exclude.
+  selectRange(items[1]!, 0, items[1]!, items[1]!.textContent!.length);
+  fireTab();
+
+  // ONLY "b" nests under "a"; "c" must stay a flat top-level sibling.
+  expect(forestShape(handle!.getDoc())).toBe(
+    'root\n  list\n    list-item "a"\n      list\n        list-item "b"\n    list-item "c"'
+  );
+  expect(materialize(handle!.getDoc())).toMatch(/^\s*a\s+b\s+c\s*$/);
+});
+
+// A 2-list doc ["a"] / "b" (plain paragraph, not converted) / ["c"] -- "a" is
+// the sole (hence first) item of its own list, and because "b" in between is
+// a plain paragraph (not a list-item), "c" starts a SEPARATE new list of its
+// own rather than joining "a"'s (see the "JOINS that list" test above for the
+// adjacent-join case this deliberately avoids) -- so "c" is also first in its
+// own list. Neither can indent (indentOne requires a PRECEDING sibling item
+// in the SAME list to nest under).
+const buildTwoSeparateFirstItems = (): void => {
+  const d: Doc = doc(
+    marker(pid("a", 0), "paragraph"), text(pid("a", 1), "a"),
+    marker(pid("b", 0), "paragraph"), text(pid("b", 1), "b"),
+    marker(pid("c", 0), "paragraph"), text(pid("c", 1), "c"),
+  );
+  handle = mount(root, d);
+  let ps = root.querySelectorAll("p");
+  selectIn(ps[0]!, ps[0]!.textContent!.length); // "a"
+  handle.toggleList(); // "a" -> its own new list (sole/first item)
+  ps = root.querySelectorAll("p"); // now just "b" and "c"
+  selectIn(ps[1]!, ps[1]!.textContent!.length); // "c"
+  handle.toggleList(); // "c" -> a SEPARATE new list ("b" in between isn't a list-item)
+};
+
+test("multi-root full-bail: selecting two items that are each first-in-their-own-list makes Tab a no-op", () => {
+  buildTwoSeparateFirstItems();
+  expect(forestShape(handle!.getDoc())).toBe(
+    'root\n  list\n    list-item "a"\n  paragraph "b"\n  list\n    list-item "c"'
+  );
+  const before = materialize(handle!.getDoc());
+  const bailedBefore = handle!.bailed();
+
+  const items = root.querySelectorAll("li"); // [a, c]
+  selectRange(items[0]!, 0, items[1]!, items[1]!.textContent!.length); // span "a".."c"
+  fireTab();
+
+  // Neither root could indent (both are first-in-their-list) -> a FULL bail,
+  // not a partial skip-and-proceed -- forest is byte-identical, no undo unit pushed.
+  expect(handle!.bailed()).toBe(bailedBefore + 1);
+  expect(materialize(handle!.getDoc())).toBe(before);
+  expect(forestShape(handle!.getDoc())).toBe(
+    'root\n  list\n    list-item "a"\n  paragraph "b"\n  list\n    list-item "c"'
+  );
 });
