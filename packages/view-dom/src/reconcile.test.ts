@@ -4,11 +4,13 @@ import {
   doc, marker, text, pid, applyOp, addMark, removeMark,
   sumTree, spliceAt, createAllocator, offsetOf, cellKey, type Doc,
 } from "@zettel/model";
-import { tableIsland } from "@zettel/test-islands";
+import { tableIsland, registerBuiltinIslandsForTest } from "@zettel/test-islands";
 import { project, projector } from "@zettel/projection";
 import { render } from "./render.js";
 import { reconcile } from "./reconcile.js";
 import { domPointToOffset, offsetToDomPoint } from "./selection.js";
+
+registerBuiltinIslandsForTest();
 
 test("reconciling marked inline content: adding a mark to an unmarked run does not duplicate the untouched marked run (CRITICAL repro)", () => {
   // d1: "a" (unmarked) + "b" (bold) -> DOM: a<strong>b</strong>

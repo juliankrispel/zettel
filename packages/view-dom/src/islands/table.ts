@@ -2,12 +2,18 @@
 // Read top-to-bottom it is the whole extension: props shape, structural ops (each
 // commenting the `props` field it touches, so a reader sees *why* concurrent edits
 // converge), the convergent apply reducer, and the registration call that wires the
-// model facet. Projection + view facets are appended here in Tasks 2–3.
+// model facet + (Task 2) the projection facet. The view facet is appended in Task 3.
 //
-// Pin 1: imports ONLY the public `@zettel/model` seam (the defineIsland* registry +
-// public types) — never a core-internal path and never a relative `../` escape.
-import { pidEquals, pidCompare, defineIslandModel } from "@zettel/model";
+// Pin 1: imports ONLY the public `@zettel/model` and `@zettel/projection` seams (the
+// defineIsland* registries + public types) — never a core-internal path and never a
+// relative `../` escape.
+import { pidEquals, pidCompare, defineIslandModel, cellKey, liveRowIds, liveColIds, arrayStore } from "@zettel/model";
 import type { PositionId, SlotId, Doc, IslandRun, Path, IslandChange } from "@zettel/model";
+// Pin 1 note (projection facet, TRANSITIONAL this task): `defineIslandProjection` is the
+// registry seam from `@zettel/projection` — a sibling package, not a core-internal path.
+// cellKey/liveRowIds/liveColIds still come from `@zettel/model` (they move here in Task 3).
+import { defineIslandProjection } from "@zettel/projection";
+import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
 
 export interface TableProps {
   // rowIds/colIds are the FULL ordered id-lists (including tombstoned ids, retained for
@@ -77,6 +83,36 @@ export const addColumn = (islandId: PositionId, id: PositionId, after: PositionI
 export const removeRow = (islandId: PositionId, id: PositionId, path?: Path): IslandChange => change(islandId, { kind: "removeRow", id }, path); // touches deletedRows
 export const removeColumn = (islandId: PositionId, id: PositionId, path?: Path): IslandChange => change(islandId, { kind: "removeColumn", id }, path); // touches deletedCols
 
+// TRANSITIONAL (this task): an inline empty-doc literal, matching what segment.ts/
+// projector.ts/repairs.ts used pre-extraction — core's own `emptyDoc` isn't part of the
+// public seam. Moves to a shared helper once cellKey/liveRowIds/liveColIds land here (Task 3).
+const emptyCellDoc = (): Doc => ({ store: arrayStore([]), markOps: [] });
+
+// PROJECTION facet: build the table's `grid` — one row of projected cell trees per live
+// row × live col (tombstoned rows/cols excluded). `projectSlot` is the layer's own
+// `project`/`projectPure`, handed in by the caller so this module never imports a
+// projection internal. `slots` stays empty on the returned node (mirrors the pre-registry
+// table branch, which never populated the generic `slots` map for a grid island).
+const projectTable = (island: IslandRun, projectSlot: (d: Doc) => ProjTree): IslandNode => {
+  const rowIds = liveRowIds(island), colIds = liveColIds(island);
+  const grid = rowIds.map((rowId) => colIds.map((colId) => projectSlot(island.slots[cellKey(rowId, colId)] ?? emptyCellDoc())));
+  return { kind: "island", id: island.id, islandType: island.islandType, props: island.props, slots: {}, grid };
+};
+
+// PROJECTION facet: live slot docs for corrections recursion — live row × live col
+// intersections only (a tombstoned row/col's cells are unreachable, so no repair should
+// recurse into them).
+const liveTableSlots = (island: IslandRun): { slotId: string; slotDoc: Doc }[] => {
+  const rows = liveRowIds(island), cols = liveColIds(island);
+  const out: { slotId: string; slotDoc: Doc }[] = [];
+  for (const rowId of rows) for (const colId of cols) {
+    const slotId = cellKey(rowId, colId);
+    const slotDoc = island.slots[slotId];
+    if (slotDoc) out.push({ slotId, slotDoc });
+  }
+  return out;
+};
+
 // The single explicit call (Pin 2) that wires table's facets into the registries.
 // Idempotent — `defineIsland*` is a map set. `mount` calls it; test setup calls it via
 // `@zettel/test-islands`'s registerBuiltinIslandsForTest.
@@ -85,5 +121,13 @@ export const registerTableIsland = (): void => {
     applyChange: (island, c) => applyTableChange(island as IslandRun, c as TableChange),
     fieldTouches: { addRow: ["rowIds"], addColumn: ["colIds"], removeRow: ["deletedRows"], removeColumn: ["deletedCols"] },
   });
-  // projection + view facets appended in Tasks 2–3.
+  defineIslandProjection("table", {
+    project: (island, projectSlot) => projectTable(island, projectSlot),
+    liveSlots: (island) => liveTableSlots(island),
+    // No structural corrections yet — a table has no invalid-nesting shape of its own to
+    // repair. The merged-cells cases live here when spans land; correction policy is
+    // versioned FORMAT SEMANTICS — permanent once shipped, versioned with the type.
+    corrections: (): Repair[] => [],
+  });
+  // view facet appended in Task 3.
 };

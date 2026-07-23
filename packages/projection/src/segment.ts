@@ -1,7 +1,8 @@
-import { attributesAt, attrsEqual, cellKey, liveRowIds, liveColIds, arrayStore, type Doc, type PositionId } from "@zettel/model";
-import type { BlockNode, InlineNode, ProjTree, TextNode } from "./tree.js";
+import { attributesAt, attrsEqual, type Doc, type PositionId } from "@zettel/model";
+import type { BlockNode, InlineNode, IslandNode, ProjTree, TextNode } from "./tree.js";
 import { resolveParent, type RawBlock } from "./corrections.js";
 import { project } from "./project.js";
+import { getIslandProjection } from "./island-registry.js";
 
 export type { RawBlock };
 
@@ -83,13 +84,16 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
       offset += 1; continue;
     }
     if (r.kind === "island") {
-      let slots: Record<string, ProjTree> = {};
-      let grid: ProjTree[][] | undefined;
-      if (r.islandType === "table") {
-        const rowIds = liveRowIds(r), colIds = liveColIds(r); // render only live rows/cols (tombstones excluded)
-        grid = rowIds.map((rowId) => colIds.map((colId) => project(r.slots[cellKey(rowId, colId)] ?? { store: arrayStore([]), markOps: [] })));
-      } else for (const [slotId, slotDoc] of Object.entries(r.slots)) slots[slotId] = project(slotDoc);
-      items.push({ kind: "inline", node: grid ? { kind: "island", id: r.id, islandType: r.islandType, props: r.props, slots, grid } : { kind: "island", id: r.id, islandType: r.islandType, props: r.props, slots } });
+      const facet = getIslandProjection(r.islandType);
+      let node: IslandNode;
+      if (facet) {
+        node = facet.project(r, project);
+      } else {
+        const slots: Record<string, ProjTree> = {};
+        for (const [slotId, slotDoc] of Object.entries(r.slots)) slots[slotId] = project(slotDoc);
+        node = { kind: "island", id: r.id, islandType: r.islandType, props: r.props, slots };
+      }
+      items.push({ kind: "inline", node });
       offset += 1; continue;
     }
     // text: one inline item per character (pre-seam-merge)

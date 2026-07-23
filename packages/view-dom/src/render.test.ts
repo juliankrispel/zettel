@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
 import { doc, marker, text, pid, applyOp, addMark, cellKey, island } from "@zettel/model";
-import { tableIsland } from "@zettel/test-islands";
+import { tableIsland, registerBuiltinIslandsForTest } from "@zettel/test-islands";
 import { project } from "@zettel/projection";
 import type { ProjTree } from "@zettel/projection";
 import { render, blockTag, safeHref } from "./render.js";
+
+registerBuiltinIslandsForTest();
 
 test("renders a paragraph block with text content", () => {
   const d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));
