@@ -1486,12 +1486,13 @@ export const mount = (
         }
         return;
       }
-      // A mod-key keydown gesture we already handled (Ctrl+K link, Ctrl+B/I format, Ctrl+Z undo)
-      // can be accompanied by a residual NATIVE beforeinput for the same physical gesture -- most
-      // notably macOS's Ctrl+K "kill to end of line" (deleteHardLineForward). The format/undo
-      // branches above already consult `handled` for their own inputTypes; any OTHER inputType
-      // arriving while `handled` is set is such a residual native edit and must NOT be replayed as
-      // a model edit. Suppress it (preventDefault so the browser's native edit doesn't happen either).
+      // A mod-key keydown gesture we already handled (Ctrl+K link, Ctrl+B/I format) can be
+      // accompanied by a residual NATIVE beforeinput for the same physical gesture -- most
+      // notably macOS's Ctrl+K "kill to end of line" (deleteHardLineForward). The format branch
+      // above already consults `handled` for its own inputTypes; the undo/redo (Ctrl+Z / z) path
+      // consults `urHandled` and returns EARLIER, before this gate. Any OTHER inputType arriving
+      // while `handled` is set is such a residual native edit and must NOT be replayed as a model
+      // edit. Suppress it (preventDefault so the browser's native edit doesn't happen either).
       if (handled) {
         e.preventDefault();
         return;
@@ -1614,7 +1615,19 @@ export const mount = (
       const isPureInsert = intent.kind === "replace" && hi === lo;
       const isCollapsedBackDelete = intent.kind === "delete" && e.inputType === "deleteContentBackward" && hi - lo <= 1;
       const caretAdjacent = isPureInsert ? lo === lastCaretAfter : isCollapsedBackDelete ? hi === lastCaretAfter : false;
-      const continues = lastGroup !== null && curBlock !== null && curBlock === lastBlock && caretAdjacent;
+      // Cross-binding guard (final-review blocker): `lastGroup`/`lastBlock`/
+      // `lastCaretAfter` are per-binding and are NOT reset when focus leaves this
+      // binding, so on their own they can report `continues` even after another
+      // cell committed in between -- reusing `lastGroup` there would splice a
+      // NON-CONTIGUOUS run onto an undoGroup already used earlier, violating
+      // history.ts's unitId-uniqueness INVARIANT (undoing the later run would
+      // mark the earlier one undone too) AND mutating a shared-tail unit this
+      // binding doesn't own. Continue the burst ONLY when the shared undoStack
+      // tail was pushed by THIS binding. For a table-less (single-binding) doc
+      // the tail is always this binding's whenever `continues` would otherwise
+      // hold, so this is byte-identical to the pre-fix flat path.
+      const tailOwnedByMe = undoStack.length > 0 && undoStack[undoStack.length - 1]!.owner === selfWriter;
+      const continues = lastGroup !== null && curBlock !== null && curBlock === lastBlock && caretAdjacent && tailOwnedByMe;
       const group = continues ? lastGroup! : `group-${groupSeq++}`;
       const selBefore: Sel = { lo, hi }; // the DOM-reported span THIS edit affects, pre-edit -- exactly what undo must restore
 

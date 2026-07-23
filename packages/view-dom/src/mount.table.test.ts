@@ -274,3 +274,91 @@ test("cross-host undo restores the caret into the OWNING host: type in cell A, o
 
   expect(handle.escapes()).toBe(0);
 });
+
+// Cross-cell burst-continue guard (final-review blocker): the per-binding
+// burst trackers (`lastGroup`/`lastBlock`/`lastCaretAfter`) are NOT reset when
+// focus leaves a binding, so cell B can still believe it is mid-burst even
+// after cell A committed in between. WITHOUT the `tailOwnedByMe` guard, coming
+// back to the END of B's text and typing contiguously reuses B's earlier
+// `lastGroup` -- reusing an undoGroup across a NON-CONTIGUOUS run (model log
+// [B(gB), A(gA), B(gB)]) collapses BOTH B edits into one history unit, so a
+// single undo marks B's first edit undone too, and it mutates the A-owned
+// undoStack tail this binding doesn't own. The guard forces a fresh group, so
+// the three edits are three independent undo units.
+test("burst-continue is gated on the undo tail: type B, type A, return to END of B and type contiguously, then undo x3 -- each undo reverts exactly ONE edit (B's first edit stays undoable) with the caret in the owning host", () => {
+  handle = mount(root, twoCellTableDoc());
+  const tdA = root.querySelector<HTMLElement>(`[data-z-cell="${cellDataZ(cellKey(ROW0, COL0))}"]`)!;
+  const tdB = root.querySelector<HTMLElement>(`[data-z-cell="${cellDataZ(cellKey(ROW0, COL1))}"]`)!;
+  expect(tdA.textContent).toBe("AA");
+  expect(tdB.textContent).toBe("BB");
+
+  // --- edit 1: type "x" in cell B (unit gB), caret ends at offset 3 ("BBx") ---
+  selectInCell(tdB, 2); // caret after "BB"
+  fireInsertTextOn(tdB, "x");
+  expect(tdB.textContent).toBe("BBx");
+
+  // --- edit 2: type "y" in cell A (unit gA); shared undoStack tail is now
+  // A's unit, but B's binding STILL holds lastGroup=gB, lastCaretAfter=3 ---
+  selectInCell(tdA, 2); // caret after "AA"
+  fireInsertTextOn(tdA, "y");
+  expect(tdA.textContent).toBe("AAy");
+
+  // --- edit 3: return to the END of B's text (offset 3, exactly lastCaretAfter)
+  // and type "z" CONTIGUOUSLY. curBlock===lastBlock and lo===lastCaretAfter, so
+  // without the tail-owner guard `continues` would be true and reuse gB. ---
+  selectInCell(tdB, 3); // caret at end of "BBx"
+  fireInsertTextOn(tdB, "z");
+  expect(tdB.textContent).toBe("BBxz");
+
+  // all three edits live on the ONE outer doc, in three distinct cells/units
+  expect(slotText(handle, cellKey(ROW0, COL0))).toContain("AAy");
+  expect(slotText(handle, cellKey(ROW0, COL1))).toContain("BBxz");
+
+  const caretHost = (): { inA: boolean; inB: boolean; offset: number } => {
+    const sel = window.getSelection()!;
+    expect(sel.rangeCount).toBe(1);
+    const rr = sel.getRangeAt(0);
+    return { inA: tdA.contains(rr.startContainer), inB: tdB.contains(rr.startContainer), offset: rr.startOffset };
+  };
+
+  // --- undo 1: reverts ONLY the "z" (B's second edit). B -> "BBx", A untouched.
+  // WITHOUT the guard, gB reuse would collapse both B edits and this undo would
+  // send B straight to "BB" while leaving the caret in A. ---
+  handle.undo();
+  expect(slotText(handle, cellKey(ROW0, COL1))).toContain("BBx");
+  expect(slotText(handle, cellKey(ROW0, COL1))).not.toContain("BBxz");
+  expect(slotText(handle, cellKey(ROW0, COL0))).toContain("AAy"); // A's edit still stands
+  {
+    const c = caretHost();
+    expect(c.inB).toBe(true);
+    expect(c.inA).toBe(false);
+    expect(c.offset).toBe(3); // caret where the "z" was removed, after "BBx"
+  }
+
+  // --- undo 2: reverts the "y" in cell A. A -> "AA"; B still "BBx". ---
+  handle.undo();
+  expect(slotText(handle, cellKey(ROW0, COL0))).toContain("AA");
+  expect(slotText(handle, cellKey(ROW0, COL0))).not.toContain("AAy");
+  expect(slotText(handle, cellKey(ROW0, COL1))).toContain("BBx"); // B's first edit still stands
+  {
+    const c = caretHost();
+    expect(c.inA).toBe(true);
+    expect(c.inB).toBe(false);
+    expect(c.offset).toBe(2); // caret where the "y" was removed, after "AA"
+  }
+
+  // --- undo 3: reverts B's FIRST edit ("x"). B -> "BB". This is the crux: with
+  // the guard, B's first edit is STILL its own live unit and fully reverts here
+  // (not a no-op) -- proof it never got conflated with the "z" edit's group. ---
+  handle.undo();
+  expect(slotText(handle, cellKey(ROW0, COL1))).toContain("BB");
+  expect(slotText(handle, cellKey(ROW0, COL1))).not.toContain("BBx");
+  {
+    const c = caretHost();
+    expect(c.inB).toBe(true);
+    expect(c.inA).toBe(false);
+    expect(c.offset).toBe(2); // caret where the "x" was removed, after "BB"
+  }
+
+  expect(handle.escapes()).toBe(0);
+});
