@@ -142,6 +142,107 @@ export const tableCells = (
   return out;
 };
 
+// --- Read-time span resolution (Task 2). `resolveMerges` is the PURE, deterministic, PUBLIC
+// resolver that turns a table's `merges` (+ its live row/col sets) into the effective span
+// layout, resolving EVERY degeneracy a concurrent edit can produce and COUNTING each one in
+// `notes`. It never mutates props; overlap/split/anchor policy is versioned FORMAT SEMANTICS.
+
+// An effective (post-resolution) span: which cell renders it (`anchorRow`/`anchorCol`, possibly
+// promoted from a dead original anchor) and how many live rows/cols it covers.
+export interface EffectiveMerge {
+  readonly id: PositionId;
+  readonly anchorRow: PositionId;
+  readonly anchorCol: PositionId;
+  readonly rowSpan: number;
+  readonly colSpan: number;
+}
+
+// Every degeneracy the resolver collapses is surfaced as a ResolveNote so callers (repairs,
+// tests, telemetry) can SEE what convergence did rather than guessing from the diff.
+export type ResolveNote =
+  | { readonly kind: "dropped-empty"; readonly mergeId: PositionId }
+  | { readonly kind: "dissolved-split"; readonly mergeId: PositionId }
+  | { readonly kind: "dissolved-overlap"; readonly loserId: PositionId; readonly winnerId: PositionId }
+  | { readonly kind: "anchor-promoted"; readonly mergeId: PositionId; readonly fromRow: PositionId; readonly fromCol: PositionId; readonly toRow: PositionId; readonly toCol: PositionId };
+
+// inclusive index-range intersection (rectangles are [minRowIdx..maxRowIdx] × [minColIdx..maxColIdx])
+const rangesOverlap = (a: readonly [number, number], b: readonly [number, number]): boolean => a[0] <= b[1] && b[0] <= a[1];
+const rectsIntersect = (
+  aRow: readonly [number, number], aCol: readonly [number, number],
+  bRow: readonly [number, number], bCol: readonly [number, number],
+): boolean => rangesOverlap(aRow, bRow) && rangesOverlap(aCol, bCol);
+
+interface Survivor {
+  readonly id: PositionId;
+  readonly anchorRow: PositionId;
+  readonly anchorCol: PositionId;
+  readonly lr: readonly PositionId[]; // live covered rows, in live order
+  readonly lc: readonly PositionId[]; // live covered cols, in live order
+  readonly rowRange: readonly [number, number];
+  readonly colRange: readonly [number, number];
+}
+
+export const resolveMerges = (
+  props: TableProps,
+): { readonly merges: readonly EffectiveMerge[]; readonly covered: ReadonlySet<SlotId>; readonly notes: readonly ResolveNote[] } => {
+  const liveRows = liveIds(props.rowIds, props.deletedRows);
+  const liveCols = liveIds(props.colIds, props.deletedCols);
+  const rowIndex = new Map<string, number>();
+  liveRows.forEach((r, i) => rowIndex.set(pk(r), i));
+  const colIndex = new Map<string, number>();
+  liveCols.forEach((c, i) => colIndex.set(pk(c), i));
+
+  const notes: ResolveNote[] = [];
+
+  // Steps 1+2 — process merges in props.merges order (fixed => deterministic notes): filter
+  // dead ids, drop empty, dissolve insertion-split (non-contiguous live rectangle).
+  const survivors: Survivor[] = [];
+  for (const merge of props.merges ?? []) {
+    if (hasId(props.deletedMerges, merge.id)) continue;
+    const lr = liveRows.filter((r) => hasId(merge.rows, r)); // live order
+    const lc = liveCols.filter((c) => hasId(merge.cols, c));
+    if (lr.length === 0 || lc.length === 0) { notes.push({ kind: "dropped-empty", mergeId: merge.id }); continue; }
+    // lr/lc are in live order, so their index lists are strictly ascending; contiguous iff the
+    // count fills the span [min..max]. Whole-row/col REMOVAL closes the live grid up (dead ids
+    // filtered out), so it stays contiguous — only an INSERTION between covered rows leaves a gap.
+    const rMin = rowIndex.get(pk(lr[0]!))!, rMax = rowIndex.get(pk(lr[lr.length - 1]!))!;
+    const cMin = colIndex.get(pk(lc[0]!))!, cMax = colIndex.get(pk(lc[lc.length - 1]!))!;
+    if (lr.length !== rMax - rMin + 1 || lc.length !== cMax - cMin + 1) { notes.push({ kind: "dissolved-split", mergeId: merge.id }); continue; }
+    survivors.push({ id: merge.id, anchorRow: merge.anchorRow, anchorCol: merge.anchorCol, lr, lc, rowRange: [rMin, rMax], colRange: [cMin, cMax] });
+  }
+
+  // Step 3 — overlap by LWW: descending-id greedy (higher op id wins, ADR 012). Accept a
+  // survivor iff its rectangle is disjoint from every accepted one; else dissolve it against the
+  // FIRST accepted rectangle it intersects.
+  const ordered = survivors.slice().sort((a, b) => pidCompare(b.id, a.id));
+  const accepted: Survivor[] = [];
+  for (const s of ordered) {
+    const winner = accepted.find((w) => rectsIntersect(w.rowRange, w.colRange, s.rowRange, s.colRange));
+    if (winner) notes.push({ kind: "dissolved-overlap", loserId: s.id, winnerId: winner.id });
+    else accepted.push(s);
+  }
+
+  // Step 4 — anchor: promote a dead anchor to the top-left live covered cell (lr[0], lc[0], both
+  // in live order). Then emit EffectiveMerge + add covered cells (rectangle MINUS the anchor).
+  const merges: EffectiveMerge[] = [];
+  const covered = new Set<SlotId>();
+  for (const s of accepted) {
+    let anchorRow = s.anchorRow, anchorCol = s.anchorCol;
+    if (!rowIndex.has(pk(anchorRow)) || !colIndex.has(pk(anchorCol))) {
+      const toRow = s.lr[0]!, toCol = s.lc[0]!;
+      notes.push({ kind: "anchor-promoted", mergeId: s.id, fromRow: anchorRow, fromCol: anchorCol, toRow, toCol });
+      anchorRow = toRow; anchorCol = toCol;
+    }
+    merges.push({ id: s.id, anchorRow, anchorCol, rowSpan: s.lr.length, colSpan: s.lc.length });
+    for (const r of s.lr) for (const c of s.lc) {
+      if (pidEquals(r, anchorRow) && pidEquals(c, anchorCol)) continue;
+      covered.add(cellKey(r, c));
+    }
+  }
+
+  return { merges, covered, notes };
+};
+
 // PROJECTION facet: build the table's `grid` — one row of projected cell trees per live
 // row × live col (tombstoned rows/cols excluded). `projectSlot` is the layer's own
 // `project`/`projectPure`, handed in by the caller so this module never imports a
