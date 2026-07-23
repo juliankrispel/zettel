@@ -1,0 +1,108 @@
+import { canonicalJson, serialize, deserialize } from "@zettel/model";
+import type { AgentId, Doc, Run, IslandRun, Op, Splice, InsertRef, Transaction, TxMeta } from "@zettel/model";
+
+// Provisional transaction serialization for the sneakernet prototype.
+//
+//   *** tv: 0 — THIS IS NOT A FROZEN FORMAT. ***
+//
+// The model froze the *document* format (ADR 015); the *transaction* format is still
+// the operator's to design. This module is a working draft the operator's official
+// txn-format slice supersedes. `tv: 0` marks it provisional; a real format starts at a
+// declared version with its own ADR. Do not build anything durable on these bytes.
+//
+// Ground truth reused from the model: a Transaction is `{ ops, meta }` (transaction.ts),
+// ops are `splice | mark | island` (ops.ts). Everything in an op is already JSON-plain
+// EXCEPT the `Doc` slot values of an island run inside a splice's `insert.content` — those
+// are converted to/from ADR-015 bodies via the model's own `serialize`/`deserialize`, so
+// this never re-implements (and never drifts from) the frozen doc canonicalization.
+
+const FORMAT_TV = 0;
+
+// Claimed wall-time (epoch ms) is a writer's claim recorded in meta, NEVER consulted by
+// merge/rebase logic — provenance for "2h ago" only. Rides the envelope's meta.
+export interface TxnMeta extends TxMeta {
+  readonly time?: number;
+}
+
+export interface TxnEnvelope {
+  readonly tv: typeof FORMAT_TV;
+  readonly agent: AgentId; // the batch owner (matches the butler filename's <agent>)
+  readonly range: string; // the counter-range this batch consumed (matches <counter-range>)
+  readonly meta: TxnMeta;
+  readonly ops: readonly Op[];
+}
+
+// ---- Doc <-> body, reusing the model's frozen serializer (drift-free) --------
+
+const mapVals = <T, U>(rec: Readonly<Record<string, T>>, f: (v: T) => U): Record<string, U> =>
+  Object.fromEntries(Object.entries(rec).map(([k, v]) => [k, f(v)]));
+
+// A Doc's canonical body is `serialize(doc)` minus the top-level `v` envelope key.
+const docToBody = (d: Doc): unknown => {
+  const o = JSON.parse(serialize(d)) as Record<string, unknown>;
+  delete o["v"];
+  return o;
+};
+const bodyToDoc = (b: unknown): Doc => deserialize(JSON.stringify({ v: 1, ...(b as object) }));
+
+const runToPlain = (r: Run): unknown =>
+  r.kind === "island" ? { ...r, slots: mapVals(r.slots, docToBody) } : r;
+
+const plainToRun = (r: unknown): Run => {
+  const rr = r as Record<string, unknown>;
+  if (rr["kind"] === "island")
+    return { ...(rr as unknown as IslandRun), slots: mapVals(rr["slots"] as Record<string, unknown>, bodyToDoc) };
+  return r as Run;
+};
+
+// Only a splice's inserted island runs carry Docs; mark/island ops are already JSON-plain.
+const opToPlain = (op: Op): unknown =>
+  op.op === "splice" && op.insert
+    ? { ...op, insert: { ...op.insert, content: op.insert.content.map(runToPlain) } }
+    : op;
+
+const plainToOp = (o: unknown): Op => {
+  const op = o as Record<string, unknown>;
+  if (op["op"] === "splice" && op["insert"] !== undefined) {
+    const ins = op["insert"] as { after: InsertRef; content: readonly unknown[] };
+    return { ...(op as unknown as Splice), insert: { after: ins.after, content: ins.content.map(plainToRun) } };
+  }
+  return o as Op;
+};
+
+// ---- public API -------------------------------------------------------------
+
+// Build the envelope input from a Transaction + the counter range it consumed, optionally
+// stamping a claimed wall-time (epoch ms) into meta.
+export const envelopeOf = (txn: Transaction, range: string, time?: number): Omit<TxnEnvelope, "tv"> => ({
+  agent: txn.meta.agent,
+  range,
+  meta: time === undefined ? txn.meta : { ...txn.meta, time },
+  ops: txn.ops,
+});
+
+// The Transaction the model's apply/rebase consume.
+export const txnOf = (env: TxnEnvelope): Transaction => ({ ops: env.ops, meta: env.meta });
+
+// Format a counter range token (matches the butler filename's <counter-range>).
+export const rangeToken = (from: number, to: number): string => (from === to ? `${from}` : `${from}-${to}`);
+
+export const txnToJson = (env: Omit<TxnEnvelope, "tv">): string =>
+  canonicalJson({ tv: FORMAT_TV, agent: env.agent, range: env.range, meta: env.meta, ops: env.ops.map(opToPlain) });
+
+export const txnFromJson = (json: string): TxnEnvelope => {
+  const o = JSON.parse(json) as Record<string, unknown>;
+  if (o["tv"] !== FORMAT_TV)
+    throw new Error(`txn-io: unsupported txn format tv ${String(o["tv"])} (expected ${FORMAT_TV}, provisional)`);
+  if (typeof o["agent"] !== "string") throw new Error("txn-io: envelope missing string `agent`");
+  if (typeof o["range"] !== "string") throw new Error("txn-io: envelope missing string `range`");
+  if (o["meta"] === null || typeof o["meta"] !== "object") throw new Error("txn-io: envelope missing object `meta`");
+  if (!Array.isArray(o["ops"])) throw new Error("txn-io: envelope `ops` must be an array");
+  return {
+    tv: FORMAT_TV,
+    agent: o["agent"],
+    range: o["range"],
+    meta: o["meta"] as TxnMeta,
+    ops: (o["ops"] as readonly unknown[]).map(plainToOp),
+  };
+};

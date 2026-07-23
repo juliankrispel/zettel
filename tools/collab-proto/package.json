@@ -3,9 +3,18 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Standalone collaboration-prototype pieces: the margin-rail layout algorithm (pure, DOM-free).",
+  "description": "Collaboration-prototype pieces: the margin-rail layout (pure, zero-dep) + provisional txn I/O and the browser client (workspace-dep on @zettel/*).",
   "scripts": {
-    "test": "node --test test/*.test.ts"
+    "test": "npm run test:layout && npm run test:model",
+    "test:layout": "node --test test/layout.test.ts",
+    "test:model": "node --import tsx --test test/txn-io.test.ts"
+  },
+  "dependencies": {
+    "@zettel/model": "workspace:*",
+    "@zettel/projection": "workspace:*",
+    "@zettel/view-dom": "workspace:*",
+    "@zettel/editor": "workspace:*",
+    "@zettel/island-comment": "workspace:*"
   },
   "engines": {
     "node": ">=22.18"
