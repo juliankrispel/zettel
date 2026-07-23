@@ -1,0 +1,108 @@
+import { describe, test, expect, beforeAll } from "vitest";
+import { doc, marker, text, pid, getIslandModel } from "@zettel/model";
+import type { IslandRun } from "@zettel/model";
+import { project, getIslandProjection } from "@zettel/projection";
+import type { ProjTree, BlockNode, IslandNode } from "@zettel/projection";
+
+type InlineNode = BlockNode["inline"][number];
+import { getIslandView } from "@zettel/view-dom/island-registry";
+import {
+  commentThreadIsland,
+  setResolved,
+  registerCommentIsland,
+  type CommentProps,
+} from "./index.js";
+
+beforeAll(() => registerCommentIsland());
+
+const props = (i: IslandRun) => i.props as CommentProps;
+
+describe("comment-thread island — construction", () => {
+  test("commentThreadIsland has one `body` slot and starts unresolved", () => {
+    const i = commentThreadIsland(pid("c", 0), doc(marker(pid("r", 0), "paragraph"), text(pid("r", 1), "hi")));
+    expect(i.kind).toBe("island");
+    expect(i.islandType).toBe("comment-thread");
+    expect(i.props).toEqual({});
+    expect(Object.keys(i.slots)).toEqual(["body"]);
+  });
+});
+
+describe("comment-thread island — model facet (resolved is LWW)", () => {
+  const apply = (i: IslandRun, c: unknown) => getIslandModel("comment-thread")!.applyChange(i, c);
+
+  test("setResolved sets resolved + records the writing op id", () => {
+    const i = apply(commentThreadIsland(pid("c", 0), doc()), { kind: "setResolved", id: pid("a", 1), value: true });
+    expect(props(i).resolved).toBe(true);
+    expect(props(i).resolvedBy).toEqual(pid("a", 1));
+  });
+
+  test("concurrent resolves CONVERGE regardless of apply order (highest op id wins)", () => {
+    const base = commentThreadIsland(pid("c", 0), doc());
+    const lo = { kind: "setResolved", id: pid("a", 1), value: true };
+    const hi = { kind: "setResolved", id: pid("a", 2), value: false };
+    const loThenHi = apply(apply(base, lo), hi);
+    const hiThenLo = apply(apply(base, hi), lo);
+    expect(loThenHi.props).toEqual(hiThenLo.props); // convergence
+    expect(props(loThenHi).resolved).toBe(false); // a:2 > a:1
+    expect(props(loThenHi).resolvedBy).toEqual(pid("a", 2));
+  });
+
+  test("an unknown change is identity — no throw, no mutation", () => {
+    const base = commentThreadIsland(pid("c", 0), doc());
+    expect(apply(base, { kind: "somethingElse" })).toBe(base);
+  });
+
+  test("setResolved change builder produces an island op; path is included only when non-empty", () => {
+    expect(setResolved(pid("c", 0), pid("a", 1), true)).toEqual({
+      op: "island",
+      islandId: pid("c", 0),
+      change: { kind: "setResolved", id: pid("a", 1), value: true },
+    });
+    const withPath = setResolved(pid("c", 0), pid("a", 1), true, [{ islandId: pid("t", 0), slotId: "body" }]);
+    expect("path" in withPath).toBe(true);
+  });
+
+  test("fieldTouches declares the props setResolved writes", () => {
+    expect(getIslandModel("comment-thread")!.fieldTouches).toEqual({ setResolved: ["resolved", "resolvedBy"] });
+  });
+});
+
+describe("comment-thread island — projection facet", () => {
+  test("liveSlots reports the single body slot; corrections is empty", () => {
+    const facet = getIslandProjection("comment-thread")!;
+    const i = commentThreadIsland(pid("c", 0), doc(marker(pid("r", 0), "paragraph"), text(pid("r", 1), "hi")));
+    expect(facet.liveSlots(i).map((s) => s.slotId)).toEqual(["body"]);
+    expect(facet.corrections(i)).toEqual([]);
+  });
+
+  test("zero-core gate: a doc holding a comment-thread projects through the UNMODIFIED core project()", () => {
+    const body = doc(marker(pid("r", 0), "paragraph"), text(pid("r", 1), "looks good"));
+    const thread = commentThreadIsland(pid("c", 0), body);
+    const tree = project(doc(marker(pid("m", 0), "paragraph"), thread));
+
+    const islands = [...eachInline(tree)].filter((n): n is IslandNode => n.kind === "island");
+    expect(islands.map((i) => i.islandType)).toContain("comment-thread");
+    const thr = islands.find((i) => i.islandType === "comment-thread")!;
+    // the body slot was projected: its block carries the reply text
+    const bodyText = thr.slots["body"]!.children[0]!.inline
+      .map((n) => (n.kind === "text" ? n.text : ""))
+      .join("");
+    expect(bodyText).toBe("looks good");
+  });
+});
+
+describe("comment-thread island — view facet (minimal fallback)", () => {
+  test("a view facet is registered with a render and NO editing binding (rail owns editing)", () => {
+    const v = getIslandView("comment-thread")!;
+    expect(typeof v.render).toBe("function");
+    expect(v.binding).toBeUndefined();
+  });
+});
+
+// Walk every inline node in a projected tree (blocks + nested block children).
+function* eachInline(tree: ProjTree): Generator<InlineNode> {
+  for (const block of tree.children) {
+    yield* block.inline;
+    yield* eachInline({ kind: "root", children: block.children });
+  }
+}
