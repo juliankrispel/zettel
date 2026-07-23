@@ -1027,7 +1027,7 @@ export const mount = (
     // one, remove `L` (now childless). Returns the extra ops to append to the
     // un-list tx + the caret shift they contribute. All ops are id-anchored, so
     // building them against the pre-tx `doc` is correct.
-    const unlistSplitOps = (leavingId: PositionId, listId: PositionId, leavingOff: number): { ops: Op[]; caretShift: number } => {
+    const unlistSplitOps = (leavingId: PositionId, listId: PositionId, leavingOff: number, newListParent?: PositionId): { ops: Op[]; caretShift: number } => {
       const doc = ctx.getDoc();
       const trailing: { id: PositionId; off: number }[] = [];
       let hasPre = false;
@@ -1044,10 +1044,13 @@ export const mount = (
       if (trailing.length > 0) {
         trailing.sort((a, b) => a.off - b.off); // document order (runs() is already ordered; belt-and-suspenders)
         const newListId = alloc.alloc(1)[0]!;
-        // new ROOT list (no parent field), inserted just before the first trailing sibling -- i.e. after
-        // the leaving item's content, so it renders below the paragraph. This is AFTER the caret, so it
-        // contributes NO caret shift.
-        ops.push(spliceAt(doc, trailing[0]!.off, 0, [marker(newListId, "list")]));
+        // new list, inserted just before the first trailing sibling -- i.e. after the leaving item's
+        // content, so it renders below the paragraph. This is AFTER the caret, so it contributes NO
+        // caret shift. `newListParent` defaults to root (unset parent field): the top-level outdent /
+        // toggleList-off case. Callers reparenting the leaving item itself (e.g. outdentItem's sub-list
+        // branch) pass `newListParent` = the leaving item's OWN id, so trailing siblings become ITS
+        // children instead of stranding at root.
+        ops.push(spliceAt(doc, trailing[0]!.off, 0, [newListParent ? marker(newListId, "list", {}, newListParent) : marker(newListId, "list")]));
         for (const t of trailing) ops.push(indent(doc, t.id, newListId, alloc.alloc(1)[0]!));
       }
       let caretShift = 0;
@@ -1198,10 +1201,15 @@ export const mount = (
     //     `indent`, no turnInto (it's still a list-item, just one level up).
     //   - LP is "root" (L is a TOP-level list): same shape as toggleList's
     //     toggle-OFF path -- item -> root paragraph (turnInto + indent("root")).
-    // Either way, if removing this item leaves `L` childless (by
-    // listIsChildlessExcept, EFFECTIVE type/parent, exclude-by-id, skip
-    // tombstones -- same discipline as toggleList/indentItem above), the
-    // now-empty `L` marker is spliced out in the SAME compound tx so no
+    // Either way, any SAME-list siblings that come AFTER the item (in document
+    // order) are relocated via unlistSplitOps so document order still matches
+    // render order -- otherwise they'd strand behind and render ABOVE the
+    // outdented item (BUG B). The two cases differ only in WHERE those
+    // trailing siblings land: the sub-list case passes the outdented item's
+    // own id as `newListParent` (they become ITS children); the top-level case
+    // uses the default (a new root list, same as toggleList's OFF path). And
+    // if removing this item leaves `L` childless, unlistSplitOps' own `!hasPre`
+    // check splices the now-empty `L` marker out in the SAME compound tx so no
     // orphaned empty <ul> is left on screen (mirrors toggleList's OFF-path
     // finding). Composed entirely from existing ops, one undo unit -- mirrors
     // indentItem/toggleList's exact commit/caret/undoStack/resetBurst tail.
@@ -1219,14 +1227,17 @@ export const mount = (
       let ops: Op[]; let caretShift = 0;
       if (LP !== "root") {
         // sub-list case: LP is a list-item; reparent item to LP's parent list (the grandparent list),
-        // becoming a sibling of LP.
+        // becoming a sibling of LP. Same-sublist siblings that come AFTER the item (in document order)
+        // must follow it as ITS OWN children -- mirrors the top-level branch below via unlistSplitOps,
+        // passing the outdented item's own id as `newListParent` instead of the default (root). Without
+        // this, trailing siblings strand under LP and render ABOVE the outdented item (BUG B). The old
+        // `listIsChildlessExcept` removal is superseded by unlistSplitOps' own `!hasPre` removal.
         const lpInfo = infoForMarker(LP);
         const grandparentList: PositionId | "root" = lpInfo ? lpInfo.parent : "root";
         ops = [indent(doc, bi.markerId, grandparentList, alloc.alloc(1)[0]!)];
-        if (listIsChildlessExcept(L, bi.markerId)) {
-          ops.push(spliceAt(doc, offsetOf(doc, L)!, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
-          caretShift = -1; // the removed sub-list marker sits before the item's content
-        }
+        const un = unlistSplitOps(bi.markerId, L, bi.off, bi.markerId);
+        ops.push(...un.ops);
+        caretShift = un.caretShift;
       } else {
         // top-level: item -> root paragraph (same as toggleList off), splitting
         // any SAME-list siblings that come AFTER it into a new list marker so
