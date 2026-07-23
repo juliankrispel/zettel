@@ -14,6 +14,7 @@
     "fuzz:exhaustive": "ZETTEL_EXHAUSTIVE=1 vitest run packages/fuzz/src/exhaustive.test.ts",
     "demo:build": "esbuild packages/view-dom/demo/entry.ts --bundle --format=esm --outfile=packages/view-dom/demo/bundle.js",
     "demo:build:playground": "esbuild packages/view-dom/demo/playground.ts --bundle --format=esm --outfile=packages/view-dom/demo/playground.bundle.js",
+    "demo:build:table": "esbuild packages/view-dom/demo/table.ts --bundle --format=esm --outfile=packages/view-dom/demo/table.bundle.js",
     "test:e2e": "playwright test"
   },
   "devDependencies": {

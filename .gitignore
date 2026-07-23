@@ -8,6 +8,7 @@ vitest.config.d.ts
 vitest.config.js
 packages/view-dom/demo/bundle.js
 packages/view-dom/demo/playground.bundle.js
+packages/view-dom/demo/table.bundle.js
 test-results
 playwright-report
 blob-report

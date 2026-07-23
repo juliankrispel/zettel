@@ -14,13 +14,27 @@ interface Sel {
   lo: number;
   hi: number;
 }
+// A binding's caret-restoration seam: the ONE host + writeSelection an undo
+// unit's selection offsets belong to. `selBefore`/`selAfter` on an UndoUnit are
+// in the PUSHING binding's slot-local offset space, so on undo/redo the caret
+// MUST be restored through the binding that pushed it -- never the ACTING
+// binding (the one whose host currently holds the DOM selection), which after a
+// cross-host undo is a DIFFERENT host with a DIFFERENT map. See doUndo/doRedo's
+// restoreSel below. For a table-less (single-binding) doc, owner === the root
+// binding for every unit, so this is byte-identical to the pre-fix behavior.
+interface SelWriter {
+  host: HTMLElement;
+  writeSelection: (sel: Sel) => void;
+}
 // The view's own mirror of one History undo UNIT (history.ts's topUnit): a
 // coalesced burst of edits shares one `group` and hence one entry here,
-// carrying exactly the selection data the engine must never see.
+// carrying exactly the selection data the engine must never see. `owner` tags
+// which binding's offset space `selBefore`/`selAfter` live in (see SelWriter).
 interface UndoUnit {
   group: string;
   selBefore: Sel;
   selAfter: Sel;
+  owner: SelWriter;
 }
 
 export interface MountHandle {
@@ -222,6 +236,34 @@ export const mount = (
     queueMicrotask(() => {
       handled = false;
     });
+  };
+
+  // Undo/redo needs a dedupe that survives across a TASK boundary, unlike
+  // `handled` above (pin 4, Task 7 cross-host carry-in). With a live table, one
+  // Cmd+Z's keydown fires on the focused CELL host, but its paired historyUndo
+  // beforeinput arrives in a SEPARATE task -- handled by the ROOT binding after
+  // the browser's own undo machinery has already nudged the selection out of the
+  // cell. The two signals straddle a microtask checkpoint, so a microtask-reset
+  // flag clears BETWEEN them and the second signal double-unwinds (verified in
+  // ../e2e/table.e2e.ts: a cross-host Cmd+Z reverted TWO hosts).
+  //
+  // The dedupe is CONSUME-on-pair: the FIRST of a gesture's two signals does the
+  // undo/redo and arms `urHandled`; the SECOND (the paired keydown or
+  // beforeinput -- a real browser fires BOTH per Cmd+Z) sees it armed and
+  // DISARMS it in place, skipping its own undo. Because the arming is cleared by
+  // the very next signal, a DISTINCT later keypress is never wrongly swallowed --
+  // no matter how fast it follows (the load-bearing property for the e2e's three
+  // rapid Cmd+Z's). The setTimeout(0) is only a SAFETY NET for a browser that
+  // fires just one of the two signals (menu Edit>Undo -> beforeinput only, or a
+  // keydown-only browser), so a never-paired arming can't linger and block the
+  // next gesture; it never gates the paired-signal case. Session-wide, same as
+  // `handled`, since the signals land on different hosts.
+  let urHandled = false;
+  const markUrHandled = (): void => {
+    urHandled = true;
+    setTimeout(() => {
+      urHandled = false;
+    }, 0);
   };
 
   const subscribe = (listener: () => void): (() => void) => {
@@ -531,6 +573,35 @@ export const mount = (
       s.addRange(r);
     };
 
+    // THIS binding's caret-restoration identity, stamped onto every UndoUnit it
+    // pushes so a later cross-host undo/redo restores the caret through the
+    // binding that OWNS the unit's offsets (see UndoUnit.owner / restoreSel).
+    const selfWriter: SelWriter = { host: hostEl, writeSelection };
+
+    // Push an undo unit tagged with this binding as owner, evicting the oldest
+    // to stay bounded with History (history.ts's tail-only evict). Every push
+    // site funnels through here so no unit can ever be pushed untagged.
+    const pushUndo = (u: { group: string; selBefore: Sel; selAfter: Sel }): void => {
+      undoStack.push({ ...u, owner: selfWriter });
+      if (undoStack.length > history.maxDepth) undoStack.shift();
+    };
+
+    // Restore a unit's selection through its OWNING binding, not necessarily
+    // this (the acting) one. When the owner is a DIFFERENT host (only reachable
+    // with a live table), focus it first so the restored DOM Selection lands in
+    // -- and keeps typing focus on -- that ce=true host, then the NEXT undo's
+    // keydown naturally routes to the owning binding. The cross-host focus shift
+    // this causes mid-gesture is exactly why undo/redo dedupe on `urHandled`
+    // (macrotask reset) rather than `handled`: the shift straddles a task
+    // boundary and would otherwise let the paired historyUndo beforeinput
+    // double-unwind (see markUrHandled). For a single-binding (flat) doc
+    // owner.host === hostEl always, so no focus() fires and owner.writeSelection
+    // IS this binding's writeSelection -- byte-identical to the pre-fix call.
+    const restoreSel = (owner: SelWriter, sel: Sel): void => {
+      if (owner.host !== hostEl && typeof owner.host.focus === "function") owner.host.focus();
+      owner.writeSelection(sel);
+    };
+
     // Shared by onInput's edit path and doUndo/doRedo: re-project THIS host's
     // doc-view and bring its DOM back in sync via the SAME incremental
     // reconcile + observer-drain both paths need (undo's DOM cost is O(dirty)
@@ -609,7 +680,7 @@ export const mount = (
       resetBurst();
       if (entry) {
         redoStack.push(entry);
-        writeSelection(entry.selBefore);
+        restoreSel(entry.owner, entry.selBefore);
       }
     };
 
@@ -622,7 +693,7 @@ export const mount = (
       resetBurst();
       if (entry) {
         undoStack.push(entry);
-        writeSelection(entry.selAfter);
+        restoreSel(entry.owner, entry.selAfter);
       }
     };
 
@@ -659,8 +730,7 @@ export const mount = (
       const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
       writeSelection(selAfter);
 
-      undoStack.push({ group, selBefore: { lo: intent.lo, hi: intent.hi }, selAfter });
-      if (undoStack.length > history.maxDepth) undoStack.shift();
+      pushUndo({ group, selBefore: { lo: intent.lo, hi: intent.hi }, selAfter });
       redoStack = [];
       resetBurst(); // a format op breaks any typing burst, both before and after it
     };
@@ -682,8 +752,7 @@ export const mount = (
       syncDom();
       const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
       writeSelection(selAfter);
-      undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter });
-      if (undoStack.length > history.maxDepth) undoStack.shift();
+      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter });
       redoStack = [];
       resetBurst();
     };
@@ -1043,8 +1112,7 @@ export const mount = (
       ctx.commit(txn);
       syncDom();
       writeSelection({ lo: r.lo + caretShift, hi: r.hi + caretShift });
-      undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo + caretShift, hi: r.hi + caretShift } });
-      if (undoStack.length > history.maxDepth) undoStack.shift();
+      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo + caretShift, hi: r.hi + caretShift } });
       redoStack = [];
       resetBurst();
     };
@@ -1084,8 +1152,7 @@ export const mount = (
       const txn = tx(meta, ...ops);
       ctx.commit(txn); syncDom();
       writeSelection({ lo: r.lo + caretShift, hi: r.hi + caretShift });
-      undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo + caretShift, hi: r.hi + caretShift } });
-      if (undoStack.length > history.maxDepth) undoStack.shift();
+      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo + caretShift, hi: r.hi + caretShift } });
       redoStack = []; resetBurst();
     };
 
@@ -1138,8 +1205,7 @@ export const mount = (
       const txn = tx(meta, ...ops);
       ctx.commit(txn); syncDom();
       writeSelection({ lo: r.lo + caretShift, hi: r.hi + caretShift });
-      undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo + caretShift, hi: r.hi + caretShift } });
-      if (undoStack.length > history.maxDepth) undoStack.shift();
+      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo + caretShift, hi: r.hi + caretShift } });
       redoStack = []; resetBurst();
     };
 
@@ -1159,8 +1225,7 @@ export const mount = (
       ctx.commit(txn); syncDom();
       const after = { lo: r.lo - 1, hi: r.lo - 1 };
       writeSelection(after);
-      undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: after });
-      if (undoStack.length > history.maxDepth) undoStack.shift();
+      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: after });
       redoStack = []; resetBurst();
     };
 
@@ -1183,8 +1248,7 @@ export const mount = (
       ctx.commit(txn); syncDom();
       const after = { lo: r.lo - 1, hi: r.lo - 1 };
       writeSelection(after);
-      undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: after });
-      if (undoStack.length > history.maxDepth) undoStack.shift();
+      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: after });
       redoStack = []; resetBurst();
     };
 
@@ -1207,8 +1271,7 @@ export const mount = (
       ctx.commit(txn); syncDom();
       const after = { lo: r.lo, hi: r.lo };
       writeSelection(after);
-      undoStack.push({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: after });
-      if (undoStack.length > history.maxDepth) undoStack.shift();
+      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: after });
       redoStack = []; resetBurst();
     };
 
@@ -1354,8 +1417,8 @@ export const mount = (
       if (!mod) return;
       if (key === "z") {
         e.preventDefault();
-        if (handled) return; // the other signal of this gesture already routed it
-        markHandled();
+        if (urHandled) { urHandled = false; return; } // paired signal of this gesture -- consume + disarm
+        markUrHandled();
         if (e.shiftKey) doRedo();
         else doUndo();
         return;
@@ -1398,8 +1461,10 @@ export const mount = (
         // below (pin 4): an undo/redo has no model span of its own to compute,
         // and reading one from a stale/synthetic target range would be wrong.
         e.preventDefault();
-        if (!handled) {
-          markHandled();
+        if (urHandled) {
+          urHandled = false; // paired signal of this gesture -- consume + disarm
+        } else {
+          markUrHandled();
           if (e.inputType === "historyUndo") doUndo();
           else doRedo();
         }
@@ -1636,13 +1701,15 @@ export const mount = (
       // `redoable`.
       const selAfter: Sel = { lo: clamped, hi: clamped };
       if (continues && undoStack.length > 0) {
+        // A continuing burst is contiguous to THIS binding (same lastGroup/
+        // lastBlock, both per-binding), so the tail unit it updates was pushed
+        // by this same binding -- its owner is already correct, only selAfter
+        // grows.
         undoStack[undoStack.length - 1]!.selAfter = selAfter;
       } else {
-        undoStack.push({ group, selBefore, selAfter });
-        // Bounded with History: history.ts's evict() is tail-only (drops the
-        // oldest entries past maxDepth), so mirror that here rather than
-        // letting the view-side stack grow unbounded.
-        if (undoStack.length > history.maxDepth) undoStack.shift();
+        // pushUndo tags this binding as owner and evicts tail-only, mirroring
+        // history.ts's own bounded evict.
+        pushUndo({ group, selBefore, selAfter });
       }
       redoStack = [];
 
