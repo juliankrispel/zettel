@@ -12,8 +12,10 @@ const sameMarkValue = (a: unknown, b: unknown): boolean => a === b || (a === und
 const pathKey = (p: Path | undefined): string => (p ? JSON.stringify(p) : "");
 
 // Fallback allocator when no shared allocator is threaded in (direct invert/test calls). Same-agent,
-// seeded above every counter that agent could already hold — mirrors the splice fallback's high seed.
-// Real undo/redo pass a dominating shared allocator, so this is the allocator-less path only.
+// fixed high seed (2M) — mirrors the splice fallback's high seed, and is enough to dominate as long
+// as this agent hasn't already burned 2M counters (true for tests / small direct calls). This is the
+// allocator-less path only: real undo/redo (history.ts) thread a dominating shared session allocator
+// through invert() instead of relying on this fallback.
 export const fallbackAlloc = (agent: string): Allocator => createAllocator(agent, 2_000_000);
 
 // Merge/sort [start,end) ranges into disjoint ascending segments.

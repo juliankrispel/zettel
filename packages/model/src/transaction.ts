@@ -73,6 +73,9 @@ export const invertWith = (t: Transaction, before: Doc, alloc: Allocator | undef
   if (!t.ops.every(opInvertible)) return { barrier: true };
   const after = t.ops.reduce(applyOp, before);
   // One allocator for BOTH splice livenessIds and mark counter-op ids.
+  // fallbackAlloc's dominance (2M seed) only holds if t's own mark-op ids share
+  // t.meta.agent — true for local undo, but the real entry point (history.ts undo/redo)
+  // threads a shared session allocator instead of hitting this fallback.
   const a = alloc ?? fallbackAlloc(t.meta.agent);
 
   // 1. Invert splices, reverse op order (marks contribute nothing here).

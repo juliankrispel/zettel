@@ -7,7 +7,7 @@ import fc from "fast-check";
 vi.setConfig({ testTimeout: 30_000 });
 
 import {
-  pid, text, doc, docAtPath, spliceAt, addMark, tx, apply, invertWith,
+  pid, text, doc, docAtPath, spliceAt, addMark, removeMark, tx, apply, invertWith,
   positionCount, attributesAt, createAllocator,
   type Doc, type Path, type Op, type IslandRun,
 } from "@zettel/model";
@@ -52,11 +52,24 @@ const dump = (d: Doc): string => {
     .join("|");
 };
 
-interface OpDesc { readonly cell: 0 | 1; readonly kind: "insert" | "delete" | "mark"; readonly at: number }
+// Kept in sync with path-invert-differential.test.ts's widened corpus: mark descriptors
+// carry a TYPE (two distinct boolean marks, both DEFAULT_MARK_CONFIG), an ACTION (add vs.
+// remove as a FORWARD op), and a WIDTH (>1, clamped to the cell's live length).
+interface OpDesc {
+  readonly cell: 0 | 1;
+  readonly kind: "insert" | "delete" | "mark";
+  readonly at: number;
+  readonly markType: "bold" | "italic";
+  readonly markAction: "add" | "remove";
+  readonly width: number;
+}
 const arbOpDescRaw: fc.Arbitrary<OpDesc> = fc.record({
   cell: fc.constantFrom(0 as const, 1 as const),
   kind: fc.constantFrom("insert" as const, "delete" as const, "mark" as const),
   at: fc.nat({ max: 6 }),
+  markType: fc.constantFrom("bold" as const, "italic" as const),
+  markAction: fc.constantFrom("add" as const, "remove" as const),
+  width: fc.integer({ min: 1, max: 3 }),
 });
 const arbOpDesc: fc.Arbitrary<readonly OpDesc[]> = fc.array(arbOpDescRaw, { minLength: 1, maxLength: 5 });
 
@@ -79,7 +92,10 @@ const foldOp = (probe: Doc, d: OpDesc, i: number): { op: Op; next: Doc } | null 
     const op = spliceAt(slot, off, 1, undefined, undefined, path, id);
     return { op, next: apply1(op) };
   }
-  const op = addMark(slot, off, off + 1, "bold", id, true, path);
+  const width = Math.max(1, Math.min(d.width, n - off));
+  const op = d.markAction === "add"
+    ? addMark(slot, off, off + width, d.markType, id, true, path)
+    : removeMark(slot, off, off + width, d.markType, id, path);
   return { op, next: apply1(op) };
 };
 

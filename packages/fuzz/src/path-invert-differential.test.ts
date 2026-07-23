@@ -7,7 +7,7 @@ import fc from "fast-check";
 vi.setConfig({ testTimeout: 30_000 });
 
 import {
-  pid, text, doc, docAtPath, spliceAt, addMark, tx, apply, invert,
+  pid, text, doc, docAtPath, spliceAt, addMark, removeMark, tx, apply, invert,
   positionCount, attributesAt, createAllocator,
   type Doc, type Path, type Op, type IslandRun,
 } from "@zettel/model";
@@ -98,11 +98,26 @@ const dump = (d: Doc): string => {
 // (the load-bearing property is the round-trip below; this is just how the transaction
 // gets built). `at` is a raw offset resolved against the cell's CURRENT live length at
 // fold time, so it lands in-range about as often as it's clamped/skipped.
-interface OpDesc { readonly cell: 0 | 1; readonly kind: "insert" | "delete" | "mark"; readonly at: number }
+// Mark descriptors carry a TYPE (two distinct boolean marks — both fall through to
+// marks.ts's DEFAULT_MARK_CONFIG, unlike link/blockType/parent which have non-expanding
+// bias and non-boolean values), an ACTION (add vs. remove — removeMark as a FORWARD op,
+// not just invert()'s internal neutralizer), and a WIDTH (>1, clamped to the cell's live
+// length at fold time) so per-path mark bursts cover more than a single offset.
+interface OpDesc {
+  readonly cell: 0 | 1;
+  readonly kind: "insert" | "delete" | "mark";
+  readonly at: number;
+  readonly markType: "bold" | "italic";
+  readonly markAction: "add" | "remove";
+  readonly width: number;
+}
 const arbOpDescRaw: fc.Arbitrary<OpDesc> = fc.record({
   cell: fc.constantFrom(0 as const, 1 as const),
   kind: fc.constantFrom("insert" as const, "delete" as const, "mark" as const),
   at: fc.nat({ max: 6 }),
+  markType: fc.constantFrom("bold" as const, "italic" as const),
+  markAction: fc.constantFrom("add" as const, "remove" as const),
+  width: fc.integer({ min: 1, max: 3 }),
 });
 
 // Multi-mark bursts are now first-class: invert() uses base-diff mark inversion (a mark op that is a
@@ -134,7 +149,10 @@ const foldOp = (probe: Doc, d: OpDesc, i: number): { op: Op; next: Doc } | null 
     const op = spliceAt(slot, off, 1, undefined, undefined, path, id);
     return { op, next: apply1(op) };
   }
-  const op = addMark(slot, off, off + 1, "bold", id, true, path);
+  const width = Math.max(1, Math.min(d.width, n - off));
+  const op = d.markAction === "add"
+    ? addMark(slot, off, off + width, d.markType, id, true, path)
+    : removeMark(slot, off, off + width, d.markType, id, path);
   return { op, next: apply1(op) };
 };
 

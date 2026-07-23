@@ -92,7 +92,7 @@ const runSmallTxnLargeDoc = (docSize: number, spanLen: number, iters: number, wa
 const MARK_TYPES = ["bold", "italic", "link", "highlight"] as const;
 
 const buildHeavyMarkTxn = (
-  before: Doc, opsPerType: number, spanLen: number, stride: number, rnd: () => number,
+  before: Doc, opsPerType: number, spanLen: number, rnd: () => number,
 ): Transaction => {
   const ops: Op[] = [];
   const docLen = before.store.liveLength();
@@ -107,7 +107,6 @@ const buildHeavyMarkTxn = (
         ? removeMark(before, start, end, type, id)
         : addMark(before, start, end, type, id, true);
       ops.push(op);
-      void stride;
     }
   }
   return tx({ origin: "bench", agent: AGENT }, ...ops);
@@ -118,7 +117,7 @@ const runHeavyMarksTxn = (
 ): { ms: number; markOpCount: number } => {
   const before: Doc = { store: sumTree([text(pid("base", 0), "x".repeat(docSize))]), markOps: [] };
   const rnd = mulberry32(0xC0FFEE);
-  const t = buildHeavyMarkTxn(before, opsPerType, spanLen, 7, rnd);
+  const t = buildHeavyMarkTxn(before, opsPerType, spanLen, rnd);
   const alloc = createAllocator(AGENT, 1_000_000);
 
   const ms = medianMs(() => {
