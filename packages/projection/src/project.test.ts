@@ -1,7 +1,10 @@
 import { expect, test } from "vitest";
-import { pid, text, marker, doc, applyOp, addMark, island, inlineObject, tableIsland, cellKey } from "@zettel/model";
+import { pid, text, marker, doc, applyOp, addMark, island, inlineObject } from "@zettel/model";
+import { tableIsland, registerBuiltinIslandsForTest, cellKey } from "@zettel/test-islands";
 import { project } from "./project.js";
 import type { TextNode } from "./tree.js";
+
+registerBuiltinIslandsForTest();
 
 test("segments text under paragraph markers", () => {
   const d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hi"),

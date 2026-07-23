@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
 import { pid } from "./ids.js";
 import { text, doc } from "./fixtures.js";
-import { tableIsland, cellKey, cellAt, docAtPath } from "./islands.js";
+import { docAtPath } from "./islands.js";
+import { tableIsland, cellKey, cellAt } from "@zettel/test-islands";
 import { spliceAt } from "./ops.js";
 import { tx, apply, invert, opInvertible } from "./transaction.js";
 import { addMark, attributesAt } from "./marks.js";

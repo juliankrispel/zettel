@@ -1,8 +1,8 @@
 import {
-  cellKey, liveRowIds, liveColIds, arrayStore, resolveAnchor, pidEquals,
+  resolveAnchor, pidEquals,
   type ChunkId, type Doc, type PositionId, type Run,
 } from "@zettel/model";
-import type { BlockNode, InlineNode, ProjTree } from "./tree.js";
+import type { BlockNode, InlineNode, IslandNode, ProjTree } from "./tree.js";
 import {
   IMPLICIT, key as blockKey, mergeInline, buildClassAt,
   type AssembledBlock, type Decoration, type RawBlock, type SegItem,
@@ -10,6 +10,7 @@ import {
 import { resolveParentDetailed } from "./corrections.js";
 import { createPositionIndexedMarkIndex, foldAttrsAt, type PositionIndexedMarkIndex, type MarkIndex } from "./mark-index.js";
 import { project as projectPure } from "./project.js";
+import { getIslandProjection } from "./island-registry.js";
 
 // ── Sub-phase attribution (committed, env-flagged; zero-cost when off) ─────────
 // Third milestone to need project() sub-phase attribution (M2, secondary-index,
@@ -181,15 +182,16 @@ const buildChunkItems = (runs: readonly Run[], chunkLo: number, chunkHi: number,
       continue;
     }
     if (r.kind === "island") {
-      let slots: Record<string, ProjTree> = {};
-      let grid: ProjTree[][] | undefined;
-      if (r.islandType === "table") {
-        const rowIds = liveRowIds(r), colIds = liveColIds(r);
-        grid = rowIds.map((rowId) => colIds.map((colId) => projectPure(r.slots[cellKey(rowId, colId)] ?? { store: arrayStore([]), markOps: [] })));
+      const facet = getIslandProjection(r.islandType);
+      let node: IslandNode;
+      if (facet) {
+        node = facet.project(r, projectPure);
       } else {
+        const slots: Record<string, ProjTree> = {};
         for (const [slotId, slotDoc] of Object.entries(r.slots)) slots[slotId] = projectPure(slotDoc);
+        node = { kind: "island", id: r.id, islandType: r.islandType, props: r.props, slots };
       }
-      items.push({ kind: "inline", node: grid ? { kind: "island", id: r.id, islandType: r.islandType, props: r.props, slots, grid } : { kind: "island", id: r.id, islandType: r.islandType, props: r.props, slots } });
+      items.push({ kind: "inline", node });
       offset += 1;
       continue;
     }

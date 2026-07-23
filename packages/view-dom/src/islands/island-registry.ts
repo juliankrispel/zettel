@@ -1,0 +1,46 @@
+/// <reference lib="dom" />
+// UNSTABLE: the defineIsland* seam is not frozen until the figure slice — do not consume externally.
+//
+// The VIEW facet of an island type: how a projected IslandNode becomes its DOM shell
+// (a table's `<table>`), and — for an island with nested editing hosts (a table's cells)
+// — how to DISCOVER those hosts from the built element. Host discovery is a FACET, not a
+// core mount convention: the facet OWNS its host attribute (table: `data-z-cell`) and how
+// to turn a host into a slot `Path`. Core `mount` only ever asks the facet — it never
+// queries `data-z-cell` itself.
+//
+// Co-located under `islands/` (not `src/`) so the reference module (`islands/table.ts`)
+// reaches the seam via a `./island-registry.js` sibling import — never a `../` escape
+// (Pin 1: table.ts imports ONLY package specifiers + this co-located seam). This file
+// carries the `dom` lib reference so it (and table.ts, which imports it) type-check even
+// when pulled into a DOM-less upstream program (model/projection/fuzz) via
+// `@zettel/test-islands` — mirrors table.ts's own directive.
+import type { PositionId, Path } from "@zettel/model";
+import type { IslandNode, BlockNode } from "@zettel/projection";
+import type { OffsetMap } from "../render.js";
+
+// What a view facet's `render` needs to build its DOM shell WITHOUT importing a render.ts
+// internal (Pin 1 — the reference module never escapes its package): the block→DOM
+// renderer and the `data-z` key format, plus a throwaway per-cell OffsetMap factory, all
+// handed in by render.ts (the sole caller). `newOffsetMap` returns a fresh map the root
+// never merges — a cell interior is one opaque inline position in the root's offset space.
+export interface IslandRenderCtx {
+  readonly zid: (id: PositionId) => string; // the `data-z` key format (agent:counter)
+  readonly renderBlock: (b: BlockNode, map: OffsetMap) => HTMLElement; // one projected block subtree → DOM
+  readonly newOffsetMap: () => OffsetMap; // a fresh throwaway per-cell OffsetMap
+}
+
+export interface IslandViewFacet {
+  readonly render: (node: IslandNode, ctx: IslandRenderCtx) => HTMLElement; // the DOM shell; emits its own host attrs
+  readonly binding?: {
+    // Host discovery is a FACET, not a core convention: the facet knows its own host
+    // attribute (table: data-z-cell) and how to turn a host into a slot Path. Core mount
+    // only ever asks the facet — it never queries data-z-cell.
+    readonly enumerateHosts: (islandEl: HTMLElement, islandId: PositionId) => { host: HTMLElement; slotPath: Path }[];
+  };
+}
+
+const views = new Map<string, IslandViewFacet>();
+// Registration is an explicit CALL (Pin 2), never an import side effect. Idempotent:
+// re-registering a type overwrites the prior facet (a plain map set).
+export const defineIslandView = (type: string, facet: IslandViewFacet): void => { views.set(type, facet); };
+export const getIslandView = (type: string): IslandViewFacet | undefined => views.get(type);

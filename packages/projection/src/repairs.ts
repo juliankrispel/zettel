@@ -1,6 +1,7 @@
-import { indent, tx, pid, liveRowIds, liveColIds, cellKey, type Doc, type IslandRun, type Op, type Path, type PositionId, type Transaction } from "@zettel/model";
+import { indent, tx, pid, type Doc, type IslandRun, type Op, type Path, type PositionId, type Transaction } from "@zettel/model";
 import { resolveParent, type RawBlock } from "./corrections.js";
 import { segment } from "./segment.js";
+import { getIslandProjection } from "./island-registry.js";
 
 export interface Repair { readonly reason: string; readonly markerId: PositionId; readonly tx: Transaction }
 const key = (p: PositionId) => `${p.agent}:${p.counter}`;
@@ -39,19 +40,11 @@ const islandRepairs = (doc: Doc): Repair[] => {
   return out;
 };
 
-// Live slot docs for an island run: for `table` islands, only cells at LIVE row/col
-// intersections (tombstoned rows/cols are excluded); for other island types, every slot.
-const liveSlots = (r: IslandRun): { slotId: string; slotDoc: Doc }[] => {
-  if (r.islandType !== "table") return Object.entries(r.slots).map(([slotId, slotDoc]) => ({ slotId, slotDoc }));
-  const rows = liveRowIds(r), cols = liveColIds(r);
-  const out: { slotId: string; slotDoc: Doc }[] = [];
-  for (const rowId of rows) for (const colId of cols) {
-    const slotId = cellKey(rowId, colId);
-    const slotDoc = r.slots[slotId];
-    if (slotDoc) out.push({ slotId, slotDoc });
-  }
-  return out;
-};
+// Live slot docs for an island run: a registered type's own `liveSlots` (e.g. table:
+// only cells at LIVE row/col intersections, tombstoned rows/cols excluded); an
+// unregistered type falls back to every slot.
+const liveSlots = (r: IslandRun): { slotId: string; slotDoc: Doc }[] =>
+  getIslandProjection(r.islandType)?.liveSlots(r) ?? Object.entries(r.slots).map(([slotId, slotDoc]) => ({ slotId, slotDoc }));
 
 const prefixPath = (t: Transaction, path: Path): Transaction => ({
   ...t,

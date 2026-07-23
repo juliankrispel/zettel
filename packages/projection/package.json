@@ -6,5 +6,6 @@
   "types": "./src/index.ts",
   "dependencies": {
     "@zettel/model": "workspace:*"
-  }
+  },
+  "devDependencies": { "@zettel/test-islands": "workspace:*" }
 }

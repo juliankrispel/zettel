@@ -9,6 +9,8 @@ export * from "./id-hamt.js";
 export * from "./doc.js";
 export * from "./block-link.js";
 export * from "./islands.js";
+// UNSTABLE: the defineIsland* seam is not frozen until the figure slice — do not consume externally.
+export * from "./island-registry.js";
 export * from "./fixtures.js";
 export * from "./anchor.js";
 export * from "./marks.js";
