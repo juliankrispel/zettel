@@ -14,7 +14,7 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
-    command: "pnpm demo:build && pnpm demo:build:playground && pnpm demo:build:table && npx esbuild --servedir=packages/view-dom/demo --serve=127.0.0.1:5599",
+    command: "pnpm demo:build && pnpm demo:build:playground && pnpm demo:build:table && pnpm demo:build:figure && npx esbuild --servedir=packages/view-dom/demo --serve=127.0.0.1:5599",
     url: "http://127.0.0.1:5599",
     reuseExistingServer: true,
   },
