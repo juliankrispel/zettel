@@ -40,10 +40,20 @@ export const deserialize = (str: string): Doc => {
   return bodyToDoc(o);
 };
 
-const bodyToDoc = (b: Partial<DocBody>): Doc => ({
-  store: sumTree((b.runs ?? []).map(serToRun)),
-  markOps: (b.markOps ?? []) as Doc["markOps"],
-});
+const bodyToDoc = (b: Partial<DocBody>): Doc => {
+  // Body-container shape check — keeps a corrupt body's diagnostic consistent with the
+  // namespaced envelope errors above (a stray TypeError from `.map`/spread otherwise). Still
+  // scoped to the envelope: this validates the CONTAINERS are arrays, not the run/op contents
+  // (those stay faithful — serToRun only rejects a missing identity field).
+  if (b.runs !== undefined && !Array.isArray(b.runs))
+    throw new Error(`@zettel/model: malformed doc body — "runs" must be an array`);
+  if (b.markOps !== undefined && !Array.isArray(b.markOps))
+    throw new Error(`@zettel/model: malformed doc body — "markOps" must be an array`);
+  return {
+    store: sumTree((b.runs ?? []).map(serToRun)),
+    markOps: (b.markOps ?? []) as Doc["markOps"],
+  };
+};
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);

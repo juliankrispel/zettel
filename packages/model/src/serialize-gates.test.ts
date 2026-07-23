@@ -91,3 +91,13 @@ test("tombstone with a livenessId byte-fixpoints and the livenessId survives on 
   expect(tombstoned).toBeDefined();
   expect(tombstoned?.livenessId).toEqual(livenessId);
 });
+
+// M4 (final-review hardening): a malformed body container (runs/markOps not an array) throws a
+// NAMESPACED @zettel/model error, consistent with the envelope errors above — not a stray TypeError.
+// Still scoped to the envelope: run/op CONTENTS stay faithful; only the containers are shape-checked.
+test("deserialize rejects a non-array `runs` with a namespaced error", () => {
+  expect(() => deserialize('{"v":1,"runs":5}')).toThrow(/@zettel\/model:.*runs.*array/i);
+});
+test("deserialize rejects a non-array `markOps` with a namespaced error", () => {
+  expect(() => deserialize('{"v":1,"runs":[],"markOps":5}')).toThrow(/@zettel\/model:.*markOps.*array/i);
+});
