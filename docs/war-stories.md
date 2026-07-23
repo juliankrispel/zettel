@@ -125,4 +125,15 @@ Format per entry — keep them terse:
 - Status: regression committed (characterization + skipped-RED pair); ADR 012 updated;
   multi-level walk-back itself deferred to the named follow-up slice ("undo-engine multi-level").
 
+## Capping the harness is a bug report (2026-07-23)
+
+The multi-mark undo gap hid behind a deliberate cap in `path-invert-differential.test.ts`: the corpus
+generated at most one mark op per burst. The cap was added to keep the fuzz green — which is exactly the
+tell. The defect was `invert` drifting from the blessed base-diff design (undo-slice §B) into per-op
+telescoping against forward states; a surviving forward-no-op mark widened onto a revived atom that no
+inverse neutralized. **Lesson: if you find yourself narrowing the harness to keep it green, you have
+found a bug, not a scope boundary. The narrowing should page the architect.** Fixed by restoring the
+base-diff (splices-first, then diff `before` vs the splice-undone doc), with the cap removed in the same
+slice and a full-walk equivalence differential guarding the shipped local optimization.
+
 ### (add entries as they are remembered — one incident per entry, no matter how small)

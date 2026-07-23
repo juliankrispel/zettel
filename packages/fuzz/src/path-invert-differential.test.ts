@@ -7,7 +7,7 @@ import fc from "fast-check";
 vi.setConfig({ testTimeout: 30_000 });
 
 import {
-  pid, text, doc, docAtPath, spliceAt, addMark, tx, apply, invert,
+  pid, text, doc, docAtPath, spliceAt, addMark, removeMark, tx, apply, invert,
   positionCount, attributesAt, createAllocator,
   type Doc, type Path, type Op, type IslandRun,
 } from "@zettel/model";
@@ -98,49 +98,32 @@ const dump = (d: Doc): string => {
 // (the load-bearing property is the round-trip below; this is just how the transaction
 // gets built). `at` is a raw offset resolved against the cell's CURRENT live length at
 // fold time, so it lands in-range about as often as it's clamped/skipped.
-interface OpDesc { readonly cell: 0 | 1; readonly kind: "insert" | "delete" | "mark"; readonly at: number }
+// Mark descriptors carry a TYPE (two distinct boolean marks — both fall through to
+// marks.ts's DEFAULT_MARK_CONFIG, unlike link/blockType/parent which have non-expanding
+// bias and non-boolean values), an ACTION (add vs. remove — removeMark as a FORWARD op,
+// not just invert()'s internal neutralizer), and a WIDTH (>1, clamped to the cell's live
+// length at fold time) so per-path mark bursts cover more than a single offset.
+interface OpDesc {
+  readonly cell: 0 | 1;
+  readonly kind: "insert" | "delete" | "mark";
+  readonly at: number;
+  readonly markType: "bold" | "italic";
+  readonly markAction: "add" | "remove";
+  readonly width: number;
+}
 const arbOpDescRaw: fc.Arbitrary<OpDesc> = fc.record({
   cell: fc.constantFrom(0 as const, 1 as const),
   kind: fc.constantFrom("insert" as const, "delete" as const, "mark" as const),
   at: fc.nat({ max: 6 }),
+  markType: fc.constantFrom("bold" as const, "italic" as const),
+  markAction: fc.constantFrom("add" as const, "remove" as const),
+  width: fc.integer({ min: 1, max: 3 }),
 });
 
-// Collapse every "mark" descriptor after the first into an "insert" — capping a burst at
-// ONE mark op. This isn't a scope-narrowing convenience; it routes around a CONFIRMED
-// PRE-EXISTING, PATH-INDEPENDENT gap in invertMarkOp's multi-op composition, unrelated to
-// the path-scoped lift this file exists to prove:
-//
-//   mark(bold, offset[1,2)) → delete(offset 2, inside-adjacent) → mark(bold, offset[1,2))
-//   (same value, same nominal range — the second mark is a redundant re-assertion, e.g.
-//   from two collaborators bolding overlapping text) → invert the 3-op burst.
-//
-// invertMarkOp decides per-op, using the FORWARD state right before that op (`states[i]`),
-// whether an op needs an inverse at all — the second mark sees the first mark's effect
-// already covering the same range and is (correctly, AT THAT POINT) skipped as redundant,
-// contributing NO inverse op. But the first mark's own inverse is computed against the
-// pristine original doc, and the burst's delete gets undone via a REVIVE — applied, in the
-// inverse transaction, BEFORE the first mark's removeMark. That revive widens the SECOND
-// mark's live boundary (its end anchor is a different atom than the first mark's, picked
-// up when the deleted atom was still dead) to newly include the just-revived character.
-// Nothing in the inverse transaction ever touches the second mark (its own inverse was
-// skipped as a no-op), so that widened, still-live mark op re-asserts bold on the revived
-// character — a real, reproducible round-trip loss. Confirmed with a MINIMAL repro against
-// a plain top-level Doc (no island/path/table anywhere in the repro), so it's a general
-// multi-op mark-invert composition gap, not specific to path-scoped ops. Out of scope to
-// fix here (no production changes; this file's job is the path-scoped LIFT, not a general
-// audit of invertMarkOp's multi-mark composition) — tracked as a concern in the task
-// report. A single mark per burst can't hit this: its own removeMark shares the identical
-// anchor refs as the original add, so its live coverage tracks the original mark's
-// coverage exactly (atom-for-atom) at any point, immune to intervening revives.
-const arbOpDesc: fc.Arbitrary<readonly OpDesc[]> = fc.array(arbOpDescRaw, { minLength: 1, maxLength: 5 }).map((arr) => {
-  let markSeen = false;
-  return arr.map((d) => {
-    if (d.kind !== "mark") return d;
-    if (markSeen) return { ...d, kind: "insert" as const };
-    markSeen = true;
-    return d;
-  });
-});
+// Multi-mark bursts are now first-class: invert() uses base-diff mark inversion (a mark op that is a
+// forward no-op still gets neutralized over its coverage in D), so mark(bold)+delete+mark(bold)
+// interleavings round-trip. See docs/superpowers/specs/2026-07-23-invert-mark-basediff-design.md.
+const arbOpDesc: fc.Arbitrary<readonly OpDesc[]> = fc.array(arbOpDescRaw, { minLength: 1, maxLength: 5 });
 
 // Resolve one descriptor against the running probe doc: fetch the cell's CURRENT slot via
 // docAtPath, build a concrete path-scoped op against it (skipping delete/mark when the
@@ -166,7 +149,10 @@ const foldOp = (probe: Doc, d: OpDesc, i: number): { op: Op; next: Doc } | null 
     const op = spliceAt(slot, off, 1, undefined, undefined, path, id);
     return { op, next: apply1(op) };
   }
-  const op = addMark(slot, off, off + 1, "bold", id, true, path);
+  const width = Math.max(1, Math.min(d.width, n - off));
+  const op = d.markAction === "add"
+    ? addMark(slot, off, off + width, d.markType, id, true, path)
+    : removeMark(slot, off, off + width, d.markType, id, path);
   return { op, next: apply1(op) };
 };
 

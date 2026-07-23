@@ -163,7 +163,7 @@ test("Gate 1b -- partial-bold: bolding an already-partially-bold range, then und
   expect(strongAfterSecond).not.toBeNull();
   expect(strongAfterSecond?.textContent).toBe("abcdefgh");
 
-  // Undo the SECOND gesture only: base-diff invert (invertMarkOp, mark-invert.ts)
+  // Undo the SECOND gesture only: base-diff invert (diffMarks, mark-invert.ts)
   // emits corrections only over the sub-segments that actually CHANGED relative
   // to the pre-second-gesture doc -- "abc" (already bold) is untouched, "defgh"
   // (newly bolded) reverts.

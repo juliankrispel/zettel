@@ -26,10 +26,10 @@ const attrsSnapshot = (d: Doc): unknown[] => {
 };
 const treeStr = (d: Doc): string => JSON.stringify(attrsSnapshot(d));
 
-// NOTE: deliberately NOT using the exported `undoAllocator(before, markOp)` here — these
-// tests want a fixed, obviously-safe high starting counter per agent, independent of
-// whatever `undoAllocator` itself computes (see mark-invert.ts for its now-fixed collision
-// history and the "default allocator" regression test below that exercises it directly).
+// NOTE: deliberately NOT relying on `invert`'s built-in default allocator (`fallbackAlloc`,
+// mark-invert.ts) here — these tests want a fixed, obviously-safe high starting counter per
+// agent, independent of whatever the default computes (see the "default allocator"
+// regression test below, which exercises that fallback directly).
 const undoTx = (t: Transaction, before: Doc): Transaction => {
   const i = invert(t, before, createAllocator(t.meta.agent, 1_000_000));
   if (i.barrier) throw new Error("barrier");
@@ -69,8 +69,9 @@ test("remove of a mark: undo restores it", () => {
 
 test("link (non-expanding config) undo restores exact boundaries", () => {
   // `link` uses configFor's non-expanding bias (startBias:"before", endBias:"after"), unlike the
-  // default expanding bias used by bold. invertMarkOp must inherit the TYPE's bias config via
-  // addMark/removeMark(..., type, ...) rather than a hardcoded default.
+  // default expanding bias used by bold. The base-diff invert (diffMarks, mark-invert.ts) must
+  // inherit the TYPE's bias config via addMark/removeMark(..., type, ...) rather than a
+  // hardcoded default.
   const before: Doc = doc(text(pid("base", 0), "abcd")); // no marks at all
   const t = tx({ origin: "a", agent: "a" }, addMark(before, 1, 3, "link", pid("a", 10), "https://example.com"));
   const after = apply(before, t);
@@ -101,11 +102,12 @@ test("cross-agent overlap, ADR 012: higher-agent peer survives the undo", () => 
   expect(treeStr(undone)).toBe(treeStr(before));
 });
 
-// Regression for the `undoAllocator` collision documented in mark-invert.ts: the DEFAULT
-// allocator path (no explicit `alloc` passed to `invert`) must still produce a counter-op
-// that OUTRANKS the op it's undoing, even in the common case of undoing the agent's own
-// most-recent mark op with sequentially-allocated (no-gap) counters. Deliberately does NOT
-// seed `createAllocator` — that's the whole point of exercising `undoAllocator`'s fallback.
+// Regression for the default-allocator collision history documented in mark-invert.ts: the
+// DEFAULT allocator path (no explicit `alloc` passed to `invert`) must still produce a
+// counter-op that OUTRANKS the op it's undoing, even in the common case of undoing the
+// agent's own most-recent mark op with sequentially-allocated (no-gap) counters.
+// Deliberately does NOT pass an `alloc` — that's the whole point of exercising `invert`'s
+// built-in `fallbackAlloc` default.
 test("default allocator: undoing agent's own most-recent mark op is not a no-op", () => {
   let d: Doc = doc(text(pid("base", 0), "abcd"));
   // agent "a" adds bold [0,2) as op #0, then bold [1,4) as op #1 (the op to undo).
@@ -113,7 +115,7 @@ test("default allocator: undoing agent's own most-recent mark op is not a no-op"
   const before = d;
   const t = tx({ origin: "a", agent: "a" }, addMark(before, 1, 4, "bold", pid("a", 1), true));
   const after = apply(before, t);
-  const i = invert(t, before); // NO explicit allocator: exercises the default `undoAllocator` fallback.
+  const i = invert(t, before); // NO explicit allocator: exercises `invert`'s default `fallbackAlloc`.
   if (i.barrier) throw new Error("barrier");
   const undone = apply(after, i.tx);
   // [2,4) must NOT still be bold after the undo.
