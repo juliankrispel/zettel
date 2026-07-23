@@ -123,6 +123,40 @@ test("resolveMerges converges (layout AND notes) under concurrent table-op pairs
   );
 });
 
+// TEST 1b -- RAW-PROPS CONVERGENCE (the byte-identical / verbatim-projected-tree guard). Test 1
+// above CANONICALIZES its reading (sorts merges/covered/notes) before comparing, so it converges
+// even if props.merges stores [A,B] one rebase order and [B,A] the other -- which is exactly the
+// latent defect this test exists to catch. project() forwards props.merges VERBATIM, so if the
+// stored array order diverges across rebase orders, stableStringify(project(left)) !=
+// stableStringify(project(right)) -- a durable doc-state divergence even though the live render
+// re-sorts survivors and converges. This asserts the RAW props (merges + deletedMerges), in their
+// STORED array order (NOT sorted/canonicalized here), are byte-identical for both rebase orders.
+// It FAILS if applyTableChange appends merges unsorted (concurrent disjoint merges -> [A,B] vs
+// [B,A]); it PASSES because applyTableChange sorts merges by id on append (mirroring addDead).
+const rawMergeProps = (island: IslandRun): string => {
+  const p = island.props as unknown as TableProps;
+  // Read merges/deletedMerges in their STORED order -- no .sort(), no canonicalization. This is
+  // precisely what project() forwards verbatim into the projected tree.
+  return stableStringify({ merges: p.merges ?? [], deletedMerges: p.deletedMerges ?? [] });
+};
+
+test("props.merges/deletedMerges converge BYTE-IDENTICALLY (raw stored order, no canonicalization) across both rebase orders", () => {
+  fc.assert(
+    fc.property(
+      arbTableSpansBase.chain((base) => arbTableSpansPair.map((pair) => ({ base, pair }))),
+      ({ base, pair: [ta, tb] }) => {
+        const [left, right] = bothOrders(base, ta, tb);
+        const rawLeft = rawMergeProps(findTableIsland(left));
+        const rawRight = rawMergeProps(findTableIsland(right));
+        if (rawLeft !== rawRight) {
+          throw new Error(`raw props.merges/deletedMerges diverged across rebase orders (verbatim project() would diverge):\n L=${rawLeft}\n R=${rawRight}`);
+        }
+      },
+    ),
+    { numRuns: 2000 },
+  );
+});
+
 // TEST 2 -- TILING INVARIANT (postcondition over the corpus). For every resolved layout reached
 // (the base, and both rebase orders, for every fast-check run) every live cell must be
 // classified EXACTLY ONCE as anchor / covered / plain.

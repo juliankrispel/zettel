@@ -26,8 +26,11 @@ export interface TableProps {
   readonly deletedRows?: readonly PositionId[];
   readonly deletedCols?: readonly PositionId[];
   // merges/deletedMerges: a merged-cell span (anchor cell + the row/col ids it spans).
-  // APPENDED (no order significance — overlap resolution happens on READ, Task 2);
-  // unmerge TOMBSTONES via deletedMerges (never pruned), mirroring the rows/cols pattern.
+  // Overlap resolution happens on READ (Task 2), but the stored array is kept SORTED BY ID
+  // (like the dead-set) so concurrent disjoint merges converge to a byte-identical props array
+  // across rebase orders — else project(), which forwards props verbatim, would diverge even
+  // though the live view converges. unmerge TOMBSTONES via deletedMerges (never pruned),
+  // mirroring the rows/cols pattern; deletedMerges is likewise kept sorted by addDead.
   readonly merges?: readonly Merge[];
   readonly deletedMerges?: readonly PositionId[];
 }
@@ -91,12 +94,15 @@ export const applyTableChange = (island: IslandRun, c: TableChange): IslandRun =
   // finds its exact ordered slot), mark it dead. Idempotent + order-independent -> convergent.
   if (c.kind === "removeRow") return { ...island, props: { ...p, deletedRows: addDead(p.deletedRows, c.id) } };
   if (c.kind === "removeColumn") return { ...island, props: { ...p, deletedCols: addDead(p.deletedCols, c.id) } };
-  // mergeCells = APPEND: merges have no order significance, and overlaps between concurrent
-  // merges resolve on READ (Task 2) rather than at write time -- so two concurrent merges
-  // (different ids) both survive in props.merges, order-agnostic.
+  // mergeCells = APPEND, then SORT BY ID: overlaps between concurrent merges resolve on READ
+  // (Task 2), so both survive -- but the STORED array still needs a canonical order. Like
+  // addDead sorts the dead-set, sort merges by id here: two agents merging DIFFERENT regions
+  // otherwise produce [A,B] vs [B,A] across rebase orders, and project() (which forwards props
+  // verbatim) would diverge cross-agent even though resolveMerges re-sorts survivors so the live
+  // view converges. resolveMerges is order-indifferent, so the sort is invisible downstream.
   if (c.kind === "mergeCells") {
     const merge: Merge = { id: c.id, anchorRow: c.anchorRow, anchorCol: c.anchorCol, rows: c.rows, cols: c.cols };
-    return { ...island, props: { ...p, merges: [...(p.merges ?? []), merge] } };
+    return { ...island, props: { ...p, merges: [...(p.merges ?? []), merge].slice().sort((a, b) => pidCompare(a.id, b.id)) } };
   }
   // unmergeCells = TOMBSTONE (never prune): reuses the existing addDead, so the merge stays in
   // `merges` and an unmerge restores hidden content for free (undo-friendly, like row/col removal).
