@@ -8,12 +8,14 @@
 // to turn a host into a slot `Path`. Core `mount` only ever asks the facet — it never
 // queries `data-z-slot` itself.
 //
-// Co-located under `islands/` (not `src/`) so the reference module (`islands/table.ts`)
-// reaches the seam via a `./island-registry.js` sibling import — never a `../` escape
-// (Pin 1: table.ts imports ONLY package specifiers + this co-located seam). This file
-// carries the `dom` lib reference so it (and table.ts, which imports it) type-check even
-// when pulled into a DOM-less upstream program (model/projection/fuzz) via
-// `@zettel/test-islands` — mirrors table.ts's own directive.
+// This is the CORE view seam — it stays in `@zettel/view-dom` and ships as the frozen
+// public `@zettel/view-dom/island-registry` subpath (see view-dom's package.json `exports`).
+// The extracted island packages (`@zettel/island-table`, `@zettel/island-figure`) import
+// `defineIslandView`/`IslandRenderCtx` FROM that subpath — deliberately NOT the DOM-heavy
+// `@zettel/view-dom` barrel, so pulling an island package into a DOM-less upstream program
+// (model/projection/fuzz) via `@zettel/test-islands` never drags in `mount`/`render`. This
+// file carries the `dom` lib reference so it (and any consumer pulled upstream) type-checks
+// in those DOM-less `tsc` programs.
 import type { PositionId, Path } from "@zettel/model";
 import type { IslandNode, BlockNode } from "@zettel/projection";
 import type { OffsetMap } from "../render.js";
