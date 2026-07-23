@@ -1,10 +1,8 @@
 import type { AgentId, PositionId, Allocator } from "./ids.js";
-import { createAllocator } from "./ids.js";
 import type { Doc } from "./doc.js";
 import type { Run } from "./runs.js";
-import { applyOp, type Op, type Splice, type MarkChange } from "./ops.js";
-import { invertMarkOp } from "./mark-invert.js";
-import { docAtPath } from "./islands.js";
+import { applyOp, type Op, type Splice } from "./ops.js";
+import { diffMarks, fallbackAlloc } from "./mark-invert.js";
 
 export interface TxMeta { readonly origin: string; readonly agent: AgentId; readonly undoGroup?: string }
 export interface Transaction { readonly ops: readonly Op[]; readonly meta: TxMeta }
@@ -59,38 +57,34 @@ const invertSplice = (s: Splice, alloc: Allocator): Splice => {
   };
 };
 
+// Base-diff invert: rather than telescoping each op's inverse against its own per-op
+// forward state (which can skip a forward-no-op mark that a later revive re-exposes —
+// see invert-basediff.test.ts's regression), this walks the WHOLE transaction, computes
+// `D` (the doc with only the splices undone, whose live-atom set equals `before`'s), and
+// diffs `before` against `D` to emit dominating counter-ops per touched (path,type). That
+// closes the multi-mark composition gap: every touched offset is compared directly
+// against its `before` value, not against an intermediate forward state.
 export const invert = (t: Transaction, before: Doc, alloc?: Allocator): Inverted => {
   if (!t.ops.every(opInvertible)) return { barrier: true };
-  // The inverse of an insert is a delete, which needs a fresh LWW livenessId — so a
-  // splice inversion consumes allocator ids too (not only mark inversion). Mark
-  // inversion keeps its own precisely-seeded per-op default when `alloc` is absent
-  // (undoAllocator, for same-agent LWW dominance); only the splice path needs a
-  // guaranteed allocator, so lazily mint an agent-scoped default (seeded high to
-  // avoid clashes) for the no-`alloc` callers (e.g. commit's barrier-only probe,
-  // which never applies the result).
-  let spliceAlloc = alloc;
-  const spliceAllocFor = (): Allocator => (spliceAlloc ??= createAllocator(t.meta.agent, 2_000_000));
-  // Walk forward capturing intermediate states, then invert each op in reverse.
-  const states: Doc[] = [before];
-  for (const op of t.ops) states.push(applyOp(states[states.length - 1]!, op));
-  const inv: Op[] = [];
+  const after = t.ops.reduce(applyOp, before);
+  // One allocator for BOTH splice livenessIds and mark counter-op ids.
+  const a = alloc ?? fallbackAlloc(t.meta.agent);
+
+  // 1. Invert splices, reverse op order (marks contribute nothing here).
+  const spliceInvs: Op[] = [];
   for (let i = t.ops.length - 1; i >= 0; i--) {
     const op = t.ops[i]!;
+    if (op.op !== "splice") continue;
     const path = op.path && op.path.length ? op.path : undefined;
-    if (op.op === "mark") {
-      // A path-scoped mark's anchors live in the SLOT doc's offset space, and
-      // invertMarkOp reads prior mark state from `before` — so `before` must be
-      // the slot doc reached by the path, not the outer doc. Resolve it, invert
-      // there, then re-attach the path so each inverse op targets the same slot.
-      const markBefore = path ? docAtPath(states[i]!, path) : states[i]!;
-      const invs = invertMarkOp((op as MarkChange).markOp, markBefore, alloc);
-      inv.push(...(path ? invs.map((m) => ({ ...m, path })) : invs));
-    } else {
-      const invS = invertSplice(op as Splice, spliceAllocFor());
-      inv.push(path ? { ...invS, path } : invS);
-    }
+    const invS = invertSplice(op as Splice, a);
+    spliceInvs.push(path ? { ...invS, path } : invS);
   }
-  return { barrier: false, tx: { ops: inv, meta: { ...t.meta, origin: `invert(${t.meta.origin})` } } };
+  // 2. D = after with splice inverses applied → live-atom set equals `before`'s.
+  const D = spliceInvs.reduce(applyOp, after);
+  // 3. Base-diff marks (full-walk in Task 1; "restricted" wired in Task 3).
+  const markInvs = diffMarks(before, D, t.ops, a, "full");
+
+  return { barrier: false, tx: { ops: [...spliceInvs, ...markInvs], meta: { ...t.meta, origin: `invert(${t.meta.origin})` } } };
 };
 
 export const compose = (a: Transaction, b: Transaction): Transaction => ({

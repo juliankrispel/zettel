@@ -90,10 +90,10 @@ test("coalesced-group exactness is non-vacuous: distinct groups undo only the la
 test("group-undo composes in REVERSE order: composing forward would leave a stale value visible", () => {
   // Both marks are WITHIN the group: e1 sets align="left" over the SUPERSET span [0,4);
   // e2 sets align="center" over the SUBSET span [1,3), so base2 (e2's own base) shows
-  // "left" at [1,3) (from e1) — NOT undefined. Per invertMarkOp, inverting e2 against its
-  // own (correct) base therefore RE-ASSERTS "left" at [1,3) with a fresh id (not a bare
-  // remove), while inverting e1 emits a REMOVE over the full [0,4) span with a fresh id
-  // allocated from the SAME allocator.
+  // "left" at [1,3) (from e1) — NOT undefined. Per the base-diff invert (diffMarks,
+  // mark-invert.ts), inverting e2 against its own (correct) base therefore RE-ASSERTS
+  // "left" at [1,3) with a fresh id (not a bare remove), while inverting e1 emits a
+  // REMOVE over the full [0,4) span with a fresh id allocated from the SAME allocator.
   //
   // Composing in the SPEC'S order — reverse: e2's inverse allocated first (lower fresh
   // counter), e1's inverse allocated second (higher fresh counter) — makes e1's full-span
