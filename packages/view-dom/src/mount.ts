@@ -6,6 +6,7 @@ import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, i
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
 import type { OffsetMap } from "./render.js";
+import { registerTableIsland } from "./islands/table.js";
 
 // A model-offset span -- lo===hi is a collapsed caret, hi>lo a real
 // selection. This is the ONLY place a caret lives: view-side, never on the
@@ -133,6 +134,9 @@ export const mount = (
     decorations?: (doc: Doc) => readonly Decoration[];
   },
 ): MountHandle => {
+  // Pin 2: registration is an explicit call, never an import side effect. Idempotent
+  // (a map set), so a mount consumer gets tables without any global bootstrap.
+  registerTableIsland();
   let doc = initialDoc;
   // Re-reads `opts.decorations` against the CURRENT `doc` closure variable --
   // called fresh at each project() call site below, never memoized here.

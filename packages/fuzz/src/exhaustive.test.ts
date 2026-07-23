@@ -8,6 +8,9 @@ import {
   convergence, markConvergence, anchorStability, projectionTotality, invariants, nestedConvergence,
   tableConvergence, islandTotality, projectionTotalityRich, correctionDeterminism, nonInterleaving,
 } from "./properties.js";
+import { registerBuiltinIslandsForTest } from "@zettel/test-islands";
+
+registerBuiltinIslandsForTest(); // table structural ops (arbIslandPair/arbTableStressPair) apply through the model facet
 
 // Slice 5 Task 6: the model-exit criterion. Mirrors every property block in properties.test.ts
 // (each still at 2000 runs there) but at 100k runs — the real stress test for the table id-list

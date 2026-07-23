@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { pid, text, marker, doc, applyOp, addMark, island, inlineObject, tableIsland, cellKey } from "@zettel/model";
+import { pid, text, marker, doc, applyOp, addMark, island, inlineObject, cellKey } from "@zettel/model";
+import { tableIsland } from "@zettel/test-islands";
 import { project } from "./project.js";
 import type { TextNode } from "./tree.js";
 

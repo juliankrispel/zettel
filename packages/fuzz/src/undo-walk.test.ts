@@ -10,8 +10,9 @@ import fc from "fast-check";
 vi.setConfig({ testTimeout: 30_000 });
 import {
   emptyHistory, commit, undo, redo, apply, materialize, positionCount, tx, spliceAt, text, pid,
-  addRow, createAllocator, addMark, removeMark, attributesAt, type Doc,
+  createAllocator, addMark, removeMark, attributesAt, type Doc,
 } from "@zettel/model";
+import { addRow } from "@zettel/test-islands";
 import { project } from "@zettel/projection";
 import { arbBaseDoc } from "./arbitraries.js";
 import { stableStringify } from "./properties.js";

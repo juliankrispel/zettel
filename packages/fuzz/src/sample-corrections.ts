@@ -11,8 +11,9 @@
 
 import {
   pid, text, marker, doc, tx, apply, spliceAt, turnInto, indent, addMark,
-  materialize, tableIsland, cellKey,
+  materialize, cellKey,
 } from "@zettel/model";
+import { tableIsland } from "@zettel/test-islands";
 import type { Doc, PositionId } from "@zettel/model";
 import { project, corrections } from "@zettel/projection";
 import type { BlockNode, ProjTree } from "@zettel/projection";

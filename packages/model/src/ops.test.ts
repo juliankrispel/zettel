@@ -5,8 +5,10 @@ import { materialize, isDeleted, type Doc } from "./doc.js";
 import { applyOp, spliceAt } from "./ops.js";
 import { anchorAt } from "./anchor.js";
 import type { MarkChange } from "./ops.js";
-import { addRow } from "./islands.js";
+import { addRow, registerBuiltinIslandsForTest } from "@zettel/test-islands";
 import type { Path } from "./islands.js";
+
+registerBuiltinIslandsForTest(); // op:island dispatch needs the table model facet registered
 import { sumTree } from "./sumtree.js";
 import type { Chunk } from "./store.js";
 import type { IslandRun } from "./runs.js";

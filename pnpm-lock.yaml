@@ -56,14 +56,35 @@ importers:
       fast-check:
         specifier: 4.9.0
         version: 4.9.0
+    devDependencies:
+      '@zettel/test-islands':
+        specifier: workspace:*
+        version: link:../test-islands
 
-  packages/model: {}
+  packages/model:
+    devDependencies:
+      '@zettel/test-islands':
+        specifier: workspace:*
+        version: link:../test-islands
 
   packages/projection:
     dependencies:
       '@zettel/model':
         specifier: workspace:*
         version: link:../model
+    devDependencies:
+      '@zettel/test-islands':
+        specifier: workspace:*
+        version: link:../test-islands
+
+  packages/test-islands:
+    dependencies:
+      '@zettel/model':
+        specifier: workspace:*
+        version: link:../model
+      '@zettel/view-dom':
+        specifier: workspace:*
+        version: link:../view-dom
 
   packages/view-dom:
     dependencies:
@@ -73,6 +94,10 @@ importers:
       '@zettel/projection':
         specifier: workspace:*
         version: link:../projection
+    devDependencies:
+      '@zettel/test-islands':
+        specifier: workspace:*
+        version: link:../test-islands
 
 packages:
 

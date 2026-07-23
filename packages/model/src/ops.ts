@@ -3,8 +3,8 @@ import { positionIdAt, type Doc } from "./doc.js";
 import { arrayStore } from "./array-store.js";
 import { runLength, type Run, type IslandRun } from "./runs.js";
 import type { MarkOp } from "./marks.js";
-import type { Path, TableChange } from "./islands.js";
-import { applyTableChange } from "./islands.js";
+import type { Path } from "./islands.js";
+import { getIslandModel } from "./island-registry.js";
 
 export type InsertRef = PositionId | "doc-start";
 
@@ -27,7 +27,10 @@ export interface IslandChange {
   readonly op: "island";
   readonly path?: Path;
   readonly islandId: PositionId;
-  readonly change: TableChange;
+  // Opaque to core: the per-type structural change, reduced by the island's model facet
+  // (island-registry.ts). Core never inspects it — the shape is owned by the island type
+  // (e.g. table's TableChange, in the reference module).
+  readonly change: unknown;
 }
 export type Op = Splice | MarkChange | IslandChange;
 
@@ -58,7 +61,9 @@ export const applyOp = (doc: Doc, op: Op): Doc => {
     const runs = [...doc.store.runs()];
     const idx = runs.findIndex((r) => r.kind === "island" && pidEquals(r.id, op.islandId));
     if (idx < 0) return doc;
-    const updatedIsland = applyTableChange(runs[idx] as IslandRun, op.change);
+    const facet = getIslandModel((runs[idx] as IslandRun).islandType);
+    if (!facet) return doc; // unregistered island type: structural op is a no-op (fallback)
+    const updatedIsland = facet.applyChange(runs[idx] as IslandRun, op.change);
     return { store: doc.store.replaceRun(op.islandId, updatedIsland), markOps: doc.markOps };
   }
 

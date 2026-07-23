@@ -17,6 +17,9 @@ import {
   tableConvergence, islandTotality, projectionTotalityRich, correctionDeterminism, nonInterleaving,
   idUniquenessReachable, reviveRegisterConvergence, correctionLocality,
 } from "./properties.js";
+import { registerBuiltinIslandsForTest } from "@zettel/test-islands";
+
+registerBuiltinIslandsForTest(); // table structural ops (arbIslandPair/arbTableStressPair) apply through the model facet
 
 test("M0 properties hold over concurrent splice pairs", () => {
   fc.assert(

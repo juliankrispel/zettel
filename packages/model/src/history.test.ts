@@ -5,7 +5,7 @@ import type { Doc } from "./doc.js";
 import { materialize } from "./doc.js";
 import { spliceAt } from "./ops.js";
 import { apply, tx } from "./transaction.js";
-import { addRow } from "./islands.js";
+import { addRow } from "@zettel/test-islands";
 import { addMark, attributesAt } from "./marks.js";
 import { emptyHistory, commit, undo, redo, topUnit, topUnitToUndo, topUnitToRedo } from "./history.js";
 import type { EntryKind, HistoryEntry } from "./history.js";

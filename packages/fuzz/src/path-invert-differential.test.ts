@@ -7,10 +7,11 @@ import fc from "fast-check";
 vi.setConfig({ testTimeout: 30_000 });
 
 import {
-  pid, text, doc, tableIsland, cellKey, docAtPath, spliceAt, addMark, tx, apply, invert,
+  pid, text, doc, cellKey, docAtPath, spliceAt, addMark, tx, apply, invert,
   positionCount, attributesAt, createAllocator,
   type Doc, type Path, type Op, type IslandRun,
 } from "@zettel/model";
+import { tableIsland } from "@zettel/test-islands";
 import { stableStringify } from "./properties.js";
 
 // A single local agent for the whole burst — every op-id (insert content, delete

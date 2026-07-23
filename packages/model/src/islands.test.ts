@@ -4,7 +4,10 @@ import { text, island, doc } from "./fixtures.js";
 import { materialize } from "./doc.js";
 import { applyOp, spliceAt } from "./ops.js";
 import type { Path } from "./islands.js";
-import { tableIsland, cellAt, cellKey, tableCells, addRow, removeRow, removeColumn, liveRowIds, liveColIds } from "./islands.js";
+import { cellAt, cellKey, tableCells, liveRowIds, liveColIds } from "./islands.js";
+import { tableIsland, addRow, removeRow, removeColumn, registerBuiltinIslandsForTest } from "@zettel/test-islands";
+
+registerBuiltinIslandsForTest();
 import { tx, apply } from "./transaction.js";
 import { rebase } from "./rebase.js";
 

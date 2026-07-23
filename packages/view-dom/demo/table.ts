@@ -1,9 +1,9 @@
 import {
   doc, marker, text, pid, materialize, positionCount,
-  tableIsland, cellKey, docAtPath, spliceAt, tx, apply, rebase,
+  cellKey, docAtPath, spliceAt, tx, apply, rebase,
   type Doc, type SlotId, type Transaction,
 } from "@zettel/model";
-import { mount } from "../src/index.js";
+import { mount, tableIsland } from "../src/index.js";
 
 // Editable-tables demo page (Task 7). A SEPARATE page from the playground so it
 // cannot perturb the pre-existing playground e2e suites (the show-deleted

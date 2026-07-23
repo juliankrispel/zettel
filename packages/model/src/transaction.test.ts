@@ -4,7 +4,7 @@ import { text, doc, island } from "./fixtures.js";
 import { materialize, type Doc } from "./doc.js";
 import { spliceAt } from "./ops.js";
 import { apply, invert, compose, tx } from "./transaction.js";
-import { addRow } from "./islands.js";
+import { addRow } from "@zettel/test-islands";
 
 const meta = { origin: "test", agent: "a" };
 
