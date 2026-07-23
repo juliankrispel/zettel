@@ -55,6 +55,17 @@ and where the cross-runtime tripwire lies.
 5. Only `null | boolean | string | finite number | plain object | array` are emittable. `undefined`,
    functions, symbols, and non-plain objects (`Date`, `Map`, `Set`, class instances) are **rejected**
    (thrown) — a lossy record is impossible by construction.
+6. **(Reserved — canonical run coalescing.)** Adjacent runs that are same-`kind`, same-agent,
+   consecutive-counter, and same-liveness (both live, or both dead with the same `livenessId`) MAY be
+   merged into one run at serialize time. This preserves the atom sequence exactly (a pure
+   byte-normalization of replica-dependent RLE fragmentation). This rule is **reserved, not active in
+   v1's initial form**: runs are emitted as-stored UNTIL the converged-replicas byte-identity gate
+   demonstrates that convergence heals fragmentation *non-identically* across replicas. If that gate goes
+   red on fragmentation, rule 6 activates here (still `v:1` — coalescing is a superset-safe normalization
+   that only removes representational nondeterminism, never changes the atom sequence a reader sees). This
+   is a **pre-committed** response, recorded before the gate runs so activation is a documented event, not
+   a silent patch. Convergence guarantees atoms and values, not run boundaries — this rule closes that
+   gap if it proves open.
 
 ### Prop value-domain (part of the frozen format)
 
@@ -71,6 +82,18 @@ byte-identity against a non-ECMAScript writer for arbitrary float props — see 
 - unknown island **`type`** (open extension point) → **preserved** (round-trips losslessly);
 - emergent tree malformation (orphaned parents, invalid nesting, tombstoned rows/axes, malformed merges)
   → **preserved verbatim** — no corrections.
+
+### Digests are defined over canonical bytes only
+
+`deserialize` is deliberately **tolerant** of non-canonical-but-valid input (hand-authored fixtures,
+third-party tooling, pre-canonicalization files) — it rebuilds a `Doc` from any well-formed `v:1` body
+regardless of key order or `markOps` order. This opens one hole: a non-canonical input file's hash differs
+from its document's canonical hash, so a relay comparing a stored blob's hash against a recomputed one
+could see a phantom mismatch. The format closes it by **defining what a digest is of**: a document digest
+is `digest(doc) := hash(serialize(doc))` — the hash of the **canonical** bytes — **never** the hash of an
+arbitrary input file. Comparers hash `serialize(deserialize(bytes))`, not `bytes`. This keeps `deserialize`
+tolerant, scopes ADR 014's reject-don't-normalize precedent to the **envelope** (not the byte layout), and
+keeps the digest/convergence story airtight.
 
 ### The `v:2` / RFC 8785 tripwire
 

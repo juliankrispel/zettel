@@ -101,14 +101,33 @@ carries canonical (`pidCompare`-sorted) `markOps`; this is semantically identica
   `deserialize(serialize(d)) ≡ d` = projection-identical + full-space (live+dead atoms, `livenessId`) +
   effective marks identical (NOT `markOps` array-identity — that canonicalizes).
 
+### D. Pre-commitment: run fragmentation → canonical coalescing (ADR 015 rule 6, if it fires)
+The converged-replicas byte-identity gate tests something convergence does NOT obviously guarantee.
+Convergence guarantees the **atoms** and their values; it does not guarantee that **RLE run
+fragmentation** — where runs got split by interleaved inserts/deletes — healed *identically* on both
+replicas. If two replicas converge to the same atom sequence but different run boundaries, the gate goes
+red with both docs **semantically identical**. The pre-committed response (not an improvised patch): the
+fix is **canonical run coalescing at serialize time** — merge adjacent runs that are same-`kind`,
+same-agent, consecutive-counter, and same-liveness (both live, or both dead with the same `livenessId`),
+which preserves the atom sequence exactly and is a pure byte-normalization. This is written into ADR 015
+now as **reserved canonicalization rule 6**, activated iff the byte-identity gate demonstrates divergent
+fragmentation — **never a silent patch**. A red gate with a pre-committed answer costs a day; a red gate
+with an improvised answer costs a debate.
+
 ## Gates
-- **Table with spans + tombstoned rows round-trips** — `props` + `merges`/`deletedMerges` + dead
-  row/col axes all survive; the rehydrated doc projects identically.
+- **Table with spans + tombstoned rows + a MARKED cell round-trips** — `props` +
+  `merges`/`deletedMerges` + dead row/col axes all survive AND a cell containing **bold text** round-trips
+  (its slot doc's `markOps` are a NESTED log — this pins that the `pidCompare` sort applies at *every*
+  recursion level, not just the top). The rehydrated doc projects identically.
+- **Inline-object round-trips** — a doc containing an `inlineObject(id, objectType, props)` run (with
+  JSON-plain `props`) round-trips losslessly (the fourth closed run kind, exercised so the generic
+  props/value-domain path is not island-only).
 - **Fuzz round-trip** (`@zettel/fuzz`) — over the corpus, `deserialize(serialize(d)) ≡ d` (semantic) AND
   `project()` identical before/after. Generous `numRuns`.
 - **Canonical idempotence** — `serialize(deserialize(s)) === s`, INCLUDING an island whose `props` contain
-  a **float** (e.g. `aspectRatio: 1.7777777`) AND a **non-ASCII string** — pinning today's actual byte
-  behaviour for exactly the values most likely to bite cross-runtime later.
+  a **float** (e.g. `aspectRatio: 1.7777777`) AND a **non-ASCII string**, AND an island cell carrying
+  **bold text** (nested-log canonicalization) — pinning today's actual byte behaviour for exactly the
+  values most likely to bite cross-runtime later.
 - **Registry-independence (MODEL-ONLY test)** — zero island registrations; a doc with **unregistered**
   island types (nested slots + props) round-trips losslessly. Persistence never touches the registry.
 - **Converged-replicas byte-identity** — two replicas that converged (both rebase orders) serialize to
