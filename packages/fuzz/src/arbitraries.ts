@@ -5,7 +5,7 @@ import {
   turnInto, indent, apply, emptyHistory, commit, undo, createAllocator,
   type Doc, type Run, type Transaction, type Path, type PositionId,
 } from "@zettel/model";
-import { tableIsland, addRow, addColumn, removeRow, removeColumn, cellKey } from "@zettel/test-islands";
+import { tableIsland, addRow, addColumn, removeRow, removeColumn, mergeCells, unmergeCells, cellKey } from "@zettel/test-islands";
 
 // Build a base doc: alternating paragraph markers and short text, ids from agent "base".
 // Filtered to be non-empty so every generated pair exercises the delete/anchor paths
@@ -296,3 +296,106 @@ export const arbCrossAgentReviveThenDelete = (base: Doc): fc.Arbitrary<[Transact
     return [t1, t2, t3];
   });
 };
+
+// --- Table-spans fuzz corpus (Task 4): merge/unmerge convergence + the tiling invariant.
+//
+// A 4x4 table island (ids fixed -- the base's SHAPE, not its ids, is what's under test) seeded
+// with TWO merges in disjoint corners (a 2x1 at rows 0-1/col 0, a 1x2 at row 2/cols 2-3) via
+// REAL mergeCells transactions (not applyTableChange directly, so the base goes through the
+// same apply() path the concurrent ops below do). Seeding non-trivial merges up front means the
+// concurrent-op corpus below must interact with EXISTING merges -- re-merge (overlap), cross a
+// seeded span's boundary (overlap), remove a seeded anchor (anchor-promoted), remove a seeded
+// merge's only row/col (dropped-empty), insert between a seeded span's rows/cols (dissolved-
+// split) -- rather than only ever exercising the clean, degeneracy-free case.
+const TS_ROWS = [pid("row", 0), pid("row", 1), pid("row", 2), pid("row", 3)] as const;
+const TS_COLS = [pid("col", 0), pid("col", 1), pid("col", 2), pid("col", 3)] as const;
+export const TABLE_SPANS_ISLAND: PositionId = pid("base", 1);
+export const TABLE_SPANS_SEED_MERGE_IDS: readonly PositionId[] = [pid("seed", 1), pid("seed", 2)];
+
+export const arbTableSpansBase: fc.Arbitrary<Doc> = fc.constant(
+  (() => {
+    const base = doc(
+      tableIsland(TABLE_SPANS_ISLAND, [...TS_ROWS], [...TS_COLS], {
+        [cellKey(TS_ROWS[0], TS_COLS[0])]: doc(text(pid("cellbase", 0), "A")),
+        [cellKey(TS_ROWS[1], TS_COLS[1])]: doc(text(pid("cellbase", 1), "B")),
+        [cellKey(TS_ROWS[2], TS_COLS[2])]: doc(text(pid("cellbase", 2), "C")),
+      }),
+    );
+    const seed = (id: PositionId, anchorRow: PositionId, anchorCol: PositionId, rows: readonly PositionId[], cols: readonly PositionId[]): Transaction =>
+      tx({ origin: "seed", agent: "seed" }, mergeCells(TABLE_SPANS_ISLAND, id, anchorRow, anchorCol, rows, cols));
+    const withM1 = apply(base, seed(TABLE_SPANS_SEED_MERGE_IDS[0]!, TS_ROWS[0], TS_COLS[0], [TS_ROWS[0], TS_ROWS[1]], [TS_COLS[0]]));
+    return apply(withM1, seed(TABLE_SPANS_SEED_MERGE_IDS[1]!, TS_ROWS[2], TS_COLS[2], [TS_ROWS[2]], [TS_COLS[2], TS_COLS[3]]));
+  })(),
+);
+
+// Small sub-rectangle candidates for a concurrent mergeCells op, deliberately chosen to
+// interact with the seeded merges above (exact re-merge, crossing a seeded span's boundary) as
+// well as clean disjoint corners -- biases the corpus toward real degeneracies (overlaps) rather
+// than relying on luck. Index 4 (rows 1-2 x cols 1-2) is ADDITIONALLY split-prone: a concurrent
+// addRow-after-row1 or addColumn-after-col1 lands strictly INSIDE its span, which is exactly the
+// dissolved-split shape (a live row/col landing between two merged rows/cols that are NOT part
+// of the merge) -- weighted up below so that combination is reliably reached, not left to luck.
+const TS_MERGE_RECTS: readonly { rows: readonly PositionId[]; cols: readonly PositionId[] }[] = [
+  { rows: [TS_ROWS[0], TS_ROWS[1]], cols: [TS_COLS[0]] },              // == seed merge 1 (re-merge, different id -> overlap)
+  { rows: [TS_ROWS[0]], cols: [TS_COLS[0], TS_COLS[1]] },              // crosses seed 1's anchor cell -> overlap
+  { rows: [TS_ROWS[2]], cols: [TS_COLS[2], TS_COLS[3]] },              // == seed merge 2 -> overlap
+  { rows: [TS_ROWS[2], TS_ROWS[3]], cols: [TS_COLS[2]] },              // crosses seed 2 -> overlap
+  { rows: [TS_ROWS[1], TS_ROWS[2]], cols: [TS_COLS[1], TS_COLS[2]] },  // spans across both seeds' territory -- split-prone (see above)
+  { rows: [TS_ROWS[1]], cols: [TS_COLS[1]] },                          // disjoint single cell
+  { rows: [TS_ROWS[3]], cols: [TS_COLS[3]] },                          // disjoint corner
+];
+const TS_SPLIT_PRONE_RECT_IDX = 4;
+
+// One agent's table-spans op, drawn from the full {mergeCells, unmergeCells, addRow,
+// addColumn, removeRow, removeColumn} set. mergeCells/removeRow/removeColumn/unmergeCells ids
+// are `pid(agent, ...)`: the AGENT field alone keeps agent "a"'s and agent "b"'s ids distinct
+// regardless of counter overlap (pidEquals compares both fields). addRow/addColumn ids instead
+// use agent "zz" (with a per-caller counter offset to avoid a same-agent clash across the two
+// concurrent calls below) -- ADR 006's insertOrdered breaks ties by ascending pidCompare, which
+// is agent-first, so an inserted id must sort AFTER "row"/"col" or insertOrdered walks it past
+// every subsequent row/col id and it lands at the END of the list instead of right after
+// `after` (see arbTableStressPair above, same trick) -- without this, addRow-after-row1 could
+// never actually land BETWEEN two merged rows, and dissolved-split would never fire.
+//
+// mergeCells/addRow/addColumn are weighted up (relative to unmerge/removeRow/removeColumn), and
+// within them the split-prone rectangle / row1 / col1 choices are weighted up further: the
+// dissolved-split degeneracy needs a SPECIFIC pair of concurrent choices (one agent merges rows
+// 1-2 x cols 1-2, the other inserts right after row1 or col1) to land in the SAME run, and a flat
+// uniform draw makes that joint event too rare to show up reliably across a bounded numRuns.
+const arbTableSpansOp = (agent: string, insertCounterBase: number): fc.Arbitrary<Transaction> => {
+  const mergeArb = fc.oneof(
+    { weight: 3, arbitrary: fc.constant(TS_SPLIT_PRONE_RECT_IDX) },
+    { weight: 4, arbitrary: fc.nat({ max: TS_MERGE_RECTS.length - 1 }) },
+  ).map((i) => {
+    const { rows, cols } = TS_MERGE_RECTS[i]!;
+    return tx({ origin: agent, agent }, mergeCells(TABLE_SPANS_ISLAND, pid(agent, 500 + i), rows[0]!, cols[0]!, rows, cols));
+  });
+  // Targets an EXISTING seed merge id -- the only merge ids this agent knows about without
+  // having seen the other agent's (concurrent) mergeCells -- so unmerge races against either a
+  // concurrent re-merge of the same rectangle or a concurrent structural edit through it.
+  const unmergeArb = fc.constantFrom(...TABLE_SPANS_SEED_MERGE_IDS).map((id) =>
+    tx({ origin: agent, agent }, unmergeCells(TABLE_SPANS_ISLAND, id)));
+  const addRowArb = fc.oneof(
+    { weight: 3, arbitrary: fc.constant<PositionId>(TS_ROWS[1]) },
+    { weight: 2, arbitrary: fc.oneof(fc.constantFrom(...TS_ROWS), fc.constant("start" as const)) },
+  ).map((after) => tx({ origin: agent, agent }, addRow(TABLE_SPANS_ISLAND, pid("zz", insertCounterBase), after)));
+  const addColumnArb = fc.oneof(
+    { weight: 3, arbitrary: fc.constant<PositionId>(TS_COLS[1]) },
+    { weight: 2, arbitrary: fc.oneof(fc.constantFrom(...TS_COLS), fc.constant("start" as const)) },
+  ).map((after) => tx({ origin: agent, agent }, addColumn(TABLE_SPANS_ISLAND, pid("zz", insertCounterBase + 1), after)));
+  const removeRowArb = fc.constantFrom(...TS_ROWS).map((id) => tx({ origin: agent, agent }, removeRow(TABLE_SPANS_ISLAND, id)));
+  const removeColumnArb = fc.constantFrom(...TS_COLS).map((id) => tx({ origin: agent, agent }, removeColumn(TABLE_SPANS_ISLAND, id)));
+  return fc.oneof(
+    { weight: 3, arbitrary: mergeArb },
+    { weight: 1, arbitrary: unmergeArb },
+    { weight: 2, arbitrary: addRowArb },
+    { weight: 2, arbitrary: addColumnArb },
+    { weight: 1, arbitrary: removeRowArb },
+    { weight: 1, arbitrary: removeColumnArb },
+  );
+};
+
+// A concurrent pair of table-spans ops from agents "a"/"b" against `arbTableSpansBase`. Insert
+// counter bases (600 vs 700) keep the two calls' "zz"-agent addRow/addColumn ids from clashing.
+export const arbTableSpansPair: fc.Arbitrary<[Transaction, Transaction]> =
+  fc.tuple(arbTableSpansOp("a", 600), arbTableSpansOp("b", 700));
