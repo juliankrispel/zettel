@@ -1,0 +1,134 @@
+import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
+import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, watch, type FSWatcher } from "node:fs";
+import { join, dirname, resolve, sep } from "node:path";
+
+// The file butler — a server with no opinions. It serves a doc directory
+// (`base.json` + `txns/**.json`) and accepts append-only txn writes. It NEVER
+// parses, merges, or transforms document content: `GET /doc` and `GET /txns`
+// splice the on-disk file bytes verbatim into the response envelope, and
+// `POST /txn` writes the request body verbatim. Swap `fs` for a socket and the
+// trust model is unchanged. All convergence is the client's job, in the model.
+
+// A txn filename is `<agent>.<counter-range>.json`. The agent may be namespaced
+// with `/` (e.g. `advisor/<session-id>`); the counter range is `<n>` or `<n>-<m>`.
+// The pattern forbids `..`, absolute paths, and dotted agent segments by
+// construction — no path can escape the txns directory.
+const TXN_NAME = /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\.\d+(?:-\d+)?\.json$/;
+
+const isValidTxnName = (name: string, txnsDir: string): boolean => {
+  if (!TXN_NAME.test(name)) return false;
+  // Defence in depth: the resolved path must stay inside txnsDir.
+  const target = resolve(txnsDir, name);
+  return target === resolve(txnsDir) || target.startsWith(resolve(txnsDir) + sep);
+};
+
+// Recursively list `*.json` files under `dir`, returning POSIX-style relative
+// names (namespaced files like `advisor/sess-1.0-9.json` included), sorted.
+const listTxnFiles = (dir: string, prefix = ""): string[] => {
+  if (!existsSync(dir)) return [];
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) out.push(...listTxnFiles(join(dir, entry.name), rel));
+    else if (entry.isFile() && entry.name.endsWith(".json")) out.push(rel);
+  }
+  return out.sort();
+};
+
+const sendJson = (res: ServerResponse, status: number, body: string): void => {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(body);
+};
+
+const sendError = (res: ServerResponse, status: number, message: string): void =>
+  sendJson(res, status, JSON.stringify({ error: message }));
+
+// Build a `{ "name":..., "content":<verbatim file bytes> }` envelope entry
+// without ever parsing the file: the bytes ARE valid JSON, so splicing them
+// verbatim keeps the whole envelope valid while the butler stays opaque.
+const txnEntry = (txnsDir: string, name: string): string =>
+  `{"content":${readFileSync(join(txnsDir, name), "utf8")},"name":${JSON.stringify(name)}}`;
+
+const txnsArray = (txnsDir: string, names: readonly string[]): string =>
+  `[${names.map((n) => txnEntry(txnsDir, n)).join(",")}]`;
+
+const handleGetDoc = (res: ServerResponse, docDir: string, txnsDir: string): void => {
+  const basePath = join(docDir, "base.json");
+  if (!existsSync(basePath)) return sendError(res, 404, "no base.json in doc directory");
+  const baseText = readFileSync(basePath, "utf8");
+  const names = listTxnFiles(txnsDir);
+  sendJson(res, 200, `{"base":${baseText},"txns":${txnsArray(txnsDir, names)}}`);
+};
+
+const handleGetTxns = (res: ServerResponse, txnsDir: string, since: string | null): void => {
+  let names = listTxnFiles(txnsDir);
+  if (since !== null) names = names.filter((n) => n > since);
+  sendJson(res, 200, `{"txns":${txnsArray(txnsDir, names)}}`);
+};
+
+const readBody = (req: IncomingMessage): Promise<Buffer> =>
+  new Promise((res, rej) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => res(Buffer.concat(chunks)));
+    req.on("error", rej);
+  });
+
+const handlePostTxn = async (req: IncomingMessage, res: ServerResponse, txnsDir: string, name: string | null): Promise<void> => {
+  if (name === null || name === "") return sendError(res, 400, "missing ?name=<agent>.<counter-range>.json");
+  if (!isValidTxnName(name, txnsDir)) return sendError(res, 400, `invalid txn filename ${JSON.stringify(name)}`);
+  const target = join(txnsDir, name);
+  const body = await readBody(req);
+  mkdirSync(dirname(target), { recursive: true });
+  try {
+    writeFileSync(target, body, { flag: "wx" }); // wx => fail if the file already exists
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EEXIST")
+      return sendError(res, 409, `txn ${JSON.stringify(name)} already exists (append-only, never overwritten)`);
+    throw err;
+  }
+  sendJson(res, 201, JSON.stringify({ name }));
+};
+
+// SSE: emit the name of every new txn file the watcher observes. Distinct
+// clients get distinct watchers; each dedupes so an `fs.watch` double-fire
+// surfaces once.
+const handleEvents = (req: IncomingMessage, res: ServerResponse, txnsDir: string): void => {
+  mkdirSync(txnsDir, { recursive: true }); // the watcher needs the directory to exist
+  res.writeHead(200, {
+    "content-type": "text/event-stream",
+    "cache-control": "no-cache",
+    connection: "keep-alive",
+  });
+  res.write(": connected\n\n"); // a comment frame flushes headers immediately
+  const seen = new Set<string>();
+  let watcher: FSWatcher;
+  try {
+    watcher = watch(txnsDir, { recursive: true }, (_event, filename) => {
+      if (filename === null) return;
+      const name = filename.split(sep).join("/");
+      if (!name.endsWith(".json") || seen.has(name)) return;
+      if (!existsSync(join(txnsDir, name))) return; // ignore deletes/renames-away
+      seen.add(name);
+      res.write(`event: txn\ndata: ${name}\n\n`);
+    });
+  } catch (err) {
+    res.end();
+    throw err;
+  }
+  req.on("close", () => watcher.close());
+};
+
+export const createButler = (docDir: string): Server => {
+  const txnsDir = join(docDir, "txns");
+  return createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    const path = url.pathname;
+    if (req.method === "GET" && path === "/doc") return handleGetDoc(res, docDir, txnsDir);
+    if (req.method === "GET" && path === "/txns") return handleGetTxns(res, txnsDir, url.searchParams.get("since"));
+    if (req.method === "GET" && path === "/events") return handleEvents(req, res, txnsDir);
+    if (req.method === "POST" && path === "/txn")
+      return void handlePostTxn(req, res, txnsDir, url.searchParams.get("name")).catch(() => sendError(res, 500, "write failed"));
+    sendError(res, 404, `no route for ${req.method} ${path}`);
+  });
+};
