@@ -7,6 +7,6 @@ export { projector } from "./projector.js";
 export type { Projector } from "./projector.js";
 export { setProjPhases, resetProjPhases, projPhaseTimings } from "./projector.js";
 export type { ProjPhaseTimings } from "./projector.js";
-// UNSTABLE — not frozen until the figure slice: the defineIsland* projection seam.
+// Frozen — see ADR 004.
 export { defineIslandProjection, getIslandProjection } from "./island-registry.js";
 export type { IslandProjectionFacet } from "./island-registry.js";

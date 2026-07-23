@@ -2,7 +2,7 @@ import type { Doc, IslandRun } from "@zettel/model";
 import type { IslandNode, ProjTree } from "./tree.js";
 import type { Repair } from "./repairs.js";
 
-// UNSTABLE: the defineIsland* seam is not frozen until the figure slice — do not consume externally.
+// Frozen — see ADR 004.
 //
 // The PROJECTION facet of an island type: how a live island run is turned into its
 // projected IslandNode (e.g. table's `grid`), which of its slots are LIVE (feed the

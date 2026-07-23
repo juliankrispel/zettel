@@ -1,5 +1,5 @@
 /// <reference lib="dom" />
-// UNSTABLE: the defineIsland* seam is not frozen until the figure slice — do not consume externally.
+// Frozen — see ADR 004.
 //
 // The VIEW facet of an island type: how a projected IslandNode becomes its DOM shell
 // (a table's `<table>`), and — for an island with nested editing hosts (a table's cells)
