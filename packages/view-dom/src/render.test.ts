@@ -377,9 +377,11 @@ test("enumerateHosts cross-capture filter: a foreign island's nested host (same 
   }
 });
 
-test("a non-table island still renders the ￼ placeholder (unchanged)", () => {
+test("an island type with no registered view facet still renders the ￼ placeholder (unchanged)", () => {
+  // "figure" is now a REAL registered type (see figure.test.ts), so use a genuinely
+  // unregistered type here to exercise the no-view-facet placeholder path.
   const inner = doc(marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hi"));
-  const d = doc(marker(pid("a", 0), "paragraph"), island(pid("a", 1), "figure", {}, { caption: inner }));
+  const d = doc(marker(pid("a", 0), "paragraph"), island(pid("a", 1), "mystery", {}, { caption: inner }));
   const { root } = render(d, project(d));
   expect(root.querySelector("table")).toBeNull();
   const p = root.children[0]!;

@@ -1,0 +1,136 @@
+// @vitest-environment jsdom
+import { test, expect, beforeEach, afterEach } from "vitest";
+import {
+  doc, marker, text, island, pid, materialize, positionCount, docAtPath, applyOp, spliceAt,
+  type IslandRun,
+} from "@zettel/model";
+import { project } from "@zettel/projection";
+import { render } from "./render.js";
+import { mount, type MountHandle } from "./mount.js";
+import { figureIsland, registerFigureIsland } from "./islands/figure.js";
+
+// Task 2 (figure-island slice): `figure` is a real, registered SECOND island type — a
+// structurally-different 2-slot shape (read-only `media` + editable `caption`, NO grid,
+// NO structural ops) that works end-to-end through the UNCHANGED mount/createBinding
+// machinery. These gates prove the defineIsland seam is island-type-agnostic across all
+// three facets (model/projection/view) with zero core changes.
+
+const FIG = pid("f", 0);
+
+// A figure whose media slot holds "IMG" and caption slot holds "CAP".
+const mediaDoc = () => doc(marker(pid("mm", 0), "paragraph"), text(pid("mx", 0), "IMG"));
+const captionDoc = () => doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "CAP"));
+const figureDoc = () => doc(marker(pid("p", 0), "paragraph"), figureIsland(FIG, mediaDoc(), captionDoc()));
+
+const FIG_ZID = `${FIG.agent}:${FIG.counter}`; // "f:0"
+
+let root: HTMLElement;
+let handle: MountHandle | undefined;
+
+beforeEach(() => {
+  registerFigureIsland(); // idempotent; render()-based tests need it even without mount
+  root = document.createElement("div");
+  document.body.appendChild(root);
+});
+
+afterEach(() => {
+  handle?.destroy();
+  handle = undefined;
+  root.remove();
+});
+
+// GATE 1 — RENDER
+test("a figure renders <figure ce=false> with .fig-media (ce=false, media text) + <figcaption ce=true data-z-slot> (caption text)", () => {
+  const d = figureDoc();
+  const { root: out } = render(d, project(d));
+
+  const fig = out.querySelector("figure")!;
+  expect(fig).toBeTruthy();
+  expect(fig.getAttribute("contenteditable")).toBe("false");
+  expect(fig.getAttribute("data-z-island")).toBe(FIG_ZID);
+
+  const media = fig.querySelector<HTMLElement>(".fig-media")!;
+  expect(media).toBeTruthy();
+  expect(media.getAttribute("contenteditable")).toBe("false");
+  expect(media.textContent).toContain("IMG");
+
+  const cap = fig.querySelector<HTMLElement>("figcaption")!;
+  expect(cap).toBeTruthy();
+  expect(cap.getAttribute("contenteditable")).toBe("true");
+  expect(cap.getAttribute("data-z-slot")).toBe(`${FIG_ZID}|caption`);
+  expect(cap.textContent).toContain("CAP");
+});
+
+test("a non-registered island type still renders the ￼ placeholder (no <figure>)", () => {
+  const d = doc(marker(pid("p", 0), "paragraph"), island(pid("z", 0), "mystery", {}, {}));
+  const { root: out } = render(d, project(d));
+  expect(out.querySelector("figure")).toBeNull();
+  expect(out.textContent).toContain("￼");
+});
+
+// GATE 2 — CAPTION EDIT → PATH OP (through the UNCHANGED mount host-discovery)
+test("a beforeinput insertText in the <figcaption> lifts a path-scoped splice onto the caption slot; media unchanged; top-level offset space unchanged; escapes()===0", () => {
+  handle = mount(root, figureDoc());
+  const cap = root.querySelector<HTMLElement>(`figcaption[data-z-slot="${FIG_ZID}|caption"]`)!;
+  expect(cap).toBeTruthy();
+  expect(cap.textContent).toBe("CAP");
+
+  const topBefore = positionCount(handle.getDoc());
+  const mediaBefore = materialize(docAtPath(handle.getDoc(), [{ islandId: FIG, slotId: "media" }]));
+
+  // caret after "CAP" in the caption's <p> text node
+  const p = cap.querySelector("p")!;
+  const tn = p.firstChild as Text;
+  const range = document.createRange();
+  range.setStart(tn, tn.data.length);
+  range.collapse(true);
+  const sel = window.getSelection()!;
+  sel.removeAllRanges();
+  sel.addRange(range);
+  cap.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "X", cancelable: true, bubbles: true }));
+
+  // (a) a path-scoped splice reached the caption slot
+  const capSlot = docAtPath(handle.getDoc(), [{ islandId: FIG, slotId: "caption" }]);
+  expect(materialize(capSlot)).toContain("CAPX");
+
+  // (b) the media slot doc is UNCHANGED
+  expect(materialize(docAtPath(handle.getDoc(), [{ islandId: FIG, slotId: "media" }]))).toBe(mediaBefore);
+
+  // (c) the top-level offset space still counts the figure as one position
+  expect(positionCount(handle.getDoc())).toBe(topBefore);
+
+  // (d) no browser mutation slipped past preventDefault
+  expect(handle.escapes()).toBe(0);
+});
+
+// GATE 3 — MODEL-FACET NO-OP (review #2): the MODEL facet is reached and is identity.
+test("an op:island addressed to the figure is a deterministic no-op (identity applyChange)", () => {
+  const d = figureDoc();
+  const origIsland = [...d.store.runs()].find((r) => r.kind === "island") as IslandRun;
+
+  const d2 = applyOp(d, { op: "island", islandId: FIG, change: { kind: "anything" } });
+  const newIsland = [...d2.store.runs()].find((r) => r.kind === "island") as IslandRun;
+
+  // identity applyChange handed back the SAME island object (reached getIslandModel("figure"))
+  expect(newIsland).toBe(origIsland);
+  // and the whole doc materializes identically -- a deterministic no-op
+  expect(materialize(d2)).toBe(materialize(d));
+});
+
+// GATE 4 — MEDIA IS VIEW POLICY (review #3): the model ACCEPTS a media edit; only the
+// view declines to bind it (media stays ce=false).
+test("a programmatic splice into the media slot is accepted by the model; re-render shows the new media, still contenteditable=false", () => {
+  const d = figureDoc();
+  const media = docAtPath(d, [{ islandId: FIG, slotId: "media" }]);
+  const op = spliceAt(media, positionCount(media), 0, [text(pid("newm", 0), "ZZ")], undefined, [{ islandId: FIG, slotId: "media" }]);
+  const d2 = applyOp(d, op);
+
+  // the model accepted the media edit
+  expect(materialize(docAtPath(d2, [{ islandId: FIG, slotId: "media" }]))).toContain("ZZ");
+
+  // re-project + re-render: media shows the NEW content AND is still un-editable
+  const { root: out } = render(d2, project(d2));
+  const mediaEl = out.querySelector<HTMLElement>(".fig-media")!;
+  expect(mediaEl.textContent).toContain("ZZ");
+  expect(mediaEl.getAttribute("contenteditable")).toBe("false");
+});
