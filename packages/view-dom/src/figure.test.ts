@@ -115,6 +115,13 @@ test("an op:island addressed to the figure is a deterministic no-op (identity ap
   expect(newIsland).toBe(origIsland);
   // and the whole doc materializes identically -- a deterministic no-op
   expect(materialize(d2)).toBe(materialize(d));
+  // NON-VACUITY (final review): distinguish "model facet REACHED" from "unregistered
+  // fallback". The registered path (ops.ts) runs replaceRun and returns a FRESH doc even
+  // for an identity change; the unregistered fallback returns the SAME doc ref. So a fresh
+  // ref proves getIslandModel("figure").applyChange genuinely ran -- if figure's model
+  // registration were ever dropped, this alone would fail (the other gates need only
+  // view+projection, so THIS is the sole gate for the third facet).
+  expect(d2).not.toBe(d);
 });
 
 // GATE 4 — MEDIA IS VIEW POLICY (review #3): the model ACCEPTS a media edit; only the
