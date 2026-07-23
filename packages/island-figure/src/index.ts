@@ -9,16 +9,16 @@
 // `binding.enumerateHosts` — it never names `figure` or `caption`.
 //
 // Pin 1 (mirrors table.ts): imports ONLY the public `@zettel/model` / `@zettel/projection`
-// package seams + the CO-LOCATED `./island-registry.js` view seam — never a core-internal
-// path, never a `../` escape. Carries the `dom` lib reference so the DOM-typed view facet
-// still type-checks when this module is pulled into a DOM-less upstream program
-// (model/projection/fuzz) via `@zettel/test-islands`.
+// package seams + the `@zettel/view-dom/island-registry` cross-package subpath view seam —
+// never a core-internal path, never a `../` escape. Carries the `dom` lib reference so the
+// DOM-typed view facet still type-checks when this module is pulled into a DOM-less
+// upstream program (model/projection/fuzz) via `@zettel/test-islands`.
 import { arrayStore, defineIslandModel } from "@zettel/model";
 import type { PositionId, SlotId, Doc, IslandRun, Path } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
-import { defineIslandView } from "./island-registry.js";
-import type { IslandRenderCtx } from "./island-registry.js";
+import { defineIslandView } from "@zettel/view-dom/island-registry";
+import type { IslandRenderCtx } from "@zettel/view-dom/island-registry";
 
 // A figure has exactly two named slots — neither is a grid cell. `media` is read-only
 // (rendered but never bound as an editing host); `caption` is the single editable host.

@@ -7,7 +7,7 @@ import {
 import { project } from "@zettel/projection";
 import { render } from "./render.js";
 import { mount, type MountHandle } from "./mount.js";
-import { figureIsland, registerFigureIsland } from "./islands/figure.js";
+import { figureIsland, registerFigureIsland } from "@zettel/island-figure";
 
 // Task 2 (figure-island slice): `figure` is a real, registered SECOND island type — a
 // structurally-different 2-slot shape (read-only `media` + editable `caption`, NO grid,

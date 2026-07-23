@@ -1,6 +1,6 @@
 import type { IslandRun } from "./runs.js";
 
-// UNSTABLE: the defineIsland* seam is not frozen until the figure slice — do not consume externally.
+// Frozen — see ADR 004.
 //
 // The MODEL facet of an island type: how an `op:"island"` structural change is
 // reduced against the island run (the convergent apply), plus declared field-

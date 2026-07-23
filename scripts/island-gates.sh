@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # island-gates.sh — the defineIsland* seam invariants, as a runnable check (exit 0 = pass).
 #
-# Three gates, each of which must produce NO matches:
+# Gates, each of which must produce NO matches:
 #   1. core-is-table-free : no table/cell vocabulary leaked into model/projection/view-dom
 #      CORE (i.e. outside islands/ and outside tests) — the table concept lives only in the
-#      reference island module.
-#   2. reference-purity    : the reference module (islands/table.ts) never escapes its package
-#      via a relative `../` import — it reaches the seam only through package specifiers + the
-#      co-located `./island-registry.js` sibling (Pin 1).
-#   3. explicit-registration : the reference module carries NO top-level self-register CALL —
+#      reference island PACKAGE (@zettel/island-table).
+#   1b. view-dom-is-island-agnostic : the extracted island modules no longer live in
+#      packages/view-dom/src, and core view-dom names NO island type — mount() (indeed all of
+#      view-dom/src) contains no `register*Island`. Core view-dom imports nothing island.
+#   2. reference-purity    : the reference modules (the island packages' src/index.ts) reach
+#      the seam only through PACKAGE specifiers (@zettel/model, @zettel/projection,
+#      @zettel/view-dom/island-registry) — never a relative `../` escape (Pin 1). Trivially
+#      true across a package boundary, asserted anyway.
+#   3. explicit-registration : the reference modules carry NO top-level self-register CALL —
 #      registration is an explicit call made by the caller (Pin 2), never an import side
 #      effect. (A `export const registerTableIsland = () => {…}` DEFINITION is fine.)
 #
@@ -28,18 +32,31 @@ if [ -n "$hits" ]; then
   fail=1
 fi
 
-echo "gate 2: reference-purity (islands/table.ts has no ../ escape)"
-hits=$(rg -n 'from "\.\./' packages/view-dom/src/islands/table.ts || true)
+echo "gate 1b: view-dom-is-island-agnostic (no islands/table.ts|figure.ts; no register*Island in view-dom/src)"
+if [ -e packages/view-dom/src/islands/table.ts ] || [ -e packages/view-dom/src/islands/figure.ts ]; then
+  echo "FAILED gate 1b: an island reference module still lives in packages/view-dom/src/islands/ (should be extracted to @zettel/island-table / @zettel/island-figure):"
+  ls -1 packages/view-dom/src/islands/table.ts packages/view-dom/src/islands/figure.ts 2>/dev/null || true
+  fail=1
+fi
+hits=$(rg -n 'register(Table|Figure)Island' packages/view-dom/src --glob '!**/*.test.ts' || true)
 if [ -n "$hits" ]; then
-  echo "FAILED gate 2 (reference-purity): islands/table.ts escapes its package via ../:"
+  echo "FAILED gate 1b: core view-dom/src names an island registration (mount must be island-agnostic):"
   echo "$hits"
   fail=1
 fi
 
-echo "gate 3: explicit-registration (no top-level registerTableIsland() call in table.ts)"
-hits=$(rg -n '^[[:space:]]*registerTableIsland\(\)' packages/view-dom/src/islands/table.ts || true)
+echo "gate 2: reference-purity (island packages' src/index.ts has no ../ escape)"
+hits=$(rg -n 'from "\.\./' packages/island-table/src/index.ts packages/island-figure/src/index.ts || true)
 if [ -n "$hits" ]; then
-  echo "FAILED gate 3 (explicit-registration): islands/table.ts self-registers at module top-level:"
+  echo "FAILED gate 2 (reference-purity): an island reference module escapes its package via ../:"
+  echo "$hits"
+  fail=1
+fi
+
+echo "gate 3: explicit-registration (no top-level register*Island() call in the island packages)"
+hits=$(rg -n '^[[:space:]]*register(Table|Figure)Island\(\)' packages/island-table/src/index.ts packages/island-figure/src/index.ts || true)
+if [ -n "$hits" ]; then
+  echo "FAILED gate 3 (explicit-registration): an island reference module self-registers at module top-level:"
   echo "$hits"
   fail=1
 fi

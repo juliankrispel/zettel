@@ -7,16 +7,16 @@
 // call at the bottom wires all three facets.
 //
 // Pin 1: imports ONLY the public `@zettel/model` / `@zettel/projection` package seams and
-// the CO-LOCATED `./island-registry.js` view seam — never a core-internal path and never
-// a relative `../` escape. Carries the `dom` lib reference (like island-registry.ts) so
-// the DOM-typed view facet still type-checks when this module is pulled into a DOM-less
-// upstream program (model/projection/fuzz) via `@zettel/test-islands`.
+// the `@zettel/view-dom/island-registry` cross-package subpath view seam — never a
+// core-internal path and never a relative `../` escape. Carries the `dom` lib reference
+// (like island-registry.ts) so the DOM-typed view facet still type-checks when this module
+// is pulled into a DOM-less upstream program (model/projection/fuzz) via `@zettel/test-islands`.
 import { pidEquals, pidCompare, defineIslandModel, arrayStore } from "@zettel/model";
 import type { PositionId, SlotId, Doc, IslandRun, Path, IslandChange } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
-import { defineIslandView } from "./island-registry.js";
-import type { IslandRenderCtx } from "./island-registry.js";
+import { defineIslandView } from "@zettel/view-dom/island-registry";
+import type { IslandRenderCtx } from "@zettel/view-dom/island-registry";
 
 export interface TableProps {
   // rowIds/colIds are the FULL ordered id-lists (including tombstoned ids, retained for

@@ -35,6 +35,12 @@ importers:
 
   packages/editor:
     dependencies:
+      '@zettel/island-figure':
+        specifier: workspace:*
+        version: link:../island-figure
+      '@zettel/island-table':
+        specifier: workspace:*
+        version: link:../island-table
       '@zettel/model':
         specifier: workspace:*
         version: link:../model
@@ -61,6 +67,30 @@ importers:
         specifier: workspace:*
         version: link:../test-islands
 
+  packages/island-figure:
+    devDependencies:
+      '@zettel/model':
+        specifier: workspace:*
+        version: link:../model
+      '@zettel/projection':
+        specifier: workspace:*
+        version: link:../projection
+      '@zettel/view-dom':
+        specifier: workspace:*
+        version: link:../view-dom
+
+  packages/island-table:
+    devDependencies:
+      '@zettel/model':
+        specifier: workspace:*
+        version: link:../model
+      '@zettel/projection':
+        specifier: workspace:*
+        version: link:../projection
+      '@zettel/view-dom':
+        specifier: workspace:*
+        version: link:../view-dom
+
   packages/model:
     devDependencies:
       '@zettel/test-islands':
@@ -78,10 +108,19 @@ importers:
         version: link:../test-islands
 
   packages/test-islands:
-    dependencies:
+    devDependencies:
+      '@zettel/island-figure':
+        specifier: workspace:*
+        version: link:../island-figure
+      '@zettel/island-table':
+        specifier: workspace:*
+        version: link:../island-table
       '@zettel/model':
         specifier: workspace:*
         version: link:../model
+      '@zettel/projection':
+        specifier: workspace:*
+        version: link:../projection
       '@zettel/view-dom':
         specifier: workspace:*
         version: link:../view-dom
@@ -95,6 +134,12 @@ importers:
         specifier: workspace:*
         version: link:../projection
     devDependencies:
+      '@zettel/island-figure':
+        specifier: workspace:*
+        version: link:../island-figure
+      '@zettel/island-table':
+        specifier: workspace:*
+        version: link:../island-table
       '@zettel/test-islands':
         specifier: workspace:*
         version: link:../test-islands
