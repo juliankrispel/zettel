@@ -87,11 +87,11 @@ export const diffMarks = (
     }
   }
   const out: Op[] = [];
-  for (const { path, marks } of groups.values()) {
+  for (const { path, marks, deleteIds } of groups.values()) {
     if (marks.length === 0) continue;
     const beforeSlot = path ? docAtPath(before, path) : before;
     const DSlot = path ? docAtPath(D, path) : D;
-    const revived = revivedSegments(DSlot, path, groups.get(pathKey(path))!.deleteIds.flat());
+    const revived = revivedSegments(DSlot, path, deleteIds.flat());
     const types = new Set(marks.map((m) => m.markOp.type));
     for (const type of types)
       for (const [s, e] of diffDomainFor(DSlot, type, marks, revived, mode))

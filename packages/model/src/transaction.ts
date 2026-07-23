@@ -64,7 +64,12 @@ const invertSplice = (s: Splice, alloc: Allocator): Splice => {
 // diffs `before` against `D` to emit dominating counter-ops per touched (path,type). That
 // closes the multi-mark composition gap: every touched offset is compared directly
 // against its `before` value, not against an intermediate forward state.
-export const invert = (t: Transaction, before: Doc, alloc?: Allocator): Inverted => {
+// `mode` threads through to `diffMarks`'s domain restriction: "full" walks the whole slot
+// (the definition; also the equivalence oracle's reference implementation), "restricted"
+// (what production `invert` uses) diffs only the union of this transaction's mark-op spans
+// plus revived segments — see mark-invert.ts's diffDomainFor. Exposed as a seam so
+// invert-domain-equivalence.test.ts can build both inverses from identical inputs.
+export const invertWith = (t: Transaction, before: Doc, alloc: Allocator | undefined, mode: "full" | "restricted"): Inverted => {
   if (!t.ops.every(opInvertible)) return { barrier: true };
   const after = t.ops.reduce(applyOp, before);
   // One allocator for BOTH splice livenessIds and mark counter-op ids.
@@ -81,11 +86,13 @@ export const invert = (t: Transaction, before: Doc, alloc?: Allocator): Inverted
   }
   // 2. D = after with splice inverses applied → live-atom set equals `before`'s.
   const D = spliceInvs.reduce(applyOp, after);
-  // 3. Base-diff marks (full-walk in Task 1; "restricted" wired in Task 3).
-  const markInvs = diffMarks(before, D, t.ops, a, "full");
+  // 3. Base-diff marks (full-walk in Task 1; domain-restricted in Task 3).
+  const markInvs = diffMarks(before, D, t.ops, a, mode);
 
   return { barrier: false, tx: { ops: [...spliceInvs, ...markInvs], meta: { ...t.meta, origin: `invert(${t.meta.origin})` } } };
 };
+
+export const invert = (t: Transaction, before: Doc, alloc?: Allocator): Inverted => invertWith(t, before, alloc, "restricted");
 
 export const compose = (a: Transaction, b: Transaction): Transaction => ({
   ops: [...a.ops, ...b.ops],
