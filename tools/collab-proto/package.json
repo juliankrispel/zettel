@@ -1,0 +1,13 @@
+{
+  "name": "@zettel-tools/collab-proto",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone collaboration-prototype pieces: the margin-rail layout algorithm (pure, DOM-free).",
+  "scripts": {
+    "test": "node --test test/*.test.ts"
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
+}
