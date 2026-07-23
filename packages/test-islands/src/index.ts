@@ -23,7 +23,8 @@ export const registerBuiltinIslandsForTest = (): void => {
 
 export {
   tableIsland, addRow, addColumn, removeRow, removeColumn,
+  mergeCells, unmergeCells,
   cellKey, liveRowIds, liveColIds, cellAt, tableCells,
-  type TableChange, type TableProps,
+  type TableChange, type TableProps, type Merge,
 } from "@zettel/island-table";
 export { figureIsland } from "@zettel/island-figure";

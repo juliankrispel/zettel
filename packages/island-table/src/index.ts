@@ -25,6 +25,22 @@ export interface TableProps {
   readonly colIds: readonly PositionId[];
   readonly deletedRows?: readonly PositionId[];
   readonly deletedCols?: readonly PositionId[];
+  // merges/deletedMerges: a merged-cell span (anchor cell + the row/col ids it spans).
+  // APPENDED (no order significance — overlap resolution happens on READ, Task 2);
+  // unmerge TOMBSTONES via deletedMerges (never pruned), mirroring the rows/cols pattern.
+  readonly merges?: readonly Merge[];
+  readonly deletedMerges?: readonly PositionId[];
+}
+
+// A merged-cell span: `id` names the merge itself (so it can be tombstoned independently of
+// its cells); `anchorRow`/`anchorCol` identify the top-left cell that renders the merged
+// content; `rows`/`cols` are the full set of row/col ids the span covers.
+export interface Merge {
+  readonly id: PositionId;
+  readonly anchorRow: PositionId;
+  readonly anchorCol: PositionId;
+  readonly rows: readonly PositionId[];
+  readonly cols: readonly PositionId[];
 }
 
 // A fresh empty table island. Cells are keyed by cellKey(rowId, colId).
@@ -43,7 +59,9 @@ export const tableIsland = (
 
 export type TableChange =
   | { readonly kind: "addRow" | "addColumn"; readonly id: PositionId; readonly after: PositionId | "start" }
-  | { readonly kind: "removeRow" | "removeColumn"; readonly id: PositionId };
+  | { readonly kind: "removeRow" | "removeColumn"; readonly id: PositionId }
+  | { readonly kind: "mergeCells"; readonly id: PositionId; readonly anchorRow: PositionId; readonly anchorCol: PositionId; readonly rows: readonly PositionId[]; readonly cols: readonly PositionId[] }
+  | { readonly kind: "unmergeCells"; readonly id: PositionId };
 
 const hasId = (list: readonly PositionId[] | undefined, id: PositionId): boolean => (list ?? []).some((p) => pidEquals(p, id));
 // The dead-set carries NO order meaning, so keep it in canonical (sorted) order — otherwise two
@@ -72,7 +90,17 @@ export const applyTableChange = (island: IslandRun, c: TableChange): IslandRun =
   // remove = TOMBSTONE: retain the id in rowIds/colIds (so a concurrent insert-after-it still
   // finds its exact ordered slot), mark it dead. Idempotent + order-independent -> convergent.
   if (c.kind === "removeRow") return { ...island, props: { ...p, deletedRows: addDead(p.deletedRows, c.id) } };
-  return { ...island, props: { ...p, deletedCols: addDead(p.deletedCols, c.id) } };
+  if (c.kind === "removeColumn") return { ...island, props: { ...p, deletedCols: addDead(p.deletedCols, c.id) } };
+  // mergeCells = APPEND: merges have no order significance, and overlaps between concurrent
+  // merges resolve on READ (Task 2) rather than at write time -- so two concurrent merges
+  // (different ids) both survive in props.merges, order-agnostic.
+  if (c.kind === "mergeCells") {
+    const merge: Merge = { id: c.id, anchorRow: c.anchorRow, anchorCol: c.anchorCol, rows: c.rows, cols: c.cols };
+    return { ...island, props: { ...p, merges: [...(p.merges ?? []), merge] } };
+  }
+  // unmergeCells = TOMBSTONE (never prune): reuses the existing addDead, so the merge stays in
+  // `merges` and an unmerge restores hidden content for free (undo-friendly, like row/col removal).
+  return { ...island, props: { ...p, deletedMerges: addDead(p.deletedMerges, c.id) } };
 };
 
 const change = (islandId: PositionId, c: TableChange, path?: Path): IslandChange =>
@@ -83,6 +111,8 @@ export const addRow = (islandId: PositionId, id: PositionId, after: PositionId |
 export const addColumn = (islandId: PositionId, id: PositionId, after: PositionId | "start", path?: Path): IslandChange => change(islandId, { kind: "addColumn", id, after }, path); // touches colIds
 export const removeRow = (islandId: PositionId, id: PositionId, path?: Path): IslandChange => change(islandId, { kind: "removeRow", id }, path); // touches deletedRows
 export const removeColumn = (islandId: PositionId, id: PositionId, path?: Path): IslandChange => change(islandId, { kind: "removeColumn", id }, path); // touches deletedCols
+export const mergeCells = (islandId: PositionId, id: PositionId, anchorRow: PositionId, anchorCol: PositionId, rows: readonly PositionId[], cols: readonly PositionId[], path?: Path): IslandChange => change(islandId, { kind: "mergeCells", id, anchorRow, anchorCol, rows, cols }, path); // touches merges
+export const unmergeCells = (islandId: PositionId, id: PositionId, path?: Path): IslandChange => change(islandId, { kind: "unmergeCells", id }, path); // touches deletedMerges
 
 // --- The table's slot/liveness helpers (moved here from core `model/islands.ts` in Task 3,
 // so MODEL names no table concept). `pk` is the `agent:counter` id format; `cellKey`
@@ -208,7 +238,7 @@ const enumerateTableHosts = (islandEl: HTMLElement, islandId: PositionId): { hos
 export const registerTableIsland = (): void => {
   defineIslandModel("table", {
     applyChange: (island, c) => applyTableChange(island as IslandRun, c as TableChange),
-    fieldTouches: { addRow: ["rowIds"], addColumn: ["colIds"], removeRow: ["deletedRows"], removeColumn: ["deletedCols"] },
+    fieldTouches: { addRow: ["rowIds"], addColumn: ["colIds"], removeRow: ["deletedRows"], removeColumn: ["deletedCols"], mergeCells: ["merges"], unmergeCells: ["deletedMerges"] },
   });
   defineIslandProjection("table", {
     project: (island, projectSlot) => projectTable(island, projectSlot),
