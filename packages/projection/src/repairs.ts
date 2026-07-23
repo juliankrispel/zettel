@@ -1,4 +1,4 @@
-import { indent, tx, pid, type Doc, type IslandRun, type Op, type Path, type PositionId, type Transaction } from "@zettel/model";
+import { indent, tx, pid, offsetOf, type Doc, type IslandRun, type Op, type Path, type PositionId, type Transaction } from "@zettel/model";
 import { resolveParent, type RawBlock } from "./corrections.js";
 import { segment } from "./segment.js";
 import { getIslandProjection } from "./island-registry.js";
@@ -32,9 +32,22 @@ const islandRepairs = (doc: Doc): Repair[] => {
   const out: Repair[] = [];
   for (const r of doc.store.runs()) {
     if (r.deleted || r.kind !== "island") continue;
-    for (const { slotId, slotDoc } of liveSlots(r)) {
+    const slots = liveSlots(r);
+    for (const { slotId, slotDoc } of slots) {
       const path: Path = [{ islandId: r.id, slotId }];
       for (const rep of corrections(slotDoc)) out.push({ ...rep, tx: prefixPath(rep.tx, path) });
+    }
+    // The island's OWN structural repairs (e.g. merged-cell containment, once spans land):
+    // the facet sees the whole IslandRun (not one slot at a time) and returns Repairs
+    // addressed by `markerId`, same as every other Repair in this module. Locate which
+    // live slot that marker actually lives in — offsetOf is null for a foreign id — and
+    // path-prefix into THAT slot, mirroring the per-slot loop above (same [{islandId,
+    // slotId}] shape); the difference is the slot is resolved by content, since this call
+    // isn't itself per-slot the way the recursion above is.
+    for (const rep of getIslandProjection(r.islandType)?.corrections(r) ?? []) {
+      const home = slots.find(({ slotDoc: sd }) => offsetOf(sd, rep.markerId) !== null);
+      if (home === undefined) continue; // facet referenced a marker outside any live slot: drop defensively
+      out.push({ ...rep, tx: prefixPath(rep.tx, [{ islandId: r.id, slotId: home.slotId }]) });
     }
   }
   return out;

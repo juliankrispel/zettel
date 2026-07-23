@@ -1,8 +1,9 @@
 import { expect, test } from "vitest";
-import { pid, marker, text, doc, apply } from "@zettel/model";
+import { pid, marker, text, doc, apply, island, tx, indent } from "@zettel/model";
 import { tableIsland, cellKey } from "@zettel/test-islands";
-import { corrections } from "./repairs.js";
+import { corrections, type Repair } from "./repairs.js";
 import { project } from "./project.js";
+import { defineIslandProjection } from "./island-registry.js";
 
 test("corrections reports a repair for an orphaned parent", () => {
   const d = doc(marker(pid("a", 0), "list-item", {}, pid("z", 9)), text(pid("a", 1), "x"));
@@ -80,4 +81,48 @@ test("corrections recurses into island slot docs", () => {
   // (ADR 005): the in-slot invalid-nesting is gone after the repair is applied.
   const repaired = apply(d, inSlot!.tx);
   expect(corrections(repaired).some((r) => r.reason === "invalid-nesting")).toBe(false);
+});
+
+// Island-registry carried debt: repairs.ts's island recursion only ever consulted a
+// registered type's `liveSlots` for the per-slot recursion; the projection facet's own
+// `corrections(island)` — the island's OWN structural repairs (e.g. merged-cell
+// containment, once spans land) — was registered but never called. Table/figure both
+// return `corrections: () => []` today, so this was silent dead wiring. A stub island
+// type proves the facet call is LIVE (the repair surfaces) and PATH-CORRECT (prefixed
+// into the slot the marker lives in) — real docs are unaffected either way.
+test("repairs.ts wires an island's own corrections facet, path-prefixed into the slot its marker lives in", () => {
+  const SLOT = "body";
+  const markerId = pid("stub", 0);
+
+  defineIslandProjection("stubcorr", {
+    project: (isl, projectSlot) => ({
+      kind: "island", id: isl.id, islandType: isl.islandType, props: isl.props,
+      slots: { [SLOT]: projectSlot(isl.slots[SLOT] ?? doc()) },
+    }),
+    liveSlots: (isl) => [{ slotId: SLOT, slotDoc: isl.slots[SLOT] ?? doc() }],
+    // A stub structural repair "authored inside the island": indents `markerId` under
+    // "root" — a real, marker-addressed change targeting a position INSIDE the island's
+    // own slot doc, exactly like the per-block repairs this module already builds.
+    // Surfacing it proves the wiring is live; its path proves the wiring is correct.
+    corrections: (isl) => {
+      const slotDoc = isl.slots[SLOT];
+      if (slotDoc === undefined) return [];
+      return [{
+        reason: "stub-own-correction",
+        markerId,
+        tx: tx({ origin: "$repair", agent: "$repair" }, indent(slotDoc, markerId, "root", pid("$repair", 0))),
+      }];
+    },
+  });
+
+  const islandId = pid("i", 0);
+  const slotDoc = doc(marker(markerId, "paragraph"), text(pid("stub", 1), "x"));
+  const d = doc(island(islandId, "stubcorr", {}, { [SLOT]: slotDoc }));
+
+  const reps = corrections(d);
+  const own = reps.find((r) => r.reason === "stub-own-correction");
+  expect(own).toBeDefined(); // LIVE: the facet's own corrections() was actually called
+  // PATH-CORRECT: the repair's op was authored with no path (relative to the slot doc);
+  // repairs.ts must prefix it with exactly the island's own address before it's usable.
+  expect(own!.tx.ops[0]!.path).toEqual([{ islandId, slotId: SLOT }]);
 });
