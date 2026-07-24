@@ -1,5 +1,6 @@
 import { renderInline, jsonToBlocks, type LiveBlock } from "./record.ts";
 import { encodeText } from "./html.ts";
+import { serializePositionId } from "@zettel/model";
 import { C_OPEN, C_CLOSE, D_OPEN, D_CLOSE } from "./extract.ts";
 
 // The homepage projection: renderHomepage(record, chrome, opts) -> the full page. The chrome
@@ -7,16 +8,24 @@ import { C_OPEN, C_CLOSE, D_OPEN, D_CLOSE } from "./extract.ts";
 // section numbers + contents block, computed from the h2 blocks in document order — so the
 // numbering never has to be stored, and can never fall out of sync).
 
-export interface RenderOpts { readonly showDeleted?: boolean }
+export interface RenderOpts {
+  readonly showDeleted?: boolean;
+  // Addressability (the collaboration surface): wrap each content-hole's content in a
+  // <span data-pos="<block handle>"> so the browser can map a DOM range back to record
+  // offsets. OFF by default — the publish/node path is byte-identical to today's.
+  readonly addressable?: boolean;
+}
 
 const reC = new RegExp(`${C_OPEN}(\\d+)${C_CLOSE}`, "g");
 const reD = new RegExp(`${D_OPEN}([^${D_CLOSE}]*)${D_CLOSE}`, "g");
 
 // A deleted block is rendered struck through, carrying its deleter's agent — the launch
-// toggle's plumbing, not its polish.
+// toggle's plumbing, not its polish. When `addressable`, the content is wrapped in a
+// data-pos span carrying the block's ADR-014 handle (its marker id).
 const renderBlock = (b: LiveBlock, opts: RenderOpts): string => {
-  const inner = renderInline(b.inline);
-  if (b.deleted && opts.showDeleted) return `<del data-deleted-by="${encodeText(b.deleter ?? "unknown")}">${inner}</del>`;
+  let inner = renderInline(b.inline);
+  if (b.deleted && opts.showDeleted) inner = `<del data-deleted-by="${encodeText(b.deleter ?? "unknown")}">${inner}</del>`;
+  if (opts.addressable) inner = `<span data-pos="${serializePositionId(b.marker)}">${inner}</span>`;
   return inner;
 };
 

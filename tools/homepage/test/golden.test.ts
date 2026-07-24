@@ -17,12 +17,28 @@ test("GOLDEN GATE: renderHomepage(extract(index.html)) === index.html (normalize
   const out = renderHomepage(record, chrome);
   const a = normalizeHtml(out), b = normalizeHtml(html);
   if (a !== b) {
-    // find first divergence for a legible failure
     let i = 0;
     while (i < a.length && a[i] === b[i]) i++;
     assert.fail(`diverges at ${i}:\n  RENDER …${JSON.stringify(a.slice(Math.max(0, i - 70), i + 70))}\n  INDEX  …${JSON.stringify(b.slice(Math.max(0, i - 70), i + 70))}`);
   }
   assert.equal(a, b);
+});
+
+test("addressable:false is byte-identical to the default (publish path untouched)", () => {
+  const { record, chrome } = extract(html);
+  const dflt = renderHomepage(record, chrome);
+  assert.equal(renderHomepage(record, chrome, { addressable: false }), dflt);
+  assert.equal(normalizeHtml(dflt), normalizeHtml(html), "default output still matches the page");
+  assert.ok(!dflt.includes("data-pos="), "no addressability attributes leak into the default/publish output");
+});
+
+test("addressable:true wraps every content block in a data-pos span carrying its handle", () => {
+  const { record, chrome } = extract(html);
+  const addr = renderHomepage(record, chrome, { addressable: true });
+  const addressable = jsonToBlocks(record).filter((b) => typeof b.attrs["holeKey"] === "number" || b.role === "board-card");
+  assert.equal((addr.match(/data-pos="/g) ?? []).length, addressable.length, "one data-pos per content block (holes + board cards)");
+  const handles = [...addr.matchAll(/data-pos="([^"]*)"/g)].map((m) => m[1]!);
+  assert.ok(handles.every((h) => /^[0-9]/.test(h)), "every data-pos is a serialized position id (ADR 014)");
 });
 
 test("sub-gate: the record carries the prose as real blocks + marks", () => {
@@ -42,10 +58,8 @@ test("sub-gate: 23 gloss marks survive into the record", () => {
 test("sub-gate: section numbers + contents are DERIVED and match the page exactly", () => {
   const { record, chrome } = extract(html);
   const out = renderHomepage(record, chrome);
-  // the derived contents block, verbatim, appears in the output
   const contents = /<div class="list">([\s\S]*?)<\/div>/.exec(out)![1]!;
   const original = /<div class="list">([\s\S]*?)<\/div>/.exec(html)![1]!;
   assert.equal(normalizeHtml(contents), normalizeHtml(original), "derived contents reproduces the original");
-  // and the section headings carry derived numbers 0..11
   for (let n = 0; n <= 11; n++) assert.ok(out.includes(`<span class="hno">${n}.</span>`), `heading ${n}. present`);
 });
