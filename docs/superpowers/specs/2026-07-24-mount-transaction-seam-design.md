@@ -1,0 +1,96 @@
+# The mount transaction seam — dispatch / onCommit / applyExternal
+
+- **Status:** Approved for planning (Julian), 2026-07-24. Branch `mount-transaction-seam` (worktree off
+  `main`). View-layer + editor slice; the collab prototype's `client-core` is the reference consumer.
+- **Relates to:** `packages/view-dom/src/mount.ts` (`MountHandle`, the commit→history→render loop),
+  `packages/editor/src/editor.ts` (`createEditor`/`Editor`), `tools/collab-proto/src/client-core.ts` +
+  `web/main.ts` (the prototype that today re-implements the loop because the seam is missing),
+  `tools/collab-proto/src/txn-io.ts` (tv:0 wire format — stays the client's concern); ADR 012
+  (undo/delivery-order — local-agent-only History, extended here); the **new
+  [ADR 017](../../decisions/017-mount-transaction-seam.md)**. Built on the island-op undo-barrier lift
+  (structural `dispatch` is now undoable).
+
+## Purpose
+
+Give the editor a **transaction I/O surface** so a collaboration client drives it instead of
+re-implementing the doc/commit loop beside it. Both `client-core.ts:10` and `web/main.ts:8` say it
+outright — *"mount exposes no transaction observation or external application, so [the client] owns the
+doc + transaction loop itself."* That duplication is the seam's absence. Three capabilities close it:
+commands **in** (`dispatch`), transactions **out** (`onCommit`), transactions **in** (`applyExternal`).
+This is the deferred third of order 1 (the structural-commands seam) unified with the two collaboration
+requirements the prototype's rung-2 finding named — designed **once**, with all three consumers.
+
+## Scope
+
+**In (`@zettel/view-dom` — `MountHandle` owns the loop these integrate with; `@zettel/editor` re-exposes):**
+- **`dispatch(op | readonly Op[])`** — commit ops through the editor's commit → history → render →
+  selection loop (the same path typing uses). Undoable (structural island ops now that the barrier is
+  lifted). Retires the spans-demo remount hack; a selection policy places the caret sensibly after a
+  structural op.
+- **`onCommit(listener: (txn: Transaction, meta: { origin: "edit" | "dispatch" | "undo" | "redo" }) =>
+  void): () => void`** — fires per **local** commit with the committed transaction + its origin. The
+  client broadcasts + persists these; `origin` lets it not re-broadcast. (Distinct from today's
+  `subscribe()`, a bare change-ping with no txn.) `applyExternal` does **not** fire `onCommit` (no echo).
+- **`applyExternal(txn: Transaction): void`** — integrate a peer's transaction: apply the ops, re-render,
+  **map the local selection through the ops** (a remote edit must not clobber the caret), advance the id
+  clock (§Pin 1), and add **no History entry** (per-user undo, §Policy).
+- `createEditor`/`Editor` threads all three through its API; the prototype's `client-core` drives the
+  `Editor`.
+
+**In (`tools/collab-proto`):** `client-core` **drops its own doc/commit loop** and drives the seam
+(`dispatch` for edits/comments, `onCommit` → `txn-io` → wire, `applyExternal` ← wire). Its existing gates
+pass **through the real seam** — the acceptance test.
+
+**In (`docs/decisions/017`):** the new ADR.
+
+**Out (deferred, with cause):** the network transport, presence, and persistence policy (the prototype's
+`doc-dir`/wire remain prototype-grade); `txn-io`'s format evolution (tv:0 stays as-is — the seam deals in
+`Transaction` objects, not bytes).
+
+## Policy — external transactions bypass History, never the clock
+
+**External txns add no local History entry.** This is not a new decision: **local-agent-only History has
+stood since the undo slice** (History is a caller-threaded value owning *this agent's* entries; the
+delivery-order reconciliation — rebase undo entries over *own subsequent local* txns only — already
+encodes it). `Ctrl+Z` undoes the local user's own edits, never a collaborator's. The real motivation
+behind "shared undo" (reverting a collaborator's work) is already served by the model's **selective
+invert-by-agent as a query feature** — which never pollutes History. (ADR 017 states this to bury the
+shared-History option's ghost.)
+
+### Pin 1 — bypass History, never bypass the clock
+`applyExternal` MUST advance the session's id clock past **every** op it integrates (bump the shared
+allocator's high-water per agent from the integrated txn's op ids). A later local undo emits counter-ops
+that must **dominate all ops they neutralize — including remote ops that arrived since the entry was
+pushed**. This is the one place "bypass" could silently mean "forget": an external txn that skips History
+but also skips clock-advance would let a later undo emit non-dominating ids and lose LWW. History already
+threads a same-agent high-seeded allocator; `applyExternal` keeps it seeded past remote arrivals.
+
+## Gates
+- **Pin 1 (clock):** a local edit, then a remote `applyExternal`, then a local **undo** — the undo's
+  counter-ops **dominate** the remote op they overlap (LWW winner is the undo). Asserted at the id level.
+- **Pin 2 (interleaving fuzz):** `local edit → remote applyExternal → local undo → both replicas
+  converge`; and the redo cycle (`undo → remote applyExternal → redo`). **Includes the
+  coincident-insert-anchor family** (the Bucket-2 divergence class from the delivery-order experiment) —
+  where "a remote edit doesn't invalidate local inverses" is earned or lost.
+- **Pin 3 (undo-over-remote-marks, named test):** a local mark edit, an **overlapping** remote mark edit
+  arriving between, then a local undo — the base-diff inverter restores the local entry's base over the
+  overlap, and the remote mark's survival is decided by LWW as usual. A named test documents the outcome
+  so the first support question ("I hit undo and their highlight vanished/survived") has an answer.
+- **`onCommit` origin fidelity:** fires for `edit`/`dispatch`/`undo`/`redo` with the exact committed txn;
+  does NOT fire for `applyExternal`.
+- **`dispatch` selection + undo:** a structural op via `dispatch` renders, places the caret sensibly, and
+  is a single undo unit; the spans demo drives merge/unmerge via `dispatch` (no remount) and undoes them.
+- **Acceptance — client-core on the real seam:** `tools/collab-proto`'s gates pass with `client-core`
+  driving `dispatch`/`onCommit`/`applyExternal` instead of its own loop; its own doc/commit loop is
+  deleted.
+- **Full view-dom + editor + collab-proto suites + `tsc -b` green.**
+
+## Success criteria / verdict
+`MountHandle` (re-exposed on `Editor`) offers `dispatch` (commands in, undoable, retiring the remount
+hack), `onCommit` (local transactions out, origin-tagged, no external echo), and `applyExternal`
+(transactions in, selection-preserving, **History-bypassing but clock-advancing**). The collab prototype's
+`client-core` drops its parallel loop and drives the real seam with its gates green — the acceptance test.
+The interleaving fuzz (incl. the coincident-anchor class) and the named undo-over-remote-marks test prove
+per-user undo stays convergent across remote edits. ADR 017 records the three-capability contract, the
+bypass-History-not-clock rule, and the collab-undo policy (shared-undo served by selective
+invert-by-agent, not History). Deferred: network transport, presence, persistence policy.
