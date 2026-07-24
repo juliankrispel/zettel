@@ -11,6 +11,10 @@ import { extractInline, renderInline, type Mark, type Inline } from "./inline.ts
 
 export const AGENT = "import/html";
 
+// The inline mark vocabulary the renderer knows; any other mark on the doc (a comment anchor,
+// say) is anchoring machinery, not homepage content, and is skipped when reading blocks back.
+const INLINE_TYPES = new Set<string>(["gloss", "xrefgloss", "xref", "cite", "booklink", "link", "emkind", "em", "fnref"]);
+
 export interface Block {
   readonly role: string; // markerType: h1 | subtitle | dateline | abstract | para | quiet | h2 | listingcap | tablecap | footnote | ref | footer | board-h3 | board-p
   readonly attrs: Readonly<Record<string, unknown>>; // e.g. h2: { kind, sectionId, shortTitle }; ref: { refId }
@@ -71,6 +75,7 @@ export const jsonToBlocks = (json: string, showDead = false): LiveBlock[] => {
   const marksInRange = (from: number, to: number): Mark[] => {
     const res: Mark[] = [];
     for (const op of doc.markOps) {
+      if (!INLINE_TYPES.has(op.type)) continue; // ignore non-homepage marks (e.g. a comment anchor)
       const s = resolveLive(runStart, op.start), e = resolveLive(runStart, op.end);
       if (s >= from && e <= to && e > s) res.push(op.value === undefined
         ? { type: op.type as Mark["type"], from: s - from, to: e - from }
@@ -85,10 +90,15 @@ export const jsonToBlocks = (json: string, showDead = false): LiveBlock[] => {
     if (r.kind !== "marker") continue;
     if (r.deleted && !showDead) continue;
     const start = runStart[i]!.start;
-    // gather ALL consecutive text runs after the marker (the store splits long runs at
-    // LEAF_TARGET, so a block's text can be several runs) up to the next marker/island
+    // gather consecutive text runs after the marker (the store splits long runs at
+    // LEAF_TARGET, so a block's text can be several runs) up to the next marker/island;
+    // skip tombstoned text unless we're showing deleted content.
     let text = "";
-    for (let j = i + 1; j < runs.length && runs[j]!.kind === "text"; j++) text += (runs[j] as { text: string }).text;
+    for (let j = i + 1; j < runs.length && runs[j]!.kind === "text"; j++) {
+      const tr = runs[j] as { text: string; deleted?: boolean };
+      if (tr.deleted && !showDead) continue;
+      text += tr.text;
+    }
     const inline: Inline = { text, marks: text ? marksInRange(start + 1, start + 1 + text.length) : [] };
     out.push({
       role: r.markerType, attrs: r.attrs, inline,
