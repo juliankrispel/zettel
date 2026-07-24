@@ -313,6 +313,20 @@ const buildCard = (t: Thread): HTMLElement => {
     card.appendChild(d);
   }
 
+  // Reaction chips (read-only in this slice; the interactive picker lands with the panel).
+  if (t.reactions.length > 0) {
+    const chips = document.createElement("div");
+    chips.className = "chips";
+    for (const r of t.reactions) {
+      const chip = document.createElement("span");
+      chip.className = "chip";
+      chip.title = r.agents.join(", ");
+      chip.textContent = `${r.emoji} ${r.count}`;
+      chips.appendChild(chip);
+    }
+    card.appendChild(chips);
+  }
+
   // Transactions OUT for both: `editor.dispatch` commits (origin "dispatch"), which fires
   // `onCommit` -> `broadcastLocal` -> POST, same as any local edit — no manual post() call
   // needed here. `editor.subscribe` (wired in `load`) re-renders after the commit's syncDom,
