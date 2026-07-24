@@ -1,17 +1,44 @@
 import { registerCommentIsland } from "@zettel/island-comment";
-import type { Doc } from "@zettel/model";
-import { Client } from "../src/client-core.ts";
-import type { TxnFile } from "../src/doc-dir.ts";
-import type { Thread } from "../src/comments.ts";
+import { createEditor, type Editor } from "@zettel/editor";
+import type { Allocator, Op, PositionId, Run, Transaction } from "@zettel/model";
+import { loadDoc, highestCounter, type TxnFile } from "../src/doc-dir.ts";
+import { txnToJson, txnFromJson, envelopeOf, txnOf, rangeToken, type TxnEnvelope } from "../src/txn-io.ts";
+import { buildReply, buildResolve, readThreads, type Thread } from "../src/comments.ts";
 import { layoutRail, type Card } from "../src/layout.ts";
 
-// The browser client — rung 2 of the fallback ladder. @zettel/editor's mount exposes no
-// transaction observation or external application, so this page owns the doc + transaction
-// pipeline via the headless `Client` (client-core.ts) and renders the projection itself.
-// Prose editing is deliberately minimal (insertText + backspace); the collaboration and
-// comment mechanics are the point. Reply editing over the thread's body slot is a plain
-// input emitting a path op — the later upgrade is a nested editable binding (table-cell
-// machinery), out of scope here.
+// The browser client — rung 2 of the fallback ladder. ADR 017 (the mount transaction
+// seam) gave @zettel/editor's mount a real transaction I/O surface, so this page now
+// MOUNTS THE REAL EDITOR (@zettel/editor's createEditor) instead of owning a parallel
+// doc/commit loop over a headless `Client`: local prose edits are native contenteditable
+// input handled by mount itself (the same "edit"-origin commit path typing always used);
+// `editor.onCommit` is this page's ONLY broadcast trigger (serialize via txn-io, POST to
+// the butler); `editor.applyExternal` is this page's ONLY remote-integration path
+// (replacing the old `Client.integrate` + full doc rebuild). No more page-owned doc, no
+// more page-owned beforeinput/caret-mapping plumbing (pointToOffset/setCaret/walk) — mount
+// already does all of that, better, as part of driving the real seam.
+//
+// Comment REPLY and RESOLVE now go through the seam too: `buildReply`/`buildResolve`
+// (src/comments.ts) mint fresh PositionIds via a small per-call `Allocator` this page
+// builds from the CURRENT doc's own highest-used counter under this agent
+// (`highestCounter`, doc-dir.ts — the exact same safe-seeding pattern `client-core.ts`'s
+// own `counting` allocator uses), then `editor.dispatch(txn.ops)` commits them. This is now
+// id-safe: `dispatch` (packages/view-dom/src/txn-loop.ts's `commit`) observes every id it
+// commits into mount's OWN allocator — symmetric with `applyExternal`'s Pin 1 clock-advance
+// — so a page-minted reply/resolve id can never collide with mount's next native-edit id
+// (see mount.dispatch.test.ts's "Pin 1 symmetry" test, and this fix's own commit).
+//
+// GAP (found driving the seam — not patched around): comment CREATION stays disabled.
+// `buildComment` (src/comments.ts) needs the CURRENT SELECTION's [from, to) as MODEL
+// offsets, and there is no production path from a live DOM Selection to a model offset on
+// `Editor`'s public surface — that mapping (domPointToOffset/resolveRange) is entirely
+// internal to `@zettel/view-dom`'s mount.ts. The one accessor that does this,
+// `MountHandle.debugResolveDomPoint`, is explicitly TEST/DEBUG ONLY (mount.ts's own doc
+// comment: "not part of the editing API surface") and isn't even re-exposed on `Editor`
+// (createEditor keeps its `MountHandle` private) — unreachable from this page, by design.
+// Reimplementing DOM→offset mapping here would resurrect exactly the page-owned plumbing
+// this rewrite deleted. Closing this needs a real (non-debug) "current selection as model
+// offsets" seam on `Editor` — out of scope for this slice. Comment threads still render
+// (rail + appendix via `readThreads`); reply/resolve now work end-to-end.
 
 registerCommentIsland();
 
@@ -23,8 +50,14 @@ const GAP = 12;
 const $ = (id: string) => document.getElementById(id)!;
 $("agent").textContent = AGENT;
 
-let client: Client | null = null;
+let editor: Editor | null = null;
 let activeHandle: string | null = null;
+
+// tv:0 wire bookkeeping (txn-io.ts stays this client's own concern, per ADR 017's scope):
+// which txn filenames this session has already sent-or-seen, and the Lamport clock every
+// locally-produced envelope stamps strictly above.
+let seen = new Set<string>();
+let clock = 0;
 
 // ---- butler transport ------------------------------------------------------
 
@@ -36,21 +69,104 @@ const post = async (file: TxnFile): Promise<void> => {
 const asFiles = (txns: { name: string; content: unknown }[]): TxnFile[] =>
   txns.map((t) => ({ name: t.name, json: JSON.stringify(t.content) }));
 
+// Mirrors doc-dir.ts's own (unexported) canonical replay order. `applyExternal`'s causal
+// ordering is the CALLER's contract (ADR 017: "the seam applies what it is given in the
+// order given; tv:0's Lamport `seq` ordering lives in `txn-io`, not here") — so a batch of
+// newly-fetched remote txns must be sorted this way before this page hands them to
+// `editor.applyExternal`.
+const fromCounter = (range: string): number => Number(range.split("-")[0]);
+const orderKey = (a: { env: TxnEnvelope; name: string }, b: { env: TxnEnvelope; name: string }): number =>
+  a.env.seq !== b.env.seq ? a.env.seq - b.env.seq
+    : a.env.agent < b.env.agent ? -1 : a.env.agent > b.env.agent ? 1
+      : fromCounter(a.env.range) - fromCounter(b.env.range);
+
+// The freshly-minted PositionIds a splice/mark/island op introduces (excludes `deleteIds`/
+// `reviveIds` — those REFERENCE existing positions, not ones this commit minted). Used only
+// to compute the counter RANGE a local commit consumed for the butler filename/envelope.
+const idsInRun = (r: Run): PositionId[] =>
+  r.kind === "text"
+    ? Array.from({ length: r.text.length }, (_, i) => ({ agent: r.startId.agent, counter: r.startId.counter + i }))
+    : [r.id];
+const mintedIds = (op: Op): PositionId[] => {
+  if (op.op === "splice") {
+    const ids: PositionId[] = op.livenessId ? [op.livenessId] : [];
+    if (op.insert) for (const r of op.insert.content) ids.push(...idsInRun(r));
+    return ids;
+  }
+  if (op.op === "mark") return [op.markOp.id];
+  if (op.op === "island") {
+    // This page only ever dispatches ONE island-change family — the comment thread's
+    // `setResolved` (comments.ts's `buildResolve`) — whose change payload always carries the
+    // freshly-minted writing-op id as `.id` (index.ts's LWW register key). A narrow shape
+    // read, deliberately scoped to that one family: txn-loop.ts's own `idsInOp` needs a
+    // general island-facet `idsInChange` lookup (any island type, any change shape); this
+    // page doesn't, since it never dispatches a table op or any other island family.
+    const id = (op.change as { id?: PositionId }).id;
+    return id ? [id] : [];
+  }
+  return [];
+};
+const usedRange = (ops: readonly Op[], agent: string): { from: number; to: number } | null => {
+  let from = Infinity, to = -Infinity;
+  for (const op of ops) for (const id of mintedIds(op)) {
+    if (id.agent !== agent) continue;
+    from = Math.min(from, id.counter);
+    to = Math.max(to, id.counter);
+  }
+  return Number.isFinite(from) ? { from, to } : null;
+};
+
+// `editor.onCommit`'s ONLY listener (ADR 017 Task 2): every LOCAL commit — edit/undo/redo
+// (native prose editing) and dispatch (reply/resolve, see the header comment) alike — is
+// broadcast unconditionally. `applyExternal` deliberately does NOT fire `onCommit` (no
+// echo), so there is no same-origin filtering to do here — unlike the old
+// `Client.integrate`'s name-based dedupe, which this page still needs on the RECEIVE side
+// (see `refresh` below).
+const broadcastLocal = async (txn: Transaction): Promise<void> => {
+  const range = usedRange(txn.ops, AGENT);
+  if (!range) { console.warn("collab-proto: local commit minted no ids under this agent, not broadcasting", txn); return; }
+  const rangeTok = rangeToken(range.from, range.to);
+  const name = `${AGENT}.${rangeTok}.json`;
+  const seq = ++clock;
+  const json = txnToJson(envelopeOf(txn, rangeTok, { seq, time: Date.now() }));
+  seen.add(name); // so a later `refresh()` echo of our own txn (butler broadcasts everything) is skipped
+  await post({ name, json });
+};
+
+// Cold load constructs the doc BEFORE mounting (ADR 017: "the prototype's current
+// pattern"); `applyExternal` (below) is for the live/catch-up delta path only.
 const load = async (): Promise<void> => {
   const res = await fetch(`${BUTLER}/doc`);
   if (!res.ok) { setStatus(`no doc (${res.status})`, false); return; }
   const body = (await res.json()) as { base: unknown; txns: { name: string; content: unknown }[] };
-  client = new Client(AGENT, JSON.stringify(body.base), asFiles(body.txns));
+  const files = asFiles(body.txns);
+  seen = new Set(files.map((f) => f.name));
+  clock = files.reduce((m, f) => Math.max(m, txnFromJson(f.json).seq), 0);
+  const seedDoc = loadDoc(JSON.stringify(body.base), files);
+
+  editor = createEditor({ agent: AGENT, doc: seedDoc });
+  editor.mount($("doc"));
+  editor.onCommit((txn) => { void broadcastLocal(txn); }); // transactions OUT
+  editor.subscribe(() => render()); // doc-change ping (fires for both local commits and applyExternal)
+
   render();
   setStatus("live", true);
 };
 
+// Transactions IN (ADR 017 Task 4): fetch whatever's new, sort into the canonical replay
+// order, and integrate the WHOLE batch through `applyExternal` in one call (one re-render —
+// amendment 2), instead of the old `Client.integrate` + full doc rebuild via `loadDoc`.
 const refresh = async (): Promise<void> => {
-  if (!client) return;
+  if (!editor) return;
   const res = await fetch(`${BUTLER}/txns`);
   if (!res.ok) return;
   const body = (await res.json()) as { txns: { name: string; content: unknown }[] };
-  if (client.integrate(asFiles(body.txns))) render();
+  const fresh = asFiles(body.txns).filter((f) => !seen.has(f.name));
+  if (fresh.length === 0) return;
+  const loaded = fresh.map((f) => ({ env: txnFromJson(f.json), name: f.name }));
+  for (const l of loaded) { seen.add(l.name); clock = Math.max(clock, l.env.seq); }
+  loaded.sort(orderKey);
+  editor.applyExternal(loaded.map((l) => txnOf(l.env)));
 };
 
 const connect = (): void => {
@@ -66,83 +182,30 @@ const setStatus = (text: string, live: boolean): void => {
   el.className = live ? "live" : "";
 };
 
-// ---- doc walk --------------------------------------------------------------
-
-interface Block { key: string; type: string; contentStart: number; text: string; marginalia: boolean }
-
-const walk = (doc: Doc): Block[] => {
-  const blocks: Block[] = [];
-  let cur: Block | null = null;
-  let offset = 0;
-  let inMargin = false;
-  for (const r of doc.store.runs()) {
-    if (r.deleted) continue;
-    if (r.kind === "marker") {
-      if (cur) blocks.push(cur);
-      if (r.markerType === "marginalia") inMargin = true;
-      cur = { key: `${r.id.agent}:${r.id.counter}`, type: r.markerType, contentStart: offset + 1, text: "", marginalia: inMargin };
-      offset += 1;
-      continue;
-    }
-    if (r.kind === "text") { if (cur) cur.text += r.text; offset += r.text.length; continue; }
-    offset += 1; // island / inline-object
-  }
-  if (cur) blocks.push(cur);
-  return blocks;
+// A small, per-call `Allocator` for the two comment ops this page still MINTS ids for
+// (reply/resolve — see the header comment). Seeded fresh, every call, from the CURRENT
+// doc's own highest-used counter under this agent (`highestCounter`, doc-dir.ts), so it can
+// never mint an id that collides with anything ALREADY in the doc — the same safe-seeding
+// pattern `client-core.ts`'s own `counting` allocator uses. Built lazily (not held as
+// long-lived session state) so a reply/resolve fired after other edits (local or remote)
+// always seeds from the doc's LATEST state, never a stale snapshot.
+const freshAlloc = (): Allocator => {
+  let next = highestCounter(editor!.doc, AGENT) + 1;
+  return {
+    agent: AGENT,
+    alloc: (n) => Array.from({ length: n }, () => ({ agent: AGENT, counter: next++ })),
+    // Never called by buildReply/buildResolve today (neither integrates a peer's ids), but
+    // implemented for real (not a stub) to satisfy `Allocator`'s contract honestly — same
+    // semantics as `@zettel/model`'s own `createAllocator`.
+    observe: (id) => { if (id.agent === AGENT && id.counter >= next) next = id.counter + 1; },
+  };
 };
 
-// ---- rendering -------------------------------------------------------------
-
-const CLASS: Record<string, string> = {
-  heading: "z-heading1", paragraph: "z-paragraph", "list-item": "z-list-item",
-  code: "z-code", blockquote: "z-paragraph",
-};
-
-// Render a block's text into `el`, wrapping comment-marked sub-ranges (given as local
-// [from,to) offsets → handle) in <span class="comment">.
-const renderText = (el: HTMLElement, text: string, marks: { from: number; to: number; handle: string }[]): void => {
-  const sorted = [...marks].sort((a, b) => a.from - b.from);
-  let i = 0;
-  for (const m of sorted) {
-    const from = Math.max(0, m.from), to = Math.min(text.length, m.to);
-    if (to <= from) continue;
-    if (from > i) el.appendChild(document.createTextNode(text.slice(i, from)));
-    const span = document.createElement("span");
-    span.className = "comment" + (m.handle === activeHandle ? " active" : "");
-    span.dataset["handle"] = m.handle;
-    span.textContent = text.slice(from, to);
-    span.onclick = () => { activeHandle = m.handle; render(); };
-    el.appendChild(span);
-    i = to;
-  }
-  if (i < text.length) el.appendChild(document.createTextNode(text.slice(i)));
-  if (text.length === 0) el.appendChild(document.createTextNode(""));
-};
+// ---- rendering (comment rail + appendix only — mount owns the prose DOM) ---------------
 
 const render = (): void => {
-  if (!client) return;
-  const doc = client.doc;
-  const blocks = walk(doc);
-  const threads = client.threads();
-
-  const docEl = $("doc");
-  docEl.innerHTML = "";
-  docEl.setAttribute("contenteditable", "true");
-
-  // prose blocks (everything before the marginalia region)
-  for (const b of blocks) {
-    if (b.marginalia) continue;
-    const el = document.createElement("div");
-    el.className = CLASS[b.type] ?? "z-paragraph";
-    el.dataset["start"] = String(b.contentStart);
-    const local = threads
-      .filter((t) => t.anchor)
-      .map((t) => ({ from: t.anchor!.from - b.contentStart, to: t.anchor!.to - b.contentStart, handle: t.handle }))
-      .filter((m) => m.to > 0 && m.from < b.text.length);
-    renderText(el, b.text, local);
-    docEl.appendChild(el);
-  }
-
+  if (!editor) return;
+  const threads = readThreads(editor.doc);
   renderRail(threads);
   renderAppendix(threads);
 };
@@ -166,18 +229,19 @@ const renderRail = (threads: Thread[]): void => {
   const rail = $("rail");
   rail.innerHTML = "";
   const open = threads.filter((t) => !t.resolved);
-  const railTop = rail.getBoundingClientRect().top;
 
-  // anchorY from each thread's highlight span (fallback: stack from 0)
   const cards: Card[] = [];
   const built = new Map<string, HTMLElement>();
   for (const t of open) {
     const card = buildCard(t);
     rail.appendChild(card); // append to measure height
     built.set(t.handle, card);
-    const span = document.querySelector<HTMLElement>(`.comment[data-handle="${cssEscape(t.handle)}"]`);
-    const anchorY = span ? span.getBoundingClientRect().top - railTop : 0;
-    cards.push({ id: t.handle, anchorY: Math.max(0, anchorY), height: card.offsetHeight, active: t.handle === activeHandle });
+    // No in-text highlight span to anchor against: mount's native rendering has no
+    // per-offset decoration hook this page can drive from live thread-mark state
+    // (createEditor's `decorate()` is a per-blockType plain-text tokenizer, not an
+    // arbitrary-offset decorations callback — only core `mount()` exposes that, and
+    // createEditor doesn't re-expose it). Every card stacks from the rail top instead.
+    cards.push({ id: t.handle, anchorY: 0, height: card.offsetHeight, active: t.handle === activeHandle });
   }
   for (const p of layoutRail(cards, GAP)) {
     const el = built.get(p.id)!;
@@ -185,6 +249,8 @@ const renderRail = (threads: Thread[]): void => {
   }
 };
 
+// Reply + resolve go through the seam (see the header comment); CREATION stays disabled
+// (the GAP note there explains why) — there's no "start a new thread" affordance here.
 const buildCard = (t: Thread): HTMLElement => {
   const card = document.createElement("div");
   card.className = "card" + (t.handle === activeHandle ? " active" : "");
@@ -203,130 +269,42 @@ const buildCard = (t: Thread): HTMLElement => {
     d.appendChild(document.createTextNode(r.text));
     card.appendChild(d);
   }
+
+  // Transactions OUT for both: `editor.dispatch` commits (origin "dispatch"), which fires
+  // `onCommit` -> `broadcastLocal` -> POST, same as any local edit — no manual post() call
+  // needed here. `editor.subscribe` (wired in `load`) re-renders after the commit's syncDom,
+  // so no manual render() call is needed either.
   const input = document.createElement("input");
   input.placeholder = "Reply…";
-  input.onkeydown = async (e) => {
-    if (e.key === "Enter" && input.value.trim()) {
-      const file = client!.reply(t.handle, input.value.trim(), Date.now());
-      await post(file); render();
+  input.onkeydown = (e) => {
+    if (e.key === "Enter" && input.value.trim() && editor) {
+      const txn = buildReply(editor.doc, AGENT, freshAlloc(), t.handle, input.value.trim());
+      editor.dispatch(txn.ops);
+      input.value = "";
     }
   };
   card.appendChild(input);
 
   const row = document.createElement("div");
   row.className = "row";
-  const resolve = document.createElement("button");
-  resolve.textContent = "Resolve";
-  resolve.onclick = async (e) => { e.stopPropagation(); const f = client!.resolve(t.handle, Date.now()); await post(f); render(); };
-  row.appendChild(resolve);
+  const resolveBtn = document.createElement("button");
+  resolveBtn.textContent = "Resolve";
+  resolveBtn.onclick = (e) => {
+    e.stopPropagation(); // don't also trigger card.onclick's activeHandle toggle
+    if (!editor) return;
+    const txn = buildResolve(editor.doc, AGENT, freshAlloc(), t.handle);
+    editor.dispatch(txn.ops);
+  };
+  row.appendChild(resolveBtn);
   card.appendChild(row);
   return card;
-};
-
-// ---- editing (minimal: insertText + backspace) -----------------------------
-
-const blockOfNode = (node: Node): HTMLElement | null => {
-  let el: Node | null = node;
-  while (el && !(el instanceof HTMLElement && el.dataset["start"] !== undefined)) el = el.parentNode;
-  return el as HTMLElement | null;
-};
-
-// Map a DOM point (node, k) to a doc offset via the enclosing [data-start] block.
-const pointToOffset = (node: Node, k: number): number | null => {
-  const block = blockOfNode(node);
-  if (!block) return null;
-  const start = Number(block.dataset["start"]);
-  let acc = 0;
-  const wk = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-  for (let n = wk.nextNode(); n; n = wk.nextNode()) {
-    if (n === node) return start + acc + k;
-    acc += (n as Text).length;
-  }
-  return start + acc; // caret at block end
-};
-
-const caretOffset = (): number | null => {
-  const sel = window.getSelection();
-  if (!sel || sel.rangeCount === 0) return null;
-  const r = sel.getRangeAt(0);
-  return pointToOffset(r.startContainer, r.startOffset);
-};
-
-// Place the caret at a doc offset by finding the block whose range covers it.
-const setCaret = (offset: number): void => {
-  for (const block of $("doc").querySelectorAll<HTMLElement>("[data-start]")) {
-    const start = Number(block.dataset["start"]);
-    const len = block.textContent!.length;
-    if (offset < start || offset > start + len) continue;
-    let acc = 0;
-    const wk = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-    for (let n = wk.nextNode(); n; n = wk.nextNode()) {
-      const t = n as Text;
-      if (start + acc + t.length >= offset) {
-        const sel = window.getSelection()!;
-        const rng = document.createRange();
-        rng.setStart(t, offset - start - acc);
-        rng.collapse(true);
-        sel.removeAllRanges(); sel.addRange(rng);
-        return;
-      }
-      acc += t.length;
-    }
-    return;
-  }
-};
-
-$("doc").addEventListener("beforeinput", (ev) => {
-  const e = ev as InputEvent;
-  if (!client) return;
-  const off = caretOffset();
-  if (off === null) return;
-  if (e.inputType === "insertText" && e.data) {
-    e.preventDefault();
-    void post(client.insertText(off, e.data, Date.now())).then(() => { render(); setCaret(off + e.data!.length); });
-  } else if (e.inputType === "deleteContentBackward" && off > 0) {
-    e.preventDefault();
-    void post(client.deleteRange(off - 1, 1, Date.now())).then(() => { render(); setCaret(off - 1); });
-  } else {
-    e.preventDefault(); // other input kinds are out of scope for this prototype surface
-  }
-});
-
-// ---- commenting ------------------------------------------------------------
-
-const commentBtn = $("commentBtn") as HTMLButtonElement;
-document.addEventListener("selectionchange", () => {
-  const sel = window.getSelection();
-  if (!sel || sel.isCollapsed || sel.rangeCount === 0 || !client) { commentBtn.style.display = "none"; return; }
-  const r = sel.getRangeAt(0);
-  if (!$("doc").contains(r.commonAncestorContainer)) { commentBtn.style.display = "none"; return; }
-  const rect = r.getBoundingClientRect();
-  commentBtn.style.display = "block";
-  commentBtn.style.left = `${rect.left + window.scrollX}px`;
-  commentBtn.style.top = `${rect.bottom + window.scrollY + 4}px`;
-});
-
-commentBtn.onclick = async () => {
-  const sel = window.getSelection();
-  if (!sel || sel.rangeCount === 0 || !client) return;
-  const r = sel.getRangeAt(0);
-  const a = pointToOffset(r.startContainer, r.startOffset);
-  const b = pointToOffset(r.endContainer, r.endOffset);
-  if (a === null || b === null || a === b) return;
-  const [from, to] = a < b ? [a, b] : [b, a];
-  const { file, handle } = client.comment(from, to, Date.now());
-  activeHandle = handle;
-  commentBtn.style.display = "none";
-  await post(file);
-  render();
 };
 
 // ---- utils -----------------------------------------------------------------
 
 const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
-const cssEscape = (s: string) => s.replace(/["\\]/g, "\\$&");
 
 // ---- go --------------------------------------------------------------------
 
 void load().then(connect);
-window.addEventListener("resize", () => client && render());
+window.addEventListener("resize", () => editor && render());

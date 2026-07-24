@@ -7,6 +7,7 @@
 // demo's remount hack (packages/view-dom/demo/spans.ts) is retired in favor of.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, positionCount, spliceAt, docAtPath, type Doc } from "@zettel/model";
+import type { PositionId } from "@zettel/model";
 import { tableIsland, cellKey, mergeCells, unmergeCells, registerBuiltinIslandsForTest } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 
@@ -247,4 +248,54 @@ test("dispatch(unmergeCells(...)) after a live merge restores BOTH cells as edit
   expect(materialize(slotB)).toContain("BBZ");
   expect(tdB.textContent).toBe("BBZ");
   expect(handle.escapes()).toBe(0);
+});
+
+// --- Pin 1 symmetry (Task 7 acceptance -- the seam gap the acceptance surfaced):
+// `applyExternal` already advances the shared allocator's high-water past every id it
+// integrates (mount.applyExternal.test.ts's own "Pin 1" test); `dispatch` commits
+// CALLER-BUILT ops through the same commit -> history -> render -> selection loop, but
+// with ids the CALLER minted -- possibly under mount's OWN agent (another session of the
+// same user, or a caller that pre-allocated ids some other way). If dispatch never
+// observes those ids, a LATER native edit (typing, toggleMark, ...) mints its own id
+// straight off the allocator's untouched high-water, which can rank BELOW an id the
+// caller already committed under the same agent -- silently losing pidCompare dominance
+// (ADR 012 §(c)) for any future same-agent LWW comparison. This is the RED case: a
+// dispatched op whose id counter is far ABOVE the allocator's current high-water, then a
+// native edit right after -- the native edit's freshly-minted id must come out STRICTLY
+// GREATER than the dispatched id's counter.
+test("dispatch observes the ids in the ops it commits: a later native edit's id strictly dominates a same-agent dispatched id", () => {
+  handle = mount(root, oneBlockDoc("hello"), { agent: "user" }); // allocator starts at counter 1
+  const before = handle.getDoc();
+
+  // A caller-built splice under the SAME agent as mount ("user"), with a counter far
+  // ahead of the allocator's untouched high-water -- simulating another session of the
+  // same user, or a caller that minted this id some other way.
+  const dispatchedId: PositionId = pid("user", 500);
+  handle.dispatch(spliceAt(before, positionCount(before), 0, [text(dispatchedId, "X")]));
+  expect(materialize(handle.getDoc())).toBe(" helloX");
+
+  // A native edit right after, caret explicitly placed at the doc's new end (after the
+  // dispatched "X") so the appended text is unambiguous: insertText mints its own id
+  // straight off the allocator.
+  const p = root.querySelector("p")!;
+  selectIn(p, 6); // "helloX" is 6 chars -- caret after the dispatched "X"
+  handle.insertText("Y");
+  expect(materialize(handle.getDoc())).toBe(" helloXY");
+
+  const inserted = [...handle.getDoc().store.runs()].find(
+    (r) => r.kind === "text" && !r.deleted && r.text.includes("Y"),
+  ) as { kind: "text"; startId: PositionId; text: string } | undefined;
+  expect(inserted).toBeDefined();
+  // The run may have coalesced with the adjacent dispatched "X" run (contiguous same-kind
+  // insert) -- locate "Y"'s OWN id within the run rather than assuming it's the run's
+  // startId.
+  const yIndex = inserted!.text.indexOf("Y");
+  // The load-bearing assertion: the native edit's id must be under the SAME agent (both
+  // mount and the dispatched op used "user") and STRICTLY dominate (greater counter than)
+  // the dispatched id it followed -- not just "different". Absent the fix, the allocator's
+  // high-water was never advanced by dispatch, so this mints at counter 1 (or wherever the
+  // allocator's untouched sequence was), well UNDER 500 -- a collision at the pidCompare
+  // dominance level, exactly what Pin 1 (applyExternal's own guarantee) protects against.
+  expect(inserted!.startId.agent).toBe("user");
+  expect(inserted!.startId.counter + yIndex).toBeGreaterThan(dispatchedId.counter);
 });

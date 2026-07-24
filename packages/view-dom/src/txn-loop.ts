@@ -7,11 +7,12 @@
 // `txn-loop.purity.test.ts`'s grep gate, which enforces the arrow points one way).
 //
 // Owns: the authoritative `Doc`, the `History`, the session `Allocator`, `commit(txn,
-// origin)` (apply + history + the queued onCommit notify), whole-editor `undoRedo`, the
-// `onCommit` listener set + its drain, the re-entrancy queue (`runExclusive`), and
-// `applyExternal`'s semantics (apply every txn's ops in order onto the ONE doc, advance
-// the allocator's clock past every id the ops carry via `alloc.observe` -- Pin 1 -- and
-// add NO History entry).
+// origin)` (apply + clock-advance via `alloc.observe` -- Pin 1, symmetric with
+// `applyExternal` below, load-bearing for `dispatch`'s caller-built ops -- + history + the
+// queued onCommit notify), whole-editor `undoRedo`, the `onCommit` listener set + its
+// drain, the re-entrancy queue (`runExclusive`), and `applyExternal`'s semantics (apply
+// every txn's ops in order onto the ONE doc, advance the allocator's clock past every id
+// the ops carry via `alloc.observe` -- Pin 1 -- and add NO History entry).
 //
 // What does NOT live here, on purpose: rendering (syncDom/reconcile), the caret/text-
 // cursor snapshot (reading the platform's live text cursor is a DOM concern), and the
@@ -122,11 +123,13 @@ export interface TxnLoop {
   applyExternal(txn: Transaction | readonly Transaction[], hooks: ApplyExternalHooks): boolean;
 }
 
-// Pin 1 support (ADR 017, applyExternal's clock-advance): every PositionId an `Op` directly
-// carries -- a splice's deleteIds/reviveIds/livenessId + its inserted content's ids, a mark's
-// own id, an island op's islandId -- plus the islandId of every step in the op's own `path`
-// (an already-allocated id, cheap to include). Used ONLY to feed `alloc.observe` (see
-// applyExternal below).
+// Pin 1 support (ADR 017, clock-advance): every PositionId an `Op` directly carries -- a
+// splice's deleteIds/reviveIds/livenessId + its inserted content's ids, a mark's own id, an
+// island op's islandId -- plus the islandId of every step in the op's own `path` (an
+// already-allocated id, cheap to include). Used ONLY to feed `alloc.observe`, from BOTH
+// `commit` (every local commit, dispatch's caller-built ops included) and `applyExternal`
+// (a peer's transaction) below -- the same enumeration, the same guarantee, on both sides
+// of the seam.
 //
 // An island CHANGE's payload (`IslandChange.change: unknown`) and an inserted island run's
 // `props`/`slots` are opaque to CORE -- core cannot enumerate the ids either one carries
@@ -224,6 +227,24 @@ export const createTxnLoop = (initialDoc: Doc, opts?: { agent?: string }): TxnLo
   const commit = (txn: Transaction, origin: CommitOrigin): void => {
     const before = doc; // History.commit wants the doc the transaction was applied to
     doc = apply(doc, txn);
+    // Pin 1 symmetry (mount-transaction-seam Task 7 acceptance -- the seam gap the
+    // acceptance surfaced): `dispatch` commits CALLER-BUILT ops through this exact seam
+    // (origin "dispatch"), with ids the caller minted -- possibly under this allocator's
+    // OWN agent (another session of the same user, or a caller that pre-allocated ids some
+    // other way), but never through THIS allocator's `alloc()`. Without observing them
+    // here, this allocator's high-water stays wherever it was, so a LATER native edit
+    // (typing, toggleMark, ...) could mint an id that collides with -- or ranks BELOW --
+    // an id the caller already committed under the same agent, silently losing pidCompare
+    // dominance (ADR 012 §(c)), exactly the failure `applyExternal` already guards against
+    // for a peer's transaction (see `applyExternal` below and its own doc comment). Fixed
+    // the SAME way, and for every origin (not just "dispatch"): observe every op id THIS
+    // commit just integrated, using the POST-apply `doc` for `idsInOp`'s island-change
+    // branch. For "edit"/"undo"/"redo", the ids already came from THIS allocator's own
+    // `alloc()` (planEdit/history mint through it directly), so observing them here is a
+    // provably harmless no-op (`observe`'s contract: id.counter < next -> no-op) -- this is
+    // not origin-gated because it doesn't need to be, and gating it would just be an
+    // untested special case for no benefit.
+    for (const op of txn.ops) for (const id of idsInOp(doc, op)) alloc.observe(id);
     history = historyCommit(history, txn, before);
     // Transactions OUT: queue for onCommit, drained by the caller at its own render choke
     // point (never fired here -- this runs mid-commit, before the render this same

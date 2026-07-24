@@ -6,12 +6,19 @@ import { loadDoc, docDigest, highestCounter, type TxnFile } from "./doc-dir.ts";
 import { txnToJson, txnFromJson, envelopeOf, rangeToken } from "./txn-io.ts";
 import { buildComment, buildReply, buildResolve, readThreads, type Thread } from "./comments.ts";
 
-// The headless collaborative client — the prototype's answer to the fallback ladder. The
-// editor (mount) does NOT expose transaction observation or external application, so the
-// client OWNS the doc + transaction pipeline directly over model values: every local edit
-// is a Transaction this produces (→ a txn file to POST), and every remote txn file is
-// integrated by canonical-order replay (§3 convergence). No DOM — the browser page and the
-// gates both drive this same core.
+// The headless collaborative client — the prototype's answer to the fallback ladder.
+// ADR 017 (the mount transaction seam) DID give the editor's mount a real transaction I/O
+// surface (`dispatch`/`onCommit`/`applyExternal`) — see web/main.ts, which now drives it
+// directly and no longer needs a class like this one. But that surface is DOM-bound
+// (`@zettel/view-dom`'s mount, re-exposed by `@zettel/editor`'s `Editor`); `Client` here is
+// the HEADLESS path — no DOM at all — used by `zettel-cli` and the node:test gates, neither
+// of which can mount a contenteditable. So it keeps its own doc + transaction pipeline
+// directly over model values: every local edit is a Transaction this produces (→ a txn file
+// to POST), and every remote txn file is integrated by canonical-order replay (§3
+// convergence). Unifying this with the DOM seam behind one shared headless core (so a
+// future model-only `dispatch`/`onCommit`/`applyExternal` could serve both) is a named
+// follow-up, not done here — out of scope for the mount-transaction-seam slice, which
+// targeted the DOM-bound consumer only.
 
 // A counting allocator so the client knows the counter RANGE each batch consumed (for the
 // envelope `range` + the butler filename).
