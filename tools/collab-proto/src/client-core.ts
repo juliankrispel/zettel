@@ -31,6 +31,7 @@ const counting = (agent: AgentId, start: number): Counting => {
   return {
     agent,
     alloc: (n) => Array.from({ length: n }, () => ({ agent, counter: next++ } satisfies PositionId)),
+    observe: (id) => { if (id.agent === agent && id.counter >= next) next = id.counter + 1; },
     used: () => next - start,
     next: () => next,
   };

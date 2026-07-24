@@ -157,3 +157,66 @@ test("an onCommit listener that synchronously calls dispatch has its commit run 
   expect(seenDocs[1]).toBe(" helloYZ");
   expect(materialize(handle.getDoc())).toBe(" helloYZ");
 });
+
+test("an onCommit listener that synchronously calls dispatch during a NATIVE edit (beforeinput insertText) has its commit queued, never nested -- the view's own undoStack stays in the same order as History", () => {
+  handle = mount(root, oneBlockDoc("hello"));
+  const p = root.querySelector("p")!;
+
+  // Reference model offset, resolved BEFORE any edit touches the doc, for the
+  // caret the native gesture types at (the doc END, "hello"'s 5th char).
+  selectIn(p, 5);
+  const preEditSel = window.getSelection()!;
+  const preEditOffset = handle.debugResolveDomPoint(preEditSel.anchorNode!, preEditSel.anchorOffset);
+
+  const seenOrigins: string[] = [];
+  let reentered = false;
+  handle.onCommit((_txn, meta) => {
+    seenOrigins.push(meta.origin);
+    if (!reentered) {
+      reentered = true;
+      // Listener-initiated commit, synchronously, from inside the NATIVE
+      // edit's own onCommit firing (not from a dispatch-triggered one, unlike
+      // the test above) -- this is the case the false "can never be
+      // listener-reentrant" comment on MountHandle's return object used to
+      // claim was impossible for native gestures. `dispatch`'s own selBefore
+      // is whatever the LIVE selection resolves to at the moment this
+      // reentrant call actually RUNS (resolveRange() inside `dispatch`) --
+      // queued (fixed) it runs only after the native gesture's own
+      // writeCaret already moved the caret past the typed "X"; nested (bug)
+      // it would run before that writeCaret, still seeing the PRE-edit caret.
+      handle!.dispatch(spliceAt(handle!.getDoc(), positionCount(handle!.getDoc()), 0, [text(pid("re", 0), "Z")]));
+    }
+  });
+
+  p.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "X", cancelable: true, bubbles: true }));
+
+  // Both commits land, in order: the NATIVE edit's own onCommit fires first
+  // (origin "edit"), the reentrant dispatch's fires second (origin
+  // "dispatch") -- proof it was queued behind the native commit's own
+  // syncDom/pushUndo tail, not nested inside it.
+  expect(seenOrigins).toEqual(["edit", "dispatch"]);
+  expect(materialize(handle.getDoc())).toBe(" helloXZ");
+
+  // History always undoes in commit order regardless of the bug (History.log
+  // itself is untouched by the guard) -- so undo() #1 always removes the
+  // dispatch's "Z" at the CONTENT level. The bug this test targets is the
+  // VIEW's own undoStack: if the reentrant dispatch's pushUndo ran nested
+  // (before the native edit's own pushUndo, instead of queued after it), the
+  // two units land in undoStack in the WRONG order, and undo() #1 pops the
+  // NATIVE unit instead of the dispatch unit -- restoring dispatch's OWN
+  // selBefore one commit too early (see the listener's comment above: a
+  // nested dispatch would have captured the PRE-edit caret, `preEditOffset`,
+  // instead of the POST-edit one) -- caret/redo corruption, even though the
+  // doc content above was already correct either way.
+  handle.undo();
+  expect(materialize(handle.getDoc())).toBe(" helloX");
+  const selAfterUndo1 = window.getSelection()!;
+  // The queued (fixed) dispatch ran AFTER the native edit's own writeCaret,
+  // one position past `preEditOffset` (the single typed "X").
+  expect(handle.debugResolveDomPoint(selAfterUndo1.anchorNode!, selAfterUndo1.anchorOffset)).toBe(preEditOffset + 1);
+
+  handle.undo();
+  expect(materialize(handle.getDoc())).toBe(" hello");
+  const selAfterUndo2 = window.getSelection()!;
+  expect(handle.debugResolveDomPoint(selAfterUndo2.anchorNode!, selAfterUndo2.anchorOffset)).toBe(preEditOffset);
+});

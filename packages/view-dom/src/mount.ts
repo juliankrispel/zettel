@@ -306,9 +306,14 @@ export const mount = (
   // Transactions OUT (ADR 017, Task 2) and the re-entrancy guard (amendment 1) both now
   // live in txn-loop.ts: `loop.onCommit`/`loop.drainCommits` own the listener set + the
   // queue every commit site (`loop.commit`, `loop.undoRedo`) pushes onto instead of firing
-  // listeners inline; `loop.runExclusive` is the re-entrancy queue every MOUNT-HANDLE-LEVEL
-  // mutating entry point (dispatch/undo/redo/applyExternal -- the only ones a listener can
-  // reach programmatically) routes through, at the bottom of this function.
+  // listeners inline; `loop.runExclusive` is the re-entrancy queue EVERY commit-producing
+  // entry point routes through -- both the MountHandle-level API entries at the bottom of
+  // this function (dispatch/undo/redo/toggleMark/...) AND every native DOM-event-driven
+  // gesture's own commit -> syncDom -> pushUndo tail (onInput's main edit path,
+  // tryFormat's/tryLink's `doMark` calls, onKeyDown's/onInput's undo-redo branches,
+  // indentItem/outdentItem/mergeWithChildren/mergeIntoPrevious/mergeForward) at each of
+  // their own call sites -- since a listener's synchronous `dispatch`/`applyExternal`
+  // reaches back in through `onCommit`, which fires from EITHER kind of commit.
 
   // Exactly-once undo/redo dedupe (pin 4): one Cmd+Z keypress can reach mount
   // via TWO independent signals -- the keydown itself, and a beforeinput
@@ -1033,7 +1038,11 @@ export const mount = (
       if (!intent) return false; // defensive: markIntentOf only returns null for lo===hi, already routed to pending above
       if (!handled) {
         markHandled();
-        doMark(intent);
+        // Re-entrancy guard (ADR 017 amendment 1): a NATIVE Cmd+B/I reaches
+        // `doMark` directly (never through the already-wrapped `toggleMark`
+        // MountHandle entry), so this call site is the guard's own seam --
+        // wrapping `doMark` itself would double-wrap the API path instead.
+        loop.runExclusive(() => doMark(intent));
       }
       return true;
     };
@@ -1059,7 +1068,10 @@ export const mount = (
       const intent: Extract<Intent, { kind: "mark" }> = url.length === 0
         ? { kind: "mark", markType: "link", action: "remove", lo, hi }
         : { kind: "mark", markType: "link", action: "add", lo, hi, value: url };
-      doMark(intent); // reuse doMark: own group, resetBurst, restore range
+      // Re-entrancy guard (ADR 017 amendment 1): same reasoning as tryFormat's
+      // doMark call above -- Ctrl+K is a native gesture, never routed through
+      // the already-wrapped `link` MountHandle entry.
+      loop.runExclusive(() => doMark(intent)); // reuse doMark: own group, resetBurst, restore range
       return true;
     };
 
@@ -1704,8 +1716,11 @@ export const mount = (
         // preventDefault()ing (and indenting/outdenting under) a Ctrl+Tab too
         // (post-Task-1-review finding).
         e.preventDefault(); // ALWAYS -- a bare Tab in a contenteditable would move focus out of the editor
-        if (e.shiftKey) outdentItem();
-        else indentItem();
+        // Re-entrancy guard (ADR 017 amendment 1): indentItem/outdentItem are
+        // native-keyboard-only (no MountHandle entry wraps them), so the guard
+        // has to live at this call site.
+        if (e.shiftKey) loop.runExclusive(outdentItem);
+        else loop.runExclusive(indentItem);
         return;
       }
       if (key === "backspace" && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -1726,7 +1741,7 @@ export const mount = (
         markHandled(); // defensive: suppress a residual native deleteContentBackward beforeinput (the Ctrl+K precedent)
         const L = bi.parent as PositionId; // a list-item's parent is always a real list marker, never "root"
         if (!hasPrecedingSibling(L, bi.off)) {
-          outdentItem(); // first item in its list -> lift one level (== Shift+Tab)
+          loop.runExclusive(outdentItem); // first item in its list -> lift one level (== Shift+Tab)
           return;
         }
         const kids = childBlocksOf(bi.markerId);
@@ -1736,10 +1751,12 @@ export const mount = (
             bailed++; // pathological (not gesture-reachable): the merge host can't contain the children -> controlled no-op
             return;
           }
-          mergeWithChildren(bi, r, kids, host);
+          // Re-entrancy guard (ADR 017 amendment 1): native-keyboard-only, see
+          // the Tab branch's comment above.
+          loop.runExclusive(() => mergeWithChildren(bi, r, kids, host));
           return;
         }
-        mergeIntoPrevious(bi, r); // flat item: unchanged (delete own marker)
+        loop.runExclusive(() => mergeIntoPrevious(bi, r)); // flat item: unchanged (delete own marker)
         return;
       }
       if (key === "delete" && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -1772,7 +1789,9 @@ export const mount = (
         }
         e.preventDefault();
         markHandled(); // defensive: suppress a residual native deleteContentForward beforeinput (the Ctrl+K precedent)
-        mergeForward(x, y, r);
+        // Re-entrancy guard (ADR 017 amendment 1): native-keyboard-only, see
+        // the Tab branch's comment above.
+        loop.runExclusive(() => mergeForward(x, y, r));
         return;
       }
       const mod = e.metaKey || e.ctrlKey;
@@ -1781,8 +1800,13 @@ export const mount = (
         e.preventDefault();
         if (urHandled) { urHandled = false; return; } // paired signal of this gesture -- consume + disarm
         markUrHandled();
-        if (e.shiftKey) doRedo();
-        else doUndo();
+        // Re-entrancy guard (ADR 017 amendment 1): a NATIVE Cmd+Z/Cmd+Shift+Z
+        // reaches doUndo/doRedo directly (never through the already-wrapped
+        // `undo`/`redo` MountHandle entries), so this call site is the guard's
+        // own seam -- wrapping doUndo/doRedo themselves would double-wrap the
+        // API path instead.
+        if (e.shiftKey) loop.runExclusive(doRedo);
+        else loop.runExclusive(doUndo);
         return;
       }
       if (key === "b" || key === "i") {
@@ -1827,8 +1851,11 @@ export const mount = (
           urHandled = false; // paired signal of this gesture -- consume + disarm
         } else {
           markUrHandled();
-          if (e.inputType === "historyUndo") doUndo();
-          else doRedo();
+          // Re-entrancy guard (ADR 017 amendment 1): same reasoning as
+          // onKeyDown's Cmd+Z branch above -- this is the native beforeinput
+          // counterpart, also unwrapped by any MountHandle entry.
+          if (e.inputType === "historyUndo") loop.runExclusive(doUndo);
+          else loop.runExclusive(doRedo);
         }
         return;
       }
@@ -1996,6 +2023,19 @@ export const mount = (
       const plan = planEdit(doc, alloc, intent, group);
       if (!plan) return; // genuine no-op (e.g. Backspace/Delete at a doc boundary) -- browser default stays uncontrolled, nothing was promised
       e.preventDefault();
+      // Re-entrancy guard (ADR 017 amendment 1): this NATIVE gesture's whole
+      // commit -> syncDom (render + drainCommits) -> writeCaret -> pushUndo tail
+      // runs inside `loop.runExclusive`, exactly like every API-initiated
+      // MountHandle entry point below (dispatch/undo/redo/toggleMark/...) --
+      // see that object's own doc comment. Without this, `committing` would be
+      // false while `syncDom`'s `drainCommits()` fires this commit's `onCommit`
+      // listeners, so a listener that synchronously calls `handle.dispatch(...)`
+      // would nest a SECOND commit->history->render loop inside this one
+      // instead of queuing behind it -- corrupting the relative order of
+      // History.log vs. this binding's own `undoStack` (the listener's push
+      // would land BEFORE this gesture's own `pushUndo` below, since that call
+      // is queued and only drained once THIS closure returns).
+      loop.runExclusive(() => {
       ctx.commit(plan.txn, "edit");
 
       // Pending-format consumption (M3.2b, Task 2): a pure insert (this edit
@@ -2091,6 +2131,7 @@ export const mount = (
       lastGroup = group;
       lastCaretAfter = clamped;
       lastBlock = blockKeyOf(offsetToDomPoint(ctx.getDoc(), map, clamped).node);
+      });
     };
 
     hostEl.addEventListener("beforeinput", onInput as EventListener);
@@ -2307,12 +2348,20 @@ export const mount = (
     touched: () => rootBinding.touched(),
     removed: () => rootBinding.removed(),
     // Every mutating MountHandle entry point below routes through `loop.runExclusive`
-    // (ADR 017 Task 2, re-entrancy): the only way a synchronous listener callback can
-    // trigger a NEW commit is by calling back through this very object, so this is the
-    // one seam where the guard has to live. Internal DOM-event-driven edits (typing,
-    // Cmd+B, etc.) call the binding's own methods directly, bypassing this wrapper --
-    // they can never be listener-reentrant since nothing but a real browser event
-    // reaches them.
+    // (ADR 017 Task 2, re-entrancy). Internal DOM-event-driven edits (typing, Cmd+B,
+    // Cmd+Z, Tab/Backspace/Delete structural edits, etc.) call the binding's own
+    // methods directly, bypassing THIS wrapper -- but they are NOT exempt from
+    // re-entrancy: a listener's synchronous `dispatch`/`applyExternal` call can be
+    // triggered from a NATIVE gesture's `onCommit` firing exactly as easily as from
+    // one of these API entries. Each native call site (onInput's main edit tail,
+    // tryFormat/tryLink's `doMark` calls, onKeyDown/onInput's undo/redo branches,
+    // indentItem/outdentItem/mergeWithChildren/mergeIntoPrevious/mergeForward) wraps
+    // its OWN commit -> syncDom -> pushUndo tail in `loop.runExclusive` at its own
+    // call site instead (see each site's own comment) -- calling `loop.runExclusive`
+    // here, on top of an already-wrapped API entry like `toggleMark`/`undo` below,
+    // would double-wrap (harmless, since `runExclusive` merely queues when already
+    // `committing`, but pure overhead), so the guard lives at the outermost call
+    // site of every commit-producing path, native or API, not just here.
     undo: () => loop.runExclusive(() => rootBinding.undo()),
     redo: () => loop.runExclusive(() => rootBinding.redo()),
     toggleMark: (markType) => loop.runExclusive(() => rootBinding.toggleMark(markType)),
