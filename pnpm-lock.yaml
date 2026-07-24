@@ -67,8 +67,32 @@ importers:
         specifier: workspace:*
         version: link:../test-islands
 
+  packages/island-comment:
+    devDependencies:
+      '@zettel/model':
+        specifier: workspace:*
+        version: link:../model
+      '@zettel/projection':
+        specifier: workspace:*
+        version: link:../projection
+      '@zettel/view-dom':
+        specifier: workspace:*
+        version: link:../view-dom
+
   packages/island-figure:
     devDependencies:
+      '@zettel/model':
+        specifier: workspace:*
+        version: link:../model
+      '@zettel/projection':
+        specifier: workspace:*
+        version: link:../projection
+      '@zettel/view-dom':
+        specifier: workspace:*
+        version: link:../view-dom
+
+  packages/island-gloss:
+    dependencies:
       '@zettel/model':
         specifier: workspace:*
         version: link:../model

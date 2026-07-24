@@ -1,0 +1,10 @@
+{
+  "name": "@zettel/island-gloss",
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": {
+    "@zettel/model": "workspace:*",
+    "@zettel/projection": "workspace:*",
+    "@zettel/view-dom": "workspace:*"
+  }
+}
