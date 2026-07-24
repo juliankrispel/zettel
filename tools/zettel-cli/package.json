@@ -1,0 +1,22 @@
+{
+  "name": "@zettel-tools/zettel-cli",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The advisor's headless CLI (model + projection): read/comment/reply/resolve/stat over a doc directory as agent advisor/cli.",
+  "bin": {
+    "zettel": "src/index.ts"
+  },
+  "scripts": {
+    "zettel": "node --import tsx src/index.ts",
+    "test": "node --import tsx --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@zettel/model": "workspace:*",
+    "@zettel/projection": "workspace:*",
+    "@zettel/island-comment": "workspace:*"
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
+}
