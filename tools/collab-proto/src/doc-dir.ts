@@ -1,4 +1,4 @@
-import { deserialize, serialize, apply, type Doc, type AgentId } from "@zettel/model";
+import { deserialize, serialize, apply, getIslandModel, type Doc, type AgentId } from "@zettel/model";
 import { txnFromJson, txnOf, type TxnEnvelope } from "./txn-io.ts";
 
 // Load a doc directory (base.json + txn files) into a live Doc by CANONICAL-ORDER
@@ -51,7 +51,11 @@ export const highestCounter = (doc: Doc, agent: AgentId): number => {
     for (const r of d.store.runs()) {
       if (r.kind === "text") { if (r.startId.agent === agent) bump(r.startId.counter + r.text.length - 1); }
       else if (r.id.agent === agent) bump(r.id.counter);
-      if (r.kind === "island") for (const slot of Object.values(r.slots)) walk(slot);
+      if (r.kind === "island") {
+        const facet = getIslandModel(r.islandType);
+        if (facet?.idsInProps) for (const id of facet.idsInProps(r.props)) { if (id.agent === agent) bump(id.counter); }
+        for (const slot of Object.values(r.slots)) walk(slot);
+      }
     }
     for (const op of d.markOps) if (op.id.agent === agent) bump(op.id.counter);
   };

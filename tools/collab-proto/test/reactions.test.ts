@@ -63,3 +63,19 @@ test("readAgent: default when absent", () => {
   assert.equal(agent, "advisor/cli");
   assert.deepEqual(rest, ["read", "dir"]);
 });
+
+// Regression (Task 7b): a react's opId lives in island PROPS, not in runs/markOps. A fresh
+// Client (a new CLI process, reloaded only from the emitted txn files) must scan props too
+// when computing its next counter — otherwise its next react re-mints the SAME counter range
+// as the prior one and collides on the append-only txn filename.
+test("highestCounter counts island-props ids: a fresh Client after a react does not collide on the next react", () => {
+  const base = importMarkdown("Hello world paragraph here.\n", "import/md");
+  const c1 = new Client("julian", base, []);
+  const range = firstWordRange(c1.doc, 5); // "Hello"
+  const { file: commentFile, handle } = c1.comment(range.from, range.to, 1000);
+  const reactFile = c1.react(handle, handle, "👍", true, 1001);
+  // a NEW process: reload only from the emitted txn files
+  const c2 = new Client("julian", base, [commentFile, reactFile]);
+  const reactFile2 = c2.react(handle, handle, "👍", false, 1002);
+  assert.notEqual(reactFile2.name, reactFile.name); // no filename collision → counter advanced past the react opId
+});
