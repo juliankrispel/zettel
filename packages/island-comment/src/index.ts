@@ -141,6 +141,28 @@ export const setResolved = (islandId: PositionId, id: PositionId, value: boolean
 export const react = (islandId: PositionId, id: PositionId, target: PositionId, emoji: string, value: boolean, path?: Path): IslandChange =>
   change(islandId, { kind: "react", id, target, emoji, value }, path); // touches reactions
 
+// Read model for chips: present reactions on `target`, grouped by emoji. Deterministic order
+// (agents sorted, chips sorted by emoji) so CLI/web output is stable. Consumed by the CLI reader
+// and the rail card.
+export interface ReactionSummary {
+  readonly emoji: string;
+  readonly count: number;
+  readonly agents: readonly AgentId[];
+}
+
+export const summarizeReactions = (props: CommentProps, target: PositionId): ReactionSummary[] => {
+  const byEmoji = new Map<string, AgentId[]>();
+  for (const e of Object.values(props.reactions ?? {})) {
+    if (!e.present || !pidEquals(e.target, target)) continue;
+    const agents = byEmoji.get(e.emoji) ?? [];
+    agents.push(e.agent);
+    byEmoji.set(e.emoji, agents);
+  }
+  return [...byEmoji.entries()]
+    .map(([emoji, agents]) => ({ emoji, count: agents.length, agents: [...agents].sort() }))
+    .sort((a, b) => (a.emoji < b.emoji ? -1 : a.emoji > b.emoji ? 1 : 0));
+};
+
 // The invert facet (ADR 016 / island-registry.ts's `IslandModelFacet.invertChange`,
 // registered below) — the GENERALITY PROOF: a second, independent island type inverting
 // through the SAME `invert` dispatch table's `invertTableChange` uses (transaction.ts's

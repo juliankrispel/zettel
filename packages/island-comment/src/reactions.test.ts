@@ -1,8 +1,8 @@
 import { describe, test, expect, beforeAll } from "vitest";
 import { pid, apply, doc, getIslandModel, pidCompare, createAllocator } from "@zettel/model";
 import type { Doc, Op, IslandRun } from "@zettel/model";
-import { commentThreadIsland, react, reactionKey, registerCommentIsland } from "./index.js";
-import type { CommentProps } from "./index.js";
+import { commentThreadIsland, react, reactionKey, registerCommentIsland, summarizeReactions } from "./index.js";
+import type { CommentProps, ReactionSummary } from "./index.js";
 
 beforeAll(() => registerCommentIsland());
 
@@ -78,5 +78,31 @@ describe("react undo", () => {
     const afterUndo = apply(afterOn, { meta: { origin: "undo", agent: "julian" }, ops: [react(islandId, inv.id, target, "👍", false)] });
     const reg = ([...afterUndo.store.runs()].find((r) => r.kind === "island") as IslandRun).props as CommentProps;
     expect(reg.reactions![reactionKey(target, "julian", "👍")]!.present).toBe(false);
+  });
+});
+
+describe("summarizeReactions", () => {
+  test("two agents, same emoji, same target → one chip, count 2, both agents", () => {
+    const target = pid("julian", 1);
+    const props: CommentProps = {
+      reactions: {
+        [reactionKey(target, "julian", "👍")]: { present: true, opId: pid("julian", 5), emoji: "👍", target, agent: "julian" },
+        [reactionKey(target, "mira", "👍")]:   { present: true, opId: pid("mira", 2),   emoji: "👍", target, agent: "mira" },
+      },
+    };
+    const sum = summarizeReactions(props, target);
+    expect(sum).toEqual([{ emoji: "👍", count: 2, agents: ["julian", "mira"] }] satisfies ReactionSummary[]);
+  });
+
+  test("present:false entries are excluded; other targets excluded", () => {
+    const t1 = pid("julian", 1), t2 = pid("julian", 2);
+    const props: CommentProps = {
+      reactions: {
+        [reactionKey(t1, "julian", "👍")]: { present: false, opId: pid("julian", 6), emoji: "👍", target: t1, agent: "julian" },
+        [reactionKey(t2, "julian", "🎉")]: { present: true,  opId: pid("julian", 7), emoji: "🎉", target: t2, agent: "julian" },
+      },
+    };
+    expect(summarizeReactions(props, t1)).toEqual([]);
+    expect(summarizeReactions(props, t2)).toEqual([{ emoji: "🎉", count: 1, agents: ["julian"] }]);
   });
 });
