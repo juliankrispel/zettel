@@ -1,4 +1,4 @@
-import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pid, pidEquals, docAtPath, anchorAt, resolveAnchor, getIslandModel, type Doc, type History, type PositionId, type Op, type Run, type Transaction, type Path, type Anchor } from "@zettel/model";
+import { apply, positionCount, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor } from "@zettel/model";
 import { project, projector, type Decoration, type ProjTree } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset } from "./selection.js";
@@ -7,6 +7,12 @@ import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
 import type { OffsetMap } from "./render.js";
 import { getIslandView } from "./islands/island-registry.js";
+// The DOM-free transaction loop (ADR 017, "Teeth for the deferral"): mount.ts calls INTO
+// txn-loop.ts, never the reverse -- see txn-loop.purity.test.ts's grep gate. `CommitOrigin`
+// is re-exported here (index.ts's existing surface) so nothing outside this package needs
+// to know the type moved.
+import { createTxnLoop, type TxnLoop, type CommitOrigin } from "./txn-loop.js";
+export type { CommitOrigin } from "./txn-loop.js";
 
 // A model-offset span -- lo===hi is a collapsed caret, hi>lo a real
 // selection. This is the ONLY place a caret lives: view-side, never on the
@@ -38,15 +44,8 @@ interface UndoUnit {
   owner: SelWriter;
 }
 
-// Transactions OUT (ADR 017, the mount transaction seam): who "caused" a committed
-// transaction, threaded from the commit site all the way to `onCommit`'s listeners.
-// "edit" covers every gesture/programmatic edit that isn't dispatch/undo/redo -- typing,
-// toggleMark/link/toggleList/insertText, and their internal multi-transaction bursts
-// (e.g. a pending-mark consume alongside a typed insert) all tag "edit". `applyExternal`
-// (Task 4) integrates a transaction WITHOUT going through this seam at all -- no
-// CommitOrigin exists for it because it never reaches onCommit (see the interface doc
-// comment on `onCommit` below).
-export type CommitOrigin = "edit" | "dispatch" | "undo" | "redo";
+// `CommitOrigin` -- who "caused" a committed transaction -- now lives in txn-loop.ts
+// (re-exported above) alongside the loop it's threaded through.
 
 export interface MountHandle {
   getDoc(): Doc;
@@ -184,73 +183,9 @@ interface BindingCtx {
   onCommitted?(): void;
 }
 
-// Pin 1 support (ADR 017, applyExternal's clock-advance): every PositionId an `Op` directly
-// carries -- a splice's deleteIds/reviveIds/livenessId + its inserted content's ids, a mark's
-// own id, an island op's islandId -- plus the islandId of every step in the op's own `path`
-// (an already-allocated id, cheap to include). Used ONLY to feed `alloc.observe` (see
-// applyExternal below).
-//
-// An island CHANGE's payload (`IslandChange.change: unknown`) and an inserted island run's
-// `props`/`slots` are opaque to CORE -- core cannot enumerate the ids either one carries
-// without asking the type that owns the shape. Two closes that gap, both liberal (report
-// every id you know about, minted or referenced -- `alloc.observe` no-ops on a
-// non-advancing id, so over-reporting is harmless):
-//   - `idsInRun`, for a non-text (island) run, additionally asks that island TYPE's model
-//     facet for its `props`' ids (`idsInProps`, island-registry.ts) and recurses into every
-//     slot Doc -- each slot's own runs (via `idsInRun` again, so a nested island inside a
-//     slot is covered too) and its `markOps` ids. This is what makes an INSERTED,
-//     already-populated island (e.g. a splice bringing in a `tableIsland(...)` with live
-//     rows/cols/cells) advance the clock past every id it carries, not just its own
-//     top-level `r.id`.
-//   - `idsInOp`, for an `op:"island"` change, resolves the target island's type via
-//     `islandTypeAt` (below -- walks `op.path`'s ancestor descent the same way `applyOp`
-//     itself does) and asks that facet's `idsInChange` to enumerate the change payload's ids
-//     (e.g. table's `addRow.id`, `mergeCells.id`, every `setRowLiveness.livenessId`; comment's
-//     `setResolved.id`).
-const idsInRun = (r: Run): PositionId[] => {
-  if (r.kind === "text") return Array.from({ length: r.text.length }, (_, i) => pid(r.startId.agent, r.startId.counter + i));
-  const ids: PositionId[] = [r.id];
-  if (r.kind === "island") {
-    const facet = getIslandModel(r.islandType);
-    if (facet?.idsInProps) ids.push(...facet.idsInProps(r.props));
-    for (const slotDoc of Object.values(r.slots)) {
-      for (const slotRun of slotDoc.store.runs()) ids.push(...idsInRun(slotRun));
-      for (const markOp of slotDoc.markOps) ids.push(markOp.id);
-    }
-  }
-  return ids;
-};
-
-// Resolves the islandType of the island an `op:"island"` op directly targets: walks
-// `op.path` (the ancestor-island descent, same as `applyOp`'s own recursion in ops.ts) down
-// to the nested Doc the op applies against via `docAtPath`, then finds the run whose id
-// equals `islandId` in THAT doc's own top-level runs. Returns undefined when the island
-// can't be found (deleted mid-flight / never existed) -- `applyOp` is already a no-op in
-// that case, so there is nothing to observe.
-const islandTypeAt = (doc: Doc, path: Path | undefined, islandId: PositionId): string | undefined => {
-  const d = docAtPath(doc, path ?? []);
-  const run = [...d.store.runs()].find((r) => r.kind === "island" && pidEquals(r.id, islandId));
-  return run && run.kind === "island" ? run.islandType : undefined;
-};
-
-const idsInOp = (doc: Doc, op: Op): PositionId[] => {
-  const ids: PositionId[] = [];
-  if (op.op === "splice") {
-    ids.push(...op.deleteIds);
-    if (op.reviveIds) ids.push(...op.reviveIds);
-    if (op.livenessId) ids.push(op.livenessId);
-    if (op.insert) for (const r of op.insert.content) ids.push(...idsInRun(r));
-  } else if (op.op === "mark") {
-    ids.push(op.markOp.id);
-  } else if (op.op === "island") {
-    ids.push(op.islandId);
-    const islandType = islandTypeAt(doc, op.path, op.islandId);
-    const facet = islandType ? getIslandModel(islandType) : undefined;
-    if (facet?.idsInChange) ids.push(...facet.idsInChange(op.change));
-  }
-  if (op.path) for (const step of op.path) ids.push(step.islandId);
-  return ids;
-};
+// `idsInRun`/`islandTypeAt`/`idsInOp` (Pin 1 support, applyExternal's clock-advance) moved
+// to txn-loop.ts verbatim -- they are pure `@zettel/model`-only functions with zero DOM
+// surface, so they belong with the loop, not the DOM mount.
 
 // The model-authoritative beforeinput loop. Every controlled input event is
 // preventDefault()'d and replayed as a model transaction (planEdit); the DOM
@@ -279,20 +214,21 @@ export const mount = (
   // makes (e.g. `@zettel/editor`'s createEditor by default, or a test's setup) BEFORE
   // mount projects/renders -- registration writes the same module-level facet Maps
   // `getIslandView` (below) reads. mount imports NOTHING from any island package.
-  let doc = initialDoc;
-  // Re-reads `opts.decorations` against the CURRENT `doc` closure variable --
-  // called fresh at each project() call site below, never memoized here.
-  const currentDecorations = (): readonly Decoration[] | undefined => opts?.decorations ? opts.decorations(doc) : undefined;
-  const alloc = createAllocator(opts?.agent ?? "user", 1); // distinct agent -> no id collision with base doc
+  // The DOM-free transaction loop (txn-loop.ts): owns the authoritative doc, History, the
+  // allocator, commit/undo-redo/onCommit, the re-entrancy queue, and applyExternal's
+  // integrate+clock-advance semantics. mount calls INTO it, never the reverse -- see
+  // txn-loop.purity.test.ts. `doc`/`history` are no longer mutable locals here; every read
+  // goes through `loop.getDoc()`/`loop.getHistory()` so there is exactly one authoritative
+  // copy, owned by the loop.
+  const loop: TxnLoop = createTxnLoop(initialDoc, { agent: opts?.agent ?? "user" });
+  const alloc = loop.alloc;
+  // Re-reads `opts.decorations` against the loop's CURRENT doc -- called fresh at each
+  // project() call site below, never memoized here.
+  const currentDecorations = (): readonly Decoration[] | undefined => opts?.decorations ? opts.decorations(loop.getDoc()) : undefined;
   // The Ctrl/Cmd+K gesture's URL source -- defaults to the browser's native
   // window.prompt (prefilled with the current link, if any), injectable so
   // tests never touch a real prompt dialog.
   const promptFor = opts?.promptFor ?? ((current: string | undefined) => window.prompt("Link URL:", current ?? ""));
-  // The session's History: the view is itself the local agent (same id the
-  // allocator above uses), and every committed edit AND every undo/redo
-  // becomes one HistoryEntry -- see history.ts. `history` carries NO
-  // caret/selection field, ever; that's the whole point of pin 2.
-  let history: History = emptyHistory(alloc.agent);
   // One session projector() per mount() call: it caches per-chunk projection
   // state across every project(doc) call in this loop (initial mount +
   // every onInput edit below), preserving BlockNode reference identity for
@@ -367,65 +303,12 @@ export const mount = (
     for (const l of [...listeners]) l();
   };
 
-  // Transactions OUT (ADR 017, Task 2): `onCommit` listeners + the queue every commit
-  // site (applyTxn, applyHistoryShared) pushes onto instead of firing listeners inline.
-  // Queueing (rather than firing at the commit-producing call site itself) is what lets a
-  // burst of TWO transactions committed under one gesture (a typed insert that also
-  // consumes a pending mark -- see onInput's two `ctx.commit` calls) surface as two
-  // separate onCommit firings at the SAME single syncDom() choke point notify() already
-  // uses, in commit order.
-  const commitListeners = new Set<(txn: Transaction, meta: { origin: CommitOrigin }) => void>();
-  const pendingCommits: { txn: Transaction; origin: CommitOrigin }[] = [];
-  const onCommit = (listener: (txn: Transaction, meta: { origin: CommitOrigin }) => void): (() => void) => {
-    commitListeners.add(listener);
-    return () => commitListeners.delete(listener);
-  };
-  // Drains whatever `pendingCommits` accumulated since the last drain, firing `onCommit`
-  // once per queued transaction, in commit order. Called from syncDom() (below), the SAME
-  // per-edit choke point `notify()` fires from -- so a listener always sees the doc/DOM
-  // already in its post-commit, post-render state (never mid-commit).
-  const drainCommits = (): void => {
-    while (pendingCommits.length > 0) {
-      const { txn, origin } = pendingCommits.shift()!;
-      for (const l of [...commitListeners]) l(txn, { origin });
-    }
-  };
-
-  // Re-entrancy guard (ADR 017 amendment 1): every MOUNT-HANDLE-LEVEL mutating entry
-  // point (dispatch/undo/redo -- the only ones a listener can reach programmatically)
-  // routes through `runExclusive`. While one such call is in flight (including the
-  // synchronous `drainCommits()` its own syncDom() triggers), `committing` is true; a
-  // listener that synchronously calls e.g. `handle.dispatch(...)` therefore does NOT
-  // recurse into a nested commit -> history -> render loop -- its call is pushed onto
-  // `pendingLoopCalls` and returns immediately. Once the ORIGINAL call's try/finally
-  // unwinds (committing back to false), the `while` below drains that queue one at a
-  // time, each iteration itself wrapped in the same guard -- so a listener that keeps
-  // re-dispatching forever would loop here forever too (a caller footgun, not unbounded
-  // RECURSION: the stack never grows past this one `runExclusive` frame, only the queue
-  // grows/drains iteratively).
-  let committing = false;
-  const pendingLoopCalls: (() => void)[] = [];
-  const runExclusive = (fn: () => void): void => {
-    if (committing) {
-      pendingLoopCalls.push(fn);
-      return;
-    }
-    committing = true;
-    try {
-      fn();
-    } finally {
-      committing = false;
-    }
-    while (pendingLoopCalls.length > 0) {
-      const next = pendingLoopCalls.shift()!;
-      committing = true;
-      try {
-        next();
-      } finally {
-        committing = false;
-      }
-    }
-  };
+  // Transactions OUT (ADR 017, Task 2) and the re-entrancy guard (amendment 1) both now
+  // live in txn-loop.ts: `loop.onCommit`/`loop.drainCommits` own the listener set + the
+  // queue every commit site (`loop.commit`, `loop.undoRedo`) pushes onto instead of firing
+  // listeners inline; `loop.runExclusive` is the re-entrancy queue every MOUNT-HANDLE-LEVEL
+  // mutating entry point (dispatch/undo/redo/applyExternal -- the only ones a listener can
+  // reach programmatically) routes through, at the bottom of this function.
 
   // Exactly-once undo/redo dedupe (pin 4): one Cmd+Z keypress can reach mount
   // via TWO independent signals -- the keydown itself, and a beforeinput
@@ -848,7 +731,7 @@ export const mount = (
     // site funnels through here so no unit can ever be pushed untagged.
     const pushUndo = (u: { group: string; selBefore: Sel; selAfter: Sel }): void => {
       undoStack.push({ ...u, owner: selfWriter });
-      if (undoStack.length > history.maxDepth) undoStack.shift();
+      if (undoStack.length > loop.getHistory().maxDepth) undoStack.shift();
     };
 
     // Restore a unit's selection through its OWNING binding, not necessarily
@@ -919,11 +802,11 @@ export const mount = (
       // they re-enter syncDom -> notify unbounded; a refresh that only reads is safe.)
       notify();
       // Transactions OUT (ADR 017 Task 2): drain whatever this commit (or, for the
-      // pending-mark-consume burst, these TWO commits) queued in applyTxn/
-      // applyHistoryShared -- fired AFTER notify(), same choke point, same
-      // post-render guarantee. `onCommit` listeners are free to synchronously call
-      // `dispatch` (see `runExclusive` above); that call is queued, never nested here.
-      drainCommits();
+      // pending-mark-consume burst, these TWO commits) queued in loop.commit/
+      // loop.undoRedo -- fired AFTER notify(), same choke point, same post-render
+      // guarantee. `onCommit` listeners are free to synchronously call `dispatch` (see
+      // `loop.runExclusive` below); that call is queued, never nested here.
+      loop.drainCommits();
     };
 
     // An undo/redo always starts a fresh burst: whatever `lastGroup` pointed at
@@ -2249,37 +2132,14 @@ export const mount = (
     };
   };
 
-  // The ONE authoritative doc+history mutation seam, shared by EVERY binding's
-  // commit (the root's directly; a cell's after path-prefixing). Applies the
-  // transaction to the outer doc and records it in the shared history -- exactly
-  // what the root's inline commit did before, now factored out so a cell edit
-  // travels the identical apply+history path (unified undo/attribution/
-  // convergence). ONE doc, ONE history, ONE allocator: cell bindings own none.
-  const applyTxn = (txn: Transaction, origin: CommitOrigin): void => {
-    const before = doc; // History.commit wants the doc the transaction was applied to
-    doc = apply(doc, txn);
-    history = commit(history, txn, before);
-    // Transactions OUT: queue for onCommit, drained at the next syncDom() (never fired
-    // here -- this runs mid-commit, before the render this same gesture still owes).
-    pendingCommits.push({ txn, origin });
-  };
+  // The ONE authoritative doc+history mutation seam, shared by EVERY binding's commit (the
+  // root's directly; a cell's after path-prefixing) -- now a thin delegation into
+  // `loop.commit`/`loop.undoRedo` (txn-loop.ts owns doc/History/the apply+commit+queue
+  // sequence). ONE doc, ONE history, ONE allocator: cell bindings own none.
+  const applyTxn = (txn: Transaction, origin: CommitOrigin): void => loop.commit(txn, origin);
   // Whole-editor undo/redo of the shared history, shared verbatim by root + cell
-  // bindings (undo/redo is session-wide, never per-host). Returns false (exact
-  // no-op) when nothing is left to undo/redo -- undo()/redo() hand back the SAME
-  // history ref.
-  const applyHistoryShared = (kind: "undo" | "redo"): boolean => {
-    const before = history;
-    const result = kind === "undo" ? undo(history, doc, alloc) : redo(history, doc, alloc);
-    if (result.history === before) return false;
-    doc = result.doc;
-    history = result.history;
-    // undo()/redo() (history.ts) APPEND exactly one fresh entry -- the counter-transaction
-    // they just applied -- so its `.tx` is the exact committed Transaction onCommit owes
-    // its listeners, tagged with this call's own origin.
-    const entry = result.history.log[result.history.log.length - 1]!;
-    pendingCommits.push({ txn: entry.tx, origin: kind });
-    return true;
-  };
+  // bindings (undo/redo is session-wide, never per-host).
+  const applyHistoryShared = (kind: "undo" | "redo"): boolean => loop.undoRedo(kind);
 
   // Live nested-host bindings (a table's cells), keyed by a canonical serialization of
   // the host's slot Path (`pathKey` below). Mount-owned; each entry is a SECOND
@@ -2299,7 +2159,7 @@ export const mount = (
   // the shared seams above. onCommitted refreshes the cell layer so a ROOT edit
   // (or undo/redo) keeps every cell binding in sync with the new outer doc.
   const rootBinding = createBinding(rootEl, {
-    getDoc: () => doc,
+    getDoc: () => loop.getDoc(),
     project: (d) => p.project(d, currentDecorations()),
     pathPrefix: [],
     commit: applyTxn,
@@ -2318,7 +2178,7 @@ export const mount = (
   // history; onCommitted re-syncs the root shell + all cells.
   const makeHostBinding = (host: HTMLElement, prefix: Path): CellEntry => {
     const binding = createBinding(host, {
-      getDoc: () => docAtPath(doc, prefix),
+      getDoc: () => docAtPath(loop.getDoc(), prefix),
       project: (d) => project(d),
       pathPrefix: prefix,
       commit: (txn, origin) => {
@@ -2346,7 +2206,7 @@ export const mount = (
   // single-step slot prefixes these bindings address. Empty for a table-less doc.
   const enumerateHostBindings = (): { key: string; host: HTMLElement; prefix: Path }[] => {
     const out: { key: string; host: HTMLElement; prefix: Path }[] = [];
-    for (const run of doc.store.runs()) {
+    for (const run of loop.getDoc().store.runs()) {
       if (run.kind !== "island") continue;
       const facet = getIslandView(run.islandType);
       if (facet?.binding === undefined) continue;
@@ -2408,44 +2268,25 @@ export const mount = (
   };
 
   // Transactions IN (ADR 017 Task 4): integrate a peer's transaction(s) -- see the
-  // MountHandle.applyExternal doc comment above for the full contract. Deliberately does
-  // NOT go through applyTxn (no History.commit, no pendingCommits push -- this is exactly
-  // what "bypasses History, never fires onCommit" means) or through any per-binding
-  // syncDom (which would notify/drainCommits once PER txn) -- it drives the doc mutation,
-  // clock-advance, and render/caret/notify tail directly, once, over the whole batch.
+  // MountHandle.applyExternal doc comment above for the full contract. `loop.applyExternal`
+  // (txn-loop.ts) owns the actual doc-mutation + Pin-1 clock-advance semantics (no
+  // History.commit, no onCommit queueing); mount supplies the DOM-shaped tail as callbacks
+  // -- the caret anchor snapshot/restore (reads/writes the live DOM Selection) and the
+  // render (rootBinding.update() + refreshCellLayer(), mirroring syncDom's own reconcile ->
+  // cross-binding-refresh ordering, but WITHOUT syncDom's notify/drainCommits, driven
+  // explicitly below instead). subscribe() fires (the UI must repaint) but onCommit
+  // deliberately does NOT -- echoing a remote txn back onto that channel would loop it back
+  // onto the wire.
   const applyExternal = (txn: Transaction | readonly Transaction[]): void => {
-    const txns = Array.isArray(txn) ? txn : [txn as Transaction];
-    if (txns.length === 0) return;
-    // Snapshot the local caret/selection as an anchor BEFORE any integration -- anchors
-    // re-resolve to the same logical character regardless of what the integrated ops do
-    // (amendment 3), so this is taken once, against the pre-integration doc.
-    const snap = rootBinding.debugSnapshotCaretAsAnchor();
-    for (const t of txns) {
-      // Apply in the ORDER GIVEN (the caller's causal contract) directly onto the ONE
-      // authoritative doc, accumulating every txn's ops before the single render below --
-      // no History.commit, no onCommit queueing.
-      doc = apply(doc, t);
-      // Pin 1: advance the shared allocator's own same-agent high-water past every op id
-      // this txn just integrated, so a LATER local undo's fresh counter-op is guaranteed to
-      // dominate (pidCompare) any same-agent op integrated here. `observe` no-ops for a
-      // different agent's id (see its doc comment in packages/model/src/ids.ts). `idsInOp`
-      // is handed the POST-apply `doc` (this loop var, already reassigned above) so its
-      // island-change branch can resolve the target island's type via `islandTypeAt` -- the
-      // island is still present (tombstones retained) even if this same op just deleted it.
-      for (const op of t.ops) for (const id of idsInOp(doc, op)) alloc.observe(id);
-    }
-    // ONE re-render for the whole batch (amendment 2), mirroring syncDom's own
-    // reconcile -> cross-binding refresh ordering, but WITHOUT syncDom's notify/
-    // drainCommits (driven explicitly below instead, skipping drainCommits entirely).
-    rootBinding.update();
-    refreshCellLayer();
-    // Restore the caret against the POST-integration doc -- resolveAnchor is pure over
-    // (doc, anchor), so this lands on the same logical character(s) the snapshot named,
-    // wherever the integrated ops left them (amendment 3's three-row gate).
-    if (snap) rootBinding.debugRestoreCaretFromAnchor(snap, doc);
-    // subscribe() fires (the UI must repaint) but onCommit deliberately does NOT --
-    // echoing a remote txn back onto that channel would loop it back onto the wire.
-    notify();
+    const applied = loop.applyExternal(txn, {
+      snapshotCaret: () => rootBinding.debugSnapshotCaretAsAnchor(),
+      afterApply: () => {
+        rootBinding.update();
+        refreshCellLayer();
+      },
+      restoreCaret: (snap, postDoc) => rootBinding.debugRestoreCaretFromAnchor(snap, postDoc),
+    });
+    if (applied) notify();
   };
 
   // Initial cell bindings for the table(s) the root binding just rendered.
@@ -2458,29 +2299,29 @@ export const mount = (
   observer.observe(rootEl, { childList: true, subtree: true, characterData: true, attributes: true });
 
   return {
-    getDoc: () => doc,
+    getDoc: () => loop.getDoc(),
     escapes: () => escapes,
     bailed: () => bailed,
     fallbacks: () => fallbacks,
     multiRange: () => multiRange,
     touched: () => rootBinding.touched(),
     removed: () => rootBinding.removed(),
-    // Every mutating MountHandle entry point below routes through `runExclusive`
+    // Every mutating MountHandle entry point below routes through `loop.runExclusive`
     // (ADR 017 Task 2, re-entrancy): the only way a synchronous listener callback can
     // trigger a NEW commit is by calling back through this very object, so this is the
     // one seam where the guard has to live. Internal DOM-event-driven edits (typing,
     // Cmd+B, etc.) call the binding's own methods directly, bypassing this wrapper --
     // they can never be listener-reentrant since nothing but a real browser event
     // reaches them.
-    undo: () => runExclusive(() => rootBinding.undo()),
-    redo: () => runExclusive(() => rootBinding.redo()),
-    toggleMark: (markType) => runExclusive(() => rootBinding.toggleMark(markType)),
-    link: (url) => runExclusive(() => rootBinding.link(url)),
-    toggleList: () => runExclusive(() => rootBinding.toggleList()),
-    insertText: (text) => runExclusive(() => rootBinding.insertText(text)),
-    dispatch: (op) => runExclusive(() => rootBinding.dispatch(op)),
-    onCommit: (listener) => onCommit(listener),
-    applyExternal: (txn) => runExclusive(() => applyExternal(txn)),
+    undo: () => loop.runExclusive(() => rootBinding.undo()),
+    redo: () => loop.runExclusive(() => rootBinding.redo()),
+    toggleMark: (markType) => loop.runExclusive(() => rootBinding.toggleMark(markType)),
+    link: (url) => loop.runExclusive(() => rootBinding.link(url)),
+    toggleList: () => loop.runExclusive(() => rootBinding.toggleList()),
+    insertText: (text) => loop.runExclusive(() => rootBinding.insertText(text)),
+    dispatch: (op) => loop.runExclusive(() => rootBinding.dispatch(op)),
+    onCommit: (listener) => loop.onCommit(listener),
+    applyExternal: (txn) => loop.runExclusive(() => applyExternal(txn)),
     activeMarks: () => rootBinding.activeMarks(),
     subscribe: (listener) => subscribe(listener),
     debugResolveDomPoint: (node, offset) => rootBinding.debugResolveDomPoint(node, offset),
