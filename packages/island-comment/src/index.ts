@@ -57,6 +57,14 @@ const applyComment = (island: IslandRun, change: unknown): IslandRun => {
   return { ...island, props: { ...p, resolved: c.value, resolvedBy: c.id } };
 };
 
+// Pin 1 support (ADR 017, `applyExternal`'s clock-advance — island-registry.ts's
+// `IslandModelFacet.idsInChange`/`idsInProps`): the ids a `CommentChange` payload / a
+// full `CommentProps` object carries. Liberal, same rationale as table's: `resolvedBy`
+// (props) is a reference to whichever `setResolved.id` last won the LWW race, included
+// even though it's not itself freshly minted by THIS read.
+const idsInCommentChange = (c: CommentChange): PositionId[] => [c.id];
+const idsInCommentProps = (props: CommentProps): PositionId[] => (props.resolvedBy !== undefined ? [props.resolvedBy] : []);
+
 // Structural op builder — `setResolved` names the `props` fields it writes (LWW → they
 // converge by the reducer above). Mirrors table's `change` helper (conditional `path`).
 const change = (islandId: PositionId, c: CommentChange, path?: Path): IslandChange =>
@@ -119,6 +127,8 @@ export const registerCommentIsland = (): void => {
     applyChange: applyComment,
     fieldTouches: { setResolved: ["resolved", "resolvedBy"] },
     invertChange: (island, c, alloc) => invertCommentChange(island, c as CommentChange, alloc),
+    idsInChange: (c) => idsInCommentChange(c as CommentChange),
+    idsInProps: (props) => idsInCommentProps(props as CommentProps),
   });
   defineIslandProjection("comment-thread", {
     project: (island, projectSlot) => projectComment(island, projectSlot),

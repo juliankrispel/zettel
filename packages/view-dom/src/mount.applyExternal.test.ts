@@ -12,6 +12,11 @@ import {
 } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
 import { reconcile } from "./reconcile.js";
+import { tableIsland, cellKey, addRow, registerBuiltinIslandsForTest } from "@zettel/test-islands";
+
+// mount() is island-AGNOSTIC (it never auto-registers) -- register the built-in island
+// types explicitly, same as every other island-touching view-dom test.
+registerBuiltinIslandsForTest();
 
 vi.mock("./reconcile.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./reconcile.js")>();
@@ -160,4 +165,80 @@ test("Pin 1: applyExternal advances the clock so a later local undo's counter-op
   // is asserted too, as a sanity check that the undo really is inverting THIS edit.)
   expect(localMarkId).toEqual(pid("user", 1));
   for (const op of undoMarkOps) expect(pidCompare(op.markOp.id, remoteMarkId)).toBeGreaterThan(0);
+});
+
+test("Pin 1 (island change ids): applyExternal observes ids MINTED INSIDE an island change payload (addRow.id), not just the op's own islandId", () => {
+  // A table already lives in the local doc (islandId + row/col ids all on OTHER agents, so
+  // they never compete with the local "user" allocator's own high-water mark).
+  const ISLAND = pid("t", 0);
+  const ROW0 = pid("r", 0);
+  const COL0 = pid("c", 0);
+  const cell = doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "A"));
+  const baseDoc = doc(
+    marker(pid("p", 0), "paragraph"), text(pid("z", 0), "hi"),
+    tableIsland(ISLAND, [ROW0], [COL0], { [cellKey(ROW0, COL0)]: cell }),
+  );
+  handle = mount(root, baseDoc, { agent: "user" }); // local allocator: agent "user", starts at 1
+
+  // A same-agent remote op (another session of the SAME user, mirroring the Pin 1 test
+  // above) whose addRow MINTS a fresh row id at a counter far ahead of the local
+  // allocator's high-water (1). The op's own `islandId` (ISLAND, agent "t") never touches
+  // the "user" allocator -- only `change.id` does, and `change` is opaque to core.
+  const remoteRowId = pid("user", 50);
+  const remoteTxn: Transaction = tx({ origin: "remote", agent: "user" }, addRow(ISLAND, remoteRowId, "start"));
+  handle.applyExternal(remoteTxn);
+
+  // A LOCAL edit right after: its freshly-minted id comes off the SAME "user" allocator --
+  // if applyExternal failed to observe remoteRowId, this mints counter 1 again (colliding
+  // under, not dominating, remoteRowId's counter 50).
+  let captured: Transaction | undefined;
+  handle.onCommit((txn) => { captured = txn; });
+  handle.insertText("!");
+
+  expect(captured).toBeDefined();
+  const inserted = captured!.ops.flatMap((op) => (op.op === "splice" && op.insert ? op.insert.content : []));
+  expect(inserted.length).toBeGreaterThan(0);
+  const mintedId = inserted[0]!.kind === "text" ? inserted[0]!.startId : inserted[0]!.id;
+  expect(mintedId.agent).toBe("user");
+  expect(pidCompare(mintedId, remoteRowId)).toBeGreaterThan(0);
+});
+
+test("Pin 1 (inserted island props/slots): applyExternal observes ids inside an INSERTED, already-populated island's props + slot Docs, not just its own top-level id", () => {
+  const baseDoc = doc(marker(pid("p", 0), "paragraph"), text(pid("z", 0), "hi"));
+  handle = mount(root, baseDoc, { agent: "user" }); // local allocator: agent "user", starts at 1
+
+  // A same-agent remote SPLICE inserting an already-populated table -- every id it carries
+  // (its own top-level id, its rowIds/colIds, and the ids inside its cell slot Doc) is on
+  // agent "user" at counters ABOVE the local allocator's high-water. The highest of these
+  // (the cell's marker, counter 64) sits inside a SLOT DOC -- reachable only by recursing
+  // through the island's `slots`, not from the island's own `r.id` alone.
+  const ISLAND = pid("user", 60);
+  const ROW0 = pid("user", 61);
+  const COL0 = pid("user", 62);
+  const cellTextId = pid("user", 63);
+  const cellMarkerId = pid("user", 64);
+  const cell = doc(marker(cellMarkerId, "paragraph"), text(cellTextId, "A"));
+  const populatedTable = tableIsland(ISLAND, [ROW0], [COL0], { [cellKey(ROW0, COL0)]: cell });
+
+  const before = handle.getDoc();
+  const remoteTxn: Transaction = tx(
+    { origin: "remote", agent: "user" },
+    spliceAt(before, positionCount(before), 0, [populatedTable]),
+  );
+  handle.applyExternal(remoteTxn);
+
+  let captured: Transaction | undefined;
+  handle.onCommit((txn) => { captured = txn; });
+  handle.insertText("!");
+
+  expect(captured).toBeDefined();
+  const inserted = captured!.ops.flatMap((op) => (op.op === "splice" && op.insert ? op.insert.content : []));
+  expect(inserted.length).toBeGreaterThan(0);
+  const mintedId = inserted[0]!.kind === "text" ? inserted[0]!.startId : inserted[0]!.id;
+  expect(mintedId.agent).toBe("user");
+  // Must dominate EVERY id the inserted island carried, including the one buried inside
+  // its slot Doc (cellMarkerId, the highest counter of the five).
+  for (const integrated of [ISLAND, ROW0, COL0, cellTextId, cellMarkerId]) {
+    expect(pidCompare(mintedId, integrated)).toBeGreaterThan(0);
+  }
 });

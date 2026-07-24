@@ -1,4 +1,4 @@
-import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pid, pidEquals, docAtPath, anchorAt, resolveAnchor, type Doc, type History, type PositionId, type Op, type Run, type Transaction, type Path, type Anchor } from "@zettel/model";
+import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pid, pidEquals, docAtPath, anchorAt, resolveAnchor, getIslandModel, type Doc, type History, type PositionId, type Op, type Run, type Transaction, type Path, type Anchor } from "@zettel/model";
 import { project, projector, type Decoration, type ProjTree } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset } from "./selection.js";
@@ -188,16 +188,52 @@ interface BindingCtx {
 // carries -- a splice's deleteIds/reviveIds/livenessId + its inserted content's ids, a mark's
 // own id, an island op's islandId -- plus the islandId of every step in the op's own `path`
 // (an already-allocated id, cheap to include). Used ONLY to feed `alloc.observe` (see
-// applyExternal below); NOT a general "every id touched by this op" oracle (an island
-// CHANGE's payload is opaque per-type data core cannot introspect -- an island facet that
-// mints ITS OWN fresh ids inside `change` is outside this scan, same as it is outside every
-// other core id-collection point in this package).
-const idsInRun = (r: Run): PositionId[] =>
-  r.kind === "text"
-    ? Array.from({ length: r.text.length }, (_, i) => pid(r.startId.agent, r.startId.counter + i))
-    : [r.id];
+// applyExternal below).
+//
+// An island CHANGE's payload (`IslandChange.change: unknown`) and an inserted island run's
+// `props`/`slots` are opaque to CORE -- core cannot enumerate the ids either one carries
+// without asking the type that owns the shape. Two closes that gap, both liberal (report
+// every id you know about, minted or referenced -- `alloc.observe` no-ops on a
+// non-advancing id, so over-reporting is harmless):
+//   - `idsInRun`, for a non-text (island) run, additionally asks that island TYPE's model
+//     facet for its `props`' ids (`idsInProps`, island-registry.ts) and recurses into every
+//     slot Doc -- each slot's own runs (via `idsInRun` again, so a nested island inside a
+//     slot is covered too) and its `markOps` ids. This is what makes an INSERTED,
+//     already-populated island (e.g. a splice bringing in a `tableIsland(...)` with live
+//     rows/cols/cells) advance the clock past every id it carries, not just its own
+//     top-level `r.id`.
+//   - `idsInOp`, for an `op:"island"` change, resolves the target island's type via
+//     `islandTypeAt` (below -- walks `op.path`'s ancestor descent the same way `applyOp`
+//     itself does) and asks that facet's `idsInChange` to enumerate the change payload's ids
+//     (e.g. table's `addRow.id`, `mergeCells.id`, every `setRowLiveness.livenessId`; comment's
+//     `setResolved.id`).
+const idsInRun = (r: Run): PositionId[] => {
+  if (r.kind === "text") return Array.from({ length: r.text.length }, (_, i) => pid(r.startId.agent, r.startId.counter + i));
+  const ids: PositionId[] = [r.id];
+  if (r.kind === "island") {
+    const facet = getIslandModel(r.islandType);
+    if (facet?.idsInProps) ids.push(...facet.idsInProps(r.props));
+    for (const slotDoc of Object.values(r.slots)) {
+      for (const slotRun of slotDoc.store.runs()) ids.push(...idsInRun(slotRun));
+      for (const markOp of slotDoc.markOps) ids.push(markOp.id);
+    }
+  }
+  return ids;
+};
 
-const idsInOp = (op: Op): PositionId[] => {
+// Resolves the islandType of the island an `op:"island"` op directly targets: walks
+// `op.path` (the ancestor-island descent, same as `applyOp`'s own recursion in ops.ts) down
+// to the nested Doc the op applies against via `docAtPath`, then finds the run whose id
+// equals `islandId` in THAT doc's own top-level runs. Returns undefined when the island
+// can't be found (deleted mid-flight / never existed) -- `applyOp` is already a no-op in
+// that case, so there is nothing to observe.
+const islandTypeAt = (doc: Doc, path: Path | undefined, islandId: PositionId): string | undefined => {
+  const d = docAtPath(doc, path ?? []);
+  const run = [...d.store.runs()].find((r) => r.kind === "island" && pidEquals(r.id, islandId));
+  return run && run.kind === "island" ? run.islandType : undefined;
+};
+
+const idsInOp = (doc: Doc, op: Op): PositionId[] => {
   const ids: PositionId[] = [];
   if (op.op === "splice") {
     ids.push(...op.deleteIds);
@@ -208,6 +244,9 @@ const idsInOp = (op: Op): PositionId[] => {
     ids.push(op.markOp.id);
   } else if (op.op === "island") {
     ids.push(op.islandId);
+    const islandType = islandTypeAt(doc, op.path, op.islandId);
+    const facet = islandType ? getIslandModel(islandType) : undefined;
+    if (facet?.idsInChange) ids.push(...facet.idsInChange(op.change));
   }
   if (op.path) for (const step of op.path) ids.push(step.islandId);
   return ids;
@@ -2389,8 +2428,11 @@ export const mount = (
       // Pin 1: advance the shared allocator's own same-agent high-water past every op id
       // this txn just integrated, so a LATER local undo's fresh counter-op is guaranteed to
       // dominate (pidCompare) any same-agent op integrated here. `observe` no-ops for a
-      // different agent's id (see its doc comment in packages/model/src/ids.ts).
-      for (const op of t.ops) for (const id of idsInOp(op)) alloc.observe(id);
+      // different agent's id (see its doc comment in packages/model/src/ids.ts). `idsInOp`
+      // is handed the POST-apply `doc` (this loop var, already reassigned above) so its
+      // island-change branch can resolve the target island's type via `islandTypeAt` -- the
+      // island is still present (tombstones retained) even if this same op just deleted it.
+      for (const op of t.ops) for (const id of idsInOp(doc, op)) alloc.observe(id);
     }
     // ONE re-render for the whole batch (amendment 2), mirroring syncDom's own
     // reconcile -> cross-binding refresh ordering, but WITHOUT syncDom's notify/

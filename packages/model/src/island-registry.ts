@@ -1,5 +1,6 @@
-import type { Allocator } from "./ids.js";
+import type { Allocator, PositionId } from "./ids.js";
 import type { IslandRun } from "./runs.js";
+import type { Props } from "./props.js";
 
 // Frozen — see ADR 004.
 //
@@ -19,6 +20,23 @@ export interface IslandModelFacet {
   // Absent (or returning null) makes island ops in `invert` a graceful barrier, exactly
   // as if the type were unregistered.
   readonly invertChange?: (island: IslandRun, change: unknown, alloc: Allocator) => unknown | null;
+  // Pin 1 support (ADR 017, `MountHandle.applyExternal`'s clock-advance): a `change`
+  // payload (`IslandChange.change`) and an island's `props` are both opaque to core
+  // (`unknown` / a bare `Record<string, unknown>`) — core cannot enumerate the
+  // PositionIds either one carries without asking the type that owns the shape. These
+  // two hooks are that ask: `idsInChange` enumerates every id an `applyChange` payload
+  // carries (e.g. table's `TableChange.id`/`livenessId`/`anchorRow`/`anchorCol`/
+  // `rows`/`cols`); `idsInProps` enumerates every id a FULL `props` object carries (used
+  // when an island run is INSERTED wholesale, e.g. a splice bringing in an
+  // already-populated table — its `props.rowIds`/`colIds` etc. need the same
+  // clock-advance a freshly-minted id would). Both are LIBERAL, not "minted-ids-only":
+  // report every id you know about, including a plain reference to something that
+  // already existed — `Allocator.observe` no-ops unless it actually needs to advance, so
+  // over-reporting is harmless and under-reporting is the bug this hook exists to close.
+  // Both are optional and default to "no ids" — an island type that doesn't implement
+  // them just contributes nothing extra to the scan (today's pre-hook behavior).
+  readonly idsInChange?: (change: unknown) => readonly PositionId[];
+  readonly idsInProps?: (props: Props) => readonly PositionId[];
 }
 
 const models = new Map<string, IslandModelFacet>();
