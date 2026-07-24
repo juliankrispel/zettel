@@ -1,5 +1,5 @@
-import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, blockTypeAt, type Doc, type Op } from "@zettel/model";
-import { mount, type MountHandle } from "@zettel/view-dom";
+import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, blockTypeAt, type Doc, type Op, type Transaction } from "@zettel/model";
+import { mount, type MountHandle, type CommitOrigin } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { registerTableIsland } from "@zettel/island-table";
 import { registerFigureIsland } from "@zettel/island-figure";
@@ -30,6 +30,11 @@ export interface Editor {
   // driving the editor programmatically -- e.g. a structural table op)
   // targets instead of re-implementing the doc/commit loop beside the editor.
   dispatch(op: Op | readonly Op[]): void;
+  // Transactions OUT (ADR 017, the mount transaction seam): re-exposes
+  // MountHandle.onCommit -- fires once per LOCAL commit (edit/dispatch/undo/redo)
+  // with the exact committed Transaction + its origin. See mount.ts's onCommit doc
+  // comment for the full contract (no echo for applyExternal, re-entrancy queueing).
+  onCommit(listener: (txn: Transaction, meta: { origin: CommitOrigin }) => void): () => void;
   subscribe(listener: () => void): () => void;
   destroy(): void;
   // A URL-safe handle for the block whose marker most closely precedes
@@ -230,6 +235,7 @@ export const createEditor = (opts?: { agent?: string; doc?: Doc; registerBuiltin
     undo() { need().undo(); },
     redo() { need().redo(); },
     dispatch(op) { need().dispatch(op); },
+    onCommit(listener) { return need().onCommit(listener); },
     subscribe(listener) { return need().subscribe(listener); },
     blockHandleAt(offset) {
       const d = need().getDoc();

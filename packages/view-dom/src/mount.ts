@@ -38,6 +38,16 @@ interface UndoUnit {
   owner: SelWriter;
 }
 
+// Transactions OUT (ADR 017, the mount transaction seam): who "caused" a committed
+// transaction, threaded from the commit site all the way to `onCommit`'s listeners.
+// "edit" covers every gesture/programmatic edit that isn't dispatch/undo/redo -- typing,
+// toggleMark/link/toggleList/insertText, and their internal multi-transaction bursts
+// (e.g. a pending-mark consume alongside a typed insert) all tag "edit". `applyExternal`
+// (Task 4) integrates a transaction WITHOUT going through this seam at all -- no
+// CommitOrigin exists for it because it never reaches onCommit (see the interface doc
+// comment on `onCommit` below).
+export type CommitOrigin = "edit" | "dispatch" | "undo" | "redo";
+
 export interface MountHandle {
   getDoc(): Doc;
   escapes(): number;
@@ -64,6 +74,22 @@ export interface MountHandle {
   // hack -- a structural table op (mergeCells/unmergeCells) is now a real,
   // undoable, rendering `dispatch` call instead of a full re-mount.
   dispatch(op: Op | readonly Op[]): void;
+  // Transactions OUT (ADR 017, the mount transaction seam): fires once per LOCAL commit
+  // -- edit, dispatch, undo, or redo -- with the EXACT `Transaction` just committed to
+  // history and its `origin`. This is the collab client's broadcast/persist channel;
+  // `origin` lets it skip re-broadcasting a transaction it just received back from
+  // itself. Distinct from `subscribe()` (a bare change-ping, no txn): `applyExternal`
+  // (Task 4) fires `subscribe` (the UI must repaint) but deliberately does NOT fire
+  // `onCommit` -- echoing a remote transaction back onto this channel would loop it back
+  // onto the wire. Fired AFTER this commit's render (syncDom), same choke point as
+  // `notify` -- see notify()'s own ORDERING NOTE.
+  // Re-entrancy (amendment 1): a listener may synchronously call `dispatch` (a bot
+  // auto-responder, a lint-on-commit). Such a listener-initiated commit does NOT run
+  // nested inside this call -- it is queued and runs AFTER the current commit -> history
+  // -> render loop fully unwinds (see the mount-level `runExclusive`/`pendingLoopCalls`
+  // below), so onCommit's own call stack never grows unbounded no matter how many
+  // listeners keep dispatching.
+  onCommit(listener: (txn: Transaction, meta: { origin: CommitOrigin }) => void): () => void;
   activeMarks(): { bold?: boolean; italic?: boolean; link?: string; blockType?: string };
   subscribe(listener: () => void): () => void;
   destroy(): void;
@@ -110,7 +136,9 @@ interface BindingCtx {
   // doc). Called once per transaction; a two-transaction edit (a typed insert
   // that also consumes a pending mark) calls it twice, each capturing the
   // then-current doc as the pre-edit doc -- exactly as the inline code did.
-  commit(txn: Transaction): void;
+  // `origin` (ADR 017 Task 2) is threaded straight through to the mount-level
+  // commit queue `onCommit` drains at syncDom() -- see applyTxn.
+  commit(txn: Transaction, origin: CommitOrigin): void;
   // Undo/redo a step of the authoritative history (whole-editor scope). Returns
   // false (an exact no-op) when there's nothing to undo/redo -- the same signal
   // History.undo/redo give by handing back the SAME history ref.
@@ -238,6 +266,66 @@ export const mount = (
   const listeners = new Set<() => void>();
   const notify = (): void => {
     for (const l of [...listeners]) l();
+  };
+
+  // Transactions OUT (ADR 017, Task 2): `onCommit` listeners + the queue every commit
+  // site (applyTxn, applyHistoryShared) pushes onto instead of firing listeners inline.
+  // Queueing (rather than firing at the commit-producing call site itself) is what lets a
+  // burst of TWO transactions committed under one gesture (a typed insert that also
+  // consumes a pending mark -- see onInput's two `ctx.commit` calls) surface as two
+  // separate onCommit firings at the SAME single syncDom() choke point notify() already
+  // uses, in commit order.
+  const commitListeners = new Set<(txn: Transaction, meta: { origin: CommitOrigin }) => void>();
+  const pendingCommits: { txn: Transaction; origin: CommitOrigin }[] = [];
+  const onCommit = (listener: (txn: Transaction, meta: { origin: CommitOrigin }) => void): (() => void) => {
+    commitListeners.add(listener);
+    return () => commitListeners.delete(listener);
+  };
+  // Drains whatever `pendingCommits` accumulated since the last drain, firing `onCommit`
+  // once per queued transaction, in commit order. Called from syncDom() (below), the SAME
+  // per-edit choke point `notify()` fires from -- so a listener always sees the doc/DOM
+  // already in its post-commit, post-render state (never mid-commit).
+  const drainCommits = (): void => {
+    while (pendingCommits.length > 0) {
+      const { txn, origin } = pendingCommits.shift()!;
+      for (const l of [...commitListeners]) l(txn, { origin });
+    }
+  };
+
+  // Re-entrancy guard (ADR 017 amendment 1): every MOUNT-HANDLE-LEVEL mutating entry
+  // point (dispatch/undo/redo -- the only ones a listener can reach programmatically)
+  // routes through `runExclusive`. While one such call is in flight (including the
+  // synchronous `drainCommits()` its own syncDom() triggers), `committing` is true; a
+  // listener that synchronously calls e.g. `handle.dispatch(...)` therefore does NOT
+  // recurse into a nested commit -> history -> render loop -- its call is pushed onto
+  // `pendingLoopCalls` and returns immediately. Once the ORIGINAL call's try/finally
+  // unwinds (committing back to false), the `while` below drains that queue one at a
+  // time, each iteration itself wrapped in the same guard -- so a listener that keeps
+  // re-dispatching forever would loop here forever too (a caller footgun, not unbounded
+  // RECURSION: the stack never grows past this one `runExclusive` frame, only the queue
+  // grows/drains iteratively).
+  let committing = false;
+  const pendingLoopCalls: (() => void)[] = [];
+  const runExclusive = (fn: () => void): void => {
+    if (committing) {
+      pendingLoopCalls.push(fn);
+      return;
+    }
+    committing = true;
+    try {
+      fn();
+    } finally {
+      committing = false;
+    }
+    while (pendingLoopCalls.length > 0) {
+      const next = pendingLoopCalls.shift()!;
+      committing = true;
+      try {
+        next();
+      } finally {
+        committing = false;
+      }
+    }
   };
 
   // Exactly-once undo/redo dedupe (pin 4): one Cmd+Z keypress can reach mount
@@ -684,6 +772,12 @@ export const mount = (
       // does. (Enforced-nothing: listeners must not synchronously mutate the doc, or
       // they re-enter syncDom -> notify unbounded; a refresh that only reads is safe.)
       notify();
+      // Transactions OUT (ADR 017 Task 2): drain whatever this commit (or, for the
+      // pending-mark-consume burst, these TWO commits) queued in applyTxn/
+      // applyHistoryShared -- fired AFTER notify(), same choke point, same
+      // post-render guarantee. `onCommit` listeners are free to synchronously call
+      // `dispatch` (see `runExclusive` above); that call is queued, never nested here.
+      drainCommits();
     };
 
     // An undo/redo always starts a fresh burst: whatever `lastGroup` pointed at
@@ -756,7 +850,7 @@ export const mount = (
       const group = `group-${groupSeq++}`;
       const plan = planEdit(doc, alloc, intent, group);
       if (!plan) return; // shouldn't happen (markIntentOf already checked lo<hi), defensive no-op
-      ctx.commit(plan.txn);
+      ctx.commit(plan.txn, "edit");
       syncDom();
       const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
       writeSelection(selAfter);
@@ -779,7 +873,7 @@ export const mount = (
       const group = `group-${groupSeq++}`;
       const plan = planEdit(doc, alloc, intent, group);
       if (!plan) return;
-      ctx.commit(plan.txn);
+      ctx.commit(plan.txn, "edit");
       syncDom();
       const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
       writeSelection(selAfter);
@@ -817,7 +911,7 @@ export const mount = (
       const group = `group-${groupSeq++}`;
       const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
       const txn = tx(meta, ...ops);
-      ctx.commit(txn);
+      ctx.commit(txn, "dispatch");
       syncDom();
       const count = positionCount(ctx.getDoc());
       const clamp = (n: number): number => Math.max(0, Math.min(n, count));
@@ -1191,7 +1285,7 @@ export const mount = (
         }
       }
       const txn = tx(meta, ...ops);
-      ctx.commit(txn);
+      ctx.commit(txn, "edit");
       syncDom();
       writeSelection({ lo: r.lo + caretShift, hi: r.hi + caretShift });
       pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo + caretShift, hi: r.hi + caretShift } });
@@ -1387,7 +1481,7 @@ export const mount = (
       const group = `group-${groupSeq++}`;
       const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
       const txn = tx(meta, ...allOps);
-      ctx.commit(txn); syncDom();
+      ctx.commit(txn, "edit"); syncDom();
       let selAfter: Sel;
       if (roots.length === 1) {
         // degenerate 1-root batch: byte-identical to the pre-batch single-item
@@ -1435,7 +1529,7 @@ export const mount = (
       const group = `group-${groupSeq++}`;
       const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
       const txn = tx(meta, ...allOps);
-      ctx.commit(txn); syncDom();
+      ctx.commit(txn, "edit"); syncDom();
       let selAfter: Sel;
       if (roots.length === 1) {
         selAfter = { lo: r.lo + lastCaretShift, hi: r.hi + lastCaretShift };
@@ -1461,7 +1555,7 @@ export const mount = (
       const group = `group-${groupSeq++}`;
       const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
       const txn = tx(meta, spliceAt(doc, bi.off, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
-      ctx.commit(txn); syncDom();
+      ctx.commit(txn, "edit"); syncDom();
       const after = { lo: r.lo - 1, hi: r.lo - 1 };
       writeSelection(after);
       pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: after });
@@ -1484,7 +1578,7 @@ export const mount = (
       const ops: Op[] = kids.map((k) => indent(doc, k, host, alloc.alloc(1)[0]!));
       ops.push(spliceAt(doc, bi.off, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
       const txn = tx(meta, ...ops);
-      ctx.commit(txn); syncDom();
+      ctx.commit(txn, "edit"); syncDom();
       const after = { lo: r.lo - 1, hi: r.lo - 1 };
       writeSelection(after);
       pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: after });
@@ -1507,7 +1601,7 @@ export const mount = (
       const ops: Op[] = kids.map((k) => indent(doc, k, x.markerId, alloc.alloc(1)[0]!));
       ops.push(spliceAt(doc, y.off, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
       const txn = tx(meta, ...ops);
-      ctx.commit(txn); syncDom();
+      ctx.commit(txn, "edit"); syncDom();
       const after = { lo: r.lo, hi: r.lo };
       writeSelection(after);
       pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: after });
@@ -1873,7 +1967,7 @@ export const mount = (
       const plan = planEdit(doc, alloc, intent, group);
       if (!plan) return; // genuine no-op (e.g. Backspace/Delete at a doc boundary) -- browser default stays uncontrolled, nothing was promised
       e.preventDefault();
-      ctx.commit(plan.txn);
+      ctx.commit(plan.txn, "edit");
 
       // Pending-format consumption (M3.2b, Task 2): a pure insert (this edit
       // added text and deleted nothing -- hi===lo, and the insert actually grew
@@ -1904,7 +1998,7 @@ export const mount = (
         if (pendingMarks.italic) ops.push(addMark(postInsert, lo, plan.caretAfter, "italic", alloc.alloc(1)[0]!, true));
         if (ops.length > 0) {
           const mtx = tx(meta, ...ops); // tx is varargs (meta, ...ops: Op[]) -- spread, each addMark call returns ONE op
-          ctx.commit(mtx);
+          ctx.commit(mtx, "edit");
         }
         // Pending persists across the rest of this burst: advance BOTH caret
         // trackers to where THIS insert left it, BEFORE writeCaret runs below
@@ -2013,10 +2107,13 @@ export const mount = (
   // what the root's inline commit did before, now factored out so a cell edit
   // travels the identical apply+history path (unified undo/attribution/
   // convergence). ONE doc, ONE history, ONE allocator: cell bindings own none.
-  const applyTxn = (txn: Transaction): void => {
+  const applyTxn = (txn: Transaction, origin: CommitOrigin): void => {
     const before = doc; // History.commit wants the doc the transaction was applied to
     doc = apply(doc, txn);
     history = commit(history, txn, before);
+    // Transactions OUT: queue for onCommit, drained at the next syncDom() (never fired
+    // here -- this runs mid-commit, before the render this same gesture still owes).
+    pendingCommits.push({ txn, origin });
   };
   // Whole-editor undo/redo of the shared history, shared verbatim by root + cell
   // bindings (undo/redo is session-wide, never per-host). Returns false (exact
@@ -2028,6 +2125,11 @@ export const mount = (
     if (result.history === before) return false;
     doc = result.doc;
     history = result.history;
+    // undo()/redo() (history.ts) APPEND exactly one fresh entry -- the counter-transaction
+    // they just applied -- so its `.tx` is the exact committed Transaction onCommit owes
+    // its listeners, tagged with this call's own origin.
+    const entry = result.history.log[result.history.log.length - 1]!;
+    pendingCommits.push({ txn: entry.tx, origin: kind });
     return true;
   };
 
@@ -2071,12 +2173,12 @@ export const mount = (
       getDoc: () => docAtPath(doc, prefix),
       project: (d) => project(d),
       pathPrefix: prefix,
-      commit: (txn) => {
+      commit: (txn, origin) => {
         const prefixed: Transaction = {
           meta: txn.meta,
           ops: txn.ops.map((op): Op => ({ ...op, path: [...prefix, ...(op.path ?? [])] })),
         };
-        applyTxn(prefixed);
+        applyTxn(prefixed, origin);
       },
       applyHistory: applyHistoryShared,
       onCommitted: () => {
@@ -2174,13 +2276,21 @@ export const mount = (
     multiRange: () => multiRange,
     touched: () => rootBinding.touched(),
     removed: () => rootBinding.removed(),
-    undo: () => rootBinding.undo(),
-    redo: () => rootBinding.redo(),
-    toggleMark: (markType) => rootBinding.toggleMark(markType),
-    link: (url) => rootBinding.link(url),
-    toggleList: () => rootBinding.toggleList(),
-    insertText: (text) => rootBinding.insertText(text),
-    dispatch: (op) => rootBinding.dispatch(op),
+    // Every mutating MountHandle entry point below routes through `runExclusive`
+    // (ADR 017 Task 2, re-entrancy): the only way a synchronous listener callback can
+    // trigger a NEW commit is by calling back through this very object, so this is the
+    // one seam where the guard has to live. Internal DOM-event-driven edits (typing,
+    // Cmd+B, etc.) call the binding's own methods directly, bypassing this wrapper --
+    // they can never be listener-reentrant since nothing but a real browser event
+    // reaches them.
+    undo: () => runExclusive(() => rootBinding.undo()),
+    redo: () => runExclusive(() => rootBinding.redo()),
+    toggleMark: (markType) => runExclusive(() => rootBinding.toggleMark(markType)),
+    link: (url) => runExclusive(() => rootBinding.link(url)),
+    toggleList: () => runExclusive(() => rootBinding.toggleList()),
+    insertText: (text) => runExclusive(() => rootBinding.insertText(text)),
+    dispatch: (op) => runExclusive(() => rootBinding.dispatch(op)),
+    onCommit: (listener) => onCommit(listener),
     activeMarks: () => rootBinding.activeMarks(),
     subscribe: (listener) => subscribe(listener),
     debugResolveDomPoint: (node, offset) => rootBinding.debugResolveDomPoint(node, offset),
