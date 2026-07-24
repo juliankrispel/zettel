@@ -1,7 +1,7 @@
 import { renderInline, jsonToBlocks, type LiveBlock } from "./record.ts";
 import { encodeText } from "./html.ts";
 import { serializePositionId } from "@zettel/model";
-import { C_OPEN, C_CLOSE, D_OPEN, D_CLOSE } from "./extract.ts";
+import { C_OPEN, C_CLOSE, D_OPEN, D_CLOSE } from "./holes.ts";
 
 // The homepage projection: renderHomepage(record, chrome, opts) -> the full page. The chrome
 // template carries content holes (filled from the record's blocks) and derivation holes (the

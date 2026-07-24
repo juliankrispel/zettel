@@ -7,7 +7,9 @@
   "scripts": {
     "test": "node --import tsx --test test/*.test.ts",
     "extract": "node --import tsx src/extract.ts",
-    "publish-homepage": "node --import tsx src/publish.ts"
+    "publish-homepage": "node --import tsx src/publish.ts",
+    "build:web": "node web/build.mjs",
+    "web": "node web/serve.mjs"
   },
   "dependencies": {
     "@zettel/model": "workspace:*",

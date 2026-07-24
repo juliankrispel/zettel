@@ -146,6 +146,24 @@ export class Client {
     return this.commit((doc, alloc) => ({ txn: build(doc, alloc), extra: null }), time).file;
   }
 
+  // Replace a block's whole text via a MINIMAL diff: the common prefix and suffix are left
+  // untouched, so their positions (and any marks anchored over them — glosses, comments)
+  // survive by name; only the changed middle is deleted + re-inserted. One transaction.
+  replaceBlockText(start: number, oldText: string, newText: string, time?: number): TxnFile {
+    return this.commit((doc, alloc) => {
+      let p = 0;
+      while (p < oldText.length && p < newText.length && oldText[p] === newText[p]) p++;
+      let s = 0;
+      while (s < oldText.length - p && s < newText.length - p && oldText[oldText.length - 1 - s] === newText[newText.length - 1 - s]) s++;
+      const delLen = oldText.length - p - s;
+      const insText = newText.slice(p, newText.length - s);
+      const content = insText ? [text(alloc.alloc(1)[0]!, insText)] : undefined;
+      const livenessId = delLen > 0 ? alloc.alloc(1)[0]! : undefined;
+      const splice = spliceAt(doc, start + p, delLen, content, undefined, undefined, livenessId);
+      return { txn: tx({ origin: "edit", agent: this.agent }, splice), extra: null };
+    }, time).file;
+  }
+
   deleteRange(offset: number, count: number, time?: number): TxnFile {
     return this.commit((doc, alloc) => ({
       txn: tx({ origin: "delete", agent: this.agent }, spliceAt(doc, offset, count, undefined, undefined, undefined, alloc.alloc(1)[0]!)),

@@ -19,8 +19,8 @@ import { blocksToJson, type Block } from "./record.ts";
 // report: figure captions/numbers (generated inside the drawing JS), the two tables' and the
 // board's structured cells, the listing interiors.
 
-export const C_OPEN = String.fromCharCode(0xf700), C_CLOSE = String.fromCharCode(0xf701); // content-hole delimiters (private-use)
-export const D_OPEN = String.fromCharCode(0xf702), D_CLOSE = String.fromCharCode(0xf703); // derivation-hole delimiters
+export { C_OPEN, C_CLOSE, D_OPEN, D_CLOSE } from "./holes.ts";
+import { C_OPEN, C_CLOSE, D_OPEN, D_CLOSE } from "./holes.ts";
 
 export interface Extraction { readonly record: string; readonly chrome: string }
 
