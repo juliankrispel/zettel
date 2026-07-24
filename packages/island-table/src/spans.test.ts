@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // mergeCells/unmergeCells: merges APPEND (order-agnostic — overlap resolution is a READ-time
-// concern for Task 2); unmerge TOMBSTONES via the existing addDead (never pruned), so a merge's
-// cell content survives an unmerge. Mirrors the rows/cols append/tombstone pattern 1:1.
+// concern for Task 2); unmerge writes an LWW liveness-register entry via the existing
+// writeLiveness (mergeLiveness, never pruned), so a merge's cell content survives an unmerge.
+// Mirrors the rows/cols append/register-write pattern 1:1 (ADR 016).
 //
 // (jsdom environment is declared file-wide above because Task 3's render tests, appended at
 // the bottom, build real DOM `<table>`s — the pure resolveMerges tests above don't need DOM
@@ -11,7 +12,7 @@ import { pid, doc, marker, text } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { render } from "@zettel/view-dom";
 import { getIslandView } from "@zettel/view-dom/island-registry";
-import { tableIsland, applyTableChange, resolveMerges, cellKey, registerTableIsland, type TableProps } from "./index.js";
+import { tableIsland, applyTableChange, resolveMerges, cellKey, registerTableIsland, pidKey, type TableProps } from "./index.js";
 
 registerTableIsland(); // idempotent; render()-based tests below need the view facet registered
 
@@ -68,7 +69,7 @@ test("two concurrent mergeCells (different ids) both survive — append, order-a
   expect(new Set(idsReversed)).toEqual(new Set(ids));
 });
 
-test("unmergeCells tombstones the id in deletedMerges but leaves it in merges", () => {
+test("unmergeCells writes a dead entry into mergeLiveness but leaves the merge in props.merges", () => {
   const t = tableIsland(pid("a", 0), [pid("a", 1), pid("a", 2)], [pid("a", 3), pid("a", 4)]);
   const mergeId = pid("a", 5);
   const merged = applyTableChange(t, {
@@ -79,9 +80,10 @@ test("unmergeCells tombstones the id in deletedMerges but leaves it in merges", 
     rows: [pid("a", 1), pid("a", 2)],
     cols: [pid("a", 3), pid("a", 4)],
   });
-  const unmerged = applyTableChange(merged, { kind: "unmergeCells", id: mergeId });
+  const lid = pid("lid", 1);
+  const unmerged = applyTableChange(merged, { kind: "setMergeLiveness", id: mergeId, deleted: true, livenessId: lid });
   const p = propsOf(unmerged);
-  expect((p.deletedMerges ?? []).some((id) => id.agent === mergeId.agent && id.counter === mergeId.counter)).toBe(true);
+  expect(p.mergeLiveness?.[pidKey(mergeId)]).toEqual({ deleted: true, livenessId: lid });
   // tombstone, not pruned: the merge itself is still present in props.merges
   expect(p.merges).toHaveLength(1);
   expect(p.merges?.[0]?.id).toEqual(mergeId);
@@ -107,7 +109,7 @@ test("resolveMerges: middle row removed through a 3-row merge -> rowSpan 2, cont
   const [r1, r2, r3, c1, mId] = [pid("a", 1), pid("a", 2), pid("a", 3), pid("a", 4), pid("a", 9)];
   const t = tableIsland(pid("a", 0), [r1, r2, r3], [c1]);
   const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r1, anchorCol: c1, rows: [r1, r2, r3], cols: [c1] });
-  const afterRemove = applyTableChange(merged, { kind: "removeRow", id: r2 });
+  const afterRemove = applyTableChange(merged, { kind: "setRowLiveness", id: r2, deleted: true, livenessId: pid("lid", 2) });
   const { merges, covered, notes } = resolveMerges(propsOf(afterRemove));
   expect(notes).toEqual([]);
   expect(merges).toEqual([{ id: mId, anchorRow: r1, anchorCol: c1, rowSpan: 2, colSpan: 1 }]);
@@ -150,7 +152,7 @@ test("resolveMerges: dead anchor row -> anchor-promoted to first live covered ce
   const [r1, r2, c1, c2, mId] = [pid("a", 1), pid("a", 2), pid("a", 3), pid("a", 4), pid("a", 9)];
   const t = tableIsland(pid("a", 0), [r1, r2], [c1, c2]);
   const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r1, anchorCol: c1, rows: [r1, r2], cols: [c1, c2] });
-  const afterRemove = applyTableChange(merged, { kind: "removeRow", id: r1 });
+  const afterRemove = applyTableChange(merged, { kind: "setRowLiveness", id: r1, deleted: true, livenessId: pid("lid", 3) });
   const { merges, covered, notes } = resolveMerges(propsOf(afterRemove));
   expect(notes).toEqual([{ kind: "anchor-promoted", mergeId: mId, fromRow: r1, fromCol: c1, toRow: r2, toCol: c1 }]);
   expect(merges).toEqual([{ id: mId, anchorRow: r2, anchorCol: c1, rowSpan: 1, colSpan: 2 }]);
@@ -162,7 +164,7 @@ test("resolveMerges: fully-removed covered region -> dropped-empty, no Effective
   const [r1, r2, c1, mId] = [pid("a", 1), pid("a", 2), pid("a", 3), pid("a", 9)];
   const t = tableIsland(pid("a", 0), [r1, r2], [c1]);
   const merged = applyTableChange(t, { kind: "mergeCells", id: mId, anchorRow: r1, anchorCol: c1, rows: [r1], cols: [c1] });
-  const afterRemove = applyTableChange(merged, { kind: "removeRow", id: r1 });
+  const afterRemove = applyTableChange(merged, { kind: "setRowLiveness", id: r1, deleted: true, livenessId: pid("lid", 4) });
   const { merges, covered, notes } = resolveMerges(propsOf(afterRemove));
   expect(notes).toEqual([{ kind: "dropped-empty", mergeId: mId }]);
   expect(merges).toEqual([]);

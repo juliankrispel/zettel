@@ -2,9 +2,12 @@ import { expect, test } from "vitest";
 import { pid } from "./ids.js";
 import { text, doc, island } from "./fixtures.js";
 import { materialize, type Doc } from "./doc.js";
+import type { IslandRun } from "./runs.js";
 import { spliceAt } from "./ops.js";
 import { apply, invert, compose, tx } from "./transaction.js";
-import { addRow } from "@zettel/test-islands";
+import { addRow, tableIsland, isRowDead, registerBuiltinIslandsForTest } from "@zettel/test-islands";
+
+registerBuiltinIslandsForTest();
 
 const meta = { origin: "test", agent: "a" };
 
@@ -94,12 +97,23 @@ test("compose equals sequential application", () => {
   expect(materialize(apply(d, compose(t1, t2)))).toBe(materialize(apply(d1, t2)));
 });
 
-test("invert of an island op returns a barrier (no tx)", () => {
-  const d = doc(island(pid("i", 0), "table", {}));
-  const t = tx({ origin: "a", agent: "a" }, addRow(pid("i", 0), pid("a", 1), pid("r", 0)));
+// FLIPPED (island-op-undo-barrier, ADR 016): this test used to pin "island ops are always a
+// barrier" — true when written, but that was a consequence of the barrier being
+// UNCONDITIONAL, not an intentional guarantee. Now that a registered island type's facet can
+// supply `invertChange`, an `addRow` against a "table" island (registered by
+// `registerBuiltinIslandsForTest` above) is invertible: base-diff style, undo of an ADD hides
+// the row (a grow-only set can't un-add — see invertTableChange's comment in island-table).
+test("invert of an island op (addRow) is invertible once its type is registered — undo hides the added row", () => {
+  const d = doc(tableIsland(pid("i", 0), [], []));
+  const t = tx({ origin: "a", agent: "a" }, addRow(pid("i", 0), pid("a", 1), "start"));
+  const after = apply(d, t);
   const inv = invert(t, d);
-  expect(inv.barrier).toBe(true);
-  expect("tx" in inv).toBe(false);
+  expect(inv.barrier).toBe(false);
+  if (inv.barrier === false) {
+    const restored = apply(after, inv.tx);
+    const isl = [...restored.store.runs()].find((r): r is IslandRun => r.kind === "island")!;
+    expect(isRowDead(isl, pid("a", 1))).toBe(true); // undo of addRow = hide it, not un-add it
+  }
 });
 
 test("invert of a path-scoped splice is invertible — the inverse carries the same path", () => {
@@ -111,8 +125,19 @@ test("invert of a path-scoped splice is invertible — the inverse carries the s
   if (inv.barrier === false) expect(inv.tx.ops[0]!.path).toEqual(path);
 });
 
-test("invert of a MIXED txn (splice + island) is a whole-txn barrier", () => {
-  const d = doc(text(pid("base", 0), "ab"), island(pid("i", 0), "table", {}));
-  const t = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 0, [text(pid("a", 0), "Z")]), addRow(pid("i", 0), pid("a", 1), pid("r", 0)));
-  expect(invert(t, d).barrier).toBe(true);
+// FLIPPED (island-op-undo-barrier, ADR 016): a MIXED transaction is a whole-txn barrier only
+// if SOME op in it can't be inverted (per-op `opInvertible`/facet check) — a splice and an
+// invertible island (table) op together both succeed, so the whole transaction inverts.
+test("invert of a MIXED txn (splice + island) is no longer a barrier — both halves invert", () => {
+  const d = doc(text(pid("base", 0), "ab"), tableIsland(pid("i", 0), [], []));
+  const t = tx({ origin: "a", agent: "a" }, spliceAt(d, 1, 0, [text(pid("a", 0), "Z")]), addRow(pid("i", 0), pid("a", 1), "start"));
+  const after = apply(d, t);
+  const inv = invert(t, d);
+  expect(inv.barrier).toBe(false);
+  if (inv.barrier === false) {
+    const restored = apply(after, inv.tx);
+    expect(materialize(restored)).toBe(materialize(d)); // splice half restored (island contributes its own placeholder char)
+    const isl = [...restored.store.runs()].find((r): r is IslandRun => r.kind === "island")!;
+    expect(isRowDead(isl, pid("a", 1))).toBe(true); // island half restored (row hidden)
+  }
 });

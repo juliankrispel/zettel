@@ -3,6 +3,8 @@
 - **Status:** Accepted — v1 of the undo slice. Barriers, the mark-LWW caveat, and the
   liveness register are shipped semantics; the counter-first comparator escalation is
   reserved but NOT triggered.
+- **Extended:** table axes/merges and island props adopted this higher-op-id-wins LWW as their
+  liveness-register semantics (2026-07-24) — see [ADR 016](016-island-liveness-registers.md).
 - **Date:** 2026-07-20
 - **Relates to:** `packages/model/src/history.ts`, `packages/model/src/transaction.ts`
   (`invert`, `opInvertible`), `packages/model/src/mark-invert.ts`,

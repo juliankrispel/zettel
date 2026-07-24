@@ -55,7 +55,10 @@ const mergeTxn = tx(
   { origin: "user", agent: "user" },
   mergeCells(ISLAND, MERGE_ID, ROWS[0]!, COLS[0]!, [ROWS[0]!], [COLS[0]!, COLS[1]!]),
 );
-const unmergeTxn = tx({ origin: "user", agent: "user" }, unmergeCells(ISLAND, MERGE_ID));
+// unmergeCells now requires a livenessId (ADR 016 — merge liveness is an LWW register). The
+// demo mints a fixed one; this is the demo's throwaway remount hack (the mount transaction
+// seam slice replaces it), so a stable id is fine.
+const unmergeTxn = tx({ origin: "user", agent: "user" }, unmergeCells(ISLAND, MERGE_ID, pid("unmerge", 0)));
 
 // Core view-dom is island-agnostic: register the table island before mount projects/renders.
 registerTableIsland();

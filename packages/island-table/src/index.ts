@@ -12,7 +12,7 @@
 // (like island-registry.ts) so the DOM-typed view facet still type-checks when this module
 // is pulled into a DOM-less upstream program (model/projection/fuzz) via `@zettel/test-islands`.
 import { pidEquals, pidCompare, defineIslandModel, arrayStore } from "@zettel/model";
-import type { PositionId, SlotId, Doc, IslandRun, Path, IslandChange } from "@zettel/model";
+import type { PositionId, SlotId, Doc, IslandRun, Path, IslandChange, Allocator } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
 import { defineIslandView } from "@zettel/view-dom/island-registry";
@@ -20,19 +20,44 @@ import type { IslandRenderCtx } from "@zettel/view-dom/island-registry";
 
 export interface TableProps {
   // rowIds/colIds are the FULL ordered id-lists (including tombstoned ids, retained for
-  // convergent ordering — see ADR 006); deletedRows/deletedCols mark which are dead.
+  // convergent ordering — see ADR 006); liveness (rowLiveness/colLiveness, below) marks which
+  // are dead.
   readonly rowIds: readonly PositionId[];
   readonly colIds: readonly PositionId[];
+  // LEGACY load-compat ONLY (ADR 016): pre-register docs stored a monotonic tombstone list here.
+  // Never written by current code — removeRow/removeColumn write rowLiveness/colLiveness instead
+  // — but still READ as a dead-at-−∞ fallback (see `isDead`) so an old-shape doc loads, projects
+  // identically, and round-trips.
   readonly deletedRows?: readonly PositionId[];
   readonly deletedCols?: readonly PositionId[];
-  // merges/deletedMerges: a merged-cell span (anchor cell + the row/col ids it spans).
-  // Overlap resolution happens on READ (Task 2), but the stored array is kept SORTED BY ID
-  // (like the dead-set) so concurrent disjoint merges converge to a byte-identical props array
+  // Per-id LWW liveness registers (ADR 016), keyed by `pidKey`. Mirror the atom `livenessId`
+  // model: every remove/revive WRITE goes here, and the entry whose livenessId wins `pidCompare`
+  // is the one that's live — so a later revive (higher livenessId) un-does an earlier remove
+  // regardless of delivery order, the axis-level analogue of atom undo. Object key ORDER carries
+  // no meaning (canonicalJson sorts keys on serialize, and equality checks compare structurally),
+  // so — unlike the merges/deletedMerges arrays below — no explicit sort-on-write is needed here.
+  readonly rowLiveness?: Readonly<Record<string, LivenessEntry>>;
+  readonly colLiveness?: Readonly<Record<string, LivenessEntry>>;
+  // merges: a merged-cell span (anchor cell + the row/col ids it spans). Overlap resolution
+  // happens on READ (Task 2), but the stored array is kept SORTED BY ID (like the pre-register
+  // dead-set used to be) so concurrent disjoint merges converge to a byte-identical props array
   // across rebase orders — else project(), which forwards props verbatim, would diverge even
-  // though the live view converges. unmerge TOMBSTONES via deletedMerges (never pruned),
-  // mirroring the rows/cols pattern; deletedMerges is likewise kept sorted by addDead.
+  // though the live view converges. unmerge TOMBSTONES via mergeLiveness (never pruned, same
+  // register pattern as rows/cols); deletedMerges (below) is the legacy load-compat fallback.
   readonly merges?: readonly Merge[];
+  // LEGACY load-compat ONLY (ADR 016) — see deletedRows/deletedCols above; mergeLiveness is the
+  // live write target.
   readonly deletedMerges?: readonly PositionId[];
+  readonly mergeLiveness?: Readonly<Record<string, LivenessEntry>>;
+}
+
+// One per-id LWW liveness register entry (ADR 016) — mirrors the atom `livenessId` model at the
+// row/column/merge axis. `deleted` is the register's current verdict; `livenessId` is the id
+// that WON it (highest by `pidCompare` — ADR 012, same-agent undo dominates, cross-agent ties by
+// agent), so a stale writer's entry never clobbers a fresher one regardless of delivery order.
+export interface LivenessEntry {
+  readonly deleted: boolean;
+  readonly livenessId: PositionId;
 }
 
 // A merged-cell span: `id` names the merge itself (so it can be tombstoned independently of
@@ -62,16 +87,50 @@ export const tableIsland = (
 
 export type TableChange =
   | { readonly kind: "addRow" | "addColumn"; readonly id: PositionId; readonly after: PositionId | "start" }
-  | { readonly kind: "removeRow" | "removeColumn"; readonly id: PositionId }
   | { readonly kind: "mergeCells"; readonly id: PositionId; readonly anchorRow: PositionId; readonly anchorCol: PositionId; readonly rows: readonly PositionId[]; readonly cols: readonly PositionId[] }
-  | { readonly kind: "unmergeCells"; readonly id: PositionId };
+  // The liveness-write change (ADR 016): one kind per axis (row/col/merge), each a register
+  // write — `deleted:true` for remove, `deleted:false` for revive — carrying the `livenessId`
+  // that decides the LWW race (see `writeLiveness`). Replaces the old `removeRow`/`removeColumn`/
+  // `unmergeCells` tombstone-only kinds; `removeRow`/`reviveRow` etc. below are the public sugar
+  // that construct these.
+  | { readonly kind: "setRowLiveness" | "setColLiveness" | "setMergeLiveness"; readonly id: PositionId; readonly deleted: boolean; readonly livenessId: PositionId };
 
 const hasId = (list: readonly PositionId[] | undefined, id: PositionId): boolean => (list ?? []).some((p) => pidEquals(p, id));
-// The dead-set carries NO order meaning, so keep it in canonical (sorted) order — otherwise two
-// agents removing DIFFERENT ids produce arrays in rebase-order-dependent order, and project()
-// (which forwards props verbatim) would diverge cross-agent even though the live view converges.
-const addDead = (list: readonly PositionId[] | undefined, id: PositionId): readonly PositionId[] =>
-  hasId(list, id) ? (list ?? []) : [...(list ?? []), id].slice().sort(pidCompare);
+
+// `pidKey` is the register's map key (same `agent:counter` shape as `pk`, kept as a separate
+// name since it's the register-specific seam other facets — e.g. Task 2's invertChange — will
+// use to look up an id's current liveness entry).
+export const pidKey = (id: PositionId): string => `${id.agent}:${id.counter}`;
+
+// LWW register write (ADR 016): keep the entry whose livenessId wins pidCompare; a writer whose
+// livenessId does NOT strictly win the existing entry is stale and loses — so applying the same
+// write twice, or applying two writers' ops in either delivery order, converges on the same
+// entry.
+const writeLiveness = (
+  reg: Readonly<Record<string, LivenessEntry>> | undefined,
+  id: PositionId,
+  deleted: boolean,
+  livenessId: PositionId,
+): Readonly<Record<string, LivenessEntry>> => {
+  const k = pidKey(id);
+  const cur = (reg ?? {})[k];
+  if (cur && pidCompare(livenessId, cur.livenessId) <= 0) return reg ?? {}; // stale writer loses
+  return { ...(reg ?? {}), [k]: { deleted, livenessId } };
+};
+
+// Dead iff the register has an entry for `id` (its `deleted` verdict wins outright); else fall
+// back to the legacy tombstone list (dead-at-−∞ — any REAL register entry, remove or revive,
+// overrides it). This is the one seam every deadness read in this module goes through, so the
+// register/legacy split is invisible past this function.
+const isDead = (
+  id: PositionId,
+  reg: Readonly<Record<string, LivenessEntry>> | undefined,
+  legacy: readonly PositionId[] | undefined,
+): boolean => {
+  const e = (reg ?? {})[pidKey(id)];
+  if (e) return e.deleted;
+  return hasId(legacy, id);
+};
 
 // deterministic ordered insert: place `id` after `after`, skipping subsequent ids that sort greater
 const insertOrdered = (list: readonly PositionId[], id: PositionId, after: PositionId | "start"): PositionId[] => {
@@ -84,41 +143,46 @@ const insertOrdered = (list: readonly PositionId[], id: PositionId, after: Posit
 };
 
 // The convergent apply reducer, registered as the model facet's `applyChange`. Insert =
-// deterministic ordered splice; remove = TOMBSTONE (retain the id, mark it dead), which is
-// idempotent + order-independent, so concurrent structural edits converge.
+// deterministic ordered splice; remove/revive = LWW REGISTER WRITE (ADR 016) — retain the id in
+// rowIds/colIds/merges (so a concurrent insert-after-it, or an unmerge, still finds it), write
+// `{deleted, livenessId}` into the axis's liveness register. Idempotent (same write twice is a
+// no-op past the first) + order-independent (LWW by pidCompare) -> convergent regardless of
+// delivery order, including remove/revive races on the SAME id.
 export const applyTableChange = (island: IslandRun, c: TableChange): IslandRun => {
   const p = island.props as unknown as TableProps;
   if (c.kind === "addRow") return { ...island, props: { ...p, rowIds: insertOrdered(p.rowIds, c.id, c.after) } };
   if (c.kind === "addColumn") return { ...island, props: { ...p, colIds: insertOrdered(p.colIds, c.id, c.after) } };
-  // remove = TOMBSTONE: retain the id in rowIds/colIds (so a concurrent insert-after-it still
-  // finds its exact ordered slot), mark it dead. Idempotent + order-independent -> convergent.
-  if (c.kind === "removeRow") return { ...island, props: { ...p, deletedRows: addDead(p.deletedRows, c.id) } };
-  if (c.kind === "removeColumn") return { ...island, props: { ...p, deletedCols: addDead(p.deletedCols, c.id) } };
   // mergeCells = APPEND, then SORT BY ID: overlaps between concurrent merges resolve on READ
-  // (Task 2), so both survive -- but the STORED array still needs a canonical order. Like
-  // addDead sorts the dead-set, sort merges by id here: two agents merging DIFFERENT regions
-  // otherwise produce [A,B] vs [B,A] across rebase orders, and project() (which forwards props
-  // verbatim) would diverge cross-agent even though resolveMerges re-sorts survivors so the live
-  // view converges. resolveMerges is order-indifferent, so the sort is invisible downstream.
+  // (Task 2), so both survive -- but the STORED array still needs a canonical order. Sort merges
+  // by id here: two agents merging DIFFERENT regions otherwise produce [A,B] vs [B,A] across
+  // rebase orders, and project() (which forwards props verbatim) would diverge cross-agent even
+  // though resolveMerges re-sorts survivors so the live view converges. resolveMerges is
+  // order-indifferent, so the sort is invisible downstream.
   if (c.kind === "mergeCells") {
     const merge: Merge = { id: c.id, anchorRow: c.anchorRow, anchorCol: c.anchorCol, rows: c.rows, cols: c.cols };
     return { ...island, props: { ...p, merges: [...(p.merges ?? []), merge].slice().sort((a, b) => pidCompare(a.id, b.id)) } };
   }
-  // unmergeCells = TOMBSTONE (never prune): reuses the existing addDead, so the merge stays in
-  // `merges` and an unmerge restores hidden content for free (undo-friendly, like row/col removal).
-  return { ...island, props: { ...p, deletedMerges: addDead(p.deletedMerges, c.id) } };
+  if (c.kind === "setRowLiveness") return { ...island, props: { ...p, rowLiveness: writeLiveness(p.rowLiveness, c.id, c.deleted, c.livenessId) } };
+  if (c.kind === "setColLiveness") return { ...island, props: { ...p, colLiveness: writeLiveness(p.colLiveness, c.id, c.deleted, c.livenessId) } };
+  if (c.kind === "setMergeLiveness") return { ...island, props: { ...p, mergeLiveness: writeLiveness(p.mergeLiveness, c.id, c.deleted, c.livenessId) } };
+  return island; // unreachable — TableChange's kinds are exhausted above
 };
 
 const change = (islandId: PositionId, c: TableChange, path?: Path): IslandChange =>
   path && path.length ? { op: "island", islandId, change: c, path } : { op: "island", islandId, change: c };
-// Structural op builders. Each names the `props` field it writes: disjoint fields commute
-// (row vs column edits never contend); same-field edits converge by the reducer above.
+// Structural op builders. Each names the `props` field it writes: disjoint fields commute (row
+// vs column edits never contend); same-field edits converge by the reducer above. remove/revive
+// (ADR 016 pin 1) construct a liveness-write change and REQUIRE a `livenessId` — id-less remove
+// is a construction error, mirroring the atom `livenessId` model.
 export const addRow = (islandId: PositionId, id: PositionId, after: PositionId | "start", path?: Path): IslandChange => change(islandId, { kind: "addRow", id, after }, path); // touches rowIds
 export const addColumn = (islandId: PositionId, id: PositionId, after: PositionId | "start", path?: Path): IslandChange => change(islandId, { kind: "addColumn", id, after }, path); // touches colIds
-export const removeRow = (islandId: PositionId, id: PositionId, path?: Path): IslandChange => change(islandId, { kind: "removeRow", id }, path); // touches deletedRows
-export const removeColumn = (islandId: PositionId, id: PositionId, path?: Path): IslandChange => change(islandId, { kind: "removeColumn", id }, path); // touches deletedCols
 export const mergeCells = (islandId: PositionId, id: PositionId, anchorRow: PositionId, anchorCol: PositionId, rows: readonly PositionId[], cols: readonly PositionId[], path?: Path): IslandChange => change(islandId, { kind: "mergeCells", id, anchorRow, anchorCol, rows, cols }, path); // touches merges
-export const unmergeCells = (islandId: PositionId, id: PositionId, path?: Path): IslandChange => change(islandId, { kind: "unmergeCells", id }, path); // touches deletedMerges
+export const removeRow = (islandId: PositionId, id: PositionId, livenessId: PositionId, path?: Path): IslandChange => change(islandId, { kind: "setRowLiveness", id, deleted: true, livenessId }, path); // touches rowLiveness
+export const reviveRow = (islandId: PositionId, id: PositionId, livenessId: PositionId, path?: Path): IslandChange => change(islandId, { kind: "setRowLiveness", id, deleted: false, livenessId }, path); // touches rowLiveness
+export const removeColumn = (islandId: PositionId, id: PositionId, livenessId: PositionId, path?: Path): IslandChange => change(islandId, { kind: "setColLiveness", id, deleted: true, livenessId }, path); // touches colLiveness
+export const reviveColumn = (islandId: PositionId, id: PositionId, livenessId: PositionId, path?: Path): IslandChange => change(islandId, { kind: "setColLiveness", id, deleted: false, livenessId }, path); // touches colLiveness
+export const unmergeCells = (islandId: PositionId, id: PositionId, livenessId: PositionId, path?: Path): IslandChange => change(islandId, { kind: "setMergeLiveness", id, deleted: true, livenessId }, path); // touches mergeLiveness
+export const reviveMerge = (islandId: PositionId, id: PositionId, livenessId: PositionId, path?: Path): IslandChange => change(islandId, { kind: "setMergeLiveness", id, deleted: false, livenessId }, path); // touches mergeLiveness
 
 // --- The table's slot/liveness helpers (moved here from core `model/islands.ts` in Task 3,
 // so MODEL names no table concept). `pk` is the `agent:counter` id format; `cellKey`
@@ -129,11 +193,54 @@ const emptyCellDoc = (): Doc => ({ store: arrayStore([]), markOps: [] });
 const pk = (p: PositionId): string => `${p.agent}:${p.counter}`;
 export const cellKey = (rowId: PositionId, colId: PositionId): SlotId => `${pk(rowId)}|${pk(colId)}`;
 
-const liveIds = (all: readonly PositionId[], dead: readonly PositionId[] | undefined): PositionId[] => all.filter((p) => !hasId(dead, p));
+// Filters `all` down to the ids the register (falling back to the legacy list) says are live —
+// see `isDead`.
+const liveIds = (
+  all: readonly PositionId[],
+  reg: Readonly<Record<string, LivenessEntry>> | undefined,
+  legacy: readonly PositionId[] | undefined,
+): PositionId[] => all.filter((p) => !isDead(p, reg, legacy));
 
-// The visible (live) row/column ids — full list minus tombstones.
-export const liveRowIds = (island: IslandRun): PositionId[] => { const p = island.props as unknown as TableProps; return liveIds(p.rowIds, p.deletedRows); };
-export const liveColIds = (island: IslandRun): PositionId[] => { const p = island.props as unknown as TableProps; return liveIds(p.colIds, p.deletedCols); };
+// The visible (live) row/column ids — full list minus dead ones (register, falling back to the
+// legacy tombstone list).
+export const liveRowIds = (island: IslandRun): PositionId[] => { const p = island.props as unknown as TableProps; return liveIds(p.rowIds, p.rowLiveness, p.deletedRows); };
+export const liveColIds = (island: IslandRun): PositionId[] => { const p = island.props as unknown as TableProps; return liveIds(p.colIds, p.colLiveness, p.deletedCols); };
+
+// Per-id deadness readers (ADR 016) — the seam other facets (e.g. Task 2's invertChange, which
+// needs "what was this id's liveness before this change") read a single id's verdict through,
+// without re-deriving the whole live list.
+export const isRowDead = (island: IslandRun, id: PositionId): boolean => { const p = island.props as unknown as TableProps; return isDead(id, p.rowLiveness, p.deletedRows); };
+export const isColDead = (island: IslandRun, id: PositionId): boolean => { const p = island.props as unknown as TableProps; return isDead(id, p.colLiveness, p.deletedCols); };
+export const isMergeDead = (island: IslandRun, id: PositionId): boolean => { const p = island.props as unknown as TableProps; return isDead(id, p.mergeLiveness, p.deletedMerges); };
+
+// The invert facet (ADR 016 / island-registry.ts's `IslandModelFacet.invertChange`),
+// registered below. BASE-DIFF style, like the core splice/mark inverses: it restores
+// `island`'s (the PRE-op state) own value rather than telescoping a fixed "undo the
+// action" rule, so undoing a REDUNDANT write (e.g. removing an already-dead row) is a
+// no-visible-change restore, not a fresh delete-of-the-already-dead.
+//
+// - `addRow`/`addColumn`/`mergeCells` are pure ADDITIONS to a grow-only set (ids/merges
+//   are never retracted, per the prop-taxonomy rule) — undo can't un-add, so it HIDES
+//   the added id instead, via a liveness-register write (`deleted: true`).
+// - `setRowLiveness`/`setColLiveness`/`setMergeLiveness` (remove/revive) are register
+//   writes — undo restores the id's EFFECTIVE liveness verdict `island` (the pre-op
+//   state) already carries, read through `isRowDead`/`isColDead`/`isMergeDead` — the
+//   same reader every other facet uses, so "before" here means exactly what those
+//   readers mean everywhere else (register entry, falling back to the legacy list).
+// Every write's inverse carries a FRESH `livenessId` from `alloc` — never the original
+// op's id — so it dominates by `pidCompare` (a same-agent undo strictly outranks the op
+// it reverses, ADR 012; `alloc` is seeded past the acting agent's high-water by the
+// caller, e.g. History). All six `TableChange` kinds are handled: this never returns
+// null (the table facet has no non-invertible change).
+export const invertTableChange = (island: IslandRun, c: TableChange, alloc: Allocator): TableChange => {
+  const freshId = (): PositionId => alloc.alloc(1)[0]!;
+  if (c.kind === "addRow") return { kind: "setRowLiveness", id: c.id, deleted: true, livenessId: freshId() };
+  if (c.kind === "addColumn") return { kind: "setColLiveness", id: c.id, deleted: true, livenessId: freshId() };
+  if (c.kind === "mergeCells") return { kind: "setMergeLiveness", id: c.id, deleted: true, livenessId: freshId() };
+  if (c.kind === "setRowLiveness") return { kind: "setRowLiveness", id: c.id, deleted: isRowDead(island, c.id), livenessId: freshId() };
+  if (c.kind === "setColLiveness") return { kind: "setColLiveness", id: c.id, deleted: isColDead(island, c.id), livenessId: freshId() };
+  return { kind: "setMergeLiveness", id: c.id, deleted: isMergeDead(island, c.id), livenessId: freshId() }; // setMergeLiveness — TableChange's kinds are exhausted above
+};
 
 export const cellAt = (island: IslandRun, rowId: PositionId, colId: PositionId): Doc =>
   island.slots[cellKey(rowId, colId)] ?? emptyCellDoc();
@@ -191,8 +298,8 @@ interface Survivor {
 export const resolveMerges = (
   props: TableProps,
 ): { readonly merges: readonly EffectiveMerge[]; readonly covered: ReadonlySet<SlotId>; readonly notes: readonly ResolveNote[] } => {
-  const liveRows = liveIds(props.rowIds, props.deletedRows);
-  const liveCols = liveIds(props.colIds, props.deletedCols);
+  const liveRows = liveIds(props.rowIds, props.rowLiveness, props.deletedRows);
+  const liveCols = liveIds(props.colIds, props.colLiveness, props.deletedCols);
   const rowIndex = new Map<string, number>();
   liveRows.forEach((r, i) => rowIndex.set(pk(r), i));
   const colIndex = new Map<string, number>();
@@ -204,7 +311,7 @@ export const resolveMerges = (
   // dead ids, drop empty, dissolve insertion-split (non-contiguous live rectangle).
   const survivors: Survivor[] = [];
   for (const merge of props.merges ?? []) {
-    if (hasId(props.deletedMerges, merge.id)) continue;
+    if (isDead(merge.id, props.mergeLiveness, props.deletedMerges)) continue;
     const lr = liveRows.filter((r) => hasId(merge.rows, r)); // live order
     const lc = liveCols.filter((c) => hasId(merge.cols, c));
     if (lr.length === 0 || lc.length === 0) { notes.push({ kind: "dropped-empty", mergeId: merge.id }); continue; }
@@ -299,8 +406,16 @@ const renderTable = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   const islandZid = ctx.zid(node.id);
   table.setAttribute("data-z-island", islandZid);
   table.setAttribute("contenteditable", "false");
-  const rowIds = liveIds((props["rowIds"] as PositionId[] | undefined) ?? [], props["deletedRows"] as PositionId[] | undefined);
-  const colIds = liveIds((props["colIds"] as PositionId[] | undefined) ?? [], props["deletedCols"] as PositionId[] | undefined);
+  const rowIds = liveIds(
+    (props["rowIds"] as PositionId[] | undefined) ?? [],
+    props["rowLiveness"] as Readonly<Record<string, LivenessEntry>> | undefined,
+    props["deletedRows"] as PositionId[] | undefined,
+  );
+  const colIds = liveIds(
+    (props["colIds"] as PositionId[] | undefined) ?? [],
+    props["colLiveness"] as Readonly<Record<string, LivenessEntry>> | undefined,
+    props["deletedCols"] as PositionId[] | undefined,
+  );
   const { merges: effMerges, covered } = resolveMerges(props as unknown as TableProps);
   const anchors = new Map<SlotId, EffectiveMerge>();
   for (const m of effMerges) anchors.set(cellKey(m.anchorRow, m.anchorCol), m);
@@ -366,7 +481,8 @@ const enumerateTableHosts = (islandEl: HTMLElement, islandId: PositionId): { hos
 export const registerTableIsland = (): void => {
   defineIslandModel("table", {
     applyChange: (island, c) => applyTableChange(island as IslandRun, c as TableChange),
-    fieldTouches: { addRow: ["rowIds"], addColumn: ["colIds"], removeRow: ["deletedRows"], removeColumn: ["deletedCols"], mergeCells: ["merges"], unmergeCells: ["deletedMerges"] },
+    fieldTouches: { addRow: ["rowIds"], addColumn: ["colIds"], mergeCells: ["merges"], setRowLiveness: ["rowLiveness"], setColLiveness: ["colLiveness"], setMergeLiveness: ["mergeLiveness"] },
+    invertChange: (island, c, alloc) => invertTableChange(island as IslandRun, c as TableChange, alloc),
   });
   defineIslandProjection("table", {
     project: (island, projectSlot) => projectTable(island, projectSlot),

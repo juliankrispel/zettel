@@ -80,7 +80,7 @@ test("concurrent add-row + delete-column converge (acid test)", () => {
     [cellKey(pid("r", 0), pid("c", 1))]: doc(text(pid("x", 1), "B")),
   }));
   const t1 = tx(meta("a"), addRow(pid("t", 0), pid("r", 1), pid("r", 0)));           // add row r1 after r0
-  const t2 = tx(meta("b"), removeColumn(pid("t", 0), pid("c", 1)));                  // delete col c1
+  const t2 = tx(meta("b"), removeColumn(pid("t", 0), pid("c", 1), pid("b", 1)));     // delete col c1
   const left = apply(apply(base, t1), rebase(t2, t1));
   const right = apply(apply(base, t2), rebase(t1, t2));
   const grid = (d: any) => {
@@ -95,7 +95,7 @@ test("concurrent add-row + delete-column converge (acid test)", () => {
 // removeRow(middle) concurrent with addRow-after-that-middle diverged before id-list tombstones.
 test("regression: concurrent remove-row(middle) + add-row-after-it converge", () => {
   const base = doc(tableIsland(pid("t", 0), [pid("a", 0), pid("m", 0), pid("n", 0)], [pid("c", 0)], {}));
-  const t1 = tx(meta("x"), removeRow(pid("t", 0), pid("m", 0)));
+  const t1 = tx(meta("x"), removeRow(pid("t", 0), pid("m", 0), pid("x", 1)));
   const t2 = tx(meta("y"), addRow(pid("t", 0), pid("z", 0), pid("m", 0)));
   const full = (d: any) => ([...d.store.runs()][0].props.rowIds as any[]).map((p) => `${p.agent}${p.counter}`).join(",");
   const live = (d: any) => liveRowIds([...d.store.runs()][0]).map((p) => `${p.agent}${p.counter}`).join(",");
@@ -105,14 +105,16 @@ test("regression: concurrent remove-row(middle) + add-row-after-it converge", ()
   expect(live(L)).toBe("a0,z0,n0"); // m tombstoned, z inserted after m's retained slot (z<n)
 });
 
-// Slice 5 regression (final-review re-review): the tombstone dead-set has no order meaning, so
-// two agents removing DIFFERENT rows must converge the full props (else project() diverges).
-test("regression: concurrent remove of different rows converges the dead-set (canonical order)", () => {
+// Slice 5 regression (ADR 016 update): two agents removing DIFFERENT rows write DIFFERENT keys
+// into the rowLiveness register, so both entries survive regardless of delivery order (object
+// key order carries no meaning — canonicalJson sorts keys on serialize, and equality here is
+// structural) -- the axis-register analogue of the old "dead-set converges" regression.
+test("regression: concurrent remove of different rows converges the liveness register", () => {
   const base = doc(tableIsland(pid("t", 0), [pid("a", 0), pid("m", 0), pid("n", 0)], [pid("c", 0)], {}));
-  const t1 = tx(meta("x"), removeRow(pid("t", 0), pid("a", 0)));
-  const t2 = tx(meta("y"), removeRow(pid("t", 0), pid("n", 0)));
-  const dead = (d: any) => ([...d.store.runs()][0].props.deletedRows as any[]).map((p) => `${p.agent}${p.counter}`).join(",");
+  const t1 = tx(meta("x"), removeRow(pid("t", 0), pid("a", 0), pid("x", 1)));
+  const t2 = tx(meta("y"), removeRow(pid("t", 0), pid("n", 0), pid("y", 1)));
+  const reg = (d: any) => [...d.store.runs()][0].props.rowLiveness;
   const L = apply(apply(base, t1), rebase(t2, t1)), R = apply(apply(base, t2), rebase(t1, t2));
-  expect(dead(L)).toBe(dead(R)); // canonical (sorted) -> order-independent
+  expect(reg(L)).toEqual(reg(R)); // structural equality -> object key insertion order doesn't matter
   expect(liveRowIds([...L.store.runs()][0] as any).map((p) => `${p.agent}${p.counter}`)).toEqual(["m0"]); // a:0,n:0 removed -> only m:0 live
 });

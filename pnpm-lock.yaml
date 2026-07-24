@@ -109,6 +109,9 @@ importers:
 
   packages/test-islands:
     devDependencies:
+      '@zettel/island-comment':
+        specifier: workspace:*
+        version: link:../island-comment
       '@zettel/island-figure':
         specifier: workspace:*
         version: link:../island-figure
