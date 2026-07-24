@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { deserialize } from "@zettel/model";
 import { extract } from "../src/extract.ts";
 import { renderHomepage } from "../src/render.ts";
 import { normalizeHtml } from "../src/html.ts";
@@ -53,6 +54,23 @@ test("sub-gate: 23 gloss marks survive into the record", () => {
   const glosses = jsonToBlocks(record).flatMap((b) => b.inline.marks).filter((m) => m.type === "gloss" || m.type === "xrefgloss");
   assert.equal(glosses.length, 23);
   assert.ok(glosses.every((g) => g.value && g.value.length > 5));
+});
+
+test("sub-gate: 23 gloss ISLANDS live in the record (2 xrefgloss, non-empty body slots)", () => {
+  const { record } = extract(html);
+  const runs = [...deserialize(record).store.runs()];
+  const islands = runs.filter((r) => r.kind === "island" && r.islandType === "gloss");
+  assert.equal(islands.length, 23, "23 gloss islands underlie the 23 gloss marks");
+  const xref = islands.filter((r) => (r as any).props.variant === "xrefgloss");
+  assert.equal(xref.length, 2, "2 islands carry the xrefgloss variant");
+  assert.equal(islands.length - xref.length, 21, "the remaining 21 carry the plain gloss variant");
+  for (const isl of islands) {
+    const body = (isl as any).slots?.["body"];
+    assert.ok(body, "every gloss island has a body slot");
+    let text = "";
+    for (const br of body.store.runs()) if (br.kind === "text" && !br.deleted) text += br.text;
+    assert.ok(text.length > 0, "every gloss island's body slot carries non-empty slip text");
+  }
 });
 
 test("sub-gate: section numbers + contents are DERIVED and match the page exactly", () => {
