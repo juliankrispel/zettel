@@ -1,4 +1,4 @@
-import { arrayStore, anchorAt, serialize, deserialize, type Doc, type Run, type MarkOp, type PositionId, type Anchor } from "@zettel/model";
+import { arrayStore, anchorAt, serialize, deserialize, serializePositionId, type Doc, type Run, type MarkOp, type PositionId, type Anchor } from "@zettel/model";
 import { extractInline, renderInline, type Mark, type Inline } from "./inline.ts";
 
 // The homepage record model + its (de)serialization. A CONTENT BLOCK is a marker (its role in
@@ -14,6 +14,8 @@ export const AGENT = "import/html";
 // The inline mark vocabulary the renderer knows; any other mark on the doc (a comment anchor,
 // say) is anchoring machinery, not homepage content, and is skipped when reading blocks back.
 const INLINE_TYPES = new Set<string>(["gloss", "xrefgloss", "xref", "cite", "booklink", "link", "emkind", "em", "fnref"]);
+// gloss/xrefgloss marks store an island handle as `value`, not literal text; see slipByHandle below.
+const GLOSS_TYPES = new Set<string>(["gloss", "xrefgloss"]);
 
 export interface Block {
   readonly role: string; // markerType: h1 | subtitle | dateline | abstract | para | quiet | h2 | listingcap | tablecap | footnote | ref | footer | board-h3 | board-p
@@ -72,14 +74,32 @@ export const jsonToBlocks = (json: string, showDead = false): LiveBlock[] => {
   const runStart: { run: Run; start: number }[] = [];
   for (const r of runs) { runStart.push({ run: r, start: offset }); offset += r.kind === "text" ? r.text.length : 1; }
 
+  // gloss/xrefgloss marks store an island HANDLE (serializePositionId(islandId)) as their
+  // value, not the slip text itself (Task 1-2: gloss slips are model islands, not inline
+  // string marks). Build a handle -> slip-text index from the doc's gloss island runs so the
+  // render path can resolve handle -> text without inline.ts ever knowing islands exist.
+  const slipByHandle = new Map<string, string>();
+  for (const r of runs) {
+    if (r.kind !== "island" || r.islandType !== "gloss") continue;
+    const body = r.slots?.["body"];
+    let text = "";
+    if (body) for (const br of body.store.runs()) if (br.kind === "text") text += br.text;
+    slipByHandle.set(serializePositionId(r.id), text);
+  }
+
   const marksInRange = (from: number, to: number): Mark[] => {
     const res: Mark[] = [];
     for (const op of doc.markOps) {
       if (!INLINE_TYPES.has(op.type)) continue; // ignore non-homepage marks (e.g. a comment anchor)
       const s = resolveLive(runStart, op.start), e = resolveLive(runStart, op.end);
-      if (s >= from && e <= to && e > s) res.push(op.value === undefined
-        ? { type: op.type as Mark["type"], from: s - from, to: e - from }
-        : { type: op.type as Mark["type"], from: s - from, to: e - from, value: String(op.value) });
+      if (s >= from && e <= to && e > s) {
+        const isGloss = GLOSS_TYPES.has(op.type);
+        const value = op.value === undefined ? undefined
+          : isGloss ? (slipByHandle.get(String(op.value)) ?? String(op.value)) : String(op.value);
+        res.push(value === undefined
+          ? { type: op.type as Mark["type"], from: s - from, to: e - from }
+          : { type: op.type as Mark["type"], from: s - from, to: e - from, value });
+      }
     }
     res.sort((a, b) => a.from - b.from || b.to - a.to);
     return res;
