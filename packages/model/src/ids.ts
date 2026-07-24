@@ -9,11 +9,28 @@ export const pidEquals = (a: PositionId, b: PositionId): boolean =>
 export const pidCompare = (a: PositionId, b: PositionId): number =>
   a.agent < b.agent ? -1 : a.agent > b.agent ? 1 : a.counter - b.counter;
 
-export interface Allocator { readonly agent: AgentId; alloc(n: number): PositionId[] }
+// `observe` (ADR 017 Pin 1, mount-transaction-seam): bump this allocator's own
+// high-water mark past `id`'s counter WITHOUT minting anything -- a no-op when
+// `id.agent` differs from this allocator's own `agent` (this allocator only ever
+// mints ids under its own agent, so an id under a DIFFERENT agent can never
+// collide with, or need to outrank via same-agent counter comparison, anything
+// this allocator will later hand out; cross-agent LWW is agent-name-ordered, not
+// counter-ordered -- see ADR 012 §(c)). For a MATCHING agent, `observe` guarantees
+// every id `alloc(n)` mints AFTER this call has counter > `id.counter` -- i.e. it
+// strictly pidCompare-dominates `id`. This is what lets `applyExternal` (a peer's
+// transaction integrated OUTSIDE the local History/allocator's own increment path)
+// keep a later local `undo`'s counter-ops dominating a same-agent remote op it
+// neutralizes, exactly mirroring the "solo exactness" guarantee ADR 012 already
+// gives same-agent chains produced entirely through this allocator's own `alloc`.
+export interface Allocator { readonly agent: AgentId; alloc(n: number): PositionId[]; observe(id: PositionId): void }
 
 export const createAllocator = (agent: AgentId, start = 0): Allocator => {
   let next = start;
-  return { agent, alloc: (n) => Array.from({ length: n }, () => pid(agent, next++)) };
+  return {
+    agent,
+    alloc: (n) => Array.from({ length: n }, () => pid(agent, next++)),
+    observe: (id) => { if (id.agent === agent && id.counter >= next) next = id.counter + 1; },
+  };
 };
 
 // Ambient globals for TextEncoder/TextDecoder/btoa/atob: this package targets

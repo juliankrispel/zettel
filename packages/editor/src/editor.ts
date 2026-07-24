@@ -35,6 +35,14 @@ export interface Editor {
   // with the exact committed Transaction + its origin. See mount.ts's onCommit doc
   // comment for the full contract (no echo for applyExternal, re-entrancy queueing).
   onCommit(listener: (txn: Transaction, meta: { origin: CommitOrigin }) => void): () => void;
+  // Transactions IN (ADR 017, the mount transaction seam): re-exposes
+  // MountHandle.applyExternal -- integrates a peer's transaction(s) into the
+  // local doc: applies the ops, re-renders once, preserves the local caret,
+  // advances the id clock (so a later local undo still dominates an
+  // overlapping same-agent remote op), and adds NO History entry (no local
+  // undo unit) and does NOT fire onCommit (no echo). See mount.ts's
+  // applyExternal doc comment for the full contract.
+  applyExternal(txn: Transaction | readonly Transaction[]): void;
   subscribe(listener: () => void): () => void;
   destroy(): void;
   // A URL-safe handle for the block whose marker most closely precedes
@@ -236,6 +244,7 @@ export const createEditor = (opts?: { agent?: string; doc?: Doc; registerBuiltin
     redo() { need().redo(); },
     dispatch(op) { need().dispatch(op); },
     onCommit(listener) { return need().onCommit(listener); },
+    applyExternal(txn) { need().applyExternal(txn); },
     subscribe(listener) { return need().subscribe(listener); },
     blockHandleAt(offset) {
       const d = need().getDoc();

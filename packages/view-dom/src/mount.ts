@@ -1,4 +1,4 @@
-import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, type Doc, type History, type PositionId, type Op, type Transaction, type Path, type Anchor } from "@zettel/model";
+import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pid, pidEquals, docAtPath, anchorAt, resolveAnchor, type Doc, type History, type PositionId, type Op, type Run, type Transaction, type Path, type Anchor } from "@zettel/model";
 import { project, projector, type Decoration, type ProjTree } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset } from "./selection.js";
@@ -90,6 +90,29 @@ export interface MountHandle {
   // below), so onCommit's own call stack never grows unbounded no matter how many
   // listeners keep dispatching.
   onCommit(listener: (txn: Transaction, meta: { origin: CommitOrigin }) => void): () => void;
+  // Transactions IN (ADR 017, the mount transaction seam, Task 4): integrate a peer's
+  // transaction(s) into the local doc. Applies every txn's ops, IN THE ORDER GIVEN (the
+  // caller's causal contract -- tv:0's Lamport ordering lives in the caller, not here), to
+  // the ONE authoritative doc, accumulating all of them before a SINGLE re-render at the
+  // end (a client catching up on hundreds of queued txns after reconnect must not pay
+  // hundreds of renders -- amendment 2). Preserves the local caret/selection across the
+  // integration via the anchor snapshot/restore pair above (debugSnapshotCaretAsAnchor/
+  // debugRestoreCaretFromAnchor -- amendment 3: a remote edit must not clobber the caret).
+  // Fires `subscribe`'s bare change-ping (the UI must repaint) but deliberately NOT
+  // `onCommit` (echoing a remote txn back onto that channel would loop it back onto the
+  // wire -- see onCommit's own doc comment).
+  //
+  // Adds NO History entry -- per-user undo (ADR 017's collaborative-undo policy):
+  // `Ctrl+Z` undoes the local user's own edits, never a peer's. But bypassing History must
+  // NOT bypass the id clock (Pin 1, load-bearing): every op id integrated here is fed to
+  // the session allocator's `observe` (packages/model/src/ids.ts), bumping its own
+  // same-agent high-water strictly past it. Without this, a LATER local `undo`'s freshly
+  // minted counter-op could come back UNDER a same-agent remote op's counter it needs to
+  // neutralize, silently losing LWW dominance (pidCompare, ADR 012 §(c)) -- "bypass" would
+  // silently mean "forget". `observe` is a no-op for a DIFFERENT agent's id (this
+  // allocator only ever mints under its own agent; cross-agent LWW is agent-name-ordered,
+  // not counter-ordered, so a different agent's counter never needs advancing here).
+  applyExternal(txn: Transaction | readonly Transaction[]): void;
   activeMarks(): { bold?: boolean; italic?: boolean; link?: string; blockType?: string };
   subscribe(listener: () => void): () => void;
   destroy(): void;
@@ -160,6 +183,35 @@ interface BindingCtx {
   // is no notify/onCommitted cascade. Absent -> no cross-binding work.
   onCommitted?(): void;
 }
+
+// Pin 1 support (ADR 017, applyExternal's clock-advance): every PositionId an `Op` directly
+// carries -- a splice's deleteIds/reviveIds/livenessId + its inserted content's ids, a mark's
+// own id, an island op's islandId -- plus the islandId of every step in the op's own `path`
+// (an already-allocated id, cheap to include). Used ONLY to feed `alloc.observe` (see
+// applyExternal below); NOT a general "every id touched by this op" oracle (an island
+// CHANGE's payload is opaque per-type data core cannot introspect -- an island facet that
+// mints ITS OWN fresh ids inside `change` is outside this scan, same as it is outside every
+// other core id-collection point in this package).
+const idsInRun = (r: Run): PositionId[] =>
+  r.kind === "text"
+    ? Array.from({ length: r.text.length }, (_, i) => pid(r.startId.agent, r.startId.counter + i))
+    : [r.id];
+
+const idsInOp = (op: Op): PositionId[] => {
+  const ids: PositionId[] = [];
+  if (op.op === "splice") {
+    ids.push(...op.deleteIds);
+    if (op.reviveIds) ids.push(...op.reviveIds);
+    if (op.livenessId) ids.push(op.livenessId);
+    if (op.insert) for (const r of op.insert.content) ids.push(...idsInRun(r));
+  } else if (op.op === "mark") {
+    ids.push(op.markOp.id);
+  } else if (op.op === "island") {
+    ids.push(op.islandId);
+  }
+  if (op.path) for (const step of op.path) ids.push(step.islandId);
+  return ids;
+};
 
 // The model-authoritative beforeinput loop. Every controlled input event is
 // preventDefault()'d and replayed as a model transaction (planEdit); the DOM
@@ -2316,6 +2368,44 @@ export const mount = (
     for (const entry of cellBindings.values()) entry.binding.update();
   };
 
+  // Transactions IN (ADR 017 Task 4): integrate a peer's transaction(s) -- see the
+  // MountHandle.applyExternal doc comment above for the full contract. Deliberately does
+  // NOT go through applyTxn (no History.commit, no pendingCommits push -- this is exactly
+  // what "bypasses History, never fires onCommit" means) or through any per-binding
+  // syncDom (which would notify/drainCommits once PER txn) -- it drives the doc mutation,
+  // clock-advance, and render/caret/notify tail directly, once, over the whole batch.
+  const applyExternal = (txn: Transaction | readonly Transaction[]): void => {
+    const txns = Array.isArray(txn) ? txn : [txn as Transaction];
+    if (txns.length === 0) return;
+    // Snapshot the local caret/selection as an anchor BEFORE any integration -- anchors
+    // re-resolve to the same logical character regardless of what the integrated ops do
+    // (amendment 3), so this is taken once, against the pre-integration doc.
+    const snap = rootBinding.debugSnapshotCaretAsAnchor();
+    for (const t of txns) {
+      // Apply in the ORDER GIVEN (the caller's causal contract) directly onto the ONE
+      // authoritative doc, accumulating every txn's ops before the single render below --
+      // no History.commit, no onCommit queueing.
+      doc = apply(doc, t);
+      // Pin 1: advance the shared allocator's own same-agent high-water past every op id
+      // this txn just integrated, so a LATER local undo's fresh counter-op is guaranteed to
+      // dominate (pidCompare) any same-agent op integrated here. `observe` no-ops for a
+      // different agent's id (see its doc comment in packages/model/src/ids.ts).
+      for (const op of t.ops) for (const id of idsInOp(op)) alloc.observe(id);
+    }
+    // ONE re-render for the whole batch (amendment 2), mirroring syncDom's own
+    // reconcile -> cross-binding refresh ordering, but WITHOUT syncDom's notify/
+    // drainCommits (driven explicitly below instead, skipping drainCommits entirely).
+    rootBinding.update();
+    refreshCellLayer();
+    // Restore the caret against the POST-integration doc -- resolveAnchor is pure over
+    // (doc, anchor), so this lands on the same logical character(s) the snapshot named,
+    // wherever the integrated ops left them (amendment 3's three-row gate).
+    if (snap) rootBinding.debugRestoreCaretFromAnchor(snap, doc);
+    // subscribe() fires (the UI must repaint) but onCommit deliberately does NOT --
+    // echoing a remote txn back onto that channel would loop it back onto the wire.
+    notify();
+  };
+
   // Initial cell bindings for the table(s) the root binding just rendered.
   // BEFORE observer.observe so the cell bindings' first reconcile (which merely
   // reconciles the interior render.ts already built into each `<td>`) is not
@@ -2348,6 +2438,7 @@ export const mount = (
     insertText: (text) => runExclusive(() => rootBinding.insertText(text)),
     dispatch: (op) => runExclusive(() => rootBinding.dispatch(op)),
     onCommit: (listener) => onCommit(listener),
+    applyExternal: (txn) => runExclusive(() => applyExternal(txn)),
     activeMarks: () => rootBinding.activeMarks(),
     subscribe: (listener) => subscribe(listener),
     debugResolveDomPoint: (node, offset) => rootBinding.debugResolveDomPoint(node, offset),

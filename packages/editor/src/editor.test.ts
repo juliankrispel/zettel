@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { attributesAt, spliceAt, positionCount, pid, text } from "@zettel/model";
+import { attributesAt, spliceAt, positionCount, pid, text, tx, type Transaction } from "@zettel/model";
 import { createEditor, serialize, deserialize } from "./index.js";
 
 let el: HTMLElement;
@@ -72,4 +72,32 @@ test("Editor.dispatch commits an op through the real commit/render/selection loo
 
   e.undo();
   expect(el.textContent).toBe("hello");
+});
+
+// Transactions IN (ADR 017, the mount transaction seam, Task 4): Editor.applyExternal
+// re-exposes MountHandle.applyExternal verbatim -- integrates a peer's transaction,
+// re-renders, but adds NO History entry and does NOT fire onCommit (no echo).
+test("Editor.applyExternal integrates a peer's transaction, re-renders, but adds no History entry and does not fire onCommit", () => {
+  const e = createEditor();
+  e.mount(el);
+  e.type("hello");
+  expect(el.textContent).toBe("hello");
+
+  let commitFired = false;
+  e.onCommit(() => { commitFired = true; });
+  const remoteTxn: Transaction = tx(
+    { origin: "remote", agent: "peer" },
+    spliceAt(e.doc, positionCount(e.doc), 0, [text(pid("peer", 0), " world")]),
+  );
+  e.applyExternal(remoteTxn);
+
+  expect(el.textContent).toBe("hello world");
+  expect(commitFired).toBe(false);
+
+  // No local History entry for the external txn: undo() targets the most recent LOCAL
+  // edit unit (the "hello" insertText), NOT the remote " world" -- if applyExternal had
+  // pushed a History entry, this undo would instead remove " world" (LIFO) and leave
+  // "hello". Getting " world" back proves the external txn added no History entry.
+  e.undo();
+  expect(el.textContent).toBe(" world");
 });
