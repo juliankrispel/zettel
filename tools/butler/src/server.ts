@@ -35,8 +35,17 @@ const listTxnFiles = (dir: string, prefix = ""): string[] => {
   return out.sort();
 };
 
+// Permissive CORS: the browser playground is served from a different origin (its own static
+// port) than the butler, so it needs cross-origin reads/writes. A dumb relay on a private
+// two-agent repo has nothing to protect here — the trust model is the repo, not the origin.
+const CORS: Record<string, string> = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, POST, OPTIONS",
+  "access-control-allow-headers": "content-type",
+};
+
 const sendJson = (res: ServerResponse, status: number, body: string): void => {
-  res.writeHead(status, { "content-type": "application/json" });
+  res.writeHead(status, { "content-type": "application/json", ...CORS });
   res.end(body);
 };
 
@@ -99,6 +108,7 @@ const handleEvents = (req: IncomingMessage, res: ServerResponse, txnsDir: string
     "content-type": "text/event-stream",
     "cache-control": "no-cache",
     connection: "keep-alive",
+    ...CORS,
   });
   res.write(": connected\n\n"); // a comment frame flushes headers immediately
   const seen = new Set<string>();
@@ -124,6 +134,7 @@ export const createButler = (docDir: string): Server => {
   return createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const path = url.pathname;
+    if (req.method === "OPTIONS") { res.writeHead(204, CORS); return void res.end(); } // CORS preflight
     if (req.method === "GET" && path === "/doc") return handleGetDoc(res, docDir, txnsDir);
     if (req.method === "GET" && path === "/txns") return handleGetTxns(res, txnsDir, url.searchParams.get("since"));
     if (req.method === "GET" && path === "/events") return handleEvents(req, res, txnsDir);

@@ -184,3 +184,13 @@ test("unknown routes return 404", async (t) => {
   await startWith({});
   assert.equal((await fetch(`${base}/nope`)).status, 404);
 });
+
+test("responses carry permissive CORS and OPTIONS preflight returns 204", async (t) => {
+  t.after(cleanup);
+  await startWith({});
+  const doc = await fetch(`${base}/doc`);
+  assert.equal(doc.headers.get("access-control-allow-origin"), "*");
+  const pre = await fetch(`${base}/txn?name=julian.0-0.json`, { method: "OPTIONS" });
+  assert.equal(pre.status, 204);
+  assert.equal(pre.headers.get("access-control-allow-methods"), "GET, POST, OPTIONS");
+});
