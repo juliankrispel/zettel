@@ -43,6 +43,19 @@ export const extract = (html: string): Extraction => {
 
   let s = html;
 
+  // 0 · the § 11 status board: each column's <p> cards become board-card blocks carrying their
+  //     column as an attr; the cards region becomes a derivation hole. The <h3> headers + grid
+  //     stay chrome. This makes the board record-driven — cards can be added, moved (delete +
+  //     insert), and removed by transactions, and the renderer regroups by column.
+  const COLKEYS = ["built", "inprogress", "next", "deferred"];
+  let colIdx = 0;
+  s = s.replace(/(<div class="col">\s*<h3>[^<]*<\/h3>)([\s\S]*?)(<\/div>)/g, (_m, head: string, cards: string, close: string) => {
+    const key = COLKEYS[colIdx++] ?? `col${colIdx}`;
+    for (const cm of cards.matchAll(/<p>(.*?)<\/p>/g))
+      blocks.push({ role: "board-card", attrs: { column: key }, inline: extractInline(cm[1]!) });
+    return `${head}${D_OPEN}board:${key}${D_CLOSE}${close}`;
+  });
+
   // 1 · every paragraph's inner -> a content hole (the <p …> wrapper stays chrome)
   s = s.replace(/<p( [^>]*)?>(.*?)<\/p>/g, (_m, attrs: string | undefined, inner: string) =>
     `<p${attrs ?? ""}>${hole({ role: roleOf(attrs ?? ""), attrs: {}, inline: extractInline(inner) })}</p>`);

@@ -100,6 +100,13 @@ export class Client {
     }), time).file;
   }
 
+  // General escape hatch: build any Transaction against the current doc with a fresh allocator
+  // (agent-scoped, counter-continuing). Used for edits the convenience verbs don't cover —
+  // e.g. inserting a marker with attrs (a board card). One transaction, one claimed time.
+  edit(build: (doc: Doc, alloc: Allocator) => Transaction, time?: number): TxnFile {
+    return this.commit((doc, alloc) => ({ txn: build(doc, alloc), extra: null }), time).file;
+  }
+
   deleteRange(offset: number, count: number, time?: number): TxnFile {
     return this.commit((doc, alloc) => ({
       txn: tx({ origin: "delete", agent: this.agent }, spliceAt(doc, offset, count, undefined, undefined, undefined, alloc.alloc(1)[0]!)),

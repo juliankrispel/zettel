@@ -43,9 +43,18 @@ export const renderHomepage = (record: string, chrome: string, opts: RenderOpts 
     const b = byIndex[Number(id)];
     return b ? renderBlock(b, opts) : "";
   });
+  // § 11 board: a column's cards are all board-card blocks with that column attr, in document
+  // order. Regrouping here (not fixed holes) is what lets transactions add/move/remove cards.
+  const boardColumn = (key: string): string => {
+    const cards = blocks.filter((b) => b.role === "board-card" && String(b.attrs["column"] ?? "") === key);
+    if (cards.length === 0) return "";
+    return "\n" + cards.map((c) => `        <p>${renderBlock(c, opts)}</p>`).join("\n") + "\n      ";
+  };
+
   out = out.replace(reD, (_m, spec: string) => {
     if (spec === "contents") return contentsHtml();
     if (spec.startsWith("hno:")) return `${h2Number.get(Number(spec.slice(4))) ?? 0}.`;
+    if (spec.startsWith("board:")) return boardColumn(spec.slice(6));
     return "";
   });
   return out;
