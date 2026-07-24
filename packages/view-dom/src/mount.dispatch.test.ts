@@ -6,7 +6,7 @@
 // structural island op (table mergeCells/unmergeCells) -- the exact op family the spans
 // demo's remount hack (packages/view-dom/demo/spans.ts) is retired in favor of.
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid, materialize, positionCount, spliceAt, type Doc } from "@zettel/model";
+import { doc, marker, text, pid, materialize, positionCount, spliceAt, docAtPath, type Doc } from "@zettel/model";
 import { tableIsland, cellKey, mergeCells, unmergeCells, registerBuiltinIslandsForTest } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
 
@@ -166,4 +166,85 @@ test("dispatch(unmergeCells(...)) after a dispatched merge restores the two sepa
   expect(root.querySelectorAll("td")).toHaveLength(1);
   handle.undo();
   expect(root.querySelectorAll("td")).toHaveLength(2);
+});
+
+// --- live shell-rebuild rebind bug: a LIVE dispatch(mergeCells(...)) rebuilds the table
+// shell (captureInline builds fresh <td> hosts, detaches the old ones). The surviving
+// anchor cell's slot key K0 persists across the rebuild, but its DOM host does not --
+// ensureCells must REBIND K0 to the fresh host (destroy the stale binding, create a new
+// one), not silently skip-create (key present) and then destroy-on-cleanup (host
+// detached), which nets to NO binding at all and mis-routes a keystroke to the outer doc.
+
+// Places a collapsed DOM Selection at `charOffset` inside the cell host's first paragraph
+// text node -- mirrors mount.table.test.ts's own selectInCell helper.
+const selectInCell = (td: HTMLElement, charOffset: number): void => {
+  const p = td.querySelector("p");
+  if (!p) throw new Error("expected a <p> inside the cell");
+  const textNode = p.firstChild;
+  if (!textNode || textNode.nodeType !== Node.TEXT_NODE) throw new Error("expected a text node inside the cell's <p>");
+  const range = document.createRange();
+  range.setStart(textNode, charOffset);
+  range.collapse(true);
+  const sel = window.getSelection();
+  if (!sel) throw new Error("no window Selection");
+  sel.removeAllRanges();
+  sel.addRange(range);
+};
+const fireInsertTextOn = (host: HTMLElement, data: string): void => {
+  host.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data, cancelable: true, bubbles: true }));
+};
+
+test("a LIVE dispatch(mergeCells(...)) rebinds the surviving anchor cell to its fresh <td> host: debugCell is defined, and a real keystroke lands in the cell slot (not the outer doc)", () => {
+  handle = mount(root, twoCellTableDoc());
+  const anchorKey = cellDataZ(cellKey(ROW0, COL0));
+
+  handle.dispatch(mergeCells(ISLAND, MERGE_ID, ROW0, COL0, [ROW0], [COL0, COL1]));
+
+  const td = root.querySelector<HTMLElement>(`[data-z-slot="${anchorKey}"]`)!;
+  expect(td).toBeTruthy();
+  expect(td.textContent).toBe("AA");
+
+  // The anchor cell's binding must still exist -- keyed by the SAME slot key K0 as
+  // before the merge, but rebound to the shell rebuild's fresh <td> host.
+  expect(handle.debugCell!(anchorKey)).toBeDefined();
+
+  const topBefore = positionCount(handle.getDoc());
+  selectInCell(td, 2); // caret after "AA"
+  fireInsertTextOn(td, "Z");
+
+  // The keystroke lifted a path-prefixed splice onto the cell's OWN slot -- the
+  // top-level offset space (the table still counts as one position) is unchanged,
+  // and the cell's slot doc (not the outer doc) picked up the new character.
+  expect(positionCount(handle.getDoc())).toBe(topBefore);
+  const slot = docAtPath(handle.getDoc(), [{ islandId: ISLAND, slotId: cellKey(ROW0, COL0) }]);
+  expect(materialize(slot)).toContain("AAZ");
+  expect(td.textContent).toBe("AAZ");
+
+  // No browser mutation escaped preventDefault (the tell-tale of mis-routing to the
+  // outer doc: isForeign(selAnchor()) fails to recognize the new host as owned).
+  expect(handle.escapes()).toBe(0);
+});
+
+test("dispatch(unmergeCells(...)) after a live merge restores BOTH cells as editable (fresh hosts rebound, not orphaned)", () => {
+  handle = mount(root, twoCellTableDoc());
+  handle.dispatch(mergeCells(ISLAND, MERGE_ID, ROW0, COL0, [ROW0], [COL0, COL1]));
+  handle.dispatch(unmergeCells(ISLAND, MERGE_ID, pid("unmerge", 0)));
+
+  const keyA = cellDataZ(cellKey(ROW0, COL0));
+  const keyB = cellDataZ(cellKey(ROW0, COL1));
+  expect(handle.debugCell!(keyA)).toBeDefined();
+  expect(handle.debugCell!(keyB)).toBeDefined();
+
+  const tdB = root.querySelector<HTMLElement>(`[data-z-slot="${keyB}"]`)!;
+  expect(tdB.textContent).toBe("BB");
+
+  const topBefore = positionCount(handle.getDoc());
+  selectInCell(tdB, 2); // caret after "BB"
+  fireInsertTextOn(tdB, "Z");
+
+  expect(positionCount(handle.getDoc())).toBe(topBefore);
+  const slotB = docAtPath(handle.getDoc(), [{ islandId: ISLAND, slotId: cellKey(ROW0, COL1) }]);
+  expect(materialize(slotB)).toContain("BBZ");
+  expect(tdB.textContent).toBe("BBZ");
+  expect(handle.escapes()).toBe(0);
 });

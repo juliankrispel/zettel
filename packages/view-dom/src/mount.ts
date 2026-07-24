@@ -2120,6 +2120,20 @@ export const mount = (
     const wanted = new Set<string>();
     for (const { key, host, prefix } of enumerateHostBindings()) {
       wanted.add(key);
+      const existing = cellBindings.get(key);
+      // A LIVE shell rebuild (e.g. dispatch(mergeCells(...)) on an already-mounted
+      // table) can hand back a slot key that PERSISTS across the rebuild but whose
+      // DOM host does not -- captureInline builds a fresh host and detaches the old
+      // one. If left alone, `cellBindings.has(key)` below would skip creation
+      // (stale binding still keyed) while the cleanup loop then deletes it anyway
+      // (its host is detached) -- net: the persisted key ends up with NO binding at
+      // all. Detect that case here and REBIND: destroy the stale binding and fall
+      // through to create a fresh one on the new host, same as first appearance.
+      if (existing !== undefined && existing.binding.host !== host) {
+        cellHostEls.delete(existing.binding.host);
+        existing.binding.destroy();
+        cellBindings.delete(key);
+      }
       if (!cellBindings.has(key)) {
         cellBindings.set(key, makeHostBinding(host, prefix));
         cellHostEls.add(host);
