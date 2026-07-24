@@ -1,8 +1,8 @@
 import { describe, test, expect, beforeAll } from "vitest";
-import { pid, apply, doc, getIslandModel, pidCompare, createAllocator } from "@zettel/model";
+import { pid, apply, doc, getIslandModel, pidCompare, createAllocator, serialize, deserialize } from "@zettel/model";
 import type { Doc, Op, IslandRun } from "@zettel/model";
 import { commentThreadIsland, react, reactionKey, registerCommentIsland, summarizeReactions } from "./index.js";
-import type { CommentProps, ReactionSummary } from "./index.js";
+import type { CommentProps, CommentChange, ReactionSummary } from "./index.js";
 
 beforeAll(() => registerCommentIsland());
 
@@ -104,5 +104,72 @@ describe("summarizeReactions", () => {
     };
     expect(summarizeReactions(props, t1)).toEqual([]);
     expect(summarizeReactions(props, t2)).toEqual([{ emoji: "🎉", count: 1, agents: ["julian"] }]);
+  });
+});
+
+// All permutations of an array (small n) — for order-independence gates.
+const permutations = <T,>(xs: readonly T[]): T[][] =>
+  xs.length <= 1 ? [xs.slice()] : xs.flatMap((x, i) =>
+    permutations([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p]));
+
+// Fold a sequence of island ops onto `base` one at a time, returning the resulting island's
+// props. `meta.agent` is cosmetic here — island apply routes purely on `op.islandId` + `change`.
+const applyOps = (base: Doc, islandId: ReturnType<typeof pid>, ops: Op[]): CommentProps =>
+  (([...ops.reduce((d, op) => apply(d, { meta: { origin: "react", agent: "x" }, ops: [op] }), base).store.runs()]
+    .find((r) => r.kind === "island") as IslandRun).props) as CommentProps;
+
+describe("§6 Reactions gates", () => {
+  test("convergence: a single agent's toggle storm per key converges to the last (highest-id) toggle in every order", () => {
+    const { d, islandId } = withThread();
+    const target = islandId;
+    // three toggles by julian on the same key, increasing counters: on(5) → off(6) → on(7)
+    const ops: Op[] = [
+      react(islandId, pid("julian", 5), target, "👍", true),
+      react(islandId, pid("julian", 6), target, "👍", false),
+      react(islandId, pid("julian", 7), target, "👍", true),
+    ];
+    const key = reactionKey(target, "julian", "👍");
+    const finals = permutations(ops).map((perm) => applyOps(d, islandId, perm).reactions![key]);
+    // every delivery order converges to the highest-id write (counter 7, present:true)
+    for (const f of finals) expect(f).toEqual({ present: true, opId: pid("julian", 7), emoji: "👍", target, agent: "julian" });
+  });
+
+  test("cross-agent same-emoji → TWO registers, never one", () => {
+    const { d, islandId } = withThread();
+    const target = islandId;
+    const ops: Op[] = [
+      react(islandId, pid("julian", 5), target, "👍", true),
+      react(islandId, pid("mira", 2),   target, "👍", true),
+    ];
+    for (const perm of permutations(ops)) {
+      const reg = applyOps(d, islandId, perm).reactions!;
+      expect(Object.keys(reg).sort()).toEqual([reactionKey(target, "julian", "👍"), reactionKey(target, "mira", "👍")].sort());
+    }
+  });
+
+  test("react → undo → chip gone, claim still in record", () => {
+    const { d, islandId } = withThread();
+    const target = islandId;
+    // invertChange is always dispatched with the PRE-op island snapshot (transaction.ts:141
+    // passes `islandBefore`; the "react undo" describe block above does the same) — using the
+    // post-op snapshot here would make invertCommentChange read the just-written present:true
+    // as "before" and emit a redundant on-inverse instead of an off-inverse.
+    const before = [...d.store.runs()].find((r) => r.kind === "island") as IslandRun;
+    const on = react(islandId, pid("julian", 5), target, "👍", true);
+    const afterOn = apply(d, { meta: { origin: "react", agent: "julian" }, ops: [on] });
+    const facet = getIslandModel("comment-thread")!;
+    const inv = facet.invertChange!(before, (on as { change: unknown }).change, createAllocator("julian", 10)) as CommentChange;
+    const afterUndo = apply(afterOn, { meta: { origin: "undo", agent: "julian" }, ops: [{ op: "island", islandId, change: inv } as Op] });
+    const props = ([...afterUndo.store.runs()].find((r) => r.kind === "island") as IslandRun).props as CommentProps;
+    expect(summarizeReactions(props, target)).toEqual([]);                      // chip gone
+    expect(props.reactions![reactionKey(target, "julian", "👍")]).toBeTruthy(); // claim retained
+  });
+
+  test("react → serialize → deserialize round-trips byte-identically", () => {
+    const { d, islandId } = withThread();
+    const target = islandId;
+    const afterOn = apply(d, { meta: { origin: "react", agent: "julian" }, ops: [react(islandId, pid("julian", 5), target, "🎉", true)] });
+    const bytes = serialize(afterOn);
+    expect(serialize(deserialize(bytes))).toEqual(bytes);
   });
 });
