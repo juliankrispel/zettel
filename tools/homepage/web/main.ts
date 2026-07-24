@@ -137,7 +137,14 @@ const renderRail = (): void => {
   rail.innerHTML = "";
   if (!client) return;
   const pageRect = $("page").getBoundingClientRect();
-  rail.style.left = `${pageRect.right + 24 + scrollX}px`;
+  // the rail lives in the reading measure's right margin — NOT off the full-bleed page edge.
+  // Anchor it flush to the .measure box's right (its content is left-aligned, so that band is
+  // empty), clamped so it can never slide off either edge on a narrow viewport.
+  const measure = $("page").querySelector<HTMLElement>(".measure");
+  const rightEdge = measure ? measure.getBoundingClientRect().right : pageRect.right;
+  const railW = rail.offsetWidth || 300;
+  const left = Math.min(Math.max(pageRect.left + 8, rightEdge - railW), pageRect.right - railW);
+  rail.style.left = `${left + scrollX}px`;
   const open = client.threads().filter((t) => !t.resolved && t.anchor);
   const cards: Card[] = [];
   const built = new Map<string, HTMLElement>();
@@ -153,7 +160,7 @@ const renderRail = (): void => {
   for (const p of layoutRail(cards, GAP)) built.get(p.id)!.style.top = `${p.y}px`;
 };
 
-const buildSlip = (t: { handle: string; anchorText: string; replies: { author: string; text: string }[] }): HTMLElement => {
+const buildSlip = (t: { handle: string; anchorText: string; replies: readonly { author: string; text: string }[] }): HTMLElement => {
   const slip = document.createElement("div");
   slip.className = "slip" + (t.handle === activeHandle ? " active" : "");
   slip.onclick = () => { if (activeHandle !== t.handle) { activeHandle = t.handle; paintComments(); } };
@@ -245,7 +252,7 @@ const saveEdit = async (): Promise<void> => {
   // replace the block's whole text: delete its content range, insert the new text (one txn)
   const start = contentStartOf(host);
   if (start === null) return;
-  const file = client.replaceBlockText(start, prev.length, next, Date.now());
+  const file = client.replaceBlockText(start, prev, next, Date.now());
   await post(file);
   renderPage(false);
 };

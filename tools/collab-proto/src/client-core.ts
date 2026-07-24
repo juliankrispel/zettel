@@ -134,7 +134,7 @@ export class Client {
 
   insertText(offset: number, s: string, time?: number): TxnFile {
     return this.commit((doc, alloc) => ({
-      txn: tx({ origin: "insert", agent: this.agent }, spliceAt(doc, offset, 0, [text(alloc.alloc(1)[0]!, s)])),
+      txn: tx({ origin: "insert", agent: this.agent }, spliceAt(doc, offset, 0, [text(alloc.alloc(s.length)[0]!, s)])),
       extra: null,
     }), time).file;
   }
@@ -157,7 +157,7 @@ export class Client {
       while (s < oldText.length - p && s < newText.length - p && oldText[oldText.length - 1 - s] === newText[newText.length - 1 - s]) s++;
       const delLen = oldText.length - p - s;
       const insText = newText.slice(p, newText.length - s);
-      const content = insText ? [text(alloc.alloc(1)[0]!, insText)] : undefined;
+      const content = insText ? [text(alloc.alloc(insText.length)[0]!, insText)] : undefined;
       const livenessId = delLen > 0 ? alloc.alloc(1)[0]! : undefined;
       const splice = spliceAt(doc, start + p, delLen, content, undefined, undefined, livenessId);
       return { txn: tx({ origin: "edit", agent: this.agent }, splice), extra: null };

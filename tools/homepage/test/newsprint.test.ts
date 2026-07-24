@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { serialize, materialize, resolveAnchor, serializePositionId, type Doc, type PositionId } from "@zettel/model";
+import { serialize, materialize, resolveAnchor, serializePositionId, offsetOf, positionIdAt, parsePositionId, type Doc, type PositionId } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { readThreads, COMMENT_MARK } from "../../collab-proto/src/comments.ts";
@@ -78,4 +78,36 @@ test("block-edit round-trip: editing a block keeps its glosses by name and has n
   // the glosses survived by name — same count, and the first (in the untouched prefix) unmoved
   assert.equal(c.doc.markOps.filter((o) => o.type === "gloss").length, glossesBefore, "gloss marks survive the edit");
   assert.equal(resolveAnchor(c.doc, c.doc.markOps.find((o) => o.type === "gloss")!.start), firstGlossStart, "a gloss in the untouched prefix keeps its exact range (re-anchored by name)");
+});
+
+// The shipped record must hold NO duplicate position ids: offsetOf and positionIdAt are the store's
+// two offset indexes, and they agree for every live position iff each text run reserved one id per
+// character. A collision (the § 11 board-refresh allocation bug) makes them disagree, which silently
+// splices edits into the wrong block. This gate would have caught that record before it shipped.
+const roundTripFailures = (d: Doc): number => {
+  const n = materialize(d).length;
+  let bad = 0;
+  for (let o = 0; o < n; o++) if (offsetOf(d, positionIdAt(d, o)) !== o) bad++;
+  return bad;
+};
+
+test("the shipped record has consistent offset indexes (no duplicate position ids)", () => {
+  const c = new Client("julian", base, txnFiles());
+  assert.equal(roundTripFailures(c.doc), 0, "base + all txns mint no colliding position ids");
+});
+
+test("post-tombstone board-card edit round-trips via the browser's contentStartOf (offsetOf+1)", () => {
+  const c = new Client("julian", base, txnFiles());
+  // a § 11 board card — inserted AFTER the board-refresh tombstones, the region where the old
+  // record's offset spaces diverged. Address it exactly as the page does: the block handle -> a
+  // live content-start via offsetOf(marker)+1, then a whole-block replace.
+  const blk = blockOf(c.doc, "Track changes as a projection mode");
+  const browserStart = offsetOf(c.doc, parsePositionId(serializePositionId(blk.marker)))! + 1;
+  assert.equal(browserStart, blk.start, "offsetOf(marker)+1 agrees with the live walk (indexes consistent)");
+
+  c.replaceBlockText(browserStart, blk.text, blk.text + " ✎", 1_785_000_000_100);
+  const mat = materialize(c.doc);
+  assert.ok(mat.includes("Track changes as a projection mode ✎"), "the edit lands in-place on the card");
+  assert.equal((mat.match(/Track changes as a projection mode/g) ?? []).length, 1, "the card is not duplicated");
+  assert.equal(roundTripFailures(c.doc), 0, "the edit keeps the record consistent");
 });

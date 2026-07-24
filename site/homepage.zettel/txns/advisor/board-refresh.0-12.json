@@ -1,0 +1,1 @@
+{"agent":"advisor/board-refresh","meta":{"agent":"advisor/board-refresh","origin":"board:t1-edit","time":1784937600000},"ops":[{"deleteIds":[],"insert":{"after":{"agent":"import/html","counter":216},"content":[{"attrs":{},"kind":"text","startId":{"agent":"advisor/board-refresh","counter":0},"text":", table cells"}]},"op":"splice"}],"range":"0-12","seq":1,"tv":0}

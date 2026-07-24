@@ -17,7 +17,7 @@ const base = readFileSync(join(DIR, "base.json"), "utf8");
 
 const BUILT = "built", INPROG = "inprogress", NEXT = "next";
 const card = (alloc: Allocator, column: string, s: string) =>
-  [marker(alloc.alloc(1)[0]!, "board-card", { column }), text(alloc.alloc(1)[0]!, s)];
+  [marker(alloc.alloc(1)[0]!, "board-card", { column }), text(alloc.alloc(s.length)[0]!, s)];
 
 // live offset of the marker whose following live text contains `sub`
 const markerOffsetOf = (doc: Doc, sub: string): number => {
@@ -81,7 +81,7 @@ const EDITING = "Editing view: text, selection, marks, links, nested lists";
 const ATZED = "@zettel/editor in its first form"; // card 6 — inserts land before it
 
 // T1 — append ", table cells" to the Editing-view card (Built)
-names.push(client.edit((doc, a) => tx(meta("board:t1-edit"), spliceAt(doc, blockEndOffset(doc, EDITING), 0, [text(a.alloc(1)[0]!, ", table cells")])), stamp()).name);
+names.push(client.edit((doc, a) => tx(meta("board:t1-edit"), spliceAt(doc, blockEndOffset(doc, EDITING), 0, [text(a.alloc(", table cells".length)[0]!, ", table cells")])), stamp()).name);
 
 // T2 — move Track changes (Next) -> Built, before @zettel/editor
 names.push(client.edit((doc, a) => tx(meta("board:t2-move"),

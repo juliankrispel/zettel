@@ -54,7 +54,7 @@ export const buildReply = (doc: Doc, agent: AgentId, alloc: Allocator, handle: s
   const threadId = parsePositionId(handle);
   const slot = bodyDocOf(doc, threadId);
   const path = [{ islandId: threadId, slotId: "body" }];
-  const content: Run[] = [marker(alloc.alloc(1)[0]!, REPLY_BLOCK), text(alloc.alloc(1)[0]!, body)];
+  const content: Run[] = [marker(alloc.alloc(1)[0]!, REPLY_BLOCK), text(alloc.alloc(body.length)[0]!, body)];
   const op = spliceAt(slot, positionCount(slot), 0, content, undefined, path);
   return tx(meta("reply", agent), op);
 };

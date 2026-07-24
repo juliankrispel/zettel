@@ -9,6 +9,7 @@
     "extract": "node --import tsx src/extract.ts",
     "publish-homepage": "node --import tsx src/publish.ts",
     "build:web": "node web/build.mjs",
+    "typecheck:web": "tsc --noEmit -p web/tsconfig.json",
     "web": "node web/serve.mjs"
   },
   "dependencies": {
