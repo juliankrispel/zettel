@@ -1,0 +1,318 @@
+// store.ts -- the headless REPLAY Store: the DOM-free editor core the collaboration client
+// drives (ADR 017's scheduled headless-core slice; the devx "store front-door"). It is the
+// sibling of `txn-loop.ts`: same package, same DOM-free contract (grep-gated by
+// txn-loop.purity.test.ts), same three-capability seam vocabulary (commit / onCommit /
+// applyExternal) -- but a DIFFERENT engine, because it serves a DIFFERENT convergence need.
+//
+// WHY a replay engine and not just `txn-loop`: `txn-loop` keeps ONE authoritative doc mutated
+// in place and integrates a peer's transaction by applying it IN ARRIVAL ORDER. That is right
+// for the DOM mount (a single local seat; the ADR accepts that coincident-anchor *order* under
+// raw delivery is undecided). It is WRONG for the collaboration client, whose first measured
+// claim is convergence bit-identical to an oracle: the model's `apply` is NOT order-free to
+// byte identity (two agents inserting at the same offset yield "BA" vs "AB" depending on
+// order), so applying peers in arrival order would let two replicas that saw the same txn SET
+// diverge. This Store instead derives its doc by CANONICAL-ORDER REPLAY -- sort the whole txn
+// log by a caller-supplied causal key, reduce `apply` from the base -- exactly `doc-dir.ts`'s
+// mechanism, so the same txn set replays to byte-identical bytes on every replica regardless of
+// arrival order. (Pin 4: the ORDERING is the caller's responsibility -- the Store sorts by the
+// `OrderKey` the caller stamps, it never invents a clock -- and that contract is stated here at
+// the boundary, not silently absorbed.)
+//
+// What the Store owns: the immutable `base` Doc, a causal-ordered txn `log`, the local-agent
+// `History` (for undo/redo), and the id clock. What it does NOT own: the wire (serialization,
+// filenames, the Lamport `seq` that FILLS the OrderKey, transport, dedup) -- those stay in the
+// collaboration client (`tools/collab-proto`), which drives this Store. The doc is derived by
+// replay and memoized; every mutation invalidates the memo.
+//
+// The load-bearing decoupling: the DOC is rebuilt from replay, but the HISTORY is maintained
+// INCREMENTALLY and never rebuilt. History entries carry a `kind` (edit/undo/redo) and a
+// `targetUnit` that a raw re-commit of the txns could not reconstruct -- so undo/redo bookkeeping
+// lives in the incremental `History` value while the doc lives in the replay. `txn-loop` couples
+// these two into one in-place doc; the Store deliberately keeps them apart.
+import {
+  apply,
+  emptyHistory,
+  commit as historyCommit,
+  undo as historyUndo,
+  redo as historyRedo,
+  topUnitToUndo,
+  type AgentId,
+  type Allocator,
+  type Doc,
+  type History,
+  type PositionId,
+  type Transaction,
+} from "@zettel/model";
+import { type CommitListener, type CommitOrigin } from "./txn-loop.js";
+
+// The caller-supplied causal sort key for a txn in the log (Pin 4). The Store sorts the log by
+// this key and replays, so two replicas that stamped the same keys onto the same txns converge
+// byte-identically. Mirrors `doc-dir.ts`'s replay order EXACTLY -- (seq, agent, from-counter) --
+// which is why the Store's derived doc is bit-identical to `loadDoc`'s over any history (the
+// oracle differential in tools/collab-proto pins this). `seq` is a Lamport-style logical clock
+// the collaboration client stamps (strictly above every seq it had integrated when it produced
+// the batch); the Store treats it as an opaque primary rank and never advances it.
+//
+// PROTOCOL PRECONDITION (the caller's, per Pin 4): the key must be UNIQUE per distinct
+// transaction across all replicas. `compareOrder` returns 0 on a full (seq, agent, counter) tie,
+// so `sort`'s stability then resolves it by local push order -- deterministic within one Store,
+// but NOT across replicas. Two distinct txns sharing a key would let replicas that received them
+// in different arrival order diverge -- the one thing canonical replay exists to prevent. The
+// collaboration client satisfies this because one agent's Lamport `seq` is strictly monotonic and
+// different agents never share `agent`; a caller running two sessions under ONE agent must keep
+// their seq/counter allocation disjoint.
+export interface OrderKey {
+  readonly seq: number;
+  readonly agent: string;
+  readonly counter: number; // the batch's first counter (numeric -- avoids "10" < "5" string misorder)
+}
+
+// A peer's transaction plus the causal key to file it under in the log.
+export interface ExternalEntry {
+  readonly txn: Transaction;
+  readonly order: OrderKey;
+}
+
+// What a local mutation (commit/undo/redo) reports back to the wire: the exact committed
+// Transaction, plus the id range it consumed under this session's allocator (`from`..`from+used-1`)
+// so the client can name the txn file and stamp its envelope range. The client fills the
+// OrderKey's `seq` itself (Lamport) -- the Store already recorded the key it was handed.
+export interface StoreCommit {
+  readonly txn: Transaction;
+  readonly from: number;
+  readonly used: number;
+}
+
+export interface Store {
+  readonly agent: AgentId;
+  // The authoritative doc: canonical-order replay of base + every logged txn. Memoized; every
+  // mutation invalidates the memo, so this is O(log size) only on the first read after a change.
+  getDoc(): Doc;
+  // Commands IN: build a LOCAL transaction against the current doc with a session allocator, then
+  // record it (history + log + clock + re-derive), fire onCommit, and report the txn + id range.
+  // `seq` is the caller's Lamport rank for this txn's OrderKey; `build` mirrors the client's own
+  // per-verb closure (it receives the current doc + a counting allocator and returns the txn plus
+  // any extra it wants threaded back, e.g. a comment handle). Throws if `build` consumed no ids.
+  commit<T>(seq: number, build: (doc: Doc, alloc: Allocator) => { txn: Transaction; extra: T }): StoreCommit & { extra: T };
+  // Whole-editor undo/redo of THIS agent's own edits (local-agent-only History, ADR 012). Undo
+  // is a broadcast, not a rewind: it emits the reconciled inverse as a fresh logged+returned txn
+  // (the caller posts it to the wire like any other). `{ barrier: true }` when the top unit can't
+  // be inverted; `null` when there's nothing to undo/redo. `seq` fills the emitted txn's OrderKey.
+  undo(seq: number): StoreCommit | { barrier: true } | null;
+  redo(seq: number): StoreCommit | null;
+  // Transactions IN: integrate a peer's transaction(s) by appending them to the log under their
+  // causal keys and re-deriving by replay. Adds NO History entry (a peer's edit is never in your
+  // undo stack) and fires `subscribe` (the doc changed) but NEVER `onCommit` (no echo onto the
+  // wire). Idempotency/dedup is the caller's wire concern (filenames) -- pass only new entries.
+  // Returns false (no re-derive, no notify) for an empty batch.
+  applyExternal(entries: readonly ExternalEntry[]): boolean;
+  // Fires per LOCAL commit (edit/undo/redo) with the committed Transaction + origin -- the
+  // wire's broadcast trigger. Does NOT fire for applyExternal (no echo). Returns an unsubscribe.
+  onCommit(listener: CommitListener): () => void;
+  // Fires on ANY doc change (local commit OR applyExternal) -- the "repaint" ping. Returns an
+  // unsubscribe. (web/main.ts's newsprint surface re-projects on this; the collaboration gates
+  // read the doc directly and don't need it.)
+  subscribe(listener: () => void): () => void;
+}
+
+export interface StoreOptions {
+  readonly agent: AgentId;
+  // Canonicalize a transaction to the exact form the WIRE round-trips it into, BEFORE it enters
+  // the replay log. Default: identity. Why this exists (and why it is a pure `Transaction ->
+  // Transaction`, keeping editor-core's single @zettel/model dependency): the model's `apply`
+  // coalesces adjacent same-agent text runs in a way that is *provenance-sensitive* -- an
+  // in-memory transaction fresh off a command builder and the SAME transaction after a
+  // serialize/deserialize round-trip can apply to byte-distinct (but text-identical) docs. A
+  // replica that AUTHORED an edit (in-memory txn) would then serialize to different bytes than a
+  // replica that RECEIVED it (wire txn) -- a convergence break by the digest criterion (ADR 015),
+  // even though both read the same text. So every replica must apply the SAME canonical form: the
+  // collaboration client passes its `txn-io` round-trip here, exactly the normalization every
+  // reader already applies (that is how the pre-Store client, which always re-derived from its
+  // serialized txn files, stayed convergent). A host with no wire (a pure in-memory test) omits it.
+  readonly canonicalizeTxn?: (txn: Transaction) => Transaction;
+}
+
+// A counting allocator: like the model's base allocator but it reports the counter RANGE a batch
+// consumed, so the wire can name the txn file (`<agent>.<from>-<to>.json`) and stamp its envelope
+// range. Same shape the prototype has always used; it lives here now because the Store owns id
+// allocation for local edits.
+interface Counting extends Allocator {
+  used(): number;
+}
+const counting = (agent: AgentId, start: number): Counting => {
+  let next = start;
+  return {
+    agent,
+    alloc: (n) => Array.from({ length: n }, () => ({ agent, counter: next++ } satisfies PositionId)),
+    observe: (id) => { if (id.agent === agent && id.counter >= next) next = id.counter + 1; },
+    used: () => next - start,
+  };
+};
+
+// The highest counter `agent` has used ANYWHERE in the doc (top-level runs, markOps, and
+// recursively every island slot), or -1 if none. The Store allocates a local edit's ids strictly
+// above this, so a fresh local id never collides with anything already in the (replayed) doc --
+// including ids a peer's same-agent txn integrated. (Same walk as doc-dir.ts's `highestCounter`;
+// duplicated here rather than imported so editor-core keeps its single @zettel/model dependency.)
+const highestCounter = (doc: Doc, agent: AgentId): number => {
+  let hi = -1;
+  const bump = (c: number) => { if (c > hi) hi = c; };
+  const walk = (d: Doc): void => {
+    for (const r of d.store.runs()) {
+      if (r.kind === "text") { if (r.startId.agent === agent) bump(r.startId.counter + r.text.length - 1); }
+      else if (r.id.agent === agent) bump(r.id.counter);
+      if (r.kind === "island") for (const slot of Object.values(r.slots)) walk(slot);
+    }
+    for (const op of d.markOps) if (op.id.agent === agent) bump(op.id.counter);
+  };
+  walk(doc);
+  return hi;
+};
+
+// The total order the log replays in: primary Lamport `seq` (so a reply always replays AFTER the
+// comment that created its thread -- causal consistency), then agent, then the batch's first
+// counter. A pure function of the keys, so every replica converges regardless of arrival order.
+// IDENTICAL to doc-dir.ts's `orderKey`, by contract (the oracle differential proves it).
+const compareOrder = (a: OrderKey, b: OrderKey): number =>
+  a.seq !== b.seq ? a.seq - b.seq
+    : a.agent < b.agent ? -1 : a.agent > b.agent ? 1
+      : a.counter - b.counter;
+
+interface LogEntry { readonly txn: Transaction; readonly order: OrderKey }
+
+export const createStore = (base: Doc, opts: StoreOptions): Store => {
+  const agent = opts.agent;
+  // The canonical form every logged txn is stored in, so an author's in-memory txn and a reader's
+  // wire txn replay to byte-identical bytes (see StoreOptions.canonicalizeTxn). Applied to the DOC
+  // log only; History keeps the raw in-memory txn (invert works over ids, which coalescing never
+  // moves), and the raw/canon split is invisible to convergence because the authoritative doc is
+  // always the canon-log replay.
+  const canon = opts.canonicalizeTxn ?? ((t: Transaction) => t);
+  const log: LogEntry[] = [];
+  // History is INCREMENTAL and local-agent-only -- never rebuilt from replay (see the module doc
+  // comment). Every id allocation (including undo/redo's inverse ops) goes through a fresh
+  // `counting(agent, from)` per mutation, which also satisfies `historyUndo`/`historyRedo`'s
+  // allocator-agent-match assertion, so no separate history allocator is kept here.
+  let history: History = emptyHistory(agent);
+
+  // Memoized replay doc: null means "dirty, recompute on next getDoc". Every mutation nulls it.
+  let docMemo: Doc | null = null;
+  const getDoc = (): Doc => {
+    if (docMemo === null) {
+      const ordered = [...log].sort((a, b) => compareOrder(a.order, b.order));
+      docMemo = ordered.reduce((d, e) => apply(d, e.txn), base);
+    }
+    return docMemo;
+  };
+  const invalidate = () => { docMemo = null; };
+
+  const commitListeners = new Set<CommitListener>();
+  const changeListeners = new Set<() => void>();
+  const onCommit = (l: CommitListener): (() => void) => { commitListeners.add(l); return () => commitListeners.delete(l); };
+  const subscribe = (l: () => void): (() => void) => { changeListeners.add(l); return () => changeListeners.delete(l); };
+  // Each fire copies the set before iterating, so a listener may unsubscribe during dispatch safely.
+  // NOTE: unlike txn-loop.ts, the Store has NO `runExclusive` re-entrancy guard -- a listener that
+  // synchronously re-enters commit/undo/redo would recurse rather than queue. Safe for today's
+  // consumers (the collaboration client drives the Store by return value and never registers a
+  // listener); add the guard before wiring a listener that mutates back in (e.g. an auto-responder).
+  const fireCommit = (txn: Transaction, origin: CommitOrigin) => { for (const l of [...commitListeners]) l(txn, { origin }); };
+  const fireChange = () => { for (const l of [...changeListeners]) l(); };
+
+  // The next local counter is a PERSISTENT monotonic high-water, not a re-derivation from the doc.
+  // It must clear ids the doc-walk `highestCounter` cannot see -- most importantly a splice's
+  // `livenessId` (a liveness-register id, not a run or markOp), which local undo/redo mint on every
+  // toggle. Recomputing `highestCounter(doc)+1` each time would re-hand the same counter to a redo's
+  // liveness id that a prior undo already used, and the two same-id liveness writes cancel (the "!"
+  // never revives). So we advance by `from + used` after every local mutation (the discipline the
+  // pre-Store client-core carried before this slice moved the loop here), and only jump to
+  // `highestCounter+1` when a PEER's same-agent txn is integrated (applyExternal below) -- the one
+  // place a foreign id can outrank our counter.
+  let nextCounter = highestCounter(base, agent) + 1;
+
+  const commit = <T>(seq: number, build: (doc: Doc, alloc: Allocator) => { txn: Transaction; extra: T }): StoreCommit & { extra: T } => {
+    const before = getDoc();
+    const from = nextCounter;
+    const alloc = counting(agent, from);
+    const { txn, extra } = build(before, alloc);
+    const used = alloc.used();
+    if (used === 0) throw new Error("store.commit: transaction consumed no ids (empty batch)");
+    // A local commit's OrderKey ranks it LAST (its seq is the caller's freshest Lamport tick), so
+    // appending it and re-deriving == apply(before, txn). History records the edit against `before`
+    // (exactly the doc the txn was applied to -- what `History.commit` needs to build the invert).
+    // History keeps the RAW in-memory txn (invert anchors on ids); the DOC log keeps the CANON form.
+    history = historyCommit(history, txn, before);
+    const ctxn = canon(txn);
+    log.push({ txn: ctxn, order: { seq, agent, counter: from } });
+    nextCounter = from + used;
+    invalidate();
+    fireCommit(ctxn, "edit");
+    fireChange();
+    return { txn: ctxn, from, used, extra };
+  };
+
+  const undoRedo = (kind: "undo" | "redo", seq: number): StoreCommit | { barrier: true } | null => {
+    const before = getDoc();
+    const from = nextCounter;
+    const alloc = counting(agent, from);
+    const res = kind === "undo" ? historyUndo(history, before, alloc) : historyRedo(history, before, alloc);
+    // history.ts signals a no-op by returning the SAME `history` ref -- NOT by doc identity (this is
+    // the contract txn-loop.ts's `result.history === before` guard also relies on). Checking
+    // `res.doc === before` instead would misclassify one real case: an invertible unit whose
+    // reconciled inverse is EMPTY (e.g. a mark reapplying an already-in-force value) advances History
+    // yet leaves the doc REFERENCE unchanged (`apply(doc, {ops:[]})` returns the same doc). A
+    // doc-identity check would then report a barrier AND never assign `history = res.history`, jamming
+    // undo forever. Use history identity so an empty inverse is correctly treated as a (visible-no-op)
+    // success that still advances the undo frontier.
+    if (res.history === history) {
+      // Genuinely nothing happened: a barrier (a top unit exists but isn't invertible) or
+      // nothing-to-undo; redo only ever hits nothing-to-redo.
+      if (kind === "undo" && topUnitToUndo(history.log).length > 0) return { barrier: true };
+      return null;
+    }
+    // history.ts APPENDED exactly one fresh entry (the reconciled inverse for undo / re-applied
+    // edit for redo) -- its `.tx` is the exact committed Transaction to log + broadcast.
+    const txn = res.history.log[res.history.log.length - 1]!.tx;
+    history = res.history;
+    // Every visible-change inverse allocates >=1 id; an EMPTY inverse allocates 0. Floor the counter
+    // advance at 1 (matching client-core's wire range math, `to = from + max(used, 1) - 1`) so even a
+    // 0-id inverse burns its `from` and cannot collide with the next local commit's id range/filename.
+    const used = alloc.used();
+    const ctxn = canon(txn);
+    log.push({ txn: ctxn, order: { seq, agent, counter: from } });
+    nextCounter = from + Math.max(used, 1);
+    invalidate();
+    fireCommit(ctxn, kind);
+    fireChange();
+    return { txn: ctxn, from, used };
+  };
+  const undo = (seq: number): StoreCommit | { barrier: true } | null => undoRedo("undo", seq);
+  const redo = (seq: number): StoreCommit | null => undoRedo("redo", seq) as StoreCommit | null;
+
+  const applyExternal = (entries: readonly ExternalEntry[]): boolean => {
+    if (entries.length === 0) return false;
+    // Canonicalize for uniformity; a wire-decoded txn is already in canonical form, so this is
+    // idempotent for the collaboration client -- but it keeps the invariant "every logged txn is
+    // canon" true no matter how a caller obtained the entry.
+    for (const e of entries) log.push({ txn: canon(e.txn), order: e.order });
+    invalidate();
+    // Clock-advance across the seam (ADR 017 / Pin 1): a peer's batch could carry a same-agent id
+    // (another session under our agent) that outranks our monotonic counter; jump past it so a later
+    // local edit's ids still dominate. `highestCounter` walks the re-derived doc's runs/markOps/slots
+    // -- the same coverage the pre-Store client-core's `integrate` had.
+    //
+    // KNOWN LATENT GAP (carried over from client-core, un-fixed here, distinct from the seam
+    // verdict's island-`idsInChange` obligation): `highestCounter` does NOT see a splice's
+    // `livenessId` (a liveness-register id, not a run/markOp). So if a peer edited under OUR agent
+    // (same-agent multi-session -- see OrderKey's precondition), its liveness id could tie a later
+    // local one, and same-id liveness writes cancel. Not reachable when each seat has a distinct
+    // agent (the tested collaboration configuration); txn-loop.ts's `idsInOp` DOES enumerate splice
+    // liveness ids and is the pattern to reuse if same-agent multi-session is ever supported here.
+    nextCounter = Math.max(nextCounter, highestCounter(getDoc(), agent) + 1);
+    // No History entry (a peer's edit is never in your undo stack) and no onCommit (no echo) -- just
+    // the repaint ping.
+    fireChange();
+    return true;
+  };
+
+  return { agent, getDoc, commit, undo, redo, applyExternal, onCommit, subscribe };
+};

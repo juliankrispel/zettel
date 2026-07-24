@@ -1,0 +1,4 @@
+{ "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "outDir": "dist", "rootDir": "src", "lib": ["ES2022"], "types": ["node"] },
+  "references": [{ "path": "../model" }],
+  "include": ["src"] }
