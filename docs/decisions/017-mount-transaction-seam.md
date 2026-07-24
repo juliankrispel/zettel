@@ -30,8 +30,14 @@ undo, what happens?
   undo unit; places the caret sensibly after a structural op.
 - **`onCommit((txn, meta) => void)`** — fires per **local** commit with the committed `Transaction` and
   `meta.origin ∈ { edit, dispatch, undo, redo }`. Does not fire for `applyExternal` (no echo).
-- **`applyExternal(txn)`** — integrate a peer's transaction: apply ops, re-render, map the local
-  selection through the ops, advance the id clock (below), add **no History entry**.
+- **`applyExternal(txn | txns)`** — integrate a peer's transaction(s): apply ops, re-render **once**, map
+  the local selection through the ops, advance the id clock (below), add **no History entry**.
+
+**Which event fires when a remote edit arrives** (the first question every integrator asks — the asymmetry
+is correct but non-obvious): `applyExternal` **does** fire `subscribe()`'s bare change-ping (the UI must
+repaint), but **does not** fire `onCommit` (which is the *local-transactions-out* channel — echoing a
+remote txn back onto the wire would loop). `onCommit` = "a local edit happened, broadcast it";
+`subscribe` = "the doc changed, repaint."
 
 ### Collaborative-undo policy: external txns bypass History, never the clock
 **External transactions add no local History entry.** `Ctrl+Z` undoes the local user's own edits, never a

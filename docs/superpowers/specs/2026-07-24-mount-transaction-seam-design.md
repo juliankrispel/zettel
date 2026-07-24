@@ -31,9 +31,18 @@ requirements the prototype's rung-2 finding named — designed **once**, with al
   void): () => void`** — fires per **local** commit with the committed transaction + its origin. The
   client broadcasts + persists these; `origin` lets it not re-broadcast. (Distinct from today's
   `subscribe()`, a bare change-ping with no txn.) `applyExternal` does **not** fire `onCommit` (no echo).
-- **`applyExternal(txn: Transaction): void`** — integrate a peer's transaction: apply the ops, re-render,
-  **map the local selection through the ops** (a remote edit must not clobber the caret), advance the id
-  clock (§Pin 1), and add **no History entry** (per-user undo, §Policy).
+  **Re-entrancy (amendment 1):** a listener may synchronously call `dispatch`/`applyExternal` (a
+  bot auto-responder, a lint-on-commit). Such a listener-initiated commit is **queued and run after the
+  current commit → history → render loop completes**, never nested inside it — the seam stays composable
+  and the loop never re-enters itself. (The rejected alternative — throw on re-entry — is a legal design
+  but breaks the composable-consumer case.)
+- **`applyExternal(txn: Transaction | readonly Transaction[]): void`** — integrate a peer's transaction(s):
+  apply the ops, **re-render once at the end** (amendment 2 — a client catching up on hundreds of txns
+  after reconnect must not pay hundreds of renders), **map the local selection through the ops** (a remote
+  edit must not clobber the caret), advance the id clock (§Pin 1), and add **no History entry** (per-user
+  undo, §Policy). **Causal ordering is the caller's contract:** the seam applies what it is given in the
+  order given; `tv:0`'s Lamport `seq` ordering lives in `txn-io`, not here. Cold load constructs the doc
+  *before* mounting (the prototype's current pattern); `applyExternal` is for the live/catch-up delta path.
 - `createEditor`/`Editor` threads all three through its API; the prototype's `client-core` drives the
   `Editor`.
 
@@ -77,7 +86,12 @@ threads a same-agent high-seeded allocator; `applyExternal` keeps it seeded past
   overlap, and the remote mark's survival is decided by LWW as usual. A named test documents the outcome
   so the first support question ("I hit undo and their highlight vanished/survived") has an answer.
 - **`onCommit` origin fidelity:** fires for `edit`/`dispatch`/`undo`/`redo` with the exact committed txn;
-  does NOT fire for `applyExternal`.
+  does NOT fire for `applyExternal` (but `subscribe()`'s bare ping DOES — the UI repaints on a remote edit).
+- **Re-entrancy (amendment 1):** an `onCommit` listener that synchronously calls `dispatch` runs its
+  commit AFTER the current loop completes (both commits land, in order, neither corrupts the other);
+  no unbounded recursion.
+- **Bulk catch-up (amendment 2):** `applyExternal([t1..tN])` renders **once** (assert a single
+  render/reconcile pass, not N) and integrates all N in order.
 - **`dispatch` selection + undo:** a structural op via `dispatch` renders, places the caret sensibly, and
   is a single undo unit; the spans demo drives merge/unmerge via `dispatch` (no remount) and undoes them.
 - **Acceptance — client-core on the real seam:** `tools/collab-proto`'s gates pass with `client-core`
@@ -85,7 +99,19 @@ threads a same-agent high-seeded allocator; `applyExternal` keeps it seeded past
   deleted.
 - **Full view-dom + editor + collab-proto suites + `tsc -b` green.**
 
+## Grounding to confirm in the plan (amendment 3)
+"Map the local selection through the ops" is nearly free **iff** mount's selection snapshots are
+**anchor-based** (M3.1b — names re-resolve after any edit; no transform math). The plan's **first task
+grounds this**. If grounding finds the selection is **offset-based** anywhere on the `applyExternal` path,
+that is a **scope decision to surface, not silently absorb**: converting selection to anchors becomes its
+own small task with its own gate — the caret stays stable when a remote edit lands **before / inside /
+after** the selection (all three rows).
+
 ## Success criteria / verdict
+This slice's headline is a **deletion**: `client-core`'s parallel doc/commit loop dies. The verdict quotes
+the **line count deleted** with the same pride the others quote tests added — the seam is done when the
+workaround is gone.
+
 `MountHandle` (re-exposed on `Editor`) offers `dispatch` (commands in, undoable, retiring the remount
 hack), `onCommit` (local transactions out, origin-tagged, no external echo), and `applyExternal`
 (transactions in, selection-preserving, **History-bypassing but clock-advancing**). The collab prototype's
