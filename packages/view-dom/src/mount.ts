@@ -461,8 +461,11 @@ export const mount = (
     // falling back to the marker RUN's own markerType/parent field otherwise (a
     // `parent` field of "root" -- not present as a mark -- reads as no parent,
     // i.e. top-level).
-    const infoForMarker = (markerId: PositionId): { markerId: PositionId; off: number; type: string; parent: PositionId | "root" } | null => {
-      const doc = ctx.getDoc();
+    // `doc` defaults to THIS binding's live doc-view; the multi-item indent/
+    // outdent batch (indentOne/outdentOne below) passes an evolving PROBE doc
+    // instead, so every lookup this function makes must go through the SAME
+    // `doc` param -- never re-derive via ctx.getDoc() internally.
+    const infoForMarker = (markerId: PositionId, doc: Doc = ctx.getDoc()): { markerId: PositionId; off: number; type: string; parent: PositionId | "root" } | null => {
       const off = offsetOf(doc, markerId);
       if (off === null) return null;
       const run = [...doc.store.runs()].find((r) => r.kind === "marker" && !r.deleted && r.id.agent === markerId.agent && r.id.counter === markerId.counter) as { markerType: string; parent?: PositionId } | undefined;
@@ -939,24 +942,12 @@ export const mount = (
     // the task report -- regression tests in mount.list.test.ts reproduce this
     // via the real gesture, not a field-parented fixture). Excludes
     // `excludeId` by id and skips tombstones.
-    const listIsChildlessExcept = (listId: PositionId, excludeId: PositionId): boolean => {
-      const doc = ctx.getDoc();
-      for (const r of doc.store.runs()) {
-        if (r.kind !== "marker" || r.deleted === true) continue;
-        if (pidEquals(r.id, excludeId)) continue;
-        const info = infoForMarker(r.id);
-        if (info !== null && info.type === "list-item" && info.parent !== "root" && pidEquals(info.parent, listId)) return false;
-      }
-      return true;
-    };
-
     // The `list` marker (effective type "list") whose effective parent is
     // `itemId`, or null if `itemId` has no sub-list of its own yet.
-    const subListChildOf = (itemId: PositionId): PositionId | null => {
-      const doc = ctx.getDoc();
+    const subListChildOf = (itemId: PositionId, doc: Doc = ctx.getDoc()): PositionId | null => {
       for (const r of doc.store.runs()) {
         if (r.kind !== "marker" || r.deleted === true) continue;
-        const info = infoForMarker(r.id);
+        const info = infoForMarker(r.id, doc);
         if (info !== null && info.type === "list" && info.parent !== "root" && pidEquals(info.parent, itemId)) return r.id;
       }
       return null;
@@ -1027,14 +1018,16 @@ export const mount = (
     // one, remove `L` (now childless). Returns the extra ops to append to the
     // un-list tx + the caret shift they contribute. All ops are id-anchored, so
     // building them against the pre-tx `doc` is correct.
-    const unlistSplitOps = (leavingId: PositionId, listId: PositionId, leavingOff: number): { ops: Op[]; caretShift: number } => {
-      const doc = ctx.getDoc();
+    // `doc` (last param, defaulted like infoForMarker above) is the doc these
+    // ops get BUILT against -- the probe doc mid-batch, or ctx.getDoc() for a
+    // lone call.
+    const unlistSplitOps = (leavingId: PositionId, listId: PositionId, leavingOff: number, newListParent?: PositionId, doc: Doc = ctx.getDoc()): { ops: Op[]; caretShift: number } => {
       const trailing: { id: PositionId; off: number }[] = [];
       let hasPre = false;
       for (const rr of doc.store.runs()) {
         if (rr.kind !== "marker" || rr.deleted === true) continue;
         if (pidEquals(rr.id, leavingId)) continue;
-        const info = infoForMarker(rr.id);
+        const info = infoForMarker(rr.id, doc);
         if (info === null || info.type !== "list-item" || info.parent === "root" || !pidEquals(info.parent, listId)) continue;
         const off = offsetOf(doc, rr.id)!;
         if (off > leavingOff) trailing.push({ id: rr.id, off });
@@ -1044,10 +1037,13 @@ export const mount = (
       if (trailing.length > 0) {
         trailing.sort((a, b) => a.off - b.off); // document order (runs() is already ordered; belt-and-suspenders)
         const newListId = alloc.alloc(1)[0]!;
-        // new ROOT list (no parent field), inserted just before the first trailing sibling -- i.e. after
-        // the leaving item's content, so it renders below the paragraph. This is AFTER the caret, so it
-        // contributes NO caret shift.
-        ops.push(spliceAt(doc, trailing[0]!.off, 0, [marker(newListId, "list")]));
+        // new list, inserted just before the first trailing sibling -- i.e. after the leaving item's
+        // content, so it renders below the paragraph. This is AFTER the caret, so it contributes NO
+        // caret shift. `newListParent` defaults to root (unset parent field): the top-level outdent /
+        // toggleList-off case. Callers reparenting the leaving item itself (e.g. outdentItem's sub-list
+        // branch) pass `newListParent` = the leaving item's OWN id, so trailing siblings become ITS
+        // children instead of stranding at root.
+        ops.push(spliceAt(doc, trailing[0]!.off, 0, [newListParent ? marker(newListId, "list", {}, newListParent) : marker(newListId, "list")]));
         for (const t of trailing) ops.push(indent(doc, t.id, newListId, alloc.alloc(1)[0]!));
       }
       let caretShift = 0;
@@ -1077,6 +1073,24 @@ export const mount = (
         if (info.off < beforeOff) return true;
       }
       return false;
+    };
+
+    // The nearest PRECEDING list-item whose EFFECTIVE parent is `parentListId`
+    // -- the true previous sibling in the same list. NOT the block immediately
+    // before us (bi.off-1): a sub-list a cousin/earlier-sibling owns can sit
+    // immediately before us in document order while our real sibling is
+    // further back (mirrors hasPrecedingSibling's own note above). null = no
+    // such sibling (we're the first item in our list). Used by indentItem
+    // below in place of the buggy `blockAt(bi.off - 1)` lookup.
+    const previousSiblingItem = (parentListId: PositionId, beforeOff: number, doc: Doc = ctx.getDoc()): PositionId | null => {
+      let best: { id: PositionId; off: number } | null = null;
+      for (const rr of doc.store.runs()) {
+        if (rr.kind !== "marker" || rr.deleted === true) continue;
+        const info = infoForMarker(rr.id, doc);
+        if (info === null || info.type !== "list-item" || info.parent === "root" || !pidEquals(info.parent, parentListId)) continue;
+        if (info.off < beforeOff && (best === null || info.off > best.off)) best = { id: rr.id, off: info.off };
+      }
+      return best ? best.id : null;
     };
 
     const toggleList = (): void => {
@@ -1133,95 +1147,252 @@ export const mount = (
       resetBurst();
     };
 
-    // Tab: nests the current list-item under its previous SIBLING list-item
-    // (same effective parent list) -- a `list-item` can't hold a `list-item`
-    // directly (CONTAINMENT: list-item -> [paragraph, list]), so indenting
-    // moves the item into a SUB-LIST under the previous sibling instead: either
-    // JOINING that sibling's existing sub-list, or inserting a brand-new one.
-    // Composed entirely from existing ops (indent/spliceAt/marker), committed
-    // as ONE compound tx / own undo unit -- mirrors toggleList's exact
-    // commit/caret/undoStack/resetBurst tail above.
-    const indentItem = (): void => {
-      const doc = ctx.getDoc();
-      const r = resolveRange();
-      if (r === null) return;
-      const bi = blockInfo(r.lo);
-      if (bi === null || bi.type !== "list-item") { bailed++; return; }
-      const prev = bi.off > 0 ? doc.store.blockAt(bi.off - 1) : null;
-      const prevInfo = prev ? infoForMarker(prev) : null;
-      // previous SIBLING = a list-item with the SAME parent list. No such
-      // sibling (this is the first item in its list) -> bail.
-      if (prev === null || prevInfo === null || prevInfo.type !== "list-item" || prevInfo.parent === "root" || !pidEquals(prevInfo.parent, bi.parent as PositionId)) {
-        bailed++; return;
-      }
-      const group = `group-${groupSeq++}`;
-      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
-      let ops; let caretShift = 0;
-      const existingSubList = subListChildOf(prev);
+    // Ops to indent list-item `markerId` ONE level, built against `doc` -- a
+    // probe doc mid-batch (indentItem below), or ctx.getDoc() for a lone call.
+    // PURE: never commits, just returns the ops (+ the caret shift they'd
+    // contribute if this were the only item moving). This is exactly the old
+    // indentItem's single-item body, parameterized on markerId/doc instead of
+    // closing over resolveRange()/blockInfo() directly -- nests the item into
+    // a SUB-LIST under its previous SIBLING (same effective parent list),
+    // either JOINING that sibling's existing sub-list or inserting a brand-new
+    // one (a `list-item` can't hold a `list-item` directly -- CONTAINMENT:
+    // list-item -> [paragraph, list]). null = can't indent: no previous
+    // sibling (this item is first in its list), or `markerId` isn't a live
+    // list-item at all.
+    const indentOne = (markerId: PositionId, doc: Doc): { ops: Op[]; caretShift: number } | null => {
+      const info = infoForMarker(markerId, doc);
+      if (info === null || info.type !== "list-item") return null;
+      // `info.parent` is never "root" here: a list-item's parent is always a
+      // real list marker (see outdentOne's own note below).
+      const prev = previousSiblingItem(info.parent as PositionId, info.off, doc);
+      if (prev === null) return null;
+      const existingSubList = subListChildOf(prev, doc);
       if (existingSubList !== null) {
-        ops = [indent(doc, bi.markerId, existingSubList, alloc.alloc(1)[0]!)]; // join prev's sub-list
-      } else {
-        const subListId = alloc.alloc(1)[0]!;
-        ops = [spliceAt(doc, bi.off, 0, [marker(subListId, "list", {}, prev)]), indent(doc, bi.markerId, subListId, alloc.alloc(1)[0]!)];
-        caretShift = 1; // inserted sub-list marker shifts later positions +1
+        return { ops: [indent(doc, markerId, existingSubList, alloc.alloc(1)[0]!)], caretShift: 0 }; // join prev's sub-list
       }
-      const txn = tx(meta, ...ops);
-      ctx.commit(txn); syncDom();
-      writeSelection({ lo: r.lo + caretShift, hi: r.hi + caretShift });
-      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo + caretShift, hi: r.hi + caretShift } });
-      redoStack = []; resetBurst();
+      const subListId = alloc.alloc(1)[0]!;
+      const ops = [spliceAt(doc, info.off, 0, [marker(subListId, "list", {}, prev)]), indent(doc, markerId, subListId, alloc.alloc(1)[0]!)];
+      return { ops, caretShift: 1 }; // inserted sub-list marker shifts later positions +1
     };
 
-    // Shift+Tab: outdents the current list-item one level -- the inverse of
-    // indentItem above. Two cases, told apart by the item's LIST's OWN parent
-    // (LP, via infoForMarker on L = bi.parent, the item's list marker):
+    // Ops to outdent list-item `markerId` ONE level, doc/id-parameterized
+    // mirror of indentOne above -- exactly the old outdentItem's single-item
+    // body. Two cases, told apart by the item's LIST's OWN parent (LP, via
+    // infoForMarker on L = the item's list marker):
     //   - LP is a list-item (L is a SUB-list): reparent the item to LP's own
     //     parent list (the grandparent), making it a SIBLING of LP -- pure
     //     `indent`, no turnInto (it's still a list-item, just one level up).
     //   - LP is "root" (L is a TOP-level list): same shape as toggleList's
     //     toggle-OFF path -- item -> root paragraph (turnInto + indent("root")).
-    // Either way, if removing this item leaves `L` childless (by
-    // listIsChildlessExcept, EFFECTIVE type/parent, exclude-by-id, skip
-    // tombstones -- same discipline as toggleList/indentItem above), the
-    // now-empty `L` marker is spliced out in the SAME compound tx so no
-    // orphaned empty <ul> is left on screen (mirrors toggleList's OFF-path
-    // finding). Composed entirely from existing ops, one undo unit -- mirrors
-    // indentItem/toggleList's exact commit/caret/undoStack/resetBurst tail.
-    const outdentItem = (): void => {
-      const doc = ctx.getDoc();
-      const r = resolveRange();
-      if (r === null) return;
-      const bi = blockInfo(r.lo);
-      if (bi === null || bi.type !== "list-item" || bi.parent === "root") { bailed++; return; }
-      const L = bi.parent as PositionId; // the item's list marker id
-      const lInfo = infoForMarker(L);
+    // Either way, any SAME-list siblings that come AFTER the item (in document
+    // order) are relocated via unlistSplitOps so document order still matches
+    // render order -- otherwise they'd strand behind and render ABOVE the
+    // outdented item (BUG B). The two cases differ only in WHERE those
+    // trailing siblings land: the sub-list case passes the outdented item's
+    // own id as `newListParent` (they become ITS children); the top-level case
+    // uses the default (a new root list, same as toggleList's OFF path). And
+    // if removing this item leaves `L` childless, unlistSplitOps' own `!hasPre`
+    // check splices the now-empty `L` marker out in the SAME compound tx so no
+    // orphaned empty <ul> is left on screen. null = `markerId` isn't a live
+    // list-item (defensive -- every reachable list-item has a real list
+    // parent, per infoForMarker's own invariant, so outdenting itself never
+    // otherwise fails).
+    const outdentOne = (markerId: PositionId, doc: Doc): { ops: Op[]; caretShift: number } | null => {
+      const info = infoForMarker(markerId, doc);
+      if (info === null || info.type !== "list-item" || info.parent === "root") return null;
+      const L = info.parent as PositionId; // the item's list marker id
+      const lInfo = infoForMarker(L, doc);
       const LP = lInfo ? lInfo.parent : "root"; // the list's own parent: a list-item (sub-list) or root
-      const group = `group-${groupSeq++}`;
-      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
       let ops: Op[]; let caretShift = 0;
       if (LP !== "root") {
         // sub-list case: LP is a list-item; reparent item to LP's parent list (the grandparent list),
-        // becoming a sibling of LP.
-        const lpInfo = infoForMarker(LP);
+        // becoming a sibling of LP. Same-sublist siblings that come AFTER the item (in document order)
+        // must follow it as ITS OWN children -- mirrors the top-level branch below via unlistSplitOps,
+        // passing the outdented item's own id as `newListParent` instead of the default (root). Without
+        // this, trailing siblings strand under LP and render ABOVE the outdented item (BUG B). The
+        // now-empty `L` (if the item was its only pre-child) is removed by unlistSplitOps' own
+        // `!hasPre` cleanup -- no separate childless-check needed.
+        const lpInfo = infoForMarker(LP, doc);
         const grandparentList: PositionId | "root" = lpInfo ? lpInfo.parent : "root";
-        ops = [indent(doc, bi.markerId, grandparentList, alloc.alloc(1)[0]!)];
-        if (listIsChildlessExcept(L, bi.markerId)) {
-          ops.push(spliceAt(doc, offsetOf(doc, L)!, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
-          caretShift = -1; // the removed sub-list marker sits before the item's content
-        }
+        ops = [indent(doc, markerId, grandparentList, alloc.alloc(1)[0]!)];
+        const un = unlistSplitOps(markerId, L, info.off, markerId, doc);
+        ops.push(...un.ops);
+        caretShift = un.caretShift;
       } else {
         // top-level: item -> root paragraph (same as toggleList off), splitting
         // any SAME-list siblings that come AFTER it into a new list marker so
         // document order still matches render order -- see unlistSplitOps.
-        ops = [turnInto(doc, bi.markerId, "paragraph", alloc.alloc(1)[0]!), indent(doc, bi.markerId, "root", alloc.alloc(1)[0]!)];
-        const un = unlistSplitOps(bi.markerId, L, bi.off);
+        ops = [turnInto(doc, markerId, "paragraph", alloc.alloc(1)[0]!), indent(doc, markerId, "root", alloc.alloc(1)[0]!)];
+        const un = unlistSplitOps(markerId, L, info.off, undefined, doc);
         ops.push(...un.ops);
         caretShift = un.caretShift;
       }
-      const txn = tx(meta, ...ops);
+      return { ops, caretShift };
+    };
+
+    // The selected list-item markers in [lo,hi], reduced to their ROOTS. Two
+    // parts:
+    //  1. COLLECT: blockAt(lo)'s own block (blockAt's strictly-preceding
+    //     lookup -- exactly what the pre-batch single-item path used via
+    //     blockInfo(r.lo), so a collapsed caret mid-item still resolves to
+    //     THAT item even though the marker's own offset sits before `lo`),
+    //     plus every list-item marker positioned in (lo, hi) -- STRICTLY
+    //     inside the selection's exclusive content span (a later item the
+    //     selection's end has reached INTO). A marker sitting exactly at
+    //     off === hi is the NEXT sibling, none of whose content is selected,
+    //     so it is excluded, not collected.
+    //  2. REDUCE to roots: drop any collected item whose effective
+    //     parent-chain passes through ANOTHER collected item -- its
+    //     descendants follow automatically (indentOne/outdentOne move a
+    //     subtree as a unit via a single mark change on the subtree's own
+    //     root), so re-processing them separately would double-move them.
+    // Returned in document order.
+    const selectedRootItems = (lo: number, hi: number): PositionId[] => {
+      const doc = ctx.getDoc();
+      const items: { id: PositionId; off: number }[] = [];
+      const seen = new Set<string>();
+      const key = (id: PositionId): string => `${id.agent}:${id.counter}`;
+      const addIfListItem = (markerId: PositionId | null): void => {
+        if (markerId === null || seen.has(key(markerId))) return;
+        const info = infoForMarker(markerId, doc);
+        if (info === null || info.type !== "list-item") return;
+        seen.add(key(markerId));
+        items.push({ id: markerId, off: info.off });
+      };
+      addIfListItem(doc.store.blockAt(lo));
+      for (const rr of doc.store.runs()) {
+        if (rr.kind !== "marker" || rr.deleted === true) continue;
+        const off = offsetOf(doc, rr.id);
+        // `hi` is the EXCLUSIVE content boundary: a marker sitting exactly at
+        // off === hi is the NEXT sibling, none of whose content is selected
+        // (e.g. selecting only item b's full text in [a,b,c] yields hi === c's
+        // marker offset) -- so it must be excluded here, not just off > hi.
+        if (off === null || off <= lo || off >= hi) continue;
+        addIfListItem(rr.id);
+      }
+      items.sort((a, b) => a.off - b.off);
+      const idSet = new Set(items.map((it) => key(it.id)));
+      // True iff some ANCESTOR list-item of `id` (its list's effective
+      // parent, that list's effective parent, ...) is itself in `idSet`.
+      const hasSelectedAncestor = (id: PositionId): boolean => {
+        let cur = infoForMarker(id, doc);
+        for (;;) {
+          if (cur === null || cur.parent === "root") return false;
+          const listInfo = infoForMarker(cur.parent, doc); // the containing `list` marker
+          if (listInfo === null || listInfo.parent === "root") return false;
+          const ancestorItem = listInfo.parent as PositionId; // the list's own effective parent: a list-item
+          if (idSet.has(key(ancestorItem))) return true;
+          cur = infoForMarker(ancestorItem, doc);
+        }
+      };
+      return items.filter((it) => !hasSelectedAncestor(it.id)).map((it) => it.id);
+    };
+
+    // The offset just past `markerId`'s OWN inline content (its content-end):
+    // the next live marker's own offset (a block's content is exactly the run
+    // of positions between its marker and the next one, whatever that next
+    // marker is -- a child block or the next sibling; see selection.ts's
+    // OffsetMap construction), or positionCount(doc) at the very end of the
+    // document. Used only for restoring a multi-item selection's `hi`
+    // endpoint after a batch (below) -- NOT on any single-item path.
+    const contentEndOf = (markerId: PositionId): number => {
+      const doc = ctx.getDoc();
+      const off = offsetOf(doc, markerId);
+      if (off === null) return positionCount(doc);
+      const next = nextMarkerAt(off + 1);
+      return next ? next.off : positionCount(doc);
+    };
+
+    // Tab: indents the SELECTED list-item(s) one level each -- a lone caret is
+    // the degenerate 1-root case of the same batch, byte-identical to the old
+    // single-item path (same ops, same caret math). `roots` (selectedRootItems
+    // above) are processed in DOCUMENT order against an evolving PROBE doc, so
+    // e.g. indenting item 2 under item 1 is visible to item 3's own lookup
+    // (item 3 may then join item 1's now-existing sub-list, or nest under item
+    // 2 if item 2 became its true previous sibling) -- exactly what indenting
+    // each item one at a time, in order, would produce. A root that can't move
+    // (e.g. the very first item in a selection spanning an entire list) is
+    // SKIPPED, not fatal -- only bail (bailed++) if NONE of the roots moved.
+    // Committed as ONE compound tx / ONE undo unit regardless of root count.
+    const indentItem = (): void => {
+      const r = resolveRange();
+      if (r === null) return;
+      const roots = selectedRootItems(r.lo, r.hi);
+      if (roots.length === 0) { bailed++; return; }
+      let probe = ctx.getDoc();
+      const allOps: Op[] = [];
+      let lastCaretShift = 0;
+      let moved = 0;
+      for (const id of roots) {
+        const res = indentOne(id, probe);
+        if (res === null) continue;
+        allOps.push(...res.ops);
+        probe = apply(probe, tx({ origin: "probe", agent: alloc.agent }, ...res.ops));
+        lastCaretShift = res.caretShift;
+        moved++;
+      }
+      if (moved === 0) { bailed++; return; }
+      const group = `group-${groupSeq++}`;
+      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      const txn = tx(meta, ...allOps);
       ctx.commit(txn); syncDom();
-      writeSelection({ lo: r.lo + caretShift, hi: r.hi + caretShift });
-      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo + caretShift, hi: r.hi + caretShift } });
+      let selAfter: Sel;
+      if (roots.length === 1) {
+        // degenerate 1-root batch: byte-identical to the pre-batch single-item
+        // path (r.lo/r.hi shifted by the ONE item's own caretShift).
+        selAfter = { lo: r.lo + lastCaretShift, hi: r.hi + lastCaretShift };
+      } else {
+        // multi-root: span the same root items post-batch -- content-start of
+        // the first root to content-end of the last (both ids resolved fresh
+        // via offsetOf/contentEndOf now that the batch has committed; ops are
+        // id-anchored so the roots' own marker ids are still live). Falls back
+        // to a caret at r.lo if a root id somehow no longer resolves.
+        const firstOff = offsetOf(ctx.getDoc(), roots[0]!);
+        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
+      }
+      writeSelection(selAfter);
+      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter });
+      redoStack = []; resetBurst();
+    };
+
+    // Shift+Tab: outdents the SELECTED list-item(s) one level each -- the
+    // batched inverse of indentItem above, same shape but roots process in
+    // REVERSE document order (outdenting the LAST selected item first keeps
+    // every earlier root's own offsets/ids stable for its own lookup, and
+    // mirrors how unlistSplitOps already reasons about trailing siblings
+    // per-item). Selection restoration still spans the roots in DOCUMENT
+    // order (first to last), independent of processing order.
+    const outdentItem = (): void => {
+      const r = resolveRange();
+      if (r === null) return;
+      const roots = selectedRootItems(r.lo, r.hi);
+      if (roots.length === 0) { bailed++; return; }
+      let probe = ctx.getDoc();
+      const allOps: Op[] = [];
+      let lastCaretShift = 0;
+      let moved = 0;
+      for (let i = roots.length - 1; i >= 0; i--) {
+        const res = outdentOne(roots[i]!, probe);
+        if (res === null) continue;
+        allOps.push(...res.ops);
+        probe = apply(probe, tx({ origin: "probe", agent: alloc.agent }, ...res.ops));
+        lastCaretShift = res.caretShift;
+        moved++;
+      }
+      if (moved === 0) { bailed++; return; }
+      const group = `group-${groupSeq++}`;
+      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      const txn = tx(meta, ...allOps);
+      ctx.commit(txn); syncDom();
+      let selAfter: Sel;
+      if (roots.length === 1) {
+        selAfter = { lo: r.lo + lastCaretShift, hi: r.hi + lastCaretShift };
+      } else {
+        const firstOff = offsetOf(ctx.getDoc(), roots[0]!);
+        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
+      }
+      writeSelection(selAfter);
+      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter });
       redoStack = []; resetBurst();
     };
 

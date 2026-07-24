@@ -284,27 +284,25 @@ test("Undo after outdenting the first item restores the original single 3-item l
   expect(materialize(handle.getDoc())).toBe(beforeMaterialize);
 });
 
-// --- Step 5: sub-list outdent, investigated and characterized (NOT fixed --
-// verified CLEAN with NO code change) ---
+// --- Step 5 (superseded): sub-list outdent -- reclassified as BUG B and
+// FIXED (see mount.list-outdent.test.ts) ---
 //
-// The `outdentItem` SUB-LIST branch (LP !== "root") was probed for the same
-// class of bug: does outdenting the FIRST item of a nested sub-list teleport
-// it relative to its still-nested siblings, the way the top-level case did?
-// Empirically (this test), NO: the promoted item lands immediately after its
-// former PARENT's entire subtree (nested siblings included), which is the
-// ONLY structurally valid position for a promoted item -- an <li> cannot be
-// split to interleave flat content around its own nested <ul>, and this
-// matches standard outliner semantics (Notion/Workflowy: outdenting a
-// sub-item makes it the ex-parent's next sibling, not something inserted
-// before the ex-parent). Applying `unlistSplitOps`'s "new list marker for
-// trailing siblings" treatment here would additionally be BLOCKED by
-// containment (`list-item -> [paragraph, list]`; a `list` cannot be a direct
-// child of another `list`, so a "new list, no parent field" the way the
-// root-level fix does it has no legal home at the grandparent-list level).
-// So the `outdentItem` sub-list branch is left UNCHANGED (no
-// `unlistSplitOps` call) -- this test documents/locks in its already-correct
-// behavior as a residual note for the verdict, not a residual DEFECT.
-test("Shift+Tab outdents the FIRST item of a nested 2-item sub-list to become the parent's next sibling -- no teleport, sub-list branch left unchanged", () => {
+// This test originally asserted that outdenting the FIRST item of a nested
+// sub-list left the trailing same-sublist sibling ("c") behind under the
+// EX-PARENT ("a"), with the promoted item ("b") landing as the ex-parent's
+// next sibling AFTER that entire stranded subtree. That was later identified
+// as BUG B: it strands trailing siblings under the wrong ancestor and renders
+// the promoted item BELOW them, in document order, rather than above -- an
+// outliner regression, not correct behavior (Notion/Workflowy: outdenting an
+// item takes its own trailing children WITH it). The `outdentItem` sub-list
+// branch now calls `unlistSplitOps` (generalized with a `newListParent` param)
+// exactly like the top-level branch, so trailing siblings follow the
+// outdented item as ITS OWN children instead of staying put. Containment
+// (`list-item -> [paragraph, list]`) is respected the same way the top-level
+// fix respects it: the new sub-list is parented via a mark ("list", parent =
+// the outdented item's id), not spliced as a nested `list`-under-`list`. This
+// test now locks in the CORRECTED behavior.
+test("Shift+Tab outdents the FIRST item of a nested 2-item sub-list -- trailing sibling follows as its own child (BUG B, fixed)", () => {
   handle = mount(root, oneBlockDoc("a"));
   const p = root.querySelector("p")!;
   selectIn(p, 1);
@@ -333,22 +331,24 @@ test("Shift+Tab outdents the FIRST item of a nested 2-item sub-list to become th
   selectIn(subItemsBefore[0]!, 1);
   fireTab(true); // Shift+Tab
 
-  // "a" keeps its sub-list, now containing ONLY "c" -- "b" is NOT interleaved
-  // there, and did NOT vanish or duplicate.
+  // "a" no longer owns a sub-list -- "b" was its ONLY pre-item, so removing
+  // "b" leaves "a"'s old sub-list childless and it is spliced out (mirrors
+  // the top-level branch's own childless-removal via unlistSplitOps).
   const outerUl = root.querySelector("ul")!;
   expect(outerUl.children).toHaveLength(2); // item1 ("a"), item "b" (promoted)
   const item1Li = outerUl.children[0]!;
   expect(item1Li.childNodes[0]!.textContent).toBe("a");
-  const innerUl = item1Li.querySelector("ul")!;
-  expect(innerUl).not.toBeNull();
-  expect(innerUl.children).toHaveLength(1);
-  expect(innerUl.children[0]!.textContent).toBe("c");
+  expect(item1Li.querySelector("ul")).toBeNull();
 
-  // "b" is promoted to be item1's NEXT SIBLING -- right after item1's WHOLE
-  // subtree (including "c"), not before it and not interleaved.
+  // "b" is promoted to be item1's NEXT SIBLING, and its trailing same-sublist
+  // sibling "c" follows it as ITS OWN child (not stranded under "a").
   expect(outerUl.children[1]!.tagName).toBe("LI");
-  expect(outerUl.children[1]!.textContent).toBe("b");
+  expect(outerUl.children[1]!.childNodes[0]!.textContent).toBe("b");
   expect(root.querySelectorAll("p")).toHaveLength(0); // still a list-item, not a paragraph
+  const bInnerUl = outerUl.children[1]!.querySelector("ul")!;
+  expect(bInnerUl).not.toBeNull();
+  expect(bInnerUl.children).toHaveLength(1);
+  expect(bInnerUl.children[0]!.textContent).toBe("c");
 
   // Caret stays in "b".
   const sel = window.getSelection()!;
