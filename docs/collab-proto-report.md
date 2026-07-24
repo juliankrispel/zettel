@@ -419,3 +419,103 @@ node ../butler/src/index.ts ../../site/homepage.zettel 4321   # + the web client
 - **The normalizer is the contract.** Each of its five rules is a claim about which of the page's bytes
   are essential; if the page gains a construct that violates one (say, significant whitespace between two
   inline tags), the gate will catch it and the rule — not the page — is what gets revisited.
+
+---
+
+# Phase 4 — the homepage becomes the interface
+
+*The workshop view served its purpose; now the newsprint projection itself is the collaboration
+surface. Branch `newsprint-interface`; all work in `tools/`. The main operator's mount-transaction-seam
+slice was in flight on a separate worktree — view-dom/editor untouched. Full suites green; `tsc -b`
+clean. Verified live in a real browser: the actual homepage renders as the surface (74 addressable
+blocks, 8 figures drawn, 23 glosses, the refreshed board), and a comment on real rendered text paints
+its highlight and persists through the butler.*
+
+## What the `addressable` option adds
+
+`renderHomepage(record, chrome, { addressable: true })` wraps each content-hole's content — and each
+board card — in `<span data-pos="HANDLE">…</span>`, where `HANDLE` is the block's ADR-014 marker id
+(`serializePositionId`). That is the *only* difference from the default: an inline span (visually
+identical) carrying the one fact the browser needs — a stable, name-based handle for each block. **The
+default (`addressable: false`) is byte-identical to today**, so the publish/node path is untouched; the
+golden gate now proves it (addressable:false === default, and no `data-pos` ever leaks into published
+bytes). The handle is stable across edits (a marker's id never changes), so a DOM element keeps its
+identity even as its text is rewritten.
+
+## The DOM-range ↔ record-range mapping rules
+
+The browser maps in **live offset space** (the space `comment`/`materialize`/`offsetOf` all use):
+
+- **DOM point → record offset.** Find the enclosing `[data-pos]` span; its handle → the block's marker;
+  `offsetOf(doc, marker) + 1` is the block's content start (live); walk the span's text nodes to the
+  caret to get the within-block offset; sum. (`pointToRecordOffset`.)
+- **Record offset → DOM point** (for painting a highlight or placing the rail slip): the inverse — find
+  the `[data-pos]` span whose `[contentStart, contentStart+len)` covers the offset, walk its text nodes.
+- **Highlights** are painted with the **CSS Custom Highlight API** (`Highlight` + `::highlight(comment)`)
+  — ranges, not DOM mutation, so nested gloss/mark spans are never disturbed and the newsprint text is
+  never rewritten to show a comment.
+- **Live offsets, always.** The mapping counts only live positions (tombstones skipped) because that is
+  what the model's offset functions and `comment()` speak. (This was the one bug the newsprint gate
+  caught: a test helper that counted tombstones diverged from `materialize` once the board refresh had
+  created deletions — the same full-space-vs-live trap as "Revision 43".)
+
+## The resolved-reading policy (P4-1 fix)
+
+**A resolved thread leaves the page** — no highlight, no rail card. Its comment mark op stays in the
+record *forever* (this is a reading change, never a record change); un-resolving (`setResolved false`)
+brings both back. The paint pass joins each comment mark to its thread **by handle** (the mark's value
+is the thread's ADR-014 handle) and filters `!t.resolved`. Chosen over dimming because a settled
+conversation should clear the page; the record — and the appendix/CLI `--comments` — still holds it.
+Gate: resolve → card + highlight gone, mark still in `doc.markOps`; un-resolve → both back.
+
+## Undo's txn-broadcast shape (P4-2)
+
+**Collaborative undo is a broadcast, not a rewind.** The model's `History` is threaded through
+client-core: each local commit pushes an edit unit (txn + its base doc). `undo()` calls the model's
+`undo(history, doc, alloc)`, which inverts the top unit against its stored base *and reconciles the
+inverse over any live edits after it*, then extracts that composed inverse transaction and posts it as a
+**new txn** on the wire — integrated by every replica like any other edit. Redo is symmetric. A
+non-invertible unit returns `{barrier: true}` (a status message, **never a throw**); nothing-to-undo
+returns `null`. On main the barrier-lift slice has landed (`opInvertible` now includes island ops, and
+`island-comment` ships an `invertChange` for its `resolved` register), so our op kinds are all
+invertible — but the graceful-barrier path is kept for any future kind that isn't. Gates: edit → undo
+reverts + two txns on the wire; undo→redo→undo exactness; **a remote txn landing between edit and undo
+corrupts neither replica** (the inverse speaks in names, and both replicas converge on it).
+
+## The surface + interactions
+
+`tools/homepage/web/` **imports** `render.ts` (never forks it) and transplants the real addressable
+projection into the page — then re-runs the homepage's own JS (figures + gloss cards) isolated in an
+IIFE so its top-level `const`s can re-run on every render without redeclaration. On top:
+- **Selection → comment** on real newsprint text (mapping above), highlight + a margin-rail slip in the
+  gloss-slip aesthetic (same paper, hairline border), placed by `layoutRail` beside the columns.
+- **Click-to-edit** a prose block: it swaps for a textarea in the page's own type (serif, measure, ink);
+  save commits a **minimal-diff** `replaceBlockText` (common prefix/suffix preserved) so glosses and
+  comments over the untouched text **survive by name** — gated; escape cancels.
+- **showDeleted** toggle: a small-caps word in the runhead (register, not a switch) re-rendering with
+  `{ showDeleted: true }` — tombstones struck in muted vermilion.
+- **Live SSE** re-renders the projection; an open block editor's caret is captured and restored so a
+  remote change landing elsewhere doesn't evict the writer.
+
+## Gates (all green)
+
+`first-newsprint-comment` (a comment anchored to a block sub-range reads back exactly the selected text;
+the block's handle appears as `data-pos`; the mark resolves to the selection); `block-edit round-trip`
+(the edit lands, node-side publish render shows it with **publish parity** — no `data-pos` — and the
+glosses survive by name with unmoved ranges); `showDeleted` on/off; the two fix gates (resolved-reading,
+undo/redo/undo + remote-between-edit-and-undo); golden byte-parity with `addressable: false`.
+
+## Open questions / edge policies
+
+- **Whitespace-only or empty selections** → no comment (the button no-ops with a status; `a === b`
+  after mapping means nothing was selected).
+- **Selections spanning two blocks** → **clamped to one block**: if the range's ends resolve to different
+  `[data-pos]` spans the comment is refused with a status ("comments span one block only"). A
+  cross-block comment would need an anchor pair in two blocks — a real feature, not a prototype patch.
+- **Comments on chrome regions** (figures, tables, the contents, section numbers) → **refused politely**:
+  those aren't `[data-pos]` blocks, so `spanOf` returns null and the comment button never arms. Making
+  them commentable is the Phase-4-successor to figure/table islandization (still designed, not built).
+- **The transplant re-runs the page's JS each render.** For the prototype this is fine (figures redraw
+  from cleared holders, the gloss card singleton is removed first); a production surface would diff the
+  projection incrementally rather than replace `#page` wholesale — exactly the job the real editor's
+  reconciler does, which is why the mount-transaction-seam is the right long-term home for this loop.

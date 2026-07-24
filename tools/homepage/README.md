@@ -6,9 +6,21 @@ record forever.
 
 ```sh
 npm run extract           # site/index.html -> site/homepage.zettel/base.json + chrome.html
-npm test                  # the golden gate + sub-gates + showDeleted + first-homepage-edit + publish
+npm test                  # the golden gate + sub-gates + showDeleted + first-homepage-edit + publish + newsprint gates
 npm run publish-homepage  # integrate base+txns, render, write site/index.html (golden-gated)
+npm run web               # the newsprint collaboration surface (Phase 4) on :5174 — needs a butler on the record dir
 ```
+
+## The newsprint surface (Phase 4)
+
+`web/` **imports** `render.ts` (never forks it) and renders the real projection — figures, glosses,
+tables, chrome — as the collaboration view. `renderHomepage(record, chrome, { addressable: true })`
+adds `data-pos` block handles (default off → byte-identical publish path). On the real page: selection →
+comment (highlight + margin-rail slips), click-to-edit a block in its own type (marks survive by name),
+a small-caps `show deleted` toggle, `undo`/`redo` (broadcast), and live SSE. Start a butler on the
+record dir first: `node ../butler/src/index.ts ../../site/homepage.zettel 4321`, then `npm run web` and
+open `http://127.0.0.1:5174/?agent=julian`. See the Phase-4 report section for the mapping rules,
+resolved-reading policy, undo shape, and edge policies.
 
 ## Pieces
 
