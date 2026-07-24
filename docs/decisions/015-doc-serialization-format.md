@@ -119,3 +119,17 @@ minimal-sorted is the format.
   separate value with its own (later) persistence question.
 - **The tripwire is a scheduled event, not a lurking migration:** the cross-runtime risk is named, with a
   concrete trigger and a versioned response, so the future JCS swap is documented up front.
+
+## Consumer note (added post-adoption, 2026-07-24) — text-run fragmentation
+
+**Reading:** a block's text is *one or more* consecutive text runs, not one. Because runs are emitted
+as-stored and the store (`sumtree.ts`) splits any text run longer than `LEAF_TARGET` (64 positions) at
+that boundary, a single logical span serializes as several `text` runs with consecutive counters. **Always
+concatenate consecutive text runs; never read just the first.** This has now bitten three independent
+consumers (the markdown importer's cross-validation writer; the homepage extractor's `jsonToBlocks`,
+which truncated a paragraph at 64 chars; and its dead-run cousin — see `docs/war-stories.md`,
+"Revision 43"), which upgrades **reserved rule 6 (canonical run coalescing at serialize)** from a nicety
+to *scheduled work*: coalescing at serialize would let a registry-independent writer produce byte-canonical
+output without mirroring `LEAF_TARGET`, and would make "read the first run" harmless. Until rule 6 lands,
+`LEAF_TARGET` is an implicit part of the format's compatibility surface, and this note is the contract for
+every reader.

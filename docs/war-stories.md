@@ -136,4 +136,27 @@ found a bug, not a scope boundary. The narrowing should page the architect.** Fi
 base-diff (splices-first, then diff `before` vs the splice-undone doc), with the cap removed in the same
 slice and a full-walk equivalence differential guarding the shipped local optimization.
 
+## "Revision 43" — full-space is the default, live is a filter (2026-07-24)
+
+Rendering the homepage record (Phase 3) after the first editorial edit produced `Revision 43`
+where the page should read `Revision 4`. The edit was a delete of the character `3` followed by
+an insert of `4`; both landed correctly in the record. The bug was in the *reader*: the
+projection's block walker concatenated every text run following a marker — including the
+**tombstoned** `3` — so the dead atom and the live `4` rendered side by side. Deletion never
+removes; the `3` was still right there, holding its seat, exactly as designed. The reader just
+forgot it was dead.
+
+- Trigger: any read of block text over a document that has had *any* deletion inside a block.
+- Root cause family: full-space vs. live-space confusion — the store yields **all** runs
+  (tombstones included); live text is a *filter* (`!run.deleted`) the reader must apply.
+- Zettel counterpart: `tools/homepage` `jsonToBlocks` now skips tombstoned text unless
+  `showDeleted`; the `first-homepage-edit` gate pins it (revert-the-edit-and-compare).
+- Status: regression committed (homepage first-homepage-edit gate).
+
+**Lesson: full-space is the default space — live is a filter you must apply, every time.** The
+same trap has now bitten three independent consumers of the serialized record (the cross-val
+writer, the abstract truncated at LEAF_TARGET, this dead-run concatenation); tombstones are the
+model's greatest strength and its most reliable footgun for a fresh reader. Every new consumer
+that reads run text should decide, explicitly and per-read, whether it wants full space or live.
+
 ### (add entries as they are remembered — one incident per entry, no matter how small)
