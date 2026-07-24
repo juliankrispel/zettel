@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Zettel — Documents remember.</title>
+<meta name="description" content="Zettel is an open-source rich text framework built on one idea: a document is a single flat sequence of permanently named positions. Every tree — including the DOM — is a projection. Convergence proven over 100,000 randomised histories; 1.2 ms median keystrokes at 100,000 blocks.">
+<meta property="og:title" content="Zettel — Documents remember.">
+<meta property="og:description" content="A continuous model for rich text: permanent position names, tombstones instead of erasure, trees as disposable projections. Measured, not promised.">
+<meta property="og:type" content="website">
+<style>
+  /* one scheme, like a printed page: black ink on newsprint */
+  :root { color-scheme: light; }
+  /* the measure is tied to the window: a wide desk gets a larger page. */
+  html { font-size: clamp(16px, 0.81vw + 10.2px, 25px); }
+  body {
+    margin: 0; background: #efebe0; color: #1a1712;
+    font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Charter, Georgia, serif;
+    line-height: 1.72;
+    font-variant-numeric: oldstyle-nums; font-feature-settings: "onum" 1;
+  }
+  .ink2 { color: #555046; }
+  .ink3 { color: #8d867a; }
+
+  .measure { max-width: 62rem; margin: 0 auto; padding: 0 7vw; }
+
+  /* document head: title block + abstract, not a hero */
+  header.hero { padding: 11vh 0 0; }
+  h1 { font-weight: 600; font-size: clamp(1.8rem, 2.6vw, 2.3rem); letter-spacing: 0.004em; margin: 0 0 0.4rem; line-height: 1.2; }
+  .subtitle { font-style: italic; font-size: 1.05rem; color: #555046; margin: 0 0 0.9rem; }
+  .dateline { font-size: 0.68rem; letter-spacing: 0.24em; text-transform: uppercase; color: #8d867a; margin: 0 0 3rem; }
+  .abstract { max-width: 55ch; margin: 0 0 2.6rem; }
+  .abstract .abshead { display: block; font-size: 0.7rem; letter-spacing: 0.26em; text-transform: uppercase; color: #8d867a; margin-bottom: 0.7rem; }
+  .abstract p { margin: 0; font-size: 1.02rem; line-height: 1.78; }
+
+  /* contents: the monograph's own front matter, set in two columns like a paper's */
+  .contents { max-width: 46rem; }
+  .contents .chead { display: block; font-size: 0.7rem; letter-spacing: 0.24em; text-transform: uppercase; color: #8d867a; margin-bottom: 0.8rem; }
+  .contents .list { display: grid; grid-auto-flow: column; grid-template-rows: repeat(6, auto); grid-template-columns: max-content max-content; column-gap: 4.5rem; }
+  @media (max-width: 640px) { .contents .list { display: block; } }
+  .contents a {
+    display: flex; gap: 0.9em; align-items: baseline; color: inherit; text-decoration: none;
+    padding: 0.18em 0;
+  }
+  .contents .cno { font-size: 0.72rem; letter-spacing: 0.06em; color: #8d867a; min-width: 1.5em; text-align: right; }
+  .contents .cti { font-size: 0.95rem; color: #555046; }
+  .contents a:hover .cti { color: inherit; }
+
+  /* action links, set as text — italic, sentence case, no apparatus tracking */
+  .booklink { font-style: italic; color: inherit; text-decoration: none; border-bottom: 1px solid rgba(141,134,122,0.5); }
+  .booklink:hover { border-bottom-color: #1a1712; }
+
+  /* sections: separated by air and numbering alone — no rules, no bands, no panels */
+  section { margin-top: 11vh; }
+  section.unruled { margin-top: 6.5vh; }
+  /* one consistent layout: text left, figure right */
+  .fig-and-prose { display: grid; grid-template-columns: 7fr minmax(230px, 5fr); gap: 6vw; align-items: start; }
+  /* the plate sits unframed on the paper, hung level with the first line of prose */
+  .figure { text-align: center; margin-top: 3.1rem; }
+  @media (max-width: 720px) { .fig-and-prose { grid-template-columns: 1fr; } .figure { margin-top: 1.8rem; } }
+  .figure .holder { display: inline-block; padding: 0; }
+  .figure canvas { display: block; margin: 0 auto; }
+  .figcap { margin-top: 1.1rem; line-height: 1.5; max-width: 36ch; margin-left: auto; margin-right: auto; }
+  .figcap .no { font-size: 0.66rem; letter-spacing: 0.22em; text-transform: uppercase; color: #8d867a; display: block; margin-bottom: 2px; }
+  .figcap .nm { font-style: italic; font-size: 0.88rem; color: #555046; }
+  /* numbered document headings: "3. Proposition. The order of arrival is immaterial." */
+  h2 { font-weight: 600; font-size: 1.32rem; margin: 0 0 0.9rem; letter-spacing: 0.004em; line-height: 1.35; }
+  h2 .hno { margin-right: 0.5em; }
+  /* paragraphs: ragged right (the web's honest setting), indented — not spaced blocks */
+  .prose p { margin: 0; font-size: 1.04rem; max-width: 52ch; line-height: 1.8; }
+  .prose p + p { text-indent: 1.5em; }
+  .prose .quiet { font-style: italic; color: #555046; margin-top: 1.1em; text-indent: 0; }
+  /* prose-only sections (no figure column) sit on the same centered measure as the motivation */
+  .prose.solo { max-width: 55ch; margin: 0; }
+  .prose.solo p { max-width: none; }
+
+  .ornament { text-align: center; padding: 7vh 0 1vh; }
+  .ornament canvas { display: inline-block; }
+
+  .inscription {
+    margin: 5vh 0 0; max-width: 37rem; border-top: 1px solid rgba(141,134,122,0.35); border-bottom: 1px solid rgba(141,134,122,0.35);
+    padding: 1.7rem 0;
+  }
+  .inscription pre {
+    margin: 0; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.78rem; line-height: 1.9; color: #1a1712; white-space: pre; overflow-x: auto;
+  }
+  p.listingcap { max-width: 37rem; margin: 0.7rem 0 1.6rem; font-size: 0.78rem; font-style: italic; color: #8d867a; text-indent: 0; }
+  /* code, set like a printed listing: full ink, keywords bold (the Algol convention),
+     comments grey italic, strings sepia */
+  .inscription .k, .codeblock .k { font-weight: 700; }
+  .inscription .c, .codeblock .c { color: #8d867a; font-style: italic; font-weight: 400; }
+  .inscription .s, .codeblock .s { color: #7a4a1f; }
+
+  footer { padding: 6vh 0 12vh; font-style: italic; color: #8d867a; font-size: 0.86rem; line-height: 2; }
+
+  /* ---- monograph furniture ---- */
+  .secno { display: block; font-size: 0.7rem; letter-spacing: 0.24em; color: #8d867a; margin-bottom: 0.9rem; }
+  h2 .kind { font-style: italic; font-weight: 400; margin-right: 0.35em; }
+  .xref { color: inherit; font-style: italic; }
+  /* glosses: a dotted line for the curious; the card is a slip of paper laid on the page */
+  .gloss { border-bottom: 1px dotted rgba(141,134,122,0.7); cursor: help; }
+  .gloss:hover, .gloss:focus { border-bottom-color: #1a1712; outline: none; }
+  #glosscard {
+    position: absolute; max-width: 340px;
+    background: #f4f0e5; border: 1px solid rgba(141,134,122,0.45);
+    padding: 0.7rem 0.9rem; font-size: 0.8rem; line-height: 1.7; color: #555046;
+    z-index: 50;
+    opacity: 0; visibility: hidden; transform: translateX(-6px);
+    transition: opacity 0.16s ease-out, transform 0.16s ease-out, visibility 0.16s;
+  }
+  #glosscard.on { opacity: 1; visibility: visible; transform: none; }
+  @media (prefers-reduced-motion: reduce) { #glosscard { transition: none; transform: none; } }
+  sup.fnref { font-size: 0.65em; color: #8d867a; letter-spacing: 0; }
+  .footnotes { max-width: 37rem; margin: 8vh 0 0; font-size: 0.8rem; color: #8d867a; line-height: 1.8; }
+  .footnotes hr { border: 0; border-top: 1px solid rgba(141,134,122,0.35); width: 96px; margin: 0 0 0.9rem; }
+  .footnotes p { margin: 0 0 0.5rem; }
+
+  /* Table 1: measured properties */
+  .datatable { width: 100%; max-width: 46rem; margin: 3rem 0 0; border-collapse: collapse; font-size: 0.9rem; line-height: 1.55; }
+  .datatable th { text-align: left; font-weight: 400; font-size: 0.68rem; letter-spacing: 0.2em; text-transform: uppercase; color: #8d867a; padding: 0 1.2em 0.5em 0; border-bottom: 1px solid rgba(141,134,122,0.5); }
+  .datatable td { vertical-align: top; padding: 0.55em 1.2em 0.55em 0; border-bottom: 1px solid rgba(141,134,122,0.22); }
+  .datatable td:first-child { color: #555046; }
+  .datatable td:last-child, .datatable th:last-child { padding-right: 0; }
+  .tablecap { max-width: 46rem; margin: 0.8rem 0 0; font-size: 0.8rem; font-style: italic; color: #8d867a; }
+  .datatable.compare { max-width: 52rem; font-size: 0.84rem; line-height: 1.5; }
+  .datatable.compare td:first-child { white-space: nowrap; padding-right: 1.4em; }
+  .compare-wrap { overflow-x: auto; }
+  .tablecap.compare { max-width: 52rem; }
+
+  /* status board: the project's honest shape, set as four ruled columns */
+  .board { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0 2.4rem; max-width: 52rem; margin: 2.4rem 0 0; align-items: start; }
+  @media (max-width: 860px) { .board { grid-template-columns: 1fr 1fr; gap: 2rem 2.4rem; } }
+  @media (max-width: 480px) { .board { grid-template-columns: 1fr; } }
+  .board h3 { font-size: 0.66rem; letter-spacing: 0.22em; text-transform: uppercase; color: #8d867a; font-weight: 400; margin: 0 0 0.2rem; border-bottom: 1px solid rgba(141,134,122,0.5); padding-bottom: 0.5em; }
+  .board p { margin: 0; padding: 0.55em 0; font-size: 0.85rem; line-height: 1.5; color: #555046; }
+  .board + .prose { margin-top: 2.8rem; }
+
+  /* references */
+  .refs { max-width: 37rem; margin: 6vh 0 0; font-size: 0.8rem; color: #8d867a; line-height: 1.8; }
+  .refs .refhead { display: block; font-size: 0.68rem; letter-spacing: 0.24em; text-transform: uppercase; margin-bottom: 0.7rem; }
+  .refs p { margin: 0 0 0.5rem; padding-left: 2em; text-indent: -2em; }
+  .refs a { color: inherit; text-decoration: none; border-bottom: 1px solid rgba(141,134,122,0.5); }
+  .refs a:hover { color: #1a1712; border-bottom-color: #1a1712; }
+  .cite, a.cite { color: #8d867a; text-decoration: none; }
+  a.cite:hover { color: #1a1712; }
+
+  /* interface: real code, set like the inscription but left on the reading measure */
+  .codeblock {
+    margin: 1.6rem 0 0; border-top: 1px solid rgba(141,134,122,0.35); border-bottom: 1px solid rgba(141,134,122,0.35);
+    padding: 1.3rem 0;
+  }
+  .codeblock pre {
+    margin: 0; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.74rem; line-height: 1.9; color: #1a1712; white-space: pre; overflow-x: auto;
+  }
+
+  /* ---- preface & invitation ---- */
+  .preface { max-width: 55ch; margin: 0; }
+  .preface p { font-size: 1.13rem; line-height: 1.85; margin: 0; }
+  .preface p + p { text-indent: 1.6em; }
+  .invite { text-align: center; }
+  .invite p { max-width: 52ch; margin: 0.6rem auto 0; }
+</style>
+</head>
+<body>
+<main>
+  <div class="measure">
+    <header class="hero">
+      <h1>Documents remember.</h1>
+      <p class="subtitle">Zettel — a continuous model for rich text</p>
+      <p class="dateline">Revision 3 · July 2026 · working draft</p>
+      <div class="abstract">
+        <span class="abshead">Abstract</span>
+        <p>Zettel is a rich text framework built on one idea: a document is a single continuous <span class="gloss" data-g="A position is a point of address, not a character: characters, markers and objects occupy positions; formatting, cursors and comments point at them. Each is named at birth and the name never changes. If this sounds like the item identifiers inside RGA or Yjs — it should. It is the same idea, promoted from an implementation detail of sync engines to the document model itself.">sequence of positions</span>, each named once and never renamed. Everything else — structure, formatting, history, other people — is a disturbance recorded in that stream. The record holds no tree: every tree, including the DOM, is a projection computed from the sequence and discarded; deletion marks positions dead but never removes them; and validity is enforced by <span class="gloss" data-g="Orphaned markers are adopted, illegal nesting is repaired, cycles are broken — deterministically, in projection, identically on every replica. The record itself is never rewritten to satisfy a schema, so no correction can eat content.">interpretation at read time</span>, never by rewriting the record. The model's claims are held by measurement: convergence over 100,000 randomised concurrent histories, a 1.2 ms median keystroke in a <span class="gloss" data-g="About the length of several novels bound into one file. The median keystroke re-projects in 1.23 ms; the p95 tail is profiled and attributed in the repository&#39;s verdicts. Table 1 states the row; the harness ships with the code.">100,000-block document</span>, and every optimisation bit-identical to a naive oracle.</p>
+      </div>
+      <div class="contents">
+        <span class="chead">Contents</span>
+        <div class="list">
+        <a href="#pre"><span class="cno">0.</span><span class="cti">Motivation</span></a>
+        <a href="#s1"><span class="cno">1.</span><span class="cti">A document is one sequence</span></a>
+        <a href="#s4"><span class="cno">2.</span><span class="cti">Every tree is a reading</span></a>
+        <a href="#s2"><span class="cno">3.</span><span class="cti">Nothing is ever lost</span></a>
+        <a href="#s3"><span class="cno">4.</span><span class="cti">The order of arrival is immaterial</span></a>
+        <a href="#s5"><span class="cno">5.</span><span class="cti">An island is a sequence within a sequence</span></a>
+        <a href="#s6"><span class="cno">6.</span><span class="cti">A collaborator is a name</span></a>
+        <a href="#s7"><span class="cno">7.</span><span class="cti">On method</span></a>
+        <a href="#iface"><span class="cno">8.</span><span class="cti">Interface</span></a>
+        <a href="#rel"><span class="cno">9.</span><span class="cti">Relation to prior systems</span></a>
+        <a href="#lim"><span class="cno">10.</span><span class="cti">Tradeoffs</span></a>
+        <a href="#status"><span class="cno">11.</span><span class="cti">Status &amp; invitation</span></a>
+        </div>
+      </div>
+    </header>
+  </div>
+
+  <div class="measure">
+  <section class="unruled" id="pre">
+    <div class="preface">
+      <h2><span class="hno">0.</span>Motivation</h2>
+      <p>Every editor forgets things. A comment loses its place because a paragraph split in two. A cursor jumps because a normalisation pass "fixed" the document underneath it. A morning of collaborative work merges into soup. I spent ten years building editors like that — on trees, then on <span class="gloss" data-g="Draft.js stores a flat list of blocks — but addresses positions as (blockKey, offset): names that split, merge and vanish with the blocks that own them. Flat storage with tree-shaped addressing inherits the tree&#39;s failures.">flat models that still secretly answered to trees</span> — and none of those failures were ever bugs in anybody's code. They were bugs in the model.</p>
+      <p>So Zettel begins from the opposite promise: give every position a name, never take it back — and keep no tree to fight over in the first place. When nothing is ever renamed, whole families of failure have nowhere to live.</p>
+    </div>
+  </section>
+
+  <section id="s1">
+    <div class="fig-and-prose">
+      <div class="prose">
+        <h2><span class="hno">1.</span><em class="kind">Definition.</em> A document is one sequence.</h2>
+        <p>A sequence of positions, each <span class="gloss" data-g="A name is a pair — (agent, counter): who created the position, and their running count when they did. Run-length encoded: a thousand typed characters store as one object, the counters implicit.">permanently named</span> the moment it is created, none ever renamed <a class="cite" href="#ref1">[1]</a> (<span class="xref">fig. 1</span>). No tree of nodes to keep balanced, no schema to appease, no normalisation pass waiting to rewrite your document while you're not looking. A paragraph is a marker standing in the sequence; a heading is the same marker, inflected. Hierarchy is read, not stored.</p>
+        <p class="quiet">There is no tree in the record — not stored, not synced, not repaired.</p>
+      </div>
+      <div class="figure"><div class="holder" id="f-seq"></div></div>
+    </div>
+  </section>
+
+  <section id="s4">
+    <div class="fig-and-prose">
+      <div class="prose">
+        <h2><span class="hno">2.</span><em class="kind">Thesis.</em> Every tree is a reading.</h2>
+        <p>A tree editor stores the structure and derives positions from it — a path and an offset, remapped by every edit. Zettel stores the positions and <span class="gloss" data-g="project(doc): segment at markers, assemble blocks, correct parents — orphan adoption, nesting repair, cycle breaking. A pure oracle version is kept forever; the incremental projector must match it bit for bit.">derives the structure</span>. The rendered view, the published page, the outline a screen reader hears — projections of one sequence, computed side by side, none of them the document (<span class="xref">fig. 2</span>). Build a view as strange as you like; the record underneath doesn't care.</p>
+        <p>This inversion is the entire design — and it returns a freedom editors lost when markup became the model: no display format legislates the record, so <span class="gloss" data-g="HTML says a row owns its cells and that columns barely exist — a paint order frozen into a data model, which editors then inherited as table semantics. Zettel&#39;s table stores two sequences of named rows and columns, cells at their intersections, merges as reading instructions — and the reading still emits perfect HTML. The display format&#39;s opinions are paid once, at projection.">what each thing <em>is</em> gets decided on its own terms</span>. The four sections that follow are consequences: none required machinery of its own — each falls out of the definition, and is then held by measurement.</p>
+        <p class="quiet">The DOM is one more projection — diffed against the reading, never trusted with the record.</p>
+      </div>
+      <div class="figure"><div class="holder" id="f-palim"></div></div>
+    </div>
+  </section>
+
+  <section id="s2">
+    <div class="fig-and-prose">
+      <div class="prose">
+        <h2><span class="hno">3.</span><em class="kind">Observation.</em> Nothing is ever lost.</h2>
+        <p>Deletion doesn't erase. The position stays — dead, but holding its seat in the order<sup class="fnref">1</sup> (<span class="xref">fig. 3</span>).</p>
+        <p>Because the dead keep their seats, everything <span class="gloss" data-g="An anchor is a held position id — a comment&#39;s, a cursor&#39;s, a mark boundary&#39;s, an AI&#39;s working range. Ids are never reused or renamed, so resolving an anchor is a lookup, not a search.">anchored</span> near them stays put: comments, cursors, formatting <a class="cite" href="#ref2">[2]</a>, an AI's working range — through any edit, by anyone, indefinitely. I have shipped editors where none of that was true.</p>
+      </div>
+      <div class="figure"><div class="holder" id="f-del"></div></div>
+    </div>
+  </section>
+
+  <section id="s3">
+    <div class="fig-and-prose">
+      <div class="prose">
+        <h2><span class="hno">4.</span><em class="kind">Proposition.</em> The order of arrival is immaterial.</h2>
+        <p>Edits speak in names, never in offsets, so merging is arithmetic rather than negotiation <a class="cite" href="#refs">[1,3]</a>. Two writers — or ten, or you and a machine — apply the same edits in different orders and land on the identical document (<span class="xref">fig. 4</span>).</p>
+        <p>An edit names the positions it touches, and a name means the same thing whenever it arrives; <span class="xref gloss" data-g="Replaying one transaction over a concurrent one is exact — every anchor it names still resolves, so there is no positional guessing. Listing 1 states the law this must satisfy; the harness holds it there, 100,000 histories at a time.">rebase</span> is the discipline one level up, where a whole transaction is replayed over a concurrent one — exactly, not heuristically, because tombstones keep every anchor it names resolvable. There is no second model of truth to reconcile: the document is already the sync structure.</p>
+        <p class="quiet">We didn't call this done until it had survived one hundred thousand randomised histories.<sup class="fnref">2</sup></p>
+      </div>
+      <div class="figure"><div class="holder" id="f-cross"></div></div>
+    </div>
+  </section>
+
+  <section id="s5">
+    <div class="fig-and-prose">
+      <div class="prose">
+        <h2><span class="hno">5.</span><em class="kind">Definition.</em> An island is a sequence within a sequence.</h2>
+        <p>A table, a figure, an embed: from outside, <span class="gloss" data-g="Operations into the interior are path-scoped: a trail of island-and-slot steps addresses the nested document, recursively — the same operations all the way down.">a single position</span> in the stream. Inside, a complete sequence of its own — same rules, same memory, all the way down (<span class="xref">fig. 5</span>). The seams fall exactly where you already perceive an object's edge, which is what makes islands disarmingly simple to build on.</p>
+      </div>
+      <div class="figure"><div class="holder" id="f-island"></div></div>
+    </div>
+  </section>
+
+  <section id="s6">
+    <div class="fig-and-prose">
+      <div class="prose">
+        <h2><span class="hno">6.</span><em class="kind">Corollary.</em> A collaborator is a name.</h2>
+        <p>Every position <span class="gloss" data-g="authorOf(position) is position.id.agent — a field read, not a lookup table. Authorship of a range is a walk over runs: run boundaries are authorship boundaries by construction.">carries its author</span>, so a machine collaborator isn't a feature bolted onto the editor — it's another hand in the record (<span class="xref">fig. 6</span>). Its work is attributable position by position; its changes converge like anyone else's (<span class="xref">cf. section 4</span>); and unpicking its contribution while keeping your own is a query, not a rescue operation.</p>
+        <p>An agent's working range survives a human editing the same paragraph mid-flight, because the range is anchored to names, not offsets. And "show everything the machine wrote" is not a review mode someone remembered to build — it is a question the record answers directly.</p>
+      </div>
+      <div class="figure"><div class="holder" id="f-agents"></div></div>
+    </div>
+  </section>
+
+  <section id="s7">
+    <div class="fig-and-prose">
+      <div class="prose">
+        <h2><span class="hno">7.</span>On method.</h2>
+        <p>The model is held to its claims by machinery, not good intentions: a harness that invents documents and concurrent histories by the hundred thousand; an <span class="gloss" data-g="The naive implementation — a plain array of runs, the obvious code — is kept forever. The fast store must stay bit-identical to it across the fuzz corpus, as must the incremental projector to pure projection. Two implementations, one permitted truth.">oracle implementation</span> the fast one must match bit for bit; and written verdicts that record the misses as carefully as the passes (<span class="xref">fig. 7</span>).</p>
+        <p class="quiet">No optimisation ships until it reproduces the naive implementation bit for bit.</p>
+      </div>
+      <div class="figure"><div class="holder" id="f-tally"></div></div>
+    </div>
+    <div class="inscription"><pre>
+<span class="k">const</span> doc  = apply(base, transaction)     <span class="c">// a new value; the old intact</span>
+<span class="k">const</span> undo = apply(doc, invert(transaction, base))
+<span class="k">const</span> one  = apply(apply(base, yours), rebase(mine, yours))
+<span class="k">const</span> two  = apply(apply(base, mine), rebase(yours, mine))
+assert(project(one) ≡ project(two))       <span class="c">// always. 100,000 times.</span></pre></div>
+    <p class="listingcap">Listing 1 · apply, invert, rebase — the convergence law, as the harness asserts it.</p>
+    <table class="datatable">
+      <thead><tr><th>Property</th><th>Measured</th><th>Source</th></tr></thead>
+      <tbody>
+        <tr><td>Convergence</td><td>100,000 randomised concurrent histories, six property families, applied in both orders; 0 divergences</td><td>fuzz harness</td></tr>
+        <tr><td>Keystroke, median (100,000-block document)</td><td>1.23 ms model-to-projection</td><td>bench:attrib</td></tr>
+        <tr><td>DOM writes per keystroke</td><td>≤ dirty blocks; unchanged blocks reference-stable</td><td>M3.1a gate</td></tr>
+        <tr><td>Mark-range query, 1,000,000 marks</td><td>39.5 ms → 0.30 ms (130×) after the interval tree</td><td>sublinearization verdict</td></tr>
+        <tr><td>Verification</td><td>400+ unit tests, 12 end-to-end in real Chromium; every optimisation bit-identical to its naive oracle</td><td>repository verdicts</td></tr>
+      </tbody>
+    </table>
+    <p class="tablecap">Table 1 · Measured properties. Sources are the verdict documents kept in the repository; misses are recorded there with the same care as passes. For scale: 100,000 blocks is several novels' worth of paragraphs.</p>
+  </section>
+
+  <section id="iface">
+    <div class="prose solo">
+      <h2><span class="hno">8.</span>Interface.</h2>
+      <p>The first lines a developer writes. This is working code, lifted from the integration test that gates it — not a sketch of a future API:</p>
+      <div class="codeblock"><pre>
+<span class="k">import</span> { createEditor, serialize, deserialize }
+  <span class="k">from</span> <span class="s">"@zettel/editor"</span>;
+
+<span class="k">const</span> editor = createEditor();   <span class="c">// owns doc, history, agent</span>
+editor.mount(element);
+
+editor.type(<span class="s">"hello"</span>);
+editor.selectAll();
+editor.bold();
+
+<span class="k">const</span> saved = serialize(editor.doc);
+<span class="k">const</span> doc = deserialize(saved);  <span class="c">// the document is a value</span>
+
+<span class="k">const</span> restored = createEditor({ doc });
+restored.mount(elsewhere);       <span class="c">// everything intact</span></pre></div>
+      <p class="listingcap">Listing 2 · @zettel/editor — create, edit, serialise, restore.</p>
+      <p>Commands are <span class="gloss" data-g="editor.bold() reads the selection, builds a mark transaction, applies it — the same value that invert, rebase and the harness consume. A command holds no state of its own; what works once works under undo and collaboration unchanged.">one-line sugar over transactions</span>, so the command list cannot drift from the model. Undo is not a subsystem either: a transaction inverts against the document it was applied to, so undo is <span class="xref gloss" data-g="invert(t, base) is total. Inverted deletes revive in place — the same ids return, and marks re-cover them. Where local inversion is impossible (island interiors, today), the history entry is an explicit barrier, never a guess.">invert</span> then <span class="xref">apply</span> — selective, multi-level, and untroubled by other people's concurrent edits, because inversion speaks in names too. <span class="xref">editor.doc</span> is not an export format — it is the persistent value itself, capturable at any moment, comparable by reference, and usable directly as the input to a projection or a test.</p>
+      <p>And notice which features this makes cheap — the ones that usually cost an editor team its year. A link to any block is a handle you expose, because every block already has a permanent name. Track changes is a projection mode: the same sequence, read with the dead shown. Attribution is a field read. Comments that never lose their place are anchors doing what anchors do here. When the record was already keeping the answer, features become queries.</p>
+      <p>The object surface (mentions, embeds), the trigger API, and the React binding are the next wave; their design brief is in the repository — which is also where the package lives for now: not yet on npm, gated by the integration tests it is lifted from.</p>
+    </div>
+  </section>
+
+  <section id="rel">
+    <div class="prose solo">
+      <h2><span class="hno">9.</span>Relation to prior systems.</h2>
+      <p>Tree-model editors — <span class="gloss" data-g="Marijn Haverbeke&#39;s editor toolkit: the most rigorous schema-and-transform discipline in the field, and the proof that collaboration belongs in the model, not the view. Zettel keeps the rigour and moves the tree.">ProseMirror</span>, <span class="gloss" data-g="Ian Storm Taylor&#39;s plugin-first framework. Years of this author&#39;s own production editors ran through it; its normalisation lessons are first-hand, and they shaped the rule that Zettel corrects readings instead of rewriting records.">Slate</span>, <span class="gloss" data-g="Meta&#39;s successor to Draft.js: a reconciler that owns editor state the way React owns the DOM. Its object and mention machinery set the benchmark for the surface Zettel is building now.">Lexical</span> — own the document as a tree, so structure, collaboration, and history all negotiate over one data structure; each system resolves that contention differently, and each resolution became a lesson here <a class="cite" href="#ref4">[4]</a>. <span class="gloss" data-g="Kevin Jahns&#39; CRDT engine, and the engineering benchmark of the field: run-length encoding, compact ids, relentless measurement. Zettel disagrees about where the tree lives — and imitates the discipline anyway.">Yjs</span> solves convergence, but its types own a tree too, so an editor built on it maintains two models of truth joined by a binding. Zettel makes one move instead: the tree is a reading, never the record. Everything above follows from it — and most of the parts are deliberately borrowed: identity from <span class="gloss" data-g="Replicated Growable Array — Roh, Jeon, Kim and Lee, 2011: give every element a permanent identity and ordered text becomes mergeable. The family Zettel&#39;s names descend from, shared with Yjs.">RGA</span> <a class="cite" href="#ref1">[1]</a>, marks from <span class="gloss" data-g="Ink and Switch — Litt, Lim, Kleppmann and van Hardenberg, 2022: the first careful account of rich-text formatting as its own merge problem, marks over stable positions. Zettel&#39;s mark layer is its student.">Peritext</span> <a class="cite" href="#ref2">[2]</a>, non-interleaving from <span class="gloss" data-g="Weidner, Gentle and Kleppmann, 2023: named the interleaving problem — concurrent writing shuffling together — and defined the property Zettel&#39;s harness now holds across 100,000 histories.">Fugue</span> <a class="cite" href="#ref3">[3]</a> — standing on the shoulders of giants, on purpose and by name. The contribution is not the ingredients; it is where the tree went. Table 2 states the difference property by property.</p>
+    </div>
+    <div class="compare-wrap">
+    <table class="datatable compare">
+      <thead><tr><th>Property</th><th>Tree editors (ProseMirror · Slate · Lexical)</th><th>Yjs (+ editor binding)</th><th>Zettel</th></tr></thead>
+      <tbody>
+        <tr><td>The document is</td><td>a tree of nodes</td><td>CRDT types whose items encode a tree</td><td>one flat sequence of permanently named positions</td></tr>
+        <tr><td>Structure lives</td><td>in the tree itself</td><td>in the type nesting</td><td>as markers in the sequence; hierarchy is computed at read time</td></tr>
+        <tr><td>A position is</td><td>a path + offset, remapped after every edit</td><td>a relative position, resolved against item ids</td><td>a permanent name; never remapped, never reused</td></tr>
+        <tr><td>An invalid document is</td><td>prevented by a schema (ProseMirror) or rewritten by a normaliser (Slate, Lexical)</td><td>possible after merge; repaired by rewriting content</td><td>read through deterministic corrections; the record is never rewritten</td></tr>
+        <tr><td>Deletion</td><td>removes content</td><td>tombstones, garbage-collected by default — content is gone, anchors afterwards resolve only approximately, history needs the update log kept</td><td>tombstones kept; every anchor written before a deletion resolves after it</td></tr>
+        <tr><td>Concurrent editing</td><td>added on top — rebasing steps, or a Yjs binding (a second model of truth)</td><td>native</td><td>native; identity convergence, no binding layer</td></tr>
+        <tr><td>Old versions</td><td>an undo stack; versions are snapshots you build yourself</td><td>an update log; retention forfeits garbage collection</td><td>retained values with structural sharing; history is a cheap query</td></tr>
+        <tr><td>Authorship</td><td>not in the model</td><td>client ids on items; surfacing them is left to the binding</td><td>every position, mark, and deletion carries its author</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p class="tablecap compare">Table 2 · Architectural comparison. Yjs is general-purpose sync infrastructure, not an editor, and is compared here as it is used to build one: as the sync layer of an assembled stack. Each cell states the system's documented design, not a quality judgment. Performance is deliberately not compared: no equivalent published measurements exist for the other systems at the workload of Table 1 — Zettel's own numbers are there, with their harness in the repository.</p>
+  </section>
+
+  <section id="lim">
+    <div class="prose solo">
+      <h2><span class="hno">10.</span>Tradeoffs.</h2>
+      <p>Every architecture pays for its guarantees somewhere. A design document that names no prices hasn't avoided them — it has hidden them, and the reader finds out in production. So the prices here are part of the design: chosen deliberately, documented, and test-pinned where they bite. Zettel makes three.</p>
+      <p>Memory is traded for permanence. The record grows with everything ever written — compacted by run-length encoding, never removed — and that growth buys anchors that always resolve and history that is always there. The alternative is garbage collection, which is smaller and forgets; Table 2's middle column is that choice, made reasonably, for different ends. <span class="gloss" data-g="A designed seal line: tombstones older than an epoch could be moved into archive segments. Under end-to-end encryption the same boundary is where old keys can be shredded. Designed, not built; not yet needed.">Archival epochs</span> are the designed escape, and have not yet been needed.</p>
+      <p>Nuance is traded for exactness. Attribution records insertion authorship mechanically — retype a sentence and it is yours — rather than guessing at intellectual credit. The record underneath still knows whose the words were; what Zettel refuses to do is speculate on top of it.</p>
+      <p>Causal intuition is traded for clock-free determinism. Concurrent same-key formatting and liveness ties resolve by <span class="gloss" data-g="pidCompare: order by agent, then counter — deterministic on every replica, no clock required. The losing operation is masked, not erased: the record keeps both, and the tie is pinned by a test.">agent precedence</span>, so every replica agrees without synchronised time — at the price that a causally later edit from another agent can lose such a tie. That case is documented and test-pinned rather than smoothed over.</p>
+    </div>
+  </section>
+
+  <section id="status">
+    <div class="prose solo">
+      <h2><span class="hno">11.</span><em class="kind">Status.</em> Watch it being built.</h2>
+      <p>The board below is the project's honest shape as of this revision; the verdicts in the repository are the primary record. The editing view is the youngest layer — the model's guarantees have had longer to accumulate. And though there is no wire protocol yet, what any transport will inherit is already fixed: convergence needs no transformation en route, so a relay never has to read an edit to deliver it — the property end-to-end encryption asks for — and converged replicas are byte-identical, so agreement can be checked by comparing digests.</p>
+    </div>
+    <div class="board">
+      <div class="col">
+        <h3>Built &amp; verified</h3>
+        <p>The model: sequence, marks, islands, tombstones, convergence</p>
+        <p>The store — two backends, differentially tested</p>
+        <p>Incremental projection</p>
+        <p>Multi-level selective undo</p>
+        <p>Editing view: text, selection, marks, links, nested lists</p>
+        <p>@zettel/editor in its first form (§&nbsp;8)</p>
+      </div>
+      <div class="col">
+        <h3>In progress</h3>
+        <p>IME &amp; composition input</p>
+        <p>Attribution readers — who wrote, marked, deleted what</p>
+      </div>
+      <div class="col">
+        <h3>Next</h3>
+        <p>Track changes as a projection mode</p>
+        <p>Object surface: mentions, embeds</p>
+        <p>React binding</p>
+      </div>
+      <div class="col">
+        <h3>Deferred</h3>
+        <p>Island editing — an explicit undo barrier until its slice lands</p>
+        <p>Wire protocol — designed for transport; none built</p>
+      </div>
+    </div>
+    <div class="prose solo">
+      <p>Zettel is open source and written in the open — the specs, the verdicts, the named regressions, the benchmarks that missed. If any proposition above sounds too good to be true, <a class="booklink" href="https://github.com/juliankrispel/zettel">the record</a> is where to check; <a class="booklink" href="https://github.com/juliankrispel/zettel/blob/main/HANDOVER.md">the architecture</a> is set out in full.</p>
+    </div>
+  </section>
+
+  <div class="footnotes">
+    <hr>
+    <p>1. The mechanism is the tombstone: a position that has died but keeps its place, so that every name written before a deletion still resolves after it. The red stub holding the gap in fig. 3 is one.</p>
+    <p>2. One hundred thousand randomised concurrent histories, in six property families, applied in both orders; every counterexample ever found is retained as a named regression, so no failure can recur unnoticed.</p>
+  </div>
+  <div class="refs" id="refs">
+    <span class="refhead">References</span>
+    <p id="ref1">[1] H.-G. Roh, M. Jeon, J.-S. Kim, J. Lee. <a href="https://doi.org/10.1016/j.jpdc.2010.12.006">Replicated abstract data types: building blocks for collaborative applications</a>. <em>J. Parallel and Distributed Computing</em>, 2011. (The RGA identity model Zettel's position ids descend from.)</p>
+    <p id="ref2">[2] G. Litt, S. Lim, M. Kleppmann, P. van Hardenberg. <a href="https://www.inkandswitch.com/peritext/">Peritext: a CRDT for rich-text collaboration</a>. 2022. (The mark model over stable positions.)</p>
+    <p id="ref3">[3] M. Weidner, J. Gentle, M. Kleppmann. <a href="https://arxiv.org/abs/2305.00583">The Art of the Fugue: minimizing interleaving in collaborative text editing</a>. 2023. (The non-interleaving property held by the convergence harness.)</p>
+    <p id="ref4">[4] Software lineage — Draft.js, Slate, ProseMirror, Lexical, Yjs: what each got right and what each taught, catalogued in <a href="https://github.com/juliankrispel/zettel/blob/main/docs/lineage.md"><span class="xref">docs/lineage.md</span></a> in the repository.</p>
+  </div>
+  <div class="ornament"><div id="f-orn"></div></div>
+  <footer>
+    Zettel — the document is already the sync structure.<br>
+    Zettel — Austrian German: a slip of paper. The author is Austrian; the word came first.<br>
+    Open source. Set in your system's serif, because a project about text should trust the reader's type. 2026.
+  </footer>
+  </div>
+</main>
+<script>
+"use strict";
+const R = seed => { let a = seed; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; };
+/* one scheme: printed ink on newsprint */
+const ink = () => '#1a1712';
+const VERM = () => '#c73e1d';
+const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---------------- figures: microscope slides over the specimen ---------------- */
+function row(ctx, xs, yTop, h, mods, rnd, baseA) {
+  ctx.strokeStyle = ink(); ctx.lineWidth = 1.6; ctx.lineCap = 'butt';
+  xs.forEach((x, i) => {
+    const m = (mods && mods[i]) || {};
+    if (m.ghost) {
+      /* a dead position holding its seat: a short vermilion stub at the baseline */
+      ctx.save();
+      ctx.strokeStyle = VERM(); ctx.globalAlpha = 0.8; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.moveTo(x, yTop + h); ctx.lineTo(x, yTop + h - h * 0.35); ctx.stroke();
+      ctx.restore();
+      return;
+    }
+    if (m.skip) return;
+    ctx.globalAlpha = Math.min(1, (m.a ?? 1) * (baseA ?? 0.85) * (0.92 + rnd() * 0.1));
+    ctx.strokeStyle = m.red ? VERM() : ink();
+    ctx.save();
+    ctx.translate(x + (rnd() - 0.5) * 0.5, yTop + h + (m.dy || 0));
+    ctx.rotate(m.lean || 0);
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -h); ctx.stroke();
+    ctx.restore();
+  });
+  ctx.globalAlpha = 1;
+}
+const xsRow = (n, gap, cx) => Array.from({ length: n }, (_, i) => cx + (i - (n - 1) / 2) * gap);
+const widenGap = (xs, after, extra) => xs.map((x, j) => j > after ? x + extra / 2 : x - extra / 2);
+
+const figs = [];
+const FS = Math.min(1.5, Math.max(1, innerWidth / 1150));
+function fig(holderId, wCss, hCss, no, name, draw, seed) {
+  const holder = document.getElementById(holderId);
+  const cvs = document.createElement('canvas');
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  cvs.width = wCss * FS * dpr; cvs.height = hCss * FS * dpr;
+  cvs.style.width = wCss * FS + 'px'; cvs.style.height = hCss * FS + 'px';
+  holder.appendChild(cvs);
+  if (name) { cvs.setAttribute('role', 'img'); cvs.setAttribute('aria-label', 'Figure ' + no + ': ' + name); }
+  else cvs.setAttribute('aria-hidden', 'true');
+  if (name) holder.insertAdjacentHTML('beforeend',
+    `<div class="figcap"><span class="no">fig. ${no}</span><span class="nm">${name}</span></div>`);
+  const render = () => {
+    const c = cvs.getContext('2d');
+    c.setTransform(dpr * FS, 0, 0, dpr * FS, 0, 0);
+    c.clearRect(0, 0, wCss, hCss);
+    draw(c, wCss, hCss, R(seed));
+  };
+  render(); figs.push(render);
+}
+
+const H = 20, G = 11;
+
+fig('f-seq', 220, 104, '1', 'a run of positions; one shown with its permanent name', (c, w, h, r) => {
+  const xs = xsRow(8, 17, w / 2);
+  row(c, xs, h / 2 - 23, 38, { 5: { red: 1 } }, r);
+  c.fillStyle = VERM(); c.globalAlpha = 0.85;
+  c.font = 'italic 10px "Iowan Old Style", Palatino, Georgia, serif';
+  const label = '(a, 6)';
+  c.fillText(label, xs[5] - c.measureText(label).width / 2, h / 2 + 29);
+  c.globalAlpha = 1;
+}, 1001);
+fig('f-del', 230, 196, '3', 'a deletion over time — (a) the content leaves the reading; (b) the position stays (red), anchors beside it still resolve; (c) later edits leave it in place', (c, w, h, r) => {
+  const rows = [
+    { y: 14, mods: { 4: { skip: 1 } }, xs: xsRow(9, G, w / 2 + 6) },
+    { y: 14 + (H + 44), mods: { 4: { ghost: 1 } }, xs: widenGap(xsRow(9, G, w / 2 + 6), 4, 7) },
+    { y: 14 + 2 * (H + 44), mods: { 4: { ghost: 1 }, 3: { lean: 0.13 }, 5: { lean: -0.13 } }, xs: xsRow(9, G, w / 2 + 6) },
+  ];
+  const letters = ['a', 'b', 'c'];
+  rows.forEach((rw, i) => {
+    row(c, rw.xs, rw.y, H, rw.mods, r);
+    c.fillStyle = ink(); c.globalAlpha = 0.5;
+    c.font = 'italic 11px "Iowan Old Style", Palatino, Georgia, serif';
+    c.fillText(letters[i], 12, rw.y + H);
+    c.globalAlpha = 1;
+  });
+}, 1002);
+fig('f-cross', 250, 130, '4', 'two concurrent edits; either order, same record', (c, w, h, r) => {
+  for (let k = 0; k < 4; k++) {
+    const mods = {};
+    const a1 = Math.pow(0.55, k), a2 = Math.pow(0.55, 3 - k);
+    mods[2] = k === 0 ? { skip: 1 } : { lean: 0 };
+    mods[1] = { lean: 0.12 * a1 }; mods[3] = { lean: -0.12 * a1 };
+    mods[8] = k === 3 ? { skip: 1 } : mods[8]; mods[7] = { lean: 0.12 * a2 }; mods[9] = { lean: -0.12 * a2 };
+    row(c, xsRow(11, G, w / 2), 6 + k * (H + 8), H, mods, r, 0.8);
+  }
+}, 1005);
+fig('f-palim', 250, 96, '2', 'one sequence, two readings — the same positions, grouped two different ways', (c, w, h, r) => {
+  /* the sequence is drawn once; the two readings are grouping rules above
+     and below it — neither adds or moves a position */
+  const xs = xsRow(10, G, w / 2);
+  const yT = h / 2 - H / 2;
+  row(c, xs, yT, H, null, r);
+  c.strokeStyle = ink(); c.lineWidth = 1; c.globalAlpha = 0.55; c.lineCap = 'butt';
+  const line = (x0, x1, y) => { c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y); c.stroke(); };
+  for (const [a, b] of [[0, 3], [4, 9]]) line(xs[a] - 3, xs[b] + 3, yT - 9);
+  for (const [a, b] of [[0, 2], [3, 6], [7, 9]]) line(xs[a] - 3, xs[b] + 3, yT + H + 9);
+  c.globalAlpha = 1;
+}, 1006);
+fig('f-island', 260, 120, '5', 'an island: one position outside, a sequence of its own inside (red)', (c, w, h, r) => {
+  /* the island occupies exactly ONE seat in the middle row; the rows above
+     and below run uninterrupted — that is the whole claim of § 5. */
+  const full = [];
+  for (let x = 14; x < w - 14; x += G) full.push(x);
+  row(c, full, 10, H, null, r, 0.75);
+  row(c, full, h - 10 - H, H, null, r, 0.75);
+  const midY = h / 2 - H / 2;
+  const xL = w * 0.40, xR = w * 0.62;
+  row(c, full.filter(x => x < xL - 4 || x > xR + 4), midY, H, null, r, 0.9);
+  /* inside the seat: a complete small sequence of its own, slightly proud
+     of the line — an object sitting in the text */
+  const iy0 = midY - 7, ih = H + 14;
+  const inner = [];
+  for (let x = xL + 6; x <= xR - 6; x += G * 0.58) inner.push(x);
+  const rmods = {}; inner.forEach((_, i) => rmods[i] = { red: 1 });
+  row(c, inner, iy0 + 2, 11, rmods, r, 0.62);
+  row(c, inner, iy0 + ih - 13, 11, rmods, r, 0.62);
+  /* seam ticks: the object's edge is where the reader already perceives it */
+  c.strokeStyle = ink(); c.globalAlpha = 0.45; c.lineWidth = 1;
+  c.beginPath();
+  c.moveTo(xL, iy0); c.lineTo(xL, iy0 + 4); c.moveTo(xL, iy0 + ih); c.lineTo(xL, iy0 + ih - 4);
+  c.moveTo(xR, iy0); c.lineTo(xR, iy0 + 4); c.moveTo(xR, iy0 + ih); c.lineTo(xR, iy0 + ih - 4);
+  c.stroke();
+  c.globalAlpha = 1;
+}, 1007);
+fig('f-agents', 250, 130, '6', "two authors' edits; the second author's hand in red", (c, w, h, r) => {
+  const events = [[w * 0.3, 0, 0], [w * 0.72, 2, 1]];
+  for (let ri = 0; ri < 4; ri++) {
+    const xs = xsRow(15, G * 0.85, w / 2), mods = {};
+    xs.forEach((x, i) => {
+      for (const [ex, er, isB] of events) {
+        if (ri < er) continue;
+        const age = ri - er, amp = Math.pow(0.6, age);
+        if (Math.abs(x - ex) < G * 0.45 && age === 0) mods[i] = isB ? { ghost: 1 } : { skip: 1 };
+        else if (Math.abs(x - ex) < G * 1.5) mods[i] = { lean: (x < ex ? 1 : -1) * 0.12 * amp, red: isB };
+      }
+    });
+    row(c, xs, 6 + ri * (H + 8), H, mods, r, 0.8);
+  }
+}, 1008);
+fig('f-tally', 250, 70, '7', '100,000 randomised histories, applied both ways', (c, w, h, r) => {
+  const xs = [];
+  for (let g = 0; g < 3; g++) for (let i = 0; i < 5; i++) xs.push(28 + g * (5 * 8 + 15) + i * 8);
+  for (let i = 0; i < 3; i++) xs.push(28 + 3 * (5 * 8 + 15) + i * 8);
+  const yT = h / 2 - H / 2;
+  row(c, xs, yT, H, null, r);
+  /* each complete five is crossed — the tally counted, in the counting ink */
+  c.strokeStyle = VERM(); c.globalAlpha = 0.85; c.lineWidth = 1.5; c.lineCap = 'butt';
+  for (let g = 0; g < 3; g++) {
+    const x0 = xs[g * 5], x4 = xs[g * 5 + 4];
+    c.save();
+    c.translate((x0 + x4) / 2, yT + H / 2); c.rotate((r() - 0.5) * 0.06);
+    c.beginPath(); c.moveTo(-(x4 - x0) / 2 - 4, H / 2 - 1); c.lineTo((x4 - x0) / 2 + 4, -H / 2 + 1); c.stroke();
+    c.restore();
+  }
+  c.globalAlpha = 1;
+}, 1009);
+fig('f-orn', 190, 54, null, null, (c, w, h, r) => {
+  const xs = []; let x = 0;
+  const gaps = [16, 12, 8, 5, 3.4, 3.4, 5, 8, 12, 16];
+  xs.push(x); for (const g of gaps) { x += g; xs.push(x); }
+  row(c, xs.map(v => v + w / 2 - x / 2), h / 2 - 16 / 2, 16, null, r);
+}, 1010);
+
+/* ---------------- glosses: slips for the curious reader ---------------- */
+(function () {
+  const card = document.createElement('div');
+  card.id = 'glosscard'; card.setAttribute('role', 'note');
+  document.body.appendChild(card);
+  let cur = null;
+  /* placement: prefer the right of the term, then left, then below, then above —
+     first candidate that fits the viewport wins; cross-axis always clamped */
+  const GAP = 14, PAD = 16;
+  const place = g => {
+    const r = g.getBoundingClientRect();
+    const w = card.offsetWidth, h = card.offsetHeight;
+    const vw = innerWidth, vh = innerHeight;
+    const cx = x => Math.max(PAD, Math.min(x, vw - w - PAD));
+    const cy = y => Math.max(PAD, Math.min(y, vh - h - PAD));
+    /* "right" means the margin: level with the term, clear of the paragraph's own text */
+    const pr = (g.closest('p') || g).getBoundingClientRect();
+    const mx = Math.max(r.right, pr.right) + GAP;
+    let x, y;
+    if (mx + w <= vw - PAD)                 { x = mx;               y = cy(r.top - 4); }
+    else if (r.left - GAP - w >= PAD)       { x = r.left - GAP - w; y = cy(r.top - 4); }
+    else if (r.bottom + GAP + h <= vh - PAD){ x = cx(r.left);       y = r.bottom + GAP; }
+    else                                    { x = cx(r.left);       y = Math.max(PAD, r.top - GAP - h); }
+    card.style.left = (x + scrollX) + 'px';
+    card.style.top = (y + scrollY) + 'px';
+  };
+  let shownAt = 0;
+  const show = g => {
+    cur = g;
+    shownAt = performance.now();
+    card.textContent = g.dataset.g;
+    place(g);
+    card.classList.add('on');
+    g.setAttribute('aria-describedby', 'glosscard');
+  };
+  const hide = () => {
+    if (!cur) return;
+    cur.removeAttribute('aria-describedby');
+    cur = null; card.classList.remove('on');
+  };
+  document.querySelectorAll('.gloss').forEach(g => {
+    g.setAttribute('tabindex', '0');
+    g.addEventListener('mouseenter', () => show(g));
+    g.addEventListener('mouseleave', hide);
+    g.addEventListener('focus', () => show(g));
+    g.addEventListener('blur', hide);
+    g.addEventListener('click', e => {
+      e.stopPropagation();
+      /* a tap fires focus (which shows) then click — don't let the click undo it */
+      (cur === g && card.classList.contains('on') && performance.now() - shownAt > 400)
+        ? hide() : show(g);
+    });
+    g.addEventListener('keydown', e => { if (e.key === 'Escape') { hide(); g.blur(); } });
+  });
+  document.addEventListener('click', e => { if (!card.contains(e.target)) hide(); });
+  addEventListener('scroll', hide, { passive: true });
+})();
+</script>
+</body>
+</html>
