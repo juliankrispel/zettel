@@ -94,9 +94,24 @@ export const invertWith = (t: Transaction, before: Doc, alloc: Allocator | undef
   // OWN pre-op island state, mirroring how `applyOp` resolves it in ops.ts, rather than
   // against `before`'s or `after`'s (wrong for a transaction touching an island more than
   // once, or interleaving island ops with other kinds).
-  const states: Doc[] = [before];
-  for (const op of t.ops) states.push(applyOp(states[states.length - 1]!, op));
-  const after = states[states.length - 1]!;
+  //
+  // Perf (M1): that per-op array is only READ for island ops (via `states[i]` below) —
+  // pure splice/mark transactions (the common undo-of-typing path) only ever need `after`.
+  // So build it lazily: skip materializing one `Doc` per op (each a forward `applyOp` clone)
+  // when the transaction has no island op at all, and fold straight to `after` instead. The
+  // splice/mark base-diff path below (`D`, `diffMarks`) is untouched either way — it only
+  // ever consumed `after`, never `states`.
+  const hasIslandOp = t.ops.some((op) => op.op === "island");
+  let after: Doc;
+  let states: Doc[] | undefined;
+  if (hasIslandOp) {
+    const s: Doc[] = [before];
+    for (const op of t.ops) s.push(applyOp(s[s.length - 1]!, op));
+    states = s;
+    after = s[s.length - 1]!;
+  } else {
+    after = t.ops.reduce(applyOp, before);
+  }
   // One allocator for BOTH splice livenessIds and mark counter-op ids.
   // fallbackAlloc's dominance (2M seed) only holds if t's own mark-op ids share
   // t.meta.agent — true for local undo, but the real entry point (history.ts undo/redo)
@@ -119,7 +134,9 @@ export const invertWith = (t: Transaction, before: Doc, alloc: Allocator | undef
       // PRE-op island state (states[i]) — no per-island-type branch, dispatch is purely
       // getIslandModel(type).invertChange.
       const path = op.path && op.path.length ? op.path : undefined;
-      const islandBefore = findIslandRun(states[i]!, path, op.islandId);
+      // `states` is guaranteed defined here: reaching this branch means `op.op === "island"`,
+      // which makes `hasIslandOp` true above, which is what triggers building `states`.
+      const islandBefore = findIslandRun(states![i]!, path, op.islandId);
       const facet = islandBefore && getIslandModel(islandBefore.islandType);
       const invChange = facet?.invertChange?.(islandBefore!, op.change, a) ?? null;
       if (invChange === null) return { barrier: true }; // unregistered / non-invertible / gone -> graceful barrier

@@ -3,8 +3,10 @@ import { readFileSync } from "node:fs";
 import { pid } from "./ids.js";
 import { doc } from "./fixtures.js";
 import { tx, apply, invert } from "./transaction.js";
-import { registerBuiltinIslandsForTest, tableIsland, removeRow, isRowDead } from "@zettel/test-islands";
+import { registerBuiltinIslandsForTest, tableIsland, removeRow, isRowDead, cellKey } from "@zettel/test-islands";
 import type { IslandRun } from "./runs.js";
+import type { Doc } from "./doc.js";
+import type { Path } from "./islands.js";
 
 registerBuiltinIslandsForTest();
 
@@ -60,6 +62,49 @@ test("a redundant remove (already dead) inverts to a no-visible-change restore",
   if (inv.barrier) throw new Error("unexpected barrier");
   const restored = apply(after, inv.tx);
   expect(isRowDead(findTable(restored), ROW)).toBe(true); // still dead — before's own verdict, not flipped live
+});
+
+// M3: a PATH-SCOPED island op — a nested island living inside another island's cell slot —
+// must invert too. This pins `findIslandRun`'s path resolution (transaction.ts): it walks
+// `path` via `docAtPath` BEFORE searching for the target island run, so a nested island's
+// PRE-op state is read from the right slot doc, not the outer doc. Distinct from
+// path-invert.test.ts (which path-scopes splice/mark ops into a plain-text cell) — here the
+// path-scoped op's own target is itself an island run.
+test("a path-scoped island op (nested island inside a cell slot) inverts and round-trips", () => {
+  const OUTER = pid("outer", 0);
+  const OUTER_ROW = pid("orow", 0);
+  const OUTER_COL = pid("ocol", 0);
+  const NESTED = pid("nested", 0);
+  const NESTED_ROW = pid("nrow", 0);
+  const slotId = cellKey(OUTER_ROW, OUTER_COL);
+  const path: Path = [{ islandId: OUTER, slotId }];
+
+  const findNested = (d: Doc): IslandRun => {
+    const outer = [...d.store.runs()].find((r): r is IslandRun => r.kind === "island" && r.islandType === "table" && r.id.agent === "outer");
+    if (!outer) throw new Error("no outer table island found");
+    const cell = outer.slots[slotId];
+    if (!cell) throw new Error("no cell slot found");
+    const nested = [...cell.store.runs()].find((r): r is IslandRun => r.kind === "island" && r.islandType === "table");
+    if (!nested) throw new Error("no nested table island found");
+    return nested;
+  };
+
+  const before = doc(
+    tableIsland(OUTER, [OUTER_ROW], [OUTER_COL], { [slotId]: doc(tableIsland(NESTED, [NESTED_ROW], [])) }),
+  );
+  expect(isRowDead(findNested(before), NESTED_ROW)).toBe(false);
+
+  const t = tx({ origin: "test", agent: "a" }, removeRow(NESTED, NESTED_ROW, pid("a", 1), path));
+  const after = apply(before, t);
+  expect(isRowDead(findNested(after), NESTED_ROW)).toBe(true);
+
+  const inv = invert(t, before);
+  expect(inv.barrier).toBe(false);
+  if (inv.barrier) throw new Error("unexpected barrier");
+  for (const op of inv.tx.ops) expect((op as { path?: unknown }).path).toEqual(path); // inverse stays scoped to the nested island's path
+
+  const restored = apply(after, inv.tx);
+  expect(isRowDead(findNested(restored), NESTED_ROW)).toBe(false); // nested island's liveness round-trips to before
 });
 
 // Grep-gate (pin 7): transaction.ts's island-op dispatch is purely
