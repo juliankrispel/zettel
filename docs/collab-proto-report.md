@@ -297,3 +297,125 @@ The Phase-1 report proposed a `serialize(deserialize(out)) === out` gate against
   for local build/test — a normal `pnpm install` elsewhere regenerates them. `pnpm-lock.yaml`
   untouched. Butler SSE recursive-watch of namespaced subdirs is reliable on macOS (tested), less so
   on some Linux kernels.
+
+---
+
+# Phase 3 — the homepage becomes a Zettel document
+
+*`site/index.html` (~28 revisions of careful register) becomes a record; its design becomes a
+bespoke projection; publishing becomes re-rendering. Branch `homepage-record`; new work in
+`tools/homepage/` + `site/homepage.zettel/`. `site/index.html` is brought under version control as
+the adoption-day golden reference. The **golden gate** —
+`renderHomepage(extract(index.html)) ≡ index.html` under a zero-dep normalizer — is the arbiter of
+done, and it is green.*
+
+## The content / chrome split, as implemented
+
+| | Where it lives | What |
+|---|---|---|
+| **Content** | the record (`site/homepage.zettel/base.json`, agent `import/html`) | h1, subtitle, dateline, abstract, **every paragraph** (prose, quiet lines, captions, board copy, footnotes, references), h2 headings (kind word + title), footer lines — each with its **inline marks**: gloss (slip text as the mark value), cite (ref id), xref, emphasis, links, footnote refs |
+| **Derived** | computed by the renderer from the record | the **section numbers** (from the h2 blocks in document order) and the **contents block** — so numbering can never fall out of sync (this kills the renumbering-cascade class) |
+| **Chrome** | the renderer's template (`tools/homepage/chrome.html`) | all CSS/JS, the section scaffolding, the figure holders + their drawing JS, both tables, the status board, the two code listings, the ornament, the gloss-card machinery |
+
+The record is a real ADR-015 document (built with `@zettel/model`, serialised canonically), so the
+existing stack serves it unchanged: **butler on `site/homepage.zettel/`, the web client, the CLI —
+they already take a directory** (`node ../butler/src/index.ts ../../site/homepage.zettel`;
+`zettel read ../../site/homepage.zettel --comments`). No new transport was needed.
+
+### Extraction stats
+
+`299 runs · 70 content blocks (12 section headings) · 58 mark ops · 23 glosses · 0 islands`.
+Marks by type: gloss 21 + xref-gloss 2 (= **23**), cite 7, xref 11, emphasis 9 (2 `em` + 7 `em.kind`),
+link 4 + booklink 2, fnref 2. Record 44 KB; chrome template 30 KB.
+
+## The reusable heart
+
+`inline.ts` is an inline HTML ⇄ (plain text + marks) round-trip, and it is proven against **every
+paragraph on the page** (byte-exact under the normalizer). Two subtleties it had to get right, both
+findings about rich-text serialisation:
+- **Two-class spans are one mark, not two.** `class="xref gloss"` is a single `xrefgloss` mark, never
+  a nested `xref`⊃`gloss` — otherwise the emitted HTML nests differently than the source.
+- **Co-extensive marks need a source open-order tiebreak.** `<a href><span class="xref">…</span></a>`
+  (link and xref over the *same* range) only re-emits correctly if the mark that opened first in the
+  source opens first on render; captured as an open-sequence index, sorted on, then dropped.
+
+## Every normalization the golden gate needed (each an ADR-worthy observation about the page)
+
+1. **`<pre>` interiors are content, compared byte-for-byte.** Whitespace *and* the keyword/comment
+   `<span>`s inside a listing are meaningful; the normalizer protects them verbatim and normalises only
+   the surrounding tags. → *Listings are the one place the page's bytes are load-bearing throughout.*
+2. **Inter-tag whitespace (`>\s+<`) is accidental** — pure source indentation between block tags —
+   and is removed. → *The page's block layout carries no semantic whitespace between tags.*
+3. **Remaining ASCII-whitespace runs collapse to a single space; U+00A0 (`&nbsp;`) does not.** The
+   source has no double spaces inside text, so this only ever touches formatting. → *`&nbsp;` (e.g.
+   "§ 8") is the one deliberately-nonbreaking space and must survive.*
+4. **Entities are decoded symmetrically** (`&#39;` ≡ `'`, `&amp;` ≡ `&`), so entity *spelling* is
+   accidental, the character essential. → *The page encodes apostrophes as `&#39;` even in body text;
+   the record stores the character, render may re-encode freely.*
+5. **The footer's whitespace between a tag and the following text IS significant to the collapse.**
+   `<footer>\n Zettel…<br>\n Zettel…` normalises to `<footer> Zettel…<br> Zettel…` (single spaces), so
+   render must reproduce that leading whitespace — unlike everywhere else, where whitespace after a
+   `>` before text is a word space already present in the record. This was the last divergence; the
+   extractor now preserves the footer's surrounding whitespace around each content hole. → *A finding:
+   the footer is the one block whose source whitespace between markup and text is load-bearing.*
+
+## Gate results (all green)
+
+- **Golden gate:** `renderHomepage(extract(index.html)) ≡ index.html` (normalized). ✅
+- **Sub-gates:** 23 gloss marks survive into the record with their slip text; both the derived section
+  numbers (0…11) and the derived contents block reproduce the page exactly; the record carries the
+  prose as 70 real blocks with 12 headings. ✅
+- **showDeleted:** a sentence deleted via a transaction renders struck-through with the deleter's agent
+  in `data-deleted-by` under the flag, and is gone without it. ✅
+- **`first-homepage-edit`:** julian's editorial edit (`Revision 3` → `Revision 4`) and advisor's
+  **gloss-anchored comment**, both through the txn transport; render shows the edit, the comment thread
+  lives in the record but **does not leak into the page** (marginalia isn't projected), and the golden
+  normalizer confirms **nothing else changed**. ✅ *From adoption day, every edit to the homepage lives
+  in the record forever.*
+
+## How to run the loop
+
+```sh
+cd tools/homepage
+npm run extract           # site/index.html -> site/homepage.zettel/base.json + chrome.html
+npm test                  # the golden gate + sub-gates + showDeleted + first-homepage-edit + publish
+npm run publish-homepage  # integrate base+txns, render, write site/index.html (golden-gated: refuses on a red gate)
+# serve the record through the existing stack:
+node ../butler/src/index.ts ../../site/homepage.zettel 4321   # + the web client / the CLI
+```
+
+## What resisted the record (findings about the model / the page, not inconveniences)
+
+- **Figure captions and numbers live inside the drawing JS**, not in the HTML — the page generates each
+  `<figcap>` at runtime from a `fig('f-seq', …, '1', 'a run of positions…', …)` call. So figures stayed
+  chrome for now. The clean move (designed, not built): model each figure as a **figure island**
+  (`props.figId` + caption slot), and have the renderer inject the caption + the derived number into the
+  `fig()` call from the record. This is the one place the page's *design* and *content* are braided
+  together in JS; unbraiding them is the next slice.
+- **The two tables have nested-HTML cells** (`<em>`, `<a>` inside `<td>`). Decomposing them into
+  `@zettel/island-table` islands with byte-exact cell reconstruction was deferred; they remain chrome
+  (their cell *text* is byte-exact in the template). A table island round-trip is the natural companion
+  to the figure-island work.
+- **The contents cannot be *purely* derived from headings.** §11's contents title ("Status & invitation")
+  diverges from its heading ("Watch it being built."), and the section anchors (`#pre, #s1, #s4, …`) are
+  non-sequential. So a contents entry is **(derived number) + (stored short-title) + (stored anchor)** —
+  the number derivation kills the renumbering cascade; the short-title and anchor are content carried on
+  each h2 block. A finding: "derive the contents from headings" is true only for the *numbering*.
+- **`showDeleted` is block-level** (a whole tombstoned block is struck). Striking a *sentence within* a
+  live paragraph needs the projection to descend below the block — the model supports it (the dead run is
+  right there); the block-grained renderer does not yet.
+
+## Open questions for the operator
+
+- **Figure/table islands into the record** (above) — the remaining content/chrome unbraiding.
+- **Publishing reformats `index.html`.** `publish-homepage` writes the renderer's output, which is
+  *golden-equal* to the hand-crafted original but not byte-identical (indentation, entity spelling). The
+  first publish is therefore an adoption-day flip that reformats the file to the projection's output —
+  deliberately deferred here (I am the page's custodian): the team flips it when ready, after which the
+  record is the source of truth and `index.html` is generated.
+- **Live vs. full offset space after deletions.** Mark offsets resolve in full space while a block's live
+  text skips tombstones; harmless for the current gates (the edited blocks carry no marks) but a general
+  fix is needed before editing *marked* prose through the record at scale.
+- **The normalizer is the contract.** Each of its five rules is a claim about which of the page's bytes
+  are essential; if the page gains a construct that violates one (say, significant whitespace between two
+  inline tags), the gate will catch it and the rule — not the page — is what gets revisited.
