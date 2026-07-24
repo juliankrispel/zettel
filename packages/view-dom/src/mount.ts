@@ -11,8 +11,8 @@ import { getIslandView } from "./islands/island-registry.js";
 // txn-loop.ts, never the reverse -- see txn-loop.purity.test.ts's grep gate. `CommitOrigin`
 // is re-exported here (index.ts's existing surface) so nothing outside this package needs
 // to know the type moved.
-import { createTxnLoop, type TxnLoop, type CommitOrigin } from "./txn-loop.js";
-export type { CommitOrigin } from "./txn-loop.js";
+import { createTxnLoop, type TxnLoop, type CommitOrigin } from "@zettel/editor-core";
+export type { CommitOrigin } from "@zettel/editor-core";
 
 // A model-offset span -- lo===hi is a collapsed caret, hi>lo a real
 // selection. This is the ONLY place a caret lives: view-side, never on the
