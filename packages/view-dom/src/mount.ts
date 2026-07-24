@@ -52,6 +52,18 @@ export interface MountHandle {
   link(url: string | null): void;
   toggleList(): void;
   insertText(text: string): void;
+  // Commands IN (ADR 017, the mount transaction seam): commit an arbitrary,
+  // caller-built op (or ops) through the SAME commit -> history -> render ->
+  // selection loop typing/toggleMark/toggleList use -- one compound
+  // transaction, one undo unit. Unlike insertText/doMark, dispatch has no
+  // planEdit-computed caretAfter (an arbitrary op doesn't come with one), so
+  // its selection policy is documented at the call site (see `dispatch`
+  // below): preserve the current caret/selection if it's still a valid
+  // offset pair in the post-commit doc, else clamp to the doc's live end.
+  // This is what retires the spans demo's destroy()+remount(apply(...))
+  // hack -- a structural table op (mergeCells/unmergeCells) is now a real,
+  // undoable, rendering `dispatch` call instead of a full re-mount.
+  dispatch(op: Op | readonly Op[]): void;
   activeMarks(): { bold?: boolean; italic?: boolean; link?: string; blockType?: string };
   subscribe(listener: () => void): () => void;
   destroy(): void;
@@ -772,6 +784,46 @@ export const mount = (
       const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
       writeSelection(selAfter);
       pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter });
+      redoStack = [];
+      resetBurst();
+    };
+
+    // Commands IN (ADR 017): commit a caller-built op (or ops) through the exact
+    // same commit/syncDom/writeSelection/pushUndo/resetBurst tail as doMark and
+    // insertText above -- one compound transaction, one undo unit, real render.
+    // Unlike those two, dispatch's ops arrive fully-formed from OUTSIDE (a demo,
+    // a collab client): there's no planEdit call computing a caretAfter for
+    // them, so the selection policy here is deliberately simple and documented,
+    // not a general "map the caret through this op" solver (that's the
+    // anchor-based `applyExternal` seam's job, a later capability):
+    //   - snapshot the CURRENT selection (or the doc's live end, if none is
+    //     resolvable -- same fallback insertText uses) before committing;
+    //   - after committing, if BOTH endpoints are still valid offsets in the
+    //     new doc (<= its new positionCount), keep them EXACTLY as they were --
+    //     this is the common case for a structural island op (mergeCells/
+    //     unmergeCells and friends occupy exactly one root position each,
+    //     unaffected by their own internal structural changes, so a caret
+    //     anywhere else in the doc is untouched by construction);
+    //   - otherwise (the op shrank the doc below the old caret, e.g. a delete
+    //     dispatched past it) clamp both endpoints to the new live end, so the
+    //     caret lands at a valid, nearby offset rather than a stale one.
+    // A no-op dispatch (empty ops array) commits nothing and pushes no undo
+    // unit -- mirrors insertText's `str.length === 0` early return.
+    const dispatch = (op: Op | readonly Op[]): void => {
+      const ops: Op[] = Array.isArray(op) ? [...op] : [op];
+      if (ops.length === 0) return;
+      const doc = ctx.getDoc();
+      const before = resolveRange() ?? { lo: positionCount(doc), hi: positionCount(doc) };
+      const group = `group-${groupSeq++}`;
+      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      const txn = tx(meta, ...ops);
+      ctx.commit(txn);
+      syncDom();
+      const count = positionCount(ctx.getDoc());
+      const clamp = (n: number): number => Math.max(0, Math.min(n, count));
+      const selAfter: Sel = (before.lo <= count && before.hi <= count) ? before : { lo: clamp(before.lo), hi: clamp(before.hi) };
+      writeSelection(selAfter);
+      pushUndo({ group, selBefore: before, selAfter });
       redoStack = [];
       resetBurst();
     };
@@ -1944,6 +1996,7 @@ export const mount = (
       link,
       toggleList,
       insertText,
+      dispatch,
       activeMarks,
       debugResolveDomPoint: (node: Node, offset: number): number => domPointToOffset(ctx.getDoc(), map, node, offset),
       destroy: (): void => {
@@ -2113,6 +2166,7 @@ export const mount = (
     link: (url) => rootBinding.link(url),
     toggleList: () => rootBinding.toggleList(),
     insertText: (text) => rootBinding.insertText(text),
+    dispatch: (op) => rootBinding.dispatch(op),
     activeMarks: () => rootBinding.activeMarks(),
     subscribe: (listener) => subscribe(listener),
     debugResolveDomPoint: (node, offset) => rootBinding.debugResolveDomPoint(node, offset),

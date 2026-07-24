@@ -1,4 +1,4 @@
-import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, blockTypeAt, type Doc } from "@zettel/model";
+import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, blockTypeAt, type Doc, type Op } from "@zettel/model";
 import { mount, type MountHandle } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { registerTableIsland } from "@zettel/island-table";
@@ -23,6 +23,13 @@ export interface Editor {
   selectAll(): void;
   undo(): void;
   redo(): void;
+  // Commands IN (ADR 017, the mount transaction seam): re-exposes
+  // MountHandle.dispatch (see @zettel/view-dom's mount.ts) -- commits a
+  // caller-built op (or ops) through the real commit/history/render/selection
+  // loop, as one undo unit. The seam a collaboration client (or any code
+  // driving the editor programmatically -- e.g. a structural table op)
+  // targets instead of re-implementing the doc/commit loop beside the editor.
+  dispatch(op: Op | readonly Op[]): void;
   subscribe(listener: () => void): () => void;
   destroy(): void;
   // A URL-safe handle for the block whose marker most closely precedes
@@ -222,6 +229,7 @@ export const createEditor = (opts?: { agent?: string; doc?: Doc; registerBuiltin
     },
     undo() { need().undo(); },
     redo() { need().redo(); },
+    dispatch(op) { need().dispatch(op); },
     subscribe(listener) { return need().subscribe(listener); },
     blockHandleAt(offset) {
       const d = need().getDoc();

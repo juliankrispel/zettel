@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { attributesAt } from "@zettel/model";
+import { attributesAt, spliceAt, positionCount, pid, text } from "@zettel/model";
 import { createEditor, serialize, deserialize } from "./index.js";
 
 let el: HTMLElement;
@@ -56,4 +56,20 @@ test("reload continues cleanly: further edits after reload work and don't collid
   expect(el2.textContent).toBe("hello world");
   e2.undo();
   expect(el2.textContent).toBe("hello");
+});
+
+// Commands IN (ADR 017, the mount transaction seam, Task 1): Editor.dispatch re-exposes
+// MountHandle.dispatch verbatim -- a caller-built op commits through the real
+// commit/history/render/selection loop as one undo unit, same as `type`/`bold`/`toggleList`.
+test("Editor.dispatch commits an op through the real commit/render/selection loop and is one undo unit", () => {
+  const e = createEditor();
+  e.mount(el);
+  e.type("hello");
+  expect(el.textContent).toBe("hello");
+
+  e.dispatch(spliceAt(e.doc, positionCount(e.doc), 0, [text(pid("ins", 0), " world")]));
+  expect(el.textContent).toBe("hello world");
+
+  e.undo();
+  expect(el.textContent).toBe("hello");
 });
