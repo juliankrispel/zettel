@@ -96,20 +96,61 @@ primitive that survives an arbitrary intervening edit: read the live caret offse
 
 ---
 
-### Task 6: Acceptance — `client-core` on the real seam (the deletion headline)
+### Task 6: The loop moves to a DOM-free module + grep gate (teeth for the deferral)
 
-**Files:** Modify `tools/collab-proto/src/client-core.ts` (delete its own doc/commit loop; drive the seam); `tools/collab-proto/web/main.ts`; keep `tools/collab-proto/src/txn-io.ts`.
+**Why:** the transaction loop (commit → history → clock → notify) contains nothing DOM-shaped; it is
+DOM-welded by construction history only. This task makes the *implementation* match the already-DOM-free
+public signatures so the future headless-core extraction is a **file move, not a refactor** — the
+difference between a documented follow-up (vapor) and a scheduled mechanical slice.
 
-- [ ] **Step 1:** Rewrite `client-core` to hold an `Editor`/`MountHandle` and drive it: edits/comments →
-  `dispatch`; `onCommit` → `txn-io` serialize → wire/persist; wire → `txn-io` deserialize → `applyExternal`.
-  **Delete** the parallel doc + `commit()` loop and the "owns the loop" comments (`client-core.ts:10`,
-  `web/main.ts:8`).
-- [ ] **Step 2:** Run `tools/collab-proto`'s existing gate tests (`test/gates.test.ts`, `collab.test.ts`,
-  `txn-io.test.ts`) — they must pass THROUGH the real seam. If a gate can't be met by the seam, that's a
-  seam gap → STOP and report (do not patch around the seam in the client).
-- [ ] **Step 3:** Record the deleted line count (`git diff --stat`) for the verdict.
-- [ ] **Step 4:** Run the full view-dom + editor + model + fuzz + collab-proto suites + `tsc -b`. Commit —
-  `refactor(collab-proto): client-core drives the real mount transaction seam (delete the parallel loop)`.
+**Files:** Create `packages/view-dom/src/txn-loop.ts` (the DOM-free loop); modify `packages/view-dom/src/mount.ts` (delegate into it); test/gate: a purity grep gate.
+
+- [ ] **Step 1:** Move the three-capability loop core into `txn-loop.ts` — it owns: the authoritative doc,
+  `History`, the allocator, `commit(txn, origin)` (→ history + notify), the `onCommit` listener set + the
+  re-entrancy queue, and `applyExternal`'s integrate + `observe`-clock-advance + no-History semantics.
+  **Zero DOM imports** — `Transaction`/`Op`/`Doc` in, `Transaction` out. It exposes hooks the DOM layer
+  supplies (e.g. an `onAfterApply` the mount uses for `syncDom`, and caret snapshot/restore callbacks) —
+  the module must never import or reference DOM types.
+- [ ] **Step 2:** `mount.ts` calls INTO `txn-loop.ts`, never the reverse: mount keeps rendering
+  (`syncDom`), selection/caret (the anchor snapshot uses the DOM Selection), and host wiring, and passes
+  them to the loop as callbacks. `dispatch`/`onCommit`/`applyExternal` on `MountHandle` become thin
+  delegations.
+- [ ] **Step 3: the grep gate** (mirroring `scripts/island-gates.sh`'s reference-module purity gates): a
+  test (or script) asserting `packages/view-dom/src/txn-loop.ts` contains **no DOM identifiers**
+  (`document`, `window`, `HTMLElement`, `Node`, `Selection`, `Range`, `Element`, …) and **no import from a
+  DOM-typed module** (`./mount.js`, `./selection.js`, `./render.js`) — i.e. the dependency arrow points
+  one way only.
+- [ ] **Step 4:** Full suites + `tsc -b` green (all of Tasks 1-5's tests must pass unchanged — this is a
+  pure move/delegate, no behavior change). Commit — `refactor(view-dom): transaction loop into a DOM-free module (grep-gated) — extraction becomes a file move`.
+
+---
+
+### Task 7: Acceptance — the BROWSER client on the real seam (the deletion headline)
+
+**SCOPE (an honest miss vs the spec's named gate — recorded, not hidden):** the spec named
+*`client-core` drops its loop* as THE acceptance. `client-core` is **headless** (model-only, used by
+`zettel-cli` + the node:test gates) and cannot drive the DOM-bound seam, so that gate is **NOT met** this
+slice. What ships is the **browser client** driving the seam — weaker but real. The verdict states the
+miss in its misses section.
+
+**Files:** Modify `tools/collab-proto/web/main.ts` (delete the page's parallel loop; drive the seam);
+update the stale comment in `tools/collab-proto/src/client-core.ts:10`; keep `txn-io.ts` and `class Client`'s
+headless loop intact (the headless consumers still need it — its removal is the named follow-up slice).
+
+- [ ] **Step 1:** Rewrite `web/main.ts` to mount the editor and drive the seam: local edits/comments →
+  `handle.dispatch(...)`; `handle.onCommit((txn, meta) => …)` → `txn-io` serialize → persist/broadcast;
+  incoming → `txn-io` deserialize → `handle.applyExternal(txn)`. **Delete** the page's own doc-ownership /
+  commit / re-render plumbing and the now-false header comment (`web/main.ts:8`). Keep the comment-rail UI
+  behavior working.
+- [ ] **Step 2:** Update `client-core.ts:10`'s comment to the truth: mount NOW exposes the seam (ADR 017),
+  but `Client` is the HEADLESS path and keeps its loop until the headless-core slice — **debt on the
+  books**, with the Task-6 grep gate making that extraction a file move.
+- [ ] **Step 3:** Verify: `node web/build.mjs` (from `tools/collab-proto`) BUILDS; the collab-proto gates
+  stay **17/17** (`node --import tsx --test test/txn-io.test.ts test/collab.test.ts test/gates.test.ts`
+  from `tools/collab-proto/`). If driving the seam reveals a genuine GAP, STOP and report it — do not
+  patch around the seam in the page.
+- [ ] **Step 4:** Record the deleted line count (`git diff --stat web/main.ts`) for the verdict.
+- [ ] **Step 5:** Full suites + `tsc -b`. Commit — `refactor(collab-proto): browser client drives the real mount transaction seam (delete the page's parallel loop)`.
 
 ---
 

@@ -99,6 +99,41 @@ threads a same-agent high-seeded allocator; `applyExternal` keeps it seeded past
   deleted.
 - **Full view-dom + editor + collab-proto suites + `tsc -b` green.**
 
+## Mid-execution finding: the loop is DOM-welded, and that is DEBT (not design)
+
+Execution surfaced that the named acceptance consumer, `tools/collab-proto/src/client-core.ts`
+(`class Client`), is **headless** — model-only, no DOM — and is what the headless `zettel-cli` and the
+`node:test` gates use. It therefore cannot drive the DOM-bound `MountHandle` seam.
+
+**The correct reading (do not invert it):** the transaction loop — commit → history → clock → notify —
+contains **nothing DOM-shaped**. It is welded to the DOM mount only by construction history. That weld is
+precisely *why* `client-core` had to re-implement it. A CLI's inability to drive a DOM mount is the
+**argument for a headless core**, not evidence the duplication is legitimate. Zettel's §6 thesis makes
+machine collaborators first-class, and **every machine seat is headless** — so a seam that structurally
+serves only the browser seat privileges exactly the consumer the architecture says isn't privileged.
+
+**Disposition:** this slice ships the seam as built and retires the **browser page's** copy of the loop.
+**The loop still exists twice; the canonical loop remains DOM-bound. That is a debt on the books, not a
+design decision.** Refactoring four completed, reviewed, green tasks at the tail of the run was correctly
+declined — but the debt is recorded, not reclassified.
+
+### Teeth for the deferral (the as-if discipline, per island-table's purity gates)
+So the follow-up is a **scheduled mechanical slice**, not vapor: **the three-capability loop lives in its
+own module with ZERO DOM imports** — `MountHandle` calls into it, never the reverse — **enforced by a grep
+gate**, exactly like the island reference-module purity gates. The public signatures are already DOM-free
+(`Transaction` in, `Transaction` out); this makes the *implementation* match, so the future headless-core
+extraction is a **file move, not a refactor**. The headless-core slice is then named work: it is where the
+devx brief's store-front-door shape materializes, and where `client-core`'s loop dies — the acceptance
+this slice deferred, met one slice late, cheaply.
+
+## Acceptance change — an HONEST MISS to record in the verdict
+
+The spec's named acceptance was **`client-core` drops its own loop onto the real seam**. That gate was
+**NOT met**. What ships instead is the **browser client** (`web/main.ts`) driving the seam and deleting
+*its* parallel loop — a legitimate but **weaker** acceptance: it exercises all three capabilities under a
+real consumer, but it is not the named gate. The verdict states this in its misses section with the same
+care it states the passes.
+
 ## Grounding to confirm in the plan (amendment 3)
 "Map the local selection through the ops" is nearly free **iff** mount's selection snapshots are
 **anchor-based** (M3.1b — names re-resolve after any edit; no transform math). The plan's **first task
