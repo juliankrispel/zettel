@@ -163,4 +163,137 @@ root `tsc -b`, so the standalone tools never enter the operator's gates.
   is fine; a production relay would watch per-subdir or poll.
 - **Layout: leader lines vs proximity.** The layout function is decoupled from the paint/coupling
   decision (spec §6 leaves it to the demo); it emits positions only.
+
+---
+
+# Phase 2 — assembly
+
+*The four Phase-1 pieces are now assembled into a working prototype: two agents (Julian in a
+browser, the advisor via CLI) collaborating on a document through the butler, with comments.
+Rebased onto the serialization slice (`main` `c2a69da` — `serialize`/`canonical-json`/ADR 015).
+Whole-workspace `tsc -b` clean; full workspace suite 689 passing / 6 skipped.*
+
+## What runs
+
+| Piece | Location | Tests |
+|---|---|---|
+| File butler (+ CORS) | `tools/butler/` | 13 (`node --test`) |
+| Margin-rail layout | `tools/collab-proto/src/layout.ts` | 12 (`node --test`) |
+| Markdown importer (+ model cross-val gate) | `tools/md-import/` | 16 + 4 |
+| Provisional txn I/O `tv:0` | `tools/collab-proto/src/txn-io.ts` | 8 (tsx) |
+| Collaboration core (doc-dir / comments / client) | `tools/collab-proto/src/` | 6 (tsx) |
+| **Proof gates** (through a real butler) | `tools/collab-proto/test/gates.test.ts` | **3** (tsx) |
+| Browser client + margin rail | `tools/collab-proto/web/` | verified live in-browser |
+| Advisor CLI | `tools/zettel-cli/` | 4 (tsx) |
+| Comment island | `packages/island-comment/` | 9 (vitest) |
+
+## Start the demo (three commands)
+
+```sh
+# 1 · butler — serve the seeded corpus (first-principles import) on :4321
+cd tools/collab-proto && npm run seed          # writes demo/base.json (once)
+node ../butler/src/index.ts demo 4321
+
+# 2 · web — the browser playground on :5173 (Julian)
+cd tools/collab-proto && npm run web           # open http://127.0.0.1:5173/?agent=julian
+
+# 3 · CLI — the advisor, writing into the same directory the butler serves
+cd tools/zettel-cli && node --import tsx src/index.ts read ../collab-proto/demo --comments
+#   … comment / reply / resolve <dir> <handle> <text>  → Julian's rail updates live over SSE
 ```
+
+Verified end-to-end in a real browser: Julian selects text → **Comment**; the advisor replies
+through the butler; Julian's margin rail shows the reply attributed to `advisor/cli`, live via SSE.
+
+## Editor-integration path (the fallback ladder)
+
+**Outcome: rung 2 — a prototype-owned loop over model values.** Grounding first: `@zettel/editor`'s
+`Editor` and view-dom's `MountHandle` expose `getDoc()` and `subscribe(listener)` (a bare change
+notification) but **no way to (a) apply an external transaction** and **no way to (b) observe the
+transaction a local edit produced**. A correct rung-3 (an additive `@zettel/editor` export) is
+**impossible without also touching `mount` (view-dom)** — the transaction pipeline (`commit`) lives
+there, and view-dom is not in the sanctioned escape hatch. So no `packages/**` code was modified
+for this (island-comment aside).
+
+Instead a **headless `Client` (`client-core.ts`) owns the doc and the transaction pipeline directly
+over model values**: every local edit *is* a `Transaction` it produces (→ a txn file to POST), and
+every remote txn file is integrated by replay. Both (a) and (b) fall out for free because the client
+owns transactions. This also made the collaboration **testable without a DOM** — which is what let
+the gates run headlessly. The browser page renders the projection itself (no `mount`); prose editing
+is deliberately minimal (insertText + backspace — the operator's M3 input work is where real
+contenteditable lives), and bold/italic marks aren't painted yet (only comment marks are). The real
+contenteditable editor is a later swap-in once mount exposes a transaction seam — flagged because the
+operator's barrier-lift slice touches that package next.
+
+## ADR 015 ambiguity the cross-validation found (and how the importer conformed)
+
+The Phase-1 report proposed a `serialize(deserialize(out)) === out` gate against the real model. It
+**passed for `rich.md` but failed for `first-principles.md`** — a precise finding:
+
+- **Run fragmentation is not pinned by the format.** ADR-015 v1 emits runs *as-stored*, and the
+  store (`sumtree.ts`) splits any text run longer than `LEAF_TARGET` (**64**) positions into
+  64-position pieces on load. The importer emitted one text run per block, so the model re-fragmented
+  it on the round-trip — **identical atoms and ids, different run boundaries**. `rich.md`'s runs are
+  all ≤64 chars (passes); `first-principles`'s long paragraphs are not (failed).
+- **Consequence:** a *registry-independent writer cannot produce byte-canonical output without
+  knowing `LEAF_TARGET`* — a store constant that is **not part of the frozen format**. This is exactly
+  the gap ADR-015 **rule 6 (canonical run coalescing, currently *reserved*)** was written to close:
+  with coalescing active, `serialize` would merge adjacent same-agent/consecutive-counter text runs,
+  making run boundaries canonical regardless of storage fragmentation.
+- **Conformed:** the importer now pre-splits text runs at the 64-position boundary (anchors/atoms
+  unchanged), so `serialize(deserialize(out)) === out` holds for both fixtures, and our standalone
+  stringifier is byte-identical to the model's. **Recommendation for the ADR:** either activate rule 6,
+  or state that a canonical writer must mirror `LEAF_TARGET` (and treat that constant as part of the
+  format's compatibility surface). Filed as the cross-validation gate `tools/md-import/test/crossval/`.
+
+## Gate results (all green, through a real butler instance)
+
+- **(a) Two-agent convergence through the transport** — on the first-principles corpus: two agents
+  POST/GET through a live butler and converge; integrating the same files in any order yields
+  byte-identical documents (the §3 property). ✅
+- **(b) Comment-anchor survival** — a comment survives insertion around it *and deletion of the
+  commented text itself*; the anchor still resolves (to the collapse point) and `layoutRail` still
+  places its card. ✅
+- **(c) `first-conversation`** — Julian comments, the advisor replies in the thread, Julian replies
+  back, **all through the butler**; a fresh reader loads the conversation and every reply block
+  carries the right author. ✅ *This is the prototype's whole point: the first recorded conversation
+  held inside a Zettel document.*
+
+## Design decisions & deviations (Phase 2)
+
+- **Delivery-order = a Lamport clock.** Naive `(agent, counter)` replay ordering **violated
+  causality** — the advisor's reply (agent sorts first) replayed *before* Julian's comment that
+  created its thread, so the reply's path op targeted a not-yet-existent island and dropped. Fixed by
+  a Lamport `seq` in the `tv:0` envelope; canonical order is `(seq, agent, from-counter)` — a
+  deterministic total order that respects causality. This is the delivery-order reconciliation the
+  §3 property needs; the model's `rebase` remains available for finer *concurrent* interleaving (not
+  needed for convergence, only for causal sensibility).
+- **`tv:0` transaction format is explicitly provisional** — not frozen, superseded by the operator's
+  official txn-format slice (bold in `tools/collab-proto/README.md`). It reuses the model's exported
+  `canonicalJson`/`serialize`/`deserialize` so island-run `Doc` slots in splice content never drift
+  from ADR 015.
+- **Butler gained permissive CORS + OPTIONS** so the cross-origin playground can reach it — the only
+  change to a Phase-1 tool; the dumb-relay rule is untouched (it still never reads an edit).
+- **Convergence via canonical-order *replay*, not operational rebase.** Simpler and sufficient for
+  the gate (determinism); concurrent same-anchor inserts get a deterministic-but-not-necessarily-
+  causal interleaving. A production merge would use the model's `rebase`.
+
+## Open questions / for the operator
+
+- **Transaction-seam in `@zettel/editor` (the real ask).** To use the *actual* contenteditable
+  editor collaboratively, `mount` needs to (1) surface each committed transaction and (2) accept an
+  external transaction (apply + rebase pending + reconcile). This is the smallest thing that would let
+  the prototype drop its hand-rolled rendering for the real editor — and it lands in the package the
+  barrier-lift slice already touches.
+- **ADR 015 rule 6** — activate coalescing, or document `LEAF_TARGET` as format-compat surface (above).
+- **Txn format** — `tv:0` wants a real ADR: envelope fields (is `seq` the right delivery primitive? a
+  vector clock instead?), and whether wall-time-in-meta stays a pure claim.
+- **`stat` as a longitudinal dataset** — `runsPer1000Atoms` is the fragmentation signal; worth
+  logging across the corpus's life to watch whether convergence heals or worsens fragmentation (the
+  trigger condition for rule 6).
+- **Environment caveats (unchanged):** `pnpm install` still hits the private CodeArtifact registry
+  (401) on any lockfile-updating resolve; the workspace-dep tools (`collab-proto`, `zettel-cli`,
+  `md-import` cross-val) use manually-created `node_modules/@zettel/*` symlinks (what pnpm would make)
+  for local build/test — a normal `pnpm install` elsewhere regenerates them. `pnpm-lock.yaml`
+  untouched. Butler SSE recursive-watch of namespaced subdirs is reliable on macOS (tested), less so
+  on some Linux kernels.
