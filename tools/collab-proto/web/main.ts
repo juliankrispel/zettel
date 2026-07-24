@@ -135,8 +135,11 @@ const render = (): void => {
     const el = document.createElement("div");
     el.className = CLASS[b.type] ?? "z-paragraph";
     el.dataset["start"] = String(b.contentStart);
+    // Resolved-reading policy: a resolved thread leaves the page (no highlight, no rail card)
+    // — but its comment mark stays in the record forever. Join mark->thread by handle (done
+    // by readThreads) and skip resolved. Un-resolving (setResolved false) brings both back.
     const local = threads
-      .filter((t) => t.anchor)
+      .filter((t) => t.anchor && !t.resolved)
       .map((t) => ({ from: t.anchor!.from - b.contentStart, to: t.anchor!.to - b.contentStart, handle: t.handle }))
       .filter((m) => m.to > 0 && m.from < b.text.length);
     renderText(el, b.text, local);

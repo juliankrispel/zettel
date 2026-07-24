@@ -1,6 +1,7 @@
 import {
   spliceAt, text, tx, materialize, positionCount,
-  type Doc, type Transaction, type Allocator, type AgentId, type PositionId,
+  emptyHistory, commit as historyCommit, undo as historyUndo, redo as historyRedo, topUnitToUndo,
+  type Doc, type Transaction, type Allocator, type AgentId, type PositionId, type History,
 } from "@zettel/model";
 import { loadDoc, docDigest, highestCounter, type TxnFile } from "./doc-dir.ts";
 import { txnToJson, txnFromJson, envelopeOf, rangeToken } from "./txn-io.ts";
@@ -36,6 +37,7 @@ export class Client {
   private seen: Set<string>;
   private nextCounter: number;
   private clock: number; // Lamport clock: max seq this client has integrated
+  private history: History; // local undo/redo over this agent's own edit units
   private _doc: Doc;
 
   constructor(agent: AgentId, baseJson: string, txns: readonly TxnFile[] = []) {
@@ -46,6 +48,7 @@ export class Client {
     this._doc = loadDoc(baseJson, this.txns);
     this.nextCounter = highestCounter(this._doc, agent) + 1;
     this.clock = this.txns.reduce((m, t) => Math.max(m, txnFromJson(t.json).seq), 0);
+    this.history = emptyHistory(agent);
   }
 
   get doc(): Doc { return this._doc; }
@@ -79,18 +82,54 @@ export class Client {
   private commit<T>(build: (doc: Doc, alloc: Counting) => { txn: Transaction; extra: T }, time?: number): { file: TxnFile; extra: T } {
     const from = this.nextCounter;
     const alloc = counting(this.agent, from);
-    const { txn, extra } = build(this._doc, alloc);
+    const base = this._doc; // the doc this txn is applied to — the History entry's base
+    const { txn, extra } = build(base, alloc);
     const used = alloc.used();
     if (used === 0) throw new Error("client: transaction consumed no ids (empty batch)");
-    const range = rangeToken(from, from + used - 1);
+    this.history = historyCommit(this.history, txn, base); // record a local edit unit for undo
+    return { file: this.postTxn(txn, from, used, time), extra };
+  }
+
+  // Append a fully-built transaction as a txn file (filename = agent + counter range), broadcast
+  // it (returned for POSTing), and re-derive the doc by replay. Shared by commit()/undo()/redo().
+  private postTxn(txn: Transaction, from: number, used: number, time?: number): TxnFile {
+    const to = from + Math.max(used, 1) - 1;
+    const range = rangeToken(from, to);
     const name = `${this.agent}.${range}.json`;
-    const seq = ++this.clock; // stamp a Lamport seq strictly above everything integrated so far
+    const seq = ++this.clock; // Lamport seq strictly above everything integrated so far
     const json = txnToJson(envelopeOf(txn, range, { seq, time }));
-    this.nextCounter = alloc.next();
+    this.nextCounter = to + 1;
     this.seen.add(name);
     this.txns.push({ name, json });
     this.recompute();
-    return { file: { name, json }, extra };
+    return { name, json };
+  }
+
+  // Collaborative undo is a BROADCAST, not a rewind: invert the top local edit unit against its
+  // stored base, reconcile over live edits, and commit the inverse as a NEW transaction posted
+  // to the wire like any other. Returns the file to POST, or {barrier} when the unit can't be
+  // inverted (e.g. an op kind still barriers — skip gracefully), or null when there's nothing to
+  // undo. Never throws on a barrier.
+  undo(time?: number): { file: TxnFile } | { barrier: true } | null {
+    const from = this.nextCounter;
+    const alloc = counting(this.agent, from);
+    const before = this._doc;
+    const res = historyUndo(this.history, before, alloc);
+    if (res.doc === before) return topUnitToUndo(this.history.log).length > 0 ? { barrier: true } : null;
+    const inverse = res.history.log[res.history.log.length - 1]!.tx; // the composed, reconciled inverse
+    this.history = res.history;
+    return { file: this.postTxn(inverse, from, alloc.used(), time) };
+  }
+
+  redo(time?: number): { file: TxnFile } | null {
+    const from = this.nextCounter;
+    const alloc = counting(this.agent, from);
+    const before = this._doc;
+    const res = historyRedo(this.history, before, alloc);
+    if (res.doc === before) return null;
+    const reapplied = res.history.log[res.history.log.length - 1]!.tx;
+    this.history = res.history;
+    return { file: this.postTxn(reapplied, from, alloc.used(), time) };
   }
 
   insertText(offset: number, s: string, time?: number): TxnFile {
