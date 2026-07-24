@@ -12,8 +12,8 @@ import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken } from "../src/tx
 const base = () => doc(marker(pid("m", 0), "paragraph"), text(pid("m", 1), "hello"));
 const meta = { origin: "test", agent: "julian" as const };
 
-const roundTrip = (t: Transaction, range = "0-0", time?: number) => {
-  const j = txnToJson(envelopeOf(t, range, time));
+const roundTrip = (t: Transaction, range = "0-0", opts?: { seq?: number; time?: number }) => {
+  const j = txnToJson(envelopeOf(t, range, opts));
   return { j, env: txnFromJson(j) };
 };
 
@@ -25,7 +25,7 @@ test("round-trips a text-insert splice and re-encodes to identical bytes", () =>
   assert.equal(env.agent, "julian");
   assert.equal(env.range, "0-5");
   // canonical fixpoint: re-encoding the decoded envelope yields identical bytes
-  assert.equal(txnToJson({ agent: env.agent, range: env.range, meta: env.meta, ops: env.ops }), j);
+  assert.equal(txnToJson({ agent: env.agent, range: env.range, seq: env.seq, meta: env.meta, ops: env.ops }), j);
 });
 
 test("semantic equivalence: applying a round-tripped txn is byte-identical to the original", () => {
@@ -42,7 +42,7 @@ test("a splice inserting a comment-thread ISLAND round-trips its body-slot Doc",
   const t = tx(meta, spliceAt(d, 5, 0, [thread]));
   const { env } = roundTrip(t, "10-13");
   // the decoded op carries a real island run whose body slot is a real Doc again
-  const op = env.ops[0] as { insert: { content: { kind: string; slots: Record<string, unknown> }[] } };
+  const op = env.ops[0] as unknown as { insert: { content: { kind: string; slots: Record<string, unknown> }[] } };
   const isl = op.insert.content[0]!;
   assert.equal(isl.kind, "island");
   const bodySlot = isl.slots["body"] as { store?: unknown };
@@ -70,7 +70,7 @@ test("round-trips an island setResolved op", () => {
 test("claimed wall-time rides meta and survives the round-trip", () => {
   const d = base();
   const t = tx(meta, spliceAt(d, 6, 0, [text(pid("julian", 0), "!")]));
-  const { env } = roundTrip(t, "0-0", 1_753_300_000_000);
+  const { env } = roundTrip(t, "0-0", { time: 1_753_300_000_000 });
   assert.equal(env.meta.time, 1_753_300_000_000);
 });
 
@@ -80,9 +80,10 @@ test("rangeToken formats single vs range", () => {
 });
 
 test("txnFromJson is strict on the envelope (no silent fallback)", () => {
-  assert.throws(() => txnFromJson('{"tv":1,"agent":"x","range":"0","meta":{},"ops":[]}'), /unsupported txn format tv 1/);
-  assert.throws(() => txnFromJson('{"tv":0,"range":"0","meta":{},"ops":[]}'), /missing string `agent`/);
-  assert.throws(() => txnFromJson('{"tv":0,"agent":"x","meta":{},"ops":[]}'), /missing string `range`/);
-  assert.throws(() => txnFromJson('{"tv":0,"agent":"x","range":"0","ops":[]}'), /missing object `meta`/);
-  assert.throws(() => txnFromJson('{"tv":0,"agent":"x","range":"0","meta":{}}'), /`ops` must be an array/);
+  assert.throws(() => txnFromJson('{"tv":1,"agent":"x","range":"0","seq":0,"meta":{},"ops":[]}'), /unsupported txn format tv 1/);
+  assert.throws(() => txnFromJson('{"tv":0,"range":"0","seq":0,"meta":{},"ops":[]}'), /missing string `agent`/);
+  assert.throws(() => txnFromJson('{"tv":0,"agent":"x","seq":0,"meta":{},"ops":[]}'), /missing string `range`/);
+  assert.throws(() => txnFromJson('{"tv":0,"agent":"x","range":"0","meta":{},"ops":[]}'), /missing number `seq`/);
+  assert.throws(() => txnFromJson('{"tv":0,"agent":"x","range":"0","seq":0,"ops":[]}'), /missing object `meta`/);
+  assert.throws(() => txnFromJson('{"tv":0,"agent":"x","range":"0","seq":0,"meta":{}}'), /`ops` must be an array/);
 });

@@ -7,7 +7,7 @@
   "scripts": {
     "test": "npm run test:layout && npm run test:model",
     "test:layout": "node --test test/layout.test.ts",
-    "test:model": "node --import tsx --test test/txn-io.test.ts"
+    "test:model": "node --import tsx --test test/txn-io.test.ts test/collab.test.ts"
   },
   "dependencies": {
     "@zettel/model": "workspace:*",

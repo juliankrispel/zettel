@@ -28,6 +28,12 @@ export interface TxnEnvelope {
   readonly tv: typeof FORMAT_TV;
   readonly agent: AgentId; // the batch owner (matches the butler filename's <agent>)
   readonly range: string; // the counter-range this batch consumed (matches <counter-range>)
+  // A Lamport-style logical clock stamped by the writer: strictly greater than every seq the
+  // writer had integrated when it produced this batch. Sorting integration by (seq, agent,
+  // from-counter) is a deterministic total order that RESPECTS causality (a reply always
+  // outranks the comment that created its thread) — the delivery-order reconciliation the
+  // §3 convergence property needs. NOT a wall clock (see meta.time).
+  readonly seq: number;
   readonly meta: TxnMeta;
   readonly ops: readonly Op[];
 }
@@ -72,12 +78,13 @@ const plainToOp = (o: unknown): Op => {
 
 // ---- public API -------------------------------------------------------------
 
-// Build the envelope input from a Transaction + the counter range it consumed, optionally
-// stamping a claimed wall-time (epoch ms) into meta.
-export const envelopeOf = (txn: Transaction, range: string, time?: number): Omit<TxnEnvelope, "tv"> => ({
+// Build the envelope input from a Transaction + the counter range it consumed + the writer's
+// Lamport seq, optionally stamping a claimed wall-time (epoch ms) into meta.
+export const envelopeOf = (txn: Transaction, range: string, opts?: { seq?: number; time?: number }): Omit<TxnEnvelope, "tv"> => ({
   agent: txn.meta.agent,
   range,
-  meta: time === undefined ? txn.meta : { ...txn.meta, time },
+  seq: opts?.seq ?? 0,
+  meta: opts?.time === undefined ? txn.meta : { ...txn.meta, time: opts.time },
   ops: txn.ops,
 });
 
@@ -88,7 +95,7 @@ export const txnOf = (env: TxnEnvelope): Transaction => ({ ops: env.ops, meta: e
 export const rangeToken = (from: number, to: number): string => (from === to ? `${from}` : `${from}-${to}`);
 
 export const txnToJson = (env: Omit<TxnEnvelope, "tv">): string =>
-  canonicalJson({ tv: FORMAT_TV, agent: env.agent, range: env.range, meta: env.meta, ops: env.ops.map(opToPlain) });
+  canonicalJson({ tv: FORMAT_TV, agent: env.agent, range: env.range, seq: env.seq, meta: env.meta, ops: env.ops.map(opToPlain) });
 
 export const txnFromJson = (json: string): TxnEnvelope => {
   const o = JSON.parse(json) as Record<string, unknown>;
@@ -96,12 +103,14 @@ export const txnFromJson = (json: string): TxnEnvelope => {
     throw new Error(`txn-io: unsupported txn format tv ${String(o["tv"])} (expected ${FORMAT_TV}, provisional)`);
   if (typeof o["agent"] !== "string") throw new Error("txn-io: envelope missing string `agent`");
   if (typeof o["range"] !== "string") throw new Error("txn-io: envelope missing string `range`");
+  if (typeof o["seq"] !== "number") throw new Error("txn-io: envelope missing number `seq`");
   if (o["meta"] === null || typeof o["meta"] !== "object") throw new Error("txn-io: envelope missing object `meta`");
   if (!Array.isArray(o["ops"])) throw new Error("txn-io: envelope `ops` must be an array");
   return {
     tv: FORMAT_TV,
     agent: o["agent"],
     range: o["range"],
+    seq: o["seq"],
     meta: o["meta"] as TxnMeta,
     ops: (o["ops"] as readonly unknown[]).map(plainToOp),
   };
