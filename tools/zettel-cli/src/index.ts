@@ -11,6 +11,7 @@ import { registerCommentIsland } from "@zettel/island-comment";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { loadDoc, type TxnFile } from "../../collab-proto/src/doc-dir.ts";
 import { readThreads } from "../../collab-proto/src/comments.ts";
+import { readAgent } from "./args.ts";
 
 // The advisor's headless CLI (model + projection only — no DOM, no editor). Consumer-zero
 // for the collaboration core: it reads a doc DIRECTORY from disk, projects it, and appends
@@ -18,7 +19,6 @@ import { readThreads } from "../../collab-proto/src/comments.ts";
 // the advisor's turns reach Julian's browser live.
 
 registerCommentIsland();
-const AGENT = "advisor/cli";
 
 // ---- doc directory on disk -------------------------------------------------
 
@@ -46,9 +46,9 @@ const writeTxn = (dir: string, file: TxnFile): void => {
   writeFileSync(target, file.json);
 };
 
-const clientFor = (dir: string): Client => {
+const clientFor = (dir: string, agent: string): Client => {
   const { baseJson, txns } = readDir(dir);
-  return new Client(AGENT, baseJson, txns);
+  return new Client(agent, baseJson, txns);
 };
 
 // ---- projection → text -----------------------------------------------------
@@ -138,14 +138,14 @@ const blockRange = (doc: Doc, markerId: PositionId): { from: number; to: number 
 // ---- verbs -----------------------------------------------------------------
 
 const cmdRead = (dir: string, flags: Set<string>): void => {
-  const c = clientFor(dir);
+  const c = clientFor(dir, AGENT);
   if (flags.has("--authors")) console.log(authorsText(c.doc));
   else console.log(readingText(project(c.doc)));
   if (flags.has("--comments")) { console.log("\n--- comments ---"); console.log(commentsText(c.doc)); }
 };
 
 const cmdComment = (dir: string, handle: string, textArg: string): void => {
-  const c = clientFor(dir);
+  const c = clientFor(dir, AGENT);
   const range = blockRange(c.doc, parsePositionId(handle));
   if (range.to <= range.from) throw new Error("zettel: cannot comment an empty block");
   const { file, handle: thread } = c.comment(range.from, range.to, Date.now());
@@ -155,13 +155,13 @@ const cmdComment = (dir: string, handle: string, textArg: string): void => {
 };
 
 const cmdReply = (dir: string, thread: string, textArg: string): void => {
-  const c = clientFor(dir);
+  const c = clientFor(dir, AGENT);
   writeTxn(dir, c.reply(thread, textArg, Date.now()));
   console.log(`replied to ${thread}`);
 };
 
 const cmdResolve = (dir: string, thread: string): void => {
-  const c = clientFor(dir);
+  const c = clientFor(dir, AGENT);
   writeTxn(dir, c.resolve(thread, Date.now()));
   console.log(`resolved ${thread}`);
 };
@@ -190,7 +190,8 @@ const cmdStat = (dir: string): void => {
 
 // ---- main ------------------------------------------------------------------
 
-const [, , verb, dir, ...rest] = process.argv;
+const { agent: AGENT, rest: argv } = readAgent(process.argv.slice(2));
+const [verb, dir, ...rest] = argv;
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 const args = rest.filter((a) => !a.startsWith("--"));
 
@@ -200,7 +201,8 @@ const usage = () => {
   zettel comment <dir> <block-handle> <text>
   zettel reply   <dir> <thread-handle> <text>
   zettel resolve <dir> <thread-handle>
-  zettel stat    <dir>`);
+  zettel stat    <dir>
+  (any verb: --agent <id>  — sets the acting agent; default advisor/cli)`);
   process.exit(1);
 };
 
