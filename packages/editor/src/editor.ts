@@ -135,7 +135,19 @@ const walkBlocks = (doc: Doc): BlockSpan[] => {
 // counter 1 under `agent` and would collide with the loaded doc's existing
 // counters. The default (omit `opts.agent` on reload -> fresh id) is always
 // safe; only explicit reuse of the loaded doc's agent is the footgun.
-export const createEditor = (opts?: { agent?: string; doc?: Doc; registerBuiltinIslands?: boolean }): Editor => {
+export const createEditor = (opts?: {
+  agent?: string;
+  doc?: Doc;
+  registerBuiltinIslands?: boolean;
+  // Pass-through to core view-dom `mount`'s own `decorations` option (see mount.ts) --
+  // NOT a new view-dom surface, just re-exposing the existing one at this layer. Runs
+  // ALONGSIDE `decorate()`'s per-blockType tokenizer decorations (below): both are
+  // consulted on every project() call and their `Decoration`s are concatenated, so a
+  // consumer can drive arbitrary-offset decorations (e.g. comment-thread highlights keyed
+  // off live mark state, which isn't expressible as a per-blockType plain-text tokenizer)
+  // without losing `decorate()`'s existing paint-decoration mechanics.
+  decorations?: (doc: Doc) => readonly Decoration[];
+}): Editor => {
   // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic, no
   // auto-registration -- see mount.ts), createEditor registers the built-in island types
   // (table + figure) by default, BEFORE the first project/mount below, so a consumer using
@@ -202,7 +214,18 @@ export const createEditor = (opts?: { agent?: string; doc?: Doc; registerBuiltin
   const editor: Editor = {
     get agent() { return agent; },
     get doc() { return handle ? handle.getDoc() : seed; },
-    mount(el) { handle = mount(el, seed, { agent, decorations: decorationsProvider }); rootEl = el; return editor; },
+    mount(el) {
+      // Concatenate the tokenizer-driven decorations with the caller's pass-through (if
+      // any) -- `buildClassAt` (projection/segment.ts) merges overlapping classNames per
+      // offset additively, so this is safe even where both providers cover the same range.
+      const consumerDecorations = opts?.decorations;
+      const decorations: (doc: Doc) => readonly Decoration[] = consumerDecorations
+        ? (d) => [...decorationsProvider(d), ...consumerDecorations(d)]
+        : decorationsProvider;
+      handle = mount(el, seed, { agent, decorations });
+      rootEl = el;
+      return editor;
+    },
     type(text) { need().insertText(text); },
     bold() { need().toggleMark("bold"); },
     italic() { need().toggleMark("italic"); },
