@@ -10,13 +10,15 @@
     "@zettel/projection": "workspace:*",
     "@zettel/view-dom": "workspace:*",
     "@zettel/island-table": "workspace:*",
-    "@zettel/island-figure": "workspace:*"
+    "@zettel/island-figure": "workspace:*",
+    "@zettel/island-comment": "workspace:*"
   },
   "devDependencies": {
     "@zettel/model": "workspace:*",
     "@zettel/projection": "workspace:*",
     "@zettel/view-dom": "workspace:*",
     "@zettel/island-table": "workspace:*",
-    "@zettel/island-figure": "workspace:*"
+    "@zettel/island-figure": "workspace:*",
+    "@zettel/island-comment": "workspace:*"
   }
 }
