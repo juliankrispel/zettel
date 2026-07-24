@@ -53,10 +53,19 @@ test("a recorded conversation: comment → reply → reply, attributed to the ri
 
   for (const c of [julian, advisor]) {
     const thread = c.threads()[0]!;
-    assert.deepEqual(thread.replies, [
-      { author: "advisor/cli", text: "good point" },
-      { author: "julian", text: "thanks" },
-    ]);
+    // Reply now also carries `handle` (the reply block's react target) and `reactions`
+    // (empty here — no reactions were filed); assert those separately from author/text.
+    assert.deepEqual(
+      thread.replies.map((r) => ({ author: r.author, text: r.text })),
+      [
+        { author: "advisor/cli", text: "good point" },
+        { author: "julian", text: "thanks" },
+      ],
+    );
+    for (const r of thread.replies) {
+      assert.equal(typeof r.handle, "string");
+      assert.deepEqual(r.reactions, []);
+    }
   }
 });
 

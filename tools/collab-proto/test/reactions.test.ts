@@ -1,6 +1,50 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import type { Doc } from "@zettel/model";
 import { readAgent } from "../../zettel-cli/src/args.ts";
+import { Client } from "../src/client-core.ts";
+import { readThreads } from "../src/comments.ts";
+import { registerCommentIsland } from "@zettel/island-comment";
+import { importMarkdown } from "../../md-import/src/import.ts";
+
+registerCommentIsland();
+
+const seededDir = () => {
+  const base = importMarkdown("Hello world paragraph here.\n", "import/md");
+  return new Client("julian", base, []);
+};
+
+// Derive a real in-block range from the doc rather than hardcoding offsets: the seed's
+// first run is always the paragraph marker (position 0), so the block's text starts at
+// position 1 — take its first 5 characters ("Hello").
+const firstWordRange = (doc: Doc, len: number): { from: number; to: number } => {
+  for (const r of doc.store.runs()) {
+    if (r.kind === "marker") return { from: 1, to: 1 + len };
+  }
+  throw new Error("test: no block marker found in seeded doc");
+};
+
+test("Client.react on the opening comment surfaces a chip via readThreads", () => {
+  const c = seededDir();
+  // comment the first block, then react to the opening comment (target = thread handle)
+  const range = firstWordRange(c.doc, 5); // "Hello"
+  const { handle } = c.comment(range.from, range.to, 1000);
+  c.react(handle, handle, "👍", true, 1001);
+  const t = readThreads(c.doc).find((x) => x.handle === handle)!;
+  assert.equal(t.reactions.length, 1);
+  assert.equal(t.reactions[0]!.emoji, "👍");
+  assert.equal(t.reactions[0]!.count, 1);
+});
+
+test("react --off toggles the chip away", () => {
+  const c = seededDir();
+  const range = firstWordRange(c.doc, 5);
+  const { handle } = c.comment(range.from, range.to, 1000);
+  c.react(handle, handle, "👍", true, 1001);
+  c.react(handle, handle, "👍", false, 1002);
+  const t = readThreads(c.doc).find((x) => x.handle === handle)!;
+  assert.equal(t.reactions.length, 0);
+});
 
 test("readAgent: --agent <id> is extracted, positionals preserved", () => {
   const { agent, rest } = readAgent(["react", "dir", "--agent", "julian", "th", "bl", "👍"]);

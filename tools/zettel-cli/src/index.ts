@@ -8,6 +8,7 @@ import {
 } from "@zettel/model";
 import { project, type ProjTree, type BlockNode } from "@zettel/projection";
 import { registerCommentIsland } from "@zettel/island-comment";
+import type { ReactionSummary } from "@zettel/island-comment";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { loadDoc, type TxnFile } from "../../collab-proto/src/doc-dir.ts";
 import { readThreads } from "../../collab-proto/src/comments.ts";
@@ -99,13 +100,14 @@ const authorsText = (doc: Doc): string => {
   return reading.map((l, i) => `${lines[i] ?? "[?]"} ${l}`).join("\n");
 };
 
+const chip = (rs: readonly ReactionSummary[]): string => rs.length ? "  " + rs.map((r) => `${r.emoji}${r.count}`).join(" ") : "";
 const commentsText = (doc: Doc): string => {
   const threads = readThreads(doc);
   if (threads.length === 0) return "(no comments)";
   return threads
     .map((t) => {
-      const head = `● ${t.resolved ? "[resolved] " : ""}“${t.anchorText || "(deleted)"}”  ${t.handle}`;
-      const replies = t.replies.map((r) => `    ${r.author}: ${r.text}`).join("\n");
+      const head = `● ${t.resolved ? "[resolved] " : ""}“${t.anchorText || "(deleted)"}”  ${t.handle}${chip(t.reactions)}`;
+      const replies = t.replies.map((r) => `    ${r.author}: ${r.text}${chip(r.reactions)}   [${r.handle}]`).join("\n");
       return replies ? `${head}\n${replies}` : head;
     })
     .join("\n\n");
@@ -166,6 +168,12 @@ const cmdResolve = (dir: string, thread: string): void => {
   console.log(`resolved ${thread}`);
 };
 
+const cmdReact = (dir: string, thread: string, target: string, emoji: string, off: boolean): void => {
+  const c = clientFor(dir, AGENT);
+  writeTxn(dir, c.react(thread, target, emoji, !off, Date.now()));
+  console.log(`${off ? "unreacted" : "reacted"} ${emoji} on ${target}`);
+};
+
 // Growth instrumentation — stable, parseable JSON (one object per run → a longitudinal
 // dataset). Fragmentation = runs per 1000 atoms (full space, tombstones incl.).
 const cmdStat = (dir: string): void => {
@@ -201,6 +209,7 @@ const usage = () => {
   zettel comment <dir> <block-handle> <text>
   zettel reply   <dir> <thread-handle> <text>
   zettel resolve <dir> <thread-handle>
+  zettel react   <dir> <thread> <block> <emoji> [--off]   (block == thread reacts to the opening comment)
   zettel stat    <dir>
   (any verb: --agent <id>  — sets the acting agent; default advisor/cli)`);
   process.exit(1);
@@ -212,6 +221,7 @@ try {
   else if (verb === "comment") { if (!args[0] || args[1] === undefined) usage(); else cmdComment(dir, args[0], args.slice(1).join(" ")); }
   else if (verb === "reply") { if (!args[0] || args[1] === undefined) usage(); else cmdReply(dir, args[0], args.slice(1).join(" ")); }
   else if (verb === "resolve") { if (!args[0]) usage(); else cmdResolve(dir, args[0]); }
+  else if (verb === "react") { if (!args[0] || !args[1] || !args[2]) usage(); else cmdReact(dir, args[0], args[1], args[2], flags.has("--off")); }
   else if (verb === "stat") cmdStat(dir);
   else usage();
 } catch (err) {

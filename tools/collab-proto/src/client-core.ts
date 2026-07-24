@@ -5,7 +5,7 @@ import {
 } from "@zettel/model";
 import { loadDoc, docDigest, highestCounter, type TxnFile } from "./doc-dir.ts";
 import { txnToJson, txnFromJson, envelopeOf, rangeToken } from "./txn-io.ts";
-import { buildComment, buildReply, buildResolve, readThreads, type Thread } from "./comments.ts";
+import { buildComment, buildReply, buildResolve, buildReact, readThreads, type Thread } from "./comments.ts";
 
 // The headless collaborative client — the prototype's answer to the fallback ladder.
 // ADR 017 (the mount transaction seam) DID give the editor's mount a real transaction I/O
@@ -193,5 +193,9 @@ export class Client {
 
   resolve(handle: string, time?: number): TxnFile {
     return this.commit((doc, alloc) => ({ txn: buildResolve(doc, this.agent, alloc, handle), extra: null }), time).file;
+  }
+
+  react(thread: string, target: string, emoji: string, value: boolean, time?: number): TxnFile {
+    return this.commit((doc, alloc) => ({ txn: buildReact(doc, this.agent, alloc, thread, target, emoji, value), extra: null }), time).file;
   }
 }

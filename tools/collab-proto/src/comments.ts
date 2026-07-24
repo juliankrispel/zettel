@@ -3,7 +3,8 @@ import {
   anchorAt, resolveAnchor, materialize,
   type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp,
 } from "@zettel/model";
-import { commentThreadIsland, setResolved } from "@zettel/island-comment";
+import { commentThreadIsland, setResolved, react, summarizeReactions } from "@zettel/island-comment";
+import type { CommentProps, ReactionSummary } from "@zettel/island-comment";
 
 // Shared comment mechanics for the prototype — used by the browser client, the CLI, and
 // the proof gates. Entry 001 of the design: a comment's ANCHOR is a mark over the commented
@@ -63,13 +64,26 @@ export const buildReply = (doc: Doc, agent: AgentId, alloc: Allocator, handle: s
 export const buildResolve = (_doc: Doc, agent: AgentId, alloc: Allocator, handle: string): Transaction =>
   tx(meta("resolve", agent), setResolved(parsePositionId(handle), alloc.alloc(1)[0]!, true));
 
+// React to a target (the thread's opening comment, target = thread id; or a reply block, target =
+// that block's marker id). One island op on the thread. `value=false` retracts (toggle off).
+export const buildReact = (
+  _doc: Doc, agent: AgentId, alloc: Allocator, thread: string, target: string, emoji: string, value: boolean,
+): Transaction =>
+  tx(meta("react", agent), react(parsePositionId(thread), alloc.alloc(1)[0]!, parsePositionId(target), emoji, value));
+
 // ---- reading ---------------------------------------------------------------
 
-export interface Reply { readonly author: AgentId; readonly text: string }
+export interface Reply {
+  readonly author: AgentId;
+  readonly handle: string;                        // the reply block marker's serialized id (react target)
+  readonly text: string;
+  readonly reactions: readonly ReactionSummary[];
+}
 export interface Thread {
   readonly handle: string;
   readonly resolved: boolean;
   readonly replies: readonly Reply[];
+  readonly reactions: readonly ReactionSummary[]; // reactions on the opening comment (target = thread id)
   readonly anchor: { readonly from: number; readonly to: number } | null; // resolved doc offsets (collapse point if the text was deleted)
   readonly anchorText: string; // the commented prose (best-effort; "" if since deleted)
 }
@@ -94,7 +108,15 @@ export const readThreads = (doc: Doc): Thread[] => {
       anchor = { from, to };
       anchorText = full.slice(from, to);
     }
-    out.push({ handle, resolved: (r.props as { resolved?: boolean }).resolved === true, replies: readReplies(r.slots["body"]), anchor, anchorText });
+    const props = r.props as CommentProps;
+    out.push({
+      handle,
+      resolved: props.resolved === true,
+      replies: readReplies(r.slots["body"], props),
+      reactions: summarizeReactions(props, r.id),   // target = thread island id
+      anchor,
+      anchorText,
+    });
   }
   return out;
 };
@@ -106,16 +128,25 @@ const bodyDocOf = (doc: Doc, threadId: PositionId): Doc => {
   return emptyBody();
 };
 
-const readReplies = (body: Doc | undefined): Reply[] => {
+const readReplies = (body: Doc | undefined, props: CommentProps): Reply[] => {
   if (!body) return [];
   const replies: Reply[] = [];
-  let current: { author: AgentId; text: string } | null = null;
+  let current: { author: AgentId; markerId: PositionId; text: string } | null = null;
+  const flush = () => {
+    if (!current) return;
+    replies.push({
+      author: current.author,
+      handle: serializePositionId(current.markerId),
+      text: current.text,
+      reactions: summarizeReactions(props, current.markerId),
+    });
+  };
   for (const r of body.store.runs()) {
     if (r.deleted) continue;
-    if (r.kind === "marker") { if (current) replies.push(current); current = { author: r.id.agent, text: "" }; continue; }
+    if (r.kind === "marker") { flush(); current = { author: r.id.agent, markerId: r.id, text: "" }; continue; }
     if (r.kind === "text" && current) current.text += r.text;
   }
-  if (current) replies.push(current);
+  flush();
   return replies;
 };
 

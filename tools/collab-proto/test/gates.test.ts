@@ -127,8 +127,17 @@ test("GATE first-conversation: julian comments, advisor replies, julian replies 
   const reader = new Client("reader", base);
   reader.integrate(await pull());
   const thread = reader.threads()[0]!;
-  assert.deepEqual(thread.replies, [
-    { author: "advisor/cli", text: "The record proves who said it." },
-    { author: "julian", text: "And survives every edit around it." },
-  ]);
+  // Reply now also carries `handle` (the reply block's react target) and `reactions`
+  // (empty here — no reactions were filed); assert those separately from author/text.
+  assert.deepEqual(
+    thread.replies.map((r) => ({ author: r.author, text: r.text })),
+    [
+      { author: "advisor/cli", text: "The record proves who said it." },
+      { author: "julian", text: "And survives every edit around it." },
+    ],
+  );
+  for (const r of thread.replies) {
+    assert.equal(typeof r.handle, "string");
+    assert.deepEqual(r.reactions, []);
+  }
 });
