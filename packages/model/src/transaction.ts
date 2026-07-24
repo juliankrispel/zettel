@@ -1,8 +1,10 @@
-import type { AgentId, PositionId, Allocator } from "./ids.js";
+import { pidEquals, type AgentId, type PositionId, type Allocator } from "./ids.js";
 import type { Doc } from "./doc.js";
-import type { Run } from "./runs.js";
+import type { IslandRun, Run } from "./runs.js";
 import { applyOp, type Op, type Splice } from "./ops.js";
 import { diffMarks, fallbackAlloc } from "./mark-invert.js";
+import { docAtPath, type Path } from "./islands.js";
+import { getIslandModel } from "./island-registry.js";
 
 export interface TxMeta { readonly origin: string; readonly agent: AgentId; readonly undoGroup?: string }
 export interface Transaction { readonly ops: readonly Op[]; readonly meta: TxMeta }
@@ -15,10 +17,25 @@ export const tx = (meta: TxMeta, ...ops: Op[]): Transaction => ({ ops, meta });
 
 export const apply = (doc: Doc, t: Transaction): Doc => t.ops.reduce(applyOp, doc);
 
-// Splice and mark ops are invertible — INCLUDING path-scoped ones (a cell edit),
-// whose inverse carries the same path (see invert). `island` (structural) ops are
-// still non-invertible (a barrier) — structural table undo is a separate slice.
-export const opInvertible = (op: Op): boolean => op.op === "splice" || op.op === "mark";
+// Splice and mark ops are invertible — INCLUDING path-scoped ones (a cell edit), whose
+// inverse carries the same path (see invert). `island` (structural) ops are ALSO
+// invertible now (ADR 016) — but only PER-OP, contingent on the target island's own
+// model facet supplying `invertChange` (and the island itself still existing). That
+// per-op decision needs the doc state `invert`'s reverse loop already walks (which
+// island, which type), so it can't be answered from the op's shape alone; this
+// predicate's job here is just to stop the WHOLE-KIND rejection islands used to get —
+// every op of a kind `invert` knows how to attempt now passes, and `invert` itself
+// resolves each island op's actual invertibility (falling back to a graceful barrier
+// when the facet or the island is missing).
+export const opInvertible = (op: Op): boolean => op.op === "splice" || op.op === "mark" || op.op === "island";
+
+// Resolve the IslandRun `islandId` names, walking `path` first (mirrors how `applyOp`
+// reaches a path-scoped island op in ops.ts) — read-only, used by `invert` to fetch the
+// PRE-op island state each island op's inverse is computed against.
+const findIslandRun = (doc: Doc, path: Path | undefined, islandId: PositionId): IslandRun | undefined => {
+  const d = path && path.length ? docAtPath(doc, path) : doc;
+  return [...d.store.runs()].find((r): r is IslandRun => r.kind === "island" && pidEquals(r.id, islandId));
+};
 
 // Invert a single splice. The inverse of an INSERT is a delete of the inserted ids;
 // the inverse of a DELETE is a REVIVE of the deleted ids — NOT a re-insertion of
@@ -71,23 +88,47 @@ const invertSplice = (s: Splice, alloc: Allocator): Splice => {
 // invert-domain-equivalence.test.ts can build both inverses from identical inputs.
 export const invertWith = (t: Transaction, before: Doc, alloc: Allocator | undefined, mode: "full" | "restricted"): Inverted => {
   if (!t.ops.every(opInvertible)) return { barrier: true };
-  const after = t.ops.reduce(applyOp, before);
+  // `states[i]` = the doc immediately BEFORE `t.ops[i]` was applied (states[0] = before,
+  // states[t.ops.length] = after) — the forward walk `applyOp` itself would have taken.
+  // Needed (beyond just `after`) so each island op's inverse can be computed against its
+  // OWN pre-op island state, mirroring how `applyOp` resolves it in ops.ts, rather than
+  // against `before`'s or `after`'s (wrong for a transaction touching an island more than
+  // once, or interleaving island ops with other kinds).
+  const states: Doc[] = [before];
+  for (const op of t.ops) states.push(applyOp(states[states.length - 1]!, op));
+  const after = states[states.length - 1]!;
   // One allocator for BOTH splice livenessIds and mark counter-op ids.
   // fallbackAlloc's dominance (2M seed) only holds if t's own mark-op ids share
   // t.meta.agent — true for local undo, but the real entry point (history.ts undo/redo)
   // threads a shared session allocator instead of hitting this fallback.
   const a = alloc ?? fallbackAlloc(t.meta.agent);
 
-  // 1. Invert splices, reverse op order (marks contribute nothing here).
+  // 1. Invert splices AND island ops, reverse op order (marks contribute nothing here —
+  // they're base-diffed against `before`/`D` in step 3 below).
   const spliceInvs: Op[] = [];
   for (let i = t.ops.length - 1; i >= 0; i--) {
     const op = t.ops[i]!;
-    if (op.op !== "splice") continue;
-    const path = op.path && op.path.length ? op.path : undefined;
-    const invS = invertSplice(op as Splice, a);
-    spliceInvs.push(path ? { ...invS, path } : invS);
+    if (op.op === "splice") {
+      const path = op.path && op.path.length ? op.path : undefined;
+      const invS = invertSplice(op as Splice, a);
+      spliceInvs.push(path ? { ...invS, path } : invS);
+      continue;
+    }
+    if (op.op === "island") {
+      // island op: invertible iff its model facet can invert the change against the
+      // PRE-op island state (states[i]) — no per-island-type branch, dispatch is purely
+      // getIslandModel(type).invertChange.
+      const path = op.path && op.path.length ? op.path : undefined;
+      const islandBefore = findIslandRun(states[i]!, path, op.islandId);
+      const facet = islandBefore && getIslandModel(islandBefore.islandType);
+      const invChange = facet?.invertChange?.(islandBefore!, op.change, a) ?? null;
+      if (invChange === null) return { barrier: true }; // unregistered / non-invertible / gone -> graceful barrier
+      spliceInvs.push({ op: "island", islandId: op.islandId, ...(path ? { path } : {}), change: invChange });
+      continue;
+    }
+    // mark: handled by diffMarks below, not here.
   }
-  // 2. D = after with splice inverses applied → live-atom set equals `before`'s.
+  // 2. D = after with splice/island inverses applied → live-atom set + island state equal `before`'s.
   const D = spliceInvs.reduce(applyOp, after);
   // 3. Base-diff marks (full-walk in Task 1; domain-restricted in Task 3).
   const markInvs = diffMarks(before, D, t.ops, a, mode);

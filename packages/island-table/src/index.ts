@@ -12,7 +12,7 @@
 // (like island-registry.ts) so the DOM-typed view facet still type-checks when this module
 // is pulled into a DOM-less upstream program (model/projection/fuzz) via `@zettel/test-islands`.
 import { pidEquals, pidCompare, defineIslandModel, arrayStore } from "@zettel/model";
-import type { PositionId, SlotId, Doc, IslandRun, Path, IslandChange } from "@zettel/model";
+import type { PositionId, SlotId, Doc, IslandRun, Path, IslandChange, Allocator } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
 import { defineIslandView } from "@zettel/view-dom/island-registry";
@@ -212,6 +212,35 @@ export const liveColIds = (island: IslandRun): PositionId[] => { const p = islan
 export const isRowDead = (island: IslandRun, id: PositionId): boolean => { const p = island.props as unknown as TableProps; return isDead(id, p.rowLiveness, p.deletedRows); };
 export const isColDead = (island: IslandRun, id: PositionId): boolean => { const p = island.props as unknown as TableProps; return isDead(id, p.colLiveness, p.deletedCols); };
 export const isMergeDead = (island: IslandRun, id: PositionId): boolean => { const p = island.props as unknown as TableProps; return isDead(id, p.mergeLiveness, p.deletedMerges); };
+
+// The invert facet (ADR 016 / island-registry.ts's `IslandModelFacet.invertChange`),
+// registered below. BASE-DIFF style, like the core splice/mark inverses: it restores
+// `island`'s (the PRE-op state) own value rather than telescoping a fixed "undo the
+// action" rule, so undoing a REDUNDANT write (e.g. removing an already-dead row) is a
+// no-visible-change restore, not a fresh delete-of-the-already-dead.
+//
+// - `addRow`/`addColumn`/`mergeCells` are pure ADDITIONS to a grow-only set (ids/merges
+//   are never retracted, per the prop-taxonomy rule) — undo can't un-add, so it HIDES
+//   the added id instead, via a liveness-register write (`deleted: true`).
+// - `setRowLiveness`/`setColLiveness`/`setMergeLiveness` (remove/revive) are register
+//   writes — undo restores the id's EFFECTIVE liveness verdict `island` (the pre-op
+//   state) already carries, read through `isRowDead`/`isColDead`/`isMergeDead` — the
+//   same reader every other facet uses, so "before" here means exactly what those
+//   readers mean everywhere else (register entry, falling back to the legacy list).
+// Every write's inverse carries a FRESH `livenessId` from `alloc` — never the original
+// op's id — so it dominates by `pidCompare` (a same-agent undo strictly outranks the op
+// it reverses, ADR 012; `alloc` is seeded past the acting agent's high-water by the
+// caller, e.g. History). All six `TableChange` kinds are handled: this never returns
+// null (the table facet has no non-invertible change).
+export const invertTableChange = (island: IslandRun, c: TableChange, alloc: Allocator): TableChange => {
+  const freshId = (): PositionId => alloc.alloc(1)[0]!;
+  if (c.kind === "addRow") return { kind: "setRowLiveness", id: c.id, deleted: true, livenessId: freshId() };
+  if (c.kind === "addColumn") return { kind: "setColLiveness", id: c.id, deleted: true, livenessId: freshId() };
+  if (c.kind === "mergeCells") return { kind: "setMergeLiveness", id: c.id, deleted: true, livenessId: freshId() };
+  if (c.kind === "setRowLiveness") return { kind: "setRowLiveness", id: c.id, deleted: isRowDead(island, c.id), livenessId: freshId() };
+  if (c.kind === "setColLiveness") return { kind: "setColLiveness", id: c.id, deleted: isColDead(island, c.id), livenessId: freshId() };
+  return { kind: "setMergeLiveness", id: c.id, deleted: isMergeDead(island, c.id), livenessId: freshId() }; // setMergeLiveness — TableChange's kinds are exhausted above
+};
 
 export const cellAt = (island: IslandRun, rowId: PositionId, colId: PositionId): Doc =>
   island.slots[cellKey(rowId, colId)] ?? emptyCellDoc();
@@ -453,6 +482,7 @@ export const registerTableIsland = (): void => {
   defineIslandModel("table", {
     applyChange: (island, c) => applyTableChange(island as IslandRun, c as TableChange),
     fieldTouches: { addRow: ["rowIds"], addColumn: ["colIds"], mergeCells: ["merges"], setRowLiveness: ["rowLiveness"], setColLiveness: ["colLiveness"], setMergeLiveness: ["mergeLiveness"] },
+    invertChange: (island, c, alloc) => invertTableChange(island as IslandRun, c as TableChange, alloc),
   });
   defineIslandProjection("table", {
     project: (island, projectSlot) => projectTable(island, projectSlot),

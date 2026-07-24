@@ -331,8 +331,11 @@ test("barrier uncrossable: undo of a barrier entry is a no-op, edit below surviv
   const base1 = d; d = apply(d, t1); h = commit(h, t1, base1);
   expect(materialize(d)).toBe("abc");
 
-  // An island op against a nonexistent island is a no-op on doc content but IS a barrier
-  // (island ops are never invertible — see opInvertible).
+  // An island op against a nonexistent island is a no-op on doc content but IS a barrier:
+  // island ops ARE invertible in general now (ADR 016, island-op-undo-barrier), contingent
+  // on the target island's registered facet — but here the island itself doesn't exist, so
+  // `invert` can't resolve a pre-op island state to invert against and falls back to a
+  // graceful barrier (see transaction.ts's `findIslandRun`/island branch in `invertWith`).
   const t2 = tx({ origin: "a", agent: "a" }, addRow(pid("island", 0), pid("row", 0), "start"));
   const base2 = d; d = apply(d, t2); h = commit(h, t2, base2);
   expect(materialize(d)).toBe("abc"); // island op was a no-op on this doc's content
