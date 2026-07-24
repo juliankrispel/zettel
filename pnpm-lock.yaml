@@ -92,7 +92,7 @@ importers:
         version: link:../view-dom
 
   packages/island-gloss:
-    dependencies:
+    devDependencies:
       '@zettel/model':
         specifier: workspace:*
         version: link:../model

@@ -1,6 +1,8 @@
+// @vitest-environment jsdom
 import { describe, test, expect } from "vitest";
 import { arrayStore, deserialize, serialize, getIslandModel, type Doc, type PositionId } from "@zettel/model";
 import { getIslandProjection } from "@zettel/projection";
+import { getIslandView } from "@zettel/view-dom/island-registry";
 import { glossIsland, registerGlossIsland } from "./index.ts";
 
 registerGlossIsland();
@@ -34,5 +36,43 @@ describe("gloss island — projection facet", () => {
     const facet = getIslandProjection("gloss")!;
     expect(facet.liveSlots(isl).map((s) => s.slotId)).toEqual(["body"]);
     expect(facet.corrections(isl)).toEqual([]);
+  });
+});
+
+describe("gloss island — view facet", () => {
+  const ctx = {
+    zid: (id: PositionId) => `${id.agent}:${id.counter}`,
+    renderBlock: () => document.createElement("span"),
+    newOffsetMap: () => ({}),
+  } as any;
+  test("render emits one data-z-island and one editable body host", () => {
+    const node = {
+      kind: "island",
+      id: pid("cc", 10),
+      islandType: "gloss",
+      props: { variant: "gloss" },
+      slots: { body: { children: [] } },
+    } as any;
+    const el = getIslandView("gloss")!.render(node, ctx);
+    expect(el.getAttribute("data-z-island")).toBe("cc:10");
+    const host = el.querySelector("[data-z-slot]")!;
+    expect(host.getAttribute("data-z-slot")).toBe("cc:10|body");
+    expect(host.getAttribute("contenteditable")).toBe("true");
+  });
+  test("enumerateHosts strict-parses its own 2-part key, rejects foreign keys", () => {
+    const node = {
+      kind: "island",
+      id: pid("cc", 10),
+      islandType: "gloss",
+      props: { variant: "gloss" },
+      slots: { body: { children: [] } },
+    } as any;
+    const el = getIslandView("gloss")!.render(node, ctx);
+    const foreign = document.createElement("td");
+    foreign.setAttribute("data-z-slot", "t:1|r:2|c:3");
+    el.appendChild(foreign);
+    const hosts = getIslandView("gloss")!.binding!.enumerateHosts(el, pid("cc", 10));
+    expect(hosts).toHaveLength(1);
+    expect(hosts[0].slotPath).toEqual([{ islandId: pid("cc", 10), slotId: "body" }]);
   });
 });
