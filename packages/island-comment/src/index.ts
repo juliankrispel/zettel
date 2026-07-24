@@ -13,7 +13,7 @@
 // DOM-typed view facet still type-checks when this module is pulled into a DOM-less upstream
 // program (model/projection/fuzz).
 import { arrayStore, defineIslandModel, pidCompare } from "@zettel/model";
-import type { PositionId, SlotId, Doc, IslandRun, Path, IslandChange } from "@zettel/model";
+import type { PositionId, SlotId, Doc, IslandRun, Path, IslandChange, Allocator } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
 import { defineIslandView } from "@zettel/view-dom/island-registry";
@@ -65,6 +65,25 @@ const change = (islandId: PositionId, c: CommentChange, path?: Path): IslandChan
 export const setResolved = (islandId: PositionId, id: PositionId, value: boolean, path?: Path): IslandChange =>
   change(islandId, { kind: "setResolved", id, value }, path); // touches resolved, resolvedBy
 
+// The invert facet (ADR 016 / island-registry.ts's `IslandModelFacet.invertChange`,
+// registered below) — the GENERALITY PROOF: a second, independent island type inverting
+// through the SAME `invert` dispatch table's `invertTableChange` uses (transaction.ts's
+// `getIslandModel(type).invertChange`, no per-island-type branch). BASE-DIFF style, like
+// table's: it restores `island`'s (the PRE-op state) own `resolved` value rather than
+// telescoping a fixed "undo the resolve" rule, so undoing a REDUNDANT setResolved (same
+// value as before) is a no-visible-change restore, not a spurious flip. `resolved`'s
+// absent-at-creation state (a fresh thread has no `resolved` key) restores to `false` —
+// the register's defined default (mirrors how `applyComment` reads an absent `resolvedBy`
+// as "no prior writer"; `?? false` here is that same default surfacing on restore). The
+// inverse carries a FRESH `id` from `alloc` — never the original op's id — so it
+// dominates by `pidCompare` (ADR 012, same-agent undo strictly outranks the op it
+// reverses).
+const invertCommentChange = (island: IslandRun, c: CommentChange, alloc: Allocator): CommentChange => {
+  const freshId = alloc.alloc(1)[0]!;
+  const before = (island.props as CommentProps).resolved ?? false;
+  return { kind: "setResolved", id: freshId, value: before };
+};
+
 // PROJECTION facet — a slots-only (non-grid) IslandNode projecting the single `body` slot
 // via the layer's own `project`/`projectPure` callback (never a projection internal).
 const projectComment = (island: IslandRun, projectSlot: (d: Doc) => ProjTree): IslandNode => ({
@@ -99,6 +118,7 @@ export const registerCommentIsland = (): void => {
   defineIslandModel("comment-thread", {
     applyChange: applyComment,
     fieldTouches: { setResolved: ["resolved", "resolvedBy"] },
+    invertChange: (island, c, alloc) => invertCommentChange(island, c as CommentChange, alloc),
   });
   defineIslandProjection("comment-thread", {
     project: (island, projectSlot) => projectComment(island, projectSlot),
