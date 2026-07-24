@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Zettel · seam acceptance demo</title>
+    <style>
+      :root { --paper: #fffdf7; --ink: #23201a; --hair: #e4ddca; --tint: #fdf0c0; --tint-active: #f6d55a; --muted: #8a8270; }
+      * { box-sizing: border-box; }
+      body { margin: 0; font: 15px/1.6 -apple-system, system-ui, sans-serif; color: var(--ink); background: #f3efe4; }
+      header { display: flex; gap: 1rem; align-items: center; padding: .6rem 1rem; background: var(--paper); border-bottom: 1px solid var(--hair); position: sticky; top: 0; z-index: 5; }
+      header b { font-weight: 600; }
+      #status { font-size: 12px; color: var(--muted); }
+      #status.live::before { content: "● "; color: #3aa35a; }
+      .wrap { display: grid; grid-template-columns: minmax(0,1fr) 320px; gap: 1.5rem; max-width: 1100px; margin: 1.5rem auto; padding: 0 1rem; align-items: start; }
+      #doc { background: var(--paper); border: 1px solid var(--hair); border-radius: 6px; padding: 2rem 2.4rem; min-height: 60vh; }
+      #doc [data-start] { outline: none; }
+      h1,h2,h3 { line-height: 1.25; }
+      .z-heading1 { font-size: 1.7rem; font-weight: 650; margin: .2rem 0 .8rem; }
+      .z-heading2 { font-size: 1.3rem; font-weight: 600; margin: 1.4rem 0 .5rem; }
+      .z-paragraph { margin: .5rem 0; }
+      .z-list-item { margin: .1rem 0 .1rem 1.2rem; list-style: disc; display: list-item; }
+      .z-code { font-family: ui-monospace, monospace; background: #f4f1e6; padding: .5rem .8rem; border-radius: 4px; white-space: pre-wrap; }
+      .comment { background: var(--tint); border-radius: 2px; cursor: pointer; }
+      .comment.active { background: var(--tint-active); }
+      #rail { position: relative; }
+      .card { position: absolute; width: 300px; background: var(--paper); border: 1px solid var(--hair); border-radius: 6px; padding: .6rem .7rem; box-shadow: 0 1px 4px rgba(0,0,0,.06); transition: top .15s ease; }
+      .card.active { border-color: var(--tint-active); box-shadow: 0 2px 10px rgba(0,0,0,.12); }
+      .card .snip { font-size: 11px; color: var(--muted); border-left: 2px solid var(--tint-active); padding-left: .4rem; margin-bottom: .4rem; }
+      .reply { margin: .3rem 0; font-size: 13px; }
+      .reply .who { font-weight: 600; font-size: 11px; color: var(--muted); }
+      .card input { width: 100%; border: 1px solid var(--hair); border-radius: 4px; padding: .3rem; font: inherit; font-size: 13px; margin-top: .3rem; }
+      .card .row { display: flex; gap: .4rem; margin-top: .4rem; }
+      button { font: inherit; font-size: 12px; padding: .25rem .6rem; border: 1px solid var(--hair); background: #fff; border-radius: 4px; cursor: pointer; }
+      button:hover { background: var(--tint); }
+      #commentBtn { position: absolute; z-index: 10; display: none; }
+      #appendix { margin-top: 2rem; border-top: 1px dashed var(--hair); padding-top: 1rem; }
+      #appendix h3 { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
+      .appx { font-size: 13px; margin: .4rem 0; }
+      .appx.resolved { opacity: .5; text-decoration: line-through; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <b>Zettel</b> <span>seam acceptance demo (mounts the real editor)</span>
+      <span style="flex:1"></span>
+      <span>agent: <b id="agent"></b></span>
+      <span id="status">connecting…</span>
+    </header>
+    <div class="wrap">
+      <div>
+        <div id="doc"></div>
+        <div id="appendix"></div>
+      </div>
+      <div id="rail"></div>
+    </div>
+    <button id="commentBtn">💬 Comment</button>
+    <script type="module" src="./dist/seam-demo.bundle.js"></script>
+  </body>
+</html>

@@ -1,4 +1,4 @@
-import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, type Doc, type History, type PositionId, type Op, type Transaction, type Path } from "@zettel/model";
+import { apply, positionCount, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor } from "@zettel/model";
 import { project, projector, type Decoration, type ProjTree } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset } from "./selection.js";
@@ -7,6 +7,12 @@ import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
 import type { OffsetMap } from "./render.js";
 import { getIslandView } from "./islands/island-registry.js";
+// The DOM-free transaction loop (ADR 017, "Teeth for the deferral"): mount.ts calls INTO
+// txn-loop.ts, never the reverse -- see txn-loop.purity.test.ts's grep gate. `CommitOrigin`
+// is re-exported here (index.ts's existing surface) so nothing outside this package needs
+// to know the type moved.
+import { createTxnLoop, type TxnLoop, type CommitOrigin } from "./txn-loop.js";
+export type { CommitOrigin } from "./txn-loop.js";
 
 // A model-offset span -- lo===hi is a collapsed caret, hi>lo a real
 // selection. This is the ONLY place a caret lives: view-side, never on the
@@ -38,6 +44,9 @@ interface UndoUnit {
   owner: SelWriter;
 }
 
+// `CommitOrigin` -- who "caused" a committed transaction -- now lives in txn-loop.ts
+// (re-exported above) alongside the loop it's threaded through.
+
 export interface MountHandle {
   getDoc(): Doc;
   escapes(): number;
@@ -52,6 +61,57 @@ export interface MountHandle {
   link(url: string | null): void;
   toggleList(): void;
   insertText(text: string): void;
+  // Commands IN (ADR 017, the mount transaction seam): commit an arbitrary,
+  // caller-built op (or ops) through the SAME commit -> history -> render ->
+  // selection loop typing/toggleMark/toggleList use -- one compound
+  // transaction, one undo unit. Unlike insertText/doMark, dispatch has no
+  // planEdit-computed caretAfter (an arbitrary op doesn't come with one), so
+  // its selection policy is documented at the call site (see `dispatch`
+  // below): preserve the current caret/selection if it's still a valid
+  // offset pair in the post-commit doc, else clamp to the doc's live end.
+  // This is what retires the spans demo's destroy()+remount(apply(...))
+  // hack -- a structural table op (mergeCells/unmergeCells) is now a real,
+  // undoable, rendering `dispatch` call instead of a full re-mount.
+  dispatch(op: Op | readonly Op[]): void;
+  // Transactions OUT (ADR 017, the mount transaction seam): fires once per LOCAL commit
+  // -- edit, dispatch, undo, or redo -- with the EXACT `Transaction` just committed to
+  // history and its `origin`. This is the collab client's broadcast/persist channel;
+  // `origin` lets it skip re-broadcasting a transaction it just received back from
+  // itself. Distinct from `subscribe()` (a bare change-ping, no txn): `applyExternal`
+  // (Task 4) fires `subscribe` (the UI must repaint) but deliberately does NOT fire
+  // `onCommit` -- echoing a remote transaction back onto this channel would loop it back
+  // onto the wire. Fired AFTER this commit's render (syncDom), same choke point as
+  // `notify` -- see notify()'s own ORDERING NOTE.
+  // Re-entrancy (amendment 1): a listener may synchronously call `dispatch` (a bot
+  // auto-responder, a lint-on-commit). Such a listener-initiated commit does NOT run
+  // nested inside this call -- it is queued and runs AFTER the current commit -> history
+  // -> render loop fully unwinds (see the mount-level `runExclusive`/`pendingLoopCalls`
+  // below), so onCommit's own call stack never grows unbounded no matter how many
+  // listeners keep dispatching.
+  onCommit(listener: (txn: Transaction, meta: { origin: CommitOrigin }) => void): () => void;
+  // Transactions IN (ADR 017, the mount transaction seam, Task 4): integrate a peer's
+  // transaction(s) into the local doc. Applies every txn's ops, IN THE ORDER GIVEN (the
+  // caller's causal contract -- tv:0's Lamport ordering lives in the caller, not here), to
+  // the ONE authoritative doc, accumulating all of them before a SINGLE re-render at the
+  // end (a client catching up on hundreds of queued txns after reconnect must not pay
+  // hundreds of renders -- amendment 2). Preserves the local caret/selection across the
+  // integration via the anchor snapshot/restore pair above (debugSnapshotCaretAsAnchor/
+  // debugRestoreCaretFromAnchor -- amendment 3: a remote edit must not clobber the caret).
+  // Fires `subscribe`'s bare change-ping (the UI must repaint) but deliberately NOT
+  // `onCommit` (echoing a remote txn back onto that channel would loop it back onto the
+  // wire -- see onCommit's own doc comment).
+  //
+  // Adds NO History entry -- per-user undo (ADR 017's collaborative-undo policy):
+  // `Ctrl+Z` undoes the local user's own edits, never a peer's. But bypassing History must
+  // NOT bypass the id clock (Pin 1, load-bearing): every op id integrated here is fed to
+  // the session allocator's `observe` (packages/model/src/ids.ts), bumping its own
+  // same-agent high-water strictly past it. Without this, a LATER local `undo`'s freshly
+  // minted counter-op could come back UNDER a same-agent remote op's counter it needs to
+  // neutralize, silently losing LWW dominance (pidCompare, ADR 012 §(c)) -- "bypass" would
+  // silently mean "forget". `observe` is a no-op for a DIFFERENT agent's id (this
+  // allocator only ever mints under its own agent; cross-agent LWW is agent-name-ordered,
+  // not counter-ordered, so a different agent's counter never needs advancing here).
+  applyExternal(txn: Transaction | readonly Transaction[]): void;
   activeMarks(): { bold?: boolean; italic?: boolean; link?: string; blockType?: string };
   subscribe(listener: () => void): () => void;
   destroy(): void;
@@ -79,6 +139,14 @@ export interface MountHandle {
   // (touched/removed) and the host element it owns without exposing the mount-owned
   // nested-host binding map itself.
   debugCell?(key: string): { touched(): number; removed(): number; host: HTMLElement } | undefined;
+  // TEST/DEBUG ONLY -- not part of the editing API surface. Exercises the
+  // module-internal snapshotCaretAsAnchor/restoreCaretFromAnchor pair
+  // (mount-transaction-seam design doc, amendment 3) directly, so a test can
+  // drive the three-row gate (an edit landing before/inside/after the
+  // caret/selection) without needing `applyExternal` (Task 4, which is what
+  // actually calls these in production) to exist yet.
+  debugSnapshotCaretAsAnchor(): { lo: Anchor; hi: Anchor } | null;
+  debugRestoreCaretFromAnchor(snap: { lo: Anchor; hi: Anchor }, doc: Doc): { lo: number; hi: number };
 }
 
 // The per-host binding's doc-view + commit seam. `createBinding` (below) owns
@@ -98,7 +166,9 @@ interface BindingCtx {
   // doc). Called once per transaction; a two-transaction edit (a typed insert
   // that also consumes a pending mark) calls it twice, each capturing the
   // then-current doc as the pre-edit doc -- exactly as the inline code did.
-  commit(txn: Transaction): void;
+  // `origin` (ADR 017 Task 2) is threaded straight through to the mount-level
+  // commit queue `onCommit` drains at syncDom() -- see applyTxn.
+  commit(txn: Transaction, origin: CommitOrigin): void;
   // Undo/redo a step of the authoritative history (whole-editor scope). Returns
   // false (an exact no-op) when there's nothing to undo/redo -- the same signal
   // History.undo/redo give by handing back the SAME history ref.
@@ -112,6 +182,10 @@ interface BindingCtx {
   // is no notify/onCommitted cascade. Absent -> no cross-binding work.
   onCommitted?(): void;
 }
+
+// `idsInRun`/`islandTypeAt`/`idsInOp` (Pin 1 support, applyExternal's clock-advance) moved
+// to txn-loop.ts verbatim -- they are pure `@zettel/model`-only functions with zero DOM
+// surface, so they belong with the loop, not the DOM mount.
 
 // The model-authoritative beforeinput loop. Every controlled input event is
 // preventDefault()'d and replayed as a model transaction (planEdit); the DOM
@@ -140,20 +214,21 @@ export const mount = (
   // makes (e.g. `@zettel/editor`'s createEditor by default, or a test's setup) BEFORE
   // mount projects/renders -- registration writes the same module-level facet Maps
   // `getIslandView` (below) reads. mount imports NOTHING from any island package.
-  let doc = initialDoc;
-  // Re-reads `opts.decorations` against the CURRENT `doc` closure variable --
-  // called fresh at each project() call site below, never memoized here.
-  const currentDecorations = (): readonly Decoration[] | undefined => opts?.decorations ? opts.decorations(doc) : undefined;
-  const alloc = createAllocator(opts?.agent ?? "user", 1); // distinct agent -> no id collision with base doc
+  // The DOM-free transaction loop (txn-loop.ts): owns the authoritative doc, History, the
+  // allocator, commit/undo-redo/onCommit, the re-entrancy queue, and applyExternal's
+  // integrate+clock-advance semantics. mount calls INTO it, never the reverse -- see
+  // txn-loop.purity.test.ts. `doc`/`history` are no longer mutable locals here; every read
+  // goes through `loop.getDoc()`/`loop.getHistory()` so there is exactly one authoritative
+  // copy, owned by the loop.
+  const loop: TxnLoop = createTxnLoop(initialDoc, { agent: opts?.agent ?? "user" });
+  const alloc = loop.alloc;
+  // Re-reads `opts.decorations` against the loop's CURRENT doc -- called fresh at each
+  // project() call site below, never memoized here.
+  const currentDecorations = (): readonly Decoration[] | undefined => opts?.decorations ? opts.decorations(loop.getDoc()) : undefined;
   // The Ctrl/Cmd+K gesture's URL source -- defaults to the browser's native
   // window.prompt (prefilled with the current link, if any), injectable so
   // tests never touch a real prompt dialog.
   const promptFor = opts?.promptFor ?? ((current: string | undefined) => window.prompt("Link URL:", current ?? ""));
-  // The session's History: the view is itself the local agent (same id the
-  // allocator above uses), and every committed edit AND every undo/redo
-  // becomes one HistoryEntry -- see history.ts. `history` carries NO
-  // caret/selection field, ever; that's the whole point of pin 2.
-  let history: History = emptyHistory(alloc.agent);
   // One session projector() per mount() call: it caches per-chunk projection
   // state across every project(doc) call in this loop (initial mount +
   // every onInput edit below), preserving BlockNode reference identity for
@@ -227,6 +302,18 @@ export const mount = (
   const notify = (): void => {
     for (const l of [...listeners]) l();
   };
+
+  // Transactions OUT (ADR 017, Task 2) and the re-entrancy guard (amendment 1) both now
+  // live in txn-loop.ts: `loop.onCommit`/`loop.drainCommits` own the listener set + the
+  // queue every commit site (`loop.commit`, `loop.undoRedo`) pushes onto instead of firing
+  // listeners inline; `loop.runExclusive` is the re-entrancy queue EVERY commit-producing
+  // entry point routes through -- both the MountHandle-level API entries at the bottom of
+  // this function (dispatch/undo/redo/toggleMark/...) AND every native DOM-event-driven
+  // gesture's own commit -> syncDom -> pushUndo tail (onInput's main edit path,
+  // tryFormat's/tryLink's `doMark` calls, onKeyDown's/onInput's undo-redo branches,
+  // indentItem/outdentItem/mergeWithChildren/mergeIntoPrevious/mergeForward) at each of
+  // their own call sites -- since a listener's synchronous `dispatch`/`applyExternal`
+  // reaches back in through `onCommit`, which fires from EITHER kind of commit.
 
   // Exactly-once undo/redo dedupe (pin 4): one Cmd+Z keypress can reach mount
   // via TWO independent signals -- the keydown itself, and a beforeinput
@@ -592,6 +679,53 @@ export const mount = (
       s.addRange(r);
     };
 
+    // Anchor-based caret snapshot across an edit (mount-transaction-seam design
+    // doc, "Grounding to confirm in the plan (amendment 3)"): Sel is
+    // OFFSET-based, so a raw numeric snapshot would land on the wrong character
+    // once an edit inserts/deletes text before it. `snapshotCaretAsAnchor`
+    // names the live caret/selection via `anchorAt` (packages/model) instead --
+    // an anchor re-resolves to the SAME LOGICAL CHARACTER after any edit, no
+    // transform math required. This is the primitive `applyExternal` (Task 4)
+    // uses to preserve the local caret across a remote transaction.
+    //
+    // Bias choice: `lo` binds "before" its following atom (anchorAt's `ref` is
+    // the atom currently AT `lo`) -- a collapsed caret is conventionally glued
+    // to the character it precedes, so typing/inserting AT the caret pushes
+    // that atom (and the anchor tracking it) forward, moving the caret past the
+    // new text -- exactly typical editor behavior, and what makes row (a) of
+    // the three-row gate work (an insert strictly before `lo` shifts the
+    // anchored atom's offset, so the restored caret shifts by the insert
+    // length; an insert strictly after leaves it untouched -- row (c)).
+    // `hi` binds "after" its preceding atom (anchorAt's `ref` is the atom
+    // immediately BEFORE `hi`) so a real range's trailing edge stays glued to
+    // the LAST character inside the selection, not the first character after
+    // it -- an edit at/after `hi` never silently grows the selection. For a
+    // COLLAPSED caret (lo === hi) `hi` reuses the exact same anchor as `lo`
+    // (rather than independently computing an "after" bias) so the pair always
+    // resolves back to lo === hi -- resolveAnchor is a pure function of
+    // (doc, anchor), so two IDENTICAL anchors always resolve identically,
+    // guaranteeing a caret can never come back as a spurious range.
+    const snapshotCaretAsAnchor = (): { lo: Anchor; hi: Anchor } | null => {
+      const r = resolveRange();
+      if (r === null) return null;
+      const d = ctx.getDoc();
+      const lo = anchorAt(d, r.lo, "before");
+      const hi = r.hi === r.lo ? lo : anchorAt(d, r.hi, "after");
+      return { lo, hi };
+    };
+
+    // Re-resolves a snapshot taken by `snapshotCaretAsAnchor` against `doc` (the
+    // POST-edit doc -- never re-derived via ctx.getDoc() internally, so a caller
+    // mid-transition between old/new doc controls exactly which version this
+    // resolves against) and writes the result as the live selection. Returns
+    // the resolved Sel so a caller (or a test) can inspect it without a second
+    // DOM selection round-trip.
+    const restoreCaretFromAnchor = (snap: { lo: Anchor; hi: Anchor }, doc: Doc): Sel => {
+      const sel: Sel = { lo: resolveAnchor(doc, snap.lo), hi: resolveAnchor(doc, snap.hi) };
+      writeSelection(sel);
+      return sel;
+    };
+
     // THIS binding's caret-restoration identity, stamped onto every UndoUnit it
     // pushes so a later cross-host undo/redo restores the caret through the
     // binding that OWNS the unit's offsets (see UndoUnit.owner / restoreSel).
@@ -602,7 +736,7 @@ export const mount = (
     // site funnels through here so no unit can ever be pushed untagged.
     const pushUndo = (u: { group: string; selBefore: Sel; selAfter: Sel }): void => {
       undoStack.push({ ...u, owner: selfWriter });
-      if (undoStack.length > history.maxDepth) undoStack.shift();
+      if (undoStack.length > loop.getHistory().maxDepth) undoStack.shift();
     };
 
     // Restore a unit's selection through its OWNING binding, not necessarily
@@ -672,6 +806,12 @@ export const mount = (
       // does. (Enforced-nothing: listeners must not synchronously mutate the doc, or
       // they re-enter syncDom -> notify unbounded; a refresh that only reads is safe.)
       notify();
+      // Transactions OUT (ADR 017 Task 2): drain whatever this commit (or, for the
+      // pending-mark-consume burst, these TWO commits) queued in loop.commit/
+      // loop.undoRedo -- fired AFTER notify(), same choke point, same post-render
+      // guarantee. `onCommit` listeners are free to synchronously call `dispatch` (see
+      // `loop.runExclusive` below); that call is queued, never nested here.
+      loop.drainCommits();
     };
 
     // An undo/redo always starts a fresh burst: whatever `lastGroup` pointed at
@@ -744,7 +884,7 @@ export const mount = (
       const group = `group-${groupSeq++}`;
       const plan = planEdit(doc, alloc, intent, group);
       if (!plan) return; // shouldn't happen (markIntentOf already checked lo<hi), defensive no-op
-      ctx.commit(plan.txn);
+      ctx.commit(plan.txn, "edit");
       syncDom();
       const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
       writeSelection(selAfter);
@@ -767,11 +907,51 @@ export const mount = (
       const group = `group-${groupSeq++}`;
       const plan = planEdit(doc, alloc, intent, group);
       if (!plan) return;
-      ctx.commit(plan.txn);
+      ctx.commit(plan.txn, "edit");
       syncDom();
       const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
       writeSelection(selAfter);
       pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter });
+      redoStack = [];
+      resetBurst();
+    };
+
+    // Commands IN (ADR 017): commit a caller-built op (or ops) through the exact
+    // same commit/syncDom/writeSelection/pushUndo/resetBurst tail as doMark and
+    // insertText above -- one compound transaction, one undo unit, real render.
+    // Unlike those two, dispatch's ops arrive fully-formed from OUTSIDE (a demo,
+    // a collab client): there's no planEdit call computing a caretAfter for
+    // them, so the selection policy here is deliberately simple and documented,
+    // not a general "map the caret through this op" solver (that's the
+    // anchor-based `applyExternal` seam's job, a later capability):
+    //   - snapshot the CURRENT selection (or the doc's live end, if none is
+    //     resolvable -- same fallback insertText uses) before committing;
+    //   - after committing, if BOTH endpoints are still valid offsets in the
+    //     new doc (<= its new positionCount), keep them EXACTLY as they were --
+    //     this is the common case for a structural island op (mergeCells/
+    //     unmergeCells and friends occupy exactly one root position each,
+    //     unaffected by their own internal structural changes, so a caret
+    //     anywhere else in the doc is untouched by construction);
+    //   - otherwise (the op shrank the doc below the old caret, e.g. a delete
+    //     dispatched past it) clamp both endpoints to the new live end, so the
+    //     caret lands at a valid, nearby offset rather than a stale one.
+    // A no-op dispatch (empty ops array) commits nothing and pushes no undo
+    // unit -- mirrors insertText's `str.length === 0` early return.
+    const dispatch = (op: Op | readonly Op[]): void => {
+      const ops: Op[] = Array.isArray(op) ? [...op] : [op];
+      if (ops.length === 0) return;
+      const doc = ctx.getDoc();
+      const before = resolveRange() ?? { lo: positionCount(doc), hi: positionCount(doc) };
+      const group = `group-${groupSeq++}`;
+      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      const txn = tx(meta, ...ops);
+      ctx.commit(txn, "dispatch");
+      syncDom();
+      const count = positionCount(ctx.getDoc());
+      const clamp = (n: number): number => Math.max(0, Math.min(n, count));
+      const selAfter: Sel = (before.lo <= count && before.hi <= count) ? before : { lo: clamp(before.lo), hi: clamp(before.hi) };
+      writeSelection(selAfter);
+      pushUndo({ group, selBefore: before, selAfter });
       redoStack = [];
       resetBurst();
     };
@@ -858,7 +1038,11 @@ export const mount = (
       if (!intent) return false; // defensive: markIntentOf only returns null for lo===hi, already routed to pending above
       if (!handled) {
         markHandled();
-        doMark(intent);
+        // Re-entrancy guard (ADR 017 amendment 1): a NATIVE Cmd+B/I reaches
+        // `doMark` directly (never through the already-wrapped `toggleMark`
+        // MountHandle entry), so this call site is the guard's own seam --
+        // wrapping `doMark` itself would double-wrap the API path instead.
+        loop.runExclusive(() => doMark(intent));
       }
       return true;
     };
@@ -884,7 +1068,10 @@ export const mount = (
       const intent: Extract<Intent, { kind: "mark" }> = url.length === 0
         ? { kind: "mark", markType: "link", action: "remove", lo, hi }
         : { kind: "mark", markType: "link", action: "add", lo, hi, value: url };
-      doMark(intent); // reuse doMark: own group, resetBurst, restore range
+      // Re-entrancy guard (ADR 017 amendment 1): same reasoning as tryFormat's
+      // doMark call above -- Ctrl+K is a native gesture, never routed through
+      // the already-wrapped `link` MountHandle entry.
+      loop.runExclusive(() => doMark(intent)); // reuse doMark: own group, resetBurst, restore range
       return true;
     };
 
@@ -1139,7 +1326,7 @@ export const mount = (
         }
       }
       const txn = tx(meta, ...ops);
-      ctx.commit(txn);
+      ctx.commit(txn, "edit");
       syncDom();
       writeSelection({ lo: r.lo + caretShift, hi: r.hi + caretShift });
       pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo + caretShift, hi: r.hi + caretShift } });
@@ -1335,7 +1522,7 @@ export const mount = (
       const group = `group-${groupSeq++}`;
       const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
       const txn = tx(meta, ...allOps);
-      ctx.commit(txn); syncDom();
+      ctx.commit(txn, "edit"); syncDom();
       let selAfter: Sel;
       if (roots.length === 1) {
         // degenerate 1-root batch: byte-identical to the pre-batch single-item
@@ -1383,7 +1570,7 @@ export const mount = (
       const group = `group-${groupSeq++}`;
       const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
       const txn = tx(meta, ...allOps);
-      ctx.commit(txn); syncDom();
+      ctx.commit(txn, "edit"); syncDom();
       let selAfter: Sel;
       if (roots.length === 1) {
         selAfter = { lo: r.lo + lastCaretShift, hi: r.hi + lastCaretShift };
@@ -1409,7 +1596,7 @@ export const mount = (
       const group = `group-${groupSeq++}`;
       const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
       const txn = tx(meta, spliceAt(doc, bi.off, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
-      ctx.commit(txn); syncDom();
+      ctx.commit(txn, "edit"); syncDom();
       const after = { lo: r.lo - 1, hi: r.lo - 1 };
       writeSelection(after);
       pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: after });
@@ -1432,7 +1619,7 @@ export const mount = (
       const ops: Op[] = kids.map((k) => indent(doc, k, host, alloc.alloc(1)[0]!));
       ops.push(spliceAt(doc, bi.off, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
       const txn = tx(meta, ...ops);
-      ctx.commit(txn); syncDom();
+      ctx.commit(txn, "edit"); syncDom();
       const after = { lo: r.lo - 1, hi: r.lo - 1 };
       writeSelection(after);
       pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: after });
@@ -1455,7 +1642,7 @@ export const mount = (
       const ops: Op[] = kids.map((k) => indent(doc, k, x.markerId, alloc.alloc(1)[0]!));
       ops.push(spliceAt(doc, y.off, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
       const txn = tx(meta, ...ops);
-      ctx.commit(txn); syncDom();
+      ctx.commit(txn, "edit"); syncDom();
       const after = { lo: r.lo, hi: r.lo };
       writeSelection(after);
       pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: after });
@@ -1529,8 +1716,11 @@ export const mount = (
         // preventDefault()ing (and indenting/outdenting under) a Ctrl+Tab too
         // (post-Task-1-review finding).
         e.preventDefault(); // ALWAYS -- a bare Tab in a contenteditable would move focus out of the editor
-        if (e.shiftKey) outdentItem();
-        else indentItem();
+        // Re-entrancy guard (ADR 017 amendment 1): indentItem/outdentItem are
+        // native-keyboard-only (no MountHandle entry wraps them), so the guard
+        // has to live at this call site.
+        if (e.shiftKey) loop.runExclusive(outdentItem);
+        else loop.runExclusive(indentItem);
         return;
       }
       if (key === "backspace" && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -1551,7 +1741,7 @@ export const mount = (
         markHandled(); // defensive: suppress a residual native deleteContentBackward beforeinput (the Ctrl+K precedent)
         const L = bi.parent as PositionId; // a list-item's parent is always a real list marker, never "root"
         if (!hasPrecedingSibling(L, bi.off)) {
-          outdentItem(); // first item in its list -> lift one level (== Shift+Tab)
+          loop.runExclusive(outdentItem); // first item in its list -> lift one level (== Shift+Tab)
           return;
         }
         const kids = childBlocksOf(bi.markerId);
@@ -1561,10 +1751,12 @@ export const mount = (
             bailed++; // pathological (not gesture-reachable): the merge host can't contain the children -> controlled no-op
             return;
           }
-          mergeWithChildren(bi, r, kids, host);
+          // Re-entrancy guard (ADR 017 amendment 1): native-keyboard-only, see
+          // the Tab branch's comment above.
+          loop.runExclusive(() => mergeWithChildren(bi, r, kids, host));
           return;
         }
-        mergeIntoPrevious(bi, r); // flat item: unchanged (delete own marker)
+        loop.runExclusive(() => mergeIntoPrevious(bi, r)); // flat item: unchanged (delete own marker)
         return;
       }
       if (key === "delete" && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -1597,7 +1789,9 @@ export const mount = (
         }
         e.preventDefault();
         markHandled(); // defensive: suppress a residual native deleteContentForward beforeinput (the Ctrl+K precedent)
-        mergeForward(x, y, r);
+        // Re-entrancy guard (ADR 017 amendment 1): native-keyboard-only, see
+        // the Tab branch's comment above.
+        loop.runExclusive(() => mergeForward(x, y, r));
         return;
       }
       const mod = e.metaKey || e.ctrlKey;
@@ -1606,8 +1800,13 @@ export const mount = (
         e.preventDefault();
         if (urHandled) { urHandled = false; return; } // paired signal of this gesture -- consume + disarm
         markUrHandled();
-        if (e.shiftKey) doRedo();
-        else doUndo();
+        // Re-entrancy guard (ADR 017 amendment 1): a NATIVE Cmd+Z/Cmd+Shift+Z
+        // reaches doUndo/doRedo directly (never through the already-wrapped
+        // `undo`/`redo` MountHandle entries), so this call site is the guard's
+        // own seam -- wrapping doUndo/doRedo themselves would double-wrap the
+        // API path instead.
+        if (e.shiftKey) loop.runExclusive(doRedo);
+        else loop.runExclusive(doUndo);
         return;
       }
       if (key === "b" || key === "i") {
@@ -1652,8 +1851,11 @@ export const mount = (
           urHandled = false; // paired signal of this gesture -- consume + disarm
         } else {
           markUrHandled();
-          if (e.inputType === "historyUndo") doUndo();
-          else doRedo();
+          // Re-entrancy guard (ADR 017 amendment 1): same reasoning as
+          // onKeyDown's Cmd+Z branch above -- this is the native beforeinput
+          // counterpart, also unwrapped by any MountHandle entry.
+          if (e.inputType === "historyUndo") loop.runExclusive(doUndo);
+          else loop.runExclusive(doRedo);
         }
         return;
       }
@@ -1821,7 +2023,20 @@ export const mount = (
       const plan = planEdit(doc, alloc, intent, group);
       if (!plan) return; // genuine no-op (e.g. Backspace/Delete at a doc boundary) -- browser default stays uncontrolled, nothing was promised
       e.preventDefault();
-      ctx.commit(plan.txn);
+      // Re-entrancy guard (ADR 017 amendment 1): this NATIVE gesture's whole
+      // commit -> syncDom (render + drainCommits) -> writeCaret -> pushUndo tail
+      // runs inside `loop.runExclusive`, exactly like every API-initiated
+      // MountHandle entry point below (dispatch/undo/redo/toggleMark/...) --
+      // see that object's own doc comment. Without this, `committing` would be
+      // false while `syncDom`'s `drainCommits()` fires this commit's `onCommit`
+      // listeners, so a listener that synchronously calls `handle.dispatch(...)`
+      // would nest a SECOND commit->history->render loop inside this one
+      // instead of queuing behind it -- corrupting the relative order of
+      // History.log vs. this binding's own `undoStack` (the listener's push
+      // would land BEFORE this gesture's own `pushUndo` below, since that call
+      // is queued and only drained once THIS closure returns).
+      loop.runExclusive(() => {
+      ctx.commit(plan.txn, "edit");
 
       // Pending-format consumption (M3.2b, Task 2): a pure insert (this edit
       // added text and deleted nothing -- hi===lo, and the insert actually grew
@@ -1852,7 +2067,7 @@ export const mount = (
         if (pendingMarks.italic) ops.push(addMark(postInsert, lo, plan.caretAfter, "italic", alloc.alloc(1)[0]!, true));
         if (ops.length > 0) {
           const mtx = tx(meta, ...ops); // tx is varargs (meta, ...ops: Op[]) -- spread, each addMark call returns ONE op
-          ctx.commit(mtx);
+          ctx.commit(mtx, "edit");
         }
         // Pending persists across the rest of this burst: advance BOTH caret
         // trackers to where THIS insert left it, BEFORE writeCaret runs below
@@ -1916,6 +2131,7 @@ export const mount = (
       lastGroup = group;
       lastCaretAfter = clamped;
       lastBlock = blockKeyOf(offsetToDomPoint(ctx.getDoc(), map, clamped).node);
+      });
     };
 
     hostEl.addEventListener("beforeinput", onInput as EventListener);
@@ -1944,8 +2160,11 @@ export const mount = (
       link,
       toggleList,
       insertText,
+      dispatch,
       activeMarks,
       debugResolveDomPoint: (node: Node, offset: number): number => domPointToOffset(ctx.getDoc(), map, node, offset),
+      debugSnapshotCaretAsAnchor: snapshotCaretAsAnchor,
+      debugRestoreCaretFromAnchor: restoreCaretFromAnchor,
       destroy: (): void => {
         hostEl.removeEventListener("beforeinput", onInput as EventListener);
         hostEl.removeEventListener("keydown", onKeyDown);
@@ -1954,29 +2173,14 @@ export const mount = (
     };
   };
 
-  // The ONE authoritative doc+history mutation seam, shared by EVERY binding's
-  // commit (the root's directly; a cell's after path-prefixing). Applies the
-  // transaction to the outer doc and records it in the shared history -- exactly
-  // what the root's inline commit did before, now factored out so a cell edit
-  // travels the identical apply+history path (unified undo/attribution/
-  // convergence). ONE doc, ONE history, ONE allocator: cell bindings own none.
-  const applyTxn = (txn: Transaction): void => {
-    const before = doc; // History.commit wants the doc the transaction was applied to
-    doc = apply(doc, txn);
-    history = commit(history, txn, before);
-  };
+  // The ONE authoritative doc+history mutation seam, shared by EVERY binding's commit (the
+  // root's directly; a cell's after path-prefixing) -- now a thin delegation into
+  // `loop.commit`/`loop.undoRedo` (txn-loop.ts owns doc/History/the apply+commit+queue
+  // sequence). ONE doc, ONE history, ONE allocator: cell bindings own none.
+  const applyTxn = (txn: Transaction, origin: CommitOrigin): void => loop.commit(txn, origin);
   // Whole-editor undo/redo of the shared history, shared verbatim by root + cell
-  // bindings (undo/redo is session-wide, never per-host). Returns false (exact
-  // no-op) when nothing is left to undo/redo -- undo()/redo() hand back the SAME
-  // history ref.
-  const applyHistoryShared = (kind: "undo" | "redo"): boolean => {
-    const before = history;
-    const result = kind === "undo" ? undo(history, doc, alloc) : redo(history, doc, alloc);
-    if (result.history === before) return false;
-    doc = result.doc;
-    history = result.history;
-    return true;
-  };
+  // bindings (undo/redo is session-wide, never per-host).
+  const applyHistoryShared = (kind: "undo" | "redo"): boolean => loop.undoRedo(kind);
 
   // Live nested-host bindings (a table's cells), keyed by a canonical serialization of
   // the host's slot Path (`pathKey` below). Mount-owned; each entry is a SECOND
@@ -1996,7 +2200,7 @@ export const mount = (
   // the shared seams above. onCommitted refreshes the cell layer so a ROOT edit
   // (or undo/redo) keeps every cell binding in sync with the new outer doc.
   const rootBinding = createBinding(rootEl, {
-    getDoc: () => doc,
+    getDoc: () => loop.getDoc(),
     project: (d) => p.project(d, currentDecorations()),
     pathPrefix: [],
     commit: applyTxn,
@@ -2015,15 +2219,15 @@ export const mount = (
   // history; onCommitted re-syncs the root shell + all cells.
   const makeHostBinding = (host: HTMLElement, prefix: Path): CellEntry => {
     const binding = createBinding(host, {
-      getDoc: () => docAtPath(doc, prefix),
+      getDoc: () => docAtPath(loop.getDoc(), prefix),
       project: (d) => project(d),
       pathPrefix: prefix,
-      commit: (txn) => {
+      commit: (txn, origin) => {
         const prefixed: Transaction = {
           meta: txn.meta,
           ops: txn.ops.map((op): Op => ({ ...op, path: [...prefix, ...(op.path ?? [])] })),
         };
-        applyTxn(prefixed);
+        applyTxn(prefixed, origin);
       },
       applyHistory: applyHistoryShared,
       onCommitted: () => {
@@ -2043,7 +2247,7 @@ export const mount = (
   // single-step slot prefixes these bindings address. Empty for a table-less doc.
   const enumerateHostBindings = (): { key: string; host: HTMLElement; prefix: Path }[] => {
     const out: { key: string; host: HTMLElement; prefix: Path }[] = [];
-    for (const run of doc.store.runs()) {
+    for (const run of loop.getDoc().store.runs()) {
       if (run.kind !== "island") continue;
       const facet = getIslandView(run.islandType);
       if (facet?.binding === undefined) continue;
@@ -2067,6 +2271,20 @@ export const mount = (
     const wanted = new Set<string>();
     for (const { key, host, prefix } of enumerateHostBindings()) {
       wanted.add(key);
+      const existing = cellBindings.get(key);
+      // A LIVE shell rebuild (e.g. dispatch(mergeCells(...)) on an already-mounted
+      // table) can hand back a slot key that PERSISTS across the rebuild but whose
+      // DOM host does not -- captureInline builds a fresh host and detaches the old
+      // one. If left alone, `cellBindings.has(key)` below would skip creation
+      // (stale binding still keyed) while the cleanup loop then deletes it anyway
+      // (its host is detached) -- net: the persisted key ends up with NO binding at
+      // all. Detect that case here and REBIND: destroy the stale binding and fall
+      // through to create a fresh one on the new host, same as first appearance.
+      if (existing !== undefined && existing.binding.host !== host) {
+        cellHostEls.delete(existing.binding.host);
+        existing.binding.destroy();
+        cellBindings.delete(key);
+      }
       if (!cellBindings.has(key)) {
         cellBindings.set(key, makeHostBinding(host, prefix));
         cellHostEls.add(host);
@@ -2090,6 +2308,28 @@ export const mount = (
     for (const entry of cellBindings.values()) entry.binding.update();
   };
 
+  // Transactions IN (ADR 017 Task 4): integrate a peer's transaction(s) -- see the
+  // MountHandle.applyExternal doc comment above for the full contract. `loop.applyExternal`
+  // (txn-loop.ts) owns the actual doc-mutation + Pin-1 clock-advance semantics (no
+  // History.commit, no onCommit queueing); mount supplies the DOM-shaped tail as callbacks
+  // -- the caret anchor snapshot/restore (reads/writes the live DOM Selection) and the
+  // render (rootBinding.update() + refreshCellLayer(), mirroring syncDom's own reconcile ->
+  // cross-binding-refresh ordering, but WITHOUT syncDom's notify/drainCommits, driven
+  // explicitly below instead). subscribe() fires (the UI must repaint) but onCommit
+  // deliberately does NOT -- echoing a remote txn back onto that channel would loop it back
+  // onto the wire.
+  const applyExternal = (txn: Transaction | readonly Transaction[]): void => {
+    const applied = loop.applyExternal(txn, {
+      snapshotCaret: () => rootBinding.debugSnapshotCaretAsAnchor(),
+      afterApply: () => {
+        rootBinding.update();
+        refreshCellLayer();
+      },
+      restoreCaret: (snap, postDoc) => rootBinding.debugRestoreCaretFromAnchor(snap, postDoc),
+    });
+    if (applied) notify();
+  };
+
   // Initial cell bindings for the table(s) the root binding just rendered.
   // BEFORE observer.observe so the cell bindings' first reconcile (which merely
   // reconciles the interior render.ts already built into each `<td>`) is not
@@ -2100,22 +2340,42 @@ export const mount = (
   observer.observe(rootEl, { childList: true, subtree: true, characterData: true, attributes: true });
 
   return {
-    getDoc: () => doc,
+    getDoc: () => loop.getDoc(),
     escapes: () => escapes,
     bailed: () => bailed,
     fallbacks: () => fallbacks,
     multiRange: () => multiRange,
     touched: () => rootBinding.touched(),
     removed: () => rootBinding.removed(),
-    undo: () => rootBinding.undo(),
-    redo: () => rootBinding.redo(),
-    toggleMark: (markType) => rootBinding.toggleMark(markType),
-    link: (url) => rootBinding.link(url),
-    toggleList: () => rootBinding.toggleList(),
-    insertText: (text) => rootBinding.insertText(text),
+    // Every mutating MountHandle entry point below routes through `loop.runExclusive`
+    // (ADR 017 Task 2, re-entrancy). Internal DOM-event-driven edits (typing, Cmd+B,
+    // Cmd+Z, Tab/Backspace/Delete structural edits, etc.) call the binding's own
+    // methods directly, bypassing THIS wrapper -- but they are NOT exempt from
+    // re-entrancy: a listener's synchronous `dispatch`/`applyExternal` call can be
+    // triggered from a NATIVE gesture's `onCommit` firing exactly as easily as from
+    // one of these API entries. Each native call site (onInput's main edit tail,
+    // tryFormat/tryLink's `doMark` calls, onKeyDown/onInput's undo/redo branches,
+    // indentItem/outdentItem/mergeWithChildren/mergeIntoPrevious/mergeForward) wraps
+    // its OWN commit -> syncDom -> pushUndo tail in `loop.runExclusive` at its own
+    // call site instead (see each site's own comment) -- calling `loop.runExclusive`
+    // here, on top of an already-wrapped API entry like `toggleMark`/`undo` below,
+    // would double-wrap (harmless, since `runExclusive` merely queues when already
+    // `committing`, but pure overhead), so the guard lives at the outermost call
+    // site of every commit-producing path, native or API, not just here.
+    undo: () => loop.runExclusive(() => rootBinding.undo()),
+    redo: () => loop.runExclusive(() => rootBinding.redo()),
+    toggleMark: (markType) => loop.runExclusive(() => rootBinding.toggleMark(markType)),
+    link: (url) => loop.runExclusive(() => rootBinding.link(url)),
+    toggleList: () => loop.runExclusive(() => rootBinding.toggleList()),
+    insertText: (text) => loop.runExclusive(() => rootBinding.insertText(text)),
+    dispatch: (op) => loop.runExclusive(() => rootBinding.dispatch(op)),
+    onCommit: (listener) => loop.onCommit(listener),
+    applyExternal: (txn) => loop.runExclusive(() => applyExternal(txn)),
     activeMarks: () => rootBinding.activeMarks(),
     subscribe: (listener) => subscribe(listener),
     debugResolveDomPoint: (node, offset) => rootBinding.debugResolveDomPoint(node, offset),
+    debugSnapshotCaretAsAnchor: () => rootBinding.debugSnapshotCaretAsAnchor(),
+    debugRestoreCaretFromAnchor: (snap, doc) => rootBinding.debugRestoreCaretFromAnchor(snap, doc),
     debugCell: (key) => {
       const entry = cellBindings.get(key);
       return entry ? { touched: entry.binding.touched, removed: entry.binding.removed, host: entry.binding.host } : undefined;

@@ -15,4 +15,20 @@ export const buildWeb = (opts = {}) =>
     ...opts,
   });
 
-if (import.meta.url === `file://${process.argv[1]}`) buildWeb();
+// Bundle the seam acceptance demo — a SECOND, separate consumer (web/seam-demo.ts +
+// web/seam-demo.html) that mounts the real editor (@zettel/editor's createEditor) over
+// ADR 017's mount transaction seam, instead of web/main.ts's headless-Client/projection
+// pipeline. Same esbuild shape as `buildWeb`, own entry point and own outfile so the two
+// pages ship independent bundles and never collide.
+export const buildSeamDemo = (opts = {}) =>
+  esbuild.build({
+    entryPoints: ["web/seam-demo.ts"],
+    bundle: true,
+    format: "esm",
+    outfile: "web/dist/seam-demo.bundle.js",
+    sourcemap: true,
+    logLevel: "info",
+    ...opts,
+  });
+
+if (import.meta.url === `file://${process.argv[1]}`) await Promise.all([buildWeb(), buildSeamDemo()]);

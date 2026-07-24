@@ -1,5 +1,5 @@
-import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, blockTypeAt, type Doc } from "@zettel/model";
-import { mount, type MountHandle } from "@zettel/view-dom";
+import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, blockTypeAt, type Doc, type Op, type Transaction } from "@zettel/model";
+import { mount, type MountHandle, type CommitOrigin } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { registerTableIsland } from "@zettel/island-table";
 import { registerFigureIsland } from "@zettel/island-figure";
@@ -23,6 +23,26 @@ export interface Editor {
   selectAll(): void;
   undo(): void;
   redo(): void;
+  // Commands IN (ADR 017, the mount transaction seam): re-exposes
+  // MountHandle.dispatch (see @zettel/view-dom's mount.ts) -- commits a
+  // caller-built op (or ops) through the real commit/history/render/selection
+  // loop, as one undo unit. The seam a collaboration client (or any code
+  // driving the editor programmatically -- e.g. a structural table op)
+  // targets instead of re-implementing the doc/commit loop beside the editor.
+  dispatch(op: Op | readonly Op[]): void;
+  // Transactions OUT (ADR 017, the mount transaction seam): re-exposes
+  // MountHandle.onCommit -- fires once per LOCAL commit (edit/dispatch/undo/redo)
+  // with the exact committed Transaction + its origin. See mount.ts's onCommit doc
+  // comment for the full contract (no echo for applyExternal, re-entrancy queueing).
+  onCommit(listener: (txn: Transaction, meta: { origin: CommitOrigin }) => void): () => void;
+  // Transactions IN (ADR 017, the mount transaction seam): re-exposes
+  // MountHandle.applyExternal -- integrates a peer's transaction(s) into the
+  // local doc: applies the ops, re-renders once, preserves the local caret,
+  // advances the id clock (so a later local undo still dominates an
+  // overlapping same-agent remote op), and adds NO History entry (no local
+  // undo unit) and does NOT fire onCommit (no echo). See mount.ts's
+  // applyExternal doc comment for the full contract.
+  applyExternal(txn: Transaction | readonly Transaction[]): void;
   subscribe(listener: () => void): () => void;
   destroy(): void;
   // A URL-safe handle for the block whose marker most closely precedes
@@ -115,7 +135,19 @@ const walkBlocks = (doc: Doc): BlockSpan[] => {
 // counter 1 under `agent` and would collide with the loaded doc's existing
 // counters. The default (omit `opts.agent` on reload -> fresh id) is always
 // safe; only explicit reuse of the loaded doc's agent is the footgun.
-export const createEditor = (opts?: { agent?: string; doc?: Doc; registerBuiltinIslands?: boolean }): Editor => {
+export const createEditor = (opts?: {
+  agent?: string;
+  doc?: Doc;
+  registerBuiltinIslands?: boolean;
+  // Pass-through to core view-dom `mount`'s own `decorations` option (see mount.ts) --
+  // NOT a new view-dom surface, just re-exposing the existing one at this layer. Runs
+  // ALONGSIDE `decorate()`'s per-blockType tokenizer decorations (below): both are
+  // consulted on every project() call and their `Decoration`s are concatenated, so a
+  // consumer can drive arbitrary-offset decorations (e.g. comment-thread highlights keyed
+  // off live mark state, which isn't expressible as a per-blockType plain-text tokenizer)
+  // without losing `decorate()`'s existing paint-decoration mechanics.
+  decorations?: (doc: Doc) => readonly Decoration[];
+}): Editor => {
   // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic, no
   // auto-registration -- see mount.ts), createEditor registers the built-in island types
   // (table + figure) by default, BEFORE the first project/mount below, so a consumer using
@@ -182,7 +214,18 @@ export const createEditor = (opts?: { agent?: string; doc?: Doc; registerBuiltin
   const editor: Editor = {
     get agent() { return agent; },
     get doc() { return handle ? handle.getDoc() : seed; },
-    mount(el) { handle = mount(el, seed, { agent, decorations: decorationsProvider }); rootEl = el; return editor; },
+    mount(el) {
+      // Concatenate the tokenizer-driven decorations with the caller's pass-through (if
+      // any) -- `buildClassAt` (projection/segment.ts) merges overlapping classNames per
+      // offset additively, so this is safe even where both providers cover the same range.
+      const consumerDecorations = opts?.decorations;
+      const decorations: (doc: Doc) => readonly Decoration[] = consumerDecorations
+        ? (d) => [...decorationsProvider(d), ...consumerDecorations(d)]
+        : decorationsProvider;
+      handle = mount(el, seed, { agent, decorations });
+      rootEl = el;
+      return editor;
+    },
     type(text) { need().insertText(text); },
     bold() { need().toggleMark("bold"); },
     italic() { need().toggleMark("italic"); },
@@ -222,6 +265,9 @@ export const createEditor = (opts?: { agent?: string; doc?: Doc; registerBuiltin
     },
     undo() { need().undo(); },
     redo() { need().redo(); },
+    dispatch(op) { need().dispatch(op); },
+    onCommit(listener) { return need().onCommit(listener); },
+    applyExternal(txn) { need().applyExternal(txn); },
     subscribe(listener) { return need().subscribe(listener); },
     blockHandleAt(offset) {
       const d = need().getDoc();

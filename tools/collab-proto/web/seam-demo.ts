@@ -1,0 +1,352 @@
+import { registerCommentIsland } from "@zettel/island-comment";
+import { createEditor, type Editor } from "@zettel/editor";
+import type { Allocator, Doc, Op, PositionId, Run, Transaction } from "@zettel/model";
+import type { Decoration } from "@zettel/projection";
+import { loadDoc, highestCounter, type TxnFile } from "../src/doc-dir.ts";
+import { txnToJson, txnFromJson, envelopeOf, txnOf, rangeToken, type TxnEnvelope } from "../src/txn-io.ts";
+import { buildReply, buildResolve, readThreads, type Thread } from "../src/comments.ts";
+import { layoutRail, type Card } from "../src/layout.ts";
+
+// THE SEAM ACCEPTANCE PAGE — a SECOND, SEPARATE consumer from web/main.ts (the newsprint
+// surface: a bespoke projection rendered over the headless `Client`/client-core). Two
+// consumers, two pages (see web/build.mjs's `buildSeamDemo` / web/seam-demo.html) — this
+// page exists to prove ADR 017's mount transaction seam end-to-end, not to replace the
+// product surface. ADR 017 gave @zettel/editor's mount a real transaction I/O surface, so
+// this page MOUNTS THE REAL EDITOR (@zettel/editor's createEditor) instead of owning a
+// parallel doc/commit loop over a headless `Client`: local prose edits are native
+// contenteditable input handled by mount itself (the same "edit"-origin commit path typing
+// always used); `editor.onCommit` is this page's ONLY broadcast trigger (serialize via
+// txn-io, POST to the butler); `editor.applyExternal` is this page's ONLY remote-integration
+// path (replacing the old `Client.integrate` + full doc rebuild). No more page-owned doc, no
+// more page-owned beforeinput/caret-mapping plumbing (pointToOffset/setCaret/walk) — mount
+// already does all of that, better, as part of driving the real seam.
+//
+// Comment REPLY and RESOLVE now go through the seam too: `buildReply`/`buildResolve`
+// (src/comments.ts) mint fresh PositionIds via a small per-call `Allocator` this page
+// builds from the CURRENT doc's own highest-used counter under this agent
+// (`highestCounter`, doc-dir.ts — the exact same safe-seeding pattern `client-core.ts`'s
+// own `counting` allocator uses), then `editor.dispatch(txn.ops)` commits them. This is now
+// id-safe: `dispatch` (packages/view-dom/src/txn-loop.ts's `commit`) observes every id it
+// commits into mount's OWN allocator — symmetric with `applyExternal`'s Pin 1 clock-advance
+// — so a page-minted reply/resolve id can never collide with mount's next native-edit id
+// (see mount.dispatch.test.ts's "Pin 1 symmetry" test, and this fix's own commit).
+//
+// In-text comment HIGHLIGHTS now work too, via a real consumer-facing seam: core
+// `mount()` (packages/view-dom/src/mount.ts) always had a `decorations?: (doc) => readonly
+// Decoration[]` option, but `createEditor` only re-exposed it indirectly through
+// `decorate()` — a per-blockType PLAIN-TEXT tokenizer, no use for a mark-anchored,
+// arbitrary-offset highlight. `@zettel/editor`'s `createEditor` now accepts its OWN
+// `decorations` option (packages/editor/src/editor.ts) that passes straight through to
+// mount's, concatenated with `decorate()`'s tokenizer output — an editor-layer
+// pass-through, not a new view-dom surface. `decorations` below builds one `Decoration`
+// per OPEN thread from `readThreads`' resolved anchor, reusing the EXACT SAME reading rule
+// web/main.ts's `renderText` uses (skip resolved, join mark->thread by handle) — one
+// resolved-thread policy, not forked twice.
+//
+// GAP (found driving the seam — not patched around): comment CREATION stays disabled.
+// `buildComment` (src/comments.ts) needs the CURRENT SELECTION's [from, to) as MODEL
+// offsets, and there is no production path from a live DOM Selection to a model offset on
+// `Editor`'s public surface — that mapping (domPointToOffset/resolveRange) is entirely
+// internal to `@zettel/view-dom`'s mount.ts. The one accessor that does this,
+// `MountHandle.debugResolveDomPoint`, is explicitly TEST/DEBUG ONLY (mount.ts's own doc
+// comment: "not part of the editing API surface") and isn't even re-exposed on `Editor`
+// (createEditor keeps its `MountHandle` private) — unreachable from this page, by design.
+// Reimplementing DOM→offset mapping here would resurrect exactly the page-owned plumbing
+// this rewrite deleted. Closing this needs a real (non-debug) "current selection as model
+// offsets" seam on `Editor` — out of scope for this slice. Comment threads still render
+// (rail + appendix via `readThreads`, in-text highlight via `decorations`); reply/resolve
+// now work end-to-end.
+
+registerCommentIsland();
+
+const params = new URLSearchParams(location.search);
+const BUTLER = params.get("butler") ?? "http://127.0.0.1:4321";
+const AGENT = params.get("agent") ?? "julian";
+const GAP = 12;
+
+const $ = (id: string) => document.getElementById(id)!;
+$("agent").textContent = AGENT;
+
+let editor: Editor | null = null;
+let activeHandle: string | null = null;
+
+// tv:0 wire bookkeeping (txn-io.ts stays this client's own concern, per ADR 017's scope):
+// which txn filenames this session has already sent-or-seen, and the Lamport clock every
+// locally-produced envelope stamps strictly above.
+let seen = new Set<string>();
+let clock = 0;
+
+// ---- butler transport ------------------------------------------------------
+
+const post = async (file: TxnFile): Promise<void> => {
+  const res = await fetch(`${BUTLER}/txn?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file.json });
+  if (!res.ok && res.status !== 409) console.error("POST /txn failed", res.status, await res.text());
+};
+
+const asFiles = (txns: { name: string; content: unknown }[]): TxnFile[] =>
+  txns.map((t) => ({ name: t.name, json: JSON.stringify(t.content) }));
+
+// Mirrors doc-dir.ts's own (unexported) canonical replay order. `applyExternal`'s causal
+// ordering is the CALLER's contract (ADR 017: "the seam applies what it is given in the
+// order given; tv:0's Lamport `seq` ordering lives in `txn-io`, not here") — so a batch of
+// newly-fetched remote txns must be sorted this way before this page hands them to
+// `editor.applyExternal`.
+const fromCounter = (range: string): number => Number(range.split("-")[0]);
+const orderKey = (a: { env: TxnEnvelope; name: string }, b: { env: TxnEnvelope; name: string }): number =>
+  a.env.seq !== b.env.seq ? a.env.seq - b.env.seq
+    : a.env.agent < b.env.agent ? -1 : a.env.agent > b.env.agent ? 1
+      : fromCounter(a.env.range) - fromCounter(b.env.range);
+
+// The freshly-minted PositionIds a splice/mark/island op introduces (excludes `deleteIds`/
+// `reviveIds` — those REFERENCE existing positions, not ones this commit minted). Used only
+// to compute the counter RANGE a local commit consumed for the butler filename/envelope.
+const idsInRun = (r: Run): PositionId[] =>
+  r.kind === "text"
+    ? Array.from({ length: r.text.length }, (_, i) => ({ agent: r.startId.agent, counter: r.startId.counter + i }))
+    : [r.id];
+const mintedIds = (op: Op): PositionId[] => {
+  if (op.op === "splice") {
+    const ids: PositionId[] = op.livenessId ? [op.livenessId] : [];
+    if (op.insert) for (const r of op.insert.content) ids.push(...idsInRun(r));
+    return ids;
+  }
+  if (op.op === "mark") return [op.markOp.id];
+  if (op.op === "island") {
+    // This page only ever dispatches ONE island-change family — the comment thread's
+    // `setResolved` (comments.ts's `buildResolve`) — whose change payload always carries the
+    // freshly-minted writing-op id as `.id` (index.ts's LWW register key). A narrow shape
+    // read, deliberately scoped to that one family: txn-loop.ts's own `idsInOp` needs a
+    // general island-facet `idsInChange` lookup (any island type, any change shape); this
+    // page doesn't, since it never dispatches a table op or any other island family.
+    const id = (op.change as { id?: PositionId }).id;
+    return id ? [id] : [];
+  }
+  return [];
+};
+const usedRange = (ops: readonly Op[], agent: string): { from: number; to: number } | null => {
+  let from = Infinity, to = -Infinity;
+  for (const op of ops) for (const id of mintedIds(op)) {
+    if (id.agent !== agent) continue;
+    from = Math.min(from, id.counter);
+    to = Math.max(to, id.counter);
+  }
+  return Number.isFinite(from) ? { from, to } : null;
+};
+
+// `editor.onCommit`'s ONLY listener (ADR 017 Task 2): every LOCAL commit — edit/undo/redo
+// (native prose editing) and dispatch (reply/resolve, see the header comment) alike — is
+// broadcast unconditionally. `applyExternal` deliberately does NOT fire `onCommit` (no
+// echo), so there is no same-origin filtering to do here — unlike the old
+// `Client.integrate`'s name-based dedupe, which this page still needs on the RECEIVE side
+// (see `refresh` below).
+const broadcastLocal = async (txn: Transaction): Promise<void> => {
+  const range = usedRange(txn.ops, AGENT);
+  if (!range) { console.warn("collab-proto: local commit minted no ids under this agent, not broadcasting", txn); return; }
+  const rangeTok = rangeToken(range.from, range.to);
+  const name = `${AGENT}.${rangeTok}.json`;
+  const seq = ++clock;
+  const json = txnToJson(envelopeOf(txn, rangeTok, { seq, time: Date.now() }));
+  seen.add(name); // so a later `refresh()` echo of our own txn (butler broadcasts everything) is skipped
+  await post({ name, json });
+};
+
+// CSS class names can't carry `.` (serializePositionId's own agent/counter separator), so
+// a thread's handle is slugged into a class token this page can both EMIT (in `decorations`
+// below) and QUERY BACK (in `renderRail`, for the rail card's anchorY) — `Decoration`'s
+// shape (packages/projection/src/segment.ts) is `{from, to, className}` only, no separate
+// id/data-attribute channel, so the class token IS the anchor handle.
+const threadClass = (handle: string): string => `thread-${handle.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
+
+// `createEditor`'s `decorations` pass-through (see the header comment): one `Decoration`
+// per OPEN thread, covering its resolved comment-mark anchor. Same resolved-thread policy
+// as web/main.ts's `renderText` (skip resolved, anchor from `readThreads`'s join-by-handle)
+// — read once here, not forked. `.comment`/`.comment.active` are the SAME classes
+// index.html/seam-demo.html already style (shared with web/main.ts's in-text spans).
+const decorations = (doc: Doc): readonly Decoration[] => {
+  const out: Decoration[] = [];
+  for (const t of readThreads(doc)) {
+    if (!t.anchor || t.resolved) continue;
+    const cls = `comment ${threadClass(t.handle)}` + (t.handle === activeHandle ? " active" : "");
+    out.push({ from: t.anchor.from, to: t.anchor.to, className: cls });
+  }
+  return out;
+};
+
+// Cold load constructs the doc BEFORE mounting (ADR 017: "the prototype's current
+// pattern"); `applyExternal` (below) is for the live/catch-up delta path only.
+const load = async (): Promise<void> => {
+  const res = await fetch(`${BUTLER}/doc`);
+  if (!res.ok) { setStatus(`no doc (${res.status})`, false); return; }
+  const body = (await res.json()) as { base: unknown; txns: { name: string; content: unknown }[] };
+  const files = asFiles(body.txns);
+  seen = new Set(files.map((f) => f.name));
+  clock = files.reduce((m, f) => Math.max(m, txnFromJson(f.json).seq), 0);
+  const seedDoc = loadDoc(JSON.stringify(body.base), files);
+
+  editor = createEditor({ agent: AGENT, doc: seedDoc, decorations });
+  editor.mount($("doc"));
+  editor.onCommit((txn) => { void broadcastLocal(txn); }); // transactions OUT
+  editor.subscribe(() => render()); // doc-change ping (fires for both local commits and applyExternal)
+
+  render();
+  setStatus("live", true);
+};
+
+// Transactions IN (ADR 017 Task 4): fetch whatever's new, sort into the canonical replay
+// order, and integrate the WHOLE batch through `applyExternal` in one call (one re-render —
+// amendment 2), instead of the old `Client.integrate` + full doc rebuild via `loadDoc`.
+const refresh = async (): Promise<void> => {
+  if (!editor) return;
+  const res = await fetch(`${BUTLER}/txns`);
+  if (!res.ok) return;
+  const body = (await res.json()) as { txns: { name: string; content: unknown }[] };
+  const fresh = asFiles(body.txns).filter((f) => !seen.has(f.name));
+  if (fresh.length === 0) return;
+  const loaded = fresh.map((f) => ({ env: txnFromJson(f.json), name: f.name }));
+  for (const l of loaded) { seen.add(l.name); clock = Math.max(clock, l.env.seq); }
+  loaded.sort(orderKey);
+  editor.applyExternal(loaded.map((l) => txnOf(l.env)));
+};
+
+const connect = (): void => {
+  const es = new EventSource(`${BUTLER}/events`);
+  es.addEventListener("txn", () => void refresh());
+  es.onopen = () => setStatus("live", true);
+  es.onerror = () => setStatus("reconnecting…", false);
+};
+
+const setStatus = (text: string, live: boolean): void => {
+  const el = $("status");
+  el.textContent = text;
+  el.className = live ? "live" : "";
+};
+
+// A small, per-call `Allocator` for the two comment ops this page still MINTS ids for
+// (reply/resolve — see the header comment). Seeded fresh, every call, from the CURRENT
+// doc's own highest-used counter under this agent (`highestCounter`, doc-dir.ts), so it can
+// never mint an id that collides with anything ALREADY in the doc — the same safe-seeding
+// pattern `client-core.ts`'s own `counting` allocator uses. Built lazily (not held as
+// long-lived session state) so a reply/resolve fired after other edits (local or remote)
+// always seeds from the doc's LATEST state, never a stale snapshot.
+const freshAlloc = (): Allocator => {
+  let next = highestCounter(editor!.doc, AGENT) + 1;
+  return {
+    agent: AGENT,
+    alloc: (n) => Array.from({ length: n }, () => ({ agent: AGENT, counter: next++ })),
+    // Never called by buildReply/buildResolve today (neither integrates a peer's ids), but
+    // implemented for real (not a stub) to satisfy `Allocator`'s contract honestly — same
+    // semantics as `@zettel/model`'s own `createAllocator`.
+    observe: (id) => { if (id.agent === AGENT && id.counter >= next) next = id.counter + 1; },
+  };
+};
+
+// ---- rendering (comment rail + appendix only — mount owns the prose DOM) ---------------
+
+const render = (): void => {
+  if (!editor) return;
+  const threads = readThreads(editor.doc);
+  renderRail(threads);
+  renderAppendix(threads);
+};
+
+const renderAppendix = (threads: Thread[]): void => {
+  const el = $("appendix");
+  el.innerHTML = "";
+  if (threads.length === 0) return;
+  const h = document.createElement("h3");
+  h.textContent = `Comments (${threads.length})`;
+  el.appendChild(h);
+  for (const t of threads) {
+    const d = document.createElement("div");
+    d.className = "appx" + (t.resolved ? " resolved" : "");
+    d.textContent = `“${t.anchorText || "(deleted)"}” — ${t.replies.length} repl${t.replies.length === 1 ? "y" : "ies"}${t.resolved ? " · resolved" : ""}`;
+    el.appendChild(d);
+  }
+};
+
+const renderRail = (threads: Thread[]): void => {
+  const rail = $("rail");
+  rail.innerHTML = "";
+  const open = threads.filter((t) => !t.resolved);
+  const railTop = rail.getBoundingClientRect().top;
+
+  // anchorY from each thread's own in-text highlight span (mount now renders one per
+  // `decorations` above — same layout-anchoring approach web/main.ts's renderRail uses over
+  // its own `.comment[data-handle]` spans, keyed here by the `threadClass` slug instead of a
+  // data attribute since `Decoration` carries no id channel). Falls back to 0 (stack from
+  // rail top) if the anchor text was since deleted and the span never rendered.
+  const cards: Card[] = [];
+  const built = new Map<string, HTMLElement>();
+  for (const t of open) {
+    const card = buildCard(t);
+    rail.appendChild(card); // append to measure height
+    built.set(t.handle, card);
+    const span = document.querySelector<HTMLElement>(`.${CSS.escape(threadClass(t.handle))}`);
+    const anchorY = span ? span.getBoundingClientRect().top - railTop : 0;
+    cards.push({ id: t.handle, anchorY: Math.max(0, anchorY), height: card.offsetHeight, active: t.handle === activeHandle });
+  }
+  for (const p of layoutRail(cards, GAP)) {
+    const el = built.get(p.id)!;
+    el.style.top = `${p.y}px`;
+  }
+};
+
+// Reply + resolve go through the seam (see the header comment); CREATION stays disabled
+// (the GAP note there explains why) — there's no "start a new thread" affordance here.
+const buildCard = (t: Thread): HTMLElement => {
+  const card = document.createElement("div");
+  card.className = "card" + (t.handle === activeHandle ? " active" : "");
+  card.onclick = () => { if (activeHandle !== t.handle) { activeHandle = t.handle; render(); } };
+
+  if (t.anchorText) {
+    const snip = document.createElement("div");
+    snip.className = "snip";
+    snip.textContent = t.anchorText;
+    card.appendChild(snip);
+  }
+  for (const r of t.replies) {
+    const d = document.createElement("div");
+    d.className = "reply";
+    d.innerHTML = `<span class="who">${escapeHtml(r.author)}</span> `;
+    d.appendChild(document.createTextNode(r.text));
+    card.appendChild(d);
+  }
+
+  // Transactions OUT for both: `editor.dispatch` commits (origin "dispatch"), which fires
+  // `onCommit` -> `broadcastLocal` -> POST, same as any local edit — no manual post() call
+  // needed here. `editor.subscribe` (wired in `load`) re-renders after the commit's syncDom,
+  // so no manual render() call is needed either.
+  const input = document.createElement("input");
+  input.placeholder = "Reply…";
+  input.onkeydown = (e) => {
+    if (e.key === "Enter" && input.value.trim() && editor) {
+      const txn = buildReply(editor.doc, AGENT, freshAlloc(), t.handle, input.value.trim());
+      editor.dispatch(txn.ops);
+      input.value = "";
+    }
+  };
+  card.appendChild(input);
+
+  const row = document.createElement("div");
+  row.className = "row";
+  const resolveBtn = document.createElement("button");
+  resolveBtn.textContent = "Resolve";
+  resolveBtn.onclick = (e) => {
+    e.stopPropagation(); // don't also trigger card.onclick's activeHandle toggle
+    if (!editor) return;
+    const txn = buildResolve(editor.doc, AGENT, freshAlloc(), t.handle);
+    editor.dispatch(txn.ops);
+  };
+  row.appendChild(resolveBtn);
+  card.appendChild(row);
+  return card;
+};
+
+// ---- utils -----------------------------------------------------------------
+
+const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
+
+// ---- go --------------------------------------------------------------------
+
+void load().then(connect);
+window.addEventListener("resize", () => editor && render());

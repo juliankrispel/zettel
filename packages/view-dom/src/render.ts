@@ -1,4 +1,4 @@
-import type { Doc, PositionId, Attrs } from "@zettel/model";
+import { canonicalJson, type Doc, type PositionId, type Attrs } from "@zettel/model";
 import type { ProjTree, BlockNode } from "@zettel/projection";
 import { getIslandView } from "./islands/island-registry.js";
 import type { IslandRenderCtx } from "./islands/island-registry.js";
@@ -88,6 +88,26 @@ const islandRenderCtx: IslandRenderCtx = {
   newOffsetMap: () => ({ blocks: new Map() }),
 };
 
+// The CANONICAL JSON of the `.props` an island shell element was last built/verified
+// against (mount transaction seam, Task 1 -- see captureInline's island branch below).
+// VALUE equality, not reference equality: two independently-constructed docs (e.g. two
+// separate `doc(...)` calls building "the same" table from scratch, as
+// reconcile.test.ts's cross-edit reference-stability gate does) produce a fresh `.props`
+// object each time even when nothing about the island actually differs, so comparing
+// object identity would rebuild the shell on every reconcile call regardless of whether
+// anything changed -- wrong for that pinned contract. Canonical-JSON string comparison
+// gets both cases right: a nested cell/slot edit (a path-prefixed op) rewrites ONLY
+// `IslandRun.slots` (`{ ...isl, slots: {...} }`), leaving `.props`' VALUE (and usually its
+// reference) untouched -- reuse; a structural op (mergeCells, addRow, ...) rewrites
+// `.props` itself with genuinely different content -- rebuild. Every registered island
+// VIEW facet's `project` passes `props` through from the underlying IslandRun verbatim
+// (table/figure/comment's index.ts all do `props: island.props`), and island props are
+// already required to be canonicalJson-safe (the same contract serialize.ts leans on), so
+// this is always a valid comparison. A WeakMap (not a DOM attribute) so a shell element
+// with no observed change costs one canonicalJson call, and entries are automatically
+// GC'd when a shell element is discarded.
+const islandPropsSeen = new WeakMap<HTMLElement, string>();
+
 // Builds the inline (text/placeholder) DOM nodes for `b.inline` into `el`, along with the
 // caret-filler <br> when the block is a childless leaf with no own text. Returns the
 // (node,len) capture read into the block's OffsetMap entry. Shared by render.ts's create path
@@ -131,8 +151,18 @@ export const captureInline = (
     // A registered island VIEW facet (islands/island-registry.ts) owns this island's DOM
     // shell (a table's `ce=false` <table> with `ce=true` cell hosts, built by the facet's
     // render), reused verbatim (interior untouched) when a previous generation's shell with
-    // the same islandId is available. This is BEFORE the generic placeholder branch below,
-    // which still handles every island/inline-object with NO registered view facet.
+    // the same islandId is available AND that island's OWN `.props` hasn't changed VALUE
+    // since (see islandPropsSeen above) -- a nested cell/slot edit leaves `.props`
+    // unchanged, so the common case (typing inside a cell) still reuses the shell
+    // verbatim, exactly as before. A DIFFERENT `.props` value (a structural op --
+    // mergeCells/unmergeCells/addRow/... via `dispatch`, ADR 017) means the island's own
+    // structure changed, so the stale shell is discarded and a fresh one built -- this is
+    // what makes a live structural dispatch actually RENDER instead of silently updating
+    // only the model (mount transaction seam, Task 1: retires the spans demo's
+    // destroy()+remount(apply(...)) hack, which existed ONLY because this exact gap made a
+    // live commit invisible for a table structural change). This is BEFORE the generic
+    // placeholder branch below, which still handles every island/inline-object with NO
+    // registered view facet.
     if (inl.kind === "island") {
       const facet = getIslandView(inl.islandType);
       if (facet) {
@@ -140,9 +170,19 @@ export const captureInline = (
         openLink = undefined;
         const key = zid(inl.id);
         usedIslandKeys.add(key);
-        const islandEl = existingIslands?.get(key) ?? facet.render(inl, islandRenderCtx);
-        el.appendChild(islandEl); // reused shell: this just relocates it back into position (a
-        // no-op move when it's already there); its interior is NEVER touched here.
+        const cached = existingIslands?.get(key);
+        const propsJson = canonicalJson(inl.props);
+        const reusable = cached !== undefined && islandPropsSeen.get(cached) === propsJson;
+        let islandEl: HTMLElement;
+        if (reusable) {
+          islandEl = cached; // verbatim reuse: this just relocates it back into position (a
+          // no-op move when it's already there); its interior is NEVER touched here.
+        } else {
+          cached?.remove(); // stale shell (this island's own props changed) -- don't leave two
+          islandEl = facet.render(inl, islandRenderCtx);
+          islandPropsSeen.set(islandEl, propsJson);
+        }
+        el.appendChild(islandEl);
         inlines.push({ node: islandEl, len: 1 }); // ONE opaque inline position, same as a live island offset
         anyText = true;
         continue;
