@@ -42,7 +42,7 @@ const renderSlot = (parent: HTMLElement, tree: ProjTree | undefined, ctx: Island
 const renderGloss = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   const el = document.createElement("span");
   const islandZid = ctx.zid(node.id);
-  el.className = (node.props as GlossProps).variant === "xrefgloss" ? "xref gloss" : "gloss";
+  el.className = (node.props as unknown as GlossProps).variant === "xrefgloss" ? "xref gloss" : "gloss";
   el.setAttribute("data-z-island", islandZid);
   el.setAttribute("contenteditable", "false");
   const bodyHost = document.createElement("span");
