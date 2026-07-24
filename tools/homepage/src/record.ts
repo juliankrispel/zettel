@@ -110,19 +110,35 @@ export const jsonToBlocks = (json: string, showDead = false): LiveBlock[] => {
     slipByHandle.set(serializePositionId(r.id), text);
   }
 
+  // A markOp's "current" state for a given (type, exact resolved range) is whichever op
+  // targeting that same (type, s, e) triple appears LAST in doc.markOps — i.e. append/replay
+  // order, matching how doc.markOps itself only ever grows (ops.ts's applyOp just pushes) and
+  // how the canonical-order replay (doc-dir.ts's loadDoc) places every txn's ops strictly
+  // after everything it integrated (its Lamport `seq` is greater). This is the SAME "last
+  // append wins" idiom collab-proto's readThreads already uses for comment marks (keyed by
+  // handle instead of range). It lets a superseding "retire the old mark, add the new one"
+  // pair (Task 7's append-only gloss migration) replace what a span shows WITHOUT ever
+  // mutating or deleting the retired op — the array-order tiebreak, not agent-id comparison,
+  // is what makes a later-appended op win (cross-agent id comparison alone is agent-NAME
+  // ordered per ADR 012 §(c), not chronological, so it can't be relied on for this). Only ever
+  // exercised with >1 candidate once a migration/edit appends a competing op for the same
+  // range; every prior doc (exactly one "add" per (type,range)) sees no behavior change.
   const marksInRange = (from: number, to: number): Mark[] => {
-    const res: Mark[] = [];
+    const winners = new Map<string, { op: MarkOp; s: number; e: number }>();
     for (const op of doc.markOps) {
       if (!INLINE_TYPES.has(op.type)) continue; // ignore non-homepage marks (e.g. a comment anchor)
       const s = resolveLive(runStart, op.start), e = resolveLive(runStart, op.end);
-      if (s >= from && e <= to && e > s) {
-        const isGloss = GLOSS_TYPES.has(op.type);
-        const value = op.value === undefined ? undefined
-          : isGloss ? (slipByHandle.get(String(op.value)) ?? String(op.value)) : String(op.value);
-        res.push(value === undefined
-          ? { type: op.type as Mark["type"], from: s - from, to: e - from }
-          : { type: op.type as Mark["type"], from: s - from, to: e - from, value });
-      }
+      if (s >= from && e <= to && e > s) winners.set(`${op.type}|${s}|${e}`, { op, s, e });
+    }
+    const res: Mark[] = [];
+    for (const { op, s, e } of winners.values()) {
+      if (op.action === "remove") continue; // retired — the winning op for this span says "gone"
+      const isGloss = GLOSS_TYPES.has(op.type);
+      const value = op.value === undefined ? undefined
+        : isGloss ? (slipByHandle.get(String(op.value)) ?? String(op.value)) : String(op.value);
+      res.push(value === undefined
+        ? { type: op.type as Mark["type"], from: s - from, to: e - from }
+        : { type: op.type as Mark["type"], from: s - from, to: e - from, value });
     }
     res.sort((a, b) => a.from - b.from || b.to - a.to);
     return res;
