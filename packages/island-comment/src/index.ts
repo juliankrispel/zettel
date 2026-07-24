@@ -105,10 +105,30 @@ const applyComment = (island: IslandRun, change: unknown): IslandRun => {
 // Pin 1 support (ADR 017, `applyExternal`'s clock-advance — island-registry.ts's
 // `IslandModelFacet.idsInChange`/`idsInProps`): the ids a `CommentChange` payload / a
 // full `CommentProps` object carries. Liberal, same rationale as table's: `resolvedBy`
-// (props) is a reference to whichever `setResolved.id` last won the LWW race, included
-// even though it's not itself freshly minted by THIS read.
-const idsInCommentChange = (c: CommentChange): PositionId[] => [c.id];
-const idsInCommentProps = (props: CommentProps): PositionId[] => (props.resolvedBy !== undefined ? [props.resolvedBy] : []);
+// (props) is a reference to whichever `setResolved.id` last won the LWW race, and a
+// `react` change's `target` / a reaction entry's `opId`/`target` are references too —
+// included even though they're not freshly minted by THIS read; observing a reference
+// is harmless (the clock-advance no-ops on an id it already knows).
+//
+// A `switch` on `c.kind` (not an if/else-if chain) — same discriminated-union narrowing
+// pitfall as island-table's `idsInTableChange` (island-table/src/index.ts:177-196).
+const idsInCommentChange = (c: CommentChange): PositionId[] => {
+  const ids: PositionId[] = [c.id];
+  switch (c.kind) {
+    case "react":
+      ids.push(c.target); // a reference, not freshly minted — harmless to observe (advance no-ops)
+      break;
+    // setResolved carries no extra ids
+  }
+  return ids;
+};
+
+const idsInCommentProps = (props: CommentProps): PositionId[] => {
+  const ids: PositionId[] = [];
+  if (props.resolvedBy !== undefined) ids.push(props.resolvedBy);
+  for (const e of Object.values(props.reactions ?? {})) ids.push(e.opId, e.target);
+  return ids;
+};
 
 // Structural op builder — `setResolved` names the `props` fields it writes (LWW → they
 // converge by the reducer above). Mirrors table's `change` helper (conditional `path`).
@@ -173,7 +193,7 @@ const renderComment = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
 export const registerCommentIsland = (): void => {
   defineIslandModel("comment-thread", {
     applyChange: applyComment,
-    fieldTouches: { setResolved: ["resolved", "resolvedBy"] },
+    fieldTouches: { setResolved: ["resolved", "resolvedBy"], react: ["reactions"] },
     invertChange: (island, c, alloc) => invertCommentChange(island, c as CommentChange, alloc),
     idsInChange: (c) => idsInCommentChange(c as CommentChange),
     idsInProps: (props) => idsInCommentProps(props as CommentProps),

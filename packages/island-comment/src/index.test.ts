@@ -63,7 +63,10 @@ describe("comment-thread island — model facet (resolved is LWW)", () => {
   });
 
   test("fieldTouches declares the props setResolved writes", () => {
-    expect(getIslandModel("comment-thread")!.fieldTouches).toEqual({ setResolved: ["resolved", "resolvedBy"] });
+    expect(getIslandModel("comment-thread")!.fieldTouches).toEqual({
+      setResolved: ["resolved", "resolvedBy"],
+      react: ["reactions"],
+    });
   });
 });
 
