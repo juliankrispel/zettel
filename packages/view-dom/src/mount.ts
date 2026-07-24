@@ -1,4 +1,4 @@
-import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, type Doc, type History, type PositionId, type Op, type Transaction, type Path } from "@zettel/model";
+import { apply, createAllocator, positionCount, emptyHistory, commit, undo, redo, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, type Doc, type History, type PositionId, type Op, type Transaction, type Path, type Anchor } from "@zettel/model";
 import { project, projector, type Decoration, type ProjTree } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset } from "./selection.js";
@@ -117,6 +117,14 @@ export interface MountHandle {
   // (touched/removed) and the host element it owns without exposing the mount-owned
   // nested-host binding map itself.
   debugCell?(key: string): { touched(): number; removed(): number; host: HTMLElement } | undefined;
+  // TEST/DEBUG ONLY -- not part of the editing API surface. Exercises the
+  // module-internal snapshotCaretAsAnchor/restoreCaretFromAnchor pair
+  // (mount-transaction-seam design doc, amendment 3) directly, so a test can
+  // drive the three-row gate (an edit landing before/inside/after the
+  // caret/selection) without needing `applyExternal` (Task 4, which is what
+  // actually calls these in production) to exist yet.
+  debugSnapshotCaretAsAnchor(): { lo: Anchor; hi: Anchor } | null;
+  debugRestoreCaretFromAnchor(snap: { lo: Anchor; hi: Anchor }, doc: Doc): { lo: number; hi: number };
 }
 
 // The per-host binding's doc-view + commit seam. `createBinding` (below) owns
@@ -690,6 +698,53 @@ export const mount = (
       r.setEnd(b.node, b.offset);
       s.removeAllRanges();
       s.addRange(r);
+    };
+
+    // Anchor-based caret snapshot across an edit (mount-transaction-seam design
+    // doc, "Grounding to confirm in the plan (amendment 3)"): Sel is
+    // OFFSET-based, so a raw numeric snapshot would land on the wrong character
+    // once an edit inserts/deletes text before it. `snapshotCaretAsAnchor`
+    // names the live caret/selection via `anchorAt` (packages/model) instead --
+    // an anchor re-resolves to the SAME LOGICAL CHARACTER after any edit, no
+    // transform math required. This is the primitive `applyExternal` (Task 4)
+    // uses to preserve the local caret across a remote transaction.
+    //
+    // Bias choice: `lo` binds "before" its following atom (anchorAt's `ref` is
+    // the atom currently AT `lo`) -- a collapsed caret is conventionally glued
+    // to the character it precedes, so typing/inserting AT the caret pushes
+    // that atom (and the anchor tracking it) forward, moving the caret past the
+    // new text -- exactly typical editor behavior, and what makes row (a) of
+    // the three-row gate work (an insert strictly before `lo` shifts the
+    // anchored atom's offset, so the restored caret shifts by the insert
+    // length; an insert strictly after leaves it untouched -- row (c)).
+    // `hi` binds "after" its preceding atom (anchorAt's `ref` is the atom
+    // immediately BEFORE `hi`) so a real range's trailing edge stays glued to
+    // the LAST character inside the selection, not the first character after
+    // it -- an edit at/after `hi` never silently grows the selection. For a
+    // COLLAPSED caret (lo === hi) `hi` reuses the exact same anchor as `lo`
+    // (rather than independently computing an "after" bias) so the pair always
+    // resolves back to lo === hi -- resolveAnchor is a pure function of
+    // (doc, anchor), so two IDENTICAL anchors always resolve identically,
+    // guaranteeing a caret can never come back as a spurious range.
+    const snapshotCaretAsAnchor = (): { lo: Anchor; hi: Anchor } | null => {
+      const r = resolveRange();
+      if (r === null) return null;
+      const d = ctx.getDoc();
+      const lo = anchorAt(d, r.lo, "before");
+      const hi = r.hi === r.lo ? lo : anchorAt(d, r.hi, "after");
+      return { lo, hi };
+    };
+
+    // Re-resolves a snapshot taken by `snapshotCaretAsAnchor` against `doc` (the
+    // POST-edit doc -- never re-derived via ctx.getDoc() internally, so a caller
+    // mid-transition between old/new doc controls exactly which version this
+    // resolves against) and writes the result as the live selection. Returns
+    // the resolved Sel so a caller (or a test) can inspect it without a second
+    // DOM selection round-trip.
+    const restoreCaretFromAnchor = (snap: { lo: Anchor; hi: Anchor }, doc: Doc): Sel => {
+      const sel: Sel = { lo: resolveAnchor(doc, snap.lo), hi: resolveAnchor(doc, snap.hi) };
+      writeSelection(sel);
+      return sel;
     };
 
     // THIS binding's caret-restoration identity, stamped onto every UndoUnit it
@@ -2093,6 +2148,8 @@ export const mount = (
       dispatch,
       activeMarks,
       debugResolveDomPoint: (node: Node, offset: number): number => domPointToOffset(ctx.getDoc(), map, node, offset),
+      debugSnapshotCaretAsAnchor: snapshotCaretAsAnchor,
+      debugRestoreCaretFromAnchor: restoreCaretFromAnchor,
       destroy: (): void => {
         hostEl.removeEventListener("beforeinput", onInput as EventListener);
         hostEl.removeEventListener("keydown", onKeyDown);
@@ -2294,6 +2351,8 @@ export const mount = (
     activeMarks: () => rootBinding.activeMarks(),
     subscribe: (listener) => subscribe(listener),
     debugResolveDomPoint: (node, offset) => rootBinding.debugResolveDomPoint(node, offset),
+    debugSnapshotCaretAsAnchor: () => rootBinding.debugSnapshotCaretAsAnchor(),
+    debugRestoreCaretFromAnchor: (snap, doc) => rootBinding.debugRestoreCaretFromAnchor(snap, doc),
     debugCell: (key) => {
       const entry = cellBindings.get(key);
       return entry ? { touched: entry.binding.touched, removed: entry.binding.removed, host: entry.binding.host } : undefined;
