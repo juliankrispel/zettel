@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { arrayStore, serialize, serializePositionId, anchorAt, type Doc } from "@zettel/model";
+import { arrayStore, serialize, serializePositionId, anchorAt, deserialize, type Doc } from "@zettel/model";
 import { registerGlossIsland, glossIsland } from "@zettel/island-gloss";
-import { jsonToBlocks, renderInline } from "../src/record.ts";
+import { jsonToBlocks, renderInline, blocksToJson } from "../src/record.ts";
+import { extractInline } from "../src/inline.ts";
 
 registerGlossIsland();
 const pid = (a: string, c: number) => ({ agent: a, counter: c });
@@ -57,4 +58,22 @@ test("gloss island slip text excludes tombstoned runs", () => {
   const html = renderInline(para.inline);
   assert.match(html, /data-g="live text"/);
   assert.doesNotMatch(html, /dead text/);
+});
+
+test("build: a gloss mark becomes an island + handle, round-tripping data-g", () => {
+  const html = `a<span class="gloss" data-g="slip &amp; text">b</span>c`;
+  const inline = extractInline(html);
+  const json = blocksToJson([{ role: "para", attrs: { holeKey: 0 }, inline }]);
+  // one gloss island now exists in the store (import `deserialize` from @zettel/model)
+  const islands = [...deserialize(json).store.runs()].filter((r) => r.kind === "island" && r.islandType === "gloss");
+  assert.equal(islands.length, 1);
+  // round-trip: rendering the rebuilt record reproduces the original inner HTML
+  const blocks = jsonToBlocks(json);
+  assert.equal(renderInline(blocks[0]!.inline), html);
+});
+
+test("build: xref gloss preserves its variant class", () => {
+  const html = `<span class="xref gloss" data-g="x">y</span>`;
+  const json = blocksToJson([{ role: "para", attrs: { holeKey: 0 }, inline: extractInline(html) }]);
+  assert.equal(renderInline(jsonToBlocks(json)[0]!.inline), html);
 });

@@ -1,4 +1,5 @@
 import { arrayStore, anchorAt, serialize, deserialize, serializePositionId, type Doc, type Run, type MarkOp, type PositionId, type Anchor } from "@zettel/model";
+import { glossIsland } from "@zettel/island-gloss";
 import { extractInline, renderInline, type Mark, type Inline } from "./inline.ts";
 
 // The homepage record model + its (de)serialization. A CONTENT BLOCK is a marker (its role in
@@ -47,15 +48,37 @@ export const blocksToJson = (blocks: readonly Block[]): string => {
     }
   }
 
-  const docNoMarks: Doc = { store: arrayStore(runs), markOps: [] };
+  // gloss/xrefgloss marks carry the slip text as `mark.value`, not a rendered handle (Task 1-2:
+  // gloss slips are model islands, not inline string marks). For each such pending mark, mint a
+  // one-paragraph gloss island holding the slip text in its "body" slot, append it after the
+  // content-block runs, and remember its handle so the mark op below stores that instead of the
+  // literal text. Ids come from the same sequential counter as the content blocks above.
+  const glossIslands: Run[] = [];
+  const handleFor = new Map<Mark, string>();
+  for (const { mark } of pending) {
+    if (!GLOSS_TYPES.has(mark.type)) continue;
+    const islandId = id();
+    const mId = id(), tId = id();
+    for (let k = 1; k < (mark.value ?? "").length; k++) id(); // reserve per-char body counters
+    const body: Doc = { store: arrayStore([
+      { kind: "marker", id: mId, markerType: "paragraph", attrs: {} },
+      ...((mark.value ?? "").length ? [{ kind: "text", startId: tId, text: mark.value!, attrs: {} } as Run] : []),
+    ]), markOps: [] };
+    glossIslands.push(glossIsland(islandId, body, mark.type as "gloss" | "xrefgloss"));
+    handleFor.set(mark, serializePositionId(islandId));
+  }
+  const allRuns = [...runs, ...glossIslands];
+
+  const docNoMarks: Doc = { store: arrayStore(allRuns), markOps: [] };
   const anchor = (offset: number, bias: "before" | "after"): Anchor => anchorAt(docNoMarks, offset, bias);
   const markOps: MarkOp[] = pending.map(({ from, to, mark }) => {
-    const op: MarkOp = mark.value === undefined
+    const value = handleFor.get(mark) ?? mark.value;
+    const op: MarkOp = value === undefined
       ? { id: id(), type: mark.type, action: "add", start: anchor(from, "before"), end: anchor(to, "after") }
-      : { id: id(), type: mark.type, action: "add", start: anchor(from, "before"), end: anchor(to, "after"), value: mark.value };
+      : { id: id(), type: mark.type, action: "add", start: anchor(from, "before"), end: anchor(to, "after"), value };
     return op;
   });
-  return serialize({ store: arrayStore(runs), markOps });
+  return serialize({ store: arrayStore(allRuns), markOps });
 };
 
 // ---- read blocks back out of a Doc ----
