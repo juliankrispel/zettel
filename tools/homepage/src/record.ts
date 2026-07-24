@@ -83,7 +83,7 @@ export const jsonToBlocks = (json: string, showDead = false): LiveBlock[] => {
     if (r.kind !== "island" || r.islandType !== "gloss") continue;
     const body = r.slots?.["body"];
     let text = "";
-    if (body) for (const br of body.store.runs()) if (br.kind === "text") text += br.text;
+    if (body) for (const br of body.store.runs()) if (br.kind === "text" && !br.deleted) text += br.text;
     slipByHandle.set(serializePositionId(r.id), text);
   }
 

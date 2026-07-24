@@ -32,3 +32,29 @@ test("gloss island slip text (with entities) resolves into data-g via the handle
   const html = renderInline(para.inline);
   assert.match(html, /data-g="it&#39;s &lt;b&gt; &amp; “quoted”"/);
 });
+
+test("gloss island slip text excludes tombstoned runs", () => {
+  const islandId = pid("cc", 200);
+  const handle = serializePositionId(islandId);
+  const body: Doc = { store: arrayStore([
+    { kind: "marker", id: pid("cc", 201), markerType: "paragraph", attrs: {} },
+    { kind: "text", startId: pid("cc", 202), text: "live text", attrs: {} },
+    { kind: "text", startId: pid("cc", 203), text: "dead text", attrs: {}, deleted: true },
+  ]), markOps: [] };
+
+  const runs = [
+    { kind: "marker", id: pid("import/html", 0), markerType: "para", attrs: { holeKey: 0 } },
+    { kind: "text", startId: pid("import/html", 1), text: "abc", attrs: {} },
+    glossIsland(islandId, body, "gloss"),
+  ];
+  const docNoMarks: Doc = { store: arrayStore(runs), markOps: [] };
+  const markOp = { id: pid("import/html", 50), type: "gloss", action: "add",
+    start: anchorAt(docNoMarks, 2, "before"), end: anchorAt(docNoMarks, 3, "after"), value: handle };
+  const json = serialize({ store: arrayStore(runs), markOps: [markOp] });
+
+  const blocks = jsonToBlocks(json);
+  const para = blocks.find((b) => b.role === "para")!;
+  const html = renderInline(para.inline);
+  assert.match(html, /data-g="live text"/);
+  assert.doesNotMatch(html, /dead text/);
+});
