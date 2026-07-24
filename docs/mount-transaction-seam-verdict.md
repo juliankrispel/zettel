@@ -29,13 +29,23 @@ The editor gained a **transaction I/O surface** — three capabilities on `Mount
   caret preserved via an anchor snapshot, **bypass History but advance the id clock** past every op
   (including island `change`/`props`/`slots` ids), no undo entry.
 
-## The headline is a deletion — and a debt
+## The acceptance is ADDITIVE — not (yet) a deletion — and the loop is a debt
 
-**The browser client (`tools/collab-proto/web/main.ts`) deleted its parallel doc/transaction loop** — 201
-lines of page-owned beforeinput/caret-mapping/commit/re-render plumbing gone — and now mounts the real
-`Editor` and drives the seam (`dispatch` for edits + comment reply/resolve, `onCommit` → `txn-io` → wire,
-`applyExternal` ← wire, `subscribe` → repaint). The seam is done, for that consumer, when the workaround
-dies; it died.
+**Honest correction from the merge:** the plan's acceptance had the browser client *delete* its parallel
+loop. But `main` moved underneath the slice — Phase 4 replaced the workshop page with the **newsprint
+product surface** (`web/main.ts`), which renders a bespoke projection via the headless `Client`/client-core
+(the rung-2 shape the seam's own fork left standing). So the seam-driven client is a **different consumer**,
+not a newer version of that page. Overwriting a product surface to prove a seam would be backwards.
+
+So the seam is proven **additively**: the seam-driven client lands as **its own page**
+(`tools/collab-proto/web/seam-demo.ts`), mounting the real `Editor` and driving all three capabilities
+(`dispatch` for edits + comment reply/resolve, `onCommit` → `txn-io` → wire, `applyExternal` ← wire,
+`subscribe` → repaint) — feature-honest, with in-text comment highlights via a `decorations` pass-through
+on `createEditor` (a consumer of mount's existing option; no core view-dom change). `web/main.ts` stays the
+newsprint surface, untouched, on client-core. **No parallel loop was deleted this slice** — the deletion
+(retiring the product surface's loop) is the **headless-core slice's** job, where both `client-core` and
+`web/main.ts` move onto the shared DOM-free core. The seam-demo page is the acceptance venue; the
+workaround still stands in the product, by design, until then.
 
 **But the loop still exists twice, and that is debt — not design.** The transaction loop (commit →
 history → clock → notify) contains **nothing DOM-shaped**; it is welded to the DOM mount by construction
@@ -56,8 +66,15 @@ finally dies.
 ## Honest misses (recorded with the same care as the passes)
 
 - **The spec's named acceptance — `client-core` drops its loop — was NOT met.** `client-core` is headless
-  and cannot drive the DOM seam; the browser client is a **weaker but real** acceptance (it exercises all
-  three capabilities under a real consumer). The named gate is deferred to the headless-core slice.
+  and cannot drive the DOM seam. Nor did the browser product surface (`web/main.ts`) drop its loop — it's
+  the newsprint product now, on client-core. The acceptance is a **new `seam-demo` page** (a distinct
+  consumer) exercising all three capabilities — the weakest real form: a demo consumer, not the product.
+  The deletion (retiring either parallel loop) is deferred to the headless-core slice. Recorded, not
+  reclassified.
+- **A `createEditor` `decorations` pass-through option** was added (editor-layer, a consumer of mount's
+  existing option) so the seam-demo page renders comment highlights — a small public-API addition made in
+  the reconciliation, worth noting. Rail-card click doesn't force a re-`project()`, so the `.active`
+  highlight refreshes on the next commit (documented minor).
 - **Comment *creation* stays disabled** — the acceptance surfaced a **second real seam gap**: building a
   comment needs the current DOM selection as model offsets, and `Editor` exposes no production
   selection→model-offset seam (only a test-only `debugResolveDomPoint`). Documented, not faked; reply and
@@ -112,8 +129,12 @@ NOT-READY on two Important findings, both **fixed before merge**:
 
 The editor has a transaction I/O surface — `dispatch`/`onCommit`/`applyExternal` — that composes
 correctly, keeps per-user undo convergent across remote edits (Pin 1 complete and symmetric, the
-interleaving/undo pins green), and let the **browser client delete 201 lines of its parallel loop**. En
-route it fixed three pre-existing core rendering/clock bugs the remount hack had hidden. The loop now lives
-in a DOM-free module behind a purity gate, so the canonical-loop-is-DOM-bound **debt** is a scheduled file
-move, not vapor — and the **honest miss** (the headless reference consumer's loop still stands, comment
-creation still needs a selection seam) is on the books, stated with the same care as the wins.
+interleaving/undo pins green), and is **proven by a real consumer**: a new `seam-demo` page that mounts the
+editor and drives all three capabilities, comment highlights included. En route it fixed three pre-existing
+core rendering/clock bugs the remount hack had hidden. The loop now lives in a DOM-free module behind a
+purity gate, so the canonical-loop-is-DOM-bound **debt** is a scheduled file move, not vapor. And the
+**honest misses** are on the books, stated with the same care as the wins: **no parallel loop was deleted
+this slice** — `client-core` (headless) and `web/main.ts` (the newsprint product) both keep theirs until
+the headless-core slice retires them onto the shared core; comment *creation* still needs a production
+selection→model-offset seam. The merge is **additive** — a cross-session collision dissolved into two
+consumers, two pages, nothing regressed.
