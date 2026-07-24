@@ -22,15 +22,14 @@ const renderBlock = (b: LiveBlock, opts: RenderOpts): string => {
 
 export const renderHomepage = (record: string, chrome: string, opts: RenderOpts = {}): string => {
   const blocks = jsonToBlocks(record, opts.showDeleted === true);
-  const byIndex = blocks; // extract preserved document order; hole ids index into it
+  // holes resolve by STABLE holeKey (a marker attr), so inserting blocks never misaligns them
+  const byKey = new Map<number, (typeof blocks)[number]>();
+  for (const b of blocks) { const k = b.attrs["holeKey"]; if (typeof k === "number") byKey.set(k, b); }
 
-  // derived numbering: number the h2 blocks 0,1,2,… in document order
+  // derived numbering: number the h2 blocks 0,1,2,… in document order; map each h2's holeKey
   const h2s = blocks.filter((b) => b.role === "h2");
-  const h2Number = new Map<number, number>(); // block index -> section number
-  {
-    let n = 0;
-    blocks.forEach((b, i) => { if (b.role === "h2") h2Number.set(i, n++); });
-  }
+  const h2Number = new Map<number, number>(); // h2 holeKey -> section number
+  h2s.forEach((b, n) => { const k = b.attrs["holeKey"]; if (typeof k === "number") h2Number.set(k, n); });
 
   const contentsHtml = (): string =>
     h2s.map((b, n) => {
@@ -40,7 +39,7 @@ export const renderHomepage = (record: string, chrome: string, opts: RenderOpts 
     }).join("");
 
   let out = chrome.replace(reC, (_m, id: string) => {
-    const b = byIndex[Number(id)];
+    const b = byKey.get(Number(id));
     return b ? renderBlock(b, opts) : "";
   });
   // § 11 board: a column's cards are all board-card blocks with that column attr, in document

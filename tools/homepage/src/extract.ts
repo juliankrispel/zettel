@@ -33,7 +33,14 @@ const roleOf = (attrs: string): string => {
 
 export const extract = (html: string): Extraction => {
   const blocks: Block[] = [];
-  const hole = (b: Block): string => { blocks.push(b); return `${C_OPEN}${blocks.length - 1}${C_CLOSE}`; };
+  // Holes reference a STABLE key stored on the block (a marker attr), not its array index --
+  // so a later transaction that inserts blocks (e.g. board cards) can't shift the mapping.
+  let holeKey = 0;
+  const hole = (b: Block): string => {
+    const k = holeKey++;
+    blocks.push({ ...b, attrs: { ...b.attrs, holeKey: k } });
+    return `${C_OPEN}${k}${C_CLOSE}`;
+  };
 
   // Correlate the contents entries (in document = section order) so each h2 can carry its
   // section anchor + short title as content; the number is derived.
@@ -67,11 +74,10 @@ export const extract = (html: string): Extraction => {
   // 3 · h2: number -> derivation hole; kind + title -> content hole; anchor + short title stored
   s = s.replace(/<h2>(?:<span class="hno">(.*?)<\/span>)?(.*?)<\/h2>/g, (_m, _hno: string, rest: string) => {
     const c = contents[h2i] ?? { sectionId: "", shortTitle: "" };
-    const b: Block = { role: "h2", attrs: { sectionId: c.sectionId, shortTitle: c.shortTitle, order: h2i }, inline: extractInline(rest) };
-    const idx = blocks.length;
-    blocks.push(b);
+    const k = holeKey++;
+    blocks.push({ role: "h2", attrs: { sectionId: c.sectionId, shortTitle: c.shortTitle, order: h2i, holeKey: k }, inline: extractInline(rest) });
     h2i++;
-    return `<h2><span class="hno">${D_OPEN}hno:${idx}${D_CLOSE}</span>${C_OPEN}${idx}${C_CLOSE}</h2>`;
+    return `<h2><span class="hno">${D_OPEN}hno:${k}${D_CLOSE}</span>${C_OPEN}${k}${C_CLOSE}</h2>`;
   });
 
   // 4 · the contents list -> a single derivation hole (rebuilt from the h2 blocks)
