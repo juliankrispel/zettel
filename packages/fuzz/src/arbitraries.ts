@@ -85,8 +85,9 @@ const arbTableEdit = (agent: string): fc.Arbitrary<Transaction> =>
   fc.oneof(
     fc.constant(tx({ origin: agent, agent }, addRow(pid("base", 1), pid(agent, 50), pid("row", 0)))),
     fc.constant(tx({ origin: agent, agent }, addColumn(pid("base", 1), pid(agent, 51), pid("col", 0)))),
-    fc.constant(tx({ origin: agent, agent }, removeColumn(pid("base", 1), pid("col", 1)))),
-    fc.constant(tx({ origin: agent, agent }, removeRow(pid("base", 1), pid("row", 0)))),
+    // livenessId: a per-agent counter namespaced away from the add ids above (52/53).
+    fc.constant(tx({ origin: agent, agent }, removeColumn(pid("base", 1), pid("col", 1), pid(agent, 52)))),
+    fc.constant(tx({ origin: agent, agent }, removeRow(pid("base", 1), pid("row", 0), pid(agent, 53)))),
   );
 
 export const arbIslandPair = (base: Doc): fc.Arbitrary<[Transaction, Transaction]> =>
@@ -199,20 +200,20 @@ export const arbTableStressPair = (_base: Doc): fc.Arbitrary<[Transaction, Trans
       tx({ origin: "b", agent: "b" }, addColumn(pid("base", 1), pid("zz", 71), after)),
     ]),
     fc.constant<[Transaction, Transaction]>([ // remove MIDDLE row anchor + concurrent add-after-it
-      tx({ origin: "a", agent: "a" }, removeRow(pid("base", 1), pid("row", 1))),
+      tx({ origin: "a", agent: "a" }, removeRow(pid("base", 1), pid("row", 1), pid("a", 64))),
       tx({ origin: "b", agent: "b" }, addRow(pid("base", 1), pid("zz", 62), pid("row", 1))),
     ]),
     fc.constant<[Transaction, Transaction]>([ // remove MIDDLE col anchor + concurrent add-after-it
-      tx({ origin: "a", agent: "a" }, removeColumn(pid("base", 1), pid("col", 1))),
+      tx({ origin: "a", agent: "a" }, removeColumn(pid("base", 1), pid("col", 1), pid("a", 65))),
       tx({ origin: "b", agent: "b" }, addColumn(pid("base", 1), pid("zz", 63), pid("col", 1))),
     ]),
-    fc.constant<[Transaction, Transaction]>([ // two agents remove DIFFERENT rows -> dead-set order must converge
-      tx({ origin: "a", agent: "a" }, removeRow(pid("base", 1), pid("row", 0))),
-      tx({ origin: "b", agent: "b" }, removeRow(pid("base", 1), pid("row", 2))),
+    fc.constant<[Transaction, Transaction]>([ // two agents remove DIFFERENT rows -> liveness register must converge
+      tx({ origin: "a", agent: "a" }, removeRow(pid("base", 1), pid("row", 0), pid("a", 66))),
+      tx({ origin: "b", agent: "b" }, removeRow(pid("base", 1), pid("row", 2), pid("b", 66))),
     ]),
     fc.constant<[Transaction, Transaction]>([ // two agents remove DIFFERENT columns
-      tx({ origin: "a", agent: "a" }, removeColumn(pid("base", 1), pid("col", 0))),
-      tx({ origin: "b", agent: "b" }, removeColumn(pid("base", 1), pid("col", 2))),
+      tx({ origin: "a", agent: "a" }, removeColumn(pid("base", 1), pid("col", 0), pid("a", 67))),
+      tx({ origin: "b", agent: "b" }, removeColumn(pid("base", 1), pid("col", 2), pid("b", 67))),
     ]),
   );
 };
@@ -373,8 +374,10 @@ const arbTableSpansOp = (agent: string, insertCounterBase: number): fc.Arbitrary
   // Targets an EXISTING seed merge id -- the only merge ids this agent knows about without
   // having seen the other agent's (concurrent) mergeCells -- so unmerge races against either a
   // concurrent re-merge of the same rectangle or a concurrent structural edit through it.
+  // livenessId: per-call agent counters offset well past insertCounterBase/addRow/addColumn's
+  // ids (600/601 or 700/701) so remove/unmerge livenessIds never collide with an insert id.
   const unmergeArb = fc.constantFrom(...TABLE_SPANS_SEED_MERGE_IDS).map((id) =>
-    tx({ origin: agent, agent }, unmergeCells(TABLE_SPANS_ISLAND, id)));
+    tx({ origin: agent, agent }, unmergeCells(TABLE_SPANS_ISLAND, id, pid(agent, insertCounterBase + 10))));
   const addRowArb = fc.oneof(
     { weight: 3, arbitrary: fc.constant<PositionId>(TS_ROWS[1]) },
     { weight: 2, arbitrary: fc.oneof(fc.constantFrom(...TS_ROWS), fc.constant("start" as const)) },
@@ -383,8 +386,8 @@ const arbTableSpansOp = (agent: string, insertCounterBase: number): fc.Arbitrary
     { weight: 3, arbitrary: fc.constant<PositionId>(TS_COLS[1]) },
     { weight: 2, arbitrary: fc.oneof(fc.constantFrom(...TS_COLS), fc.constant("start" as const)) },
   ).map((after) => tx({ origin: agent, agent }, addColumn(TABLE_SPANS_ISLAND, pid("zz", insertCounterBase + 1), after)));
-  const removeRowArb = fc.constantFrom(...TS_ROWS).map((id) => tx({ origin: agent, agent }, removeRow(TABLE_SPANS_ISLAND, id)));
-  const removeColumnArb = fc.constantFrom(...TS_COLS).map((id) => tx({ origin: agent, agent }, removeColumn(TABLE_SPANS_ISLAND, id)));
+  const removeRowArb = fc.constantFrom(...TS_ROWS).map((id) => tx({ origin: agent, agent }, removeRow(TABLE_SPANS_ISLAND, id, pid(agent, insertCounterBase + 11))));
+  const removeColumnArb = fc.constantFrom(...TS_COLS).map((id) => tx({ origin: agent, agent }, removeColumn(TABLE_SPANS_ISLAND, id, pid(agent, insertCounterBase + 12))));
   return fc.oneof(
     { weight: 3, arbitrary: mergeArb },
     { weight: 1, arbitrary: unmergeArb },
