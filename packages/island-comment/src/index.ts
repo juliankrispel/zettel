@@ -62,8 +62,11 @@ export const commentThreadIsland = (id: PositionId, body: Doc): IslandRun => ({
 const emptyDoc = (): Doc => ({ store: arrayStore([]), markOps: [] });
 const bodyDoc = (island: IslandRun): Doc => island.slots[BODY] ?? emptyDoc();
 
-// The reaction register's map key. NEVER parsed back — used only for Map identity — so delimiter
-// collisions are a non-issue. Target first (as pidKey), then the claiming agent, then the emoji.
+// The reaction register's map key. Never parsed back — used only for Map identity — so
+// what correctness needs is INJECTIVITY over distinct (target, agent, emoji) triples, not
+// un-parseability: `target.counter` is numeric and `emoji` trails greedily, so the only
+// collision vector is an agent id literally containing "|" (agent ids are trusted → safe).
+// Target first (as pidKey), then the claiming agent, then the emoji.
 const pidKey = (id: PositionId): string => `${id.agent}:${id.counter}`;
 export const reactionKey = (target: PositionId, agent: AgentId, emoji: string): string =>
   `${pidKey(target)}|${agent}|${emoji}`;

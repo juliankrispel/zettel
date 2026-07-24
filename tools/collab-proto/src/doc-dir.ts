@@ -42,7 +42,10 @@ export const loadDoc = (baseJson: string, txns: readonly TxnFile[]): Doc => {
 export const docDigest = (doc: Doc): string => serialize(doc);
 
 // The highest counter agent `agent` has used ANYWHERE in the doc (top-level runs, markOps,
-// and recursively every island slot), or -1 if none. A fresh session allocates from
+// every island slot recursively, and island PROPS ids via each type's registered `idsInProps`
+// facet — e.g. a reaction/resolve op id that lives only in props). Correctness of the props
+// scan depends on the island facet being registered: an unregistered type silently skips its
+// props ids (every real caller registers first). -1 if none. A fresh session allocates from
 // `highestCounter + 1` so it never collides with the loaded doc's existing ids.
 export const highestCounter = (doc: Doc, agent: AgentId): number => {
   let hi = -1;
