@@ -12,8 +12,8 @@
 // never a core-internal path, never a `../` escape. Carries the `dom` lib reference so the
 // DOM-typed view facet still type-checks when this module is pulled into a DOM-less upstream
 // program (model/projection/fuzz).
-import { arrayStore, defineIslandModel, pidCompare } from "@zettel/model";
-import type { PositionId, SlotId, Doc, IslandRun, Path, IslandChange, Allocator } from "@zettel/model";
+import { arrayStore, defineIslandModel, pidCompare, pidEquals } from "@zettel/model";
+import type { PositionId, SlotId, Doc, IslandRun, Path, IslandChange, Allocator, AgentId } from "@zettel/model";
 import { defineIslandProjection } from "@zettel/projection";
 import type { IslandNode, ProjTree, Repair } from "@zettel/projection";
 import { defineIslandView } from "@zettel/view-dom/island-registry";
@@ -25,12 +25,29 @@ const BODY: SlotId = "body";
 
 // `resolved` is an LWW register (like table's fields): `resolvedBy` records the id of the
 // highest-ranked setResolved op that last wrote it, so concurrent resolves converge.
+//
+// A reaction is a toggleable claim by an agent about a seat (ADR 016 prop-taxonomy: mutable → LWW
+// register). Register key = (target, claiming agent, emoji). Because the agent is IN the key, two
+// agents' claims are separate registers and never LWW-override each other; only an agent's own
+// toggle history competes with itself. `emoji`/`target`/`agent` are denormalized onto the entry so
+// readers group chips without parsing the opaque key.
+export interface ReactionEntry {
+  readonly present: boolean;
+  readonly opId: PositionId;
+  readonly emoji: string;
+  readonly target: PositionId;
+  readonly agent: AgentId;
+}
+
 export interface CommentProps {
   readonly resolved?: boolean;
   readonly resolvedBy?: PositionId;
+  readonly reactions?: Readonly<Record<string, ReactionEntry>>;
 }
 
-export type CommentChange = { readonly kind: "setResolved"; readonly id: PositionId; readonly value: boolean };
+export type CommentChange =
+  | { readonly kind: "setResolved"; readonly id: PositionId; readonly value: boolean }
+  | { readonly kind: "react"; readonly id: PositionId; readonly target: PositionId; readonly emoji: string; readonly value: boolean };
 
 // A comment-thread island: a `body` doc of reply blocks; `props` starts empty (a fresh
 // thread is unresolved — `resolved` absent).
@@ -45,16 +62,44 @@ export const commentThreadIsland = (id: PositionId, body: Doc): IslandRun => ({
 const emptyDoc = (): Doc => ({ store: arrayStore([]), markOps: [] });
 const bodyDoc = (island: IslandRun): Doc => island.slots[BODY] ?? emptyDoc();
 
-// MODEL facet — the convergent apply reducer. `setResolved` is an LWW register keyed on the
-// op id (ADR 012 lineage, like table's merge overlap): the highest op id wins, so applying
-// two concurrent resolves in either order yields byte-identical props. An unknown change is
-// identity (faithful — no throw, no schema rejection), matching the model's discipline.
+// The reaction register's map key. NEVER parsed back — used only for Map identity — so delimiter
+// collisions are a non-issue. Target first (as pidKey), then the claiming agent, then the emoji.
+const pidKey = (id: PositionId): string => `${id.agent}:${id.counter}`;
+export const reactionKey = (target: PositionId, agent: AgentId, emoji: string): string =>
+  `${pidKey(target)}|${agent}|${emoji}`;
+
+// LWW register write (ADR 016, mirrors island-table's writeLiveness): keep the entry whose opId
+// wins pidCompare; a non-winning writer is stale and loses — so the same write twice, or two
+// writers in either delivery order, converge on the same entry.
+const writeReaction = (
+  reg: Readonly<Record<string, ReactionEntry>> | undefined,
+  key: string,
+  entry: ReactionEntry,
+): Readonly<Record<string, ReactionEntry>> => {
+  const cur = (reg ?? {})[key];
+  if (cur && pidCompare(entry.opId, cur.opId) <= 0) return reg ?? {}; // stale writer loses
+  return { ...(reg ?? {}), [key]: entry };
+};
+
+// MODEL facet — the convergent apply reducer, dispatched per change kind. `setResolved` is an
+// LWW register keyed on the op id (ADR 012 lineage, like table's merge overlap): the highest op
+// id wins, so applying two concurrent resolves in either order yields byte-identical props.
+// `react` is the same LWW discipline over the (target, agent, emoji)-keyed register (ADR 016).
+// An unknown change is identity (faithful — no throw, no schema rejection), matching the model's
+// discipline.
 const applyComment = (island: IslandRun, change: unknown): IslandRun => {
   const c = change as CommentChange;
-  if (c.kind !== "setResolved") return island;
   const p = island.props as CommentProps;
-  if (p.resolvedBy !== undefined && pidCompare(c.id, p.resolvedBy) <= 0) return island; // stale writer loses
-  return { ...island, props: { ...p, resolved: c.value, resolvedBy: c.id } };
+  if (c.kind === "setResolved") {
+    if (p.resolvedBy !== undefined && pidCompare(c.id, p.resolvedBy) <= 0) return island; // stale writer loses
+    return { ...island, props: { ...p, resolved: c.value, resolvedBy: c.id } };
+  }
+  if (c.kind === "react") {
+    const key = reactionKey(c.target, c.id.agent, c.emoji);
+    const entry: ReactionEntry = { present: c.value, opId: c.id, emoji: c.emoji, target: c.target, agent: c.id.agent };
+    return { ...island, props: { ...p, reactions: writeReaction(p.reactions, key, entry) } };
+  }
+  return island; // unknown change: identity (faithful — no throw)
 };
 
 // Pin 1 support (ADR 017, `applyExternal`'s clock-advance — island-registry.ts's
@@ -72,6 +117,9 @@ const change = (islandId: PositionId, c: CommentChange, path?: Path): IslandChan
 
 export const setResolved = (islandId: PositionId, id: PositionId, value: boolean, path?: Path): IslandChange =>
   change(islandId, { kind: "setResolved", id, value }, path); // touches resolved, resolvedBy
+
+export const react = (islandId: PositionId, id: PositionId, target: PositionId, emoji: string, value: boolean, path?: Path): IslandChange =>
+  change(islandId, { kind: "react", id, target, emoji, value }, path); // touches reactions
 
 // The invert facet (ADR 016 / island-registry.ts's `IslandModelFacet.invertChange`,
 // registered below) — the GENERALITY PROOF: a second, independent island type inverting
