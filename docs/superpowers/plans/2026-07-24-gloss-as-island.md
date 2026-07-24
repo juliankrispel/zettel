@@ -382,8 +382,9 @@ test("build: a gloss mark becomes an island + handle, round-tripping data-g", ()
   const html = `a<span class="gloss" data-g="slip &amp; text">b</span>c`;
   const inline = extractInline(html);
   const json = blocksToJson([{ role: "para", attrs: { holeKey: 0 }, inline }]);
-  // one gloss island now exists in the store
-  const doc = JSON.parse(json);
+  // one gloss island now exists in the store (import `deserialize` from @zettel/model)
+  const islands = [...deserialize(json).store.runs()].filter((r) => r.kind === "island" && r.islandType === "gloss");
+  assert.equal(islands.length, 1);
   // round-trip: rendering the rebuilt record reproduces the original inner HTML
   const blocks = jsonToBlocks(json);
   assert.equal(renderInline(blocks[0]!.inline), html);
