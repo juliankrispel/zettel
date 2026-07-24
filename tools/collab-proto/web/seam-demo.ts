@@ -4,7 +4,7 @@ import type { Allocator, Doc, Op, PositionId, Run, Transaction } from "@zettel/m
 import type { Decoration } from "@zettel/projection";
 import { loadDoc, highestCounter, type TxnFile } from "../src/doc-dir.ts";
 import { txnToJson, txnFromJson, envelopeOf, txnOf, rangeToken, type TxnEnvelope } from "../src/txn-io.ts";
-import { buildReply, buildResolve, readThreads, type Thread } from "../src/comments.ts";
+import { buildComment, buildReply, buildResolve, readThreads, type Thread } from "../src/comments.ts";
 import { layoutRail, type Card } from "../src/layout.ts";
 
 // THE SEAM ACCEPTANCE PAGE — a SECOND, SEPARATE consumer from web/main.ts (the newsprint
@@ -43,19 +43,20 @@ import { layoutRail, type Card } from "../src/layout.ts";
 // web/main.ts's `renderText` uses (skip resolved, join mark->thread by handle) — one
 // resolved-thread policy, not forked twice.
 //
-// GAP (found driving the seam — not patched around): comment CREATION stays disabled.
-// `buildComment` (src/comments.ts) needs the CURRENT SELECTION's [from, to) as MODEL
-// offsets, and there is no production path from a live DOM Selection to a model offset on
-// `Editor`'s public surface — that mapping (domPointToOffset/resolveRange) is entirely
-// internal to `@zettel/view-dom`'s mount.ts. The one accessor that does this,
-// `MountHandle.debugResolveDomPoint`, is explicitly TEST/DEBUG ONLY (mount.ts's own doc
-// comment: "not part of the editing API surface") and isn't even re-exposed on `Editor`
-// (createEditor keeps its `MountHandle` private) — unreachable from this page, by design.
-// Reimplementing DOM→offset mapping here would resurrect exactly the page-owned plumbing
-// this rewrite deleted. Closing this needs a real (non-debug) "current selection as model
-// offsets" seam on `Editor` — out of scope for this slice. Comment threads still render
-// (rail + appendix via `readThreads`, in-text highlight via `decorations`); reply/resolve
-// now work end-to-end.
+// Comment CREATION now goes through the seam too (the GAP the mount-transaction-seam slice
+// left open is closed). `buildComment` (src/comments.ts) needs the CURRENT SELECTION's
+// [from, to) as MODEL offsets; `Editor` now exposes that mapping as a real (non-debug)
+// accessor — `editor.selectionOffsets()` (packages/editor/src/editor.ts, re-exposing
+// `MountHandle.selectionOffsets`, mount.ts) — running the SAME resolveRange path onInput/
+// dispatch use, NOT the TEST/DEBUG-ONLY `debugResolveDomPoint` this page could never reach.
+// The floating `#commentBtn` reads `selectionOffsets()` on a text selection and
+// `editor.dispatch(buildComment(...).ops)` files the thread — same commit → broadcast →
+// repaint path reply/resolve already use, no page-owned DOM→offset plumbing resurrected.
+// LIMITATION (inherited, Minor): `selectionOffsets()` is root-binding-only — a selection
+// inside a table cell resolves to null (the same nested-host limitation as applyExternal's
+// caret snapshot), so the comment button simply doesn't appear for a cell selection.
+// Comment threads render (rail + appendix via `readThreads`, in-text highlight via
+// `decorations`); create/reply/resolve now all work end-to-end.
 
 registerCommentIsland();
 
@@ -291,8 +292,8 @@ const renderRail = (threads: Thread[]): void => {
   }
 };
 
-// Reply + resolve go through the seam (see the header comment); CREATION stays disabled
-// (the GAP note there explains why) — there's no "start a new thread" affordance here.
+// Reply + resolve go through the seam (see the header comment); CREATION goes through it
+// too now, via the floating `#commentBtn` wired below (`wireCommentCreation`).
 const buildCard = (t: Thread): HTMLElement => {
   const card = document.createElement("div");
   card.className = "card" + (t.handle === activeHandle ? " active" : "");
@@ -342,11 +343,52 @@ const buildCard = (t: Thread): HTMLElement => {
   return card;
 };
 
+// ---- comment creation (transactions OUT, via the selection→offset seam) -----------------
+
+// The floating "💬 Comment" affordance. Shown on a non-collapsed text selection whose model
+// range `editor.selectionOffsets()` can resolve — the production selection→model-offset seam
+// (ADR 017) that replaces web/main.ts's page-owned `pointToOffset` plumbing. A cell selection
+// resolves to null (Minor nested-host limitation), so the button just stays hidden there.
+const wireCommentCreation = (): void => {
+  const commentBtn = $("commentBtn") as HTMLButtonElement;
+
+  // Position the button under the live selection when it maps to a real (from < to) model
+  // range; hide it otherwise. Selection-rect geometry is pure view positioning — it does NOT
+  // re-derive offsets (that's `selectionOffsets()`'s job), so no DOM→offset plumbing returns.
+  document.addEventListener("selectionchange", () => {
+    const range = editor?.selectionOffsets();
+    const sel = window.getSelection();
+    if (!editor || !range || range.from >= range.to || !sel || sel.rangeCount === 0) {
+      commentBtn.style.display = "none";
+      return;
+    }
+    const rect = sel.getRangeAt(0).getBoundingClientRect();
+    commentBtn.style.display = "block";
+    commentBtn.style.left = `${rect.left + window.scrollX}px`;
+    commentBtn.style.top = `${rect.bottom + window.scrollY + 4}px`;
+  });
+
+  // File the thread over the current selection: `buildComment` mints the marginalia marker (if
+  // absent) + comment-thread island + anchoring comment mark, and `editor.dispatch` commits it
+  // — firing onCommit → broadcastLocal → POST and subscribe → render, exactly like reply/resolve.
+  // `activeHandle` is set BEFORE dispatch so the commit's own re-project renders the new thread's
+  // in-text highlight already `.active`.
+  commentBtn.onclick = () => {
+    const range = editor?.selectionOffsets();
+    if (!editor || !range || range.from >= range.to) return;
+    const { txn, handle } = buildComment(editor.doc, AGENT, freshAlloc(), range.from, range.to);
+    activeHandle = handle;
+    editor.dispatch(txn.ops);
+    commentBtn.style.display = "none";
+  };
+};
+
 // ---- utils -----------------------------------------------------------------
 
 const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
 
 // ---- go --------------------------------------------------------------------
 
+wireCommentCreation();
 void load().then(connect);
 window.addEventListener("resize", () => editor && render());
