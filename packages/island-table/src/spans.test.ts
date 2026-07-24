@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // mergeCells/unmergeCells: merges APPEND (order-agnostic — overlap resolution is a READ-time
-// concern for Task 2); unmerge TOMBSTONES via the existing addDead (never pruned), so a merge's
-// cell content survives an unmerge. Mirrors the rows/cols append/tombstone pattern 1:1.
+// concern for Task 2); unmerge writes an LWW liveness-register entry via the existing
+// writeLiveness (mergeLiveness, never pruned), so a merge's cell content survives an unmerge.
+// Mirrors the rows/cols append/register-write pattern 1:1 (ADR 016).
 //
 // (jsdom environment is declared file-wide above because Task 3's render tests, appended at
 // the bottom, build real DOM `<table>`s — the pure resolveMerges tests above don't need DOM

@@ -1,11 +1,19 @@
 import { test, expect } from "vitest";
 import { doc, text, marker, island, inlineObject } from "./fixtures.js";
-import { pid } from "./ids.js";
+import { pid, createAllocator } from "./ids.js";
 import { tx, apply } from "./transaction.js";
 import { addMark } from "./marks.js";
 import { spliceAt } from "./ops.js";
 import { serialize, deserialize } from "./serialize.js";
+import type { Doc } from "./doc.js";
 import type { IslandRun, InlineObjectRun } from "./runs.js";
+import { emptyHistory, commit, undo } from "./history.js";
+import {
+  registerBuiltinIslandsForTest, tableIsland, pidKey, liveRowIds, isRowDead, reviveRow,
+  type TableProps,
+} from "@zettel/test-islands";
+
+registerBuiltinIslandsForTest();
 
 // Named-gate model-only tests for the recursive canonical Doc serialization format (ADR 015).
 // These are characterization gates, not exploratory tests: each pins a specific claim the
@@ -100,4 +108,70 @@ test("deserialize rejects a non-array `runs` with a namespaced error", () => {
 });
 test("deserialize rejects a non-array `markOps` with a namespaced error", () => {
   expect(() => deserialize('{"v":1,"runs":[],"markOps":5}')).toThrow(/@zettel\/model:.*markOps.*array/i);
+});
+
+// Final-review Finding 1: ADR 016's legacy-compatibility rule (a pre-register `deletedRows`
+// tombstone list is still READ as a dead-at-−∞ fallback, coexisting with the current
+// `rowLiveness` LWW register) is otherwise only asserted in pieces — this pins it END-TO-END,
+// in one test, through the model's own serialize/deserialize + liveRowIds/isRowDead readers +
+// a real History undo. A doc "mid-migration" carries BOTH representations at once: ROW_A is
+// dead via the legacy `deletedRows` array (never written by current code, only ever loaded),
+// ROW_B is dead via a `rowLiveness` register entry (the current write path), and ROW_C is live
+// — untouched by either. If either representation stopped round-tripping, or `isRowDead`
+// stopped reading one of them, this test fails.
+test("legacy deletedRows + register rowLiveness coexist on DIFFERENT rows: serialize/deserialize byte-fixpoints, liveRowIds/isRowDead read both identically before and after, and a real undo on the register row still works post-reload", () => {
+  const TABLE = pid("t", 0);
+  const ROW_A = pid("r", 0); // dead via the LEGACY deletedRows list
+  const ROW_B = pid("r", 1); // dead via the CURRENT rowLiveness register
+  const ROW_C = pid("r", 2); // live — neither representation touches it
+  const COL = pid("k", 0);
+  // Seed agent "0" sorts BELOW "a" (pidCompare is agent-first, ADR 012), so the "a"-authored
+  // revive below is GUARANTEED to dominate the seed's register entry regardless of counter —
+  // this test is about the legacy+register COEXISTENCE round-trip, not the separate
+  // (already-characterized) cross-agent agent-sort race.
+  const seedLivenessId = pid("0", 9);
+
+  const base = tableIsland(TABLE, [ROW_A, ROW_B, ROW_C], [COL]);
+  const props: TableProps = {
+    ...(base.props as unknown as TableProps),
+    deletedRows: [ROW_A], // legacy shape (ADR 016 load-compat only — never written by current code)
+    rowLiveness: { [pidKey(ROW_B)]: { deleted: true, livenessId: seedLivenessId } }, // current register write
+  };
+  const before: Doc = doc({ ...base, props: props as unknown as IslandRun["props"] });
+
+  const findTable = (d: Doc): IslandRun =>
+    [...d.store.runs()].find((r): r is IslandRun => r.kind === "island" && r.islandType === "table")!;
+
+  // Pre-round-trip: both representations read as dead, ROW_C stays live.
+  expect(isRowDead(findTable(before), ROW_A)).toBe(true);
+  expect(isRowDead(findTable(before), ROW_B)).toBe(true);
+  expect(isRowDead(findTable(before), ROW_C)).toBe(false);
+  expect(liveRowIds(findTable(before))).toEqual([ROW_C]);
+
+  const s = serialize(before);
+  expect(serialize(deserialize(s))).toBe(s); // byte-fixpoint — both representations round-trip verbatim
+
+  const after = deserialize(s);
+
+  // Post-round-trip: the SAME dual read, identical verdicts.
+  expect(isRowDead(findTable(after), ROW_A)).toBe(true);
+  expect(isRowDead(findTable(after), ROW_B)).toBe(true);
+  expect(isRowDead(findTable(after), ROW_C)).toBe(false);
+  expect(liveRowIds(findTable(after))).toEqual([ROW_C]);
+
+  // A real edit+undo on the REGISTER row, after reload, still works — the legacy row (never a
+  // write target) is left untouched throughout.
+  let d = after;
+  let h = emptyHistory("a");
+  const alloc = createAllocator("a", 1_000_000);
+  const beforeRevive = d;
+  const t = tx({ origin: "test", agent: "a" }, reviveRow(TABLE, ROW_B, pid("a", 100)));
+  d = apply(d, t);
+  h = commit(h, t, beforeRevive);
+  expect(isRowDead(findTable(d), ROW_B)).toBe(false);
+  expect(isRowDead(findTable(d), ROW_A)).toBe(true); // legacy row unaffected
+
+  ({ doc: d, history: h } = undo(h, d, alloc));
+  expect(isRowDead(findTable(d), ROW_B)).toBe(true); // undo restores the register row's PRE-op (dead) verdict
+  expect(isRowDead(findTable(d), ROW_A)).toBe(true); // legacy row still unaffected
 });
