@@ -1,6 +1,6 @@
 import { describe, test, expect, beforeAll } from "vitest";
-import { pid, apply, doc, getIslandModel } from "@zettel/model";
-import type { Doc, Op } from "@zettel/model";
+import { pid, apply, doc, getIslandModel, pidCompare, createAllocator } from "@zettel/model";
+import type { Doc, Op, IslandRun } from "@zettel/model";
 import { commentThreadIsland, react, reactionKey, registerCommentIsland } from "./index.js";
 import type { CommentProps } from "./index.js";
 
@@ -49,5 +49,34 @@ describe("react clock-advance metadata", () => {
   test("fieldTouches declares react writes reactions", () => {
     const facet = getIslandModel("comment-thread")!;
     expect(facet.fieldTouches["react"]).toEqual(["reactions"]);
+  });
+});
+
+describe("react undo", () => {
+  test("invert of a toggle-on restores present:false for the same key, with a dominating id", () => {
+    const facet = getIslandModel("comment-thread")!;
+    const target = pid("julian", 1);
+    const { d, islandId } = withThread(target);
+    // invertChange is always dispatched with the PRE-op island snapshot (transaction.ts:141
+    // passes `islandBefore`; every invert.test.ts case does the same) — the register hasn't
+    // been written yet, so this island has no entry for the key.
+    const before = [...d.store.runs()].find((r) => r.kind === "island") as IslandRun;
+    const onId = pid("julian", 5);
+    const on = react(islandId, onId, target, "👍", true);
+    const afterOn = apply(d, { meta: { origin: "react", agent: "julian" }, ops: [on] });
+
+    const alloc = createAllocator("julian", 10);
+    const inv = facet.invertChange!(before, (on as { change: unknown }).change, alloc) as
+      { kind: "react"; id: ReturnType<typeof pid>; target: ReturnType<typeof pid>; emoji: string; value: boolean };
+    expect(inv.kind).toBe("react");
+    expect(inv.value).toBe(false);          // prior state was absent → false
+    expect(inv.emoji).toBe("👍");
+    expect(inv.target).toEqual(target);
+    expect(pidCompare(inv.id, onId)).toBeGreaterThan(0); // fresh id dominates the op it reverses
+
+    // applying the inverse toggles the chip off, register entry retained (present:false)
+    const afterUndo = apply(afterOn, { meta: { origin: "undo", agent: "julian" }, ops: [react(islandId, inv.id, target, "👍", false)] });
+    const reg = ([...afterUndo.store.runs()].find((r) => r.kind === "island") as IslandRun).props as CommentProps;
+    expect(reg.reactions![reactionKey(target, "julian", "👍")]!.present).toBe(false);
   });
 });

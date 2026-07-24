@@ -145,18 +145,31 @@ export const react = (islandId: PositionId, id: PositionId, target: PositionId, 
 // registered below) — the GENERALITY PROOF: a second, independent island type inverting
 // through the SAME `invert` dispatch table's `invertTableChange` uses (transaction.ts's
 // `getIslandModel(type).invertChange`, no per-island-type branch). BASE-DIFF style, like
-// table's: it restores `island`'s (the PRE-op state) own `resolved` value rather than
-// telescoping a fixed "undo the resolve" rule, so undoing a REDUNDANT setResolved (same
-// value as before) is a no-visible-change restore, not a spurious flip. `resolved`'s
-// absent-at-creation state (a fresh thread has no `resolved` key) restores to `false` —
-// the register's defined default (mirrors how `applyComment` reads an absent `resolvedBy`
-// as "no prior writer"; `?? false` here is that same default surfacing on restore). The
-// inverse carries a FRESH `id` from `alloc` — never the original op's id — so it
-// dominates by `pidCompare` (ADR 012, same-agent undo strictly outranks the op it
-// reverses).
+// table's: it restores `island`'s (the PRE-op state) own value rather than telescoping a
+// fixed "undo" rule, so undoing a REDUNDANT change (same value as before) is a
+// no-visible-change restore, not a spurious flip. The inverse carries a FRESH `id` from
+// `alloc` — never the original op's id — so it dominates by `pidCompare` (ADR 012,
+// same-agent undo strictly outranks the op it reverses).
+//
+// `setResolved`'s absent-at-creation state (a fresh thread has no `resolved` key) restores
+// to `false` — the register's defined default (mirrors how `applyComment` reads an absent
+// `resolvedBy` as "no prior writer"; `?? false` here is that same default surfacing on
+// restore).
+//
+// `react` restores the target key's PRIOR `present` value from the SAME (target, agent,
+// emoji)-keyed register `applyComment` writes — reading `c.id.agent`, not `alloc.agent`,
+// to look up the key. INVARIANT: you only ever undo your OWN reactions (local History is
+// local-agent-only), so `alloc.agent === c.id.agent`, meaning the inverse's key —
+// `reactionKey(target, freshId.agent, emoji)` — equals the original key; the LWW race
+// resolves within that one register.
 const invertCommentChange = (island: IslandRun, c: CommentChange, alloc: Allocator): CommentChange => {
   const freshId = alloc.alloc(1)[0]!;
-  const before = (island.props as CommentProps).resolved ?? false;
+  const p = island.props as CommentProps;
+  if (c.kind === "react") {
+    const before = p.reactions?.[reactionKey(c.target, c.id.agent, c.emoji)]?.present ?? false;
+    return { kind: "react", id: freshId, target: c.target, emoji: c.emoji, value: before };
+  }
+  const before = p.resolved ?? false;
   return { kind: "setResolved", id: freshId, value: before };
 };
 
