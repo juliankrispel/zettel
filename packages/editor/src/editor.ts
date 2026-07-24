@@ -44,6 +44,15 @@ export interface Editor {
   // applyExternal doc comment for the full contract.
   applyExternal(txn: Transaction | readonly Transaction[]): void;
   subscribe(listener: () => void): () => void;
+  // The live DOM Selection as a `[from, to)` MODEL-offset range, or null when there is no
+  // resolvable selection (ADR 017's deferred production selection->model-offset seam --
+  // re-exposes MountHandle.selectionOffsets). This is the production path from a live
+  // Selection to a model offset a consumer building a comment op needs (buildComment's
+  // `[from, to)`), replacing the TEST/DEBUG-ONLY debugResolveDomPoint the seam-demo page
+  // could not reach (createEditor keeps its MountHandle private). A collapsed caret resolves
+  // to from === to (never null). A selection inside a table cell returns null -- the same
+  // Minor nested-host limitation as applyExternal's caret snapshot (see mount.ts).
+  selectionOffsets(): { from: number; to: number } | null;
   destroy(): void;
   // A URL-safe handle for the block whose marker most closely precedes
   // `offset` (the nearest STRICTLY preceding marker -- see @zettel/model's
@@ -269,6 +278,7 @@ export const createEditor = (opts?: {
     onCommit(listener) { return need().onCommit(listener); },
     applyExternal(txn) { need().applyExternal(txn); },
     subscribe(listener) { return need().subscribe(listener); },
+    selectionOffsets() { return need().selectionOffsets(); },
     blockHandleAt(offset) {
       const d = need().getDoc();
       const m = d.store.blockAt(offset);

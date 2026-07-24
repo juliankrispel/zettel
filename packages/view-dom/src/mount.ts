@@ -113,6 +113,16 @@ export interface MountHandle {
   // not counter-ordered, so a different agent's counter never needs advancing here).
   applyExternal(txn: Transaction | readonly Transaction[]): void;
   activeMarks(): { bold?: boolean; italic?: boolean; link?: string; blockType?: string };
+  // The live DOM Selection as a `[from, to)` MODEL-offset range, or null when there is no
+  // resolvable selection (ADR 017's deferred production selection->model-offset seam). Runs
+  // the SAME resolveRange mapping onInput/dispatch use -- a real editing-API accessor, NOT
+  // the TEST/DEBUG-ONLY debugResolveDomPoint below. A collapsed caret resolves to
+  // from === to (never null). A selection inside a nested editing host (a table cell) is
+  // foreign to the root binding and returns null -- the same Minor nested-host limitation as
+  // applyExternal's root-binding-only caret snapshot; cell-interior selections aren't mapped
+  // through the seam yet. The seam a consumer building a comment op (buildComment's
+  // `[from, to)`) reads instead of re-implementing DOM->offset plumbing.
+  selectionOffsets(): { from: number; to: number } | null;
   subscribe(listener: () => void): () => void;
   destroy(): void;
   // TEST/DEBUG ONLY -- not part of the editing API surface. Real Chromium
@@ -533,6 +543,25 @@ export const mount = (
       } catch {
         return null;
       }
+    };
+
+    // PRODUCTION "current selection as model offsets" accessor (ADR 017's deferred
+    // selection->model-offset seam -- the gap that kept comment CREATION disabled in the
+    // seam-demo page). Unlike debugResolveDomPoint (TEST/DEBUG ONLY, a single-point
+    // accessor for exercising the container-addressed descent), this is a real editing-API
+    // entry: it reads the LIVE Selection and maps it to a `[from, to)` model range via the
+    // SAME resolveRange path onInput/dispatch use. `from`/`to` are offsets in THIS binding's
+    // doc-view; a collapsed caret resolves to from === to (never null) so a caller can tell
+    // "caret here" from "no selection". Returns null when there is no resolvable selection,
+    // OR when the selection lives in a DIFFERENT host than this binding (isForeign): a
+    // selection inside a table cell is foreign to the ROOT binding, so `handle`'s
+    // root-delegated selectionOffsets() returns null for it rather than a bogus root offset
+    // -- the SAME nested-host limitation the verdict files as Minor for applyExternal's
+    // root-binding-only caret snapshot (a cell selection isn't mapped through the seam yet).
+    const selectionOffsets = (): { from: number; to: number } | null => {
+      if (isForeign(selAnchor())) return null;
+      const r = resolveRange();
+      return r === null ? null : { from: r.lo, to: r.hi };
     };
 
     // Effective blockType/parent for a KNOWN marker id -- shared by blockInfo
@@ -2162,6 +2191,7 @@ export const mount = (
       insertText,
       dispatch,
       activeMarks,
+      selectionOffsets,
       debugResolveDomPoint: (node: Node, offset: number): number => domPointToOffset(ctx.getDoc(), map, node, offset),
       debugSnapshotCaretAsAnchor: snapshotCaretAsAnchor,
       debugRestoreCaretFromAnchor: restoreCaretFromAnchor,
@@ -2372,6 +2402,10 @@ export const mount = (
     onCommit: (listener) => loop.onCommit(listener),
     applyExternal: (txn) => loop.runExclusive(() => applyExternal(txn)),
     activeMarks: () => rootBinding.activeMarks(),
+    // Root-delegated: resolves against the ROOT binding's doc-view + offset map. A selection
+    // inside a table cell is foreign to the root binding, so this returns null for it (the
+    // Minor nested-host limitation -- see the interface doc comment).
+    selectionOffsets: () => rootBinding.selectionOffsets(),
     subscribe: (listener) => subscribe(listener),
     debugResolveDomPoint: (node, offset) => rootBinding.debugResolveDomPoint(node, offset),
     debugSnapshotCaretAsAnchor: () => rootBinding.debugSnapshotCaretAsAnchor(),
