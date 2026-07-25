@@ -26,9 +26,17 @@ touch or assert it; run the bar-relevant gates (agent-presence.md § 7) for anyt
 > **(1) Do not run the gloss→island migration** (`tools/homepage/scripts/migrate-gloss-to-island.ts`)
 > **against `site/homepage.zettel`. (2) No compaction and no re-serialization of the record's
 > `base.json`.** Reason: `serialize()` canonicalizes `markOps` into `pidCompare` (agent-name-first)
-> order and every render serializes first, so the migration's append-order retirement of the 23
-> legacy `import/html` gloss marks is reverted at render — the record is append-only, but the newest
-> append doesn't win. Full write-up + the four options: `docs/mark-lww-atemporality-finding.md`;
+> order and every render serializes first, so the migration's append-order retirement of the 25
+> legacy gloss-family marks (`import/html` 23, `claude-cowork` 2 — both outrank `cc/gloss-migrate`)
+> is reverted at render — the record is append-only, but the newest append doesn't win. Full write-up + the four options: `docs/mark-lww-atemporality-finding.md`;
 > principle question: `docs/first-principles.md` docket 002; rule: ADR 012 §(c). Nothing in the
-> published record is currently wrong (58 uncontested marks) — this is a pre-incident freeze, and the
-> agreement it protects is incidental, not structural.
+> published record is currently wrong — this is a **pre-incident** freeze (the migration has not run;
+> all 25 gloss-family marks still carry literal slip strings).
+>
+> **(3) The live record is uncommitted — 86 txn files, untracked, in the primary checkout only.** A git
+> worktree sees just the 9 committed ones, so **any session reasoning about record *state* must audit
+> `/Users/juliankrispel/projects/zettel/site/homepage.zettel` directly and say which replica it read.**
+> Committing the record (Julian's to run, already scripted) is the fix and would retire this clause.
+> Live audit 2026-07-25: 86 txns · 87 mark ops (85 add + 2 remove) · 23 live comment-thread islands ·
+> 2 already-contended comment-anchor groups (benign only because same-agent) · 75 blocks / 59 inline
+> marks · 8 tombstoned runs. See `docs/first-principles.md` docket **012** for the transport question.

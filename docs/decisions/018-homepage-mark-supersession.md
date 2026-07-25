@@ -51,9 +51,11 @@ about the running system. Full write-up: [mark-lww-atemporality-finding.md](../m
 
 2. **"Seq-order LWW is what makes 'retire old, add new' produce the intended behavior" (§ Why the
    divergence exists) — false; the migration's retirement does not survive canonicalization.** Probed:
-   with the original mark minted by `import/html` (all 23 of the record's gloss-family marks) or
-   `claude-cowork`, the post-`serialize` winner is the **original** `add`, so the migration is reverted
-   at render. It only wins where the original author's agent name sorts *below* `cc/gloss-migrate`. The
+   with the original mark minted by `import/html` or `claude-cowork` — which between them mint **all 25
+   gloss-family marks in the live record** (23 `gloss` + 2 `xrefgloss`; `import/html` 23 in `base.json`,
+   `claude-cowork` 2 in txns) — the post-`serialize` winner is the **original** `add`, so the migration
+   is reverted at render. It only wins where the original author's agent name sorts *below*
+   `cc/gloss-migrate`, which neither does. The
    migration's header comment (lines 29-36) documents the append-order mechanism it relies on; that
    mechanism does not exist at read time. Pinned as a failing `todo` in
    `tools/homepage/test/gloss-migration-lww.test.ts`.
@@ -63,8 +65,17 @@ about the running system. Full write-up: [mark-lww-atemporality-finding.md](../m
    what they agree on is the older, higher-agent op. The actual divergence surface is
    **overlapping-but-different-range** same-type marks, where `marksInRange` keeps *both* (distinct
    `type|s|e` keys) while `attributesAt` collapses to one winner per offset. That case is the differential's
-   committed positive control. Consequently the differential reports **AGREE** over today's record (74
-   blocks, 58 marks) — which is *incidental* (58 uncontested `add`s), not evidence of safety.
+   committed positive control.
+
+   Consequence 1 of this ADR ("safe as long as the dataset has at most one op per (type, range)") is
+   therefore **already out of date**: the live record contains **two contended `comment`-anchor groups**
+   (5 ops and 2 ops). They are safe only because both are same-agent (`julian`), where counter order is
+   monotonic — and they are invisible to the differential because `comment` ∉ `INLINE_TYPES`, so only
+   `attributesAt`-based readers (the editor's mark decorations, this ADR's § "New in Project B") resolve
+   them at all. Live-record audit: 86 txns, 87 mark ops (85 `add` + 2 `remove`), 23 live `comment-thread`
+   islands, 75 blocks / 59 inline marks, 8 tombstoned runs. The differential run against the live record
+   reports **DISAGREE: 2**, both conservative `(offset-space-skew)` "not compared" flags on the blocks
+   holding intra-block tombstones (18 — the dateline — and 19), not proven divergences.
 
 **Bearing on unification (Consequence 2).** The choice is not "seq-order vs id-order" — there is no
 seq-order resolver in the publish path to choose. It is: keep `pidCompare` and accept that the newest

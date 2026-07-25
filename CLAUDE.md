@@ -27,6 +27,12 @@ plus an append-only transaction directory `txns/`. The protocol is
   re-serialize `base.json`. `serialize()` canonicalizes `markOps` into
   `pidCompare` (agent-name-first) order, so append-order retirement silently
   loses at render — see `docs/mark-lww-atemporality-finding.md`.
+- **The record's txns are UNCOMMITTED (86 files, untracked, primary checkout
+  only).** A git worktree materializes only committed files, so a worktree
+  session sees a **stale replica** (9 txns). Before making any claim about
+  record *state*, audit `site/homepage.zettel` in the primary checkout
+  (`/Users/juliankrispel/projects/zettel`) and say which replica you read.
+  Committing the record is the fix and is Julian's to run.
 - Do not resolve threads you did not open unless Julian asks.
 - Timestamps in txn `meta` are claimed, not verified. Never put wall-clock
   time inside Doc content.

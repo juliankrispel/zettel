@@ -142,6 +142,25 @@ forces it" — or be honestly reclassified as a choice.
 trades get written down. Entries may cite fuzz counterexamples and war stories as evidence; the
 best interrogations end with a sentence that predicts a future design decision.*
 
+- **012 · Why is the record's transport "any dumb relay", and what does the claim cost when the relay
+  is never run?** Raised 2026-07-25 by a worked failure, not a thought experiment. The sneakernet
+  premise (ADR-adjacent, `docs/sneakernet-collab.md`) is that append-only per-transaction files need no
+  smart server — git, a USB stick, or email will do. But `site/homepage.zettel`'s 86 transactions have
+  never been committed: they exist as untracked files in **one** working tree. So the transport has
+  never actually transported, and the property is unverified precisely where it is load-bearing. The
+  live cost is not theoretical — a git *worktree* materializes only committed files, so every worktree
+  session silently reads a **stale replica** (9 txns, not 86; 0 islands, not 23; 0 contended mark
+  groups, not 2), and every "verified against the record" claim from such a session is copy-relative
+  without saying so. [The marginalia finding](mark-lww-atemporality-finding.md) is the worked example:
+  its own first revision audited the stale copy and mis-stated the state of the artifact it was written
+  to protect. Stakes: whether "dumb relay" is bedrock (the file-per-txn shape genuinely needs nothing
+  else) or a **choice** that quietly assumes a replication step nobody has had to perform yet — and
+  what the model owes a reader who cannot tell which replica they hold. Note the irony as evidence, not
+  decoration: in a system whose thesis is that state diverges honestly and readers reconcile, the
+  authors' own tooling diverged and the readers did not reconcile. Suspected: bedrock for the *shape*,
+  choice for the *guarantee* — and the entry should name the cheap invariant that would have caught it
+  (a replica identity — digest + txn count — carried with any state claim).
+
 - **011 · The anchored marginal island — one mechanism, many registers.** Gloss and comment
   converged (deliberately) on one shape: anchor mark valued with a handle → island with a
   body slot, resident in marginalia. What distinguishes them is not structure but **audience,

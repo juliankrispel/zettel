@@ -75,10 +75,14 @@ synthetic gloss whose original is minted by each candidate agent, then reading t
 | `aardvark` | `cc/gloss-migrate` | migration wins |
 
 The outcome is decided purely by whether the original author's agent name sorts above or below
-`cc/gloss-migrate`. **All 23 gloss-family marks in the live record (21 `gloss` + 2 `xrefgloss`) are
-`add` ops minted by `import/html`** in `base.json` — the losing side. Migrating the live record today
-would leave the islands present and the published page still resolving through the old string marks:
-two readers (`readGlosses` vs `marksInRange`) disagreeing about live content.
+`cc/gloss-migrate`. In the **live record** (audited in the primary checkout — see § Record state) there
+are **25 gloss-family `add` ops: 23 `gloss` + 2 `xrefgloss`, minted by `import/html` (23, in
+`base.json`) and `claude-cowork` (2, in txns)**. Both agents sort **above** `cc/gloss-migrate`
+(`"cc/…"` < `"claude-cowork"` < `"import/html"`), and all 25 still carry literal slip strings (no handle
+tokens, and no `migrate/*` txn exists), so **every one of the 25 is on the losing side** and the
+migration has not yet been run. Migrating the live record today would leave the islands present and the
+published page still resolving through the old string marks: two readers (`readGlosses` vs
+`marksInRange`) disagreeing about live content.
 
 **Why nothing caught it.**
 - `gloss-migration.test.ts` renders through `serialize` but the migrated island's body carries the
@@ -112,18 +116,84 @@ It is a property of **every `pidCompare`-LWW register in the system**. Anything 
 The pattern: wherever correctness currently holds, it holds because something *other than* the LWW
 order is doing the work (a tombstone, a same-agent counter chain, or the absence of contention).
 
-## Why today's record looks fine — and why that is luck, not safety
+## Record state — audited against the live record (corrected 2026-07-25)
 
-Verified over the loaded record: **58 mark ops, all `add`, all minted by `import/html`, zero `remove`
-ops, zero islands, zero same-`(type,range)` contention.** With no competing claims, every ordering
-agrees, which is exactly why Landing 3's differential reports AGREE over all 74 blocks and 58 marks.
+**An earlier revision of this document reported "zero islands / 58 uncontested `add`s / all in
+`base.json`". That was false of the record the freeze protects.** It described a *stale replica*: the
+live record's transactions are **untracked working-tree files in the primary checkout**, so a git
+worktree (which only materializes committed files) sees **9 txn files instead of 86**. See § The
+meta-finding. Every number below was re-audited read-only against the primary checkout
+(`/Users/juliankrispel/projects/zettel/site/homepage.zettel` — the directory the butler serves), via
+`loadDoc` with both island types registered.
 
-That agreement is **incidental**. It ends the first time contention appears, and the near-term
-sources are ordinary usage, not exotica: **two overlapping comment threads** (comment anchors are
-same-type marks — the conversation-pane slice makes this routine), any **retraction** (`remove` over
-an add's exact anchors), or **running the migration**.
+| | live record (primary checkout) | stale worktree snapshot |
+|---|---|---|
+| txn files | **86** | 9 |
+| `base.json` | identical in both | identical |
+| islands | **23 `comment-thread`, all live** | 0 |
+| mark ops | **87 — 85 `add`, 2 `remove`** | 58, all `add` |
+| minting agents | **`import/html` 58, `julian` 27, `claude-cowork` 2** | `import/html` 58 |
+| gloss-family | **25** (23 `gloss` + 2 `xrefgloss`), all literal slip strings | 23 |
+| same-`(type,range)` contention | **2 groups** | 0 |
+| tombstoned runs | **8** (intra-block in 2 blocks) | 0 |
+| blocks / inline marks | **75 / 59** | 74 / 58 |
 
-## Options (Julian's decision — none executed)
+**Contention already exists — and is currently benign for an instructive reason.** Both groups are
+`comment` anchor marks, and both are **same-agent** (`julian`):
+
+```
+comment|1025|1044: 5 ops [julian#461:add, julian#465:remove, julian#467:add, julian#471:remove, julian#473:add]
+comment|874|893 : 2 ops [julian#572:add, julian#575:add]
+```
+
+Within one agent, `pidCompare` reduces to counter comparison, which *is* monotonic — so the newest
+append genuinely wins here. This is ADR 012's "solo exactness". It is the second instance of the
+pattern named above: correctness holds because something other than the agent-name order is doing the
+work. The moment a *second* agent contends for one of these anchors, the guarantee evaporates. Note
+also that these live contentions are invisible to Landing 3's differential, because `comment` is not in
+`INLINE_TYPES` — only `attributesAt`-based readers (the editor's mark decorations) resolve them.
+
+**The differential's verdict is replica-dependent, which is itself a finding.** Run against the live
+record, the committed differential reports **DISAGREE: 2**, both of them conservative
+`(offset-space-skew)` flags — blocks **18 (the dateline)** and **19 (the opening paragraph)** contain
+intra-block tombstones, so their block-local offset spaces do not align between the two resolvers and
+the differential refuses to compare them index-wise, reporting them as *potential* disagreements rather
+than silently agreeing. **These are not proven resolver divergences** — they are "not compared", which
+is the conservatism working as specified (a false agree would be dangerous; a false disagree is safe).
+Run against the committed snapshot it reports AGREE (74 blocks / 58 marks), which is what the shipped
+test currently prints in CI. Both readings are honest about the bytes each was given; only one of them
+is about the real document. **The committed differential will measure the real record as soon as the
+live txns are committed** — no test change required, and the test must stay pointed at the checkout
+(a test reading untracked files would be worse).
+
+## The meta-finding — the record's transport was never exercised
+
+Docket-grade, and larger than the LWW question:
+
+> **The live record exists in exactly one working tree.** Its 86 transactions have never been
+> committed, so git — the record's intended "dumb relay" transport — has never actually relayed it.
+> Every worktree session therefore reads a **stale replica** and every "verified against the record"
+> claim in such a session is *copy-relative*, silently. This document's own first revision is the
+> worked example: it audited 9 txns, concluded "zero islands, zero contention", and was wrong about
+> the artifact it was written to protect.
+
+The failure mode is structural, not procedural — no amount of care makes a worktree see untracked
+files, and the sneakernet protocol's whole premise (append-only files, relayed by any dumb transport)
+is untested until the files travel. **The fix is not discipline, it is the commit**, which is Julian's
+to run and already scripted. Until then, any session reasoning about record *state* (not record *code*)
+must audit the primary checkout explicitly and say which replica it read.
+
+Corollary worth keeping: this is the system's own thesis turned on its authors. In a design whose
+premise is that state diverges honestly and readers reconcile, **two readers disagreeing about the
+record is far more likely to mean two replicas than one wrong reader.**
+
+## Options (Julian's decision — none executed, none defaulted)
+
+**Process note, binding.** This is the model-semantics call Julian gated to himself. It gets a **design
+session on this document** — not a drift into an implementation plan, and not a default. Nothing below
+is scheduled work. B is written up as the *recommendation* (it makes retirement mean what it says
+without touching every register) and that is a recommendation only; A, C and D remain live, and the
+right answer may be a combination or none of them.
 
 **A. Model change — put a temporal component in the LWW key.** Make "newest wins" true (Lamport
 `seq`/hybrid logical clock participating before, or instead of, agent name). Largest blast radius:
@@ -158,7 +228,9 @@ with a fabricated always-wins identity would misrepresent who made the change").
 *maintenance/migration* op is a different case from an *undo* op on that principle is a genuine
 question — a migration is not claiming authorship of prose — and it is Julian's to answer. Note also
 that this repair pattern would have to be applied per-mark forever, and its correctness would depend
-on the alphabetical relationship between agent names.
+on the alphabetical relationship between agent names. Live-record scope for this option: **25 marks
+across two authors** (`import/html` 23, `claude-cowork` 2), so a dominating repair agent must outrank
+both.
 
 **D. Don't migrate the live record.** Keep legacy string-valued marks as the published form; use
 gloss islands only for newly authored glosses (which have no competing original). Avoids creating
@@ -176,12 +248,26 @@ Prophylactic, in force until this settles:
    destroying the arrival-order information that code like the migration (and any future
    append-order reasoning) leans on.
 
-**One correction for the record, stated plainly:** on *today's* record a base rewrite reverts nothing —
-with 58 uncontested unique-range adds, every ordering agrees. The "first rewrite silently reverts 23
-glosses" hazard requires the migration (or other contention) to have run first. The freeze is still
-the right call: it is free, and it keeps the ordering question from being answered by accident while
-the decision is open. This is a **pre-incident finding**, which is the good case — nothing in the
-published record is currently wrong.
+3. **Commit the record before reasoning about its state** (§ The meta-finding) — Julian's to run.
+   Until then, audit the primary checkout explicitly and name the replica you read.
+
+**Scope of the hazard, stated precisely against the live record** (this replaces an earlier,
+snapshot-based claim that "a base rewrite reverts nothing today"):
+
+- **Running the migration is the live trigger.** All 25 gloss-family marks are minted by agents that
+  outrank `cc/gloss-migrate`, so the revert would happen at *render*, immediately, with no rewrite
+  involved.
+- **A base rewrite reverts no gloss today**, because the migration has not run — there is no competing
+  handle-valued `add` to lose. That much of the earlier framing survives.
+- **But "no contention exists" is false**: two `comment`-anchor groups are already contended (5 ops and
+  2 ops). They are safe *only* because both are same-agent (`julian`), where the counter order is
+  monotonic. A rewrite does not disturb that — `pidCompare` order and arrival order coincide for a
+  single agent — so the honest statement is that the base-rewrite hazard is **latent, not active**: it
+  arms the moment a second agent contends for an existing anchor, or the migration runs. Given that
+  overlapping comment threads are ordinary imminent usage, "latent" is a schedule, not a reprieve.
+
+This remains a **pre-incident finding** — nothing in the published record is currently wrong — and the
+freeze is free insurance that keeps the ordering question from being answered by accident.
 
 ## What is gated on this
 
