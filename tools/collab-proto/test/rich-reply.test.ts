@@ -31,3 +31,14 @@ test("a rich reply: multi-paragraph reads as ONE reply; inline marks land", () =
   assert.match(reply[0]!.text, /first bold para/);   // paragraph 1 text (marks stripped in .text)
   assert.match(reply[0]!.text, /second italic para/);// paragraph 2 text
 });
+
+test("Reply.blocks exposes per-paragraph inline mark spans (bold/italic/link/code)", () => {
+  const { c, handle } = seed();
+  c.edit((doc, alloc) => buildReplyRich(doc, "julian", alloc, handle, "a **b** c `code` [x](http://e)"), 1001);
+  const reply = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!;
+  assert.equal(reply.blocks.length, 1);
+  const types = reply.blocks[0]!.marks.map((m) => m.type).sort();
+  assert.deepEqual(types, ["bold", "code", "link"]);
+  const link = reply.blocks[0]!.marks.find((m) => m.type === "link")!;
+  assert.equal(link.value, "http://e");
+});

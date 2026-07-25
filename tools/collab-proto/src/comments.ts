@@ -1,6 +1,6 @@
 import {
   marker, text, spliceAt, tx, arrayStore, positionCount, serializePositionId, parsePositionId,
-  anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark,
+  anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark, attributesAt,
   type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp, type MarkChange,
 } from "@zettel/model";
 import { commentThreadIsland, setResolved, react, summarizeReactions } from "@zettel/island-comment";
@@ -186,10 +186,13 @@ export const buildRetractThread = (doc: Doc, agent: AgentId, alloc: Allocator, t
 
 // ---- reading ---------------------------------------------------------------
 
+export interface ReplyMarkSpan { readonly type: string; readonly from: number; readonly to: number; readonly value?: string }
+export interface ReplyBlock { readonly text: string; readonly marks: readonly ReplyMarkSpan[] }
 export interface Reply {
   readonly author: AgentId;
   readonly handle: string;                        // the reply block marker's serialized id (react target)
   readonly text: string;
+  readonly blocks: readonly ReplyBlock[];          // one per paragraph, with block-local inline mark spans
   readonly reactions: readonly ReactionSummary[];
   readonly deleted: boolean;
   readonly deletedBy?: AgentId;                    // the retractor (reply run's livenessId agent), when deleted
@@ -251,19 +254,49 @@ const bodyDocOf = (doc: Doc, threadId: PositionId): Doc => {
   return emptyBody();
 };
 
+// Coalesce inline mark spans over the slot's [start, end) LIVE-offset range by folding
+// `attributesAt` per offset (per-offset, not per-run — mirrors how attributesAt itself resolves
+// mark ops against anchors). Runs of identical attribute sets merge into one span; `from`/`to`
+// come back BLOCK-LOCAL (shifted by `start`).
+const blockMarks = (body: Doc, start: number, end: number): ReplyMarkSpan[] => {
+  const spans: ReplyMarkSpan[] = [];
+  const open = new Map<string, { from: number; value?: string }>();
+  for (let o = start; o < end; o++) {
+    const attrs = attributesAt(body, o); // { [type]: value|true }
+    for (const [type, s] of [...open]) {                 // close spans no longer present
+      if (!(type in attrs)) { spans.push({ type, from: s.from - start, to: o - start, value: s.value }); open.delete(type); }
+    }
+    for (const type of Object.keys(attrs)) {              // open new spans
+      if (!open.has(type)) {
+        const v = attrs[type];
+        open.set(type, { from: o, value: typeof v === "string" ? v : undefined });
+      }
+    }
+  }
+  for (const [type, s] of open) spans.push({ type, from: s.from - start, to: end - start, value: s.value });
+  return spans.sort((a, b) => a.from - b.from || (a.type < b.type ? -1 : 1));
+};
+
 // Groups a run of blocks — one "reply" (boundary) marker followed by zero or more "paragraph"
 // (continuation) markers — into a single Reply. `Reply.handle` is the "reply" marker's id (the
 // react/retract target); continuation blocks join with a "\n" and contribute no separate handle.
+// Alongside the joined `text`, tracks each block's own text + its LIVE-offset [start, end) range
+// in the slot (start = just after the block's marker) so `flush()` can fold `blockMarks` per block.
 const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: boolean): Reply[] => {
   if (!body) return [];
   const replies: Reply[] = [];
-  let current: { author: AgentId; markerId: PositionId; text: string; deleted: boolean; deletedBy?: AgentId } | null = null;
+  let current: {
+    author: AgentId; markerId: PositionId; text: string; deleted: boolean; deletedBy?: AgentId;
+    blocks: { text: string; start: number; end: number }[];
+  } | null = null;
+  let offset = 0; // live-offset cursor into the body slot (Task 1 convention: skip tombstones)
   const flush = () => {
     if (!current) return;
     replies.push({
       author: current.author,
       handle: serializePositionId(current.markerId),
       text: current.text,
+      blocks: current.blocks.map((b) => ({ text: b.text, marks: blockMarks(body, b.start, b.end) })),
       reactions: summarizeReactions(props, current.markerId),
       deleted: current.deleted,
       deletedBy: current.deletedBy,
@@ -271,16 +304,28 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
   };
   for (const r of body.store.runs()) {
     if (r.deleted && !showDeleted) continue;             // default: hide tombstoned reply runs
+    const live = !r.deleted;                             // Task 1 convention: live-offset space skips tombstones
     if (r.kind === "marker") {
+      const start = live ? offset + 1 : offset;           // the block's text starts just after a LIVE marker
       if (r.markerType === REPLY_FIRST) {                 // a new reply begins
         flush();
-        current = { author: r.id.agent, markerId: r.id, text: "", deleted: r.deleted === true, deletedBy: r.deleted ? r.livenessId?.agent : undefined };
+        current = { author: r.id.agent, markerId: r.id, text: "", deleted: r.deleted === true, deletedBy: r.deleted ? r.livenessId?.agent : undefined, blocks: [] };
+        current.blocks.push({ text: "", start, end: start });
       } else if (current) {                               // a continuation paragraph of the current reply
         current.text += "\n";
+        current.blocks.push({ text: "", start, end: start });
       }
+      if (live) offset += 1;
       continue;
     }
-    if (r.kind === "text" && current) current.text += r.text;
+    if (r.kind === "text") {
+      if (current) {
+        current.text += r.text;
+        const block = current.blocks[current.blocks.length - 1];
+        if (block && live) { block.text += r.text; block.end += r.text.length; }
+      }
+      if (live) offset += r.text.length;
+    }
   }
   flush();
   return replies;
