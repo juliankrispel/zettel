@@ -586,15 +586,19 @@ git commit -m "feat(cli): retract verb + read --show-deleted"
 Append to `tools/collab-proto/test/deletion.test.ts`:
 
 ```ts
-test("gate: retract-reply → undo restores the reading exactly", () => {
+// NOTE: replies live in the thread island's `body` SLOT sub-doc, which top-level `materialize()`
+// does NOT recurse into — so the reply round-trip must be read via `readThreads` (the slot-aware
+// reading), not materialize(). (materialize is the right primitive only for TOP-LEVEL text.)
+test("gate: retract-reply → undo restores the reply reading exactly", () => {
   const { c, handle } = seedWithReplies();
-  const readBefore = materialize(c.doc);
+  const repliesOf = () => readThreads(c.doc).find((t) => t.handle === handle)!.replies.map((r) => r.text);
+  const before = repliesOf();
   const target = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!.handle;
   c.retractReply(handle, target, 2001);
-  assert.notEqual(materialize(c.doc), readBefore); // the reading changed (reply gone)
+  assert.notDeepEqual(repliesOf(), before);        // the reply is gone from the default reading
   const un = c.undo(2002);
   assert.ok(un && "file" in un);
-  assert.equal(materialize(c.doc), readBefore);    // reading round-trips (revive). NOT serialize (livenessId lingers, ADR 016).
+  assert.deepEqual(repliesOf(), before);           // revive restores it. NOT serialize (livenessId lingers, ADR 016).
 });
 
 test("gate: record stays append-only — retract + undo only ADD txn files", () => {
