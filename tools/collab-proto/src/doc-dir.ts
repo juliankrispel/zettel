@@ -29,11 +29,53 @@ const orderKey = (a: Loaded, b: Loaded): number =>
     : a.env.agent < b.env.agent ? -1 : a.env.agent > b.env.agent ? 1
       : fromCounter(a.env.range) - fromCounter(b.env.range);
 
-export const loadDoc = (baseJson: string, txns: readonly TxnFile[]): Doc => {
+// A txn file the loader refused to apply, and why. A record must not be hostage to its worst letter:
+// one hand-forged file (the live incident: a delete-splice missing its `livenessId`, which makes
+// `apply` throw) once bricked `loadDoc` for every reader. `loadDoc` now QUARANTINES such files
+// instead — skips them, surfaces them by name, and loads the doc from everything valid.
+export interface QuarantinedTxn {
+  readonly name: string;
+  readonly reason: string;
+}
+
+const reasonOf = (e: unknown): string => e instanceof Error ? e.message : String(e);
+
+// Default surface for quarantined files: a single console.warn naming each one. Callers that want to
+// render or collect them (a UI banner, a CLI stderr line, a test assertion) pass their own callback.
+const warnQuarantine = (bad: readonly QuarantinedTxn[]): void => {
+  console.warn(`loadDoc: quarantined ${bad.length} unloadable txn file(s):\n` + bad.map((b) => `  - ${b.name}: ${b.reason}`).join("\n"));
+};
+
+// Load base.json + txn files into a Doc by canonical-order replay, QUARANTINING any file that cannot
+// be parsed (bad JSON / invalid envelope) or applied (ops that throw — a hostile or corrupt txn).
+// Quarantine is a clean, deterministic skip: every replica rejects the SAME files by the SAME rule and
+// applies the SAME valid subset in the SAME canonical order, so the loaded doc stays convergent
+// (digest-equal to loading the valid subset alone). A bad file therefore warns, never bricks. Warnings
+// go to `onQuarantine` (default: a console.warn naming every skipped file).
+export const loadDoc = (
+  baseJson: string,
+  txns: readonly TxnFile[],
+  onQuarantine: (bad: readonly QuarantinedTxn[]) => void = warnQuarantine,
+): Doc => {
   const base = deserialize(baseJson);
-  const loaded: Loaded[] = txns.map((t) => ({ env: txnFromJson(t.json), name: t.name }));
+  const quarantined: QuarantinedTxn[] = [];
+  // Phase 1 — parse: a file whose bytes are not a valid envelope is quarantined before it can order.
+  const loaded: Loaded[] = [];
+  for (const t of txns) {
+    try { loaded.push({ env: txnFromJson(t.json), name: t.name }); }
+    catch (e) { quarantined.push({ name: t.name, reason: reasonOf(e) }); }
+  }
   loaded.sort(orderKey);
-  return loaded.reduce((doc, l) => apply(doc, txnOf(l.env)), base);
+  // Phase 2 — apply: a well-formed envelope whose ops throw (the missing-livenessId forgery, a bad
+  // reference, any hostile shape) is quarantined at the point of failure; the doc keeps the runs it
+  // had, and later valid txns still apply.
+  let doc = base;
+  for (const l of loaded) {
+    try { doc = apply(doc, txnOf(l.env)); }
+    catch (e) { quarantined.push({ name: l.name, reason: reasonOf(e) }); }
+  }
+  if (quarantined.length > 0) onQuarantine(quarantined);
+  return doc;
 };
 
 // A document digest is the canonical serialized bytes (ADR 015). Two replicas that
