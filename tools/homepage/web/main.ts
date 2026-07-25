@@ -99,7 +99,10 @@ const renderPage = (first: boolean): void => {
   }
   $("page").innerHTML = parsed.querySelector("main")?.outerHTML ?? "";
   runHomepageScript(); // (re)draw figures + (re)bind glosses
-  paintComments();
+  // NOTE: paintComments() is deliberately called AFTER regions.mountAll() below — mounting a
+  // region editor does el.innerHTML="" and rebuilds its DOM, which would destroy any highlight
+  // Ranges painted over the pre-mount text nodes. Comment highlights must map onto the FINAL
+  // (editor-rendered) DOM, so we paint once the regions are mounted.
   // Real in-place editing: one @zettel/editor per editable data-pos region (region-editors.ts).
   // `onLocalTxn` is the CALLER-SYNC CONTRACT's other half — every region commit must fold into
   // the full doc (`client.commitLocal`) AND reach the wire (`post`); it does NOT re-render (the
@@ -120,6 +123,7 @@ const renderPage = (first: boolean): void => {
   regions = new RegionEditors($("page"), () => client!.doc, (txn) => { void post(client!.commitLocal(txn)); paintComments(); }, AGENT, seedCounter);
   regions.mountAll();
   regions.restoreFocus(focus);
+  paintComments(); // paint highlights + rail onto the final (editor-mounted) DOM
 };
 
 // run the homepage's own JS (figures + gloss cards) isolated in an IIFE so top-level `const`
