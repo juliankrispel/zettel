@@ -99,3 +99,40 @@ test("showDeleted CLI reading formats a retracted thread with its retractor", ()
   assert.equal(shown.deleted, true);
   assert.equal(shown.deletedBy, "julian");
 });
+
+// NOTE: replies live in the thread island's `body` SLOT sub-doc, which top-level `materialize()`
+// does NOT recurse into — so the reply round-trip must be read via `readThreads` (the slot-aware
+// reading), not materialize(). (materialize is the right primitive only for TOP-LEVEL text.)
+test("gate: retract-reply → undo restores the reply reading exactly", () => {
+  const { c, handle } = seedWithReplies();
+  const repliesOf = () => readThreads(c.doc).find((t) => t.handle === handle)!.replies.map((r) => r.text);
+  const before = repliesOf();
+  const target = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!.handle;
+  c.retractReply(handle, target, 2001);
+  assert.notDeepEqual(repliesOf(), before);        // the reply is gone from the default reading
+  const un = c.undo(2002);
+  assert.ok(un && "file" in un);
+  assert.deepEqual(repliesOf(), before);           // revive restores it. NOT serialize (livenessId lingers, ADR 016).
+});
+
+test("gate: record stays append-only — retract + undo only ADD txn files", () => {
+  const { c, handle } = seedWithReplies();
+  const n0 = c.files().length;
+  c.retractThread(handle, 3001);
+  c.undo(3002);
+  assert.equal(c.files().length, n0 + 2);          // one retract file + one undo file, nothing rewritten
+  // every file name is unique (append-only naming)
+  const names = c.files().map((f) => f.name);
+  assert.equal(new Set(names).size, names.length);
+});
+
+test("gate: deleted thread absent from default reading, present under showDeleted; three states distinct", () => {
+  const { c, handle } = seedWithReplies();
+  c.resolve(handle, 4000);
+  assert.equal(readThreads(c.doc).find((t) => t.handle === handle)!.resolved, true);   // resolved ≠ deleted
+  c.retractThread(handle, 4001);
+  assert.equal(readThreads(c.doc).some((t) => t.handle === handle), false);            // deleted: hidden default
+  const shown = readThreads(c.doc, { showDeleted: true }).find((t) => t.handle === handle)!;
+  assert.equal(shown.deleted, true);
+  assert.equal(shown.resolved, true);              // both flags coexist in the record; state = deleted wins for display
+});
