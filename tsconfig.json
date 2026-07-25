@@ -26,6 +26,7 @@
     { "path": "packages/island-table" },
     { "path": "packages/island-figure" },
     { "path": "packages/island-comment" },
+    { "path": "packages/marginalia" },
     { "path": "packages/editor" }
   ]
 }
