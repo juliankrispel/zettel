@@ -53,6 +53,13 @@
       #panel[hidden] { display: none; }
       #panelResize { position: absolute; left: 0; top: 0; width: 6px; height: 100%; cursor: col-resize; }
       #panelClose { position: absolute; right: .6rem; top: .5rem; border: none; background: transparent; font-size: 1.4rem; cursor: pointer; color: #888; }
+      .panel-excerpt { font-style: italic; color: #555; border-left: 3px solid var(--hair); padding-left: .6rem; margin-bottom: 1rem; }
+      .panel-excerpt.orphan { color: #b06; text-decoration: line-through; }
+      .panel-reply { margin: .8rem 0; padding-bottom: .6rem; border-bottom: 1px solid var(--hair); }
+      .panel-reply.deleted .panel-para { text-decoration: line-through; opacity: .6; }
+      .panel-meta { font-size: 12px; color: #888; margin-bottom: .2rem; }
+      .panel-para { margin: .2rem 0; }
+      .z-code-inline { font-family: ui-monospace, monospace; background: #f4f1e6; padding: 0 .25em; border-radius: 3px; }
     </style>
   </head>
   <body>

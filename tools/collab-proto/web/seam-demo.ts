@@ -7,7 +7,7 @@ import { loadDoc, nextCounterFor, type TxnFile } from "../src/doc-dir.ts";
 import { txnToJson, txnFromJson, envelopeOf, txnOf, rangeToken, type TxnEnvelope } from "../src/txn-io.ts";
 import { buildComment, buildReply, buildResolve, buildRetractThread, buildRetractReply, readThreads, type Thread } from "../src/comments.ts";
 import { layoutRail, type Card } from "../src/layout.ts";
-import { timesFromEnvelopes } from "../src/reply-render.ts";
+import { timesFromEnvelopes, blockToHtml } from "../src/reply-render.ts";
 
 // THE SEAM ACCEPTANCE PAGE — a SECOND, SEPARATE consumer from web/main.ts (the newsprint
 // surface: a bespoke projection rendered over the headless `Client`/client-core). Two
@@ -283,7 +283,41 @@ const renderPanel = (): void => {
   if (!thread) { el.hidden = true; return; }
   el.hidden = false;
   el.style.width = `${panelWidth}px`;
-  document.getElementById("panelBody")!.innerHTML = ""; // Task 5 fills this
+  const body = document.getElementById("panelBody")!;
+  body.innerHTML = "";
+
+  // Header: anchor excerpt — orphan-card styled when the commented text is gone (`thread.anchor
+  // === null`, `anchorText` is "" — showDeleted's reading, see comments.ts's `Thread`), so a
+  // comment never loses its place even once its anchor text has been edited away.
+  const head = document.createElement("div");
+  head.className = "panel-head";
+  const excerpt = document.createElement("div");
+  excerpt.className = "panel-excerpt" + (thread.anchor ? "" : " orphan");
+  excerpt.textContent = thread.anchorText || "(commented text deleted)";
+  head.appendChild(excerpt);
+  body.appendChild(head);
+
+  // Replies: author · claimed-time (or "retracted by <agent>" if deleted, under showDeleted),
+  // each block rendered via `blockToHtml` (Task 2) — SAFE escaped HTML, assigned to innerHTML
+  // directly (text + href already escaped there; do not escape again or use textContent).
+  for (const r of thread.replies) {
+    const box = document.createElement("div");
+    box.className = "panel-reply" + (r.deleted ? " deleted" : "");
+    const meta = document.createElement("div");
+    meta.className = "panel-meta";
+    const t = replyTimes.get(replyKey(r.handle));
+    meta.textContent = r.deleted
+      ? `${r.author} · retracted by ${r.deletedBy ?? "?"}`
+      : t ? `${r.author} · ${new Date(t).toLocaleString()}` : r.author;
+    box.appendChild(meta);
+    for (const b of r.blocks) {
+      const p = document.createElement("p");
+      p.className = "panel-para";
+      p.innerHTML = blockToHtml(b);
+      box.appendChild(p);
+    }
+    body.appendChild(box);
+  }
 };
 
 const renderAppendix = (threads: Thread[]): void => {
