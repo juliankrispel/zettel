@@ -12,9 +12,10 @@ merge commit. If your claim conflicts on commit, the other session won it — pi
 | 2 | Loader quarantine: invalid/hostile txn files are skipped with a warning, doc stays loadable | — | homepage-record-followups.md "Loader resilience" | cc/amazing-chatterjee | d2c5276 |
 | 3 | Headless Store extraction (option C + pins) | — | in flight (existing session) | in flight | — |
 | 4 | tools/agent-client v0: SSE in → Store → model call → reply out | 3 | agent-presence.md § 3 | — | — |
-| 5 | Comments v2: brainstorm → spec → build (panel, rich text, delete, reactions, links, orphan cards) | — | comments-v2-design.md | — | — |
+| 5 | Comments v2: brainstorm → spec → build (panel, rich text, delete, reactions, links, orphan cards) | — | comments-v2-design.md | cc/confident-pasteur | reactions/deletion/3b-rich-reply/3a-panel on ac8f21c; **remaining: 3c draft-then-submit composer, slice 4 links/addressing** — all on the collab-proto seam-demo surface |
 | 6 | Mention routing: client inserts mention objects; daemon filters SSE for its name | 4, 5 (partial) | agent-presence.md § 4 | — | — |
 | 7 | Gloss-as-island: finish merge with the 3 post-fork checks (live-record gates, slip 24 mixed-mode, dateline fixture scan) | — | in flight (existing session) | in flight | — |
+| 8 | Project C: gloss+comment on ONE shared surface — @zettel/marginalia extraction + panel port + affordance matrix + mark reconciliation toward the model (3 independently-green landings; composting cycle = slice 2, deferred) | 7 (gloss island present) | superpowers/specs/2026-07-25-project-c-marginalia-surface-design.md | cc/confident-pasteur | — |
 
 Standing constraints for every task (also in CLAUDE.md): the record is append-only — repair
 nothing, including the two errata names (julian,376)/(julian,458), which uniqueness-assuming
