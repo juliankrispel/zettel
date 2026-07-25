@@ -73,6 +73,8 @@ $("agent").textContent = AGENT;
 let editor: Editor | null = null;
 let activeHandle: string | null = null;
 let showDeleted = false; // UI-only toggle (never record content) — reveals deleted threads/replies struck
+let panelHandle: string | null = null;   // which thread's panel is open (UI state, never record)
+let panelWidth = 380;                     // px (UI state)
 
 // tv:0 wire bookkeeping (txn-io.ts stays this client's own concern, per ADR 017's scope):
 // which txn filenames this session has already sent-or-seen, and the Lamport clock every
@@ -268,6 +270,20 @@ const render = (): void => {
   const threads = readThreads(editor.doc, { showDeleted });
   renderRail(threads);
   renderAppendix(threads);
+  renderPanel();
+};
+
+// The panel drawer's own render — shows/hides `#panel` by `panelHandle` (UI state only, see
+// above). This slice is the SHELL: visibility + width only, body left empty for Task 5 to fill.
+const panelEl = () => document.getElementById("panel")!;
+const renderPanel = (): void => {
+  const el = panelEl();
+  if (!panelHandle || !editor) { el.hidden = true; return; }
+  const thread = readThreads(editor.doc, { showDeleted }).find((t) => t.handle === panelHandle);
+  if (!thread) { el.hidden = true; return; }
+  el.hidden = false;
+  el.style.width = `${panelWidth}px`;
+  document.getElementById("panelBody")!.innerHTML = ""; // Task 5 fills this
 };
 
 const renderAppendix = (threads: Thread[]): void => {
@@ -317,7 +333,11 @@ const renderRail = (threads: Thread[]): void => {
 const buildCard = (t: Thread): HTMLElement => {
   const card = document.createElement("div");
   card.className = "card" + (t.handle === activeHandle ? " active" : "");
-  card.onclick = () => { if (activeHandle !== t.handle) { activeHandle = t.handle; render(); } };
+  card.onclick = () => {
+    activeHandle = t.handle;
+    panelHandle = t.handle; // open the panel drawer for this thread (UI state, never a record op)
+    render();
+  };
   if (t.deleted) {
     card.classList.add("deleted");
     const s = slugOf(t.deletedBy);
@@ -460,6 +480,25 @@ const slugOf = (deletedBy: unknown): string | undefined => {
 
 const td = document.getElementById("toggleDeleted");
 if (td) td.onclick = () => { showDeleted = !showDeleted; td.classList.toggle("on", showDeleted); render(); };
+
+// Panel drawer wiring (UI state only — `panelHandle`/`panelWidth` never enter a dispatch):
+// close button hides the drawer; the left-edge handle drag-resizes it. Wired once here, not
+// inside `render()`/`renderPanel()`, since the drawer's DOM nodes are static markup.
+const panelClose = document.getElementById("panelClose");
+if (panelClose) panelClose.onclick = () => { panelHandle = null; renderPanel(); };
+const panelResize = document.getElementById("panelResize");
+if (panelResize) {
+  panelResize.addEventListener("mousedown", (down) => {
+    down.preventDefault();
+    const move = (e: MouseEvent) => {
+      panelWidth = Math.max(280, Math.min(window.innerWidth * 0.7, window.innerWidth - e.clientX));
+      panelEl().style.width = `${panelWidth}px`;
+    };
+    const up = () => { document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); };
+    document.addEventListener("mousemove", move);
+    document.addEventListener("mouseup", up);
+  });
+}
 
 wireCommentCreation();
 void load().then(connect);
