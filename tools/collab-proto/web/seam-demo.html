@@ -40,6 +40,13 @@
       #appendix h3 { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
       .appx { font-size: 13px; margin: .4rem 0; }
       .appx.resolved { opacity: .5; text-decoration: line-through; }
+      .card.deleted { opacity: 0.6; }
+      .card.deleted .snip, .reply.deleted { text-decoration: line-through; }
+      .reply.deleted { opacity: 0.6; }
+      button.mini { font-size: 11px; padding: 1px 5px; margin-left: 6px; }
+      #toggleDeleted.on { background: #333; color: #fff; }
+      /* deleter colours — one class per agent slug, matching view-dom's del-author-<slug> convention */
+      .del-author-julian .snip { text-decoration-color: #c0392b; }
     </style>
   </head>
   <body>
@@ -47,6 +54,7 @@
       <b>Zettel</b> <span>seam acceptance demo (mounts the real editor)</span>
       <span style="flex:1"></span>
       <span>agent: <b id="agent"></b></span>
+      <button id="toggleDeleted">Show retracted</button>
       <span id="status">connecting…</span>
     </header>
     <div class="wrap">
