@@ -1,4 +1,4 @@
-import { deserialize, serialize, apply, getIslandModel, type Doc, type AgentId } from "@zettel/model";
+import { deserialize, serialize, apply, type Doc, type AgentId } from "@zettel/model";
 import { txnFromJson, txnOf, type TxnEnvelope } from "./txn-io.ts";
 
 // Load a doc directory (base.json + txn files) into a live Doc by CANONICAL-ORDER
@@ -41,27 +41,25 @@ export const loadDoc = (baseJson: string, txns: readonly TxnFile[]): Doc => {
 // equality IS the convergence check.
 export const docDigest = (doc: Doc): string => serialize(doc);
 
-// The highest counter agent `agent` has used ANYWHERE in the doc (top-level runs, markOps,
-// every island slot recursively, and island PROPS ids via each type's registered `idsInProps`
-// facet — e.g. a reaction/resolve op id that lives only in props). Correctness of the props
-// scan depends on the island facet being registered: an unregistered type silently skips its
-// props ids (every real caller registers first). -1 if none. A fresh session allocates from
-// `highestCounter + 1` so it never collides with the loaded doc's existing ids.
-export const highestCounter = (doc: Doc, agent: AgentId): number => {
+// The next free counter for `agent`, derived from the AUTHORITATIVE ledger — the txn filenames'
+// range tokens, NEVER a walk of the replayed doc. Each append-only file is named `<agent>.<range>.json`
+// where `<range>` is `<from>-<to>` (or a lone `<n>`), and `to` is the counting allocator's own
+// `from + used - 1` — so it covers EVERY counter the batch spent: runs, markOps, island seats,
+// livenessIds on tombstones, and register-claim ids alike. A doc walk cannot reconstruct the last
+// two (a livenessId lives in a liveness register, not a run/markOp/prop), which is exactly how a
+// post-reload allocator undercounted and re-sold (julian,376)/(julian,458) in the flagship record.
+// Returns `max(to over the agent's own files) + 1`, or 0 if the agent owns none (a fresh counter
+// space starts at 0, per CLAUDE.md). Tolerates doubled range tokens (the two errata) by taking the
+// max — it moves PAST them, never repairs them; foreign agents' names live in a disjoint space and
+// are ignored. Accepts any iterable of filenames (e.g. the client's `seen` set).
+const RANGE_TOKEN = /^(.+)\.(\d+)(?:-(\d+))?\.json$/;
+export const nextCounterFor = (names: Iterable<string>, agent: AgentId): number => {
   let hi = -1;
-  const bump = (c: number) => { if (c > hi) hi = c; };
-  const walk = (d: Doc): void => {
-    for (const r of d.store.runs()) {
-      if (r.kind === "text") { if (r.startId.agent === agent) bump(r.startId.counter + r.text.length - 1); }
-      else if (r.id.agent === agent) bump(r.id.counter);
-      if (r.kind === "island") {
-        const facet = getIslandModel(r.islandType);
-        if (facet?.idsInProps) for (const id of facet.idsInProps(r.props)) { if (id.agent === agent) bump(id.counter); }
-        for (const slot of Object.values(r.slots)) walk(slot);
-      }
-    }
-    for (const op of d.markOps) if (op.id.agent === agent) bump(op.id.counter);
-  };
-  walk(doc);
-  return hi;
+  for (const name of names) {
+    const m = RANGE_TOKEN.exec(name);
+    if (!m || m[1] !== agent) continue; // not a well-formed name, or another agent's counter space
+    const to = m[3] === undefined ? Number(m[2]) : Number(m[3]);
+    if (to > hi) hi = to;
+  }
+  return hi + 1;
 };

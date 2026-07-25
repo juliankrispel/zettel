@@ -68,10 +68,16 @@ export interface OrderKey {
   readonly counter: number; // the batch's first counter (numeric -- avoids "10" < "5" string misorder)
 }
 
-// A peer's transaction plus the causal key to file it under in the log.
+// A peer's transaction plus the causal key to file it under in the log, and the last counter its
+// batch consumed under `order.agent` — the range token's END. The Store advances its id clock from
+// `consumed` (never a walk of the replayed doc), so it clears EVERY counter a same-agent batch spent
+// — livenessIds on tombstones and register-claim ids included, which a doc walk cannot see. The wire
+// caller reads this straight off the envelope's `range` (`<from>-<to>`), the append-only ledger of
+// spent names; a same-agent reload therefore never re-sells a counter an earlier op already consumed.
 export interface ExternalEntry {
   readonly txn: Transaction;
   readonly order: OrderKey;
+  readonly consumed: number;
 }
 
 // What a local mutation (commit/undo/redo) reports back to the wire: the exact committed
@@ -150,14 +156,15 @@ const counting = (agent: AgentId, start: number): Counting => {
   };
 };
 
-// The highest counter `agent` has used ANYWHERE in the doc (top-level runs, markOps, and
-// recursively every island slot), or -1 if none. The Store allocates a local edit's ids strictly
-// above this, so a fresh local id never collides with anything already in the (replayed) doc --
-// including ids a peer's same-agent txn integrated, and island PROPS ids via each type's
-// registered `idsInProps` facet (e.g. a reaction/resolve op id that lives only in props) --
-// correctness of that scan depends on the island facet being registered. (Same walk as
-// doc-dir.ts's `highestCounter`; duplicated here rather than imported so editor-core keeps its
-// single @zettel/model dependency -- `getIslandModel` is itself a @zettel/model export.)
+// The highest counter `agent` has used ANYWHERE in `base` (top-level runs, markOps, recursively
+// every island slot, and island PROPS ids via each type's registered `idsInProps` facet), or -1 if
+// none. Used ONLY to floor the id clock at construction from the immutable base: every counter the
+// agent spends AFTER base flows through a range token instead (local commits by `from + used`, peer
+// batches by `ExternalEntry.consumed`), which is complete where this walk is not (it cannot see a
+// livenessId or a claim id that a *txn* minted). The base scan is sound because base is the shared
+// starting doc, not a txn set, and -- by the fresh-counter-space model -- holds none of THIS agent's
+// ids at all; a walk of it therefore floors correctly and is never the reload-storm surface. (Still
+// a doc walk, hence the `idsInProps` facet coverage and the single-@zettel/model-dep note.)
 const highestCounter = (doc: Doc, agent: AgentId): number => {
   let hi = -1;
   const bump = (c: number) => { if (c > hi) hi = c; };
@@ -226,15 +233,19 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
   const fireCommit = (txn: Transaction, origin: CommitOrigin) => { for (const l of [...commitListeners]) l(txn, { origin }); };
   const fireChange = () => { for (const l of [...changeListeners]) l(); };
 
-  // The next local counter is a PERSISTENT monotonic high-water, not a re-derivation from the doc.
-  // It must clear ids the doc-walk `highestCounter` cannot see -- most importantly a splice's
-  // `livenessId` (a liveness-register id, not a run or markOp), which local undo/redo mint on every
-  // toggle. Recomputing `highestCounter(doc)+1` each time would re-hand the same counter to a redo's
-  // liveness id that a prior undo already used, and the two same-id liveness writes cancel (the "!"
-  // never revives). So we advance by `from + used` after every local mutation (the discipline the
-  // pre-Store client-core carried before this slice moved the loop here), and only jump to
-  // `highestCounter+1` when a PEER's same-agent txn is integrated (applyExternal below) -- the one
-  // place a foreign id can outrank our counter.
+  // The next local counter is a PERSISTENT monotonic high-water, advanced from the RANGE a batch
+  // consumed -- never re-derived by walking the doc. It must clear ids a doc walk cannot see -- most
+  // importantly a splice's `livenessId` (a liveness-register id, not a run/markOp/prop), which local
+  // undo/redo mint on every toggle, and register-claim ids. A doc-walk re-derivation would re-hand a
+  // counter an earlier op already spent (a redo's liveness id a prior undo used; the reload double-
+  // sell that put (julian,376)/(julian,458) in the record twice), and same-id liveness writes cancel
+  // (the "!" never revives). So we advance by `from + used` after every local mutation, and by a
+  // same-agent external batch's `consumed` range end when it is integrated (applyExternal below) --
+  // the one place a foreign id can outrank our counter. The SEED is the only doc read here, and only
+  // of the immutable `base`: base carries no range tokens (it is the shared starting doc, not a txn
+  // set) and -- by the fresh-counter-space model (CLAUDE.md: each agent starts at 0, authors only its
+  // own txns) -- holds none of THIS agent's ids anyway, so a one-time base scan floors correctly and
+  // is not the reload-storm surface. Every counter this agent actually spends flows through a range.
   let nextCounter = highestCounter(base, agent) + 1;
 
   const commit = <T>(seq: number, build: (doc: Doc, alloc: Allocator) => { txn: Transaction; extra: T }): StoreCommit & { extra: T } => {
@@ -301,21 +312,19 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     // Canonicalize for uniformity; a wire-decoded txn is already in canonical form, so this is
     // idempotent for the collaboration client -- but it keeps the invariant "every logged txn is
     // canon" true no matter how a caller obtained the entry.
-    for (const e of entries) log.push({ txn: canon(e.txn), order: e.order });
+    // Clock-advance across the seam (ADR 017 / Pin 1) from the RANGE TOKENS, not a doc walk: a
+    // same-agent batch (another session under our agent, or -- the common case -- our OWN txns being
+    // replayed on reload) could carry an id that outranks our monotonic counter; jump past its
+    // `consumed` range end so a later local edit's ids still dominate. This clears EVERY counter the
+    // batch spent -- splice livenessIds and register-claim ids included -- because the range end is
+    // the counting allocator's own `from + used - 1`, the authoritative ledger the doc walk could not
+    // reconstruct (the reload double-sell that closed here). Other agents' counters live in a
+    // disjoint space and never threaten ours, so only same-agent entries advance the clock.
+    for (const e of entries) {
+      log.push({ txn: canon(e.txn), order: e.order });
+      if (e.order.agent === agent) nextCounter = Math.max(nextCounter, e.consumed + 1);
+    }
     invalidate();
-    // Clock-advance across the seam (ADR 017 / Pin 1): a peer's batch could carry a same-agent id
-    // (another session under our agent) that outranks our monotonic counter; jump past it so a later
-    // local edit's ids still dominate. `highestCounter` walks the re-derived doc's runs/markOps/slots
-    // -- the same coverage the pre-Store client-core's `integrate` had.
-    //
-    // KNOWN LATENT GAP (carried over from client-core, un-fixed here, distinct from the seam
-    // verdict's island-`idsInChange` obligation): `highestCounter` does NOT see a splice's
-    // `livenessId` (a liveness-register id, not a run/markOp). So if a peer edited under OUR agent
-    // (same-agent multi-session -- see OrderKey's precondition), its liveness id could tie a later
-    // local one, and same-id liveness writes cancel. Not reachable when each seat has a distinct
-    // agent (the tested collaboration configuration); txn-loop.ts's `idsInOp` DOES enumerate splice
-    // liveness ids and is the pattern to reuse if same-agent multi-session is ever supported here.
-    nextCounter = Math.max(nextCounter, highestCounter(getDoc(), agent) + 1);
     // No History entry (a peer's edit is never in your undo stack) and no onCommit (no echo) -- just
     // the repaint ping.
     fireChange();

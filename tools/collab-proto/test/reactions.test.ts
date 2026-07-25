@@ -64,11 +64,12 @@ test("readAgent: default when absent", () => {
   assert.deepEqual(rest, ["read", "dir"]);
 });
 
-// Regression (Task 7b): a react's opId lives in island PROPS, not in runs/markOps. A fresh
-// Client (a new CLI process, reloaded only from the emitted txn files) must scan props too
-// when computing its next counter — otherwise its next react re-mints the SAME counter range
-// as the prior one and collides on the append-only txn filename.
-test("highestCounter counts island-props ids: a fresh Client after a react does not collide on the next react", () => {
+// Regression (Task 7b, now covered by the range-token allocator): a react's opId lives in island
+// PROPS, not in runs/markOps. A fresh Client (a new CLI process, reloaded only from the emitted txn
+// files) derives its next counter from those files' RANGE TOKENS — which already declare the react's
+// consumed counter — so its next react cannot re-mint the SAME range and collide on the append-only
+// txn filename. (This is exactly what a doc walk got wrong; the allocator no longer walks the doc.)
+test("a fresh Client after a react does not collide on the next react (next counter from range tokens)", () => {
   const base = importMarkdown("Hello world paragraph here.\n", "import/md");
   const c1 = new Client("julian", base, []);
   const range = firstWordRange(c1.doc, 5); // "Hello"

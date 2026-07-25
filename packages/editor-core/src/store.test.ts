@@ -15,9 +15,11 @@ const seed = (): Doc => doc(marker(pid("import/md", 0), "paragraph"), text(pid("
 const readText = (d: Doc) => materialize(d);
 
 // A peer insert built against `base`, wrapped as an ExternalEntry with a caller-stamped OrderKey.
+// `consumed` is the batch's range end — the text run occupies `s.length` counters from key.counter.
 const ext = (base: Doc, agent: string, offset: number, s: string, key: OrderKey): ExternalEntry => ({
   txn: tx({ origin: "insert", agent }, spliceAt(base, offset, 0, [text(pid(agent, key.counter), s)])),
   order: key,
+  consumed: key.counter + s.length - 1,
 });
 
 describe("headless replay Store", () => {
@@ -98,12 +100,13 @@ describe("headless replay Store", () => {
     const jEdit = julian.commit(1, (d, alloc) => ({ txn: tx({ origin: "insert", agent: "julian" }, spliceAt(d, 11, 0, [text(alloc.alloc(1)[0]!, "!")])), extra: null }));
     const aEdit = advisor.commit(1, (d, alloc) => ({ txn: tx({ origin: "insert", agent: "advisor" }, spliceAt(d, 0, 0, [text(alloc.alloc(1)[0]!, "X")])), extra: null }));
 
-    const jEntry: ExternalEntry = { txn: jEdit.txn, order: { seq: 1, agent: "julian", counter: jEdit.from } };
-    const aEntry: ExternalEntry = { txn: aEdit.txn, order: { seq: 1, agent: "advisor", counter: aEdit.from } };
+    const jEntry: ExternalEntry = { txn: jEdit.txn, order: { seq: 1, agent: "julian", counter: jEdit.from }, consumed: jEdit.from + jEdit.used - 1 };
+    const aEntry: ExternalEntry = { txn: aEdit.txn, order: { seq: 1, agent: "advisor", counter: aEdit.from }, consumed: aEdit.from + aEdit.used - 1 };
 
     julian.applyExternal([aEntry]); // remote lands between julian's edit and his undo
     const u = julian.undo(2)!;
-    const uEntry: ExternalEntry = { txn: (u as { txn: Transaction }).txn, order: { seq: 2, agent: "julian", counter: (u as { from: number }).from } };
+    const uc = u as { txn: Transaction; from: number; used: number };
+    const uEntry: ExternalEntry = { txn: uc.txn, order: { seq: 2, agent: "julian", counter: uc.from }, consumed: uc.from + Math.max(uc.used, 1) - 1 };
 
     advisor.applyExternal([jEntry, uEntry]); // advisor receives julian's edit + its undo
 

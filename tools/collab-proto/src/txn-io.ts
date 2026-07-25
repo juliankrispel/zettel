@@ -94,6 +94,14 @@ export const txnOf = (env: TxnEnvelope): Transaction => ({ ops: env.ops, meta: e
 // Format a counter range token (matches the butler filename's <counter-range>).
 export const rangeToken = (from: number, to: number): string => (from === to ? `${from}` : `${from}-${to}`);
 
+// The FIRST / LAST counter a range token declares consumed — the two ends of `<from>-<to>` (or the
+// lone counter of a single-token `<n>`). A batch's range is the authoritative ledger of every
+// counter it spent (the counting allocator stamps `to = from + used - 1`, covering runs, markOps,
+// island seats, livenessIds and register claims alike), so `rangeStart`/`rangeEnd` are what an
+// allocator derives its next free counter from — never a walk of the replayed doc.
+export const rangeStart = (range: string): number => Number(range.split("-")[0]);
+export const rangeEnd = (range: string): number => { const p = range.split("-"); return Number(p[p.length - 1]); };
+
 export const txnToJson = (env: Omit<TxnEnvelope, "tv">): string =>
   canonicalJson({ tv: FORMAT_TV, agent: env.agent, range: env.range, seq: env.seq, meta: env.meta, ops: env.ops.map(opToPlain) });
 
