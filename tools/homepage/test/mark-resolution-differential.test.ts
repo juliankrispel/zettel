@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { serialize, attributesAt, serializePositionId, type Doc } from "@zettel/model";
+import {
+  serialize, attributesAt, serializePositionId, addMark, marker, text, doc as buildDoc, type Doc,
+} from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { registerGlossIsland } from "@zettel/island-gloss";
 import { loadDoc, type TxnFile } from "../../collab-proto/src/doc-dir.ts";
@@ -153,9 +155,23 @@ interface DifferentialResult {
 }
 
 const markKey = (type: string, from: number, to: number): string => `${type}#${from}#${to}`;
-const readingOf = (m: Mark | undefined): string => (m === undefined ? "absent" : m.value === undefined ? "present" : m.value);
 
-const computeDifferential = (doc: Doc): DifferentialResult => {
+// A tagged reading, NOT a string: a plain `m.value === undefined ? "present" : m.value` sentinel
+// would collide with a real mark whose value is literally the string "present" (or "absent"),
+// making two genuinely different readings compare equal. The `present` flag and the `value`
+// field are orthogonal here — no real value can masquerade as the no-value case.
+type Reading = { readonly present: false } | { readonly present: true; readonly value?: string };
+const readingOf = (m: Mark | undefined): Reading =>
+  m === undefined ? { present: false } : m.value === undefined ? { present: true } : { present: true, value: m.value };
+const readingEqual = (a: Reading, b: Reading): boolean => a.present === b.present && (!a.present || a.value === b.value);
+const formatReading = (r: Reading): string => (!r.present ? "absent" : r.value === undefined ? "present" : r.value);
+
+// diffDoc: the per-doc mark-resolution comparison, extracted as a reusable pure function so it
+// is callable on ANY doc — not just site/homepage.zettel. The real-record test below still
+// calls it exactly as computeDifferential used to be called (pure rename, zero behavior change);
+// the positive-control test further down calls it on a hand-built SYNTHETIC doc to prove the
+// comparison can actually detect a disagreement (Fix 1).
+const diffDoc = (doc: Doc): DifferentialResult => {
   const blocks = jsonToBlocks(serialize(doc)); // the seq-LWW reading — free, IS the current publish path
   const geoByMarker = new Map<string, BlockGeometry>();
   for (const g of blockGeometries(doc)) geoByMarker.set(g.marker, g);
@@ -200,10 +216,10 @@ const computeDifferential = (doc: Doc): DifferentialResult => {
     for (const key of allKeys) {
       const seqReading = readingOf(seqByKey.get(key));
       const idReading = readingOf(idByKey.get(key));
-      if (seqReading === idReading) continue;
+      if (readingEqual(seqReading, idReading)) continue;
       const [type, fromS, toS] = key.split("#") as [string, string, string];
       const from = Number(fromS), to = Number(toS);
-      disagreements.push({ blockIndex, type, from, to, text: block.inline.text.slice(from, to), seqLWWReading: seqReading, attributesAtReading: idReading });
+      disagreements.push({ blockIndex, type, from, to, text: block.inline.text.slice(from, to), seqLWWReading: formatReading(seqReading), attributesAtReading: formatReading(idReading) });
     }
   });
 
@@ -221,8 +237,8 @@ const formatReport = (result: DifferentialResult): string => {
 // ---- load once, run the differential TWICE (determinism evidence), print the verbatim report ----
 
 const doc = loadDoc(readFileSync(join(dir, "base.json"), "utf8"), readAllTxns(dir));
-const resultA = computeDifferential(doc);
-const resultB = computeDifferential(doc);
+const resultA = diffDoc(doc);
+const resultB = diffDoc(doc);
 const reportA = formatReport(resultA);
 const reportB = formatReport(resultB);
 const tombstoneLine = resultA.tombstoneBlocks.length === 0
@@ -252,4 +268,49 @@ test("mark-resolution differential: the intra-block-tombstone check ran and was 
   assert.equal(typeof tombstoneLine, "string");
   assert.ok(tombstoneLine.length > 0);
   assert.ok(Array.isArray(resultA.tombstoneBlocks));
+});
+
+// ---- positive control (Fix 1): prove diffDoc can actually DETECT a disagreement ----
+//
+// Nothing above ever exercises the "disagree" branch — site/homepage.zettel happens to AGREE,
+// so if a future edit silently disabled the comparison (e.g. made readingOf always return the
+// same thing, or made allKeys always empty), every test above would stay green and the
+// differential would print AGREE vacuously. This test builds a SYNTHETIC doc engineered to
+// diverge and asserts diffDoc finds it — a real assertion test on synthetic data, not the
+// finding-surfacer above (which never asserts agree/disagree over the real record).
+//
+// IMPORTANT NUANCE: serialize() canonicalizes markOps by pidCompare (serialize.ts:24) before
+// the seq-LWW side ever sees them (diffDoc calls jsonToBlocks(serialize(doc))). So for two ops
+// sharing the SAME exact resolved (type,s,e) range, "last in canonical order" and "max
+// pidCompare(id)" are the SAME op — seq-LWW and attributesAt provably AGREE on same-range
+// conflicts once serialized, and a same-range add/add or add/remove pair is NOT a valid
+// positive control (it would, correctly, show AGREE and prove nothing about detection; don't
+// "fix" this test by switching to a same-range conflict).
+//
+// The two rules diverge only on scenario (b): two same-type marks over DIFFERENT overlapping
+// ranges. marksInRange's winners map is keyed by the exact (type,s,e) triple, so BOTH ops
+// survive as distinct marks in the seq-LWW reading. attributesAt instead re-decides a winner
+// independently at EVERY offset and coalesces the result into a differently-shaped set of
+// ranges — a genuine divergence. Build exactly that: one "em" mark over doc-live-offsets [1,7)
+// (block-local [0,6), the text "abcdef") minted by agent "a", and a second "em" mark over
+// doc-live-offsets [4,10) (block-local [3,9), the text "defghi") minted by agent "z" — "z"
+// pidCompare-dominates "a", so attributesAt's per-offset winner is markB wherever both cover,
+// but since neither mark carries an explicit value (both are boolean-style), attributesAt's
+// output collapses the whole union into ONE span (block-local [0,9)) — a shape neither of the
+// two seq-LWW marks matches.
+test("mark-resolution differential: diffDoc DETECTS a disagreement on a synthetic scenario-(b) doc", () => {
+  const base = buildDoc(marker({ agent: "s", counter: 0 }, "para"), text({ agent: "s", counter: 1 }, "abcdefghij"));
+  const markA = addMark(base, 1, 7, "em", { agent: "a", counter: 0 }).markOp; // block-local [0,6)
+  const markB = addMark(base, 4, 10, "em", { agent: "z", counter: 0 }).markOp; // block-local [3,9), "z" > "a"
+  const synthetic: Doc = { store: base.store, markOps: [markA, markB] };
+
+  const result = diffDoc(synthetic);
+  assert.ok(result.disagreements.length > 0, "the two-different-overlapping-ranges scenario produces at least one disagreement");
+
+  const expected = [
+    { blockIndex: 0, type: "em", from: 0, to: 6, text: "abcdef", seqLWWReading: "present", attributesAtReading: "absent" },
+    { blockIndex: 0, type: "em", from: 0, to: 9, text: "abcdefghi", seqLWWReading: "absent", attributesAtReading: "present" },
+    { blockIndex: 0, type: "em", from: 3, to: 9, text: "defghi", seqLWWReading: "present", attributesAtReading: "absent" },
+  ];
+  assert.deepEqual(result.disagreements, expected, "seq-LWW keeps both marks as distinct ranges ([0,6) and [3,9)); attributesAt collapses them into one span ([0,9)) since neither carries a value — the three range-shape mismatches are the detected disagreement");
 });
