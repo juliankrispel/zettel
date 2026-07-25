@@ -90,3 +90,12 @@ test("Client.retractThread / retractReply emit one new txn each (append-only) an
   assert.notEqual(f1.name, f2.name);
   assert.equal(readThreads(c.doc).some((t) => t.handle === handle), false);
 });
+
+test("showDeleted CLI reading formats a retracted thread with its retractor", () => {
+  const { c, handle } = seedWithReplies();
+  c.edit((doc, alloc) => buildRetractThread(doc, "julian", alloc, handle), 1004);
+  const shown = readThreads(c.doc, { showDeleted: true }).find((t) => t.handle === handle)!;
+  // the CLI's commentsText(--show-deleted) must be able to render this: state + retractor available
+  assert.equal(shown.deleted, true);
+  assert.equal(shown.deletedBy, "julian");
+});
