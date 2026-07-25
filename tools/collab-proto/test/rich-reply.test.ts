@@ -2,10 +2,21 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { Client } from "../src/client-core.ts";
-import { readThreads, buildReplyRich } from "../src/comments.ts";
+import { readThreads, buildReplyRich, type InlinePara } from "@zettel/marginalia";
 import { importMarkdown } from "../../md-import/src/import.ts";
+import { parseInline } from "../../md-import/src/markdown.ts";
 
 registerCommentIsland();
+
+// Mirrors client-core.ts's parseMarkdownToParas — buildReplyRich takes pre-parsed InlinePara[]
+// now (marginalia is tools-free), so direct buildReplyRich calls in this test pre-parse the
+// same way Client.reply does internally.
+const parseMarkdownToParas = (md: string): InlinePara[] =>
+  md.split(/\n{2,}/).map((p) => p.replace(/\n/g, " ").trim()).filter((p) => p.length > 0)
+    .map((p) => {
+      const i = parseInline(p);
+      return { text: i.text, spans: i.spans.map((s) => ({ type: s.type, from: s.from, to: s.to, value: s.value })) };
+    });
 
 const seed = () => {
   const base = importMarkdown("Hello world paragraph here.\n", "import/md");
@@ -25,7 +36,7 @@ test("a plain reply is ONE reply whose first block markerType is 'reply'", () =>
 // Read the body slot's marks at a slot-local offset (helper for the gate).
 test("a rich reply: multi-paragraph reads as ONE reply; inline marks land", () => {
   const { c, handle } = seed();
-  c.edit((doc, alloc) => buildReplyRich(doc, "julian", alloc, handle, "first **bold** para\n\nsecond *italic* para"), 1001);
+  c.edit((doc, alloc) => buildReplyRich(doc, "julian", alloc, handle, parseMarkdownToParas("first **bold** para\n\nsecond *italic* para")), 1001);
   const reply = readThreads(c.doc).find((t) => t.handle === handle)!.replies;
   assert.equal(reply.length, 1);                     // two paragraphs = ONE reply
   assert.match(reply[0]!.text, /first bold para/);   // paragraph 1 text (marks stripped in .text)
@@ -34,7 +45,7 @@ test("a rich reply: multi-paragraph reads as ONE reply; inline marks land", () =
 
 test("Reply.blocks exposes per-paragraph inline mark spans (bold/italic/link/code)", () => {
   const { c, handle } = seed();
-  c.edit((doc, alloc) => buildReplyRich(doc, "julian", alloc, handle, "a **b** c `code` [x](http://e)"), 1001);
+  c.edit((doc, alloc) => buildReplyRich(doc, "julian", alloc, handle, parseMarkdownToParas("a **b** c `code` [x](http://e)")), 1001);
   const reply = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!;
   assert.equal(reply.blocks.length, 1);
   const types = reply.blocks[0]!.marks.map((m) => m.type).sort();

@@ -11,7 +11,7 @@ import { registerCommentIsland } from "@zettel/island-comment";
 import { registerGlossIsland } from "@zettel/island-gloss";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { loadDoc, type TxnFile } from "../../collab-proto/src/doc-dir.ts";
-import { readThreads, type Thread } from "../../collab-proto/src/comments.ts";
+import { readThreads, type Thread } from "@zettel/marginalia";
 import { jsonToBlocks, renderInline } from "../src/record.ts";
 import { migrateGlossToIsland } from "../scripts/migrate-gloss-to-island.ts";
 

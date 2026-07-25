@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { Client } from "../src/client-core.ts";
-import { readThreads, buildRetractReply, buildRetractThread } from "../src/comments.ts";
+import { readThreads, buildRetractReply, buildRetractThread } from "@zettel/marginalia";
 import { importMarkdown } from "../../md-import/src/import.ts";
 import { materialize } from "@zettel/model";
 

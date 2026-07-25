@@ -14,7 +14,8 @@
   "dependencies": {
     "@zettel/model": "workspace:*",
     "@zettel/projection": "workspace:*",
-    "@zettel/island-comment": "workspace:*"
+    "@zettel/island-comment": "workspace:*",
+    "@zettel/marginalia": "workspace:*"
   },
   "engines": {
     "node": ">=22.18"

@@ -10,7 +10,7 @@ import { registerCommentIsland } from "@zettel/island-comment";
 import { createButler } from "../../butler/src/server.ts";
 import { importMarkdown } from "../../md-import/src/import.ts";
 import { Client } from "../src/client-core.ts";
-import { layoutRail } from "../src/layout.ts";
+import { layoutRail } from "@zettel/marginalia";
 import type { TxnFile } from "../src/doc-dir.ts";
 
 // The proof gates of the sneakernet prototype, exercised through a REAL butler instance —

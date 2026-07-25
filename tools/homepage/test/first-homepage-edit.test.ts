@@ -7,7 +7,7 @@ import { serialize, resolveAnchor, type Doc } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
-import { readThreads } from "../../collab-proto/src/comments.ts";
+import { readThreads } from "@zettel/marginalia";
 import { extract } from "../src/extract.ts";
 import { renderHomepage } from "../src/render.ts";
 import { normalizeHtml } from "../src/html.ts";

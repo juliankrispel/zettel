@@ -2,8 +2,7 @@ import { registerCommentIsland } from "@zettel/island-comment";
 import type { Doc } from "@zettel/model";
 import { Client } from "../src/client-core.ts";
 import type { TxnFile } from "../src/doc-dir.ts";
-import type { Thread } from "../src/comments.ts";
-import { layoutRail, type Card } from "../src/layout.ts";
+import { layoutRail, type Card, type Thread } from "@zettel/marginalia";
 
 // The browser client — rung 2 of the fallback ladder. @zettel/editor's mount exposes no
 // transaction observation or external application, so this page owns the doc + transaction

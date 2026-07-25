@@ -5,9 +5,10 @@ import type { Decoration } from "@zettel/projection";
 import { parsePositionId } from "@zettel/model";
 import { loadDoc, nextCounterFor, type TxnFile } from "../src/doc-dir.ts";
 import { txnToJson, txnFromJson, envelopeOf, txnOf, rangeToken, type TxnEnvelope } from "../src/txn-io.ts";
-import { buildComment, buildReply, buildResolve, buildRetractThread, buildRetractReply, buildReact, readThreads, type Thread } from "../src/comments.ts";
-import { layoutRail, type Card } from "../src/layout.ts";
-import { timesFromEnvelopes, blockToHtml } from "../src/reply-render.ts";
+import {
+  buildComment, buildReply, buildResolve, buildRetractThread, buildRetractReply, buildReact, readThreads, type Thread,
+  layoutRail, type Card, timesFromEnvelopes, blockToHtml,
+} from "@zettel/marginalia";
 
 // THE SEAM ACCEPTANCE PAGE — a SECOND, SEPARATE consumer from web/main.ts (the newsprint
 // surface: a bespoke projection rendered over the headless `Client`/client-core). Two

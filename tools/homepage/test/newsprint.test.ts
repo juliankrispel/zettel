@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { serialize, materialize, resolveAnchor, serializePositionId, offsetOf, positionIdAt, parsePositionId, type Doc, type PositionId } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { Client } from "../../collab-proto/src/client-core.ts";
-import { readThreads, COMMENT_MARK } from "../../collab-proto/src/comments.ts";
+import { readThreads, COMMENT_MARK } from "@zettel/marginalia";
 import { renderHomepage } from "../src/render.ts";
 
 // The newsprint-surface gates at the record layer (the DOM-walk half is verified in-browser).

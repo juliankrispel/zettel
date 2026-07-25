@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { Doc } from "@zettel/model";
 import { readAgent } from "../../zettel-cli/src/args.ts";
 import { Client } from "../src/client-core.ts";
-import { readThreads } from "../src/comments.ts";
+import { readThreads } from "@zettel/marginalia";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { importMarkdown } from "../../md-import/src/import.ts";
 

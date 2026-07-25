@@ -1,9 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { blockToHtml, timesFromEnvelopes } from "../src/reply-render.ts";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { Client } from "../src/client-core.ts";
-import { readThreads } from "../src/comments.ts";
+import { blockToHtml, timesFromEnvelopes, readThreads } from "@zettel/marginalia";
 import { importMarkdown } from "../../md-import/src/import.ts";
 
 registerCommentIsland();

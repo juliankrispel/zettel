@@ -5,7 +5,7 @@ import { renderHomepage } from "../src/render.ts";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
 import { txnFromJson, txnOf, rangeStart } from "../../collab-proto/src/txn-io.ts";
-import { layoutRail, type Card } from "../../collab-proto/src/layout.ts";
+import { layoutRail, type Card } from "@zettel/marginalia";
 import { RegionEditors } from "./region-editors.ts";
 import { buildGloss } from "./gloss-command.ts";
 

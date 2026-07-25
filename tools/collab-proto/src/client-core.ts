@@ -5,7 +5,22 @@ import {
 import { createStore, type Store, type ExternalEntry } from "@zettel/editor-core";
 import { docDigest, type TxnFile } from "./doc-dir.ts";
 import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken, rangeEnd } from "./txn-io.ts";
-import { buildComment, buildReplyRich, buildResolve, buildReact, buildRetractThread, buildRetractReply, readThreads, type Thread } from "./comments.ts";
+import {
+  buildComment, buildReplyRich, buildResolve, buildReact, buildRetractThread, buildRetractReply, readThreads,
+  type Thread, type InlinePara,
+} from "@zettel/marginalia";
+import { parseInline } from "../../md-import/src/markdown.ts";
+
+// Markdown parsing is a TOOLS concern (the marginalia package is DOM-free AND tools-free —
+// buildReplyRich takes pre-parsed InlinePara[]). This is the one place client-core turns a
+// reply's raw markdown into paragraphs + inline mark spans, split on blank lines and with
+// single newlines folded to spaces (a reply block is one paragraph).
+const parseMarkdownToParas = (md: string): InlinePara[] =>
+  md.split(/\n{2,}/).map((p) => p.replace(/\n/g, " ").trim()).filter((p) => p.length > 0)
+    .map((p) => {
+      const i = parseInline(p);
+      return { text: i.text, spans: i.spans.map((s) => ({ type: s.type, from: s.from, to: s.to, value: s.value })) };
+    });
 
 // The headless collaborative client — now a WIRE ADAPTER over the shared editor core (ADR 017's
 // scheduled headless-core slice). The doc/commit/history loop this class used to carry beside the
@@ -246,7 +261,8 @@ export class Client {
   }
 
   reply(handle: string, markdown: string, time?: number): TxnFile {
-    return this.commit((doc, alloc) => ({ txn: buildReplyRich(doc, this.agent, alloc, handle, markdown), extra: null }), time).file;
+    const paras = parseMarkdownToParas(markdown);
+    return this.commit((doc, alloc) => ({ txn: buildReplyRich(doc, this.agent, alloc, handle, paras), extra: null }), time).file;
   }
 
   resolve(handle: string, time?: number): TxnFile {

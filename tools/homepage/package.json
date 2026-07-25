@@ -18,7 +18,8 @@
     "@zettel/projection": "workspace:*",
     "@zettel/island-figure": "workspace:*",
     "@zettel/island-table": "workspace:*",
-    "@zettel/island-comment": "workspace:*"
+    "@zettel/island-comment": "workspace:*",
+    "@zettel/marginalia": "workspace:*"
   },
   "engines": {
     "node": ">=22.18"
