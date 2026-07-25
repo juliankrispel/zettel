@@ -1,5 +1,6 @@
 import { serialize, offsetOf, parsePositionId, positionCount, positionIdAt } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
+import { registerGlossIsland } from "@zettel/island-gloss";
 import { renderHomepage } from "../src/render.ts";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { layoutRail, type Card } from "../../collab-proto/src/layout.ts";
@@ -10,6 +11,7 @@ import { layoutRail, type Card } from "../../collab-proto/src/layout.ts";
 // same record + txn transport as every other agent.
 
 registerCommentIsland();
+registerGlossIsland();
 const params = new URLSearchParams(location.search);
 const BUTLER = params.get("butler") ?? "http://127.0.0.1:4321";
 const AGENT = params.get("agent") ?? "julian";

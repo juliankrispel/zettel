@@ -9,6 +9,7 @@ import {
 import { project, type ProjTree, type BlockNode } from "@zettel/projection";
 import { registerCommentIsland } from "@zettel/island-comment";
 import type { ReactionSummary } from "@zettel/island-comment";
+import { registerGlossIsland } from "@zettel/island-gloss";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { loadDoc, type TxnFile } from "../../collab-proto/src/doc-dir.ts";
 import { readThreads } from "../../collab-proto/src/comments.ts";
@@ -20,6 +21,7 @@ import { readAgent } from "./args.ts";
 // the advisor's turns reach Julian's browser live.
 
 registerCommentIsland();
+registerGlossIsland();
 
 // ---- doc directory on disk -------------------------------------------------
 

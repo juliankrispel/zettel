@@ -1,143 +1,136 @@
 import {
-  spliceAt, text, tx, materialize, positionCount,
-  emptyHistory, commit as historyCommit, undo as historyUndo, redo as historyRedo, topUnitToUndo,
-  type Doc, type Transaction, type Allocator, type AgentId, type PositionId, type History,
+  spliceAt, text, tx, materialize, positionCount, deserialize,
+  type Doc, type Transaction, type Allocator,
 } from "@zettel/model";
-import { loadDoc, docDigest, highestCounter, type TxnFile } from "./doc-dir.ts";
-import { txnToJson, txnFromJson, envelopeOf, rangeToken } from "./txn-io.ts";
+import { createStore, type Store, type ExternalEntry } from "@zettel/editor-core";
+import { docDigest, type TxnFile } from "./doc-dir.ts";
+import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken } from "./txn-io.ts";
 import { buildComment, buildReply, buildResolve, buildReact, readThreads, type Thread } from "./comments.ts";
 
-// The headless collaborative client — the prototype's answer to the fallback ladder.
-// ADR 017 (the mount transaction seam) DID give the editor's mount a real transaction I/O
-// surface (`dispatch`/`onCommit`/`applyExternal`) — see web/main.ts, which now drives it
-// directly and no longer needs a class like this one. But that surface is DOM-bound
-// (`@zettel/view-dom`'s mount, re-exposed by `@zettel/editor`'s `Editor`); `Client` here is
-// the HEADLESS path — no DOM at all — used by `zettel-cli` and the node:test gates, neither
-// of which can mount a contenteditable. So it keeps its own doc + transaction pipeline
-// directly over model values: every local edit is a Transaction this produces (→ a txn file
-// to POST), and every remote txn file is integrated by canonical-order replay (§3
-// convergence). Unifying this with the DOM seam behind one shared headless core (so a
-// future model-only `dispatch`/`onCommit`/`applyExternal` could serve both) is a named
-// follow-up, not done here — out of scope for the mount-transaction-seam slice, which
-// targeted the DOM-bound consumer only.
+// The headless collaborative client — now a WIRE ADAPTER over the shared editor core (ADR 017's
+// scheduled headless-core slice). The doc/commit/history loop this class used to carry beside the
+// DOM mount is gone: it lives once, DOM-free, in `@zettel/editor-core`'s replay `Store`
+// (`createStore`), which both this client and the browser newsprint surface (web/main.ts) can drive.
+// The Store owns the authoritative doc (by canonical-order replay — the §3 convergence property,
+// coincident anchors included), the local-agent History (undo/redo), and the id clock.
+//
+// What stays here is exactly the wire, which the seam trades in `Transaction` objects for and never
+// owned itself (ADR 017: "txn-io (tv:0) stays the client's wire concern"): serialization
+// (`txn-io`), the append-only txn-file list + its name-dedup, and the Lamport `seq` that FILLS each
+// txn's causal `OrderKey` before it goes to the Store. Every local edit is a Store commit whose
+// committed `Transaction` this serializes into a txn file to POST; every remote txn file is decoded
+// and handed to `store.applyExternal` under the `seq` its envelope carries. The Store sorts by that
+// key and replays — so causal ordering is the caller's responsibility, stated at this boundary, not
+// silently absorbed (ADR 017, Pin 4).
 
-// A counting allocator so the client knows the counter RANGE each batch consumed (for the
-// envelope `range` + the butler filename).
-interface Counting extends Allocator {
-  used(): number;
-  next(): number;
-}
-const counting = (agent: AgentId, start: number): Counting => {
-  let next = start;
-  return {
-    agent,
-    alloc: (n) => Array.from({ length: n }, () => ({ agent, counter: next++ } satisfies PositionId)),
-    observe: (id) => { if (id.agent === agent && id.counter >= next) next = id.counter + 1; },
-    used: () => next - start,
-    next: () => next,
-  };
-};
+// The batch's first counter, parsed from a txn file's `<from>-<to>` range token — the third field of
+// the causal `OrderKey` (matches doc-dir.ts's own replay order exactly, which is what keeps the
+// Store's derived doc bit-identical to `loadDoc`'s over any history).
+const fromCounter = (range: string): number => Number(range.split("-")[0]);
+
+// The wire's canonical transaction form: serialize a txn exactly as a POSTed file (opToPlain +
+// canonicalJson) and read it back. The Store applies THIS form for every txn -- local and remote --
+// so an author's in-memory edit and a reader's wire edit replay to byte-identical bytes (the model's
+// `apply` coalesces runs provenance-sensitively; every replica must apply the same normalization,
+// exactly as the pre-Store client did by always re-deriving from its serialized txn files). The
+// envelope's range/seq are irrelevant to `apply`, so a placeholder range is fine here.
+const canonicalizeTxn = (txn: Transaction): Transaction => txnOf(txnFromJson(txnToJson(envelopeOf(txn, "0"))));
 
 export class Client {
-  readonly agent: AgentId;
-  private baseJson: string;
+  readonly agent: string;
+  private store: Store;
   private txns: TxnFile[];
   private seen: Set<string>;
-  private nextCounter: number;
-  private clock: number; // Lamport clock: max seq this client has integrated
-  private history: History; // local undo/redo over this agent's own edit units
-  private _doc: Doc;
+  private clock: number; // Lamport clock: strictly above every seq this client has integrated
 
-  constructor(agent: AgentId, baseJson: string, txns: readonly TxnFile[] = []) {
+  constructor(agent: string, baseJson: string, txns: readonly TxnFile[] = []) {
     this.agent = agent;
-    this.baseJson = baseJson;
+    this.store = createStore(deserialize(baseJson), { agent, canonicalizeTxn });
     this.txns = [...txns];
     this.seen = new Set(this.txns.map((t) => t.name));
-    this._doc = loadDoc(baseJson, this.txns);
-    this.nextCounter = highestCounter(this._doc, agent) + 1;
     this.clock = this.txns.reduce((m, t) => Math.max(m, txnFromJson(t.json).seq), 0);
-    this.history = emptyHistory(agent);
+    // Existing txns (a resumed session / a corpus handed to the CLI) integrate as EXTERNAL: they
+    // replay into the doc but add no local History entry, so `Ctrl+Z` never reaches into edits this
+    // session didn't make — matching the pre-Store behaviour (load = replay-all, history empty).
+    const entries = this.txns.map((t) => this.entryOf(t));
+    if (entries.length > 0) this.store.applyExternal(entries);
   }
 
-  get doc(): Doc { return this._doc; }
-  digest(): string { return docDigest(this._doc); }
-  textContent(): string { return materialize(this._doc); }
-  positionCount(): number { return positionCount(this._doc); }
-  threads(): Thread[] { return readThreads(this._doc); }
+  get doc(): Doc { return this.store.getDoc(); }
+  digest(): string { return docDigest(this.store.getDoc()); }
+  textContent(): string { return materialize(this.store.getDoc()); }
+  positionCount(): number { return positionCount(this.store.getDoc()); }
+  threads(): Thread[] { return readThreads(this.store.getDoc()); }
   files(): readonly TxnFile[] { return this.txns; }
 
-  private recompute(): void { this._doc = loadDoc(this.baseJson, this.txns); }
+  // Decode a txn file into the Store's ExternalEntry: the transaction plus the causal key
+  // (seq, agent, from-counter) the Store sorts its replay by.
+  private entryOf(f: TxnFile): ExternalEntry {
+    const env = txnFromJson(f.json);
+    return { txn: txnOf(env), order: { seq: env.seq, agent: env.agent, counter: fromCounter(env.range) } };
+  }
 
-  // Integrate remote txn files (idempotent on name); returns true if anything new landed.
+  // Integrate remote txn files (idempotent on name); returns true if anything new landed. New
+  // files decode to ExternalEntry[] and drive `store.applyExternal` (which re-derives the doc by
+  // canonical replay); the Lamport clock advances past every seq seen so the next LOCAL edit
+  // outranks them.
   integrate(files: readonly TxnFile[]): boolean {
-    let added = false;
+    const newEntries: ExternalEntry[] = [];
     for (const f of files) {
       if (this.seen.has(f.name)) continue;
       this.seen.add(f.name);
       this.txns.push(f);
-      this.clock = Math.max(this.clock, txnFromJson(f.json).seq); // advance the Lamport clock past what we saw
-      added = true;
+      const env = txnFromJson(f.json);
+      this.clock = Math.max(this.clock, env.seq);
+      newEntries.push({ txn: txnOf(env), order: { seq: env.seq, agent: env.agent, counter: fromCounter(env.range) } });
     }
-    if (added) {
-      this.recompute();
-      this.nextCounter = Math.max(this.nextCounter, highestCounter(this._doc, this.agent) + 1);
-    }
-    return added;
+    return this.store.applyExternal(newEntries);
   }
 
-  // Produce a local transaction, record it, and return the txn file to POST. `time` is the
-  // claimed wall-time (epoch ms) — injected so tests stay deterministic.
-  private commit<T>(build: (doc: Doc, alloc: Counting) => { txn: Transaction; extra: T }, time?: number): { file: TxnFile; extra: T } {
-    const from = this.nextCounter;
-    const alloc = counting(this.agent, from);
-    const base = this._doc; // the doc this txn is applied to — the History entry's base
-    const { txn, extra } = build(base, alloc);
-    const used = alloc.used();
-    if (used === 0) throw new Error("client: transaction consumed no ids (empty batch)");
-    this.history = historyCommit(this.history, txn, base); // record a local edit unit for undo
-    return { file: this.postTxn(txn, from, used, time), extra };
+  // Produce a local transaction through the Store, serialize the committed `Transaction` into a txn
+  // file to POST, and record it on the wire. `time` is the claimed wall-time (epoch ms) — injected
+  // so tests stay deterministic. `seq` is the freshest Lamport tick (strictly above everything
+  // integrated), assigned before the Store commit and only kept if the commit succeeds.
+  private commit<T>(build: (doc: Doc, alloc: Allocator) => { txn: Transaction; extra: T }, time?: number): { file: TxnFile; extra: T } {
+    const seq = this.clock + 1;
+    const { txn, from, used, extra } = this.store.commit(seq, build);
+    this.clock = seq;
+    return { file: this.writeFile(txn, from, used, seq, time), extra };
   }
 
-  // Append a fully-built transaction as a txn file (filename = agent + counter range), broadcast
-  // it (returned for POSTing), and re-derive the doc by replay. Shared by commit()/undo()/redo().
-  private postTxn(txn: Transaction, from: number, used: number, time?: number): TxnFile {
+  // Serialize a committed transaction into a txn file (filename = agent + counter range), record it
+  // on the wire, and return it for POSTing. Shared by commit()/undo()/redo(). Does NOT touch the
+  // doc — the Store already integrated the transaction; this is pure wire bookkeeping.
+  private writeFile(txn: Transaction, from: number, used: number, seq: number, time?: number): TxnFile {
     const to = from + Math.max(used, 1) - 1;
     const range = rangeToken(from, to);
     const name = `${this.agent}.${range}.json`;
-    const seq = ++this.clock; // Lamport seq strictly above everything integrated so far
     const json = txnToJson(envelopeOf(txn, range, { seq, time }));
-    this.nextCounter = to + 1;
     this.seen.add(name);
     this.txns.push({ name, json });
-    this.recompute();
     return { name, json };
   }
 
-  // Collaborative undo is a BROADCAST, not a rewind: invert the top local edit unit against its
-  // stored base, reconcile over live edits, and commit the inverse as a NEW transaction posted
-  // to the wire like any other. Returns the file to POST, or {barrier} when the unit can't be
-  // inverted (e.g. an op kind still barriers — skip gracefully), or null when there's nothing to
-  // undo. Never throws on a barrier.
+  // Collaborative undo is a BROADCAST, not a rewind: the Store inverts the top local edit unit
+  // against its stored base, reconciles over live edits, and hands back the inverse as a fresh
+  // committed transaction, which this posts to the wire like any other. Returns the file to POST,
+  // {barrier} when the unit can't be inverted (an op kind still barriers — skip gracefully), or
+  // null when there's nothing to undo. Never throws on a barrier.
   undo(time?: number): { file: TxnFile } | { barrier: true } | null {
-    const from = this.nextCounter;
-    const alloc = counting(this.agent, from);
-    const before = this._doc;
-    const res = historyUndo(this.history, before, alloc);
-    if (res.doc === before) return topUnitToUndo(this.history.log).length > 0 ? { barrier: true } : null;
-    const inverse = res.history.log[res.history.log.length - 1]!.tx; // the composed, reconciled inverse
-    this.history = res.history;
-    return { file: this.postTxn(inverse, from, alloc.used(), time) };
+    const seq = this.clock + 1;
+    const res = this.store.undo(seq);
+    if (res === null) return null;
+    if ("barrier" in res) return { barrier: true };
+    this.clock = seq;
+    return { file: this.writeFile(res.txn, res.from, res.used, seq, time) };
   }
 
   redo(time?: number): { file: TxnFile } | null {
-    const from = this.nextCounter;
-    const alloc = counting(this.agent, from);
-    const before = this._doc;
-    const res = historyRedo(this.history, before, alloc);
-    if (res.doc === before) return null;
-    const reapplied = res.history.log[res.history.log.length - 1]!.tx;
-    this.history = res.history;
-    return { file: this.postTxn(reapplied, from, alloc.used(), time) };
+    const seq = this.clock + 1;
+    const res = this.store.redo(seq);
+    if (res === null) return null;
+    this.clock = seq;
+    return { file: this.writeFile(res.txn, res.from, res.used, seq, time) };
   }
 
   insertText(offset: number, s: string, time?: number): TxnFile {
