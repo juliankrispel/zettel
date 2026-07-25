@@ -1,4 +1,4 @@
-import { serialize, offsetOf, parsePositionId, positionCount, positionIdAt, type Allocator } from "@zettel/model";
+import { serialize, positionCount, positionIdAt, type Allocator } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { registerGlossIsland } from "@zettel/island-gloss";
 import { renderHomepage } from "../src/render.ts";
@@ -10,6 +10,7 @@ import { RegionEditors } from "./region-editors.ts";
 import { buildGloss, buildRetractGloss, buildEditGlossBody } from "./gloss-command.ts";
 import { buildSlip, type SlipHandlers } from "./rail.ts";
 import { buildPanelBody, type PanelHandlers } from "./panel.ts";
+import { spanOf, contentStartOf, resolveSelectionRange, mountSelectionAffordance } from "./selection-affordance.ts";
 
 // The newsprint surface: the homepage's own projection (render.ts, imported not forked) IS the
 // collaboration view. We render it addressable (data-pos handles per block), transplant it into
@@ -34,6 +35,11 @@ let activeHandle: string | null = null;
 let homepageScript = "";
 let panelHandle: string | null = null; // which annotation's panel is open (UI state, never record)
 let panelWidth = 380;                   // px (UI state)
+// Requirement C: one-shot -- the handle of a gloss JUST created by the selection affordance,
+// so the NEXT renderPanel() (and only that one) opens its body editor already in edit mode
+// with the textarea focused. Cleared unconditionally inside renderPanel once read, so an
+// unrelated later render (a reply, a remote txn, showDeleted) never re-forces edit mode.
+let focusGlossHandle: string | null = null;
 
 $("runhead").querySelector(".who")!.textContent = AGENT + " · ";
 
@@ -143,32 +149,13 @@ const runHomepageScript = (): void => {
 };
 
 // ---- DOM range <-> record offset (via data-pos handles) --------------------
-const spanOf = (node: Node): HTMLElement | null =>
-  (node.nodeType === 3 ? node.parentElement : (node as HTMLElement))?.closest("[data-pos]") ?? null;
-
-// the live offset just after a block's marker (its content start), from the data-pos handle
-const contentStartOf = (span: HTMLElement): number | null => {
-  const off = offsetOf(client!.doc, parsePositionId(span.getAttribute("data-pos")!));
-  return off === null ? null : off + 1;
-};
-
-const pointToRecordOffset = (node: Node, k: number): number | null => {
-  const span = spanOf(node);
-  if (!span) return null;
-  const start = contentStartOf(span);
-  if (start === null) return null;
-  let acc = 0;
-  const wk = document.createTreeWalker(span, NodeFilter.SHOW_TEXT);
-  for (let n = wk.nextNode(); n; n = wk.nextNode()) {
-    if (n === node) return start + acc + k;
-    acc += (n as Text).length;
-  }
-  return start + acc; // caret at block end
-};
-
+// spanOf/contentStartOf/pointToRecordOffset/resolveSelectionRange live in selection-affordance.ts
+// now (doc-parameterized, not closed over `client`) so they're testable headless; only the
+// REVERSE mapping (record offset -> DOM point, used solely for painting highlights/rail) stays
+// here, since it has no test/extraction requirement of its own.
 const recordOffsetToDomPoint = (offset: number): { node: Node; k: number } | null => {
   for (const span of document.querySelectorAll<HTMLElement>("#page [data-pos]")) {
-    const start = contentStartOf(span);
+    const start = contentStartOf(client!.doc, span);
     if (start === null) continue;
     const len = span.textContent!.length;
     if (offset < start || offset > start + len) continue;
@@ -292,7 +279,13 @@ const renderPanel = (): void => {
   }));
   const body = $("panelBody");
   body.innerHTML = "";
-  body.appendChild(buildPanelBody(a, { agent: AGENT, replyTimes }, buildPanelHandlers(a, handle)));
+  // Requirement C: consume the one-shot flag REGARDLESS of whether it matches `handle` — a
+  // stale flag (the created gloss's panel was already closed/replaced by something else before
+  // this render) must not leak into a later, unrelated render.
+  const startEditingBody = focusGlossHandle === handle;
+  focusGlossHandle = null;
+  body.appendChild(buildPanelBody(a, { agent: AGENT, replyTimes, startEditingBody }, buildPanelHandlers(a, handle)));
+  if (startEditingBody) body.querySelector<HTMLTextAreaElement>("textarea.panel-body-edit")?.focus();
 };
 
 const slipHandlers: SlipHandlers = {
@@ -303,56 +296,49 @@ const slipHandlers: SlipHandlers = {
 };
 
 // ---- selection -> comment / gloss -------------------------------------------
-const commentBtn = $("commentBtn") as HTMLButtonElement;
-const glossBtn = $("glossBtn") as HTMLButtonElement;
-document.addEventListener("selectionchange", () => {
-  const sel = getSelection();
-  const r = sel && !sel.isCollapsed && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
-  if (!r || !spanOf(r.startContainer) || !$("page").contains(r.commonAncestorContainer)) {
-    commentBtn.style.display = "none";
-    glossBtn.style.display = "none";
-    return;
-  }
-  const rect = r.getBoundingClientRect();
-  commentBtn.style.display = "block";
-  commentBtn.style.left = `${rect.left + scrollX}px`;
-  commentBtn.style.top = `${rect.bottom + scrollY + 4}px`;
-  glossBtn.style.display = "block";
-  glossBtn.style.left = `${rect.left + scrollX + 92}px`;
-  glossBtn.style.top = `${rect.bottom + scrollY + 4}px`;
+// Requirement A: ONE floating affordance (slip-styled, index.html's `.slip.selection-
+// affordance` rules) replacing the old independent #commentBtn/#glossBtn — shown on mouseup
+// over a real selection, hidden on collapse/Escape/either action (selection-affordance.ts).
+//
+// Requirement B (the actual defect, Finding 1): BOTH actions resolve the same DOM Range
+// through the SAME path — `resolveSelectionRange` (selection-affordance.ts), once, regardless
+// of which the user picked. Gloss creation is RECORD-LEVEL: the gloss island lives in the
+// marginalia region, which no single block's sub-doc contains, so it is built against the FULL
+// doc (buildGloss, gloss-command.ts) and folded in via `commitLocal` — never dispatched into a
+// region editor. `regions.focusedRange()` is NOT consulted here: a reading selection (no
+// focused region editor) resolves exactly the same way a focused one would (both are just DOM
+// text under a `[data-pos]` span), so there is no correctness reason to prefer it, and every
+// reason not to — it was the asymmetric gate that made gloss creation refuse-with-a-flash
+// from a plain reading selection.
+const affordance = mountSelectionAffordance($("page"), (node) => spanOf(node) !== null, {
+  onComment: (r) => {
+    if (!client) return;
+    const res = resolveSelectionRange(client.doc, r);
+    if ("error" in res) { flash(res.error); return; }
+    const { file, handle } = client.comment(res.from, res.to, Date.now());
+    activeHandle = handle;
+    getSelection()?.removeAllRanges();
+    void post(file).then(() => renderPage(false));
+  },
+  onGloss: (r) => {
+    if (!client) return;
+    const res = resolveSelectionRange(client.doc, r);
+    if ("error" in res) { flash(res.error); return; }
+    // Requirement C: created with an EMPTY body (never the old placeholder filler text) —
+    // `buildGloss`'s slip param feeds straight into `glossBody` (gloss-command.ts), which
+    // already omits the text run entirely when `slip` is "". Open its panel immediately, in
+    // edit mode, with the textarea focused (Requirement C) instead of leaving the user to hunt
+    // the rail for where their new gloss went.
+    const { txn, handle } = buildGloss(client.doc, AGENT, freshAlloc(), res.from, res.to, "");
+    void post(client.commitLocal(txn));
+    panelHandle = handle;
+    activeHandle = handle;
+    focusGlossHandle = handle;
+    getSelection()?.removeAllRanges();
+    renderPage(false);
+  },
 });
-commentBtn.onclick = async () => {
-  const sel = getSelection();
-  if (!sel || sel.rangeCount === 0 || !client) return;
-  const r = sel.getRangeAt(0);
-  // clamp to a single block: both ends must resolve within one data-pos span (documented)
-  if (spanOf(r.startContainer) !== spanOf(r.endContainer)) { flash("comments span one block only"); return; }
-  const a = pointToRecordOffset(r.startContainer, r.startOffset);
-  const b = pointToRecordOffset(r.endContainer, r.endOffset);
-  if (a === null || b === null || a === b) { flash("select some text to comment"); return; }
-  const [from, to] = a < b ? [a, b] : [b, a];
-  const { file, handle } = client.comment(from, to, Date.now());
-  activeHandle = handle;
-  commentBtn.style.display = "none";
-  sel.removeAllRanges();
-  await post(file);
-  renderPage(false);
-};
-// Gloss creation is RECORD-LEVEL (Finding 1): the gloss island lives in the marginalia region,
-// which no single block's sub-doc contains, so it is built against the FULL doc (buildGloss,
-// gloss-command.ts) and folded in via `commitLocal` — never dispatched into a region editor.
-// `regions.focusedRange()` maps the focused region's own selection to record offsets.
-glossBtn.onclick = () => {
-  if (!client) return;
-  const r = regions?.focusedRange();
-  if (!r) { flash("select some text to gloss"); return; }
-  const { txn } = buildGloss(client.doc, AGENT, freshAlloc(), r.from, r.to, "(new gloss)");
-  void post(client.commitLocal(txn));
-  commentBtn.style.display = "none";
-  glossBtn.style.display = "none";
-  getSelection()?.removeAllRanges();
-  renderPage(false);
-};
+document.body.appendChild(affordance.el);
 
 // ---- panel drawer: close + drag-resize (UI state only, ported from seam-demo.ts:557-574) --
 // Wired once here, not inside renderPanel(), since the drawer's DOM nodes are static markup

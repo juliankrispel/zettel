@@ -24,6 +24,12 @@ export interface PanelHandlers {
 export interface PanelOpts {
   readonly agent: string;
   readonly replyTimes: ReadonlyMap<string, number>;
+  // Requirement C (create-and-edit in ONE gesture): when true and this panel is for a gloss,
+  // the body editor renders ALREADY in edit mode (a focused textarea, not the default
+  // read-only view + "edit" button) -- the door for a freshly-created gloss. main.ts sets this
+  // for exactly the gloss handle it just created (a one-shot flag, cleared after one render);
+  // panel.ts stays client-free, so it never decides WHEN this applies, only WHAT it renders.
+  readonly startEditingBody?: boolean;
 }
 
 // A reply's claimed time is keyed "<agent>:<counter>" in `replyTimes` (see
@@ -94,7 +100,7 @@ export const buildPanelBody = (a: Annotation, opts: PanelOpts, handlers: PanelHa
   if (a.type === "gloss") {
     body.appendChild(
       a.affordances.editBody
-        ? glossBodyEditor(a.handle, a.bodyText, handlers.onEditBody)
+        ? glossBodyEditor(a.handle, a.bodyText, handlers.onEditBody, opts.startEditingBody ?? false)
         : readOnlyGlossBody(a.bodyText),
     );
     if (a.affordances.retract) body.appendChild(retractRow(handlers.onRetract));
@@ -165,17 +171,25 @@ const readOnlyGlossBody = (bodyText: string): HTMLElement => {
 // Task 2.4 (SPIKE, Path B): a view/edit toggle over the gloss body, no on-page host or
 // panel-mounted @zettel/editor involved (record-native via `buildEditGlossBody` +
 // `commitLocal` — see gloss-command.ts). Default state is the read-only view + an "edit"
-// button; clicking it swaps in a `<textarea>` seeded with `bodyText` + save/cancel buttons.
-// Save fires `onEditBody(handle, newText)` and leaves the swap in place — the caller's next
-// `renderPanel()` (after the commit round-trips) rebuilds the panel from the fresh doc, which
-// naturally resets back to the read-only view.
-const glossBodyEditor = (handle: string, bodyText: string, onEditBody: PanelHandlers["onEditBody"]): HTMLElement => {
+// button; clicking it (or `startEditing`, see below) swaps in a `<textarea>` seeded with
+// `bodyText` + save/cancel buttons. Save fires `onEditBody(handle, newText)` and leaves the
+// swap in place — the caller's next `renderPanel()` (after the commit round-trips) rebuilds
+// the panel from the fresh doc, which naturally resets back to the read-only view.
+//
+// `startEditing` (Requirement C): when true, `enterEdit()` runs immediately instead of waiting
+// for the edit button click — the door for a freshly-created gloss (empty `bodyText`) to open
+// already in edit mode. Focusing the resulting textarea is main.ts's job (a node not yet
+// attached to `document` cannot receive focus), not this function's.
+const glossBodyEditor = (
+  handle: string, bodyText: string, onEditBody: PanelHandlers["onEditBody"], startEditing: boolean,
+): HTMLElement => {
   const wrap = document.createElement("div");
   const view = readOnlyGlossBody(bodyText);
+  const editRow = document.createElement("div");
+  editRow.className = "row";
   const editBtn = document.createElement("button");
   editBtn.textContent = "edit";
-  editBtn.onclick = (e) => {
-    e.stopPropagation();
+  const enterEdit = (): void => {
     const textarea = document.createElement("textarea");
     textarea.className = "panel-body-edit";
     textarea.value = bodyText;
@@ -191,11 +205,11 @@ const glossBodyEditor = (handle: string, bodyText: string, onEditBody: PanelHand
     saveCancelRow.appendChild(cancel);
     wrap.replaceChildren(textarea, saveCancelRow);
   };
-  const editRow = document.createElement("div");
-  editRow.className = "row";
+  editBtn.onclick = (e) => { e.stopPropagation(); enterEdit(); };
   editRow.appendChild(editBtn);
   wrap.appendChild(view);
   wrap.appendChild(editRow);
+  if (startEditing) enterEdit();
   return wrap;
 };
 

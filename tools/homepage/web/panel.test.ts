@@ -147,6 +147,34 @@ test("clicking retract on a gloss panel invokes onRetract", () => {
   assert.equal(retracted, true);
 });
 
+// Requirement C / Test 3 (create-and-edit in ONE gesture): a freshly-created gloss (empty
+// bodyText, `startEditingBody: true`) must render its body editor ALREADY in edit mode -- no
+// read-only view + "edit" button to click through first. main.ts's own job (querying
+// `#panelBody textarea.panel-body-edit` and calling `.focus()` after `renderPanel()` has
+// inserted the node) is mirrored here: `.focus()` only works once the node is attached to
+// `document`, so this test appends `el` before focusing, exactly like main.ts must.
+test("Test 3: startEditingBody opens a freshly-created gloss's body editor already in edit mode, with an empty, focusable textarea", () => {
+  installDom();
+  const freshGloss: Annotation = { ...gloss, bodyText: "" };
+  const el = buildPanelBody(freshGloss, { ...opts, startEditingBody: true }, noopHandlers);
+
+  assert.equal(el.querySelector(".panel-body"), null, "no read-only body view left showing");
+  const textarea = el.querySelector("textarea.panel-body-edit") as HTMLTextAreaElement;
+  assert.ok(textarea, "the body editor opens directly in edit mode -- no 'edit' button needed first");
+  assert.equal(textarea.value, "", "the created gloss's bodyText is empty -- never the old placeholder filler text");
+
+  document.body.appendChild(el); // .focus() only works once the node is in the document
+  textarea.focus();
+  assert.equal(document.activeElement, textarea, "the textarea is focused, ready to type immediately");
+});
+
+test("startEditingBody is false by default -- an ordinary (non-just-created) gloss panel still opens read-only", () => {
+  installDom();
+  const el = buildPanelBody(gloss, opts, noopHandlers);
+  assert.ok(el.querySelector(".panel-body"), "read-only view present");
+  assert.equal(el.querySelector("textarea"), null, "no textarea until 'edit' is clicked");
+});
+
 test("pressing Enter in the reply input with text invokes onReply and clears the field", () => {
   installDom();
   let replied: string | null = null;

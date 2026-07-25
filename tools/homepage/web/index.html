@@ -25,12 +25,23 @@
          moved into #panel below); .preview covers both the gloss bodyText preview and the
          comment's replies-count/first-reply-text preview (rail.ts's repliesPreview). */
       .slip .preview { font-style: italic; color: #8d867a; }
-      #commentBtn, #glossBtn { font: inherit; font-size: 0.72rem; font-family: "Iowan Old Style", Palatino, serif; font-style: italic; color: #555046; background: none; border: 0; border-bottom: 1px solid rgba(141,134,122,0.5); cursor: pointer; padding: 0; }
-      #commentBtn:hover, #glossBtn:hover { border-bottom-color: #1a1712; color: #1a1712; }
       ::highlight(comment) { background: #fdf0c0; }
       ::highlight(comment-active) { background: #f6d55a; }
       ::highlight(gloss) { background: #dbe7f0; }
-      #commentBtn, #glossBtn { position: absolute; z-index: 20; display: none; background: #f4f0e5; border: 1px solid rgba(141,134,122,0.45); padding: .2rem .5rem; }
+      /* Requirement A: the ONE floating selection affordance (Comment | Gloss), replacing the
+         old independent #commentBtn/#glossBtn browser buttons -- `.slip.selection-affordance`
+         reuses the rail slip's own paper/hairline/serif palette so it reads as the slips'
+         family, not browser chrome; it costs nothing to ignore (no bevels, no default button
+         backgrounds/borders). `.selection-affordance` narrows `.slip`'s block width down to a
+         compact pill and lifts it above the rail (`z-index`). */
+      .slip.selection-affordance { position: absolute; z-index: 20; width: auto; display: flex; gap: .7rem; padding: .3rem .5rem; }
+      .slip.selection-affordance[hidden] { display: none; }
+      .text-action {
+        font: inherit; font-size: 0.68rem; font-family: "Iowan Old Style", Palatino, serif;
+        font-variant: small-caps; letter-spacing: .04em; color: #555046;
+        background: none; border: 0; border-bottom: 1px solid rgba(141,134,122,0.5); cursor: pointer; padding: 0;
+      }
+      .text-action:hover { border-bottom-color: #1a1712; color: #1a1712; }
       /* the panel drawer (Task 2.3): the FULL actionable surface for a comment/gloss -- the
          rail slip above is just its compact opener. Ported from seam-demo.html:50-68, adapted
          to the homepage's parchment palette (paper #f4f0e5, hairline rgba(141,134,122,.45),
@@ -86,8 +97,6 @@
     <div id="runhead"><span class="who"></span><a id="tDeleted">show deleted</a><a id="tUndo">undo</a><a id="tRedo">redo</a></div>
     <div id="page"></div>
     <div id="rail"></div>
-    <button id="commentBtn">comment</button>
-    <button id="glossBtn">gloss</button>
     <div id="panel" hidden>
       <div id="panelResize" title="Drag to resize"></div>
       <button id="panelClose" title="Close">×</button>

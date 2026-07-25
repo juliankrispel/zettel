@@ -126,9 +126,18 @@ export class RegionEditors {
     return true;
   }
 
-  // The focused region's selection, mapped to record offsets -- what `buildGloss` (record-
-  // level, gloss-command.ts) needs for its `[from, to)`. `null` if no mounted region has both
-  // DOM focus and a real (non-collapsed) resolvable selection.
+  // The focused region's selection, mapped to record offsets via the region's OWN sub-doc
+  // (`regionRange`), as opposed to `selection-affordance.ts`'s `pointToRecordOffset`, which
+  // maps any DOM point straight off `[data-pos]` handles against the full doc. `null` if no
+  // mounted region has both DOM focus and a real (non-collapsed) resolvable selection.
+  //
+  // NOT used by gloss creation (Finding 1, RE-OPENED): main.ts's old glossBtn.onclick required
+  // this to return non-null, so a selection made while reading (no focused region editor)
+  // refused with a flash even though the SAME text is addressable via `pointToRecordOffset`
+  // regardless of focus. main.ts now resolves every selection (comment or gloss, focused
+  // region or plain reading) through that one shared path instead, so this method currently has
+  // no caller — kept as region-editors.ts's own public surface (e.g. for a future region-scoped
+  // feature that specifically needs the region's sub-doc range), not wired into gloss creation.
   focusedRange(): { markerId: PositionId; from: number; to: number } | null {
     for (const entry of this.entries.values()) {
       const sel = entry.editor.selectionOffsets();
