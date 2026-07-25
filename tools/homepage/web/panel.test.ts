@@ -16,7 +16,7 @@ const installDom = (): void => {
   (globalThis as any).document = dom.window.document;
 };
 
-const noopHandlers: PanelHandlers = { onReply: () => {}, onResolve: () => {}, onRetract: () => {}, onReact: () => {} };
+const noopHandlers: PanelHandlers = { onReply: () => {}, onResolve: () => {}, onRetract: () => {}, onReact: () => {}, onEditBody: () => {} };
 const opts: PanelOpts = { agent: "julian", replyTimes: new Map() };
 
 const comment: Annotation = {
@@ -103,6 +103,39 @@ test("the gloss panel renders the gloss body read-only", () => {
   installDom();
   const el = buildPanelBody(gloss, opts, noopHandlers);
   assert.equal(el.querySelector(".panel-body")?.textContent, "a note about world");
+});
+
+// Task 2.4 (SPIKE, Path B): editing the gloss body + saving fires onEditBody(handle, newText)
+// -- proving the panel's editable surface wires through to the path-scoped builder without
+// panel.ts importing client/commitLocal itself.
+test("editing + saving a gloss body invokes onEditBody with (handle, newText)", () => {
+  installDom();
+  let edited: { handle: string; newText: string } | null = null;
+  const el = buildPanelBody(gloss, opts, { ...noopHandlers, onEditBody: (handle, newText) => { edited = { handle, newText }; } });
+  const editBtn = [...el.querySelectorAll("button")].find((b) => b.textContent === "edit")!;
+  assert.ok(editBtn, "gloss panel has an edit button (affordances(\"gloss\").editBody === true)");
+  editBtn.dispatchEvent(new (dom!.window as any).MouseEvent("click"));
+
+  const textarea = el.querySelector("textarea") as HTMLTextAreaElement;
+  assert.ok(textarea, "clicking edit swaps in a textarea");
+  assert.equal(textarea.value, gloss.bodyText, "textarea is seeded with the current body text");
+  textarea.value = "an updated note";
+  const saveBtn = [...el.querySelectorAll("button")].find((b) => b.textContent === "save")!;
+  saveBtn.dispatchEvent(new (dom!.window as any).MouseEvent("click"));
+
+  assert.deepEqual(edited, { handle: gloss.handle, newText: "an updated note" });
+});
+
+// The affordance gate (binding, task-2.4-facts.md): a COMMENT panel must NEVER get a body
+// editor, even though buildPanelBody always receives a fully-populated PanelHandlers
+// (including onEditBody) -- absence of the "edit" button/textarea is structural, not just
+// unwired, since the comment branch never calls glossBodyEditor at all.
+test("a comment panel has NO body editor (no edit button, no textarea)", () => {
+  installDom();
+  const el = buildPanelBody(comment, opts, noopHandlers);
+  assert.equal([...el.querySelectorAll("button")].some((b) => b.textContent === "edit"), false, "no edit button on a comment panel");
+  assert.equal(el.querySelector("textarea"), null, "no textarea on a comment panel");
+  assert.equal(el.querySelector(".panel-body"), null, "no gloss-style body div on a comment panel either");
 });
 
 test("clicking retract on a gloss panel invokes onRetract", () => {

@@ -1,4 +1,4 @@
-import { materialize, resolveAnchor, serializePositionId, arrayStore, type Doc, type MarkOp, type AgentId } from "@zettel/model";
+import { materialize, resolveAnchor, serializePositionId, type Doc, type MarkOp, type AgentId } from "@zettel/model";
 import type { GlossProps } from "@zettel/island-gloss";
 import { readThreads, type Thread } from "./comments.js";
 
@@ -35,12 +35,23 @@ export interface Gloss {
   readonly variant: "gloss" | "xrefgloss";
   readonly anchor: { readonly from: number; readonly to: number } | null; // resolved doc offsets
   readonly anchorText: string; // the glossed prose (best-effort; "" if since deleted)
-  readonly bodyText: string; // the gloss island's `body` slot, materialized
+  readonly bodyText: string; // the gloss island's `body` slot's live text runs, concatenated
   readonly deleted: boolean;
   readonly deletedBy?: AgentId | undefined; // exactOptionalPropertyTypes: allow explicit `undefined` writes below
 }
 
-const emptyDoc = (): Doc => ({ store: arrayStore([]), markOps: [] });
+// A gloss body slot's shape is [marker(block), ...text] (gloss-command.ts's `glossBody`) --
+// concatenate ONLY the live text runs, skipping the leading block marker. Do NOT use
+// `materialize` here: it renders a marker run as a literal " " character, which would leak a
+// spurious leading space into every real gloss's bodyText (record.ts's own `slipByHandle`
+// and gloss-migration.test.ts's own body-text assertion both already do this same text-only
+// concatenation, never `materialize`, for exactly this reason).
+const glossBodyText = (body: Doc | undefined): string => {
+  if (!body) return "";
+  let out = "";
+  for (const r of body.store.runs()) if (r.kind === "text" && !r.deleted) out += r.text;
+  return out;
+};
 
 // Every gloss island in the doc, joined to its `gloss`/`xrefgloss` anchor mark by handle —
 // mirrors readThreads (comments.ts) exactly, minus the conversational fields a gloss doesn't
@@ -70,7 +81,7 @@ export const readGlosses = (doc: Doc, opts?: { showDeleted?: boolean }): Gloss[]
       variant: props.variant,
       anchor,
       anchorText,
-      bodyText: materialize(r.slots["body"] ?? emptyDoc()),
+      bodyText: glossBodyText(r.slots["body"]),
       deleted: r.deleted === true,
       deletedBy: r.deleted ? r.livenessId?.agent : undefined,
     });

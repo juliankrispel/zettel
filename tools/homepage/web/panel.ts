@@ -14,6 +14,11 @@ export interface PanelHandlers {
   readonly onResolve: () => void;
   readonly onRetract: () => void;
   readonly onReact: (target: string, emoji: string, value: boolean) => void;
+  // Task 2.4 (SPIKE, Path B): commit a gloss body edit. `handle` is the annotation's own
+  // handle (a gloss island id); main.ts wires this to `buildEditGlossBody` -> `commitLocal`.
+  // Never called for a comment panel (see buildPanelBody's gloss branch, gated on
+  // `a.affordances.editBody`) -- panel.ts stays client-free, main.ts supplies the callback.
+  readonly onEditBody: (handle: string, newText: string) => void;
 }
 
 export interface PanelOpts {
@@ -74,8 +79,10 @@ const reactionRow = (
 // thread handle) · replies (author · time · blockToHtml(block) per block, plus a per-reply
 // reaction row, target = reply handle; deleted replies show "retracted by <agent>" struck-
 // through) · a reply input · a row with resolve + retract buttons.
-// GLOSS: excerpt · the gloss body READ-ONLY (div.panel-body) · a retract button. NO reply
-// input, NO reaction row — affordances("gloss").reply === false && .react === false.
+// GLOSS: excerpt · the gloss body (div.panel-body, read-only by default) · an "edit" button
+// (Task 2.4, gated on affordances("gloss").editBody) that swaps the body to a textarea +
+// save/cancel, committing via `handlers.onEditBody` · a retract button. NO reply input, NO
+// reaction row — affordances("gloss").reply === false && .react === false.
 export const buildPanelBody = (a: Annotation, opts: PanelOpts, handlers: PanelHandlers): HTMLElement => {
   const body = document.createElement("div");
 
@@ -85,10 +92,11 @@ export const buildPanelBody = (a: Annotation, opts: PanelOpts, handlers: PanelHa
   body.appendChild(excerpt);
 
   if (a.type === "gloss") {
-    const glossBody = document.createElement("div");
-    glossBody.className = "panel-body";
-    glossBody.textContent = a.bodyText;
-    body.appendChild(glossBody);
+    body.appendChild(
+      a.affordances.editBody
+        ? glossBodyEditor(a.handle, a.bodyText, handlers.onEditBody)
+        : readOnlyGlossBody(a.bodyText),
+    );
     if (a.affordances.retract) body.appendChild(retractRow(handlers.onRetract));
     return body;
   }
@@ -145,6 +153,50 @@ export const buildPanelBody = (a: Annotation, opts: PanelOpts, handlers: PanelHa
     body.appendChild(row);
   }
   return body;
+};
+
+const readOnlyGlossBody = (bodyText: string): HTMLElement => {
+  const glossBody = document.createElement("div");
+  glossBody.className = "panel-body";
+  glossBody.textContent = bodyText;
+  return glossBody;
+};
+
+// Task 2.4 (SPIKE, Path B): a view/edit toggle over the gloss body, no on-page host or
+// panel-mounted @zettel/editor involved (record-native via `buildEditGlossBody` +
+// `commitLocal` — see gloss-command.ts). Default state is the read-only view + an "edit"
+// button; clicking it swaps in a `<textarea>` seeded with `bodyText` + save/cancel buttons.
+// Save fires `onEditBody(handle, newText)` and leaves the swap in place — the caller's next
+// `renderPanel()` (after the commit round-trips) rebuilds the panel from the fresh doc, which
+// naturally resets back to the read-only view.
+const glossBodyEditor = (handle: string, bodyText: string, onEditBody: PanelHandlers["onEditBody"]): HTMLElement => {
+  const wrap = document.createElement("div");
+  const view = readOnlyGlossBody(bodyText);
+  const editBtn = document.createElement("button");
+  editBtn.textContent = "edit";
+  editBtn.onclick = (e) => {
+    e.stopPropagation();
+    const textarea = document.createElement("textarea");
+    textarea.className = "panel-body-edit";
+    textarea.value = bodyText;
+    const save = document.createElement("button");
+    save.textContent = "save";
+    save.onclick = (e2) => { e2.stopPropagation(); onEditBody(handle, textarea.value); };
+    const cancel = document.createElement("button");
+    cancel.textContent = "cancel";
+    cancel.onclick = (e2) => { e2.stopPropagation(); wrap.replaceChildren(view, editRow); };
+    const saveCancelRow = document.createElement("div");
+    saveCancelRow.className = "row";
+    saveCancelRow.appendChild(save);
+    saveCancelRow.appendChild(cancel);
+    wrap.replaceChildren(textarea, saveCancelRow);
+  };
+  const editRow = document.createElement("div");
+  editRow.className = "row";
+  editRow.appendChild(editBtn);
+  wrap.appendChild(view);
+  wrap.appendChild(editRow);
+  return wrap;
 };
 
 const retractRow = (onRetract: () => void): HTMLElement => {

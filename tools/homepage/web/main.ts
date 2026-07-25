@@ -7,7 +7,7 @@ import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
 import { txnFromJson, txnOf, rangeStart } from "../../collab-proto/src/txn-io.ts";
 import { layoutRail, readMarginalia, readGlosses, timesFromEnvelopes, type Card, type Annotation } from "@zettel/marginalia";
 import { RegionEditors } from "./region-editors.ts";
-import { buildGloss, buildRetractGloss } from "./gloss-command.ts";
+import { buildGloss, buildRetractGloss, buildEditGlossBody } from "./gloss-command.ts";
 import { buildSlip, type SlipHandlers } from "./rail.ts";
 import { buildPanelBody, type PanelHandlers } from "./panel.ts";
 
@@ -262,6 +262,11 @@ const buildPanelHandlers = (a: Annotation, handle: string): PanelHandlers => ({
     })();
   },
   onReact: (target, emoji, value) => { void (async () => { await post(client!.react(handle, target, emoji, value, Date.now())); renderPage(false); })(); },
+  // Task 2.4 (SPIKE, Path B): gloss-body editing is record-level, same as buildGloss/
+  // buildRetractGloss above -- built against the FULL doc via a fresh high-water allocator and
+  // folded in through `commitLocal` (never a region editor: the gloss island's body slot has
+  // no on-page host to dispatch through -- see gloss-command.ts's buildEditGlossBody doc comment).
+  onEditBody: (h, newText) => { void (async () => { await post(client!.commitLocal(buildEditGlossBody(client!.doc, AGENT, freshAlloc(), h, newText))); renderPage(false); })(); },
 });
 
 const renderPanel = (): void => {

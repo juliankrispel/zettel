@@ -1,6 +1,6 @@
 import {
   arrayStore, marker, text, spliceAt, addMark, positionCount, serializePositionId, parsePositionId, offsetOf, tx,
-  type Doc, type Allocator, type Transaction, type MarkChange, type MarkOp,
+  type Doc, type Allocator, type Transaction, type MarkChange, type MarkOp, type PositionId,
 } from "@zettel/model";
 import { glossIsland } from "@zettel/island-gloss";
 
@@ -68,4 +68,37 @@ export const buildRetractGloss = (full: Doc, agent: string, alloc: Allocator, ha
     markOp: { id: alloc.alloc(1)[0]!, type: add.type, action: "remove", start: add.start, end: add.end },
   };
   return tx({ origin: "retract-gloss", agent }, tombstone, markRemove);
+};
+
+// The gloss island's `body` slot, resolved by island id (mirrors comments.ts's private
+// `bodyDocOf`, keyed on a thread id there / a gloss island id here). Throws rather than
+// silently editing nothing — a stale/foreign handle is a caller bug, not a no-op.
+const bodyDocOf = (full: Doc, islandId: PositionId): Doc => {
+  for (const r of full.store.runs()) {
+    if (r.kind === "island" && r.id.agent === islandId.agent && r.id.counter === islandId.counter) {
+      const body = r.slots["body"];
+      if (!body) throw new Error(`edit-gloss-body: island has no body slot: ${serializePositionId(islandId)}`);
+      return body;
+    }
+  }
+  throw new Error(`edit-gloss-body: island not found: ${serializePositionId(islandId)}`);
+};
+
+// Path B (Task 2.4 spike): replace a gloss's body text wholesale via a path-scoped splice on
+// the island's `body` slot — the SLOT-PATH mirror of comments.ts's buildReplyRich/
+// buildRetractReply, but simpler (a gloss body is a single block, no per-reply boundaries).
+// `glossBody`'s shape is [marker(paragraph), ...text?] (see above) — offset 0 is the block
+// marker (not editable), so the replaceable span is [1, positionCount(body)) i.e. every LIVE
+// position after the marker. One splice: delete the old span (if any), insert `newText` (if
+// non-empty) — both independent of each other's length, so this also handles "" <-> non-"".
+export const buildEditGlossBody = (
+  full: Doc, agent: string, alloc: Allocator, handle: string, newText: string,
+): Transaction => {
+  const islandId = parsePositionId(handle);
+  const body = bodyDocOf(full, islandId);
+  const path = [{ islandId, slotId: "body" }];
+  const oldLen = positionCount(body) - 1; // live text length after the block marker
+  const content = newText.length > 0 ? [text(alloc.alloc(newText.length)[0]!, newText)] : [];
+  const splice = spliceAt(body, 1, oldLen, content, undefined, path, alloc.alloc(1)[0]!);
+  return tx({ origin: "gloss-edit", agent }, splice);
 };

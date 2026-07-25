@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { arrayStore, marker, text, apply, createAllocator, type Doc } from "@zettel/model";
+import { arrayStore, marker, text, apply, createAllocator, parsePositionId, type Doc } from "@zettel/model";
 import { registerGlossIsland } from "@zettel/island-gloss";
 import { readGlosses } from "@zettel/marginalia";
-import { buildGloss, buildRetractGloss } from "./gloss-command.ts";
+import { buildGloss, buildRetractGloss, buildEditGlossBody } from "./gloss-command.ts";
 registerGlossIsland();
 const doc: Doc = { store: arrayStore([marker({agent:"r",counter:0},"para"), text({agent:"r",counter:1},"the quick fox")]), markOps: [] };
 
@@ -84,4 +84,38 @@ test("buildRetractGloss tombstones the island, drops it from readGlosses, and re
   assert.ok(removeOp, "a remove op for the gloss anchor mark was appended");
   assert.deepEqual(removeOp!.start, addOp!.start, "remove op reuses the add op's exact start anchor");
   assert.deepEqual(removeOp!.end, addOp!.end, "remove op reuses the add op's exact end anchor");
+});
+
+test("buildEditGlossBody round-trips: build a gloss with slip \"old\", edit to \"new\", bodyText reflects the edit", () => {
+  const alloc = createAllocator("cc/gloss");
+  const agent = "cc/gloss";
+  const { txn, handle } = buildGloss(doc, agent, alloc, 5, 10, "old");
+  const afterAdd = apply(doc, txn);
+  assert.equal(readGlosses(afterAdd).find((g) => g.handle === handle)?.bodyText, "old");
+
+  const editTxn = buildEditGlossBody(afterAdd, agent, alloc, handle, "new");
+  // The splice op must be path-scoped to the island's body slot (Task 2.4's binding
+  // requirement) -- never a bare, unpathed op against the full doc.
+  const splice = editTxn.ops.find((o) => o.op === "splice");
+  assert.ok(splice, "an edit txn splice op is present");
+  assert.equal(splice!.path?.length, 1, "one path step (the island's body slot)");
+  assert.equal(splice!.path?.[0]?.slotId, "body", "path step targets the body slot");
+  assert.deepEqual(splice!.path?.[0]?.islandId, parsePositionId(handle), "path step names the gloss island");
+
+  const afterEdit = apply(afterAdd, editTxn);
+  assert.equal(readGlosses(afterEdit).find((g) => g.handle === handle)?.bodyText, "new", "bodyText reflects the edit");
+});
+
+test("buildEditGlossBody handles empty <-> non-empty bodies", () => {
+  const alloc = createAllocator("cc/gloss");
+  const agent = "cc/gloss";
+  const { txn, handle } = buildGloss(doc, agent, alloc, 5, 10, ""); // empty slip: no text run at all
+  const afterAdd = apply(doc, txn);
+  assert.equal(readGlosses(afterAdd).find((g) => g.handle === handle)?.bodyText, "");
+
+  const afterEdit = apply(afterAdd, buildEditGlossBody(afterAdd, agent, alloc, handle, "filled in"));
+  assert.equal(readGlosses(afterEdit).find((g) => g.handle === handle)?.bodyText, "filled in");
+
+  const afterClear = apply(afterEdit, buildEditGlossBody(afterEdit, agent, alloc, handle, ""));
+  assert.equal(readGlosses(afterClear).find((g) => g.handle === handle)?.bodyText, "", "editing back to empty clears the body text");
 });
