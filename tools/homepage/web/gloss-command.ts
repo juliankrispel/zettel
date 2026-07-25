@@ -12,7 +12,10 @@ const GLOSS_MARK = "gloss";
 const GLOSS_BLOCK = "paragraph";
 
 const glossBody = (alloc: Allocator, slip: string): Doc => ({
-  store: arrayStore([marker(alloc.alloc(1)[0]!, GLOSS_BLOCK), text(alloc.alloc(1)[0]!, slip)]),
+  store: arrayStore([
+    marker(alloc.alloc(1)[0]!, GLOSS_BLOCK),
+    ...(slip.length > 0 ? [text(alloc.alloc(slip.length)[0]!, slip)] : []),
+  ]),
   markOps: [],
 });
 
