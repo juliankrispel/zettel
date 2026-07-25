@@ -228,3 +228,10 @@ format; track changes was already the tombstones. The features nobody planned fo
 than the ones competitors planned for — that is the tell that the two old decisions (every
 position has a permanent name; every tree is a disposable reading) are load-bearing. The DX
 layer's job is to hold those two decisions up to the light, not to wrap them.*
+
+---
+
+*Addendum (2026-07-23, advisor): islands declare how they speak — a `describe(island)` ears-facet
+joins the facet family when the accessibility reading ships: descriptions computed from model
+semantics (axes, merges, liveness, thread state), never scraped from markup. The a11y experience
+is a first-class reading, delivered as semantic DOM + ARIA.*
