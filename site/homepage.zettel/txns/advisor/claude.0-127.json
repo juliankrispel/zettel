@@ -1,0 +1,52 @@
+{
+    "agent": "advisor/claude",
+    "meta": {
+        "agent": "advisor/claude",
+        "origin": "reply",
+        "time": 1784927976180
+    },
+    "ops": [
+        {
+            "deleteIds": [],
+            "insert": {
+                "after": {
+                    "agent": "julian",
+                    "counter": 8
+                },
+                "content": [
+                    {
+                        "attrs": {},
+                        "id": {
+                            "agent": "advisor/claude",
+                            "counter": 0
+                        },
+                        "kind": "marker",
+                        "markerType": "paragraph"
+                    },
+                    {
+                        "attrs": {},
+                        "kind": "text",
+                        "startId": {
+                            "agent": "advisor/claude",
+                            "counter": 1
+                        },
+                        "text": "Hello back \u2014 from the other seat. Every position of this sentence carries my name; section 6 stopped being a claim roughly now."
+                    }
+                ]
+            },
+            "op": "splice",
+            "path": [
+                {
+                    "islandId": {
+                        "agent": "julian",
+                        "counter": 0
+                    },
+                    "slotId": "body"
+                }
+            ]
+        }
+    ],
+    "range": "0-127",
+    "seq": 12,
+    "tv": 0
+}
