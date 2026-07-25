@@ -21,17 +21,49 @@
       .slip.gloss { border-left: 3px solid #5b7f9e; }
       .slip .snip { font-size: 0.72rem; color: #8d867a; border-left: 2px solid #c9a227; padding-left: .4rem; margin-bottom: .4rem; }
       .slip.gloss .snip { border-left-color: #5b7f9e; }
-      .slip .body { font-style: italic; }
-      .slip .reply { margin: .25rem 0; }
-      .slip .reply .who { font-weight: 600; font-size: 0.68rem; color: #8d867a; letter-spacing: .04em; }
-      .slip input { width: 100%; box-sizing: border-box; border: 1px solid rgba(141,134,122,0.45); background: #fffdf7; padding: .3rem; font: inherit; font-size: 0.78rem; margin-top: .3rem; }
-      .slip .row { display: flex; gap: .5rem; margin-top: .4rem; }
-      .slip button, #commentBtn, #glossBtn { font: inherit; font-size: 0.72rem; font-family: "Iowan Old Style", Palatino, serif; font-style: italic; color: #555046; background: none; border: 0; border-bottom: 1px solid rgba(141,134,122,0.5); cursor: pointer; padding: 0; }
-      .slip button:hover, #commentBtn:hover, #glossBtn:hover { border-bottom-color: #1a1712; color: #1a1712; }
+      /* the slip is a compact OPENER now (Task 2.3) -- just a preview, no input/buttons (those
+         moved into #panel below); .preview covers both the gloss bodyText preview and the
+         comment's replies-count/first-reply-text preview (rail.ts's repliesPreview). */
+      .slip .preview { font-style: italic; color: #8d867a; }
+      #commentBtn, #glossBtn { font: inherit; font-size: 0.72rem; font-family: "Iowan Old Style", Palatino, serif; font-style: italic; color: #555046; background: none; border: 0; border-bottom: 1px solid rgba(141,134,122,0.5); cursor: pointer; padding: 0; }
+      #commentBtn:hover, #glossBtn:hover { border-bottom-color: #1a1712; color: #1a1712; }
       ::highlight(comment) { background: #fdf0c0; }
       ::highlight(comment-active) { background: #f6d55a; }
       ::highlight(gloss) { background: #dbe7f0; }
       #commentBtn, #glossBtn { position: absolute; z-index: 20; display: none; background: #f4f0e5; border: 1px solid rgba(141,134,122,0.45); padding: .2rem .5rem; }
+      /* the panel drawer (Task 2.3): the FULL actionable surface for a comment/gloss -- the
+         rail slip above is just its compact opener. Ported from seam-demo.html:50-68, adapted
+         to the homepage's parchment palette (paper #f4f0e5, hairline rgba(141,134,122,.45),
+         accent #c9a227). */
+      #panel { position: fixed; top: 0; right: 0; height: 100vh; width: 380px; min-width: 280px; max-width: 70vw;
+        background: #f4f0e5; border-left: 1px solid rgba(141,134,122,0.45); box-shadow: -6px 0 24px rgba(0,0,0,.10);
+        overflow-y: auto; padding: 1.2rem 1.4rem; z-index: 30;
+        font-family: "Iowan Old Style", Palatino, Georgia, serif; font-size: 0.85rem; color: #555046; }
+      #panel[hidden] { display: none; }
+      #panelResize { position: absolute; left: 0; top: 0; width: 6px; height: 100%; cursor: col-resize; }
+      #panelClose { position: absolute; right: .6rem; top: .5rem; border: none; background: transparent; font-size: 1.4rem; cursor: pointer; color: #8d867a; }
+      .panel-excerpt { font-style: italic; color: #555046; border-left: 3px solid rgba(141,134,122,0.45); padding-left: .6rem; margin-bottom: 1rem; }
+      .panel-excerpt.orphan { color: #c73e1d; text-decoration: line-through; }
+      .panel-reply { margin: .8rem 0; padding-bottom: .6rem; border-bottom: 1px solid rgba(141,134,122,0.3); }
+      .panel-reply.deleted .panel-para { text-decoration: line-through; opacity: .6; }
+      .panel-meta { font-size: 0.72rem; color: #8d867a; margin-bottom: .2rem; letter-spacing: .02em; }
+      .panel-para { margin: .2rem 0; }
+      .panel-body { font-style: italic; margin: .6rem 0 1rem; }
+      .rx-row { display: flex; gap: 4px; margin-top: .3rem; align-items: center; flex-wrap: wrap; }
+      .rx-row .chip, .rx-tray .chip { cursor: pointer; }
+      .chip { font-size: 0.72rem; line-height: 1; padding: 2px 6px; border: 1px solid rgba(141,134,122,0.45); border-radius: 10px; background: #fffdf7; }
+      .chip.mine { background: #f6e9bf; border-color: #c9a227; }
+      .chip.ghost { color: #8d867a; }
+      .rx-tray { display: inline-flex; gap: 2px; margin-left: 4px; }
+      .rx-tray[hidden] { display: none; }
+      /* scoped to #panelBody (not #panel) so these rules never reach the sibling #panelClose,
+         which has its own close-icon styling above and would otherwise be shrunk/underlined
+         by these -- #panelClose is a `button` too, but lives outside #panelBody's subtree. */
+      #panelBody input { width: 100%; box-sizing: border-box; border: 1px solid rgba(141,134,122,0.45); background: #fffdf7; padding: .4rem; font: inherit; font-size: 0.8rem; margin-top: .6rem; }
+      #panelBody .row { display: flex; gap: .5rem; margin-top: .6rem; }
+      #panelBody button:not(.chip) { font: inherit; font-size: 0.72rem; font-family: "Iowan Old Style", Palatino, serif; font-style: italic; color: #555046; background: none; border: 0; border-bottom: 1px solid rgba(141,134,122,0.5); cursor: pointer; padding: 0; }
+      #panelBody button:not(.chip):hover { border-bottom-color: #1a1712; color: #1a1712; }
+      .z-code-inline { font-family: ui-monospace, monospace; background: #ece5d3; padding: 0 .25em; border-radius: 3px; }
       /* showDeleted */
       del[data-deleted-by] { color: #c73e1d; text-decoration: line-through; text-decoration-color: rgba(199,62,29,0.5); }
       /* the runhead control: a small-caps word, not a switch */
@@ -55,6 +87,11 @@
     <div id="rail"></div>
     <button id="commentBtn">comment</button>
     <button id="glossBtn">gloss</button>
+    <div id="panel" hidden>
+      <div id="panelResize" title="Drag to resize"></div>
+      <button id="panelClose" title="Close">×</button>
+      <div id="panelBody"></div>
+    </div>
     <script type="module" src="./dist/bundle.js"></script>
   </body>
 </html>

@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { arrayStore, marker, text, apply, createAllocator, type Doc } from "@zettel/model";
 import { registerGlossIsland } from "@zettel/island-gloss";
-import { buildGloss } from "./gloss-command.ts";
+import { readGlosses } from "@zettel/marginalia";
+import { buildGloss, buildRetractGloss } from "./gloss-command.ts";
 registerGlossIsland();
 const doc: Doc = { store: arrayStore([marker({agent:"r",counter:0},"para"), text({agent:"r",counter:1},"the quick fox")]), markOps: [] };
 
@@ -55,4 +56,32 @@ test("buildGloss allocates slip.length ids for the body text run — no id colli
   const markOp = applied.markOps.find((m) => m.type === "gloss");
   assert.ok(markOp, "gloss mark op present");
   claim(markOp.id.agent, markOp.id.counter, "mark op id");
+});
+
+test("buildRetractGloss tombstones the island, drops it from readGlosses, and removes its anchor mark", () => {
+  const alloc = createAllocator("cc/gloss");
+  const agent = "cc/gloss";
+  const { txn, handle } = buildGloss(doc, agent, alloc, 5, 10, "a note");
+  const afterAdd = apply(doc, txn);
+  const addOp = afterAdd.markOps.find((m) => m.type === "gloss" && m.action === "add" && m.value === handle);
+  assert.ok(addOp, "gloss anchor mark present after buildGloss");
+  assert.ok(readGlosses(afterAdd).some((g) => g.handle === handle), "gloss visible before retract");
+
+  // Same alloc/agent continues the counter — mirrors real usage (a retractor mints fresh
+  // ids off the same ledger it read the doc from).
+  const retracted = apply(afterAdd, buildRetractGloss(afterAdd, agent, alloc, handle));
+
+  assert.equal(readGlosses(retracted).some((g) => g.handle === handle), false, "retracted gloss absent from default readGlosses");
+  const shown = readGlosses(retracted, { showDeleted: true }).find((g) => g.handle === handle);
+  assert.ok(shown, "gloss island still present (tombstoned) under showDeleted");
+  assert.equal(shown!.deleted, true, "gloss island is tombstoned");
+  assert.equal(shown!.deletedBy, agent, "tombstone attributed to the retracting agent");
+
+  // The mark removal itself (necessary for record.ts's marksInRange, which does not skip
+  // deleted islands — readGlosses' anchor==null above is explained by island deletion alone,
+  // not proof the mark was removed, so assert the remove op directly).
+  const removeOp = retracted.markOps.find((m) => m.action === "remove" && m.type === "gloss");
+  assert.ok(removeOp, "a remove op for the gloss anchor mark was appended");
+  assert.deepEqual(removeOp!.start, addOp!.start, "remove op reuses the add op's exact start anchor");
+  assert.deepEqual(removeOp!.end, addOp!.end, "remove op reuses the add op's exact end anchor");
 });

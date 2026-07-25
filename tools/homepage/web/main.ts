@@ -5,10 +5,11 @@ import { renderHomepage } from "../src/render.ts";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
 import { txnFromJson, txnOf, rangeStart } from "../../collab-proto/src/txn-io.ts";
-import { layoutRail, readMarginalia, readGlosses, type Card } from "@zettel/marginalia";
+import { layoutRail, readMarginalia, readGlosses, timesFromEnvelopes, type Card, type Annotation } from "@zettel/marginalia";
 import { RegionEditors } from "./region-editors.ts";
-import { buildGloss } from "./gloss-command.ts";
+import { buildGloss, buildRetractGloss } from "./gloss-command.ts";
 import { buildSlip, type SlipHandlers } from "./rail.ts";
+import { buildPanelBody, type PanelHandlers } from "./panel.ts";
 
 // The newsprint surface: the homepage's own projection (render.ts, imported not forked) IS the
 // collaboration view. We render it addressable (data-pos handles per block), transplant it into
@@ -31,6 +32,8 @@ let chrome = "";
 let showDeleted = false;
 let activeHandle: string | null = null;
 let homepageScript = "";
+let panelHandle: string | null = null; // which annotation's panel is open (UI state, never record)
+let panelWidth = 380;                   // px (UI state)
 
 $("runhead").querySelector(".who")!.textContent = AGENT + " · ";
 
@@ -125,6 +128,7 @@ const renderPage = (first: boolean): void => {
   regions.mountAll();
   regions.restoreFocus(focus);
   paintComments(); // paint highlights + rail onto the final (editor-mounted) DOM
+  renderPanel();   // refresh the open panel (if any) after every edit
 };
 
 // run the homepage's own JS (figures + gloss cards) isolated in an IIFE so top-level `const`
@@ -241,10 +245,50 @@ const renderRail = (): void => {
   for (const p of layoutRail(cards, GAP)) built.get(p.id)!.style.top = `${p.y}px`;
 };
 
+// ---- comments/glosses: the panel drawer (the FULL actionable surface, Task 2.3) -----------
+// The rail slip (above) is just a compact opener; reply/react/resolve/retract all live here.
+// `renderPanel` reads through the SAME `readMarginalia` the rail does (by `panelHandle`), so
+// it always reflects the doc as of the latest `renderPage` — never a stale snapshot from the
+// click that opened it.
+const buildPanelHandlers = (a: Annotation, handle: string): PanelHandlers => ({
+  onReply: (text) => { void (async () => { await post(client!.reply(handle, text, Date.now())); renderPage(false); })(); },
+  onResolve: () => { void (async () => { await post(client!.resolve(handle, Date.now())); renderPage(false); })(); },
+  onRetract: () => {
+    void (async () => {
+      if (a.type === "gloss") await post(client!.commitLocal(buildRetractGloss(client!.doc, AGENT, freshAlloc(), handle)));
+      else await post(client!.retractThread(handle, Date.now()));
+      if (panelHandle === handle) panelHandle = null; // the retracted annotation no longer has a panel to show
+      renderPage(false);
+    })();
+  },
+  onReact: (target, emoji, value) => { void (async () => { await post(client!.react(handle, target, emoji, value, Date.now())); renderPage(false); })(); },
+});
+
+const renderPanel = (): void => {
+  const el = $("panel");
+  if (!client || !panelHandle) { el.hidden = true; return; }
+  const handle = panelHandle;
+  const a = readMarginalia(client.doc, { showDeleted }).find((x) => x.handle === handle);
+  if (!a) { el.hidden = true; return; }
+  el.hidden = false;
+  el.style.width = `${panelWidth}px`;
+  // Reply times live in the txn ENVELOPE (wire metadata), not the record (reply-render.ts's
+  // `timesFromEnvelopes`) — recomputed at every render from the full set of envelopes this
+  // session knows about, same as seam-demo.ts's own `replyTimes`.
+  const replyTimes = timesFromEnvelopes(client.files().map((f) => {
+    const e = txnFromJson(f.json);
+    return { agent: e.agent, range: e.range, time: e.meta.time };
+  }));
+  const body = $("panelBody");
+  body.innerHTML = "";
+  body.appendChild(buildPanelBody(a, { agent: AGENT, replyTimes }, buildPanelHandlers(a, handle)));
+};
+
 const slipHandlers: SlipHandlers = {
-  onSelect: (handle) => { if (activeHandle !== handle) { activeHandle = handle; paintComments(); } },
-  onReply: (handle, text) => { void (async () => { await post(client!.reply(handle, text, Date.now())); renderPage(false); })(); },
-  onResolve: (handle) => { void (async () => { await post(client!.resolve(handle, Date.now())); if (activeHandle === handle) activeHandle = null; renderPage(false); })(); },
+  // A slip click both highlights the in-text anchor (`activeHandle`) AND opens the panel
+  // drawer (`panelHandle`) — the panel is the full actionable surface (Task 2.3), the slip is
+  // just its opener.
+  onSelect: (handle) => { activeHandle = handle; panelHandle = handle; paintComments(); renderPanel(); },
 };
 
 // ---- selection -> comment / gloss -------------------------------------------
@@ -298,6 +342,21 @@ glossBtn.onclick = () => {
   getSelection()?.removeAllRanges();
   renderPage(false);
 };
+
+// ---- panel drawer: close + drag-resize (UI state only, ported from seam-demo.ts:557-574) --
+// Wired once here, not inside renderPanel(), since the drawer's DOM nodes are static markup
+// (index.html); neither panelHandle nor panelWidth ever enters a dispatch/record op.
+$("panelClose").onclick = () => { panelHandle = null; renderPanel(); };
+$("panelResize").addEventListener("mousedown", (down) => {
+  down.preventDefault();
+  const move = (e: MouseEvent) => {
+    panelWidth = Math.max(280, Math.min(window.innerWidth * 0.7, window.innerWidth - e.clientX));
+    $("panel").style.width = `${panelWidth}px`;
+  };
+  const up = () => { document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); };
+  document.addEventListener("mousemove", move);
+  document.addEventListener("mouseup", up);
+});
 
 // ---- runhead controls ------------------------------------------------------
 $("tDeleted").onclick = () => { showDeleted = !showDeleted; $("tDeleted").classList.toggle("on", showDeleted); renderPage(false); };

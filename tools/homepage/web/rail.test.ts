@@ -17,7 +17,7 @@ const installDom = (): void => {
   (globalThis as any).document = dom.window.document;
 };
 
-const noopHandlers: SlipHandlers = { onSelect: () => {}, onReply: () => {}, onResolve: () => {} };
+const noopHandlers: SlipHandlers = { onSelect: () => {} };
 
 const comment: Annotation = {
   type: "comment",
@@ -59,22 +59,25 @@ test("the rail renders a comment slip and a gloss slip, styled by type", () => {
   assert.equal(glossSlip!.classList.contains("comment"), false, "gloss slip is not also styled as a comment");
 });
 
-test("a comment slip keeps its full content: snip, replies, reply input, resolve button", () => {
+// Task 2.3: the panel (panel.ts) is now the full actionable surface -- the slip is a compact
+// OPENER only. Neither type's slip carries a reply input or an action button any more (those
+// moved into the panel); a click just opens it.
+test("a comment slip is a compact opener: snip + a replies preview, no input, no buttons", () => {
   installDom();
   const el = buildSlip(comment, false, noopHandlers);
   assert.equal(el.querySelector(".snip")?.textContent, "hello");
-  assert.equal(el.querySelector(".reply .who")?.textContent, "julian ");
-  assert.ok(el.querySelector("input"), "comment slip has a reply input");
-  assert.ok(el.querySelector("button"), "comment slip has a resolve button");
+  assert.equal(el.querySelector(".preview")?.textContent, "hi there", "sole reply's text previewed");
+  assert.equal(el.querySelector("input"), null, "no reply input on the slip -- it lives in the panel now");
+  assert.equal(el.querySelector("button"), null, "no resolve/retract button on the slip -- it lives in the panel now");
 });
 
-test("a gloss slip has NO reply input and NO react/resolve controls (affordance matrix)", () => {
+test("a gloss slip is a compact opener: snip + bodyText preview, no input, no buttons", () => {
   installDom();
   const el = buildSlip(gloss, false, noopHandlers);
   assert.equal(el.querySelector(".snip")?.textContent, "world");
-  assert.equal(el.querySelector(".body")?.textContent, "a note about world");
+  assert.equal(el.querySelector(".preview")?.textContent, "a note about world");
   assert.equal(el.querySelector("input"), null, "gloss slip has no reply input");
-  assert.equal(el.querySelector("button"), null, "gloss slip has no resolve/react button");
+  assert.equal(el.querySelector("button"), null, "gloss slip has no resolve/react/retract button");
 });
 
 test("buildSlip adds the active class only when the annotation is the active one", () => {
@@ -88,7 +91,7 @@ test("buildSlip adds the active class only when the annotation is the active one
 test("clicking a slip invokes onSelect with the annotation's handle", () => {
   installDom();
   let selected: string | null = null;
-  const el = buildSlip(gloss, false, { ...noopHandlers, onSelect: (h) => { selected = h; } });
+  const el = buildSlip(gloss, false, { onSelect: (h) => { selected = h; } });
   el.dispatchEvent(new (dom!.window as any).MouseEvent("click"));
   assert.equal(selected, gloss.handle);
 });
