@@ -1,4 +1,4 @@
-import type { ReplyBlock, ReplyMarkSpan } from "./comments.ts";
+import type { ReplyBlock, ReplyMarkSpan } from "./comments.js";
 
 const escapeHtml = (s: string): string =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");

@@ -5,7 +5,6 @@ import {
 } from "@zettel/model";
 import { commentThreadIsland, setResolved, react, summarizeReactions } from "@zettel/island-comment";
 import type { CommentProps, ReactionSummary } from "@zettel/island-comment";
-import { parseInline, type Span } from "../../md-import/src/markdown.ts";
 
 // Shared comment mechanics for the prototype — used by the browser client, the CLI, and
 // the proof gates. Entry 001 of the design: a comment's ANCHOR is a mark over the commented
@@ -62,34 +61,27 @@ export const buildReply = (doc: Doc, agent: AgentId, alloc: Allocator, handle: s
   return tx(meta("reply", agent), op);
 };
 
-// A rich reply: split `markdown` into paragraphs (blank-line separated), emit one block per
-// paragraph (first block markerType "reply" — the boundary; rest "paragraph"), each block a
-// [marker, ...text] pair, plus one inline mark op per parseInline Span (bold/italic/link/code).
-// Ports md-import's Builder onto the LIVE runtime: real `alloc`, `anchorAt(slot, ...)`,
-// `marker()`/`text()`, path-scoped `addMark`. Offsets are slot-local, shifted by the reply's
-// insertion offset. ONE transaction (splice + mark ops) so undo/retract is atomic.
-export const buildReplyRich = (doc: Doc, agent: AgentId, alloc: Allocator, handle: string, markdown: string): Transaction => {
+// A rich reply built from PRE-PARSED paragraphs (markdown parsing stays a tools concern — the
+// package is DOM-free AND tools-free). Each InlinePara is { text, spans } exactly as the
+// markdown parser emits, so the callsite parses and this builds the record ops. One transaction.
+export interface InlinePara { readonly text: string; readonly spans: readonly ReplyMarkSpan[] }
+
+export const buildReplyRich = (doc: Doc, agent: AgentId, alloc: Allocator, handle: string, paras: readonly InlinePara[]): Transaction => {
   const threadId = parsePositionId(handle);
   const slot = bodyDocOf(doc, threadId);
   const path = [{ islandId: threadId, slotId: "body" }];
-  const paras = markdown.split(/\n{2,}/).map((p) => p.replace(/\n/g, " ").trim()).filter((p) => p.length > 0);
-  const source = paras.length > 0 ? paras : [""];
-
-  const base = positionCount(slot);          // reply is appended at slot end
+  const source = paras.length > 0 ? paras : [{ text: "", spans: [] as readonly ReplyMarkSpan[] }];
+  const base = positionCount(slot);
   const content: Run[] = [];
-  const markSpecs: { from: number; to: number; type: Span["type"]; value?: string }[] = [];
-  let off = base;                            // running slot-local offset of the NEXT position to emit
+  const markSpecs: { from: number; to: number; type: string; value?: string | undefined }[] = []; // exactOptionalPropertyTypes: allow explicit `undefined` writes below
+  let off = base;
   source.forEach((para, i) => {
     content.push(marker(alloc.alloc(1)[0]!, i === 0 ? REPLY_FIRST : REPLY_CONT));
-    off += 1;                                // marker occupies one position
-    const inline = parseInline(para);
-    for (const sp of inline.spans) markSpecs.push({ from: off + sp.from, to: off + sp.to, type: sp.type, value: sp.value });
-    if (inline.text.length > 0) { content.push(text(alloc.alloc(inline.text.length)[0]!, inline.text)); off += inline.text.length; }
+    off += 1;
+    for (const sp of para.spans) markSpecs.push({ from: off + sp.from, to: off + sp.to, type: sp.type, value: sp.value });
+    if (para.text.length > 0) { content.push(text(alloc.alloc(para.text.length)[0]!, para.text)); off += para.text.length; }
   });
-
   const splice = spliceAt(slot, base, 0, content, undefined, path);
-  // The marks resolve anchors against a doc that ALREADY contains the inserted content: build the
-  // post-splice slot once, then addMark against it. (anchorAt needs the positions to exist.)
   const postSlot = applyToSlot(doc, threadId, splice);
   const markOps: MarkChange[] = markSpecs.map((m) => addMark(postSlot, m.from, m.to, m.type, alloc.alloc(1)[0]!, m.value, path));
   return tx(meta("reply", agent), splice, ...markOps);
@@ -186,7 +178,7 @@ export const buildRetractThread = (doc: Doc, agent: AgentId, alloc: Allocator, t
 
 // ---- reading ---------------------------------------------------------------
 
-export interface ReplyMarkSpan { readonly type: string; readonly from: number; readonly to: number; readonly value?: string }
+export interface ReplyMarkSpan { readonly type: string; readonly from: number; readonly to: number; readonly value?: string | undefined } // exactOptionalPropertyTypes: allow explicit `undefined` writes below
 export interface ReplyBlock { readonly text: string; readonly marks: readonly ReplyMarkSpan[] }
 export interface Reply {
   readonly author: AgentId;
@@ -195,13 +187,13 @@ export interface Reply {
   readonly blocks: readonly ReplyBlock[];          // one per paragraph, with block-local inline mark spans
   readonly reactions: readonly ReactionSummary[];
   readonly deleted: boolean;
-  readonly deletedBy?: AgentId;                    // the retractor (reply run's livenessId agent), when deleted
+  readonly deletedBy?: AgentId | undefined;        // the retractor (reply run's livenessId agent), when deleted — exactOptionalPropertyTypes: allow explicit `undefined` writes below
 }
 export interface Thread {
   readonly handle: string;
   readonly resolved: boolean;
   readonly deleted: boolean;
-  readonly deletedBy?: AgentId;                    // the retractor (island livenessId agent), when deleted
+  readonly deletedBy?: AgentId | undefined;        // the retractor (island livenessId agent), when deleted — exactOptionalPropertyTypes: allow explicit `undefined` writes below
   readonly replies: readonly Reply[];
   readonly reactions: readonly ReactionSummary[]; // reactions on the opening comment (target = thread id)
   readonly anchor: { readonly from: number; readonly to: number } | null; // resolved doc offsets (collapse point if the text was deleted)
@@ -260,7 +252,7 @@ const bodyDocOf = (doc: Doc, threadId: PositionId): Doc => {
 // come back BLOCK-LOCAL (shifted by `start`).
 const blockMarks = (body: Doc, start: number, end: number): ReplyMarkSpan[] => {
   const spans: ReplyMarkSpan[] = [];
-  const open = new Map<string, { from: number; value?: string }>();
+  const open = new Map<string, { from: number; value?: string | undefined }>(); // exactOptionalPropertyTypes: allow explicit `undefined` writes below
   for (let o = start; o < end; o++) {
     const attrs = attributesAt(body, o); // { [type]: value|true }
     for (const [type, s] of [...open]) {                 // close spans no longer present
@@ -286,7 +278,7 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
   if (!body) return [];
   const replies: Reply[] = [];
   let current: {
-    author: AgentId; markerId: PositionId; text: string; deleted: boolean; deletedBy?: AgentId;
+    author: AgentId; markerId: PositionId; text: string; deleted: boolean; deletedBy?: AgentId | undefined; // exactOptionalPropertyTypes: allow explicit `undefined` writes below
     blocks: { text: string; start: number; end: number }[];
   } | null = null;
   let offset = 0; // live-offset cursor into the body slot (Task 1 convention: skip tombstones)
