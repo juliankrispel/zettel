@@ -154,9 +154,45 @@ forgot it was dead.
 - Status: regression committed (homepage first-homepage-edit gate).
 
 **Lesson: full-space is the default space — live is a filter you must apply, every time.** The
-same trap has now bitten three independent consumers of the serialized record (the cross-val
-writer, the abstract truncated at LEAF_TARGET, this dead-run concatenation); tombstones are the
+same trap has now bitten four independent consumers of the serialized record (the cross-val
+writer, the abstract truncated at LEAF_TARGET, this dead-run concatenation, and — see the next
+entry — the *mark offset index* inside the very function this story fixed); tombstones are the
 model's greatest strength and its most reliable footgun for a fresh reader. Every new consumer
 that reads run text should decide, explicitly and per-read, whether it wants full space or live.
+
+## The fourth strike — fixing a function on one axis and leaving the other (2026-07-25)
+
+The "Revision 43" fix above made `jsonToBlocks` skip tombstoned **text**. It left the **mark offset
+index** in the same function counting them: `record.ts`'s `runStart` advanced over *every* run
+(`offset += r.kind === "text" ? r.text.length : 1`, no `deleted` filter) while the block's `text` was
+now live-filtered — and the block's mark window was then computed as a full-space base plus a
+live-space length. So the function was internally inconsistent: one coherent space on the text axis,
+another on the mark axis, and a hybrid where they met.
+
+Found a year of edits later (in projection terms: after the opening paragraph accumulated 40
+tombstoned positions) by a differential built for an unrelated question — homepage seq-LWW vs the
+model's `attributesAt`. It flagged the block as "offset-space skewed, not compared"; disposing of
+that flag by comparing *covered text* instead of indices is what exposed the defect.
+
+- Trigger: any block containing an intra-block tombstone, with an inline mark anchored after it.
+- Symptom: every such mark rendered **+deadWidth** to the right of its words — two glosses on the
+  homepage's opening paragraph landed on mid-word garbage (`interpretation at read time` →
+  `writing the record. The mod`) — and any mark pushed past the block's range gate was **dropped
+  silently** (a third gloss vanished). `attributesAt` was correct throughout.
+- Why no gate caught it: the publish **golden gate round-trips `extract(index.html)`**, whose doc has
+  no tombstones, so live space == full space on that path and the defect is invisible to it. The
+  golden gate can never see a record→render defect. The shipped page stayed correct only because it
+  predated the edits; the next republish would have shipped the corruption.
+- Zettel counterpart: `record.ts` now resolves marks in the block's own space (live when projecting,
+  full under `showDeleted`) and stops dropping in-block marks; a new **projection regression gate**
+  (`tools/homepage/test/projection-marks.test.ts`) renders the real record and asserts every reported
+  mark's covered text is attested by `attributesAt`, plus no attested mark is missing. That is the
+  gate the golden one was never designed to be.
+- Status: fixed in this slice; full write-up `docs/mark-lww-atemporality-finding.md` § Disposition.
+
+**Lesson (sharpening the one above): "fixed" belongs to a *read*, not to a function.** A function that
+reads the record on two axes must choose its space on each one, and a fix filed against one axis is not
+evidence about the other. When you fix a full-space/live-space bug, enumerate every axis that function
+reads — text, offsets, ranges, indices — and state the space for each.
 
 ### (add entries as they are remembered — one incident per entry, no matter how small)

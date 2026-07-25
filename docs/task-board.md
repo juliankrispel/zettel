@@ -42,8 +42,9 @@ touch or assert it; run the bar-relevant gates (agent-presence.md § 7) for anyt
 > `record.ts:98` builds its mark-offset index over ALL runs including tombstones while block text is
 > live-only, so in the opening paragraph (40 dead positions) two glosses re-anchor onto mid-word
 > garbage (`interpretation at read time` → `writing the record. The mod`; `100,000-block document` →
-> `sation bit-identical t`) and a third is dropped. The shipped page is still correct — it predates
-> those edits. **This clause is independent of the LWW design session and lifts as soon as the offset
-> index is fixed** (`attributesAt` already gets it right). Record audit: 87 mark ops (85 add + 2
+> `sation bit-identical t`) and a third is dropped. **The shipped page is correct because it predates the
+> tombstoning edits; the freeze protects readers from the next publish, not the current one** — do not
+> read this clause as "the site is broken". **It is independent of the LWW design session and lifts as
+> soon as the offset index is fixed** (`attributesAt` already gets it right). Record audit: 87 mark ops (85 add + 2
 > remove) · 23 live comment-thread islands · 2 contended comment-anchor groups (benign: same-agent) ·
 > 75 blocks / 59 inline marks · 8 tombstoned runs.

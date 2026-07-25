@@ -163,9 +163,23 @@ best interrogations end with a sentence that predicts a future design decision.*
   authors' own tooling diverged and the readers did not reconcile. Suspected: bedrock for the *shape*,
   choice for the *guarantee*. **The cheap invariant is now house practice: quote a replica identity —
   txn count + digest — with any claim about record state** (e.g.
-  `txns=86 · positions=12716 · digest=sha256:f5dd53e526c7bc3b`). The open question the entry still owes:
-  should that identity be *carried by the record itself* (a manifest the loader checks) rather than
-  quoted by convention — i.e. does a dumb relay oblige the payload to be self-describing?
+  `txns=86 · positions=12716 · digest=sha256:f5dd53e526c7bc3b`).
+
+  **Sub-question closed (2026-07-25): should that identity be *stored* in the record — a manifest the
+  loader checks — rather than computed? No, and the transport's own theorem is the reason.** A committed
+  manifest is a **single file that every transaction append must rewrite**. Two agents appending
+  concurrently would then conflict *on the manifest* — surrendering precisely the no-conflict property
+  the append-only directory exists to provide. (One file per transaction, named by agent and counter
+  range, is chosen so that concurrent appends touch **disjoint** paths; a shared mutable index
+  reintroduces the write contention the shape was built to avoid, and would do it on the hottest path in
+  the protocol.) So the payload stays self-describing the only way that composes: **identity is computed
+  from the files — digest plus count — never stored beside them.** The failure mode of the alternative is
+  the decisive argument: a stored manifest that disagreed with the files would not even function as an
+  alarm, because there is no ground truth to arbitrate between them — it would simply be **a second
+  replica, free to diverge**, and the whole problem this entry exists to name is replicas diverging
+  unnoticed. Verification therefore stays **convention plus computation**: the convention is quoting the
+  identity, the computation is deriving it from the bytes you actually hold. What remains open for the
+  entry proper is the original bedrock-vs-choice verdict on "dumb relay" itself.
 
 - **011 · The anchored marginal island — one mechanism, many registers.** Gloss and comment
   converged (deliberately) on one shape: anchor mark valued with a handle → island with a

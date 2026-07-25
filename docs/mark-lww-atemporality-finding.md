@@ -190,9 +190,19 @@ marks by **the text they cover** instead of by index:
   [`record.ts:98`](../tools/homepage/src/record.ts) builds the offset index over **all** runs with no
   `deleted` filter (`offset += r.kind === "text" ? r.text.length : 1`), while the block's `text` is
   live-only. So every mark anchored after an intra-block tombstone lands that far right of its words,
-  and any mark pushed past the block's range gate (`s >= from && e <= to`) is silently dropped. This is
-  the "known adjacent bug" already noted against `jsonToBlocks` — the dead-run mishandling that
-  `region-doc.ts` fixed for itself — now measured, with a blast radius.
+  and any mark pushed past the block's range gate (`s >= from && e <= to`) is silently dropped.
+
+  **Lineage — this is the fourth recorded strike of a named family.**
+  [`docs/war-stories.md`](war-stories.md) § *"Revision 43" — full-space is the default, live is a filter
+  (2026-07-24)* states the lesson exactly: *"full-space is the default space — live is a filter you must
+  apply, every time,"* and already counted three victims (the cross-val writer, the abstract truncated at
+  LEAF_TARGET, the dead-run concatenation). The sharp part: that story's fix **was** `jsonToBlocks` — it
+  taught the function to skip tombstoned **text** and left the **mark offset index** in the same function
+  counting them. Same function, same trap, second axis, one year of edits later. Filed as its own entry
+  ("The fourth strike"), with the sharpened lesson that *"fixed" belongs to a read, not to a function* —
+  when you fix a full-space/live-space bug, enumerate every axis that function reads and state the space
+  for each. (It is also the "known adjacent bug" previously noted against `jsonToBlocks`, the dead-run
+  mishandling `region-doc.ts` had already fixed for itself — now measured, with a blast radius.)
 
   **`attributesAt` is correct here.** That is a measured argument *for* Task 3.2's switch, independent
   of the LWW question — though note the switch alone may not restore the dropped third gloss unless the
@@ -297,8 +307,10 @@ Prophylactic, in force until this settles:
    identity (txn count + digest) with any claim about record state.
 4. **Do not republish `site/index.html` from the record** until block 19's offset-space defect is fixed
    (§ Disposition, block 19). A republish today silently re-anchors two glosses onto mid-word garbage
-   and drops a third. This clause is independent of the LWW decision and can be lifted by fixing
-   `record.ts`'s offset index alone — it does not need the four-option design session.
+   and drops a third. **The shipped page is correct because it predates the tombstoning edits; the freeze
+   protects readers from the next publish, not the current one.** This clause is independent of the LWW
+   decision and can be lifted by fixing `record.ts`'s offset index alone — it does not need the
+   four-option design session.
 
 **Scope of the hazard, stated precisely against the live record** (this replaces an earlier,
 snapshot-based claim that "a base rewrite reverts nothing today"):

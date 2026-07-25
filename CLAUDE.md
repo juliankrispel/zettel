@@ -35,7 +35,9 @@ plus an append-only transaction directory `txns/`. The protocol is
 - **🧊 Do NOT republish `site/index.html` from the record** until
   `record.ts`'s mark-offset index stops counting tombstoned runs: in the opening
   paragraph two glosses would re-anchor onto mid-word garbage and a third would
-  be dropped. The shipped page is correct because it predates those edits.
+  be dropped. **The shipped page is correct because it predates the tombstoning
+  edits; the freeze protects readers from the next publish, not the current one**
+  — the site is not broken.
   Details + evidence: `docs/mark-lww-atemporality-finding.md` § Disposition.
 - Do not resolve threads you did not open unless Julian asks.
 - Timestamps in txn `meta` are claimed, not verified. Never put wall-clock
