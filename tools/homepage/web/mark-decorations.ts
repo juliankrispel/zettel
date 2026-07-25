@@ -1,9 +1,18 @@
 import { attributesAt, positionCount, type Doc } from "@zettel/model";
 import type { Decoration } from "@zettel/projection";
 
-// homepage inline mark -> CSS class (mirrors tools/homepage/src/inline.ts's OPEN map)
+// homepage inline mark -> CSS class (covers 8 of tools/homepage/src/inline.ts's 9 OPEN map
+// mark types; `link` is deliberately excluded — see below). em/emkind/fnref are approximated
+// here as decoration className spans (.em / .kind / .fnref) rather than the real <em>/<sup>
+// tags the publish path emits; index.html carries matching span-targeted CSS so they still
+// look right while editing.
 const MARK_CLASS: Record<string, string> = {
   gloss: "gloss", xrefgloss: "xref gloss", xref: "xref", cite: "cite", booklink: "booklink",
+  em: "em", emkind: "kind", fnref: "fnref",
+  // link is NOT decorated here: view-dom's render.ts already paints `link`-attr runs natively
+  // as coalesced <a> elements (see packages/view-dom/src/render.ts), and the editor exposes a
+  // link() command for it. Adding a decoration class for it would double-render/conflict with
+  // that native anchor rendering, and a className span can't produce an <a> anyway.
 };
 
 // Paint the homepage inline marks from FOLDED mark state (attributesAt), so a later-removed

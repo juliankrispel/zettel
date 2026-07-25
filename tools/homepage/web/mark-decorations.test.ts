@@ -21,6 +21,17 @@ test("xref gloss maps to the two-class name; comment marks are ignored", () => {
   assert.ok(!classes.some((c) => c.includes("comment")));
 });
 
+test("em, emkind and fnref marks map to the .em/.kind/.fnref decoration classes", () => {
+  let d = para("hello world footnote");
+  d = apply(d, tx({ origin: "test", agent: "r" }, addMark(d, 0, 5, "em", pid("r", 103), "")));
+  d = apply(d, tx({ origin: "test", agent: "r" }, addMark(d, 6, 11, "emkind", pid("r", 104), "")));
+  d = apply(d, tx({ origin: "test", agent: "r" }, addMark(d, 12, 20, "fnref", pid("r", 105), "1")));
+  const decs = markDecorations(d);
+  assert.deepEqual(decs.find((x) => x.className === "em"), { from: 0, to: 5, className: "em" });
+  assert.deepEqual(decs.find((x) => x.className === "kind"), { from: 6, to: 11, className: "kind" });
+  assert.deepEqual(decs.find((x) => x.className === "fnref"), { from: 12, to: 20, className: "fnref" });
+});
+
 test("a mark added then removed is NOT painted (folded state, Finding 4)", () => {
   let d = para("hello world");
   d = apply(d, tx({ origin: "test", agent: "r" }, addMark(d, 1, 6, "gloss", pid("r",100), "slip")));
