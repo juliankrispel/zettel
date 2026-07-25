@@ -14,7 +14,8 @@ import type { CommentProps, ReactionSummary } from "@zettel/island-comment";
 
 export const MARGINALIA = "marginalia"; // markerType of the end-of-doc comment region
 export const COMMENT_MARK = "comment"; // mark type whose value is a thread handle
-const REPLY_BLOCK = "paragraph";
+const REPLY_FIRST = "reply";       // markerType of a reply's FIRST block — the boundary signal
+const REPLY_CONT = "paragraph";    // continuation blocks within a reply
 
 const meta = (origin: string, agent: AgentId) => ({ origin, agent });
 
@@ -55,7 +56,7 @@ export const buildReply = (doc: Doc, agent: AgentId, alloc: Allocator, handle: s
   const threadId = parsePositionId(handle);
   const slot = bodyDocOf(doc, threadId);
   const path = [{ islandId: threadId, slotId: "body" }];
-  const content: Run[] = [marker(alloc.alloc(1)[0]!, REPLY_BLOCK), text(alloc.alloc(body.length)[0]!, body)];
+  const content: Run[] = [marker(alloc.alloc(1)[0]!, REPLY_FIRST), text(alloc.alloc(body.length)[0]!, body)];
   const op = spliceAt(slot, positionCount(slot), 0, content, undefined, path);
   return tx(meta("reply", agent), op);
 };
@@ -71,26 +72,29 @@ export const buildReact = (
 ): Transaction =>
   tx(meta("react", agent), react(parsePositionId(thread), alloc.alloc(1)[0]!, parsePositionId(target), emoji, value));
 
-// The live-offset range of the reply block whose marker is `markerId`, within the body slot:
-// from the marker through every run up to (excluding) the next marker, or the slot end.
-const replyBlockRange = (body: Doc, markerId: PositionId): { start: number; len: number } => {
+// The live-offset range of a WHOLE reply (all its blocks) whose first-block marker is
+// `replyMarkerId`, within the body slot: from that "reply" marker through every run up to
+// (excluding) the next "reply" marker, or the slot end. Tombstones are skipped in both the
+// offset accumulation (live-offset space) and the length accumulation (retract only live runs).
+const replyBlockRange = (body: Doc, replyMarkerId: PositionId): { start: number; len: number } => {
   const runs = [...body.store.runs()];
   let offset = 0;
   for (let i = 0; i < runs.length; i++) {
     const r = runs[i]!;
     const rlen = r.kind === "text" ? r.text.length : 1;
-    if (r.kind === "marker" && r.id.agent === markerId.agent && r.id.counter === markerId.counter && !r.deleted) {
+    if (r.kind === "marker" && r.markerType === REPLY_FIRST && r.id.agent === replyMarkerId.agent && r.id.counter === replyMarkerId.counter && !r.deleted) {
       let len = rlen;
       for (let j = i + 1; j < runs.length; j++) {
         const rr = runs[j]!;
-        if (rr.kind === "marker") break;
+        if (rr.kind === "marker" && rr.markerType === REPLY_FIRST) break; // next reply — stop
+        if (rr.deleted) continue;                                          // skip tombstones (Minor-1 fix)
         len += rr.kind === "text" ? rr.text.length : 1;
       }
       return { start: offset, len };
     }
     if (!r.deleted) offset += rlen; // live-offset space skips tombstones
   }
-  throw new Error(`retract-reply: reply block not found: ${serializePositionId(markerId)}`);
+  throw new Error(`retract-reply: reply block not found: ${serializePositionId(replyMarkerId)}`);
 };
 
 // Retract a reply: one path-scoped splice-delete over the reply block's [marker, ...text]
@@ -206,6 +210,9 @@ const bodyDocOf = (doc: Doc, threadId: PositionId): Doc => {
   return emptyBody();
 };
 
+// Groups a run of blocks — one "reply" (boundary) marker followed by zero or more "paragraph"
+// (continuation) markers — into a single Reply. `Reply.handle` is the "reply" marker's id (the
+// react/retract target); continuation blocks join with a "\n" and contribute no separate handle.
 const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: boolean): Reply[] => {
   if (!body) return [];
   const replies: Reply[] = [];
@@ -224,8 +231,12 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
   for (const r of body.store.runs()) {
     if (r.deleted && !showDeleted) continue;             // default: hide tombstoned reply runs
     if (r.kind === "marker") {
-      flush();
-      current = { author: r.id.agent, markerId: r.id, text: "", deleted: r.deleted === true, deletedBy: r.deleted ? r.livenessId?.agent : undefined };
+      if (r.markerType === REPLY_FIRST) {                 // a new reply begins
+        flush();
+        current = { author: r.id.agent, markerId: r.id, text: "", deleted: r.deleted === true, deletedBy: r.deleted ? r.livenessId?.agent : undefined };
+      } else if (current) {                               // a continuation paragraph of the current reply
+        current.text += "\n";
+      }
       continue;
     }
     if (r.kind === "text" && current) current.text += r.text;
