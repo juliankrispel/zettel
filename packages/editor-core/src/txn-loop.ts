@@ -193,9 +193,18 @@ const idsInOp = (doc: Doc, op: Op): PositionId[] => {
   return ids;
 };
 
-export const createTxnLoop = (initialDoc: Doc, opts?: { agent?: string }): TxnLoop => {
+export const createTxnLoop = (initialDoc: Doc, opts?: { agent?: string; alloc?: Allocator }): TxnLoop => {
   let doc = initialDoc;
-  const alloc = createAllocator(opts?.agent ?? "user", 1); // distinct agent -> no id collision with base doc
+  // The session Allocator. DEFAULT (no `opts.alloc`): a fresh `createAllocator(agent, 1)` -- a
+  // distinct agent from the base doc's authors, so its ids never collide with the seed (the
+  // long-standing contract; unchanged for every existing consumer). INJECTED (`opts.alloc`): the
+  // caller hands in its own Allocator instead -- the seam a consumer needs when the editor's agent
+  // is NOT distinct from the seed doc's own authoring agent (e.g. `@zettel/editor` mounting a
+  // region of a record authored by that SAME agent). The loop NEVER observes the seed doc, so the
+  // default's counter-1 start would collide with any same-agent id already in the seed; an injected
+  // allocator pre-seeded to the record's high-water (and shared across sibling editors) is how a
+  // caller closes that gap -- see @zettel/editor's createEditor `alloc` opt and RegionEditors.
+  const alloc = opts?.alloc ?? createAllocator(opts?.agent ?? "user", 1);
   // The session's History: the caller is itself the local agent (same id the allocator
   // above uses), and every committed edit AND every undo/redo becomes one HistoryEntry --
   // see history.ts. `history` carries NO caret/selection field, ever (Doc/History purity).

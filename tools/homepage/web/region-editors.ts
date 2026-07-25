@@ -1,7 +1,7 @@
 import { createEditor, type Editor } from "@zettel/editor";
 import {
-  parsePositionId, offsetOf, resolveAnchor, positionCount,
-  type Doc, type Transaction, type PositionId, type Op,
+  parsePositionId, offsetOf, resolveAnchor, positionCount, createAllocator,
+  type Doc, type Transaction, type PositionId, type Op, type Allocator,
 } from "@zettel/model";
 import { extractRegion, regionRange } from "./region-doc.ts";
 import { markDecorations } from "./mark-decorations.ts";
@@ -22,6 +22,20 @@ type Entry = {
 // mark anchor, an island id) is a point strictly INSIDE its region, checked half-open like any
 // other live content offset.
 type Touch = { readonly offset: number; readonly inclusiveEnd: boolean };
+
+// The DOM point (text node + intra-node offset) at plain-text index `textIndex` within `host`,
+// walking `host`'s text nodes in document order. Past-the-end clamps to the host's own child-index
+// end (a valid caret position). Used only by caret restoration after a re-render (Finding 2).
+const domTextPoint = (host: HTMLElement, textIndex: number): { node: Node; k: number } | null => {
+  let acc = 0;
+  const wk = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+  for (let n = wk.nextNode(); n; n = wk.nextNode()) {
+    const t = n as Text;
+    if (acc + t.length >= textIndex) return { node: t, k: textIndex - acc };
+    acc += t.length;
+  }
+  return { node: host, k: host.childNodes.length };
+};
 
 const touchesOf = (fullDoc: Doc, op: Op): Touch[] => {
   const out: Touch[] = [];
@@ -49,12 +63,27 @@ const touchesOf = (fullDoc: Doc, op: Op): Touch[] => {
 export class RegionEditors {
   private readonly entries = new Map<string, Entry>(); // data-pos token (serializePositionId) -> entry
 
+  // ONE shared, high-water-seeded Allocator for EVERY region editor (CRITICAL id-collision fix).
+  // The editor's txn loop starts its default allocator at `agent`'s counter 1 and NEVER observes
+  // the seed sub-doc -- so mounting a region under `agent === AGENT` (the record's own author)
+  // would mint `AGENT:1` on the first keystroke, colliding with a position already live in the
+  // AGENT-authored record (ids are map keys -> corrupted anchors/marks; the wire file `AGENT.1-...`
+  // clashes). And N region editors each starting their OWN allocator at 1 would collide with each
+  // other. Seeding ONE allocator to `seedCounter` (the full record's high-water next-counter for
+  // AGENT -- doc-dir.ts's `nextCounterFor`) and sharing it across every `createEditor({ ..., alloc })`
+  // draws all region edits from one monotonic counter space strictly ABOVE the record: no collision
+  // with the record, none across regions.
+  private readonly alloc: Allocator;
+
   constructor(
     private readonly pageEl: HTMLElement,
     private readonly getFullDoc: () => Doc,
     private readonly onLocalTxn: (t: Transaction) => void,
     private readonly agent: string,
-  ) {}
+    seedCounter: number,
+  ) {
+    this.alloc = createAllocator(agent, seedCounter);
+  }
 
   mountAll(): void {
     for (const el of this.pageEl.querySelectorAll<HTMLElement>("[data-pos]")) {
@@ -63,7 +92,7 @@ export class RegionEditors {
       const ex = extractRegion(this.getFullDoc(), markerId);
       if (!ex) continue; // non-editable region (dateline/h2/etc.) stays read-only
       el.innerHTML = "";
-      const editor = createEditor({ agent: this.agent, doc: ex.subDoc, decorations: markDecorations });
+      const editor = createEditor({ agent: this.agent, doc: ex.subDoc, decorations: markDecorations, alloc: this.alloc });
       editor.mount(el);
       const entry: Entry = { editor, markerId, el, composing: false, queued: [] };
       editor.onCommit((txn) => this.onLocalTxn(txn));
@@ -119,6 +148,52 @@ export class RegionEditors {
   focusedEditor(): Editor | null {
     for (const entry of this.entries.values()) if (entry.el.contains(document.activeElement)) return entry.editor;
     return null;
+  }
+
+  // Caret survival across a FULL re-render (Finding 2). renderPage does `destroyAll(); new
+  // RegionEditors(...); mountAll()` on several paths that are NOT the editing region's own commit
+  // -- a showDeleted toggle, and an unroutable/multi-region remote txn (e.g. a remote gloss/comment
+  // landing) whose fallback is a whole-page re-render. The pre-Task textarea path had a
+  // captureCaret/restoreCaret pair that was deleted with it; without a replacement, any such
+  // re-render yanks focus out of the region the user is editing. `captureFocus()` (before
+  // destroyAll) records the focused region's data-pos token + its editor's selection offsets;
+  // `restoreFocus()` (after mountAll) re-focuses that same region and rewrites the selection.
+  // `from < 0` marks "focused but no resolvable selection" -> restore focus only. Returns null
+  // when no region is focused (a re-render triggered while the user is elsewhere leaves focus be).
+  captureFocus(): { token: string; from: number; to: number } | null {
+    for (const [token, entry] of this.entries) {
+      if (!entry.el.contains(document.activeElement)) continue;
+      const sel = entry.editor.selectionOffsets();
+      return sel ? { token, from: sel.from, to: sel.to } : { token, from: -1, to: -1 };
+    }
+    return null;
+  }
+
+  restoreFocus(snap: { token: string; from: number; to: number } | null): void {
+    if (!snap) return;
+    const entry = this.entries.get(snap.token);
+    if (!entry) return; // the focused region no longer exists after the re-render (e.g. its block was deleted)
+    entry.el.focus();
+    if (snap.from < 0) return; // focus-only restore: nothing resolvable to select
+    this.writeRegionSelection(entry, snap.from, snap.to);
+  }
+
+  // Rewrite the live DOM selection inside a freshly-remounted region to the sub-doc model offsets
+  // captured before the re-render. A region sub-doc is [marker, ...text]: model offset 0 is the
+  // (unrendered) block marker, so a content model offset `o` maps to the region element's plain-
+  // text index `o - 1`. Editable prose regions are plain-text (no inline islands), so a text-node
+  // walk is an exact inverse. Everything is guarded -- a failed map/setRange leaves the DOM caret
+  // wherever `focus()` already put it rather than throwing mid-render.
+  private writeRegionSelection(entry: Entry, from: number, to: number): void {
+    const a = domTextPoint(entry.el, Math.max(0, from - 1));
+    const b = from === to ? a : domTextPoint(entry.el, Math.max(0, to - 1));
+    if (!a || !b) return;
+    const sel = window.getSelection();
+    if (!sel) return;
+    const r = document.createRange();
+    try { r.setStart(a.node, a.k); r.setEnd(b.node, b.k); } catch { return; }
+    sel.removeAllRanges();
+    sel.addRange(r);
   }
 
   destroyAll(): void {

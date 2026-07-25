@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { arrayStore, marker, text, apply, materialize, serialize, serializePositionId, type Doc, type Transaction } from "@zettel/model";
+import { arrayStore, marker, text, apply, materialize, serialize, serializePositionId, type Doc, type Transaction, type PositionId } from "@zettel/model";
 import { RegionEditors } from "./region-editors.ts";
 import { extractRegion } from "./region-doc.ts";
 
@@ -72,7 +72,7 @@ const setupTwoRegions = () => {
 test("a keystroke commit is record-native AND keeps full doc == re-extracted sub-doc (Pin 5)", () => {
   const { get, set } = setup();
   const txns: Transaction[] = [];
-  const mgr = new RegionEditors(document.getElementById("page")!, get, (t) => { txns.push(t); set(apply(get(), t)); }, "user");
+  const mgr = new RegionEditors(document.getElementById("page")!, get, (t) => { txns.push(t); set(apply(get(), t)); }, "user", 1);
   mgr.mountAll();
 
   mgr.debugType(TOKEN, " X"); // types into the region editor as if the user had typed
@@ -99,7 +99,7 @@ test("applyExternal routes a remote txn to the region whose record range contain
   const { get, set } = setupTwoRegions();
   // Mirrors the CALLER CONTRACT documented on RegionEditors.applyExternal: fold every external
   // txn into the full doc, in arrival order, alongside handing it to the region editors.
-  const mgr = new RegionEditors(document.getElementById("page")!, get, (t) => set(apply(get(), t)), "user");
+  const mgr = new RegionEditors(document.getElementById("page")!, get, (t) => set(apply(get(), t)), "user", 1);
   mgr.mountAll();
 
   // A remote peer appends "!" after "second block"'s last char (id r.32) -- squarely inside
@@ -128,7 +128,7 @@ test("applyExternal routes a remote txn to the region whose record range contain
 
 test("applyExternal returns false for a txn whose touches span two regions (caller must full-re-render)", () => {
   const { get } = setupTwoRegions();
-  const mgr = new RegionEditors(document.getElementById("page")!, get, () => {}, "user");
+  const mgr = new RegionEditors(document.getElementById("page")!, get, () => {}, "user", 1);
   mgr.mountAll();
 
   // A single txn with two ops: a splice touching region 1 (append after "hello world"'s last
@@ -158,7 +158,7 @@ test("applyExternal returns false for a txn whose touches span two regions (call
 
 test("applyExternal returns false for a txn that touches no mounted region (caller must full-re-render)", () => {
   const { get } = setupTwoRegions();
-  const mgr = new RegionEditors(document.getElementById("page")!, get, () => {}, "user");
+  const mgr = new RegionEditors(document.getElementById("page")!, get, () => {}, "user", 1);
   mgr.mountAll();
 
   // Insert at doc-start (offset 0) -- strictly before region 1's record range [1, 12] -- so no
@@ -173,7 +173,7 @@ test("applyExternal returns false for a txn that touches no mounted region (call
 
 test("applyExternal queues a txn for a mid-composition region and flushes it on compositionend (Pin 6)", () => {
   const { get, set } = setup();
-  const mgr = new RegionEditors(document.getElementById("page")!, get, (t) => set(apply(get(), t)), "user");
+  const mgr = new RegionEditors(document.getElementById("page")!, get, (t) => set(apply(get(), t)), "user", 1);
   mgr.mountAll();
 
   const el = document.querySelector(`[data-pos="${TOKEN}"]`)!;
@@ -190,4 +190,115 @@ test("applyExternal queues a txn for a mid-composition region and flushes it on 
 
   el.dispatchEvent(new Event("compositionend"));
   assert.equal(materialize(mgr.debugRegionDoc(TOKEN)!), " hello world!", "flushed once composition ends");
+});
+
+// ---- CRITICAL: shared high-water allocator (id-collision fix) ----------------------------------
+// The record's OWN author is `julian`; a region editor mounted under `agent: "julian"` over a
+// julian-authored sub-doc must NOT mint `julian:1` on its first keystroke (the editor's default
+// allocator starts at counter 1 and never observes the seed -> that id collides with a position
+// already live in the record). RegionEditors seeds ONE shared allocator to the record's high-water.
+
+const JMARK: PositionId = { agent: "julian", counter: 5 };
+const JTOKEN = serializePositionId(JMARK);
+// "hello world" is 11 chars -> text ids julian:6..16; the record's highest julian counter is 16.
+const JULIAN_HIGH = 16;
+
+const setupJulian = () => {
+  installDom();
+  document.body.innerHTML = `<div id="page"><p><span data-pos="${JTOKEN}">hello world</span></p></div>`;
+  let full: Doc = {
+    store: arrayStore([marker(JMARK, "para"), text({ agent: "julian", counter: 6 }, "hello world")]),
+    markOps: [],
+  };
+  return { get: (): Doc => full, set: (d: Doc): void => { full = d; } };
+};
+
+// The first NEW content id a commit mints (the inserted text run's startId) -- what a keystroke
+// draws from the session allocator. Skips the "after" anchor (a reference to an existing record id).
+const firstMintedId = (txn: Transaction): PositionId | null => {
+  for (const op of txn.ops) {
+    if (op.op === "splice" && op.insert && op.insert.content.length > 0) {
+      const run = op.insert.content[0]!;
+      return run.kind === "text" ? run.startId : run.id;
+    }
+  }
+  return null;
+};
+
+test("CRITICAL: first edit in a julian-mounted region mints an id ABOVE the record's high-water (not julian:1)", () => {
+  const { get, set } = setupJulian();
+  const txns: Transaction[] = [];
+  // seedCounter = high-water + 1 (nextCounterFor's own result), exactly what main.ts passes.
+  const mgr = new RegionEditors(document.getElementById("page")!, get, (t) => { txns.push(t); set(apply(get(), t)); }, "julian", JULIAN_HIGH + 1);
+  mgr.mountAll();
+
+  mgr.debugType(JTOKEN, "X");
+
+  assert.ok(txns.length >= 1, "a txn was emitted");
+  const id = firstMintedId(txns[0]!);
+  assert.ok(id, "the commit minted a new content id");
+  assert.equal(id!.agent, "julian", "minted under the record's own agent (the region is julian's)");
+  // The load-bearing assertion: RED against a counter-1 allocator (would be julian:1), GREEN with
+  // the high-water seed (julian:17+). A minted id at or below the record's high-water aliases a
+  // position already in the record -> corrupted anchors/marks + a clashing wire filename.
+  assert.ok(id!.counter > JULIAN_HIGH, `minted counter ${id!.counter} must be > record high-water ${JULIAN_HIGH}`);
+});
+
+test("CRITICAL: editing region A then region B yields DISTINCT ids (no cross-region collision)", () => {
+  installDom();
+  const A: PositionId = { agent: "julian", counter: 5 };
+  const B: PositionId = { agent: "julian", counter: 20 };
+  const TA = serializePositionId(A), TB = serializePositionId(B);
+  document.body.innerHTML =
+    `<div id="page"><p><span data-pos="${TA}">hello world</span></p><p><span data-pos="${TB}">second block</span></p></div>`;
+  let full: Doc = {
+    store: arrayStore([
+      marker(A, "para"), text({ agent: "julian", counter: 6 }, "hello world"),   // 6..16
+      marker(B, "para"), text({ agent: "julian", counter: 21 }, "second block"), // 21..32
+    ]),
+    markOps: [],
+  };
+  const get = (): Doc => full;
+  const txns: Transaction[] = [];
+  // high-water is 32 -> seed 33. ONE shared allocator across both region editors.
+  const mgr = new RegionEditors(document.getElementById("page")!, get, (t) => { txns.push(t); full = apply(full, t); }, "julian", 33);
+  mgr.mountAll();
+
+  mgr.debugType(TA, "a");
+  mgr.debugType(TB, "b");
+
+  assert.equal(txns.length, 2, "one commit per region edit");
+  const idA = firstMintedId(txns[0]!)!, idB = firstMintedId(txns[1]!)!;
+  assert.ok(idA && idB, "both edits minted a content id");
+  // RED against per-editor counter-1 allocators (both would mint julian:1). GREEN with the single
+  // shared allocator: region A advances it, so region B draws a strictly-later counter.
+  assert.notDeepEqual(idA, idB, `region A id ${JSON.stringify(idA)} must differ from region B id ${JSON.stringify(idB)}`);
+  assert.ok(idA.counter > 32 && idB.counter > 32, "both minted above the record high-water");
+});
+
+// ---- Finding 2: caret capture/restore across a full re-render ----------------------------------
+// jsdom has no layout and only partial focus/Selection support, so the FULL focus-survival path is
+// a documented manual step. This locks down the deterministic core: the DOM-side selection rewrite
+// (restoreFocus placing the caret at the captured sub-doc offset) and captureFocus's null when no
+// region is focused. Model offset in a [marker, ...text] sub-doc maps to text index offset-1.
+test("Finding 2: restoreFocus rewrites the caret to the captured sub-doc offset (DOM round-trip)", () => {
+  const { get } = setup();
+  const mgr = new RegionEditors(document.getElementById("page")!, get, () => {}, "user", 1);
+  mgr.mountAll();
+
+  // No region focused -> capture is a clean null (a re-render triggered while the user is elsewhere
+  // must not steal focus into a region).
+  assert.equal(mgr.captureFocus(), null, "nothing focused -> null");
+
+  // Restore a collapsed caret at model offset 3 (= text index 2, between 'e' and 'l' of "hello").
+  mgr.restoreFocus({ token: TOKEN, from: 3, to: 3 });
+  const sel = window.getSelection()!;
+  assert.ok(sel.rangeCount > 0, "a selection range was set");
+  const r = sel.getRangeAt(0);
+  assert.equal(r.collapsed, true, "collapsed caret restored");
+  assert.equal(r.startContainer.nodeType, 3, "caret landed inside a text node");
+  assert.equal((r.startContainer as Text).data[r.startOffset - 1], "e", "caret sits just after the 'e' (text index 2)");
+
+  // An unknown token (its region gone after the re-render) is a safe no-op, not a throw.
+  mgr.restoreFocus({ token: "999.eA", from: 1, to: 1 }); // well-formed token for a marker that isn't mounted
 });

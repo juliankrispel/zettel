@@ -1,4 +1,4 @@
-import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, blockTypeAt, type Doc, type Op, type Transaction } from "@zettel/model";
+import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, blockTypeAt, type Doc, type Op, type Transaction, type Allocator } from "@zettel/model";
 import { mount, type MountHandle, type CommitOrigin } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { registerTableIsland } from "@zettel/island-table";
@@ -143,10 +143,21 @@ const walkBlocks = (doc: Doc): BlockSpan[] => {
 // that doc's own authoring agent -- the new session's allocator starts at
 // counter 1 under `agent` and would collide with the loaded doc's existing
 // counters. The default (omit `opts.agent` on reload -> fresh id) is always
-// safe; only explicit reuse of the loaded doc's agent is the footgun.
+// safe; only explicit reuse of the loaded doc's agent is the footgun. `opts.alloc`
+// is the ESCAPE HATCH for the one case that MUST reuse the doc's own agent: pass an
+// Allocator pre-seeded to the seed doc's high-water counter for that agent (and shared
+// across sibling editors) and the allocator starts ABOVE every existing same-agent id
+// instead of at counter 1 -- so `{ agent: recordAgent, doc: subDoc, alloc }` is safe
+// where `{ agent: recordAgent, doc: subDoc }` alone is the collision footgun above.
+// See RegionEditors (tools/homepage/web) for the canonical use.
 export const createEditor = (opts?: {
   agent?: string;
   doc?: Doc;
+  // Injected session Allocator, threaded to view-dom `mount`'s `alloc` opt -> createTxnLoop's
+  // `alloc` (see txn-loop.ts). Omitted -> the loop's own `createAllocator(agent, 1)` (default,
+  // unchanged). The ONLY safe way to reuse the seed doc's own authoring agent -- see the WARNING
+  // above.
+  alloc?: Allocator;
   registerBuiltinIslands?: boolean;
   // Pass-through to core view-dom `mount`'s own `decorations` option (see mount.ts) --
   // NOT a new view-dom surface, just re-exposing the existing one at this layer. Runs
@@ -231,7 +242,7 @@ export const createEditor = (opts?: {
       const decorations: (doc: Doc) => readonly Decoration[] = consumerDecorations
         ? (d) => [...decorationsProvider(d), ...consumerDecorations(d)]
         : decorationsProvider;
-      handle = mount(el, seed, { agent, decorations });
+      handle = mount(el, seed, { agent, decorations, alloc: opts?.alloc });
       rootEl = el;
       return editor;
     },

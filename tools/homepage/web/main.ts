@@ -105,9 +105,21 @@ const renderPage = (first: boolean): void => {
   // the full doc (`client.commitLocal`) AND reach the wire (`post`); it does NOT re-render (the
   // region's own mount already reflects its own edit) but does repaint comment anchors, whose
   // DOM offsets can shift when a region's text length changes.
+  // Caret survival (Finding 2): capture the focused region + its selection BEFORE tearing the
+  // editors down, restore it AFTER the fresh mount. Every renderPage path that is NOT the region's
+  // own commit (a showDeleted toggle, an unroutable/multi-region remote fallback) would otherwise
+  // yank focus out of the region the user is editing.
+  const focus = regions?.captureFocus() ?? null;
   regions?.destroyAll();
-  regions = new RegionEditors($("page"), () => client!.doc, (txn) => { void post(client!.commitLocal(txn)); paintComments(); }, AGENT);
+  // ONE high-water-seeded allocator shared across every region editor (region-editors.ts):
+  // seeded from the append-only ledger's filenames (nextCounterFor — the SAME source freshAlloc
+  // uses for gloss creation), so region edits never mint an id colliding with the AGENT-authored
+  // record or with a sibling region. Recomputed each render: prior region commits have already
+  // been posted (onLocalTxn), so the ledger's high-water reflects them.
+  const seedCounter = nextCounterFor(client.files().map((f) => f.name), AGENT);
+  regions = new RegionEditors($("page"), () => client!.doc, (txn) => { void post(client!.commitLocal(txn)); paintComments(); }, AGENT, seedCounter);
   regions.mountAll();
+  regions.restoreFocus(focus);
 };
 
 // run the homepage's own JS (figures + gloss cards) isolated in an IIFE so top-level `const`
