@@ -146,10 +146,14 @@ export interface Reply {
   readonly handle: string;                        // the reply block marker's serialized id (react target)
   readonly text: string;
   readonly reactions: readonly ReactionSummary[];
+  readonly deleted: boolean;
+  readonly deletedBy?: AgentId;                    // the retractor (reply run's livenessId agent), when deleted
 }
 export interface Thread {
   readonly handle: string;
   readonly resolved: boolean;
+  readonly deleted: boolean;
+  readonly deletedBy?: AgentId;                    // the retractor (island livenessId agent), when deleted
   readonly replies: readonly Reply[];
   readonly reactions: readonly ReactionSummary[]; // reactions on the opening comment (target = thread id)
   readonly anchor: { readonly from: number; readonly to: number } | null; // resolved doc offsets (collapse point if the text was deleted)
@@ -159,19 +163,23 @@ export interface Thread {
 // Every comment-thread island in the doc, with its resolved state, replies (each with its
 // author = the reply-block marker's minting agent), and the resolved anchor of its comment
 // mark. Resolved threads are included (the caller filters); the record keeps them forever.
-export const readThreads = (doc: Doc): Thread[] => {
+// Default reading hides deleted threads/replies (byte-for-byte the pre-deletion behavior);
+// `showDeleted: true` reveals them, each carrying the deleter agent from its livenessId.
+export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[] => {
+  const showDeleted = opts?.showDeleted === true;
   const markByHandle = new Map<string, MarkOp>();
   for (const op of doc.markOps) if (op.type === COMMENT_MARK && op.action === "add") markByHandle.set(String(op.value), op);
   const full = materialize(doc);
 
   const out: Thread[] = [];
   for (const r of doc.store.runs()) {
-    if (r.kind !== "island" || r.deleted || r.islandType !== "comment-thread") continue;
+    if (r.kind !== "island" || r.islandType !== "comment-thread") continue;
+    if (r.deleted && !showDeleted) continue;              // default reading hides deleted threads
     const handle = serializePositionId(r.id);
     const mark = markByHandle.get(handle);
     let anchor: Thread["anchor"] = null;
     let anchorText = "";
-    if (mark) {
+    if (mark && !r.deleted) {                             // a retracted thread's anchor mark was removed
       const from = resolveAnchor(doc, mark.start), to = resolveAnchor(doc, mark.end);
       anchor = { from, to };
       anchorText = full.slice(from, to);
@@ -180,7 +188,9 @@ export const readThreads = (doc: Doc): Thread[] => {
     out.push({
       handle,
       resolved: props.resolved === true,
-      replies: readReplies(r.slots["body"], props),
+      deleted: r.deleted === true,
+      deletedBy: r.deleted ? r.livenessId?.agent : undefined,
+      replies: readReplies(r.slots["body"], props, showDeleted),
       reactions: summarizeReactions(props, r.id),   // target = thread island id
       anchor,
       anchorText,
@@ -196,10 +206,10 @@ const bodyDocOf = (doc: Doc, threadId: PositionId): Doc => {
   return emptyBody();
 };
 
-const readReplies = (body: Doc | undefined, props: CommentProps): Reply[] => {
+const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: boolean): Reply[] => {
   if (!body) return [];
   const replies: Reply[] = [];
-  let current: { author: AgentId; markerId: PositionId; text: string } | null = null;
+  let current: { author: AgentId; markerId: PositionId; text: string; deleted: boolean; deletedBy?: AgentId } | null = null;
   const flush = () => {
     if (!current) return;
     replies.push({
@@ -207,11 +217,17 @@ const readReplies = (body: Doc | undefined, props: CommentProps): Reply[] => {
       handle: serializePositionId(current.markerId),
       text: current.text,
       reactions: summarizeReactions(props, current.markerId),
+      deleted: current.deleted,
+      deletedBy: current.deletedBy,
     });
   };
   for (const r of body.store.runs()) {
-    if (r.deleted) continue;
-    if (r.kind === "marker") { flush(); current = { author: r.id.agent, markerId: r.id, text: "" }; continue; }
+    if (r.deleted && !showDeleted) continue;             // default: hide tombstoned reply runs
+    if (r.kind === "marker") {
+      flush();
+      current = { author: r.id.agent, markerId: r.id, text: "", deleted: r.deleted === true, deletedBy: r.deleted ? r.livenessId?.agent : undefined };
+      continue;
+    }
     if (r.kind === "text" && current) current.text += r.text;
   }
   flush();

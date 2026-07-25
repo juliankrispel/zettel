@@ -51,3 +51,31 @@ test("retract thread → undo restores the reading exactly (thread + anchor + re
   assert.deepEqual(after.anchor, threadBefore.anchor);              // anchor mark restored (re-add on undo)
   assert.equal(after.replies.length, threadBefore.replies.length); // replies restored
 });
+
+test("showDeleted reveals a retracted thread with its deleter; default hides it", () => {
+  const { c, handle } = seedWithReplies();
+  c.edit((doc, alloc) => buildRetractThread(doc, "julian", alloc, handle), 1004);
+  assert.equal(readThreads(c.doc).some((t) => t.handle === handle), false);                 // default: absent
+  const shown = readThreads(c.doc, { showDeleted: true }).find((t) => t.handle === handle);
+  assert.ok(shown, "present under showDeleted");
+  assert.equal(shown!.deleted, true);
+  assert.equal(shown!.deletedBy, "julian");
+});
+
+test("showDeleted reveals a retracted reply with its deleter", () => {
+  const { c, handle } = seedWithReplies();
+  const target = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!.handle;
+  c.edit((doc, alloc) => buildRetractReply(doc, "julian", alloc, handle, target), 1003);
+  const t = readThreads(c.doc, { showDeleted: true }).find((x) => x.handle === handle)!;
+  const del = t.replies.find((r) => r.deleted);
+  assert.ok(del, "deleted reply present under showDeleted");
+  assert.equal(del!.deletedBy, "julian");
+  assert.equal(t.replies.filter((r) => !r.deleted).length, 1); // the surviving reply
+});
+
+test("default readThreads is unchanged: no deleted field leakage breaks existing shape", () => {
+  const { c, handle } = seedWithReplies();
+  const t = readThreads(c.doc).find((x) => x.handle === handle)!;
+  assert.equal(t.deleted, false);
+  assert.equal(t.replies.every((r) => r.deleted === false), true);
+});

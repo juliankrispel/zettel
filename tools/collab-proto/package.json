@@ -7,7 +7,7 @@
   "scripts": {
     "test": "npm run test:layout && npm run test:model",
     "test:layout": "node --test test/layout.test.ts",
-    "test:model": "node --import tsx --test test/txn-io.test.ts test/collab.test.ts test/gates.test.ts test/resolved-reading.test.ts test/undo.test.ts test/reactions.test.ts test/id-allocation.test.ts test/store-oracle.test.ts",
+    "test:model": "node --import tsx --test test/txn-io.test.ts test/collab.test.ts test/gates.test.ts test/resolved-reading.test.ts test/undo.test.ts test/reactions.test.ts test/id-allocation.test.ts test/store-oracle.test.ts test/deletion.test.ts",
     "build:web": "node web/build.mjs",
     "web": "node web/serve.mjs",
     "seed": "node ../md-import/src/index.ts ../md-import/test/fixtures/first-principles.md --agent import/md --out demo/base.json"
