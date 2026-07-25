@@ -37,3 +37,19 @@ export const blockToHtml = (block: ReplyBlock): string => {
   }
   return out;
 };
+
+// A reply's claimed time lives in its txn ENVELOPE (wire metadata), not the record. Map every
+// counter an envelope's range covers to that envelope's time, so a reply handle ("agent:counter")
+// resolves to the time of the txn that minted it. Range token is "from" or "from-to".
+export const timesFromEnvelopes = (
+  envelopes: readonly { agent: string; range: string; time?: number }[],
+): Map<string, number> => {
+  const out = new Map<string, number>();
+  for (const e of envelopes) {
+    if (e.time === undefined) continue;
+    const [a, b] = e.range.split("-");
+    const from = Number(a), to = b === undefined ? from : Number(b);
+    for (let c = from; c <= to; c++) out.set(`${e.agent}:${c}`, e.time);
+  }
+  return out;
+};

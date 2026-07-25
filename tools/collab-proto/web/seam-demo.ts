@@ -2,10 +2,12 @@ import { registerCommentIsland } from "@zettel/island-comment";
 import { createEditor, type Editor } from "@zettel/editor";
 import type { Allocator, Doc, Op, PositionId, Run, Transaction } from "@zettel/model";
 import type { Decoration } from "@zettel/projection";
+import { parsePositionId } from "@zettel/model";
 import { loadDoc, nextCounterFor, type TxnFile } from "../src/doc-dir.ts";
 import { txnToJson, txnFromJson, envelopeOf, txnOf, rangeToken, type TxnEnvelope } from "../src/txn-io.ts";
 import { buildComment, buildReply, buildResolve, buildRetractThread, buildRetractReply, readThreads, type Thread } from "../src/comments.ts";
 import { layoutRail, type Card } from "../src/layout.ts";
+import { timesFromEnvelopes } from "../src/reply-render.ts";
 
 // THE SEAM ACCEPTANCE PAGE — a SECOND, SEPARATE consumer from web/main.ts (the newsprint
 // surface: a bespoke projection rendered over the headless `Client`/client-core). Two
@@ -77,6 +79,18 @@ let showDeleted = false; // UI-only toggle (never record content) — reveals de
 // locally-produced envelope stamps strictly above.
 let seen = new Set<string>();
 let clock = 0;
+
+// A reply's claimed time lives in its txn envelope (wire metadata), not the record — see
+// `timesFromEnvelopes` (src/reply-render.ts). Rebuilt from every envelope this session knows
+// about (load's cold batch + refresh's incremental batches) each time either ingests txns, so
+// it always reflects the full set of envelopes fetched so far. Keyed "<agent>:<counter>" — a
+// reply's time is `replyTimes.get(replyKey(reply.handle))`, where `reply.handle` is the
+// `serializePositionId`-format id the "reply" marker op minted (comments.ts's `Reply.handle`).
+let replyTimes = new Map<string, number>();
+const replyKey = (handle: string): string => {
+  const id = parsePositionId(handle);
+  return `${id.agent}:${id.counter}`;
+};
 
 // ---- butler transport ------------------------------------------------------
 
@@ -182,7 +196,9 @@ const load = async (): Promise<void> => {
   const body = (await res.json()) as { base: unknown; txns: { name: string; content: unknown }[] };
   const files = asFiles(body.txns);
   seen = new Set(files.map((f) => f.name));
-  clock = files.reduce((m, f) => Math.max(m, txnFromJson(f.json).seq), 0);
+  const envelopes = files.map((f) => txnFromJson(f.json));
+  clock = envelopes.reduce((m, e) => Math.max(m, e.seq), 0);
+  replyTimes = timesFromEnvelopes(envelopes.map((e) => ({ agent: e.agent, range: e.range, time: e.meta.time })));
   const seedDoc = loadDoc(JSON.stringify(body.base), files);
 
   editor = createEditor({ agent: AGENT, doc: seedDoc, decorations });
@@ -206,6 +222,8 @@ const refresh = async (): Promise<void> => {
   if (fresh.length === 0) return;
   const loaded = fresh.map((f) => ({ env: txnFromJson(f.json), name: f.name }));
   for (const l of loaded) { seen.add(l.name); clock = Math.max(clock, l.env.seq); }
+  for (const [k, v] of timesFromEnvelopes(loaded.map((l) => ({ agent: l.env.agent, range: l.env.range, time: l.env.meta.time }))))
+    replyTimes.set(k, v);
   loaded.sort(orderKey);
   editor.applyExternal(loaded.map((l) => txnOf(l.env)));
 };

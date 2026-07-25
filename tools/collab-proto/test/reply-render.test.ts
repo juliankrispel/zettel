@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { blockToHtml } from "../src/reply-render.ts";
+import { blockToHtml, timesFromEnvelopes } from "../src/reply-render.ts";
 
 test("blockToHtml wraps bold/italic/code/link and escapes text", () => {
   const html = blockToHtml({ text: "a b c code x", marks: [
@@ -20,4 +20,15 @@ test("blockToHtml escapes HTML special chars in text and link href", () => {
 
 test("blockToHtml handles a plain block (no marks)", () => {
   assert.equal(blockToHtml({ text: "plain", marks: [] }), "plain");
+});
+
+test("timesFromEnvelopes maps every counter in a range to the envelope time", () => {
+  const m = timesFromEnvelopes([
+    { agent: "julian", range: "5-7", time: 1000 },
+    { agent: "julian", range: "9", time: 2000 },
+  ]);
+  assert.equal(m.get("julian:5"), 1000);
+  assert.equal(m.get("julian:7"), 1000);
+  assert.equal(m.get("julian:9"), 2000);
+  assert.equal(m.get("julian:8"), undefined);
 });
