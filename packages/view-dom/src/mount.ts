@@ -1,4 +1,4 @@
-import { apply, positionCount, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor } from "@zettel/model";
+import { apply, positionCount, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator } from "@zettel/model";
 import { project, projector, type Decoration, type ProjTree } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset } from "./selection.js";
@@ -217,6 +217,14 @@ export const mount = (
     // post-edit state. Omitted -> `p.project(doc)` with no decorations arg,
     // byte-identical to pre-Task-4 behavior (project.ts's own guarantee).
     decorations?: (doc: Doc) => readonly Decoration[];
+    // Session Allocator injection (pass-through to createTxnLoop's own `alloc` opt -- see
+    // txn-loop.ts). Omitted -> the loop builds its own `createAllocator(agent, 1)`, byte-
+    // identical to prior behavior. Supplied -> the loop uses THIS allocator, so a consumer
+    // mounting over a seed doc authored by the SAME agent (and/or several sibling mounts)
+    // can share one high-water-seeded counter space and avoid colliding with ids already in
+    // the seed. The loop never observes the seed, so this is the ONLY way to make the
+    // allocator start above the seed's own same-agent counters.
+    alloc?: Allocator;
   },
 ): MountHandle => {
   // Core view-dom is island-AGNOSTIC: mount() names no island type and registers none.
@@ -230,7 +238,7 @@ export const mount = (
   // txn-loop.purity.test.ts. `doc`/`history` are no longer mutable locals here; every read
   // goes through `loop.getDoc()`/`loop.getHistory()` so there is exactly one authoritative
   // copy, owned by the loop.
-  const loop: TxnLoop = createTxnLoop(initialDoc, { agent: opts?.agent ?? "user" });
+  const loop: TxnLoop = createTxnLoop(initialDoc, { agent: opts?.agent ?? "user", alloc: opts?.alloc });
   const alloc = loop.alloc;
   // Re-reads `opts.decorations` against the loop's CURRENT doc -- called fresh at each
   // project() call site below, never memoized here.

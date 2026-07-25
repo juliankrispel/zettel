@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@zettel/model": "workspace:*",
+    "@zettel/editor": "workspace:*",
     "@zettel/projection": "workspace:*",
     "@zettel/island-figure": "workspace:*",
     "@zettel/island-table": "workspace:*",

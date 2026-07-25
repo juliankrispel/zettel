@@ -1,6 +1,6 @@
 import {
   spliceAt, text, tx, materialize, positionCount, deserialize,
-  type Doc, type Transaction, type Allocator,
+  type Doc, type Transaction, type Allocator, type Op, type Run,
 } from "@zettel/model";
 import { createStore, type Store, type ExternalEntry } from "@zettel/editor-core";
 import { docDigest, type TxnFile } from "./doc-dir.ts";
@@ -35,6 +35,47 @@ const fromCounter = (range: string): number => Number(range.split("-")[0]);
 // exactly as the pre-Store client did by always re-deriving from its serialized txn files). The
 // envelope's range/seq are irrelevant to `apply`, so a placeholder range is fine here.
 const canonicalizeTxn = (txn: Transaction): Transaction => txnOf(txnFromJson(txnToJson(envelopeOf(txn, "0"))));
+
+// Walk the FRESH ids a Transaction allocates under `agent` -- a splice's inserted content
+// (recursively through an island run's slots) plus its livenessId, and every markOp's own id.
+// Deliberately excludes deleteIds/reviveIds and a markOp's anchor refs (start/end): those name
+// EXISTING record positions, not ids this transaction minted, and could legitimately belong to
+// `agent` too (e.g. commenting on your own paragraph) -- folding them in would corrupt the
+// range below. Mirrors store.ts's `highestCounter` (same island-recursion shape) but walks a
+// TRANSACTION's ops, not a replayed Doc, because `commitLocal` (below) receives an
+// already-built txn whose ids came from a caller-owned allocator (a region editor's own mount,
+// or gloss-command's freshAlloc) -- never this Store's own counting allocator.
+const ownIdsOf = (op: Op, agent: string, out: number[]): void => {
+  const walkRun = (r: Run): void => {
+    if (r.kind === "text") {
+      if (r.startId.agent === agent) for (let i = 0; i < r.text.length; i++) out.push(r.startId.counter + i);
+      return;
+    }
+    if (r.id.agent === agent) out.push(r.id.counter);
+    if (r.kind === "island") for (const slot of Object.values(r.slots)) for (const rr of slot.store.runs()) walkRun(rr);
+  };
+  if (op.op === "splice") {
+    if (op.livenessId && op.livenessId.agent === agent) out.push(op.livenessId.counter);
+    for (const r of op.insert?.content ?? []) walkRun(r);
+  } else if (op.op === "mark") {
+    if (op.markOp.id.agent === agent) out.push(op.markOp.id.counter);
+  }
+  // "island" (structural change to an EXISTING island): `islandId` names an existing island,
+  // not a fresh one, and neither of today's two commitLocal producers (a region editor's
+  // within-block edits, gloss-command's record-level create) emits this op kind -- so its
+  // opaque `change` payload is not walked here.
+};
+
+// The counter RANGE (min..max) a Transaction consumed under `agent`, assuming a monotonic
+// counting allocator minted every id in one contiguous run (true of both commitLocal callers
+// today) -- exactly the `from`/`used` shape `writeFile` needs to name/stamp the txn file.
+const ownRangeOf = (txn: Transaction, agent: string): { from: number; used: number } => {
+  const ids: number[] = [];
+  for (const op of txn.ops) ownIdsOf(op, agent, ids);
+  if (ids.length === 0) throw new Error("Client.commitLocal: transaction allocated no ids for this agent");
+  const from = Math.min(...ids), to = Math.max(...ids);
+  return { from, used: to - from + 1 };
+};
 
 export class Client {
   readonly agent: string;
@@ -145,6 +186,30 @@ export class Client {
   // e.g. inserting a marker with attrs (a board card). One transaction, one claimed time.
   edit(build: (doc: Doc, alloc: Allocator) => Transaction, time?: number): TxnFile {
     return this.commit((doc, alloc) => ({ txn: build(doc, alloc), extra: null }), time).file;
+  }
+
+  // Fold an ALREADY-BUILT local transaction into the full doc and the wire (web/main.ts's
+  // region editors and record-level gloss creation, whose ids come from a caller-owned
+  // allocator, not this Store's own `commit()`-mediated one -- see `ownRangeOf` above for why
+  // this can't just be `edit()`). Integrates via the Store's `applyExternal` path (same
+  // mechanism a peer's txn uses: log + replay + clock-advance, no History entry) rather than
+  // `store.commit()` -- deliberately: a region editor's own mount keeps ITS OWN local
+  // undo/redo History (Finding 3, the editing-surface spec's Undo contract), so this txn must
+  // not also land in the Store's local History or Cmd-Z would see it twice under two different
+  // mechanisms. The clock-advance still happens (via `applyExternal`'s same-agent branch), so a
+  // later Store-mediated commit (comment/reply/resolve) never re-mints a counter this txn spent.
+  commitLocal(txn: Transaction, time?: number): TxnFile {
+    const seq = this.clock + 1;
+    const { from, used } = ownRangeOf(txn, this.agent);
+    const to = from + used - 1;
+    // Canonicalize BEFORE both the log and the wire (mirrors `commit()`/`writeFile`'s own
+    // convention -- see canonicalizeTxn's doc comment): applyExternal canonicalizes again
+    // internally, which is idempotent, but writeFile must serialize the SAME canon bytes now
+    // in the doc, not the raw in-memory txn a region editor/gloss-command handed us.
+    const ctxn = canonicalizeTxn(txn);
+    this.clock = seq;
+    this.store.applyExternal([{ txn: ctxn, order: { seq, agent: this.agent, counter: from }, consumed: to }]);
+    return this.writeFile(ctxn, from, used, seq, time);
   }
 
   // Replace a block's whole text via a MINIMAL diff: the common prefix and suffix are left

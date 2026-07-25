@@ -1,14 +1,20 @@
-import { serialize, offsetOf, parsePositionId, positionCount, positionIdAt } from "@zettel/model";
+import { serialize, offsetOf, parsePositionId, positionCount, positionIdAt, type Allocator } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { registerGlossIsland } from "@zettel/island-gloss";
 import { renderHomepage } from "../src/render.ts";
 import { Client } from "../../collab-proto/src/client-core.ts";
+import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
+import { txnFromJson, txnOf, rangeStart } from "../../collab-proto/src/txn-io.ts";
 import { layoutRail, type Card } from "../../collab-proto/src/layout.ts";
+import { RegionEditors } from "./region-editors.ts";
+import { buildGloss } from "./gloss-command.ts";
 
 // The newsprint surface: the homepage's own projection (render.ts, imported not forked) IS the
 // collaboration view. We render it addressable (data-pos handles per block), transplant it into
-// the page, and layer comments / click-to-edit / showDeleted / live SSE on top — all through the
-// same record + txn transport as every other agent.
+// the page, and layer comments / real in-place editing / showDeleted / live SSE on top — all
+// through the same record + txn transport as every other agent. Editing itself is delegated to
+// `RegionEditors` (Task 4): one `@zettel/editor` mount per editable `data-pos` region, each a
+// record-native sub-doc of the full record (Pin 5 — see region-editors.ts's own doc comment).
 
 registerCommentIsland();
 registerGlossIsland();
@@ -19,10 +25,10 @@ const GAP = 14;
 
 const $ = (id: string) => document.getElementById(id)!;
 let client: Client | null = null;
+let regions: RegionEditors | null = null;
 let chrome = "";
 let showDeleted = false;
 let activeHandle: string | null = null;
-let editing: { handle: string; area: HTMLTextAreaElement; host: HTMLElement } | null = null;
 let homepageScript = "";
 
 $("runhead").querySelector(".who")!.textContent = AGENT + " · ";
@@ -40,17 +46,51 @@ const load = async (): Promise<void> => {
   client = new Client(AGENT, JSON.stringify(body.base), asFiles(body.txns));
   renderPage(true);
 };
+
+// The SAME causal order the Store/doc-dir.ts replay by (seq, then agent, then the batch's
+// first counter). A region's own mount applies `applyExternal` txns IN ARRIVAL ORDER
+// (txn-loop.ts — unlike the Store's canonical-order replay of the FULL doc), so a batch of
+// remote files must be routed to `regions` pre-sorted, or a region's live doc could diverge
+// from a re-extraction of the full doc (Pin 5).
+const compareOrder = (a: { json: string }, b: { json: string }): number => {
+  const ea = txnFromJson(a.json), eb = txnFromJson(b.json);
+  return ea.seq !== eb.seq ? ea.seq - eb.seq
+    : ea.agent < eb.agent ? -1 : ea.agent > eb.agent ? 1
+      : rangeStart(ea.range) - rangeStart(eb.range);
+};
+
 const refresh = async (): Promise<void> => {
   if (!client) return;
   const body = (await (await fetch(`${BUTLER}/txns`)).json()) as { txns: { name: string; content: unknown }[] };
-  if (client.integrate(asFiles(body.txns))) renderPage(false); // live remote change re-renders
+  const known = new Set(client.files().map((f) => f.name));
+  const fresh = asFiles(body.txns).filter((f) => !known.has(f.name));
+  if (fresh.length === 0) return;
+  client.integrate(fresh); // CALLER-SYNC CONTRACT: fold every remote txn into the full doc first
+  fresh.sort(compareOrder);
+  for (const f of fresh) {
+    const txn = txnOf(txnFromJson(f.json));
+    if (!regions?.applyExternal(txn)) { renderPage(false); return; } // unroutable (or multi-region): a full re-render already reflects this whole batch
+  }
+  paintComments(); // a routed edit can shift text length; keep highlights/rail anchored correctly
 };
 const connect = () => { const es = new EventSource(`${BUTLER}/events`); es.addEventListener("txn", () => void refresh()); };
+
+// A per-call counting allocator for record-level commands built OUTSIDE any region editor
+// (gloss creation — Finding 1: the gloss island lives in the marginalia region, no single
+// block's sub-doc). Seeded from the append-only ledger's own filenames (doc-dir.ts's
+// `nextCounterFor`, never a doc walk) — the same pattern `seam-demo.ts`'s own `freshAlloc` uses.
+const freshAlloc = (): Allocator => {
+  let next = nextCounterFor(client!.files().map((f) => f.name), AGENT);
+  return {
+    agent: AGENT,
+    alloc: (n) => Array.from({ length: n }, () => ({ agent: AGENT, counter: next++ })),
+    observe: (id) => { if (id.agent === AGENT && id.counter >= next) next = id.counter + 1; },
+  };
+};
 
 // ---- render + transplant ---------------------------------------------------
 const renderPage = (first: boolean): void => {
   if (!client) return;
-  const caret = captureCaret(); // survive a re-render of an open editor
   const full = renderHomepage(serialize(client.doc), chrome, { addressable: true, showDeleted });
   const parsed = new DOMParser().parseFromString(full, "text/html");
   if (first) {
@@ -59,9 +99,31 @@ const renderPage = (first: boolean): void => {
   }
   $("page").innerHTML = parsed.querySelector("main")?.outerHTML ?? "";
   runHomepageScript(); // (re)draw figures + (re)bind glosses
-  paintComments();
-  bindBlocks();
-  restoreCaret(caret);
+  // NOTE: paintComments() is deliberately called AFTER regions.mountAll() below — mounting a
+  // region editor does el.innerHTML="" and rebuilds its DOM, which would destroy any highlight
+  // Ranges painted over the pre-mount text nodes. Comment highlights must map onto the FINAL
+  // (editor-rendered) DOM, so we paint once the regions are mounted.
+  // Real in-place editing: one @zettel/editor per editable data-pos region (region-editors.ts).
+  // `onLocalTxn` is the CALLER-SYNC CONTRACT's other half — every region commit must fold into
+  // the full doc (`client.commitLocal`) AND reach the wire (`post`); it does NOT re-render (the
+  // region's own mount already reflects its own edit) but does repaint comment anchors, whose
+  // DOM offsets can shift when a region's text length changes.
+  // Caret survival (Finding 2): capture the focused region + its selection BEFORE tearing the
+  // editors down, restore it AFTER the fresh mount. Every renderPage path that is NOT the region's
+  // own commit (a showDeleted toggle, an unroutable/multi-region remote fallback) would otherwise
+  // yank focus out of the region the user is editing.
+  const focus = regions?.captureFocus() ?? null;
+  regions?.destroyAll();
+  // ONE high-water-seeded allocator shared across every region editor (region-editors.ts):
+  // seeded from the append-only ledger's filenames (nextCounterFor — the SAME source freshAlloc
+  // uses for gloss creation), so region edits never mint an id colliding with the AGENT-authored
+  // record or with a sibling region. Recomputed each render: prior region commits have already
+  // been posted (onLocalTxn), so the ledger's high-water reflects them.
+  const seedCounter = nextCounterFor(client.files().map((f) => f.name), AGENT);
+  regions = new RegionEditors($("page"), () => client!.doc, (txn) => { void post(client!.commitLocal(txn)); paintComments(); }, AGENT, seedCounter);
+  regions.mountAll();
+  regions.restoreFocus(focus);
+  paintComments(); // paint highlights + rail onto the final (editor-mounted) DOM
 };
 
 // run the homepage's own JS (figures + gloss cards) isolated in an IIFE so top-level `const`
@@ -179,18 +241,24 @@ const buildSlip = (t: { handle: string; anchorText: string; replies: readonly { 
   return slip;
 };
 
-// ---- selection -> comment --------------------------------------------------
+// ---- selection -> comment / gloss -------------------------------------------
 const commentBtn = $("commentBtn") as HTMLButtonElement;
+const glossBtn = $("glossBtn") as HTMLButtonElement;
 document.addEventListener("selectionchange", () => {
-  if (editing) { commentBtn.style.display = "none"; return; }
   const sel = getSelection();
-  if (!sel || sel.isCollapsed || sel.rangeCount === 0) { commentBtn.style.display = "none"; return; }
-  const r = sel.getRangeAt(0);
-  if (!spanOf(r.startContainer) || !$("page").contains(r.commonAncestorContainer)) { commentBtn.style.display = "none"; return; }
+  const r = sel && !sel.isCollapsed && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+  if (!r || !spanOf(r.startContainer) || !$("page").contains(r.commonAncestorContainer)) {
+    commentBtn.style.display = "none";
+    glossBtn.style.display = "none";
+    return;
+  }
   const rect = r.getBoundingClientRect();
   commentBtn.style.display = "block";
   commentBtn.style.left = `${rect.left + scrollX}px`;
   commentBtn.style.top = `${rect.bottom + scrollY + 4}px`;
+  glossBtn.style.display = "block";
+  glossBtn.style.left = `${rect.left + scrollX + 92}px`;
+  glossBtn.style.top = `${rect.bottom + scrollY + 4}px`;
 });
 commentBtn.onclick = async () => {
   const sel = getSelection();
@@ -209,78 +277,50 @@ commentBtn.onclick = async () => {
   await post(file);
   renderPage(false);
 };
-
-// ---- click-to-edit a prose block -------------------------------------------
-const EDITABLE = new Set(["h1", "subtitle", "para", "quiet", "listingcap", "tablecap", "board-card", "footer", "abstract"]);
-const bindBlocks = (): void => {
-  for (const span of document.querySelectorAll<HTMLElement>("#page [data-pos]")) {
-    span.style.cursor = "text";
-    span.onclick = (e) => {
-      if (editing || getSelection()?.isCollapsed === false) return; // a selection is for commenting
-      if ((e.target as HTMLElement).closest("a, .gloss")) return; // let links/glosses do their thing
-      startEdit(span);
-    };
-  }
-};
-
-const blockText = (span: HTMLElement): string => span.textContent ?? "";
-
-const startEdit = (span: HTMLElement): void => {
+// Gloss creation is RECORD-LEVEL (Finding 1): the gloss island lives in the marginalia region,
+// which no single block's sub-doc contains, so it is built against the FULL doc (buildGloss,
+// gloss-command.ts) and folded in via `commitLocal` — never dispatched into a region editor.
+// `regions.focusedRange()` maps the focused region's own selection to record offsets.
+glossBtn.onclick = () => {
   if (!client) return;
-  const handle = span.getAttribute("data-pos")!;
-  const area = document.createElement("textarea");
-  area.className = "editing";
-  area.value = blockText(span);
-  const cs = getComputedStyle(span);
-  area.style.font = cs.font; area.style.color = cs.color;
-  span.style.display = "none";
-  span.parentElement!.insertBefore(area, span);
-  editing = { handle, area, host: span };
-  const fit = () => { area.style.height = "auto"; area.style.height = area.scrollHeight + "px"; };
-  area.oninput = fit; fit(); area.focus();
-  area.onkeydown = async (e) => {
-    if (e.key === "Escape") { cancelEdit(); }
-    else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); await saveEdit(); }
-  };
-};
-const cancelEdit = (): void => { if (!editing) return; editing.area.remove(); editing.host.style.display = ""; editing = null; };
-const saveEdit = async (): Promise<void> => {
-  if (!editing || !client) return;
-  const { handle, area, host } = editing;
-  const next = area.value;
-  const prev = blockText(host);
-  editing = null; area.remove(); host.style.display = "";
-  if (next === prev) return;
-  // replace the block's whole text: delete its content range, insert the new text (one txn)
-  const start = contentStartOf(host);
-  if (start === null) return;
-  const file = client.replaceBlockText(start, prev, next, Date.now());
-  await post(file);
+  const r = regions?.focusedRange();
+  if (!r) { flash("select some text to gloss"); return; }
+  const { txn } = buildGloss(client.doc, AGENT, freshAlloc(), r.from, r.to, "(new gloss)");
+  void post(client.commitLocal(txn));
+  commentBtn.style.display = "none";
+  glossBtn.style.display = "none";
+  getSelection()?.removeAllRanges();
   renderPage(false);
-};
-
-// ---- caret survival across a re-render (remote change lands elsewhere) ------
-const captureCaret = (): { handle: string; pos: number } | null => {
-  if (!editing) return null;
-  return { handle: editing.handle, pos: editing.area.selectionStart };
-};
-const restoreCaret = (c: { handle: string; pos: number } | null): void => {
-  if (!c) return;
-  const span = document.querySelector<HTMLElement>(`#page [data-pos="${cssEscape(c.handle)}"]`);
-  if (span) { startEdit(span); if (editing) { editing.area.selectionStart = editing.area.selectionEnd = Math.min(c.pos, editing.area.value.length); } }
 };
 
 // ---- runhead controls ------------------------------------------------------
 $("tDeleted").onclick = () => { showDeleted = !showDeleted; $("tDeleted").classList.toggle("on", showDeleted); renderPage(false); };
-$("tUndo").onclick = async () => { const r = client?.undo(Date.now()); if (r && "file" in r) { await post(r.file); renderPage(false); } else flash(r ? "not undoable here" : "nothing to undo"); };
-$("tRedo").onclick = async () => { const r = client?.redo(Date.now()); if (r) { await post(r.file); renderPage(false); } else flash("nothing to redo"); };
+// Undo contract (editing-surface spec, Finding 3): a within-block edit undoes through the
+// FOCUSED region editor's own History; a record-level op (comment/resolve/gloss creation)
+// undoes through the Store-mediated `client.undo()`/`redo()`, exactly as before this task.
+const doUndo = async (): Promise<void> => {
+  const ed = regions?.focusedEditor();
+  if (ed) { ed.undo(); return; }
+  const r = client?.undo(Date.now());
+  if (r && "file" in r) { await post(r.file); renderPage(false); } else flash(r ? "not undoable here" : "nothing to undo");
+};
+const doRedo = async (): Promise<void> => {
+  const ed = regions?.focusedEditor();
+  if (ed) { ed.redo(); return; }
+  const r = client?.redo(Date.now());
+  if (r) { await post(r.file); renderPage(false); } else flash("nothing to redo");
+};
+$("tUndo").onclick = doUndo;
+$("tRedo").onclick = doRedo;
 addEventListener("keydown", (e) => {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !editing) { e.preventDefault(); (e.shiftKey ? $("tRedo") : $("tUndo")).click(); }
+  if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "z") return;
+  if ((e.target as HTMLElement)?.closest?.("input, textarea")) return; // let a native field (e.g. a reply box) keep its own undo
+  e.preventDefault();
+  void (e.shiftKey ? doRedo() : doUndo());
 });
 addEventListener("resize", () => client && renderRail());
 
 const flash = (msg: string): void => { const el = $("runhead").querySelector(".who")! as HTMLElement; const old = el.textContent; el.textContent = msg + " · "; setTimeout(() => (el.textContent = old), 1400); };
-const cssEscape = (s: string) => s.replace(/["\\]/g, "\\$&");
 
 void load().then(connect);
 
