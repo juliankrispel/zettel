@@ -1,11 +1,11 @@
-import { registerCommentIsland } from "@zettel/island-comment";
+import { registerCommentIsland, type ReactionSummary } from "@zettel/island-comment";
 import { createEditor, type Editor } from "@zettel/editor";
 import type { Allocator, Doc, Op, PositionId, Run, Transaction } from "@zettel/model";
 import type { Decoration } from "@zettel/projection";
 import { parsePositionId } from "@zettel/model";
 import { loadDoc, nextCounterFor, type TxnFile } from "../src/doc-dir.ts";
 import { txnToJson, txnFromJson, envelopeOf, txnOf, rangeToken, type TxnEnvelope } from "../src/txn-io.ts";
-import { buildComment, buildReply, buildResolve, buildRetractThread, buildRetractReply, readThreads, type Thread } from "../src/comments.ts";
+import { buildComment, buildReply, buildResolve, buildRetractThread, buildRetractReply, buildReact, readThreads, type Thread } from "../src/comments.ts";
 import { layoutRail, type Card } from "../src/layout.ts";
 import { timesFromEnvelopes, blockToHtml } from "../src/reply-render.ts";
 
@@ -273,6 +273,42 @@ const render = (): void => {
   renderPanel();
 };
 
+// Reaction chips + picker — the interactive counterpart to `buildCard`'s read-only chips
+// (above). One `reactionRow` per target: the thread handle for the opening comment, or a
+// reply's handle. Clicking an existing chip or a picker emoji TOGGLES the acting agent's
+// reaction for that target via feature-1's `react` op (comments.ts's `buildReact`),
+// dispatched the same way Resolve/Retract are — `editor.dispatch`, no manual post/render.
+const PICKER = ["👍", "🎉", "❤️", "👀", "🙏", "🚀"];
+const reactionRow = (target: string, summaries: readonly ReactionSummary[]): HTMLElement => {
+  const row = document.createElement("div");
+  row.className = "rx-row";
+  for (const s of summaries) {
+    const chip = document.createElement("button");
+    chip.className = "chip" + (s.agents.includes(AGENT) ? " mine" : "");
+    chip.title = s.agents.join(", ");
+    chip.textContent = `${s.emoji} ${s.count}`;
+    chip.onclick = (e) => { e.stopPropagation(); toggleReaction(target, s.emoji, !s.agents.includes(AGENT)); };
+    row.appendChild(chip);
+  }
+  const add = document.createElement("span");
+  add.className = "rx-add";
+  const plus = document.createElement("button"); plus.className = "chip ghost"; plus.textContent = "＋";
+  const tray = document.createElement("span"); tray.className = "rx-tray"; tray.hidden = true;
+  for (const emoji of PICKER) {
+    const b = document.createElement("button"); b.className = "chip"; b.textContent = emoji;
+    b.onclick = (e) => { e.stopPropagation(); const present = summaries.find((s) => s.emoji === emoji)?.agents.includes(AGENT) ?? false; toggleReaction(target, emoji, !present); };
+    tray.appendChild(b);
+  }
+  plus.onclick = (e) => { e.stopPropagation(); tray.hidden = !tray.hidden; };
+  add.appendChild(plus); add.appendChild(tray); row.appendChild(add);
+  return row;
+};
+
+const toggleReaction = (target: string, emoji: string, value: boolean): void => {
+  if (!editor || !panelHandle) return;
+  editor.dispatch(buildReact(editor.doc, AGENT, freshAlloc(), panelHandle, target, emoji, value).ops);
+};
+
 // The panel drawer's own render — shows/hides `#panel` by `panelHandle` (UI state only, see
 // above). This slice is the SHELL: visibility + width only, body left empty for Task 5 to fill.
 const panelEl = () => document.getElementById("panel")!;
@@ -295,6 +331,7 @@ const renderPanel = (): void => {
   excerpt.className = "panel-excerpt" + (thread.anchorText ? "" : " orphan");
   excerpt.textContent = thread.anchorText || "(commented text deleted)";
   head.appendChild(excerpt);
+  head.appendChild(reactionRow(thread.handle, thread.reactions));
   body.appendChild(head);
 
   // Replies: author · claimed-time (or "retracted by <agent>" if deleted, under showDeleted),
@@ -316,6 +353,7 @@ const renderPanel = (): void => {
       p.innerHTML = blockToHtml(b);
       box.appendChild(p);
     }
+    box.appendChild(reactionRow(r.handle, r.reactions));
     body.appendChild(box);
   }
 };
