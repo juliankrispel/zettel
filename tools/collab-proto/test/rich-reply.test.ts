@@ -50,3 +50,36 @@ test("Client.reply accepts markdown and produces a rich reply", () => {
   assert.match(reply.text, /hi there and code/);
   assert.deepEqual(reply.blocks[0]!.marks.map((m) => m.type).sort(), ["bold", "code"]);
 });
+
+test("gate: multi-paragraph rich reply is ONE reply (not N); retract targets the whole reply", () => {
+  const { c, handle } = seed();
+  c.reply(handle, "p1\n\np2\n\np3", 1001);
+  const before = readThreads(c.doc).find((t) => t.handle === handle)!.replies;
+  assert.equal(before.length, 1);                          // three paragraphs = ONE reply
+  const target = before[0]!.handle;                        // the "reply" marker id
+  c.retractReply(handle, target, 1002);                    // retract whole reply
+  const after = readThreads(c.doc).find((t) => t.handle === handle)!.replies;
+  assert.equal(after.length, 0);                           // entire multi-block reply gone (not just p1)
+});
+
+test("gate: shared-subset equivalence — reading is independent of which allocator minted it", () => {
+  // Two clients, different agents → different ids, SAME markdown → SAME reading (blocks/text/mark types+values).
+  const md = "a **b** c *d* [e](http://x) `f`";
+  const read = (agent: string) => {
+    const base = importMarkdown("Hello world here.\n", "import/md");
+    const c = new Client(agent, base, []);
+    const { handle } = c.comment(1, 6, 1000);
+    c.reply(handle, md, 1001);
+    const r = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!;
+    return { text: r.text, marks: r.blocks[0]!.marks.map((m) => ({ type: m.type, from: m.from, to: m.to, value: m.value })) };
+  };
+  assert.deepEqual(read("julian"), read("mira"));          // id-agnostic reading equivalence
+});
+
+test("gate: code asymmetry — a CLI backtick reply round-trips a code mark in the reading", () => {
+  const { c, handle } = seed();
+  c.reply(handle, "run `npm test` now", 1001);
+  const marks = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!.blocks[0]!.marks;
+  const code = marks.find((m) => m.type === "code")!;
+  assert.ok(code, "code mark present from backticks");     // panel (3a) styles this monospace
+});
