@@ -91,6 +91,22 @@ forces it" — or be honestly reclassified as a choice.
   Stakes: whether concurrent bold+unbold has a principled winner or surfaces both intents to the UI.
   Suspected: choice, with strong pragmatic grounds (ADR 012's determinism-over-causal-intuition
   trade already prices it).
+  **Sharpened 2026-07-25 — the prior question is not *whether* LWW but *which order*.** Zettel's LWW
+  is `pidCompare`: agent-name first, counter second. Agent names carry no time, so the register is
+  **atemporal** — *the record is append-only, but the newest append doesn't win.* A later agent's
+  override loses to any earlier claim with a bigger pid. ADR 012 §(c) states this and prices it for
+  undo; [the marginalia finding](mark-lww-atemporality-finding.md) shows the first case where it
+  silently breaks working machinery (the gloss→island migration routed around id-order via append
+  order, and `serialize()`'s `pidCompare` canonicalization takes that route away), and shows the
+  blast radius is every `pidCompare` register — mark values, liveness claims, `setResolved`,
+  reactions, table axes. Where correctness holds today it holds because something *other than* the
+  LWW order does the work (a tombstone, a same-agent counter chain, or no contention at all). So the
+  entry must run three counterfactuals, not one: multi-value register; **temporal LWW** (Lamport/HLC
+  ahead of agent name — does convergence survive?); and **unconditional retirement** (a `remove` over
+  an add's exact anchors retires it regardless of pid, so retirement stops being a popularity
+  contest). Note the constraint that makes this hard: the current winner is a commutative, idempotent
+  max over every op that ever touched the atom, which is *why* all delivery orders agree — any
+  temporal key must keep that property. Verdict likely **choice**, and one with a live cost.
 - **003 · Why tombstones forever, rather than garbage collection?** Stakes: the memory trade
   (homepage § 10) and every anchor guarantee. Suspected: bedrock *given* the anchor promise;
   the real question is whether archival epochs are a boundary of the promise or a breach of it.

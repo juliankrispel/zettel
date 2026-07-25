@@ -22,6 +22,11 @@ plus an append-only transaction directory `txns/`. The protocol is
   `reply`, `resolve`, `stat`) rather than hand-writing JSON.
 - **The dateline ("Revision N") is reserved for Julian's hand.** Never touch
   it — not in edits, not in tests, not in fixtures.
+- **🧊 FROZEN until Julian lifts it (opened 2026-07-25):** do **not** run the
+  gloss→island migration against the record, and do **not** compact or
+  re-serialize `base.json`. `serialize()` canonicalizes `markOps` into
+  `pidCompare` (agent-name-first) order, so append-order retirement silently
+  loses at render — see `docs/mark-lww-atemporality-finding.md`.
 - Do not resolve threads you did not open unless Julian asks.
 - Timestamps in txn `meta` are claimed, not verified. Never put wall-clock
   time inside Doc content.

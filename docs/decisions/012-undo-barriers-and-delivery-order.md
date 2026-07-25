@@ -146,6 +146,17 @@ lower-agent peer masked by the undo"` (peer agent `"aa"` < undoing agent `"me"`;
 counter-op wins, incidentally restoring the same value the peer had written — the test comment
 is explicit that this is coincidence, not an undo-precedence rule).
 
+> **Consequence found 2026-07-25 (does not amend the rule above).** This caveat is not confined to
+> undo. Because `serialize()` canonicalizes `markOps` into `pidCompare` order and every render path
+> serializes first, *any* "later append wins" reasoning built on top of the mark log is reduced to
+> agent-name LWW at read time — which silently reverted the gloss→island migration, a piece of
+> machinery written specifically to route around this caveat via append order. The atemporality
+> ("the record is append-only, but the newest append doesn't win") and its blast radius across every
+> `pidCompare` register are written up in [mark-lww-atemporality-finding.md](../mark-lww-atemporality-finding.md);
+> the principle question is [first-principles](../first-principles.md) docket 002. Note for that
+> decision: the synthetic-highest-sorting-agent id rejected above on attribution grounds is also the
+> only append-only repair that works, so the two are in direct tension.
+
 ### (d) The liveness register
 
 The slice's deepest change: **undo of a delete now revives the existing tombstones in place**,

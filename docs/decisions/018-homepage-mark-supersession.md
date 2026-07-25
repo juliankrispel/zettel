@@ -33,3 +33,42 @@ But a future edit or migration that appends a competing op for the same (type, r
 - **No immediate action required.** The coexistence is safe as long as the dataset has at most one op per (type, range) and no concurrent add/remove races.
 - **On future unification:** decide whether seq-order (record projection) or id-order (model folding) becomes the canonical semantics, or introduce a third total order that makes both converge. Document the choice in a follow-up ADR and update the weaker path (editor decorations or record projection) to use it.
 - **Test coverage:** a concurrent-mark fuzz test (if added) should verify that both paths agree, or deliberately document and isolate any agreed-upon order divergences.
+
+## Correction — 2026-07-25 (measured, Project C Landing 3)
+
+Landing 3 built the differential this ADR's "Test coverage" consequence asked for
+(`tools/homepage/test/mark-resolution-differential.test.ts`) plus probes. Three claims above are wrong
+about the running system. Full write-up: [mark-lww-atemporality-finding.md](../mark-lww-atemporality-finding.md).
+
+1. **"The ops array is guaranteed to be in `seq` order; thus last op = highest `seq` = LWW" (Context §1) —
+   true of the in-memory doc after `loadDoc`, false of what the renderer iterates.** `serialize()` sorts
+   `markOps` by `pidCompare` ([serialize.ts:24](../../packages/model/src/serialize.ts), "canonical log
+   order") and **every** render path serializes first: `renderHomepage(serialize(doc), chrome)`
+   ([publish.ts:38](../../tools/homepage/src/publish.ts)), and the web client identically. So
+   `marksInRange`'s "last op wins" resolves to the **`pidCompare`-max**, not the highest `seq`.
+   `record.ts` is *not* a seq-LWW resolver in the publish path; it is an id-order resolver with a
+   coarser key.
+
+2. **"Seq-order LWW is what makes 'retire old, add new' produce the intended behavior" (§ Why the
+   divergence exists) — false; the migration's retirement does not survive canonicalization.** Probed:
+   with the original mark minted by `import/html` (all 23 of the record's gloss-family marks) or
+   `claude-cowork`, the post-`serialize` winner is the **original** `add`, so the migration is reverted
+   at render. It only wins where the original author's agent name sorts *below* `cc/gloss-migrate`. The
+   migration's header comment (lines 29-36) documents the append-order mechanism it relies on; that
+   mechanism does not exist at read time. Pinned as a failing `todo` in
+   `tools/homepage/test/gloss-migration-lww.test.ts`.
+
+3. **"A competing op for the same (type, range) … will observe a discrepancy" (§ coexistence) — inverted.**
+   For same-`(type, range)` competition the two paths **agree**, because both reduce to `pidCompare`-max;
+   what they agree on is the older, higher-agent op. The actual divergence surface is
+   **overlapping-but-different-range** same-type marks, where `marksInRange` keeps *both* (distinct
+   `type|s|e` keys) while `attributesAt` collapses to one winner per offset. That case is the differential's
+   committed positive control. Consequently the differential reports **AGREE** over today's record (74
+   blocks, 58 marks) — which is *incidental* (58 uncontested `add`s), not evidence of safety.
+
+**Bearing on unification (Consequence 2).** The choice is not "seq-order vs id-order" — there is no
+seq-order resolver in the publish path to choose. It is: keep `pidCompare` and accept that the newest
+append doesn't win, or give the LWW key a temporal component / make `remove` unconditional retirement.
+That is a model-semantics decision ([first-principles](../first-principles.md) docket 002, ADR 012 §(c)),
+and it is Julian-gated. **A standing freeze is in force** meanwhile: do not run the gloss migration
+against the live record, and do not compact/re-serialize `base.json`.

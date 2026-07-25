@@ -15,9 +15,20 @@ merge commit. If your claim conflicts on commit, the other session won it — pi
 | 5 | Comments v2: brainstorm → spec → build (panel, rich text, delete, reactions, links, orphan cards) | — | comments-v2-design.md | cc/confident-pasteur | reactions/deletion/3b-rich-reply/3a-panel on ac8f21c; **remaining: 3c draft-then-submit composer, slice 4 links/addressing** — all on the collab-proto seam-demo surface |
 | 6 | Mention routing: client inserts mention objects; daemon filters SSE for its name | 4, 5 (partial) | agent-presence.md § 4 | — | — |
 | 7 | Gloss-as-island: finish merge with the 3 post-fork checks (live-record gates, slip 24 mixed-mode, dateline fixture scan) | — | in flight (existing session) | in flight | — |
-| 8 | Project C: gloss+comment on ONE shared surface — @zettel/marginalia extraction + panel port + affordance matrix + mark reconciliation toward the model (3 independently-green landings; composting cycle = slice 2, deferred) | 7 (gloss island present) | superpowers/specs/2026-07-25-project-c-marginalia-surface-design.md · plan: superpowers/plans/2026-07-25-project-c-marginalia.md | cc/confident-pasteur | **Landing 1 DONE (afdff37..1339ffc). Landing 2 (rail+panel+affordance matrix, readMarginalia/readGlosses, buildRetractGloss + buildEditGlossBody spike) DONE (0aac7df..33136bb, golden byte-identical, whole-branch review clean). Landing 3 (mark reconciliation) is Julian-gated — differential test surfaces findings, no auto-switch.** |
+| 8 | Project C: gloss+comment on ONE shared surface — @zettel/marginalia extraction + panel port + affordance matrix + mark reconciliation toward the model (3 independently-green landings; composting cycle = slice 2, deferred) | 7 (gloss island present) | superpowers/specs/2026-07-25-project-c-marginalia-surface-design.md · plan: superpowers/plans/2026-07-25-project-c-marginalia.md | cc/confident-pasteur | **Landing 1 DONE (afdff37..1339ffc). Landing 2 (rail+panel+affordance matrix, readMarginalia/readGlosses, buildRetractGloss + buildEditGlossBody spike) DONE (0aac7df..33136bb, golden byte-identical, whole-branch review clean). Landing 3: differential DONE (AGREE over the record, 74 blocks/58 marks, + positive control). Task 3.2 resolver switch **HELD** pending `docs/mark-lww-atemporality-finding.md` (pidCompare-LWW atemporality reverts the gloss migration; first-principles 002 / ADR 012 §(c)) — see the freeze above. record.ts unswitched, golden never re-blessed.** |
 
 Standing constraints for every task (also in CLAUDE.md): the record is append-only — repair
 nothing, including the two errata names (julian,376)/(julian,458), which uniqueness-assuming
 code must tolerate as documented; the dateline is Julian's alone — no test or fixture may
 touch or assert it; run the bar-relevant gates (agent-presence.md § 7) for anything you land.
+
+> **🧊 STANDING FREEZE (opened 2026-07-25, Julian-gated — lift only on Julian's word).**
+> **(1) Do not run the gloss→island migration** (`tools/homepage/scripts/migrate-gloss-to-island.ts`)
+> **against `site/homepage.zettel`. (2) No compaction and no re-serialization of the record's
+> `base.json`.** Reason: `serialize()` canonicalizes `markOps` into `pidCompare` (agent-name-first)
+> order and every render serializes first, so the migration's append-order retirement of the 23
+> legacy `import/html` gloss marks is reverted at render — the record is append-only, but the newest
+> append doesn't win. Full write-up + the four options: `docs/mark-lww-atemporality-finding.md`;
+> principle question: `docs/first-principles.md` docket 002; rule: ADR 012 §(c). Nothing in the
+> published record is currently wrong (58 uncontested marks) — this is a pre-incident freeze, and the
+> agreement it protects is incidental, not structural.
