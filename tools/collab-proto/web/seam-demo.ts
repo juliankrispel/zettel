@@ -292,7 +292,7 @@ const renderPanel = (): void => {
   const head = document.createElement("div");
   head.className = "panel-head";
   const excerpt = document.createElement("div");
-  excerpt.className = "panel-excerpt" + (thread.anchor ? "" : " orphan");
+  excerpt.className = "panel-excerpt" + (thread.anchorText ? "" : " orphan");
   excerpt.textContent = thread.anchorText || "(commented text deleted)";
   head.appendChild(excerpt);
   body.appendChild(head);
