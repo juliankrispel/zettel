@@ -71,6 +71,42 @@ export const buildReact = (
 ): Transaction =>
   tx(meta("react", agent), react(parsePositionId(thread), alloc.alloc(1)[0]!, parsePositionId(target), emoji, value));
 
+// The live-offset range of the reply block whose marker is `markerId`, within the body slot:
+// from the marker through every run up to (excluding) the next marker, or the slot end.
+const replyBlockRange = (body: Doc, markerId: PositionId): { start: number; len: number } => {
+  const runs = [...body.store.runs()];
+  let offset = 0;
+  for (let i = 0; i < runs.length; i++) {
+    const r = runs[i]!;
+    const rlen = r.kind === "text" ? r.text.length : 1;
+    if (r.kind === "marker" && r.id.agent === markerId.agent && r.id.counter === markerId.counter && !r.deleted) {
+      let len = rlen;
+      for (let j = i + 1; j < runs.length; j++) {
+        const rr = runs[j]!;
+        if (rr.kind === "marker") break;
+        len += rr.kind === "text" ? rr.text.length : 1;
+      }
+      return { start: offset, len };
+    }
+    if (!r.deleted) offset += rlen; // live-offset space skips tombstones
+  }
+  throw new Error(`retract-reply: reply block not found: ${serializePositionId(markerId)}`);
+};
+
+// Retract a reply: one path-scoped splice-delete over the reply block's [marker, ...text]
+// range in the thread's `body` slot, with a fresh livenessId. Invert = revive (same ids,
+// text + reactions preserved). No new op kind.
+export const buildRetractReply = (
+  doc: Doc, agent: AgentId, alloc: Allocator, thread: string, replyHandle: string,
+): Transaction => {
+  const threadId = parsePositionId(thread);
+  const body = bodyDocOf(doc, threadId);
+  const { start, len } = replyBlockRange(body, parsePositionId(replyHandle));
+  const path = [{ islandId: threadId, slotId: "body" }];
+  const op = spliceAt(body, start, len, undefined, undefined, path, alloc.alloc(1)[0]!);
+  return tx(meta("retract-reply", agent), op);
+};
+
 // ---- reading ---------------------------------------------------------------
 
 export interface Reply {
