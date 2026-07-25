@@ -20,14 +20,11 @@
       .slip .reply .who { font-weight: 600; font-size: 0.68rem; color: #8d867a; letter-spacing: .04em; }
       .slip input { width: 100%; box-sizing: border-box; border: 1px solid rgba(141,134,122,0.45); background: #fffdf7; padding: .3rem; font: inherit; font-size: 0.78rem; margin-top: .3rem; }
       .slip .row { display: flex; gap: .5rem; margin-top: .4rem; }
-      .slip button, #commentBtn { font: inherit; font-size: 0.72rem; font-family: "Iowan Old Style", Palatino, serif; font-style: italic; color: #555046; background: none; border: 0; border-bottom: 1px solid rgba(141,134,122,0.5); cursor: pointer; padding: 0; }
-      .slip button:hover, #commentBtn:hover { border-bottom-color: #1a1712; color: #1a1712; }
+      .slip button, #commentBtn, #glossBtn { font: inherit; font-size: 0.72rem; font-family: "Iowan Old Style", Palatino, serif; font-style: italic; color: #555046; background: none; border: 0; border-bottom: 1px solid rgba(141,134,122,0.5); cursor: pointer; padding: 0; }
+      .slip button:hover, #commentBtn:hover, #glossBtn:hover { border-bottom-color: #1a1712; color: #1a1712; }
       ::highlight(comment) { background: #fdf0c0; }
       ::highlight(comment-active) { background: #f6d55a; }
-      #commentBtn { position: absolute; z-index: 20; display: none; background: #f4f0e5; border: 1px solid rgba(141,134,122,0.45); padding: .2rem .5rem; }
-      /* click-to-edit surface, in the page's own type */
-      .editing { width: 100%; box-sizing: border-box; border: 0; border-left: 2px solid #c9a227; background: #fffdf7;
-        font-family: inherit; font-size: inherit; line-height: inherit; color: #1a1712; padding: 0 0 0 .7rem; margin: 0; resize: none; outline: none; }
+      #commentBtn, #glossBtn { position: absolute; z-index: 20; display: none; background: #f4f0e5; border: 1px solid rgba(141,134,122,0.45); padding: .2rem .5rem; }
       /* showDeleted */
       del[data-deleted-by] { color: #c73e1d; text-decoration: line-through; text-decoration-color: rgba(199,62,29,0.5); }
       /* the runhead control: a small-caps word, not a switch */
@@ -43,6 +40,7 @@
     <div id="page"></div>
     <div id="rail"></div>
     <button id="commentBtn">comment</button>
+    <button id="glossBtn">gloss</button>
     <script type="module" src="./dist/bundle.js"></script>
   </body>
 </html>

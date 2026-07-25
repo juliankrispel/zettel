@@ -111,6 +111,16 @@ export class RegionEditors {
     return null;
   }
 
+  // The region editor whose element currently holds DOM focus -- a collapsed caret counts,
+  // unlike `focusedRange()` above (which needs a real, non-collapsed selection for gloss
+  // creation). What the runhead undo/redo controls and Cmd-Z/Cmd-Shift-Z route to (the
+  // editing-surface spec's Undo contract, Finding 3): per-region typing/mark edits undo
+  // through the FOCUSED region's own History, never the record-level Store's.
+  focusedEditor(): Editor | null {
+    for (const entry of this.entries.values()) if (entry.el.contains(document.activeElement)) return entry.editor;
+    return null;
+  }
+
   destroyAll(): void {
     for (const entry of this.entries.values()) entry.editor.destroy();
     this.entries.clear();
