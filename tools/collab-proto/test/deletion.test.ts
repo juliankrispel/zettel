@@ -2,8 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { Client } from "../src/client-core.ts";
-import { readThreads, buildRetractReply } from "../src/comments.ts";
+import { readThreads, buildRetractReply, buildRetractThread } from "../src/comments.ts";
 import { importMarkdown } from "../../md-import/src/import.ts";
+import { materialize } from "@zettel/model";
 
 registerCommentIsland();
 
@@ -28,4 +29,25 @@ test("buildRetractReply tombstones a reply block; readThreads hides it by defaul
   const t1 = readThreads(c.doc).find((x) => x.handle === handle)!;
   assert.equal(t1.replies.length, 1);
   assert.equal(t1.replies[0]!.text, "second reply");
+});
+
+test("buildRetractThread tombstones the island + removes the anchor; default reading drops it", () => {
+  const { c, handle } = seedWithReplies();
+  assert.equal(readThreads(c.doc).some((t) => t.handle === handle), true);
+  c.edit((doc, alloc) => buildRetractThread(doc, "julian", alloc, handle), 1004);
+  // default reading: the thread is gone
+  assert.equal(readThreads(c.doc).some((t) => t.handle === handle), false);
+});
+
+test("retract thread → undo restores the reading exactly (thread + anchor + replies)", () => {
+  const { c, handle } = seedWithReplies();
+  const readBefore = materialize(c.doc);
+  const threadBefore = readThreads(c.doc).find((t) => t.handle === handle)!;
+  c.edit((doc, alloc) => buildRetractThread(doc, "julian", alloc, handle), 1004);
+  const un = c.undo(1005);
+  assert.ok(un && "file" in un, "undo produced an inverse txn");
+  assert.equal(materialize(c.doc), readBefore);                     // the READING round-trips exactly
+  const after = readThreads(c.doc).find((t) => t.handle === handle)!;
+  assert.deepEqual(after.anchor, threadBefore.anchor);              // anchor mark restored (re-add on undo)
+  assert.equal(after.replies.length, threadBefore.replies.length); // replies restored
 });

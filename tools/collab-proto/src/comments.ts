@@ -1,7 +1,7 @@
 import {
   marker, text, spliceAt, tx, arrayStore, positionCount, serializePositionId, parsePositionId,
-  anchorAt, resolveAnchor, materialize,
-  type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp,
+  anchorAt, resolveAnchor, materialize, offsetOf,
+  type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp, type MarkChange,
 } from "@zettel/model";
 import { commentThreadIsland, setResolved, react, summarizeReactions } from "@zettel/island-comment";
 import type { CommentProps, ReactionSummary } from "@zettel/island-comment";
@@ -105,6 +105,38 @@ export const buildRetractReply = (
   const path = [{ islandId: threadId, slotId: "body" }];
   const op = spliceAt(body, start, len, undefined, undefined, path, alloc.alloc(1)[0]!);
   return tx(meta("retract-reply", agent), op);
+};
+
+// The winning `comment` add op for `handle` (the anchor), or undefined. Same lookup readThreads
+// uses (by op.value === handle among action:"add" comment ops).
+const anchorAddOp = (doc: Doc, handle: string): MarkOp | undefined => {
+  for (const op of doc.markOps) if (op.type === COMMENT_MARK && op.action === "add" && String(op.value) === handle) return op;
+  return undefined;
+};
+
+// Retract a thread: ONE transaction = tombstone the island's single position (LWW liveness
+// register, sets IslandRun.deleted/livenessId) + remove the anchor `comment` mark. The remove
+// reuses the add op's EXACT anchors (buildComment used before/after, non-expanding — removeMark's
+// configFor("comment") default biases would not match). Invert restores both (revive island +
+// base-diff the mark back to `add`) as one inverse transaction.
+//
+// Known limitation: the anchor-mark remove is LWW by pidCompare(op.id, addId) — a retractor
+// whose agent sorts below the commenter may not win attributesAt. Rendering is correct
+// regardless because the tombstoned island drops the thread from readThreads/decorations.
+export const buildRetractThread = (doc: Doc, agent: AgentId, alloc: Allocator, thread: string): Transaction => {
+  const threadId = parsePositionId(thread);
+  const islandOffset = offsetOf(doc, threadId);
+  if (islandOffset === null) throw new Error(`retract-thread: island not found: ${thread}`);
+  const tombstone = spliceAt(doc, islandOffset, 1, undefined, undefined, undefined, alloc.alloc(1)[0]!);
+
+  const add = anchorAddOp(doc, thread);
+  if (!add) return tx(meta("retract-thread", agent), tombstone); // no anchor to remove (already gone)
+
+  const markRemove: MarkChange = {
+    op: "mark",
+    markOp: { id: alloc.alloc(1)[0]!, type: COMMENT_MARK, action: "remove", start: add.start, end: add.end },
+  };
+  return tx(meta("retract-thread", agent), tombstone, markRemove);
 };
 
 // ---- reading ---------------------------------------------------------------
