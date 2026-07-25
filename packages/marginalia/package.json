@@ -6,10 +6,12 @@
   "types": "./src/index.ts",
   "peerDependencies": {
     "@zettel/model": "workspace:*",
-    "@zettel/island-comment": "workspace:*"
+    "@zettel/island-comment": "workspace:*",
+    "@zettel/island-gloss": "workspace:*"
   },
   "devDependencies": {
     "@zettel/model": "workspace:*",
-    "@zettel/island-comment": "workspace:*"
+    "@zettel/island-comment": "workspace:*",
+    "@zettel/island-gloss": "workspace:*"
   }
 }
