@@ -1,10 +1,11 @@
 import {
   marker, text, spliceAt, tx, arrayStore, positionCount, serializePositionId, parsePositionId,
-  anchorAt, resolveAnchor, materialize, offsetOf,
+  anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark,
   type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp, type MarkChange,
 } from "@zettel/model";
 import { commentThreadIsland, setResolved, react, summarizeReactions } from "@zettel/island-comment";
 import type { CommentProps, ReactionSummary } from "@zettel/island-comment";
+import { parseInline, type Span } from "../../md-import/src/markdown.ts";
 
 // Shared comment mechanics for the prototype — used by the browser client, the CLI, and
 // the proof gates. Entry 001 of the design: a comment's ANCHOR is a mark over the commented
@@ -60,6 +61,46 @@ export const buildReply = (doc: Doc, agent: AgentId, alloc: Allocator, handle: s
   const op = spliceAt(slot, positionCount(slot), 0, content, undefined, path);
   return tx(meta("reply", agent), op);
 };
+
+// A rich reply: split `markdown` into paragraphs (blank-line separated), emit one block per
+// paragraph (first block markerType "reply" — the boundary; rest "paragraph"), each block a
+// [marker, ...text] pair, plus one inline mark op per parseInline Span (bold/italic/link/code).
+// Ports md-import's Builder onto the LIVE runtime: real `alloc`, `anchorAt(slot, ...)`,
+// `marker()`/`text()`, path-scoped `addMark`. Offsets are slot-local, shifted by the reply's
+// insertion offset. ONE transaction (splice + mark ops) so undo/retract is atomic.
+export const buildReplyRich = (doc: Doc, agent: AgentId, alloc: Allocator, handle: string, markdown: string): Transaction => {
+  const threadId = parsePositionId(handle);
+  const slot = bodyDocOf(doc, threadId);
+  const path = [{ islandId: threadId, slotId: "body" }];
+  const paras = markdown.split(/\n{2,}/).map((p) => p.replace(/\n/g, " ").trim()).filter((p) => p.length > 0);
+  const source = paras.length > 0 ? paras : [""];
+
+  const base = positionCount(slot);          // reply is appended at slot end
+  const content: Run[] = [];
+  const markSpecs: { from: number; to: number; type: Span["type"]; value?: string }[] = [];
+  let off = base;                            // running slot-local offset of the NEXT position to emit
+  source.forEach((para, i) => {
+    content.push(marker(alloc.alloc(1)[0]!, i === 0 ? REPLY_FIRST : REPLY_CONT));
+    off += 1;                                // marker occupies one position
+    const inline = parseInline(para);
+    for (const sp of inline.spans) markSpecs.push({ from: off + sp.from, to: off + sp.to, type: sp.type, value: sp.value });
+    if (inline.text.length > 0) { content.push(text(alloc.alloc(inline.text.length)[0]!, inline.text)); off += inline.text.length; }
+  });
+
+  const splice = spliceAt(slot, base, 0, content, undefined, path);
+  // The marks resolve anchors against a doc that ALREADY contains the inserted content: build the
+  // post-splice slot once, then addMark against it. (anchorAt needs the positions to exist.)
+  const postSlot = applyToSlot(doc, threadId, splice);
+  const markOps: MarkChange[] = markSpecs.map((m) => addMark(postSlot, m.from, m.to, m.type, alloc.alloc(1)[0]!, m.value, path));
+  return tx(meta("reply", agent), splice, ...markOps);
+};
+
+// Resolve `splice` (a path-scoped, not-yet-applied Splice op on the thread's body slot) against
+// `doc`, returning the body slot's post-splice state — the doc `addMark`'s `anchorAt` must resolve
+// the freshly-inserted content's offsets against (anchors can only be taken over positions that
+// already exist).
+const applyToSlot = (doc: Doc, threadId: PositionId, splice: ReturnType<typeof spliceAt>): Doc =>
+  bodyDocOf(apply(doc, tx({ origin: "reply", agent: threadId.agent }, splice)), threadId);
 
 // Resolve a thread (LWW island op on the thread's `resolved` prop).
 export const buildResolve = (_doc: Doc, agent: AgentId, alloc: Allocator, handle: string): Transaction =>

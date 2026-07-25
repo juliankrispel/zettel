@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { Client } from "../src/client-core.ts";
-import { readThreads } from "../src/comments.ts";
+import { readThreads, buildReplyRich } from "../src/comments.ts";
 import { importMarkdown } from "../../md-import/src/import.ts";
 
 registerCommentIsland();
@@ -20,4 +20,14 @@ test("a plain reply is ONE reply whose first block markerType is 'reply'", () =>
   const replies = readThreads(c.doc).find((t) => t.handle === handle)!.replies;
   assert.equal(replies.length, 1);
   assert.equal(replies[0]!.text, "just one line");
+});
+
+// Read the body slot's marks at a slot-local offset (helper for the gate).
+test("a rich reply: multi-paragraph reads as ONE reply; inline marks land", () => {
+  const { c, handle } = seed();
+  c.edit((doc, alloc) => buildReplyRich(doc, "julian", alloc, handle, "first **bold** para\n\nsecond *italic* para"), 1001);
+  const reply = readThreads(c.doc).find((t) => t.handle === handle)!.replies;
+  assert.equal(reply.length, 1);                     // two paragraphs = ONE reply
+  assert.match(reply[0]!.text, /first bold para/);   // paragraph 1 text (marks stripped in .text)
+  assert.match(reply[0]!.text, /second italic para/);// paragraph 2 text
 });
