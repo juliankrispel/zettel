@@ -56,3 +56,23 @@ test("gate: code mark styles monospace WITHOUT any core change (web class map)",
   const html = blockToHtml({ text: "run x", marks: [{ type: "code", from: 4, to: 5 }] });
   assert.match(html, /<code class="z-code-inline">x<\/code>/);  // styling is a web class, not a model/view-dom change
 });
+
+// Overlapping marks (not just nested/adjacent) must split at every boundary and wrap each
+// segment in exactly the marks active over it: bold [0,5) x italic [3,8) on "abcdefgh" splits
+// at 0/3/5/8 into a bold-only run, a bold+italic run, and an italic-only run.
+test("blockToHtml splits overlapping marks into well-formed nested segments", () => {
+  const html = blockToHtml({ text: "abcdefgh", marks: [
+    { type: "bold", from: 0, to: 5 },
+    { type: "italic", from: 3, to: 8 },
+  ] });
+  assert.equal(html, "<strong>abc</strong><strong><em>de</em></strong><em>fgh</em>");
+  assert.match(html, /<strong>abc<\/strong>/);          // bold-only segment [0,3)
+  assert.match(html, /<strong><em>de<\/em><\/strong>/); // bold+italic overlap segment [3,5), properly nested/closed
+  assert.match(html, /<em>fgh<\/em>/);                  // italic-only segment [5,8)
+});
+
+test("blockToHtml drops a javascript: href (keeps text)", () => {
+  const html = blockToHtml({ text: "click", marks: [{ type: "link", from: 0, to: 5, value: "javascript:alert(1)" }] });
+  assert.doesNotMatch(html, /href="javascript:/);
+  assert.match(html, /click/);
+});

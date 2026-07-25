@@ -3,6 +3,11 @@ import type { ReplyBlock, ReplyMarkSpan } from "./comments.ts";
 const escapeHtml = (s: string): string =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
+// Reply text is authored by remote peers over the wire — only allow schemes that can't execute
+// script in the panel (http/https/mailto). Anything else (javascript:, data:, vbscript:, etc.)
+// is a stored-XSS vector, so we drop the href and keep just the link text.
+const SAFE_URL = /^(https?:|mailto:)/i;
+
 // Wrap a single already-escaped text segment in every active mark (deterministic order:
 // link outermost, then bold, italic, code — so nesting is stable).
 const wrap = (escaped: string, active: readonly ReplyMarkSpan[]): string => {
@@ -14,7 +19,12 @@ const wrap = (escaped: string, active: readonly ReplyMarkSpan[]): string => {
     if (m.type === "bold") out = `<strong>${out}</strong>`;
     else if (m.type === "italic") out = `<em>${out}</em>`;
     else if (m.type === "code") out = `<code class="z-code-inline">${out}</code>`;
-    else if (m.type === "link") out = `<a href="${escapeHtml(String(m.value ?? ""))}" rel="noopener" target="_blank">${out}</a>`;
+    else if (m.type === "link") {
+      const href = String(m.value ?? "").trim();
+      out = SAFE_URL.test(href)
+        ? `<a href="${escapeHtml(href)}" rel="noopener" target="_blank">${out}</a>`
+        : out; // unsafe/unknown scheme → keep text, drop href
+    }
     // unknown mark type → rendered as plain text (open vocabulary: readers interpret what they know)
   }
   return out;
