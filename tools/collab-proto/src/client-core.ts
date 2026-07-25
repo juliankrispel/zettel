@@ -4,7 +4,7 @@ import {
 } from "@zettel/model";
 import { createStore, type Store, type ExternalEntry } from "@zettel/editor-core";
 import { docDigest, type TxnFile } from "./doc-dir.ts";
-import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken } from "./txn-io.ts";
+import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken, rangeEnd } from "./txn-io.ts";
 import { buildComment, buildReply, buildResolve, buildReact, buildRetractThread, buildRetractReply, readThreads, type Thread } from "./comments.ts";
 
 // The headless collaborative client — now a WIRE ADAPTER over the shared editor core (ADR 017's
@@ -67,7 +67,7 @@ export class Client {
   // (seq, agent, from-counter) the Store sorts its replay by.
   private entryOf(f: TxnFile): ExternalEntry {
     const env = txnFromJson(f.json);
-    return { txn: txnOf(env), order: { seq: env.seq, agent: env.agent, counter: fromCounter(env.range) } };
+    return { txn: txnOf(env), order: { seq: env.seq, agent: env.agent, counter: fromCounter(env.range) }, consumed: rangeEnd(env.range) };
   }
 
   // Integrate remote txn files (idempotent on name); returns true if anything new landed. New
@@ -82,7 +82,7 @@ export class Client {
       this.txns.push(f);
       const env = txnFromJson(f.json);
       this.clock = Math.max(this.clock, env.seq);
-      newEntries.push({ txn: txnOf(env), order: { seq: env.seq, agent: env.agent, counter: fromCounter(env.range) } });
+      newEntries.push({ txn: txnOf(env), order: { seq: env.seq, agent: env.agent, counter: fromCounter(env.range) }, consumed: rangeEnd(env.range) });
     }
     return this.store.applyExternal(newEntries);
   }

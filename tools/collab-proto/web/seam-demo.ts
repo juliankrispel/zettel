@@ -2,7 +2,7 @@ import { registerCommentIsland } from "@zettel/island-comment";
 import { createEditor, type Editor } from "@zettel/editor";
 import type { Allocator, Doc, Op, PositionId, Run, Transaction } from "@zettel/model";
 import type { Decoration } from "@zettel/projection";
-import { loadDoc, highestCounter, type TxnFile } from "../src/doc-dir.ts";
+import { loadDoc, nextCounterFor, type TxnFile } from "../src/doc-dir.ts";
 import { txnToJson, txnFromJson, envelopeOf, txnOf, rangeToken, type TxnEnvelope } from "../src/txn-io.ts";
 import { buildComment, buildReply, buildResolve, buildRetractThread, buildRetractReply, readThreads, type Thread } from "../src/comments.ts";
 import { layoutRail, type Card } from "../src/layout.ts";
@@ -23,9 +23,9 @@ import { layoutRail, type Card } from "../src/layout.ts";
 //
 // Comment REPLY and RESOLVE now go through the seam too: `buildReply`/`buildResolve`
 // (src/comments.ts) mint fresh PositionIds via a small per-call `Allocator` this page
-// builds from the CURRENT doc's own highest-used counter under this agent
-// (`highestCounter`, doc-dir.ts — the exact same safe-seeding pattern `client-core.ts`'s
-// own `counting` allocator uses), then `editor.dispatch(txn.ops)` commits them. This is now
+// builds from the txn filenames' range tokens under this agent (`nextCounterFor`, doc-dir.ts
+// — deriving the next free counter from the append-only filing system, the authoritative
+// ledger, never a doc walk), then `editor.dispatch(txn.ops)` commits them. This is now
 // id-safe: `dispatch` (packages/view-dom/src/txn-loop.ts's `commit`) observes every id it
 // commits into mount's OWN allocator — symmetric with `applyExternal`'s Pin 1 clock-advance
 // — so a page-minted reply/resolve id can never collide with mount's next native-edit id
@@ -223,15 +223,16 @@ const setStatus = (text: string, live: boolean): void => {
   el.className = live ? "live" : "";
 };
 
-// A small, per-call `Allocator` for the two comment ops this page still MINTS ids for
-// (reply/resolve — see the header comment). Seeded fresh, every call, from the CURRENT
-// doc's own highest-used counter under this agent (`highestCounter`, doc-dir.ts), so it can
-// never mint an id that collides with anything ALREADY in the doc — the same safe-seeding
-// pattern `client-core.ts`'s own `counting` allocator uses. Built lazily (not held as
-// long-lived session state) so a reply/resolve fired after other edits (local or remote)
-// always seeds from the doc's LATEST state, never a stale snapshot.
+// A small, per-call `Allocator` for the comment ops this page still MINTS ids for (comment/
+// reply/resolve — see the header comment). Seeded fresh, every call, from the txn filenames'
+// RANGE TOKENS — `seen` holds every file this session knows (loaded, emitted, and received),
+// each named `<agent>.<range>.json` — so `nextCounterFor` derives the next free counter from the
+// authoritative filing system, never a doc walk. This clears EVERY counter this agent has spent,
+// livenessIds on native-edit tombstones included (which a doc walk misses), so a reload never re-
+// sells one. Built lazily (not held as long-lived state) so an op fired after other edits (local
+// broadcast adds to `seen` synchronously; remote via `refresh`) always seeds from the latest ledger.
 const freshAlloc = (): Allocator => {
-  let next = highestCounter(editor!.doc, AGENT) + 1;
+  let next = nextCounterFor(seen, AGENT);
   return {
     agent: AGENT,
     alloc: (n) => Array.from({ length: n }, () => ({ agent: AGENT, counter: next++ })),

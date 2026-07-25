@@ -1,4 +1,4 @@
-import { deserialize, serialize, apply, getIslandModel, type Doc, type AgentId } from "@zettel/model";
+import { deserialize, serialize, apply, type Doc, type AgentId } from "@zettel/model";
 import { txnFromJson, txnOf, type TxnEnvelope } from "./txn-io.ts";
 
 // Load a doc directory (base.json + txn files) into a live Doc by CANONICAL-ORDER
@@ -29,11 +29,53 @@ const orderKey = (a: Loaded, b: Loaded): number =>
     : a.env.agent < b.env.agent ? -1 : a.env.agent > b.env.agent ? 1
       : fromCounter(a.env.range) - fromCounter(b.env.range);
 
-export const loadDoc = (baseJson: string, txns: readonly TxnFile[]): Doc => {
+// A txn file the loader refused to apply, and why. A record must not be hostage to its worst letter:
+// one hand-forged file (the live incident: a delete-splice missing its `livenessId`, which makes
+// `apply` throw) once bricked `loadDoc` for every reader. `loadDoc` now QUARANTINES such files
+// instead — skips them, surfaces them by name, and loads the doc from everything valid.
+export interface QuarantinedTxn {
+  readonly name: string;
+  readonly reason: string;
+}
+
+const reasonOf = (e: unknown): string => e instanceof Error ? e.message : String(e);
+
+// Default surface for quarantined files: a single console.warn naming each one. Callers that want to
+// render or collect them (a UI banner, a CLI stderr line, a test assertion) pass their own callback.
+const warnQuarantine = (bad: readonly QuarantinedTxn[]): void => {
+  console.warn(`loadDoc: quarantined ${bad.length} unloadable txn file(s):\n` + bad.map((b) => `  - ${b.name}: ${b.reason}`).join("\n"));
+};
+
+// Load base.json + txn files into a Doc by canonical-order replay, QUARANTINING any file that cannot
+// be parsed (bad JSON / invalid envelope) or applied (ops that throw — a hostile or corrupt txn).
+// Quarantine is a clean, deterministic skip: every replica rejects the SAME files by the SAME rule and
+// applies the SAME valid subset in the SAME canonical order, so the loaded doc stays convergent
+// (digest-equal to loading the valid subset alone). A bad file therefore warns, never bricks. Warnings
+// go to `onQuarantine` (default: a console.warn naming every skipped file).
+export const loadDoc = (
+  baseJson: string,
+  txns: readonly TxnFile[],
+  onQuarantine: (bad: readonly QuarantinedTxn[]) => void = warnQuarantine,
+): Doc => {
   const base = deserialize(baseJson);
-  const loaded: Loaded[] = txns.map((t) => ({ env: txnFromJson(t.json), name: t.name }));
+  const quarantined: QuarantinedTxn[] = [];
+  // Phase 1 — parse: a file whose bytes are not a valid envelope is quarantined before it can order.
+  const loaded: Loaded[] = [];
+  for (const t of txns) {
+    try { loaded.push({ env: txnFromJson(t.json), name: t.name }); }
+    catch (e) { quarantined.push({ name: t.name, reason: reasonOf(e) }); }
+  }
   loaded.sort(orderKey);
-  return loaded.reduce((doc, l) => apply(doc, txnOf(l.env)), base);
+  // Phase 2 — apply: a well-formed envelope whose ops throw (the missing-livenessId forgery, a bad
+  // reference, any hostile shape) is quarantined at the point of failure; the doc keeps the runs it
+  // had, and later valid txns still apply.
+  let doc = base;
+  for (const l of loaded) {
+    try { doc = apply(doc, txnOf(l.env)); }
+    catch (e) { quarantined.push({ name: l.name, reason: reasonOf(e) }); }
+  }
+  if (quarantined.length > 0) onQuarantine(quarantined);
+  return doc;
 };
 
 // A document digest is the canonical serialized bytes (ADR 015). Two replicas that
@@ -41,27 +83,25 @@ export const loadDoc = (baseJson: string, txns: readonly TxnFile[]): Doc => {
 // equality IS the convergence check.
 export const docDigest = (doc: Doc): string => serialize(doc);
 
-// The highest counter agent `agent` has used ANYWHERE in the doc (top-level runs, markOps,
-// every island slot recursively, and island PROPS ids via each type's registered `idsInProps`
-// facet — e.g. a reaction/resolve op id that lives only in props). Correctness of the props
-// scan depends on the island facet being registered: an unregistered type silently skips its
-// props ids (every real caller registers first). -1 if none. A fresh session allocates from
-// `highestCounter + 1` so it never collides with the loaded doc's existing ids.
-export const highestCounter = (doc: Doc, agent: AgentId): number => {
+// The next free counter for `agent`, derived from the AUTHORITATIVE ledger — the txn filenames'
+// range tokens, NEVER a walk of the replayed doc. Each append-only file is named `<agent>.<range>.json`
+// where `<range>` is `<from>-<to>` (or a lone `<n>`), and `to` is the counting allocator's own
+// `from + used - 1` — so it covers EVERY counter the batch spent: runs, markOps, island seats,
+// livenessIds on tombstones, and register-claim ids alike. A doc walk cannot reconstruct the last
+// two (a livenessId lives in a liveness register, not a run/markOp/prop), which is exactly how a
+// post-reload allocator undercounted and re-sold (julian,376)/(julian,458) in the flagship record.
+// Returns `max(to over the agent's own files) + 1`, or 0 if the agent owns none (a fresh counter
+// space starts at 0, per CLAUDE.md). Tolerates doubled range tokens (the two errata) by taking the
+// max — it moves PAST them, never repairs them; foreign agents' names live in a disjoint space and
+// are ignored. Accepts any iterable of filenames (e.g. the client's `seen` set).
+const RANGE_TOKEN = /^(.+)\.(\d+)(?:-(\d+))?\.json$/;
+export const nextCounterFor = (names: Iterable<string>, agent: AgentId): number => {
   let hi = -1;
-  const bump = (c: number) => { if (c > hi) hi = c; };
-  const walk = (d: Doc): void => {
-    for (const r of d.store.runs()) {
-      if (r.kind === "text") { if (r.startId.agent === agent) bump(r.startId.counter + r.text.length - 1); }
-      else if (r.id.agent === agent) bump(r.id.counter);
-      if (r.kind === "island") {
-        const facet = getIslandModel(r.islandType);
-        if (facet?.idsInProps) for (const id of facet.idsInProps(r.props)) { if (id.agent === agent) bump(id.counter); }
-        for (const slot of Object.values(r.slots)) walk(slot);
-      }
-    }
-    for (const op of d.markOps) if (op.id.agent === agent) bump(op.id.counter);
-  };
-  walk(doc);
-  return hi;
+  for (const name of names) {
+    const m = RANGE_TOKEN.exec(name);
+    if (!m || m[1] !== agent) continue; // not a well-formed name, or another agent's counter space
+    const to = m[3] === undefined ? Number(m[2]) : Number(m[3]);
+    if (to > hi) hi = to;
+  }
+  return hi + 1;
 };
