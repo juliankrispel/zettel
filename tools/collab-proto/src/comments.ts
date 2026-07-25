@@ -1,10 +1,11 @@
 import {
   marker, text, spliceAt, tx, arrayStore, positionCount, serializePositionId, parsePositionId,
-  anchorAt, resolveAnchor, materialize,
-  type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp,
+  anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark, attributesAt,
+  type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp, type MarkChange,
 } from "@zettel/model";
 import { commentThreadIsland, setResolved, react, summarizeReactions } from "@zettel/island-comment";
 import type { CommentProps, ReactionSummary } from "@zettel/island-comment";
+import { parseInline, type Span } from "../../md-import/src/markdown.ts";
 
 // Shared comment mechanics for the prototype — used by the browser client, the CLI, and
 // the proof gates. Entry 001 of the design: a comment's ANCHOR is a mark over the commented
@@ -14,7 +15,8 @@ import type { CommentProps, ReactionSummary } from "@zettel/island-comment";
 
 export const MARGINALIA = "marginalia"; // markerType of the end-of-doc comment region
 export const COMMENT_MARK = "comment"; // mark type whose value is a thread handle
-const REPLY_BLOCK = "paragraph";
+const REPLY_FIRST = "reply";       // markerType of a reply's FIRST block — the boundary signal
+const REPLY_CONT = "paragraph";    // continuation blocks within a reply
 
 const meta = (origin: string, agent: AgentId) => ({ origin, agent });
 
@@ -55,10 +57,50 @@ export const buildReply = (doc: Doc, agent: AgentId, alloc: Allocator, handle: s
   const threadId = parsePositionId(handle);
   const slot = bodyDocOf(doc, threadId);
   const path = [{ islandId: threadId, slotId: "body" }];
-  const content: Run[] = [marker(alloc.alloc(1)[0]!, REPLY_BLOCK), text(alloc.alloc(body.length)[0]!, body)];
+  const content: Run[] = [marker(alloc.alloc(1)[0]!, REPLY_FIRST), text(alloc.alloc(body.length)[0]!, body)];
   const op = spliceAt(slot, positionCount(slot), 0, content, undefined, path);
   return tx(meta("reply", agent), op);
 };
+
+// A rich reply: split `markdown` into paragraphs (blank-line separated), emit one block per
+// paragraph (first block markerType "reply" — the boundary; rest "paragraph"), each block a
+// [marker, ...text] pair, plus one inline mark op per parseInline Span (bold/italic/link/code).
+// Ports md-import's Builder onto the LIVE runtime: real `alloc`, `anchorAt(slot, ...)`,
+// `marker()`/`text()`, path-scoped `addMark`. Offsets are slot-local, shifted by the reply's
+// insertion offset. ONE transaction (splice + mark ops) so undo/retract is atomic.
+export const buildReplyRich = (doc: Doc, agent: AgentId, alloc: Allocator, handle: string, markdown: string): Transaction => {
+  const threadId = parsePositionId(handle);
+  const slot = bodyDocOf(doc, threadId);
+  const path = [{ islandId: threadId, slotId: "body" }];
+  const paras = markdown.split(/\n{2,}/).map((p) => p.replace(/\n/g, " ").trim()).filter((p) => p.length > 0);
+  const source = paras.length > 0 ? paras : [""];
+
+  const base = positionCount(slot);          // reply is appended at slot end
+  const content: Run[] = [];
+  const markSpecs: { from: number; to: number; type: Span["type"]; value?: string }[] = [];
+  let off = base;                            // running slot-local offset of the NEXT position to emit
+  source.forEach((para, i) => {
+    content.push(marker(alloc.alloc(1)[0]!, i === 0 ? REPLY_FIRST : REPLY_CONT));
+    off += 1;                                // marker occupies one position
+    const inline = parseInline(para);
+    for (const sp of inline.spans) markSpecs.push({ from: off + sp.from, to: off + sp.to, type: sp.type, value: sp.value });
+    if (inline.text.length > 0) { content.push(text(alloc.alloc(inline.text.length)[0]!, inline.text)); off += inline.text.length; }
+  });
+
+  const splice = spliceAt(slot, base, 0, content, undefined, path);
+  // The marks resolve anchors against a doc that ALREADY contains the inserted content: build the
+  // post-splice slot once, then addMark against it. (anchorAt needs the positions to exist.)
+  const postSlot = applyToSlot(doc, threadId, splice);
+  const markOps: MarkChange[] = markSpecs.map((m) => addMark(postSlot, m.from, m.to, m.type, alloc.alloc(1)[0]!, m.value, path));
+  return tx(meta("reply", agent), splice, ...markOps);
+};
+
+// Resolve `splice` (a path-scoped, not-yet-applied Splice op on the thread's body slot) against
+// `doc`, returning the body slot's post-splice state — the doc `addMark`'s `anchorAt` must resolve
+// the freshly-inserted content's offsets against (anchors can only be taken over positions that
+// already exist).
+const applyToSlot = (doc: Doc, threadId: PositionId, splice: ReturnType<typeof spliceAt>): Doc =>
+  bodyDocOf(apply(doc, tx({ origin: "reply", agent: threadId.agent }, splice)), threadId);
 
 // Resolve a thread (LWW island op on the thread's `resolved` prop).
 export const buildResolve = (_doc: Doc, agent: AgentId, alloc: Allocator, handle: string): Transaction =>
@@ -71,17 +113,95 @@ export const buildReact = (
 ): Transaction =>
   tx(meta("react", agent), react(parsePositionId(thread), alloc.alloc(1)[0]!, parsePositionId(target), emoji, value));
 
+// The live-offset range of a WHOLE reply (all its blocks) whose first-block marker is
+// `replyMarkerId`, within the body slot: from that "reply" marker through every run up to
+// (excluding) the next "reply" marker, or the slot end. Tombstones are skipped in both the
+// offset accumulation (live-offset space) and the length accumulation (retract only live runs).
+const replyBlockRange = (body: Doc, replyMarkerId: PositionId): { start: number; len: number } => {
+  const runs = [...body.store.runs()];
+  let offset = 0;
+  for (let i = 0; i < runs.length; i++) {
+    const r = runs[i]!;
+    const rlen = r.kind === "text" ? r.text.length : 1;
+    if (r.kind === "marker" && r.markerType === REPLY_FIRST && r.id.agent === replyMarkerId.agent && r.id.counter === replyMarkerId.counter && !r.deleted) {
+      let len = rlen;
+      for (let j = i + 1; j < runs.length; j++) {
+        const rr = runs[j]!;
+        if (rr.kind === "marker" && rr.markerType === REPLY_FIRST) break; // next reply — stop
+        if (rr.deleted) continue;                                          // skip tombstones (Minor-1 fix)
+        len += rr.kind === "text" ? rr.text.length : 1;
+      }
+      return { start: offset, len };
+    }
+    if (!r.deleted) offset += rlen; // live-offset space skips tombstones
+  }
+  throw new Error(`retract-reply: reply block not found: ${serializePositionId(replyMarkerId)}`);
+};
+
+// Retract a reply: one path-scoped splice-delete over the reply block's [marker, ...text]
+// range in the thread's `body` slot, with a fresh livenessId. Invert = revive (same ids,
+// text + reactions preserved). No new op kind.
+export const buildRetractReply = (
+  doc: Doc, agent: AgentId, alloc: Allocator, thread: string, replyHandle: string,
+): Transaction => {
+  const threadId = parsePositionId(thread);
+  const body = bodyDocOf(doc, threadId);
+  const { start, len } = replyBlockRange(body, parsePositionId(replyHandle));
+  const path = [{ islandId: threadId, slotId: "body" }];
+  const op = spliceAt(body, start, len, undefined, undefined, path, alloc.alloc(1)[0]!);
+  return tx(meta("retract-reply", agent), op);
+};
+
+// The winning `comment` add op for `handle` (the anchor), or undefined. Same lookup readThreads
+// uses (by op.value === handle among action:"add" comment ops).
+const anchorAddOp = (doc: Doc, handle: string): MarkOp | undefined => {
+  for (const op of doc.markOps) if (op.type === COMMENT_MARK && op.action === "add" && String(op.value) === handle) return op;
+  return undefined;
+};
+
+// Retract a thread: ONE transaction = tombstone the island's single position (LWW liveness
+// register, sets IslandRun.deleted/livenessId) + remove the anchor `comment` mark. The remove
+// reuses the add op's EXACT anchors (buildComment used before/after, non-expanding — removeMark's
+// configFor("comment") default biases would not match). Invert restores both (revive island +
+// base-diff the mark back to `add`) as one inverse transaction.
+//
+// Known limitation: the anchor-mark remove is LWW by pidCompare(op.id, addId) — a retractor
+// whose agent sorts below the commenter may not win attributesAt. Rendering is correct
+// regardless because the tombstoned island drops the thread from readThreads/decorations.
+export const buildRetractThread = (doc: Doc, agent: AgentId, alloc: Allocator, thread: string): Transaction => {
+  const threadId = parsePositionId(thread);
+  const islandOffset = offsetOf(doc, threadId);
+  if (islandOffset === null) throw new Error(`retract-thread: island not found: ${thread}`);
+  const tombstone = spliceAt(doc, islandOffset, 1, undefined, undefined, undefined, alloc.alloc(1)[0]!);
+
+  const add = anchorAddOp(doc, thread);
+  if (!add) return tx(meta("retract-thread", agent), tombstone); // no anchor to remove (already gone)
+
+  const markRemove: MarkChange = {
+    op: "mark",
+    markOp: { id: alloc.alloc(1)[0]!, type: COMMENT_MARK, action: "remove", start: add.start, end: add.end },
+  };
+  return tx(meta("retract-thread", agent), tombstone, markRemove);
+};
+
 // ---- reading ---------------------------------------------------------------
 
+export interface ReplyMarkSpan { readonly type: string; readonly from: number; readonly to: number; readonly value?: string }
+export interface ReplyBlock { readonly text: string; readonly marks: readonly ReplyMarkSpan[] }
 export interface Reply {
   readonly author: AgentId;
   readonly handle: string;                        // the reply block marker's serialized id (react target)
   readonly text: string;
+  readonly blocks: readonly ReplyBlock[];          // one per paragraph, with block-local inline mark spans
   readonly reactions: readonly ReactionSummary[];
+  readonly deleted: boolean;
+  readonly deletedBy?: AgentId;                    // the retractor (reply run's livenessId agent), when deleted
 }
 export interface Thread {
   readonly handle: string;
   readonly resolved: boolean;
+  readonly deleted: boolean;
+  readonly deletedBy?: AgentId;                    // the retractor (island livenessId agent), when deleted
   readonly replies: readonly Reply[];
   readonly reactions: readonly ReactionSummary[]; // reactions on the opening comment (target = thread id)
   readonly anchor: { readonly from: number; readonly to: number } | null; // resolved doc offsets (collapse point if the text was deleted)
@@ -91,19 +211,23 @@ export interface Thread {
 // Every comment-thread island in the doc, with its resolved state, replies (each with its
 // author = the reply-block marker's minting agent), and the resolved anchor of its comment
 // mark. Resolved threads are included (the caller filters); the record keeps them forever.
-export const readThreads = (doc: Doc): Thread[] => {
+// Default reading hides deleted threads/replies (byte-for-byte the pre-deletion behavior);
+// `showDeleted: true` reveals them, each carrying the deleter agent from its livenessId.
+export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[] => {
+  const showDeleted = opts?.showDeleted === true;
   const markByHandle = new Map<string, MarkOp>();
   for (const op of doc.markOps) if (op.type === COMMENT_MARK && op.action === "add") markByHandle.set(String(op.value), op);
   const full = materialize(doc);
 
   const out: Thread[] = [];
   for (const r of doc.store.runs()) {
-    if (r.kind !== "island" || r.deleted || r.islandType !== "comment-thread") continue;
+    if (r.kind !== "island" || r.islandType !== "comment-thread") continue;
+    if (r.deleted && !showDeleted) continue;              // default reading hides deleted threads
     const handle = serializePositionId(r.id);
     const mark = markByHandle.get(handle);
     let anchor: Thread["anchor"] = null;
     let anchorText = "";
-    if (mark) {
+    if (mark && !r.deleted) {                             // a retracted thread's anchor mark was removed
       const from = resolveAnchor(doc, mark.start), to = resolveAnchor(doc, mark.end);
       anchor = { from, to };
       anchorText = full.slice(from, to);
@@ -112,7 +236,9 @@ export const readThreads = (doc: Doc): Thread[] => {
     out.push({
       handle,
       resolved: props.resolved === true,
-      replies: readReplies(r.slots["body"], props),
+      deleted: r.deleted === true,
+      deletedBy: r.deleted ? r.livenessId?.agent : undefined,
+      replies: readReplies(r.slots["body"], props, showDeleted),
       reactions: summarizeReactions(props, r.id),   // target = thread island id
       anchor,
       anchorText,
@@ -128,23 +254,78 @@ const bodyDocOf = (doc: Doc, threadId: PositionId): Doc => {
   return emptyBody();
 };
 
-const readReplies = (body: Doc | undefined, props: CommentProps): Reply[] => {
+// Coalesce inline mark spans over the slot's [start, end) LIVE-offset range by folding
+// `attributesAt` per offset (per-offset, not per-run — mirrors how attributesAt itself resolves
+// mark ops against anchors). Runs of identical attribute sets merge into one span; `from`/`to`
+// come back BLOCK-LOCAL (shifted by `start`).
+const blockMarks = (body: Doc, start: number, end: number): ReplyMarkSpan[] => {
+  const spans: ReplyMarkSpan[] = [];
+  const open = new Map<string, { from: number; value?: string }>();
+  for (let o = start; o < end; o++) {
+    const attrs = attributesAt(body, o); // { [type]: value|true }
+    for (const [type, s] of [...open]) {                 // close spans no longer present
+      if (!(type in attrs)) { spans.push({ type, from: s.from - start, to: o - start, value: s.value }); open.delete(type); }
+    }
+    for (const type of Object.keys(attrs)) {              // open new spans
+      if (!open.has(type)) {
+        const v = attrs[type];
+        open.set(type, { from: o, value: typeof v === "string" ? v : undefined });
+      }
+    }
+  }
+  for (const [type, s] of open) spans.push({ type, from: s.from - start, to: end - start, value: s.value });
+  return spans.sort((a, b) => a.from - b.from || (a.type < b.type ? -1 : 1));
+};
+
+// Groups a run of blocks — one "reply" (boundary) marker followed by zero or more "paragraph"
+// (continuation) markers — into a single Reply. `Reply.handle` is the "reply" marker's id (the
+// react/retract target); continuation blocks join with a "\n" and contribute no separate handle.
+// Alongside the joined `text`, tracks each block's own text + its LIVE-offset [start, end) range
+// in the slot (start = just after the block's marker) so `flush()` can fold `blockMarks` per block.
+const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: boolean): Reply[] => {
   if (!body) return [];
   const replies: Reply[] = [];
-  let current: { author: AgentId; markerId: PositionId; text: string } | null = null;
+  let current: {
+    author: AgentId; markerId: PositionId; text: string; deleted: boolean; deletedBy?: AgentId;
+    blocks: { text: string; start: number; end: number }[];
+  } | null = null;
+  let offset = 0; // live-offset cursor into the body slot (Task 1 convention: skip tombstones)
   const flush = () => {
     if (!current) return;
     replies.push({
       author: current.author,
       handle: serializePositionId(current.markerId),
       text: current.text,
+      blocks: current.blocks.map((b) => ({ text: b.text, marks: blockMarks(body, b.start, b.end) })),
       reactions: summarizeReactions(props, current.markerId),
+      deleted: current.deleted,
+      deletedBy: current.deletedBy,
     });
   };
   for (const r of body.store.runs()) {
-    if (r.deleted) continue;
-    if (r.kind === "marker") { flush(); current = { author: r.id.agent, markerId: r.id, text: "" }; continue; }
-    if (r.kind === "text" && current) current.text += r.text;
+    if (r.deleted && !showDeleted) continue;             // default: hide tombstoned reply runs
+    const live = !r.deleted;                             // Task 1 convention: live-offset space skips tombstones
+    if (r.kind === "marker") {
+      const start = live ? offset + 1 : offset;           // the block's text starts just after a LIVE marker
+      if (r.markerType === REPLY_FIRST) {                 // a new reply begins
+        flush();
+        current = { author: r.id.agent, markerId: r.id, text: "", deleted: r.deleted === true, deletedBy: r.deleted ? r.livenessId?.agent : undefined, blocks: [] };
+        current.blocks.push({ text: "", start, end: start });
+      } else if (current) {                               // a continuation paragraph of the current reply
+        current.text += "\n";
+        current.blocks.push({ text: "", start, end: start });
+      }
+      if (live) offset += 1;
+      continue;
+    }
+    if (r.kind === "text") {
+      if (current) {
+        current.text += r.text;
+        const block = current.blocks[current.blocks.length - 1];
+        if (block && live) { block.text += r.text; block.end += r.text.length; }
+      }
+      if (live) offset += r.text.length;
+    }
   }
   flush();
   return replies;

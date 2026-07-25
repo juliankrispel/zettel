@@ -5,7 +5,7 @@ import {
 import { createStore, type Store, type ExternalEntry } from "@zettel/editor-core";
 import { docDigest, type TxnFile } from "./doc-dir.ts";
 import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken, rangeEnd } from "./txn-io.ts";
-import { buildComment, buildReply, buildResolve, buildReact, readThreads, type Thread } from "./comments.ts";
+import { buildComment, buildReplyRich, buildResolve, buildReact, buildRetractThread, buildRetractReply, readThreads, type Thread } from "./comments.ts";
 
 // The headless collaborative client — now a WIRE ADAPTER over the shared editor core (ADR 017's
 // scheduled headless-core slice). The doc/commit/history loop this class used to carry beside the
@@ -245,8 +245,8 @@ export class Client {
     return { file, handle: extra };
   }
 
-  reply(handle: string, body: string, time?: number): TxnFile {
-    return this.commit((doc, alloc) => ({ txn: buildReply(doc, this.agent, alloc, handle, body), extra: null }), time).file;
+  reply(handle: string, markdown: string, time?: number): TxnFile {
+    return this.commit((doc, alloc) => ({ txn: buildReplyRich(doc, this.agent, alloc, handle, markdown), extra: null }), time).file;
   }
 
   resolve(handle: string, time?: number): TxnFile {
@@ -255,5 +255,13 @@ export class Client {
 
   react(thread: string, target: string, emoji: string, value: boolean, time?: number): TxnFile {
     return this.commit((doc, alloc) => ({ txn: buildReact(doc, this.agent, alloc, thread, target, emoji, value), extra: null }), time).file;
+  }
+
+  retractThread(thread: string, time?: number): TxnFile {
+    return this.commit((doc, alloc) => ({ txn: buildRetractThread(doc, this.agent, alloc, thread), extra: null }), time).file;
+  }
+
+  retractReply(thread: string, replyHandle: string, time?: number): TxnFile {
+    return this.commit((doc, alloc) => ({ txn: buildRetractReply(doc, this.agent, alloc, thread, replyHandle), extra: null }), time).file;
   }
 }

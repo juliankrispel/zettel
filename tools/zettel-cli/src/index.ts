@@ -103,13 +103,17 @@ const authorsText = (doc: Doc): string => {
 };
 
 const chip = (rs: readonly ReactionSummary[]): string => rs.length ? "  " + rs.map((r) => `${r.emoji}${r.count}`).join(" ") : "";
-const commentsText = (doc: Doc): string => {
-  const threads = readThreads(doc);
+const commentsText = (doc: Doc, showDeleted: boolean): string => {
+  const threads = readThreads(doc, { showDeleted });
   if (threads.length === 0) return "(no comments)";
+  const tag = (deleted: boolean, by?: string): string => (deleted ? `[retracted by ${by ?? "?"}] ` : "");
   return threads
     .map((t) => {
-      const head = `● ${t.resolved ? "[resolved] " : ""}“${t.anchorText || "(deleted)"}”  ${t.handle}${chip(t.reactions)}`;
-      const replies = t.replies.map((r) => `    ${r.author}: ${r.text}${chip(r.reactions)}   [${r.handle}]`).join("\n");
+      const state = t.deleted ? tag(true, t.deletedBy) : t.resolved ? "[resolved] " : "";
+      const head = `● ${state}“${t.anchorText || "(deleted)"}”  ${t.handle}${chip(t.reactions)}`;
+      const replies = t.replies
+        .map((r) => `    ${tag(r.deleted, r.deletedBy)}${r.author}: ${r.text}${chip(r.reactions)}   [${r.handle}]`)
+        .join("\n");
       return replies ? `${head}\n${replies}` : head;
     })
     .join("\n\n");
@@ -145,7 +149,7 @@ const cmdRead = (dir: string, flags: Set<string>): void => {
   const c = clientFor(dir, AGENT);
   if (flags.has("--authors")) console.log(authorsText(c.doc));
   else console.log(readingText(project(c.doc)));
-  if (flags.has("--comments")) { console.log("\n--- comments ---"); console.log(commentsText(c.doc)); }
+  if (flags.has("--comments")) { console.log("\n--- comments ---"); console.log(commentsText(c.doc, flags.has("--show-deleted"))); }
 };
 
 const cmdComment = (dir: string, handle: string, textArg: string): void => {
@@ -174,6 +178,13 @@ const cmdReact = (dir: string, thread: string, target: string, emoji: string, of
   const c = clientFor(dir, AGENT);
   writeTxn(dir, c.react(thread, target, emoji, !off, Date.now()));
   console.log(`${off ? "unreacted" : "reacted"} ${emoji} on ${target}`);
+};
+
+const cmdRetract = (dir: string, thread: string, reply?: string): void => {
+  const c = clientFor(dir, AGENT);
+  const file = reply ? c.retractReply(thread, reply, Date.now()) : c.retractThread(thread, Date.now());
+  writeTxn(dir, file);
+  console.log(reply ? `retracted reply ${reply} in ${thread}` : `retracted thread ${thread}`);
 };
 
 // Growth instrumentation — stable, parseable JSON (one object per run → a longitudinal
@@ -207,11 +218,12 @@ const args = rest.filter((a) => !a.startsWith("--"));
 
 const usage = () => {
   console.error(`usage:
-  zettel read <dir> [--authors] [--comments]
+  zettel read <dir> [--authors] [--comments] [--show-deleted]   (--show-deleted also reveals retracted threads/replies)
   zettel comment <dir> <block-handle> <text>
-  zettel reply   <dir> <thread-handle> <text>
+  zettel reply   <dir> <thread-handle> <markdown>   (bold/italic/links/\`code\`; blank line = new paragraph)
   zettel resolve <dir> <thread-handle>
   zettel react   <dir> <thread> <block> <emoji> [--off]   (block == thread reacts to the opening comment)
+  zettel retract <dir> <thread> [reply]                   (omit reply to retract the whole thread)
   zettel stat    <dir>
   (any verb: --agent <id>  — sets the acting agent; default advisor/cli)`);
   process.exit(1);
@@ -224,6 +236,7 @@ try {
   else if (verb === "reply") { if (!args[0] || args[1] === undefined) usage(); else cmdReply(dir, args[0], args.slice(1).join(" ")); }
   else if (verb === "resolve") { if (!args[0]) usage(); else cmdResolve(dir, args[0]); }
   else if (verb === "react") { if (!args[0] || !args[1] || !args[2]) usage(); else cmdReact(dir, args[0], args[1], args[2], flags.has("--off")); }
+  else if (verb === "retract") { if (!args[0]) usage(); else cmdRetract(dir, args[0], args[1]); }
   else if (verb === "stat") cmdStat(dir);
   else usage();
 } catch (err) {

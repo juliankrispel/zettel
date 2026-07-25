@@ -4,7 +4,7 @@ import type { Allocator, Doc, Op, PositionId, Run, Transaction } from "@zettel/m
 import type { Decoration } from "@zettel/projection";
 import { loadDoc, nextCounterFor, type TxnFile } from "../src/doc-dir.ts";
 import { txnToJson, txnFromJson, envelopeOf, txnOf, rangeToken, type TxnEnvelope } from "../src/txn-io.ts";
-import { buildComment, buildReply, buildResolve, readThreads, type Thread } from "../src/comments.ts";
+import { buildComment, buildReply, buildResolve, buildRetractThread, buildRetractReply, readThreads, type Thread } from "../src/comments.ts";
 import { layoutRail, type Card } from "../src/layout.ts";
 
 // THE SEAM ACCEPTANCE PAGE — a SECOND, SEPARATE consumer from web/main.ts (the newsprint
@@ -70,6 +70,7 @@ $("agent").textContent = AGENT;
 
 let editor: Editor | null = null;
 let activeHandle: string | null = null;
+let showDeleted = false; // UI-only toggle (never record content) — reveals deleted threads/replies struck
 
 // tv:0 wire bookkeeping (txn-io.ts stays this client's own concern, per ADR 017's scope):
 // which txn filenames this session has already sent-or-seen, and the Lamport clock every
@@ -246,7 +247,7 @@ const freshAlloc = (): Allocator => {
 
 const render = (): void => {
   if (!editor) return;
-  const threads = readThreads(editor.doc);
+  const threads = readThreads(editor.doc, { showDeleted });
   renderRail(threads);
   renderAppendix(threads);
 };
@@ -269,7 +270,7 @@ const renderAppendix = (threads: Thread[]): void => {
 const renderRail = (threads: Thread[]): void => {
   const rail = $("rail");
   rail.innerHTML = "";
-  const open = threads.filter((t) => !t.resolved);
+  const open = threads.filter((t) => !t.resolved && (!t.deleted || showDeleted));
   const railTop = rail.getBoundingClientRect().top;
 
   // anchorY from each thread's own in-text highlight span (mount now renders one per
@@ -299,6 +300,11 @@ const buildCard = (t: Thread): HTMLElement => {
   const card = document.createElement("div");
   card.className = "card" + (t.handle === activeHandle ? " active" : "");
   card.onclick = () => { if (activeHandle !== t.handle) { activeHandle = t.handle; render(); } };
+  if (t.deleted) {
+    card.classList.add("deleted");
+    const s = slugOf(t.deletedBy);
+    if (s) card.classList.add(`del-author-${s}`);
+  }
 
   if (t.anchorText) {
     const snip = document.createElement("div");
@@ -308,9 +314,19 @@ const buildCard = (t: Thread): HTMLElement => {
   }
   for (const r of t.replies) {
     const d = document.createElement("div");
-    d.className = "reply";
+    d.className = "reply" + (r.deleted ? " deleted" : "");
     d.innerHTML = `<span class="who">${escapeHtml(r.author)}</span> `;
     d.appendChild(document.createTextNode(r.text));
+    if (!r.deleted) {
+      const rm = document.createElement("button");
+      rm.className = "mini";
+      rm.textContent = "Retract";
+      rm.onclick = (e) => {
+        e.stopPropagation();
+        if (editor) editor.dispatch(buildRetractReply(editor.doc, AGENT, freshAlloc(), t.handle, r.handle).ops);
+      };
+      d.appendChild(rm);
+    }
     card.appendChild(d);
   }
 
@@ -345,15 +361,27 @@ const buildCard = (t: Thread): HTMLElement => {
 
   const row = document.createElement("div");
   row.className = "row";
-  const resolveBtn = document.createElement("button");
-  resolveBtn.textContent = "Resolve";
-  resolveBtn.onclick = (e) => {
-    e.stopPropagation(); // don't also trigger card.onclick's activeHandle toggle
-    if (!editor) return;
-    const txn = buildResolve(editor.doc, AGENT, freshAlloc(), t.handle);
-    editor.dispatch(txn.ops);
-  };
-  row.appendChild(resolveBtn);
+  if (!t.deleted) {
+    const resolveBtn = document.createElement("button");
+    resolveBtn.textContent = "Resolve";
+    resolveBtn.onclick = (e) => {
+      e.stopPropagation(); // don't also trigger card.onclick's activeHandle toggle
+      if (!editor) return;
+      const txn = buildResolve(editor.doc, AGENT, freshAlloc(), t.handle);
+      editor.dispatch(txn.ops);
+    };
+    row.appendChild(resolveBtn);
+
+    const retractBtn = document.createElement("button");
+    retractBtn.textContent = "Retract";
+    retractBtn.onclick = (e) => {
+      e.stopPropagation();
+      if (!editor) return;
+      const txn = buildRetractThread(editor.doc, AGENT, freshAlloc(), t.handle);
+      editor.dispatch(txn.ops);
+    };
+    row.appendChild(retractBtn);
+  }
   card.appendChild(row);
   return card;
 };
@@ -402,7 +430,18 @@ const wireCommentCreation = (): void => {
 
 const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
 
+// A deleted thread/reply's deleter agent → a CSS-class slug for `del-author-<slug>` (mirrors
+// packages/view-dom/src/render.ts's own `slugOf`, same convention). Non-string/empty ⇒ undefined.
+const slugOf = (deletedBy: unknown): string | undefined => {
+  if (typeof deletedBy !== "string" || deletedBy.length === 0) return undefined;
+  const s = deletedBy.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return s.length > 0 ? s : undefined;
+};
+
 // ---- go --------------------------------------------------------------------
+
+const td = document.getElementById("toggleDeleted");
+if (td) td.onclick = () => { showDeleted = !showDeleted; td.classList.toggle("on", showDeleted); render(); };
 
 wireCommentCreation();
 void load().then(connect);

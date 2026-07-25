@@ -9,7 +9,7 @@ merge commit. If your claim conflicts on commit, the other session won it — pi
 | # | Task | Depends on | Spec source | Claimed | Landed |
 |---|------|------------|-------------|---------|--------|
 | 1 | Allocator fix: derive next counter from txn range tokens, never a doc walk; reload-storm fuzz gate | — | homepage-record-followups.md "URGENT — id allocation" | cc/amazing-chatterjee | 0f397b1 |
-| 2 | Loader quarantine: invalid/hostile txn files are skipped with a warning, doc stays loadable | — | homepage-record-followups.md "Loader resilience" | cc/amazing-chatterjee | — |
+| 2 | Loader quarantine: invalid/hostile txn files are skipped with a warning, doc stays loadable | — | homepage-record-followups.md "Loader resilience" | cc/amazing-chatterjee | d2c5276 |
 | 3 | Headless Store extraction (option C + pins) | — | in flight (existing session) | in flight | — |
 | 4 | tools/agent-client v0: SSE in → Store → model call → reply out | 3 | agent-presence.md § 3 | — | — |
 | 5 | Comments v2: brainstorm → spec → build (panel, rich text, delete, reactions, links, orphan cards) | — | comments-v2-design.md | — | — |
