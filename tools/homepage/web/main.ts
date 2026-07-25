@@ -5,9 +5,10 @@ import { renderHomepage } from "../src/render.ts";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
 import { txnFromJson, txnOf, rangeStart } from "../../collab-proto/src/txn-io.ts";
-import { layoutRail, type Card } from "@zettel/marginalia";
+import { layoutRail, readMarginalia, readGlosses, type Card } from "@zettel/marginalia";
 import { RegionEditors } from "./region-editors.ts";
 import { buildGloss } from "./gloss-command.ts";
+import { buildSlip, type SlipHandlers } from "./rail.ts";
 
 // The newsprint surface: the homepage's own projection (render.ts, imported not forked) IS the
 // collaboration view. We render it addressable (data-pos handles per block), transplant it into
@@ -182,7 +183,7 @@ const recordOffsetToDomPoint = (offset: number): { node: Node; k: number } | nul
 // ---- comments: highlight (Custom Highlight API) + margin rail ---------------
 const paintComments = (): void => {
   if (!client || typeof Highlight === "undefined") { renderRail(); return; }
-  const H = new Highlight(), A = new Highlight();
+  const H = new Highlight(), A = new Highlight(), G = new Highlight();
   for (const t of client.threads()) {
     if (t.resolved || !t.anchor) continue; // resolved-reading policy: leaves the page
     const a = recordOffsetToDomPoint(t.anchor.from), b = recordOffsetToDomPoint(t.anchor.to);
@@ -191,8 +192,17 @@ const paintComments = (): void => {
     try { r.setStart(a.node, a.k); r.setEnd(b.node, b.k); } catch { continue; }
     (t.handle === activeHandle ? A : H).add(r);
   }
+  for (const g of readGlosses(client.doc, { showDeleted })) {
+    if (!g.anchor) continue;
+    const a = recordOffsetToDomPoint(g.anchor.from), b = recordOffsetToDomPoint(g.anchor.to);
+    if (!a || !b) continue;
+    const r = document.createRange();
+    try { r.setStart(a.node, a.k); r.setEnd(b.node, b.k); } catch { continue; }
+    G.add(r);
+  }
   CSS.highlights.set("comment", H);
   CSS.highlights.set("comment-active", A);
+  CSS.highlights.set("gloss", G);
   renderRail();
 };
 
@@ -209,36 +219,32 @@ const renderRail = (): void => {
   const railW = rail.offsetWidth || 300;
   const left = Math.min(Math.max(pageRect.left + 8, rightEdge - railW), pageRect.right - railW);
   rail.style.left = `${left + scrollX}px`;
-  const open = client.threads().filter((t) => !t.resolved && t.anchor);
+  // readMarginalia concatenates comments-then-glosses (NOT anchorY order): keep a comment only
+  // when it's open (!resolved && anchor); a gloss has no resolved state, so it's kept whenever
+  // anchored. Handles are globally unique serialized ids, so comment/gloss handles never collide.
+  const open = readMarginalia(client.doc, { showDeleted }).filter((a) => (a.type === "comment" ? !a.resolved && a.anchor : a.anchor));
   const cards: Card[] = [];
   const built = new Map<string, HTMLElement>();
-  for (const t of open) {
-    const slip = buildSlip(t);
+  for (const a of open) {
+    const slip = buildSlip(a, a.handle === activeHandle, slipHandlers);
     rail.appendChild(slip);
-    built.set(t.handle, slip);
-    const pt = recordOffsetToDomPoint(t.anchor!.from);
+    built.set(a.handle, slip);
+    const pt = recordOffsetToDomPoint(a.anchor!.from);
     let y = 0;
     if (pt) { const rr = document.createRange(); rr.setStart(pt.node, pt.k); rr.setEnd(pt.node, pt.k); y = rr.getBoundingClientRect().top + scrollY - (pageRect.top + scrollY); }
-    cards.push({ id: t.handle, anchorY: Math.max(0, y), height: slip.offsetHeight, active: t.handle === activeHandle });
+    cards.push({ id: a.handle, anchorY: Math.max(0, y), height: slip.offsetHeight, active: a.handle === activeHandle });
   }
+  // layoutRail's contract (packages/marginalia/src/layout.ts:8): input MUST be sorted ascending
+  // by anchorY. `open` is comments-then-glosses (readMarginalia's concatenation order), not
+  // globally anchorY-ordered, so sort right before handing cards to layoutRail.
+  cards.sort((x, y) => x.anchorY - y.anchorY);
   for (const p of layoutRail(cards, GAP)) built.get(p.id)!.style.top = `${p.y}px`;
 };
 
-const buildSlip = (t: { handle: string; anchorText: string; replies: readonly { author: string; text: string }[] }): HTMLElement => {
-  const slip = document.createElement("div");
-  slip.className = "slip" + (t.handle === activeHandle ? " active" : "");
-  slip.onclick = () => { if (activeHandle !== t.handle) { activeHandle = t.handle; paintComments(); } };
-  if (t.anchorText) { const s = document.createElement("div"); s.className = "snip"; s.textContent = t.anchorText; slip.appendChild(s); }
-  for (const r of t.replies) { const d = document.createElement("div"); d.className = "reply"; const w = document.createElement("span"); w.className = "who"; w.textContent = r.author + " "; d.appendChild(w); d.appendChild(document.createTextNode(r.text)); slip.appendChild(d); }
-  const input = document.createElement("input");
-  input.placeholder = "reply…";
-  input.onkeydown = async (e) => { if (e.key === "Enter" && input.value.trim()) { await post(client!.reply(t.handle, input.value.trim(), Date.now())); renderPage(false); } };
-  slip.appendChild(input);
-  const row = document.createElement("div"); row.className = "row";
-  const resolve = document.createElement("button"); resolve.textContent = "resolve";
-  resolve.onclick = async (e) => { e.stopPropagation(); await post(client!.resolve(t.handle, Date.now())); if (activeHandle === t.handle) activeHandle = null; renderPage(false); };
-  row.appendChild(resolve); slip.appendChild(row);
-  return slip;
+const slipHandlers: SlipHandlers = {
+  onSelect: (handle) => { if (activeHandle !== handle) { activeHandle = handle; paintComments(); } },
+  onReply: (handle, text) => { void (async () => { await post(client!.reply(handle, text, Date.now())); renderPage(false); })(); },
+  onResolve: (handle) => { void (async () => { await post(client!.resolve(handle, Date.now())); if (activeHandle === handle) activeHandle = null; renderPage(false); })(); },
 };
 
 // ---- selection -> comment / gloss -------------------------------------------

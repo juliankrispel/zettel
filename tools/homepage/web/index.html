@@ -15,7 +15,13 @@
         transition: top .15s ease;
       }
       .slip.active { border-color: #c9a227; box-shadow: 0 2px 10px rgba(0,0,0,.10); }
+      /* type accent: comment keeps the original gold rail; gloss gets a distinct slate-blue
+         accent so the two annotation kinds read apart at a glance in the margin. */
+      .slip.comment { border-left: 3px solid #c9a227; }
+      .slip.gloss { border-left: 3px solid #5b7f9e; }
       .slip .snip { font-size: 0.72rem; color: #8d867a; border-left: 2px solid #c9a227; padding-left: .4rem; margin-bottom: .4rem; }
+      .slip.gloss .snip { border-left-color: #5b7f9e; }
+      .slip .body { font-style: italic; }
       .slip .reply { margin: .25rem 0; }
       .slip .reply .who { font-weight: 600; font-size: 0.68rem; color: #8d867a; letter-spacing: .04em; }
       .slip input { width: 100%; box-sizing: border-box; border: 1px solid rgba(141,134,122,0.45); background: #fffdf7; padding: .3rem; font: inherit; font-size: 0.78rem; margin-top: .3rem; }
@@ -24,6 +30,7 @@
       .slip button:hover, #commentBtn:hover, #glossBtn:hover { border-bottom-color: #1a1712; color: #1a1712; }
       ::highlight(comment) { background: #fdf0c0; }
       ::highlight(comment-active) { background: #f6d55a; }
+      ::highlight(gloss) { background: #dbe7f0; }
       #commentBtn, #glossBtn { position: absolute; z-index: 20; display: none; background: #f4f0e5; border: 1px solid rgba(141,134,122,0.45); padding: .2rem .5rem; }
       /* showDeleted */
       del[data-deleted-by] { color: #c73e1d; text-decoration: line-through; text-decoration-color: rgba(199,62,29,0.5); }
