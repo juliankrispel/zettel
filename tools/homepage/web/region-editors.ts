@@ -78,9 +78,17 @@ export class RegionEditors {
 
   // Route a remote transaction to the ONE region editor whose block range contains it and
   // integrate it there. If the region is mid-IME-composition, the txn is queued and flushed on
-  // `compositionend` instead (Pin 6) -- still counts as routed (`true`). `false` = unroutable
-  // (touches no mounted region's range, e.g. a cross-region structural op or a brand-new
-  // block) -- the caller is expected to fall back to a full re-render.
+  // `compositionend` instead (Pin 6) -- still counts as routed (`true`). `false` = unroutable:
+  // either the txn touches NO mounted region's range (e.g. a cross-region structural op or a
+  // brand-new block), or it touches MORE THAN ONE region (e.g. a remote gloss/comment creation
+  // that both drops an island in the marginalia region and a mark anchor in the anchored block)
+  // -- applying a multi-region txn to a single region editor would silently drop the ops meant
+  // for the other region, so both cases fall back to the caller doing a full re-render.
+  //
+  // CALLER CONTRACT: the caller MUST fold every txn passed here into the full doc (the one
+  // `getFullDoc` returns), in the same order, before/around this call -- `applyExternal` (see
+  // below) advances only the region editor, not the full doc; routing of subsequent external
+  // txns and the dual-representation invariant (Pin 5) depend on it.
   applyExternal(txn: Transaction): boolean {
     const entry = this.route(txn);
     if (!entry) return false;
@@ -124,10 +132,15 @@ export class RegionEditors {
 
   // Re-extracts every mounted region's CURRENT record range from `fullDoc` on every call
   // (never cached at mountAll) so routing stays correct as earlier regions grow/shrink and
-  // shift later ones' offsets. Returns the first region whose range contains ANY touched
-  // offset from ANY op in `txn` (a txn is one atomic commit; one hit is enough to route it).
+  // shift later ones' offsets. Collects EVERY region hit by ANY touched offset from ANY op in
+  // `txn` (a txn is one atomic commit, and e.g. a remote gloss/comment creation can touch two
+  // regions at once -- an island in the marginalia region plus a mark anchor in the anchored
+  // block). Returns that region ONLY if it's the single region hit; zero or multiple hits both
+  // return `undefined` so the caller falls back to a full re-render rather than risk applying
+  // part of a multi-region txn to the wrong single editor.
   private route(txn: Transaction): Entry | undefined {
     const fullDoc = this.getFullDoc();
+    const hits = new Set<Entry>();
     for (const op of txn.ops) {
       for (const touch of touchesOf(fullDoc, op)) {
         for (const entry of this.entries.values()) {
@@ -136,10 +149,10 @@ export class RegionEditors {
           const start = ex.recordStart;
           const end = start + (positionCount(ex.subDoc) - 1); // subDoc = [marker, ...text] -> len - 1
           const hit = touch.inclusiveEnd ? touch.offset >= start && touch.offset <= end : touch.offset >= start && touch.offset < end;
-          if (hit) return entry;
+          if (hit) hits.add(entry);
         }
       }
     }
-    return undefined;
+    return hits.size === 1 ? hits.values().next().value : undefined;
   }
 }

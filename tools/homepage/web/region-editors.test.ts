@@ -97,6 +97,8 @@ test("a keystroke commit is record-native AND keeps full doc == re-extracted sub
 
 test("applyExternal routes a remote txn to the region whose record range contains it, not the other one", () => {
   const { get, set } = setupTwoRegions();
+  // Mirrors the CALLER CONTRACT documented on RegionEditors.applyExternal: fold every external
+  // txn into the full doc, in arrival order, alongside handing it to the region editors.
   const mgr = new RegionEditors(document.getElementById("page")!, get, (t) => set(apply(get(), t)), "user");
   mgr.mountAll();
 
@@ -112,8 +114,46 @@ test("applyExternal routes a remote txn to the region whose record range contain
   // sub-doc is [marker, ...text], so its materialized string always carries that leading
   // space; it is not itself evidence of a stray edit.
   assert.equal(mgr.applyExternal(txn), true);
+  set(apply(get(), txn)); // caller-sync contract: mirror the remote txn into the full doc too
   assert.equal(materialize(mgr.debugRegionDoc(TOKEN)!), " hello world", "region 1 untouched");
   assert.equal(materialize(mgr.debugRegionDoc(T2)!), " second block!", "region 2 got the remote insert");
+
+  // Pin 5 (dual representation) on the REMOTE path: re-extracting region 2 from the full doc
+  // (now folded with the remote txn, as the caller contract requires) must equal the region
+  // editor's own live doc -- same assertion test 1 makes for the LOCAL path.
+  const reExtract = serialize(extractRegion(get(), M2)!.subDoc);
+  const live = serialize(mgr.debugRegionDoc(T2)!);
+  assert.equal(reExtract, live);
+});
+
+test("applyExternal returns false for a txn whose touches span two regions (caller must full-re-render)", () => {
+  const { get } = setupTwoRegions();
+  const mgr = new RegionEditors(document.getElementById("page")!, get, () => {}, "user");
+  mgr.mountAll();
+
+  // A single txn with two ops: a splice touching region 1 (append after "hello world"'s last
+  // char, r.11) AND a mark touching region 2 (a bold mark anchored inside "second block", ids
+  // r.25/r.28) -- e.g. what a remote gloss/comment creation looks like: an island in one region
+  // plus a mark anchor in another. Neither region alone is "the" destination, so route() must
+  // refuse to pick either.
+  const txn: Transaction = {
+    ops: [
+      { op: "splice", deleteIds: [], insert: { after: { agent: "r", counter: 11 }, content: [text({ agent: "peer", counter: 0 }, "!")] } },
+      {
+        op: "mark",
+        markOp: {
+          id: { agent: "peer", counter: 1 }, type: "bold", action: "add",
+          start: { ref: { agent: "r", counter: 25 }, bias: "after" },
+          end: { ref: { agent: "r", counter: 28 }, bias: "before" },
+        },
+      },
+    ],
+    meta: { origin: "remote", agent: "peer" },
+  };
+
+  assert.equal(mgr.applyExternal(txn), false, "multi-region txn is unroutable to a single region editor");
+  assert.equal(materialize(mgr.debugRegionDoc(TOKEN)!), " hello world", "region 1 untouched");
+  assert.equal(materialize(mgr.debugRegionDoc(T2)!), " second block", "region 2 untouched");
 });
 
 test("applyExternal returns false for a txn that touches no mounted region (caller must full-re-render)", () => {
