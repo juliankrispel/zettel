@@ -32,13 +32,11 @@ plus an append-only transaction directory `txns/`. The protocol is
   (the record is committed as `0469f45`; an earlier session read a stale
   9-txn worktree copy and published wrong facts). See `docs/first-principles.md`
   docket 012.
-- **🧊 Do NOT republish `site/index.html` from the record** until
-  `record.ts`'s mark-offset index stops counting tombstoned runs: in the opening
-  paragraph two glosses would re-anchor onto mid-word garbage and a third would
-  be dropped. **The shipped page is correct because it predates the tombstoning
-  edits; the freeze protects readers from the next publish, not the current one**
-  — the site is not broken.
-  Details + evidence: `docs/mark-lww-atemporality-finding.md` § Disposition.
+- **Republish (`site/index.html`): the mark-offset defect that blocked it is
+  FIXED** (`6aad340`+`d9cef39` — offsets now resolve in the block's own space,
+  guarded by `tools/homepage/test/projection-marks.test.ts`). The shipped page was
+  never broken; it predates the edits. **Republishing is Julian's to run** — ask
+  before doing it. Details: `docs/mark-lww-atemporality-finding.md`.
 - Do not resolve threads you did not open unless Julian asks.
 - Timestamps in txn `meta` are claimed, not verified. Never put wall-clock
   time inside Doc content.

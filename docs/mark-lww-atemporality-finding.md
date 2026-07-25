@@ -313,12 +313,28 @@ Prophylactic, in force until this settles:
 3. ~~**Commit the record before reasoning about its state.**~~ **DONE — `0469f45`** (86 txns, nothing
    untracked). Retired. The surviving practice from it is docket-012's invariant: quote a replica
    identity (txn count + digest) with any claim about record state.
-4. **Do not republish `site/index.html` from the record** until block 19's offset-space defect is fixed
-   (§ Disposition, block 19). A republish today silently re-anchors two glosses onto mid-word garbage
-   and drops a third. **The shipped page is correct because it predates the tombstoning edits; the freeze
-   protects readers from the next publish, not the current one.** This clause is independent of the LWW
-   decision and can be lifted by fixing `record.ts`'s offset index alone — it does not need the
+4. **Do not republish `site/index.html` from the record** — **the blocking defect is FIXED; this clause
+   now awaits only Julian's word to lift.** A republish *had* silently re-anchored two glosses onto
+   mid-word garbage and dropped a third. **The shipped page is correct because it predates the
+   tombstoning edits; the freeze protects readers from the next publish, not the current one.** This
+   clause was always independent of the LWW decision and needed only the offset-index repair — not the
    four-option design session.
+
+   **Repair landed** (`6aad340` + `d9cef39`): `record.ts` now resolves mark offsets in the block's own
+   coordinate space (live when projecting, full under `showDeleted`), clips rather than drops marks that
+   straddle a block boundary, and names/guards the full-space helper so it cannot mislead again. Shipped
+   with `tools/homepage/test/projection-marks.test.ts` — **the gate the golden one was never designed to
+   be**: it renders the real record and asserts soundness (every reported mark's covered text is attested
+   by `attributesAt`) plus no-drop completeness. Verified to **fail on the pre-fix code** (3 of 4 subtests
+   red, failure output matching the measured bug) and pass after — a gate that passed both ways would
+   have been worthless.
+
+   **Post-fix republish dry run** (read-only, nothing written): the three glosses now land correctly —
+   `interpretation at read time`, `100,000-block document`, and `to a naive oracle.` (the dropped one is
+   back). Gloss spans 21 shipped → 23 in a would-be republish; the difference is legitimate newer content
+   the shipped page predates, not corruption. Output is *not* byte-identical to the shipped page, which is
+   now the expected and correct outcome — the record genuinely carries newer edits. **Republishing is
+   therefore a normal content update again, and it is Julian's to run.**
 
 **Scope of the hazard, stated precisely against the live record** (this replaces an earlier,
 snapshot-based claim that "a base rewrite reverts nothing today"):

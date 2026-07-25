@@ -38,7 +38,14 @@ touch or assert it; run the bar-relevant gates (agent-presence.md § 7) for anyt
 > **replica identity** with any claim about record state —
 > `txns=86 · positions=12716 · digest=sha256:f5dd53e526c7bc3b`.
 >
-> **(4) Do NOT republish `site/index.html` from the record.** Separate defect, measured 2026-07-25:
+> **(4) ~~Do NOT republish~~ — DEFECT FIXED (`6aad340` + `d9cef39`); clause awaits only Julian's word to
+> lift.** `record.ts` now resolves mark offsets in the block's own space (live when projecting, full under
+> `showDeleted`) and clips instead of dropping boundary-straddling marks; ships with
+> `tools/homepage/test/projection-marks.test.ts`, a projection regression gate proven to fail pre-fix.
+> Post-fix dry run: the three glosses land correctly (`interpretation at read time`,
+> `100,000-block document`, `to a naive oracle.`); a republish is a normal content update again — Julian's
+> to run. Fourth strike of the war-stories "Revision 43" family; new entry filed there.
+> *Original clause, for the record:* Separate defect, measured 2026-07-25:
 > `record.ts:98` builds its mark-offset index over ALL runs including tombstones while block text is
 > live-only, so in the opening paragraph (40 dead positions) two glosses re-anchor onto mid-word
 > garbage (`interpretation at read time` → `writing the record. The mod`; `100,000-block document` →
