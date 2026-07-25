@@ -33,10 +33,17 @@ touch or assert it; run the bar-relevant gates (agent-presence.md § 7) for anyt
 > published record is currently wrong — this is a **pre-incident** freeze (the migration has not run;
 > all 25 gloss-family marks still carry literal slip strings).
 >
-> **(3) The live record is uncommitted — 86 txn files, untracked, in the primary checkout only.** A git
-> worktree sees just the 9 committed ones, so **any session reasoning about record *state* must audit
-> `/Users/juliankrispel/projects/zettel/site/homepage.zettel` directly and say which replica it read.**
-> Committing the record (Julian's to run, already scripted) is the fix and would retire this clause.
-> Live audit 2026-07-25: 86 txns · 87 mark ops (85 add + 2 remove) · 23 live comment-thread islands ·
-> 2 already-contended comment-anchor groups (benign only because same-agent) · 75 blocks / 59 inline
-> marks · 8 tombstoned runs. See `docs/first-principles.md` docket **012** for the transport question.
+> **(3) ~~The live record is uncommitted~~ — DONE, committed as `0469f45`** (86 txns, nothing
+> untracked; worktrees now materialise the true replica). Surviving practice (docket **012**): quote a
+> **replica identity** with any claim about record state —
+> `txns=86 · positions=12716 · digest=sha256:f5dd53e526c7bc3b`.
+>
+> **(4) Do NOT republish `site/index.html` from the record.** Separate defect, measured 2026-07-25:
+> `record.ts:98` builds its mark-offset index over ALL runs including tombstones while block text is
+> live-only, so in the opening paragraph (40 dead positions) two glosses re-anchor onto mid-word
+> garbage (`interpretation at read time` → `writing the record. The mod`; `100,000-block document` →
+> `sation bit-identical t`) and a third is dropped. The shipped page is still correct — it predates
+> those edits. **This clause is independent of the LWW design session and lifts as soon as the offset
+> index is fixed** (`attributesAt` already gets it right). Record audit: 87 mark ops (85 add + 2
+> remove) · 23 live comment-thread islands · 2 contended comment-anchor groups (benign: same-agent) ·
+> 75 blocks / 59 inline marks · 8 tombstoned runs.

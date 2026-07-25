@@ -145,9 +145,12 @@ best interrogations end with a sentence that predicts a future design decision.*
 - **012 · Why is the record's transport "any dumb relay", and what does the claim cost when the relay
   is never run?** Raised 2026-07-25 by a worked failure, not a thought experiment. The sneakernet
   premise (ADR-adjacent, `docs/sneakernet-collab.md`) is that append-only per-transaction files need no
-  smart server — git, a USB stick, or email will do. But `site/homepage.zettel`'s 86 transactions have
-  never been committed: they exist as untracked files in **one** working tree. So the transport has
-  never actually transported, and the property is unverified precisely where it is load-bearing. The
+  smart server — git, a USB stick, or email will do. For the record's whole life until 2026-07-25,
+  `site/homepage.zettel`'s 86 transactions had **never been committed**: they existed as untracked files
+  in **one** working tree, so the transport had never actually transported and the property was
+  unverified precisely where it was load-bearing. **The relay has now been run once (`0469f45`)**, which
+  is the entry's first datum rather than its closure: it immediately paid out by making a latent
+  misprojection visible to CI (see the block-19 defect in the finding). The
   live cost is not theoretical — a git *worktree* materializes only committed files, so every worktree
   session silently reads a **stale replica** (9 txns, not 86; 0 islands, not 23; 0 contended mark
   groups, not 2), and every "verified against the record" claim from such a session is copy-relative
@@ -158,8 +161,11 @@ best interrogations end with a sentence that predicts a future design decision.*
   what the model owes a reader who cannot tell which replica they hold. Note the irony as evidence, not
   decoration: in a system whose thesis is that state diverges honestly and readers reconcile, the
   authors' own tooling diverged and the readers did not reconcile. Suspected: bedrock for the *shape*,
-  choice for the *guarantee* — and the entry should name the cheap invariant that would have caught it
-  (a replica identity — digest + txn count — carried with any state claim).
+  choice for the *guarantee*. **The cheap invariant is now house practice: quote a replica identity —
+  txn count + digest — with any claim about record state** (e.g.
+  `txns=86 · positions=12716 · digest=sha256:f5dd53e526c7bc3b`). The open question the entry still owes:
+  should that identity be *carried by the record itself* (a manifest the loader checks) rather than
+  quoted by convention — i.e. does a dumb relay oblige the payload to be self-describing?
 
 - **011 · The anchored marginal island — one mechanism, many registers.** Gloss and comment
   converged (deliberately) on one shape: anchor mark valued with a handle → island with a

@@ -116,17 +116,22 @@ It is a property of **every `pidCompare`-LWW register in the system**. Anything 
 The pattern: wherever correctness currently holds, it holds because something *other than* the LWW
 order is doing the work (a tombstone, a same-agent counter chain, or the absence of contention).
 
-## Record state — audited against the live record (corrected 2026-07-25)
+## Record state — audited against the committed record
+
+> **Replica identity** (docket-012's invariant, first use — quote this with any state claim):
+> **`txns=86 · positions=12716 · digest=sha256:f5dd53e526c7bc3b`**
+> git: record committed as **`0469f45`**, tree `36eeea5` (`git rev-parse HEAD:site/homepage.zettel`).
+> Audited via `loadDoc` with both island types registered. **The stale-replica hazard is closed:** the
+> worktree and the primary checkout are now byte-identical (`diff -rq` clean, 86 txns each, nothing
+> untracked), so this table and CI now describe the same document.
 
 **An earlier revision of this document reported "zero islands / 58 uncontested `add`s / all in
-`base.json`". That was false of the record the freeze protects.** It described a *stale replica*: the
-live record's transactions are **untracked working-tree files in the primary checkout**, so a git
-worktree (which only materializes committed files) sees **9 txn files instead of 86**. See § The
-meta-finding. Every number below was re-audited read-only against the primary checkout
-(`/Users/juliankrispel/projects/zettel/site/homepage.zettel` — the directory the butler serves), via
-`loadDoc` with both island types registered.
+`base.json`". That was false of the record the freeze protects.** It described a *stale replica*: at the
+time, the record's transactions were **untracked working-tree files in the primary checkout**, so a git
+worktree (which materializes only committed files) saw **9 txn files instead of 86**. See § The
+meta-finding — and note that the fix named there has since been applied (`0469f45`).
 
-| | live record (primary checkout) | stale worktree snapshot |
+| | committed record (86 txns) | the stale snapshot that misled revision 1 |
 |---|---|---|
 | txn files | **86** | 9 |
 | `base.json` | identical in both | identical |
@@ -153,18 +158,57 @@ work. The moment a *second* agent contends for one of these anchors, the guarant
 also that these live contentions are invisible to Landing 3's differential, because `comment` is not in
 `INLINE_TYPES` — only `attributesAt`-based readers (the editor's mark decorations) resolve them.
 
-**The differential's verdict is replica-dependent, which is itself a finding.** Run against the live
-record, the committed differential reports **DISAGREE: 2**, both of them conservative
-`(offset-space-skew)` flags — blocks **18 (the dateline)** and **19 (the opening paragraph)** contain
-intra-block tombstones, so their block-local offset spaces do not align between the two resolvers and
-the differential refuses to compare them index-wise, reporting them as *potential* disagreements rather
-than silently agreeing. **These are not proven resolver divergences** — they are "not compared", which
-is the conservatism working as specified (a false agree would be dangerous; a false disagree is safe).
-Run against the committed snapshot it reports AGREE (74 blocks / 58 marks), which is what the shipped
-test currently prints in CI. Both readings are honest about the bytes each was given; only one of them
-is about the real document. **The committed differential will measure the real record as soon as the
-live txns are committed** — no test change required, and the test must stay pointed at the checkout
-(a test reading untracked files would be worse).
+**The differential is now record-testing.** With the record committed, the shipped test in CI reports
+the real document: **DISAGREE: 2 (blocks=75, inline marks=59)**, both flagged `(offset-space-skew)` on
+the two blocks containing intra-block tombstones — **18 (the dateline)** and **19 (the opening
+paragraph)**. Before the commit it printed AGREE (74 / 58) from the stale snapshot: same code, two
+replicas, two honest answers. No test change was needed, and the test stays pointed at the checkout.
+
+### Disposition of the two flags
+
+The flags mean "these blocks could not be compared index-wise", not "the resolvers disagree" —
+`marksInRange`'s block-local offsets count **dead** run widths while `attributesAt`'s are live-only, so
+indices are incomparable wherever a tombstone sits inside the block. Disposed by comparing each side's
+marks by **the text they cover** instead of by index:
+
+- **Block 18 — the dateline — benign and vacuous.** `deadWidthInBlock = 1`; **both resolvers report
+  zero inline marks.** There is nothing for either order to win, so the flag is a coordinate-system
+  refusal over an empty set. The dateline carries no inline marks at all, which is worth stating
+  plainly: **no mark-resolution decision anywhere in this finding can affect it.** (Read-only
+  throughout; nothing here asserts on the dateline.)
+
+- **Block 19 — NOT benign. A real defect in `marksInRange`, unrelated to LWW.** `deadWidthInBlock = 40`,
+  and the two readings differ in substance:
+
+  | gloss | `attributesAt` covers | `marksInRange` covers |
+  |---|---|---|
+  | "Orphaned markers are adopted…" | `interpretation at read time` ✓ | `writing the record. The mod` ✗ |
+  | "About the length of several novels…" | `100,000-block document` ✓ | `sation bit-identical t` ✗ |
+  | "An oracle is a second implementation…" | `to a naive oracle.` ✓ | **dropped entirely** ✗ |
+
+  Both shifts are exactly **+40** — the block's dead width. Cause is one line:
+  [`record.ts:98`](../tools/homepage/src/record.ts) builds the offset index over **all** runs with no
+  `deleted` filter (`offset += r.kind === "text" ? r.text.length : 1`), while the block's `text` is
+  live-only. So every mark anchored after an intra-block tombstone lands that far right of its words,
+  and any mark pushed past the block's range gate (`s >= from && e <= to`) is silently dropped. This is
+  the "known adjacent bug" already noted against `jsonToBlocks` — the dead-run mishandling that
+  `region-doc.ts` fixed for itself — now measured, with a blast radius.
+
+  **`attributesAt` is correct here.** That is a measured argument *for* Task 3.2's switch, independent
+  of the LWW question — though note the switch alone may not restore the dropped third gloss unless the
+  block-range gate is fixed too.
+
+**Operational consequence — republishing is now unsafe (new freeze clause 4).** Verified by a read-only
+dry run of the real projection (`renderHomepage(serialize(doc), chrome)`, nothing written): the shipped
+`site/index.html` has the **correct** anchoring (21 gloss spans; "Orphaned markers…" on
+`interpretation at read time`, "About the length…" on `100,000-block document`), but a republish from
+today's record would emit the corrupted placements above and is **not byte-identical** to the shipped
+page. The published artifact predates the tombstoning edits, which is why it is still right. Nothing is
+currently broken for readers; the next republish would break it.
+
+**Note on causation:** committing the record did not cause any of this. The tombstoning edits were
+already in the live record; the commit made them visible to the worktree and to CI, turning a latent
+defect that no gate could see into a measured one. That is docket 012 paying for itself immediately.
 
 ## The meta-finding — the record's transport was never exercised
 
@@ -248,8 +292,13 @@ Prophylactic, in force until this settles:
    destroying the arrival-order information that code like the migration (and any future
    append-order reasoning) leans on.
 
-3. **Commit the record before reasoning about its state** (§ The meta-finding) — Julian's to run.
-   Until then, audit the primary checkout explicitly and name the replica you read.
+3. ~~**Commit the record before reasoning about its state.**~~ **DONE — `0469f45`** (86 txns, nothing
+   untracked). Retired. The surviving practice from it is docket-012's invariant: quote a replica
+   identity (txn count + digest) with any claim about record state.
+4. **Do not republish `site/index.html` from the record** until block 19's offset-space defect is fixed
+   (§ Disposition, block 19). A republish today silently re-anchors two glosses onto mid-word garbage
+   and drops a third. This clause is independent of the LWW decision and can be lifted by fixing
+   `record.ts`'s offset index alone — it does not need the four-option design session.
 
 **Scope of the hazard, stated precisely against the live record** (this replaces an earlier,
 snapshot-based claim that "a base rewrite reverts nothing today"):

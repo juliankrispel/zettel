@@ -27,12 +27,16 @@ plus an append-only transaction directory `txns/`. The protocol is
   re-serialize `base.json`. `serialize()` canonicalizes `markOps` into
   `pidCompare` (agent-name-first) order, so append-order retirement silently
   loses at render — see `docs/mark-lww-atemporality-finding.md`.
-- **The record's txns are UNCOMMITTED (86 files, untracked, primary checkout
-  only).** A git worktree materializes only committed files, so a worktree
-  session sees a **stale replica** (9 txns). Before making any claim about
-  record *state*, audit `site/homepage.zettel` in the primary checkout
-  (`/Users/juliankrispel/projects/zettel`) and say which replica you read.
-  Committing the record is the fix and is Julian's to run.
+- **Quote a replica identity with any claim about record state** — txn count +
+  digest, e.g. `txns=86 · positions=12716 · digest=sha256:f5dd53e526c7bc3b`
+  (the record is committed as `0469f45`; an earlier session read a stale
+  9-txn worktree copy and published wrong facts). See `docs/first-principles.md`
+  docket 012.
+- **🧊 Do NOT republish `site/index.html` from the record** until
+  `record.ts`'s mark-offset index stops counting tombstoned runs: in the opening
+  paragraph two glosses would re-anchor onto mid-word garbage and a third would
+  be dropped. The shipped page is correct because it predates those edits.
+  Details + evidence: `docs/mark-lww-atemporality-finding.md` § Disposition.
 - Do not resolve threads you did not open unless Julian asks.
 - Timestamps in txn `meta` are claimed, not verified. Never put wall-clock
   time inside Doc content.

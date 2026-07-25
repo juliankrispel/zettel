@@ -72,10 +72,23 @@ about the running system. Full write-up: [mark-lww-atemporality-finding.md](../m
    (5 ops and 2 ops). They are safe only because both are same-agent (`julian`), where counter order is
    monotonic — and they are invisible to the differential because `comment` ∉ `INLINE_TYPES`, so only
    `attributesAt`-based readers (the editor's mark decorations, this ADR's § "New in Project B") resolve
-   them at all. Live-record audit: 86 txns, 87 mark ops (85 `add` + 2 `remove`), 23 live `comment-thread`
-   islands, 75 blocks / 59 inline marks, 8 tombstoned runs. The differential run against the live record
-   reports **DISAGREE: 2**, both conservative `(offset-space-skew)` "not compared" flags on the blocks
-   holding intra-block tombstones (18 — the dateline — and 19), not proven divergences.
+   them at all. Record audit (committed `0469f45`; `txns=86 · positions=12716 ·
+   digest=sha256:f5dd53e526c7bc3b`): 87 mark ops (85 `add` + 2 `remove`), 23 live `comment-thread`
+   islands, 75 blocks / 59 inline marks, 8 tombstoned runs.
+
+4. **A fourth divergence axis this ADR does not name: the two paths do not share an offset space, and
+   `marksInRange`'s is wrong.** The differential reports **DISAGREE: 2** on the two blocks holding
+   intra-block tombstones. Disposed by comparing covered text rather than indices: block 18 (the
+   dateline) is **vacuous** — zero inline marks on both sides. Block 19 (the opening paragraph, 40 dead
+   positions) is a **real defect**: `record.ts:98` builds its offset index over *all* runs including
+   tombstones while the block's text is live-only, so two glosses land +40 off their words
+   (`interpretation at read time` → `writing the record. The mod`; `100,000-block document` → `sation
+   bit-identical t`) and a third is dropped past the block-range gate. `attributesAt` is correct on all
+   three. This is orthogonal to the LWW-order question and to this ADR's framing, and it makes
+   republishing unsafe until fixed (the shipped page predates the edits, so it is still correct).
+   Consequence for this ADR's Consequence 2: "which order becomes canonical" is not the only
+   unification question — the projection's *coordinate system* has to be fixed regardless of which
+   order wins.
 
 **Bearing on unification (Consequence 2).** The choice is not "seq-order vs id-order" — there is no
 seq-order resolver in the publish path to choose. It is: keep `pidCompare` and accept that the newest
