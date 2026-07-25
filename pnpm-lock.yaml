@@ -51,6 +51,12 @@ importers:
         specifier: workspace:*
         version: link:../view-dom
 
+  packages/editor-core:
+    dependencies:
+      '@zettel/model':
+        specifier: workspace:*
+        version: link:../model
+
   packages/fuzz:
     dependencies:
       '@zettel/model':
@@ -154,6 +160,9 @@ importers:
 
   packages/view-dom:
     dependencies:
+      '@zettel/editor-core':
+        specifier: workspace:*
+        version: link:../editor-core
       '@zettel/model':
         specifier: workspace:*
         version: link:../model
