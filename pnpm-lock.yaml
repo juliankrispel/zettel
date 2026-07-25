@@ -121,6 +121,15 @@ importers:
         specifier: workspace:*
         version: link:../view-dom
 
+  packages/marginalia:
+    devDependencies:
+      '@zettel/island-comment':
+        specifier: workspace:*
+        version: link:../island-comment
+      '@zettel/model':
+        specifier: workspace:*
+        version: link:../model
+
   packages/model:
     devDependencies:
       '@zettel/test-islands':

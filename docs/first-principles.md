@@ -1,0 +1,138 @@
+# First principles — the why-book
+
+*Every representational choice in Zettel, interrogated from scratch. Each entry takes a decision
+that could pass as convention, runs the counterfactuals honestly, and returns one of two verdicts:*
+
+- ***Bedrock*** *— a semantic or mathematical fact forces this form; the alternatives fail by
+  construction, not by taste.*
+- ***Choice*** *— a genuine open decision wearing convention's clothes; the entry records what was
+  traded and what would reopen it.*
+
+*The design constitution (HANDOVER.md, ADRs 001–…) records what was decided. This document records
+why it could not have been otherwise — or admits that it could. Started 2026-07-23 from a question
+Julian asked: "why is bold a range and a paragraph a marker? Let's interrogate all questions like
+this."*
+
+---
+
+## 001 · Points occupy, ranges annotate — why paragraphs are markers and bold is a mark op
+
+**Verdict: bedrock.**
+
+**The question.** Structure lives *in* the sequence as markers holding seats; formatting lives
+*beside* it as range ops over named positions. Both are "the convention" in editor design. Is there
+a principled reason, or habit inherited from word processors?
+
+**The asymmetry.** Ask what each thing is, semantically. Paragraph structure is a **partition**:
+every character belongs to exactly one block; blocks are contiguous, exhaustive, non-overlapping.
+Bold is a **subset**: sparse or empty, overlapping freely with italic and links, each character in
+any number of marks. These have different mathematics:
+
+> A partition of a line is fully determined by its cut points. One point per boundary, no partner
+> needed — the next cut implicitly ends what the previous began. **Any set of cut points induces a
+> valid partition.** A subset has no point representation: it needs its extent stated — a start and
+> an end.
+
+**Why it matters under concurrency.** Because any set of cut points is a valid partition, merges
+*cannot produce invalid paragraph structure*. Two agents splitting and joining blocks concurrently
+yield some partition — possibly surprising, never malformed. Invalid states are not corrected; they
+are **unrepresentable** — the strongest move in the design vocabulary, and the marker form gets it
+for free. The hottest structural edits (Enter, Backspace-join) are single-point insert/tombstone:
+atomic, no concurrency window.
+
+**The counterfactuals, run honestly.**
+
+- *Paragraph as range* — ranges must tile. Tiling is a relational invariant, so every concurrent
+  merge needs gap-and-overlap corrections in the hottest path in the editor. Enter becomes two
+  coordinated range edits (shrink one, create another) with a concurrency window between them.
+  Split/join — the most frequent structural operations in existence — stop being atomic. Fails.
+- *Bold as point (toggle tokens)* — formatting state becomes a parity scan from the left. Deleting
+  one toggle flips everything downstream (the runaway-tag failure). Concurrent toggles merge into
+  parity nonsense. Tombstoned toggles entangle liveness with formatting semantics: if dead toggles
+  still count, formatting can never be removed by deletion; if they don't, deletion bleeds format
+  to the end of the document. Fails both ways.
+- *Bold as paired open/close tokens in the sequence* — improper nesting under concurrent merges
+  (open-A open-B close-A close-B) demands pairing/nesting corrections inside the shared text flow;
+  overlapping marks (bold 1–10, italic 5–15) cannot pair without splitting, which is the DOM's
+  `<b>…<i>…</i></b><i>…</i>` disease — the tree re-entering through the back door. Fails. (This
+  graveyard is why Peritext exists; reference [2] in the lineage.)
+
+**The principle, stated better than the convention was.**
+
+> **Properties that partition the text ride the cut points. Properties that subset the text ride
+> range claims. Things that occupy take seats.**
+
+The rule *predicts* the rest of the system instead of describing it: headings are the same marker
+inflected (block-kind partitions); alignment and language belong on markers (they tile); links,
+comments, suggestions are ranges (they subset); islands are occupants (they take one seat).
+
+**Where the principle strains — named honestly.** Containers. A blockquote holding three paragraphs
+is neither partition (it nests) nor subset (it is structural). This is exactly the one region where
+Zettel pays real correction machinery: markers with parent references, orphan adoption, cycle
+breaking. The corrections layer exists in proportion to distance from the clean forms — text pays
+nothing, partitions pay nothing, marks pay only LWW, **nesting pays corrections**. The cost lands
+precisely where the mathematics says the representation is weakest; that alignment is evidence the
+rest of the map is drawn right.
+
+**Corollary for unification-minded readers.** Marks are not outside the system. They speak entirely
+in the sequence's language — anchors are permanent position names, tombstones keep those anchors
+resolvable, mark ops append to the same convergent record, ties resolve by the same deterministic
+order. The record is one log: named seats, plus statements about named seats. What differs is only
+occupancy.
+
+---
+
+## The docket — questions awaiting interrogation
+
+Each of these currently answers "that's the design." Each should answer "here is the fact that
+forces it" — or be honestly reclassified as a choice.
+
+- **002 · Why LWW for mark conflicts, rather than keeping both values (multi-value register)?**
+  Stakes: whether concurrent bold+unbold has a principled winner or surfaces both intents to the UI.
+  Suspected: choice, with strong pragmatic grounds (ADR 012's determinism-over-causal-intuition
+  trade already prices it).
+- **003 · Why tombstones forever, rather than garbage collection?** Stakes: the memory trade
+  (homepage § 10) and every anchor guarantee. Suspected: bedrock *given* the anchor promise;
+  the real question is whether archival epochs are a boundary of the promise or a breach of it.
+- **004 · Why do islands nest by value rather than by reference?** Stakes: transclusion — the same
+  table appearing in two documents; Zettelkasten-grade block reuse. Suspected: **genuine choice**,
+  possibly the largest one in the model. By-value kills cycles structurally (001's cousin) and
+  keeps documents self-contained; by-reference is what a linking/transclusion product wants.
+  This one deserves its interrogation before the wire protocol lands.
+- **005 · Why is hierarchy parent-references-plus-corrections rather than nesting markers
+  (open/close container tokens)?** Stakes: the entire corrections layer for containers. Note 001
+  already proves container *pairs* fail like bold pairs fail; the live alternative is depth
+  attributes vs parent refs.
+- **006 · Why text as individually-named atoms (RLE-compressed) rather than string values in an
+  op log?** Stakes: memory model, interleaving guarantees, id-per-character addressability (block
+  links, attribution grain).
+- **007 · Why does selection live outside the model?** Stakes: whether cursors/presence are
+  document content (Lexical-style) or ephemeral readings. Connects to the ghost-text decision
+  (in-model rejected — ADR 006 would tombstone rejected suggestions forever).
+- **008 · Why mechanical insertion-authorship rather than inferred intellectual credit?**
+  Already priced in § 10 (nuance for exactness); the entry should record the counterfactual
+  (heuristic blame) and why the record refuses to speculate.
+- **009 · Why is correction policy frozen format semantics rather than versioned per document?**
+  From the fourth-trade discussion: changing read-time corrections re-reads every old document.
+  Interrogate: could correction-policy versions travel *in* the record (an epoch-like stamp)?
+- **010 · Why one continuous sequence per document, rather than a set of sequences (one per
+  block, Draft.js-style)?** The founding question, deserving its own entry with the seat-number
+  war stories as evidence.
+
+---
+
+*Method note: an entry is done when both counterfactuals have been run to failure or to parity —
+"fails by construction" earns bedrock; "survives with different trades" earns choice, and the
+trades get written down. Entries may cite fuzz counterexamples and war stories as evidence; the
+best interrogations end with a sentence that predicts a future design decision.*
+
+- **011 · The anchored marginal island — one mechanism, many registers.** Gloss and comment
+  converged (deliberately) on one shape: anchor mark valued with a handle → island with a
+  body slot, resident in marginalia. What distinguishes them is not structure but **audience,
+  encoded as the type name**: comments address collaborators and never publish; glosses
+  address readers and always publish. The type is the interpretation's first word — folding
+  them into one type with an "audience" flag would hang the publish boundary (workshop
+  chatter vs the work) on a per-annotation prop, one typo away from shipping private
+  discussion to readers. Suspected bedrock *given* the publish boundary. The entry should
+  also name the family's future members (footnotes, suggestions) and the conversion
+  workflow between registers (promote-to-gloss), which the shared shape makes cheap.
