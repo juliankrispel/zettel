@@ -83,3 +83,17 @@ test("gate: code asymmetry — a CLI backtick reply round-trips a code mark in t
   const code = marks.find((m) => m.type === "code")!;
   assert.ok(code, "code mark present from backticks");     // panel (3a) styles this monospace
 });
+
+test("second reply in a thread (base>0) + continuation block[1] marks are correct", () => {
+  const { c, handle } = seed();
+  c.reply(handle, "first reply plain", 1001);            // reply #1 (advances the slot)
+  c.reply(handle, "p1 **b1**\n\np2 *i2*", 1002);          // reply #2, two paragraphs, at base>0
+  const replies = readThreads(c.doc).find((t) => t.handle === handle)!.replies;
+  assert.equal(replies.length, 2);                        // two distinct replies, not merged/split
+  const r2 = replies[1]!;
+  assert.equal(r2.blocks.length, 2);
+  assert.deepEqual(r2.blocks[0]!.marks.map((m) => m.type), ["bold"]);
+  assert.deepEqual(r2.blocks[1]!.marks.map((m) => m.type), ["italic"]);  // block[1] marks land in block[1]
+  // block-local offsets: "p1 b1" → bold covers "b1" at [3,5)
+  assert.deepEqual({ from: r2.blocks[0]!.marks[0]!.from, to: r2.blocks[0]!.marks[0]!.to }, { from: 3, to: 5 });
+});
