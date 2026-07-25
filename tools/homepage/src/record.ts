@@ -1,4 +1,4 @@
-import { arrayStore, anchorAt, serialize, deserialize, serializePositionId, type Doc, type Run, type MarkOp, type PositionId, type Anchor } from "@zettel/model";
+import { arrayStore, anchorAt, resolveAnchor, offsetOf, serialize, deserialize, serializePositionId, type Doc, type Run, type MarkOp, type PositionId, type Anchor } from "@zettel/model";
 import { glossIsland } from "@zettel/island-gloss";
 import { extractInline, renderInline, type Mark, type Inline } from "./inline.ts";
 
@@ -91,11 +91,22 @@ export interface LiveBlock extends Block { readonly marker: PositionId; readonly
 export const jsonToBlocks = (json: string, showDead = false): LiveBlock[] => {
   const doc = deserialize(json);
   const runs = [...doc.store.runs()];
-  // resolve every mark op to [start,end) live offsets + a per-run offset index
   const out: LiveBlock[] = [];
+
+  // FULL-space run-start index (tombstones occupy width) — needed only for the showDead=true
+  // path, where the block `text` built below *includes* dead runs, so offsets into it must
+  // count them too. resolveLive walks this index.
   let offset = 0;
   const runStart: { run: Run; start: number }[] = [];
   for (const r of runs) { runStart.push({ run: r, start: offset }); offset += r.kind === "text" ? r.text.length : 1; }
+
+  // Resolve an anchor into the SAME space as the block `text` being built: LIVE space
+  // (tombstones contribute width 0, a ref into a dead atom collapses to its live neighbour, no
+  // bias adjustment) when !showDead — reusing the model's own resolveAnchor, which already
+  // implements exactly this rule — or FULL space via the index above when showDead. Mixing the
+  // two (a full-space base with a live-space length, or vice versa) was the bug (war-stories.md
+  // "Revision 43", 4th strike): the offset index and the range gate must agree on one space.
+  const resolve = (a: Anchor): number => (showDead ? resolveLive(runStart, a) : resolveAnchor(doc, a));
 
   // gloss/xrefgloss marks store an island HANDLE (serializePositionId(islandId)) as their
   // value, not the slip text itself (Task 1-2: gloss slips are model islands, not inline
@@ -123,12 +134,16 @@ export const jsonToBlocks = (json: string, showDead = false): LiveBlock[] => {
   // ordered per ADR 012 §(c), not chronological, so it can't be relied on for this). Only ever
   // exercised with >1 candidate once a migration/edit appends a competing op for the same
   // range; every prior doc (exactly one "add" per (type,range)) sees no behavior change.
-  const marksInRange = (from: number, to: number): Mark[] => {
+  const marksInRange = (blockFrom: number, blockTo: number): Mark[] => {
     const winners = new Map<string, { op: MarkOp; s: number; e: number }>();
     for (const op of doc.markOps) {
       if (!INLINE_TYPES.has(op.type)) continue; // ignore non-homepage marks (e.g. a comment anchor)
-      const s = resolveLive(runStart, op.start), e = resolveLive(runStart, op.end);
-      if (s >= from && e <= to && e > s) winners.set(`${op.type}|${s}|${e}`, { op, s, e });
+      const s = resolve(op.start), e = resolve(op.end);
+      if (e <= s) continue; // degenerate range
+      if (e <= blockFrom || s >= blockTo) continue; // no overlap with this block at all
+      // dedup key is the op's OWN resolved range (not clipped) — this is the mark's identity for
+      // the LWW winner rule below, independent of how much of it lands inside this block.
+      winners.set(`${op.type}|${s}|${e}`, { op, s, e });
     }
     const res: Mark[] = [];
     for (const { op, s, e } of winners.values()) {
@@ -136,9 +151,13 @@ export const jsonToBlocks = (json: string, showDead = false): LiveBlock[] => {
       const isGloss = GLOSS_TYPES.has(op.type);
       const value = op.value === undefined ? undefined
         : isGloss ? (slipByHandle.get(String(op.value)) ?? String(op.value)) : String(op.value);
+      // Clip to the block: a mark that genuinely straddles a block boundary still belongs to
+      // this block for the portion inside it — dropping it entirely (the old `s >= from && e <=
+      // to` containment gate) was the second half of the bug.
+      const cs = Math.max(s, blockFrom), ce = Math.min(e, blockTo);
       res.push(value === undefined
-        ? { type: op.type as Mark["type"], from: s - from, to: e - from }
-        : { type: op.type as Mark["type"], from: s - from, to: e - from, value });
+        ? { type: op.type as Mark["type"], from: cs - blockFrom, to: ce - blockFrom }
+        : { type: op.type as Mark["type"], from: cs - blockFrom, to: ce - blockFrom, value });
     }
     res.sort((a, b) => a.from - b.from || b.to - a.to);
     return res;
@@ -148,7 +167,10 @@ export const jsonToBlocks = (json: string, showDead = false): LiveBlock[] => {
     const r = runs[i]!;
     if (r.kind !== "marker") continue;
     if (r.deleted && !showDead) continue;
-    const start = runStart[i]!.start;
+    // The block's own start, in the SAME space as `text` below: full space (runStart, tombstones
+    // counted) when showDead; live space (the marker's own live offset — this marker is live,
+    // having survived the check above, so offsetOf never returns null here) otherwise.
+    const start = showDead ? runStart[i]!.start : (offsetOf(doc, r.id) ?? runStart[i]!.start);
     // gather consecutive text runs after the marker (the store splits long runs at
     // LEAF_TARGET, so a block's text can be several runs) up to the next marker/island;
     // skip tombstoned text unless we're showing deleted content.
@@ -168,7 +190,8 @@ export const jsonToBlocks = (json: string, showDead = false): LiveBlock[] => {
   return out;
 };
 
-// Resolve an anchor to a live offset by scanning the run-start index (small docs; O(runs)).
+// Resolve an anchor to a FULL-space offset (tombstones occupy width) by scanning the run-start
+// index (small docs; O(runs)). Used only for the showDead=true path — see `resolve` above.
 const resolveLive = (runStart: { run: Run; start: number }[], a: Anchor): number => {
   if (a.ref === "doc-start") return 0;
   if (a.ref === "doc-end") return runStart.reduce((n, rs) => n + (rs.run.kind === "text" ? rs.run.text.length : 1), 0);
