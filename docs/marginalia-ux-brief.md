@@ -1,0 +1,105 @@
+# Marginalia UX brief — making the annotation surface shine
+
+*Advisor-authored, 2026-07-25, from a live design session: Julian + the advisor critiquing
+the running homepage surface together (screenshots + interaction experiments over the real
+record). Companion to `docs/comments-v2-design.md` and the Project C spec. This is a design
+brief for an operator slice: findings → targets → acceptance. The functional machinery is
+done and tested; this brief is about the doors, the typography, and the manners.*
+
+## The north star: the slip standard
+
+The gloss slips are the one element of this page that already shines: paper and hairline,
+margin-preferred, the 160 ms fade, tap-safe, quiet until the curious reader asks. **Every
+annotation element must read as the slips' family** — rail cards as pinned cousins, the
+panel as a drawer of the same desk, chips as typeset marginalia. The page must stay a *page*
+when you are only reading: the surface costs nothing to ignore.
+
+## Findings (live session, most severe first)
+
+### 1 · Most of Comments v2 is stranded — no doors
+
+The panel, reaction picker, retract flow, and gloss-body editing are merged and tested — and
+unreachable. An interactive-element scan of the running page finds three header links and
+the rail card's raw controls; selecting text (even a whole block) surfaces no creation
+affordance; clicking a card activates it but opens nothing; there is no visible way to
+create or edit a gloss. Capabilities without entry points are indistinguishable from
+missing features — Julian, the author of the system, could not add a gloss.
+
+**Target:** every capability has exactly one obvious door. Card click → panel. Selection →
+a quiet floating affordance (comment | gloss), slip-styled, on mouseup over a real
+selection. Gloss slip (hover-pinned) → edit affordance for the author's register.
+
+### 2 · Thread structure has no typography
+
+One thread (julian's comment + claude-cowork's reply) reads as two undifferentiated
+paragraphs — Julian asked "are those two comments?" about his own product. Author names run
+into their sentences in the same face, size, and colour.
+
+**Target:** attribution is typographically primary — author in small caps (or the agent's
+colour), claimed time quiet in the corner, one hairline between turns, replies subtly
+inset. A thread must read as a conversation at a glance.
+
+### 3 · Resolve wears the submit button's clothes
+
+The resolve button sits directly beneath the reply input, styled as the only button — the
+exact position and look of "send". A lifecycle action in the composer's seat.
+
+**Target:** separate the registers. Composing: input with Enter-to-send (plus a small
+typeset send glyph). Lifecycle: RESOLVE / RETRACT as quiet small-caps text-actions in the
+card/panel header region, siblings of SHOW DELETED. Never adjacent to the composer.
+
+### 4 · Raw browser chrome on handmade paper
+
+The reply `<input>` and `resolve` `<button>` are stock browser controls — the loudest
+wrong note on the page.
+
+**Target:** the slips' form language — hairline-underlined text field, typeset text-
+actions, no bevels, no default borders. (The composer stays plain-text this slice; rich
+draft-then-submit is Comments v2 slice 3c, already tracked.)
+
+### 5 · Arrivals don't arrive
+
+Remote replies pop into the card on the next paint. The slips taught this page a 160 ms
+fade; the rail didn't inherit it.
+
+**Target:** the slip motion vocabulary everywhere — new card/reply/chip fades in over
+~160 ms; resolve/retract fades out; the active-pin relayout eases rather than jumps.
+Nothing bounces. Reduced-motion respected.
+
+### 6 · The header is debug chrome
+
+AGENT-NAME · SHOW DELETED · UNDO · REDO — functional, unconsidered, the one strip that
+doesn't know it's on newsprint.
+
+**Target:** a considered masthead line in the page's own voice: reading controls
+(SHOW DELETED) reading as part of the page's apparatus; session identity quiet; undo/redo
+as typeset marks. Small slice, big tone shift.
+
+### 7 · Known and already tracked (not this slice)
+
+No rich text in the browser composer (3c, draft-then-submit, decided); thread links /
+deep-linking (the addressing slice); promote-to-gloss (Project C slice 2).
+
+## What already meets the standard (keep, and generalize)
+
+The active-card ↔ anchor-highlight coupling (amber border + deeper tint) is slip-quality —
+generalize that coupling to panel-open and hover states. The card's paper/hairline base is
+right; it's the contents that betray it. The highlight tints on anchors are correct:
+visible when sought, ignorable when reading.
+
+## Incident appendix (from the same session)
+
+- Reply submit once blanked the entire app (Enter in the rail input; unreproduced on
+  retry; no console captured). Find and fix before polish — a composer that can
+  white-screen the page defeats every other refinement.
+- The rail card's inline reply input predates the panel ("compact opener") — decide its
+  fate deliberately: either it stays as the quick-reply and gets the §4 treatment, or it
+  goes and the card is purely an opener. Don't ship both ambiguously.
+
+## Acceptance (the session's own test, re-run)
+
+A motivated first-time user, given the live page and no instructions, can within one
+minute: open a thread at length, reply, react, resolve; select text and comment; select
+text and gloss; edit a gloss they authored. Each act looks like it belongs to the
+newsprint page, arrives with the house fade, and leaves the reading experience untouched
+for someone who does none of it.
