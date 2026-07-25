@@ -42,3 +42,11 @@ test("Reply.blocks exposes per-paragraph inline mark spans (bold/italic/link/cod
   const link = reply.blocks[0]!.marks.find((m) => m.type === "link")!;
   assert.equal(link.value, "http://e");
 });
+
+test("Client.reply accepts markdown and produces a rich reply", () => {
+  const { c, handle } = seed();
+  c.reply(handle, "hi **there** and `code`", 1001);
+  const reply = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!;
+  assert.match(reply.text, /hi there and code/);
+  assert.deepEqual(reply.blocks[0]!.marks.map((m) => m.type).sort(), ["bold", "code"]);
+});

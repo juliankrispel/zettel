@@ -220,7 +220,7 @@ const usage = () => {
   console.error(`usage:
   zettel read <dir> [--authors] [--comments] [--show-deleted]   (--show-deleted also reveals retracted threads/replies)
   zettel comment <dir> <block-handle> <text>
-  zettel reply   <dir> <thread-handle> <text>
+  zettel reply   <dir> <thread-handle> <markdown>   (bold/italic/links/\`code\`; blank line = new paragraph)
   zettel resolve <dir> <thread-handle>
   zettel react   <dir> <thread> <block> <emoji> [--off]   (block == thread reacts to the opening comment)
   zettel retract <dir> <thread> [reply]                   (omit reply to retract the whole thread)
