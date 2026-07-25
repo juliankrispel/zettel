@@ -79,3 +79,14 @@ test("default readThreads is unchanged: no deleted field leakage breaks existing
   assert.equal(t.deleted, false);
   assert.equal(t.replies.every((r) => r.deleted === false), true);
 });
+
+test("Client.retractThread / retractReply emit one new txn each (append-only) and hide by default", () => {
+  const { c, handle } = seedWithReplies();
+  const before = c.files().length;
+  const target = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!.handle;
+  const f1 = c.retractReply(handle, target, 1003);
+  const f2 = c.retractThread(handle, 1004);
+  assert.equal(c.files().length, before + 2);      // two NEW txn files, nothing rewritten
+  assert.notEqual(f1.name, f2.name);
+  assert.equal(readThreads(c.doc).some((t) => t.handle === handle), false);
+});
