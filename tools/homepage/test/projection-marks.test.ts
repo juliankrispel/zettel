@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { serialize, attributesAt, serializePositionId, type Doc } from "@zettel/model";
+import { serialize, attributesAt, serializePositionId, marker, text, addMark, doc as buildDoc, type Doc } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { registerGlossIsland } from "@zettel/island-gloss";
 import { loadDoc, type TxnFile } from "../../collab-proto/src/doc-dir.ts";
@@ -185,4 +185,41 @@ test("projection marks: the three previously-mislocated/dropped glosses now cove
     }
     assert.ok(found, `a gloss whose slip starts with ${JSON.stringify(needle)} is among the reported marks`);
   }
+});
+
+// ---- positive control (Fix 3): prove the clip-to-block path CLIPS, not drops ----
+//
+// The committed record has zero straddling (op, block) overlaps (task-4.1-facts.md), so
+// marksInRange's clip branch (record.ts: `cs`/`ce` clamp) is genuinely reachable — any future
+// edit that inserts a marker mid-mark-range (e.g. a live-editor paragraph split) produces exactly
+// this shape — but currently dormant: no real data exercises it. Build a synthetic two-block doc
+// with one "em" mark whose range spans the block boundary and assert BOTH blocks report it, each
+// clipped to its own local range. This fails if the clip were ever reverted to the old
+// containment-gate drop (`s >= from && e <= to`), which silently dropped a straddling mark
+// entirely instead of clipping it.
+test("projection marks: a mark straddling a block boundary is CLIPPED into both blocks, not dropped", () => {
+  const straddling = buildDoc(
+    marker({ agent: "s", counter: 0 }, "para"),
+    text({ agent: "s", counter: 1 }, "hello"),
+    marker({ agent: "s", counter: 10 }, "para"),
+    text({ agent: "s", counter: 11 }, "world"),
+  );
+  // live offsets: 0=marker1, 1..5="hello", 6=marker2, 7..11="world" — the mark below spans [3,9),
+  // straddling marker2 at offset 6.
+  const cross = addMark(straddling, 3, 9, "em", { agent: "z", counter: 0 }).markOp;
+  const synthetic: Doc = { store: straddling.store, markOps: [cross] };
+
+  const blocks = jsonToBlocks(serialize(synthetic));
+  assert.equal(blocks.length, 2, "two blocks projected");
+
+  const [block1, block2] = blocks;
+  assert.equal(block1!.inline.text, "hello");
+  assert.equal(block2!.inline.text, "world");
+
+  assert.deepEqual(block1!.inline.marks, [{ type: "em", from: 2, to: 5 }], "block 1 reports the mark clipped to its own tail");
+  assert.deepEqual(block2!.inline.marks, [{ type: "em", from: 0, to: 2 }], "block 2 reports the mark clipped to its own head");
+
+  // assert real clipped text, not just non-empty ranges
+  assert.equal(block1!.inline.text.slice(2, 5), "llo", "block 1's clipped range covers \"llo\"");
+  assert.equal(block2!.inline.text.slice(0, 2), "wo", "block 2's clipped range covers \"wo\"");
 });

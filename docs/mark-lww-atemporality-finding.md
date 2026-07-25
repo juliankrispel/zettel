@@ -186,6 +186,14 @@ marks by **the text they cover** instead of by index:
   | "About the length of several novels…" | `100,000-block document` ✓ | `sation bit-identical t` ✗ |
   | "An oracle is a second implementation…" | `to a naive oracle.` ✓ | **dropped entirely** ✗ |
 
+  **Scope caveat on the projection gate's soundness check** (`projection-marks.test.ts`): that
+  check is robust to the marksInRange/attributesAt granularity divergence described above only for
+  *valueless* overlapping marks. Two overlapping same-type marks carrying **different values**
+  would make `attributesAt`'s per-offset winner disagree with `marksInRange`'s per-op value on the
+  overlapped sub-range — which the gate would report as a soundness violation. That would be the
+  gate correctly surfacing this document's own conflict-rule gap, not a defect in the projection
+  fix. Not reachable on today's record (zero overlaps of any kind, of any type).
+
   Both shifts are exactly **+40** — the block's dead width. Cause is one line:
   [`record.ts:98`](../tools/homepage/src/record.ts) builds the offset index over **all** runs with no
   `deleted` filter (`offset += r.kind === "text" ? r.text.length : 1`), while the block's `text` is

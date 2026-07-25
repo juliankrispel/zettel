@@ -85,6 +85,17 @@ export const blocksToJson = (blocks: readonly Block[]): string => {
 
 export interface LiveBlock extends Block { readonly marker: PositionId; readonly deleted: boolean; readonly deleter?: string }
 
+// A live marker's own live offset, or throw: `id` here is always a marker run's own id, taken
+// straight from doc.store.runs() by a caller that has already confirmed the run is live, and
+// offsetOf returns null only for a foreign id — impossible for an id the doc's own runs produced.
+// A silent `?? fallback` here would inject a FULL-space number into an otherwise all-live-space
+// computation, reproducing the exact bug class this file's live/full-space fix eliminated.
+const requireLiveOffset = (doc: Doc, id: PositionId): number => {
+  const at = offsetOf(doc, id);
+  if (at === null) throw new Error(`jsonToBlocks: live marker ${serializePositionId(id)} must have a live offset`);
+  return at;
+};
+
 // Walk a Doc's runs into blocks, resolving each block's mark ops back into inline Marks
 // (offsets relative to the block's own text). `showDead` keeps tombstoned blocks (with the
 // deleter agent) instead of skipping them.
@@ -95,7 +106,7 @@ export const jsonToBlocks = (json: string, showDead = false): LiveBlock[] => {
 
   // FULL-space run-start index (tombstones occupy width) — needed only for the showDead=true
   // path, where the block `text` built below *includes* dead runs, so offsets into it must
-  // count them too. resolveLive walks this index.
+  // count them too. resolveFull walks this index.
   let offset = 0;
   const runStart: { run: Run; start: number }[] = [];
   for (const r of runs) { runStart.push({ run: r, start: offset }); offset += r.kind === "text" ? r.text.length : 1; }
@@ -106,7 +117,7 @@ export const jsonToBlocks = (json: string, showDead = false): LiveBlock[] => {
   // implements exactly this rule — or FULL space via the index above when showDead. Mixing the
   // two (a full-space base with a live-space length, or vice versa) was the bug (war-stories.md
   // "Revision 43", 4th strike): the offset index and the range gate must agree on one space.
-  const resolve = (a: Anchor): number => (showDead ? resolveLive(runStart, a) : resolveAnchor(doc, a));
+  const resolve = (a: Anchor): number => (showDead ? resolveFull(runStart, a) : resolveAnchor(doc, a));
 
   // gloss/xrefgloss marks store an island HANDLE (serializePositionId(islandId)) as their
   // value, not the slip text itself (Task 1-2: gloss slips are model islands, not inline
@@ -168,9 +179,8 @@ export const jsonToBlocks = (json: string, showDead = false): LiveBlock[] => {
     if (r.kind !== "marker") continue;
     if (r.deleted && !showDead) continue;
     // The block's own start, in the SAME space as `text` below: full space (runStart, tombstones
-    // counted) when showDead; live space (the marker's own live offset — this marker is live,
-    // having survived the check above, so offsetOf never returns null here) otherwise.
-    const start = showDead ? runStart[i]!.start : (offsetOf(doc, r.id) ?? runStart[i]!.start);
+    // counted) when showDead; live space (the marker's own live offset) otherwise.
+    const start = showDead ? runStart[i]!.start : requireLiveOffset(doc, r.id);
     // gather consecutive text runs after the marker (the store splits long runs at
     // LEAF_TARGET, so a block's text can be several runs) up to the next marker/island;
     // skip tombstoned text unless we're showing deleted content.
@@ -192,7 +202,7 @@ export const jsonToBlocks = (json: string, showDead = false): LiveBlock[] => {
 
 // Resolve an anchor to a FULL-space offset (tombstones occupy width) by scanning the run-start
 // index (small docs; O(runs)). Used only for the showDead=true path — see `resolve` above.
-const resolveLive = (runStart: { run: Run; start: number }[], a: Anchor): number => {
+const resolveFull = (runStart: { run: Run; start: number }[], a: Anchor): number => {
   if (a.ref === "doc-start") return 0;
   if (a.ref === "doc-end") return runStart.reduce((n, rs) => n + (rs.run.kind === "text" ? rs.run.text.length : 1), 0);
   const ref = a.ref;
