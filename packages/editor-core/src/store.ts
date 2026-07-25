@@ -36,6 +36,7 @@ import {
   undo as historyUndo,
   redo as historyRedo,
   topUnitToUndo,
+  getIslandModel,
   type AgentId,
   type Allocator,
   type Doc,
@@ -152,8 +153,11 @@ const counting = (agent: AgentId, start: number): Counting => {
 // The highest counter `agent` has used ANYWHERE in the doc (top-level runs, markOps, and
 // recursively every island slot), or -1 if none. The Store allocates a local edit's ids strictly
 // above this, so a fresh local id never collides with anything already in the (replayed) doc --
-// including ids a peer's same-agent txn integrated. (Same walk as doc-dir.ts's `highestCounter`;
-// duplicated here rather than imported so editor-core keeps its single @zettel/model dependency.)
+// including ids a peer's same-agent txn integrated, and island PROPS ids via each type's
+// registered `idsInProps` facet (e.g. a reaction/resolve op id that lives only in props) --
+// correctness of that scan depends on the island facet being registered. (Same walk as
+// doc-dir.ts's `highestCounter`; duplicated here rather than imported so editor-core keeps its
+// single @zettel/model dependency -- `getIslandModel` is itself a @zettel/model export.)
 const highestCounter = (doc: Doc, agent: AgentId): number => {
   let hi = -1;
   const bump = (c: number) => { if (c > hi) hi = c; };
@@ -161,7 +165,11 @@ const highestCounter = (doc: Doc, agent: AgentId): number => {
     for (const r of d.store.runs()) {
       if (r.kind === "text") { if (r.startId.agent === agent) bump(r.startId.counter + r.text.length - 1); }
       else if (r.id.agent === agent) bump(r.id.counter);
-      if (r.kind === "island") for (const slot of Object.values(r.slots)) walk(slot);
+      if (r.kind === "island") {
+        const facet = getIslandModel(r.islandType);
+        if (facet?.idsInProps) for (const id of facet.idsInProps(r.props)) { if (id.agent === agent) bump(id.counter); }
+        for (const slot of Object.values(r.slots)) walk(slot);
+      }
     }
     for (const op of d.markOps) if (op.id.agent === agent) bump(op.id.counter);
   };
