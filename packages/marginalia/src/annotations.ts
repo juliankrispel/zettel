@@ -33,11 +33,11 @@ export const affordances = (type: AnnotationType): Affordances => AFFORDANCE_MAT
 export interface Gloss {
   readonly handle: string;
   readonly variant: "gloss" | "xrefgloss";
-  readonly deleted: boolean;
-  readonly deletedBy?: AgentId | undefined; // exactOptionalPropertyTypes: allow explicit `undefined` writes below
   readonly anchor: { readonly from: number; readonly to: number } | null; // resolved doc offsets
   readonly anchorText: string; // the glossed prose (best-effort; "" if since deleted)
   readonly bodyText: string; // the gloss island's `body` slot, materialized
+  readonly deleted: boolean;
+  readonly deletedBy?: AgentId | undefined; // exactOptionalPropertyTypes: allow explicit `undefined` writes below
 }
 
 const emptyDoc = (): Doc => ({ store: arrayStore([]), markOps: [] });
@@ -68,11 +68,11 @@ export const readGlosses = (doc: Doc, opts?: { showDeleted?: boolean }): Gloss[]
     out.push({
       handle,
       variant: props.variant,
-      deleted: r.deleted === true,
-      deletedBy: r.deleted ? r.livenessId?.agent : undefined,
       anchor,
       anchorText,
       bodyText: materialize(r.slots["body"] ?? emptyDoc()),
+      deleted: r.deleted === true,
+      deletedBy: r.deleted ? r.livenessId?.agent : undefined,
     });
   }
   return out;
