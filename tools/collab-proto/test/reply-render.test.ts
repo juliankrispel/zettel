@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { blockToHtml, timesFromEnvelopes } from "../src/reply-render.ts";
+import { registerCommentIsland } from "@zettel/island-comment";
+import { Client } from "../src/client-core.ts";
+import { readThreads } from "../src/comments.ts";
+import { importMarkdown } from "../../md-import/src/import.ts";
+
+registerCommentIsland();
 
 test("blockToHtml wraps bold/italic/code/link and escapes text", () => {
   const html = blockToHtml({ text: "a b c code x", marks: [
@@ -31,4 +37,22 @@ test("timesFromEnvelopes maps every counter in a range to the envelope time", ()
   assert.equal(m.get("julian:7"), 1000);
   assert.equal(m.get("julian:9"), 2000);
   assert.equal(m.get("julian:8"), undefined);
+});
+
+// Orphan-card: a thread whose anchored text was deleted reads anchor:null / anchorText:"" —
+// the panel styles it as an orphan. Assert the RECORD read that drives it.
+test("gate: orphan card — deleting the anchored text leaves the thread with anchorText empty, thread still present", () => {
+  const base = importMarkdown("Hello world here.\n", "import/md");
+  const c = new Client("julian", base, []);
+  const { handle } = c.comment(1, 6, 1000);           // comment "Hello"
+  c.reply(handle, "a reply", 1001);
+  c.deleteRange(1, 5, 1002);                            // delete the commented text "Hello"
+  const t = readThreads(c.doc).find((x) => x.handle === handle)!;
+  assert.equal(t.anchorText, "");                      // the excerpt is empty → panel renders orphan styling
+  assert.equal(t.replies.length, 1);                   // the thread + its replies survive (never loses its place)
+});
+
+test("gate: code mark styles monospace WITHOUT any core change (web class map)", () => {
+  const html = blockToHtml({ text: "run x", marks: [{ type: "code", from: 4, to: 5 }] });
+  assert.match(html, /<code class="z-code-inline">x<\/code>/);  // styling is a web class, not a model/view-dom change
 });
