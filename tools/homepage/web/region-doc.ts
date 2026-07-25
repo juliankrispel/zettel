@@ -1,4 +1,4 @@
-import { arrayStore, resolveAnchor, type Doc, type Run, type MarkOp, type PositionId } from "@zettel/model";
+import { arrayStore, resolveAnchor, offsetOf, type Doc, type Run, type MarkOp, type PositionId } from "@zettel/model";
 
 // v1 editable block markerTypes. NOT "dateline" (reserved for Julian's hand — CLAUDE.md,
 // Pin 7). NOT "h2" (its contents/nav uses a curated `shortTitle` attr, out of v1 scope —
@@ -14,23 +14,33 @@ export const EDITABLE_ROLES: ReadonlySet<string> = new Set([
 // name a live marker run, or its markerType isn't in EDITABLE_ROLES.
 export const extractRegion = (full: Doc, markerId: PositionId): { subDoc: Doc; recordStart: number } | null => {
   const runs = [...full.store.runs()];
-  let off = 0;
   for (let i = 0; i < runs.length; i++) {
     const r = runs[i]!;
     if (r.kind === "marker" && !r.deleted && r.id.agent === markerId.agent && r.id.counter === markerId.counter) {
       if (!EDITABLE_ROLES.has(r.markerType)) return null;
-      const recordStart = off + 1;
+      // LIVE offset of the marker itself (deleted runs contribute 0 to this space — matches
+      // resolveAnchor below, which also resolves in live space). `offsetOf` returns null only
+      // for a foreign/absent id; the marker was just matched above, so this can't happen here.
+      const markerOffset = offsetOf(full, markerId);
+      if (markerOffset === null) return null;
+      const recordStart = markerOffset + 1;
       const texts: Run[] = [];
       let end = recordStart;
-      for (let j = i + 1; j < runs.length && runs[j]!.kind === "text"; j++) {
-        const t = runs[j] as Run & { kind: "text" };
-        texts.push(t);
-        end += t.text.length;
+      // Gather the block's text: skip tombstoned runs (text OR marker/island — e.g. a
+      // paragraph-merge leaves a dead marker mid-block) but keep scanning past them; stop only
+      // at the next LIVE marker/island. Mirrors tools/homepage/src/record.ts's jsonToBlocks.
+      for (let j = i + 1; j < runs.length; j++) {
+        const rj = runs[j]!;
+        if (rj.deleted) continue;
+        if (rj.kind !== "text") break;
+        texts.push(rj);
+        end += rj.text.length;
       }
       const subRuns: Run[] = [r, ...texts];
-      // Carry the block's `add` mark ops, resolved into the block's live-offset range. Anchors
-      // resolve by PositionId, so they resolve identically against the sub-doc (which reuses
-      // the exact same run ids) — no offset remapping needed.
+      // Carry the block's `add` mark ops, resolved (against `full`, via resolveAnchor's LIVE
+      // offset space) into the block's live-offset range [recordStart, end). This is LOCAL
+      // resolution against the full doc — it does NOT claim the sub-doc resolves anchors
+      // identically to `full`; the sub-doc only reuses the same run ids, it never replays ops.
       const marks: MarkOp[] = full.markOps.filter((m) => {
         if (m.action !== "add") return false;
         const s = resolveAnchor(full, m.start);
@@ -39,7 +49,6 @@ export const extractRegion = (full: Doc, markerId: PositionId): { subDoc: Doc; r
       });
       return { subDoc: { store: arrayStore(subRuns), markOps: marks }, recordStart };
     }
-    off += r.kind === "text" ? r.text.length : 1;
   }
   return null;
 };
