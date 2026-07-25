@@ -29,6 +29,34 @@ missing features — Julian, the author of the system, could not add a gloss.
 a quiet floating affordance (comment | gloss), slip-styled, on mouseup over a real
 selection. Gloss slip (hover-pinned) → edit affordance for the author's register.
 
+> **RE-OPENED 2026-07-26 — a prior audit scored this finding "mostly struck"; that verdict was
+> wrong, and the way it was wrong is the lesson.** The audit checked whether the code *existed* —
+> selection buttons, panel, gloss-body editing — found it, and struck the finding. Then Julian tried
+> to create a gloss on a fresh live build and **could not**. Existence is not operability, and a
+> capability you cannot reach is indistinguishable from one that isn't there (which is this finding's
+> own first sentence, applied to its own audit).
+>
+> What the audit missed, code-verified: the selection buttons appear on **any** `selectionchange`,
+> but `glossBtn.onclick` bails unless `regions?.focusedRange()` returns a range — so a selection made
+> while **reading** (not inside a focused region editor) shows a button that **refuses with a flash**.
+> The comment path, by contrast, maps any DOM selection through `pointToRecordOffset`. The gloss door
+> was visible, present, and locked.
+>
+> **How the fix was scoped** (`.superpowers/sdd/task-0.1-facts.md`): resolve the asymmetry in the
+> honest direction — gloss creation works from **any selection over addressable text**, since the
+> DOM→record mapping already exists (`data-pos` + `offsetOf`); creation is **create-and-edit in one
+> gesture** (the new gloss opens in the pane with its body focused for writing, never a
+> `"(new gloss)"` placeholder left in the record while the author hunts the rail); and the one-slip
+> `Comment | Gloss` consolidation rides along as originally scoped above.
+>
+> **Acceptance is the sentence that reopened it:** *the author of the system, unprompted, can select
+> text while reading and have a gloss written within ten seconds.* Not "the code path exists" — a
+> stopwatch and a human.
+>
+> **Audit lesson, generalised:** a findings audit must score **operability**, not presence. For a
+> door, the only evidence that counts is *someone opening it* — walk the user's path, from a cold
+> start, with no knowledge of the internals. See `docs/war-stories.md` if this recurs.
+
 ### 2 · Thread structure has no typography
 
 One thread (julian's comment + claude-cowork's reply) reads as two undifferentiated
