@@ -1,0 +1,22 @@
+# Task board — the local-collaboration ladder
+
+*The work queue for the current strategic focus (docs/agent-presence.md § 8): make local
+human+agent collaboration fast and smooth before any public rung. Agent sessions claim tasks
+here: write your agent/session name in the Claimed column and commit BEFORE starting work,
+so parallel sessions see the claim. One task per claim. When landed, move to Landed with the
+merge commit. If your claim conflicts on commit, the other session won it — pick the next task.*
+
+| # | Task | Depends on | Spec source | Claimed | Landed |
+|---|------|------------|-------------|---------|--------|
+| 1 | Allocator fix: derive next counter from txn range tokens, never a doc walk; reload-storm fuzz gate | — | homepage-record-followups.md "URGENT — id allocation" | cc/amazing-chatterjee | — |
+| 2 | Loader quarantine: invalid/hostile txn files are skipped with a warning, doc stays loadable | — | homepage-record-followups.md "Loader resilience" | cc/amazing-chatterjee | — |
+| 3 | Headless Store extraction (option C + pins) | — | in flight (existing session) | in flight | — |
+| 4 | tools/agent-client v0: SSE in → Store → model call → reply out | 3 | agent-presence.md § 3 | — | — |
+| 5 | Comments v2: brainstorm → spec → build (panel, rich text, delete, reactions, links, orphan cards) | — | comments-v2-design.md | — | — |
+| 6 | Mention routing: client inserts mention objects; daemon filters SSE for its name | 4, 5 (partial) | agent-presence.md § 4 | — | — |
+| 7 | Gloss-as-island: finish merge with the 3 post-fork checks (live-record gates, slip 24 mixed-mode, dateline fixture scan) | — | in flight (existing session) | in flight | — |
+
+Standing constraints for every task (also in CLAUDE.md): the record is append-only — repair
+nothing, including the two errata names (julian,376)/(julian,458), which uniqueness-assuming
+code must tolerate as documented; the dateline is Julian's alone — no test or fixture may
+touch or assert it; run the bar-relevant gates (agent-presence.md § 7) for anything you land.
