@@ -29,7 +29,10 @@ const seed = () => {
   const gid = alloc.alloc(1)[0]!;
   const glossHandle = serializePositionId(gid);
   const gbodyText = "a gloss body";
-  const gbody = doc(text(alloc.alloc(gbodyText.length)[0]!, gbodyText));
+  // mirrors gloss-command.ts's own `glossBody`: [marker(paragraph), ...text] -- a real gloss
+  // body always has a leading block marker, so the fixture should too (exercises
+  // glossBodyText's marker-skip branch below, not just the all-text case).
+  const gbody = doc(marker(alloc.alloc(1)[0]!, "paragraph"), text(alloc.alloc(gbodyText.length)[0]!, gbodyText));
   const gislandRun = glossIsland(gid, gbody, "gloss");
   const insert = spliceAt(afterComment, positionCount(afterComment), 0, [gislandRun]);
   const glossMark = addMark(afterComment, 7, 12, GLOSS_MARK, alloc.alloc(1)[0]!, glossHandle); // "world"

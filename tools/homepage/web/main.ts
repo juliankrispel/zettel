@@ -252,7 +252,13 @@ const renderRail = (): void => {
 // click that opened it.
 const buildPanelHandlers = (a: Annotation, handle: string): PanelHandlers => ({
   onReply: (text) => { void (async () => { await post(client!.reply(handle, text, Date.now())); renderPage(false); })(); },
-  onResolve: () => { void (async () => { await post(client!.resolve(handle, Date.now())); renderPage(false); })(); },
+  onResolve: () => {
+    void (async () => {
+      await post(client!.resolve(handle, Date.now()));
+      if (panelHandle === handle) panelHandle = null; // the resolved annotation no longer has a panel to show
+      renderPage(false);
+    })();
+  },
   onRetract: () => {
     void (async () => {
       if (a.type === "gloss") await post(client!.commitLocal(buildRetractGloss(client!.doc, AGENT, freshAlloc(), handle)));

@@ -87,7 +87,7 @@ test("an orphan comment (anchor text since deleted) shows the orphan excerpt", (
   assert.ok(excerpt?.classList.contains("orphan"));
 });
 
-test("a deleted reply shows 'retracted by <agent>' struck through, no reaction row of its own hidden", () => {
+test("a deleted reply is marked .deleted and its meta shows 'retracted by <agent>'", () => {
   installDom();
   const withDeletedReply: Annotation = {
     ...comment,

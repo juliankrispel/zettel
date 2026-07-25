@@ -93,6 +93,9 @@ export const readGlosses = (doc: Doc, opts?: { showDeleted?: boolean }): Gloss[]
 // discriminant and the matching affordance set. This is the ONE surface the homepage rail and
 // panel read through (later tasks) — they never need to know comments.ts and this file exist
 // separately.
+// This discriminated union is sound only because neither `Thread` nor `Gloss` owns a `type`
+// field of its own. Do NOT add a `type` field to Thread/Gloss — it would collapse this
+// discriminant to `never`.
 export type Annotation =
   | ({ readonly type: "comment"; readonly affordances: Affordances } & Thread)
   | ({ readonly type: "gloss"; readonly affordances: Affordances } & Gloss);
