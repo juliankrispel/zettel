@@ -3,7 +3,7 @@ import {
   parsePositionId, offsetOf, resolveAnchor, positionCount, createAllocator,
   type Doc, type Transaction, type PositionId, type Op, type Allocator,
 } from "@zettel/model";
-import { extractRegion, regionRange } from "./region-doc.ts";
+import { extractRegion } from "./region-doc.ts";
 import { markDecorations } from "./mark-decorations.ts";
 
 type Entry = {
@@ -126,34 +126,19 @@ export class RegionEditors {
     return true;
   }
 
-  // The focused region's selection, mapped to record offsets via the region's OWN sub-doc
-  // (`regionRange`), as opposed to `selection-affordance.ts`'s `pointToRecordOffset`, which
-  // maps any DOM point straight off `[data-pos]` handles against the full doc. `null` if no
-  // mounted region has both DOM focus and a real (non-collapsed) resolvable selection.
+  // The region editor whose element currently holds DOM focus -- a collapsed caret counts.
+  // What the runhead undo/redo controls and Cmd-Z/Cmd-Shift-Z route to (the editing-surface
+  // spec's Undo contract, Finding 3): per-region typing/mark edits undo through the FOCUSED
+  // region's own History, never the record-level Store's.
   //
-  // NOT used by gloss creation (Finding 1, RE-OPENED): main.ts's old glossBtn.onclick required
-  // this to return non-null, so a selection made while reading (no focused region editor)
-  // refused with a flash even though the SAME text is addressable via `pointToRecordOffset`
-  // regardless of focus. main.ts now resolves every selection (comment or gloss, focused
-  // region or plain reading) through that one shared path instead, so this method currently has
-  // no caller — kept as region-editors.ts's own public surface (e.g. for a future region-scoped
-  // feature that specifically needs the region's sub-doc range), not wired into gloss creation.
-  focusedRange(): { markerId: PositionId; from: number; to: number } | null {
-    for (const entry of this.entries.values()) {
-      const sel = entry.editor.selectionOffsets();
-      if (sel && sel.to > sel.from && entry.el.contains(document.activeElement)) {
-        const r = regionRange(this.getFullDoc(), entry.markerId, sel.from, sel.to);
-        return { markerId: entry.markerId, ...r };
-      }
-    }
-    return null;
-  }
-
-  // The region editor whose element currently holds DOM focus -- a collapsed caret counts,
-  // unlike `focusedRange()` above (which needs a real, non-collapsed selection for gloss
-  // creation). What the runhead undo/redo controls and Cmd-Z/Cmd-Shift-Z route to (the
-  // editing-surface spec's Undo contract, Finding 3): per-region typing/mark edits undo
-  // through the FOCUSED region's own History, never the record-level Store's.
+  // Gloss/comment creation (Finding 1, RE-OPENED) does NOT consult DOM focus at all: both
+  // resolve through `resolveSelectionRange`/`pointToRecordOffset` (selection-affordance.ts),
+  // which map any DOM point straight off `[data-pos]` handles against the full doc, regardless
+  // of whether a region editor happens to be focused. A method returning "the focused region's
+  // selection" (there was one here, `focusedRange()`, keyed on `regionRange`) invites exactly
+  // the bug this file's history already produced once: gating gloss creation on it silently
+  // reintroduces the old refuse-with-a-flash-when-reading defect. It has been deleted rather
+  // than merely left uncalled.
   focusedEditor(): Editor | null {
     for (const entry of this.entries.values()) if (entry.el.contains(document.activeElement)) return entry.editor;
     return null;

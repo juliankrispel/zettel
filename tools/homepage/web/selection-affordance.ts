@@ -6,11 +6,13 @@ import { offsetOf, parsePositionId, type Doc } from "@zettel/model";
 // that make it un-importable in a test.
 //
 // Finding 1 (RE-OPENED): the old code showed independent #commentBtn/#glossBtn on every
-// `selectionchange` (continuous mid-drag), and glossBtn.onclick REQUIRED
-// `regions.focusedRange()` -- so a selection made while reading (no focused region editor)
-// showed a button that refused with a flash. `resolveSelectionRange` below is the ONE mapping
-// path both Comment and Gloss creation now share; its signature has no `regions`/focused-range
-// parameter at all, so gloss creation structurally cannot gate on one.
+// `selectionchange` (continuous mid-drag), and glossBtn.onclick REQUIRED a focused region
+// editor's own selection (region-editors.ts's `focusedRange()`, since deleted -- it had no
+// other caller) -- so a selection made while reading (no focused region editor) showed a
+// button that refused with a flash. `resolveSelectionRange` below is the ONE mapping path both
+// Comment and Gloss creation now share (wired through selection-actions.ts's
+// `createSelectionActions`); its signature has no `regions`/focused-range parameter at all, so
+// gloss creation structurally cannot gate on one.
 
 // nearest `[data-pos]` ancestor span for a DOM node/text-node.
 export const spanOf = (node: Node): HTMLElement | null =>

@@ -7,10 +7,11 @@ import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
 import { txnFromJson, txnOf, rangeStart } from "../../collab-proto/src/txn-io.ts";
 import { layoutRail, readMarginalia, readGlosses, timesFromEnvelopes, type Card, type Annotation } from "@zettel/marginalia";
 import { RegionEditors } from "./region-editors.ts";
-import { buildGloss, buildRetractGloss, buildEditGlossBody } from "./gloss-command.ts";
+import { buildRetractGloss, buildEditGlossBody } from "./gloss-command.ts";
 import { buildSlip, type SlipHandlers } from "./rail.ts";
 import { buildPanelBody, type PanelHandlers } from "./panel.ts";
-import { spanOf, contentStartOf, resolveSelectionRange, mountSelectionAffordance } from "./selection-affordance.ts";
+import { spanOf, contentStartOf, mountSelectionAffordance } from "./selection-affordance.ts";
+import { createSelectionActions } from "./selection-actions.ts";
 
 // The newsprint surface: the homepage's own projection (render.ts, imported not forked) IS the
 // collaboration view. We render it addressable (data-pos handles per block), transplant it into
@@ -300,43 +301,40 @@ const slipHandlers: SlipHandlers = {
 // affordance` rules) replacing the old independent #commentBtn/#glossBtn — shown on mouseup
 // over a real selection, hidden on collapse/Escape/either action (selection-affordance.ts).
 //
-// Requirement B (the actual defect, Finding 1): BOTH actions resolve the same DOM Range
-// through the SAME path — `resolveSelectionRange` (selection-affordance.ts), once, regardless
-// of which the user picked. Gloss creation is RECORD-LEVEL: the gloss island lives in the
-// marginalia region, which no single block's sub-doc contains, so it is built against the FULL
-// doc (buildGloss, gloss-command.ts) and folded in via `commitLocal` — never dispatched into a
-// region editor. `regions.focusedRange()` is NOT consulted here: a reading selection (no
-// focused region editor) resolves exactly the same way a focused one would (both are just DOM
-// text under a `[data-pos]` span), so there is no correctness reason to prefer it, and every
-// reason not to — it was the asymmetric gate that made gloss creation refuse-with-a-flash
-// from a plain reading selection.
-const affordance = mountSelectionAffordance($("page"), (node) => spanOf(node) !== null, {
-  onComment: (r) => {
-    if (!client) return;
-    const res = resolveSelectionRange(client.doc, r);
-    if ("error" in res) { flash(res.error); return; }
-    const { file, handle } = client.comment(res.from, res.to, Date.now());
+// Requirement B (the actual defect, Finding 1): the WIRING (this adapter) supplies
+// `createSelectionActions` (selection-actions.ts) with dependencies that have no
+// focus/region/editor member at all, so gloss creation structurally cannot gate on one — a
+// reading selection (no focused region editor) resolves exactly the same way a focused one
+// would (both are just DOM text under a `[data-pos]` span, via `resolveSelectionRange`), so
+// there is no correctness reason to prefer a focused one, and every reason not to: a focus gate
+// here was the asymmetric bug that made gloss creation refuse-with-a-flash from a plain reading
+// selection (fixed once already; region-editors.ts's `focusedRange()` — the method such a gate
+// would have to call — has since been deleted).
+const selectionActions = createSelectionActions({
+  getDoc: () => client!.doc,
+  agent: AGENT,
+  alloc: freshAlloc,
+  commitGloss: (txn) => { void post(client!.commitLocal(txn)); },
+  comment: (from, to) => {
+    const { file, handle } = client!.comment(from, to, Date.now());
     activeHandle = handle;
-    getSelection()?.removeAllRanges();
     void post(file).then(() => renderPage(false));
+    return handle;
   },
-  onGloss: (r) => {
-    if (!client) return;
-    const res = resolveSelectionRange(client.doc, r);
-    if ("error" in res) { flash(res.error); return; }
-    // Requirement C: created with an EMPTY body (never the old placeholder filler text) —
-    // `buildGloss`'s slip param feeds straight into `glossBody` (gloss-command.ts), which
-    // already omits the text run entirely when `slip` is "". Open its panel immediately, in
-    // edit mode, with the textarea focused (Requirement C) instead of leaving the user to hunt
-    // the rail for where their new gloss went.
-    const { txn, handle } = buildGloss(client.doc, AGENT, freshAlloc(), res.from, res.to, "");
-    void post(client.commitLocal(txn));
+  // Open the just-created gloss's panel immediately, in edit mode, with the textarea focused
+  // (Requirement C) instead of leaving the user to hunt the rail for where their new gloss went.
+  openGlossForEditing: (handle) => {
     panelHandle = handle;
     activeHandle = handle;
     focusGlossHandle = handle;
-    getSelection()?.removeAllRanges();
     renderPage(false);
   },
+  flash: (msg) => flash(msg), // `flash` itself is declared later in this file (TDZ) -- wrap so only the CALL is deferred
+  clearSelection: () => getSelection()?.removeAllRanges(),
+});
+const affordance = mountSelectionAffordance($("page"), (node) => spanOf(node) !== null, {
+  onComment: (r) => { if (client) selectionActions.onComment(r); },
+  onGloss: (r) => { if (client) selectionActions.onGloss(r); },
 });
 document.body.appendChild(affordance.el);
 
