@@ -13,6 +13,7 @@ import { buildPanelBody, type PanelHandlers } from "./panel.ts";
 import { spanOf, contentStartOf, mountSelectionAffordance } from "./selection-affordance.ts";
 import { createSelectionActions } from "./selection-actions.ts";
 import { guard } from "./guard.ts";
+import { renderRoster, type Seat } from "./presence.ts";
 
 // The newsprint surface: the homepage's own projection (render.ts, imported not forked) IS the
 // collaboration view. We render it addressable (data-pos handles per block), transplant it into
@@ -44,8 +45,6 @@ let panelWidth = 380;                   // px (UI state)
 let focusGlossHandle: string | null = null;
 const seenReplies = new Set<string>(); // UI state: which replies have already faded in (never record)
 let bannerTimer: ReturnType<typeof setTimeout> | undefined; // clears the guard banner; cleared per-call
-
-$("runhead").querySelector(".who")!.textContent = `writing as ${AGENT}`;
 
 // ---- transport (same butler as every agent) --------------------------------
 const post = async (file: { name: string; json: string }): Promise<void> => {
@@ -99,7 +98,14 @@ const refresh = async (): Promise<void> => {
   }
   paintComments(); // a routed edit can shift text length; keep highlights/rail anchored correctly
 };
-const connect = () => { const es = new EventSource(`${BUTLER}/events`); es.addEventListener("txn", () => void refresh()); };
+// `?as=` is how this tab appears in everyone's roster — the same channel a `zettel watch`
+// will use. Presence is ephemeral and butler-held; it never reaches the record (§5).
+const connect = () => {
+  const es = new EventSource(`${BUTLER}/events?as=${encodeURIComponent(AGENT)}`);
+  es.addEventListener("txn", () => void refresh());
+  es.addEventListener("presence", (e) =>
+    renderRoster($("seats"), JSON.parse((e as MessageEvent).data) as Seat[], AGENT));
+};
 
 // A per-call counting allocator for record-level commands built OUTSIDE any region editor
 // (gloss creation — Finding 1: the gloss island lives in the marginalia region, no single

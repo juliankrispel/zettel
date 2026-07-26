@@ -123,6 +123,16 @@
       #runhead a { color: inherit; text-decoration: none; border-bottom: 1px solid rgba(141,134,122,0.5); cursor: pointer; margin-left: 0.9rem; }
       #runhead a.on { color: #c73e1d; border-bottom-color: #c73e1d; }
       #runhead .who { color: #555046; font-style: italic; text-transform: none; letter-spacing: 0; margin-right: .3rem; }
+      /* the collaborator row: a printer's mark, not a chat avatar — this page has no
+         photographs and no bevels. Self's double-border answers whose pen, which is a
+         different question from who is here. */
+      #seats { display: inline-flex; gap: 5px; margin-right: 0.7rem; vertical-align: middle; }
+      #seats .seat { width: 18px; height: 18px; border: 1px solid rgba(141,134,122,0.5);
+        display: inline-flex; align-items: center; justify-content: center; font-size: 10px;
+        letter-spacing: 0.04em; font-style: normal; cursor: default; animation: seatArrive .16s ease-out; }
+      #seats .seat.self { box-shadow: inset 0 0 0 1px #fdfbf5, inset 0 0 0 2px currentColor; }
+      @keyframes seatArrive { from { opacity: 0 } to { opacity: 1 } }
+      @media (prefers-reduced-motion: reduce) { #seats .seat { animation: none } }
       /* the guard banner: a throwing record-mutating handler surfaces HERE and the surface stays
          mounted (never a silent white-screen). In-palette: paper bg, ink text, amber hairline. */
       #guardBanner { position: fixed; top: 0; left: 0; right: 0; z-index: 50; display: none;
@@ -144,7 +154,7 @@
   </head>
   <body>
     <div id="guardBanner"></div>
-    <div id="runhead"><span class="who"></span><a id="tDeleted">show deleted</a><a id="tUndo" title="undo">↶</a><a id="tRedo" title="redo">↷</a></div>
+    <div id="runhead"><span id="seats"></span><span class="who"></span><a id="tDeleted">show deleted</a><a id="tUndo" title="undo">↶</a><a id="tRedo" title="redo">↷</a></div>
     <div id="page"></div>
     <div id="rail"></div>
     <div id="panel" hidden>
