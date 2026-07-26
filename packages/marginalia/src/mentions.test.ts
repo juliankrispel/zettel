@@ -3,7 +3,7 @@ import { parseMentions, MENTION_SENTINEL } from "./mentions.js";
 import { doc, marker, text, createAllocator, apply, parsePositionId } from "@zettel/model";
 import type { Doc, Run } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { buildComment, buildReplyRich } from "./index.js";
+import { buildComment, buildReplyRich, readThreads } from "./index.js";
 import type { InlinePara } from "./index.js";
 
 beforeAll(() => registerCommentIsland());
@@ -135,4 +135,56 @@ test("buildReplyRich refuses an object offset that is not the sentinel", () => {
   const { doc: d, alloc, handle } = seed();
   expect(() => buildReplyRich(d, "julian", alloc, handle, [{ text: "plain text", spans: [], objects: [{ offset: 2, seat: "julian" }] }]))
     .toThrow(/sentinel/);
+});
+
+// --- the reader: objects come back out ------------------------------------------------------
+
+const replyOf = (d: Doc, handle: string) => readThreads(d).find((t) => t.handle === handle)!.replies[0]!;
+
+test("round trip: the block carries a sentinel and an object; the joined text reads @seat", () => {
+  const { doc: d, alloc, handle } = seed();
+  const paras = parseMentions([{ text: "hey @julian ok", spans: [] }], ["julian"]);
+  const after = apply(d, buildReplyRich(d, "julian", alloc, handle, paras));
+  const reply = replyOf(after, handle);
+  expect(reply.blocks[0]!.text).toBe(`hey ${MENTION_SENTINEL} ok`);
+  expect(reply.blocks[0]!.objects).toEqual([{ offset: 4, seat: "julian" }]);
+  expect(reply.text).toBe("hey @julian ok");
+});
+
+test("a mark AFTER a mention still covers its own words when read back", () => {
+  const { doc: d, alloc, handle } = seed();
+  const paras = parseMentions([{ text: "hey @julian bold here", spans: [{ type: "bold", from: 12, to: 16 }] }], ["julian"]);
+  const after = apply(d, buildReplyRich(d, "julian", alloc, handle, paras));
+  const block = replyOf(after, handle).blocks[0]!;
+  const bold = block.marks.find((m) => m.type === "bold")!;
+  expect(block.text.slice(bold.from, bold.to)).toBe("bold");
+});
+
+test("a reply with no mention has no `objects` key at all (existing readers unchanged)", () => {
+  const { doc: d, alloc, handle } = seed();
+  const after = apply(d, buildReplyRich(d, "julian", alloc, handle, [{ text: "plain", spans: [] }]));
+  expect(replyOf(after, handle).blocks[0]!.objects).toBeUndefined();
+});
+
+test("a mention in a continuation paragraph lands in that paragraph's block", () => {
+  const { doc: d, alloc, handle } = seed();
+  const paras = parseMentions([{ text: "first", spans: [] }, { text: "then @julian", spans: [] }], ["julian"]);
+  const after = apply(d, buildReplyRich(d, "julian", alloc, handle, paras));
+  const reply = replyOf(after, handle);
+  expect(reply.blocks.length).toBe(2);
+  expect(reply.blocks[0]!.objects).toBeUndefined();
+  expect(reply.blocks[1]!.objects).toEqual([{ offset: 5, seat: "julian" }]);
+});
+
+// The gate for `block.end += 1` in the reader's inline-object branch. It has to be a mark that
+// reaches the block's LAST character: `block.end` bounds blockMarks' scan, so a missing +1 does
+// not shift marks — it truncates the final position out of the scan. A mark sitting mid-block
+// (the test above) passes either way, which is how a vacuous pin gets written.
+test("a mark running to the END of a block containing a mention keeps its last character", () => {
+  const { doc: d, alloc, handle } = seed();
+  const paras = parseMentions([{ text: "hey @julian bold", spans: [{ type: "bold", from: 12, to: 16 }] }], ["julian"]);
+  const after = apply(d, buildReplyRich(d, "julian", alloc, handle, paras));
+  const block = replyOf(after, handle).blocks[0]!;
+  const bold = block.marks.find((m) => m.type === "bold")!;
+  expect(block.text.slice(bold.from, bold.to)).toBe("bold");
 });

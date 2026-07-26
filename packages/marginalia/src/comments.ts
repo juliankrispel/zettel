@@ -201,7 +201,14 @@ export const buildRetractThread = (doc: Doc, agent: AgentId, alloc: Allocator, t
 // ---- reading ---------------------------------------------------------------
 
 export interface ReplyMarkSpan { readonly type: string; readonly from: number; readonly to: number; readonly value?: string | undefined } // exactOptionalPropertyTypes: allow explicit `undefined` writes below
-export interface ReplyBlock { readonly text: string; readonly marks: readonly ReplyMarkSpan[] }
+// `objects` is present only when the block holds at least one inline object, so a reply without
+// mentions reads exactly as it did before this field existed. Each entry's `offset` indexes the
+// U+FFFC sentinel that stands in for the object in `text` (see mentions.ts).
+export interface ReplyBlock {
+  readonly text: string;
+  readonly marks: readonly ReplyMarkSpan[];
+  readonly objects?: readonly { readonly offset: number; readonly seat: string }[];
+}
 export interface Reply {
   readonly author: AgentId;
   readonly handle: string;                        // the reply block marker's serialized id (react target)
@@ -301,7 +308,7 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
   const replies: Reply[] = [];
   let current: {
     author: AgentId; markerId: PositionId; text: string; deleted: boolean; deletedBy?: AgentId | undefined; // exactOptionalPropertyTypes: allow explicit `undefined` writes below
-    blocks: { text: string; start: number; end: number }[];
+    blocks: { text: string; start: number; end: number; objects: { offset: number; seat: string }[] }[];
   } | null = null;
   let offset = 0; // live-offset cursor into the body slot (Task 1 convention: skip tombstones)
   const flush = () => {
@@ -310,7 +317,9 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
       author: current.author,
       handle: serializePositionId(current.markerId),
       text: current.text,
-      blocks: current.blocks.map((b) => ({ text: b.text, marks: blockMarks(body, b.start, b.end) })),
+      blocks: current.blocks.map((b) => (b.objects.length > 0
+        ? { text: b.text, marks: blockMarks(body, b.start, b.end), objects: b.objects }
+        : { text: b.text, marks: blockMarks(body, b.start, b.end) })),
       reactions: summarizeReactions(props, current.markerId),
       deleted: current.deleted,
       deletedBy: current.deletedBy,
@@ -324,10 +333,10 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
       if (r.markerType === REPLY_FIRST) {                 // a new reply begins
         flush();
         current = { author: r.id.agent, markerId: r.id, text: "", deleted: r.deleted === true, deletedBy: r.deleted ? r.livenessId?.agent : undefined, blocks: [] };
-        current.blocks.push({ text: "", start, end: start });
+        current.blocks.push({ text: "", start, end: start, objects: [] });
       } else if (current) {                               // a continuation paragraph of the current reply
         current.text += "\n";
-        current.blocks.push({ text: "", start, end: start });
+        current.blocks.push({ text: "", start, end: start, objects: [] });
       }
       if (live) offset += 1;
       continue;
@@ -339,6 +348,26 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
         if (block && live) { block.text += r.text; block.end += r.text.length; }
       }
       if (live) offset += r.text.length;
+      continue;
+    }
+    // An inline object occupies ONE position and contributes ONE sentinel character, which is
+    // what keeps this block's text offsets aligned with its position offsets (and therefore
+    // `blockMarks` correct). An object type this reader does not know still gets its sentinel —
+    // open vocabulary, same posture reply-render takes with an unknown mark type — because
+    // dropping it would silently shift every mark after it.
+    if (r.kind === "inline-object") {
+      const seat = typeof r.props["seat"] === "string" ? (r.props["seat"] as string) : "";
+      if (current) {
+        if (r.objectType === MENTION_OBJECT && seat !== "") current.text += `@${seat}`;
+        const block = current.blocks[current.blocks.length - 1];
+        if (block && live) {
+          if (r.objectType === MENTION_OBJECT && seat !== "") block.objects.push({ offset: block.text.length, seat });
+          block.text += MENTION_SENTINEL;
+          block.end += 1;
+        }
+      }
+      if (live) offset += 1;
+      continue;
     }
   }
   flush();
