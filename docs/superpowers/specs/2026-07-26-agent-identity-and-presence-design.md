@@ -1,0 +1,162 @@
+# Agent identity and presence — the collaborator row
+
+*Spec, 2026-07-26, from a design session with Julian. Scope: a session's identity becomes
+derived rather than remembered, and the butler learns who is connected so the page can show
+a row of collaborators — Julian among them. Companion to `docs/agent-presence.md` (§ 3
+AMENDED, § 5 presence) and `docs/marginalia-ux-brief.md` (Finding 6, the masthead). The
+design authority for the row's appearance is `docs/marginalia-mockups.html` § 4.*
+
+## Why these two together
+
+Julian's ask: *"agents should appear like another collaborator, as an avatar at the top of
+the page"*, and — because he runs several Claude Code sessions at once — *"naming is
+important here."* Those are one slice, not two, because **an avatar labelled `advisor/cli`
+for three different sessions is worse than no avatar at all.** Presence is the first feature
+that makes a wrong name *visible*; identity is the thing that makes the row true.
+
+Identity is load-bearing twice over. A mention (rung 6) names a seat; an avatar labels one.
+Both are downstream of getting the seat right, which is why this lands before either.
+
+## Decisions taken in the session (not open)
+
+- **Wake signal for `watch` is a real mention object**, not a literal name match — so mentions
+  come before the doorbell. That reorders the ladder but does not change this spec; it is
+  recorded here because it is why identity is now first.
+- **Priority is active users** — who is connected *now*. "Who has been working here lately"
+  (a projection of recent authorship) is wanted eventually, and is explicitly **not** this
+  slice. See *Known gap* below, which is the same thing seen from the other side.
+- **`writing as <NAME>` comes out of the masthead.** It was correct while there was one seat;
+  the moment there is a row, self is simply a member of it. This revises the masthead that
+  landed yesterday in `8bb8f66` (brief Finding 6).
+- **v0 presence is binary** — connected or not. No "composing…" state: it would require the
+  watcher to report state the butler would then have to model, and there is no watcher yet.
+
+## Part A · Identity — derived, and unfakeable by accident
+
+`readAgent` (`tools/zettel-cli/src/args.ts`) already calls itself "this one choke point
+governs attribution for every verb". It gains a step and a refusal:
+
+```
+--agent <id>  →  ZETTEL_AGENT  →  derived  →  refuse (write verbs only)
+```
+
+**Derivation**: the git toplevel's basename, with a trailing `-<hex>` stripped, prefixed
+`cc/`. This worktree (`confident-pasteur-d734d6`) yields `cc/confident-pasteur` — which is
+already the name in board row 8, because the convention is live, it is simply enforced by
+prose in CLAUDE.md today. Deriving it makes the prose structural.
+
+**Refusal**: a write verb that reaches the end of the chain exits non-zero with a message
+naming the two ways to fix it. This is the point of the slice: `advisor/cli` stops being a
+real writable seat that a session which never read CLAUDE.md silently lands in. Read verbs
+(`read`, `stat`) stay anonymous — they attribute nothing.
+
+**The primary checkout refuses.** There is no session name to derive from
+`/Users/juliankrispel/projects/zettel`; only `cc/zettel`, which names nothing. An agent
+working there must pass `--agent` explicitly. Julian is unaffected — he writes from the
+browser as `julian`.
+
+Two fixes ride along, both one-liners in the same file:
+
+- `writeTxn` becomes `writeFileSync(target, file.json, { flag: "wx" })`, dropping the
+  `existsSync`-then-write TOCTOU for the atomic form the butler already uses
+  (`tools/butler/src/server.ts:93`).
+- `ZETTEL_AGENT`'s fallback stops being a writable identity (see Refusal).
+
+**Sessions that reuse a worktree share a seat and continue its counter space.** That is
+correct, not a collision: counters derive from the txn range tokens (board row 1), so
+continuing is exactly right, and restarting at 0 would be the bug. CLAUDE.md's "fresh counter
+space starting at 0" should be read as *fresh per agent id*, not per wall-clock session.
+
+## Part B · Presence — the butler learns who is connected, and nothing else
+
+`GET /events?as=<agent>`. The butler holds `{ agent, since }` for each open response, drops
+the entry when the request closes, and writes an `event: presence` frame carrying the roster
+to every open connection whenever it changes.
+
+This does not violate the butler's one design rule. The rule is that it never reads an
+*edit*; a roster is connection metadata about sockets it already owns, and no document byte
+is parsed to build it. The roster lives in memory, dies with the process, and never reaches
+the record — which is what `agent-presence.md` § 5 requires on both privacy and
+tombstone-budget grounds.
+
+Everyone publishes the same way: Julian's browser tab connects `?as=julian`; a future
+`zettel watch` connects `?as=cc/<session>`. **That is the whole mechanism by which an agent
+appears as a collaborator — it holds a connection, not a heartbeat.** No new endpoint, no
+polling, no timeout sweeper.
+
+`as` is optional. A connection without it is anonymous, receives `txn` and `presence` frames
+as before, and contributes nothing to the roster — so every existing client keeps working
+unchanged.
+
+**Known gap, deliberate.** An operator session writing through the CLI holds no connection,
+so it does not appear in the roster — it is invisible until its txn lands. The doorbell's
+spawned `claude -p` sessions have the same property, which is *why* presence belongs to the
+long-lived `zettel watch` process rather than to the model session: the watcher holds the
+seat, the spawn is merely how it thinks for thirty seconds. Closing the gap for CLI-only
+sessions is the "who has been working here" view, deferred by the priority decision above.
+
+## Part C · The masthead roster
+
+`writing as CLAUDE-COWORK` is replaced by the roster; the reading apparatus
+(`Show deleted`, `↶`, `↷`) stays right. Colour remains identity, per the brief's rule that
+colour is the agent everywhere on this surface — the row reuses `agentColor`
+(`tools/homepage/web/attribution.ts:16`) with no new palette.
+
+**Form: a monogram in a hairline square**, the agent's initial in the agent's colour, full
+name on hover (`title`). Rejected: filled circles — this page has no photographs and no
+bevels, and a row of discs would be the loudest thing on it; and full small-caps names,
+which are the most house-native but grow past the masthead at four seats. The mockup is
+`docs/marginalia-mockups.html` § 4b.
+
+Self is a member of the row with no special label. Ordering is stable — self first, then
+others by connection time — so an arrival never reshuffles the squares already there.
+
+Arrivals and departures use the house fade (~160 ms, `c16a6f0`), reduced-motion respected.
+
+## Error handling
+
+- **Butler restart**: the roster is empty and rebuilds as clients reconnect. `EventSource`
+  reconnects on its own; no client code is needed for this.
+- **Same agent connected twice** (two tabs, or a watcher plus a tab): the roster dedupes by
+  agent id and shows one square. It is one *seat*, not one socket.
+- **Connection dies without a clean close**: `req.on("close")` fires on socket teardown, so
+  the entry is dropped by the same path as a clean close. No heartbeat, no sweeper.
+- **A hostile or malformed `as` value**: the butler stores it opaquely and the page renders
+  it as text; it is never used to build a path or a filename. Path safety already lives in
+  `TXN_NAME`, which governs writes and is untouched by this slice.
+- **Identity refusal** (Part A) is a non-zero exit with the fix in the message — the failure
+  a forgetful session should get, instead of a successful write under a shared name.
+
+## Gates
+
+1. `readAgent` derivation table: worktree path → `cc/<name>`; hex suffix stripped; `--agent`
+   and `ZETTEL_AGENT` still win in that order.
+2. A write verb with no derivable identity exits non-zero and writes nothing. Proven by
+   running it in a directory that yields no session name.
+3. Two concurrent sessions in different worktrees write under distinct seats, and both files
+   land — the case that motivated the slice.
+4. `writeTxn` refuses an existing name atomically (`wx`), and the CLI still reports it as the
+   append-only violation it is.
+5. Butler: roster gains an entry on `?as=` connect, loses it on close, dedupes by agent, and
+   emits `presence` only on change. A connection without `as` is unaffected.
+6. Butler: **no record write occurs on any presence path** — the standing § 5 fence, asserted,
+   not assumed.
+7. Web: the row renders one square per connected seat in `agentColor`, self included, with no
+   `writing as` text remaining in the masthead.
+8. Golden gate stays green — this is overlay chrome and the published projection must not move.
+
+## Out of scope
+
+Mentions (rung 6, now ahead of the doorbell); `zettel watch` itself (rung 4); the
+"composing…" state; the "who has been working here" authorship view; and any change to how
+the record stores authorship — this slice reads `agentColor` and writes nothing new to the
+model.
+
+## Corrections this spec makes to prior docs
+
+`docs/agent-presence.md` § 3's AMENDED note and board row 4 both claim the CLI's
+`writeFileSync` **collides silently** where the butler returns `409`. That is wrong:
+`writeTxn` does check `existsSync` first and throws "already exists (append-only)". The true
+and weaker statement is that the check is TOCTOU rather than atomic. The concern that
+motivated it — serializing spawns — survives, because concurrent writers under one seat still
+lose work; they lose it loudly. Both documents are corrected in the same commit as this spec.
