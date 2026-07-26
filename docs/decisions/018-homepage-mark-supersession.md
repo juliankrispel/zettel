@@ -90,6 +90,22 @@ about the running system. Full write-up: [mark-lww-atemporality-finding.md](../m
    unification question — the projection's *coordinate system* has to be fixed regardless of which
    order wins.
 
+## Sibling rule — nesting order at identical ranges (2026-07-26)
+
+> At identical ranges, mark nesting order is projection *policy*, not a fact the mark set determines.
+
+Distinct from everything above — this ADR is about which of two competing ops **wins**; this is about
+two ops that both **live**. Two marks over the *exact same* span (e.g. a `link` and an inner `xref`
+over the same text) carry no intrinsic order; the record does not say which nests inside which. The
+renderer must supply that order. Both projections in this repo already do, independently:
+[`inline.ts:36-41`](../../tools/homepage/src/inline.ts) captures each mark's source open-sequence and
+re-emits outer-first; [`render.ts:18-19`](../../packages/view-dom/src/render.ts) fixes a canonical
+`<strong>`-outside-`<em>` order so identical attrs always yield identical DOM (reconcile stability).
+Any projection that turns co-extensive marks into nested markup owns that choice; the mark set does
+not make it for you.
+
+Filed from [homepage-record-followups.md § 3](../homepage-record-followups.md) (2026-07-24).
+
 **Bearing on unification (Consequence 2).** The choice is not "seq-order vs id-order" — there is no
 seq-order resolver in the publish path to choose. It is: keep `pidCompare` and accept that the newest
 append doesn't win, or give the LWW key a temporal component / make `remove` unconditional retirement.

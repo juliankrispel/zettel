@@ -30,7 +30,7 @@ runs; live text is the `!run.deleted` filter a reader must apply, explicitly, pe
 reader of run text is a candidate for this bug. No core change requested — this is a reading
 discipline, captured so the next consumer is warned.
 
-## 3 · For the mark-model docs — one sentence
+## 3 · For the mark-model docs — one sentence *(LANDED 2026-07-26: [ADR 018 § Sibling rule](decisions/018-homepage-mark-supersession.md))*
 
 > At identical ranges, mark nesting order is projection *policy*, not a fact the mark set determines.
 
