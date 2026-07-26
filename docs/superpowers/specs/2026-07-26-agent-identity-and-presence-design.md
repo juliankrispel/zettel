@@ -30,6 +30,11 @@ Both are downstream of getting the seat right, which is why this lands before ei
   landed yesterday in `8bb8f66` (brief Finding 6).
 - **v0 presence is binary** — connected or not. No "composing…" state: it would require the
   watcher to report state the butler would then have to model, and there is no watcher yet.
+- **The presence veto lifts per-signal, not wholesale.** This slice makes *page-level*
+  presence truthful, because a held connection is a fact the butler already owns. The
+  thread-level "reading this thread" line vetoed at conversation-pane spec time (`b17c083`)
+  **stays vetoed**: the roster carries no thread scope and confers no permission to infer one.
+  A later pane slice wanting that signal needs its own verdict from Julian.
 
 ## Part A · Identity — derived, and unfakeable by accident
 
@@ -117,8 +122,28 @@ bevels, and a row of discs would be the loudest thing on it; and full small-caps
 which are the most house-native but grow past the masthead at four seats. The mockup is
 `docs/marginalia-mockups.html` § 4b.
 
-Self is a member of the row with no special label. Ordering is stable — self first, then
-others by connection time — so an arrival never reshuffles the squares already there.
+### Self's square answers a different question — the borrowed pen
+
+Removing `writing as X` would delete the only surface answering **"whose pen is this tab
+holding?"**, which is not the question a roster answers. The two are independent, and the
+incident that proves it is recent: Julian typed into a tab parked on another agent's URL, and
+the record faithfully attributed his words to that agent. The masthead label was the sole
+thing that could have caught it. A roster of two squares with self unmarked makes the
+regression *complete* — in a borrowed tab, nothing on the page tells you which seat your
+keystrokes commit under.
+
+So **self's square carries a quiet distinguishing mark**: a hairline double-border (an inner
+1px rule inside the square's own), never a fill, never a badge — the page has no filled
+anything. Its `title` reads `writing as JULIAN — you`, so the old label's exact answer
+survives as hover text on the element that is now claiming it. Presence answers who is here;
+self's mark answers whose pen. Both questions answered, no text label spent.
+
+Ordering is stable — self first, then others by connection time — so an arrival never
+reshuffles the squares already there, and self's position is itself a weak second signal.
+
+*(This incident is not written down anywhere in `docs/`. It should be a `war-stories.md`
+entry, since it has now cost us twice — once live, once as a near-miss in this spec. Out of
+this slice's scope; flagged for Julian.)*
 
 Arrivals and departures use the house fade (~160 ms, `c16a6f0`), reduced-motion respected.
 
@@ -132,8 +157,9 @@ Arrivals and departures use the house fade (~160 ms, `c16a6f0`), reduced-motion 
 - **Connection dies without a clean close**: `req.on("close")` fires on socket teardown, so
   the entry is dropped by the same path as a clean close. No heartbeat, no sweeper.
 - **A hostile or malformed `as` value**: the butler stores it opaquely and the page renders
-  it as text; it is never used to build a path or a filename. Path safety already lives in
-  `TXN_NAME`, which governs writes and is untouched by this slice.
+  it through `textContent`/`title` only — never `innerHTML`, and never as part of a path or
+  filename. Gate 9 proves the render path; `TXN_NAME` already governs writes and is untouched
+  by this slice.
 - **Identity refusal** (Part A) is a non-zero exit with the fix in the message — the failure
   a forgetful session should get, instead of a successful write under a shared name.
 
@@ -153,7 +179,15 @@ Arrivals and departures use the house fade (~160 ms, `c16a6f0`), reduced-motion 
    not assumed.
 7. Web: the row renders one square per connected seat in `agentColor`, self included, with no
    `writing as` text remaining in the masthead.
-8. Golden gate stays green — this is overlay chrome and the published projection must not move.
+8. Web: **self's square is distinguishable without reading text** — it carries the
+   double-border mark and a `title` of `writing as <NAME> — you`, and no other square does.
+   This is the borrowed-pen gate: it fails if self is rendered identically to a peer.
+9. Web: **a hostile `as` value cannot escape the row.** An id containing markup renders
+   through `textContent` and `title` only, with no `innerHTML` path anywhere in the roster
+   render — asserted as an equality on `textContent` plus the absence of any injected element,
+   the same standard the panel's escaping gate holds.
+10. Golden gate stays green — this is overlay chrome and the published projection must not
+    move.
 
 ## Out of scope
 

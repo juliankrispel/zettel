@@ -75,6 +75,12 @@
   .mast-title{font-style:italic;color:var(--muted);font-size:14px;margin-right:auto}
   .debug{font-family:Arial;font-size:12px;letter-spacing:.12em;color:#666;background:#eee;
         border:1px solid #ccc;padding:10px 18px;max-width:660px}
+  .seats{display:inline-flex;gap:6px;margin-right:auto}
+  .seat{width:20px;height:20px;border:1px solid var(--hair);display:inline-flex;
+        align-items:center;justify-content:center;font-size:11px;letter-spacing:.06em;
+        font-style:normal;cursor:default;background:var(--paper)}
+  /* self: a hairline double-border — whose pen, not who's here. Never a fill. */
+  .seat.self{box-shadow:inset 0 0 0 1px var(--paper),inset 0 0 0 2px currentColor}
 
   /* ---------- panel ---------- */
   .panel{background:var(--card);border:1px solid var(--hair);border-right:none;width:340px;
@@ -189,6 +195,41 @@
         <span class="txt-action" title="undo">↶</span>
         <span class="txt-action" title="redo">↷</span>
       </div>
+    </div>
+  </div>
+
+  <h2>4b · The collaborator row — presence in the masthead</h2>
+  <p class="note">“Writing as X” was right while there was one seat; the moment there is a row, self is simply a member of it.
+  Each connected seat is a monogram in a hairline square, in the agent’s own colour, full name on hover — a printer’s mark,
+  not a chat avatar (this page has no photographs and no bevels). Self sits first so an arrival never reshuffles the squares
+  already there. Presence is the butler’s in-memory roster of open SSE connections: it never touches the record.</p>
+  <div class="row">
+    <div class="col"><p class="tag">Before — shipped (8bb8f66)</p>
+      <div class="masthead">
+        <span class="mast-title">writing as <span style="color:var(--claude);font-style:normal;font-size:11px;letter-spacing:.12em">CLAUDE-COWORK</span></span>
+        <span class="txt-action">Show deleted</span>
+        <span class="txt-action" title="undo">↶</span>
+        <span class="txt-action" title="redo">↷</span>
+      </div>
+    </div>
+    <div class="col"><p class="tag">After — <b>proposed</b></p>
+      <div class="masthead">
+        <span class="seats">
+          <span class="seat self" style="color:var(--julian);border-color:var(--julian)" title="writing as JULIAN — you">J</span>
+          <span class="seat" style="color:var(--claude);border-color:var(--claude)" title="cc/confident-pasteur">C</span>
+          <span class="seat" style="color:#6a5a7a;border-color:#6a5a7a" title="cc/amazing-chatterjee">C</span>
+        </span>
+        <span class="txt-action">Show deleted</span>
+        <span class="txt-action" title="undo">↶</span>
+        <span class="txt-action" title="redo">↷</span>
+      </div>
+      <p class="note" style="margin-top:10px;font-size:13px">Two agents listening alongside you. A seat appears when its
+      watcher connects and fades out when it disconnects — the 160 ms house fade, nothing bouncing. Ambiguity worth noting:
+      two sessions can share an initial, which is why the square carries colour and the hover carries the name.</p>
+      <p class="note" style="margin-top:8px;font-size:13px"><b>Self carries a hairline double-border</b> (leftmost, above) and
+      hovers as “writing as JULIAN — you”. The roster answers <i>who is here</i>; that mark answers <i>whose pen this tab is
+      holding</i> — a different question, and the one the borrowed-tab incident turned on, where keystrokes committed under
+      another agent's seat. Never a fill, never a badge: this page has no filled anything.</p>
     </div>
   </div>
 
