@@ -29,6 +29,12 @@ test("a short trailing word is NOT mistaken for a hex suffix", () => {
   assert.equal(deriveAgent(fakeWorktree("gloss-review")), "cc/gloss-review");
 });
 
+test("a trailing word spelled entirely from a-f is NOT mistaken for a hex suffix", () => {
+  // `decade` is 6 letters, all drawn from a-f — exactly the shape the old
+  // `/-[0-9a-f]{6,}$/` pattern (no digit requirement) would wrongly strip.
+  assert.equal(deriveAgent(fakeWorktree("team-decade")), "cc/team-decade");
+});
+
 test("derives from a nested cwd inside the worktree", () => {
   const wt = fakeWorktree("amazing-chatterjee-abc123");
   const nested = join(wt, "tools", "zettel-cli");

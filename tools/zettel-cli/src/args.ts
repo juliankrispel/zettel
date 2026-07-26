@@ -3,7 +3,10 @@ import { basename, dirname, join } from "node:path";
 
 // A session name ends in the harness's hex discriminator: `confident-pasteur-d734d6`. Six or
 // more hex digits, anchored — so an ordinary trailing word like `-review` is never truncated.
-const SESSION_SUFFIX = /-[0-9a-f]{6,}$/;
+// The discriminator is hex and always contains digits (`-d734d6`). Requiring a digit is what
+// keeps an ordinary trailing word from being eaten: `team-decade` is spelled entirely from
+// a-f, and without this lookahead it would derive `cc/team`.
+const SESSION_SUFFIX = /-(?=[0-9a-f]*[0-9])[0-9a-f]{6,}$/;
 
 // Walk up from `from` to the nearest `.git`. A LINKED WORKTREE has `.git` as a FILE
 // (`gitdir: …`); the PRIMARY CHECKOUT has it as a DIRECTORY. Only a worktree carries a
