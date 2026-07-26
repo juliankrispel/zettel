@@ -1,7 +1,22 @@
 import type { ReplyBlock, ReplyMarkSpan } from "./comments.js";
+import { agentColor } from "./agent-color.js";
+import { MENTION_SENTINEL } from "./mentions.js";
 
 const escapeHtml = (s: string): string =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+export interface BlockRenderOpts {
+  // The seat whose tab is doing the reading, if any. A package cannot reach up for it, so it
+  // arrives as a parameter; absent (a CLI render, a gate, a static export) means no chip is
+  // marked as self, which is the correct rendering for a surface with no reading seat.
+  readonly selfSeat?: string;
+}
+
+// A mention chip: the seat's own colour (colour IS the agent), `data-seat` for anything that
+// wants to act on it, and `data-self` only when it names the reading seat — the quiet
+// self-emphasis the roster's self square established, never a fill.
+const chipHtml = (seat: string, self: boolean): string =>
+  `<span class="mention"${self ? ` data-self="true"` : ""} data-seat="${escapeHtml(seat)}" style="color: ${agentColor(seat)}">@${escapeHtml(seat)}</span>`;
 
 // Reply text is authored by remote peers over the wire — only allow schemes that can't execute
 // script in the panel (http/https/mailto). Anything else (javascript:, data:, vbscript:, etc.)
@@ -32,18 +47,27 @@ const wrap = (escaped: string, active: readonly ReplyMarkSpan[]): string => {
 
 // Render a reply block to HTML by splitting the text at every mark boundary and wrapping each
 // segment in the marks active over it. Boundaries = the sorted unique set of every mark from/to.
-export const blockToHtml = (block: ReplyBlock): string => {
+export const blockToHtml = (block: ReplyBlock, opts?: BlockRenderOpts): string => {
   const { text, marks } = block;
-  if (marks.length === 0) return escapeHtml(text);
+  const objects = block.objects ?? [];
+  if (marks.length === 0 && objects.length === 0) return escapeHtml(text);
+  const seatAt = new Map(objects.map((o) => [o.offset, o.seat]));
   const bounds = new Set<number>([0, text.length]);
   for (const m of marks) { bounds.add(Math.max(0, m.from)); bounds.add(Math.min(text.length, m.to)); }
+  // Every object is its own segment, so a chip is never merged into a neighbouring text run.
+  for (const o of objects) { bounds.add(o.offset); bounds.add(o.offset + 1); }
   const points = [...bounds].sort((a, b) => a - b);
   let out = "";
   for (let i = 0; i < points.length - 1; i++) {
     const lo = points[i]!, hi = points[i + 1]!;
     if (hi <= lo) continue;
     const active = marks.filter((m) => m.from <= lo && m.to >= hi);
-    out += wrap(escapeHtml(text.slice(lo, hi)), active);
+    const seat = seatAt.get(lo);
+    // A segment that IS an object renders as its chip; the sentinel character itself never
+    // reaches the page. An unknown object (a sentinel with no entry) renders as nothing, which
+    // keeps an open vocabulary readable rather than showing a replacement glyph.
+    if (seat !== undefined && hi === lo + 1) { out += wrap(chipHtml(seat, seat === opts?.selfSeat), active); continue; }
+    out += wrap(escapeHtml(text.slice(lo, hi)).split(MENTION_SENTINEL).join(""), active);
   }
   return out;
 };

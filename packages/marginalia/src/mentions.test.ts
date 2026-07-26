@@ -3,7 +3,7 @@ import { parseMentions, mentionedSeats, seatsInDoc, MENTION_SENTINEL } from "./m
 import { doc, marker, text, createAllocator, apply, invert, parsePositionId } from "@zettel/model";
 import type { Doc, Run } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { buildComment, buildReplyRich, readThreads } from "./index.js";
+import { buildComment, buildReplyRich, readThreads, blockToHtml, agentColor } from "./index.js";
 import type { InlinePara } from "./index.js";
 
 beforeAll(() => registerCommentIsland());
@@ -269,4 +269,40 @@ test("seatsInDoc lists every seat that has written, including reply-only seats",
   expect(seats).toContain("sam");                          // reply lives inside the thread's body SLOT
   expect(seats).toEqual([...seats].sort());                // stable order for a menu
   expect(new Set(seats).size).toBe(seats.length);
+});
+
+// --- rendering: the chip ---------------------------------------------------------------------
+
+const mentionBlock = () => {
+  const p = parseMentions([{ text: "hi @julian!", spans: [] }], ["julian"])[0]!;
+  return { text: p.text, marks: [], objects: p.objects! };
+};
+
+test("a mention renders as a coloured chip carrying its seat", () => {
+  const html = blockToHtml(mentionBlock());
+  expect(html).toContain(`data-seat="julian"`);
+  expect(html).toContain(`color: ${agentColor("julian")}`);
+  expect(html).toContain(">@julian<");
+  expect(html).toContain("hi ");
+  expect(html).toContain("!");
+  expect(html).not.toContain(MENTION_SENTINEL);
+});
+
+test("data-self appears only for the reading seat, and never without opts", () => {
+  expect(blockToHtml(mentionBlock(), { selfSeat: "julian" })).toContain(`data-self="true"`);
+  expect(blockToHtml(mentionBlock(), { selfSeat: "sam" })).not.toContain("data-self");
+  expect(blockToHtml(mentionBlock())).not.toContain("data-self");
+});
+
+test("a seat with HTML in it is escaped in both the attribute and the text", () => {
+  const html = blockToHtml({ text: MENTION_SENTINEL, marks: [], objects: [{ offset: 0, seat: `x"<b>` }] });
+  expect(html).toContain("&quot;");
+  expect(html).toContain("&lt;b&gt;");
+  expect(html).not.toContain("<b>");
+});
+
+test("a mark covering a mention wraps the chip rather than interleaving with it", () => {
+  const p = parseMentions([{ text: "a @julian b", spans: [{ type: "bold", from: 0, to: 11 }] }], ["julian"])[0]!;
+  const html = blockToHtml({ text: p.text, marks: p.spans, objects: p.objects! });
+  expect(html).toMatch(/<strong>.*<span class="mention".*<\/span>.*<\/strong>/s);
 });
