@@ -77,9 +77,14 @@ discipline. Response latency = SSE (ms) + model (seconds) + POST (ms). Seconds, 
 >
 > **What is irreducible** — the four concerns that belong to anything long-running, none of which
 > needs the Store: reconnect when the butler restarts; debounce a burst of files into one wake;
-> serialize spawns so two mentions cannot race the counter (the CLI writes with `writeFileSync`,
-> so a collision is silent where the butler would have returned `409`); and skip txns written
-> under its own agent id, or it answers itself in a loop.
+> serialize spawns so two mentions cannot race the counter; and skip txns written under its own
+> agent id, or it answers itself in a loop.
+>
+> *(Correction, same day: this note first claimed the CLI's `writeFileSync` collides **silently**
+> where the butler returns `409`. It does not — `writeTxn` checks `existsSync` and throws
+> "already exists (append-only)". The true, weaker statement is that the check is TOCTOU rather
+> than atomic; the fix is `{ flag: "wx" }`, the form the butler already uses. Serializing spawns
+> survives as a concern — concurrent writers under one seat still lose work, they lose it loudly.)*
 >
 > **Ladder consequence:** `watch` must parse enough to decide *whether* to wake a model, or it
 > pays for a session per file — so the daemon-side half of § 4's mention routing is this verb's

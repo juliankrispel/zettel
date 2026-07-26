@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from "node:fs";
-import { join, dirname } from "node:path";
 import { performance } from "node:perf_hooks";
 import {
   deserialize, serialize, positionIdAt, positionCount, parsePositionId, serializePositionId,
@@ -11,9 +9,10 @@ import { registerCommentIsland } from "@zettel/island-comment";
 import type { ReactionSummary } from "@zettel/island-comment";
 import { registerGlossIsland } from "@zettel/island-gloss";
 import { Client } from "../../collab-proto/src/client-core.ts";
-import { loadDoc, type TxnFile } from "../../collab-proto/src/doc-dir.ts";
+import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
 import { readThreads } from "@zettel/marginalia";
 import { readAgent } from "./args.ts";
+import { readDir, writeTxn } from "./doc-io.ts";
 
 // The advisor's headless CLI (model + projection only — no DOM, no editor). Consumer-zero
 // for the collaboration core: it reads a doc DIRECTORY from disk, projects it, and appends
@@ -24,30 +23,7 @@ registerCommentIsland();
 registerGlossIsland();
 
 // ---- doc directory on disk -------------------------------------------------
-
-const readDir = (dir: string): { baseJson: string; txns: TxnFile[] } => {
-  const basePath = join(dir, "base.json");
-  if (!existsSync(basePath)) throw new Error(`zettel: no base.json in ${dir}`);
-  const txnsDir = join(dir, "txns");
-  const txns: TxnFile[] = [];
-  const walk = (d: string, prefix: string): void => {
-    if (!existsSync(d)) return;
-    for (const e of readdirSync(d, { withFileTypes: true })) {
-      const rel = prefix ? `${prefix}/${e.name}` : e.name;
-      if (e.isDirectory()) walk(join(d, e.name), rel);
-      else if (e.name.endsWith(".json")) txns.push({ name: rel, json: readFileSync(join(d, e.name), "utf8") });
-    }
-  };
-  walk(txnsDir, "");
-  return { baseJson: readFileSync(basePath, "utf8"), txns };
-};
-
-const writeTxn = (dir: string, file: TxnFile): void => {
-  const target = join(dir, "txns", file.name);
-  mkdirSync(dirname(target), { recursive: true });
-  if (existsSync(target)) throw new Error(`zettel: txn ${file.name} already exists (append-only)`);
-  writeFileSync(target, file.json);
-};
+// (readDir/writeTxn now live in ./doc-io.ts, imported above)
 
 const clientFor = (dir: string, agent: string): Client => {
   const { baseJson, txns } = readDir(dir);
@@ -146,14 +122,17 @@ const blockRange = (doc: Doc, markerId: PositionId): { from: number; to: number 
 // ---- verbs -----------------------------------------------------------------
 
 const cmdRead = (dir: string, flags: Set<string>): void => {
-  const c = clientFor(dir, AGENT);
+  // Read attributes nothing, so it never needs a real identity — "anonymous/read" is a label
+  // for the Client constructor's benefit, not a seat anyone can write under (requireAgent, not
+  // this, guards every write path).
+  const c = clientFor(dir, RESOLVED ?? "anonymous/read");
   if (flags.has("--authors")) console.log(authorsText(c.doc));
   else console.log(readingText(project(c.doc)));
   if (flags.has("--comments")) { console.log("\n--- comments ---"); console.log(commentsText(c.doc, flags.has("--show-deleted"))); }
 };
 
 const cmdComment = (dir: string, handle: string, textArg: string): void => {
-  const c = clientFor(dir, AGENT);
+  const c = clientFor(dir, requireAgent());
   const range = blockRange(c.doc, parsePositionId(handle));
   if (range.to <= range.from) throw new Error("zettel: cannot comment an empty block");
   const { file, handle: thread } = c.comment(range.from, range.to, Date.now());
@@ -163,25 +142,25 @@ const cmdComment = (dir: string, handle: string, textArg: string): void => {
 };
 
 const cmdReply = (dir: string, thread: string, textArg: string): void => {
-  const c = clientFor(dir, AGENT);
+  const c = clientFor(dir, requireAgent());
   writeTxn(dir, c.reply(thread, textArg, Date.now()));
   console.log(`replied to ${thread}`);
 };
 
 const cmdResolve = (dir: string, thread: string): void => {
-  const c = clientFor(dir, AGENT);
+  const c = clientFor(dir, requireAgent());
   writeTxn(dir, c.resolve(thread, Date.now()));
   console.log(`resolved ${thread}`);
 };
 
 const cmdReact = (dir: string, thread: string, target: string, emoji: string, off: boolean): void => {
-  const c = clientFor(dir, AGENT);
+  const c = clientFor(dir, requireAgent());
   writeTxn(dir, c.react(thread, target, emoji, !off, Date.now()));
   console.log(`${off ? "unreacted" : "reacted"} ${emoji} on ${target}`);
 };
 
 const cmdRetract = (dir: string, thread: string, reply?: string): void => {
-  const c = clientFor(dir, AGENT);
+  const c = clientFor(dir, requireAgent());
   const file = reply ? c.retractReply(thread, reply, Date.now()) : c.retractThread(thread, Date.now());
   writeTxn(dir, file);
   console.log(reply ? `retracted reply ${reply} in ${thread}` : `retracted thread ${thread}`);
@@ -211,7 +190,22 @@ const cmdStat = (dir: string): void => {
 
 // ---- main ------------------------------------------------------------------
 
-const { agent: AGENT, rest: argv } = readAgent(process.argv.slice(2));
+const { agent: RESOLVED, rest: argv } = readAgent(process.argv.slice(2));
+// Read verbs attribute nothing, so an unnamed session may still read (cmdRead falls back to
+// "anonymous/read" itself). Every write path demands an identity through THIS one accessor
+// instead of a hand-maintained verb allowlist: a verb list has to be remembered and updated
+// every time a write verb is added, and forgetting the update silently lands an unnamed
+// session in a shared seat — the exact `advisor/cli` failure this branch exists to abolish,
+// just moved to a new name. Making the requirement structural (every write command calls
+// this before it can construct a Client) means a new write verb inherits the refusal for
+// free; there is nothing to remember to add it to.
+const requireAgent = (): string => {
+  if (RESOLVED !== null) return RESOLVED;
+  throw new Error(
+    "no agent identity for a write. Pass --agent <id>, set ZETTEL_AGENT, or run from a git " +
+    "worktree whose directory name is the session name (derives cc/<session>).",
+  );
+};
 const [verb, dir, ...rest] = argv;
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 const args = rest.filter((a) => !a.startsWith("--"));
@@ -225,7 +219,8 @@ const usage = () => {
   zettel react   <dir> <thread> <block> <emoji> [--off]   (block == thread reacts to the opening comment)
   zettel retract <dir> <thread> [reply]                   (omit reply to retract the whole thread)
   zettel stat    <dir>
-  (any verb: --agent <id>  — sets the acting agent; default advisor/cli)`);
+  (any verb: --agent <id>  — sets the acting agent; else ZETTEL_AGENT, else derived from the
+   git worktree name as cc/<session>. Write verbs REFUSE without one — there is no shared default.)`);
   process.exit(1);
 };
 

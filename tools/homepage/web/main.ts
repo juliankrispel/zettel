@@ -14,6 +14,7 @@ import { spanOf, contentStartOf, mountSelectionAffordance } from "./selection-af
 import { createSelectionActions } from "./selection-actions.ts";
 import { mountGlossSlips } from "./gloss-slips.ts";
 import { guard } from "./guard.ts";
+import { renderRoster, type Seat } from "./presence.ts";
 
 // The newsprint surface: the homepage's own projection (render.ts, imported not forked) IS the
 // collaboration view. We render it addressable (data-pos handles per block), transplant it into
@@ -24,9 +25,15 @@ import { guard } from "./guard.ts";
 
 registerCommentIsland();
 registerGlossIsland();
+// A blank query param (`?agent=`, the trailing-`=` form) is not null — `??` would let it
+// through as a "valid" identity, which then connects to the butler as `?as=`, which the
+// butler treats as anonymous: the tab's own presence square silently disappears from
+// everyone's roster in exactly the case (an empty identity) where it matters most. Coerce
+// blank the same way an absent param already falls back to the default.
+const nonBlank = (s: string | null): string | null => (s !== null && s.trim() !== "" ? s : null);
 const params = new URLSearchParams(location.search);
 const BUTLER = params.get("butler") ?? "http://127.0.0.1:4321";
-const AGENT = params.get("agent") ?? "julian";
+const AGENT = nonBlank(params.get("agent")) ?? "julian";
 const GAP = 14;
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -45,8 +52,6 @@ let panelWidth = 380;                   // px (UI state)
 let focusGlossHandle: string | null = null;
 const seenReplies = new Set<string>(); // UI state: which replies have already faded in (never record)
 let bannerTimer: ReturnType<typeof setTimeout> | undefined; // clears the guard banner; cleared per-call
-
-$("runhead").querySelector(".who")!.textContent = `writing as ${AGENT}`;
 
 // ---- transport (same butler as every agent) --------------------------------
 const post = async (file: { name: string; json: string }): Promise<void> => {
@@ -100,7 +105,22 @@ const refresh = async (): Promise<void> => {
   }
   paintComments(); // a routed edit can shift text length; keep highlights/rail anchored correctly
 };
-const connect = () => { const es = new EventSource(`${BUTLER}/events`); es.addEventListener("txn", () => void refresh()); };
+// `?as=` is how this tab appears in everyone's roster — the same channel a `zettel watch`
+// will use. Presence is ephemeral and butler-held; it never reaches the record (§5).
+const connect = (): void => {
+  const es = new EventSource(`${BUTLER}/events?as=${encodeURIComponent(AGENT)}`);
+  es.addEventListener("txn", () => void refresh());
+  // This listener is now the ONLY thing that draws the identity surface, so a malformed frame
+  // must not throw past it and leave the roster (or the rest of the page) uninitialized — same
+  // failure class `surface` already guards on every record-mutating handler in this file.
+  es.addEventListener("presence", (e) => {
+    try {
+      renderRoster($("seats"), JSON.parse((e as MessageEvent).data) as Seat[], AGENT);
+    } catch (err) {
+      surface(err);
+    }
+  });
+};
 
 // A per-call counting allocator for record-level commands built OUTSIDE any region editor
 // (gloss creation — Finding 1: the gloss island lives in the marginalia region, no single
