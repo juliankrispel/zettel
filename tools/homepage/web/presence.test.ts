@@ -46,7 +46,14 @@ test("a hostile agent id cannot escape the row", () => {
   renderRoster(h, [{ agent: hostile, since: 1 }], "julian");
   assert.equal(h.querySelectorAll("img").length, 0, "no element was injected");
   assert.equal((h.querySelector(".seat") as HTMLElement).title, hostile, "carried as text, not markup");
-  assert.equal(h.innerHTML.includes("<img"), false);
+  // The title attribute faithfully carries `<img …>` as DATA, so the serialized markup string
+  // necessarily contains the substring "<img" — that is attribute escaping working, not a leak.
+  // The property that matters is that no ELEMENT is ever created from it: the .seat square has
+  // no children, and even a naive re-parse of the serialized markup yields zero <img> elements
+  // (the string only appears inside a quoted attribute value, never as a tag).
+  assert.equal(h.querySelector(".seat")!.childElementCount, 0, "the square has no child elements");
+  const reparsed = new JSDOM(h.innerHTML).window.document;
+  assert.equal(reparsed.querySelectorAll("img").length, 0, "re-parsing the serialized markup creates no img element");
 });
 
 test("re-rendering replaces rather than accumulates", () => {
