@@ -1,6 +1,6 @@
 import { test, expect, beforeAll } from "vitest";
-import { parseMentions, MENTION_SENTINEL } from "./mentions.js";
-import { doc, marker, text, createAllocator, apply, parsePositionId } from "@zettel/model";
+import { parseMentions, mentionedSeats, MENTION_SENTINEL } from "./mentions.js";
+import { doc, marker, text, createAllocator, apply, invert, parsePositionId } from "@zettel/model";
 import type { Doc, Run } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { buildComment, buildReplyRich, readThreads } from "./index.js";
@@ -187,4 +187,72 @@ test("a mark running to the END of a block containing a mention keeps its last c
   const block = replyOf(after, handle).blocks[0]!;
   const bold = block.marks.find((m) => m.type === "bold")!;
   expect(block.text.slice(bold.from, bold.to)).toBe("bold");
+});
+
+// --- the wake contract (what `zettel watch`, board row 4, imports) ---------------------------
+
+test("mentionedSeats returns the seats a reply summons", () => {
+  const { doc: d, alloc, handle } = seed();
+  const paras = parseMentions([{ text: "hey @julian", spans: [] }], ["julian"]);
+  expect(mentionedSeats(buildReplyRich(d, "julian", alloc, handle, paras))).toEqual(["julian"]);
+});
+
+// PIN: the doorbell's idempotence is a property of this contract, not an accident of the walk.
+test("mentionedSeats is UNIQUE — three mentions of one seat wake it once", () => {
+  const { doc: d, alloc, handle } = seed();
+  const paras = parseMentions([{ text: "@julian @julian and @julian", spans: [] }], ["julian"]);
+  expect(mentionedSeats(buildReplyRich(d, "julian", alloc, handle, paras))).toEqual(["julian"]);
+});
+
+test("two distinct seats come back in first-appearance order", () => {
+  const { doc: d, alloc, handle } = seed();
+  const paras = parseMentions([{ text: "@cc/foo then @julian", spans: [] }], ["julian", "cc/foo"]);
+  expect(mentionedSeats(buildReplyRich(d, "julian", alloc, handle, paras))).toEqual(["cc/foo", "julian"]);
+});
+
+// PIN: a summons that re-fires whenever someone undoes near it is the doorbell's worst failure
+// mode. An inverse splice carries deleteIds and NO insert content; a redo/revive carries
+// reviveIds and no content either (creation is not a liveness assertion) — so neither can wake.
+test("INVERSE transactions never wake — undo yields [], and so does redo/revive", () => {
+  const { doc: d, alloc, handle } = seed();
+  const paras = parseMentions([{ text: "hey @julian", spans: [] }], ["julian"]);
+  const forward = buildReplyRich(d, "julian", alloc, handle, paras);
+  const applied = apply(d, forward);
+  const undo = invert(forward, d, createAllocator("julian", 900));
+  // Assert the inverse is REAL before asserting it is quiet: `Inverted` is
+  // {barrier:false, tx} | {barrier:true}, and a misspelled field would hand mentionedSeats
+  // `undefined`, which returns [] for the wrong reason and pins nothing.
+  expect(undo.barrier).toBe(false);
+  const undoTx = (undo as { barrier: false; tx: typeof forward }).tx;
+  expect(undoTx.ops.some((op) => "deleteIds" in op && (op as { deleteIds: unknown[] }).deleteIds.length > 0)).toBe(true);
+  expect(mentionedSeats(undoTx)).toEqual([]);
+
+  const redo = invert(undoTx, applied, createAllocator("julian", 950));
+  expect(redo.barrier).toBe(false);
+  const redoTx = (redo as { barrier: false; tx: typeof forward }).tx;
+  expect(redoTx.ops.some((op) => "reviveIds" in op && (op as { reviveIds?: unknown[] }).reviveIds!.length > 0)).toBe(true);
+  expect(mentionedSeats(redoTx)).toEqual([]);
+});
+
+test("mentionedSeats quarantines garbage instead of throwing", () => {
+  for (const junk of [undefined, null, {}, { ops: "nope" }, { ops: [null] }, { ops: [{ op: "splice" }] },
+                      { ops: [{ op: "splice", insert: { content: [{ kind: "inline-object", objectType: "mention", props: {} }] } }] },
+                      { ops: [{ op: "splice", insert: { content: [{ kind: "inline-object", objectType: "mention", props: { seat: 7 } }] } }] }])
+    expect(mentionedSeats(junk)).toEqual([]);
+});
+
+// THE SHAPE HERE IS DELIBERATE — do not "fix" it toward the wire format. The doorbell reads txn
+// FILES but parses them through txn-io (`txnOf(txnFromJson(json))`) BEFORE calling this, so what
+// mentionedSeats actually receives is an in-memory Transaction whose island slots are real Docs —
+// hence `slots.body.store.runs()` as a FUNCTION. A future session that sees plain `runs` arrays
+// in the JSON on disk and rewrites the walker toward that shape would break the real path.
+// The other half of this contract is tools/collab-proto/test/mentions.test.ts's "survives
+// serialize → parse of the txn file", which drives the actual wire round trip; read them together.
+test("mentionedSeats finds a mention nested in an island slot's content", () => {
+  const nested = { ops: [{ op: "splice", insert: { content: [
+    { kind: "island", islandType: "comment-thread", slots: { body: { store: { runs: () => [
+      { kind: "inline-object", objectType: "mention", props: { seat: "advisor/claude" } },
+    ] } } } },
+  ] } }] };
+  expect(mentionedSeats(nested)).toEqual(["advisor/claude"]);
 });

@@ -80,3 +80,57 @@ export const parseMentions = (paras: readonly InlinePara[], seats: readonly stri
   const byLength = [...new Set(seats)].filter((s) => s.length > 0).sort((a, b) => b.length - a.length);
   return paras.map((p) => applyEdits(p, editsFor(p.text, byLength)));
 };
+
+// The wake contract, imported by `zettel watch` (board row 4) rather than reimplemented there.
+//
+// Three properties, all gated: (1) UNIQUE — one reply naming a seat three times wakes it once,
+// so the doorbell's idempotence lives here and not in the caller's accident; (2) INVERSE
+// TRANSACTIONS NEVER WAKE — an inverse splice carries `deleteIds` and no insert content, and a
+// redo/revive carries `reviveIds` and no content either (model/transaction.ts's invertSplice;
+// creation asserts no liveness), so undoing near a summons can never re-ring it; (3) QUARANTINE,
+// NOT THROW — the doorbell reads files that may be malformed or hostile, and a bad file must not
+// take down the process whose whole job is to keep listening.
+//
+// Deliberately structural and deliberately NOT a `meta` hint: txn metadata is claimed and never
+// verified, and the record is append-only, so a hint disagreeing with its own ops would be a
+// permanent lie.
+const seatOf = (run: unknown): string | undefined => {
+  const r = run as { kind?: unknown; objectType?: unknown; props?: { seat?: unknown } } | null;
+  if (!r || r.kind !== "inline-object" || r.objectType !== MENTION_OBJECT) return undefined;
+  const seat = r.props?.seat;
+  return typeof seat === "string" && seat.length > 0 ? seat : undefined;
+};
+
+// Island slots hold their own docs; a mention could arrive inside one if a future builder creates
+// a thread and its first reply in a single op. The doorbell parses files through txn-io before
+// calling here, so a slot is a real Doc and `store.runs` is a FUNCTION — anything else is skipped
+// rather than guessed at.
+const slotRuns = (run: unknown): unknown[] => {
+  const island = run as { kind?: unknown; slots?: Record<string, { store?: { runs?: unknown } }> } | null;
+  if (!island || island.kind !== "island" || !island.slots) return [];
+  const out: unknown[] = [];
+  for (const slot of Object.values(island.slots)) {
+    const runs = slot?.store?.runs;
+    if (typeof runs === "function") {
+      try { out.push(...(runs.call(slot.store) as unknown[])); } catch { /* unreadable slot: skip */ }
+    }
+  }
+  return out;
+};
+
+export const mentionedSeats = (txn: unknown): readonly string[] => {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const ops = (txn as { ops?: unknown } | null)?.ops;
+  if (!Array.isArray(ops)) return out;
+  const visit = (run: unknown): void => {
+    const seat = seatOf(run);
+    if (seat !== undefined && !seen.has(seat)) { seen.add(seat); out.push(seat); }
+    for (const nested of slotRuns(run)) visit(nested);
+  };
+  for (const op of ops) {
+    const content = (op as { insert?: { content?: unknown } } | null)?.insert?.content;
+    if (Array.isArray(content)) for (const run of content) visit(run);
+  }
+  return out;
+};
