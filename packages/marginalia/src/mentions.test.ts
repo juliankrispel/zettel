@@ -1,5 +1,5 @@
 import { test, expect, beforeAll } from "vitest";
-import { parseMentions, mentionedSeats, MENTION_SENTINEL } from "./mentions.js";
+import { parseMentions, mentionedSeats, seatsInDoc, MENTION_SENTINEL } from "./mentions.js";
 import { doc, marker, text, createAllocator, apply, invert, parsePositionId } from "@zettel/model";
 import type { Doc, Run } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
@@ -255,4 +255,18 @@ test("mentionedSeats finds a mention nested in an island slot's content", () => 
     ] } } } },
   ] } }] };
   expect(mentionedSeats(nested)).toEqual(["advisor/claude"]);
+});
+
+// --- seatsInDoc: the record half of the mentionable set --------------------------------------
+
+test("seatsInDoc lists every seat that has written, including reply-only seats", () => {
+  const { doc: d, alloc, handle } = seed();               // julian wrote the base + the comment
+  void alloc;
+  const sam = createAllocator("sam", 0);
+  const after = apply(d, buildReplyRich(d, "sam", sam, handle, [{ text: "only ever replied", spans: [] }]));
+  const seats = seatsInDoc(after);
+  expect(seats).toContain("julian");
+  expect(seats).toContain("sam");                          // reply lives inside the thread's body SLOT
+  expect(seats).toEqual([...seats].sort());                // stable order for a menu
+  expect(new Set(seats).size).toBe(seats.length);
 });

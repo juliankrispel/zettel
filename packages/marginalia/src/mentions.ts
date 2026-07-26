@@ -1,3 +1,4 @@
+import type { Doc, Run } from "@zettel/model";
 import type { InlinePara, ReplyMarkSpan } from "./comments.js";
 
 // A mention is a VOID inline object: one position, zero slots, `props.seat` naming the seat
@@ -133,4 +134,21 @@ export const mentionedSeats = (txn: unknown): readonly string[] => {
     if (Array.isArray(content)) for (const run of content) visit(run);
   }
   return out;
+};
+
+// Every seat that has written into this doc — the record half of the mentionable set (the other
+// half, who is connected right now, is the butler's ephemeral roster and reaches the composer as
+// a parameter). Recurses into island slots because a seat that has only ever REPLIED wrote
+// nothing at the top level, and being unmentionable until you edit prose would be a silly gap.
+export const seatsInDoc = (doc: Doc): readonly string[] => {
+  const seats = new Set<string>();
+  const walk = (d: Doc): void => {
+    for (const run of d.store.runs() as Iterable<Run>) {
+      seats.add(run.kind === "text" ? run.startId.agent : run.id.agent);
+      if (run.kind === "island") for (const slot of Object.values(run.slots)) walk(slot);
+    }
+    for (const op of d.markOps) seats.add(op.id.agent);
+  };
+  walk(doc);
+  return [...seats].sort();
 };
