@@ -34,13 +34,12 @@ export const safeHref = (url: unknown): string | undefined => {
   return url;
 };
 
-// Wraps `core` in fresh mark elements per `attrs`, canonically nested (strong outside
-// em). Returns the outermost wrapper, or `core` itself when no marks apply. `core` is
-// normally the bare text node, but may already be a `<span class>` decoration wrapper
-// (see captureInline) -- marks always wrap OUTSIDE the decoration span.
-// Boolean marks ONLY -- the valued `link` mark is handled separately by captureInline, which
-// coalesces consecutive runs sharing the same link value under one shared <a> (see below)
-// rather than wrapping each run's marks in its own anchor.
+// Wraps `core` (the bare text node) in fresh mark elements per `attrs`, canonically nested
+// (strong outside em). Returns the outermost wrapper, or `core` itself when no marks apply.
+// Marks are the INNERMOST layer: both valued wrappers -- the `link` mark's <a> and the
+// decoration's <span class> -- are handled separately by captureInline, which coalesces
+// consecutive runs sharing the same value under one shared element (see below) rather than
+// wrapping each run in its own.
 const wrapMarks = (core: Node, attrs: Attrs): Node => {
   let node: Node = core;
   for (let i = MARK_TAGS.length - 1; i >= 0; i--) { // innermost first, so the last (i=0) wrap is outermost
@@ -139,13 +138,20 @@ export const captureInline = (
   // from the loop index `i` once a table island has been seen.
   const inlines: { node: Node; len: number }[] = [];
   let anyText = false;
-  // The anchor currently open for coalescing, and the link value it was opened for. A run
-  // whose link matches `openLink` gets appended INTO `openAnchor` instead of getting its own
-  // <a> -- this is what turns link[1,10)+bold[4,7)'s three projected runs (link / link+bold /
-  // link) back into ONE continuous anchor with a nested <strong>, instead of three adjacent
-  // <a> elements. Any run with a different (or absent) link value closes it.
+  // The two COALESCING wrappers, outermost first: the <a> for the valued `link` mark, and the
+  // <span class> for the decoration overlay. Each stays open across consecutive runs sharing
+  // its exact value, so link[1,10)+bold[4,7)'s three projected runs (link / link+bold / link)
+  // become ONE anchor with a nested <strong> rather than three adjacent <a> elements -- and a
+  // gloss decoration with bold over its middle stays ONE span rather than becoming three
+  // adjacent .gloss elements (three dotted underlines, three hover targets). The projection
+  // splits a covered range at every mark-attr boundary (mergeInline coalesces only EQUAL
+  // attrs), so without this the wrapper count tracks the mark boundaries instead of the
+  // painted range. Any run with a different (or absent) value closes the wrapper; closing the
+  // anchor also closes the span nested inside it.
   let openAnchor: HTMLAnchorElement | undefined;
   let openLink: string | undefined;
+  let openSpan: HTMLElement | undefined;
+  let openClass: string | undefined;
   for (let i = 0; i < b.inline.length; i++) {
     const inl = b.inline[i]!;
     // A registered island VIEW facet (islands/island-registry.ts) owns this island's DOM
@@ -166,8 +172,10 @@ export const captureInline = (
     if (inl.kind === "island") {
       const facet = getIslandView(inl.islandType);
       if (facet) {
-        openAnchor = undefined; // an island can't sit inside a coalesced link run
+        openAnchor = undefined; // an island can't sit inside a coalesced link/decoration run
         openLink = undefined;
+        openSpan = undefined;
+        openClass = undefined;
         const key = zid(inl.id);
         usedIslandKeys.add(key);
         const cached = existingIslands?.get(key);
@@ -192,23 +200,13 @@ export const captureInline = (
     const target = inl.kind === "text" ? inl.text : "￼";
     const node = existingTexts[ti] ?? document.createTextNode(target);
     if (node.data !== target) node.data = target;
-    // Decoration (`class` attr) wraps the text node in an INNERMOST <span class> --
-    // before marks, so marks wrap the span (e.g. <strong><span class="kw">…</span></strong>).
-    // Re-wrapped fresh every time (no reuse across a class change), same as marks below.
-    // `node` itself -- what gets recorded into `inlines` below -- is untouched: the
-    // OffsetMap always records the TEXT node, never the span.
-    let core: Node = node;
-    const cls = inl.kind === "text" ? classOf(inl.attrs) : undefined;
-    if (cls !== undefined) {
-      const s = document.createElement("span");
-      s.className = cls;
-      s.appendChild(node);
-      core = s;
-    }
-    // Wrap by boolean marks (bold->strong, italic->em, canonically nested); bare
-    // text/span node when unmarked. Re-wrapped fresh every time — the wrapper is cheap; the
-    // TEXT node identity (recorded below) is what selection needs preserved across reconcile.
-    let inner = inl.kind === "text" ? wrapMarks(core, inl.attrs) : node;
+    // Wrap by boolean marks (bold->strong, italic->em, canonically nested); the bare text
+    // node when unmarked. Marks are the INNERMOST layer, inside both coalescing wrappers
+    // (<a> and <span class>) applied below. Re-wrapped fresh every time — the wrapper is
+    // cheap; the TEXT node identity (recorded below) is what selection needs preserved
+    // across reconcile. `node` itself is never wrapped in place: the OffsetMap always
+    // records the TEXT node, never any wrapper.
+    let inner = inl.kind === "text" ? wrapMarks(node, inl.attrs) : node;
     // showDeleted reading: a tombstoned text node is struck through. <del> is the
     // semantic strike; `del-author-<slug>` colours it by its deleter. Deleted nodes
     // carry no marks/link/class (Task 1 emits only {deleted, deletedBy}), so `inner`
@@ -221,23 +219,32 @@ export const captureInline = (
       del.appendChild(inner);
       inner = del;
     }
+    // The two coalescing wrappers, closed then opened OUTERMOST-FIRST. A run that leaves the
+    // anchor (different or absent link) also leaves any span nested inside it, so closing the
+    // anchor closes the span too; a class change alone closes only the span, which then
+    // reopens inside the SAME still-open anchor.
     const link = inl.kind === "text" ? linkOf(inl.attrs) : undefined;
-    if (link !== undefined) {
-      if (!openAnchor || openLink !== link) {
-        // Blocked scheme => <a> with no href (inert, no href) so the text/selection is
-        // unaffected. New anchor is appended to `el` now, OUTERMOST relative to `inner`'s marks.
-        openAnchor = document.createElement("a");
-        const href = safeHref(link);
-        if (href !== undefined) openAnchor.setAttribute("href", href);
-        el.appendChild(openAnchor);
-        openLink = link;
-      }
-      openAnchor.appendChild(inner);
-    } else {
-      openAnchor = undefined;
-      openLink = undefined;
-      el.appendChild(inner);
+    const cls = inl.kind === "text" ? classOf(inl.attrs) : undefined;
+    // `openLink`/`openClass` are set exactly when their wrapper is open, so a plain value
+    // comparison covers every transition (absent->present, present->different, present->absent)
+    // — and leaves both wrappers alone on the common undefined->undefined run.
+    if (link !== openLink) { openAnchor = undefined; openLink = undefined; openSpan = undefined; openClass = undefined; }
+    if (cls !== openClass) { openSpan = undefined; openClass = undefined; }
+    if (link !== undefined && !openAnchor) {
+      // Blocked scheme => <a> with no href (inert) so the text/selection is unaffected.
+      openAnchor = document.createElement("a");
+      const href = safeHref(link);
+      if (href !== undefined) openAnchor.setAttribute("href", href);
+      el.appendChild(openAnchor);
+      openLink = link;
     }
+    if (cls !== undefined && !openSpan) {
+      openSpan = document.createElement("span");
+      openSpan.className = cls;
+      (openAnchor ?? el).appendChild(openSpan);
+      openClass = cls;
+    }
+    (openSpan ?? openAnchor ?? el).appendChild(inner);
     inlines.push({ node, len: target.length });
     anyText = anyText || target.length > 0;
     ti++;

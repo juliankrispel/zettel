@@ -16,12 +16,12 @@ test("a TextNode with a class decoration renders wrapped in an innermost <span c
   expect(p.innerHTML).toBe('<span class="kw">hi</span>');
 });
 
-test("a bold+decorated run renders <strong><span class>...</span></strong> -- span is innermost, marks stay outside", () => {
+test("a bold+decorated run renders <span class><strong>...</strong></span> -- the span is OUTSIDE the marks", () => {
   let d = decoDoc();
   d = applyOp(d, addMark(d, 1, 3, "bold", pid("base", 5), true)); // bold over "hi"
   const { root } = render(d, project(d, kwDeco));
   const p = root.children[0]!;
-  expect(p.innerHTML).toBe('<strong><span class="kw">hi</span></strong>');
+  expect(p.innerHTML).toBe('<span class="kw"><strong>hi</strong></span>');
 });
 
 test("OffsetMap invariance: the recorded node is still the TEXT node (the span's child), same shape as the undecorated case", () => {
@@ -62,6 +62,49 @@ test("no <span> when the decoration's class is empty", () => {
   const emptyDeco: Decoration[] = [{ from: 1, to: 3, className: "" }];
   const { root } = render(d, project(d, emptyDeco));
   expect(root.children[0]!.innerHTML).toBe("hi");
+});
+
+// A decoration is ONE continuous span of paint (a gloss's dotted underline, a comment
+// highlight), so a mark covering only PART of it must not chop it into pieces: the projection
+// splits the decorated range into several runs at every mark-attr boundary (mergeInline only
+// coalesces equal attrs), and re-wrapping each run in its own <span class> turned one gloss
+// into three adjacent ones -- three underline segments, three hover targets. Exactly the bug
+// the link mark's openAnchor coalescing already exists to prevent (see captureInline).
+const wideDoc = () => doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "abcdefghij"));
+const glossDeco: Decoration[] = [{ from: 1, to: 11, className: "gloss" }];
+
+test("a mark over the MIDDLE of a decoration keeps ONE span, with the mark nested inside", () => {
+  let d = wideDoc();
+  d = applyOp(d, addMark(d, 4, 7, "bold", pid("base", 50), true)); // bold "def"
+  const { root } = render(d, project(d, glossDeco));
+  expect(root.children[0]!.innerHTML).toBe('<span class="gloss">abc<strong>def</strong>ghij</span>');
+});
+
+test("a mark over a PREFIX of a decoration keeps ONE span", () => {
+  let d = wideDoc();
+  d = applyOp(d, addMark(d, 1, 5, "bold", pid("base", 50), true)); // bold "abcd"
+  const { root } = render(d, project(d, glossDeco));
+  expect(root.children[0]!.innerHTML).toBe('<span class="gloss"><strong>abcd</strong>efghij</span>');
+});
+
+test("ADJACENT DIFFERENT classes stay separate spans -- coalescing is by class VALUE, never blind", () => {
+  const d = wideDoc();
+  const twoDecos: Decoration[] = [
+    { from: 1, to: 6, className: "gloss" },
+    { from: 6, to: 11, className: "xref" },
+  ];
+  const { root } = render(d, project(d, twoDecos));
+  expect(root.children[0]!.innerHTML).toBe('<span class="gloss">abcde</span><span class="xref">fghij</span>');
+});
+
+test("a partially-marked decoration inside a link: one <a>, one span, the mark innermost", () => {
+  let d = wideDoc();
+  d = applyOp(d, addMark(d, 1, 11, "link", pid("base", 50), "https://example.com"));
+  d = applyOp(d, addMark(d, 4, 7, "bold", pid("base", 60), true));
+  const { root } = render(d, project(d, glossDeco));
+  expect(root.children[0]!.innerHTML).toBe(
+    '<a href="https://example.com"><span class="gloss">abc<strong>def</strong>ghij</span></a>',
+  );
 });
 
 test("a link+decoration renders the anchor OUTERMOST, with the span innermost inside it", () => {
