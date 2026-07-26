@@ -5,7 +5,7 @@ import { arrayStore, marker, text, addMark, apply, tx, createAllocator, serializ
 import { registerGlossIsland } from "@zettel/island-gloss";
 import { glossTextAt, mountGlossSlips } from "./gloss-slips.ts";
 import { RegionEditors } from "./region-editors.ts";
-import { buildGloss, buildEditGlossBody } from "./gloss-command.ts";
+import { buildGloss, buildEditGlossBody, buildRetractGloss } from "./gloss-command.ts";
 
 // Unit tests for the words behind a gloss span inside a mounted region editor. Mirrors
 // mark-decorations.test.ts's seed pattern (a hand-built one-paragraph Doc, no Client, no DOM).
@@ -182,31 +182,49 @@ const mountIslandGloss = (words: string) => {
   const { txn, handle } = buildGloss(full, "julian", alloc, 1, 6, words);
   full = apply(full, txn);
   const page = document.getElementById("page")!;
-  const regions = new RegionEditors(page, () => full, () => {}, "julian", 500);
+  let regions = new RegionEditors(page, () => full, () => {}, "julian", 500);
   regions.mountAll();
   mountSlips(page, (span) => regions.glossTextForSpan(span));
   return {
     page, handle, alloc,
     editBody: (t: string): void => { full = apply(full, buildEditGlossBody(full, "julian", alloc, handle, t)); },
-    span: (): HTMLElement => page.querySelector<HTMLElement>("[contenteditable='true'] .gloss")!,
+    retract: (): void => { full = apply(full, buildRetractGloss(full, "julian", alloc, handle)); },
+    // what renderPage does after a record-level op: tear the editors down and mount afresh
+    remount: (): void => { regions.destroyAll(); regions = new RegionEditors(page, () => full, () => {}, "julian", 500); regions.mountAll(); },
+    span: (): HTMLElement | null => page.querySelector<HTMLElement>("[contenteditable='true'] .gloss"),
     card: (): HTMLElement => document.getElementById("glosscard")!,
   };
 };
 
 test("the ISLAND gloss form resolves through the mount too — the words come from the island's body", () => {
   const g = mountIslandGloss("the island's words");
-  hover(g.span());
+  hover(g.span()!);
   assert.equal(g.card().textContent, "the island's words");
+});
+
+// Reported by Julian against the live record: "a lot of the preexisting glosses now just come up
+// empty". Root cause was NOT here — region-doc.ts dropped `remove` mark ops from the sub-doc, so
+// a RETRACTED gloss still folded live inside the editor and this engine dutifully resolved its
+// (empty) island body into the card. Four such glosses existed in the record, all created by the
+// affordance and retracted before their bodies were ever written. Pinned from this end too,
+// because this is the surface where it was seen.
+test("a RETRACTED gloss paints no anchor and shows no card", () => {
+  const g = mountIslandGloss("doomed words");
+  assert.ok(g.span(), "painted while live");
+  g.retract();
+  g.remount();
+  assert.equal(g.page.querySelector("[contenteditable='true'] .gloss"), null, "no anchor after retraction");
+  assert.ok(!document.getElementById("glosscard")?.classList.contains("on"));
 });
 
 test("editing the gloss body changes the slip with NO remount — the words are read at hover time", () => {
   const g = mountIslandGloss("first words");
-  hover(g.span());
+  hover(g.span()!);
   assert.equal(g.card().textContent, "first words");
   g.editBody("second words"); // record-level edit only: no renderPage, no mountAll, same DOM
   // A real second look is leave-then-enter; a bare repeat mouseover while the card is already up
   // for THIS span is deliberately a no-op (it would re-place the card on every pointer twitch).
   leave(g.span());
-  hover(g.span());
+  hover(g.span()!);
   assert.equal(g.card().textContent, "second words");
 });

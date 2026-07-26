@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { arrayStore, marker, text, addMark, apply, tx, offsetOf, type Doc, type PositionId } from "@zettel/model";
+import { arrayStore, marker, text, addMark, removeMark, attributesAt, apply, tx, offsetOf, type Doc, type PositionId } from "@zettel/model";
 import { extractRegion, regionRange, EDITABLE_ROLES } from "./region-doc.ts";
 
 const pid = (a: string, c: number): PositionId => ({ agent: a, counter: c });
@@ -26,6 +26,19 @@ test("extractRegion reuses record ids and carries the block's marks", () => {
   assert.equal(runs[0]!.kind === "marker" && runs[0]!.id.counter, 0); // reused id
   assert.equal(r.recordStart, 1); // content starts after marker
   assert.equal(r.subDoc.markOps.length, 1); // gloss carried
+});
+
+// Measured on the live record 2026-07-26 (5 gloss islands, 4 of them retracted): dropping
+// `remove` ops here means a RETRACTED gloss's anchor still folds live in the region sub-doc, so
+// the editor paints a gloss that no longer exists — and where a retracted island competes with a
+// real legacy gloss over the same range, `attributesAt`'s pidCompare fold can hand the offset to
+// the dead one and hide the live words entirely.
+test("extractRegion carries the block's `remove` mark ops too, so a retired mark folds out", () => {
+  let d = full();
+  d = apply(d, tx({ origin: "test", agent: "import/html" }, removeMark(d, 1, 6, "gloss", pid("import/html", 200))));
+  const r = extractRegion(d, pid("import/html", 0))!;
+  assert.equal(r.subDoc.markOps.length, 2, "both the add and the remove reach the sub-doc");
+  assert.equal((attributesAt(r.subDoc, 1) as Record<string, unknown>)["gloss"], undefined, "folded out");
 });
 
 test("dateline (Pin 7) and h2 are NOT editable regions", () => {

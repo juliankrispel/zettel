@@ -24,10 +24,11 @@ export const glossTextAt = (doc: Doc, off: number, bodyByHandle?: ReadonlyMap<st
 // the marginalia region, never in the anchored block's own sub-doc (gloss-command.ts appends it
 // at doc end), so a region editor can only ever see the handle.
 //
-// `showDeleted: true` on purpose. region-doc.ts's `extractRegion` carries only `add` mark ops
-// into a sub-doc, so a RETRACTED gloss's anchor still paints inside a mounted editor; reading
-// live-only here would leave that span showing its raw handle. Showing the retracted body is
-// the lesser wrong, and the span itself is the real defect (filed separately).
+// `showDeleted: true` on purpose, and it is what makes `glossTextAt`'s two forms separable: with
+// EVERY gloss island in the map, live or retracted, a value the map does not know is definitively
+// a legacy literal slip string rather than a handle we simply failed to look up. A retracted
+// gloss no longer reaches this map anyway — its anchor mark is retired, and region-doc.ts now
+// carries `remove` ops into the sub-doc, so the span is not painted at all.
 export const glossBodies = (full: Doc): ReadonlyMap<string, string> =>
   new Map(readGlosses(full, { showDeleted: true }).map((g) => [g.handle, g.bodyText]));
 

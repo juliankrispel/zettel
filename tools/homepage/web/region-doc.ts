@@ -37,12 +37,20 @@ export const extractRegion = (full: Doc, markerId: PositionId): { subDoc: Doc; r
         end += rj.text.length;
       }
       const subRuns: Run[] = [r, ...texts];
-      // Carry the block's `add` mark ops, resolved (against `full`, via resolveAnchor's LIVE
-      // offset space) into the block's live-offset range [recordStart, end). This is LOCAL
-      // resolution against the full doc — it does NOT claim the sub-doc resolves anchors
-      // identically to `full`; the sub-doc only reuses the same run ids, it never replays ops.
+      // Carry the block's mark ops — `add` AND `remove` — resolved (against `full`, via
+      // resolveAnchor's LIVE offset space) into the block's live-offset range [recordStart, end).
+      // This is LOCAL resolution against the full doc — it does NOT claim the sub-doc resolves
+      // anchors identically to `full`; the sub-doc only reuses the same run ids, it never
+      // replays ops.
+      //
+      // `remove` ops were once dropped here, which quietly broke folding: `attributesAt` resolves
+      // a mark's live state by folding its ops, so an `add` whose retiring `remove` never arrived
+      // stays live INSIDE the editor while the record says it is gone. Measured on the live
+      // record 2026-07-26 — 4 retracted island glosses still painted their anchors, and on
+      // "sequence of positions" the retracted one even outranked the real `import/html` gloss
+      // under pidCompare (agent `julian` sorts above `import/html`), hiding live words behind a
+      // dead empty one. A sub-doc must carry a mark's whole history or it does not know its state.
       const marks: MarkOp[] = full.markOps.filter((m) => {
-        if (m.action !== "add") return false;
         const s = resolveAnchor(full, m.start);
         const e = resolveAnchor(full, m.end);
         return s >= recordStart && e <= end;
