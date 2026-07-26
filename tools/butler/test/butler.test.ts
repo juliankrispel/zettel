@@ -276,6 +276,22 @@ test("presence: one agent on two connections is ONE seat, and survives closing o
   cleanup();
 });
 
+test("presence: a second connection for an agent already in the roster still gets its own snapshot", async () => {
+  await startWith({});
+  const first = await openEvents("julian");
+  await settle();
+  const second = await openEvents("julian");
+  await settle();
+  const seen = second.presence.at(-1) as { agent: string }[];
+  assert.deepEqual(
+    seen.map((s) => s.agent),
+    ["julian"],
+    "a second connection under an already-seated agent must not be left blind",
+  );
+  first.close(); second.close();
+  cleanup();
+});
+
 test("presence: an anonymous connection gets the roster but contributes nothing", async () => {
   await startWith({});
   const named = await openEvents("julian");

@@ -143,6 +143,10 @@ const handleEvents = (
   } catch (err) {
     clients.delete(res);
     seats.delete(res);
+    // Same guard as the normal close path: drop the `since` stamp only when no other live
+    // connection still holds this agent, so it isn't orphaned for the process's lifetime when
+    // the watcher fails to construct.
+    if (as !== null && as !== "" && ![...seats.values()].includes(as)) since.delete(as);
     res.end();
     throw err;
   }
@@ -156,10 +160,10 @@ const handleEvents = (
     if (agent !== undefined && ![...seats.values()].includes(agent)) since.delete(agent);
     broadcastPresence();
   });
-  // A new connection always gets one snapshot, so a late joiner is not blind until someone
-  // else moves; a NAMED one also changes the roster, so everyone hears about it.
+  // Every new connection gets a snapshot, named or not — a second tab under an agent already
+  // in the roster changes nothing, so the change gate below would otherwise leave it blind.
+  broadcastPresence(res);
   if (as !== null && as !== "") broadcastPresence();
-  else broadcastPresence(res);
 };
 
 export const createButler = (docDir: string): Server => {
@@ -183,7 +187,15 @@ export const createButler = (docDir: string): Server => {
     if (only !== undefined) return void only.write(`event: presence\ndata: ${json}\n\n`);
     if (json === lastRoster) return;
     lastRoster = json;
-    for (const c of clients) c.write(`event: presence\ndata: ${json}\n\n`);
+    for (const c of clients) {
+      // A dead socket whose `close` event hasn't fired yet throws on write; that is ordinary
+      // here (not a bug to log), and one dead client must never stop the frame reaching the rest.
+      try {
+        c.write(`event: presence\ndata: ${json}\n\n`);
+      } catch {
+        /* socket already gone; req.on("close") will clean up the roster shortly */
+      }
+    }
   };
 
   return createServer((req, res) => {
