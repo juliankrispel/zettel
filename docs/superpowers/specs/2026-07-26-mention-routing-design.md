@@ -34,6 +34,9 @@ that answers its name is a colleague. A mention is how you hand an agent its nam
   matching neither stays plain text.
 - **A sentinel character plus an `objects` field**, not a node list and not a mark. A mark over
   `@seat` text would not be void — the text could drift from the seat it claims.
+- **`agentColor` moves down into the package; the reading seat arrives as a parameter.**
+  Julian's call on review Finding 1: the first draft had a package emitting a colour it could
+  only get by importing from `tools/`. See Part E.
 
 ## Part A · The object
 
@@ -142,14 +145,40 @@ segment renders as a chip instead of escaped text:
 <span class="mention" data-seat="cc/…" style="color: …">@cc/…</span>
 ```
 
-- Colour comes from `agentColor` ([`attribution.ts`](../../../tools/homepage/web/attribution.ts)) —
-  colour *is* the agent, everywhere.
 - The seat is escaped on the way in, like every other value in that renderer.
 - A mark spanning a mention (bold across it) still nests correctly, because the chip is just
   another segment inside `wrap()`.
-- A mention of the reading tab's own seat also carries `data-self`, reusing the quiet
-  self-emphasis vocabulary the roster's self square established — a hairline register, never a
-  fill.
+
+### The dependency direction (Finding 1, resolved)
+
+Colour *is* the agent, everywhere — but `agentColor` lives in
+[`tools/homepage/web/attribution.ts`](../../../tools/homepage/web/attribution.ts) and
+`blockToHtml` lives in a package. **A package cannot import from `tools/`.** This is the
+`parseInline`/`buildReplyRich` fight from the marginalia extraction, one seam over, and the
+first draft of this spec smuggled it back in as an implicit import.
+
+**Resolution: `agentColor` moves down into `@zettel/marginalia`** (`src/agent-color.ts`,
+exported from the index), and `tools/homepage/web/attribution.ts` becomes a **re-export**. It is
+a pure hash-to-hue function with no DOM in it, and it is already load-bearing for four
+consumers — reply attribution ([`panel.ts:148`](../../../tools/homepage/web/panel.ts)), the
+roster ([`presence.ts:26`](../../../tools/homepage/web/presence.ts)), `showDeleted`, and now
+chips — with a fifth (the doorbell's future output) arriving in row 4. One colour function, one
+home, and the tools keep their import path.
+
+The move is **output-preserving, and gated as such**: `attribution.test.ts` moves with no edits
+to its assertions (`julian` → `#7a5a2e`, `claude-cowork` → `#4a6a5a`, unknown seats
+deterministic and `Object.prototype`-safe), so a changed hex is a red test rather than a
+silently redecorated page. A characterization run over the seats currently in the record must
+produce byte-identical colours before and after.
+
+**`data-self` reaches the renderer as a parameter, never by reaching up.**
+`blockToHtml(block, opts?: { selfSeat?: AgentId })` — the chip carries `data-self` only when its
+seat equals `opts.selfSeat`, reusing the quiet self-emphasis vocabulary the roster's self square
+established (a hairline register, never a fill). The panel already threads the reading seat
+through the options bag it passes to `buildPanelBody` (`{ agent: AGENT, replyTimes, … }`,
+[`main.ts:330`](../../../tools/homepage/web/main.ts)), so this is an existing channel widened by
+one hop, not a new one. `opts` absent → no `data-self` on any chip, which is the correct
+rendering for a surface that has no reading seat (the CLI, a gate, a future static export).
 
 ## Part F · The wake contract (what row 4 imports)
 
@@ -189,8 +218,12 @@ is not yet a gate).
 
 - Round-trip: build a reply with a mention → read it back → sentinel at the right offset, seat
   in `objects`, `Reply.text` carries `@seat`.
-- **The decisive pin: a mark *after* a mention keeps its characters.** A bold span following a
-  mention, and a bold span covering one. Proven red by dropping the `1 - token.length` shift.
+- **The decisive pin: a mark keeps its characters across a replaced token — all three arms of
+  the same arithmetic.** (i) a bold span *after* a mention shifts by `1 - token.length`; (ii) a
+  bold span *covering* one shrinks by the same amount; (iii) a bold span that **starts inside**
+  the token clamps to the sentinel — the arm most likely to be wrong silently, because a
+  half-covered mention still renders as a plausible-looking chip and only the marks around it
+  give the error away. Proven red by dropping the shift, and separately by removing the clamp.
 - A mention alone in a paragraph; two mentions in one paragraph; a mention in a continuation
   paragraph of a multi-paragraph reply.
 - User-typed `U+FFFC` is stripped and mints nothing.
@@ -202,8 +235,18 @@ is not yet a gate).
 
 **`reply-render`**
 
-- Chip HTML shape and `data-seat`; the seat escaped; `data-self` only for the reading seat.
+- Chip HTML shape and `data-seat`; the seat escaped; `data-self` only when `opts.selfSeat`
+  matches, and **no** `data-self` on any chip when `opts` is absent.
 - Mark × mention nesting: `<strong>` wrapping a chip, not interleaved with it.
+
+**The `agentColor` move (Finding 1)**
+
+- `attribution.test.ts`'s assertions move unchanged and stay green — the known palette hexes and
+  the deterministic, `Object.prototype`-safe unknown-seat hash.
+- Characterization over the seats present in the record: colours byte-identical before and
+  after the move. The tools-side re-export keeps every existing import path working
+  ([`panel.ts:4`](../../../tools/homepage/web/panel.ts),
+  [`presence.ts:1`](../../../tools/homepage/web/presence.ts)) — no callsite churn in this slice.
 
 **`tools/homepage/web`**
 
