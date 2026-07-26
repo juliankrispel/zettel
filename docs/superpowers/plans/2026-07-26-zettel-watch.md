@@ -1354,30 +1354,68 @@ curl -sN "http://127.0.0.1:4400/events?as=cc/watch-e2e" > /dev/null &
 Expected: `awaiting cc/watch-e2e (holder owns the poll)` and **no** spawn/dry-run pointer.
 This is gate 10 and gate 13 observed rather than asserted.
 
-- [ ] **Step 5: One real spawn**
+- [ ] **Step 5: Release the seat, and confirm the roster is actually clear**
+
+**Do not skip this.** Step 4's `curl` holds the connection open until it is killed. Leave it
+running and step 6's "one real spawn" will correctly take the *await* branch again and never
+spawn — the executor then spends half an hour debugging a watcher that is behaving exactly as
+designed.
+
+```bash
+kill %2                      # the curl from step 4 (%1 is the butler from step 1)
+curl -s http://127.0.0.1:4400/roster
+```
+
+Expected: `[]`, or at least no `cc/watch-e2e` entry. Poll it a couple of times if the socket
+close has not landed yet. This also demonstrates, in passing, the thing Task 1's unit test
+asserts — the butler drops a seat when its connection closes.
+
+- [ ] **Step 6: Confirm the spawn allowlist argument form BEFORE using it**
+
+This is the plan's one named deviation (see Self-Review), and it is checked *here*, deliberately,
+rather than discovered during step 7. A wrong `--allowedTools` form fails one of two ways:
+
+- **blocked** — the session starts and cannot call `zettel`. Annoying, obvious, harmless.
+- **failed open** — the flag is ignored or misparsed and the session runs with wider powers than
+  the spec's Security note permits. Silent, and *not* discoverable by watching the spawn succeed.
+
+Only the first is visible, so the second has to be checked directly:
+
+```bash
+claude --help | grep -i "allowed-tools\|allowedTools\|permission-mode"
+```
+
+Confirm the exact flag spelling and the tool-pattern syntax the installed CLI accepts, then make
+`defaultSpawn` in `tools/zettel-cli/src/watch/index.ts` match it. Verify the narrowing actually
+bites by spawning once with a prompt that asks for something outside the allowlist — e.g.
+`claude -p "run: ls /" --allowedTools "<the confirmed form>"` — and confirming it is refused
+rather than executed. If the allowlist cannot be made to bite, **stop and report**: shipping the
+spawn without it is a Security-note violation, not a rough edge.
+
+- [ ] **Step 7: One real spawn**
 
 Drop `--dry-run` and repeat step 3 once. Expected: a `claude -p` session starts, reads
 `CLAUDE.md`, finds the thread and writes a reply under `cc/watch-e2e`. Confirm with
 `zettel read "$SP/record-copy" --comments`. Then confirm the watcher does **not** react to that
 reply (self-skip, gate 2, in the wild).
 
-- [ ] **Step 6: Record the measurements in the ledger**
+- [ ] **Step 8: Record the measurements in the ledger**
 
 Fill the two pending rows of the spec's latency table with real numbers: the crude-poll "after"
 (the first real mention answered via the top-of-turn poll — measured from claimed txn timestamps,
 the same instrument as the 668 s "before") and the `watch` "after" from step 5.
 
-- [ ] **Step 7: Tear down and verify the live record was untouched**
+- [ ] **Step 9: Tear down and verify the live record was untouched**
 
 ```bash
-kill %1 %2 2>/dev/null
+kill %1 2>/dev/null   # the butler; the step-5 curl is already gone
 ls /Users/juliankrispel/projects/zettel/site/homepage.zettel/txns | wc -l
 find /Users/juliankrispel/projects/zettel/site/homepage.zettel/txns -name "*watch-e2e*"
 ```
 
 Expected: the count is unchanged from before the task and the `find` returns nothing.
 
-- [ ] **Step 8: Commit**
+- [ ] **Step 10: Commit**
 
 ```bash
 git add docs/superpowers/specs/2026-07-26-zettel-watch-design.md docs/task-board.md
@@ -1396,4 +1434,4 @@ The 668s 'before' now has its 'after' beside it, on the bar's own instrument."
 
 **Type consistency.** `Wake` is defined once (Task 2) and consumed by Tasks 4, 5, 6 with the same shape. `Feed`/`startFeed`/`listTxnFiles` (Task 3) match their use in Task 6. `Route`'s `kind` values `"await" | "spawn"` are used identically in Tasks 5 and 6. `fetchRoster` and the injected `rosterOf` share the signature `(butler: string | null) => Promise<ReadonlySet<string>>`.
 
-**Known deviation to flag at execution time:** Task 6's `defaultSpawn` allowlist string is the one thing here that cannot be unit-tested — it is a `claude` CLI argument, and its exact form should be confirmed against the installed version before the first real spawn in Task 7 step 5.
+**Known deviation, with a step of its own:** Task 6's `defaultSpawn` allowlist string is the one thing here that cannot be unit-tested — it is a `claude` CLI argument. Task 7 step 6 confirms its form against the installed CLI *and* proves the narrowing bites, before the first real spawn in step 7. The failure that matters is the silent one: a misparsed flag fails OPEN, which watching a successful spawn will never reveal.
