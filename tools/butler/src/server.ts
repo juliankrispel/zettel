@@ -217,6 +217,16 @@ export const createButler = (docDir: string): Server => {
     if (req.method === "OPTIONS") { res.writeHead(204, CORS); return void res.end(); } // CORS preflight
     if (req.method === "GET" && path === "/doc") return handleGetDoc(res, docDir, txnsDir);
     if (req.method === "GET" && path === "/txns") return handleGetTxns(res, txnsDir, url.searchParams.get("since"));
+    // A ONE-SHOT read of the same in-memory roster the `presence` frames carry. `zettel watch`
+    // routes its dispatch on this (spec Part B: roster-present → the holder answers,
+    // roster-absent → spawn) and must stay connectionless: holding /events open purely to learn
+    // who is connected would reintroduce the reconnect concern the directory-watch transport
+    // exists to delete. Reads butler state only — never a record byte (§ 5, presence is
+    // ephemeral), which roster.test.ts asserts rather than assumes.
+    if (req.method === "GET" && path === "/roster") {
+      res.writeHead(200, { ...CORS, "content-type": "application/json" });
+      return void res.end(rosterJson());
+    }
     if (req.method === "GET" && path === "/events")
       return handleEvents(req, res, txnsDir, url.searchParams.get("as"), clients, seats, since, broadcastPresence);
     if (req.method === "POST" && path === "/txn")
