@@ -46,6 +46,49 @@ Every write goes through the Store/CLI path, which validates at write time — t
 forger's-error class (hand-crafted JSON missing `livenessId`) dies structurally, not by
 discipline. Response latency = SSE (ms) + model (seconds) + POST (ms). Seconds, honestly.
 
+> **AMENDED 2026-07-26 (Julian's call: "shed unnecessary complexity where we can") — the
+> daemon collapses into a `zettel watch` verb. There is no `tools/agent-client`.**
+>
+> The five steps above describe a *client*. Held against what already exists, only one of them
+> is a capability we lack. `tools/zettel-cli` is 245 lines that already read the doc, build
+> valid txns, derive their counter from the range tokens, and append —
+> `read`/`comment`/`reply`/`resolve`/`react`/`retract`. What a one-shot process structurally
+> cannot do is **notice**: it has exited by the time the mention lands. The gap is a doorbell,
+> not a client.
+>
+> **The shape instead:** `zettel watch <dir> --as <name>` — a verb in the same binary — watches
+> the butler's SSE (or `txns/` directly), decides cheaply whether a new txn mentions its name,
+> and **spawns** `claude -p` in the repo. That session reads CLAUDE.md, is briefed exactly as
+> any operator session is (§ 7 bar item 6, now paying for itself), and answers by calling
+> `zettel reply`. One binary, three processes, each dumb.
+>
+> **Why this is more correct and not merely cheaper.** The expensive part of the daemon was
+> never its longevity — it was its *state*. A warm in-memory doc is what forces `applyExternal`,
+> anchor survival across remote edits, self-echo filtering, and reconnect-and-resync. A watcher
+> that holds no document, re-reading from disk per event like every other verb, gets convergence
+> for free and cannot drift. It also makes bar item 2 true by construction: the *or* in "through
+> Store or CLI" is where three implementations of "what a valid write is" would have drifted
+> apart (the browser goes Store → HTTP because a browser cannot append files; the CLI goes
+> straight to `fs`; the daemon would have been a third). The third never gets built.
+>
+> The performance the daemon architecture buys is performance this bar does not ask for: process
+> start plus reparsing the record is a few hundred milliseconds against a p50 budget of 15 s, all
+> of which is model think-time.
+>
+> **What is irreducible** — the four concerns that belong to anything long-running, none of which
+> needs the Store: reconnect when the butler restarts; debounce a burst of files into one wake;
+> serialize spawns so two mentions cannot race the counter (the CLI writes with `writeFileSync`,
+> so a collision is silent where the butler would have returned `409`); and skip txns written
+> under its own agent id, or it answers itself in a loop.
+>
+> **Ladder consequence:** `watch` must parse enough to decide *whether* to wake a model, or it
+> pays for a session per file — so the daemon-side half of § 4's mention routing is this verb's
+> own body. Rungs 4 and 6 largely merge. See the board.
+>
+> **Known limit, deferred not solved:** the CLI is filesystem-only, so this seat cannot serve a
+> record it can't see on disk. That is the public rung, already behind the bar; it argues for the
+> CLI eventually growing an HTTP mode, not for a second client now.
+
 ## 4 · Attention routing: mentions, not surveillance
 
 Agents should not answer every keystroke; they should be summoned by writing.
@@ -107,9 +150,11 @@ All seven green before any public rung:
 1. Allocator fix (urgent, small — blocks everything id-keyed).
 2. Loader quarantine.
 3. Headless Store lands (in flight, option C with pins).
-4. `tools/agent-client` v0: SSE in, Store, model call, reply out. First seconds-grade seat.
+4. ~~`tools/agent-client` v0~~ → **`zettel watch` v0** (§ 3 amendment): notice, filter, spawn a
+   briefed session. First seconds-grade seat, no second client.
 5. Comments-v2 (panel, rich text, reactions, links).
-6. Mention routing (daemon-side filter + client mention insertion).
+6. Mention routing — **the daemon-side half is `watch`'s own body (merged into 4)**; what
+   remains here is client-side mention *insertion*.
 7. Run the bar; iterate until seven greens.
 
 **Deferred behind the bar**: OAuth-bound identities, suggestion overlay for untrusted
