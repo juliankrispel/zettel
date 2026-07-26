@@ -64,7 +64,14 @@ export const buildReply = (doc: Doc, agent: AgentId, alloc: Allocator, handle: s
 // A rich reply built from PRE-PARSED paragraphs (markdown parsing stays a tools concern — the
 // package is DOM-free AND tools-free). Each InlinePara is { text, spans } exactly as the
 // markdown parser emits, so the callsite parses and this builds the record ops. One transaction.
-export interface InlinePara { readonly text: string; readonly spans: readonly ReplyMarkSpan[] }
+// A mention contributes exactly ONE `U+FFFC` character to `text` and one entry to `objects`,
+// whose `offset` indexes that character. One object = one position = one char, which is why
+// `spans` (offset-based) need no special handling anywhere downstream. See mentions.ts.
+export interface InlinePara {
+  readonly text: string;
+  readonly spans: readonly ReplyMarkSpan[];
+  readonly objects?: readonly { readonly offset: number; readonly seat: string }[];
+}
 
 export const buildReplyRich = (doc: Doc, agent: AgentId, alloc: Allocator, handle: string, paras: readonly InlinePara[]): Transaction => {
   const threadId = parsePositionId(handle);
