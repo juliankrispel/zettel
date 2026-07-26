@@ -45,9 +45,23 @@ governs attribution for every verb". It gains a step and a refusal:
 --agent <id>  →  ZETTEL_AGENT  →  derived  →  refuse (write verbs only)
 ```
 
-**Derivation**: the git toplevel's basename, with a trailing `-[0-9a-f]{6,}` segment stripped
-(precise, so a worktree legitimately ending in a short word is not truncated), prefixed
-`cc/`. This worktree (`confident-pasteur-d734d6`) yields `cc/confident-pasteur` — which is
+**Derivation**: the git toplevel's basename, prefixed `cc/`, **verbatim — nothing is
+stripped**. This worktree (`confident-pasteur-d734d6`) yields `cc/confident-pasteur-d734d6`.
+
+> **AMENDED at merge (2026-07-26), and this supersedes the paragraph below.** This section
+> originally specified stripping a trailing `-[0-9a-f]{6,}` hex discriminator, to yield the
+> shorter `cc/confident-pasteur` that the board's claim column already used. That pattern was
+> wrong twice in one afternoon — first eating `team-decade` → `cc/team` (any word spelled from
+> `a`–`f`), then, after being narrowed to require a digit, still eating `team-facade2` and
+> `release-202401`. Each fix was another guess about what a human meant by a directory name,
+> and the output is the permanent `meta.agent` on every transaction the session writes, which
+> an append-only record cannot repair — only annotate. Julian's call at the final review:
+> **strip nothing.** Six characters of hex in a name and a hover title is the whole cost. An
+> explicit `--agent` or `ZETTEL_AGENT` still gives the short form, and that is strictly
+> better, because an explicit name is a decision a person made and a stripped name is a
+> decision a regex made. Do not re-add stripping; `args.ts` carries this reasoning in code.
+
+The original derivation, for the record — this worktree would have yielded `cc/confident-pasteur`, which is
 already the name in board row 8, because the convention is live, it is simply enforced by
 prose in CLAUDE.md today. Deriving it makes the prose structural.
 
@@ -165,8 +179,9 @@ Arrivals and departures use the house fade (~160 ms, `c16a6f0`), reduced-motion 
 
 ## Gates
 
-1. `readAgent` derivation table: worktree path → `cc/<name>`; hex suffix stripped; `--agent`
-   and `ZETTEL_AGENT` still win in that order.
+1. `readAgent` derivation table: worktree path → `cc/<basename>` **verbatim, nothing stripped**
+   (see the amendment above); `--agent` and `ZETTEL_AGENT` still win in that order; and a
+   blank or whitespace-only value at any step is treated as absent, never as an identity.
 2. A write verb with no derivable identity exits non-zero and writes nothing. Proven by
    running it in a directory that yields no session name.
 3. Two concurrent sessions in different worktrees write under distinct seats, and both files
