@@ -1,7 +1,7 @@
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
-import { attachMentionMenu, type MentionMenu } from "./mention-menu.ts";
+import { attachMentionMenu, menuPlacement, type MentionMenu } from "./mention-menu.ts";
 
 before(() => {
   const dom = new JSDOM("<!doctype html><body></body>");
@@ -82,4 +82,24 @@ test("clicking an item picks it too", () => {
   const { field, host } = typed("hey @adv");
   (host.querySelector(".mention-menu button") as HTMLElement).click();
   assert.equal(field.value, "hey @advisor/claude ");
+});
+
+// --- placement (the browser-only defect, pinned at its decision point) -----------------------
+//
+// Found in a real browser against a copy of the record: with 7 mentionable seats the menu was
+// 187px tall, opened upward from a composer near the top of the viewport, and landed at y = -40 —
+// entirely off-screen. jsdom reports every rect as zero, so it could never have caught this; what
+// IS testable is the decision, which is why `menuPlacement` exists as a pure function.
+test("menuPlacement opens upward when there is room above the composer", () => {
+  assert.equal(menuPlacement(400, 187), "above");
+});
+
+test("menuPlacement flips below when the menu would clip off the top", () => {
+  assert.equal(menuPlacement(147, 187), "below", "the exact geometry seen in the browser");
+  assert.equal(menuPlacement(0, 20), "below");
+});
+
+test("menuPlacement treats an exact fit as room, and respects the margin", () => {
+  assert.equal(menuPlacement(191, 187), "above");   // 191 - 187 = 4 = margin
+  assert.equal(menuPlacement(190, 187), "below");   // one pixel short
 });

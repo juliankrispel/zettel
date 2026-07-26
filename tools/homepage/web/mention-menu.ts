@@ -26,6 +26,15 @@ const activeQuery = (field: HTMLTextAreaElement): { at: number; query: string } 
   return { at, query };
 };
 
+// Which way the menu opens. ABOVE by default — it must not cover the words you are typing — but
+// a composer sitting near the top of the viewport leaves no room above it, and the menu then
+// paints off-screen entirely. That is not hypothetical: verified in a real browser, a 7-seat
+// roster made a 187px menu whose top landed at y = -40. jsdom cannot see this (every rect is
+// zero), so the DECISION is extracted here where it can be pinned, and the browser check
+// confirms only the wiring.
+export const menuPlacement = (fieldTop: number, menuHeight: number, margin = 4): "above" | "below" =>
+  fieldTop - menuHeight < margin ? "below" : "above";
+
 export const attachMentionMenu = (
   field: HTMLTextAreaElement,
   host: HTMLElement,
@@ -66,6 +75,10 @@ export const attachMentionMenu = (
       b.onclick = () => pick(seat);
       el!.appendChild(b);
     });
+    // Placement is measured AFTER the items exist, because the height depends on how many seats
+    // matched. `.below` is the flip; the default (CSS) opens upward.
+    const place = menuPlacement(field.getBoundingClientRect().top, el.getBoundingClientRect().height);
+    el.classList.toggle("below", place === "below");
   };
 
   const refresh = (): void => {
