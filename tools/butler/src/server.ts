@@ -180,16 +180,29 @@ export const createButler = (docDir: string): Server => {
     return JSON.stringify(out);
   };
 
+  // A presence seat is an unauthenticated self-claim — the butler stores whatever `?as=` says,
+  // verbatim, with no proof behind it. That's fine for a private two-agent repo, but a later
+  // networked rung must not inherit the assumption that a square in the roster is identity
+  // evidence just because this code happened to trust it.
+  //
   // `only` sends a snapshot to one connection without touching the change gate; otherwise the
-  // frame goes to everyone, and only when the roster's content actually changed.
+  // frame goes to everyone, and only when the roster's content actually changed. Both writes hit
+  // the same kind of socket (a dead one whose `close` event hasn't fired yet throws on write),
+  // so both are guarded the same way — that is ordinary here, not a bug to log, and must never
+  // stop the frame reaching anyone else.
   const broadcastPresence = (only?: ServerResponse): void => {
     const json = rosterJson();
-    if (only !== undefined) return void only.write(`event: presence\ndata: ${json}\n\n`);
+    if (only !== undefined) {
+      try {
+        only.write(`event: presence\ndata: ${json}\n\n`);
+      } catch {
+        /* socket already gone; req.on("close") will clean up the roster shortly */
+      }
+      return;
+    }
     if (json === lastRoster) return;
     lastRoster = json;
     for (const c of clients) {
-      // A dead socket whose `close` event hasn't fired yet throws on write; that is ordinary
-      // here (not a bug to log), and one dead client must never stop the frame reaching the rest.
       try {
         c.write(`event: presence\ndata: ${json}\n\n`);
       } catch {
