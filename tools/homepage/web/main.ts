@@ -12,6 +12,7 @@ import { buildSlip, type SlipHandlers } from "./rail.ts";
 import { buildPanelBody, type PanelHandlers } from "./panel.ts";
 import { spanOf, contentStartOf, mountSelectionAffordance } from "./selection-affordance.ts";
 import { createSelectionActions } from "./selection-actions.ts";
+import { mountGlossSlips } from "./gloss-slips.ts";
 import { guard } from "./guard.ts";
 
 // The newsprint surface: the homepage's own projection (render.ts, imported not forked) IS the
@@ -358,6 +359,17 @@ const affordance = mountSelectionAffordance($("page"), (node) => spanOf(node) !=
   onGloss: (r) => { if (client) selectionActions.onGloss(r); },
 });
 document.body.appendChild(affordance.el);
+
+// ---- glosses inside mounted region editors ---------------------------------
+// chrome.html's own slip engine binds listeners PER ELEMENT when `runHomepageScript()` runs,
+// and reads its words out of `data-g`. Read-only newsprint keeps both (mountAll skips
+// non-editable regions before it clears anything), but an editable region is emptied and
+// re-rendered from the model: its bound spans are gone and the decoration spans replacing them
+// carry a className and nothing else. So editor-mounted glosses get one DELEGATED engine,
+// mounted once on the stable `#page` element (never re-mounted per render, unlike the region
+// editors it reads through), resolving the words from the model at hover time. `regions` is
+// reassigned by every renderPage, so the closure — not a captured value — must do the lookup.
+mountGlossSlips($("page"), (span) => regions?.glossTextForSpan(span));
 
 // ---- panel drawer: close + drag-resize (UI state only, ported from seam-demo.ts:557-574) --
 // Wired once here, not inside renderPanel(), since the drawer's DOM nodes are static markup

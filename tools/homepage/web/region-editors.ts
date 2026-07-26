@@ -5,6 +5,7 @@ import {
 } from "@zettel/model";
 import { extractRegion } from "./region-doc.ts";
 import { markDecorations } from "./mark-decorations.ts";
+import { glossTextAt, glossBodies, textIndexOf } from "./gloss-slips.ts";
 
 type Entry = {
   readonly editor: Editor;
@@ -142,6 +143,22 @@ export class RegionEditors {
   focusedEditor(): Editor | null {
     for (const entry of this.entries.values()) if (entry.el.contains(document.activeElement)) return entry.editor;
     return null;
+  }
+
+  // The slip words behind a `.gloss` decoration span rendered INSIDE one of these editors —
+  // the model-side half of gloss-slips.ts's delegated engine (see its doc comment for why the
+  // words cannot ride on the decoration itself). Resolved at event time, so an edit to the
+  // gloss's body shows through on the next hover with no rebinding and no remount.
+  //
+  // A region sub-doc is [marker, ...text], so the span's plain-text index `t` within the region
+  // element is model offset `t + 1` -- the same mapping `writeRegionSelection` uses inverted.
+  glossTextForSpan(span: HTMLElement): string | undefined {
+    for (const entry of this.entries.values()) {
+      if (!entry.el.contains(span)) continue;
+      const t = textIndexOf(entry.el, span);
+      return t === null ? undefined : glossTextAt(entry.editor.doc, t + 1, glossBodies(this.getFullDoc()));
+    }
+    return undefined;
   }
 
   // Caret survival across a FULL re-render (Finding 2). renderPage does `destroyAll(); new
