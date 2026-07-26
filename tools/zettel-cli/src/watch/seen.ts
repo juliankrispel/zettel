@@ -73,8 +73,11 @@ export const startFeed = (
     }
   }
 
+  // Deliberately NOT unref'd: the feed IS the reason `zettel watch` stays alive. Where
+  // recursive fs.watch is unavailable the sweep is the only source at all, so an unref'd
+  // interval would let the verb exit immediately having watched nothing. `stop()` clears it,
+  // which is how tests still terminate.
   const timer = setInterval(sweep, opts?.sweepMs ?? 2000);
-  timer.unref?.(); // the sweep must never be the reason a process stays alive
 
   return {
     stop: (): void => {
