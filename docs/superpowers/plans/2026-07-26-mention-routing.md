@@ -769,6 +769,13 @@ test("mentionedSeats quarantines garbage instead of throwing", () => {
     expect(mentionedSeats(junk)).toEqual([]);
 });
 
+// THE SHAPE HERE IS DELIBERATE — do not "fix" it toward the wire format. The doorbell reads txn
+// FILES but parses them through txn-io (`txnOf(txnFromJson(json))`) BEFORE calling this, so what
+// mentionedSeats actually receives is an in-memory Transaction whose island slots are real Docs —
+// hence `slots.body.store.runs()` as a FUNCTION. A future session that sees plain `runs` arrays
+// in the JSON on disk and rewrites the walker toward that shape would break the real path.
+// The other half of this contract is Task 8's "mentionedSeats survives serialize → parse of the
+// txn file", which drives the actual wire round trip; read the two together.
 test("mentionedSeats finds a mention nested in an island slot's content", () => {
   const nested = { ops: [{ op: "splice", insert: { content: [
     { kind: "island", islandType: "comment-thread", slots: { body: { store: { runs: () => [
@@ -1652,10 +1659,14 @@ Expected: the reply prints as `@julian does this ring?`, and the newest txn file
 
 Start the butler on the copy and the surface, then drive it:
 
+The butler's argv is POSITIONAL (`<docDir> [port]`, `tools/butler/src/index.ts:8`) and the
+surface reads `PORT` from the environment (default 5174, `web/serve.mjs:10`) — neither takes
+flags:
+
 ```bash
 cd /Users/juliankrispel/projects/zettel/.claude/worktrees/confident-pasteur-d734d6
-node tools/butler/src/index.ts --dir /tmp/mention-record --port 4399 &
-npm --prefix tools/homepage run build:web && npm --prefix tools/homepage run web -- --port 5175 &
+node tools/butler/src/index.ts /tmp/mention-record 4399 &
+npm --prefix tools/homepage run build:web && PORT=5175 npm --prefix tools/homepage run web &
 ```
 
 Open `http://127.0.0.1:5175/?butler=http://127.0.0.1:4399&agent=cc/mention-test` and confirm, with a screenshot for the write-up:
