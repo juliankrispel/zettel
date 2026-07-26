@@ -5,7 +5,7 @@ import { renderHomepage } from "../src/render.ts";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
 import { txnFromJson, txnOf, rangeStart } from "../../collab-proto/src/txn-io.ts";
-import { layoutRail, readMarginalia, readGlosses, timesFromEnvelopes, type Card, type Annotation } from "@zettel/marginalia";
+import { layoutRail, readMarginalia, readGlosses, timesFromEnvelopes, seatsInDoc, type Card, type Annotation } from "@zettel/marginalia";
 import { RegionEditors } from "./region-editors.ts";
 import { buildRetractGloss, buildEditGlossBody } from "./gloss-command.ts";
 import { buildSlip, type SlipHandlers } from "./rail.ts";
@@ -51,6 +51,15 @@ let panelWidth = 380;                   // px (UI state)
 // unrelated later render (a reply, a remote txn, showDeleted) never re-forces edit mode.
 let focusGlossHandle: string | null = null;
 const seenReplies = new Set<string>(); // UI state: which replies have already faded in (never record)
+// The butler's roster, last frame only — ephemeral presence, never a record byte (§5). Kept
+// beside the render so the composer's @ menu can offer seats that are HERE as well as seats that
+// have WRITTEN.
+let rosterSeats: readonly string[] = [];
+
+// Roster ∪ record authors: you can summon whoever is here or has been here. A seat that is
+// neither stays plain text at submit — the boundary the spec states out loud (Part D).
+const mentionableSeats = (): readonly string[] =>
+  [...new Set([...rosterSeats, ...(client ? seatsInDoc(client.doc) : [])])].sort();
 let bannerTimer: ReturnType<typeof setTimeout> | undefined; // clears the guard banner; cleared per-call
 
 // ---- transport (same butler as every agent) --------------------------------
@@ -115,7 +124,9 @@ const connect = (): void => {
   // failure class `surface` already guards on every record-mutating handler in this file.
   es.addEventListener("presence", (e) => {
     try {
-      renderRoster($("seats"), JSON.parse((e as MessageEvent).data) as Seat[], AGENT);
+      const seats = JSON.parse((e as MessageEvent).data) as Seat[];
+      rosterSeats = seats.map((s) => s.agent);
+      renderRoster($("seats"), seats, AGENT);
     } catch (err) {
       surface(err);
     }
@@ -285,7 +296,7 @@ const renderRail = (): void => {
 // it always reflects the doc as of the latest `renderPage` — never a stale snapshot from the
 // click that opened it.
 const buildPanelHandlers = (a: Annotation, handle: string): PanelHandlers => ({
-  onReply: (text) => guard(async () => { await post(client!.reply(handle, text, Date.now())); renderPage(false); }, surface),
+  onReply: (text) => guard(async () => { await post(client!.reply(handle, text, Date.now(), mentionableSeats())); renderPage(false); }, surface),
   onResolve: () => guard(async () => {
     await post(client!.resolve(handle, Date.now()));
     if (panelHandle === handle) panelHandle = null; // the resolved annotation no longer has a panel to show
@@ -327,7 +338,7 @@ const renderPanel = (): void => {
   // this render) must not leak into a later, unrelated render.
   const startEditingBody = focusGlossHandle === handle;
   focusGlossHandle = null;
-  body.appendChild(buildPanelBody(a, { agent: AGENT, replyTimes, startEditingBody }, buildPanelHandlers(a, handle), seenReplies));
+  body.appendChild(buildPanelBody(a, { agent: AGENT, replyTimes, startEditingBody, seats: mentionableSeats }, buildPanelHandlers(a, handle), seenReplies));
   if (startEditingBody) body.querySelector<HTMLTextAreaElement>("textarea.panel-body-edit")?.focus();
 };
 
