@@ -136,6 +136,25 @@ visible when sought, ignorable when reading.
 - The rail card's inline reply input predates the panel ("compact opener") — decide its
   fate deliberately: either it stays as the quick-reply and gets the §4 treatment, or it
   goes and the card is purely an opener. Don't ship both ambiguously.
+- **"The rail sits off the left edge (`#rail { left: -300px }`)" — filed 2026-07-26 in passing,
+  dismissed the same day. Not a defect; a measurement artifact.** Walked against the real dev
+  stack (butler on :4321 serving `site/homepage.zettel` —
+  `txns=132 · positions=12716 · digest=sha256:4de1a9b56c4428be` — with `npm run web` on :5174),
+  cold load at 375 / 1280 / 1600 / 2400 CSS px: `#page .measure` is present (two of them) and
+  `renderRail`'s clamp lands the rail on-screen at every width — `left` = 75 / 980 / 1300 / 1843,
+  the last flush inside the measure's own right edge once the measure caps at 62rem. Door walked
+  from a cold start with a **real mouse click**, not a dispatched event: slip visible in the
+  margin → click → panel opens with reply box, reaction trays, resolve/retract.
+  −300px is exactly what the clamp returns when `innerWidth === 0` (`pageRect.right - railW`
+  = `0 - 300`), and a browser-automation pane that has not been sized yet reports a 0×0
+  viewport — that is where the original number came from. It survived "every viewport width I
+  tried" because `renderRail` (`tools/homepage/web/main.ts:226`) writes `left` once and is re-run
+  only by `paintComments` or the `resize` listener (`main.ts:402`), and a CDP viewport override
+  fires no `resize` — so the stale inline value rode through each resize unchanged. The first
+  guess (a scratch webroot missing `.measure`) was wrong too: `.measure` comes from `chrome.html`,
+  which every copy of the webroot carries. **To measure the rail headlessly: size the viewport
+  before loading, and after any programmatic resize `dispatchEvent(new Event('resize'))` before
+  reading `left`.**
 
 ## Acceptance (the session's own test, re-run)
 
