@@ -57,20 +57,27 @@ selection. Gloss slip (hover-pinned) → edit affordance for the author's regist
 > door, the only evidence that counts is *someone opening it* — walk the user's path, from a cold
 > start, with no knowledge of the internals. See `docs/war-stories.md` if this recurs.
 
-> **Findings 2, 3 and 4 LANDED 2026-07-26 (one slice — they are all the panel's presentation, and
-> doing them separately would have meant three passes over the same CSS).** Verified against a
-> **copy** of the record with computed styles read from the real cascade, not just structure:
-> attribution is `.panel-author` in small caps at #1a1712 with `.panel-time` quiet beside it
-> (the `·` separator is gone — once the parts are distinct, punctuation joining them is noise);
-> turns after the opening utterance inset 12.8px behind a hairline; RESOLVE/RETRACT are
-> `.text-action` small caps in the panel's header region, first in DOM order, with the composer
-> last and no lifecycle action adjacent to it; the composer is a hairline-underlined field on the
-> paper with a typeset `↵` send glyph. Two traps worth recording: `#panelBody button:not(.chip)`
-> **outranks** `.text-action`, so without a `:not(.text-action)` exclusion the lifecycle actions
-> silently rendered italic and the two registers collapsed back into one; and `:last-of-type` never
-> matched the last reply, because the composer is a `div` sibling too — the "one hairline between
-> turns" rule is now a `border-top` on subsequent turns, which has no last-one case to get wrong.
-> Findings **5** (arrivals don't arrive) and **6** (the header is debug chrome) are still open.
+> **Findings 2–6 all LANDED 2026-07-26 — by TWO SESSIONS WORKING IN PARALLEL, which is its own
+> finding.** A parallel homepage track landed **2** (Attribution A, `f766e4a`), **5** (house fade,
+> `c16a6f0`) and **6** (masthead) as "Conversation Pane Plan A" (`8bb8f66`); this session landed
+> **3** and **4** (`ffd69d3`) and *also* built **2**, not knowing it was already done. The
+> reconciliation merge (`53d2e5f`) keeps the parallel track's Finding 2 and discards this session's,
+> on the merits: theirs carries the author's name in the **agent's own colour** (colour is the agent,
+> everywhere on this surface) and arrives with the house fade. **The board's claim column exists to
+> prevent exactly this and didn't, because neither session claimed a per-finding row** — Findings 2–5
+> sat inside one task cell as "separate slices". Claim the finding, not the task.
+>
+> What landed for 3 and 4, verified against a **copy** of the record with computed styles read from
+> the real cascade rather than structure alone: RESOLVE/RETRACT are `.text-action` small caps in the
+> panel's header region, first in DOM order, with the composer last and no lifecycle action adjacent
+> to it; the composer is a hairline-underlined field on the paper with a typeset `↵` send glyph
+> (itself a door — Enter-to-send is invisible to a pointer user). Three traps worth recording:
+> `#panelBody button:not(.chip)` **outranks** `.text-action`, so without a `:not(.text-action)`
+> exclusion the lifecycle actions rendered italic and the two registers collapsed back into one;
+> `:last-of-type` never matched the last reply, because the composer is a `div` sibling too, so the
+> "one hairline between turns" rule is now a `border-top` on subsequent turns, which has no last-one
+> case to get wrong; and **both were invisible in the source — only the computed cascade showed
+> them**, which is the CSS analogue of Finding 1's existence-vs-operability lesson.
 
 ### 2 · Thread structure has no typography
 
