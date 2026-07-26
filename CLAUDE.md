@@ -11,8 +11,11 @@ it), the medium is the Zettel record at `site/homepage.zettel/` — `base.json`
 plus an append-only transaction directory `txns/`. The protocol is
 `docs/sneakernet-collab.md`. Rules, non-negotiable:
 
-- **One agent id per session**, prefix `cc/` (e.g. `cc/gloss-review`). Fresh
-  counter space starting at 0. Never write under another agent's id.
+- **One agent id per session**, prefix `cc/` (e.g. `cc/gloss-review`). The counter
+  space is fresh **per agent id, not per wall-clock session** — a new id starts at
+  0, and a session that reuses an existing id *continues* that id's counters
+  (restarting at 0 would collide; the next counter derives from the txn range
+  tokens, never a doc walk). Never write under another agent's id.
 - **Append-only, for humans and agents alike.** One file per transaction:
   `txns/<agent>.<counter-range>.json`. Never edit or delete ANY existing file
   in the record — including your own. Mistakes are corrected by appending.
