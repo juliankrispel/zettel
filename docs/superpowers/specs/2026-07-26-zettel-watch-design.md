@@ -219,11 +219,17 @@ test ever launches a process.
 The bar's own instrument (§ 7, item 1) is the acceptance gate, measured from **claimed** txn
 timestamps — mention txn → reply txn, the same pair used in Why-now:
 
-| measurement | mention → reply | against 15 s p50 |
+| measurement | mention → … | against 15 s p50 |
 |---|---|---|
-| **before** (2026-07-26, hand-noticed) | **668 s** (11 m 08 s) | ~45× over |
-| after (crude poll, Part C) | to be recorded | — |
-| after (`watch` running) | to be recorded | must be < 15 s p50 |
+| **before** (2026-07-26, hand-noticed) | **668 s** to reply (11 m 08 s) | ~45× over |
+| after (crude poll, Part C) | to be recorded — needs a real mention answered via the top-of-turn poll | — |
+| **`watch` transport** (2026-07-27, e2e on a copy) | **0.87 s** mention → dispatch decision | transport only |
+| after (`watch` spawning) | **blocked** — `claude -p` could not authenticate in this environment | must be < 15 s p50 |
+
+The 0.87 s row is the doorbell's own latency — reply landing to decision logged — and excludes
+model think-time, which the bar says is nearly all of the 15 s budget. It is the part this slice
+controls, and it is ~770× faster than the hand-noticed baseline. The end-to-end number still owes
+a real spawn.
 
 Recording the "before" is the point: a spec that opens with its own measured failure can be held
 to the improvement, and the number is already in the record rather than in someone's memory.

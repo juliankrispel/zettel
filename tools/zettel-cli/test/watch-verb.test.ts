@@ -62,7 +62,7 @@ test("a mention arriving after start spawns, with a pointer naming the file", as
   const prompts: string[] = [];
   w = runWatch(dir, SELF, {
     spawn: async (p) => { prompts.push(p); },
-    rosterOf: async () => new Set(), // nobody holds the seat
+    rosterOf: async () => ({ reachable: true, seats: new Set<string>() }), // nobody holds the seat
     debounceMs: 10,
     sweepMs: 20,
     log: () => {},
@@ -80,7 +80,7 @@ test("mentions ALREADY in the record when the watcher starts spawn nothing", asy
   const prompts: string[] = [];
   w = runWatch(dir, SELF, {
     spawn: async (p) => { prompts.push(p); },
-    rosterOf: async () => new Set(),
+    rosterOf: async () => ({ reachable: true, seats: new Set<string>() }),
     debounceMs: 10,
     sweepMs: 20,
     log: () => {},
@@ -93,7 +93,7 @@ test("a txn this seat wrote itself never spawns, even mentioning itself", async 
   const prompts: string[] = [];
   w = runWatch(dir, SELF, {
     spawn: async (p) => { prompts.push(p); },
-    rosterOf: async () => new Set(),
+    rosterOf: async () => ({ reachable: true, seats: new Set<string>() }),
     debounceMs: 10,
     sweepMs: 20,
     log: () => {},
@@ -108,7 +108,7 @@ test("when the seat is HELD, nothing spawns and the log does not claim delivery"
   const lines: string[] = [];
   w = runWatch(dir, SELF, {
     spawn: async (p) => { prompts.push(p); },
-    rosterOf: async () => new Set([SELF]), // a live session holds it
+    rosterOf: async () => ({ reachable: true, seats: new Set([SELF]) }), // a live session holds it
     log: (l) => lines.push(l),
     debounceMs: 10,
     sweepMs: 20,
@@ -124,7 +124,7 @@ test("--dry-run decides and logs but never spawns", async () => {
   const lines: string[] = [];
   w = runWatch(dir, SELF, {
     spawn: async (p) => { prompts.push(p); },
-    rosterOf: async () => new Set(),
+    rosterOf: async () => ({ reachable: true, seats: new Set<string>() }),
     log: (l) => lines.push(l),
     dryRun: true,
     debounceMs: 10,
@@ -148,7 +148,7 @@ test("a burst of five mentions loses none of them, and answers none of them twic
   const prompts: string[] = [];
   w = runWatch(dir, SELF, {
     spawn: async (p) => { prompts.push(p); },
-    rosterOf: async () => new Set(),
+    rosterOf: async () => ({ reachable: true, seats: new Set<string>() }),
     debounceMs: 60,
     sweepMs: 100,
     log: () => {},

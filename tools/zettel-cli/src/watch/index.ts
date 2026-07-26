@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { decideWake, type Wake } from "./decide.ts";
 import { listTxnFiles, startFeed, type Feed } from "./seen.ts";
 import { createQueue } from "./queue.ts";
-import { buildPointer, fetchRoster, routeWake } from "./dispatch.ts";
+import { CLI, buildPointer, fetchRoster, routeWake, type RosterRead } from "./dispatch.ts";
 
 export interface WatchOpts {
   readonly butler?: string | null;
@@ -14,7 +14,7 @@ export interface WatchOpts {
   /** Injected so no test ever launches a process. */
   readonly spawn?: (prompt: string) => Promise<void>;
   /** Injected so no test ever needs a butler. */
-  readonly rosterOf?: (butler: string | null) => Promise<ReadonlySet<string>>;
+  readonly rosterOf?: (butler: string | null) => Promise<RosterRead>;
 }
 
 export interface Watcher {
@@ -95,7 +95,9 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
 const defaultSpawn = async (prompt: string): Promise<void> => {
   const { spawn: spawnProcess } = await import("node:child_process");
   await new Promise<void>((resolve) => {
-    const child = spawnProcess("claude", ["-p", prompt, "--allowedTools", "Bash(zettel:*)"], {
+    // Narrow by PREFIX to this CLI's exact invocation. `Bash(node:*)` would be no allowlist at
+    // all — `node -e "…"` runs anything — so the pattern pins the script path too.
+    const child = spawnProcess("claude", ["-p", prompt, "--allowedTools", `Bash(${CLI}:*)`], {
       stdio: "inherit",
     });
     child.on("error", (err) => {
