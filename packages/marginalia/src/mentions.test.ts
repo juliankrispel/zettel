@@ -224,13 +224,13 @@ test("INVERSE transactions never wake — undo yields [], and so does redo/reviv
   // `undefined`, which returns [] for the wrong reason and pins nothing.
   expect(undo.barrier).toBe(false);
   const undoTx = (undo as { barrier: false; tx: typeof forward }).tx;
-  expect(undoTx.ops.some((op) => "deleteIds" in op && (op as { deleteIds: unknown[] }).deleteIds.length > 0)).toBe(true);
+  expect(undoTx.ops.some((op) => "deleteIds" in op && (op as { deleteIds: readonly unknown[] }).deleteIds.length > 0)).toBe(true);
   expect(mentionedSeats(undoTx)).toEqual([]);
 
   const redo = invert(undoTx, applied, createAllocator("julian", 950));
   expect(redo.barrier).toBe(false);
   const redoTx = (redo as { barrier: false; tx: typeof forward }).tx;
-  expect(redoTx.ops.some((op) => "reviveIds" in op && (op as { reviveIds?: unknown[] }).reviveIds!.length > 0)).toBe(true);
+  expect(redoTx.ops.some((op) => "reviveIds" in op && (op as { reviveIds?: readonly unknown[] }).reviveIds!.length > 0)).toBe(true);
   expect(mentionedSeats(redoTx)).toEqual([]);
 });
 
