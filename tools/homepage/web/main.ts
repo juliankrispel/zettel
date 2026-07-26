@@ -15,6 +15,7 @@ import { createSelectionActions } from "./selection-actions.ts";
 import { mountGlossSlips } from "./gloss-slips.ts";
 import { guard } from "./guard.ts";
 import { renderRoster, type Seat } from "./presence.ts";
+import { mentionableFrom, type MentionableSeat } from "./mention-menu.ts";
 
 // The newsprint surface: the homepage's own projection (render.ts, imported not forked) IS the
 // collaboration view. We render it addressable (data-pos handles per block), transplant it into
@@ -56,10 +57,22 @@ const seenReplies = new Set<string>(); // UI state: which replies have already f
 // have WRITTEN.
 let rosterSeats: readonly string[] = [];
 
-// Roster ∪ record authors: you can summon whoever is here or has been here. A seat that is
-// neither stays plain text at submit — the boundary the spec states out loud (Part D).
+// TWO sets, deliberately not one.
+//
+// `mentionableSeats` is the MINTING set — roster ∪ record authors, INCLUDING self — handed to
+// `Client.reply` at submit to decide which `@token`s become mention objects. A seat that is in
+// neither stays plain text: the boundary the spec states out loud (Part D). Self must stay in
+// here, or a hand-typed `@julian` would silently fail to become a mention.
+//
+// `menuSeats` is what the composer's `@` menu OFFERS: the same union minus self, ordered so the
+// seat that is connected right now comes first. Narrowing what you are offered must never narrow
+// what the record will honour, which is why these are separate functions rather than one with a
+// flag.
 const mentionableSeats = (): readonly string[] =>
   [...new Set([...rosterSeats, ...(client ? seatsInDoc(client.doc) : [])])].sort();
+
+const menuSeats = (): readonly MentionableSeat[] =>
+  mentionableFrom(rosterSeats, client ? seatsInDoc(client.doc) : [], AGENT);
 let bannerTimer: ReturnType<typeof setTimeout> | undefined; // clears the guard banner; cleared per-call
 
 // ---- transport (same butler as every agent) --------------------------------
@@ -344,7 +357,7 @@ const renderPanel = (): void => {
   // this render) must not leak into a later, unrelated render.
   const startEditingBody = focusGlossHandle === handle;
   focusGlossHandle = null;
-  body.appendChild(buildPanelBody(a, { agent: AGENT, replyTimes, startEditingBody, seats: mentionableSeats }, buildPanelHandlers(a, handle), seenReplies));
+  body.appendChild(buildPanelBody(a, { agent: AGENT, replyTimes, startEditingBody, seats: menuSeats }, buildPanelHandlers(a, handle), seenReplies));
   if (startEditingBody) body.querySelector<HTMLTextAreaElement>("textarea.panel-body-edit")?.focus();
 };
 
