@@ -6,7 +6,7 @@ import { createStore, type Store, type ExternalEntry } from "@zettel/editor-core
 import { docDigest, type TxnFile } from "./doc-dir.ts";
 import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken, rangeEnd } from "./txn-io.ts";
 import {
-  buildComment, buildReplyRich, buildResolve, buildReact, buildRetractThread, buildRetractReply, readThreads,
+  buildComment, buildReplyRich, buildResolve, buildReact, buildRetractThread, buildRetractReply, readThreads, parseMentions,
   type Thread, type InlinePara,
 } from "@zettel/marginalia";
 import { parseInline } from "../../md-import/src/markdown.ts";
@@ -260,8 +260,12 @@ export class Client {
     return { file, handle: extra };
   }
 
-  reply(handle: string, markdown: string, time?: number): TxnFile {
-    const paras = parseMarkdownToParas(markdown);
+  // `seats` is the mentionable set — the caller's knowledge, never fetched here. The browser
+  // passes the butler's roster unioned with `seatsInDoc`; the CLI passes `seatsInDoc` alone
+  // (it holds no connection and cannot see who is present). An empty set means every `@token`
+  // stays plain text, which is exactly what an older three-argument call should do.
+  reply(handle: string, markdown: string, time?: number, seats: readonly string[] = []): TxnFile {
+    const paras = parseMentions(parseMarkdownToParas(markdown), seats);
     return this.commit((doc, alloc) => ({ txn: buildReplyRich(doc, this.agent, alloc, handle, paras), extra: null }), time).file;
   }
 
