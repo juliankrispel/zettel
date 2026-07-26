@@ -21,17 +21,21 @@ const fakePrimary = (): string => {
   return dir;
 };
 
-test("derives cc/<worktree> and strips the hex session suffix", () => {
-  assert.equal(deriveAgent(fakeWorktree("confident-pasteur-d734d6")), "cc/confident-pasteur");
+test("derives cc/<worktree> VERBATIM — no suffix stripping", () => {
+  // Julian's decision (see args.ts's doc comment): strip nothing. A stripped name is a
+  // regex's guess about what a human meant; only an explicit --agent/ZETTEL_AGENT is a
+  // decision a person made, and only that belongs in unrepairable attribution.
+  assert.equal(deriveAgent(fakeWorktree("confident-pasteur-d734d6")), "cc/confident-pasteur-d734d6");
 });
 
-test("a short trailing word is NOT mistaken for a hex suffix", () => {
+test("a short trailing word passes through untouched", () => {
   assert.equal(deriveAgent(fakeWorktree("gloss-review")), "cc/gloss-review");
 });
 
-test("a trailing word spelled entirely from a-f is NOT mistaken for a hex suffix", () => {
-  // `decade` is 6 letters, all drawn from a-f — exactly the shape the old
-  // `/-[0-9a-f]{6,}$/` pattern (no digit requirement) would wrongly strip.
+test("a trailing word spelled entirely from a-f passes through untouched (regression)", () => {
+  // `decade` is 6 letters, all drawn from a-f — exactly the shape a hex-suffix-stripping
+  // regex (with or without a digit requirement) has twice wrongly mangled. With no
+  // stripping at all, this case needs no special casing to get right.
   assert.equal(deriveAgent(fakeWorktree("team-decade")), "cc/team-decade");
 });
 
@@ -39,7 +43,7 @@ test("derives from a nested cwd inside the worktree", () => {
   const wt = fakeWorktree("amazing-chatterjee-abc123");
   const nested = join(wt, "tools", "zettel-cli");
   mkdirSync(nested, { recursive: true });
-  assert.equal(deriveAgent(nested), "cc/amazing-chatterjee");
+  assert.equal(deriveAgent(nested), "cc/amazing-chatterjee-abc123");
 });
 
 test("the primary checkout derives nothing", () => {
@@ -82,5 +86,41 @@ test("no flag, no env, primary checkout => null (the refusal case)", () => {
     assert.equal(readAgent(["reply"], fakePrimary()).agent, null);
   } finally {
     if (prev !== undefined) process.env["ZETTEL_AGENT"] = prev;
+  }
+});
+
+// FIX 1 (critical): `??` only falls through on null/undefined, so an empty or
+// whitespace-only value used to be returned as a "valid" identity — one that then fails to
+// round-trip through the txn filename grammar. A blank value must be treated as absent at
+// every step of the chain, same as if the flag/env had never been set.
+test("--agent \"\" is blank, not a valid identity — falls through to derivation", () => {
+  const wt = fakeWorktree("confident-pasteur-d734d6");
+  assert.equal(readAgent(["--agent", "", "reply"], wt).agent, "cc/confident-pasteur-d734d6");
+});
+
+test("--agent \"   \" (whitespace-only) is also blank — falls through to derivation", () => {
+  const wt = fakeWorktree("confident-pasteur-d734d6");
+  assert.equal(readAgent(["--agent", "   ", "reply"], wt).agent, "cc/confident-pasteur-d734d6");
+});
+
+test("--agent \"\" with nothing to fall through to => null (the refusal case)", () => {
+  const prev = process.env["ZETTEL_AGENT"];
+  delete process.env["ZETTEL_AGENT"];
+  try {
+    assert.equal(readAgent(["--agent", "", "reply"], fakePrimary()).agent, null);
+  } finally {
+    if (prev !== undefined) process.env["ZETTEL_AGENT"] = prev;
+  }
+});
+
+test("ZETTEL_AGENT=\"\" is blank — falls through to derivation, not treated as set", () => {
+  const wt = fakeWorktree("confident-pasteur-d734d6");
+  const prev = process.env["ZETTEL_AGENT"];
+  process.env["ZETTEL_AGENT"] = "";
+  try {
+    assert.equal(readAgent(["reply"], wt).agent, "cc/confident-pasteur-d734d6");
+  } finally {
+    if (prev === undefined) delete process.env["ZETTEL_AGENT"];
+    else process.env["ZETTEL_AGENT"] = prev;
   }
 });

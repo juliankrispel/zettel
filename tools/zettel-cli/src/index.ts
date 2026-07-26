@@ -122,14 +122,17 @@ const blockRange = (doc: Doc, markerId: PositionId): { from: number; to: number 
 // ---- verbs -----------------------------------------------------------------
 
 const cmdRead = (dir: string, flags: Set<string>): void => {
-  const c = clientFor(dir, AGENT);
+  // Read attributes nothing, so it never needs a real identity — "anonymous/read" is a label
+  // for the Client constructor's benefit, not a seat anyone can write under (requireAgent, not
+  // this, guards every write path).
+  const c = clientFor(dir, RESOLVED ?? "anonymous/read");
   if (flags.has("--authors")) console.log(authorsText(c.doc));
   else console.log(readingText(project(c.doc)));
   if (flags.has("--comments")) { console.log("\n--- comments ---"); console.log(commentsText(c.doc, flags.has("--show-deleted"))); }
 };
 
 const cmdComment = (dir: string, handle: string, textArg: string): void => {
-  const c = clientFor(dir, AGENT);
+  const c = clientFor(dir, requireAgent());
   const range = blockRange(c.doc, parsePositionId(handle));
   if (range.to <= range.from) throw new Error("zettel: cannot comment an empty block");
   const { file, handle: thread } = c.comment(range.from, range.to, Date.now());
@@ -139,25 +142,25 @@ const cmdComment = (dir: string, handle: string, textArg: string): void => {
 };
 
 const cmdReply = (dir: string, thread: string, textArg: string): void => {
-  const c = clientFor(dir, AGENT);
+  const c = clientFor(dir, requireAgent());
   writeTxn(dir, c.reply(thread, textArg, Date.now()));
   console.log(`replied to ${thread}`);
 };
 
 const cmdResolve = (dir: string, thread: string): void => {
-  const c = clientFor(dir, AGENT);
+  const c = clientFor(dir, requireAgent());
   writeTxn(dir, c.resolve(thread, Date.now()));
   console.log(`resolved ${thread}`);
 };
 
 const cmdReact = (dir: string, thread: string, target: string, emoji: string, off: boolean): void => {
-  const c = clientFor(dir, AGENT);
+  const c = clientFor(dir, requireAgent());
   writeTxn(dir, c.react(thread, target, emoji, !off, Date.now()));
   console.log(`${off ? "unreacted" : "reacted"} ${emoji} on ${target}`);
 };
 
 const cmdRetract = (dir: string, thread: string, reply?: string): void => {
-  const c = clientFor(dir, AGENT);
+  const c = clientFor(dir, requireAgent());
   const file = reply ? c.retractReply(thread, reply, Date.now()) : c.retractThread(thread, Date.now());
   writeTxn(dir, file);
   console.log(reply ? `retracted reply ${reply} in ${thread}` : `retracted thread ${thread}`);
@@ -188,11 +191,21 @@ const cmdStat = (dir: string): void => {
 // ---- main ------------------------------------------------------------------
 
 const { agent: RESOLVED, rest: argv } = readAgent(process.argv.slice(2));
-// Read verbs attribute nothing, so an unnamed session may still read. Write verbs refuse —
-// `advisor/cli` used to be a real writable seat that a session which never read CLAUDE.md
-// landed in silently, and three sessions sharing one seat is the failure this closes.
-const AGENT = RESOLVED ?? "anonymous/read";
-const WRITE_VERBS = new Set(["comment", "reply", "resolve", "react", "retract"]);
+// Read verbs attribute nothing, so an unnamed session may still read (cmdRead falls back to
+// "anonymous/read" itself). Every write path demands an identity through THIS one accessor
+// instead of a hand-maintained verb allowlist: a verb list has to be remembered and updated
+// every time a write verb is added, and forgetting the update silently lands an unnamed
+// session in a shared seat — the exact `advisor/cli` failure this branch exists to abolish,
+// just moved to a new name. Making the requirement structural (every write command calls
+// this before it can construct a Client) means a new write verb inherits the refusal for
+// free; there is nothing to remember to add it to.
+const requireAgent = (): string => {
+  if (RESOLVED !== null) return RESOLVED;
+  throw new Error(
+    "no agent identity for a write. Pass --agent <id>, set ZETTEL_AGENT, or run from a git " +
+    "worktree whose directory name is the session name (derives cc/<session>).",
+  );
+};
 const [verb, dir, ...rest] = argv;
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 const args = rest.filter((a) => !a.startsWith("--"));
@@ -213,11 +226,6 @@ const usage = () => {
 
 try {
   if (!verb || !dir) usage();
-  else if (WRITE_VERBS.has(verb) && RESOLVED === null)
-    throw new Error(
-      "no agent identity for a write. Pass --agent <id>, set ZETTEL_AGENT, or run from a git " +
-      "worktree whose directory name is the session name (derives cc/<session>).",
-    );
   else if (verb === "read") cmdRead(dir, flags);
   else if (verb === "comment") { if (!args[0] || args[1] === undefined) usage(); else cmdComment(dir, args[0], args.slice(1).join(" ")); }
   else if (verb === "reply") { if (!args[0] || args[1] === undefined) usage(); else cmdReply(dir, args[0], args.slice(1).join(" ")); }

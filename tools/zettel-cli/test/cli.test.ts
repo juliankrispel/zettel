@@ -84,3 +84,20 @@ test("a write verb with no derivable identity refuses and writes nothing", () =>
   );
   assert.deepEqual(readdirSync(join(dir, "txns")), [], "nothing was appended");
 });
+
+// FIX 1 (critical), end-to-end: `--agent ""` used to pass the write refusal (empty string is
+// neither null nor undefined, so `??` let it through) and mint a txn file named `.<range>.json`
+// that no reader could ever address by agent again. From a directory with nothing else to
+// derive from, a blank --agent must refuse exactly like an absent one.
+test("--agent \"\" (blank) refuses a write and writes nothing, same as no identity at all", () => {
+  const dir = seed();
+  const env = { ...process.env };
+  delete env["ZETTEL_AGENT"];
+  const noRepoDir = mkdtempSync(join(tmpdir(), "no-agent-"));
+  assert.throws(
+    () => execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "comment", dir, serializePositionId(PARA), "hi", "--agent", ""],
+      { cwd: noRepoDir, encoding: "utf8", env, stdio: "pipe" }),
+    /no agent identity for a write/,
+  );
+  assert.deepEqual(readdirSync(join(dir, "txns")), [], "nothing was appended");
+});
