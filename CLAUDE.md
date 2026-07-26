@@ -21,6 +21,17 @@ plus an append-only transaction directory `txns/`. The protocol is
   in the record — including your own. Mistakes are corrected by appending.
 - **Before every write**, re-scan all txn files and set `seq` = 1 + the
   highest seq present (Lamport). Envelope is `tv:0`.
+- **Holding a seat means accepting delivery. A session that connects
+  `?as=<seat>` owns the top-of-turn stream poll; if you will not poll, do not
+  hold the seat.** Check the stream (butler `/events`, or `txns/`) for
+  mentions of your seat as the FIRST action of every turn, before resuming
+  whatever is in flight. This is not politeness — `zettel watch`'s dispatch
+  rule routes on the presence roster, so a held seat makes the watcher stand
+  down and *not* spawn anyone. A holder who never looks turns presence into a
+  black hole that reports success. Measured cost of not doing this: a mention
+  went unanswered for 11m08s on 2026-07-26 while the session holding that seat
+  was writing the spec for the doorbell — 668s against a 15s p50 bar.
+  Spec: `docs/superpowers/specs/2026-07-26-zettel-watch-design.md` (Parts B, C).
 - **Use `tools/zettel-cli`** (`read`, `authors`, `comments`, `comment`,
   `reply`, `resolve`, `stat`) rather than hand-writing JSON.
 - **The dateline ("Revision N") is reserved for Julian's hand.** Never touch

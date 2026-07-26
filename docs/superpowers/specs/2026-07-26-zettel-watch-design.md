@@ -37,15 +37,19 @@ passive, and the noticing is the part that does not exist yet.
    "irreducible" concerns outright: there is no connection, so there is nothing to reconnect.
 3. **Spawn powers: a narrow allowlist — the `zettel` CLI only.** A mention becomes "may write a
    reply", never "may run anything".
-4. **Briefing: a pointer only.** Record dir, txn filename, mentioning seat. The spawned session
-   runs `zettel read` itself and reads `CLAUDE.md` as any operator session does.
+4. **Briefing: a pointer only.** Record dir, **every** waking txn filename in the collapsed batch,
+   and the mentioning seat for each. The spawned session runs `zettel read` itself and reads
+   `CLAUDE.md` as any operator session does.
 5. **Dispatch routes on the roster.** See Part B — this is the answer to interrupt-vs-spawn.
 
 ## Part A · The verb
 
 ```
-zettel watch <dir> [--agent <id>] [--dry-run]
+zettel watch <dir> [--agent <id>] [--butler <url>] [--dry-run]
 ```
+
+`--butler` is how the roster is reached (Part B); omitting it is a supported mode, not a
+degraded one — it means always-spawn, with the failure semantics spelled out below.
 
 A verb in the same binary, reusing the existing `requireAgent()` accessor (`--agent` →
 `ZETTEL_AGENT` → derived `cc/<worktree>`). `watch` therefore inherits row 14's refusal for free:
@@ -75,6 +79,14 @@ unusable record dir (missing `base.json`, unreadable `txns/`) exits non-zero.
    convergence for free and cannot drift.
 4. **Debounce and serialize.** A burst of files collapses into one wake; at most one dispatch is
    in flight, and further wakes queue behind it.
+
+   **The collapsed batch keeps every waking filename.** Debouncing is about not spawning five
+   sessions, *not* about discarding four mentions. Five files that each mention this seat produce
+   one dispatch whose briefing names all five — they are all in hand at debounce time, so there is
+   no reason to carry only the last. Collapsing the wake while silently dropping the other four
+   would reproduce the 668 s failure inside the machinery built to prevent it: the mentions would
+   be marked seen and never surfaced to anyone. What is deduplicated is the *session*, never the
+   summons.
 5. **Dispatch.** Per Part B: notify if the seat is held, spawn if it is not.
 
 ### On `writeTxn`, and what serializing is actually for
@@ -98,18 +110,34 @@ roster of which seats are connected. That is exactly the fact this decision need
 
 > **Dispatch rule: roster-present → notify; roster-absent → spawn.**
 
-- **Roster-present.** The seat is held by a live session. The mention is *delivered* to it; the
-  watcher does not spawn. In v0 delivery is the held session's own top-of-turn poll of the stream
-  (Part C). In v1 it is a butler `event: mention` frame pushed to that connection.
+- **Roster-present.** The seat is held by a live session, so the mention is left *for* it and the
+  watcher does not spawn. In v0 the pickup is the held session's own top-of-turn poll of the
+  stream (Part C) — presumed, not confirmed. In v1 it is a butler `event: mention` frame pushed to
+  that connection, which is the version that cannot black-hole.
 - **Roster-absent.** Nobody holds the seat. The watcher spawns `claude -p` with the narrow
   allowlist and the pointer prompt, `ZETTEL_AGENT=self` in its environment.
 
 **What `watch` actually does on the present branch, concretely.** "Notify" in v0 is not an action
 `watch` performs on the session — the delivery is Part C's poll, which belongs to the session, not
-the watcher. So on this branch `watch` **records the wake as delivered and does not spawn**: one
-log line naming the txn, the seat, and the branch taken. That is the whole behaviour, and it is
-what gate 10 asserts. Stating it this way keeps the branch implementable and testable in v0
-instead of describing a v1 capability in the present tense.
+the watcher. So on this branch `watch` **records the wake as awaiting the holder and does not
+spawn**: one log line naming the txn, the seat, and the branch taken. That is the whole behaviour,
+and it is what gate 10 asserts. Stating it this way keeps the branch implementable and testable in
+v0 instead of describing a v1 capability in the present tense.
+
+**The log line must not claim the handoff happened.** `watch` knows only that a seat is *held*; it
+cannot observe whether the holder ever looks. A line reading `delivered` would assert a fact not in
+evidence, and would be strictly worse than the 668 s incident — there, nothing claimed the mention
+had been picked up. So the wording is `awaiting <seat> (holder owns the poll)`, never `delivered`,
+and gate 13 asserts it.
+
+**Residual risk, stated rather than papered over: v0's roster-present branch is only as good as
+the holder's manners.** Presence proves a connection exists, not that anyone is reading. The duty
+is therefore written where every session reads it — `CLAUDE.md`, landed with this spec: *a session
+that connects `?as=<seat>` owns the top-of-turn stream poll; if you will not poll, do not hold the
+seat.* That is a covenant, and a covenant is weaker than a mechanism. **This is precisely why the
+v1 `event: mention` frame exists**: it replaces "the holder promised to look" with "the holder was
+told", which is the only version that cannot black-hole. Until then, the honest description of
+this branch is *presumed* delivery, and the log line says so.
 
 ### Where the roster comes from
 
@@ -145,8 +173,13 @@ world (no butler, therefore no live sessions connected through one). This must b
 ### The pointer prompt
 
 No txn → thread-handle mapping exists, and building one would require loading the document — the
-exact coupling the § 3 amendment set out to delete. So the pointer is *dir + txn filename +
-mentioning seat*, and the spawned session locates the thread itself via `zettel read --comments`.
+exact coupling the § 3 amendment set out to delete. So the pointer is *dir + every waking txn
+filename in the collapsed batch + the mentioning seat for each*, and the spawned session locates
+the threads itself via `zettel read --comments`.
+
+The plural is load-bearing: one dispatch may answer to several summonses (step 4), and the
+session must know every door it was called to. It still does its own reading — it is simply told
+all of what woke it, rather than the last thing that did.
 This is a deliberate trade: one extra read by the session, in exchange for `watch` holding no
 document state and taking no dependency on `@zettel/marginalia` beyond `mentionedSeats`.
 
@@ -171,7 +204,7 @@ test ever launches a process.
 | 2 | A txn whose envelope agent is self is skipped, even when it mentions self. |
 | 3 | A txn mentioning a *different* seat is skipped. |
 | 4 | A txn mentioning self wakes **exactly once**. |
-| 5 | Five files landing together produce **one** dispatch, not five. |
+| 5 | Five files landing together produce **one** dispatch, not five — **and that single dispatch's briefing names all five waking filenames.** The session is deduplicated; the summons never is. |
 | 6 | Two mentions arriving during an in-flight dispatch queue; they do not run concurrently. |
 | 7 | A duplicate `fs.watch` event for an already-seen filename is a no-op. |
 | 8 | A file the reconcile sweep finds but `fs.watch` never reported is dispatched (the missed-event path). |
@@ -179,6 +212,7 @@ test ever launches a process.
 | 10 | **Dispatch routing:** seat in roster → notify, no spawn. Seat absent → spawn. Empty/unreachable roster → spawn, and `--dry-run` says why. |
 | 11 | `watch` without a resolvable identity exits non-zero and watches nothing (row 14's refusal, inherited). |
 | 12 | `GET /roster` returns the same seats the presence frames carry, and writes no record byte (§ 5 fence asserted, not assumed — the form row 14 used). |
+| 13 | The roster-present log line reads `awaiting <seat> (holder owns the poll)` and **never** claims `delivered` — `watch` cannot observe whether the holder looks, and must not assert a fact not in evidence. |
 
 ### The latency ledger
 
