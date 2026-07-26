@@ -49,44 +49,69 @@ The CLI's append-only guard is `existsSync` followed by `writeFileSync` — corr
 
 **Interfaces:**
 - Consumes: nothing from earlier tasks.
-- Produces: no new exports. `writeTxn` keeps its signature `(dir: string, file: TxnFile) => void` and its thrown message `zettel: txn <name> already exists (append-only)`.
+- Produces: `writeTxn` becomes **exported** from `tools/zettel-cli/src/index.ts` so it can be tested directly. Signature unchanged: `(dir: string, file: TxnFile) => void`; thrown message unchanged: `zettel: txn <name> already exists (append-only)`.
 
-- [ ] **Step 1: Write the failing test**
+**Read this before writing the test — there is deliberately no red phase here.** This change alters *atomicity*, not behaviour: single-threaded, the old `existsSync`-then-write path throws too, so no deterministic failing test exists to write first. Julian's call (2026-07-26) was to pin the real contract with a **characterization test that passes before AND after**, labelled as such, rather than manufacture a fake gate or test the standard library. The atomicity itself is carried by the `wx` flag being visible in review, not by a test.
 
-Append to `tools/zettel-cli/test/cli.test.ts`:
+- [ ] **Step 1: Export `writeTxn` so it can be tested directly**
+
+In `tools/zettel-cli/src/index.ts` line 45, change `const writeTxn =` to `export const writeTxn =`. Nothing else in that step.
+
+- [ ] **Step 2: Write the characterization test**
+
+Create `tools/zettel-cli/test/write-txn.test.ts`:
 
 ```ts
-test("a second write to the same txn name is refused (append-only)", () => {
-  const dir = seed();
-  const handle = serializePositionId(PARA);
-  run(["comment", dir, handle, "first", "--agent", "advisor/cli"]);
-  const before = readdirSync(join(dir, "txns")).sort();
-  // Re-running the identical command re-derives the SAME next counter only if the first
-  // write did not land; if it did land, the counter advances and both files coexist. The
-  // guard we are pinning is the low-level one: writing a name that already exists throws.
-  const target = join(dir, "txns", before[0]!);
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { writeTxn } from "../src/index.ts";
+
+// CHARACTERIZATION TEST — this passes both BEFORE and AFTER the wx change, by design. It
+// pins the append-only contract (a name is never overwritten, and the original bytes
+// survive), which is worth holding regardless of how the guard is implemented. It is NOT a
+// red-first gate for atomicity: the change from existsSync-then-write to wx closes a TOCTOU
+// window that has no deterministic single-threaded failing case. See the plan's Task 1 note.
+test("writeTxn never overwrites an existing name, and the original bytes survive", () => {
+  const dir = mkdtempSync(join(tmpdir(), "writetxn-"));
+  mkdirSync(join(dir, "txns"), { recursive: true });
+  writeTxn(dir, { name: "cc/x.0-1.json", json: '{"first":true}' });
   assert.throws(
-    () => writeFileSync(target, "{}", { flag: "wx" }),
-    /EEXIST/,
-    "wx is the atomic guard writeTxn must use",
+    () => writeTxn(dir, { name: "cc/x.0-1.json", json: '{"second":true}' }),
+    /already exists \(append-only\)/,
   );
-  assert.deepEqual(readdirSync(join(dir, "txns")).sort(), before, "no file was added or clobbered");
+  assert.equal(readFileSync(join(dir, "txns", "cc", "x.0-1.json"), "utf8"), '{"first":true}');
+  assert.deepEqual(readdirSync(join(dir, "txns", "cc")), ["x.0-1.json"], "no stray file");
+});
+
+test("writeTxn creates the namespaced directory it needs", () => {
+  const dir = mkdtempSync(join(tmpdir(), "writetxn-"));
+  mkdirSync(join(dir, "txns"), { recursive: true });
+  writeTxn(dir, { name: "advisor/sess-1.0-9.json", json: "{}" });
+  assert.deepEqual(readdirSync(join(dir, "txns", "advisor")), ["sess-1.0-9.json"]);
 });
 ```
 
-Add `writeFileSync` to the `node:fs` import at the top of that file (it currently imports `mkdtempSync, mkdirSync, writeFileSync, readdirSync` — confirm `writeFileSync` is present; it is).
+Note: importing `../src/index.ts` executes its top-level dispatch. That is safe here — with no verb in `process.argv` it calls `usage()`, which writes to stderr and exits. **It is not safe for a test.** So instead of importing from `index.ts`, move `writeTxn` and `readDir` into a new module first:
 
-- [ ] **Step 2: Run it to see it pass on the fixture but confirm the source is still TOCTOU**
+**Create `tools/zettel-cli/src/doc-io.ts`** containing `readDir` and `writeTxn` (moved verbatim from `index.ts:28-50`, with their imports), and have `index.ts` import them from there:
 
-Run: `node --import tsx --test /Users/juliankrispel/projects/zettel/tools/zettel-cli/test/cli.test.ts`
-Expected: PASS. This test pins the *mechanism* (`wx` throws `EEXIST`); the source change below adopts it. Then confirm the source is not yet atomic:
+```ts
+import { readDir, writeTxn } from "./doc-io.ts";
+```
 
-Run: `grep -n "existsSync(target)" /Users/juliankrispel/projects/zettel/tools/zettel-cli/src/index.ts`
-Expected: one hit at line 48 — the TOCTOU check still present.
+Then the test imports from `../src/doc-io.ts` rather than `../src/index.ts`. This split is required for the task to be testable at all — a module whose import runs a CLI cannot be unit-tested.
 
-- [ ] **Step 3: Make `writeTxn` atomic**
+- [ ] **Step 3: Run it to verify it passes (characterization — pre-change)**
 
-Replace `tools/zettel-cli/src/index.ts:45-50` with:
+Run: `node --import tsx --test /Users/juliankrispel/projects/zettel/tools/zettel-cli/test/write-txn.test.ts`
+Expected: 2 PASS, against the still-TOCTOU implementation. That is the point of a characterization test: it proves the contract holds now, so a regression during the change is visible.
+
+- [ ] **Step 4: Make `writeTxn` atomic**
+
+In `tools/zettel-cli/src/doc-io.ts`, replace `writeTxn` with:
 
 ```ts
 const writeTxn = (dir: string, file: TxnFile): void => {
@@ -102,18 +127,24 @@ const writeTxn = (dir: string, file: TxnFile): void => {
 };
 ```
 
-Remove `existsSync` from the `node:fs` import on line 2 **only if** nothing else uses it — `readDir` uses it on lines 30 and 34, so **keep the import**.
+`readDir` in the same module still uses `existsSync`, so **keep that import**.
 
-- [ ] **Step 4: Run the CLI suite**
+- [ ] **Step 5: Run the CLI suite**
 
-Run: `node --import tsx --test /Users/juliankrispel/projects/zettel/tools/zettel-cli/test/*.test.ts`
-Expected: all PASS.
+Run: `node --import tsx --test '/Users/juliankrispel/projects/zettel/tools/zettel-cli/test/'*.test.ts`
+Expected: all PASS — the 2 characterization tests unchanged in outcome (that is what characterization means), and every pre-existing CLI test still green after the `doc-io.ts` extraction.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 6: Commit**
 
 ```bash
-git add tools/zettel-cli/src/index.ts tools/zettel-cli/test/cli.test.ts
-git commit -m "fix(zettel-cli): writeTxn refuses an existing name atomically (wx, not existsSync-then-write)"
+git add tools/zettel-cli/src/index.ts tools/zettel-cli/src/doc-io.ts tools/zettel-cli/test/write-txn.test.ts
+git commit -m "fix(zettel-cli): writeTxn refuses an existing name atomically (wx, not existsSync-then-write)
+
+Extracts readDir/writeTxn to doc-io.ts — index.ts runs a CLI on import, so nothing in it
+could be unit-tested. The accompanying test is a CHARACTERIZATION test: it passes before and
+after, pinning the append-only contract. There is deliberately no red phase, because this
+change alters atomicity rather than behaviour and has no deterministic single-threaded
+failing case (Julian's call, 2026-07-26)."
 ```
 
 ---
@@ -817,7 +848,14 @@ test("masthead markup: undo/redo are glyphs, roster host present, flash register
   assert.ok(d.getElementById("seats"), "roster host present");
   const who = d.querySelector("#runhead .who")!;
   assert.equal(who.textContent, "", "the flash register is empty at rest — identity moved to the roster");
-  assert.ok(!html.includes("writing as ${AGENT}"), "no 'writing as' label remains in the markup");
+});
+
+test("main.ts no longer writes a 'writing as' label into the flash register", () => {
+  // The label lives in main.ts, not index.html — asserting its absence from the markup would
+  // pass no matter what. Read the module that actually sets it.
+  const main = readFileSync(new URL("./main.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(main, /writing as \$\{AGENT\}/, "identity moved to the roster");
+  assert.match(main, /events\?as=\$\{encodeURIComponent\(AGENT\)\}/, "this tab names itself on the SSE channel");
 });
 
 test("masthead styles: self's mark is a hairline double-border, never a fill", () => {
