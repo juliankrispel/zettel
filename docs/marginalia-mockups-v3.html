@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marginalia v3 — space</title>
+<style>
+  :root{
+    --paper:#efeade; --card:#f4efe3; --ink:#3a3a33; --muted:#8a8479;
+    --hair:#d8cfba; --amber:#c8a04a; --amber-soft:#f3e6bd; --julian:#7a5a2e; --claude:#4a6a5a;
+    --code:#eee7d4;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);
+    font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;line-height:1.6}
+  .frame{display:flex;height:100vh;overflow:hidden}
+
+  .page{flex:1;min-width:0;padding:56px 48px;overflow-y:auto;transition:all .22s ease}
+  .page h1{font-size:30px;margin:0 0 4px;transition:font-size .22s ease}
+  .page .sub{font-style:italic;color:var(--muted);margin-bottom:8px}
+  .kicker{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);margin:28px 0 10px}
+  .page p{max-width:560px;font-size:16px}
+  .hl{background:#eeda9c;border-bottom:1px solid var(--amber)}
+
+  /* conversation-first: the page becomes the margin */
+  body.mode-conversation .page{flex:0 0 360px;padding:40px 26px;font-size:14px}
+  body.mode-conversation .page h1{font-size:20px}
+  body.mode-conversation .page p{font-size:13.5px}
+  body.mode-study .pane{width:640px}
+  body.mode-conversation .pane{flex:1;width:auto}
+  body.mode-conversation .thread{padding:10px 15%}
+  body.mode-conversation .composer{padding:16px 15% 22px}
+
+  .pane{width:640px;min-width:420px;background:var(--card);border-left:1px solid var(--hair);
+        display:flex;flex-direction:column;box-shadow:-8px 0 24px rgba(60,50,20,.07);transition:width .22s ease}
+  .pane-head{padding:16px 28px 14px;border-bottom:1px solid var(--hair);display:flex;align-items:baseline;gap:16px}
+  .pane-head .title{font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);font-weight:600}
+  .txt-action{font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);
+        cursor:pointer;border-bottom:1px solid transparent}
+  .txt-action:hover{color:var(--amber);border-bottom-color:var(--amber)}
+  .txt-action.on{color:var(--amber)}
+  .pane-head .lifecycle{margin-left:auto;display:flex;gap:16px}
+  .excerpt{margin:0 28px;padding:12px 0 10px 12px;border-left:2px solid var(--amber);
+        color:var(--muted);font-style:italic;font-size:14.5px}
+  .thread{flex:1;overflow-y:auto;padding:8px 28px 16px}
+  .turn{padding:20px 0 18px}
+  .turn + .turn{border-top:1px solid var(--hair)}
+  .byline{display:flex;align-items:baseline;gap:12px;margin-bottom:8px}
+  .who{font-size:11.5px;letter-spacing:.12em;text-transform:uppercase;font-weight:600}
+  .who.julian{color:var(--julian)} .who.claude{color:var(--claude)}
+  .when{font-size:11px;color:var(--muted);margin-left:auto;font-variant-numeric:oldstyle-nums}
+  .words{font-size:16px}
+  .words p{margin:0 0 12px;max-width:none}
+  .words p:last-child{margin-bottom:0}
+  .words code{font:13.5px/1.4 "SF Mono",Menlo,Consolas,monospace;background:var(--code);padding:1px 5px;border-radius:2px}
+  .words pre{font:13px/1.55 "SF Mono",Menlo,Consolas,monospace;background:var(--code);
+        border:1px solid var(--hair);padding:12px 14px;overflow-x:auto;margin:12px 0}
+  .words ul{margin:10px 0;padding-left:24px}
+  .words li{margin-bottom:5px}
+  .words .k{font-weight:700}
+  .chips{display:flex;gap:7px;margin-top:12px}
+  .chip{font-size:12.5px;border:1px solid var(--hair);border-radius:11px;padding:0 9px;line-height:22px;
+        color:var(--muted);cursor:pointer;background:transparent}
+  .chip.on{border-color:var(--amber);color:var(--ink);background:var(--amber-soft)}
+  .presence{font-size:12.5px;color:var(--muted);font-style:italic;padding:8px 0 4px}
+  .presence .dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--claude);
+        margin-right:7px;animation:breathe 1.6s ease-in-out infinite}
+  @keyframes breathe{0%,100%{opacity:.35}50%{opacity:1}}
+
+  .composer{border-top:1px solid var(--hair);padding:14px 28px 20px;background:var(--card)}
+  .fmt{display:flex;gap:16px;margin-bottom:10px}
+  .fmt span{font-size:13px;color:var(--muted);cursor:pointer;font-family:Georgia,serif}
+  .fmt span:hover{color:var(--amber)}
+  .fmt .b{font-weight:700}.fmt .i{font-style:italic}
+  .fmt .code{font-family:"SF Mono",Menlo,monospace;font-size:12px}
+  .input{min-height:48px;border:none;border-bottom:1px solid var(--hair);width:100%;background:transparent;
+        font:inherit;font-size:16px;color:var(--ink);resize:none;outline:none;padding:2px 1px;
+        transition:min-height .18s ease}
+  .input:focus{border-bottom-color:var(--amber)}
+  .composer.active{box-shadow:0 -6px 18px rgba(60,50,20,.06)}
+  .composer.active .input{min-height:240px}
+  body.mode-conversation .composer.active .input{min-height:320px}
+  .input::placeholder{color:var(--muted);font-style:italic}
+  .composer-foot{display:flex;align-items:baseline;margin-top:10px}
+  .hint{font-size:11px;color:var(--muted);font-style:italic}
+  .send{margin-left:auto;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);cursor:pointer}
+  .send:hover{color:var(--amber)}
+
+  .modebar{position:fixed;left:24px;bottom:16px;display:flex;gap:2px;border:1px solid var(--hair);background:var(--card)}
+  .modebar span{padding:6px 14px;font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;
+        color:var(--muted);cursor:pointer}
+  .modebar span.on{color:var(--amber)}
+  .modebar span + span{border-left:1px solid var(--hair)}
+
+  .fadein{animation:arrive .16s ease-out}
+  @keyframes arrive{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+  @media (prefers-reduced-motion: reduce){.fadein{animation:none}.presence .dot{animation:none}
+    .page,.pane,.page h1{transition:none}}
+</style>
+</head>
+<body class="mode-study">
+<div class="frame">
+  <div class="page">
+    <h1>Documents remember.</h1>
+    <div class="sub">Zettel — a continuous model for rich text</div>
+    <div class="kicker">Abstract</div>
+    <p>Zettel is a <span class="hl">rich text framework</span> built on one idea: a document is a
+    single continuous sequence of positions, each named once and never renamed. Everything else —
+    structure, formatting, history, other people — is recorded as operations against those named
+    positions…</p>
+    <p>The record holds no tree: every tree, including the DOM, is a projection computed from the
+    sequence and discarded; deletion marks positions dead but never removes them…</p>
+    <div class="kicker" style="margin-top:40px">This mock</div>
+    <p style="font-size:14px;color:var(--muted)">Three sizes, bottom-left. <b>Drawer</b> is v2.
+    <b>Study</b> gives the conversation a 640px column. <b>Conversation</b> inverts the layout —
+    the page becomes the context margin, the thread takes the room. Every tree is a reading;
+    which projection is primary is just… a choice you toggle.</p>
+  </div>
+
+  <div class="pane">
+    <div class="pane-head">
+      <span class="title">Thread</span>
+      <span class="lifecycle"><span class="txt-action">Resolve</span><span class="txt-action">Retract</span></span>
+    </div>
+    <div class="excerpt">“rich text framework”</div>
+
+    <div class="thread" id="thread">
+      <div class="turn">
+        <div class="byline"><span class="who julian">Julian</span><span class="when">14:02</span></div>
+        <div class="words"><p>What is a rich text framework? A basic question, but maybe we can produce
+        an informative definition.</p></div>
+        <div class="chips"><span class="chip on">👍 1</span><span class="chip">＋</span></div>
+      </div>
+
+      <div class="turn">
+        <div class="byline"><span class="who claude">Claude-Cowork</span><span class="when">14:09</span></div>
+        <div class="words">
+          <p>A definition worth glossing: <span class="k">a rich text framework is the layer between
+          formatted text's data model and the surfaces that edit it</span> — it decides three things:</p>
+          <ul>
+            <li>what formatting <em>is</em> — the model,</li>
+            <li>how concurrent edits merge — the record,</li>
+            <li>how the result is shown — projections.</li>
+          </ul>
+          <p>ProseMirror, Slate and Lexical build that layer on trees. Zettel builds it on a flat
+          sequence of named positions — in the record that's just:</p>
+          <pre>{ "kind": "text",
+  "startId": { "agent": "claude-cowork", "counter": 2524 },
+  "text": "…every reply is blocks in a real Doc…" }</pre>
+          <p>At this width the reply reads like a page, because it is one — a comment body is the same
+          material as the document. Long-form review, code walkthroughs, an agent explaining its
+          reasoning with figures one day: the thread is a document that happens to be a conversation.</p>
+        </div>
+        <div class="chips"><span class="chip on">💡 1</span><span class="chip">＋</span></div>
+      </div>
+
+      <div class="presence"><span class="dot"></span>claude-cowork is reading this thread</div>
+    </div>
+
+    <div class="composer">
+      <div class="fmt"><span class="b" title="bold">B</span><span class="i" title="italic">I</span><span class="code" title="code">&lt;/&gt;</span><span title="link">⌘K</span></div>
+      <textarea class="input" id="draft" placeholder="reply — take all the room you need…"></textarea>
+      <div class="composer-foot">
+        <span class="hint">drafts stay yours — only Send enters the record</span>
+        <span class="send" onclick="send()">Send ↩</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modebar">
+  <span onclick="mode('drawer',this)">Drawer</span>
+  <span class="on" onclick="mode('study',this)">Study</span>
+  <span onclick="mode('conversation',this)">Conversation</span>
+</div>
+
+<script>
+function mode(m, el){
+  document.body.className = 'mode-' + m;
+  if (m === 'drawer') document.querySelector('.pane').style.width = '460px';
+  else document.querySelector('.pane').style.width = '';
+  document.querySelectorAll('.modebar span').forEach(s => s.classList.remove('on'));
+  el.classList.add('on');
+}
+function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;')}
+function send(){
+  const d = document.getElementById('draft');
+  const text = d.value.trim() || 'A drafted reply — one clean transaction, arriving with the house fade.';
+  const t = document.createElement('div');
+  t.className = 'turn fadein';
+  t.innerHTML = '<div class="byline"><span class="who julian">Julian</span><span class="when">now</span></div>' +
+    '<div class="words"><p>' + esc(text) + '</p></div><div class="chips"><span class="chip">＋</span></div>';
+  const th = document.getElementById('thread');
+  th.insertBefore(t, th.querySelector('.presence'));
+  th.scrollTop = th.scrollHeight;
+  d.value = '';
+}
+const draft = document.getElementById('draft');
+const composer = document.querySelector('.composer');
+draft.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+});
+// The composer earns its size: compact at rest, a real writing surface when you're in it.
+draft.addEventListener('focus', () => composer.classList.add('active'));
+draft.addEventListener('blur', () => { if (!draft.value.trim()) composer.classList.remove('active'); });
+</script>
+</body>
+</html>

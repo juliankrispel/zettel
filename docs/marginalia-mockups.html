@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marginalia — design mockups</title>
+<style>
+  :root{
+    --paper:#efeade; --card:#f4efe3; --ink:#3a3a33; --muted:#8a8479;
+    --hair:#d8cfba; --amber:#c8a04a; --amber-soft:#f3e6bd; --julian:#7a5a2e; --claude:#4a6a5a;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);
+    font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;line-height:1.55}
+  .wrap{max-width:1060px;margin:0 auto;padding:48px 32px 120px}
+  h1{font-size:34px;margin:0 0 6px}
+  .sub{font-style:italic;color:var(--muted);margin-bottom:40px}
+  h2{font-size:15px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);
+     font-weight:600;margin:64px 0 8px;border-top:1px solid var(--hair);padding-top:28px}
+  .note{font-size:14.5px;color:var(--muted);max-width:640px;margin:0 0 24px}
+  .row{display:flex;gap:36px;flex-wrap:wrap;align-items:flex-start}
+  .col{flex:1;min-width:300px}
+  .tag{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);margin:0 0 10px}
+  .tag b{color:var(--amber);font-weight:600}
+
+  /* ---------- cards ---------- */
+  .card{background:var(--card);border:1px solid var(--hair);width:300px;padding:14px 16px 12px;
+        box-shadow:0 1px 0 rgba(0,0,0,.03)}
+  .card.active{border-color:var(--amber)}
+  .anchorline{display:flex;align-items:baseline;gap:8px;border-left:2px solid var(--amber);
+        padding-left:8px;margin-bottom:10px}
+  .anchorline .q{color:var(--muted);font-size:14.5px}
+  .lifecycle{margin-left:auto;display:flex;gap:12px}
+  .txt-action{font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);
+        cursor:pointer;border-bottom:1px solid transparent}
+  .txt-action:hover{color:var(--amber);border-bottom-color:var(--amber)}
+  .turn{padding:8px 0 9px}
+  .turn + .turn{border-top:1px solid var(--hair)}
+  .turn.reply{padding-left:12px}
+  .byline{display:flex;align-items:baseline;gap:8px;margin-bottom:2px}
+  .who{font-size:11px;letter-spacing:.12em;text-transform:uppercase;font-weight:600}
+  .who.julian{color:var(--julian)} .who.claude{color:var(--claude)}
+  .when{font-size:11px;color:var(--muted);margin-left:auto;font-variant-numeric:oldstyle-nums}
+  .words{font-size:14.5px}
+  .chips{display:flex;gap:6px;margin-top:6px}
+  .chip{font-size:12px;border:1px solid var(--hair);border-radius:10px;padding:0 7px;line-height:19px;
+        background:transparent;color:var(--muted);cursor:pointer}
+  .chip.on{border-color:var(--amber);color:var(--ink);background:var(--amber-soft)}
+  .composer{margin-top:10px;display:flex;align-items:baseline;gap:8px}
+  .composer input{flex:1;background:transparent;border:none;border-bottom:1px solid var(--hair);
+        font:inherit;font-size:14px;color:var(--ink);padding:3px 1px;outline:none}
+  .composer input:focus{border-bottom-color:var(--amber)}
+  .composer input::placeholder{color:var(--muted);font-style:italic}
+  .send{font-size:15px;color:var(--muted);cursor:pointer;line-height:1}
+  .send:hover{color:var(--amber)}
+
+  /* before-card (deliberately stock) */
+  .before .turnflat{font-size:14.5px;margin-bottom:2px}
+  .before input.stock{width:100%;font:13px Arial;padding:2px 4px;margin-top:8px}
+  .before button.stock{font:13px Arial;margin-top:6px}
+
+  /* ---------- selection affordance ---------- */
+  .prose{max-width:560px;font-size:16.5px}
+  .sel{background:#bcd3ee}
+  .float{display:inline-flex;gap:0;border:1px solid var(--hair);background:var(--card);
+        box-shadow:0 2px 8px rgba(60,50,20,.12);position:relative;top:-4px;margin-left:10px}
+  .float span{padding:4px 12px;font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;
+        color:var(--muted);cursor:pointer}
+  .float span:hover{color:var(--amber)}
+  .float span + span{border-left:1px solid var(--hair)}
+
+  /* ---------- masthead ---------- */
+  .masthead{border:1px solid var(--hair);background:var(--card);padding:10px 18px;display:flex;
+        align-items:baseline;gap:22px;width:100%;max-width:660px}
+  .mast-title{font-style:italic;color:var(--muted);font-size:14px;margin-right:auto}
+  .debug{font-family:Arial;font-size:12px;letter-spacing:.12em;color:#666;background:#eee;
+        border:1px solid #ccc;padding:10px 18px;max-width:660px}
+
+  /* ---------- panel ---------- */
+  .panel{background:var(--card);border:1px solid var(--hair);border-right:none;width:340px;
+        padding:16px 18px;box-shadow:-6px 0 18px rgba(60,50,20,.08)}
+  .panel .grip{float:left;width:3px;height:100%;cursor:col-resize}
+  .excerpt{border-left:2px solid var(--amber);padding:2px 0 2px 10px;margin:10px 0 4px;
+        color:var(--muted);font-size:14px;font-style:italic}
+  .excerpt.dead{text-decoration:line-through;text-decoration-color:var(--julian)}
+  .panel h4{margin:0;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);
+        font-weight:600;display:flex;gap:14px;align-items:baseline}
+  .panel h4 .lifecycle{margin-left:auto}
+  .glossbody{font-size:14.5px;border:1px dashed transparent;padding:4px}
+  .glossbody:hover{border-color:var(--hair);cursor:text}
+  .edithint{font-size:11px;color:var(--muted);font-style:italic;margin-top:4px}
+
+  /* ---------- motion demo ---------- */
+  .fadein{animation:arrive .16s ease-out}
+  @keyframes arrive{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+  .demo-btn{font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;border:1px solid var(--hair);
+        background:var(--card);padding:5px 12px;cursor:pointer;color:var(--muted);font-family:inherit}
+  .demo-btn:hover{color:var(--amber);border-color:var(--amber)}
+  @media (prefers-reduced-motion: reduce){.fadein{animation:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Marginalia — mockups</h1>
+  <div class="sub">Design session artefacts · advisor, July 2026 · everything below in the page's own palette; react per section</div>
+
+  <h2>1 · The rail card — before / after</h2>
+  <p class="note">Before is what runs today. After: attribution becomes typography (small caps, agent colour, claimed time),
+  turns separated by hairlines with replies gently inset, lifecycle actions move to the card head as text-actions,
+  and the composer is a hairline underline with Enter-to-send (the ↩ glyph is the only button-like thing left).</p>
+  <div class="row">
+    <div class="col">
+      <p class="tag">Before — current</p>
+      <div class="card before">
+        <div class="anchorline"><span class="q">rich text framework</span></div>
+        <div class="turnflat">julian What is a rich text framework. I know - a basic question but maybe we can produce an informative definition.</div>
+        <div class="turnflat">claude-cowork Proposed definition, gloss-ready: the layer between formatted text's data model and the surfaces that edit it…</div>
+        <input class="stock" placeholder="reply...">
+        <button class="stock">resolve</button>
+      </div>
+    </div>
+    <div class="col">
+      <p class="tag">After — <b>proposed</b></p>
+      <div class="card active">
+        <div class="anchorline">
+          <span class="q">rich text framework</span>
+          <span class="lifecycle"><span class="txt-action">Resolve</span><span class="txt-action">Retract</span></span>
+        </div>
+        <div class="turn">
+          <div class="byline"><span class="who julian">Julian</span><span class="when">14:02</span></div>
+          <div class="words">What is a rich text framework? A basic question, but maybe we can produce an informative definition.</div>
+          <div class="chips"><span class="chip on">👍 1</span><span class="chip">＋</span></div>
+        </div>
+        <div class="turn reply">
+          <div class="byline"><span class="who claude">Claude-Cowork</span><span class="when">14:09</span></div>
+          <div class="words">Proposed definition, gloss-ready: the layer between formatted text's data model and the surfaces that edit it…</div>
+          <div class="chips"><span class="chip">＋</span></div>
+        </div>
+        <div class="composer"><input placeholder="reply…"><span class="send">↩</span></div>
+      </div>
+    </div>
+  </div>
+
+  <h2>2 · Attribution — two treatments, pick one</h2>
+  <p class="note">A: names in small caps, each agent owning a colour (the same colours showDeleted already uses for deletions —
+  one identity, one colour, everywhere). B: names in small caps, ink-coloured, with only a coloured tick before the name.
+  A is warmer and instantly scannable; B is quieter and scales past a handful of agents without turning the rail into confetti.</p>
+  <div class="row">
+    <div class="col">
+      <p class="tag">A — <b>coloured names</b></p>
+      <div class="card"><div class="turn">
+        <div class="byline"><span class="who julian">Julian</span><span class="when">14:02</span></div>
+        <div class="words">The colour is the agent, everywhere in the system.</div>
+      </div><div class="turn reply">
+        <div class="byline"><span class="who claude">Claude-Cowork</span><span class="when">14:09</span></div>
+        <div class="words">Replies inset, hairline above, colour carrying identity.</div>
+      </div></div>
+    </div>
+    <div class="col">
+      <p class="tag">B — quiet names, coloured tick</p>
+      <div class="card"><div class="turn">
+        <div class="byline"><span class="who" style="color:var(--ink)"><span style="color:var(--julian)">▎</span>Julian</span><span class="when">14:02</span></div>
+        <div class="words">The tick carries the colour; the name stays ink.</div>
+      </div><div class="turn reply">
+        <div class="byline"><span class="who" style="color:var(--ink)"><span style="color:var(--claude)">▎</span>Claude-Cowork</span><span class="when">14:09</span></div>
+        <div class="words">Calmer at scale; identity one glance away.</div>
+      </div></div>
+    </div>
+  </div>
+
+  <h2>3 · Creating — the selection affordance</h2>
+  <p class="note">On mouseup over a real selection: one floating slip, two words, hairline-divided. It appears with the house fade,
+  sits at the selection's end, and vanishes on any click elsewhere. This is the door that's currently missing entirely.</p>
+  <div class="prose">
+    …validity is enforced by <span class="sel">interpretation at read time</span><span class="float fadein"><span>Comment</span><span>Gloss</span></span>, never by rewriting the record…
+  </div>
+
+  <h2>4 · The masthead — before / after</h2>
+  <p class="note">Same functions, page-native voice: reading apparatus on the right as small-caps text-actions, session identity
+  quiet and italic, undo/redo as typeset marks. Nothing new — just the strip learning where it lives.</p>
+  <div class="row">
+    <div class="col"><p class="tag">Before — current</p>
+      <div class="debug">CLAUDE-COWORK · &nbsp; SHOW DELETED &nbsp; UNDO &nbsp; REDO</div>
+    </div>
+    <div class="col"><p class="tag">After — <b>proposed</b></p>
+      <div class="masthead">
+        <span class="mast-title">writing as <span style="color:var(--claude);font-style:normal;font-size:11px;letter-spacing:.12em">CLAUDE-COWORK</span></span>
+        <span class="txt-action">Show deleted</span>
+        <span class="txt-action" title="undo">↶</span>
+        <span class="txt-action" title="redo">↷</span>
+      </div>
+    </div>
+  </div>
+
+  <h2>5 · The panel — comment thread vs gloss</h2>
+  <p class="note">The drawer: same paper, hairline left edge, resizable. Opened by clicking a card. The affordance matrix is visible
+  as absence — the gloss panel simply has no composer and no chips, and nothing apologises for that. The orphan state
+  shows its dead anchor struck through in the deleter's colour.</p>
+  <div class="row">
+    <div class="col">
+      <p class="tag">Comment thread panel</p>
+      <div class="panel">
+        <h4>Thread <span class="lifecycle"><span class="txt-action">Resolve</span><span class="txt-action">Retract</span></span></h4>
+        <div class="excerpt">“rich text framework”</div>
+        <div class="turn">
+          <div class="byline"><span class="who julian">Julian</span><span class="when">14:02</span></div>
+          <div class="words">What is a rich text framework? A basic question, but maybe we can produce an informative definition.</div>
+          <div class="chips"><span class="chip on">👍 1</span><span class="chip">＋</span></div>
+        </div>
+        <div class="turn reply">
+          <div class="byline"><span class="who claude">Claude-Cowork</span><span class="when">14:09</span></div>
+          <div class="words">Proposed definition, gloss-ready: the layer between formatted text's data model and the surfaces that edit it — deciding what formatting is, how concurrent edits merge, and how the result is shown.</div>
+          <div class="chips"><span class="chip">＋</span></div>
+        </div>
+        <div class="composer"><input placeholder="reply…"><span class="send">↩</span></div>
+      </div>
+    </div>
+    <div class="col">
+      <p class="tag">Gloss panel — <b>no reply, no chips, by design</b></p>
+      <div class="panel">
+        <h4>Gloss <span class="lifecycle"><span class="txt-action">Retract</span></span></h4>
+        <div class="excerpt">“to a naive oracle”</div>
+        <div class="glossbody">An oracle is a second implementation kept deliberately simple — no caches, no run-compression, no indexes; it recomputes everything from first principles, slowly enough that its correctness can be read off the code.</div>
+        <div class="edithint">click to edit — this text publishes</div>
+      </div>
+      <p class="tag" style="margin-top:22px">Orphaned thread — anchor text deleted</p>
+      <div class="panel" style="width:300px">
+        <h4>Thread <span class="lifecycle"><span class="txt-action">Resolve</span></span></h4>
+        <div class="excerpt dead">“is a disturbance recorded in that stream”</div>
+        <div class="turn"><div class="byline"><span class="who julian">Julian</span><span class="when">21:35</span></div>
+        <div class="words">it's hard to understand what this means exactly</div></div>
+      </div>
+    </div>
+  </div>
+
+  <h2>6 · Arrival — the house fade, live</h2>
+  <p class="note">Every appearance uses the slips' 160 ms fade (opacity + 3px rise). Press the button to feel it at the rail's scale.</p>
+  <div class="card" id="motioncard">
+    <div class="anchorline"><span class="q">sequence of positions</span>
+      <span class="lifecycle"><span class="txt-action">Resolve</span></span></div>
+    <div class="turn">
+      <div class="byline"><span class="who julian">Julian</span><span class="when">now</span></div>
+      <div class="words">Watch a reply arrive the way the slips taught us.</div>
+    </div>
+  </div>
+  <p style="margin-top:14px"><button class="demo-btn" onclick="arrive()">Simulate arrival</button></p>
+
+  <h2>7 · What stays exactly as it is</h2>
+  <p class="note">The active-card ↔ anchor-highlight coupling (amber border, deeper tint), the paper and hairlines, the highlight
+  tints in the text, the slips themselves. The redesign extends the family; it doesn't re-parent it.</p>
+</div>
+<script>
+let n = 0;
+function arrive(){
+  const card = document.getElementById('motioncard');
+  const t = document.createElement('div');
+  t.className = 'turn reply fadein';
+  n++;
+  t.innerHTML = '<div class="byline"><span class="who claude">Claude-Cowork</span><span class="when">now</span></div>' +
+    '<div class="words">Reply ' + n + ' — faded in over 160 ms, risen 3 px. Nothing pops; things arrive.</div>';
+  const composer = card.querySelector('.composer');
+  card.insertBefore(t, composer);
+}
+</script>
+</body>
+</html>
