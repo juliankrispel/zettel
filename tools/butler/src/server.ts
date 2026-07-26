@@ -99,10 +99,23 @@ const handlePostTxn = async (req: IncomingMessage, res: ServerResponse, txnsDir:
   sendJson(res, 201, JSON.stringify({ name }));
 };
 
-// SSE: emit the name of every new txn file the watcher observes. Distinct
-// clients get distinct watchers; each dedupes so an `fs.watch` double-fire
-// surfaces once.
-const handleEvents = (req: IncomingMessage, res: ServerResponse, txnsDir: string): void => {
+type Seat = { agent: string; since: number };
+
+// SSE: emit the name of every new txn file the watcher observes, plus a `presence` roster of
+// connections that named themselves with `?as=`. The roster is CONNECTION METADATA about
+// sockets this process already owns — no document byte is parsed to build it, so the relay
+// keeps its one design rule. It lives in memory, dies with the process, and never reaches the
+// record (docs/agent-presence.md § 5).
+const handleEvents = (
+  req: IncomingMessage,
+  res: ServerResponse,
+  txnsDir: string,
+  as: string | null,
+  clients: Set<ServerResponse>,
+  seats: Map<ServerResponse, string>,
+  since: Map<string, number>,
+  broadcastPresence: (only?: ServerResponse) => void,
+): void => {
   mkdirSync(txnsDir, { recursive: true }); // the watcher needs the directory to exist
   res.writeHead(200, {
     "content-type": "text/event-stream",
@@ -111,6 +124,11 @@ const handleEvents = (req: IncomingMessage, res: ServerResponse, txnsDir: string
     ...CORS,
   });
   res.write(": connected\n\n"); // a comment frame flushes headers immediately
+  clients.add(res);
+  if (as !== null && as !== "") {
+    seats.set(res, as);
+    if (!since.has(as)) since.set(as, Date.now());
+  }
   const seen = new Set<string>();
   let watcher: FSWatcher;
   try {
@@ -123,21 +141,59 @@ const handleEvents = (req: IncomingMessage, res: ServerResponse, txnsDir: string
       res.write(`event: txn\ndata: ${name}\n\n`);
     });
   } catch (err) {
+    clients.delete(res);
+    seats.delete(res);
     res.end();
     throw err;
   }
-  req.on("close", () => watcher.close());
+  req.on("close", () => {
+    watcher.close();
+    const agent = seats.get(res);
+    clients.delete(res);
+    seats.delete(res);
+    // Drop the `since` stamp only when the LAST connection for that agent goes away, so the
+    // seat survives closing one of two tabs.
+    if (agent !== undefined && ![...seats.values()].includes(agent)) since.delete(agent);
+    broadcastPresence();
+  });
+  // A new connection always gets one snapshot, so a late joiner is not blind until someone
+  // else moves; a NAMED one also changes the roster, so everyone hears about it.
+  if (as !== null && as !== "") broadcastPresence();
+  else broadcastPresence(res);
 };
 
 export const createButler = (docDir: string): Server => {
   const txnsDir = join(docDir, "txns");
+  const clients = new Set<ServerResponse>();
+  const seats = new Map<ServerResponse, string>();
+  const since = new Map<string, number>();
+  let lastRoster = "";
+
+  const rosterJson = (): string => {
+    const out: Seat[] = [];
+    for (const agent of new Set(seats.values())) out.push({ agent, since: since.get(agent) ?? 0 });
+    out.sort((a, b) => a.since - b.since || a.agent.localeCompare(b.agent));
+    return JSON.stringify(out);
+  };
+
+  // `only` sends a snapshot to one connection without touching the change gate; otherwise the
+  // frame goes to everyone, and only when the roster's content actually changed.
+  const broadcastPresence = (only?: ServerResponse): void => {
+    const json = rosterJson();
+    if (only !== undefined) return void only.write(`event: presence\ndata: ${json}\n\n`);
+    if (json === lastRoster) return;
+    lastRoster = json;
+    for (const c of clients) c.write(`event: presence\ndata: ${json}\n\n`);
+  };
+
   return createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const path = url.pathname;
     if (req.method === "OPTIONS") { res.writeHead(204, CORS); return void res.end(); } // CORS preflight
     if (req.method === "GET" && path === "/doc") return handleGetDoc(res, docDir, txnsDir);
     if (req.method === "GET" && path === "/txns") return handleGetTxns(res, txnsDir, url.searchParams.get("since"));
-    if (req.method === "GET" && path === "/events") return handleEvents(req, res, txnsDir);
+    if (req.method === "GET" && path === "/events")
+      return handleEvents(req, res, txnsDir, url.searchParams.get("as"), clients, seats, since, broadcastPresence);
     if (req.method === "POST" && path === "/txn")
       return void handlePostTxn(req, res, txnsDir, url.searchParams.get("name")).catch(() => sendError(res, 500, "write failed"));
     sendError(res, 404, `no route for ${req.method} ${path}`);

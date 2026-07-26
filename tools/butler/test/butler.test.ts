@@ -1,6 +1,6 @@
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -36,6 +36,35 @@ const startWith = async (files: Record<string, string>, writeBase = true): Promi
   base = `http://127.0.0.1:${port}`;
 };
 
+// Read SSE frames from a live connection. Returns a handle that accumulates `presence`
+// payloads and can be closed — the butler drops a seat when the request closes.
+const openEvents = async (as?: string): Promise<{ presence: unknown[][]; close: () => void }> => {
+  const url = `${base}/events${as === undefined ? "" : `?as=${encodeURIComponent(as)}`}`;
+  const ctrl = new AbortController();
+  const res = await fetch(url, { signal: ctrl.signal });
+  const presence: unknown[][] = [];
+  const reader = res.body!.getReader();
+  void (async () => {
+    const dec = new TextDecoder();
+    let buf = "";
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        buf += dec.decode(value, { stream: true });
+        for (const frame of buf.split("\n\n").slice(0, -1)) {
+          const m = /^event: presence\ndata: (.*)$/m.exec(frame);
+          if (m) presence.push(JSON.parse(m[1]!) as unknown[]);
+        }
+        buf = buf.slice(buf.lastIndexOf("\n\n") + 2);
+      }
+    } catch { /* aborted */ }
+  })();
+  return { presence, close: () => ctrl.abort() };
+};
+
+const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 60));
+
 after(() => {
   server?.close();
 });
@@ -44,6 +73,8 @@ const cleanup = () => {
   server?.close();
   if (docDir && existsSync(docDir)) rmSync(docDir, { recursive: true, force: true });
 };
+
+const listAll = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir) : []);
 
 test("GET /doc returns the base body + txn files ordered by name", async (t) => {
   t.after(cleanup);
@@ -193,4 +224,80 @@ test("responses carry permissive CORS and OPTIONS preflight returns 204", async 
   const pre = await fetch(`${base}/txn?name=julian.0-0.json`, { method: "OPTIONS" });
   assert.equal(pre.status, 204);
   assert.equal(pre.headers.get("access-control-allow-methods"), "GET, POST, OPTIONS");
+});
+
+test("presence: a named connection appears in the roster", async () => {
+  await startWith({});
+  const a = await openEvents("julian");
+  await settle();
+  const latest = a.presence.at(-1) as { agent: string }[];
+  assert.deepEqual(latest.map((s) => s.agent), ["julian"]);
+  a.close();
+  cleanup();
+});
+
+test("presence: a second seat is broadcast to the first", async () => {
+  await startWith({});
+  const a = await openEvents("julian");
+  await settle();
+  const b = await openEvents("cc/confident-pasteur");
+  await settle();
+  const latest = a.presence.at(-1) as { agent: string }[];
+  assert.deepEqual(latest.map((s) => s.agent).sort(), ["cc/confident-pasteur", "julian"]);
+  a.close(); b.close();
+  cleanup();
+});
+
+test("presence: closing a connection drops its seat", async () => {
+  await startWith({});
+  const a = await openEvents("julian");
+  const b = await openEvents("cc/x");
+  await settle();
+  b.close();
+  await settle();
+  const latest = a.presence.at(-1) as { agent: string }[];
+  assert.deepEqual(latest.map((s) => s.agent), ["julian"]);
+  a.close();
+  cleanup();
+});
+
+test("presence: one agent on two connections is ONE seat, and survives closing one", async () => {
+  await startWith({});
+  const watcher = await openEvents("julian");
+  const tab2 = await openEvents("julian");
+  await settle();
+  const seats = watcher.presence.at(-1) as { agent: string }[];
+  assert.equal(seats.length, 1, "one seat, not one socket");
+  tab2.close();
+  await settle();
+  const after = watcher.presence.at(-1) as { agent: string }[];
+  assert.deepEqual(after.map((s) => s.agent), ["julian"], "the seat survives one tab closing");
+  watcher.close();
+  cleanup();
+});
+
+test("presence: an anonymous connection gets the roster but contributes nothing", async () => {
+  await startWith({});
+  const named = await openEvents("julian");
+  await settle();
+  const anon = await openEvents();
+  await settle();
+  const seen = anon.presence.at(-1) as { agent: string }[];
+  assert.deepEqual(seen.map((s) => s.agent), ["julian"], "snapshot on connect, no self-entry");
+  named.close(); anon.close();
+  cleanup();
+});
+
+test("presence: no file is written to the doc directory on any presence path", async () => {
+  await startWith({});
+  const before = readFileSync(join(docDir, "base.json"), "utf8");
+  const a = await openEvents("julian");
+  const b = await openEvents("cc/x");
+  await settle();
+  b.close();
+  await settle();
+  a.close();
+  assert.deepEqual(listAll(join(docDir, "txns")), [], "presence never appends a txn");
+  assert.equal(readFileSync(join(docDir, "base.json"), "utf8"), before, "base.json untouched");
+  cleanup();
 });
