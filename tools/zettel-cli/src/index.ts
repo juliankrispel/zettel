@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from "node:fs";
-import { join, dirname } from "node:path";
 import { performance } from "node:perf_hooks";
 import {
   deserialize, serialize, positionIdAt, positionCount, parsePositionId, serializePositionId,
@@ -11,9 +9,10 @@ import { registerCommentIsland } from "@zettel/island-comment";
 import type { ReactionSummary } from "@zettel/island-comment";
 import { registerGlossIsland } from "@zettel/island-gloss";
 import { Client } from "../../collab-proto/src/client-core.ts";
-import { loadDoc, type TxnFile } from "../../collab-proto/src/doc-dir.ts";
+import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
 import { readThreads } from "@zettel/marginalia";
 import { readAgent } from "./args.ts";
+import { readDir, writeTxn } from "./doc-io.ts";
 
 // The advisor's headless CLI (model + projection only — no DOM, no editor). Consumer-zero
 // for the collaboration core: it reads a doc DIRECTORY from disk, projects it, and appends
@@ -24,30 +23,7 @@ registerCommentIsland();
 registerGlossIsland();
 
 // ---- doc directory on disk -------------------------------------------------
-
-const readDir = (dir: string): { baseJson: string; txns: TxnFile[] } => {
-  const basePath = join(dir, "base.json");
-  if (!existsSync(basePath)) throw new Error(`zettel: no base.json in ${dir}`);
-  const txnsDir = join(dir, "txns");
-  const txns: TxnFile[] = [];
-  const walk = (d: string, prefix: string): void => {
-    if (!existsSync(d)) return;
-    for (const e of readdirSync(d, { withFileTypes: true })) {
-      const rel = prefix ? `${prefix}/${e.name}` : e.name;
-      if (e.isDirectory()) walk(join(d, e.name), rel);
-      else if (e.name.endsWith(".json")) txns.push({ name: rel, json: readFileSync(join(d, e.name), "utf8") });
-    }
-  };
-  walk(txnsDir, "");
-  return { baseJson: readFileSync(basePath, "utf8"), txns };
-};
-
-const writeTxn = (dir: string, file: TxnFile): void => {
-  const target = join(dir, "txns", file.name);
-  mkdirSync(dirname(target), { recursive: true });
-  if (existsSync(target)) throw new Error(`zettel: txn ${file.name} already exists (append-only)`);
-  writeFileSync(target, file.json);
-};
+// (readDir/writeTxn now live in ./doc-io.ts, imported above)
 
 const clientFor = (dir: string, agent: string): Client => {
   const { baseJson, txns } = readDir(dir);
