@@ -12,6 +12,7 @@ import { Client } from "../../collab-proto/src/client-core.ts";
 import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
 import { readThreads, seatsInDoc } from "@zettel/marginalia";
 import { readAgent } from "./args.ts";
+import { runWatch } from "./watch/index.ts";
 import { readDir, writeTxn } from "./doc-io.ts";
 
 // The advisor's headless CLI (model + projection only — no DOM, no editor). Consumer-zero
@@ -219,6 +220,7 @@ const usage = () => {
   zettel react   <dir> <thread> <block> <emoji> [--off]   (block == thread reacts to the opening comment)
   zettel retract <dir> <thread> [reply]                   (omit reply to retract the whole thread)
   zettel stat    <dir>
+  zettel watch   <dir> [--butler <url>] [--dry-run]   (answer mentions of your seat; --dry-run decides but never spawns)
   (any verb: --agent <id>  — sets the acting agent; else ZETTEL_AGENT, else derived from the
    git worktree name as cc/<session>. Write verbs REFUSE without one — there is no shared default.)`);
   process.exit(1);
@@ -233,6 +235,17 @@ try {
   else if (verb === "react") { if (!args[0] || !args[1] || !args[2]) usage(); else cmdReact(dir, args[0], args[1], args[2], flags.has("--off")); }
   else if (verb === "retract") { if (!args[0]) usage(); else cmdRetract(dir, args[0], args[1]); }
   else if (verb === "stat") cmdStat(dir);
+  else if (verb === "watch") {
+    // `watch` WRITES — through the session it spawns, under this seat — so it demands an identity
+    // exactly as every other write verb does. Row 14's refusal, inherited for free.
+    const self = requireAgent();
+    const bi = rest.indexOf("--butler");
+    const butler = bi >= 0 ? rest[bi + 1] ?? null : null;
+    runWatch(dir, self, { butler, dryRun: flags.has("--dry-run") });
+    // Deliberately does NOT return or exit: the feed holds the process open. This is the CLI's
+    // only long-running verb, and the reason its errors are guarded inside runWatch rather than
+    // by the synchronous try/catch below — which cannot see anything a watcher callback throws.
+  }
   else usage();
 } catch (err) {
   console.error(`zettel: ${(err as Error).message}`);
