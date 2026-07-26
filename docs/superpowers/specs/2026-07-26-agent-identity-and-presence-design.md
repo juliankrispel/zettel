@@ -40,7 +40,8 @@ governs attribution for every verb". It gains a step and a refusal:
 --agent <id>  →  ZETTEL_AGENT  →  derived  →  refuse (write verbs only)
 ```
 
-**Derivation**: the git toplevel's basename, with a trailing `-<hex>` stripped, prefixed
+**Derivation**: the git toplevel's basename, with a trailing `-[0-9a-f]{6,}` segment stripped
+(precise, so a worktree legitimately ending in a short word is not truncated), prefixed
 `cc/`. This worktree (`confident-pasteur-d734d6`) yields `cc/confident-pasteur` — which is
 already the name in board row 8, because the convention is live, it is simply enforced by
 prose in CLAUDE.md today. Deriving it makes the prose structural.
@@ -100,7 +101,15 @@ sessions is the "who has been working here" view, deferred by the priority decis
 `writing as CLAUDE-COWORK` is replaced by the roster; the reading apparatus
 (`Show deleted`, `↶`, `↷`) stays right. Colour remains identity, per the brief's rule that
 colour is the agent everywhere on this surface — the row reuses `agentColor`
-(`tools/homepage/web/attribution.ts:16`) with no new palette.
+(`tools/homepage/web/attribution.ts:16`) with no new palette. That function already hashes
+any unknown id to a stable hue at fixed saturation and lightness, so an arbitrary
+`cc/<session>` gets a distinct, parchment-legible colour for free — no palette work is in
+this slice at all.
+
+Two collisions are possible and neither is worth machinery at this scale: two sessions can
+share an initial (`cc/confident-…` and `cc/chatterjee` both show **C**), and two ids can hash
+to neighbouring hues. The square carries colour *and* a hover name precisely so neither is
+load-bearing alone. Revisit only if a real session ever shows four agents at once.
 
 **Form: a monogram in a hairline square**, the agent's initial in the agent's colour, full
 name on hover (`title`). Rejected: filled circles — this page has no photographs and no
@@ -118,7 +127,8 @@ Arrivals and departures use the house fade (~160 ms, `c16a6f0`), reduced-motion 
 - **Butler restart**: the roster is empty and rebuilds as clients reconnect. `EventSource`
   reconnects on its own; no client code is needed for this.
 - **Same agent connected twice** (two tabs, or a watcher plus a tab): the roster dedupes by
-  agent id and shows one square. It is one *seat*, not one socket.
+  agent id and shows one square, carrying the *earliest* `since`. It is one *seat*, not one
+  socket — and the seat survives closing one of the two tabs.
 - **Connection dies without a clean close**: `req.on("close")` fires on socket teardown, so
   the entry is dropped by the same path as a clean close. No heartbeat, no sweeper.
 - **A hostile or malformed `as` value**: the butler stores it opaquely and the page renders
