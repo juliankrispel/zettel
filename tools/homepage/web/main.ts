@@ -24,9 +24,15 @@ import { renderRoster, type Seat } from "./presence.ts";
 
 registerCommentIsland();
 registerGlossIsland();
+// A blank query param (`?agent=`, the trailing-`=` form) is not null — `??` would let it
+// through as a "valid" identity, which then connects to the butler as `?as=`, which the
+// butler treats as anonymous: the tab's own presence square silently disappears from
+// everyone's roster in exactly the case (an empty identity) where it matters most. Coerce
+// blank the same way an absent param already falls back to the default.
+const nonBlank = (s: string | null): string | null => (s !== null && s.trim() !== "" ? s : null);
 const params = new URLSearchParams(location.search);
 const BUTLER = params.get("butler") ?? "http://127.0.0.1:4321";
-const AGENT = params.get("agent") ?? "julian";
+const AGENT = nonBlank(params.get("agent")) ?? "julian";
 const GAP = 14;
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -100,11 +106,19 @@ const refresh = async (): Promise<void> => {
 };
 // `?as=` is how this tab appears in everyone's roster — the same channel a `zettel watch`
 // will use. Presence is ephemeral and butler-held; it never reaches the record (§5).
-const connect = () => {
+const connect = (): void => {
   const es = new EventSource(`${BUTLER}/events?as=${encodeURIComponent(AGENT)}`);
   es.addEventListener("txn", () => void refresh());
-  es.addEventListener("presence", (e) =>
-    renderRoster($("seats"), JSON.parse((e as MessageEvent).data) as Seat[], AGENT));
+  // This listener is now the ONLY thing that draws the identity surface, so a malformed frame
+  // must not throw past it and leave the roster (or the rest of the page) uninitialized — same
+  // failure class `surface` already guards on every record-mutating handler in this file.
+  es.addEventListener("presence", (e) => {
+    try {
+      renderRoster($("seats"), JSON.parse((e as MessageEvent).data) as Seat[], AGENT);
+    } catch (err) {
+      surface(err);
+    }
+  });
 };
 
 // A per-call counting allocator for record-level commands built OUTSIDE any region editor
