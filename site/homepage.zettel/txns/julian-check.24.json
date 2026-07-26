@@ -1,0 +1,1 @@
+{"agent":"julian-check","meta":{"agent":"julian-check","origin":"user","undoGroup":"group-0"},"ops":[{"markOp":{"action":"add","end":{"bias":"before","ref":{"agent":"claude-cowork","counter":2501}},"id":{"agent":"julian-check","counter":24},"start":{"bias":"after","ref":{"agent":"claude-cowork","counter":2482}},"type":"bold"},"op":"mark"}],"range":"24","seq":115,"tv":0}
