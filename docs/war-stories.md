@@ -195,4 +195,41 @@ reads the record on two axes must choose its space on each one, and a fix filed 
 evidence about the other. When you fix a full-space/live-space bug, enumerate every axis that function
 reads — text, offsets, ranges, indices — and state the space for each.
 
+## Three gates that were green for the wrong reason (2026-07-26)
+
+Red-before-fix was already house practice: a gate nobody has watched fail is not yet a gate. The
+mention-routing slice found the limit of that rule. **Red-first proves a gate CAN fail. It does not
+prove the gate fails for the reason it claims.** Three gates in one slice passed red-first and were
+still vacuous; all three were caught by attacking the gate rather than the code — deleting the exact
+line the gate purported to guard and demanding the failure.
+
+- **The pin that never touched its own arithmetic.** The reader's inline-object branch advances a
+  block's position range with `block.end += 1`. Its planned gate — a bold span *after* a mention still
+  covering its own words — passed with that line deleted. `block.end` bounds `blockMarks`' **scan**
+  rather than shifting offsets, so removing it truncates the block's LAST position out of the scan and
+  nothing else. A mid-block mark is structurally blind to it. The honest gate puts the mark at the
+  block's end, where it fails `'bol'` for `'bold'`.
+- **The assertion against `undefined`.** The inverse-never-wakes pin read `undo.txn`, but `Inverted`
+  is `{barrier: false, tx} | {barrier: true}`. `mentionedSeats(undefined)` returns `[]` by its own
+  quarantine rule, so the assertion passed while testing nothing — and the *plan text* had specified
+  `.txn!`, so the error survived both authoring and review. It only surfaced when the second `invert`
+  call threw. Correct shape: **prove the fixture is what you think it is, then prove the property** —
+  assert `barrier === false`, assert the undo carries `deleteIds` and the redo `reviveIds`, and only
+  then assert neither wakes anyone.
+- **The tautological baseline.** A characterization gate for a moved function is only evidence if its
+  expected values were captured from the **pre-change** implementation. Old behaviour is the truth the
+  new code must match; a baseline recomputed from the new code asserts that the new code equals
+  itself. Capture the baseline first, in a separate step, and paste it in.
+
+**Lesson: red-first and mutation are two different questions, and both are cheap.** Red-first asks
+"can this test fail?" Deleting the guarded line asks "does it fail for MY reason?" — the second is
+what distinguishes a gate from a coincidence. Do it for every pin whose claim names a specific line,
+and be suspicious when a gate's subject is a scan bound, a range end, or anything whose absence
+degrades an edge rather than the middle: those fail only at the boundary, so a fixture aimed at the
+middle will pass forever.
+
+**Corollary for plans:** a plan's code snippets are a defect source with the same authority as code
+(this repo has priors — four defects in one slice came from its plan's own text). A snippet asserting
+against a mistyped field is invisible in review precisely because it looks like a passing test.
+
 ### (add entries as they are remembered — one incident per entry, no matter how small)
