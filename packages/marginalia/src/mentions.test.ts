@@ -1,6 +1,32 @@
-import { test, expect } from "vitest";
+import { test, expect, beforeAll } from "vitest";
 import { parseMentions, MENTION_SENTINEL } from "./mentions.js";
+import { doc, marker, text, createAllocator, apply, parsePositionId } from "@zettel/model";
+import type { Doc, Run } from "@zettel/model";
+import { registerCommentIsland } from "@zettel/island-comment";
+import { buildComment, buildReplyRich } from "./index.js";
 import type { InlinePara } from "./index.js";
+
+beforeAll(() => registerCommentIsland());
+
+// A seeded doc with one comment thread, mirroring marginalia.test.ts's own `seed`.
+const seed = () => {
+  const alloc = createAllocator("julian", 0);
+  const ids = alloc.alloc(12); // 1 marker + 11 chars ("hello world")
+  const base = doc(marker(ids[0]!, "paragraph"), text(ids[1]!, "hello world"));
+  const { txn, handle } = buildComment(base, "julian", alloc, 1, 6);
+  return { doc: apply(base, txn), alloc, handle };
+};
+
+// Every run inside the thread's body slot, in order. `handle` is the thread island's serialized
+// PositionId, so parse it and match the island by id — never "the first comment-thread island",
+// which would quietly read the wrong thread the day a test seeds two.
+const bodyRuns = (d: Doc, handle: string): Run[] => {
+  const id = parsePositionId(handle);
+  for (const r of d.store.runs())
+    if (r.kind === "island" && r.id.agent === id.agent && r.id.counter === id.counter)
+      return [...(r.slots["body"]?.store.runs() ?? [])];
+  return [];
+};
 
 const SEATS = ["julian", "cc/foo", "cc/foo-bar", "advisor/claude"];
 const para = (text: string, spans: InlinePara["spans"] = []): InlinePara => ({ text, spans });
@@ -82,4 +108,31 @@ test("mark values survive the remap", () => {
 test("no seats known → the text is returned untouched", () => {
   const [p] = parseMentions([para("hey @julian")], []);
   expect(p!.text).toBe("hey @julian");
+});
+
+// --- the builder: mentions become inline-object runs ----------------------------------------
+
+test("buildReplyRich emits an inline-object run for each mention, text split around it", () => {
+  const { doc: d, alloc, handle } = seed();
+  const paras = parseMentions([{ text: "hey @julian ok", spans: [] }], ["julian"]);
+  const after = apply(d, buildReplyRich(d, "julian", alloc, handle, paras));
+  const runs = bodyRuns(after, handle).filter((r) => !r.deleted);
+  expect(runs.map((r) => r.kind)).toEqual(["marker", "text", "inline-object", "text"]);
+  expect((runs[1] as { text: string }).text).toBe("hey ");
+  expect(runs[2]).toMatchObject({ kind: "inline-object", objectType: "mention", props: { seat: "julian" } });
+  expect((runs[3] as { text: string }).text).toBe(" ok");
+});
+
+test("a mention at the very start emits no leading text run", () => {
+  const { doc: d, alloc, handle } = seed();
+  const paras = parseMentions([{ text: "@julian hi", spans: [] }], ["julian"]);
+  const after = apply(d, buildReplyRich(d, "julian", alloc, handle, paras));
+  const runs = bodyRuns(after, handle).filter((r) => !r.deleted);
+  expect(runs.map((r) => r.kind)).toEqual(["marker", "inline-object", "text"]);
+});
+
+test("buildReplyRich refuses an object offset that is not the sentinel", () => {
+  const { doc: d, alloc, handle } = seed();
+  expect(() => buildReplyRich(d, "julian", alloc, handle, [{ text: "plain text", spans: [], objects: [{ offset: 2, seat: "julian" }] }]))
+    .toThrow(/sentinel/);
 });

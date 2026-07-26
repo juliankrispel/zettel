@@ -1,9 +1,10 @@
 import {
-  marker, text, spliceAt, tx, arrayStore, positionCount, serializePositionId, parsePositionId,
+  marker, text, inlineObject, spliceAt, tx, arrayStore, positionCount, serializePositionId, parsePositionId,
   anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark, attributesAt,
   type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp, type MarkChange,
 } from "@zettel/model";
 import { commentThreadIsland, setResolved, react, summarizeReactions } from "@zettel/island-comment";
+import { MENTION_OBJECT, MENTION_SENTINEL } from "./mentions.js";
 import type { CommentProps, ReactionSummary } from "@zettel/island-comment";
 
 // Shared comment mechanics for the prototype — used by the browser client, the CLI, and
@@ -86,7 +87,21 @@ export const buildReplyRich = (doc: Doc, agent: AgentId, alloc: Allocator, handl
     content.push(marker(alloc.alloc(1)[0]!, i === 0 ? REPLY_FIRST : REPLY_CONT));
     off += 1;
     for (const sp of para.spans) markSpecs.push({ from: off + sp.from, to: off + sp.to, type: sp.type, value: sp.value });
-    if (para.text.length > 0) { content.push(text(alloc.alloc(para.text.length)[0]!, para.text)); off += para.text.length; }
+    // Each mention object replaces exactly ONE sentinel character, so the positions this
+    // paragraph consumes still equal `para.text.length` — which is why the mark offsets
+    // computed above (text-space) need no adjustment here (position-space).
+    let cursor = 0;
+    for (const o of [...(para.objects ?? [])].sort((a, b) => a.offset - b.offset)) {
+      if (para.text[o.offset] !== MENTION_SENTINEL)
+        throw new Error("buildReplyRich: object offset does not point at the sentinel");
+      const lead = para.text.slice(cursor, o.offset);
+      if (lead.length > 0) { content.push(text(alloc.alloc(lead.length)[0]!, lead)); off += lead.length; }
+      content.push(inlineObject(alloc.alloc(1)[0]!, MENTION_OBJECT, { seat: o.seat }));
+      off += 1;
+      cursor = o.offset + 1;
+    }
+    const tail = para.text.slice(cursor);
+    if (tail.length > 0) { content.push(text(alloc.alloc(tail.length)[0]!, tail)); off += tail.length; }
   });
   const splice = spliceAt(slot, base, 0, content, undefined, path);
   const postSlot = applyToSlot(doc, threadId, splice);
