@@ -72,7 +72,13 @@
       /* scoped to #panelBody (not #panel) so these rules never reach the sibling #panelClose,
          which has its own close-icon styling above and would otherwise be shrunk/underlined
          by these -- #panelClose is a `button` too, but lives outside #panelBody's subtree. */
-      #panelBody input { width: 100%; box-sizing: border-box; border: 1px solid rgba(141,134,122,0.45); background: #fffdf7; padding: .4rem; font: inherit; font-size: 0.8rem; margin-top: .6rem; }
+      #panelBody input, #panelBody .reply-input { width: 100%; box-sizing: border-box; border: 1px solid rgba(141,134,122,0.45); background: #fffdf7; padding: .4rem; font: inherit; font-size: 0.8rem; margin-top: .6rem; }
+      /* the composer is a textarea so Shift+Enter can make the blank line a second paragraph
+         needs -- it starts one line tall and grows only when the writer asks for room. */
+      #panelBody .reply-input { resize: vertical; min-height: 1.9rem; line-height: 1.35; }
+      /* the markdown hint reads as apparatus, not instruction: it shows the syntax and costs
+         nothing to ignore (docs/marginalia-ux-brief.md's slip standard). */
+      #panelBody .reply-hint { font-size: 0.64rem; color: #8d867a; opacity: .8; margin-top: .2rem; letter-spacing: .02em; }
       #panelBody .panel-body-edit { width: 100%; box-sizing: border-box; border: 1px solid rgba(141,134,122,0.45); background: #fffdf7; padding: .4rem; font: inherit; font-size: 0.8rem; margin-top: .6rem; resize: vertical; }
       #panelBody .row { display: flex; gap: .5rem; margin-top: .6rem; }
       #panelBody button:not(.chip) { font: inherit; font-size: 0.72rem; font-family: "Iowan Old Style", Palatino, serif; font-style: italic; color: #555046; background: none; border: 0; border-bottom: 1px solid rgba(141,134,122,0.5); cursor: pointer; padding: 0; }

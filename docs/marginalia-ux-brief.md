@@ -108,6 +108,19 @@ as typeset marks. Small slice, big tone shift.
 No rich text in the browser composer (3c, draft-then-submit, decided); thread links /
 deep-linking (the addressing slice); promote-to-gloss (Project C slice 2).
 
+> **Note 2026-07-26 — half of "no rich text in the composer" was a locked door, and it is now
+> open (`da58d1f`).** The composer's *authoring surface* is still 3c's to design, but the marks
+> were never missing: `Client.reply` has always run the text through `parseMarkdownToParas`, so
+> `**bold**`, `` `code` `` and safe links have always reached the record and always rendered
+> (`blockToHtml`). Two things hid that. (a) Nothing on the page said markdown worked — now a quiet
+> hint line demonstrates the syntax. (b) The composer was a single-line `<input>`, and an
+> `<input>` **sanitizes newlines out of its own value** (`"a\n\nb"` → `"ab"`, measured), while
+> `parseMarkdownToParas` splits paragraphs on blank lines — so a multi-paragraph reply was
+> *structurally unreachable* from the browser though the record, builder and renderer all
+> supported it. A `<textarea>` (Enter sends, Shift+Enter newlines) closes it. Same lesson as
+> Finding 1: the capability existed and had no door. **3c still owns** draft-then-submit, a real
+> rich editing surface, and Finding 4's form language for this field.
+
 ## What already meets the standard (keep, and generalize)
 
 The active-card ↔ anchor-highlight coupling (amber border + deeper tint) is slip-quality —

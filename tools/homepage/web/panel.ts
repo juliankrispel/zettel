@@ -85,7 +85,8 @@ const reactionRow = (
 // COMMENT: excerpt (orphan-styled when anchorText === "") · thread reaction row (target =
 // thread handle) · replies (author · time · blockToHtml(block) per block, plus a per-reply
 // reaction row, target = reply handle; deleted replies show "retracted by <agent>" struck-
-// through) · a reply input · a row with resolve + retract buttons.
+// through) · a reply composer (a textarea — Enter sends, Shift+Enter makes the blank line that a
+// second paragraph needs) · a row with resolve + retract buttons.
 // GLOSS: excerpt · the gloss body (div.panel-body, read-only by default) · an "edit" button
 // (Task 2.4, gated on affordances("gloss").editBody) that swaps the body to a textarea +
 // save/cancel, committing via `handlers.onEditBody` · a retract button. NO reply input, NO
@@ -145,14 +146,7 @@ export const buildPanelBody = (a: Annotation, opts: PanelOpts, handlers: PanelHa
     body.appendChild(box);
   }
 
-  if (a.affordances.reply) {
-    const input = document.createElement("input");
-    input.placeholder = "reply…";
-    input.onkeydown = (e) => {
-      if (e.key === "Enter" && input.value.trim()) { handlers.onReply(input.value.trim()); input.value = ""; }
-    };
-    body.appendChild(input);
-  }
+  if (a.affordances.reply) body.appendChild(replyComposer(handlers.onReply));
 
   if (a.affordances.resolve || a.affordances.retract) {
     const row = document.createElement("div");
@@ -172,6 +166,43 @@ export const buildPanelBody = (a: Annotation, opts: PanelOpts, handlers: PanelHa
     body.appendChild(row);
   }
   return body;
+};
+
+// The reply composer. A `<textarea>`, not an `<input>`, for one reason: `Client.reply` runs the
+// text through `parseMarkdownToParas`, which splits paragraphs on BLANK LINES — so with a
+// single-line field a multi-paragraph reply was structurally UNREACHABLE from the browser, even
+// though the builder (`buildReplyRich`), the record (one ReplyBlock per paragraph) and the
+// renderer (`blockToHtml`, above) all support it. Capability without a door — the same shape as
+// the gloss-creation defect, and the reason this is a bugfix rather than a feature.
+//
+// Enter sends (bare, or with Cmd/Ctrl) and swallows the keystroke so no stray newline is left
+// behind in the field; Shift+Enter falls through to the browser's own newline insertion, which is
+// what makes the blank line — and so the second paragraph — typable at all.
+//
+// The hint DEMONSTRATES the syntax instead of naming it: the marks have always worked (bold,
+// italic, code and safe links, see @zettel/marginalia's reply-render), they were just invisible.
+// A real rich draft-then-submit surface is still Comments v2 slice 3c; this is only the door.
+const replyComposer = (onReply: PanelHandlers["onReply"]): HTMLElement => {
+  const wrap = document.createElement("div");
+  wrap.className = "reply-composer";
+  const field = document.createElement("textarea");
+  field.className = "reply-input";
+  field.rows = 1;
+  field.placeholder = "reply…";
+  field.onkeydown = (e) => {
+    if (e.key !== "Enter" || e.shiftKey) return; // Shift+Enter: let the browser insert a newline
+    e.preventDefault();                          // Enter is send — never also a newline
+    const text = field.value.trim();
+    if (!text) return;
+    onReply(text);
+    field.value = "";
+  };
+  const hint = document.createElement("div");
+  hint.className = "reply-hint";
+  hint.textContent = "**bold** · `code` · ⇧↵ newline · blank line = new ¶";
+  wrap.appendChild(field);
+  wrap.appendChild(hint);
+  return wrap;
 };
 
 const readOnlyGlossBody = (bodyText: string): HTMLElement => {

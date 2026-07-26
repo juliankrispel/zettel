@@ -50,17 +50,18 @@ const gloss: Annotation = {
 // THE DECISIVE test (task-2.3-facts.md's "the panel test fixes the architecture"): the panel
 // is the full actionable surface. A comment panel has both a reply input and a reaction row;
 // a gloss panel has neither -- gated on affordances("gloss").reply/.react, not field-sniffing.
-test("a comment panel has a reply input and a reaction row", () => {
+test("a comment panel has a reply composer and a reaction row", () => {
   installDom();
   const el = buildPanelBody(comment, opts, noopHandlers);
-  assert.ok(el.querySelector("input"), "comment panel has a reply input");
+  assert.ok(el.querySelector("textarea.reply-input"), "comment panel has a reply composer");
   assert.ok(el.querySelector(".rx-row"), "comment panel has a reaction row");
 });
 
-test("a gloss panel has NO reply input and NO reaction row, but has a Retract", () => {
+test("a gloss panel has NO reply composer and NO reaction row, but has a Retract", () => {
   installDom();
   const el = buildPanelBody(gloss, opts, noopHandlers);
-  assert.equal(el.querySelector("input"), null, "gloss panel has no reply input (affordances(\"gloss\").reply === false)");
+  assert.equal(el.querySelector(".reply-input"), null, "gloss panel has no reply composer (affordances(\"gloss\").reply === false)");
+  assert.equal(el.querySelector(".reply-hint"), null, "...and so no composer hint either");
   assert.equal(el.querySelector(".rx-row"), null, "gloss panel has no reaction row (affordances(\"gloss\").react === false)");
   const retract = [...el.querySelectorAll("button")].find((b) => b.textContent === "retract");
   assert.ok(retract, "gloss panel has a retract button");
@@ -131,13 +132,15 @@ test("editing + saving a gloss body invokes onEditBody with (handle, newText)", 
 
 // The affordance gate (binding, task-2.4-facts.md): a COMMENT panel must NEVER get a body
 // editor, even though buildPanelBody always receives a fully-populated PanelHandlers
-// (including onEditBody) -- absence of the "edit" button/textarea is structural, not just
-// unwired, since the comment branch never calls glossBodyEditor at all.
-test("a comment panel has NO body editor (no edit button, no textarea)", () => {
+// (including onEditBody) -- absence of the "edit" button/body textarea is structural, not just
+// unwired, since the comment branch never calls glossBodyEditor at all. Note the assertion is on
+// `textarea.panel-body-edit`, not on `textarea`: a comment panel now legitimately carries ONE
+// textarea, the reply composer, so the bare-tag form would pass for the wrong reason.
+test("a comment panel has NO body editor (no edit button, no .panel-body-edit textarea)", () => {
   installDom();
   const el = buildPanelBody(comment, opts, noopHandlers);
   assert.equal([...el.querySelectorAll("button")].some((b) => b.textContent === "edit"), false, "no edit button on a comment panel");
-  assert.equal(el.querySelector("textarea"), null, "no textarea on a comment panel");
+  assert.equal(el.querySelector("textarea.panel-body-edit"), null, "no body editor on a comment panel");
   assert.equal(el.querySelector(".panel-body"), null, "no gloss-style body div on a comment panel either");
 });
 
@@ -178,15 +181,89 @@ test("startEditingBody is false by default -- an ordinary (non-just-created) glo
   assert.equal(el.querySelector("textarea"), null, "no textarea until 'edit' is clicked");
 });
 
-test("pressing Enter in the reply input with text invokes onReply and clears the field", () => {
+// ---- the reply composer ------------------------------------------------------------------
+//
+// `keydown` must be dispatched with `cancelable: true` or `preventDefault()` is a no-op and
+// `defaultPrevented` reads false however the handler behaves -- which would silently invert the
+// "Enter is swallowed / Shift+Enter falls through" assertions below.
+const keydown = (el: Element, key: string, mods: Record<string, boolean> = {}): boolean =>
+  el.dispatchEvent(new (dom!.window as any).KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...mods }));
+
+const composerOf = (el: HTMLElement): HTMLTextAreaElement => el.querySelector("textarea.reply-input") as HTMLTextAreaElement;
+
+test("pressing Enter in the reply composer with text invokes onReply and clears the field", () => {
   installDom();
   let replied: string | null = null;
   const el = buildPanelBody(comment, opts, { ...noopHandlers, onReply: (text) => { replied = text; } });
-  const input = el.querySelector("input") as HTMLInputElement;
-  input.value = "a reply";
-  input.dispatchEvent(new (dom!.window as any).KeyboardEvent("keydown", { key: "Enter" }));
+  const field = composerOf(el);
+  field.value = "a reply";
+  const notCancelled = keydown(field, "Enter");
   assert.equal(replied, "a reply");
-  assert.equal(input.value, "");
+  assert.equal(field.value, "");
+  assert.equal(notCancelled, false, "Enter is swallowed -- a send must not ALSO insert a newline");
+});
+
+// THE PIN. A multi-paragraph reply has always been representable (one ReplyBlock per paragraph,
+// `packages/marginalia/src/marginalia.test.ts:44`) and `Client.reply` has always split on blank
+// lines -- but the composer was a single-line `<input>`, where a newline cannot be typed, so no
+// browser user could ever reach it. This asserts the composer can now hold a blank line and hands
+// it to `onReply` INTACT; `main.ts` passes that string straight to `client.reply`, whose
+// `parseMarkdownToParas` turns it into the two paragraphs.
+test("THE PIN: a two-paragraph reply survives the composer and reaches onReply verbatim", () => {
+  installDom();
+  let replied: string | null = null;
+  const el = buildPanelBody(comment, opts, { ...noopHandlers, onReply: (text) => { replied = text; } });
+  const field = composerOf(el);
+  field.value = "first **bold** para\n\nsecond *italic* para";
+  keydown(field, "Enter");
+  assert.equal(replied, "first **bold** para\n\nsecond *italic* para",
+    "the blank line reaches the client unmangled -- this is what parseMarkdownToParas splits on");
+});
+
+test("Shift+Enter does NOT send, and falls through so the browser inserts the newline", () => {
+  installDom();
+  let replies = 0;
+  const el = buildPanelBody(comment, opts, { ...noopHandlers, onReply: () => { replies += 1; } });
+  const field = composerOf(el);
+  field.value = "first para";
+  const notCancelled = keydown(field, "Enter", { shiftKey: true });
+  assert.equal(replies, 0, "Shift+Enter is a newline, not a send");
+  assert.equal(field.value, "first para", "the field is not cleared");
+  assert.equal(notCancelled, true, "the handler leaves the keystroke to the browser's own newline insertion");
+});
+
+test("Cmd/Ctrl+Enter also sends (the habit from every other composer)", () => {
+  installDom();
+  for (const mod of ["metaKey", "ctrlKey"]) {
+    let replied: string | null = null;
+    const el = buildPanelBody(comment, opts, { ...noopHandlers, onReply: (text) => { replied = text; } });
+    const field = composerOf(el);
+    field.value = "sent with " + mod;
+    keydown(field, "Enter", { [mod]: true });
+    assert.equal(replied, "sent with " + mod);
+  }
+});
+
+test("Enter on an empty composer does nothing -- no empty reply, no newline", () => {
+  installDom();
+  let replies = 0;
+  const el = buildPanelBody(comment, opts, { ...noopHandlers, onReply: () => { replies += 1; } });
+  const field = composerOf(el);
+  field.value = "   \n  ";
+  keydown(field, "Enter");
+  assert.equal(replies, 0);
+});
+
+// Discoverability, not decoration: the marks work (bold/italic/code/safe links, via
+// @zettel/marginalia's reply-render) and nothing on the page said so. The hint shows the syntax
+// rather than naming it, and names the key that makes a second paragraph possible.
+test("the composer carries a quiet hint that markdown works, including the newline key", () => {
+  installDom();
+  const el = buildPanelBody(comment, opts, noopHandlers);
+  const hint = el.querySelector(".reply-hint");
+  assert.ok(hint, "the composer has a hint line");
+  assert.match(hint!.textContent ?? "", /\*\*bold\*\*/, "it demonstrates a mark instead of naming markdown");
+  assert.match(hint!.textContent ?? "", /⇧↵/, "it names the newline key -- the door to a second paragraph");
 });
 
 // Attribution A: author is typographically primary (small-caps + agent colour), claimed time
