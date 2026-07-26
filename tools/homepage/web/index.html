@@ -57,7 +57,9 @@
       .panel-excerpt.orphan { color: #c73e1d; text-decoration: line-through; }
       .panel-reply { margin: .8rem 0; padding-bottom: .6rem; border-bottom: 1px solid rgba(141,134,122,0.3); }
       .panel-reply.deleted .panel-para { text-decoration: line-through; opacity: .6; }
-      .panel-meta { font-size: 0.72rem; color: #8d867a; margin-bottom: .2rem; letter-spacing: .02em; }
+      .panel-meta { display: flex; align-items: baseline; gap: .6rem; margin-bottom: .2rem; }
+      .panel-who { font-variant: small-caps; letter-spacing: .06em; font-weight: 600; font-size: 0.8rem; }
+      .panel-when { margin-left: auto; font-size: 0.7rem; color: #8d867a; font-variant-numeric: oldstyle-nums; }
       .panel-para { margin: .2rem 0; }
       .panel-body { font-style: italic; margin: .6rem 0 1rem; }
       .rx-row { display: flex; gap: 4px; margin-top: .3rem; align-items: center; flex-wrap: wrap; }
@@ -83,7 +85,17 @@
         font-size: 0.66rem; letter-spacing: 0.18em; text-transform: uppercase; color: #8d867a; }
       #runhead a { color: inherit; text-decoration: none; border-bottom: 1px solid rgba(141,134,122,0.5); cursor: pointer; margin-left: 0.9rem; }
       #runhead a.on { color: #c73e1d; border-bottom-color: #c73e1d; }
-      #runhead .who { color: #555046; }
+      #runhead .who { color: #555046; font-style: italic; text-transform: none; letter-spacing: 0; margin-right: .3rem; }
+      /* the guard banner: a throwing record-mutating handler surfaces HERE and the surface stays
+         mounted (never a silent white-screen). In-palette: paper bg, ink text, amber hairline. */
+      #guardBanner { position: fixed; top: 0; left: 0; right: 0; z-index: 50; display: none;
+        background: #f4f0e5; color: #555046; border-bottom: 1px solid #c9a227;
+        font-family: "Iowan Old Style", Palatino, serif; font-size: 0.8rem; padding: .5rem 1rem; }
+      #guardBanner.show { display: block; }
+      /* the house fade (160ms opacity + 3px rise) for newly-arrived replies; reduced-motion off */
+      @keyframes arrive { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+      .fadein { animation: arrive .16s ease-out; }
+      @media (prefers-reduced-motion: reduce) { .fadein { animation: none; } .slip { transition: none; } }
       /* mark-decorations.ts paints em/emkind/fnref as classed spans (not the real <em>/<sup>
          tags the publish path emits), so chrome.html's tag-targeted rules for `em`, `.kind`
          and `sup.fnref` don't reach them. Mirror their key visual properties here so these
@@ -94,7 +106,8 @@
     </style>
   </head>
   <body>
-    <div id="runhead"><span class="who"></span><a id="tDeleted">show deleted</a><a id="tUndo">undo</a><a id="tRedo">redo</a></div>
+    <div id="guardBanner"></div>
+    <div id="runhead"><span class="who"></span><a id="tDeleted">show deleted</a><a id="tUndo" title="undo">↶</a><a id="tRedo" title="redo">↷</a></div>
     <div id="page"></div>
     <div id="rail"></div>
     <div id="panel" hidden>

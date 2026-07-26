@@ -96,7 +96,10 @@ test("a deleted reply is marked .deleted and its meta shows 'retracted by <agent
   const el = buildPanelBody(withDeletedReply, opts, noopHandlers);
   const reply = el.querySelector(".panel-reply");
   assert.ok(reply?.classList.contains("deleted"));
-  assert.equal(reply?.querySelector(".panel-meta")?.textContent, "sam · retracted by julian");
+  // Attribution A renders the meta as two sibling spans (author + corner note) with no separator
+  // text node between them, so assert each span rather than the joined textContent.
+  assert.equal(reply?.querySelector(".panel-who")?.textContent, "sam");
+  assert.equal(reply?.querySelector(".panel-when")?.textContent, "retracted by julian");
 });
 
 test("the gloss panel renders the gloss body read-only", () => {
@@ -184,4 +187,27 @@ test("pressing Enter in the reply input with text invokes onReply and clears the
   input.dispatchEvent(new (dom!.window as any).KeyboardEvent("keydown", { key: "Enter" }));
   assert.equal(replied, "a reply");
   assert.equal(input.value, "");
+});
+
+// Attribution A: author is typographically primary (small-caps + agent colour), claimed time
+// quiet in its own corner span. Exact agentColor hex is covered by attribution.test.ts.
+test("attribution A: author in coloured .panel-who, claimed time in .panel-when", () => {
+  installDom();
+  const withTime: PanelOpts = { agent: "julian", replyTimes: new Map([["sam:4", 1_700_000_000_000]]) };
+  const el = buildPanelBody(comment, withTime, noopHandlers);
+  const who = el.querySelector(".panel-who") as HTMLElement;
+  assert.equal(who.textContent, "sam");
+  assert.ok(who.style.color, "author name carries an agent colour");
+  assert.ok(el.querySelector(".panel-when")?.textContent, "a claimed time renders in its own corner span");
+});
+
+// House fade (seen-set gated): a reply not yet in `seen` fades in once, then is recorded so a
+// later re-render of the same reply does not re-fade.
+test("house fade: a reply absent from `seen` gets .fadein and is then recorded; a seen reply does not", () => {
+  installDom();
+  const seen = new Set<string>();
+  const first = buildPanelBody(comment, opts, noopHandlers, seen);
+  assert.ok(first.querySelector(".panel-reply")?.classList.contains("fadein"), "new reply fades in");
+  const second = buildPanelBody(comment, opts, noopHandlers, seen);
+  assert.equal(second.querySelector(".panel-reply")?.classList.contains("fadein"), false, "seen reply does not re-fade");
 });

@@ -1,6 +1,7 @@
 import { parsePositionId } from "@zettel/model";
 import type { ReactionSummary } from "@zettel/island-comment";
 import { blockToHtml, type Annotation } from "@zettel/marginalia";
+import { agentColor } from "./attribution.ts";
 
 // Pulled out of main.ts (mirrors rail.ts's own extraction) so the panel drawer's BODY is a
 // pure, DOM-only function main.ts can wire up to its own client/post/renderPage state via
@@ -89,7 +90,7 @@ const reactionRow = (
 // (Task 2.4, gated on affordances("gloss").editBody) that swaps the body to a textarea +
 // save/cancel, committing via `handlers.onEditBody` · a retract button. NO reply input, NO
 // reaction row — affordances("gloss").reply === false && .react === false.
-export const buildPanelBody = (a: Annotation, opts: PanelOpts, handlers: PanelHandlers): HTMLElement => {
+export const buildPanelBody = (a: Annotation, opts: PanelOpts, handlers: PanelHandlers, seen?: Set<string>): HTMLElement => {
   const body = document.createElement("div");
 
   const excerpt = document.createElement("div");
@@ -114,13 +115,25 @@ export const buildPanelBody = (a: Annotation, opts: PanelOpts, handlers: PanelHa
   // (text + href are already escaped there; do NOT re-escape or use textContent).
   for (const r of a.replies) {
     const box = document.createElement("div");
-    box.className = "panel-reply" + (r.deleted ? " deleted" : "");
+    // House fade (seen-set gated): a reply whose handle is not yet in `seen` is newly-arrived and
+    // fades in once; then it's recorded so a later re-render of the same reply doesn't re-fade.
+    const fresh = seen ? !seen.has(r.handle) : false;
+    box.className = "panel-reply" + (r.deleted ? " deleted" : "") + (fresh ? " fadein" : "");
+    if (seen) seen.add(r.handle);
+    // Attribution A: author in small-caps + the agent's colour (colour IS the agent, everywhere),
+    // claimed time (or the retraction note) quiet in the corner.
     const meta = document.createElement("div");
     meta.className = "panel-meta";
+    const who = document.createElement("span");
+    who.className = "panel-who";
+    who.textContent = r.author;
+    who.style.color = agentColor(r.author);
+    meta.appendChild(who);
     const t = opts.replyTimes.get(replyKey(r.handle));
-    meta.textContent = r.deleted
-      ? `${r.author} · retracted by ${r.deletedBy ?? "?"}`
-      : t ? `${r.author} · ${new Date(t).toLocaleString()}` : r.author;
+    const when = document.createElement("span");
+    when.className = "panel-when";
+    when.textContent = r.deleted ? `retracted by ${r.deletedBy ?? "?"}` : t ? new Date(t).toLocaleString() : "";
+    meta.appendChild(when);
     box.appendChild(meta);
     for (const b of r.blocks) {
       const p = document.createElement("p");

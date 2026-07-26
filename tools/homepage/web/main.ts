@@ -12,6 +12,7 @@ import { buildSlip, type SlipHandlers } from "./rail.ts";
 import { buildPanelBody, type PanelHandlers } from "./panel.ts";
 import { spanOf, contentStartOf, mountSelectionAffordance } from "./selection-affordance.ts";
 import { createSelectionActions } from "./selection-actions.ts";
+import { guard } from "./guard.ts";
 
 // The newsprint surface: the homepage's own projection (render.ts, imported not forked) IS the
 // collaboration view. We render it addressable (data-pos handles per block), transplant it into
@@ -41,13 +42,27 @@ let panelWidth = 380;                   // px (UI state)
 // with the textarea focused. Cleared unconditionally inside renderPanel once read, so an
 // unrelated later render (a reply, a remote txn, showDeleted) never re-forces edit mode.
 let focusGlossHandle: string | null = null;
+const seenReplies = new Set<string>(); // UI state: which replies have already faded in (never record)
+let bannerTimer: ReturnType<typeof setTimeout> | undefined; // clears the guard banner; cleared per-call
 
-$("runhead").querySelector(".who")!.textContent = AGENT + " · ";
+$("runhead").querySelector(".who")!.textContent = `writing as ${AGENT}`;
 
 // ---- transport (same butler as every agent) --------------------------------
 const post = async (file: { name: string; json: string }): Promise<void> => {
   const res = await fetch(`${BUTLER}/txn?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file.json });
   if (!res.ok && res.status !== 409) console.error("POST /txn", res.status, await res.text());
+};
+// A throwing record-mutating handler surfaces here and the surface STAYS MOUNTED (guard the
+// white-screen failure class: no `void (async …)()` that lets a rejection vanish and a
+// half-cleared re-render leave the page blank). `flash` (the runhead .who span) stays the
+// register for benign validation messages; this banner is for a handler that actually threw.
+const surface = (e: unknown): void => {
+  console.error("handler failed", e);
+  const b = $("guardBanner");
+  b.textContent = "Something went wrong with that action — your text is safe. " + String(e);
+  b.classList.add("show");
+  clearTimeout(bannerTimer);
+  bannerTimer = setTimeout(() => b.classList.remove("show"), 6000);
 };
 const asFiles = (txns: { name: string; content: unknown }[]) => txns.map((t) => ({ name: t.name, json: JSON.stringify(t.content) }));
 const load = async (): Promise<void> => {
@@ -131,7 +146,17 @@ const renderPage = (first: boolean): void => {
   // record or with a sibling region. Recomputed each render: prior region commits have already
   // been posted (onLocalTxn), so the ledger's high-water reflects them.
   const seedCounter = nextCounterFor(client.files().map((f) => f.name), AGENT);
-  regions = new RegionEditors($("page"), () => client!.doc, (txn) => { void post(client!.commitLocal(txn)); paintComments(); }, AGENT, seedCounter);
+  regions = new RegionEditors($("page"), () => client!.doc, (txn) => {
+    // Guard the most-hit record-mutating path (every keystroke's commit) against the white-screen
+    // class, WITHOUT changing its timing: commitLocal stays synchronous and before paintComments
+    // (so comment-anchor offsets are computed against the committed doc); only the async post is
+    // guarded, and a synchronous commit throw is caught too. No renderPage here (no-re-render).
+    try {
+      const file = client!.commitLocal(txn);
+      paintComments();
+      guard(async () => { await post(file); }, surface);
+    } catch (e) { surface(e); }
+  }, AGENT, seedCounter);
   regions.mountAll();
   regions.restoreFocus(focus);
   paintComments(); // paint highlights + rail onto the final (editor-mounted) DOM
@@ -239,28 +264,24 @@ const renderRail = (): void => {
 // it always reflects the doc as of the latest `renderPage` — never a stale snapshot from the
 // click that opened it.
 const buildPanelHandlers = (a: Annotation, handle: string): PanelHandlers => ({
-  onReply: (text) => { void (async () => { await post(client!.reply(handle, text, Date.now())); renderPage(false); })(); },
-  onResolve: () => {
-    void (async () => {
-      await post(client!.resolve(handle, Date.now()));
-      if (panelHandle === handle) panelHandle = null; // the resolved annotation no longer has a panel to show
-      renderPage(false);
-    })();
-  },
-  onRetract: () => {
-    void (async () => {
-      if (a.type === "gloss") await post(client!.commitLocal(buildRetractGloss(client!.doc, AGENT, freshAlloc(), handle)));
-      else await post(client!.retractThread(handle, Date.now()));
-      if (panelHandle === handle) panelHandle = null; // the retracted annotation no longer has a panel to show
-      renderPage(false);
-    })();
-  },
-  onReact: (target, emoji, value) => { void (async () => { await post(client!.react(handle, target, emoji, value, Date.now())); renderPage(false); })(); },
+  onReply: (text) => guard(async () => { await post(client!.reply(handle, text, Date.now())); renderPage(false); }, surface),
+  onResolve: () => guard(async () => {
+    await post(client!.resolve(handle, Date.now()));
+    if (panelHandle === handle) panelHandle = null; // the resolved annotation no longer has a panel to show
+    renderPage(false);
+  }, surface),
+  onRetract: () => guard(async () => {
+    if (a.type === "gloss") await post(client!.commitLocal(buildRetractGloss(client!.doc, AGENT, freshAlloc(), handle)));
+    else await post(client!.retractThread(handle, Date.now()));
+    if (panelHandle === handle) panelHandle = null; // the retracted annotation no longer has a panel to show
+    renderPage(false);
+  }, surface),
+  onReact: (target, emoji, value) => guard(async () => { await post(client!.react(handle, target, emoji, value, Date.now())); renderPage(false); }, surface),
   // Task 2.4 (SPIKE, Path B): gloss-body editing is record-level, same as buildGloss/
   // buildRetractGloss above -- built against the FULL doc via a fresh high-water allocator and
   // folded in through `commitLocal` (never a region editor: the gloss island's body slot has
   // no on-page host to dispatch through -- see gloss-command.ts's buildEditGlossBody doc comment).
-  onEditBody: (h, newText) => { void (async () => { await post(client!.commitLocal(buildEditGlossBody(client!.doc, AGENT, freshAlloc(), h, newText))); renderPage(false); })(); },
+  onEditBody: (h, newText) => guard(async () => { await post(client!.commitLocal(buildEditGlossBody(client!.doc, AGENT, freshAlloc(), h, newText))); renderPage(false); }, surface),
 });
 
 const renderPanel = (): void => {
@@ -285,7 +306,7 @@ const renderPanel = (): void => {
   // this render) must not leak into a later, unrelated render.
   const startEditingBody = focusGlossHandle === handle;
   focusGlossHandle = null;
-  body.appendChild(buildPanelBody(a, { agent: AGENT, replyTimes, startEditingBody }, buildPanelHandlers(a, handle)));
+  body.appendChild(buildPanelBody(a, { agent: AGENT, replyTimes, startEditingBody }, buildPanelHandlers(a, handle), seenReplies));
   if (startEditingBody) body.querySelector<HTMLTextAreaElement>("textarea.panel-body-edit")?.focus();
 };
 
@@ -314,11 +335,11 @@ const selectionActions = createSelectionActions({
   getDoc: () => client!.doc,
   agent: AGENT,
   alloc: freshAlloc,
-  commitGloss: (txn) => { void post(client!.commitLocal(txn)); },
+  commitGloss: (txn) => { guard(async () => { await post(client!.commitLocal(txn)); }, surface); },
   comment: (from, to) => {
     const { file, handle } = client!.comment(from, to, Date.now());
     activeHandle = handle;
-    void post(file).then(() => renderPage(false));
+    guard(async () => { await post(file); renderPage(false); }, surface);
     return handle;
   },
   // Open the just-created gloss's panel immediately, in edit mode, with the textarea focused
