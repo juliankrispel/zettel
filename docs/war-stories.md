@@ -232,4 +232,49 @@ middle will pass forever.
 (this repo has priors — four defects in one slice came from its plan's own text). A snippet asserting
 against a mistyped field is invisible in review precisely because it looks like a passing test.
 
+## The bug that was right most of the time (2026-07-26)
+
+Julian, mid-session: *"the positioning is broken"* — a comment card pinned at the top-right of the
+homepage while its highlighted text sat far down the abstract. The rail had measured its anchor by
+collapsing a `Range` at `anchor.from` and reading `getBoundingClientRect().top`.
+
+**In Blink a collapsed `Range` is only *sometimes* measurable**, and nothing at the call site says
+which case you are in. Measured in Chromium against a copy of the record, two live anchors:
+
+| anchor | `startContainer` | span range | collapsed |
+|---|---|---|---|
+| `single continuous sequence of positions` | a text node holding **one collapsed space**, point at its end | `{top: 458.98, h: 30}` | `{0,0,0,0}`, **0 client rects at both offsets** |
+| `begins from the opposite promise` | `"So Zettel "` (length 10) | `{top: 1724}` | **1 rect at every offset**, top 1723.88 |
+
+A node that paints no box has no caret box either. An anchor lands on exactly such a node whenever
+its phrase begins just after a mark boundary, because the space before it is then a text node of its
+own. So *those* cards reported `anchorY` 0 — and 0 packs to the top of the page — while their
+neighbours in ordinary text measured correctly.
+
+Three things kept this alive since the rail was written (`6045462`):
+
+- **Partly-right output doesn't read as a broken measurement.** A rail where most cards are right and
+  one is at the top looks like a misplaced card, not like arithmetic that returns zero. A total
+  failure would have been reported in an afternoon.
+- **The pure function was tested; the measurement feeding it was not.** `layoutRail` has real unit
+  tests and was never at fault — it was fed zeros and packed them faithfully. Testing the algorithm
+  proves nothing about the values handed to it, and the seam between them is where nobody looked.
+- **jsdom is structurally blind here.** It has no layout: every rect is zero for the broken *and* the
+  fixed form, so no headless pin could ever have gone red. The gate that finally caught it fakes the
+  one measured asymmetry — collapsed is unmeasurable, span is measurable — and cites the Chromium
+  numbers above, because a fake that isn't grounded in a measurement is just a second opinion from
+  the same author.
+
+The fix measures the anchor's **span** (`from → to`), which covers real text by construction and so
+cannot land on a boundary. This is also the explanation for a fact that had been sitting in plain
+sight: the highlight path built the same span range and was *always* right. **When one code path
+works and its neighbour doesn't, the difference between them is the bug** — here, four lines apart in
+the same file.
+
+**Lesson: "it works for most inputs" is a weaker signal than "it fails for all of them."** Prefer a
+measurement that cannot reach the degenerate case (a span over real text) to one that must be right
+about which case it is in (a caret at an arbitrary boundary). And when a DOM measurement is the
+subject, note explicitly in the test whether the headless realm can see it at all — five slices in a
+row now have found defects only a real browser could show (`0afefdf`, row 9, row 12, this one).
+
 ### (add entries as they are remembered — one incident per entry, no matter how small)
