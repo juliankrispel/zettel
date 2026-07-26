@@ -8,7 +8,7 @@ import { txnFromJson, txnOf, rangeStart } from "../../collab-proto/src/txn-io.ts
 import { layoutRail, readMarginalia, readGlosses, timesFromEnvelopes, seatsInDoc, type Card, type Annotation } from "@zettel/marginalia";
 import { RegionEditors } from "./region-editors.ts";
 import { buildRetractGloss, buildEditGlossBody } from "./gloss-command.ts";
-import { buildSlip, type SlipHandlers } from "./rail.ts";
+import { anchorTop, buildSlip, type SlipHandlers } from "./rail.ts";
 import { buildPanelBody, type PanelHandlers } from "./panel.ts";
 import { spanOf, contentStartOf, mountSelectionAffordance } from "./selection-affordance.ts";
 import { createSelectionActions } from "./selection-actions.ts";
@@ -278,9 +278,15 @@ const renderRail = (): void => {
     const slip = buildSlip(a, a.handle === activeHandle, slipHandlers);
     rail.appendChild(slip);
     built.set(a.handle, slip);
-    const pt = recordOffsetToDomPoint(a.anchor!.from);
-    let y = 0;
-    if (pt) { const rr = document.createRange(); rr.setStart(pt.node, pt.k); rr.setEnd(pt.node, pt.k); y = rr.getBoundingClientRect().top + scrollY - (pageRect.top + scrollY); }
+    // The anchor's SPAN is measured, not a caret at its start -- rail.ts's `anchorTop` owns that
+    // (and the reason); both ends are passed, so a caller that drops `to` degrades to the
+    // containing element's top rather than silently back to 0.
+    const from = recordOffsetToDomPoint(a.anchor!.from);
+    const to = recordOffsetToDomPoint(a.anchor!.to);
+    const top = from ? anchorTop(from, to) : null;
+    // top is viewport-relative, as is pageRect.top, so their difference is the scroll-invariant
+    // offset from the page's own top -- which is the coordinate space the rail's cards live in.
+    const y = top === null ? 0 : top - pageRect.top;
     cards.push({ id: a.handle, anchorY: Math.max(0, y), height: slip.offsetHeight, active: a.handle === activeHandle });
   }
   // layoutRail's contract (packages/marginalia/src/layout.ts:8): input MUST be sorted ascending
