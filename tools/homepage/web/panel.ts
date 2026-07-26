@@ -2,7 +2,7 @@ import { parsePositionId } from "@zettel/model";
 import type { ReactionSummary } from "@zettel/island-comment";
 import { blockToHtml, type Annotation } from "@zettel/marginalia";
 import { agentColor } from "./attribution.ts";
-import { attachMentionMenu } from "./mention-menu.ts";
+import { attachMentionMenu, type MentionableSeat } from "./mention-menu.ts";
 
 // Pulled out of main.ts (mirrors rail.ts's own extraction) so the panel drawer's BODY is a
 // pure, DOM-only function main.ts can wire up to its own client/post/renderPage state via
@@ -32,10 +32,11 @@ export interface PanelOpts {
   // for exactly the gloss handle it just created (a one-shot flag, cleared after one render);
   // panel.ts stays client-free, so it never decides WHEN this applies, only WHAT it renders.
   readonly startEditingBody?: boolean;
-  // The mentionable seats (the butler's roster ∪ the record's authors), supplied lazily by
+  // The mentionable seats (the butler's roster ∪ the record's authors, minus self, present
+  // first — see mention-menu.ts's `mentionableFrom`), supplied lazily by
   // main.ts. Absent → no `@` menu, which is the right behaviour for any surface that has no
   // roster to offer.
-  readonly seats?: () => readonly string[];
+  readonly seats?: () => readonly MentionableSeat[];
 }
 
 // A reply's claimed time is keyed "<agent>:<counter>" in `replyTimes` (see
@@ -213,7 +214,7 @@ const textAction = (label: string, onClick: () => void): HTMLButtonElement => {
 // `↵` glyph, not a browser button (brief Finding 4 — this whole composer used to be stock chrome
 // on handmade paper). The glyph is a real door too: Enter-to-send is invisible to anyone who
 // hasn't been told, and a pointer user should never have to guess a keystroke.
-const replyComposer = (onReply: PanelHandlers["onReply"], seats?: () => readonly string[]): HTMLElement => {
+const replyComposer = (onReply: PanelHandlers["onReply"], seats?: () => readonly MentionableSeat[]): HTMLElement => {
   const wrap = document.createElement("div");
   wrap.className = "reply-composer";
   const field = document.createElement("textarea");

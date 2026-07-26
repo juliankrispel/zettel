@@ -116,9 +116,21 @@
       /* Flipped by mention-menu.ts when the composer sits too near the top for the menu to open
          upward — otherwise a long roster paints off the top of the viewport. */
       #panelBody .mention-menu.below { bottom: auto; top: 100%; }
-      #panelBody .mention-menu button { display: block; width: 100%; text-align: left; padding: .15rem .5rem;
+      #panelBody .mention-menu button { display: flex; align-items: center; gap: .4rem; width: 100%; text-align: left;
+        padding: .15rem .5rem;
         background: none; border: 0; font: inherit; font-size: 0.72rem; color: #1a1712; cursor: pointer; }
       #panelBody .mention-menu button.active { background: rgba(26,23,18,.07); }
+      /* Presence in the menu is the SAME printer's mark as the collaborator row (#seats .seat),
+         at menu scale — one seat, one mark, wherever it appears. The square is rendered for
+         absent seats too so the names stay in one column: arriving presence colours a square in
+         place rather than shifting the row. A seat that has only ever written here recedes to the
+         page's quiet grey; the one that is connected keeps the ink. */
+      #panelBody .mention-menu .monogram { flex: none; width: 14px; height: 14px;
+        border: 1px solid rgba(141,134,122,0.35);
+        display: inline-flex; align-items: center; justify-content: center;
+        font-size: 8px; letter-spacing: 0.04em; font-style: normal; color: transparent; }
+      #panelBody .mention-menu button.present .monogram { border-color: currentColor; }
+      #panelBody .mention-menu button:not(.present) { color: #8d867a; }
       /* LIFECYCLE register (brief Finding 3): resolve/retract as quiet small-caps text-actions in
          the header region, siblings in tone of the runhead's SHOW DELETED -- never in the
          composer's seat, where `resolve` used to sit wearing the only button on the page. */

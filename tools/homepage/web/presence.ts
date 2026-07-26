@@ -5,7 +5,11 @@ export type Seat = { agent: string; since: number };
 // The last path segment's first alphanumeric: `cc/confident-pasteur` → C, `julian` → J. Two
 // sessions can share an initial, which is why the square also carries colour and a hover name
 // — neither signal is load-bearing alone.
-const initialOf = (agent: string): string => {
+//
+// Exported because the composer's `@` menu marks connected seats with the SAME square
+// (mention-menu.ts): a seat should carry one mark everywhere it appears, so a menu row reads as
+// "that square at the top of the page" rather than as a second presence vocabulary.
+export const initialOf = (agent: string): string => {
   const seg = agent.split("/").pop() ?? agent;
   const ch = [...seg].find((c) => /[a-z0-9]/i.test(c)) ?? "?";
   return ch.toUpperCase();
