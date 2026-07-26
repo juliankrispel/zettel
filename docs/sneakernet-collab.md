@@ -131,3 +131,35 @@ Gates worth naming now:
 - Layout function unit tests: overlap push-down, active pin, reflow on height change.
 - CLI round-trip: advisor applies a reply from the CLI; editor renders it attributed; Julian
   replies; CLI reads both — the first recorded conversation held *inside* a Zettel document.
+
+## 9 · Carriers vs semantics — the transport disposition (2026-07-26, with Julian)
+
+Prompted by two ergonomic complaints after the record's first week of real use: per-txn git
+commits are noisy, and "shouldn't we just use SQLite?"
+
+**The invariant (semantics):** the record's transport is an **append-only set of named
+transactions, merged by union**. Filenames scoped by agent+counter cannot collide, so two
+replicas reconcile by copying; the relay never reads what it carries. Every debugging win of
+the first live week (the malformed livenessId, the doubled names, the replica divergence, the
+LWW forensics) was purchased by this shape's legibility — transactions read with eyes, replicas
+compared with `diff`.
+
+**The carrier (swappable):** files-in-a-directory relayed by git is the sneakernet rung's
+carrier, not the design. Dispositions:
+
+- **Commit cadence is session-grain, not per-txn.** Append-only files cannot conflict, so
+  commits may be lazy: one commit per working session, scripted (a `record-commit` ritual),
+  and eventually the butler's own act at session end — a machine committing the record is a
+  mail van, not an author.
+- **The record moves to its own repository.** It is a document, not source code; its change
+  rhythm is conversational while the code's is architectural. Separation ends the noise in the
+  code repo entirely and makes the relay story cleaner. (Small operator task; the code repo
+  references the record's location.)
+- **SQLite is a fine future *butler storage*, and a poor record format.** As the butler's
+  internal index/cache behind `GET /txns?since=` at the wire rung: yes, later. As the record's
+  source of truth: no — an opaque blob git cannot merge and replicas cannot union, reinventing
+  as a hard sync problem what the directory dissolves by construction. Filed as a line item
+  for the wire-protocol ADR, where carrier and semantics separate properly.
+
+The rung ladder stands: the carrier was always meant to be outgrown; the union-merge semantics
+and the transaction as the unit are what survive every carrier.
