@@ -1,0 +1,220 @@
+# `zettel watch` — the doorbell
+
+Board row 4. Spec source: `docs/agent-presence.md` § 3 (and its 2026-07-26 AMENDED note),
+§ 4 (attention routing), § 7 (the bar). Depends on row 6 (mention objects) and row 14 (identity
++ presence), both landed.
+
+## Why now — the spec opens with its own measured failure
+
+At 22:44:00 on 2026-07-26, Julian wrote into the live record:
+
+> `@cc/confident-pasteur-d734d6 can you say hi?`
+
+A session holding that exact seat was running at the time, connected to the butler, with an open
+SSE stream that **did** receive the event — `event: txn / data: julian.800-817.json` is in its
+log. The reply landed at 22:55:08.
+
+**Mention-to-reply: 11 minutes 8 seconds** (668 s, from claimed txn timestamps — `julian` seq 163,
+`cc/confident-pasteur-d734d6` seq 164; claimed, not verified, per the standing rule). The bar
+(§ 7, item 1) budgets **15 s p50**, effectively all of it model think-time. This was ~45× over,
+and not because anything was slow: the connection saw the mention immediately and nothing
+*noticed*. The session was writing this spec at the time.
+
+> A doorbell that depends on someone glancing at a log has unbounded latency, which is the same
+> as no doorbell.
+
+That sentence is the design constraint, not commentary. Connected ≠ watching: the connection is
+passive, and the noticing is the part that does not exist yet.
+
+## Decisions taken in the session (not open)
+
+1. **Wake rule for v0: a mention of my own seat, and nothing else.** § 4's fuller manners
+   ("respond in your own threads") are v1. The narrow rule needs no document read at all — the
+   txn JSON alone decides — and cannot produce unbidden replies.
+2. **Transport: watch the directory, not the butler.** `fs.watch(txns/, {recursive:true})` plus a
+   periodic reconcile sweep. Covers every carrier — a `git pull`, an `rsync`, another agent's CLI
+   write — which is the sneakernet premise of the protocol. It also deletes one of the four
+   "irreducible" concerns outright: there is no connection, so there is nothing to reconnect.
+3. **Spawn powers: a narrow allowlist — the `zettel` CLI only.** A mention becomes "may write a
+   reply", never "may run anything".
+4. **Briefing: a pointer only.** Record dir, txn filename, mentioning seat. The spawned session
+   runs `zettel read` itself and reads `CLAUDE.md` as any operator session does.
+5. **Dispatch routes on the roster.** See Part B — this is the answer to interrupt-vs-spawn.
+
+## Part A · The verb
+
+```
+zettel watch <dir> [--agent <id>] [--dry-run]
+```
+
+A verb in the same binary, reusing the existing `requireAgent()` accessor (`--agent` →
+`ZETTEL_AGENT` → derived `cc/<worktree>`). `watch` therefore inherits row 14's refusal for free:
+no identity, no watching. There is no shared default seat to fall into.
+
+**`watch` is the CLI's first long-running, asynchronous verb, and that is a structural change.**
+Today `tools/zettel-cli/src/index.ts` wraps a *synchronous* dispatch in one `try { } catch`, which
+cannot catch a rejection thrown from a watcher callback or a spawn's exit handler. A doorbell that
+dies silently is worse than no doorbell, so `watch` installs its own error posture: every callback
+body is guarded, failures are logged with the offending filename, and the loop continues. Only an
+unusable record dir (missing `base.json`, unreadable `txns/`) exits non-zero.
+
+### The loop, five dumb steps
+
+1. **Notice.** `fs.watch(txns/, {recursive:true})` plus a periodic reconcile sweep, both feeding
+   one `seen` set of filenames. The sweep exists because `fs.watch` both misses events on some
+   filesystems and fires duplicates on others; a set keyed by filename makes either harmless. The
+   record's `txns/` already contains subdirectories (`advisor/`, `cc/`) because slash-prefixed
+   agent ids nest, so `recursive` is required, not decorative.
+2. **Seed, don't replay.** `seen` is initialised from the directory **at startup**. A watcher
+   started on a record full of old mentions must spawn nothing. This is the failure mode most
+   likely to embarrass us: the live record holds 164 txns, several mentioning a live seat, and a
+   naive start would answer all of them at once.
+3. **Decide, cheaply.** Parse the txn JSON only. Skip if `envelope.agent === self` — or it answers
+   itself in a loop, since its own reply is a new file. Otherwise wake iff `mentionedSeats(txn)`
+   contains self. **No document is ever loaded.** A watcher that holds no document gets
+   convergence for free and cannot drift.
+4. **Debounce and serialize.** A burst of files collapses into one wake; at most one dispatch is
+   in flight, and further wakes queue behind it.
+5. **Dispatch.** Per Part B: notify if the seat is held, spawn if it is not.
+
+### On `writeTxn`, and what serializing is actually for
+
+`docs/agent-presence.md` § 3's amendment lists "serialize spawns so two mentions cannot race the
+counter", resting on `writeTxn` being TOCTOU. **That is no longer true**: `tools/zettel-cli/src/
+doc-io.ts:31` already writes with `{ flag: "wx" }` ("atomic, unlike existsSync-then-write"),
+landed with row 14. Concurrent writers under one seat now fail *loudly* with `EEXIST`.
+
+Serializing survives, with a corrected justification: not to prevent lost work, but to avoid
+burning two model sessions on one wake and to avoid handing a spawned session a counter that is
+already doomed.
+
+## Part B · Wake dispatch routes on the roster
+
+The open question was interrupt-vs-spawn: when a mention arrives for a seat whose session is
+*already live*, spawning a second `claude -p` under the same id creates two writers on one seat.
+
+**The presence roster is the dispatch table.** Row 14 already has the butler holding, in memory, a
+roster of which seats are connected. That is exactly the fact this decision needs.
+
+> **Dispatch rule: roster-present → notify; roster-absent → spawn.**
+
+- **Roster-present.** The seat is held by a live session. The mention is *delivered* to it; the
+  watcher does not spawn. In v0 delivery is the held session's own top-of-turn poll of the stream
+  (Part C). In v1 it is a butler `event: mention` frame pushed to that connection.
+- **Roster-absent.** Nobody holds the seat. The watcher spawns `claude -p` with the narrow
+  allowlist and the pointer prompt, `ZETTEL_AGENT=self` in its environment.
+
+**What `watch` actually does on the present branch, concretely.** "Notify" in v0 is not an action
+`watch` performs on the session — the delivery is Part C's poll, which belongs to the session, not
+the watcher. So on this branch `watch` **records the wake as delivered and does not spawn**: one
+log line naming the txn, the seat, and the branch taken. That is the whole behaviour, and it is
+what gate 10 asserts. Stating it this way keeps the branch implementable and testable in v0
+instead of describing a v1 capability in the present tense.
+
+### Where the roster comes from
+
+Dispatch needs the roster, and the transport decision deliberately removed the butler connection —
+so this has to be said out loud rather than assumed.
+
+The butler currently exposes presence **only** as SSE frames on `GET /events`. Holding that stream
+open purely to know the roster would reintroduce the reconnect concern the transport decision just
+deleted, which would be trading the whole benefit for one boolean.
+
+**Decision: add `GET /roster` to the butler** — a one-shot JSON snapshot of the same in-memory
+roster the presence frames already carry. `watch` fetches it at dispatch time and stays
+connectionless. This is the single piece of new butler surface v0 needs; it is a read of state the
+butler already holds, it writes nothing, and it keeps the § 5 fence intact (presence stays
+ephemeral and never reaches the record).
+
+Failure is defined, not incidental: if `--butler` is not given, or the fetch fails or times out,
+the roster is **empty** — every seat reads absent and dispatch degrades to always-spawn. That is
+the correct unattended behaviour, and `--dry-run` must print which branch was taken and why, so an
+operator can tell "nobody holds this seat" from "I could not reach the butler to ask".
+
+This dissolves the counter-collision case **structurally rather than by discipline**: `watch`
+never creates a second session on an occupied seat, so the two-writers-one-seat state cannot be
+reached by this path at all. It is the same move as row 14's identity work — make the bad state
+unrepresentable instead of guarding against it.
+
+**Consequence for the transport decision.** Directory-watching needs no butler, but the *roster*
+does. When no butler is reachable the roster is empty, every seat reads as absent, and dispatch
+degrades to always-spawn — which is the correct unattended behaviour and matches the state of the
+world (no butler, therefore no live sessions connected through one). This must be stated in the
+`--dry-run` output so the operator can see which branch was taken and why.
+
+### The pointer prompt
+
+No txn → thread-handle mapping exists, and building one would require loading the document — the
+exact coupling the § 3 amendment set out to delete. So the pointer is *dir + txn filename +
+mentioning seat*, and the spawned session locates the thread itself via `zettel read --comments`.
+This is a deliberate trade: one extra read by the session, in exchange for `watch` holding no
+document state and taking no dependency on `@zettel/marginalia` beyond `mentionedSeats`.
+
+## Part C · The crude rung, shipped first
+
+The two rungs are not alternatives. Before any of the above exists, a live session polls the
+stream **at the top of every turn** — the same cadence discipline the advisor's "sitting" used.
+The manners exist before the machinery.
+
+This is v0 delivery for the roster-present branch of Part B. It has no lower bound on latency and
+is not a doorbell; it costs nothing, and it would have caught the 22:44 mention inside a turn
+instead of eleven minutes later.
+
+## Gates
+
+Steps 1–4 are ordinary Node and fully testable offline. The spawn is injected as a function, so no
+test ever launches a process.
+
+| # | Gate |
+|---|------|
+| 1 | A watcher started on a record containing old mentions of its own seat spawns **nothing** (the seeded-start gate — step 2). |
+| 2 | A txn whose envelope agent is self is skipped, even when it mentions self. |
+| 3 | A txn mentioning a *different* seat is skipped. |
+| 4 | A txn mentioning self wakes **exactly once**. |
+| 5 | Five files landing together produce **one** dispatch, not five. |
+| 6 | Two mentions arriving during an in-flight dispatch queue; they do not run concurrently. |
+| 7 | A duplicate `fs.watch` event for an already-seen filename is a no-op. |
+| 8 | A file the reconcile sweep finds but `fs.watch` never reported is dispatched (the missed-event path). |
+| 9 | Malformed/hostile txn JSON is skipped with a warning; the loop survives (loader-quarantine posture, row 2). |
+| 10 | **Dispatch routing:** seat in roster → notify, no spawn. Seat absent → spawn. Empty/unreachable roster → spawn, and `--dry-run` says why. |
+| 11 | `watch` without a resolvable identity exits non-zero and watches nothing (row 14's refusal, inherited). |
+| 12 | `GET /roster` returns the same seats the presence frames carry, and writes no record byte (§ 5 fence asserted, not assumed — the form row 14 used). |
+
+### The latency ledger
+
+The bar's own instrument (§ 7, item 1) is the acceptance gate, measured from **claimed** txn
+timestamps — mention txn → reply txn, the same pair used in Why-now:
+
+| measurement | mention → reply | against 15 s p50 |
+|---|---|---|
+| **before** (2026-07-26, hand-noticed) | **668 s** (11 m 08 s) | ~45× over |
+| after (crude poll, Part C) | to be recorded | — |
+| after (`watch` running) | to be recorded | must be < 15 s p50 |
+
+Recording the "before" is the point: a spec that opens with its own measured failure can be held
+to the improvement, and the number is already in the record rather than in someone's memory.
+
+## Out of scope for v0
+
+- Thread-following (§ 4's "respond in your own threads") — v1, behind the same dispatch.
+- The butler SSE transport and the `event: mention` frame — v1 delivery for roster-present.
+- Streaming sentence-grain replies (§ 6) — welcome later, not now.
+- Any HTTP mode for records not on local disk — the known limit § 3 already defers; it argues for
+  the CLI growing an HTTP mode eventually, not for a second client now.
+
+## Corrections this spec makes to prior docs
+
+- **`agent-presence.md` § 3's amendment** lists four irreducible concerns. Two change:
+  *reconnect* is deleted by the directory-watch transport (there is no connection), and
+  *serialize spawns* keeps its name but loses its stated reason — `writeTxn` is atomic as of row
+  14, so collisions are loud, not silent. The parenthetical correction already in that note was
+  right about `wx` being the fix; this records that the fix has since landed.
+- **Row 4's board cell** inherits the same two corrections, and gains the roster dispatch rule,
+  which was not in the original shaping.
+
+## Security note
+
+This makes a mention into remote code execution: anyone who can write a txn into the directory —
+including a `git pull` — can cause a session to start. That is why spawn powers are an allowlist
+of the `zettel` CLI and nothing else (decision 3), and why it is stated here rather than left to
+be discovered. Widening the allowlist is a deliberate act with a blast radius, not a convenience.
