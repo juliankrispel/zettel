@@ -2,6 +2,7 @@ import { parsePositionId } from "@zettel/model";
 import type { ReactionSummary } from "@zettel/island-comment";
 import { blockToHtml, type Annotation } from "@zettel/marginalia";
 import { agentColor } from "./attribution.ts";
+import { attachMentionMenu } from "./mention-menu.ts";
 
 // Pulled out of main.ts (mirrors rail.ts's own extraction) so the panel drawer's BODY is a
 // pure, DOM-only function main.ts can wire up to its own client/post/renderPage state via
@@ -31,6 +32,10 @@ export interface PanelOpts {
   // for exactly the gloss handle it just created (a one-shot flag, cleared after one render);
   // panel.ts stays client-free, so it never decides WHEN this applies, only WHAT it renders.
   readonly startEditingBody?: boolean;
+  // The mentionable seats (the butler's roster ∪ the record's authors), supplied lazily by
+  // main.ts. Absent → no `@` menu, which is the right behaviour for any surface that has no
+  // roster to offer.
+  readonly seats?: () => readonly string[];
 }
 
 // A reply's claimed time is keyed "<agent>:<counter>" in `replyTimes` (see
@@ -156,14 +161,14 @@ export const buildPanelBody = (a: Annotation, opts: PanelOpts, handlers: PanelHa
     for (const b of r.blocks) {
       const p = document.createElement("p");
       p.className = "panel-para";
-      p.innerHTML = blockToHtml(b);
+      p.innerHTML = blockToHtml(b, { selfSeat: opts.agent });
       box.appendChild(p);
     }
     if (a.affordances.react) box.appendChild(reactionRow(opts.agent, r.handle, r.reactions, handlers.onReact));
     body.appendChild(box);
   }
 
-  if (a.affordances.reply) body.appendChild(replyComposer(handlers.onReply));
+  if (a.affordances.reply) body.appendChild(replyComposer(handlers.onReply, opts.seats));
   return body;
 };
 
@@ -208,13 +213,16 @@ const textAction = (label: string, onClick: () => void): HTMLButtonElement => {
 // `↵` glyph, not a browser button (brief Finding 4 — this whole composer used to be stock chrome
 // on handmade paper). The glyph is a real door too: Enter-to-send is invisible to anyone who
 // hasn't been told, and a pointer user should never have to guess a keystroke.
-const replyComposer = (onReply: PanelHandlers["onReply"]): HTMLElement => {
+const replyComposer = (onReply: PanelHandlers["onReply"], seats?: () => readonly string[]): HTMLElement => {
   const wrap = document.createElement("div");
   wrap.className = "reply-composer";
   const field = document.createElement("textarea");
   field.className = "reply-input";
   field.rows = 1;
   field.placeholder = "reply…";
+  // The menu is asked FIRST on every keydown: an Enter that picks a seat must never also send
+  // the reply. It lives on `wrap` so the menu paints inside the composer's own box.
+  const menu = seats ? attachMentionMenu(field, wrap, seats) : null;
   const send = (): void => {
     const text = field.value.trim();
     if (!text) return;
@@ -222,6 +230,7 @@ const replyComposer = (onReply: PanelHandlers["onReply"]): HTMLElement => {
     field.value = "";
   };
   field.onkeydown = (e) => {
+    if (menu?.handleKey(e)) return;              // the menu consumed it (pick / move / dismiss)
     if (e.key !== "Enter" || e.shiftKey) return; // Shift+Enter: let the browser insert a newline
     e.preventDefault();                          // Enter is send — never also a newline
     send();

@@ -1,0 +1,154 @@
+import type { Doc, Run } from "@zettel/model";
+import type { InlinePara, ReplyMarkSpan } from "./comments.js";
+
+// A mention is a VOID inline object: one position, zero slots, `props.seat` naming the seat
+// summoned. Outside the record it travels as one U+FFFC (OBJECT REPLACEMENT CHARACTER) in the
+// text plus one entry in `objects` — the convention that keeps text offsets and position
+// offsets aligned so mark spans need no special case.
+export const MENTION_OBJECT = "mention";
+export const MENTION_SENTINEL = "￼";
+
+export interface MentionRef { readonly offset: number; readonly seat: string }
+
+// One rewrite of a paragraph's text: [from, to) becomes `text`. A mention edit replaces the
+// `@seat` token with the sentinel and carries a seat; a hygiene edit deletes a user-typed
+// sentinel and carries none. Both go through the same offset remap, so the arithmetic that
+// matters is exercised by both cases.
+interface Edit { readonly from: number; readonly to: number; readonly text: string; readonly seat?: string }
+
+// `@` only triggers at a word boundary — start of paragraph, or after a non-alphanumeric. This
+// is what keeps `julian@example.com` an email address rather than a summons.
+const isBoundary = (prev: string | undefined): boolean => prev === undefined || !/[\p{L}\p{N}]/u.test(prev);
+
+// Map an OLD offset into the post-edit space. `bias` decides what happens to an offset that
+// falls strictly INSIDE a replaced token: a span start clamps to the replacement's start, a
+// span end clamps to its end — so a mark that only partially overlapped a token comes out
+// covering the whole chip rather than slicing it.
+const mapOffset = (o: number, edits: readonly Edit[], bias: "start" | "end"): number => {
+  let shift = 0;
+  for (const e of edits) {
+    if (o <= e.from) break;
+    if (o >= e.to) { shift += e.text.length - (e.to - e.from); continue; }
+    return bias === "start" ? e.from + shift : e.from + shift + e.text.length;
+  }
+  return o + shift;
+};
+
+const applyEdits = (para: InlinePara, edits: readonly Edit[]): InlinePara => {
+  if (edits.length === 0) return para;
+  let text = "";
+  let cursor = 0;
+  const objects: MentionRef[] = [];
+  for (const e of edits) {
+    text += para.text.slice(cursor, e.from);
+    if (e.seat !== undefined) objects.push({ offset: text.length, seat: e.seat });
+    text += e.text;
+    cursor = e.to;
+  }
+  text += para.text.slice(cursor);
+  const spans: ReplyMarkSpan[] = [];
+  for (const sp of para.spans) {
+    const from = mapOffset(sp.from, edits, "start");
+    const to = mapOffset(sp.to, edits, "end");
+    if (to > from) spans.push({ type: sp.type, from, to, value: sp.value });
+  }
+  return objects.length > 0 ? { text, spans, objects } : { text, spans };
+};
+
+// Find every mention token and every stray sentinel in one left-to-right pass. Seats are matched
+// by LONGEST literal prefix against the known set — never by a token regex, because a seat is
+// whatever row 14 derived (`cc/confident-pasteur-d734d6`, `advisor/claude`), and any grammar we
+// invented here would be a second, weaker definition of a seat.
+const editsFor = (text: string, byLength: readonly string[]): Edit[] => {
+  const edits: Edit[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch === MENTION_SENTINEL) { edits.push({ from: i, to: i + 1, text: "" }); continue; }
+    if (ch !== "@" || !isBoundary(text[i - 1])) continue;
+    const seat = byLength.find((s) => text.startsWith(s, i + 1));
+    if (seat === undefined) continue;
+    edits.push({ from: i, to: i + 1 + seat.length, text: MENTION_SENTINEL, seat });
+    i += seat.length; // the loop's own i++ steps past the last matched char
+  }
+  return edits;
+};
+
+// Turn `@seat` tokens into mention objects, and strip any sentinel the author typed. Runs AFTER
+// the markdown pass, so `spans` already exist over the pre-mention text and are remapped here.
+// `seats` is a parameter and never fetched: the package cannot see the butler's roster, and the
+// caller (browser or CLI) is the one that knows which seats are addressable.
+export const parseMentions = (paras: readonly InlinePara[], seats: readonly string[]): InlinePara[] => {
+  const byLength = [...new Set(seats)].filter((s) => s.length > 0).sort((a, b) => b.length - a.length);
+  return paras.map((p) => applyEdits(p, editsFor(p.text, byLength)));
+};
+
+// The wake contract, imported by `zettel watch` (board row 4) rather than reimplemented there.
+//
+// Three properties, all gated: (1) UNIQUE — one reply naming a seat three times wakes it once,
+// so the doorbell's idempotence lives here and not in the caller's accident; (2) INVERSE
+// TRANSACTIONS NEVER WAKE — an inverse splice carries `deleteIds` and no insert content, and a
+// redo/revive carries `reviveIds` and no content either (model/transaction.ts's invertSplice;
+// creation asserts no liveness), so undoing near a summons can never re-ring it; (3) QUARANTINE,
+// NOT THROW — the doorbell reads files that may be malformed or hostile, and a bad file must not
+// take down the process whose whole job is to keep listening.
+//
+// Deliberately structural and deliberately NOT a `meta` hint: txn metadata is claimed and never
+// verified, and the record is append-only, so a hint disagreeing with its own ops would be a
+// permanent lie.
+const seatOf = (run: unknown): string | undefined => {
+  const r = run as { kind?: unknown; objectType?: unknown; props?: { seat?: unknown } } | null;
+  if (!r || r.kind !== "inline-object" || r.objectType !== MENTION_OBJECT) return undefined;
+  const seat = r.props?.seat;
+  return typeof seat === "string" && seat.length > 0 ? seat : undefined;
+};
+
+// Island slots hold their own docs; a mention could arrive inside one if a future builder creates
+// a thread and its first reply in a single op. The doorbell parses files through txn-io before
+// calling here, so a slot is a real Doc and `store.runs` is a FUNCTION — anything else is skipped
+// rather than guessed at.
+const slotRuns = (run: unknown): unknown[] => {
+  const island = run as { kind?: unknown; slots?: Record<string, { store?: { runs?: unknown } }> } | null;
+  if (!island || island.kind !== "island" || !island.slots) return [];
+  const out: unknown[] = [];
+  for (const slot of Object.values(island.slots)) {
+    const runs = slot?.store?.runs;
+    if (typeof runs === "function") {
+      try { out.push(...(runs.call(slot.store) as unknown[])); } catch { /* unreadable slot: skip */ }
+    }
+  }
+  return out;
+};
+
+export const mentionedSeats = (txn: unknown): readonly string[] => {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const ops = (txn as { ops?: unknown } | null)?.ops;
+  if (!Array.isArray(ops)) return out;
+  const visit = (run: unknown): void => {
+    const seat = seatOf(run);
+    if (seat !== undefined && !seen.has(seat)) { seen.add(seat); out.push(seat); }
+    for (const nested of slotRuns(run)) visit(nested);
+  };
+  for (const op of ops) {
+    const content = (op as { insert?: { content?: unknown } } | null)?.insert?.content;
+    if (Array.isArray(content)) for (const run of content) visit(run);
+  }
+  return out;
+};
+
+// Every seat that has written into this doc — the record half of the mentionable set (the other
+// half, who is connected right now, is the butler's ephemeral roster and reaches the composer as
+// a parameter). Recurses into island slots because a seat that has only ever REPLIED wrote
+// nothing at the top level, and being unmentionable until you edit prose would be a silly gap.
+export const seatsInDoc = (doc: Doc): readonly string[] => {
+  const seats = new Set<string>();
+  const walk = (d: Doc): void => {
+    for (const run of d.store.runs() as Iterable<Run>) {
+      seats.add(run.kind === "text" ? run.startId.agent : run.id.agent);
+      if (run.kind === "island") for (const slot of Object.values(run.slots)) walk(slot);
+    }
+    for (const op of d.markOps) seats.add(op.id.agent);
+  };
+  walk(doc);
+  return [...seats].sort();
+};

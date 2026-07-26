@@ -1,9 +1,10 @@
 import {
-  marker, text, spliceAt, tx, arrayStore, positionCount, serializePositionId, parsePositionId,
+  marker, text, inlineObject, spliceAt, tx, arrayStore, positionCount, serializePositionId, parsePositionId,
   anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark, attributesAt,
   type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp, type MarkChange,
 } from "@zettel/model";
 import { commentThreadIsland, setResolved, react, summarizeReactions } from "@zettel/island-comment";
+import { MENTION_OBJECT, MENTION_SENTINEL } from "./mentions.js";
 import type { CommentProps, ReactionSummary } from "@zettel/island-comment";
 
 // Shared comment mechanics for the prototype — used by the browser client, the CLI, and
@@ -64,7 +65,14 @@ export const buildReply = (doc: Doc, agent: AgentId, alloc: Allocator, handle: s
 // A rich reply built from PRE-PARSED paragraphs (markdown parsing stays a tools concern — the
 // package is DOM-free AND tools-free). Each InlinePara is { text, spans } exactly as the
 // markdown parser emits, so the callsite parses and this builds the record ops. One transaction.
-export interface InlinePara { readonly text: string; readonly spans: readonly ReplyMarkSpan[] }
+// A mention contributes exactly ONE `U+FFFC` character to `text` and one entry to `objects`,
+// whose `offset` indexes that character. One object = one position = one char, which is why
+// `spans` (offset-based) need no special handling anywhere downstream. See mentions.ts.
+export interface InlinePara {
+  readonly text: string;
+  readonly spans: readonly ReplyMarkSpan[];
+  readonly objects?: readonly { readonly offset: number; readonly seat: string }[];
+}
 
 export const buildReplyRich = (doc: Doc, agent: AgentId, alloc: Allocator, handle: string, paras: readonly InlinePara[]): Transaction => {
   const threadId = parsePositionId(handle);
@@ -79,7 +87,21 @@ export const buildReplyRich = (doc: Doc, agent: AgentId, alloc: Allocator, handl
     content.push(marker(alloc.alloc(1)[0]!, i === 0 ? REPLY_FIRST : REPLY_CONT));
     off += 1;
     for (const sp of para.spans) markSpecs.push({ from: off + sp.from, to: off + sp.to, type: sp.type, value: sp.value });
-    if (para.text.length > 0) { content.push(text(alloc.alloc(para.text.length)[0]!, para.text)); off += para.text.length; }
+    // Each mention object replaces exactly ONE sentinel character, so the positions this
+    // paragraph consumes still equal `para.text.length` — which is why the mark offsets
+    // computed above (text-space) need no adjustment here (position-space).
+    let cursor = 0;
+    for (const o of [...(para.objects ?? [])].sort((a, b) => a.offset - b.offset)) {
+      if (para.text[o.offset] !== MENTION_SENTINEL)
+        throw new Error("buildReplyRich: object offset does not point at the sentinel");
+      const lead = para.text.slice(cursor, o.offset);
+      if (lead.length > 0) { content.push(text(alloc.alloc(lead.length)[0]!, lead)); off += lead.length; }
+      content.push(inlineObject(alloc.alloc(1)[0]!, MENTION_OBJECT, { seat: o.seat }));
+      off += 1;
+      cursor = o.offset + 1;
+    }
+    const tail = para.text.slice(cursor);
+    if (tail.length > 0) { content.push(text(alloc.alloc(tail.length)[0]!, tail)); off += tail.length; }
   });
   const splice = spliceAt(slot, base, 0, content, undefined, path);
   const postSlot = applyToSlot(doc, threadId, splice);
@@ -179,7 +201,14 @@ export const buildRetractThread = (doc: Doc, agent: AgentId, alloc: Allocator, t
 // ---- reading ---------------------------------------------------------------
 
 export interface ReplyMarkSpan { readonly type: string; readonly from: number; readonly to: number; readonly value?: string | undefined } // exactOptionalPropertyTypes: allow explicit `undefined` writes below
-export interface ReplyBlock { readonly text: string; readonly marks: readonly ReplyMarkSpan[] }
+// `objects` is present only when the block holds at least one inline object, so a reply without
+// mentions reads exactly as it did before this field existed. Each entry's `offset` indexes the
+// U+FFFC sentinel that stands in for the object in `text` (see mentions.ts).
+export interface ReplyBlock {
+  readonly text: string;
+  readonly marks: readonly ReplyMarkSpan[];
+  readonly objects?: readonly { readonly offset: number; readonly seat: string }[];
+}
 export interface Reply {
   readonly author: AgentId;
   readonly handle: string;                        // the reply block marker's serialized id (react target)
@@ -279,7 +308,7 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
   const replies: Reply[] = [];
   let current: {
     author: AgentId; markerId: PositionId; text: string; deleted: boolean; deletedBy?: AgentId | undefined; // exactOptionalPropertyTypes: allow explicit `undefined` writes below
-    blocks: { text: string; start: number; end: number }[];
+    blocks: { text: string; start: number; end: number; objects: { offset: number; seat: string }[] }[];
   } | null = null;
   let offset = 0; // live-offset cursor into the body slot (Task 1 convention: skip tombstones)
   const flush = () => {
@@ -288,7 +317,9 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
       author: current.author,
       handle: serializePositionId(current.markerId),
       text: current.text,
-      blocks: current.blocks.map((b) => ({ text: b.text, marks: blockMarks(body, b.start, b.end) })),
+      blocks: current.blocks.map((b) => (b.objects.length > 0
+        ? { text: b.text, marks: blockMarks(body, b.start, b.end), objects: b.objects }
+        : { text: b.text, marks: blockMarks(body, b.start, b.end) })),
       reactions: summarizeReactions(props, current.markerId),
       deleted: current.deleted,
       deletedBy: current.deletedBy,
@@ -302,10 +333,10 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
       if (r.markerType === REPLY_FIRST) {                 // a new reply begins
         flush();
         current = { author: r.id.agent, markerId: r.id, text: "", deleted: r.deleted === true, deletedBy: r.deleted ? r.livenessId?.agent : undefined, blocks: [] };
-        current.blocks.push({ text: "", start, end: start });
+        current.blocks.push({ text: "", start, end: start, objects: [] });
       } else if (current) {                               // a continuation paragraph of the current reply
         current.text += "\n";
-        current.blocks.push({ text: "", start, end: start });
+        current.blocks.push({ text: "", start, end: start, objects: [] });
       }
       if (live) offset += 1;
       continue;
@@ -317,6 +348,26 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
         if (block && live) { block.text += r.text; block.end += r.text.length; }
       }
       if (live) offset += r.text.length;
+      continue;
+    }
+    // An inline object occupies ONE position and contributes ONE sentinel character, which is
+    // what keeps this block's text offsets aligned with its position offsets (and therefore
+    // `blockMarks` correct). An object type this reader does not know still gets its sentinel —
+    // open vocabulary, same posture reply-render takes with an unknown mark type — because
+    // dropping it would silently shift every mark after it.
+    if (r.kind === "inline-object") {
+      const seat = typeof r.props["seat"] === "string" ? (r.props["seat"] as string) : "";
+      if (current) {
+        if (r.objectType === MENTION_OBJECT && seat !== "") current.text += `@${seat}`;
+        const block = current.blocks[current.blocks.length - 1];
+        if (block && live) {
+          if (r.objectType === MENTION_OBJECT && seat !== "") block.objects.push({ offset: block.text.length, seat });
+          block.text += MENTION_SENTINEL;
+          block.end += 1;
+        }
+      }
+      if (live) offset += 1;
+      continue;
     }
   }
   flush();

@@ -1,0 +1,308 @@
+import { test, expect, beforeAll } from "vitest";
+import { parseMentions, mentionedSeats, seatsInDoc, MENTION_SENTINEL } from "./mentions.js";
+import { doc, marker, text, createAllocator, apply, invert, parsePositionId } from "@zettel/model";
+import type { Doc, Run } from "@zettel/model";
+import { registerCommentIsland } from "@zettel/island-comment";
+import { buildComment, buildReplyRich, readThreads, blockToHtml, agentColor } from "./index.js";
+import type { InlinePara } from "./index.js";
+
+beforeAll(() => registerCommentIsland());
+
+// A seeded doc with one comment thread, mirroring marginalia.test.ts's own `seed`.
+const seed = () => {
+  const alloc = createAllocator("julian", 0);
+  const ids = alloc.alloc(12); // 1 marker + 11 chars ("hello world")
+  const base = doc(marker(ids[0]!, "paragraph"), text(ids[1]!, "hello world"));
+  const { txn, handle } = buildComment(base, "julian", alloc, 1, 6);
+  return { doc: apply(base, txn), alloc, handle };
+};
+
+// Every run inside the thread's body slot, in order. `handle` is the thread island's serialized
+// PositionId, so parse it and match the island by id — never "the first comment-thread island",
+// which would quietly read the wrong thread the day a test seeds two.
+const bodyRuns = (d: Doc, handle: string): Run[] => {
+  const id = parsePositionId(handle);
+  for (const r of d.store.runs())
+    if (r.kind === "island" && r.id.agent === id.agent && r.id.counter === id.counter)
+      return [...(r.slots["body"]?.store.runs() ?? [])];
+  return [];
+};
+
+const SEATS = ["julian", "cc/foo", "cc/foo-bar", "advisor/claude"];
+const para = (text: string, spans: InlinePara["spans"] = []): InlinePara => ({ text, spans });
+
+test("a bare @seat becomes one sentinel plus one object", () => {
+  const [p] = parseMentions([para("hey @julian look")], SEATS);
+  expect(p!.text).toBe(`hey ${MENTION_SENTINEL} look`);
+  expect(p!.objects).toEqual([{ offset: 4, seat: "julian" }]);
+});
+
+test("an unknown @token is left exactly as typed", () => {
+  const [p] = parseMentions([para("hey @some-agent look")], SEATS);
+  expect(p!.text).toBe("hey @some-agent look");
+  expect(p!.objects ?? []).toEqual([]);
+});
+
+test("an email address never triggers: @ must follow a non-alphanumeric", () => {
+  const [p] = parseMentions([para("write to julian@julian please")], SEATS);
+  expect(p!.text).toBe("write to julian@julian please");
+  expect(p!.objects ?? []).toEqual([]);
+});
+
+test("longest match wins: @cc/foo-bar is not @cc/foo plus '-bar'", () => {
+  const [p] = parseMentions([para("ping @cc/foo-bar")], SEATS);
+  expect(p!.objects).toEqual([{ offset: 5, seat: "cc/foo-bar" }]);
+  expect(p!.text).toBe(`ping ${MENTION_SENTINEL}`);
+});
+
+test("trailing punctuation stays text", () => {
+  const [p] = parseMentions([para("ok @julian, thanks")], SEATS);
+  expect(p!.text).toBe(`ok ${MENTION_SENTINEL}, thanks`);
+});
+
+test("two mentions in one paragraph both mint, offsets in final space", () => {
+  const [p] = parseMentions([para("@julian and @cc/foo")], SEATS);
+  expect(p!.text).toBe(`${MENTION_SENTINEL} and ${MENTION_SENTINEL}`);
+  expect(p!.objects).toEqual([{ offset: 0, seat: "julian" }, { offset: 6, seat: "cc/foo" }]);
+});
+
+test("a user-typed sentinel is stripped and mints nothing", () => {
+  const [p] = parseMentions([para(`a${MENTION_SENTINEL}b`)], SEATS);
+  expect(p!.text).toBe("ab");
+  expect(p!.objects ?? []).toEqual([]);
+});
+
+// --- the decisive pin: all three arms of the same arithmetic -------------------------------
+
+test("ARM 1 — a mark AFTER a mention shifts with the text", () => {
+  const [p] = parseMentions([para("hey @julian bold here", [{ type: "bold", from: 12, to: 16 }])], SEATS);
+  expect(p!.text).toBe(`hey ${MENTION_SENTINEL} bold here`);
+  expect(p!.text.slice(p!.spans[0]!.from, p!.spans[0]!.to)).toBe("bold");
+});
+
+test("ARM 2 — a mark COVERING a mention shrinks by the same amount", () => {
+  const [p] = parseMentions([para("a @julian b", [{ type: "bold", from: 0, to: 11 }])], SEATS);
+  expect(p!.text).toBe(`a ${MENTION_SENTINEL} b`);
+  expect(p!.spans[0]).toMatchObject({ type: "bold", from: 0, to: 5 });
+});
+
+test("ARM 3 — a mark that STARTS INSIDE the token clamps to the sentinel", () => {
+  // bold opens mid-token (offset 6, inside "@julian" at 2..9) and closes after it.
+  const [p] = parseMentions([para("a @julian b", [{ type: "bold", from: 6, to: 11 }])], SEATS);
+  expect(p!.text).toBe(`a ${MENTION_SENTINEL} b`);
+  expect(p!.spans[0]).toMatchObject({ type: "bold", from: 2, to: 5 });
+  expect(p!.text.slice(p!.spans[0]!.from, p!.spans[0]!.to)).toBe(`${MENTION_SENTINEL} b`);
+});
+
+test("ARM 3b — a mark that ENDS INSIDE the token clamps to the sentinel's end", () => {
+  const [p] = parseMentions([para("a @julian b", [{ type: "bold", from: 0, to: 6 }])], SEATS);
+  expect(p!.spans[0]).toMatchObject({ type: "bold", from: 0, to: 3 });
+});
+
+test("mark values survive the remap", () => {
+  const [p] = parseMentions([para("see @julian docs", [{ type: "link", from: 12, to: 16, value: "https://x" }])], SEATS);
+  expect(p!.spans[0]).toMatchObject({ type: "link", value: "https://x" });
+  expect(p!.text.slice(p!.spans[0]!.from, p!.spans[0]!.to)).toBe("docs");
+});
+
+test("no seats known → the text is returned untouched", () => {
+  const [p] = parseMentions([para("hey @julian")], []);
+  expect(p!.text).toBe("hey @julian");
+});
+
+// --- the builder: mentions become inline-object runs ----------------------------------------
+
+test("buildReplyRich emits an inline-object run for each mention, text split around it", () => {
+  const { doc: d, alloc, handle } = seed();
+  const paras = parseMentions([{ text: "hey @julian ok", spans: [] }], ["julian"]);
+  const after = apply(d, buildReplyRich(d, "julian", alloc, handle, paras));
+  const runs = bodyRuns(after, handle).filter((r) => !r.deleted);
+  expect(runs.map((r) => r.kind)).toEqual(["marker", "text", "inline-object", "text"]);
+  expect((runs[1] as { text: string }).text).toBe("hey ");
+  expect(runs[2]).toMatchObject({ kind: "inline-object", objectType: "mention", props: { seat: "julian" } });
+  expect((runs[3] as { text: string }).text).toBe(" ok");
+});
+
+test("a mention at the very start emits no leading text run", () => {
+  const { doc: d, alloc, handle } = seed();
+  const paras = parseMentions([{ text: "@julian hi", spans: [] }], ["julian"]);
+  const after = apply(d, buildReplyRich(d, "julian", alloc, handle, paras));
+  const runs = bodyRuns(after, handle).filter((r) => !r.deleted);
+  expect(runs.map((r) => r.kind)).toEqual(["marker", "inline-object", "text"]);
+});
+
+test("buildReplyRich refuses an object offset that is not the sentinel", () => {
+  const { doc: d, alloc, handle } = seed();
+  expect(() => buildReplyRich(d, "julian", alloc, handle, [{ text: "plain text", spans: [], objects: [{ offset: 2, seat: "julian" }] }]))
+    .toThrow(/sentinel/);
+});
+
+// --- the reader: objects come back out ------------------------------------------------------
+
+const replyOf = (d: Doc, handle: string) => readThreads(d).find((t) => t.handle === handle)!.replies[0]!;
+
+test("round trip: the block carries a sentinel and an object; the joined text reads @seat", () => {
+  const { doc: d, alloc, handle } = seed();
+  const paras = parseMentions([{ text: "hey @julian ok", spans: [] }], ["julian"]);
+  const after = apply(d, buildReplyRich(d, "julian", alloc, handle, paras));
+  const reply = replyOf(after, handle);
+  expect(reply.blocks[0]!.text).toBe(`hey ${MENTION_SENTINEL} ok`);
+  expect(reply.blocks[0]!.objects).toEqual([{ offset: 4, seat: "julian" }]);
+  expect(reply.text).toBe("hey @julian ok");
+});
+
+test("a mark AFTER a mention still covers its own words when read back", () => {
+  const { doc: d, alloc, handle } = seed();
+  const paras = parseMentions([{ text: "hey @julian bold here", spans: [{ type: "bold", from: 12, to: 16 }] }], ["julian"]);
+  const after = apply(d, buildReplyRich(d, "julian", alloc, handle, paras));
+  const block = replyOf(after, handle).blocks[0]!;
+  const bold = block.marks.find((m) => m.type === "bold")!;
+  expect(block.text.slice(bold.from, bold.to)).toBe("bold");
+});
+
+test("a reply with no mention has no `objects` key at all (existing readers unchanged)", () => {
+  const { doc: d, alloc, handle } = seed();
+  const after = apply(d, buildReplyRich(d, "julian", alloc, handle, [{ text: "plain", spans: [] }]));
+  expect(replyOf(after, handle).blocks[0]!.objects).toBeUndefined();
+});
+
+test("a mention in a continuation paragraph lands in that paragraph's block", () => {
+  const { doc: d, alloc, handle } = seed();
+  const paras = parseMentions([{ text: "first", spans: [] }, { text: "then @julian", spans: [] }], ["julian"]);
+  const after = apply(d, buildReplyRich(d, "julian", alloc, handle, paras));
+  const reply = replyOf(after, handle);
+  expect(reply.blocks.length).toBe(2);
+  expect(reply.blocks[0]!.objects).toBeUndefined();
+  expect(reply.blocks[1]!.objects).toEqual([{ offset: 5, seat: "julian" }]);
+});
+
+// The gate for `block.end += 1` in the reader's inline-object branch. It has to be a mark that
+// reaches the block's LAST character: `block.end` bounds blockMarks' scan, so a missing +1 does
+// not shift marks — it truncates the final position out of the scan. A mark sitting mid-block
+// (the test above) passes either way, which is how a vacuous pin gets written.
+test("a mark running to the END of a block containing a mention keeps its last character", () => {
+  const { doc: d, alloc, handle } = seed();
+  const paras = parseMentions([{ text: "hey @julian bold", spans: [{ type: "bold", from: 12, to: 16 }] }], ["julian"]);
+  const after = apply(d, buildReplyRich(d, "julian", alloc, handle, paras));
+  const block = replyOf(after, handle).blocks[0]!;
+  const bold = block.marks.find((m) => m.type === "bold")!;
+  expect(block.text.slice(bold.from, bold.to)).toBe("bold");
+});
+
+// --- the wake contract (what `zettel watch`, board row 4, imports) ---------------------------
+
+test("mentionedSeats returns the seats a reply summons", () => {
+  const { doc: d, alloc, handle } = seed();
+  const paras = parseMentions([{ text: "hey @julian", spans: [] }], ["julian"]);
+  expect(mentionedSeats(buildReplyRich(d, "julian", alloc, handle, paras))).toEqual(["julian"]);
+});
+
+// PIN: the doorbell's idempotence is a property of this contract, not an accident of the walk.
+test("mentionedSeats is UNIQUE — three mentions of one seat wake it once", () => {
+  const { doc: d, alloc, handle } = seed();
+  const paras = parseMentions([{ text: "@julian @julian and @julian", spans: [] }], ["julian"]);
+  expect(mentionedSeats(buildReplyRich(d, "julian", alloc, handle, paras))).toEqual(["julian"]);
+});
+
+test("two distinct seats come back in first-appearance order", () => {
+  const { doc: d, alloc, handle } = seed();
+  const paras = parseMentions([{ text: "@cc/foo then @julian", spans: [] }], ["julian", "cc/foo"]);
+  expect(mentionedSeats(buildReplyRich(d, "julian", alloc, handle, paras))).toEqual(["cc/foo", "julian"]);
+});
+
+// PIN: a summons that re-fires whenever someone undoes near it is the doorbell's worst failure
+// mode. An inverse splice carries deleteIds and NO insert content; a redo/revive carries
+// reviveIds and no content either (creation is not a liveness assertion) — so neither can wake.
+test("INVERSE transactions never wake — undo yields [], and so does redo/revive", () => {
+  const { doc: d, alloc, handle } = seed();
+  const paras = parseMentions([{ text: "hey @julian", spans: [] }], ["julian"]);
+  const forward = buildReplyRich(d, "julian", alloc, handle, paras);
+  const applied = apply(d, forward);
+  const undo = invert(forward, d, createAllocator("julian", 900));
+  // Assert the inverse is REAL before asserting it is quiet: `Inverted` is
+  // {barrier:false, tx} | {barrier:true}, and a misspelled field would hand mentionedSeats
+  // `undefined`, which returns [] for the wrong reason and pins nothing.
+  expect(undo.barrier).toBe(false);
+  const undoTx = (undo as { barrier: false; tx: typeof forward }).tx;
+  expect(undoTx.ops.some((op) => "deleteIds" in op && (op as { deleteIds: readonly unknown[] }).deleteIds.length > 0)).toBe(true);
+  expect(mentionedSeats(undoTx)).toEqual([]);
+
+  const redo = invert(undoTx, applied, createAllocator("julian", 950));
+  expect(redo.barrier).toBe(false);
+  const redoTx = (redo as { barrier: false; tx: typeof forward }).tx;
+  expect(redoTx.ops.some((op) => "reviveIds" in op && (op as { reviveIds?: readonly unknown[] }).reviveIds!.length > 0)).toBe(true);
+  expect(mentionedSeats(redoTx)).toEqual([]);
+});
+
+test("mentionedSeats quarantines garbage instead of throwing", () => {
+  for (const junk of [undefined, null, {}, { ops: "nope" }, { ops: [null] }, { ops: [{ op: "splice" }] },
+                      { ops: [{ op: "splice", insert: { content: [{ kind: "inline-object", objectType: "mention", props: {} }] } }] },
+                      { ops: [{ op: "splice", insert: { content: [{ kind: "inline-object", objectType: "mention", props: { seat: 7 } }] } }] }])
+    expect(mentionedSeats(junk)).toEqual([]);
+});
+
+// THE SHAPE HERE IS DELIBERATE — do not "fix" it toward the wire format. The doorbell reads txn
+// FILES but parses them through txn-io (`txnOf(txnFromJson(json))`) BEFORE calling this, so what
+// mentionedSeats actually receives is an in-memory Transaction whose island slots are real Docs —
+// hence `slots.body.store.runs()` as a FUNCTION. A future session that sees plain `runs` arrays
+// in the JSON on disk and rewrites the walker toward that shape would break the real path.
+// The other half of this contract is tools/collab-proto/test/mentions.test.ts's "survives
+// serialize → parse of the txn file", which drives the actual wire round trip; read them together.
+test("mentionedSeats finds a mention nested in an island slot's content", () => {
+  const nested = { ops: [{ op: "splice", insert: { content: [
+    { kind: "island", islandType: "comment-thread", slots: { body: { store: { runs: () => [
+      { kind: "inline-object", objectType: "mention", props: { seat: "advisor/claude" } },
+    ] } } } },
+  ] } }] };
+  expect(mentionedSeats(nested)).toEqual(["advisor/claude"]);
+});
+
+// --- seatsInDoc: the record half of the mentionable set --------------------------------------
+
+test("seatsInDoc lists every seat that has written, including reply-only seats", () => {
+  const { doc: d, alloc, handle } = seed();               // julian wrote the base + the comment
+  void alloc;
+  const sam = createAllocator("sam", 0);
+  const after = apply(d, buildReplyRich(d, "sam", sam, handle, [{ text: "only ever replied", spans: [] }]));
+  const seats = seatsInDoc(after);
+  expect(seats).toContain("julian");
+  expect(seats).toContain("sam");                          // reply lives inside the thread's body SLOT
+  expect(seats).toEqual([...seats].sort());                // stable order for a menu
+  expect(new Set(seats).size).toBe(seats.length);
+});
+
+// --- rendering: the chip ---------------------------------------------------------------------
+
+const mentionBlock = () => {
+  const p = parseMentions([{ text: "hi @julian!", spans: [] }], ["julian"])[0]!;
+  return { text: p.text, marks: [], objects: p.objects! };
+};
+
+test("a mention renders as a coloured chip carrying its seat", () => {
+  const html = blockToHtml(mentionBlock());
+  expect(html).toContain(`data-seat="julian"`);
+  expect(html).toContain(`color: ${agentColor("julian")}`);
+  expect(html).toContain(">@julian<");
+  expect(html).toContain("hi ");
+  expect(html).toContain("!");
+  expect(html).not.toContain(MENTION_SENTINEL);
+});
+
+test("data-self appears only for the reading seat, and never without opts", () => {
+  expect(blockToHtml(mentionBlock(), { selfSeat: "julian" })).toContain(`data-self="true"`);
+  expect(blockToHtml(mentionBlock(), { selfSeat: "sam" })).not.toContain("data-self");
+  expect(blockToHtml(mentionBlock())).not.toContain("data-self");
+});
+
+test("a seat with HTML in it is escaped in both the attribute and the text", () => {
+  const html = blockToHtml({ text: MENTION_SENTINEL, marks: [], objects: [{ offset: 0, seat: `x"<b>` }] });
+  expect(html).toContain("&quot;");
+  expect(html).toContain("&lt;b&gt;");
+  expect(html).not.toContain("<b>");
+});
+
+test("a mark covering a mention wraps the chip rather than interleaving with it", () => {
+  const p = parseMentions([{ text: "a @julian b", spans: [{ type: "bold", from: 0, to: 11 }] }], ["julian"])[0]!;
+  const html = blockToHtml({ text: p.text, marks: p.spans, objects: p.objects! });
+  expect(html).toMatch(/<strong>.*<span class="mention".*<\/span>.*<\/strong>/s);
+});

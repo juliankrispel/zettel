@@ -103,6 +103,22 @@
       #panelBody .reply-hint { font-size: 0.64rem; color: #8d867a; opacity: .8; letter-spacing: .02em; }
       #panelBody .reply-send { font-size: 0.9rem; letter-spacing: 0; border-bottom: 0; color: #8d867a; }
       #panelBody .reply-send:hover { color: #1a1712; border-bottom: 0; }
+      /* A mention reads as a name in the seat's own colour (colour IS the agent) -- not a link,
+         not a button. `data-self` reuses the roster square's quiet register: a hairline under the
+         name, never a fill. */
+      #panelBody .mention { font-weight: 600; }
+      #panelBody .mention[data-self="true"] { box-shadow: inset 0 -1px 0 currentColor; }
+      /* The @ menu: a quiet list ABOVE the composer, inside its own box. */
+      #panelBody .reply-composer { position: relative; }
+      #panelBody .mention-menu { position: absolute; left: 0; bottom: 100%; z-index: 5; min-width: 11rem;
+        max-height: 40vh; overflow-y: auto;
+        background: #f7f4ec; border: 1px solid rgba(26,23,18,.18); box-shadow: 0 2px 8px rgba(26,23,18,.12); }
+      /* Flipped by mention-menu.ts when the composer sits too near the top for the menu to open
+         upward — otherwise a long roster paints off the top of the viewport. */
+      #panelBody .mention-menu.below { bottom: auto; top: 100%; }
+      #panelBody .mention-menu button { display: block; width: 100%; text-align: left; padding: .15rem .5rem;
+        background: none; border: 0; font: inherit; font-size: 0.72rem; color: #1a1712; cursor: pointer; }
+      #panelBody .mention-menu button.active { background: rgba(26,23,18,.07); }
       /* LIFECYCLE register (brief Finding 3): resolve/retract as quiet small-caps text-actions in
          the header region, siblings in tone of the runhead's SHOW DELETED -- never in the
          composer's seat, where `resolve` used to sit wearing the only button on the page. */

@@ -10,7 +10,7 @@ import type { ReactionSummary } from "@zettel/island-comment";
 import { registerGlossIsland } from "@zettel/island-gloss";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
-import { readThreads } from "@zettel/marginalia";
+import { readThreads, seatsInDoc } from "@zettel/marginalia";
 import { readAgent } from "./args.ts";
 import { readDir, writeTxn } from "./doc-io.ts";
 
@@ -137,13 +137,13 @@ const cmdComment = (dir: string, handle: string, textArg: string): void => {
   if (range.to <= range.from) throw new Error("zettel: cannot comment an empty block");
   const { file, handle: thread } = c.comment(range.from, range.to, Date.now());
   writeTxn(dir, file);
-  if (textArg) writeTxn(dir, c.reply(thread, textArg, Date.now()));
+  if (textArg) writeTxn(dir, c.reply(thread, textArg, Date.now(), seatsInDoc(c.doc)));
   console.log(`commented ${handle} → thread ${thread}`);
 };
 
 const cmdReply = (dir: string, thread: string, textArg: string): void => {
   const c = clientFor(dir, requireAgent());
-  writeTxn(dir, c.reply(thread, textArg, Date.now()));
+  writeTxn(dir, c.reply(thread, textArg, Date.now(), seatsInDoc(c.doc)));
   console.log(`replied to ${thread}`);
 };
 
@@ -214,7 +214,7 @@ const usage = () => {
   console.error(`usage:
   zettel read <dir> [--authors] [--comments] [--show-deleted]   (--show-deleted also reveals retracted threads/replies)
   zettel comment <dir> <block-handle> <text>
-  zettel reply   <dir> <thread-handle> <markdown>   (bold/italic/links/\`code\`; blank line = new paragraph)
+  zettel reply   <dir> <thread-handle> <markdown>   (bold/italic/links/\`code\`; blank line = new paragraph; @seat mentions a seat that has written here)
   zettel resolve <dir> <thread-handle>
   zettel react   <dir> <thread> <block> <emoji> [--off]   (block == thread reacts to the opening comment)
   zettel retract <dir> <thread> [reply]                   (omit reply to retract the whole thread)
