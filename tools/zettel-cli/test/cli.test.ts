@@ -11,10 +11,19 @@ import { doc, marker, text, pid, serialize, serializePositionId } from "@zettel/
 // and assert its readings + that write verbs append txn files as advisor/cli.
 
 const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
+// Absolute paths to the entry script and the tsx loader, so both can be spawned with a cwd
+// outside CLI_DIR (needed below to simulate "no derivable identity" — this test file itself
+// runs from inside a git worktree, so cwd: CLI_DIR would always derive an identity, and a
+// relative "--import tsx" only resolves relative to the spawned process's own cwd).
+const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
+const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 const PARA = pid("import/md", 0);
 
 const run = (args: string[]): string =>
   execFileSync("node", ["--import", "tsx", "src/index.ts", ...args], { cwd: CLI_DIR, encoding: "utf8" });
+
+// Write verbs no longer have an implicit seat. Tests that exercise them say who they are.
+const runAs = (args: string[], agent = "advisor/cli"): string => run([...args, "--agent", agent]);
 
 const seed = (): string => {
   const dir = mkdtempSync(join(tmpdir(), "zettel-cli-"));
@@ -38,10 +47,10 @@ test("stat emits stable parseable JSON", () => {
 test("comment then reply append txn files and show up attributed in read --comments", () => {
   const dir = seed();
   const handle = serializePositionId(PARA);
-  const out = run(["comment", dir, handle, "worth a look"]);
+  const out = runAs(["comment", dir, handle, "worth a look"]);
   assert.match(out, /thread /);
   const thread = out.match(/thread (\S+)/)![1]!;
-  run(["reply", dir, thread, "agreed"]);
+  runAs(["reply", dir, thread, "agreed"]);
 
   const comments = run(["read", dir, "--comments"]);
   assert.match(comments, /Hello world/);
@@ -55,7 +64,23 @@ test("comment then reply append txn files and show up attributed in read --comme
 test("resolve marks the thread resolved in the reading", () => {
   const dir = seed();
   const handle = serializePositionId(PARA);
-  const thread = run(["comment", dir, handle, "x"]).match(/thread (\S+)/)![1]!;
-  run(["resolve", dir, thread]);
+  const thread = runAs(["comment", dir, handle, "x"]).match(/thread (\S+)/)![1]!;
+  runAs(["resolve", dir, thread]);
   assert.match(run(["read", dir, "--comments"]), /\[resolved\]/);
+});
+
+test("a write verb with no derivable identity refuses and writes nothing", () => {
+  const dir = seed();
+  const env = { ...process.env };
+  delete env["ZETTEL_AGENT"];
+  // Run with cwd outside any git repo (os.tmpdir(), not CLI_DIR) so there is truly nothing to
+  // derive from — this session's own checkout is itself a worktree, so cwd: CLI_DIR would derive
+  // an identity rather than refuse.
+  const noRepoDir = mkdtempSync(join(tmpdir(), "no-agent-"));
+  assert.throws(
+    () => execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "comment", dir, serializePositionId(PARA), "hi"],
+      { cwd: noRepoDir, encoding: "utf8", env, stdio: "pipe" }),
+    /no agent identity for a write/,
+  );
+  assert.deepEqual(readdirSync(join(dir, "txns")), [], "nothing was appended");
 });

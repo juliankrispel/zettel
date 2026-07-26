@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { tmpdir } from "node:os";
 import type { Doc } from "@zettel/model";
 import { readAgent } from "../../zettel-cli/src/args.ts";
 import { Client } from "../src/client-core.ts";
@@ -58,10 +59,19 @@ test("readAgent: --agent=<id> form", () => {
   assert.deepEqual(rest, ["reply", "dir", "th", "hi"]);
 });
 
-test("readAgent: default when absent", () => {
-  const { agent, rest } = readAgent(["read", "dir"]);
-  assert.equal(agent, "advisor/cli");
-  assert.deepEqual(rest, ["read", "dir"]);
+// There is no more static default: with no --agent, no ZETTEL_AGENT, and no derivable git
+// worktree identity, readAgent returns null (write verbs then refuse — see zettel-cli's
+// args.test.ts and index.ts). os.tmpdir() is used as a stand-in for "outside any repo".
+test("readAgent: absent everywhere derives nothing (no shared default)", () => {
+  const prev = process.env["ZETTEL_AGENT"];
+  delete process.env["ZETTEL_AGENT"];
+  try {
+    const { agent, rest } = readAgent(["read", "dir"], tmpdir());
+    assert.equal(agent, null);
+    assert.deepEqual(rest, ["read", "dir"]);
+  } finally {
+    if (prev !== undefined) process.env["ZETTEL_AGENT"] = prev;
+  }
 });
 
 // Regression (Task 7b, now covered by the range-token allocator): a react's opId lives in island

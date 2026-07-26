@@ -187,7 +187,12 @@ const cmdStat = (dir: string): void => {
 
 // ---- main ------------------------------------------------------------------
 
-const { agent: AGENT, rest: argv } = readAgent(process.argv.slice(2));
+const { agent: RESOLVED, rest: argv } = readAgent(process.argv.slice(2));
+// Read verbs attribute nothing, so an unnamed session may still read. Write verbs refuse —
+// `advisor/cli` used to be a real writable seat that a session which never read CLAUDE.md
+// landed in silently, and three sessions sharing one seat is the failure this closes.
+const AGENT = RESOLVED ?? "anonymous/read";
+const WRITE_VERBS = new Set(["comment", "reply", "resolve", "react", "retract"]);
 const [verb, dir, ...rest] = argv;
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 const args = rest.filter((a) => !a.startsWith("--"));
@@ -201,12 +206,18 @@ const usage = () => {
   zettel react   <dir> <thread> <block> <emoji> [--off]   (block == thread reacts to the opening comment)
   zettel retract <dir> <thread> [reply]                   (omit reply to retract the whole thread)
   zettel stat    <dir>
-  (any verb: --agent <id>  — sets the acting agent; default advisor/cli)`);
+  (any verb: --agent <id>  — sets the acting agent; else ZETTEL_AGENT, else derived from the
+   git worktree name as cc/<session>. Write verbs REFUSE without one — there is no shared default.)`);
   process.exit(1);
 };
 
 try {
   if (!verb || !dir) usage();
+  else if (WRITE_VERBS.has(verb) && RESOLVED === null)
+    throw new Error(
+      "no agent identity for a write. Pass --agent <id>, set ZETTEL_AGENT, or run from a git " +
+      "worktree whose directory name is the session name (derives cc/<session>).",
+    );
   else if (verb === "read") cmdRead(dir, flags);
   else if (verb === "comment") { if (!args[0] || args[1] === undefined) usage(); else cmdComment(dir, args[0], args.slice(1).join(" ")); }
   else if (verb === "reply") { if (!args[0] || args[1] === undefined) usage(); else cmdReply(dir, args[0], args.slice(1).join(" ")); }
