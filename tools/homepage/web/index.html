@@ -55,9 +55,23 @@
       #panelClose { position: absolute; right: .6rem; top: .5rem; border: none; background: transparent; font-size: 1.4rem; cursor: pointer; color: #8d867a; }
       .panel-excerpt { font-style: italic; color: #555046; border-left: 3px solid rgba(141,134,122,0.45); padding-left: .6rem; margin-bottom: 1rem; }
       .panel-excerpt.orphan { color: #c73e1d; text-decoration: line-through; }
-      .panel-reply { margin: .8rem 0; padding-bottom: .6rem; border-bottom: 1px solid rgba(141,134,122,0.3); }
+      /* a thread must read as a conversation at a glance (brief Finding 2). ONE hairline between
+         turns -- never a trailing rule under the last one -- and every turn after the opening
+         utterance insets, so who-answered-whom is visible without reading a word. */
+      /* the hairline is a border-TOP on every turn after the first, which IS "between turns" —
+         stated directly so there is no last-one special case to get wrong. (`:last-of-type` was
+         the trap: the composer is a `div` sibling too, so the final .panel-reply is not the last
+         div in the panel and the rule silently never matched, leaving a rule under the last turn.) */
+      .panel-reply { margin: .8rem 0; }
+      .panel-reply + .panel-reply { margin-left: .8rem; padding: .6rem 0 0 .7rem;
+        border-top: 1px solid rgba(141,134,122,0.3); border-left: 1px solid rgba(141,134,122,0.3); }
       .panel-reply.deleted .panel-para { text-decoration: line-through; opacity: .6; }
-      .panel-meta { font-size: 0.72rem; color: #8d867a; margin-bottom: .2rem; letter-spacing: .02em; }
+      /* attribution is typographically PRIMARY: author in small caps, claimed time quiet in the
+         corner. These used to be one string in the same face and colour as the sentence below it,
+         which is how a thread of two turns read as two undifferentiated paragraphs. */
+      .panel-meta { display: flex; justify-content: space-between; align-items: baseline; gap: .6rem; margin-bottom: .25rem; }
+      .panel-author { font-variant: small-caps; letter-spacing: .05em; font-size: 0.78rem; color: #1a1712; }
+      .panel-time { font-size: 0.66rem; color: #8d867a; white-space: nowrap; }
       .panel-para { margin: .2rem 0; }
       .panel-body { font-style: italic; margin: .6rem 0 1rem; }
       .rx-row { display: flex; gap: 4px; margin-top: .3rem; align-items: center; flex-wrap: wrap; }
@@ -70,17 +84,34 @@
       /* scoped to #panelBody (not #panel) so these rules never reach the sibling #panelClose,
          which has its own close-icon styling above and would otherwise be shrunk/underlined
          by these -- #panelClose is a `button` too, but lives outside #panelBody's subtree. */
-      #panelBody input, #panelBody .reply-input { width: 100%; box-sizing: border-box; border: 1px solid rgba(141,134,122,0.45); background: #fffdf7; padding: .4rem; font: inherit; font-size: 0.8rem; margin-top: .6rem; }
-      /* the composer is a textarea so Shift+Enter can make the blank line a second paragraph
-         needs -- it starts one line tall and grows only when the writer asks for room. */
-      #panelBody .reply-input { resize: vertical; min-height: 1.9rem; line-height: 1.35; }
-      /* the markdown hint reads as apparatus, not instruction: it shows the syntax and costs
-         nothing to ignore (docs/marginalia-ux-brief.md's slip standard). */
-      #panelBody .reply-hint { font-size: 0.64rem; color: #8d867a; opacity: .8; margin-top: .2rem; letter-spacing: .02em; }
-      #panelBody .panel-body-edit { width: 100%; box-sizing: border-box; border: 1px solid rgba(141,134,122,0.45); background: #fffdf7; padding: .4rem; font: inherit; font-size: 0.8rem; margin-top: .6rem; resize: vertical; }
+      /* the composer's form language (brief Finding 4): a HAIRLINE-UNDERLINED field on the paper
+         itself, not a stock bordered box on handmade paper. The textarea also lets Shift+Enter make
+         the blank line a second paragraph needs -- it starts one line tall and grows only when the
+         writer asks for room. */
+      #panelBody .reply-input, #panelBody .panel-body-edit {
+        width: 100%; box-sizing: border-box; font: inherit; font-size: 0.8rem; line-height: 1.4;
+        background: transparent; border: 0; border-bottom: 1px solid rgba(141,134,122,0.45);
+        padding: .3rem .1rem; margin-top: .6rem; resize: vertical; color: #1a1712; }
+      #panelBody .reply-input:focus, #panelBody .panel-body-edit:focus { outline: none; border-bottom-color: #c9a227; }
+      #panelBody .reply-input { min-height: 1.9rem; }
+      #panelBody .reply-input::placeholder { color: #8d867a; font-style: italic; }
+      /* the hint reads as apparatus, not instruction: it shows the syntax and costs nothing to
+         ignore. The send glyph sits opposite it -- Enter-to-send is invisible to a pointer user. */
+      #panelBody .reply-foot { display: flex; justify-content: space-between; align-items: baseline; gap: .6rem; margin-top: .25rem; }
+      #panelBody .reply-hint { font-size: 0.64rem; color: #8d867a; opacity: .8; letter-spacing: .02em; }
+      #panelBody .reply-send { font-size: 0.9rem; letter-spacing: 0; border-bottom: 0; color: #8d867a; }
+      #panelBody .reply-send:hover { color: #1a1712; border-bottom: 0; }
+      /* LIFECYCLE register (brief Finding 3): resolve/retract as quiet small-caps text-actions in
+         the header region, siblings in tone of the runhead's SHOW DELETED -- never in the
+         composer's seat, where `resolve` used to sit wearing the only button on the page. */
+      #panelBody .panel-lifecycle { display: flex; gap: .9rem; margin: 0 3rem .8rem 0; }
       #panelBody .row { display: flex; gap: .5rem; margin-top: .6rem; }
-      #panelBody button:not(.chip) { font: inherit; font-size: 0.72rem; font-family: "Iowan Old Style", Palatino, serif; font-style: italic; color: #555046; background: none; border: 0; border-bottom: 1px solid rgba(141,134,122,0.5); cursor: pointer; padding: 0; }
-      #panelBody button:not(.chip):hover { border-bottom-color: #1a1712; color: #1a1712; }
+      /* the COMPOSING register: edit/save/cancel act on text being written, so they keep the
+         composer's own italic voice. `:not(.text-action)` matters -- this selector outranks
+         `.text-action` on specificity, so without it the lifecycle actions above would render
+         italic and the two registers would collapse back into one. */
+      #panelBody button:not(.chip):not(.text-action) { font: inherit; font-size: 0.72rem; font-family: "Iowan Old Style", Palatino, serif; font-style: italic; color: #555046; background: none; border: 0; border-bottom: 1px solid rgba(141,134,122,0.5); cursor: pointer; padding: 0; }
+      #panelBody button:not(.chip):not(.text-action):hover { border-bottom-color: #1a1712; color: #1a1712; }
       .z-code-inline { font-family: ui-monospace, monospace; background: #ece5d3; padding: 0 .25em; border-radius: 3px; }
       /* showDeleted */
       del[data-deleted-by] { color: #c73e1d; text-decoration: line-through; text-decoration-color: rgba(199,62,29,0.5); }

@@ -81,17 +81,26 @@ const reactionRow = (
 // (the affordance matrix, @zettel/marginalia) — NOT field-sniffing. This is the FULL
 // actionable surface for the annotation (the rail slip is now just a compact opener):
 //
-// COMMENT: excerpt (orphan-styled when anchorText === "") · thread reaction row (target =
-// thread handle) · replies (author · time · blockToHtml(block) per block, plus a per-reply
-// reaction row, target = reply handle; deleted replies show "retracted by <agent>" struck-
-// through) · a reply composer (a textarea — Enter sends, Shift+Enter makes the blank line that a
-// second paragraph needs) · a row with resolve + retract buttons.
-// GLOSS: excerpt · the gloss body (div.panel-body, read-only by default) · an "edit" button
-// (Task 2.4, gated on affordances("gloss").editBody) that swaps the body to a textarea +
-// save/cancel, committing via `handlers.onEditBody` · a retract button. NO reply input, NO
+// Two REGISTERS, and the order below is what separates them (brief Finding 3). LIFECYCLE —
+// resolve/retract, acts upon the whole annotation — sits FIRST, in the panel's header region as
+// quiet small-caps text-actions, siblings in tone of the runhead's own SHOW DELETED. COMPOSING —
+// the reply field — sits LAST and stands alone. They used to be adjacent, with `resolve` styled as
+// the only button on the page and parked directly under the reply input, wearing "send"'s exact
+// position and clothes.
+//
+// COMMENT: lifecycle actions · excerpt (orphan-styled when anchorText === "") · thread reaction
+// row (target = thread handle) · replies (author in small caps + claimed time quiet beside it ·
+// blockToHtml(block) per block, plus a per-reply reaction row, target = reply handle; deleted
+// replies show "retracted by <agent>" struck-through) · the reply composer (a textarea — Enter
+// sends, Shift+Enter makes the blank line that a second paragraph needs).
+// GLOSS: lifecycle (retract only) · excerpt · the gloss body (div.panel-body, read-only by
+// default) · an "edit" button (Task 2.4, gated on affordances("gloss").editBody) that swaps the
+// body to a textarea + save/cancel, committing via `handlers.onEditBody`. NO reply composer, NO
 // reaction row — affordances("gloss").reply === false && .react === false.
 export const buildPanelBody = (a: Annotation, opts: PanelOpts, handlers: PanelHandlers): HTMLElement => {
   const body = document.createElement("div");
+
+  if (a.affordances.resolve || a.affordances.retract) body.appendChild(lifecycleRow(a, handlers));
 
   const excerpt = document.createElement("div");
   excerpt.className = "panel-excerpt" + (a.anchorText ? "" : " orphan");
@@ -104,25 +113,28 @@ export const buildPanelBody = (a: Annotation, opts: PanelOpts, handlers: PanelHa
         ? glossBodyEditor(a.handle, a.bodyText, handlers.onEditBody, opts.startEditingBody ?? false)
         : readOnlyGlossBody(a.bodyText),
     );
-    if (a.affordances.retract) body.appendChild(retractRow(handlers.onRetract));
     return body;
   }
 
   if (a.affordances.react) body.appendChild(reactionRow(opts.agent, a.handle, a.reactions, handlers.onReact));
 
-  // Replies: author · claimed-time (or "retracted by <agent>" if deleted, under showDeleted),
-  // each block rendered via `blockToHtml` — SAFE escaped HTML, assigned to innerHTML directly
-  // (text + href are already escaped there; do NOT re-escape or use textContent).
+  // Replies: attribution then blocks, each block rendered via `blockToHtml` — SAFE escaped HTML,
+  // assigned to innerHTML directly (text + href are already escaped there; do NOT re-escape or
+  // use textContent).
+  //
+  // Attribution is TYPOGRAPHICALLY PRIMARY (brief Finding 2): the author is its own small-caps
+  // element and the claimed time (or "retracted by <agent>", under showDeleted) is a separate
+  // quiet one, so a thread reads as a conversation at a glance. It used to be one string —
+  // `sam · 12/07/2026, 09:14` in the same face, size and colour as the sentence beneath it, which
+  // is why Julian asked "are those two comments?" about his own product. The " · " separator is
+  // gone with it: once the two parts are visually distinct, punctuation joining them is noise.
+  // The first reply is the thread's opening utterance; later ones inset (CSS, index.html).
   for (const r of a.replies) {
     const box = document.createElement("div");
     box.className = "panel-reply" + (r.deleted ? " deleted" : "");
-    const meta = document.createElement("div");
-    meta.className = "panel-meta";
-    const t = opts.replyTimes.get(replyKey(r.handle));
-    meta.textContent = r.deleted
-      ? `${r.author} · retracted by ${r.deletedBy ?? "?"}`
-      : t ? `${r.author} · ${new Date(t).toLocaleString()}` : r.author;
-    box.appendChild(meta);
+    box.appendChild(attribution(r.author, r.deleted
+      ? `retracted by ${r.deletedBy ?? "?"}`
+      : timeLabel(opts.replyTimes.get(replyKey(r.handle)))));
     for (const b of r.blocks) {
       const p = document.createElement("p");
       p.className = "panel-para";
@@ -134,26 +146,51 @@ export const buildPanelBody = (a: Annotation, opts: PanelOpts, handlers: PanelHa
   }
 
   if (a.affordances.reply) body.appendChild(replyComposer(handlers.onReply));
-
-  if (a.affordances.resolve || a.affordances.retract) {
-    const row = document.createElement("div");
-    row.className = "row";
-    if (a.affordances.resolve) {
-      const resolve = document.createElement("button");
-      resolve.textContent = "resolve";
-      resolve.onclick = (e) => { e.stopPropagation(); handlers.onResolve(); };
-      row.appendChild(resolve);
-    }
-    if (a.affordances.retract) {
-      const retract = document.createElement("button");
-      retract.textContent = "retract";
-      retract.onclick = (e) => { e.stopPropagation(); handlers.onRetract(); };
-      row.appendChild(retract);
-    }
-    body.appendChild(row);
-  }
   return body;
 };
+
+// ---- the two registers ---------------------------------------------------------------------
+
+// LIFECYCLE (brief Finding 3). Quiet small-caps text-actions in the panel's header region, in the
+// register of the runhead's SHOW DELETED — never adjacent to the composer, and never the loudest
+// thing in the drawer. `.text-action` is the same class the selection affordance uses, so this
+// reads as one house style rather than a second invention; `.panel-lifecycle` only positions it.
+const lifecycleRow = (a: Annotation, handlers: PanelHandlers): HTMLElement => {
+  const row = document.createElement("div");
+  row.className = "panel-lifecycle";
+  if (a.affordances.resolve) row.appendChild(textAction("resolve", handlers.onResolve));
+  if (a.affordances.retract) row.appendChild(textAction("retract", handlers.onRetract));
+  return row;
+};
+
+const textAction = (label: string, onClick: () => void): HTMLButtonElement => {
+  const b = document.createElement("button");
+  b.className = "text-action";
+  b.textContent = label;
+  b.onclick = (e) => { e.stopPropagation(); onClick(); };
+  return b;
+};
+
+// ATTRIBUTION (brief Finding 2): author primary, time quiet, as two elements rather than one
+// string. `when` may be empty — an unknown claimed time renders no time element at all rather
+// than an empty one, since a dangling separator or a blank corner both read as a defect.
+const attribution = (author: string, when: string): HTMLElement => {
+  const meta = document.createElement("div");
+  meta.className = "panel-meta";
+  const who = document.createElement("span");
+  who.className = "panel-author";
+  who.textContent = author;
+  meta.appendChild(who);
+  if (when) {
+    const t = document.createElement("span");
+    t.className = "panel-time";
+    t.textContent = when;
+    meta.appendChild(t);
+  }
+  return meta;
+};
+
+const timeLabel = (t: number | undefined): string => (t === undefined ? "" : new Date(t).toLocaleString());
 
 // The reply composer. A `<textarea>`, not an `<input>`, for one reason: `Client.reply` runs the
 // text through `parseMarkdownToParas`, which splits paragraphs on BLANK LINES — so with a
@@ -169,6 +206,11 @@ export const buildPanelBody = (a: Annotation, opts: PanelOpts, handlers: PanelHa
 // The hint DEMONSTRATES the syntax instead of naming it: the marks have always worked (bold,
 // italic, code and safe links, see @zettel/marginalia's reply-render), they were just invisible.
 // A real rich draft-then-submit surface is still Comments v2 slice 3c; this is only the door.
+//
+// The field itself is hairline-underlined rather than a bordered box, and its send is a typeset
+// `↵` glyph, not a browser button (brief Finding 4 — this whole composer used to be stock chrome
+// on handmade paper). The glyph is a real door too: Enter-to-send is invisible to anyone who
+// hasn't been told, and a pointer user should never have to guess a keystroke.
 const replyComposer = (onReply: PanelHandlers["onReply"]): HTMLElement => {
   const wrap = document.createElement("div");
   wrap.className = "reply-composer";
@@ -176,19 +218,29 @@ const replyComposer = (onReply: PanelHandlers["onReply"]): HTMLElement => {
   field.className = "reply-input";
   field.rows = 1;
   field.placeholder = "reply…";
-  field.onkeydown = (e) => {
-    if (e.key !== "Enter" || e.shiftKey) return; // Shift+Enter: let the browser insert a newline
-    e.preventDefault();                          // Enter is send — never also a newline
+  const send = (): void => {
     const text = field.value.trim();
     if (!text) return;
     onReply(text);
     field.value = "";
   };
+  field.onkeydown = (e) => {
+    if (e.key !== "Enter" || e.shiftKey) return; // Shift+Enter: let the browser insert a newline
+    e.preventDefault();                          // Enter is send — never also a newline
+    send();
+  };
+  const foot = document.createElement("div");
+  foot.className = "reply-foot";
   const hint = document.createElement("div");
   hint.className = "reply-hint";
   hint.textContent = "**bold** · `code` · ⇧↵ newline · blank line = new ¶";
+  const sendGlyph = textAction("↵", send);
+  sendGlyph.classList.add("reply-send");
+  sendGlyph.title = "send (Enter)";
+  foot.appendChild(hint);
+  foot.appendChild(sendGlyph);
   wrap.appendChild(field);
-  wrap.appendChild(hint);
+  wrap.appendChild(foot);
   return wrap;
 };
 
@@ -242,14 +294,4 @@ const glossBodyEditor = (
   wrap.appendChild(editRow);
   if (startEditing) enterEdit();
   return wrap;
-};
-
-const retractRow = (onRetract: () => void): HTMLElement => {
-  const row = document.createElement("div");
-  row.className = "row";
-  const retract = document.createElement("button");
-  retract.textContent = "retract";
-  retract.onclick = (e) => { e.stopPropagation(); onRetract(); };
-  row.appendChild(retract);
-  return row;
 };

@@ -57,6 +57,21 @@ selection. Gloss slip (hover-pinned) → edit affordance for the author's regist
 > door, the only evidence that counts is *someone opening it* — walk the user's path, from a cold
 > start, with no knowledge of the internals. See `docs/war-stories.md` if this recurs.
 
+> **Findings 2, 3 and 4 LANDED 2026-07-26 (one slice — they are all the panel's presentation, and
+> doing them separately would have meant three passes over the same CSS).** Verified against a
+> **copy** of the record with computed styles read from the real cascade, not just structure:
+> attribution is `.panel-author` in small caps at #1a1712 with `.panel-time` quiet beside it
+> (the `·` separator is gone — once the parts are distinct, punctuation joining them is noise);
+> turns after the opening utterance inset 12.8px behind a hairline; RESOLVE/RETRACT are
+> `.text-action` small caps in the panel's header region, first in DOM order, with the composer
+> last and no lifecycle action adjacent to it; the composer is a hairline-underlined field on the
+> paper with a typeset `↵` send glyph. Two traps worth recording: `#panelBody button:not(.chip)`
+> **outranks** `.text-action`, so without a `:not(.text-action)` exclusion the lifecycle actions
+> silently rendered italic and the two registers collapsed back into one; and `:last-of-type` never
+> matched the last reply, because the composer is a `div` sibling too — the "one hairline between
+> turns" rule is now a `border-top` on subsequent turns, which has no last-one case to get wrong.
+> Findings **5** (arrivals don't arrive) and **6** (the header is debug chrome) are still open.
+
 ### 2 · Thread structure has no typography
 
 One thread (julian's comment + claude-cowork's reply) reads as two undifferentiated

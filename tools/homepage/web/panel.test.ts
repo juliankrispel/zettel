@@ -67,16 +67,70 @@ test("a gloss panel has NO reply composer and NO reaction row, but has a Retract
   assert.ok(retract, "gloss panel has a retract button");
 });
 
-test("a comment panel renders the excerpt, each reply's author/text, and a resolve + retract row", () => {
+test("a comment panel renders the excerpt, each reply's author/text, and resolve + retract actions", () => {
   installDom();
   const el = buildPanelBody(comment, opts, noopHandlers);
   assert.equal(el.querySelector(".panel-excerpt")?.textContent, "hello");
   assert.equal(el.querySelector(".panel-excerpt")?.classList.contains("orphan"), false);
-  assert.equal(el.querySelector(".panel-meta")?.textContent, "sam", "no claimed time known -- author only (seam-demo behavior)");
+  assert.equal(el.querySelector(".panel-author")?.textContent, "sam");
+  assert.equal(el.querySelector(".panel-time"), null, "no claimed time known -- author only, and NO empty time element");
   assert.equal(el.querySelector(".panel-para")?.textContent, "hi there");
   const buttons = [...el.querySelectorAll("button")].map((b) => b.textContent);
-  assert.ok(buttons.includes("resolve"), "comment panel has a resolve button");
-  assert.ok(buttons.includes("retract"), "comment panel has a retract button");
+  assert.ok(buttons.includes("resolve"), "comment panel has a resolve action");
+  assert.ok(buttons.includes("retract"), "comment panel has a retract action");
+});
+
+// ---- the two registers (brief Finding 3) -----------------------------------------------------
+//
+// THE PIN for Finding 3: "resolve wears the submit button's clothes" was a POSITION as much as a
+// style -- resolve sat directly beneath the reply input, the only button there, in the exact seat
+// of "send". Asserting the class alone would not catch a regression that moved it back; this
+// asserts the separation itself, in DOM order and by adjacency.
+test("THE PIN: lifecycle actions are never adjacent to the composer, and precede it", () => {
+  installDom();
+  const el = buildPanelBody(comment, opts, noopHandlers);
+  const lifecycle = el.querySelector(".panel-lifecycle");
+  const composer = el.querySelector(".reply-composer");
+  assert.ok(lifecycle, "resolve/retract live in their own lifecycle row");
+  assert.ok(composer, "the composer is its own element");
+  assert.equal(
+    lifecycle!.compareDocumentPosition(composer!) & 4 /* DOCUMENT_POSITION_FOLLOWING */, 4,
+    "the lifecycle row comes FIRST (the panel's header region), the composer LAST",
+  );
+  assert.equal(composer!.nextElementSibling, null, "the composer is LAST -- nothing is parked in the send seat beneath it");
+  const above = composer!.previousElementSibling!;
+  assert.equal(above.classList.contains("panel-lifecycle"), false, "the element above the composer is not the lifecycle row");
+  assert.equal([...above.querySelectorAll("button")].some((b) => b.textContent === "resolve" || b.textContent === "retract"), false,
+    "and it holds no lifecycle action either -- 'adjacent' includes the row directly above");
+  for (const b of [...composer!.querySelectorAll("button")]) {
+    assert.ok(b.textContent !== "resolve" && b.textContent !== "retract", `no lifecycle action inside the composer (found ${b.textContent})`);
+  }
+});
+
+test("lifecycle actions wear the apparatus register (.text-action), not a stock button", () => {
+  installDom();
+  const el = buildPanelBody(comment, opts, noopHandlers);
+  const actions = [...el.querySelectorAll(".panel-lifecycle button")];
+  assert.deepEqual(actions.map((b) => b.textContent), ["resolve", "retract"]);
+  for (const b of actions) assert.ok(b.classList.contains("text-action"), `${b.textContent} carries .text-action`);
+});
+
+test("clicking resolve / retract from the lifecycle row still invokes their handlers", () => {
+  installDom();
+  let resolved = false, retracted = false;
+  const el = buildPanelBody(comment, opts, { ...noopHandlers, onResolve: () => { resolved = true; }, onRetract: () => { retracted = true; } });
+  for (const b of [...el.querySelectorAll(".panel-lifecycle button")]) b.dispatchEvent(new (dom!.window as any).MouseEvent("click"));
+  assert.deepEqual({ resolved, retracted }, { resolved: true, retracted: true });
+});
+
+// A gloss has no `resolve` (affordances("gloss").resolve === false), so its lifecycle row carries
+// retract alone -- and it must still be the header row, not a button trailing the body editor.
+test("a gloss's retract lives in the same lifecycle row, and it holds retract alone", () => {
+  installDom();
+  const el = buildPanelBody(gloss, opts, noopHandlers);
+  const actions = [...el.querySelectorAll(".panel-lifecycle button")];
+  assert.deepEqual(actions.map((b) => b.textContent), ["retract"]);
+  assert.equal(el.querySelector(".panel-lifecycle")!.previousElementSibling, null, "the lifecycle row is the panel's first element");
 });
 
 test("an orphan comment (anchor text since deleted) shows the orphan excerpt", () => {
@@ -97,7 +151,23 @@ test("a deleted reply is marked .deleted and its meta shows 'retracted by <agent
   const el = buildPanelBody(withDeletedReply, opts, noopHandlers);
   const reply = el.querySelector(".panel-reply");
   assert.ok(reply?.classList.contains("deleted"));
-  assert.equal(reply?.querySelector(".panel-meta")?.textContent, "sam · retracted by julian");
+  assert.equal(reply?.querySelector(".panel-author")?.textContent, "sam", "the author still reads first, in their own element");
+  assert.equal(reply?.querySelector(".panel-time")?.textContent, "retracted by julian",
+    "the retraction takes the quiet time slot -- it IS the claim about when this turn stopped standing");
+});
+
+// Finding 2's own sentence was "author names run into their sentences in the same face, size and
+// colour" -- so the fix is structural: two elements, and no joining punctuation left behind.
+test("attribution is two elements, author then time, with no ' · ' separator between them", () => {
+  installDom();
+  const withTime: Annotation = { ...comment };
+  const el = buildPanelBody(withTime, { ...opts, replyTimes: new Map([["sam:4", 1_700_000_000_000]]) }, noopHandlers);
+  const meta = el.querySelector(".panel-meta")!;
+  assert.equal(meta.children.length, 2, "exactly two children: author and time");
+  assert.equal(meta.children[0]!.className, "panel-author");
+  assert.equal(meta.children[1]!.className, "panel-time");
+  assert.ok((meta.children[1]!.textContent ?? "").length > 0, "the claimed time renders when known");
+  assert.equal((meta.textContent ?? "").includes("·"), false, "no dangling separator once the parts are distinct");
 });
 
 test("the gloss panel renders the gloss body read-only", () => {
@@ -254,6 +324,31 @@ test("Enter on an empty composer does nothing -- no empty reply, no newline", ()
 // Discoverability, not decoration: the marks work (bold/italic/code/safe links, via
 // @zettel/marginalia's reply-render) and nothing on the page said so. The hint shows the syntax
 // rather than naming it, and names the key that makes a second paragraph possible.
+// Finding 4: the composer's send is a typeset glyph, not a stock button -- and it is a door in its
+// own right, since Enter-to-send is invisible to anyone using a pointer.
+test("clicking the send glyph sends the reply and clears the field", () => {
+  installDom();
+  let replied: string | null = null;
+  const el = buildPanelBody(comment, opts, { ...noopHandlers, onReply: (text) => { replied = text; } });
+  const field = composerOf(el);
+  field.value = "sent by glyph";
+  const glyph = el.querySelector(".reply-send") as HTMLButtonElement;
+  assert.ok(glyph, "the composer has a send glyph");
+  assert.ok(glyph.classList.contains("text-action"), "it is typeset apparatus, not a stock button");
+  glyph.dispatchEvent(new (dom!.window as any).MouseEvent("click"));
+  assert.equal(replied, "sent by glyph");
+  assert.equal(field.value, "");
+});
+
+test("the send glyph on an empty composer does nothing", () => {
+  installDom();
+  let replies = 0;
+  const el = buildPanelBody(comment, opts, { ...noopHandlers, onReply: () => { replies += 1; } });
+  composerOf(el).value = "  ";
+  (el.querySelector(".reply-send") as HTMLButtonElement).dispatchEvent(new (dom!.window as any).MouseEvent("click"));
+  assert.equal(replies, 0);
+});
+
 test("the composer carries a quiet hint that markdown works, including the newline key", () => {
   installDom();
   const el = buildPanelBody(comment, opts, noopHandlers);
