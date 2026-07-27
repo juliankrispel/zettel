@@ -10,9 +10,10 @@ import type { ReactionSummary } from "@zettel/island-comment";
 import { registerGlossIsland } from "@zettel/island-gloss";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
-import { readThreads, seatsInDoc } from "@zettel/marginalia";
-import { readAgent } from "./args.ts";
+import { readThreads, seatsInDoc, mentionedSeats } from "@zettel/marginalia";
+import { readAgent, readOption } from "./args.ts";
 import { runWatch } from "./watch/index.ts";
+import { fetchRoster } from "./watch/dispatch.ts";
 import { readDir, writeTxn } from "./doc-io.ts";
 
 // The advisor's headless CLI (model + projection only — no DOM, no editor). Consumer-zero
@@ -132,20 +133,63 @@ const cmdRead = (dir: string, flags: Set<string>): void => {
   if (flags.has("--comments")) { console.log("\n--- comments ---"); console.log(commentsText(c.doc, flags.has("--show-deleted"))); }
 };
 
-const cmdComment = (dir: string, handle: string, textArg: string): void => {
+// The MINTING set — which `@token`s in a reply become mention objects. Mirrors the browser's
+// `mentionableSeats` exactly (row 18): who has WRITTEN here, unioned with who is CONNECTED right
+// now. Without a butler the CLI holds no connection and can only see the record half, which is
+// precisely the row-19 gap: `zettel reply @cc/fresh-watcher` stayed literal text because the seat
+// had never written, so the first thing anyone does with a new watcher — spawn it, then summon it
+// — was the one thing that could not work. The browser never hit this; presence covered it there.
+//
+// This WIDENS what a mention can address: a roster-minted mention names a seat the record has
+// never seen. That is correct rather than incidental — presence is exactly what makes a newcomer
+// addressable, and refusing to mint until the seat writes is the chicken-and-egg being abolished.
+//
+// Roster failure is NOT silent. `fetchRoster` folds "no butler / unreachable / slow / malformed"
+// into one unreachable read, which degrades to the record half — the pre-row-19 behaviour, so a
+// dead butler costs a mention rather than a crash. But an operator who passed `--butler` and got
+// no mention needs to know which of the two happened, because the failure otherwise looks
+// identical to "that seat isn't connected".
+const mintableSeats = async (doc: Doc, butler: string | null): Promise<readonly string[]> => {
+  const inDoc = seatsInDoc(doc);
+  if (butler === null) return inDoc;
+  const roster = await fetchRoster(butler);
+  if (!roster.reachable) {
+    console.error(`zettel: roster unreachable at ${butler} — minting from record authors only`);
+    return inDoc;
+  }
+  return [...new Set([...inDoc, ...roster.seats])].sort();
+};
+
+// Read back what the txn ACTUALLY summons, through the same function `zettel watch` routes on,
+// rather than reporting what we hoped to mint. An `@token` that did not become a mention object
+// is otherwise indistinguishable on screen from one that did — the silence row 19 was found in.
+const summoned = (file: { json: string }): string => {
+  const seats = mentionedSeats(JSON.parse(file.json));
+  return seats.length > 0 ? ` · summoned ${seats.join(", ")}` : "";
+};
+
+const cmdComment = async (dir: string, handle: string, textArg: string, butler: string | null): Promise<void> => {
   const c = clientFor(dir, requireAgent());
   const range = blockRange(c.doc, parsePositionId(handle));
   if (range.to <= range.from) throw new Error("zettel: cannot comment an empty block");
   const { file, handle: thread } = c.comment(range.from, range.to, Date.now());
   writeTxn(dir, file);
-  if (textArg) writeTxn(dir, c.reply(thread, textArg, Date.now(), seatsInDoc(c.doc)));
-  console.log(`commented ${handle} → thread ${thread}`);
+  // Opening a thread and summoning in one command is the real first-use path for a fresh
+  // watcher, so it goes through the same minting set rather than being a second, weaker door.
+  let note = "";
+  if (textArg) {
+    const reply = c.reply(thread, textArg, Date.now(), await mintableSeats(c.doc, butler));
+    writeTxn(dir, reply);
+    note = summoned(reply);
+  }
+  console.log(`commented ${handle} → thread ${thread}${note}`);
 };
 
-const cmdReply = (dir: string, thread: string, textArg: string): void => {
+const cmdReply = async (dir: string, thread: string, textArg: string, butler: string | null): Promise<void> => {
   const c = clientFor(dir, requireAgent());
-  writeTxn(dir, c.reply(thread, textArg, Date.now(), seatsInDoc(c.doc)));
-  console.log(`replied to ${thread}`);
+  const file = c.reply(thread, textArg, Date.now(), await mintableSeats(c.doc, butler));
+  writeTxn(dir, file);
+  console.log(`replied to ${thread}${summoned(file)}`);
 };
 
 const cmdResolve = (dir: string, thread: string): void => {
@@ -191,7 +235,11 @@ const cmdStat = (dir: string): void => {
 
 // ---- main ------------------------------------------------------------------
 
-const { agent: RESOLVED, rest: argv } = readAgent(process.argv.slice(2));
+const { agent: RESOLVED, rest: afterAgent } = readAgent(process.argv.slice(2));
+// `--butler <url>` is an OPTION, and its value is consumed here rather than left in argv for a
+// positional reader to trip over. Both verbs that take it — `reply`/`comment` (the minting set)
+// and `watch` (the dispatch roster) — read the same butler through the same extractor.
+const { value: BUTLER, rest: argv } = readOption(afterAgent, "butler");
 // Read verbs attribute nothing, so an unnamed session may still read (cmdRead falls back to
 // "anonymous/read" itself). Every write path demands an identity through THIS one accessor
 // instead of a hand-maintained verb allowlist: a verb list has to be remembered and updated
@@ -214,8 +262,8 @@ const args = rest.filter((a) => !a.startsWith("--"));
 const usage = () => {
   console.error(`usage:
   zettel read <dir> [--authors] [--comments] [--show-deleted]   (--show-deleted also reveals retracted threads/replies)
-  zettel comment <dir> <block-handle> <text>
-  zettel reply   <dir> <thread-handle> <markdown>   (bold/italic/links/\`code\`; blank line = new paragraph; @seat mentions a seat that has written here)
+  zettel comment <dir> <block-handle> <text> [--butler <url>]
+  zettel reply   <dir> <thread-handle> <markdown> [--butler <url>]   (bold/italic/links/\`code\`; blank line = new paragraph; @seat mentions a seat that has WRITTEN here — add --butler to also mint for a seat that is CONNECTED right now, which is the only way to summon a watcher that has never written)
   zettel resolve <dir> <thread-handle>
   zettel react   <dir> <thread> <block> <emoji> [--off]   (block == thread reacts to the opening comment)
   zettel retract <dir> <thread> [reply]                   (omit reply to retract the whole thread)
@@ -226,11 +274,15 @@ const usage = () => {
   process.exit(1);
 };
 
-try {
+// Async because the minting set may cost a roster fetch. The catch is on the PROMISE rather than
+// a `try` block: a rejected async verb is invisible to a synchronous try/catch, so keeping the old
+// shape would have turned every write failure into an unhandled rejection instead of the one-line
+// `zettel: <message>` every other error already produces.
+const main = async (): Promise<void> => {
   if (!verb || !dir) usage();
   else if (verb === "read") cmdRead(dir, flags);
-  else if (verb === "comment") { if (!args[0] || args[1] === undefined) usage(); else cmdComment(dir, args[0], args.slice(1).join(" ")); }
-  else if (verb === "reply") { if (!args[0] || args[1] === undefined) usage(); else cmdReply(dir, args[0], args.slice(1).join(" ")); }
+  else if (verb === "comment") { if (!args[0] || args[1] === undefined) usage(); else await cmdComment(dir, args[0], args.slice(1).join(" "), BUTLER); }
+  else if (verb === "reply") { if (!args[0] || args[1] === undefined) usage(); else await cmdReply(dir, args[0], args.slice(1).join(" "), BUTLER); }
   else if (verb === "resolve") { if (!args[0]) usage(); else cmdResolve(dir, args[0]); }
   else if (verb === "react") { if (!args[0] || !args[1] || !args[2]) usage(); else cmdReact(dir, args[0], args[1], args[2], flags.has("--off")); }
   else if (verb === "retract") { if (!args[0]) usage(); else cmdRetract(dir, args[0], args[1]); }
@@ -239,15 +291,15 @@ try {
     // `watch` WRITES — through the session it spawns, under this seat — so it demands an identity
     // exactly as every other write verb does. Row 14's refusal, inherited for free.
     const self = requireAgent();
-    const bi = rest.indexOf("--butler");
-    const butler = bi >= 0 ? rest[bi + 1] ?? null : null;
-    runWatch(dir, self, { butler, dryRun: flags.has("--dry-run"), allowSpawn: flags.has("--spawn") });
+    runWatch(dir, self, { butler: BUTLER, dryRun: flags.has("--dry-run"), allowSpawn: flags.has("--spawn") });
     // Deliberately does NOT return or exit: the feed holds the process open. This is the CLI's
     // only long-running verb, and the reason its errors are guarded inside runWatch rather than
-    // by the synchronous try/catch below — which cannot see anything a watcher callback throws.
+    // here — this catch cannot see anything a watcher callback throws.
   }
   else usage();
-} catch (err) {
+};
+
+main().catch((err: unknown) => {
   console.error(`zettel: ${(err as Error).message}`);
   process.exit(1);
-}
+});

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readAgent, deriveAgent } from "../src/args.ts";
+import { readAgent, deriveAgent, readOption } from "../src/args.ts";
 
 // A fake linked worktree: `.git` is a FILE (`gitdir: …`), which is what distinguishes a
 // worktree from the primary checkout, where `.git` is a directory.
@@ -123,4 +123,45 @@ test("ZETTEL_AGENT=\"\" is blank — falls through to derivation, not treated as
     if (prev === undefined) delete process.env["ZETTEL_AGENT"];
     else process.env["ZETTEL_AGENT"] = prev;
   }
+});
+
+// ---- readOption: an option's VALUE is not a positional ---------------------
+//
+// Row 19's pre-flight finding. index.ts used to locate `--butler` by index and read the next
+// element WITHOUT removing either, which was invisible while only `watch` took the option
+// (`watch` reads no positionals) and became a record-corrupting bug the moment `reply` did:
+// the URL was appended to the reply markdown and written into the doc.
+
+test("readOption removes both the flag and its value from argv", () => {
+  const { value, rest } = readOption(["reply", "dir", "thread", "hello", "--butler", "http://x"], "butler");
+  assert.equal(value, "http://x");
+  assert.deepEqual(rest, ["reply", "dir", "thread", "hello"], "the url must not survive as a positional");
+});
+
+test("readOption accepts the --name=value form", () => {
+  const { value, rest } = readOption(["reply", "--butler=http://x", "dir"], "butler");
+  assert.equal(value, "http://x");
+  assert.deepEqual(rest, ["reply", "dir"]);
+});
+
+test("readOption returns null when the option is absent, leaving argv untouched", () => {
+  const { value, rest } = readOption(["reply", "dir", "thread"], "butler");
+  assert.equal(value, null);
+  assert.deepEqual(rest, ["reply", "dir", "thread"]);
+});
+
+test("a trailing --name with no value keeps the previous value rather than clobbering it", () => {
+  const { value, rest } = readOption(["--butler", "http://x", "reply", "--butler"], "butler");
+  assert.equal(value, "http://x");
+  assert.deepEqual(rest, ["reply"]);
+});
+
+test("last occurrence wins", () => {
+  assert.equal(readOption(["--butler", "http://a", "--butler=http://b"], "butler").value, "http://b");
+});
+
+test("readOption leaves OTHER flags alone — one extractor per option, not a general parser", () => {
+  const { value, rest } = readOption(["watch", "dir", "--butler", "http://x", "--dry-run", "--spawn"], "butler");
+  assert.equal(value, "http://x");
+  assert.deepEqual(rest, ["watch", "dir", "--dry-run", "--spawn"]);
 });
