@@ -4,7 +4,7 @@ import { decideWake, type Wake } from "./decide.ts";
 import { listTxnFiles, startFeed, type Feed } from "./seen.ts";
 import { createQueue } from "./queue.ts";
 import { CLI, buildPointer, fetchRoster, routeWake, type RosterRead } from "./dispatch.ts";
-import { confine, ConfinementUnavailable } from "./confine.ts";
+import { confine, ConfinementUnavailable, type Confinement } from "./confine.ts";
 
 export interface WatchOpts {
   readonly butler?: string | null;
@@ -108,32 +108,37 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
   return { stop: () => feed.stop() };
 };
 
-// The spawn: `claude -p` with a NARROW allowlist — the `zettel` CLI and nothing else. A mention
-// becomes "may write a reply", never "may run anything".
-//
-// This matters more than it looks: anyone who can write a txn into the directory — including a
-// `git pull` — can cause this to run (spec, Security note). Widening the allowlist is a
-// deliberate act with a blast radius, not a convenience.
-//
-// The exact flag spelling is the one thing here that cannot be unit-tested, because it is another
-// CLI's argument grammar. Plan Task 7 step 6 confirms it against the installed `claude` AND
-// proves the narrowing actually bites, before the first real spawn — a misparsed allowlist fails
-// OPEN, which watching a successful spawn would never reveal.
 // Row 21. The session is launched INSIDE a seatbelt profile this repo controls, and the wrapping
 // is not optional: `confine()` throws rather than returning an unwrapped command, so there is no
 // argument order and no error path that produces a bare `claude -p`. That matters more than the
 // profile's contents — every previous version of this feature failed by *appearing* to confine.
 //
-// `--allowedTools` is kept, and is now honestly labelled: it is defence in depth with a MEASURED
-// hole (spec § Row 21 findings — it never bit in three probes), not the confinement. The profile
-// is the confinement.
+// `--allowedTools` is kept and is now honestly labelled: defence in depth with a MEASURED hole
+// (spec § Row 21 findings — it never bit in three probes), NOT the confinement. The profile is the
+// confinement. The exact flag spelling remains another CLI's argument grammar and so cannot be
+// unit-tested; nothing now RESTS on it, which is the point of the change.
+//
+// Extracted as a pure function purely so the wrapping can be PINNED. The composition is the thing
+// most likely to rot — a later edit that spawns `claude` directly would pass every test about the
+// profile's contents while confining nothing — and it is exactly the row-9 trap: a guarded helper
+// with a call site that quietly stops using it.
+export const spawnArgv = (prompt: string, box: Confinement): readonly string[] => [
+  ...box.argv,
+  "claude",
+  "-p",
+  prompt,
+  "--allowedTools",
+  `Bash(${CLI}:*)`,
+];
+
 const defaultSpawn = async (prompt: string, recordDir: string): Promise<void> => {
   const { spawn: spawnProcess } = await import("node:child_process");
   const box = confine(recordDir);
+  const argv = spawnArgv(prompt, box);
   await new Promise<void>((resolve) => {
     const child = spawnProcess(
-      box.argv[0]!,
-      [...box.argv.slice(1), "claude", "-p", prompt, "--allowedTools", `Bash(${CLI}:*)`],
+      argv[0]!,
+      [...argv.slice(1)],
       // `cwd` is the RECORD, not the repo: the harness's own working-directory rule then points at
       // the one place the session is supposed to be working, and the profile denies the rest.
       { stdio: "inherit", cwd: recordDir, env: { ...process.env, ...box.env } },

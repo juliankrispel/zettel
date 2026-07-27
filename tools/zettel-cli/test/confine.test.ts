@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { doc, marker, text, pid, serialize, serializePositionId } from "@zettel/model";
 import { confine, ConfinementUnavailable, PROFILE_TEMPLATE } from "../src/watch/confine.ts";
+import { spawnArgv } from "../src/watch/index.ts";
 
 // Board row 21 — THE BITE-PROOF.
 //
@@ -181,4 +182,18 @@ macOnly("CONFINED: the claude binary still starts inside the profile", async () 
   }
   const r = await execFileAsync(b.argv[0]!, [...b.argv.slice(1), "claude", "--version"], { env });
   assert.match(r.stdout, /Claude Code/);
+});
+
+// ---- the composition: the spawn cannot bypass the box ----------------------
+
+test("spawnArgv always launches THROUGH sandbox-exec — claude is never argv[0]", () => {
+  const b = box(seedRecord());
+  const argv = spawnArgv("answer the mention", b);
+  assert.equal(argv[0], "/usr/bin/sandbox-exec", "a bare `claude` here would confine nothing while every profile test still passed");
+  assert.deepEqual(argv.slice(1, 3), ["-f", b.profilePath]);
+  assert.equal(argv[3], "claude");
+  assert.ok(argv.includes("answer the mention"), "the pointer still reaches the session");
+  // The allowlist stays as defence in depth, but nothing rests on it — row 21 measured it not
+  // biting in three separate probes.
+  assert.ok(argv.includes("--allowedTools"));
 });
