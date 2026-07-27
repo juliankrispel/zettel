@@ -277,4 +277,41 @@ about which case it is in (a caret at an arbitrary boundary). And when a DOM mea
 subject, note explicitly in the test whether the headless realm can see it at all — five slices in a
 row now have found defects only a real browser could show (`0afefdf`, row 9, row 12, this one).
 
+## Three verification moments from one slice (2026-07-27, `zettel watch`)
+
+Not failures — the opposite. Three points in building the doorbell where the *verification* did the
+work, each a different shape, recorded because the shapes generalise.
+
+**1 · The fixture was wrong, and the test said so before the implementation was blamed.**
+`decideWake`'s first test built its own mention run as `kind: "object"`. The record says
+`kind: "inline-object"`. Every positive case was therefore asserting against a mention
+`mentionedSeats` could not see — and every *negative* case passed for free, because "no wake" is
+what a fixture with no readable mention produces. It surfaced only because the wake cases were
+written alongside the skip cases: a file containing only skips would have been green and worthless.
+The correction was to copy the shape out of `julian.800-817.json` in the live record and pin it with
+a fixture assertion. **Rule: when a test's negative space is its happy path, the fixture is load-
+bearing and must be proven against real data, not authored from memory.**
+
+**2 · A flaky gate was diagnosed, not re-run.** The burst test asserted `prompts.length === 1` and
+failed 3 runs in 6. The temptation is to widen a timeout. The actual finding was that the assertion
+was about **the filesystem's timing, not the code**: whether five files land inside one debounce
+window depends on how fast `fs.watch` reports them. The collapse itself was already gated
+deterministically one level down, in `watch-queue.test.ts`, with no filesystem involved. So the
+verb-level test was re-aimed at the property that level actually owns — every summons briefed
+exactly once, none eaten, none doubled — and went 8/8 over 8 runs. **Rule: a flaky gate is a
+mis-aimed gate. Ask what the layer owns before you ask for more milliseconds.**
+
+**3 · The end-to-end read the reason, not the outcome.** `--dry-run` printed
+`spawn for cc/watch-e2e — roster empty or unreachable` against a butler that was demonstrably
+reachable and genuinely empty. Routing was *correct*; a test counting spawns would have passed, and
+did. The defect was that `fetchRoster` returned an empty `Set` for both "the butler said nobody" and
+"I could not ask the butler", destroying — before `routeWake` could report it — exactly the
+distinction the spec requires `--dry-run` to surface. Now `{reachable, seats}`, three distinct
+reasons, pinned. **Rule: when a spec requires an explanation, gate the explanation. Behaviour that is
+right for an unstated reason is one refactor away from being wrong for a stated one.**
+
+**The ledger's middle row, for scale.** Mention→dispatch decision measured at **0.87 s** against the
+**668 s** hand-noticed baseline: **768× before a model ever thinks.** The doorbell's own latency was
+never the problem the bar was worried about — noticing was.
+
 ### (add entries as they are remembered — one incident per entry, no matter how small)
