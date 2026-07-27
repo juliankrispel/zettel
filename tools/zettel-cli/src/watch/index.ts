@@ -8,6 +8,14 @@ import { CLI, buildPointer, fetchRoster, routeWake, type RosterRead } from "./di
 export interface WatchOpts {
   readonly butler?: string | null;
   readonly dryRun?: boolean;
+  /**
+   * Actually start `claude -p` on the roster-absent branch. **Defaults to false**, and that
+   * default is a security decision, not a convenience: a mention is remote code execution
+   * (anyone who can write a txn into the directory, including a `git pull`, can trigger it), and
+   * the confinement this design assumed does not hold — see `defaultSpawn`. Until it does, the
+   * dangerous path must be one nobody can take by accident.
+   */
+  readonly allowSpawn?: boolean;
   readonly debounceMs?: number;
   readonly sweepMs?: number;
   readonly log?: (line: string) => void;
@@ -46,8 +54,11 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
     // state this rule makes unreachable, so there is nothing else to do on this branch.
     if (route.kind === "await") return;
     const pointer = buildPointer(dir, self, wakes);
-    if (opts?.dryRun) {
-      log(`dry-run — would spawn with:\n${pointer}`);
+    // Spawning is OPT-IN. Default and `--dry-run` both stop here, having done every part of the
+    // job that is verified: notice, decide, route, and hand the operator a pointer they can run
+    // themselves. Only `--spawn` crosses into starting a session.
+    if (opts?.dryRun || opts?.allowSpawn !== true) {
+      log(`${opts?.dryRun ? "dry-run" : "spawn not enabled (pass --spawn)"} — would spawn with:\n${pointer}`);
       return;
     }
     await spawn(pointer);

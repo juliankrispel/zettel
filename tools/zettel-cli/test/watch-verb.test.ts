@@ -63,6 +63,7 @@ test("a mention arriving after start spawns, with a pointer naming the file", as
   w = runWatch(dir, SELF, {
     spawn: async (p) => { prompts.push(p); },
     rosterOf: async () => ({ reachable: true, seats: new Set<string>() }), // nobody holds the seat
+    allowSpawn: true, // spawning is opt-in; see the default-behaviour tests at the foot of this file
     debounceMs: 10,
     sweepMs: 20,
     log: () => {},
@@ -149,6 +150,7 @@ test("a burst of five mentions loses none of them, and answers none of them twic
   w = runWatch(dir, SELF, {
     spawn: async (p) => { prompts.push(p); },
     rosterOf: async () => ({ reachable: true, seats: new Set<string>() }),
+    allowSpawn: true,
     debounceMs: 60,
     sweepMs: 100,
     log: () => {},
@@ -186,4 +188,40 @@ test("a directory with base.json but no txns/ is also fatal", () => {
   } finally {
     rmSync(half, { recursive: true, force: true });
   }
+});
+
+// Spawning is OPT-IN, and the default is a security decision. The confinement this design assumed
+// does not hold: measured 2026-07-27, a session spawned with `--allowedTools "Bash(<cli>:*)"` read
+// a secret file via `cat` and reported it verbatim; the same happened with `Bash(echo:*)` and even
+// with `--disallowedTools "Bash"` added. A mention is remote code execution, so until confinement
+// is demonstrated the dangerous path must be one nobody can take by accident.
+test("by DEFAULT a roster-absent wake logs a pointer and does NOT spawn", async () => {
+  const prompts: string[] = [];
+  const lines: string[] = [];
+  w = runWatch(dir, SELF, {
+    spawn: async (p) => { prompts.push(p); },
+    rosterOf: async () => ({ reachable: true, seats: new Set<string>() }),
+    log: (l) => lines.push(l),
+    debounceMs: 10,
+    sweepMs: 20,
+  });
+  write("julian.5.json", mention("julian", [SELF]));
+  await until(() => lines.some((l) => l.includes("julian.5.json")));
+  assert.deepEqual(prompts, [], "no session may start without --spawn");
+  assert.ok(lines.some((l) => l.includes("spawn not enabled")), "and it must say why");
+});
+
+test("--spawn is what crosses the line into starting a session", async () => {
+  const prompts: string[] = [];
+  w = runWatch(dir, SELF, {
+    spawn: async (p) => { prompts.push(p); },
+    rosterOf: async () => ({ reachable: true, seats: new Set<string>() }),
+    allowSpawn: true,
+    debounceMs: 10,
+    sweepMs: 20,
+    log: () => {},
+  });
+  write("julian.6.json", mention("julian", [SELF]));
+  await until(() => prompts.length > 0);
+  assert.equal(prompts.length, 1);
 });

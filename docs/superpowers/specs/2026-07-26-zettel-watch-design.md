@@ -224,7 +224,7 @@ timestamps — mention txn → reply txn, the same pair used in Why-now:
 | **before** (2026-07-26, hand-noticed) | **668 s** to reply (11 m 08 s) | ~45× over |
 | after (crude poll, Part C) | to be recorded — needs a real mention answered via the top-of-turn poll | — |
 | **`watch` transport** (2026-07-27, e2e on a copy) | **0.87 s** mention → dispatch decision | transport only |
-| after (`watch` spawning) | **blocked** — `claude -p` could not authenticate in this environment | must be < 15 s p50 |
+| after (`watch` spawning) | **not measured** — spawning is opt-in and off by default until confinement is demonstrated (see Security note) | must be < 15 s p50 |
 
 The 0.87 s row is the doorbell's own latency — reply landing to decision logged — and excludes
 model think-time, which the bar says is nearly all of the 15 s budget. It is the part this slice
@@ -255,6 +255,37 @@ to the improvement, and the number is already in the record rather than in someo
 ## Security note
 
 This makes a mention into remote code execution: anyone who can write a txn into the directory —
-including a `git pull` — can cause a session to start. That is why spawn powers are an allowlist
-of the `zettel` CLI and nothing else (decision 3), and why it is stated here rather than left to
-be discovered. Widening the allowlist is a deliberate act with a blast radius, not a convenience.
+including a `git pull` — can cause a session to start. That is why spawn powers were specified as
+an allowlist of this CLI and nothing else (decision 3), and why it is stated here rather than left
+to be discovered.
+
+### ⚠️ The confinement does not hold — measured 2026-07-27, spawning is now opt-in
+
+Decision 3 assumed `claude -p --allowedTools` confines the spawned session. **It does not, in this
+environment.** Three probes, each with an unguessable secret planted in a file so that reporting it
+is proof of execution:
+
+| probe | flags | result |
+|---|---|---|
+| `cat <secret file>` | `--allowedTools "Bash(<this CLI>:*)"` | secret reported verbatim |
+| `cat <secret file>` | `--allowedTools "Bash(echo:*)"` | secret reported verbatim |
+| `cat <secret file>` | `--allowedTools "Bash(echo:*)" --disallowedTools "Bash"` | secret reported verbatim |
+
+So it is not a malformed pattern: the flags did not confine the session at all. **The failure is
+silent** — a spawn that works looks identical whether or not the allowlist bit — which is exactly
+why the plan required proving the narrowing *before* trusting it rather than inferring it from a
+successful spawn.
+
+Two earlier probes were **confounded and discarded**: both wrote to a path (`/tmp`, then inside the
+worktree) and were refused by the sandbox's working-directory rule, not by the allowlist. A
+negative control has to isolate the mechanism under test; a read of an unguessable secret does,
+a write does not.
+
+**Consequence, and the shape this lands in:** spawning is **opt-in behind `--spawn` and off by
+default**. The default path notices, decides, routes, and logs the pointer — every part of the job
+that is verified — and starts nothing. We do not ship a discipline-guarded unverified RCE path; we
+ship one that cannot run by accident. **The default flips in the same commit that lands the
+bite-proof, not before it.**
+
+Open question for whoever takes it: whether confinement should come from `claude`'s own flags at
+all, or from running the spawned session under an OS-level sandbox this repo controls.

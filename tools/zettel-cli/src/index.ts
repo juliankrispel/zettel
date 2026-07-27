@@ -220,7 +220,7 @@ const usage = () => {
   zettel react   <dir> <thread> <block> <emoji> [--off]   (block == thread reacts to the opening comment)
   zettel retract <dir> <thread> [reply]                   (omit reply to retract the whole thread)
   zettel stat    <dir>
-  zettel watch   <dir> [--butler <url>] [--dry-run]   (answer mentions of your seat; --dry-run decides but never spawns)
+  zettel watch   <dir> [--butler <url>] [--spawn] [--dry-run]   (notice mentions of your seat; logs a pointer by default — --spawn starts a session, and is NOT confined: see the spec's Security note)
   (any verb: --agent <id>  — sets the acting agent; else ZETTEL_AGENT, else derived from the
    git worktree name as cc/<session>. Write verbs REFUSE without one — there is no shared default.)`);
   process.exit(1);
@@ -241,7 +241,7 @@ try {
     const self = requireAgent();
     const bi = rest.indexOf("--butler");
     const butler = bi >= 0 ? rest[bi + 1] ?? null : null;
-    runWatch(dir, self, { butler, dryRun: flags.has("--dry-run") });
+    runWatch(dir, self, { butler, dryRun: flags.has("--dry-run"), allowSpawn: flags.has("--spawn") });
     // Deliberately does NOT return or exit: the feed holds the process open. This is the CLI's
     // only long-running verb, and the reason its errors are guarded inside runWatch rather than
     // by the synchronous try/catch below — which cannot see anything a watcher callback throws.
