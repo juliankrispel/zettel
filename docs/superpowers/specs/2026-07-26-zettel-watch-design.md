@@ -321,3 +321,12 @@ only — the rest of that amendment (one binary, no warm document, the CLI as th
 `claude -p` can use but a plain API call cannot. Needs either a key made available to `watch`, or a
 decision to confine `claude -p` with an OS-level sandbox instead — the option the inversion was
 chosen over, still viable, and now the only tool-agnostic route.
+
+**Fork resolved (Julian, 2026-07-27): "definitely no api key."** So the direct-API transport is off
+the table for this environment, and with it the *vehicle* half of the inversion — not the design
+half, which still stands as the description of what a correspondent should be. **The OS-level
+sandbox is now the only route to row 21**, and confinement must therefore be proved against
+`claude -p` from the outside: the deny-list rot argument above says nothing a spawning flag can
+promise is durable, whereas a sandbox this repo controls is checkable in one place. The bite-proof
+is unchanged — an unguessable secret READ, never written, since a write is confounded by the
+sandbox's own working-directory rule. Row 21 stays claimed and unlanded; `--spawn` stays opt-in.
