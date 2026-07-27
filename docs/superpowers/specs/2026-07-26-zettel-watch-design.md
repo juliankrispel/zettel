@@ -287,5 +287,37 @@ that is verified — and starts nothing. We do not ship a discipline-guarded unv
 ship one that cannot run by accident. **The default flips in the same commit that lands the
 bite-proof, not before it.**
 
-Open question for whoever takes it: whether confinement should come from `claude`'s own flags at
-all, or from running the spawned session under an OS-level sandbox this repo controls.
+### Row 21 findings — the flag layer cannot confine, and the vehicle is wrong
+
+Measured 2026-07-27, each probe planting an unguessable secret so that reporting it proves access:
+
+| mechanism | result |
+|---|---|
+| `--allowedTools "Bash(<cli>:*)"` | leaked |
+| `--allowedTools "Bash(<cli> *)"` (documented syntax) | leaked |
+| `--allowedTools` + `--permission-mode manual` | leaked |
+| `--allowedTools ""` | leaked — an EMPTY allowlist means *no restriction*, not *nothing allowed* |
+| `--disallowedTools "Read" "Bash" "Grep" "Glob" "Task"` | **held** |
+
+So `--allowedTools` never confines; `--disallowedTools` does, but only for what it names.
+
+**Two structural problems with relying on that.** First, a spawned session inherits the operator's
+**entire MCP surface** — this machine enumerated `blender`, `guru-dev-tools`, `rafyo-admin`, and the
+Gmail/Calendar/Drive connectors, none of which the record's threat model has ever considered.
+`--strict-mcp-config --mcp-config <empty>` drops those properly and is allow-list shaped, so that
+half is solvable. Second, and fatally: with MCP dropped the remaining **builtin** surface is still
+large, harness-specific and growing — it enumerated `Workflow` (spawns agents), `CronCreate`
+(persistence), `RemoteTrigger`, `SendMessage`, `PushNotification`, `WebFetch`, `WebSearch` among
+many. Tools are **opt-out**, so every tool added later is permitted by default and a deny-list over
+that set rots silently between one release and the next.
+
+**Consequence for the inversion (Julian's call, 2026-07-27): the design is right and the vehicle is
+wrong.** A correspondent that is handed thread text and returns prose does not need a coding agent
+at all; it needs a model call in a transport where tools are **opt-in by construction**. That is a
+direct Anthropic API call, not `claude -p`. This supersedes § 3's amendment on the spawn *mechanism*
+only — the rest of that amendment (one binary, no warm document, the CLI as the write path) stands.
+
+**Blocked on:** no `ANTHROPIC_API_KEY` in this environment; the CLI is OAuth-logged-in, which
+`claude -p` can use but a plain API call cannot. Needs either a key made available to `watch`, or a
+decision to confine `claude -p` with an OS-level sandbox instead — the option the inversion was
+chosen over, still viable, and now the only tool-agnostic route.
