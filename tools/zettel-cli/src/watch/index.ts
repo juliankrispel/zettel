@@ -4,23 +4,31 @@ import { decideWake, type Wake } from "./decide.ts";
 import { listTxnFiles, startFeed, type Feed } from "./seen.ts";
 import { createQueue } from "./queue.ts";
 import { CLI, buildPointer, fetchRoster, routeWake, type RosterRead } from "./dispatch.ts";
+import { confine, ConfinementUnavailable } from "./confine.ts";
 
 export interface WatchOpts {
   readonly butler?: string | null;
   readonly dryRun?: boolean;
   /**
-   * Actually start `claude -p` on the roster-absent branch. **Defaults to false**, and that
-   * default is a security decision, not a convenience: a mention is remote code execution
-   * (anyone who can write a txn into the directory, including a `git pull`, can trigger it), and
-   * the confinement this design assumed does not hold — see `defaultSpawn`. Until it does, the
-   * dangerous path must be one nobody can take by accident.
+   * Actually start `claude -p` on the roster-absent branch. **Still defaults to false**, and that
+   * default is a security decision, not a convenience: a mention is remote code execution (anyone
+   * who can write a txn into the directory, including a `git pull`, can trigger it).
+   *
+   * Row 21 landed the confinement — the session now runs inside a seatbelt profile this repo owns
+   * (`confine.ts`), proven by an automated bite-proof rather than assumed. The default did NOT
+   * flip with it, deliberately: what is proven is that the MECHANISM confines (an unguessable
+   * secret outside the granted subpaths is unreadable, $HOME is unreadable, the repo is read-only,
+   * the CLI's whole job still works, and `claude` still starts). What is NOT yet proven is a live
+   * `claude -p` session inside the box failing to reach that secret. Until someone runs that arm,
+   * the honest state is "confined by construction, not yet observed under load", and the standing
+   * rule — never ship an unverified RCE path — points at opt-in.
    */
   readonly allowSpawn?: boolean;
   readonly debounceMs?: number;
   readonly sweepMs?: number;
   readonly log?: (line: string) => void;
   /** Injected so no test ever launches a process. */
-  readonly spawn?: (prompt: string) => Promise<void>;
+  readonly spawn?: (prompt: string, recordDir: string) => Promise<void>;
   /** Injected so no test ever needs a butler. */
   readonly rosterOf?: (butler: string | null) => Promise<RosterRead>;
 }
@@ -61,7 +69,15 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
       log(`${opts?.dryRun ? "dry-run" : "spawn not enabled (pass --spawn)"} — would spawn with:\n${pointer}`);
       return;
     }
-    await spawn(pointer);
+    // A host without `sandbox-exec` cannot confine, so it does not spawn. Logged and swallowed
+    // rather than thrown: this runs inside a watcher callback, and a doorbell that dies on the
+    // first unconfined-host wake is worse than one that keeps listening and says why each time.
+    try {
+      await spawn(pointer, dir);
+    } catch (err) {
+      if (!(err instanceof ConfinementUnavailable)) throw err;
+      log(`refusing to spawn — ${err.message}`);
+    }
   };
 
   const queue = createQueue(dispatch, { debounceMs: opts?.debounceMs ?? 250 });
@@ -103,14 +119,25 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
 // CLI's argument grammar. Plan Task 7 step 6 confirms it against the installed `claude` AND
 // proves the narrowing actually bites, before the first real spawn — a misparsed allowlist fails
 // OPEN, which watching a successful spawn would never reveal.
-const defaultSpawn = async (prompt: string): Promise<void> => {
+// Row 21. The session is launched INSIDE a seatbelt profile this repo controls, and the wrapping
+// is not optional: `confine()` throws rather than returning an unwrapped command, so there is no
+// argument order and no error path that produces a bare `claude -p`. That matters more than the
+// profile's contents — every previous version of this feature failed by *appearing* to confine.
+//
+// `--allowedTools` is kept, and is now honestly labelled: it is defence in depth with a MEASURED
+// hole (spec § Row 21 findings — it never bit in three probes), not the confinement. The profile
+// is the confinement.
+const defaultSpawn = async (prompt: string, recordDir: string): Promise<void> => {
   const { spawn: spawnProcess } = await import("node:child_process");
+  const box = confine(recordDir);
   await new Promise<void>((resolve) => {
-    // Narrow by PREFIX to this CLI's exact invocation. `Bash(node:*)` would be no allowlist at
-    // all — `node -e "…"` runs anything — so the pattern pins the script path too.
-    const child = spawnProcess("claude", ["-p", prompt, "--allowedTools", `Bash(${CLI}:*)`], {
-      stdio: "inherit",
-    });
+    const child = spawnProcess(
+      box.argv[0]!,
+      [...box.argv.slice(1), "claude", "-p", prompt, "--allowedTools", `Bash(${CLI}:*)`],
+      // `cwd` is the RECORD, not the repo: the harness's own working-directory rule then points at
+      // the one place the session is supposed to be working, and the profile denies the rest.
+      { stdio: "inherit", cwd: recordDir, env: { ...process.env, ...box.env } },
+    );
     child.on("error", (err) => {
       console.error("zettel watch: spawn failed:", err);
       resolve();

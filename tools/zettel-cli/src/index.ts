@@ -268,7 +268,7 @@ const usage = () => {
   zettel react   <dir> <thread> <block> <emoji> [--off]   (block == thread reacts to the opening comment)
   zettel retract <dir> <thread> [reply]                   (omit reply to retract the whole thread)
   zettel stat    <dir>
-  zettel watch   <dir> [--butler <url>] [--spawn] [--dry-run]   (notice mentions of your seat; logs a pointer by default — --spawn starts a session, and is NOT confined: see the spec's Security note)
+  zettel watch   <dir> [--butler <url>] [--spawn] [--dry-run]   (notice mentions of your seat; logs a pointer by default — --spawn starts a session INSIDE a seatbelt profile that grants only the record, this run's scratch, and the CLI: see src/watch/confine.sb. Still opt-in; a host without sandbox-exec refuses to spawn rather than running unconfined)
   (any verb: --agent <id>  — sets the acting agent; else ZETTEL_AGENT, else derived from the
    git worktree name as cc/<session>. Write verbs REFUSE without one — there is no shared default.)`);
   process.exit(1);
