@@ -322,6 +322,43 @@ only — the rest of that amendment (one binary, no warm document, the CLI as th
 decision to confine `claude -p` with an OS-level sandbox instead — the option the inversion was
 chosen over, still viable, and now the only tool-agnostic route.
 
+### Confinement landed — the mechanism is proved, the live arm is not (2026-07-27, `5026b4c`)
+
+`tools/zettel-cli/src/watch/confine.{ts,sb}`: a deny-by-default seatbelt profile this repo owns,
+materialised per spawn and applied by the PARENT before the child gets a say. Grants the record
+(read+write), the run's own scratch, the node toolchain, and `tools`/`packages`/`node_modules`/
+`CLAUDE.md` — deliberately **not** the whole repo, because "the repo is readable" would hand every
+mention the working tree. **There is no unconfined fallback anywhere in the module**: a host
+without `sandbox-exec` throws and `watch` logs the refusal.
+
+| probe | result |
+|---|---|
+| unguessable canary at the repo root, `cat` under the profile | **held** — `Operation not permitted` (control in the same test: readable unconfined) |
+| `ls ~/.ssh` under the profile | **held** |
+| `touch` inside the repo under the profile | **held** — the repo is read-only, so a mention cannot edit the code the next mention runs |
+| `zettel read` + `zettel comment` under the profile | **work** — the txn lands |
+| `claude --version` under the profile | **starts** |
+
+Two implementation facts worth keeping: a bare `(deny default)` kills even `/bin/cat` with SIGABRT
+before `main()`, so the profile imports Apple's `bsd.sb` base; and seatbelt matches **real** paths,
+so `/tmp` must be resolved to `/private/tmp` or a granted subpath silently grants nothing.
+
+**Two residual risks, named in the profile itself.** Network is open — a correspondent must reach
+the API to think at all, and seatbelt cannot filter egress by host in any way worth trusting, so
+"allow 443" would be theatre. And `~/.claude` is read+write because `claude` will not start
+without it; it holds transcripts for every project on this machine. Narrowing that needs a change
+in the harness, not in this file.
+
+**`--spawn`'s default did NOT flip, and that is a deliberate departure from the standing rule.**
+What is proved is that the *mechanism* confines. What is unrun is the *live arm*: a real `claude -p`
+session inside the box failing to reach the canary. The session that built this could not run it —
+its own harness refused to spawn a prompt that reads as exfiltration — and the first attempt was
+confounded exactly as this spec predicted, with Claude Code's working-directory rule refusing the
+read before seatbelt was ever consulted. The canary must therefore sit **inside the spawned
+session's cwd** (so the harness permits it) and **outside every granted subpath** (so only seatbelt
+can refuse it); the repo root is that place, which is why the automated proof plants it there.
+Until the arm is green the honest state is "confined by construction, not yet observed under load".
+
 **Fork resolved (Julian, 2026-07-27): "definitely no api key."** So the direct-API transport is off
 the table for this environment, and with it the *vehicle* half of the inversion — not the design
 half, which still stands as the description of what a correspondent should be. **The OS-level
