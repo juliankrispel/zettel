@@ -2,7 +2,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import {
-  arrayStore, spliceAt, positionCount, serializePositionId, resolveAnchor,
+  arrayStore, spliceAt, positionCount, serializePositionId, resolveAnchor, retireMark,
   type Doc, type Run, type Op, type MarkOp, type Transaction, type Allocator,
 } from "@zettel/model";
 import { glossIsland } from "@zettel/island-gloss";
@@ -21,19 +21,23 @@ import type { TxnFile } from "../../collab-proto/src/doc-dir.ts";
 //   1. Mint a one-paragraph `gloss` island whose "body" slot holds the OLD slip text,
 //      ids all in this migration's own counter space. Splice every migrated mark's island
 //      into the doc in one batch, appended after all existing content (a pure insert).
-//   2. Retire the old mark: append a `remove` mark op over the SAME anchors as the original
-//      (not recomputed — reusing the original Anchor objects is exact and avoids any bias
-//      mismatch), then append a new `add` mark op, same anchors, same type, whose value is
-//      `serializePositionId(islandId)` — the handle record.ts's jsonToBlocks/slipByHandle
-//      already knows how to resolve back into the slip text.
-// Both the remove and the add are appended AFTER the original op in the txn's op array, and
-// this migration's txn always replays LAST (its Lamport `seq` is 1 + every existing txn's),
-// so the new "add" op is always the LAST entry for that (type, exact resolved range) in the
-// final doc.markOps — the "last append wins" resolution record.ts's jsonToBlocks now applies
-// (see the record.ts comment on marksInRange) picks it, not the retired original. This is
-// deliberately NOT "the new op's id outranks the old one": cross-agent id comparison in this
-// system is agent-NAME ordered (ADR 012 §(c)), so a "cc/…"-agent op can never outrank an
-// "import/html" one by id alone — append/replay order is what actually retires the old mark.
+//   2. Retire the old mark BY NAME (ADR 019): append a `remove` mark op whose `target` is the
+//      original op's id, over the original's own Anchor objects (`retireMark` copies them —
+//      exact, and no bias mismatch is possible), then append a new `add` mark op, same anchors,
+//      same type, whose value is `serializePositionId(islandId)` — the handle record.ts's
+//      jsonToBlocks/slipByHandle already knows how to resolve back into the slip text.
+//
+// Why by name, and not by order: this file used to claim the migration won because the new add
+// is "always the LAST entry for that (type, exact resolved range) in the final doc.markOps",
+// append/replay order being what retired the old mark. That was FALSE, and it is the defect
+// this whole ADR exists to fix — `serialize()` canonicalizes markOps into pidCompare
+// (agent-name-first) order and EVERY render path serializes first, so at render time "last" is
+// "alphabetically greatest author", and `import/html` beats `cc/gloss-migrate` every time. The
+// migration was silently reverted at render. The old comment's own premise was right — a
+// "cc/…" op can never outrank an "import/html" one by id (ADR 012 §(c)) — it just drew the
+// wrong conclusion from it, trusting an order that serialization does not preserve. Naming the
+// id removes ordering from the question entirely: no order, append, replay or canonical, can
+// revive an op that a remove has named. See docs/mark-lww-atemporality-finding.md.
 
 export const AGENT = "cc/gloss-migrate";
 const GLOSS_TYPES = new Set<string>(["gloss", "xrefgloss"]);
@@ -117,7 +121,7 @@ export const buildMigration = (doc: Doc, alloc: Allocator): Transaction | null =
     const body: Doc = { store: arrayStore(bodyRuns), markOps: [] };
     islandRuns.push(glossIsland(islandId, body, op.type as "gloss" | "xrefgloss"));
 
-    markOps.push({ op: "mark", markOp: { id: alloc.alloc(1)[0]!, type: op.type, action: "remove", start: op.start, end: op.end } });
+    markOps.push(retireMark(op, alloc.alloc(1)[0]!)); // ADR 019: names `op` — no ordering can revive it
     markOps.push({
       op: "mark",
       markOp: { id: alloc.alloc(1)[0]!, type: op.type, action: "add", start: op.start, end: op.end, value: serializePositionId(islandId) },
