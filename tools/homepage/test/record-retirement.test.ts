@@ -98,30 +98,60 @@ test("a retirement does not blank the span — an older live add of the same typ
 // PRE-ADR-019 implementation (the five reader files checked out at 2e80883, verified to contain
 // zero occurrences of isLiveClaim before the capture ran). Recomputing it from the current code
 // would be a tautology, which is why it is a checked-in artifact rather than a computed value.
+//
+// SCOPE, learned the hard way: a byte-identity baseline pins ONE REPLICA, and the homepage record
+// is ALIVE — Julian edits it in the browser, so a working copy routinely carries txns the
+// committed tree does not. The first version of this gate asserted the replica match as a hard
+// precondition and went red on the primary checkout the moment it was merged (baseline 156 txns,
+// working copy 177 — his uncommitted edits, nothing to do with ADR 019). A gate that reddens
+// whenever the author works is a gate people learn to ignore.
+//
+// So it splits in two, and neither half is weaker for it:
+//   - the REPLICA-INDEPENDENT invariant runs against whatever replica is present, always;
+//   - the BYTE-IDENTITY check runs only on the replica it was measured against, and SKIPS with a
+//     loud diagnostic otherwise, naming the recapture command.
+// Skipping is the honest failure mode here: on a mismatched replica this comparison has nothing
+// true to say, and saying it anyway is noise, not rigour.
 
-test("legacy fidelity: the live record's reading is byte-identical to the pre-ADR-019 baseline", () => {
-  const baselinePath = join(HERE, "fixtures", "reading-baseline-pre-adr019.json");
-  const baseline = JSON.parse(readFileSync(baselinePath, "utf8")) as {
+const loadRecord = () => {
+  const txns = readAllTxns(RECORD_DIR);
+  const doc = loadDoc(readFileSync(join(RECORD_DIR, "base.json"), "utf8"), txns);
+  return { txns, doc, json: serialize(doc) };
+};
+
+test("the live record carries no id-form removes — retirement is inert until the migration runs", () => {
+  // Replica-INDEPENDENT: true of the record at any size, so it guards on every checkout. If this
+  // ever trips, the gloss migration was run against the live record — and per the finding doc's
+  // freeze clause 1 (dissolved by RETIREMENT, 2026-07-28) it is never to be run there at all.
+  const { doc } = loadRecord();
+  assert.equal(retiredSet(doc.markOps).size, 0, "no id-form removes in site/homepage.zettel");
+});
+
+test("legacy fidelity: the live record's reading is byte-identical to the pre-ADR-019 baseline", (t) => {
+  const baseline = JSON.parse(readFileSync(join(HERE, "fixtures", "reading-baseline-pre-adr019.json"), "utf8")) as {
     replica: { txnFiles: number; markOps: number; digest: string };
     serializeDigest: string;
     blocks: unknown[];
   };
 
-  const txns = readAllTxns(RECORD_DIR);
-  const doc = loadDoc(readFileSync(join(RECORD_DIR, "base.json"), "utf8"), txns);
-  const json = serialize(doc);
-  const sha = `sha256:${createHash("sha256").update(json).digest("hex").slice(0, 16)}`;
+  const { txns, doc, json } = loadRecord();
 
   // Prove the fixture before the property: this must be the same replica the baseline was
   // measured on, or "byte-identical" is a comparison between two different documents.
-  assert.equal(txns.length, baseline.replica.txnFiles, "same replica: txn file count");
-  assert.equal(doc.markOps.length, baseline.replica.markOps, "same replica: mark op count");
+  if (txns.length !== baseline.replica.txnFiles || doc.markOps.length !== baseline.replica.markOps) {
+    t.skip(
+      `record has moved past the baseline replica ` +
+      `(baseline txns=${baseline.replica.txnFiles} markOps=${baseline.replica.markOps}; ` +
+      `working copy txns=${txns.length} markOps=${doc.markOps.length}). ` +
+      `This gate pins ONE replica and cannot speak about another. If the move is intended, recapture: ` +
+      `node --import tsx tools/homepage/scripts/capture-reading-baseline.ts ` +
+      `tools/homepage/test/fixtures/reading-baseline-pre-adr019.json — but ONLY from a pre-ADR-019 ` +
+      `checkout of the five reader files, or the baseline becomes a tautology.`,
+    );
+    return;
+  }
 
-  // The record carries 2 legacy key-form removes and NO id-form removes, so retirement must be
-  // inert here. If this ever trips, the migration was run against the live record — which is
-  // frozen, and Julian's call alone.
-  assert.equal(retiredSet(doc.markOps).size, 0, "the live record carries no id-form removes yet");
-
+  const sha = `sha256:${createHash("sha256").update(json).digest("hex").slice(0, 16)}`;
   assert.equal(sha, baseline.serializeDigest, "serialize output is byte-identical — not the JCS tripwire");
   const blocks = jsonToBlocks(json).map((b) => ({ role: b.role, text: b.inline.text, marks: b.inline.marks, deleted: b.deleted }));
   assert.deepEqual(blocks, baseline.blocks, "every block's reading is unchanged");
