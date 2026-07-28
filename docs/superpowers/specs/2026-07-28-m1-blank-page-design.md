@@ -37,11 +37,21 @@ M1 ships.
 
 ## Deliverables
 
-**Four**, not the lane doc's three. The IME probe (§ A) upgraded core
-typing from "inherited" to "M1 owes this", so it becomes deliverable 0
-and leads the sequence — it is the only piece of M1 whose failure
-corrupts a real thesis session rather than degrading it, and the only
-one that can genuinely surprise us late.
+**Five**, not the lane doc's three. Two additions with cause:
+- The IME probe (§ A) upgraded core typing from "inherited" to "M1
+  owes this", so composition handling becomes deliverable 0 and leads
+  the sequence — it is the only piece of M1 whose failure corrupts a
+  real thesis session rather than degrading it, and the only one that
+  can genuinely surprise us late.
+- `zettel append` (§ G) is the CLI's prose-write verb, added on
+  Julian's ruling (2026-07-28) after Q1's original hedge failed the
+  standing-law test: a `curl POST /txns` in the acceptance session
+  would be a hand-forged transaction — the exact artifact class the
+  livenessId incident banned (agent-presence.md bar item 2: every
+  agent write goes through Store or CLI). And the user story
+  independently demands it: "collaborate with their agent" on a
+  prose document means the agent needs a prose write path; an agent
+  that can `reply` but not write is a critic, not a collaborator.
 
 0. **Composition handling in `packages/view-dom`** (§ A).
 1. **`zettel init <dir>`** — empty base, birth marker as the first
@@ -51,6 +61,9 @@ one that can genuinely surprise us late.
    levels, keybinding-only creation gesture (§ C).
 3. **`zettel edit <dir>`** — the dev-server verb; spawns butler + surface
    and opens the browser (§ E).
+4. **`zettel append <dir> <markdown>`** — the CLI prose-write verb;
+   append-only at end, markdown subset via md-import, seat via
+   `requireAgent`, ids from the range-token allocator (§ G).
 
 `thesis.zettel` is created by `zettel init` at the start of the
 acceptance session (§ F); first keystroke is Julian's. It is not a
@@ -413,20 +426,15 @@ Script:
 4. Julian types the opening sentence of the thesis. Each keystroke
    is a commit; each commit reaches the butler.
 5. In B (the advisor's terminal — headless, no browser): the advisor
-   writes by POSTing txns directly to the butler
-   (`POST http://127.0.0.1:<butler-port>/txns` with `?as=<advisor-seat>`),
-   the same seam the newsprint surface uses. Existing CLI marginalia verbs
-   (`comment`, `reply`) are the wrong shape for prose. A dedicated
-   `zettel type` write verb is out of scope for M1 by explicit choice —
-   `curl` proves convergence through the actual production seam and
-   surfaces no shape not already committed to. **If Julian's read of
-   "editor + CLI, converging" (lane doc) required a first-class CLI
-   write verb, this deviates and needs his word before the plan
-   phase.** Filed as a single named question, not left as prose.
-6. Both keep typing. Neither loses text. If either speaks a non-ASCII
-   character (Julian's own thesis will), the composition gates from
-   § A hold: an advisor POST landing while Julian composes queues, and
-   drains at `compositionend`.
+   writes by `zettel append thesis.zettel <markdown>` (§ G). Each
+   append is one txn through the same seat/allocator/butler seam the
+   newsprint surface uses, no hand-forged transactions anywhere in
+   the demo (agent-presence.md bar item 2 preserved).
+6. Both keep writing — Julian composes and shapes in the editor, the
+   advisor appends sections from the CLI. Neither loses text. If
+   either speaks a non-ASCII character (Julian's own thesis will), the
+   composition gates from § A hold: an `append`'s SSE arrival landing
+   while Julian composes queues, and drains at `compositionend`.
 7. When done, `git commit` (or the record-commit ritual, later — row
    13 is mothballed for the codebase story but the commit itself
    still happens by hand today). The record ships with the thesis.
@@ -436,29 +444,115 @@ corruption tells us which gate we missed.
 
 ## Sequencing
 
-1. **§ A (composition).** Longest, riskiest, and every subsequent
-   piece depends on it working. Land the mount changes with all five
-   gates green before touching the surface.
+1. **§ A (composition).** Longest, riskiest, and the acceptance
+   session depends on it working. Land the mount changes with all
+   five gates green before touching the surface.
 2. **§ B (`zettel init`).** Short; unblocks fixtures for the rest.
-3. **§ C (headings mapping + keybinding).** One line in view-dom,
+3. **§ G (`zettel append`).** Julian's ruling adds it after § B
+   because § B is its dependency and everything downstream can then
+   use `init + append` as a fixture-building pair. Its own gates
+   inherit § A3's queue behaviour when § A lands, so ordering wrt.
+   § A is asymmetric: § G can land first with G-G2 stubbed to
+   assert only the wiring, and G-G2 upgrades to the full pin the
+   moment § A is green.
+4. **§ C (headings mapping + keybinding).** One line in view-dom,
    one small block in the surface.
-4. **§ D (newsprint copy-and-strip).** The largest amount of code
+5. **§ D (newsprint copy-and-strip).** The largest amount of code
    moved but the least risky: it is deletion.
-5. **§ E (`zettel edit`).** Wires it up.
-6. **§ F (acceptance).** Julian and the advisor. Real thesis.
+6. **§ E (`zettel edit`).** Wires it up.
+7. **§ F (acceptance).** Julian and the advisor. Real thesis.
 
-## Open question for Julian, before the plan
+## G. `zettel append <dir> <markdown>` — the CLI prose-write verb
 
-**Q1 — Does M1 need a first-class CLI write verb for prose?** The lane
-doc says "editor + CLI, converging". This spec reads that as "the CLI
-can drive the record (via marginalia verbs today, via `curl POST /txns`
-in the acceptance session tomorrow) alongside the editor". The larger
-reading — "the CLI has a plain-text write verb for prose" — is a fifth
-deliverable, `zettel type <dir> <text>` or `zettel append <dir>`. Small
-work (an `insertText` op minted through the same allocator seat + doc
-seam as the browser), but it is real. If Julian's reading is the
-larger one, add it as deliverable 4; otherwise the acceptance session
-uses `curl` and the CLI-write verb waits for M2.
+### Why it exists
+
+Julian's ruling, 2026-07-28: the acceptance session cannot use
+`curl POST /txns` because a curl'd transaction is a hand-forged
+transaction, the exact artifact class banned after the livenessId
+incident bricked the record (agent-presence.md bar item 2: every agent
+write goes through Store or CLI). And the user story — "collaborate
+with their agent" on a prose document — independently requires the
+agent to have a prose write path: `comment` and `reply` can only talk
+about text, never contribute any. An agent that can reply but not write
+is a critic, not a collaborator.
+
+### Shape
+
+`zettel append <dir> <markdown> [--butler <url>]`. Ruthlessly narrow:
+
+- **Insertion point is "after the last block"**, full stop. No
+  mid-document addressing, no editing, no targeting. Anything finer
+  is M2+.
+- **Input is a markdown string** (positional arg; consider a
+  `--stdin` variant for larger inputs, but only if it costs
+  nothing — otherwise defer).
+- **Markdown subset** = paragraphs + the two headings + the inline
+  mark family (bold, italic, link). Anything the parser meets
+  outside that subset is a hard error at parse time, before any
+  txn is minted — do not silently coerce. The parser is the
+  existing `tools/md-import` machinery, restricted at its own
+  entrypoint or by a small wrapper (whichever costs less).
+- **Ids from the range-token allocator**, same seat/allocator seam
+  every other write verb uses (`nextCounterFor(readDir names,
+  agent)`). No doc walk, no exceptions.
+- **Seat via `requireAgent`** — refuse when absent, exit non-zero,
+  write nothing. Same rule row 14 landed for every write verb.
+- **One transaction per invocation**, carrying every op the parsed
+  markdown mints (one or more `add-marker` ops + `spliceAt` inserts
+  + any mark ops for bold/italic/link). One undo unit for the
+  whole append, one txn file, atomic append to `txns/`.
+- **Direct-write path**: `zettel append` writes to the record
+  directory (like `zettel comment` / `zettel reply` do today). It
+  does NOT require a running butler; the butler's SSE picks up the
+  new txn file via its filesystem watch, exactly as every other
+  CLI write does today. `--butler` is accepted for symmetry with
+  other verbs (row 19's summon-a-fresh-seat pattern), but is
+  advisory — the record write happens regardless.
+
+### Gates
+
+- **G-G1** — Append to a freshly-init'd record: `zettel init /tmp/t`,
+  then `zettel append /tmp/t "hello"`, then `zettel read /tmp/t`
+  reports one paragraph "hello" (or, more precisely, the birth
+  marker's paragraph plus one new "hello" paragraph — G-G1 pins
+  which). Zero-run base case exercised by a real writer.
+- **G-G2** — Append while the editor holds the doc: with
+  `zettel edit /tmp/t` running under seat `julian`, run
+  `zettel append /tmp/t "..."` under seat `advisor` in another
+  terminal; the SSE arrival renders in Julian's browser without
+  disrupting his caret. Composition-safe by delegation: G-A3
+  already guarantees the queue drains at `compositionend`, and
+  append is nothing special from `applyExternal`'s view — it is
+  just a txn arriving over SSE. G-G2 asserts the wiring, not the
+  queue mechanism.
+- **G-G3** — Cross-modal equivalence (third appearance in this
+  repo, same reason as always): the Doc produced by
+  `append(md)` is structurally equivalent to the Doc produced
+  by typing the same content in the editor, block-by-block and
+  mark-by-mark. Structural, not byte-equal: ids differ (allocator
+  minted them in different orders). Compare via a normalizing
+  materializer (blocks, block types, text, marks) that this repo
+  has landed twice before.
+- **G-G4** — Unsupported markdown fails at parse time. An input
+  containing (say) a fenced code block or a list produces a
+  non-zero exit with a clear error naming the unsupported construct;
+  no txn is written. Deleting the parser's restriction and letting
+  a code block through fails this gate — silence would be the wrong
+  answer, so pin the loud answer.
+- **G-G5** — Reload-and-continue holds under append too: after §
+  E's G-E4 sequence, an `append` under the same seat mints ids
+  above the highest range token, no collision with any prior op
+  in the record. Same law as § E's G-E4, exercised on the append
+  path — because append is where a scripted agent will most often
+  reload-and-continue.
+
+### Sequencing
+
+Append can land anywhere after § B (it needs `init`'s output to test
+against). It does not depend on § A (composition) landing first —
+G-G2's queue-behaviour is inherited from G-A3, not owed by append.
+Recommended: land it right after § B, so the rest of M1 can use
+`init` + `append` as a fixture-building pair.
 
 ## Non-goals, restated for the record
 
