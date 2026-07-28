@@ -1,6 +1,6 @@
 import {
   marker, text, inlineObject, spliceAt, tx, arrayStore, positionCount, serializePositionId, parsePositionId,
-  anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark, attributesAt, retiredSet, isLiveClaim,
+  anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark, attributesAt, retiredSet, isLiveClaim, retireMark,
   type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp, type MarkChange,
 } from "@zettel/model";
 import { commentThreadIsland, setResolved, react, summarizeReactions } from "@zettel/island-comment";
@@ -174,14 +174,17 @@ const anchorAddOp = (doc: Doc, handle: string): MarkOp | undefined => {
 };
 
 // Retract a thread: ONE transaction = tombstone the island's single position (LWW liveness
-// register, sets IslandRun.deleted/livenessId) + remove the anchor `comment` mark. The remove
-// reuses the add op's EXACT anchors (buildComment used before/after, non-expanding — removeMark's
+// register, sets IslandRun.deleted/livenessId) + RETIRE the anchor `comment` mark by name
+// (ADR 019). `retireMark` reuses the add op's exact anchors and type, which is what this code
+// already did by hand (buildComment used before/after, non-expanding — removeMark's
 // configFor("comment") default biases would not match). Invert restores both (revive island +
-// base-diff the mark back to `add`) as one inverse transaction.
+// base-diff the mark back to an `add` with a FRESH id) as one inverse transaction.
 //
-// Known limitation: the anchor-mark remove is LWW by pidCompare(op.id, addId) — a retractor
-// whose agent sorts below the commenter may not win attributesAt. Rendering is correct
-// regardless because the tombstoned island drops the thread from readThreads/decorations.
+// The limitation this comment used to record is GONE: the anchor remove was a key-form LWW
+// competitor, so a retractor whose agent sorted below the commenter lost attributesAt and the
+// mark stayed live — correct rendering depended entirely on the tombstoned island dropping the
+// thread. The remove now NAMES the add, so it wins by definition, at any agent rank, with no
+// tombstone rescue. Pinned in retract-honesty.test.ts.
 export const buildRetractThread = (doc: Doc, agent: AgentId, alloc: Allocator, thread: string): Transaction => {
   const threadId = parsePositionId(thread);
   const islandOffset = offsetOf(doc, threadId);
@@ -191,10 +194,7 @@ export const buildRetractThread = (doc: Doc, agent: AgentId, alloc: Allocator, t
   const add = anchorAddOp(doc, thread);
   if (!add) return tx(meta("retract-thread", agent), tombstone); // no anchor to remove (already gone)
 
-  const markRemove: MarkChange = {
-    op: "mark",
-    markOp: { id: alloc.alloc(1)[0]!, type: COMMENT_MARK, action: "remove", start: add.start, end: add.end },
-  };
+  const markRemove: MarkChange = retireMark(add, alloc.alloc(1)[0]!);
   return tx(meta("retract-thread", agent), tombstone, markRemove);
 };
 

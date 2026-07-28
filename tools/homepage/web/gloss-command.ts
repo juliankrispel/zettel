@@ -1,5 +1,5 @@
 import {
-  arrayStore, marker, text, spliceAt, addMark, positionCount, serializePositionId, parsePositionId, offsetOf, tx,
+  arrayStore, marker, text, spliceAt, addMark, retireMark, positionCount, serializePositionId, parsePositionId, offsetOf, tx,
   type Doc, type Allocator, type Transaction, type MarkChange, type MarkOp, type PositionId,
 } from "@zettel/model";
 import { glossIsland } from "@zettel/island-gloss";
@@ -48,8 +48,10 @@ const anchorAddOp = (doc: Doc, handle: string): MarkOp | undefined => {
 
 // Retract a gloss: ONE transaction = tombstone the island's single position (LWW liveness
 // register, sets IslandRun.deleted/livenessId — same mechanism buildRetractThread uses) +
-// remove the anchor `gloss`/`xrefgloss` mark, reusing the add op's EXACT `start`/`end`
-// anchors. Necessary (unlike a comment thread) because the gloss's INLINE render on the
+// RETIRE the anchor `gloss`/`xrefgloss` mark by name (ADR 019; `retireMark` reuses the add op's
+// exact anchors and type, which is what this did by hand). Retiring the mark matters MORE here
+// than for a comment thread, and for a reason the ADR's rank argument does not cover: the
+// gloss's INLINE render on the
 // published page comes from that mark via record.ts's `marksInRange`→`slipByHandle`, and
 // `marksInRange` does NOT skip deleted islands — removing the mark (not just tombstoning the
 // island) is what un-renders the gloss from the page. Signature mirrors comments.ts's
@@ -63,10 +65,7 @@ export const buildRetractGloss = (full: Doc, agent: string, alloc: Allocator, ha
   const add = anchorAddOp(full, handle);
   if (!add) return tx({ origin: "retract-gloss", agent }, tombstone); // no anchor to remove (already gone)
 
-  const markRemove: MarkChange = {
-    op: "mark",
-    markOp: { id: alloc.alloc(1)[0]!, type: add.type, action: "remove", start: add.start, end: add.end },
-  };
+  const markRemove: MarkChange = retireMark(add, alloc.alloc(1)[0]!);
   return tx({ origin: "retract-gloss", agent }, tombstone, markRemove);
 };
 
