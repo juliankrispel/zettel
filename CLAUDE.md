@@ -36,11 +36,15 @@ plus an append-only transaction directory `txns/`. The protocol is
   `reply`, `resolve`, `stat`) rather than hand-writing JSON.
 - **The dateline ("Revision N") is reserved for Julian's hand.** Never touch
   it — not in edits, not in tests, not in fixtures.
-- **🧊 FROZEN until Julian lifts it (opened 2026-07-25):** do **not** run the
-  gloss→island migration against the record, and do **not** compact or
-  re-serialize `base.json`. `serialize()` canonicalizes `markOps` into
-  `pidCompare` (agent-name-first) order, so append-order retirement silently
-  loses at render — see `docs/mark-lww-atemporality-finding.md`.
+- **🧊 The migration half of this freeze LIFTED 2026-07-28** — ADR 019
+  (retirement by name) fixed the defect: a `remove` now names the op id it
+  retires, so `serialize()`'s `pidCompare` canonicalization can no longer revive
+  it. Dry run against a copy: rendered reading byte-identical, 24/24 glosses
+  resolving through islands. **Running the migration against the live record is
+  Julian's call, like any write to the record — ask.** Still frozen: do **not**
+  compact or re-serialize `base.json`. See
+  `docs/decisions/019-retirement-by-name.md` and
+  `docs/mark-lww-atemporality-finding.md` § Freeze.
 - **Quote a replica identity with any claim about record state** — txn count +
   digest, e.g. `txns=86 · positions=12716 · digest=sha256:f5dd53e526c7bc3b`
   (the record is committed as `0469f45`; an earlier session read a stale
