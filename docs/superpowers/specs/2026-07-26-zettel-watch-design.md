@@ -4,6 +4,15 @@ Board row 4. Spec source: `docs/agent-presence.md` § 3 (and its 2026-07-26 AMEN
 § 4 (attention routing), § 7 (the bar). Depends on row 6 (mention objects) and row 14 (identity
 + presence), both landed.
 
+> **DESCOPED 2026-07-28 — read this before the rest.** What shipped is smaller than what this
+> document specifies. `watch` notices a mention, decides from the envelope alone, debounces a burst
+> and routes on the presence roster — and then it **stops and tells a human**. It starts no session.
+> Everything below about spawning, confining, briefing a spawned process or flipping a `--spawn`
+> default describes a path that was built, measured, and then deleted before merge; the Security
+> note that governed it is gone (dated correction at the foot). Scope ruling:
+> `docs/agent-presence.md` § 8, whose ladder item 4 carries the matching amendment. The parts that
+> shipped are Parts A–C, `GET /roster`, and gate 13's wording, all unchanged.
+
 ## Why now — the spec opens with its own measured failure
 
 At 22:44:00 on 2026-07-26, Julian wrote into the live record:
@@ -224,7 +233,7 @@ timestamps — mention txn → reply txn, the same pair used in Why-now:
 | **before** (2026-07-26, hand-noticed) | **668 s** to reply (11 m 08 s) | ~45× over |
 | after (crude poll, Part C) | to be recorded — needs a real mention answered via the top-of-turn poll | — |
 | **`watch` transport** (2026-07-27, e2e on a copy) | **0.87 s** mention → dispatch decision | transport only |
-| after (`watch` spawning) | **not measured** — spawning is opt-in and off by default until confinement is demonstrated (see Security note) | must be < 15 s p50 |
+| after (`watch` reporting) | **not applicable** — `watch` starts nothing (2026-07-28 descope), so it has no reply latency of its own; it shortens the NOTICE half only, and the ledger above measures that | mention → decision, 0.87 s |
 
 The 0.87 s row is the doorbell's own latency — reply landing to decision logged — and excludes
 model think-time, which the bar says is nearly all of the 15 s budget. It is the part this slice
@@ -252,40 +261,34 @@ to the improvement, and the number is already in the record rather than in someo
 - **Row 4's board cell** inherits the same two corrections, and gains the roster dispatch rule,
   which was not in the original shaping.
 
-## Security note
+## ~~Security note~~ — DELETED 2026-07-28 (dated correction)
 
-This makes a mention into remote code execution: anyone who can write a txn into the directory —
-including a `git pull` — can cause a session to start. That is why spawn powers were specified as
-an allowlist of this CLI and nothing else (decision 3), and why it is stated here rather than left
-to be discovered.
+**The whole section is gone because its subject is gone.** It ran to ~110 lines documenting how a
+spawned session could be confined: the allowlist probes that leaked an unguessable secret three
+ways, the MCP-surface and deny-list-rot arguments, the direct-API inversion, the seatbelt profile
+and its bite-proof, and the residual risks it could not remove. Every one of those was reasoning
+about how to make remote code execution safe.
 
-### ⚠️ The confinement does not hold — measured 2026-07-27, spawning is now opt-in
+On Julian's merge ruling for `claude/gate-practice`, `watch` no longer starts a process. **There is
+no spawn, therefore no RCE surface, therefore nothing for a security note to be about.** It is
+deleted rather than amended because an amended note would keep teaching a reader to think about
+confining something that does not exist, and the next person to read it would reasonably conclude
+the capability is merely disabled.
 
-Decision 3 assumed `claude -p --allowedTools` confines the spawned session. **It does not, in this
-environment.** Three probes, each with an unguessable secret planted in a file so that reporting it
-is proof of execution:
+What actually happened, kept in one paragraph so the cost is legible and nobody re-runs it: the
+flag layer was measured not to confine (`--allowedTools` leaked the secret in three separate
+probes, and an *empty* allowlist means no restriction rather than nothing allowed). A seatbelt
+profile the repo owned did confine, provably — but the price kept rising as the live arm was
+actually run. It needed the node toolchain, then a PATH built only from granted directories (an
+inherited PATH pointed the child's shell at a homebrew `bash` it could not read, and the session
+died in dyld before reaching a prompt), and finally read access to the login keychain, because a
+confined session cannot authenticate without it. Each step was defensible; the direction was not.
+Deleting the surface is the only version of this with nothing left to verify.
 
-| probe | flags | result |
-|---|---|---|
-| `cat <secret file>` | `--allowedTools "Bash(<this CLI>:*)"` | secret reported verbatim |
-| `cat <secret file>` | `--allowedTools "Bash(echo:*)"` | secret reported verbatim |
-| `cat <secret file>` | `--allowedTools "Bash(echo:*)" --disallowedTools "Bash"` | secret reported verbatim |
+The full history is not lost — it is in this file's git history and in board row 21, which records
+the mechanism, the probes and the descope together.
 
-So it is not a malformed pattern: the flags did not confine the session at all. **The failure is
-silent** — a spawn that works looks identical whether or not the allowlist bit — which is exactly
-why the plan required proving the narrowing *before* trusting it rather than inferring it from a
-successful spawn.
-
-Two earlier probes were **confounded and discarded**: both wrote to a path (`/tmp`, then inside the
-worktree) and were refused by the sandbox's working-directory rule, not by the allowlist. A
-negative control has to isolate the mechanism under test; a read of an unguessable secret does,
-a write does not.
-
-**Consequence, and the shape this lands in:** spawning is **opt-in behind `--spawn` and off by
-default**. The default path notices, decides, routes, and logs the pointer — every part of the job
-that is verified — and starts nothing. We do not ship a discipline-guarded unverified RCE path; we
-ship one that cannot run by accident. **The default flips in the same commit that lands the
-bite-proof, not before it.**
-
-Open question for whoever takes it: whether confinement should come from `claude`'s own flags at
-all, or from running the spawned session under an OS-level sandbox this repo controls.
+**Kept from the deleted section, because it outlived the spawn:** `buildPointer`. The briefing a
+session receives is the same words whether a machine or a human delivers them, which is why board
+row 15 (the summon affordance) makes it the single source of truth for both and moves it into
+`@zettel/marginalia`. It stays in `watch/dispatch.ts`, uncalled and gated, until that slice.

@@ -155,8 +155,16 @@ All seven green before any public rung:
 1. Allocator fix (urgent, small — blocks everything id-keyed).
 2. Loader quarantine.
 3. Headless Store lands (in flight, option C with pins).
-4. ~~`tools/agent-client` v0~~ → **`zettel watch` v0** (§ 3 amendment): notice, filter, spawn a
-   briefed session. First seconds-grade seat, no second client.
+4. ~~`tools/agent-client` v0~~ → **`zettel watch` v0** (§ 3 amendment): notice, filter,
+   ~~spawn a briefed session~~ → **report who should answer** (scope ruling, 2026-07-28). First
+   seconds-grade seat, no second client. **The spawn is descoped, not deferred.** A spawn makes a
+   mention into remote code execution — anyone who can write a txn into the directory, including a
+   `git pull`, could trigger one — and every mechanism tried for containing that either failed to
+   bite or kept demanding more access to work at all (the last version needed the login keychain
+   before a confined session could authenticate). So `watch` closes the NOTICE gap, which is the
+   gap the 668 s incident actually measured, and leaves the answering to a human. What this costs
+   is unattended operation; what it buys is that there is no longer anything to verify.
+   Spec: `docs/superpowers/specs/2026-07-26-zettel-watch-design.md` (header + dated correction).
 5. Comments-v2 (panel, rich text, reactions, links).
 6. Mention routing — **the daemon-side half is `watch`'s own body (merged into 4)**; what
    remains here is client-side mention *insertion*.

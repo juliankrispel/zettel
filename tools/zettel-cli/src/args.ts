@@ -37,6 +37,33 @@ export const deriveAgent = (from: string): string | null => {
   }
 };
 
+// Pull `--name <value>` / `--name=<value>` OUT of argv, returning the value and an argv with both
+// the flag and its value removed. Last occurrence wins; a trailing `--name` with nothing after it
+// leaves the previous value alone rather than clobbering it with undefined.
+//
+// This exists as its own function because the alternative is what index.ts actually did for
+// `--butler`: find the flag by index, read the next element, and leave BOTH in argv. `watch`
+// survived that because it reads no positionals — but the moment a verb with positional arguments
+// took an option, its value became a positional. Measured, not feared: `reply <dir> <thread>
+// "just a note" --butler http://…` appended the URL to the reply text and it landed in the record.
+// One extractor for every option means a second option cannot invent a second convention.
+export const readOption = (
+  argv: readonly string[],
+  name: string,
+): { value: string | null; rest: string[] } => {
+  const bare = `--${name}`;
+  const eq = `${bare}=`;
+  const rest: string[] = [];
+  let value: string | null = null;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === bare) { value = argv[++i] ?? value; continue; }
+    if (a.startsWith(eq)) { value = a.slice(eq.length); continue; }
+    rest.push(a);
+  }
+  return { value, rest };
+};
+
 // Extract the acting agent from argv without disturbing positional order. Resolution order:
 // `--agent <id>` / `--agent=<id>`, then env `ZETTEL_AGENT`, then derivation from the session's
 // worktree, then NULL. The agent flows into meta.agent, the id allocator, and the txn filename
@@ -46,13 +73,6 @@ export const readAgent = (
   argv: readonly string[],
   cwd: string = process.cwd(),
 ): { agent: string | null; rest: string[] } => {
-  const rest: string[] = [];
-  let flagged: string | null = null;
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i]!;
-    if (a === "--agent") { flagged = argv[++i] ?? flagged; continue; }
-    if (a.startsWith("--agent=")) { flagged = a.slice("--agent=".length); continue; }
-    rest.push(a);
-  }
-  return { agent: nonBlank(flagged) ?? nonBlank(process.env["ZETTEL_AGENT"]) ?? deriveAgent(cwd), rest };
+  const { value, rest } = readOption(argv, "agent");
+  return { agent: nonBlank(value) ?? nonBlank(process.env["ZETTEL_AGENT"]) ?? deriveAgent(cwd), rest };
 };
