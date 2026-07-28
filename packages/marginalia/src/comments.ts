@@ -169,7 +169,12 @@ export const buildRetractReply = (
 // The winning `comment` add op for `handle` (the anchor), or undefined. Same lookup readThreads
 // uses (by op.value === handle among action:"add" comment ops).
 const anchorAddOp = (doc: Doc, handle: string): MarkOp | undefined => {
-  for (const op of doc.markOps) if (op.type === COMMENT_MARK && op.action === "add" && String(op.value) === handle) return op;
+  // ADR 019: skip claims that are already retired, or a second retract would name an op that is
+  // dead anyway and leave the LIVE anchor (a re-anchored one) standing.
+  const retired = retiredSet(doc.markOps);
+  for (const op of doc.markOps) {
+    if (op.type === COMMENT_MARK && op.action === "add" && String(op.value) === handle && isLiveClaim(op, retired)) return op;
+  }
   return undefined;
 };
 

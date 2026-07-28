@@ -1,5 +1,5 @@
 import {
-  arrayStore, marker, text, spliceAt, addMark, retireMark, positionCount, serializePositionId, parsePositionId, offsetOf, tx,
+  arrayStore, marker, text, spliceAt, addMark, retireMark, retiredSet, isLiveClaim, positionCount, serializePositionId, parsePositionId, offsetOf, tx,
   type Doc, type Allocator, type Transaction, type MarkChange, type MarkOp, type PositionId,
 } from "@zettel/model";
 import { glossIsland } from "@zettel/island-gloss";
@@ -42,7 +42,11 @@ export const buildGloss = (
 // The winning `gloss`/`xrefgloss` add op anchoring `handle` (mirrors comments.ts's
 // anchorAddOp, generalized to the two gloss mark types).
 const anchorAddOp = (doc: Doc, handle: string): MarkOp | undefined => {
-  for (const op of doc.markOps) if (GLOSS_MARK_TYPES.has(op.type) && op.action === "add" && String(op.value) === handle) return op;
+  // ADR 019: skip already-retired claims — same clause as comments.ts's twin of this function.
+  const retired = retiredSet(doc.markOps);
+  for (const op of doc.markOps) {
+    if (GLOSS_MARK_TYPES.has(op.type) && op.action === "add" && String(op.value) === handle && isLiveClaim(op, retired)) return op;
+  }
   return undefined;
 };
 
@@ -50,12 +54,11 @@ const anchorAddOp = (doc: Doc, handle: string): MarkOp | undefined => {
 // register, sets IslandRun.deleted/livenessId — same mechanism buildRetractThread uses) +
 // RETIRE the anchor `gloss`/`xrefgloss` mark by name (ADR 019; `retireMark` reuses the add op's
 // exact anchors and type, which is what this did by hand). Retiring the mark matters MORE here
-// than for a comment thread, and for a reason the ADR's rank argument does not cover: the
-// gloss's INLINE render on the
-// published page comes from that mark via record.ts's `marksInRange`→`slipByHandle`, and
-// `marksInRange` does NOT skip deleted islands — removing the mark (not just tombstoning the
-// island) is what un-renders the gloss from the page. Signature mirrors comments.ts's
-// buildRetractThread(doc, agent, alloc, thread).
+// than for a comment thread, and for a reason the ADR's agent-rank argument does not cover: the
+// gloss's INLINE render on the published page comes from that mark via record.ts's
+// `marksInRange`→`slipByHandle`, and `marksInRange` does NOT skip deleted islands — retiring
+// the mark, not merely tombstoning the island, is what un-renders the gloss from the page.
+// Signature mirrors comments.ts's buildRetractThread(doc, agent, alloc, thread).
 export const buildRetractGloss = (full: Doc, agent: string, alloc: Allocator, handle: string): Transaction => {
   const islandId = parsePositionId(handle);
   const islandOffset = offsetOf(full, islandId);

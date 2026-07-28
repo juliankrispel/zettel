@@ -1,0 +1,821 @@
+{
+  "replica": {
+    "txnFiles": 156,
+    "markOps": 147,
+    "digest": "sha256:bc7a6a6c06d35809"
+  },
+  "serializeDigest": "sha256:bc7a6a6c06d35809",
+  "blocks": [
+    {
+      "role": "board-card",
+      "text": "The model: sequence, marks, islands, tombstones, convergence",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "board-card",
+      "text": "The store — two backends, differentially tested",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "board-card",
+      "text": "Incremental projection",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "board-card",
+      "text": "Multi-level selective undo",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "board-card",
+      "text": "Editing view: text, selection, marks, links, nested lists, table cells",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "board-card",
+      "text": "Track changes as a projection mode",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "board-card",
+      "text": "Attribution readers — who wrote, marked, deleted what",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "board-card",
+      "text": "Canonical document serialization — save and restore, islands included",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "board-card",
+      "text": "Islands as standalone packages — table, figure, comment, through one frozen seam",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "board-card",
+      "text": "Merged cells, resolved at read time",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "board-card",
+      "text": "@zettel/editor in its first form (§ 8)",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "board-card",
+      "text": "IME & composition input",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "board-card",
+      "text": "Undoable structural table ops — the last undo barrier",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "board-card",
+      "text": "The mount transaction seam — commands in, transactions out",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "board-card",
+      "text": "Object surface: mentions, embeds",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "board-card",
+      "text": "React binding",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "board-card",
+      "text": "Wire protocol — designed for transport; none built",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "subtitle",
+      "text": "Zettel — a continuous model for rich text",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "dateline",
+      "text": "Revision 4 · July 2026 · working draft",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "Zettel is a rich text framework built on one idea: a document is a single continuous sequence of positions, each named once and never renamed. Everything else — structure, formatting, history, other people — is recorded as operations against those named positions. The record holds no tree: every tree, including the DOM, is a projection computed from the sequence and discarded; deletion marks positions dead but never removes them; and validity is enforced by interpretation at read time, never by rewriting the record. The model's claims are held by measurement: convergence over 100,000 randomised concurrent histories, a 1.2 ms median keystroke in a 100,000-block document, and every optimisation bit-identical to a naive oracle.",
+      "marks": [
+        {
+          "type": "gloss",
+          "from": 12,
+          "to": 31,
+          "value": "A rich text framework is the layer between formatted text's data model and the surfaces that edit it — settling what counts as formatting, how concurrent edits merge, and how the result is shown. ProseMirror, Slate and Lexical build that layer on a tree; Zettel builds it on a flat sequence of named positions."
+        },
+        {
+          "type": "gloss",
+          "from": 462,
+          "to": 489,
+          "value": "Orphaned markers are adopted, illegal nesting is repaired, cycles are broken — deterministically, in projection, identically on every replica. The record itself is never rewritten to satisfy a schema, so no correction can eat content."
+        },
+        {
+          "type": "gloss",
+          "from": 655,
+          "to": 677,
+          "value": "About the length of several novels bound into one file. The median keystroke re-projects in 1.23 ms; the p95 tail is profiled and attributed in the repository's verdicts. Table 1 states the row; the harness ships with the code."
+        },
+        {
+          "type": "gloss",
+          "from": 716,
+          "to": 734,
+          "value": "An oracle is a second implementation kept deliberately simple — no caches, no run-compression, no indexes; it recomputes everything from first principles, slowly enough that its correctness can be read off the code. Every optimised path is tested against it: same inputs, byte-identical output, across the randomised histories. Speed is never allowed to change meaning."
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "Every editor forgets things. A comment loses its place because a paragraph split in two. A cursor jumps because a normalisation pass \"fixed\" the document underneath it. A morning of collaborative work merges into soup. I spent ten years building editors like that — on trees, then on flat models that still secretly answered to trees — and none of those failures were ever bugs in anybody's code. They were bugs in the model.",
+      "marks": [
+        {
+          "type": "gloss",
+          "from": 284,
+          "to": 333,
+          "value": "Draft.js stores a flat list of blocks — but addresses positions as (blockKey, offset): names that split, merge and vanish with the blocks that own them. Flat storage with tree-shaped addressing inherits the tree's failures."
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "So Zettel begins from the opposite promise: give every position a name, never take it back — and keep no tree to fight over in the first place. When nothing is ever renamed, whole families of failure have nowhere to live.",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "A sequence of positions, each permanently named the moment it is created, none ever renamed [1] (fig. 1). No tree of nodes to keep balanced, no schema to appease, no normalisation pass waiting to rewrite your document while you're not looking. A paragraph is a marker standing in the sequence; a heading is the same marker, inflected. Hierarchy is read, not stored.",
+      "marks": [
+        {
+          "type": "gloss",
+          "from": 30,
+          "to": 47,
+          "value": "A name is a pair — (agent, counter): who created the position, and their running count when they did. Run-length encoded: a thousand typed characters store as one object, the counters implicit."
+        },
+        {
+          "type": "cite",
+          "from": 92,
+          "to": 95,
+          "value": "ref1"
+        },
+        {
+          "type": "xref",
+          "from": 97,
+          "to": 103
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "quiet",
+      "text": "There is no tree in the record — not stored, not synced, not repaired.",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "A tree editor stores the structure and derives positions from it — a path and an offset, remapped by every edit. Zettel stores the positions and derives the structure. The rendered view, the published page, the outline a screen reader hears — projections of one sequence, computed side by side, none of them the document (fig. 2). Build a view as strange as you like; the record underneath doesn't care.",
+      "marks": [
+        {
+          "type": "gloss",
+          "from": 145,
+          "to": 166,
+          "value": "project(doc): segment at markers, assemble blocks, correct parents — orphan adoption, nesting repair, cycle breaking. A pure oracle version is kept forever; the incremental projector must match it bit for bit."
+        },
+        {
+          "type": "xref",
+          "from": 322,
+          "to": 328
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "This inversion is the entire design — and it returns a freedom editors lost when markup became the model: no display format legislates the record, so what each thing is gets decided on its own terms. The four sections that follow are consequences: none required machinery of its own — each falls out of the definition, and is then held by measurement.",
+      "marks": [
+        {
+          "type": "gloss",
+          "from": 150,
+          "to": 198,
+          "value": "HTML says a row owns its cells and that columns barely exist — a paint order frozen into a data model, which editors then inherited as table semantics. Zettel's table stores two sequences of named rows and columns, cells at their intersections, merges as reading instructions — and the reading still emits perfect HTML. The display format's opinions are paid once, at projection."
+        },
+        {
+          "type": "em",
+          "from": 166,
+          "to": 168
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "quiet",
+      "text": "The DOM is one more projection — diffed against the reading, never trusted with the record.",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "Deletion doesn't erase. The position stays — dead, but holding its seat in the order1 (fig. 3).",
+      "marks": [
+        {
+          "type": "fnref",
+          "from": 84,
+          "to": 85
+        },
+        {
+          "type": "xref",
+          "from": 87,
+          "to": 93
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "Because the dead keep their seats, everything anchored near them stays put: comments, cursors, formatting [2], an AI's working range — through any edit, by anyone, indefinitely. I have shipped editors where none of that was true.",
+      "marks": [
+        {
+          "type": "gloss",
+          "from": 46,
+          "to": 54,
+          "value": "An anchor is a held position id — a comment's, a cursor's, a mark boundary's, an AI's working range. Ids are never reused or renamed, so resolving an anchor is a lookup, not a search."
+        },
+        {
+          "type": "cite",
+          "from": 106,
+          "to": 109,
+          "value": "ref2"
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "Edits speak in names, never in offsets, so merging is arithmetic rather than negotiation [1,3]. Two writers — or ten, or you and a machine — apply the same edits in different orders and land on the identical document (fig. 4).",
+      "marks": [
+        {
+          "type": "cite",
+          "from": 89,
+          "to": 94,
+          "value": "refs"
+        },
+        {
+          "type": "xref",
+          "from": 218,
+          "to": 224
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "An edit names the positions it touches, and a name means the same thing whenever it arrives; rebase is the discipline one level up, where a whole transaction is replayed over a concurrent one — exactly, not heuristically, because tombstones keep every anchor it names resolvable. There is no second model of truth to reconcile: the document is already the sync structure.",
+      "marks": [
+        {
+          "type": "xrefgloss",
+          "from": 93,
+          "to": 99,
+          "value": "Replaying one transaction over a concurrent one is exact — every anchor it names still resolves, so there is no positional guessing. Listing 1 states the law this must satisfy; the harness holds it there, 100,000 histories at a time."
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "quiet",
+      "text": "We didn't call this done until it had survived one hundred thousand randomised histories.2",
+      "marks": [
+        {
+          "type": "fnref",
+          "from": 89,
+          "to": 90
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "A table, a figure, an embed: from outside, a single position in the stream. Inside, a complete sequence of its own — same rules, same memory, all the way down (fig. 5). The seams fall exactly where you already perceive an object's edge, which is what makes islands disarmingly simple to build on.",
+      "marks": [
+        {
+          "type": "gloss",
+          "from": 43,
+          "to": 60,
+          "value": "Operations into the interior are path-scoped: a trail of island-and-slot steps addresses the nested document, recursively — the same operations all the way down."
+        },
+        {
+          "type": "xref",
+          "from": 160,
+          "to": 166
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "Every position carries its author, so a machine collaborator isn't a feature bolted onto the editor — it's another hand in the record (fig. 6). Its work is attributable position by position; its changes converge like anyone else's (cf. section 4); and unpicking its contribution while keeping your own is a query, not a rescue operation.",
+      "marks": [
+        {
+          "type": "gloss",
+          "from": 15,
+          "to": 33,
+          "value": "authorOf(position) is position.id.agent — a field read, not a lookup table. Authorship of a range is a walk over runs: run boundaries are authorship boundaries by construction."
+        },
+        {
+          "type": "xref",
+          "from": 135,
+          "to": 141
+        },
+        {
+          "type": "xref",
+          "from": 232,
+          "to": 245
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "An agent's working range survives a human editing the same paragraph mid-flight, because the range is anchored to names, not offsets. And \"show everything the machine wrote\" is not a review mode someone remembered to build — it is a question the record answers directly.",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "The model is held to its claims by machinery, not good intentions: a harness that invents documents and concurrent histories by the hundred thousand; an oracle implementation the fast one must match bit for bit; and written verdicts that record the misses as carefully as the passes (fig. 7).",
+      "marks": [
+        {
+          "type": "gloss",
+          "from": 153,
+          "to": 174,
+          "value": "The naive implementation — a plain array of runs, the obvious code — is kept forever. The fast store must stay bit-identical to it across the fuzz corpus, as must the incremental projector to pure projection. Two implementations, one permitted truth."
+        },
+        {
+          "type": "xref",
+          "from": 284,
+          "to": 290
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "quiet",
+      "text": "No optimisation ships until it reproduces the naive implementation bit for bit.",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "listingcap",
+      "text": "Listing 1 · apply, invert, rebase — the convergence law, as the harness asserts it.",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "tablecap",
+      "text": "Table 1 · Measured properties. Sources are the verdict documents kept in the repository; misses are recorded there with the same care as passes. For scale: 100,000 blocks is several novels' worth of paragraphs.",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "The first lines a developer writes. This is working code, lifted from the integration test that gates it — not a sketch of a future API:",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "listingcap",
+      "text": "Listing 2 · @zettel/editor — create, edit, serialise, restore.",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "Commands are one-line sugar over transactions, so the command list cannot drift from the model. Undo is not a subsystem either: a transaction inverts against the document it was applied to, so undo is invert then apply — selective, multi-level, and untroubled by other people's concurrent edits, because inversion speaks in names too. editor.doc is not an export format — it is the persistent value itself, capturable at any moment, comparable by reference, and usable directly as the input to a projection or a test.",
+      "marks": [
+        {
+          "type": "gloss",
+          "from": 13,
+          "to": 45,
+          "value": "editor.bold() reads the selection, builds a mark transaction, applies it — the same value that invert, rebase and the harness consume. A command holds no state of its own; what works once works under undo and collaboration unchanged."
+        },
+        {
+          "type": "xrefgloss",
+          "from": 201,
+          "to": 207,
+          "value": "invert(t, base) is total. Inverted deletes revive in place — the same ids return, and marks re-cover them. Where local inversion is impossible (island interiors, today), the history entry is an explicit barrier, never a guess."
+        },
+        {
+          "type": "xref",
+          "from": 213,
+          "to": 218
+        },
+        {
+          "type": "xref",
+          "from": 335,
+          "to": 345
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "And notice which features this makes cheap — the ones that usually cost an editor team its year. A link to any block is a handle you expose, because every block already has a permanent name. Track changes is a projection mode: the same sequence, read with the dead shown. Attribution is a field read. Comments that never lose their place are anchors doing what anchors do here. When the record was already keeping the answer, features become queries.",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "The object surface (mentions, embeds), the trigger API, and the React binding are the next wave; their design brief is in the repository — which is also where the package lives for now: not yet on npm, gated by the integration tests it is lifted from.",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "Tree-model editors — ProseMirror, Slate, Lexical — own the document as a tree, so structure, collaboration, and history all negotiate over one data structure; each system resolves that contention differently, and each resolution became a lesson here [4]. Yjs solves convergence, but its types own a tree too, so an editor built on it maintains two models of truth joined by a binding. Zettel makes one move instead: the tree is a reading, never the record. Everything above follows from it — and most of the parts are deliberately borrowed: identity from RGA [1], marks from Peritext [2], non-interleaving from Fugue [3] — standing on the shoulders of giants, on purpose and by name. The contribution is not the ingredients; it is where the tree went. Table 2 states the difference property by property.",
+      "marks": [
+        {
+          "type": "gloss",
+          "from": 21,
+          "to": 32,
+          "value": "Marijn Haverbeke's editor toolkit: the most rigorous schema-and-transform discipline in the field, and the proof that collaboration belongs in the model, not the view. Zettel keeps the rigour and moves the tree."
+        },
+        {
+          "type": "gloss",
+          "from": 34,
+          "to": 39,
+          "value": "Ian Storm Taylor's plugin-first framework. Years of this author's own production editors ran through it; its normalisation lessons are first-hand, and they shaped the rule that Zettel corrects readings instead of rewriting records."
+        },
+        {
+          "type": "gloss",
+          "from": 41,
+          "to": 48,
+          "value": "Meta's successor to Draft.js: a reconciler that owns editor state the way React owns the DOM. Its object and mention machinery set the benchmark for the surface Zettel is building now."
+        },
+        {
+          "type": "cite",
+          "from": 250,
+          "to": 253,
+          "value": "ref4"
+        },
+        {
+          "type": "gloss",
+          "from": 255,
+          "to": 258,
+          "value": "Kevin Jahns' CRDT engine, and the engineering benchmark of the field: run-length encoding, compact ids, relentless measurement. Zettel disagrees about where the tree lives — and imitates the discipline anyway."
+        },
+        {
+          "type": "gloss",
+          "from": 555,
+          "to": 558,
+          "value": "Replicated Growable Array — Roh, Jeon, Kim and Lee, 2011: give every element a permanent identity and ordered text becomes mergeable. The family Zettel's names descend from, shared with Yjs."
+        },
+        {
+          "type": "cite",
+          "from": 559,
+          "to": 562,
+          "value": "ref1"
+        },
+        {
+          "type": "gloss",
+          "from": 575,
+          "to": 583,
+          "value": "Ink and Switch — Litt, Lim, Kleppmann and van Hardenberg, 2022: the first careful account of rich-text formatting as its own merge problem, marks over stable positions. Zettel's mark layer is its student."
+        },
+        {
+          "type": "cite",
+          "from": 584,
+          "to": 587,
+          "value": "ref2"
+        },
+        {
+          "type": "gloss",
+          "from": 611,
+          "to": 616,
+          "value": "Weidner, Gentle and Kleppmann, 2023: named the interleaving problem — concurrent writing shuffling together — and defined the property Zettel's harness now holds across 100,000 histories."
+        },
+        {
+          "type": "cite",
+          "from": 617,
+          "to": 620,
+          "value": "ref3"
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "tablecap",
+      "text": "Table 2 · Architectural comparison. Yjs is general-purpose sync infrastructure, not an editor, and is compared here as it is used to build one: as the sync layer of an assembled stack. Each cell states the system's documented design, not a quality judgment. Performance is deliberately not compared: no equivalent published measurements exist for the other systems at the workload of Table 1 — Zettel's own numbers are there, with their harness in the repository.",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "Every architecture pays for its guarantees somewhere. A design document that names no prices hasn't avoided them — it has hidden them, and the reader finds out in production. So the prices here are part of the design: chosen deliberately, documented, and test-pinned where they bite. Zettel makes three.",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "Memory is traded for permanence. The record grows with everything ever written — compacted by run-length encoding, never removed — and that growth buys anchors that always resolve and history that is always there. The alternative is garbage collection, which is smaller and forgets; Table 2's middle column is that choice, made reasonably, for different ends. Archival epochs are the designed escape, and have not yet been needed.",
+      "marks": [
+        {
+          "type": "gloss",
+          "from": 360,
+          "to": 375,
+          "value": "A designed seal line: tombstones older than an epoch could be moved into archive segments. Under end-to-end encryption the same boundary is where old keys can be shredded. Designed, not built; not yet needed."
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "Nuance is traded for exactness. Attribution records insertion authorship mechanically — retype a sentence and it is yours — rather than guessing at intellectual credit. The record underneath still knows whose the words were; what Zettel refuses to do is speculate on top of it.",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "Causal intuition is traded for clock-free determinism. Concurrent same-key formatting and liveness ties resolve by agent precedence, so every replica agrees without synchronised time — at the price that a causally later edit from another agent can lose such a tie. That case is documented and test-pinned rather than smoothed over.",
+      "marks": [
+        {
+          "type": "gloss",
+          "from": 115,
+          "to": 131,
+          "value": "pidCompare: order by agent, then counter — deterministic on every replica, no clock required. The losing operation is masked, not erased: the record keeps both, and the tie is pinned by a test."
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "The board below is the project's honest shape as of this revision; the verdicts in the repository are the primary record. The editing view is the youngest layer — the model's guarantees have had longer to accumulate. And though there is no wire protocol yet, what any transport will inherit is already fixed: convergence needs no transformation en route, so a relay never has to read an edit to deliver it — the property end-to-end encryption asks for — and converged replicas are byte-identical, so agreement can be checked by comparing digests.",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "Zettel is open source and written in the open — the specs, the verdicts, the named regressions, the benchmarks that missed. If any proposition above sounds too good to be true, the record is where to check; the architecture is set out in full.",
+      "marks": [
+        {
+          "type": "booklink",
+          "from": 177,
+          "to": 187,
+          "value": "https://github.com/juliankrispel/zettel"
+        },
+        {
+          "type": "booklink",
+          "from": 207,
+          "to": 223,
+          "value": "https://github.com/juliankrispel/zettel/blob/main/HANDOVER.md"
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "1. The mechanism is the tombstone: a position that has died but keeps its place, so that every name written before a deletion still resolves after it. The red stub holding the gap in fig. 3 is one.",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "2. One hundred thousand randomised concurrent histories, in six property families, applied in both orders; every counterexample ever found is retained as a named regression, so no failure can recur unnoticed.",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "[1] H.-G. Roh, M. Jeon, J.-S. Kim, J. Lee. Replicated abstract data types: building blocks for collaborative applications. J. Parallel and Distributed Computing, 2011. (The RGA identity model Zettel's position ids descend from.)",
+      "marks": [
+        {
+          "type": "link",
+          "from": 43,
+          "to": 121,
+          "value": "https://doi.org/10.1016/j.jpdc.2010.12.006"
+        },
+        {
+          "type": "em",
+          "from": 123,
+          "to": 160
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "[2] G. Litt, S. Lim, M. Kleppmann, P. van Hardenberg. Peritext: a CRDT for rich-text collaboration. 2022. (The mark model over stable positions.)",
+      "marks": [
+        {
+          "type": "link",
+          "from": 54,
+          "to": 98,
+          "value": "https://www.inkandswitch.com/peritext/"
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "[3] M. Weidner, J. Gentle, M. Kleppmann. The Art of the Fugue: minimizing interleaving in collaborative text editing. 2023. (The non-interleaving property held by the convergence harness.)",
+      "marks": [
+        {
+          "type": "link",
+          "from": 41,
+          "to": 116,
+          "value": "https://arxiv.org/abs/2305.00583"
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "para",
+      "text": "[4] Software lineage — Draft.js, Slate, ProseMirror, Lexical, Yjs: what each got right and what each taught, catalogued in docs/lineage.md in the repository.",
+      "marks": [
+        {
+          "type": "link",
+          "from": 123,
+          "to": 138,
+          "value": "https://github.com/juliankrispel/zettel/blob/main/docs/lineage.md"
+        },
+        {
+          "type": "xref",
+          "from": 123,
+          "to": 138
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "h1",
+      "text": "Documents remember.",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "h2",
+      "text": "Motivation",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "h2",
+      "text": "Definition. A document is one sequence.",
+      "marks": [
+        {
+          "type": "emkind",
+          "from": 0,
+          "to": 11
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "h2",
+      "text": "Thesis. Every tree is a reading.",
+      "marks": [
+        {
+          "type": "emkind",
+          "from": 0,
+          "to": 7
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "h2",
+      "text": "Observation. Nothing is ever lost.",
+      "marks": [
+        {
+          "type": "emkind",
+          "from": 0,
+          "to": 12
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "h2",
+      "text": "Proposition. The order of arrival is immaterial.",
+      "marks": [
+        {
+          "type": "emkind",
+          "from": 0,
+          "to": 12
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "h2",
+      "text": "Definition. An island is a sequence within a sequence.",
+      "marks": [
+        {
+          "type": "emkind",
+          "from": 0,
+          "to": 11
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "h2",
+      "text": "Corollary. A collaborator is a name.",
+      "marks": [
+        {
+          "type": "emkind",
+          "from": 0,
+          "to": 10
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "h2",
+      "text": "On method.",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "h2",
+      "text": "Interface.",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "h2",
+      "text": "Relation to prior systems.",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "h2",
+      "text": "Tradeoffs.",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "h2",
+      "text": "Status. Watch it being built.",
+      "marks": [
+        {
+          "type": "emkind",
+          "from": 0,
+          "to": 7
+        }
+      ],
+      "deleted": false
+    },
+    {
+      "role": "footer",
+      "text": "Zettel — the document is already the sync structure.",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "footer",
+      "text": "Zettel — Austrian German: a slip of paper. The author is Austrian; the word came first.",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "footer",
+      "text": "Open source. Set in your system's serif, because a project about text should trust the reader's type. 2026.",
+      "marks": [],
+      "deleted": false
+    },
+    {
+      "role": "marginalia",
+      "text": "",
+      "marks": [],
+      "deleted": false
+    }
+  ]
+}

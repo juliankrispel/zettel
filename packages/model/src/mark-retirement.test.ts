@@ -5,6 +5,7 @@ import { anchorAt } from "./anchor.js";
 import { attributesAt, retiredSet, isLiveClaim, retireMark, type MarkOp } from "./marks.js";
 import { createAllocator, serializePositionId } from "./ids.js";
 import { apply, invert, tx } from "./transaction.js";
+import { markAuthorOf } from "./attribution.js";
 
 // ADR 019 — retirement by name. A `remove` that names the op id it retires wins regardless of
 // the agent-name ordering pidCompare imposes. These pins are written against the live record's
@@ -110,8 +111,10 @@ test("undoing a retirement re-adds with a NEW id, and the retired id stays retir
   expect(attributesAt(afterRetire, 1)["gloss"]).toBeUndefined();
 
   const inverted = invert(retirement, withMark, alloc);
-  expect(inverted.barrier, "the retirement must be invertible, not a barrier").toBe(false);
-  const undone = apply(afterRetire, inverted.tx!);
+  // `if`, not `expect`, so the union actually narrows for tsc — an id-form remove must be
+  // invertible, not a barrier, and that is itself part of what this pin claims.
+  if (inverted.barrier) throw new Error("a retirement must be invertible, not an undo barrier");
+  const undone = apply(afterRetire, inverted.tx);
 
   // The value is restored...
   expect(attributesAt(undone, 1)["gloss"]).toBe("a slip");
@@ -123,4 +126,25 @@ test("undoing a retirement re-adds with a NEW id, and the retired id stays retir
   // ...and the retired set never shrinks: the original id is retired forever.
   expect(retiredSet(undone.markOps).has(serializePositionId(original.id))).toBe(true);
   expect(isLiveClaim(original, retiredSet(undone.markOps))).toBe(false);
+});
+
+// ---- the fifth reader ---------------------------------------------------------------------
+//
+// Found by the ADR's own "did any reader get missed?" sweep, not by a failing test.
+// `markAuthorOf` (attribution.ts) documents itself as "The IDENTICAL LWW fold as attributesAt"
+// — and identical it was, including in not knowing about retirement. It answers "who bolded
+// this?", so a retired mark's author would keep being credited for a claim that is no longer
+// live. ADR 019's compatibility clause names four readers; this is the fifth.
+
+test("markAuthorOf does not credit the author of a retired mark", () => {
+  const withMark = { ...base, markOps: [original] };
+  expect(markAuthorOf(withMark, 1, "gloss"), "fixture: the author is credited while live").toBe(IMPORT);
+
+  const retiredDoc = { ...base, markOps: [original, retire] };
+  expect(markAuthorOf(retiredDoc, 1, "gloss")).toBeUndefined();
+});
+
+test("markAuthorOf credits the live replacement's author, not the retired original's", () => {
+  const d = { ...base, markOps: [original, retire, replacement] };
+  expect(markAuthorOf(d, 1, "gloss")).toBe(MIGRATE);
 });
