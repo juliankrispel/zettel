@@ -947,6 +947,31 @@ export const mount = (
       resetBurst(); // a format op breaks any typing burst, both before and after it
     };
 
+    // Shared commit tail for a bare `[lo,hi)` text replace as its OWN fresh
+    // undoGroup -- never continues a typing burst, never coalesces with
+    // whatever came before. One transaction, one undo unit. Extracted from
+    // insertText (below) so compositionend (G-A1) can reuse the exact same
+    // plan/commit/syncDom/writeSelection/pushUndo/resetBurst tail instead of
+    // duplicating it -- the only difference between the two call sites is
+    // WHERE `lo`/`hi` come from (the live resolved selection for insertText;
+    // the composed run's start offset, computed from the post-composition
+    // caret, for compositionend).
+    const commitInsertAt = (lo: number, hi: number, str: string): boolean => {
+      const doc = ctx.getDoc();
+      const intent: Intent = { kind: "replace", lo, hi, text: str };
+      const group = `group-${groupSeq++}`;
+      const plan = planEdit(doc, alloc, intent, group);
+      if (!plan) return false;
+      ctx.commit(plan.txn, "edit");
+      syncDom();
+      const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
+      writeSelection(selAfter);
+      pushUndo({ group, selBefore: { lo, hi }, selAfter });
+      redoStack = [];
+      resetBurst();
+      return true;
+    };
+
     // Programmatic model-authoritative insert (the DX façade's `type` delegates
     // here). Mirrors doMark's plan/apply/commit/syncDom/writeSelection/undo tail.
     // Inserts at the current selection; with NO resolvable selection (e.g. right
@@ -956,17 +981,7 @@ export const mount = (
       const doc = ctx.getDoc();
       if (str.length === 0) return;
       const r = resolveRange() ?? { lo: positionCount(doc), hi: positionCount(doc) };
-      const intent: Intent = { kind: "replace", lo: r.lo, hi: r.hi, text: str };
-      const group = `group-${groupSeq++}`;
-      const plan = planEdit(doc, alloc, intent, group);
-      if (!plan) return;
-      ctx.commit(plan.txn, "edit");
-      syncDom();
-      const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
-      writeSelection(selAfter);
-      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter });
-      redoStack = [];
-      resetBurst();
+      commitInsertAt(r.lo, r.hi, str);
     };
 
     // Commands IN (ADR 017): commit a caller-built op (or ops) through the exact
@@ -2198,7 +2213,34 @@ export const mount = (
     // removeEventListener below unregisters the SAME reference, same discipline as
     // onInput/onKeyDown.
     const onCompositionStart = (): void => gate.start();
-    const onCompositionEnd = (): void => gate.end();
+    // G-A1: the composed run itself -- the text the browser just typed into
+    // the DOM while composing, never routed through onInput/beforeinput
+    // (composition is deliberately un-intercepted, see onInput's isComposition
+    // bail above) -- must land in the MODEL too, as one transaction/one undo
+    // unit, or it only ever exists as an uncommitted DOM mutation the next
+    // reconcile would stomp. `event.data` is the browser's own account of the
+    // final composed string (null/empty on a cancelled composition -- nothing
+    // to commit then). The caret at compositionend sits AFTER the composed
+    // run, so resolveRange() -- the SAME DOM-selection -> model-offset seam
+    // onInput/insertText use -- gives the post-composition offset; the run's
+    // own start is `off - composed.length` back from there, since nothing
+    // else has touched the model in between. Order matters (ADR-relevant):
+    // this commit runs BEFORE gate.end() drains any buffered external txns,
+    // so a queued remote insert whose offset falls PAST the composition point
+    // lands relative to the POST-composition doc, not the pre-composition one.
+    const onCompositionEnd = (e: Event): void => {
+      const composed = (e as CompositionEvent).data ?? "";
+      if (composed.length > 0) {
+        const r = resolveRange();
+        const lo = r === null ? -1 : r.lo - composed.length;
+        if (r !== null && lo >= 0) {
+          loop.runExclusive(() => { commitInsertAt(lo, lo, composed); });
+        } else {
+          bailed++; // no resolvable caret -- swallow, don't throw
+        }
+      }
+      gate.end();
+    };
     hostEl.addEventListener("compositionstart", onCompositionStart);
     hostEl.addEventListener("compositionend", onCompositionEnd);
     // selectionchange is a document-level event (Selection is global, not

@@ -59,3 +59,45 @@ test("applyExternal outside composition applies immediately", () => {
   const paras = Array.from(root.querySelectorAll("p")).map((p) => p.textContent);
   expect(paras).toEqual(["one", "twoX"]);
 });
+
+// G-A1: the composed run itself (the text the browser typed while composing)
+// commits as ONE transaction, ONE undo unit, on compositionend -- not just the
+// gate's drain of buffered EXTERNAL txns (that's the test above).
+test("G-A1: composed text lands in the model as one transaction, one undo unit", () => {
+  const d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hi"));
+  const root2 = document.createElement("div");
+  document.body.appendChild(root2);
+  const h = mount(root2, d, { agent: "v" });
+  try {
+    const para = root2.querySelector("p")!;
+    // caret between the two chars
+    const range = document.createRange();
+    range.setStart(para.firstChild!, 1);
+    range.collapse(true);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+
+    root2.dispatchEvent(new Event("compositionstart"));
+    // The browser writes 'あ' into the DOM during composition; simulate that
+    // (jsdom won't). This mirrors what happens in a real browser.
+    para.firstChild!.textContent = "hあi";
+    // Range must be collapsed after 'あ' so compositionend knows where the
+    // composed run ended. Real browsers do this; we replicate it explicitly.
+    const r2 = document.createRange();
+    r2.setStart(para.firstChild!, 2);
+    r2.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(r2);
+
+    root2.dispatchEvent(new CompositionEvent("compositionend", { data: "あ" }));
+
+    expect(materialize(h.getDoc())).toBe(" hあi");
+    // One undo restores.
+    h.undo();
+    expect(materialize(h.getDoc())).toBe(" hi");
+  } finally {
+    h.destroy();
+    root2.remove();
+  }
+});
