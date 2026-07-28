@@ -200,3 +200,29 @@ test("G-A3: an applyExternal mid-composition preserves BOTH the composed run and
     root2.remove();
   }
 });
+
+// G-A4 is the "delete the guarded line, prove the pin fails" discipline.
+// It runs by hand during a mutation pass; this file exists to make that
+// hand-mutation reproducible. The checklist:
+//
+//   1. In mount.ts, delete the `if (composed.length > 0) { … commitIntent }`
+//      block inside the compositionend listener. G-A1 must fail: doc still
+//      reads " hi", not " hあi".
+//
+//   2. In mount.ts, delete the applyExternal wrapper's `gate.enqueue(t)`
+//      call and revert to calling applyExternalNow directly. G-A3 must
+//      fail: the remote txn lands mid-composition, corrupting or
+//      re-rendering during the composed run.
+//
+//   3. In mount.ts, delete the `hostEl.addEventListener("compositionend", …)`
+//      line entirely. G-A1 AND G-A3 must fail (composition never ends;
+//      queue never drains; doc stays pre-composition).
+//
+// Automate none of the above -- a spec that pins its own guard via
+// grep-for-source is brittle; a manual pass at review time is cheap and
+// leaves the wiring alone.
+test("G-A4 (docstring only): see mount.composition.test.ts comments above", () => {
+  // The three real gates are G-A1/G-A2/G-A3; this pin exists so the section
+  // is discoverable in test output.
+  expect(true).toBe(true);
+});
