@@ -60,6 +60,35 @@ const defaultRepo = (): string => resolve(HERE, "..", "..", "..", "..");
 const defaultNodePrefix = (): string => resolve(dirname(execPath), "..");
 
 /**
+ * The child's `PATH`, built ONLY from directories the profile already grants.
+ *
+ * Inherited `PATH` is not neutral, and the live arm is what showed it: `claude -p` spawns a shell
+ * at startup and resolves it through `PATH`, which on this machine lands on
+ * `/opt/homebrew/bin/bash` — a binary the profile does not grant, so it dies in dyld before main()
+ * ("Library not loaded: …/libreadline.8.dylib … file system sandbox blocked open()"). The session
+ * never reached a prompt. Note what that means: the box was working exactly as written; what was
+ * wrong was handing the child a `PATH` pointing at things it may not read.
+ *
+ * So the fix narrows rather than widens. Granting `/opt/homebrew` would also have worked and is
+ * the tempting one-liner, but it hands a confined session an entire package prefix to read, and it
+ * hard-codes a path that is wrong on an Intel mac (`/usr/local`) — the mistake `defaultNodePrefix`
+ * exists to avoid. Deriving the PATH from what is already permitted keeps the profile the single
+ * source of truth about reachability: nothing here can grant anything the profile denies.
+ *
+ * Contents, and why each is needed: `/bin` carries `/bin/bash` (the shell the child will now
+ * resolve) and `/usr/bin` the ordinary unix tools; the node prefix carries the `node` that runs the
+ * CLI the pointer tells the session to use; `~/.local/bin` carries `claude` itself, which is how
+ * `spawnArgv`'s bare `claude` resolves at all.
+ *
+ * `/usr/sbin` and `/sbin` are deliberately ABSENT. The first draft included them out of habit and
+ * the composition gate caught it on its first run — the profile grants neither, so listing them
+ * would have put directories on the child's PATH that it cannot read, reintroducing in miniature
+ * the exact failure this function fixes. Nothing the pointer asks for lives there.
+ */
+export const pathFor = (nodePrefix: string, home: string): string =>
+  ["/usr/bin", "/bin", join(nodePrefix, "bin"), join(home, ".local", "bin")].join(":");
+
+/**
  * Materialise the profile for one record directory and return how to launch inside it.
  *
  * REFUSES rather than degrades when `sandbox-exec` is absent (a non-macOS host, a stripped image).
@@ -107,7 +136,7 @@ export const confine = (recordDir: string, opts: ConfineOpts = {}): Confinement 
     argv: [SANDBOX_EXEC, "-f", profilePath],
     // TMPDIR is not a nicety: tsx builds a disk cache under it and dies with EPERM in
     // `getDiskCacheIndex` if it points anywhere the profile does not grant.
-    env: { TMPDIR: scratch },
+    env: { TMPDIR: scratch, PATH: pathFor(subs["@NODE_PREFIX@"]!, subs["@HOME@"]!) },
     profilePath,
     scratch,
   };

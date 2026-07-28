@@ -8,7 +8,7 @@ import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomBytes } from "node:crypto";
 import { doc, marker, text, pid, serialize, serializePositionId } from "@zettel/model";
-import { confine, ConfinementUnavailable, PROFILE_TEMPLATE } from "../src/watch/confine.ts";
+import { confine, ConfinementUnavailable, PROFILE_TEMPLATE, pathFor } from "../src/watch/confine.ts";
 import { spawnArgv } from "../src/watch/index.ts";
 
 // Board row 21 — THE BITE-PROOF.
@@ -172,7 +172,14 @@ test("each spawn gets its OWN scratch directory — a shared one would be a chan
 //
 // Gated on `claude` being installed, and SAID OUT LOUD when it is not: a proof that quietly
 // vanishes on the one machine where it matters is the row-21 failure mode in miniature.
-macOnly("CONFINED: the claude binary still starts inside the profile", async () => {
+//
+// READ THE LIMIT OF THIS GATE, because it was green while the feature was broken: `--version`
+// starts, prints and exits WITHOUT spawning a shell, and spawning a shell is the first thing
+// `claude -p` does. On 2026-07-28 the live arm died in dyld before reaching a prompt while this
+// assertion passed on the same machine, in the same box, seconds apart. The next test is the one
+// that covers the difference — this one stays because startup/config/keychain are still worth
+// pinning, but it must never again be read as "a session can run in here".
+macOnly("CONFINED: the claude binary still starts inside the profile (startup only — see below)", async () => {
   const b = box(seedRecord());
   const env = { ...process.env, ...b.env };
   try {
@@ -182,6 +189,41 @@ macOnly("CONFINED: the claude binary still starts inside the profile", async () 
   }
   const r = await execFileAsync(b.argv[0]!, [...b.argv.slice(1), "claude", "--version"], { env });
   assert.match(r.stdout, /Claude Code/);
+});
+
+// The gate the live arm bought. `claude -p` resolves a shell through PATH at startup; with an
+// INHERITED PATH that lands on a homebrew bash the profile does not grant, and the session dies
+// before main() with "Library not loaded: …/libreadline.8.dylib … file system sandbox blocked
+// open()". Proven red against the pre-fix module (bare `bash -c` under the box: status null,
+// dyld failure) and green after — the child's PATH is now built from granted directories only.
+//
+// Deliberately spelled `bash`, not `/bin/bash`: the absolute path passed both before and after the
+// fix, so a gate written that way would guard nothing. What is under test is RESOLUTION.
+macOnly("CONFINED: a PATH-resolved shell starts inside the box — the path `claude -p` takes", async () => {
+  const b = box(seedRecord());
+  const r = await execFileAsync(b.argv[0]!, [...b.argv.slice(1), "bash", "-c", "echo alive"], {
+    env: { ...process.env, ...b.env },
+  });
+  assert.equal(r.stdout.trim(), "alive");
+});
+
+// The composition rule, pinned separately from the behaviour: every entry must be a directory the
+// PROFILE already grants. This is what keeps the fix a narrowing rather than a widening — a later
+// edit that "fixes" a missing tool by appending /opt/homebrew here would grant read access the
+// profile never agreed to, and would do it invisibly, since the behavioural gate above would go on
+// passing either way.
+test("the child's PATH names only directories the profile grants", () => {
+  const p = pathFor("/nodeprefix", "/home/someone");
+  const profile = readFileSync(PROFILE_TEMPLATE, "utf8");
+  for (const entry of p.split(":")) {
+    const granted =
+      entry.startsWith("/nodeprefix") ||
+      entry.startsWith("/home/someone/.local") ||
+      profile.includes(`(subpath "${entry}")`);
+    assert.ok(granted, `${entry} is on the child's PATH but no rule in confine.sb grants it`);
+  }
+  assert.ok(p.includes("/nodeprefix/bin"), "the CLI the pointer names is run by this node");
+  assert.ok(p.includes("/home/someone/.local/bin"), "`claude` itself resolves from here");
 });
 
 // ---- the composition: the spawn cannot bypass the box ----------------------
