@@ -1,6 +1,6 @@
 import type { PositionId } from "./ids.js";
 import type { Anchor } from "./anchor.js";
-import { pidCompare } from "./ids.js";
+import { pidCompare, serializePositionId } from "./ids.js";
 import { EMPTY_ATTRS, type Attrs } from "./attrs.js";
 import { anchorAt, resolveAnchor, type Bias } from "./anchor.js";
 import { offsetOf } from "./doc.js";
@@ -17,11 +17,39 @@ export interface MarkOp {
   readonly start: Anchor;
   readonly end: Anchor;
   readonly value?: unknown;
+  // ADR 019 — retirement by name. Present ⇒ this remove RETIRES the op it names and does not
+  // compete in the (type, start, end) key. Absent ⇒ legacy key-form: an LWW competitor within
+  // the key, semantics frozen exactly as they were. Both forms are readable forever.
+  readonly target?: MarkOpId;
 }
 
+// The grow-only retired set (ADR 019 §2): membership is order-free, commutative and idempotent
+// — convergent by construction, with no clock and no comparison. This is the text-tombstone
+// mechanism extended one clause: positions die by name (livenessId), and now claims do too.
+// Keyed by the SERIALIZED id because PositionId is a structural object and Set uses reference
+// identity.
+export const retiredSet = (ops: readonly MarkOp[]): ReadonlySet<string> => {
+  const out = new Set<string>();
+  for (const op of ops) {
+    if (op.action === "remove" && op.target !== undefined) out.add(serializePositionId(op.target));
+  }
+  return out;
+};
+
+// The single rule every reader in the repo folds through — model, projection, record.ts and
+// marginalia alike. An op is a live claim iff it is not itself an id-form remove (those are
+// retirements, never claims) and no remove has named it. Keeping this in ONE place is what
+// makes ADR 019's "every reader updates together" requirement reviewable.
+export const isLiveClaim = (op: MarkOp, retired: ReadonlySet<string>): boolean => {
+  if (op.action === "remove" && op.target !== undefined) return false;
+  return !retired.has(serializePositionId(op.id));
+};
+
 export const attributesAt = (doc: Doc, offset: number): Attrs => {
+  const retired = retiredSet(doc.markOps);
   const winner = new Map<string, MarkOp>();
   for (const op of doc.markOps) {
+    if (!isLiveClaim(op, retired)) continue; // ADR 019: retired by name, or a retirement itself
     const s = resolveAnchor(doc, op.start);
     const e = resolveAnchor(doc, op.end);
     if (offset < s || offset >= e) continue; // half-open [s, e)
@@ -61,6 +89,19 @@ export const removeMark = (
 ): MarkChange => {
   const c = configFor(type);
   const markOp: MarkOp = { id, type, action: "remove", start: anchorAt(doc, from, c.startBias), end: anchorAt(doc, to, c.endBias) };
+  const base = { op: "mark" as const, markOp };
+  return path && path.length ? { ...base, path } : base;
+};
+
+// ADR 019: retire a specific prior op BY NAME. Reuses the target's exact anchors and type — a
+// retirement that re-derived its own anchors from offsets could drift off the very op it means
+// to retire, which is the hazard removeMark's configFor() biases already invite (see
+// buildRetractThread, which hand-copied the add's anchors for exactly this reason). Takes no
+// Doc on purpose: there is nothing to resolve, and nothing that can go stale.
+export const retireMark = (target: MarkOp, id: MarkOpId, path?: Path): MarkChange => {
+  const markOp: MarkOp = {
+    id, type: target.type, action: "remove", start: target.start, end: target.end, target: target.id,
+  };
   const base = { op: "mark" as const, markOp };
   return path && path.length ? { ...base, path } : base;
 };
