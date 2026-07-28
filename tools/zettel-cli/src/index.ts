@@ -268,7 +268,7 @@ const usage = () => {
   zettel react   <dir> <thread> <block> <emoji> [--off]   (block == thread reacts to the opening comment)
   zettel retract <dir> <thread> [reply]                   (omit reply to retract the whole thread)
   zettel stat    <dir>
-  zettel watch   <dir> [--butler <url>] [--spawn] [--dry-run]   (notice mentions of your seat; logs a pointer by default — --spawn starts a session INSIDE a seatbelt profile that grants only the record, this run's scratch, and the CLI: see src/watch/confine.sb. Still opt-in; a host without sandbox-exec refuses to spawn rather than running unconfined)
+  zettel watch   <dir> [--butler <url>]   (notice mentions of your seat and say who should answer; starts nothing — when no one holds the seat it tells you to summon by hand)
   (any verb: --agent <id>  — sets the acting agent; else ZETTEL_AGENT, else derived from the
    git worktree name as cc/<session>. Write verbs REFUSE without one — there is no shared default.)`);
   process.exit(1);
@@ -288,10 +288,13 @@ const main = async (): Promise<void> => {
   else if (verb === "retract") { if (!args[0]) usage(); else cmdRetract(dir, args[0], args[1]); }
   else if (verb === "stat") cmdStat(dir);
   else if (verb === "watch") {
-    // `watch` WRITES — through the session it spawns, under this seat — so it demands an identity
-    // exactly as every other write verb does. Row 14's refusal, inherited for free.
+    // `watch` no longer writes anything (2026-07-28 descope: it starts no session), but it still
+    // demands an identity, for a different and equally hard reason — the seat IS the filter. A
+    // watcher that does not know who it is cannot decide whether a mention is for it, and the
+    // failure would be silent in the worst direction: it would answer to nobody's name and report
+    // nothing wrong. Row 14's refusal, inherited for free.
     const self = requireAgent();
-    runWatch(dir, self, { butler: BUTLER, dryRun: flags.has("--dry-run"), allowSpawn: flags.has("--spawn") });
+    runWatch(dir, self, { butler: BUTLER });
     // Deliberately does NOT return or exit: the feed holds the process open. This is the CLI's
     // only long-running verb, and the reason its errors are guarded inside runWatch rather than
     // here — this catch cannot see anything a watcher callback throws.

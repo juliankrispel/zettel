@@ -18,8 +18,8 @@ export const CLI = `node --import tsx ${join(dirname(dirname(fileURLToPath(impor
 // whole benefit of that decision for one boolean.
 //
 // Failure is DEFINED, not incidental: no butler configured, unreachable, slow, or malformed all
-// mean "empty roster", which routes to always-spawn. That is the correct unattended behaviour and
-// it matches the state of the world — no butler, therefore no live sessions connected through one.
+// mean "empty roster", which routes to "nobody holds this seat". That is the correct answer and it
+// matches the state of the world — no butler, therefore no live sessions connected through one.
 /**
  * Whether the roster could be READ, kept separate from what it contained. Collapsing these into
  * one empty set destroys exactly the distinction the spec requires `--dry-run` to surface:
@@ -59,14 +59,19 @@ export const fetchRoster = async (butler: string | null, timeoutMs = 1500): Prom
 
 export type Route =
   | { readonly kind: "await"; readonly seat: string; readonly line: string }
-  | { readonly kind: "spawn"; readonly line: string };
+  | { readonly kind: "unheld"; readonly line: string };
 
-// Dispatch rule: roster-present → leave it for the holder; roster-absent → spawn.
+// Dispatch rule: roster-present → leave it for the holder; roster-absent → say so and stop.
 //
-// This dissolves two-writers-on-one-seat STRUCTURALLY rather than by discipline — `watch` never
-// starts a second session on an occupied seat, so the state cannot be reached by this path at
-// all. It is the same move as row 14's identity work: make the bad state unrepresentable instead
-// of guarding against it.
+// The second branch used to spawn. It does not any more (2026-07-28 descope — see watch/index.ts
+// and `docs/agent-presence.md` § 8), so the kind is `unheld`: it names the state observed rather
+// than an action taken, and there is now no action to name. Renamed rather than left as "spawn" on
+// purpose — a route called `spawn` that spawns nothing is precisely the kind of stale vocabulary a
+// later reader implements back into existence.
+//
+// The present branch still dissolves two-writers-on-one-seat STRUCTURALLY rather than by
+// discipline. It is the same move as row 14's identity work: make the bad state unrepresentable
+// instead of guarding against it.
 //
 // The wording of `line` is a gate, not a detail (spec gate 13). `watch` knows the seat is HELD;
 // it cannot observe whether the holder ever looks. Saying "delivered" would assert a fact not in
@@ -75,25 +80,24 @@ export type Route =
 // branch is only as good as the holder's manners (CLAUDE.md carries the covenant), which is
 // exactly why the v1 `event: mention` frame exists.
 //
-// The two spawn reasons stay distinguishable on purpose: an operator reading `--dry-run` output
-// must be able to tell "nobody holds this seat" from "I could not reach the butler to ask".
+// The unheld branch's wording is a gate for the mirror-image reason: it must say what a human has
+// to DO. "summon by hand" is the whole instruction, and the file list is what they need to do it.
 export const routeWake = (self: string, roster: RosterRead, wakes: readonly Wake[]): Route => {
   const files = wakes.map((w) => w.file).join(", ");
   if (roster.seats.has(self)) {
     return { kind: "await", seat: self, line: `awaiting ${self} (holder owns the poll)` };
   }
-  // Three distinct reasons to spawn, and they stay distinct. Two of them mean "nobody is
-  // holding this seat"; the third means "I could not find out" — which routes identically but
-  // is a different thing to read at 2am when the doorbell seems mute.
-  const why = !roster.reachable
-    ? "roster unreachable — could not ask"
-    : roster.seats.size === 0
-      ? "roster reachable and empty — nobody is connected"
-      : `${self} not in roster`;
-  return { kind: "spawn", line: `spawn for ${self} — ${why} [${files}]` };
+  return { kind: "unheld", line: `no holder for ${self} — summon by hand [${files}]` };
 };
 
-// What the spawned session is told: WHERE the record is, EVERY file that woke us, and who sent
+// KEPT THROUGH THE 2026-07-28 DESCOPE, deliberately, and currently called by nothing in this verb.
+// The briefing survives its spawner: board row 15 (the summon affordance) copies a paste-able
+// `claude -p` command out of the document, and the whole point of that row is ONE source of truth
+// for the briefing — the terminal summons and any future automated one must say the same words.
+// This moves to `@zettel/marginalia` in that slice, not this one, so it stays here and stays
+// gated. Delete it only if row 15 dies too.
+//
+// What the briefed session is told: WHERE the record is, EVERY file that woke us, and who sent
 // each. Nothing else — no thread text, no projection.
 //
 // There is no txn → thread-handle mapping in the codebase, and building one would require loading

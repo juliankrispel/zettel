@@ -161,7 +161,7 @@ test("last occurrence wins", () => {
 });
 
 test("readOption leaves OTHER flags alone — one extractor per option, not a general parser", () => {
-  const { value, rest } = readOption(["watch", "dir", "--butler", "http://x", "--dry-run", "--spawn"], "butler");
+  const { value, rest } = readOption(["watch", "dir", "--butler", "http://x", "--comments", "--authors"], "butler");
   assert.equal(value, "http://x");
-  assert.deepEqual(rest, ["watch", "dir", "--dry-run", "--spawn"]);
+  assert.deepEqual(rest, ["watch", "dir", "--comments", "--authors"]);
 });

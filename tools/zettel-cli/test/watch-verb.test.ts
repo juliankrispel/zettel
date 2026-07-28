@@ -1,12 +1,15 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runWatch, type Watcher } from "../src/watch/index.ts";
+import { buildPointer } from "../src/watch/dispatch.ts";
 
-// The whole loop, wired: notice -> decide -> debounce -> route -> spawn. `spawn` and `rosterOf`
-// are INJECTED, so no test here launches a process or needs a butler running.
+// The whole loop, wired: notice -> decide -> debounce -> route. There is no spawn step any more
+// (2026-07-28 descope), so the observable is the LOG LINE rather than an injected spawn callback —
+// which is the honest surface anyway: the line is now the verb's entire output. `rosterOf` is
+// injected, so no test here needs a butler running.
 
 const SELF = "cc/confident-pasteur-d734d6";
 
@@ -58,57 +61,55 @@ const until = async (cond: () => boolean, ms = 3000): Promise<void> => {
   assert.fail("condition not met in time");
 };
 
-test("a mention arriving after start spawns, with a pointer naming the file", async () => {
-  const prompts: string[] = [];
+test("a mention arriving after start is reported, naming the file and the seat", async () => {
+  const lines: string[] = [];
   w = runWatch(dir, SELF, {
-    spawn: async (p) => { prompts.push(p); },
     rosterOf: async () => ({ reachable: true, seats: new Set<string>() }), // nobody holds the seat
-    allowSpawn: true, // spawning is opt-in; see the default-behaviour tests at the foot of this file
     debounceMs: 10,
     sweepMs: 20,
-    log: () => {},
+    log: (l) => lines.push(l),
   });
   write("julian.5.json", mention("julian", [SELF]));
-  await until(() => prompts.length > 0);
-  assert.match(prompts[0]!, /julian\.5\.json/);
-  assert.ok(prompts[0]!.includes(dir));
+  await until(() => lines.some((l) => l.includes("julian.5.json")));
+  const line = lines.find((l) => l.includes("julian.5.json"))!;
+  assert.match(line, /no holder for/);
+  assert.ok(line.includes(SELF), "the operator must be told WHICH seat to summon");
+  assert.match(line, /summon by hand/, "and what to do about it — this verb starts nothing");
 });
 
 // The gate that matters most, end to end: the doorbell answers what ARRIVES, never the archive.
-test("mentions ALREADY in the record when the watcher starts spawn nothing", async () => {
+test("mentions ALREADY in the record when the watcher starts wake nothing", async () => {
   write("julian.1.json", mention("julian", [SELF]));
   write("cc/other.2.json", mention("cc/other", [SELF]));
-  const prompts: string[] = [];
+  const lines: string[] = [];
   w = runWatch(dir, SELF, {
-    spawn: async (p) => { prompts.push(p); },
     rosterOf: async () => ({ reachable: true, seats: new Set<string>() }),
     debounceMs: 10,
     sweepMs: 20,
-    log: () => {},
+    log: (l) => lines.push(l),
   });
   await new Promise((r) => setTimeout(r, 300));
-  assert.deepEqual(prompts, []);
+  assert.deepEqual(lines.filter((l) => l.includes("no holder")), []);
 });
 
-test("a txn this seat wrote itself never spawns, even mentioning itself", async () => {
-  const prompts: string[] = [];
+test("a txn this seat wrote itself never wakes it, even mentioning itself", async () => {
+  const lines: string[] = [];
   w = runWatch(dir, SELF, {
-    spawn: async (p) => { prompts.push(p); },
     rosterOf: async () => ({ reachable: true, seats: new Set<string>() }),
     debounceMs: 10,
     sweepMs: 20,
-    log: () => {},
+    log: (l) => lines.push(l),
   });
   write("cc/self.9.json", mention(SELF, [SELF]));
   await new Promise((r) => setTimeout(r, 300));
-  assert.deepEqual(prompts, []);
+  assert.deepEqual(lines.filter((l) => l.includes("no holder")), []);
 });
 
-test("when the seat is HELD, nothing spawns and the log does not claim delivery", async () => {
-  const prompts: string[] = [];
+// Gate 13's wording, kept verbatim through the descope: `watch` knows the seat is HELD but cannot
+// observe whether the holder ever looks, so it must not say "delivered".
+test("when the seat is HELD, the log defers to the holder and does not claim delivery", async () => {
   const lines: string[] = [];
   w = runWatch(dir, SELF, {
-    spawn: async (p) => { prompts.push(p); },
     rosterOf: async () => ({ reachable: true, seats: new Set([SELF]) }), // a live session holds it
     log: (l) => lines.push(l),
     debounceMs: 10,
@@ -116,24 +117,8 @@ test("when the seat is HELD, nothing spawns and the log does not claim delivery"
   });
   write("julian.5.json", mention("julian", [SELF]));
   await until(() => lines.some((l) => l.includes("awaiting")));
-  assert.deepEqual(prompts, [], "the holder answers; watch must not start a second session");
+  assert.equal(lines.some((l) => l.includes("no holder")), false, "the holder answers; do not also tell a human to");
   assert.equal(lines.some((l) => /deliver/i.test(l)), false);
-});
-
-test("--dry-run decides and logs but never spawns", async () => {
-  const prompts: string[] = [];
-  const lines: string[] = [];
-  w = runWatch(dir, SELF, {
-    spawn: async (p) => { prompts.push(p); },
-    rosterOf: async () => ({ reachable: true, seats: new Set<string>() }),
-    log: (l) => lines.push(l),
-    dryRun: true,
-    debounceMs: 10,
-    sweepMs: 20,
-  });
-  write("julian.5.json", mention("julian", [SELF]));
-  await until(() => lines.some((l) => l.includes("julian.5.json")));
-  assert.deepEqual(prompts, []);
 });
 
 // A burst of five mentions: every one is carried into a briefing, and none is answered twice.
@@ -145,15 +130,13 @@ test("--dry-run decides and logs but never spawns", async () => {
 // involved.
 //
 // What belongs HERE is the wiring property, and it is exact: nothing eaten, nothing doubled.
-test("a burst of five mentions loses none of them, and answers none of them twice", async () => {
+test("a burst of five mentions loses none of them, and reports none of them twice", async () => {
   const prompts: string[] = [];
   w = runWatch(dir, SELF, {
-    spawn: async (p) => { prompts.push(p); },
     rosterOf: async () => ({ reachable: true, seats: new Set<string>() }),
-    allowSpawn: true,
     debounceMs: 60,
     sweepMs: 100,
-    log: () => {},
+    log: (l) => { if (l.includes("no holder")) prompts.push(l); },
   });
   for (let n = 1; n <= 5; n++) write(`julian.${n}.json`, mention("julian", [SELF]));
 
@@ -167,9 +150,9 @@ test("a burst of five mentions loses none of them, and answers none of them twic
   for (let n = 1; n <= 5; n++) {
     const f = `julian.${n}.json`;
     const mentions = prompts.filter((p) => p.includes(f)).length;
-    assert.equal(mentions, 1, `${f} must be briefed exactly once, not ${mentions} times`);
+    assert.equal(mentions, 1, `${f} must be reported exactly once, not ${mentions} times`);
   }
-  assert.ok(prompts.length <= 5, "the queue batched at least somewhat rather than spawning per file");
+  assert.ok(prompts.length <= 5, "the queue batched at least somewhat rather than dispatching per file");
 });
 
 // The one fatal condition (spec Part A). Without it the verb watches a path that does not exist
@@ -190,38 +173,46 @@ test("a directory with base.json but no txns/ is also fatal", () => {
   }
 });
 
-// Spawning is OPT-IN, and the default is a security decision. The confinement this design assumed
-// does not hold: measured 2026-07-27, a session spawned with `--allowedTools "Bash(<cli>:*)"` read
-// a secret file via `cat` and reported it verbatim; the same happened with `Bash(echo:*)` and even
-// with `--disallowedTools "Bash"` added. A mention is remote code execution, so until confinement
-// is demonstrated the dangerous path must be one nobody can take by accident.
-test("by DEFAULT a roster-absent wake logs a pointer and does NOT spawn", async () => {
-  const prompts: string[] = [];
-  const lines: string[] = [];
-  w = runWatch(dir, SELF, {
-    spawn: async (p) => { prompts.push(p); },
-    rosterOf: async () => ({ reachable: true, seats: new Set<string>() }),
-    log: (l) => lines.push(l),
-    debounceMs: 10,
-    sweepMs: 20,
-  });
-  write("julian.5.json", mention("julian", [SELF]));
-  await until(() => lines.some((l) => l.includes("julian.5.json")));
-  assert.deepEqual(prompts, [], "no session may start without --spawn");
-  assert.ok(lines.some((l) => l.includes("spawn not enabled")), "and it must say why");
+// ---- the descope, gated ----------------------------------------------------
+//
+// 2026-07-28, Julian's merge ruling: the spawn path is deleted, not hidden behind a flag. The two
+// tests that stood here ("by DEFAULT a roster-absent wake does NOT spawn" and "--spawn is what
+// crosses the line") are gone with their subject — a gate for an opt-in is meaningless once there
+// is nothing to opt into, and leaving them would have kept a reader believing the path still
+// existed somewhere.
+//
+// What replaces them is the property that now holds unconditionally: this verb starts no process.
+// It is asserted structurally rather than behaviourally, because a behavioural test can only prove
+// that no process started THIS TIME, on THIS branch, with THIS roster. Reading the module for the
+// child-process import proves it for every input at once — and it is the assertion that would go
+// red the moment someone reintroduces a spawn, which is exactly the direction the risk runs.
+// Comments are stripped before scanning, and that is not a detail: the first draft of this gate
+// failed against the descope comment in watch/index.ts, which NAMES `--allowedTools` in order to
+// explain why it is gone. A guard that cannot tell an explanation from a call would force the
+// module to stop describing its own history to stay green — so it reads code only.
+const codeOf = (rel: string): string =>
+  readFileSync(new URL(rel, import.meta.url), "utf8")
+    .split("\n")
+    .filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l))
+    .join("\n");
+
+test("the watch verb cannot start a process — no child-process import survives the descope", () => {
+  const src = codeOf("../src/watch/index.ts");
+  assert.equal(/child_process/.test(src), false, "a spawn is back in the doorbell; the RCE surface this ruling deleted has returned");
+  assert.equal(/allowedTools/.test(src), false, "the tool allowlist was measured not to confine and must not come back as reassurance");
+  assert.equal(/child_process/.test(codeOf("../src/watch/dispatch.ts")), false);
 });
 
-test("--spawn is what crosses the line into starting a session", async () => {
-  const prompts: string[] = [];
-  w = runWatch(dir, SELF, {
-    spawn: async (p) => { prompts.push(p); },
-    rosterOf: async () => ({ reachable: true, seats: new Set<string>() }),
-    allowSpawn: true,
-    debounceMs: 10,
-    sweepMs: 20,
-    log: () => {},
-  });
-  write("julian.6.json", mention("julian", [SELF]));
-  await until(() => prompts.length > 0);
-  assert.equal(prompts.length, 1);
+// buildPointer is KEPT and deliberately uncalled — board row 15 (the summon affordance) makes it
+// the one source of truth for the briefing, shared by the copied terminal command. Pinned here so
+// the descope does not quietly take it too: an uncalled export is exactly what a later tidy-up
+// deletes.
+test("the briefing survives its spawner — buildPointer still names the record, the seat and every file", () => {
+  const pointer = buildPointer("/some/record", SELF, [
+    { file: "julian.5.json", from: "julian" },
+    { file: "julian.6.json", from: "julian" },
+  ]);
+  assert.ok(pointer.includes("/some/record"));
+  assert.ok(pointer.includes(SELF));
+  assert.ok(pointer.includes("julian.5.json") && pointer.includes("julian.6.json"));
 });

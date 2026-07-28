@@ -31,33 +31,39 @@ test("the roster-present log line names the duty and NEVER claims delivery", () 
   assert.equal(/deliver/i.test(r.line), false, "watch cannot observe whether the holder looks");
 });
 
-test("a seat nobody holds is spawned for", () => {
+test("a seat nobody holds routes to unheld", () => {
   const r = routeWake(SELF, held("julian"), wakes);
-  assert.equal(r.kind, "spawn");
+  assert.equal(r.kind, "unheld");
 });
 
-// No butler, therefore no live sessions connected through one — always-spawn matches the state
-// of the world, and the line has to distinguish "nobody holds this seat" from "I could not ask".
-test("an empty roster spawns, and says why", () => {
+// No butler, therefore no live sessions connected through one — "nobody holds this seat" matches
+// the state of the world, and the line has to say what the human is now on the hook for.
+test("an empty roster names the seat and asks for a hand summons", () => {
   const r = routeWake(SELF, held(), wakes);
-  assert.equal(r.kind, "spawn");
-  assert.match(r.line, /spawn/);
-  assert.match(r.line, /roster/);
+  assert.equal(r.kind, "unheld");
+  assert.match(r.line, /no holder for/);
+  assert.ok(r.line.includes(SELF));
+  assert.match(r.line, /summon by hand/);
 });
 
-// Three reasons to spawn, all routing the same way, none collapsed into another. The spec asks
-// --dry-run to tell "nobody holds this seat" from "I could not reach the butler to ask"; running
-// the e2e against a reachable, genuinely empty butler printed "roster empty or unreachable",
-// which is precisely the conflation the spec forbade.
-test("the three spawn reasons stay distinguishable", () => {
-  const cannotAsk = routeWake(SELF, noButler, wakes);
-  const emptyRoster = routeWake(SELF, held(), wakes);
-  const otherSeats = routeWake(SELF, held("julian"), wakes);
-  const lines = [cannotAsk.line, emptyRoster.line, otherSeats.line];
-  assert.equal(new Set(lines).size, 3, lines.join(" | "));
-  assert.match(cannotAsk.line, /could not ask/);
-  assert.match(emptyRoster.line, /nobody is connected/);
-  assert.match(otherSeats.line, /not in roster/);
+// Every wake carries its files, on BOTH branches. This is what a human needs to act on: the line
+// is now the verb's entire output, so a file missing from it is a summons that reaches nobody.
+test("the line names every file that woke it", () => {
+  const r = routeWake(SELF, held(), wakes);
+  for (const w of wakes) assert.ok(r.line.includes(w.file), `${w.file} missing from: ${r.line}`);
+});
+
+// DESCOPE COST, recorded rather than quietly dropped (2026-07-28). The gate that stood here proved
+// the three roster reasons stayed distinguishable in the log — "nobody is connected" vs "could not
+// ask" vs "not in roster" — after row 4's e2e caught them conflated. The ruling's line has no
+// reason slot, so the distinction is no longer observable and the gate cannot be honestly kept.
+// The DATA still carries it (`RosterRead.reachable` is untouched below), so restoring it is a
+// one-line change to `routeWake` if the mute-doorbell debugging problem comes back.
+test("the roster read still distinguishes 'empty' from 'could not ask', even though the line no longer says so", () => {
+  assert.equal(noButler.reachable, false, "no butler configured means we never got to ask");
+  assert.equal(held().reachable, true, "a reachable, genuinely empty roster is a different fact");
+  assert.equal(routeWake(SELF, noButler, wakes).line, routeWake(SELF, held(), wakes).line,
+    "both route identically now — this is the cost, and it is deliberate");
 });
 
 test("fetchRoster returns an empty set when no butler is configured", async () => {
