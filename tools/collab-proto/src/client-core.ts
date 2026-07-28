@@ -1,5 +1,5 @@
 import {
-  spliceAt, text, tx, materialize, positionCount, deserialize,
+  spliceAt, text, marker, tx, apply, addMark, materialize, positionCount, deserialize,
   type Doc, type Transaction, type Allocator, type Op, type Run,
 } from "@zettel/model";
 import { createStore, type Store, type ExternalEntry } from "@zettel/editor-core";
@@ -9,7 +9,60 @@ import {
   buildComment, buildReplyRich, buildResolve, buildReact, buildRetractThread, buildRetractReply, readThreads, parseMentions,
   type Thread, type InlinePara,
 } from "@zettel/marginalia";
-import { parseInline } from "../../md-import/src/markdown.ts";
+import { parseInline, parseMarkdown, type Block as MdBlock } from "../../md-import/src/markdown.ts";
+
+// M1 § G: `Client.append` restricts markdown to paragraphs + two heading levels (h1/h2) +
+// inline bold/italic/link -- the CLI's `zettel append` verb (Task 15) refuses anything wider.
+// Validated BEFORE any op is minted: an unsupported construct (a list, a code fence, an inline
+// code span) must not leave the record half-written -- see `Client.append` below, which calls
+// this first and only then starts allocating ids.
+const APPEND_ALLOWED_MARKS = new Set(["bold", "italic", "link"]);
+
+const validateForAppend = (blocks: readonly MdBlock[]): void => {
+  for (const b of blocks) {
+    if (b.kind !== "paragraph" && b.kind !== "heading") {
+      throw new Error(`zettel append: unsupported markdown construct '${b.kind}' (M1 subset: paragraphs, headings; bold/italic/link inline)`);
+    }
+    if (b.kind === "heading" && (b.level < 1 || b.level > 2)) {
+      throw new Error(`zettel append: unsupported heading level ${b.level} (M1 subset: h1, h2)`);
+    }
+    for (const s of b.inline.spans) {
+      if (!APPEND_ALLOWED_MARKS.has(s.type)) {
+        throw new Error(`zettel append: unsupported inline mark '${s.type}' (M1 subset: bold, italic, link)`);
+      }
+    }
+  }
+};
+
+// Walk validated blocks (paragraph/heading only) and build the append content: one marker per
+// block ("heading" for h1, "heading-2" for h2, "paragraph" otherwise) + its text run, followed
+// by addMark ops for each inline span -- exactly buildReplyRich's shape (comments.ts), but at
+// the document's top level (no island path) and appending at doc END rather than into a thread
+// body slot.
+const buildAppendOps = (doc: Doc, agent: string, alloc: Allocator, blocks: readonly MdBlock[]): Op[] => {
+  const base = positionCount(doc);
+  const content: Run[] = [];
+  const markSpecs: { from: number; to: number; type: string; value: string | undefined }[] = [];
+  let off = base;
+  for (const b of blocks) {
+    if (b.kind !== "paragraph" && b.kind !== "heading") continue; // unreachable: validateForAppend already threw
+    const markerType = b.kind === "heading" ? (b.level === 2 ? "heading-2" : "heading") : "paragraph";
+    content.push(marker(alloc.alloc(1)[0]!, markerType));
+    off += 1;
+    for (const sp of b.inline.spans) markSpecs.push({ from: off + sp.from, to: off + sp.to, type: sp.type, value: sp.value });
+    if (b.inline.text.length > 0) {
+      content.push(text(alloc.alloc(b.inline.text.length)[0]!, b.inline.text));
+      off += b.inline.text.length;
+    }
+  }
+  const splice = spliceAt(doc, base, 0, content);
+  // Marks anchor against the POST-splice doc (anchorAt can only resolve offsets that already
+  // exist) -- same two-step buildReplyRich uses (build the splice, apply it locally to derive
+  // the anchoring doc, then addMark against that), just without a slot path.
+  const postDoc = apply(doc, tx({ origin: "append", agent }, splice));
+  const markOps: Op[] = markSpecs.map((m) => addMark(postDoc, m.from, m.to, m.type, alloc.alloc(1)[0]!, m.value));
+  return [splice, ...markOps];
+};
 
 // Markdown parsing is a TOOLS concern (the marginalia package is DOM-free AND tools-free —
 // buildReplyRich takes pre-parsed InlinePara[]). This is the one place client-core turns a
@@ -192,6 +245,21 @@ export class Client {
   insertText(offset: number, s: string, time?: number): TxnFile {
     return this.commit((doc, alloc) => ({
       txn: tx({ origin: "insert", agent: this.agent }, spliceAt(doc, offset, 0, [text(alloc.alloc(s.length)[0]!, s)])),
+      extra: null,
+    }), time).file;
+  }
+
+  // M1 § G: the append-only prose write path -- the CLI's `zettel append` verb (Task 15) is a
+  // thin wrapper over this. Parses `markdown` through md-import's block parser, refuses anything
+  // outside the M1 subset (paragraphs, h1/h2 headings; bold/italic/link inline) BEFORE any op is
+  // minted, then appends every block at doc END in ONE transaction -- ids come from the same
+  // seat/allocator/commit seam every other verb here uses, never a hand-forged txn.
+  append(markdown: string, time?: number): TxnFile {
+    const blocks = parseMarkdown(markdown);
+    if (blocks.length === 0) throw new Error("zettel append: empty markdown");
+    validateForAppend(blocks);
+    return this.commit((doc, alloc) => ({
+      txn: tx({ origin: "append", agent: this.agent }, ...buildAppendOps(doc, this.agent, alloc, blocks)),
       extra: null,
     }), time).file;
   }
