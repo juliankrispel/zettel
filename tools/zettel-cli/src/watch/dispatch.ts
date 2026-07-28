@@ -82,12 +82,32 @@ export type Route =
 //
 // The unheld branch's wording is a gate for the mirror-image reason: it must say what a human has
 // to DO. "summon by hand" is the whole instruction, and the file list is what they need to do it.
+//
+// THE PARENTHETICAL IS LOAD-BEARING. Three states route here and they are not the same fact: the
+// butler said nobody is connected, or the butler could not be asked at all, or other seats are
+// connected but not this one. Row 4's end-to-end run caught exactly this conflation — the code
+// printed "roster empty or unreachable" against a butler that was demonstrably reachable and
+// genuinely empty — and the first draft of the descope dropped the distinction again by leaving no
+// slot for it. It costs nothing to carry and it is the only thing an operator has to work with at
+// 2am when the doorbell seems mute: "nobody is there" and "I could not find out" want opposite
+// next moves. It lives in the LINE, not just in `RosterRead`, because the line is where someone
+// debugging this will actually look.
+const whyUnheld = (roster: RosterRead): string =>
+  !roster.reachable
+    ? "roster unreachable — could not ask"
+    : roster.seats.size === 0
+      ? "roster reachable and empty"
+      : "other seats connected, not this one";
+
 export const routeWake = (self: string, roster: RosterRead, wakes: readonly Wake[]): Route => {
   const files = wakes.map((w) => w.file).join(", ");
   if (roster.seats.has(self)) {
     return { kind: "await", seat: self, line: `awaiting ${self} (holder owns the poll)` };
   }
-  return { kind: "unheld", line: `no holder for ${self} — summon by hand [${files}]` };
+  return {
+    kind: "unheld",
+    line: `no holder for ${self} — summon by hand (${whyUnheld(roster)}) [${files}]`,
+  };
 };
 
 // KEPT THROUGH THE 2026-07-28 DESCOPE, deliberately, and currently called by nothing in this verb.

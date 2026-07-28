@@ -53,17 +53,33 @@ test("the line names every file that woke it", () => {
   for (const w of wakes) assert.ok(r.line.includes(w.file), `${w.file} missing from: ${r.line}`);
 });
 
-// DESCOPE COST, recorded rather than quietly dropped (2026-07-28). The gate that stood here proved
-// the three roster reasons stayed distinguishable in the log — "nobody is connected" vs "could not
-// ask" vs "not in roster" — after row 4's e2e caught them conflated. The ruling's line has no
-// reason slot, so the distinction is no longer observable and the gate cannot be honestly kept.
-// The DATA still carries it (`RosterRead.reachable` is untouched below), so restoring it is a
-// one-line change to `routeWake` if the mute-doorbell debugging problem comes back.
-test("the roster read still distinguishes 'empty' from 'could not ask', even though the line no longer says so", () => {
-  assert.equal(noButler.reachable, false, "no butler configured means we never got to ask");
-  assert.equal(held().reachable, true, "a reachable, genuinely empty roster is a different fact");
-  assert.equal(routeWake(SELF, noButler, wakes).line, routeWake(SELF, held(), wakes).line,
-    "both route identically now — this is the cost, and it is deliberate");
+// Three reasons to be unheld, all routing the same way, none collapsed into another. Row 4's e2e
+// caught this conflated once — the code printed "roster empty or unreachable" against a butler that
+// was reachable and genuinely empty — and the first draft of the 2026-07-28 descope dropped the
+// distinction a second time by leaving the line no slot for it. Restored on Julian's call.
+//
+// Asserted on the LINE, not on `RosterRead`, and that is the whole point of the gate: the type
+// carrying `reachable` proves nothing about what an operator can see. A version that pins only the
+// data passes happily while the log says the same thing in all three states — which is exactly the
+// state this test was reintroduced to make impossible.
+test("the three unheld reasons stay distinguishable IN THE LINE", () => {
+  const cannotAsk = routeWake(SELF, noButler, wakes);
+  const emptyRoster = routeWake(SELF, held(), wakes);
+  const otherSeats = routeWake(SELF, held("julian"), wakes);
+  const lines = [cannotAsk.line, emptyRoster.line, otherSeats.line];
+
+  assert.equal(new Set(lines).size, 3, `all three must read differently: ${lines.join(" | ")}`);
+  assert.match(cannotAsk.line, /could not ask/);
+  assert.match(emptyRoster.line, /roster reachable and empty/);
+  assert.match(otherSeats.line, /other seats connected, not this one/);
+
+  // Every one of them is still a summons a human can act on — the reason is added to the
+  // instruction, never substituted for it.
+  for (const l of lines) {
+    assert.match(l, /no holder for/);
+    assert.match(l, /summon by hand/);
+    for (const w of wakes) assert.ok(l.includes(w.file), `${w.file} must survive the parenthetical: ${l}`);
+  }
 });
 
 test("fetchRoster returns an empty set when no butler is configured", async () => {
