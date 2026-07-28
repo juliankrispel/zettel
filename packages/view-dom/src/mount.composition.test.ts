@@ -1,0 +1,61 @@
+// @vitest-environment jsdom
+import { test, expect, beforeEach, afterEach } from "vitest";
+import { doc, marker, text, pid, materialize, spliceAt, tx } from "@zettel/model";
+import { mount, type MountHandle } from "./mount.js";
+
+const twoParas = () =>
+  doc(
+    marker(pid("a", 0), "paragraph"), text(pid("a", 1), "one"),
+    marker(pid("a", 4), "paragraph"), text(pid("a", 5), "two"),
+  );
+
+let root: HTMLElement;
+let handle: MountHandle | undefined;
+beforeEach(() => { root = document.createElement("div"); document.body.appendChild(root); });
+afterEach(() => { handle?.destroy(); handle = undefined; root.remove(); });
+
+// Sanity: composing() is false by default.
+test("mount exposes composition state, initially not composing", () => {
+  handle = mount(root, twoParas(), { agent: "v" });
+  // MountHandle.compositionState is test-only surface added in Task 2.
+  expect(handle.compositionState?.composing()).toBe(false);
+});
+
+// G-A3 wiring half: an applyExternal fired between compositionstart and
+// compositionend is BUFFERED (does not immediately mutate the doc), then
+// applied on compositionend.
+test("applyExternal mid-composition buffers, then applies at compositionend", () => {
+  handle = mount(root, twoParas(), { agent: "v" });
+  const before = materialize(handle.getDoc());
+  root.dispatchEvent(new Event("compositionstart"));
+  // Build a remote insert at the end of block-2 ("two" -> "twoX"), agent "r".
+  const remote = tx(
+    { origin: "remote", agent: "r" },
+    spliceAt(handle.getDoc(), 8, 0, [text(pid("r", 0), "X")]),
+  );
+  handle.applyExternal(remote);
+  expect(materialize(handle.getDoc())).toBe(before);         // buffered, not applied
+  expect(handle.compositionState?.composing()).toBe(true);
+  expect(handle.compositionState?.drained()).toBe(0);
+
+  root.dispatchEvent(new Event("compositionend"));
+  expect(materialize(handle.getDoc())).not.toBe(before);     // drained
+  expect(handle.compositionState?.drained()).toBe(1);
+  expect(handle.compositionState?.composing()).toBe(false);
+  // block-2 now reads "twoX"
+  const paras = Array.from(root.querySelectorAll("p")).map((p) => p.textContent);
+  expect(paras).toEqual(["one", "twoX"]);
+});
+
+// A applyExternal call OUTSIDE any composition window applies immediately
+// (regression: the gate must not swallow non-composed remote txns).
+test("applyExternal outside composition applies immediately", () => {
+  handle = mount(root, twoParas(), { agent: "v" });
+  const remote = tx(
+    { origin: "remote", agent: "r" },
+    spliceAt(handle.getDoc(), 8, 0, [text(pid("r", 0), "X")]),
+  );
+  handle.applyExternal(remote);
+  const paras = Array.from(root.querySelectorAll("p")).map((p) => p.textContent);
+  expect(paras).toEqual(["one", "twoX"]);
+});

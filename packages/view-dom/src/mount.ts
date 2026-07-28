@@ -7,6 +7,7 @@ import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
 import type { OffsetMap } from "./render.js";
 import { getIslandView } from "./islands/island-registry.js";
+import { createCompositionGate, type CompositionGate } from "./composition.js";
 // The DOM-free transaction loop (ADR 017, "Teeth for the deferral"): mount.ts calls INTO
 // txn-loop.ts, never the reverse -- see txn-loop.purity.test.ts's grep gate. `CommitOrigin`
 // is re-exported here (index.ts's existing surface) so nothing outside this package needs
@@ -157,6 +158,11 @@ export interface MountHandle {
   // actually calls these in production) to exist yet.
   debugSnapshotCaretAsAnchor(): { lo: Anchor; hi: Anchor } | null;
   debugRestoreCaretFromAnchor(snap: { lo: Anchor; hi: Anchor }, doc: Doc): { lo: number; hi: number };
+  // TEST/DEBUG ONLY (Task 2) -- not part of the editing API surface. Exposes the
+  // composition gate's own state (composition.ts) so mount.composition.test.ts can
+  // assert the buffered/drained counts directly, separately from the doc content --
+  // same discipline as debugCell/escapes/bailed/fallbacks above.
+  compositionState?: { composing(): boolean; drained(): number };
 }
 
 // The per-host binding's doc-view + commit seam. `createBinding` (below) owns
@@ -298,6 +304,16 @@ export const mount = (
   // of the edit itself, just how the span was obtained.
   let fallbacks = 0;
   let multiRange = 0;
+
+  // The composition gate (composition.ts, Task 1): a DOM-free state machine deciding
+  // whether an `applyExternal` txn applies immediately or buffers until IME composition
+  // ends. Forward-declared here (assigned once, below, right after its applier --
+  // applyExternalNow, which needs rootBinding/refreshCellLayer -- exists) so the
+  // compositionstart/compositionend listeners wired into createBinding (shared by every
+  // hostEl, root and cell alike) can close over it before it's constructed; every actual
+  // read happens later, at event-dispatch time, by which point mount() has finished
+  // setting it up.
+  let gate: CompositionGate;
 
   // View-side undo/redo selection stacks (pin 2), owned by mount because a
   // session has ONE undo history spanning every editing host. They MIRROR
@@ -2175,6 +2191,16 @@ export const mount = (
     // capture:true isn't needed -- hostEl IS the target for a Cmd+Z pressed
     // while focus is inside it (keydown bubbles), same as beforeinput above.
     hostEl.addEventListener("keydown", onKeyDown);
+    // IME composition, root AND cell hosts alike: the gate is ONE mount-wide instance
+    // (constructed below, after this factory function -- see `gate`'s own forward-decl
+    // comment), so composing in any host toggles the SAME buffer/apply-now decision every
+    // `applyExternal` call consults, root or nested. Named (not inline) so destroy's
+    // removeEventListener below unregisters the SAME reference, same discipline as
+    // onInput/onKeyDown.
+    const onCompositionStart = (): void => gate.start();
+    const onCompositionEnd = (): void => gate.end();
+    hostEl.addEventListener("compositionstart", onCompositionStart);
+    hostEl.addEventListener("compositionend", onCompositionEnd);
     // selectionchange is a document-level event (Selection is global, not
     // scoped to hostEl) -- fires for every caret/selection move anywhere,
     // including outside hostEl entirely; onSelectionChange's own
@@ -2206,6 +2232,8 @@ export const mount = (
       destroy: (): void => {
         hostEl.removeEventListener("beforeinput", onInput as EventListener);
         hostEl.removeEventListener("keydown", onKeyDown);
+        hostEl.removeEventListener("compositionstart", onCompositionStart);
+        hostEl.removeEventListener("compositionend", onCompositionEnd);
         document.removeEventListener("selectionchange", onSelectionChange);
       },
     };
@@ -2356,16 +2384,51 @@ export const mount = (
   // explicitly below instead). subscribe() fires (the UI must repaint) but onCommit
   // deliberately does NOT -- echoing a remote txn back onto that channel would loop it back
   // onto the wire.
-  const applyExternal = (txn: Transaction | readonly Transaction[]): void => {
-    const applied = loop.applyExternal(txn, {
-      snapshotCaret: () => rootBinding.debugSnapshotCaretAsAnchor(),
-      afterApply: () => {
-        rootBinding.update();
-        refreshCellLayer();
-      },
-      restoreCaret: (snap, postDoc) => rootBinding.debugRestoreCaretFromAnchor(snap, postDoc),
+  //
+  // Renamed applyExternalNow (Task 2): the pre-Task-2 `applyExternal` body, unchanged,
+  // with ONE addition -- the `loop.runExclusive` wrap the MountHandle-level entry used to
+  // apply at ITS OWN call site (`applyExternal: (txn) => loop.runExclusive(() =>
+  // applyExternal(txn))`) is folded in HERE instead, because this function is now also the
+  // composition gate's `applyNow` (composition.ts, Task 1) -- reached from `gate.end()`
+  // fired by the compositionend listener, a call path that never goes through the public
+  // `applyExternal` wrapper below at all. Folding the guard in here means every actual
+  // doc-mutating apply, on any path (immediate or gate-drained), goes through the exact
+  // same re-entrancy guard exactly once.
+  const applyExternalNow = (txn: Transaction | readonly Transaction[]): void => {
+    loop.runExclusive(() => {
+      const applied = loop.applyExternal(txn, {
+        snapshotCaret: () => rootBinding.debugSnapshotCaretAsAnchor(),
+        afterApply: () => {
+          rootBinding.update();
+          refreshCellLayer();
+        },
+        restoreCaret: (snap, postDoc) => rootBinding.debugRestoreCaretFromAnchor(snap, postDoc),
+      });
+      if (applied) notify();
     });
-    if (applied) notify();
+  };
+  // composition.ts (Task 1) owns the "buffer or apply now?" decision; mount owns the
+  // applier (applyExternalNow above). Assigns the forward-declared `gate` (see its
+  // own comment near escapes/bailed/fallbacks, above) now that applyExternalNow --
+  // which needs rootBinding + refreshCellLayer -- actually exists.
+  gate = createCompositionGate((txns) => applyExternalNow(txns));
+
+  // Public applyExternal (MountHandle's contract, unchanged from the caller's view):
+  // normalizes `txn` to a list, then either applies it as ONE batch right now (outside a
+  // composition window -- preserves the single-reconcile-pass contract
+  // mount.applyExternal.test.ts's bulk test pins: routing a multi-txn array through
+  // `gate.enqueue` one-by-one would apply/reconcile/notify once PER txn instead of once
+  // for the whole batch) or, if a composition window is open, enqueues each txn
+  // individually into the gate's FIFO buffer -- which itself drains as ONE batch through
+  // this same applyExternalNow at compositionend, so the single-reconcile contract holds
+  // on that path too.
+  const applyExternalPublic = (txn: Transaction | readonly Transaction[]): void => {
+    const list = Array.isArray(txn) ? (txn as readonly Transaction[]) : [txn as Transaction];
+    if (gate.composing()) {
+      for (const t of list) gate.enqueue(t);
+    } else {
+      applyExternalNow(list);
+    }
   };
 
   // Initial cell bindings for the table(s) the root binding just rendered.
@@ -2408,7 +2471,7 @@ export const mount = (
     insertText: (text) => loop.runExclusive(() => rootBinding.insertText(text)),
     dispatch: (op) => loop.runExclusive(() => rootBinding.dispatch(op)),
     onCommit: (listener) => loop.onCommit(listener),
-    applyExternal: (txn) => loop.runExclusive(() => applyExternal(txn)),
+    applyExternal: (txn) => applyExternalPublic(txn),
     activeMarks: () => rootBinding.activeMarks(),
     // Root-delegated: resolves against the ROOT binding's doc-view + offset map. A selection
     // inside a table cell is foreign to the root binding, so this returns null for it (the
@@ -2421,6 +2484,11 @@ export const mount = (
     debugCell: (key) => {
       const entry = cellBindings.get(key);
       return entry ? { touched: entry.binding.touched, removed: entry.binding.removed, host: entry.binding.host } : undefined;
+    },
+    // TEST/DEBUG ONLY (Task 2) -- see the MountHandle interface doc comment above.
+    compositionState: {
+      composing: () => gate.composing(),
+      drained: () => gate.drainedCount(),
     },
     destroy: () => {
       observer.disconnect();
