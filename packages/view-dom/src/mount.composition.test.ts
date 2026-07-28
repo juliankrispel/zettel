@@ -14,6 +14,7 @@ const makeDoc = doc;
 const mk = marker;
 const tx2 = text;
 const p = pid;
+const mat = materialize;
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
@@ -144,6 +145,56 @@ test("G-A2: an ordinary keystroke after compositionend lands in the RIGHT block"
 
     const paras = Array.from(root2.querySelectorAll("p")).map((p) => p.textContent);
     expect(paras).toEqual(["oneあ!", "two"]);
+  } finally {
+    h.destroy();
+    root2.remove();
+  }
+});
+
+test("G-A3: an applyExternal mid-composition preserves BOTH the composed run and the remote txn", () => {
+  const d = makeDoc(
+    mk(p("a", 0), "paragraph"), tx2(p("a", 1), "one"),
+    mk(p("a", 4), "paragraph"), tx2(p("a", 5), "two"),
+  );
+  const root2 = document.createElement("div");
+  document.body.appendChild(root2);
+  const h = mount(root2, d, { agent: "v" });
+  try {
+    // Compose in block-1
+    const p0 = root2.querySelectorAll("p")[0]!;
+    const putCaret = (node: Node, at: number) => {
+      const r = document.createRange();
+      r.setStart(node, at);
+      r.collapse(true);
+      const s = window.getSelection()!;
+      s.removeAllRanges();
+      s.addRange(r);
+    };
+    putCaret(p0.firstChild!, 3);
+    root2.dispatchEvent(new Event("compositionstart"));
+    p0.firstChild!.textContent = "oneあ";
+    putCaret(p0.firstChild!, 4);
+
+    // Remote arrives mid-composition: append "X" to block-2 ("two" -> "twoX")
+    const remote = tx(
+      { origin: "remote", agent: "r" },
+      spliceAt(h.getDoc(), 8, 0, [text(pid("r", 0), "X")]),
+    );
+    h.applyExternal(remote);
+    // Buffered, so block-2 is still "two"
+    expect(Array.from(root2.querySelectorAll("p")).map((p) => p.textContent))
+      .toEqual(["oneあ", "two"]); // block-1's DOM already shows the composed text (browser wrote it), block-2 unchanged
+
+    root2.dispatchEvent(new CompositionEvent("compositionend", { data: "あ" }));
+
+    expect(mat(h.getDoc())).toBe(" oneあ twoX");
+    expect(Array.from(root2.querySelectorAll("p")).map((p) => p.textContent))
+      .toEqual(["oneあ", "twoX"]);
+    expect(h.compositionState?.drained()).toBe(1);
+    // One undo restores the composition; another undo does NOT retract the remote
+    // (external txns don't enter local History).
+    h.undo();
+    expect(mat(h.getDoc())).toBe(" one twoX");
   } finally {
     h.destroy();
     root2.remove();
