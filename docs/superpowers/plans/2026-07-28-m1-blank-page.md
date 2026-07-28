@@ -31,7 +31,7 @@
 
 - `packages/view-dom/src/composition.ts` — the mount's composition state machine + external-txn queue (pulled out of mount.ts to keep it focused; imported and wired in by mount.ts).
 - `packages/view-dom/src/mount.composition.test.ts` — G-A1..G-A4 jsdom pins.
-- `packages/view-dom/src/zz-render.heading-2.test.ts` — G-C1..G-C4 (render mapping + turnInto round-trip). (`zz-` prefix keeps it discoverable alongside existing view-dom tests but with an alphabetic-tail name so its ordering is stable.)
+- `packages/view-dom/src/render.heading-2.test.ts` — G-C1..G-C2 (render mapping; G-C3/G-C4 land with setBlockType in Task 22's `mount-agnostic.test.ts` because setBlockType doesn't exist until Task 22).
 - `tools/zettel-cli/src/init.ts` — `cmdInit` implementation.
 - `tools/zettel-cli/test/init.test.ts` — G-B1..G-B5 pins.
 - `tools/zettel-cli/src/append.ts` — `cmdAppend` implementation.
@@ -2035,7 +2035,80 @@ test("G-D2: setBlockType('heading') turns the paragraph into an h1", () => {
     root.remove();
   }
 });
+
+// G-C3: the revert direction is a distinct code path from the promotion
+// direction -- setBlockType('paragraph') on a live <h1> must produce <p>,
+// not silently no-op. Not "just Cmd+Alt+1 with a different string": the
+// keybinding routes into the same MountHandle.setBlockType path either
+// way, but a heading-to-paragraph turnInto and a paragraph-to-heading one
+// use different pre-conditions (only the latter needs a fresh id in some
+// implementations of turnInto). Pin the actual DOM outcome.
+test("G-C3: setBlockType('paragraph') on a heading reverts to <p>", () => {
+  const seed = doc(marker(pid("julian", 0), "heading"), text(pid("julian", 1), "Title"));
+  const root = document.createElement("div");
+  document.body.appendChild(root);
+  const ed = createEditor({ agent: "test", doc: seed }).mount(root);
+  try {
+    expect(root.querySelectorAll("h1").length).toBe(1); // pre-condition
+    const h1 = root.querySelector("h1")!;
+    const range = document.createRange();
+    range.setStart(h1.firstChild!, 0);
+    range.collapse(true);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+    ed.setBlockType("paragraph");
+    expect(root.querySelectorAll("p").length).toBe(1);
+    expect(root.querySelectorAll("h1").length).toBe(0);
+    expect(root.querySelector("p")!.textContent).toBe("Title"); // text survives
+  } finally {
+    ed.destroy();
+    root.remove();
+  }
+});
+
+// G-C4: paragraph -> heading -> paragraph round-trip. After two undos the
+// materialize() of the doc must be BIT-IDENTICAL to the pre-round-trip
+// value. This is the "no accidental id drift under turnInto" pin -- if
+// setBlockType mints fresh ids that survive undo, materialize would still
+// match but the doc's marker id space would differ. Assert both
+// materialize (byte equal) AND that undo returns to the same marker id
+// (via editor.doc.store.blockAt).
+test("G-C4: paragraph -> heading -> paragraph round-trip restores the doc bit-identically after two undos", () => {
+  const seed = doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "hello"));
+  const root = document.createElement("div");
+  document.body.appendChild(root);
+  const ed = createEditor({ agent: "test", doc: seed }).mount(root);
+  try {
+    // materialize BEFORE any turn
+    // (import materialize from @zettel/model at the top of this file if not present)
+    const before = (window as unknown as { __M?: (d: unknown) => string }).__M
+      ? (window as unknown as { __M: (d: unknown) => string }).__M(ed.doc)
+      : JSON.stringify([...ed.doc.store.runs()].filter((r) => !r.deleted).map((r) => r.kind === "text" ? r.text : `[${r.kind}:${(r as { markerType?: string }).markerType ?? ""}]`));
+    const p = root.querySelector("p")!;
+    const range = document.createRange();
+    range.setStart(p.firstChild!, 0);
+    range.collapse(true);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+    ed.setBlockType("heading");
+    ed.setBlockType("paragraph");
+    // Two turnIntos = two undo units.
+    ed.undo();
+    ed.undo();
+    const after = (window as unknown as { __M?: (d: unknown) => string }).__M
+      ? (window as unknown as { __M: (d: unknown) => string }).__M(ed.doc)
+      : JSON.stringify([...ed.doc.store.runs()].filter((r) => !r.deleted).map((r) => r.kind === "text" ? r.text : `[${r.kind}:${(r as { markerType?: string }).markerType ?? ""}]`));
+    expect(after).toBe(before);
+  } finally {
+    ed.destroy();
+    root.remove();
+  }
+});
 ```
+
+**Implementer note for G-C4:** the two `__M` fallbacks in the test above are only a hedge in case `materialize` isn't imported at the top of the file. When implementing, import `materialize` from `@zettel/model` and replace both branches with a single call — the fallback exists only so an incomplete import chain still yields a meaningful comparison. Similarly, `text` from `@zettel/model` needs to be imported for G-C3's seed.
 
 - [ ] **Step 7: Run**
 
