@@ -1,7 +1,7 @@
 import { resolveAnchor } from "./anchor.js";
 import { type Doc } from "./doc.js";
 import { pidCompare, type AgentId, type PositionId } from "./ids.js";
-import { type MarkOp } from "./marks.js";
+import { retiredSet, isLiveClaim, type MarkOp } from "./marks.js";
 
 // The address IS the byline: a PositionId's agent is its author, a field read
 // that cannot drift (renaming is forbidden). Works on a tombstoned id — the id
@@ -35,9 +35,15 @@ export const authorship = (doc: Doc, from: number, to: number): readonly { from:
 // wrote). The IDENTICAL LWW fold as attributesAt (half-open [s,e), winner by
 // pidCompare(op.id) — agent then counter), returning the surviving op's author
 // iff it's an active `add` (ADR 012: under a lost tie the pidCompare-max wins).
+// "Identical" includes ADR 019's retirement clause: a retired claim has no
+// author to credit, and a retirement is not itself a claim. This is the FIFTH
+// reader — ADR 019's compatibility section names four, and missing this one
+// would have kept crediting an author for a claim that is no longer live.
 export const markAuthorOf = (doc: Doc, offset: number, markType: string): AgentId | undefined => {
+  const retired = retiredSet(doc.markOps);
   let winner: MarkOp | undefined;
   for (const op of doc.markOps) {
+    if (!isLiveClaim(op, retired)) continue;
     if (op.type !== markType) continue;
     const s = resolveAnchor(doc, op.start);
     const e = resolveAnchor(doc, op.end);

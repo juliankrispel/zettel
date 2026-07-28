@@ -1,11 +1,30 @@
 # ADR 019 — Retirement by name: `remove` targets an op id, not a key
 
-**Status:** Accepted — decided by Julian in a design session (2026-07-26) over
+**Status:** **Implemented 2026-07-28** (board row 10, branch `claude/adr-019-retirement-by-name`).
+Decided by Julian in a design session (2026-07-26) over
 [`docs/mark-lww-atemporality-finding.md`](../mark-lww-atemporality-finding.md) (option B,
-sharpened). Implementation pending (an operator slice; gates below). Drafted by the advisor
-from the session; append-only beside [ADR 012 §(c)](012-undo-barriers-and-delivery-order.md),
-which this ADR does **not** amend — it adds a second mechanism. Corrects the practical gap
-measured in [ADR 018's correction section](018-homepage-mark-supersession.md).
+sharpened). Drafted by the advisor from the session; append-only beside
+[ADR 012 §(c)](012-undo-barriers-and-delivery-order.md), which this ADR does **not** amend — it
+adds a second mechanism. Corrects the practical gap measured in
+[ADR 018's correction section](018-homepage-mark-supersession.md).
+
+> **Implementation note — this ADR undercounted its own blast radius.** The compatibility
+> section below names four readers that must update together. There are **six**. The two it
+> missed were found by a deliberate "did any reader get missed?" sweep at the end of the slice,
+> not by a failing test — nothing was red until pins were written for them:
+> `attribution.ts`'s `markAuthorOf` (a fifth resolution fold, which describes itself as "the
+> IDENTICAL LWW fold as attributesAt" and was identical, including in not knowing about
+> retirement — it kept crediting the author of a retired claim), and the writer-side
+> `anchorAddOp` twins in `comments.ts` / `gloss-command.ts`, which choose the op a retract will
+> NAME. A **seventh** turned up too, of a kind no grep for production code would find: the
+> `lwwWinners` helper inside `gloss-migration-lww.test.ts`, a hand-written model of
+> `marksInRange`. Fixing the migration did not turn that gate green, because the test's own
+> copy of the reader had gone stale in exactly the way this ADR predicts for a reader ignorant
+> of the id-form. **A test that models a reader is a reader.**
+>
+> Gate results: packages 878 passed | 6 skipped · homepage 45/45 with the
+> `gloss-migration-lww` todo GREEN (todo count 1 → 0) · web 114 · collab-proto 73 · butler 25 ·
+> zettel-cli 78 · md-import 16 · `tsc -b` byte-identical to its pre-change baseline.
 
 ## Context (one paragraph)
 

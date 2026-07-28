@@ -107,6 +107,29 @@ forces it" — or be honestly reclassified as a choice.
   contest). Note the constraint that makes this hard: the current winner is a commutative, idempotent
   max over every op that ever touched the atom, which is *why* all delivery orders agree — any
   temporal key must keep that property. Verdict likely **choice**, and one with a live cost.
+
+  **CLOSED 2026-07-28 — the question was malformed, and its real shape is the answer.**
+  [ADR 019](decisions/019-retirement-by-name.md) (implemented, board row 10). LWW by pid is the
+  tiebreak **for the genuinely concurrent**, and for that it is fine: two agents who never saw each
+  other's claim have no "last", so any deterministic winner is as defensible as any other.
+  **Supersession is not a tie and never was.** *I saw your claim and I am replacing it* is a
+  causal statement, and encoding it as a race meant the outcome turned on alphabetical order.
+  The mistake was **using one mechanism for two meanings** — and the record already contained the
+  correct precedent all along: **positions die by name** (`livenessId`, the text tombstone). ADR 019
+  is that same clause extended to claims, and it needed no clock: the retired set is a grow-only set
+  of op ids, so the commutative-idempotent property the entry worried about is preserved for free
+  rather than defended. Of the three counterfactuals the entry asked for, **unconditional retirement
+  won, sharpened into retirement-by-NAME** (naming the id rather than matching anchors, so a later
+  add with a new name is untouched by an earlier remove). Multi-value register: not needed —
+  MVR answers the tie, and the tie was never the problem. Temporal LWW: **declined for now, not
+  refuted**; it remains available *on top of* this if causal recency is ever genuinely wanted, and
+  loses nothing by going second.
+
+  **Verdict: choice — but the interesting finding is that the question hid a category error.**
+  The residue for the docket is a new question worth its own entry: every other `pidCompare`
+  register (liveness, `setResolved`, reactions, table axes) inherits the *pattern* but not the fix.
+  Each currently holds because something other than the LWW order does the work. They should be
+  retired-by-name one at a time, when their atemporality actually bites — not pre-emptively.
 - **003 · Why tombstones forever, rather than garbage collection?** Stakes: the memory trade
   (homepage § 10) and every anchor guarantee. Suspected: bedrock *given* the anchor promise;
   the real question is whether archival epochs are a boundary of the promise or a breach of it.

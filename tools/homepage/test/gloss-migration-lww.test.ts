@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import {
   arrayStore, marker, text, serialize, deserialize, serializePositionId, resolveAnchor, anchorAt,
+  retiredSet, isLiveClaim,
   type Doc, type Run, type MarkOp, type PositionId,
 } from "@zettel/model";
 import { registerGlossIsland } from "@zettel/island-gloss";
@@ -95,13 +96,23 @@ const loadFromDir = (dir: string): Doc => {
 
 const GLOSS_TYPES = new Set<string>(["gloss", "xrefgloss"]);
 
-// Mirrors record.ts's marksInRange dedup EXACTLY: for each (type, resolved start, resolved
-// end) key, the winner is whichever op appears LAST while iterating doc.markOps in its
-// current (post-round-trip) array order — a `remove` counts as a winner too (it just means
+// Mirrors record.ts's marksInRange dedup: for each (type, resolved start, resolved end) key,
+// the winner is whichever op appears LAST while iterating doc.markOps in its current
+// (post-round-trip) array order — a key-form `remove` counts as a winner too (it just means
 // "nothing renders there"), matching marksInRange's own map before it filters removes out.
+//
+// The retirement clause is IMPORTED, not re-modelled (ADR 019). This helper is a hand-written
+// copy of a production rule, and when marksInRange gained retirement it went stale in exactly
+// the way ADR 019 predicts for any reader that does not know the id-form: it kept resolving the
+// retired original and this file's own gate stayed red after the migration was fixed. Modelling
+// the ORDERING rule locally is the point of this file; modelling the LIVENESS rule locally was
+// just a second reader waiting to disagree, so that half now calls the same function record.ts
+// calls.
 const lwwWinners = (doc: Doc): Map<string, MarkOp> => {
+  const retired = retiredSet(doc.markOps);
   const winners = new Map<string, MarkOp>();
   for (const op of doc.markOps) {
+    if (!isLiveClaim(op, retired)) continue;
     if (!GLOSS_TYPES.has(op.type)) continue;
     const s = resolveAnchor(doc, op.start), e = resolveAnchor(doc, op.end);
     if (e <= s) continue;
@@ -112,7 +123,6 @@ const lwwWinners = (doc: Doc): Map<string, MarkOp> => {
 
 test(
   "LWW invariant: after serialize/deserialize round-trip, every migrated gloss mark still resolves to its island handle",
-  { todo: "known defect: serialize() pidCompare canonicalization reverts the migration — see docs/mark-lww-atemporality-finding.md" },
   () => {
     const dir = seedDir();
     migrateGlossToIsland(dir);

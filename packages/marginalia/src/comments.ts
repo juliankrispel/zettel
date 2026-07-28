@@ -1,6 +1,6 @@
 import {
   marker, text, inlineObject, spliceAt, tx, arrayStore, positionCount, serializePositionId, parsePositionId,
-  anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark, attributesAt,
+  anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark, attributesAt, retiredSet, isLiveClaim, retireMark,
   type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp, type MarkChange,
 } from "@zettel/model";
 import { commentThreadIsland, setResolved, react, summarizeReactions } from "@zettel/island-comment";
@@ -169,19 +169,27 @@ export const buildRetractReply = (
 // The winning `comment` add op for `handle` (the anchor), or undefined. Same lookup readThreads
 // uses (by op.value === handle among action:"add" comment ops).
 const anchorAddOp = (doc: Doc, handle: string): MarkOp | undefined => {
-  for (const op of doc.markOps) if (op.type === COMMENT_MARK && op.action === "add" && String(op.value) === handle) return op;
+  // ADR 019: skip claims that are already retired, or a second retract would name an op that is
+  // dead anyway and leave the LIVE anchor (a re-anchored one) standing.
+  const retired = retiredSet(doc.markOps);
+  for (const op of doc.markOps) {
+    if (op.type === COMMENT_MARK && op.action === "add" && String(op.value) === handle && isLiveClaim(op, retired)) return op;
+  }
   return undefined;
 };
 
 // Retract a thread: ONE transaction = tombstone the island's single position (LWW liveness
-// register, sets IslandRun.deleted/livenessId) + remove the anchor `comment` mark. The remove
-// reuses the add op's EXACT anchors (buildComment used before/after, non-expanding — removeMark's
+// register, sets IslandRun.deleted/livenessId) + RETIRE the anchor `comment` mark by name
+// (ADR 019). `retireMark` reuses the add op's exact anchors and type, which is what this code
+// already did by hand (buildComment used before/after, non-expanding — removeMark's
 // configFor("comment") default biases would not match). Invert restores both (revive island +
-// base-diff the mark back to `add`) as one inverse transaction.
+// base-diff the mark back to an `add` with a FRESH id) as one inverse transaction.
 //
-// Known limitation: the anchor-mark remove is LWW by pidCompare(op.id, addId) — a retractor
-// whose agent sorts below the commenter may not win attributesAt. Rendering is correct
-// regardless because the tombstoned island drops the thread from readThreads/decorations.
+// The limitation this comment used to record is GONE: the anchor remove was a key-form LWW
+// competitor, so a retractor whose agent sorted below the commenter lost attributesAt and the
+// mark stayed live — correct rendering depended entirely on the tombstoned island dropping the
+// thread. The remove now NAMES the add, so it wins by definition, at any agent rank, with no
+// tombstone rescue. Pinned in retract-honesty.test.ts.
 export const buildRetractThread = (doc: Doc, agent: AgentId, alloc: Allocator, thread: string): Transaction => {
   const threadId = parsePositionId(thread);
   const islandOffset = offsetOf(doc, threadId);
@@ -191,10 +199,7 @@ export const buildRetractThread = (doc: Doc, agent: AgentId, alloc: Allocator, t
   const add = anchorAddOp(doc, thread);
   if (!add) return tx(meta("retract-thread", agent), tombstone); // no anchor to remove (already gone)
 
-  const markRemove: MarkChange = {
-    op: "mark",
-    markOp: { id: alloc.alloc(1)[0]!, type: COMMENT_MARK, action: "remove", start: add.start, end: add.end },
-  };
+  const markRemove: MarkChange = retireMark(add, alloc.alloc(1)[0]!);
   return tx(meta("retract-thread", agent), tombstone, markRemove);
 };
 
@@ -236,8 +241,12 @@ export interface Thread {
 // `showDeleted: true` reveals them, each carrying the deleter agent from its livenessId.
 export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[] => {
   const showDeleted = opts?.showDeleted === true;
+  // ADR 019: a retired anchor is gone from this lookup, so a retracted thread's anchor is
+  // dropped by NAME rather than rescued by the island tombstone (see buildRetractThread).
+  const retired = retiredSet(doc.markOps);
   const markByHandle = new Map<string, MarkOp>();
-  for (const op of doc.markOps) if (op.type === COMMENT_MARK && op.action === "add") markByHandle.set(String(op.value), op);
+  for (const op of doc.markOps)
+    if (op.type === COMMENT_MARK && op.action === "add" && isLiveClaim(op, retired)) markByHandle.set(String(op.value), op);
   const full = materialize(doc);
 
   const out: Thread[] = [];

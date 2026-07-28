@@ -314,4 +314,104 @@ right for an unstated reason is one refactor away from being wrong for a stated 
 **668 s** hand-noticed baseline: **768× before a model ever thinks.** The doorbell's own latency was
 never the problem the bar was worried about — noticing was.
 
+## A test that models a reader is a reader (2026-07-28, ADR 019)
+
+ADR 019 made a mark `remove` name the op id it retires. Its compatibility section is explicit that
+this is an **every-reader-updates-together** change: a reader that does not know the id-form resolves
+wrongly, so `attributesAt`, the projection indexes, the CLI and serialization all land in one slice.
+Four readers named. Six found in the code. And then a seventh, which no grep over production code
+could ever have surfaced.
+
+The headline gate — `gloss-migration-lww.test.ts`, committed months earlier as a failing `todo`
+precisely so this defect could not be forgotten — **stayed red after the migration was fixed.** The
+migration was correct: it emitted `retireMark(op, id)`, the model resolved it, the record's own
+reading resolved it. What still resolved the retired original was the test's own helper:
+
+```ts
+// Mirrors record.ts's marksInRange dedup EXACTLY: ... the winner is whichever op
+// appears LAST while iterating doc.markOps in its current (post-round-trip) array order
+const lwwWinners = (doc: Doc): Map<string, MarkOp> => { /* hand-written copy */ };
+```
+
+It said EXACTLY, and it had been exactly right when it was written. `marksInRange` then gained a
+retirement clause and the copy did not — going stale **in precisely the way the ADR predicts for any
+reader ignorant of the id-form.** The ADR's own blast-radius list had a member inside the test suite.
+
+**The aphorism, finally stated: a test that models a reader is a reader.** A hand-written mirror of a
+production rule is not test scaffolding; it is a second implementation, subject to every
+coordination obligation the first one has, and uniquely dangerous because it is invisible to the
+sweep you run over `src/`.
+
+**The fix is not "never model a reader"** — modelling the ORDERING rule was this file's actual job,
+and the second test in it pins that mechanism deliberately. The fix is to **split the mirror by
+clause and import the half that isn't your subject.** `lwwWinners` now calls `retiredSet`/
+`isLiveClaim` — the same functions `record.ts` calls — and keeps only its local dedup loop. What you
+are testing, model; what you are merely standing on, import.
+
+**Rule for any every-reader-updates-together change: grep the tests too, for hand-written copies of
+the rule you are changing.** They will not fail in a way that names them.
+
+## Convergence is necessary but not sufficient (2026-07-28, ADR 019)
+
+ADR 019's own gate list asks for a fuzz: *"random interleavings of add / id-remove / re-add across
+agents converge to identical docs regardless of delivery order."* It was written in good faith and it
+is the wrong gate to rely on. **Measured**: delete the retirement guard from `attributesAt`, and the
+convergence property stays **green**.
+
+The reason is the thing the whole ADR is about. `pidCompare` LWW is a commutative, idempotent max —
+it converges *beautifully*, by construction, no matter what. Order-independence was never the broken
+property. **The bug converges perfectly well; it just converges on the wrong answer.** A gate that
+only asks "do all deliveries agree?" cannot see a defect whose whole nature is that all deliveries
+agree on something false.
+
+What does bite is a **differential against the ground truth the mechanism claims to model**:
+
+> retiring an op by name is indistinguishable from that op never having been written
+
+Delete the guard and that goes red immediately. It is also the stronger statement — it catches a
+retirement that additionally suppresses something *else* (which is exactly what a key-form remove
+does, and exactly what retirement must not), where "the retired value doesn't appear" would not.
+
+**Lesson: for any LWW/CRDT register, convergence is table stakes, not evidence.** Ask what the
+mechanism claims to be equivalent to, then assert that equivalence directly. Convergence tells you
+the replicas agree; only a differential tells you they agree on the right thing.
+
+**Companion finding, same slice: a generator that never generates the case is worse than no
+generator.** The first attempt bolted a retire-an-existing-op branch onto the existing
+`arbConcurrentPair`. The suite went green. It had produced **0 retirements across 5000 runs** — the
+generator's bases (`arbBaseDoc`) carry no `markOps`, so the branch could never fire. Green, fast, and
+reading exactly like coverage. It was reverted for a self-contained property whose population is
+**fixture-checked by an explicit test** ("the generator really does produce retirements that name
+real ops", asserting a floor on how many). **Prove the fixture before the property applies to
+generators too — and the assertion belongs in the suite, not in the session that wrote it.**
+
+## The did-I-miss-one sweep (2026-07-28, ADR 019)
+
+Two of ADR 019's six readers were found by neither a failing test nor review. They were found by a
+step written into the plan as its last item, which asked a question rather than ran a command:
+*is there a fourth resolution loop anywhere that I have not updated?*
+
+```bash
+grep -rn 'action === "remove"\|action === "add"' packages/*/src tools/*/src | grep -v isLiveClaim
+```
+
+It surfaced `attribution.ts`'s `markAuthorOf` — which answers "who bolded this?" and whose own
+comment reads *"The IDENTICAL LWW fold as attributesAt"*. It was identical, faithfully, **including
+in not knowing about retirement**, so it went on crediting the author of a claim that was no longer
+live. Nothing was red. Nothing would have gone red: no existing test asks who authored a retired
+mark, because until that day a retired mark could not exist. The same sweep found the writer-side
+`anchorAddOp` twins, which choose the op a retract will NAME — unfiltered, a second retract names an
+already-dead op and leaves the live anchor standing.
+
+**The upgrade: for any change whose correctness argument is "every reader updates together", the
+sweep is a mandatory step, not diligence.** Such a change has a property no ordinary change has —
+**its blast radius is not visible from any single call site**, and the tests that would catch a
+missed reader are exactly the tests nobody has written yet, because the new state they'd assert on
+was unreachable before this slice. Red-first cannot help; there is nothing to make red.
+
+Concretely, at the end of such a slice: grep for the *shape* of the rule you changed (not its call
+sites), exclude the file you fixed it in, and read every hit. Then grep the tests for hand-written
+copies (see *A test that models a reader is a reader*). Budget for the sweep finding something —
+on this slice it found three things, and one of them was in the test suite.
+
 ### (add entries as they are remembered — one incident per entry, no matter how small)

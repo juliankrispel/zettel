@@ -1,5 +1,6 @@
 import {
-  resolveAnchor, pidCompare, EMPTY_ATTRS, type Attrs, type Doc, type MarkOp, type AnchorRef,
+  resolveAnchor, pidCompare, EMPTY_ATTRS, retiredSet, isLiveClaim, serializePositionId,
+  type Attrs, type Doc, type MarkOp, type AnchorRef,
 } from "@zettel/model";
 
 export interface ResolvedMark { readonly op: MarkOp; readonly s: number; readonly e: number } // resolved [s,e)
@@ -22,7 +23,12 @@ export const buildMarkIndex = (doc: Doc): MarkIndex => {
   // well-formed unique ids, but the oracle's behavior is defined regardless) the FIRST op
   // encountered in doc.markOps order wins. Folding in this same order reproduces that exactly;
   // folding in a re-sorted order (e.g. by start offset) can pick a different winner on ties.
-  const resolved: ResolvedMark[] = doc.markOps.map((op) => ({
+  // ADR 019: retirement is resolved ONCE, here — an op that is not a live claim (retired by
+  // name, or a retirement itself) never enters the index at all. Both `attrsAt` and `overlap`
+  // inherit that exclusion, which is what lets `foldAttrsAt` stay retirement-unaware and keeps
+  // this index's fold provably identical to attributesAt's.
+  const retired = retiredSet(doc.markOps);
+  const resolved: ResolvedMark[] = doc.markOps.filter((op) => isLiveClaim(op, retired)).map((op) => ({
     op,
     s: resolveAnchor(doc, op.start),
     e: resolveAnchor(doc, op.end),
@@ -207,6 +213,11 @@ export const createPositionIndexedMarkIndex = (doc: Doc): PositionIndexedMarkInd
   const byEnd: MarkEntry[] = [];
   let seq = 0;
   let currentDoc = doc;
+  // ADR 019: the grow-only retired set. Consulted at QUERY time rather than filtered at insert
+  // time, because a retirement may arrive on EITHER side of the op it names — an out-of-order
+  // delivery must converge to the same reading, which is the whole point of a set with no clock
+  // and no comparison in it.
+  const retired = new Set<string>();
 
   // ---- rank-keyed augmented interval tree (ADR 011) --------------------------
   // Projector-local, mutable, NOT retained per version. The mark index (and its
@@ -239,6 +250,10 @@ export const createPositionIndexedMarkIndex = (doc: Doc): PositionIndexedMarkInd
 
   const indexOps = (ops: readonly MarkOp[]): void => {
     for (const op of ops) {
+      if (op.action === "remove" && op.target !== undefined) {
+        retired.add(serializePositionId(op.target)); // a retirement is not a claim — never indexed
+        continue;
+      }
       const entry: MarkEntry = { op, seq: seq++, endRank: -1 };
       insertSorted(currentDoc, byStart, entry, (o) => o.start.ref);
       insertSorted(currentDoc, byEnd, entry, (o) => o.end.ref);
@@ -289,6 +304,7 @@ export const createPositionIndexedMarkIndex = (doc: Doc): PositionIndexedMarkInd
     if (hiRank > 0) reportGE(1, 0, segSize, hiRank, loEndRank, hits);
     const out: (ResolvedMark & { readonly seq: number })[] = [];
     for (const entry of hits) {
+      if (retired.has(serializePositionId(entry.op.id))) continue; // ADR 019: retired by name
       const s = resolveAnchor(currentDoc, entry.op.start);
       const e = resolveAnchor(currentDoc, entry.op.end);
       if (s < hi && e > lo) out.push({ op: entry.op, s, e, seq: entry.seq }); // exact filter — contract stays EXACT

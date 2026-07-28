@@ -1,6 +1,25 @@
 # Finding — the record is append-only, but the newest append doesn't win
 
-**Status:** open finding, Julian-gated. Escalates to [first-principles](first-principles.md) docket
+> **RESOLVED 2026-07-28 by [ADR 019 — retirement by name](decisions/019-retirement-by-name.md)**
+> (board row 10). Claims now die by name: a `remove` names the op id it retires, and an `add` is
+> live iff no remove has named it. **Freeze clause 1 dissolves by RETIREMENT rather than
+> permission — the migration will not be run on the live record at all** (the homepage retires as
+> a finished artifact at Revision 4; the dry run against a copy was the proof the record needed,
+> not the alteration). Clause 2 survives with a narrowed reason; clause 4 was already independent
+> and unblocked. The diagnosis below stands unaltered — it is why the fix has the shape it has,
+> and its arithmetic is corrected in § Freeze.
+>
+> **The value of this fix is forward-facing.** It landed before the next lane's first document
+> rather than being deferred with it, so every document written from here is born under final mark
+> semantics: retract honest by construction, no legacy key-form remove ever emitted by a new
+> writer, and the re-anchor failure class pinned in the slice is a fresh-document hazard rather
+> than a museum one.
+>
+> **What the fix did not change:** `pidCompare` LWW is still atemporal, and still decides every
+> genuinely concurrent race. ADR 019 does not make the register temporal — it removes
+> *supersession* from the register's jurisdiction, because supersession was never a tie.
+
+**Status:** ~~open finding~~ **resolved (see above)**, Julian-gated. Escalates to [first-principles](first-principles.md) docket
 **002** and [ADR 012 §(c)](decisions/012-undo-barriers-and-delivery-order.md); **corrects three claims in
 [ADR 018](decisions/018-homepage-mark-supersession.md)**, which owns this question and whose "Test
 coverage" consequence asked for exactly the differential that found this. Found 2026-07-25 while
@@ -303,12 +322,59 @@ representations in the record indefinitely.
 
 Prophylactic, in force until this settles:
 
-1. **Do not run the gloss→island migration against `site/homepage.zettel`.** This is the concrete
-   trigger: the revert happens at *render*, immediately, no rewrite required.
-2. **No compaction and no re-serialization of `base.json`.** A base rewrite persists `pidCompare`
-   order into the stored log, converting a transient render-time ordering into the durable one and
-   destroying the arrival-order information that code like the migration (and any future
-   append-order reasoning) leans on.
+1. **DISSOLVED BY RETIREMENT, not by permission (2026-07-28).** The defect is fixed
+   ([ADR 019](decisions/019-retirement-by-name.md)): the migration now retires the original BY
+   NAME, so no ordering — append, replay, or `serialize()`'s canonical `pidCompare` — can revive
+   it, and `gloss-migration-lww.test.ts`'s `todo` is a passing gate. **The migration will not be
+   run against `site/homepage.zettel` at all.** The homepage retires as a finished artifact once
+   Julian publishes Revision 4; there is no reason to alter a retiring museum's originals. So this
+   clause does not lift into an ordinary permission and then get exercised — **its subject goes
+   away.**
+
+   **The dry run WAS the deliverable.** What the record needed from this slice was proof that the
+   mechanism is sound, not the alteration itself. Against a COPY
+   (`txnFiles=156 · markOps=147 · digest=sha256:bc7a6a6c06d35809`): the rendered reading is
+   **byte-identical before and after** — 75 blocks, 24 gloss marks, all 24 resolving handle→island
+   body text, `readGlosses` agreeing 24/24. A pure representation change, visible to no reader of
+   the page. Which is also the argument for not running it: a migration whose entire observable
+   effect is nil has nothing to offer a document that is about to stop changing.
+
+   **Where the mechanism DOES earn its keep is forward, not backward.** Every document written
+   after this lands is born under final mark semantics — retract honest by construction, no legacy
+   key-form remove ever emitted by a new writer, and the re-anchor failure class pinned in this
+   slice is a *fresh-document* hazard rather than a museum one. That is why the work landed before
+   the next lane's first keystroke rather than being deferred with it.
+
+   **Correction to this document's own arithmetic, kept rather than rounded away:** "25 legacy
+   gloss-family marks" is **24 migratable + 1 already superseded**. `12428.import/html` at
+   `[947,968)` shares its exact range with `733.julian`'s handle-valued add *and* `738.julian`'s
+   key-form remove — Julian had already re-made that gloss as an island by hand. It rendered
+   nothing before the migration and would render nothing after. Five gloss ranges are contended
+   this way. Relatedly, ADR 019's "the live record contains 2 legacy key-form removes" counts
+   julian's two; this replica has **three more** from agent `julian-check`.
+
+   **Dry run, against a COPY** (`txnFiles=156 · markOps=147 · digest=sha256:bc7a6a6c06d35809`):
+   the rendered reading is **byte-identical before and after** — 75 blocks, 24 gloss marks, all 24
+   resolving handle→island body text, `readGlosses` agreeing 24/24. So the migration is a pure
+   representation change, visible to no reader of the page.
+
+   **Correction to this document's own arithmetic:** "25 legacy gloss-family marks" is **24
+   migratable + 1 already superseded**. `12428.import/html` at `[947,968)` shares its exact range
+   with `733.julian`'s handle-valued add *and* `738.julian`'s key-form remove — Julian had already
+   re-made that gloss as an island by hand. It rendered nothing before the migration and renders
+   nothing after. Five gloss ranges are contended this way. Relatedly, ADR 019's "the live record
+   contains 2 legacy key-form removes" counts julian's two; this replica has **three more** from
+   agent `julian-check`.
+
+2. **No compaction and no re-serialization of `base.json`.** **Still in force, but the reason has
+   narrowed.** The original reason — that a base rewrite would persist `pidCompare` order and
+   destroy the arrival-order information the migration leaned on — **no longer applies to the
+   migration**, which now leans on nothing but op ids. What survives is the general caution: a
+   rewrite still converts a transient render-time ordering into a durable one, and any *future*
+   append-order reasoning would be silently pre-empted by it. Since ADR 019's whole lesson is that
+   append-order reasoning was never sound, the honest framing is that this clause now guards
+   against re-introducing the mistake rather than against losing something valuable. Julian's to
+   lift whenever he likes; nothing in the codebase depends on it.
 
 3. ~~**Commit the record before reasoning about its state.**~~ **DONE — `0469f45`** (86 txns, nothing
    untracked). Retired. The surviving practice from it is docket-012's invariant: quote a replica
