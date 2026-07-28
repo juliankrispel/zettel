@@ -1,4 +1,4 @@
-import { materialize, resolveAnchor, serializePositionId, type Doc, type MarkOp, type AgentId } from "@zettel/model";
+import { materialize, resolveAnchor, serializePositionId, retiredSet, isLiveClaim, type Doc, type MarkOp, type AgentId } from "@zettel/model";
 import type { GlossProps } from "@zettel/island-gloss";
 import { readThreads, type Thread } from "./comments.js";
 
@@ -58,8 +58,11 @@ const glossBodyText = (body: Doc | undefined): string => {
 // have (no resolved, no reactions, no replies).
 export const readGlosses = (doc: Doc, opts?: { showDeleted?: boolean }): Gloss[] => {
   const showDeleted = opts?.showDeleted === true;
+  // ADR 019: a retired anchor is gone from this lookup — see readThreads for the same clause.
+  const retired = retiredSet(doc.markOps);
   const markByHandle = new Map<string, MarkOp>();
-  for (const op of doc.markOps) if (GLOSS_MARK_TYPES.has(op.type) && op.action === "add") markByHandle.set(String(op.value), op);
+  for (const op of doc.markOps)
+    if (GLOSS_MARK_TYPES.has(op.type) && op.action === "add" && isLiveClaim(op, retired)) markByHandle.set(String(op.value), op);
   const full = materialize(doc);
 
   const out: Gloss[] = [];

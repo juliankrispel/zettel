@@ -1,6 +1,6 @@
 import {
   marker, text, inlineObject, spliceAt, tx, arrayStore, positionCount, serializePositionId, parsePositionId,
-  anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark, attributesAt,
+  anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark, attributesAt, retiredSet, isLiveClaim,
   type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp, type MarkChange,
 } from "@zettel/model";
 import { commentThreadIsland, setResolved, react, summarizeReactions } from "@zettel/island-comment";
@@ -236,8 +236,12 @@ export interface Thread {
 // `showDeleted: true` reveals them, each carrying the deleter agent from its livenessId.
 export const readThreads = (doc: Doc, opts?: { showDeleted?: boolean }): Thread[] => {
   const showDeleted = opts?.showDeleted === true;
+  // ADR 019: a retired anchor is gone from this lookup, so a retracted thread's anchor is
+  // dropped by NAME rather than rescued by the island tombstone (see buildRetractThread).
+  const retired = retiredSet(doc.markOps);
   const markByHandle = new Map<string, MarkOp>();
-  for (const op of doc.markOps) if (op.type === COMMENT_MARK && op.action === "add") markByHandle.set(String(op.value), op);
+  for (const op of doc.markOps)
+    if (op.type === COMMENT_MARK && op.action === "add" && isLiveClaim(op, retired)) markByHandle.set(String(op.value), op);
   const full = materialize(doc);
 
   const out: Thread[] = [];

@@ -1,4 +1,4 @@
-import { arrayStore, anchorAt, resolveAnchor, offsetOf, serialize, deserialize, serializePositionId, type Doc, type Run, type MarkOp, type PositionId, type Anchor } from "@zettel/model";
+import { arrayStore, anchorAt, resolveAnchor, offsetOf, serialize, deserialize, serializePositionId, retiredSet, isLiveClaim, type Doc, type Run, type MarkOp, type PositionId, type Anchor } from "@zettel/model";
 import { glossIsland } from "@zettel/island-gloss";
 import { extractInline, renderInline, type Mark, type Inline } from "./inline.ts";
 
@@ -132,22 +132,24 @@ export const jsonToBlocks = (json: string, showDead = false): LiveBlock[] => {
     slipByHandle.set(serializePositionId(r.id), text);
   }
 
-  // A markOp's "current" state for a given (type, exact resolved range) is whichever op
-  // targeting that same (type, s, e) triple appears LAST in doc.markOps — i.e. append/replay
-  // order, matching how doc.markOps itself only ever grows (ops.ts's applyOp just pushes) and
-  // how the canonical-order replay (doc-dir.ts's loadDoc) places every txn's ops strictly
-  // after everything it integrated (its Lamport `seq` is greater). This is the SAME "last
-  // append wins" idiom collab-proto's readThreads already uses for comment marks (keyed by
-  // handle instead of range). It lets a superseding "retire the old mark, add the new one"
-  // pair (Task 7's append-only gloss migration) replace what a span shows WITHOUT ever
-  // mutating or deleting the retired op — the array-order tiebreak, not agent-id comparison,
-  // is what makes a later-appended op win (cross-agent id comparison alone is agent-NAME
-  // ordered per ADR 012 §(c), not chronological, so it can't be relied on for this). Only ever
-  // exercised with >1 candidate once a migration/edit appends a competing op for the same
-  // range; every prior doc (exactly one "add" per (type,range)) sees no behavior change.
+  // ADR 019 — SUPERSESSION IS SETTLED BEFORE THIS FUNCTION RUNS. A superseding "retire the old
+  // mark, add the new one" pair (the gloss migration) wins because the remove NAMES the op it
+  // retires, so no ordering — append, replay, or canonical — can revive it. This paragraph used
+  // to claim the array-order tiebreak below was what made such a pair work; that was FALSE, and
+  // measurably so: every render path serializes first, and serialize() canonicalizes markOps
+  // into pidCompare (agent-name-first) order, which put `import/html` last and reverted the
+  // migration. See docs/mark-lww-atemporality-finding.md.
+  //
+  // What the array-order tiebreak below still does, and all it does: settle LEGACY KEY-FORM
+  // contention — two ops competing for the same (type, exact resolved range) with neither
+  // naming the other. The live record has 2 such removes, both julian's, both same-agent, so
+  // the ordering is benign there. Every prior doc (exactly one "add" per (type,range)) sees no
+  // behavior change either way.
+  const retired = retiredSet(doc.markOps); // computed once per doc, not once per block
   const marksInRange = (blockFrom: number, blockTo: number): Mark[] => {
     const winners = new Map<string, { op: MarkOp; s: number; e: number }>();
     for (const op of doc.markOps) {
+      if (!isLiveClaim(op, retired)) continue; // ADR 019: retired by name, or a retirement itself
       if (!INLINE_TYPES.has(op.type)) continue; // ignore non-homepage marks (e.g. a comment anchor)
       const s = resolve(op.start), e = resolve(op.end);
       if (e <= s) continue; // degenerate range
