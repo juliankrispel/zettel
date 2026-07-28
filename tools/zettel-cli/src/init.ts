@@ -1,0 +1,48 @@
+import { mkdirSync, writeFileSync, existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { doc as emptyDocOf, marker, tx, spliceAt, serialize, positionCount, type Doc, type Allocator } from "@zettel/model";
+import { Client } from "../../collab-proto/src/client-core.ts";
+import { writeTxn } from "./doc-io.ts";
+
+// Built via serialize(), not hand-written JSON: the persistence envelope (`v: FORMAT_VERSION`
+// in serialize.ts) is @zettel/model's to own, and an empty base is exactly `serialize(doc())`
+// with no runs/markOps — asking the format for its own empty value keeps this in lockstep with
+// FORMAT_VERSION rather than pinning a literal that drifts the moment the format bumps.
+const EMPTY_BASE = serialize(emptyDocOf());
+
+const digestOf = (json: string): string => "sha256:" + createHash("sha256").update(json).digest("hex").slice(0, 16);
+
+// `zettel init <dir>` — creates a fresh record. Writes an empty base
+// (serialize()'s own empty envelope: runs:[], markOps:[]) then a single
+// "birth marker" transaction under the running seat. The marker is a
+// paragraph so the newly-init'd doc is mountable as an empty paragraph the
+// moment `zettel edit` opens it.
+//
+// The seat owns the birth transaction (row 14's identity rule). A caller
+// that reaches here with an empty seat is a caller bug, not user input; we
+// throw loudly so the dispatch layer (index.ts) can decide how to surface it.
+export const cmdInit = (dir: string, seat: string): void => {
+  if (!seat) throw new Error("zettel init: no agent identity for the birth transaction");
+  if (existsSync(dir) && readdirSync(dir).length > 0) {
+    throw new Error(`zettel init: ${dir} is not empty`);
+  }
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "base.json"), EMPTY_BASE);
+
+  // Load the empty base into a Client and use its `edit` path to mint the
+  // birth marker -- same allocator + range-token filename shape every other
+  // write verb produces (row 1's allocator rule inherited for free).
+  const client = new Client(seat, EMPTY_BASE);
+  const file = client.edit((doc: Doc, alloc: Allocator) => {
+    const id = alloc.alloc(1)[0]!;
+    return tx({ origin: "init", agent: seat },
+      spliceAt(doc, 0, 0, [marker(id, "paragraph")]));
+  }, 0); // time=0 is a claimed timestamp; init has no meaningful wall-time claim
+  writeTxn(dir, file);
+
+  const doc = client.doc;
+  console.log(`zettel init ${dir}`);
+  console.log(`  seat        : ${seat}`);
+  console.log(`  txns=1 · positions=${positionCount(doc)} · digest=${digestOf(serialize(doc))}`);
+};

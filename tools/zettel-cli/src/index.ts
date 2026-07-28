@@ -15,6 +15,7 @@ import { readAgent, readOption } from "./args.ts";
 import { runWatch } from "./watch/index.ts";
 import { fetchRoster } from "./watch/dispatch.ts";
 import { readDir, writeTxn } from "./doc-io.ts";
+import { cmdInit } from "./init.ts";
 
 // The advisor's headless CLI (model + projection only — no DOM, no editor). Consumer-zero
 // for the collaboration core: it reads a doc DIRECTORY from disk, projects it, and appends
@@ -268,6 +269,7 @@ const usage = () => {
   zettel react   <dir> <thread> <block> <emoji> [--off]   (block == thread reacts to the opening comment)
   zettel retract <dir> <thread> [reply]                   (omit reply to retract the whole thread)
   zettel stat    <dir>
+  zettel init    <dir>                       (creates an empty record; the birth marker is your first txn)
   zettel watch   <dir> [--butler <url>]   (notice mentions of your seat and say who should answer; starts nothing — when no one holds the seat it tells you to summon by hand)
   (any verb: --agent <id>  — sets the acting agent; else ZETTEL_AGENT, else derived from the
    git worktree name as cc/<session>. Write verbs REFUSE without one — there is no shared default.)`);
@@ -287,6 +289,7 @@ const main = async (): Promise<void> => {
   else if (verb === "react") { if (!args[0] || !args[1] || !args[2]) usage(); else cmdReact(dir, args[0], args[1], args[2], flags.has("--off")); }
   else if (verb === "retract") { if (!args[0]) usage(); else cmdRetract(dir, args[0], args[1]); }
   else if (verb === "stat") cmdStat(dir);
+  else if (verb === "init") cmdInit(dir, requireAgent());
   else if (verb === "watch") {
     // `watch` no longer writes anything (2026-07-28 descope: it starts no session), but it still
     // demands an identity, for a different and equally hard reason — the seat IS the filter. A
