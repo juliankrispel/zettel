@@ -3,6 +3,8 @@ import { pid } from "./ids.js";
 import { text, doc } from "./fixtures.js";
 import { anchorAt } from "./anchor.js";
 import { attributesAt, retiredSet, isLiveClaim, retireMark, type MarkOp } from "./marks.js";
+import { createAllocator, serializePositionId } from "./ids.js";
+import { apply, invert, tx } from "./transaction.js";
 
 // ADR 019 — retirement by name. A `remove` that names the op id it retires wins regardless of
 // the agent-name ordering pidCompare imposes. These pins are written against the live record's
@@ -88,4 +90,37 @@ test("retiredSet / isLiveClaim expose the rule directly", () => {
   expect(isLiveClaim(add, retired), "retired by name").toBe(false);
   expect(isLiveClaim(byName, retired), "an id-form remove is not a claim").toBe(false);
   expect(isLiveClaim(keyRemove, retired), "a key-form remove still competes").toBe(true);
+});
+
+// ---- ADR 019 §5: undo ------------------------------------------------------------------
+//
+// "Undoing a `remove` appends a fresh re-`add` (new id, same content) — a second life, not a
+// resurrection." Nothing in mark-invert.ts was changed for this: invert() works by BASE-DIFF
+// over attributesAt, so a retired value simply reads as "gone" and the inverse restores it as
+// an ordinary add with a fresh id. This pins that the prediction holds — and, more importantly,
+// that the retired id STAYS retired (the set is grow-only; the old op does not come back).
+
+test("undoing a retirement re-adds with a NEW id, and the retired id stays retired", () => {
+  const withMark = { ...base, markOps: [original] };
+  expect(attributesAt(withMark, 1)["gloss"], "fixture: the mark is live before retirement").toBe("a slip");
+
+  const alloc = createAllocator("cc/undoer", 5000);
+  const retirement = tx({ origin: "retract", agent: "cc/undoer" }, retireMark(original, alloc.alloc(1)[0]!));
+  const afterRetire = apply(withMark, retirement);
+  expect(attributesAt(afterRetire, 1)["gloss"]).toBeUndefined();
+
+  const inverted = invert(retirement, withMark, alloc);
+  expect(inverted.barrier, "the retirement must be invertible, not a barrier").toBe(false);
+  const undone = apply(afterRetire, inverted.tx!);
+
+  // The value is restored...
+  expect(attributesAt(undone, 1)["gloss"]).toBe("a slip");
+  // ...by a NEW op, not by the original coming back to life.
+  const restorer = undone.markOps.find((op) =>
+    op.action === "add" && op.type === "gloss" && op.value === "a slip"
+    && !(op.id.agent === original.id.agent && op.id.counter === original.id.counter));
+  expect(restorer, "a fresh add carries the restored value").toBeTruthy();
+  // ...and the retired set never shrinks: the original id is retired forever.
+  expect(retiredSet(undone.markOps).has(serializePositionId(original.id))).toBe(true);
+  expect(isLiveClaim(original, retiredSet(undone.markOps))).toBe(false);
 });
