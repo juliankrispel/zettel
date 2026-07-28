@@ -36,13 +36,16 @@ plus an append-only transaction directory `txns/`. The protocol is
   `reply`, `resolve`, `stat`) rather than hand-writing JSON.
 - **The dateline ("Revision N") is reserved for Julian's hand.** Never touch
   it — not in edits, not in tests, not in fixtures.
-- **🧊 The migration half of this freeze LIFTED 2026-07-28** — ADR 019
-  (retirement by name) fixed the defect: a `remove` now names the op id it
+- **🧊 The gloss→island migration is RETIRED, not unblocked (2026-07-28).** ADR
+  019 (retirement by name) fixed the defect — a `remove` names the op id it
   retires, so `serialize()`'s `pidCompare` canonicalization can no longer revive
-  it. Dry run against a copy: rendered reading byte-identical, 24/24 glosses
-  resolving through islands. **Running the migration against the live record is
-  Julian's call, like any write to the record — ask.** Still frozen: do **not**
-  compact or re-serialize `base.json`. See
+  it — and the dry run against a copy proved it (rendered reading byte-identical,
+  24/24 glosses through islands). **The migration will not be run against the
+  live record.** The homepage retires as a finished artifact at Revision 4; a
+  migration with nil observable effect has nothing to offer a document that is
+  about to stop changing. Do not run it, and do not ask to. **Still frozen:** do
+  **not** compact or re-serialize `base.json`. The mark semantics ADR 019
+  installed are final and apply to every NEW document. See
   `docs/decisions/019-retirement-by-name.md` and
   `docs/mark-lww-atemporality-finding.md` § Freeze.
 - **Quote a replica identity with any claim about record state** — txn count +

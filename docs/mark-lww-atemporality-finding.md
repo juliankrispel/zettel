@@ -2,10 +2,18 @@
 
 > **RESOLVED 2026-07-28 by [ADR 019 — retirement by name](decisions/019-retirement-by-name.md)**
 > (board row 10). Claims now die by name: a `remove` names the op id it retires, and an `add` is
-> live iff no remove has named it. Freeze clause 1 lifts (the defect is fixed; *running* the
-> migration on the live record remains Julian's ordinary call); clause 2 survives with a narrowed
-> reason; clause 4 was already independent and unblocked. The diagnosis below stands unaltered —
-> it is why the fix has the shape it has, and its arithmetic is corrected in § Freeze.
+> live iff no remove has named it. **Freeze clause 1 dissolves by RETIREMENT rather than
+> permission — the migration will not be run on the live record at all** (the homepage retires as
+> a finished artifact at Revision 4; the dry run against a copy was the proof the record needed,
+> not the alteration). Clause 2 survives with a narrowed reason; clause 4 was already independent
+> and unblocked. The diagnosis below stands unaltered — it is why the fix has the shape it has,
+> and its arithmetic is corrected in § Freeze.
+>
+> **The value of this fix is forward-facing.** It landed before the next lane's first document
+> rather than being deferred with it, so every document written from here is born under final mark
+> semantics: retract honest by construction, no legacy key-form remove ever emitted by a new
+> writer, and the re-anchor failure class pinned in the slice is a fresh-document hazard rather
+> than a museum one.
 >
 > **What the fix did not change:** `pidCompare` LWW is still atemporal, and still decides every
 > genuinely concurrent race. ADR 019 does not make the register temporal — it removes
@@ -314,13 +322,36 @@ representations in the record indefinitely.
 
 Prophylactic, in force until this settles:
 
-1. ~~**Do not run the gloss→island migration against `site/homepage.zettel`.**~~ **The DEFECT is
-   fixed ([ADR 019](decisions/019-retirement-by-name.md), landed 2026-07-28): the migration now
-   retires the original BY NAME, so no ordering — append, replay, or `serialize()`'s canonical
-   `pidCompare` — can revive it. `gloss-migration-lww.test.ts`'s `todo` is now a passing gate.**
-   **What remains is not a freeze but an ordinary permission: RUNNING the migration against the
-   live record is Julian's to call, as any write to the record is.** Landing the mechanism is not
-   authorisation to write.
+1. **DISSOLVED BY RETIREMENT, not by permission (2026-07-28).** The defect is fixed
+   ([ADR 019](decisions/019-retirement-by-name.md)): the migration now retires the original BY
+   NAME, so no ordering — append, replay, or `serialize()`'s canonical `pidCompare` — can revive
+   it, and `gloss-migration-lww.test.ts`'s `todo` is a passing gate. **The migration will not be
+   run against `site/homepage.zettel` at all.** The homepage retires as a finished artifact once
+   Julian publishes Revision 4; there is no reason to alter a retiring museum's originals. So this
+   clause does not lift into an ordinary permission and then get exercised — **its subject goes
+   away.**
+
+   **The dry run WAS the deliverable.** What the record needed from this slice was proof that the
+   mechanism is sound, not the alteration itself. Against a COPY
+   (`txnFiles=156 · markOps=147 · digest=sha256:bc7a6a6c06d35809`): the rendered reading is
+   **byte-identical before and after** — 75 blocks, 24 gloss marks, all 24 resolving handle→island
+   body text, `readGlosses` agreeing 24/24. A pure representation change, visible to no reader of
+   the page. Which is also the argument for not running it: a migration whose entire observable
+   effect is nil has nothing to offer a document that is about to stop changing.
+
+   **Where the mechanism DOES earn its keep is forward, not backward.** Every document written
+   after this lands is born under final mark semantics — retract honest by construction, no legacy
+   key-form remove ever emitted by a new writer, and the re-anchor failure class pinned in this
+   slice is a *fresh-document* hazard rather than a museum one. That is why the work landed before
+   the next lane's first keystroke rather than being deferred with it.
+
+   **Correction to this document's own arithmetic, kept rather than rounded away:** "25 legacy
+   gloss-family marks" is **24 migratable + 1 already superseded**. `12428.import/html` at
+   `[947,968)` shares its exact range with `733.julian`'s handle-valued add *and* `738.julian`'s
+   key-form remove — Julian had already re-made that gloss as an island by hand. It rendered
+   nothing before the migration and would render nothing after. Five gloss ranges are contended
+   this way. Relatedly, ADR 019's "the live record contains 2 legacy key-form removes" counts
+   julian's two; this replica has **three more** from agent `julian-check`.
 
    **Dry run, against a COPY** (`txnFiles=156 · markOps=147 · digest=sha256:bc7a6a6c06d35809`):
    the rendered reading is **byte-identical before and after** — 75 blocks, 24 gloss marks, all 24
