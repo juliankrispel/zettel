@@ -9,6 +9,12 @@ const twoParas = () =>
     marker(pid("a", 4), "paragraph"), text(pid("a", 5), "two"),
   );
 
+// Helper aliases for composition tests
+const makeDoc = doc;
+const mk = marker;
+const tx2 = text;
+const p = pid;
+
 let root: HTMLElement;
 let handle: MountHandle | undefined;
 beforeEach(() => { root = document.createElement("div"); document.body.appendChild(root); });
@@ -96,6 +102,48 @@ test("G-A1: composed text lands in the model as one transaction, one undo unit",
     // One undo restores.
     h.undo();
     expect(materialize(h.getDoc())).toBe(" hi");
+  } finally {
+    h.destroy();
+    root2.remove();
+  }
+});
+
+test("G-A2: an ordinary keystroke after compositionend lands in the RIGHT block", () => {
+  const d = makeDoc(
+    mk(p("a", 0), "paragraph"), tx2(p("a", 1), "one"),
+    mk(p("a", 4), "paragraph"), tx2(p("a", 5), "two"),
+  );
+  const root2 = document.createElement("div");
+  document.body.appendChild(root2);
+  const h = mount(root2, d, { agent: "v" });
+  try {
+    // Compose in block-1 ("one"), then type in block-1 again, then verify
+    // the "!" landed in block-1, not block-2 -- the exact drift the pre-fix
+    // probe surfaced.
+    const p0 = root2.querySelectorAll("p")[0]!;
+    const putCaret = (node: Node, at: number) => {
+      const r = document.createRange();
+      r.setStart(node, at);
+      r.collapse(true);
+      const s = window.getSelection()!;
+      s.removeAllRanges();
+      s.addRange(r);
+    };
+    putCaret(p0.firstChild!, 3);
+    root2.dispatchEvent(new Event("compositionstart"));
+    p0.firstChild!.textContent = "oneあ";
+    putCaret(p0.firstChild!, 4);
+    root2.dispatchEvent(new CompositionEvent("compositionend", { data: "あ" }));
+
+    // Now put the caret AT THE END of block-1 (the position the model reports,
+    // which is what a real browser gives us after the composed run commits and
+    // reconciles) and type "!".
+    const p0after = root2.querySelectorAll("p")[0]!;
+    putCaret(p0after.firstChild!, 4);
+    root2.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "!", cancelable: true, bubbles: true }));
+
+    const paras = Array.from(root2.querySelectorAll("p")).map((p) => p.textContent);
+    expect(paras).toEqual(["oneあ!", "two"]);
   } finally {
     h.destroy();
     root2.remove();
