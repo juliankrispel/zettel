@@ -166,3 +166,28 @@ All seven green before any public rung:
 contributors, the wire protocol, public zettel.fail submissions, and the public launch of
 the collaborative-editing story. The order is deliberate: we make the private experience
 undeniable first, then we let strangers in.
+
+---
+
+## Scope ruling — 2026-07-27 (Julian): the cloud is out, not deferred
+
+The infrastructure trajectory is **removed from scope entirely** — not parked behind the bar,
+removed: no hosted butler service, no CI-run doorbell, no cloud-spawned minds, no
+staffed-document-for-strangers. The wire protocol leaves the "deferred" list and becomes a
+non-goal; if it is ever wanted it re-enters by a fresh decision, not by roadmap gravity.
+Rationale: the spawn path's only surviving user story was unattended staffing, which is the
+strangers-and-servers product — a different product. This one is a person and their agents,
+local, attended, fast.
+
+What the attention story IS, in full: **the sitting** (a held seat self-schedules its polls —
+minutes-grade, shipped as practice and covenant); **mentions** (the summons object, landed);
+**the summon command** (board row 15 — copy a `claude -p` one-liner from the document, paste it
+yourself: the doorbell with a human hand on the bell); and **the local daemon**
+(`tools/agent-client`, a process on Julian's machine — seconds-grade, the bar's latency gate,
+still in scope because it is local and attended). `zettel watch`'s roster/notify machinery
+serves the sitting and lands; its **spawn-on-mention path is parked** — behind an explicit
+opt-in flag if merged, never default, its verification debt cancelled with its story.
+
+The bar (§ 7) is unchanged except in reach: it measures the local experience, which was always
+its subject. § 8's ladder ends at the daemon. Nothing below this line forecloses a future
+decision; it only refuses to make one by drift.

@@ -156,7 +156,7 @@ carrier, not the design. Dispositions:
   code repo entirely and makes the relay story cleaner. (Small operator task; the code repo
   references the record's location.)
 - **SQLite is a fine future *butler storage*, and a poor record format.** As the butler's
-  internal index/cache behind `GET /txns?since=` at the wire rung: yes, later. As the record's
+  internal index/cache behind `GET /txns?since=` at the wire rung: yes, later. (2026-07-27: the wire rung itself is now OUT of scope — agent-presence.md, Scope ruling. This clause survives only as the recorded answer if that decision is ever freshly reopened; it is not a plan.) As the record's
   source of truth: no — an opaque blob git cannot merge and replicas cannot union, reinventing
   as a hard sync problem what the directory dissolves by construction. Filed as a line item
   for the wire-protocol ADR, where carrier and semantics separate properly.
