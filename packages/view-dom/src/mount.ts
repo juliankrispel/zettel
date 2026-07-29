@@ -61,6 +61,12 @@ export interface MountHandle {
   toggleMark(markType: "bold" | "italic"): void;
   link(url: string | null): void;
   toggleList(): void;
+  // Turns the block at the current caret/selection into `type` (e.g.
+  // "paragraph" <-> "heading") -- the newsprint surface's heading-keybinding
+  // seam. Same shape as toggleList/toggleMark: one compound transaction, one
+  // undo unit, a controlled no-op (never a throw) when there's no resolvable
+  // block at the caret.
+  setBlockType(type: string): void;
   insertText(text: string): void;
   // Commands IN (ADR 017, the mount transaction seam): commit an arbitrary,
   // caller-built op (or ops) through the SAME commit -> history -> render ->
@@ -1402,6 +1408,36 @@ export const mount = (
       resetBurst();
     };
 
+    // Turns the block at the current caret/selection into `type` (e.g.
+    // "paragraph" <-> "heading") -- the newsprint surface's heading-keybinding
+    // seam (Task 22). Same compound-single-tx shape as toggleList above (one
+    // `turnInto` MARK op, one group, one undo unit): resolveRange -> blockInfo
+    // -> tx -> ctx.commit -> syncDom -> writeSelection -> pushUndo -> clear
+    // redoStack -> resetBurst. No-op (bailed++) when there's no resolvable
+    // selection or no block owns it -- the same "controlled no-op, not a
+    // throw" discipline every other MountHandle entry point uses. Unlike
+    // toggleList, this never touches list containment (indent/unlist) -- the
+    // caller decides both directions (heading -> paragraph is just another
+    // `type` value, not a distinct code path here); the caret/selection is
+    // preserved verbatim (turnInto never changes positionCount, so no shift).
+    const setBlockType = (type: string): void => {
+      const r = resolveRange();
+      if (r === null) { bailed++; return; }
+      const bi = blockInfo(r.lo);
+      if (bi === null) { bailed++; return; }
+      if (bi.type === type) return; // already this type -- no-op, no empty tx
+      const doc = ctx.getDoc();
+      const group = `group-${groupSeq++}`;
+      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      const txn = tx(meta, turnInto(doc, bi.markerId, type, alloc.alloc(1)[0]!));
+      ctx.commit(txn, "edit");
+      syncDom();
+      writeSelection({ lo: r.lo, hi: r.hi });
+      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo, hi: r.hi } });
+      redoStack = [];
+      resetBurst();
+    };
+
     // Ops to indent list-item `markerId` ONE level, built against `doc` -- a
     // probe doc mid-batch (indentItem below), or ctx.getDoc() for a lone call.
     // PURE: never commits, just returns the ops (+ the caret shift they'd
@@ -2264,6 +2300,7 @@ export const mount = (
       toggleMark,
       link,
       toggleList,
+      setBlockType,
       insertText,
       dispatch,
       activeMarks,
@@ -2510,6 +2547,7 @@ export const mount = (
     toggleMark: (markType) => loop.runExclusive(() => rootBinding.toggleMark(markType)),
     link: (url) => loop.runExclusive(() => rootBinding.link(url)),
     toggleList: () => loop.runExclusive(() => rootBinding.toggleList()),
+    setBlockType: (type) => loop.runExclusive(() => rootBinding.setBlockType(type)),
     insertText: (text) => loop.runExclusive(() => rootBinding.insertText(text)),
     dispatch: (op) => loop.runExclusive(() => rootBinding.dispatch(op)),
     onCommit: (listener) => loop.onCommit(listener),

@@ -13,8 +13,9 @@ const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/cs
 createServer(async (req, res) => {
   let p = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);
   if (p === "/") p = "/index.html";
-  // the renderer's chrome template lives one level up (tool root), served to the browser
-  const file = p === "/chrome.html" ? "chrome.html" : join("web", p);
+  // newsprint has no chrome.html (that was a homepage-only design template) -- every
+  // request is served straight out of web/, so an unknown path 404s naturally.
+  const file = join("web", p);
   try {
     const buf = await readFile(file);
     res.writeHead(200, { "content-type": TYPES[extname(p)] ?? "application/octet-stream" });
