@@ -45,4 +45,9 @@ export const cmdInit = (dir: string, seat: string): void => {
   console.log(`zettel init ${dir}`);
   console.log(`  seat        : ${seat}`);
   console.log(`  txns=1 · positions=${positionCount(doc)} · digest=${digestOf(serialize(doc))}`);
+  // Records-are-cheap rule: if THIS record misbehaves later (undo does the wrong thing, the
+  // doc won't converge, anything that looks like a birth-time defect), don't `rm -rf` it to
+  // try again -- preserve the directory. A deleted misbehaving record is a diagnosis you can
+  // never re-run; a fresh `zettel init` costs nothing, but the evidence in a bad one does not.
+  console.log("  note        : if this record misbehaves, keep the directory -- it's evidence, and records are cheap");
 };

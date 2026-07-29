@@ -61,6 +61,13 @@ plus an append-only transaction directory `txns/`. The protocol is
 - Do not resolve threads you did not open unless Julian asks.
 - Timestamps in txn `meta` are claimed, not verified. Never put wall-clock
   time inside Doc content.
+- **Records are cheap; a deleted misbehaving one is not.** This applies to any
+  record, not just the homepage. If a `zettel init` (or any record-birthing
+  verb) produces a doc that misbehaves — undo does the wrong thing, the doc
+  won't converge, anything that looks like a birth-time defect — PRESERVE the
+  directory instead of `rm -rf`-ing it to try again. A fresh `zettel init`
+  costs nothing; the evidence sitting in a bad one does, and you can never
+  re-run that diagnosis once it's gone.
 
 Julian edits live in the browser (`tools/collab-proto/web`, butler on :4321
 serving SSE — your appended files reach his screen automatically if both are

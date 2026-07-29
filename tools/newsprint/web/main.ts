@@ -4,6 +4,7 @@ import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
 import { txnFromJson, txnOf, rangeStart } from "../../collab-proto/src/txn-io.ts";
+import { createCommitScheduler } from "./commit-scheduler.ts";
 
 // The newsprint surface: doc-agnostic, ONE continuous @zettel/editor mount over the WHOLE
 // record -- no data-pos regions, no comments/glosses/marginalia/presence/mention-menu/publish
@@ -90,12 +91,29 @@ const load = async (): Promise<void> => {
   const alloc = seatAllocator(AGENT, client.files().map((f) => f.name));
   editor = createEditor({ agent: AGENT, doc: client.doc, alloc }).mount($("editor"));
 
-  // Local commits -> fold into the client's own doc/wire ledger, then POST.
-  editor.onCommit((txn) => {
-    if (!client) return;
-    const file = client.commitLocal(txn);
-    void post(file);
+  // Local commits -> fold into the client's own doc/wire ledger, then POST -- coalesced by
+  // the commit-scheduler (M1 acceptance amendment; see commit-scheduler.ts's own doc
+  // comment for the full rationale/verification). `client` is captured non-null here (this
+  // closure only runs after `client = new Client(...)` above).
+  const scheduler = createCommitScheduler({
+    commitLocal: (txn) => client!.commitLocal(txn),
+    post: (file) => void post(file),
   });
+  editor.onCommit((txn, meta) => scheduler.onCommit(txn, meta));
+
+  // Composition safety (gate 4): tracked independently of mount's own internal composition
+  // gate, which the public Editor surface doesn't expose. compositionstart/compositionend
+  // BUBBLE (unlike blur), so listening on the same host element mount() just wired its own
+  // (non-exposed) composition listeners to is enough. Registered AFTER `.mount()` above, so
+  // for the SAME element + SAME event, the DOM fires same-element listeners in registration
+  // order: mount's own compositionend handler (which commits the composed run, landing it in
+  // the scheduler's pending queue via onCommit) always runs before this one.
+  $("editor").addEventListener("compositionstart", () => scheduler.setComposing(true));
+  $("editor").addEventListener("compositionend", () => scheduler.setComposing(false));
+
+  // blur does not bubble -- capture on `document` catches it on its way down to whatever
+  // element actually lost focus, same pattern the amendment calls for.
+  document.addEventListener("blur", () => scheduler.flush(), { capture: true });
 
   // Heading keybindings (Task 20's matchHeadingBinding): Cmd/Ctrl+Alt+0/1/2.
   document.addEventListener("keydown", (e) => {
