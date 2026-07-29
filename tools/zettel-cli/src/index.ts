@@ -17,6 +17,7 @@ import { fetchRoster } from "./watch/dispatch.ts";
 import { readDir, writeTxn } from "./doc-io.ts";
 import { cmdInit } from "./init.ts";
 import { cmdAppend } from "./append.ts";
+import { cmdEdit } from "./edit.ts";
 
 // The advisor's headless CLI (model + projection only — no DOM, no editor). Consumer-zero
 // for the collaboration core: it reads a doc DIRECTORY from disk, projects it, and appends
@@ -241,7 +242,12 @@ const { agent: RESOLVED, rest: afterAgent } = readAgent(process.argv.slice(2));
 // `--butler <url>` is an OPTION, and its value is consumed here rather than left in argv for a
 // positional reader to trip over. Both verbs that take it — `reply`/`comment` (the minting set)
 // and `watch` (the dispatch roster) — read the same butler through the same extractor.
-const { value: BUTLER, rest: argv } = readOption(afterAgent, "butler");
+const { value: BUTLER, rest: afterButler } = readOption(afterAgent, "butler");
+// `--port` / `--butler-port` are `edit`'s own options, extracted through the same
+// readOption choke point as `--butler` above (row 19's leak precedent) rather than left
+// in argv for the positional reader below to trip over.
+const { value: PORT, rest: afterPort } = readOption(afterButler, "port");
+const { value: BUTLER_PORT, rest: argv } = readOption(afterPort, "butler-port");
 // Read verbs attribute nothing, so an unnamed session may still read (cmdRead falls back to
 // "anonymous/read" itself). Every write path demands an identity through THIS one accessor
 // instead of a hand-maintained verb allowlist: a verb list has to be remembered and updated
@@ -273,6 +279,7 @@ const usage = () => {
   zettel init    <dir>                       (creates an empty record; the birth marker is your first txn)
   zettel append  <dir> <markdown>         (append one or more blocks at doc end; subset: paragraphs, h1, h2, bold/italic/link)
   zettel watch   <dir> [--butler <url>]   (notice mentions of your seat and say who should answer; starts nothing — when no one holds the seat it tells you to summon by hand)
+  zettel edit    <dir> [--port N] [--butler-port N] [--no-browser]   (spawn butler + newsprint, open browser; Ctrl+C stops both; --no-browser / ZETTEL_NO_BROWSER suppresses the browser open — set this for any test or automated run)
   (any verb: --agent <id>  — sets the acting agent; else ZETTEL_AGENT, else derived from the
    git worktree name as cc/<session>. Write verbs REFUSE without one — there is no shared default.)`);
   process.exit(1);
@@ -295,6 +302,13 @@ const main = async (): Promise<void> => {
   else if (verb === "append") {
     if (args[0] === undefined) usage();
     else cmdAppend(dir, args.join(" "), requireAgent());
+  }
+  else if (verb === "edit") {
+    await cmdEdit(dir, requireAgent(), {
+      port: PORT ? Number(PORT) : undefined,
+      butlerPort: BUTLER_PORT ? Number(BUTLER_PORT) : undefined,
+      noBrowser: flags.has("--no-browser"),
+    });
   }
   else if (verb === "watch") {
     // `watch` no longer writes anything (2026-07-28 descope: it starts no session), but it still
