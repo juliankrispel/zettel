@@ -91,11 +91,21 @@ export const cmdEdit = async (
     console.log("  browser : suppressed (--no-browser / ZETTEL_NO_BROWSER)");
   } else {
     const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
-    try {
-      spawn(opener, [url], { stdio: "ignore", detached: true }).unref();
-    } catch {
-      // No opener available (headless environment) -- the URLs are already printed above.
-    }
+    // spawn() reports a missing binary via an ASYNC 'error' event on the returned
+    // ChildProcess, not a synchronous throw -- a try/catch around the spawn() call alone
+    // catches nothing here. An EventEmitter's 'error' event with no listener throws inside
+    // Node, which crashes THIS process (taking butler+newsprint down with it) a tick after
+    // the spawn call returns. Concretely: `start` is a cmd.exe builtin, not a PATH
+    // executable, so `spawn("start", [url])` without `shell:true` ENOENTs on Windows; a
+    // minimal Linux box without `xdg-open` installed hits the same path. The listener below
+    // is what actually delivers "best-effort, URLs already printed" -- the opener's failure
+    // is swallowed instead of taking the CLI down with it.
+    const openerChild = spawn(opener, [url], { stdio: "ignore", detached: true });
+    openerChild.on("error", () => {
+      // No opener available (headless environment, or a missing platform opener) -- the
+      // URLs are already printed above.
+    });
+    openerChild.unref();
   }
 
   // Propagate SIGINT/SIGTERM to both children on parent Ctrl+C / kill. Both entries are
