@@ -61,6 +61,16 @@ header#masthead strong { font-weight: 500; letter-spacing: 0.24em; }
   padding: 4vh 0 12vh;
   min-height: 60vh;
   outline: none;
+  /* pre-wrap is load-bearing for contenteditable: the default `white-space:
+     normal` collapses a trailing space at block-end to zero width, and the
+     browser then also collapses the CARET's rendered position back through
+     it — so `getTargetRanges()` reports the pre-space offset for the next
+     keystroke, silently dropping the space (real Chromium repro: type "hello"
+     + Space + "w" and the DOM ends up "hellow ", not "hello w"). Every
+     contenteditable-based editor sets this for exactly this reason; see
+     packages/view-dom/demo/entry.ts for the same fix and the war-story
+     writeup. Task 5 in the M3.1c slice diagnosed this on the homepage side. */
+  white-space: pre-wrap;
 }
 #editor:focus { outline: none; }
 
