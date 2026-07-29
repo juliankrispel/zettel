@@ -1,0 +1,41 @@
+import { doc, marker, text, pid, materialize, type Doc } from "@zettel/model";
+import { mount } from "../src/index.js";
+
+// M1 Task 7 (G-A5) fixture: the smallest possible real-browser host for
+// proving mount.ts's IME composition wiring (Tasks 2-6, composition.ts's
+// gate + mount.ts's onCompositionStart/onCompositionEnd) against a REAL
+// Chromium instead of jsdom. This is demo/e2e wiring only -- no view-dom
+// src logic lives here -- mirrors ../demo/entry.ts's tracer pattern but
+// deliberately minimal: two paragraphs, one hook surface.
+//
+// Doc shape and PositionIds match mount.composition.test.ts's `twoParas()`
+// fixture exactly (agent "a", pid(a,0)/pid(a,1) for block 1's marker/text,
+// pid(a,4)/pid(a,5) for block 2's) -- same jsdom pins this e2e is meant to
+// re-confirm in a real browser, so there is no reason for the doc shape to
+// drift from the unit test it upgrades.
+const start: Doc = doc(
+  marker(pid("a", 0), "paragraph"),
+  text(pid("a", 1), "one"),
+  marker(pid("a", 4), "paragraph"),
+  text(pid("a", 5), "two"),
+);
+
+const host = document.getElementById("editor")!;
+// Task 5 (../demo/entry.ts) finding applies here too: `white-space: pre-wrap`
+// keeps the DOM's logical caret position and its rendered/hit-tested
+// position in agreement, including at a block's trailing edge.
+(host as HTMLElement).style.whiteSpace = "pre-wrap";
+
+const handle = mount(host as HTMLElement, start, { agent: "a" });
+
+// The e2e's only two hooks: materialize() for the model-side read-back, and
+// escapes() -- mount.ts's "DOM mutations that slipped past our
+// preventDefault control" counter -- as the same discipline every other
+// demo (entry.ts, playground.ts, table.ts, figure.ts, spans.ts) exposes
+// (see e.g. ../e2e/show-deleted.e2e.ts's `escapes()===0` assertion). Kept to
+// exactly these two, per the task dispatch: this fixture is minimal on
+// purpose, upgraded to the real newsprint surface once Task 8 lands.
+(window as unknown as { __zettel: { materialize(): string; escapes(): number } }).__zettel = {
+  materialize: () => materialize(handle.getDoc()),
+  escapes: () => handle.escapes(),
+};

@@ -7,6 +7,7 @@ import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
 import type { OffsetMap } from "./render.js";
 import { getIslandView } from "./islands/island-registry.js";
+import { createCompositionGate, type CompositionGate } from "./composition.js";
 // The DOM-free transaction loop (ADR 017, "Teeth for the deferral"): mount.ts calls INTO
 // txn-loop.ts, never the reverse -- see txn-loop.purity.test.ts's grep gate. `CommitOrigin`
 // is re-exported here (index.ts's existing surface) so nothing outside this package needs
@@ -60,6 +61,12 @@ export interface MountHandle {
   toggleMark(markType: "bold" | "italic"): void;
   link(url: string | null): void;
   toggleList(): void;
+  // Turns the block at the current caret/selection into `type` (e.g.
+  // "paragraph" <-> "heading") -- the newsprint surface's heading-keybinding
+  // seam. Same shape as toggleList/toggleMark: one compound transaction, one
+  // undo unit, a controlled no-op (never a throw) when there's no resolvable
+  // block at the caret.
+  setBlockType(type: string): void;
   insertText(text: string): void;
   // Commands IN (ADR 017, the mount transaction seam): commit an arbitrary,
   // caller-built op (or ops) through the SAME commit -> history -> render ->
@@ -157,6 +164,11 @@ export interface MountHandle {
   // actually calls these in production) to exist yet.
   debugSnapshotCaretAsAnchor(): { lo: Anchor; hi: Anchor } | null;
   debugRestoreCaretFromAnchor(snap: { lo: Anchor; hi: Anchor }, doc: Doc): { lo: number; hi: number };
+  // TEST/DEBUG ONLY (Task 2) -- not part of the editing API surface. Exposes the
+  // composition gate's own state (composition.ts) so mount.composition.test.ts can
+  // assert the buffered/drained counts directly, separately from the doc content --
+  // same discipline as debugCell/escapes/bailed/fallbacks above.
+  compositionState?: { composing(): boolean; drained(): number };
 }
 
 // The per-host binding's doc-view + commit seam. `createBinding` (below) owns
@@ -298,6 +310,16 @@ export const mount = (
   // of the edit itself, just how the span was obtained.
   let fallbacks = 0;
   let multiRange = 0;
+
+  // The composition gate (composition.ts, Task 1): a DOM-free state machine deciding
+  // whether an `applyExternal` txn applies immediately or buffers until IME composition
+  // ends. Forward-declared here (assigned once, below, right after its applier --
+  // applyExternalNow, which needs rootBinding/refreshCellLayer -- exists) so the
+  // compositionstart/compositionend listeners wired into createBinding (shared by every
+  // hostEl, root and cell alike) can close over it before it's constructed; every actual
+  // read happens later, at event-dispatch time, by which point mount() has finished
+  // setting it up.
+  let gate: CompositionGate;
 
   // View-side undo/redo selection stacks (pin 2), owned by mount because a
   // session has ONE undo history spanning every editing host. They MIRROR
@@ -931,6 +953,31 @@ export const mount = (
       resetBurst(); // a format op breaks any typing burst, both before and after it
     };
 
+    // Shared commit tail for a bare `[lo,hi)` text replace as its OWN fresh
+    // undoGroup -- never continues a typing burst, never coalesces with
+    // whatever came before. One transaction, one undo unit. Extracted from
+    // insertText (below) so compositionend (G-A1) can reuse the exact same
+    // plan/commit/syncDom/writeSelection/pushUndo/resetBurst tail instead of
+    // duplicating it -- the only difference between the two call sites is
+    // WHERE `lo`/`hi` come from (the live resolved selection for insertText;
+    // the composed run's start offset, computed from the post-composition
+    // caret, for compositionend).
+    const commitInsertAt = (lo: number, hi: number, str: string): boolean => {
+      const doc = ctx.getDoc();
+      const intent: Intent = { kind: "replace", lo, hi, text: str };
+      const group = `group-${groupSeq++}`;
+      const plan = planEdit(doc, alloc, intent, group);
+      if (!plan) return false;
+      ctx.commit(plan.txn, "edit");
+      syncDom();
+      const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
+      writeSelection(selAfter);
+      pushUndo({ group, selBefore: { lo, hi }, selAfter });
+      redoStack = [];
+      resetBurst();
+      return true;
+    };
+
     // Programmatic model-authoritative insert (the DX façade's `type` delegates
     // here). Mirrors doMark's plan/apply/commit/syncDom/writeSelection/undo tail.
     // Inserts at the current selection; with NO resolvable selection (e.g. right
@@ -940,17 +987,7 @@ export const mount = (
       const doc = ctx.getDoc();
       if (str.length === 0) return;
       const r = resolveRange() ?? { lo: positionCount(doc), hi: positionCount(doc) };
-      const intent: Intent = { kind: "replace", lo: r.lo, hi: r.hi, text: str };
-      const group = `group-${groupSeq++}`;
-      const plan = planEdit(doc, alloc, intent, group);
-      if (!plan) return;
-      ctx.commit(plan.txn, "edit");
-      syncDom();
-      const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
-      writeSelection(selAfter);
-      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter });
-      redoStack = [];
-      resetBurst();
+      commitInsertAt(r.lo, r.hi, str);
     };
 
     // Commands IN (ADR 017): commit a caller-built op (or ops) through the exact
@@ -1367,6 +1404,36 @@ export const mount = (
       syncDom();
       writeSelection({ lo: r.lo + caretShift, hi: r.hi + caretShift });
       pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo + caretShift, hi: r.hi + caretShift } });
+      redoStack = [];
+      resetBurst();
+    };
+
+    // Turns the block at the current caret/selection into `type` (e.g.
+    // "paragraph" <-> "heading") -- the newsprint surface's heading-keybinding
+    // seam (Task 22). Same compound-single-tx shape as toggleList above (one
+    // `turnInto` MARK op, one group, one undo unit): resolveRange -> blockInfo
+    // -> tx -> ctx.commit -> syncDom -> writeSelection -> pushUndo -> clear
+    // redoStack -> resetBurst. No-op (bailed++) when there's no resolvable
+    // selection or no block owns it -- the same "controlled no-op, not a
+    // throw" discipline every other MountHandle entry point uses. Unlike
+    // toggleList, this never touches list containment (indent/unlist) -- the
+    // caller decides both directions (heading -> paragraph is just another
+    // `type` value, not a distinct code path here); the caret/selection is
+    // preserved verbatim (turnInto never changes positionCount, so no shift).
+    const setBlockType = (type: string): void => {
+      const r = resolveRange();
+      if (r === null) { bailed++; return; }
+      const bi = blockInfo(r.lo);
+      if (bi === null) { bailed++; return; }
+      if (bi.type === type) return; // already this type -- no-op, no empty tx
+      const doc = ctx.getDoc();
+      const group = `group-${groupSeq++}`;
+      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      const txn = tx(meta, turnInto(doc, bi.markerId, type, alloc.alloc(1)[0]!));
+      ctx.commit(txn, "edit");
+      syncDom();
+      writeSelection({ lo: r.lo, hi: r.hi });
+      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo, hi: r.hi } });
       redoStack = [];
       resetBurst();
     };
@@ -2175,6 +2242,43 @@ export const mount = (
     // capture:true isn't needed -- hostEl IS the target for a Cmd+Z pressed
     // while focus is inside it (keydown bubbles), same as beforeinput above.
     hostEl.addEventListener("keydown", onKeyDown);
+    // IME composition, root AND cell hosts alike: the gate is ONE mount-wide instance
+    // (constructed below, after this factory function -- see `gate`'s own forward-decl
+    // comment), so composing in any host toggles the SAME buffer/apply-now decision every
+    // `applyExternal` call consults, root or nested. Named (not inline) so destroy's
+    // removeEventListener below unregisters the SAME reference, same discipline as
+    // onInput/onKeyDown.
+    const onCompositionStart = (): void => gate.start();
+    // G-A1: the composed run itself -- the text the browser just typed into
+    // the DOM while composing, never routed through onInput/beforeinput
+    // (composition is deliberately un-intercepted, see onInput's isComposition
+    // bail above) -- must land in the MODEL too, as one transaction/one undo
+    // unit, or it only ever exists as an uncommitted DOM mutation the next
+    // reconcile would stomp. `event.data` is the browser's own account of the
+    // final composed string (null/empty on a cancelled composition -- nothing
+    // to commit then). The caret at compositionend sits AFTER the composed
+    // run, so resolveRange() -- the SAME DOM-selection -> model-offset seam
+    // onInput/insertText use -- gives the post-composition offset; the run's
+    // own start is `off - composed.length` back from there, since nothing
+    // else has touched the model in between. Order matters (ADR-relevant):
+    // this commit runs BEFORE gate.end() drains any buffered external txns,
+    // so a queued remote insert whose offset falls PAST the composition point
+    // lands relative to the POST-composition doc, not the pre-composition one.
+    const onCompositionEnd = (e: Event): void => {
+      const composed = (e as CompositionEvent).data ?? "";
+      if (composed.length > 0) {
+        const r = resolveRange();
+        const lo = r === null ? -1 : r.lo - composed.length;
+        if (r !== null && lo >= 0) {
+          loop.runExclusive(() => { commitInsertAt(lo, lo, composed); });
+        } else {
+          bailed++; // no resolvable caret -- swallow, don't throw
+        }
+      }
+      gate.end();
+    };
+    hostEl.addEventListener("compositionstart", onCompositionStart);
+    hostEl.addEventListener("compositionend", onCompositionEnd);
     // selectionchange is a document-level event (Selection is global, not
     // scoped to hostEl) -- fires for every caret/selection move anywhere,
     // including outside hostEl entirely; onSelectionChange's own
@@ -2196,6 +2300,7 @@ export const mount = (
       toggleMark,
       link,
       toggleList,
+      setBlockType,
       insertText,
       dispatch,
       activeMarks,
@@ -2206,6 +2311,8 @@ export const mount = (
       destroy: (): void => {
         hostEl.removeEventListener("beforeinput", onInput as EventListener);
         hostEl.removeEventListener("keydown", onKeyDown);
+        hostEl.removeEventListener("compositionstart", onCompositionStart);
+        hostEl.removeEventListener("compositionend", onCompositionEnd);
         document.removeEventListener("selectionchange", onSelectionChange);
       },
     };
@@ -2356,16 +2463,51 @@ export const mount = (
   // explicitly below instead). subscribe() fires (the UI must repaint) but onCommit
   // deliberately does NOT -- echoing a remote txn back onto that channel would loop it back
   // onto the wire.
-  const applyExternal = (txn: Transaction | readonly Transaction[]): void => {
-    const applied = loop.applyExternal(txn, {
-      snapshotCaret: () => rootBinding.debugSnapshotCaretAsAnchor(),
-      afterApply: () => {
-        rootBinding.update();
-        refreshCellLayer();
-      },
-      restoreCaret: (snap, postDoc) => rootBinding.debugRestoreCaretFromAnchor(snap, postDoc),
+  //
+  // Renamed applyExternalNow (Task 2): the pre-Task-2 `applyExternal` body, unchanged,
+  // with ONE addition -- the `loop.runExclusive` wrap the MountHandle-level entry used to
+  // apply at ITS OWN call site (`applyExternal: (txn) => loop.runExclusive(() =>
+  // applyExternal(txn))`) is folded in HERE instead, because this function is now also the
+  // composition gate's `applyNow` (composition.ts, Task 1) -- reached from `gate.end()`
+  // fired by the compositionend listener, a call path that never goes through the public
+  // `applyExternal` wrapper below at all. Folding the guard in here means every actual
+  // doc-mutating apply, on any path (immediate or gate-drained), goes through the exact
+  // same re-entrancy guard exactly once.
+  const applyExternalNow = (txn: Transaction | readonly Transaction[]): void => {
+    loop.runExclusive(() => {
+      const applied = loop.applyExternal(txn, {
+        snapshotCaret: () => rootBinding.debugSnapshotCaretAsAnchor(),
+        afterApply: () => {
+          rootBinding.update();
+          refreshCellLayer();
+        },
+        restoreCaret: (snap, postDoc) => rootBinding.debugRestoreCaretFromAnchor(snap, postDoc),
+      });
+      if (applied) notify();
     });
-    if (applied) notify();
+  };
+  // composition.ts (Task 1) owns the "buffer or apply now?" decision; mount owns the
+  // applier (applyExternalNow above). Assigns the forward-declared `gate` (see its
+  // own comment near escapes/bailed/fallbacks, above) now that applyExternalNow --
+  // which needs rootBinding + refreshCellLayer -- actually exists.
+  gate = createCompositionGate((txns) => applyExternalNow(txns));
+
+  // Public applyExternal (MountHandle's contract, unchanged from the caller's view):
+  // normalizes `txn` to a list, then either applies it as ONE batch right now (outside a
+  // composition window -- preserves the single-reconcile-pass contract
+  // mount.applyExternal.test.ts's bulk test pins: routing a multi-txn array through
+  // `gate.enqueue` one-by-one would apply/reconcile/notify once PER txn instead of once
+  // for the whole batch) or, if a composition window is open, enqueues each txn
+  // individually into the gate's FIFO buffer -- which itself drains as ONE batch through
+  // this same applyExternalNow at compositionend, so the single-reconcile contract holds
+  // on that path too.
+  const applyExternalPublic = (txn: Transaction | readonly Transaction[]): void => {
+    const list = Array.isArray(txn) ? (txn as readonly Transaction[]) : [txn as Transaction];
+    if (gate.composing()) {
+      for (const t of list) gate.enqueue(t);
+    } else {
+      applyExternalNow(list);
+    }
   };
 
   // Initial cell bindings for the table(s) the root binding just rendered.
@@ -2405,10 +2547,11 @@ export const mount = (
     toggleMark: (markType) => loop.runExclusive(() => rootBinding.toggleMark(markType)),
     link: (url) => loop.runExclusive(() => rootBinding.link(url)),
     toggleList: () => loop.runExclusive(() => rootBinding.toggleList()),
+    setBlockType: (type) => loop.runExclusive(() => rootBinding.setBlockType(type)),
     insertText: (text) => loop.runExclusive(() => rootBinding.insertText(text)),
     dispatch: (op) => loop.runExclusive(() => rootBinding.dispatch(op)),
     onCommit: (listener) => loop.onCommit(listener),
-    applyExternal: (txn) => loop.runExclusive(() => applyExternal(txn)),
+    applyExternal: (txn) => applyExternalPublic(txn),
     activeMarks: () => rootBinding.activeMarks(),
     // Root-delegated: resolves against the ROOT binding's doc-view + offset map. A selection
     // inside a table cell is foreign to the root binding, so this returns null for it (the
@@ -2421,6 +2564,11 @@ export const mount = (
     debugCell: (key) => {
       const entry = cellBindings.get(key);
       return entry ? { touched: entry.binding.touched, removed: entry.binding.removed, host: entry.binding.host } : undefined;
+    },
+    // TEST/DEBUG ONLY (Task 2) -- see the MountHandle interface doc comment above.
+    compositionState: {
+      composing: () => gate.composing(),
+      drained: () => gate.drainedCount(),
     },
     destroy: () => {
       observer.disconnect();

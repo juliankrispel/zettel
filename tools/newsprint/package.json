@@ -1,0 +1,18 @@
+{
+  "name": "@zettel-tools/newsprint",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The generic newsprint editor surface. Doc-agnostic. Loads any record dir via the butler and mounts one continuous editor.",
+  "scripts": {
+    "dev": "node --import tsx web/serve.mjs",
+    "build": "node --import tsx web/build.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@zettel/model": "workspace:*",
+    "@zettel/view-dom": "workspace:*",
+    "@zettel/projection": "workspace:*",
+    "@zettel/editor": "workspace:*"
+  }
+}

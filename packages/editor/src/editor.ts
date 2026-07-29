@@ -20,6 +20,12 @@ export interface Editor {
   italic(): void;
   link(url: string | null): void;
   toggleList(): void;
+  // Turns the block at the current caret/selection into `type` (e.g.
+  // "paragraph", "heading", "heading-2") -- delegates to MountHandle's
+  // own setBlockType (which owns the compound turnInto tx end-to-end,
+  // same runExclusive+commit shape as toggleList). The newsprint surface's
+  // heading-keybinding seam (matchHeadingBinding -> editor.setBlockType).
+  setBlockType(type: string): void;
   selectAll(): void;
   undo(): void;
   redo(): void;
@@ -251,6 +257,7 @@ export const createEditor = (opts?: {
     italic() { need().toggleMark("italic"); },
     link(url) { need().link(url); },
     toggleList() { need().toggleList(); },
+    setBlockType(type) { need().setBlockType(type); },
     selectAll() {
       need();
       const el = rootEl!;

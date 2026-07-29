@@ -126,6 +126,9 @@ importers:
       '@zettel/island-comment':
         specifier: workspace:*
         version: link:../island-comment
+      '@zettel/island-gloss':
+        specifier: workspace:*
+        version: link:../island-gloss
       '@zettel/model':
         specifier: workspace:*
         version: link:../model

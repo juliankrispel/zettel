@@ -1,0 +1,78 @@
+/* Newsprint typography — extracted verbatim from tools/homepage/chrome.html
+   (M1 § D "the design language the name protects"). Homepage-specific
+   selectors (contents list, figure grid, monograph furniture, ornaments,
+   inscriptions) are deliberately NOT copied here — this file is what
+   newsprint IS, not what the homepage was.
+   Copies only; homepage stays byte-identical (G-D3). */
+
+:root { color-scheme: light; }
+
+/* the measure is tied to the window: a wide desk gets a larger page */
+html { font-size: clamp(16px, 0.81vw + 10.2px, 25px); }
+
+body {
+  margin: 0;
+  background: #efebe0;
+  color: #1a1712;
+  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Charter, Georgia, serif;
+  line-height: 1.72;
+  font-variant-numeric: oldstyle-nums;
+  font-feature-settings: "onum" 1;
+}
+
+/* the reading measure — half of what makes it newsprint */
+.measure { max-width: 62rem; margin: 0 auto; padding: 0 7vw; }
+
+/* masthead: quiet, small, above the ink */
+header#masthead {
+  padding: 4vh 0 6vh;
+  font-size: 0.72rem;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: #8d867a;
+}
+header#masthead strong { font-weight: 500; letter-spacing: 0.24em; }
+
+/* headings and paragraphs, generic — no homepage numbering or apparatus */
+#editor h1 {
+  font-weight: 600;
+  font-size: clamp(1.8rem, 2.6vw, 2.3rem);
+  letter-spacing: 0.004em;
+  margin: 0 0 0.4rem;
+  line-height: 1.2;
+}
+#editor h2 {
+  font-weight: 600;
+  font-size: 1.32rem;
+  letter-spacing: 0.004em;
+  margin: 1.6rem 0 0.9rem;
+  line-height: 1.35;
+}
+#editor p {
+  margin: 0;
+  font-size: 1.04rem;
+  max-width: 52ch;
+  line-height: 1.8;
+}
+#editor p + p { text-indent: 1.5em; }
+
+/* the editing surface: give it the same air the printed page has */
+#editor {
+  padding: 4vh 0 12vh;
+  min-height: 60vh;
+  outline: none;
+  /* pre-wrap is load-bearing for contenteditable: the default `white-space:
+     normal` collapses a trailing space at block-end to zero width, and the
+     browser then also collapses the CARET's rendered position back through
+     it — so `getTargetRanges()` reports the pre-space offset for the next
+     keystroke, silently dropping the space (real Chromium repro: type "hello"
+     + Space + "w" and the DOM ends up "hellow ", not "hello w"). Every
+     contenteditable-based editor sets this for exactly this reason; see
+     packages/view-dom/demo/entry.ts for the same fix and the war-story
+     writeup. Task 5 in the M3.1c slice diagnosed this on the homepage side. */
+  white-space: pre-wrap;
+}
+#editor:focus { outline: none; }
+
+/* caret + selection: darkroom-friendly, no glaring blue */
+#editor ::selection { background: rgba(122, 74, 31, 0.18); }
