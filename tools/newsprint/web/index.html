@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Zettel — the record, live</title>
+    <style>
+      /* the homepage's own <style> is injected at runtime; this is only the collaboration chrome */
+      #rail { position: absolute; top: 0; width: 300px; }
+      .slip {
+        position: absolute; width: 288px; box-sizing: border-box;
+        background: #f4f0e5; border: 1px solid rgba(141,134,122,0.45);
+        padding: 0.6rem 0.8rem; font-size: 0.8rem; line-height: 1.6; color: #555046;
+        font-family: "Iowan Old Style", Palatino, Georgia, serif;
+        transition: top .15s ease;
+      }
+      .slip.active { border-color: #c9a227; box-shadow: 0 2px 10px rgba(0,0,0,.10); }
+      /* type accent: comment keeps the original gold rail; gloss gets a distinct slate-blue
+         accent so the two annotation kinds read apart at a glance in the margin. */
+      .slip.comment { border-left: 3px solid #c9a227; }
+      .slip.gloss { border-left: 3px solid #5b7f9e; }
+      .slip .snip { font-size: 0.72rem; color: #8d867a; border-left: 2px solid #c9a227; padding-left: .4rem; margin-bottom: .4rem; }
+      .slip.gloss .snip { border-left-color: #5b7f9e; }
+      /* the slip is a compact OPENER now (Task 2.3) -- just a preview, no input/buttons (those
+         moved into #panel below); .preview covers both the gloss bodyText preview and the
+         comment's replies-count/first-reply-text preview (rail.ts's repliesPreview). */
+      .slip .preview { font-style: italic; color: #8d867a; }
+      ::highlight(comment) { background: #fdf0c0; }
+      ::highlight(comment-active) { background: #f6d55a; }
+      ::highlight(gloss) { background: #dbe7f0; }
+      /* Requirement A: the ONE floating selection affordance (Comment | Gloss), replacing the
+         old independent #commentBtn/#glossBtn browser buttons -- `.slip.selection-affordance`
+         reuses the rail slip's own paper/hairline/serif palette so it reads as the slips'
+         family, not browser chrome; it costs nothing to ignore (no bevels, no default button
+         backgrounds/borders). `.selection-affordance` narrows `.slip`'s block width down to a
+         compact pill and lifts it above the rail (`z-index`). */
+      .slip.selection-affordance { position: absolute; z-index: 20; width: auto; display: flex; gap: .7rem; padding: .3rem .5rem; }
+      .slip.selection-affordance[hidden] { display: none; }
+      .text-action {
+        font: inherit; font-size: 0.68rem; font-family: "Iowan Old Style", Palatino, serif;
+        font-variant: small-caps; letter-spacing: .04em; color: #555046;
+        background: none; border: 0; border-bottom: 1px solid rgba(141,134,122,0.5); cursor: pointer; padding: 0;
+      }
+      .text-action:hover { border-bottom-color: #1a1712; color: #1a1712; }
+      /* the panel drawer (Task 2.3): the FULL actionable surface for a comment/gloss -- the
+         rail slip above is just its compact opener. Ported from seam-demo.html:50-68, adapted
+         to the homepage's parchment palette (paper #f4f0e5, hairline rgba(141,134,122,.45),
+         accent #c9a227). */
+      #panel { position: fixed; top: 0; right: 0; height: 100vh; width: 380px; min-width: 280px; max-width: 70vw;
+        background: #f4f0e5; border-left: 1px solid rgba(141,134,122,0.45); box-shadow: -6px 0 24px rgba(0,0,0,.10);
+        overflow-y: auto; padding: 1.2rem 1.4rem; z-index: 30;
+        font-family: "Iowan Old Style", Palatino, Georgia, serif; font-size: 0.85rem; color: #555046; }
+      #panel[hidden] { display: none; }
+      #panelResize { position: absolute; left: 0; top: 0; width: 6px; height: 100%; cursor: col-resize; }
+      #panelClose { position: absolute; right: .6rem; top: .5rem; border: none; background: transparent; font-size: 1.4rem; cursor: pointer; color: #8d867a; }
+      .panel-excerpt { font-style: italic; color: #555046; border-left: 3px solid rgba(141,134,122,0.45); padding-left: .6rem; margin-bottom: 1rem; }
+      .panel-excerpt.orphan { color: #c73e1d; text-decoration: line-through; }
+      /* a thread must read as a conversation at a glance (brief Finding 2). One hairline between
+         turns, and every turn after the opening utterance insets, so who-answered-whom is visible
+         without reading a word.
+         The hairline is a border-TOP on every turn after the first, which IS "between turns" —
+         stated directly so there is no last-one special case to get wrong. (`:last-of-type` was
+         the trap: the composer is a `div` sibling too, so the final .panel-reply is not the last
+         div in the panel and the rule silently never matched, leaving a rule under the last turn.) */
+      .panel-reply { margin: .8rem 0; }
+      .panel-reply + .panel-reply { margin-left: .8rem; padding: .6rem 0 0 .7rem;
+        border-top: 1px solid rgba(141,134,122,0.3); border-left: 1px solid rgba(141,134,122,0.3); }
+      .panel-reply.deleted .panel-para { text-decoration: line-through; opacity: .6; }
+      /* attribution is typographically PRIMARY (Attribution A): author in small caps in the
+         agent's own colour (set inline by panel.ts, from attribution.ts's agentColor), claimed
+         time quiet in the corner. These used to be one string in the same face and colour as the
+         sentence below it, which is how a thread of two turns read as two undifferentiated
+         paragraphs. */
+      .panel-meta { display: flex; align-items: baseline; gap: .6rem; margin-bottom: .2rem; }
+      .panel-who { font-variant: small-caps; letter-spacing: .06em; font-weight: 600; font-size: 0.8rem; }
+      .panel-when { margin-left: auto; font-size: 0.7rem; color: #8d867a; font-variant-numeric: oldstyle-nums; }
+      .panel-para { margin: .2rem 0; }
+      .panel-body { font-style: italic; margin: .6rem 0 1rem; }
+      .rx-row { display: flex; gap: 4px; margin-top: .3rem; align-items: center; flex-wrap: wrap; }
+      .rx-row .chip, .rx-tray .chip { cursor: pointer; }
+      .chip { font-size: 0.72rem; line-height: 1; padding: 2px 6px; border: 1px solid rgba(141,134,122,0.45); border-radius: 10px; background: #fffdf7; }
+      .chip.mine { background: #f6e9bf; border-color: #c9a227; }
+      .chip.ghost { color: #8d867a; }
+      .rx-tray { display: inline-flex; gap: 2px; margin-left: 4px; }
+      .rx-tray[hidden] { display: none; }
+      /* scoped to #panelBody (not #panel) so these rules never reach the sibling #panelClose,
+         which has its own close-icon styling above and would otherwise be shrunk/underlined
+         by these -- #panelClose is a `button` too, but lives outside #panelBody's subtree. */
+      /* the composer's form language (brief Finding 4): a HAIRLINE-UNDERLINED field on the paper
+         itself, not a stock bordered box on handmade paper. The textarea also lets Shift+Enter make
+         the blank line a second paragraph needs -- it starts one line tall and grows only when the
+         writer asks for room. */
+      #panelBody .reply-input, #panelBody .panel-body-edit {
+        width: 100%; box-sizing: border-box; font: inherit; font-size: 0.8rem; line-height: 1.4;
+        background: transparent; border: 0; border-bottom: 1px solid rgba(141,134,122,0.45);
+        padding: .3rem .1rem; margin-top: .6rem; resize: vertical; color: #1a1712; }
+      #panelBody .reply-input:focus, #panelBody .panel-body-edit:focus { outline: none; border-bottom-color: #c9a227; }
+      #panelBody .reply-input { min-height: 1.9rem; }
+      #panelBody .reply-input::placeholder { color: #8d867a; font-style: italic; }
+      /* the hint reads as apparatus, not instruction: it shows the syntax and costs nothing to
+         ignore. The send glyph sits opposite it -- Enter-to-send is invisible to a pointer user. */
+      #panelBody .reply-foot { display: flex; justify-content: space-between; align-items: baseline; gap: .6rem; margin-top: .25rem; }
+      #panelBody .reply-hint { font-size: 0.64rem; color: #8d867a; opacity: .8; letter-spacing: .02em; }
+      #panelBody .reply-send { font-size: 0.9rem; letter-spacing: 0; border-bottom: 0; color: #8d867a; }
+      #panelBody .reply-send:hover { color: #1a1712; border-bottom: 0; }
+      /* A mention reads as a name in the seat's own colour (colour IS the agent) -- not a link,
+         not a button. `data-self` reuses the roster square's quiet register: a hairline under the
+         name, never a fill. */
+      #panelBody .mention { font-weight: 600; }
+      #panelBody .mention[data-self="true"] { box-shadow: inset 0 -1px 0 currentColor; }
+      /* The @ menu: a quiet list ABOVE the composer, inside its own box. */
+      #panelBody .reply-composer { position: relative; }
+      #panelBody .mention-menu { position: absolute; left: 0; bottom: 100%; z-index: 5; min-width: 11rem;
+        max-height: 40vh; overflow-y: auto;
+        background: #f7f4ec; border: 1px solid rgba(26,23,18,.18); box-shadow: 0 2px 8px rgba(26,23,18,.12); }
+      /* Flipped by mention-menu.ts when the composer sits too near the top for the menu to open
+         upward — otherwise a long roster paints off the top of the viewport. */
+      #panelBody .mention-menu.below { bottom: auto; top: 100%; }
+      #panelBody .mention-menu button { display: flex; align-items: center; gap: .4rem; width: 100%; text-align: left;
+        padding: .15rem .5rem;
+        background: none; border: 0; font: inherit; font-size: 0.72rem; color: #1a1712; cursor: pointer; }
+      #panelBody .mention-menu button.active { background: rgba(26,23,18,.07); }
+      /* Presence in the menu is the SAME printer's mark as the collaborator row (#seats .seat),
+         at menu scale — one seat, one mark, wherever it appears. The square is rendered for
+         absent seats too so the names stay in one column: arriving presence colours a square in
+         place rather than shifting the row. A seat that has only ever written here recedes to the
+         page's quiet grey; the one that is connected keeps the ink. */
+      #panelBody .mention-menu .monogram { flex: none; width: 14px; height: 14px;
+        border: 1px solid rgba(141,134,122,0.35);
+        display: inline-flex; align-items: center; justify-content: center;
+        font-size: 8px; letter-spacing: 0.04em; font-style: normal; color: transparent; }
+      #panelBody .mention-menu button.present .monogram { border-color: currentColor; }
+      #panelBody .mention-menu button:not(.present) { color: #8d867a; }
+      /* LIFECYCLE register (brief Finding 3): resolve/retract as quiet small-caps text-actions in
+         the header region, siblings in tone of the runhead's SHOW DELETED -- never in the
+         composer's seat, where `resolve` used to sit wearing the only button on the page. */
+      #panelBody .panel-lifecycle { display: flex; gap: .9rem; margin: 0 3rem .8rem 0; }
+      #panelBody .row { display: flex; gap: .5rem; margin-top: .6rem; }
+      /* the COMPOSING register: edit/save/cancel act on text being written, so they keep the
+         composer's own italic voice. `:not(.text-action)` matters -- this selector outranks
+         `.text-action` on specificity, so without it the lifecycle actions above would render
+         italic and the two registers would collapse back into one. */
+      #panelBody button:not(.chip):not(.text-action) { font: inherit; font-size: 0.72rem; font-family: "Iowan Old Style", Palatino, serif; font-style: italic; color: #555046; background: none; border: 0; border-bottom: 1px solid rgba(141,134,122,0.5); cursor: pointer; padding: 0; }
+      #panelBody button:not(.chip):not(.text-action):hover { border-bottom-color: #1a1712; color: #1a1712; }
+      .z-code-inline { font-family: ui-monospace, monospace; background: #ece5d3; padding: 0 .25em; border-radius: 3px; }
+      /* showDeleted */
+      del[data-deleted-by] { color: #c73e1d; text-decoration: line-through; text-decoration-color: rgba(199,62,29,0.5); }
+      /* the runhead control: a small-caps word, not a switch */
+      #runhead { position: fixed; top: 0.8rem; right: 1.2rem; z-index: 30; font-family: "Iowan Old Style", Palatino, serif;
+        font-size: 0.66rem; letter-spacing: 0.18em; text-transform: uppercase; color: #8d867a; }
+      #runhead a { color: inherit; text-decoration: none; border-bottom: 1px solid rgba(141,134,122,0.5); cursor: pointer; margin-left: 0.9rem; }
+      #runhead a.on { color: #c73e1d; border-bottom-color: #c73e1d; }
+      #runhead .who { color: #555046; font-style: italic; text-transform: none; letter-spacing: 0; margin-right: .3rem; }
+      /* the collaborator row: a printer's mark, not a chat avatar — this page has no
+         photographs and no bevels. Self's double-border answers whose pen, which is a
+         different question from who is here. */
+      #seats { display: inline-flex; gap: 5px; margin-right: 0.7rem; vertical-align: middle; }
+      #seats .seat { width: 18px; height: 18px; border: 1px solid rgba(141,134,122,0.5);
+        display: inline-flex; align-items: center; justify-content: center; font-size: 10px;
+        letter-spacing: 0.04em; font-style: normal; cursor: default; animation: seatArrive .16s ease-out; }
+      #seats .seat.self { box-shadow: inset 0 0 0 1px #fdfbf5, inset 0 0 0 2px currentColor; }
+      @keyframes seatArrive { from { opacity: 0 } to { opacity: 1 } }
+      @media (prefers-reduced-motion: reduce) { #seats .seat { animation: none } }
+      /* the guard banner: a throwing record-mutating handler surfaces HERE and the surface stays
+         mounted (never a silent white-screen). In-palette: paper bg, ink text, amber hairline. */
+      #guardBanner { position: fixed; top: 0; left: 0; right: 0; z-index: 50; display: none;
+        background: #f4f0e5; color: #555046; border-bottom: 1px solid #c9a227;
+        font-family: "Iowan Old Style", Palatino, serif; font-size: 0.8rem; padding: .5rem 1rem; }
+      #guardBanner.show { display: block; }
+      /* the house fade (160ms opacity + 3px rise) for newly-arrived replies; reduced-motion off */
+      @keyframes arrive { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+      .fadein { animation: arrive .16s ease-out; }
+      @media (prefers-reduced-motion: reduce) { .fadein { animation: none; } .slip { transition: none; } }
+      /* mark-decorations.ts paints em/emkind/fnref as classed spans (not the real <em>/<sup>
+         tags the publish path emits), so chrome.html's tag-targeted rules for `em`, `.kind`
+         and `sup.fnref` don't reach them. Mirror their key visual properties here so these
+         marks look right during editing. */
+      .em { font-style: italic; }
+      .kind { font-style: italic; font-weight: 400; }
+      .fnref { vertical-align: super; font-size: 0.65em; color: #8d867a; letter-spacing: 0; }
+    </style>
+  </head>
+  <body>
+    <div id="guardBanner"></div>
+    <div id="runhead"><span id="seats"></span><span class="who"></span><a id="tDeleted">show deleted</a><a id="tUndo" title="undo">↶</a><a id="tRedo" title="redo">↷</a></div>
+    <div id="page"></div>
+    <div id="rail"></div>
+    <div id="panel" hidden>
+      <div id="panelResize" title="Drag to resize"></div>
+      <button id="panelClose" title="Close">×</button>
+      <div id="panelBody"></div>
+    </div>
+    <script type="module" src="./dist/bundle.js"></script>
+  </body>
+</html>
