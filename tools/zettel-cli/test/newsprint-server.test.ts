@@ -49,13 +49,50 @@ test("an unknown path 404s rather than throwing", async () => {
   server.close(); rmSync(d, { recursive: true, force: true });
 });
 
-// The static server must never hand out files outside its own directory. A request for
-// ../../../etc/passwd is the classic probe, and `join()` alone happily resolves it.
-test("path traversal cannot escape the static dir", async () => {
+// The static server must never hand out files outside its own directory.
+//
+// A literal ".." in the request line is NOT a live vector here: WHATWG `URL` collapses
+// dot-segments in `.pathname` before the handler ever sees them -- true for fetch() clients
+// (undici normalizes client-side) and for raw sockets alike (Node's own URL parsing
+// normalizes server-side too), verified directly against this server. So "/../secret.txt"
+// arrives already flattened to "/secret.txt" and can never reach `join()` with a real ".." in
+// it -- guard or no guard.
+//
+// The genuine vector is an ENCODED separator. URL normalization only collapses dot-segments
+// that are already real "/"-delimited path segments; it does not decode "%2F" first, so
+// "/..%2Fsecret.txt" survives `.pathname` untouched. The handler's `decodeURIComponent()`
+// then runs AFTER that normalization pass and turns "%2F" into "/", producing a REAL ".."
+// that reaches `join()` for the first time -- exactly the case the containment guard exists
+// to catch.
+test("path traversal via an encoded separator cannot escape the static dir", async () => {
   const d = fixture();
-  writeFileSync(join(d, "..", `secret-${d.split("-").pop()}.txt`), "should not be served");
+  const secretName = `secret-${d.split("-").pop()}.txt`;
+  // The secret lives OUTSIDE d (one directory up), so a successful escape is observable: it
+  // would come back as a 200 carrying this exact body.
+  const secretPath = join(d, "..", secretName);
+  writeFileSync(secretPath, "leaked");
+
+  // Prove the fixture before the property. Run the SAME parse-then-decode expression the
+  // handler uses (`decodeURIComponent(new URL(req.url, "http://x").pathname)`, from
+  // src/newsprint-server.ts) against the crafted request path, and confirm it actually
+  // yields a real ".." segment. If this assertion ever failed, the property test below could
+  // pass for the wrong reason -- the request mangled into 404-worthy nonsense rather than
+  // stopped by the guard -- and the test would be vacuous again.
+  const requestPath = `/..%2F${secretName}`;
+  const decoded = decodeURIComponent(new URL(requestPath, "http://x").pathname);
+  assert.equal(
+    decoded,
+    `/../${secretName}`,
+    "the crafted request must decode to a real .. after URL parsing, or this isn't testing the guard",
+  );
+
   const { server, base } = await listen(d);
-  const res = await fetch(`${base}/../secret-${d.split("-").pop()}.txt`);
-  assert.notEqual(res.status, 200);
-  server.close(); rmSync(d, { recursive: true, force: true });
+  try {
+    const res = await fetch(`${base}${requestPath}`);
+    assert.notEqual(res.status, 200, "the guard should reject the escape rather than serve the secret");
+  } finally {
+    server.close();
+    rmSync(d, { recursive: true, force: true });
+    rmSync(secretPath, { force: true });
+  }
 });
