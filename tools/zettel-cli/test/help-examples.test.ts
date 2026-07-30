@@ -319,11 +319,27 @@ test("every command in the package README runs, too", () => {
 // why the defect shipped.
 const DEAD_BUTLER = "http://127.0.0.1:1";
 
-const zettelCapture = (args: string[]): { status: number | null; stdout: string; stderr: string } => {
+const zettelCapture = (
+  args: string[],
+  cwd: string = ROOT,
+): { status: number | null; stdout: string; stderr: string } => {
   const r = spawnSync("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args], {
-    cwd: ROOT, env: ENV, encoding: "utf8",
+    cwd, env: ENV, encoding: "utf8",
   });
   return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+};
+
+// The commands a reader extracts from a pointer: the backticked spans whose first words are the
+// CLI's own invocation, with that prefix stripped so they can be re-spawned directly.
+const commandsIn = (pointer: string): string[][] => {
+  const prefix = shellWords(cliInvocation());
+  return [...pointer.matchAll(/`([^`]+)`/g)]
+    .map((m) => shellWords(m[1]!))
+    // NUL-joined, not space-joined: a token that itself contains a space would otherwise alias
+    // a two-token prefix. (Written as the \0 ESCAPE — the earlier form embedded a literal NUL
+    // byte in the source, which makes every grep treat this file as binary and silently skip it.)
+    .filter((toks) => toks.slice(0, prefix.length).join("\0") === prefix.join("\0"))
+    .map((toks) => toks.slice(prefix.length));
 };
 
 test("every command inside the summon pointer runs, and writes only what it shows", () => {
@@ -343,11 +359,7 @@ test("every command inside the summon pointer runs, and writes only what it show
   const pointer = spoken[3]!;
 
   // The commands live in backticks inside the pointer. Extracting them is what a reader does.
-  const prefix = shellWords(cliInvocation());
-  const commands = [...pointer.matchAll(/`([^`]+)`/g)]
-    .map((m) => shellWords(m[1]!))
-    .filter((toks) => toks.slice(0, prefix.length).join(" ") === prefix.join(" "))
-    .map((toks) => toks.slice(prefix.length));
+  const commands = commandsIn(pointer);
   assert.ok(
     commands.length >= 2,
     `the pointer shows fewer than two runnable commands — either it stopped telling the agent how to answer, or it stopped naming the CLI the way paths.ts says to (${cliInvocation()}):\n${pointer}`,
@@ -392,6 +404,45 @@ test("every command inside the summon pointer runs, and writes only what it show
       );
     }
   }
+});
+
+// THE OTHER HALF OF "PASTED INTO A SECOND TERMINAL": the cwd.
+//
+// `cmdSummon` used to interpolate the record dir exactly as typed, so
+// `zettel summon thesis.zettel <handle>`, run standing in the record's parent, emitted
+// `… reply thesis.zettel THREAD-HANDLE 'your reply'`. The line is then pasted into a DIFFERENT
+// terminal, and a relative path resolves against THAT terminal's cwd — which is not, in general,
+// the directory the summon was run from. Measured on the shipped pointer: `zettel: no base.json
+// in rec`. It failed at the last step of the acceptance walk, in the one line whose job is
+// handing a thread to somebody.
+//
+// Driven from a REAL invocation with a relative dir and executed from an unrelated working
+// directory, because that is the actual property. Asserting the string starts with `/` would pass
+// for a pointer that names an absolute path to the wrong place.
+test("a pointer emitted from a relative dir runs from a completely different cwd", () => {
+  const thread = freshThread("relative dir");
+  // Typed the way a human types it: standing in ROOT, naming the record beside them.
+  const line = zettel(["summon", "thesis.zettel", thread]).trim();
+  const pointer = shellWords(line)[3]!;
+  const commands = commandsIn(pointer);
+  assert.ok(commands.length >= 2, `the pointer must show its commands:\n${pointer}`);
+
+  // Neither the record's parent nor anywhere beneath it.
+  const elsewhere = mkdtempSync(join(tmpdir(), "zettel-elsewhere-"));
+
+  for (const argv of commands) {
+    // ONLY the thread placeholder is substituted here — deliberately NOT `substitute()`, which
+    // also rewrites the record's name to an absolute path. Using it would have the harness
+    // supply the very thing the pointer is on trial for, and this gate could never go red.
+    const substituted = argv.map((tok) => (tok === "THREAD-HANDLE" ? thread : tok));
+    const { status, stdout, stderr } = zettelCapture(substituted, elsewhere);
+    assert.equal(
+      status, 0,
+      `a summoned session pasting this into a second terminal gets nothing:\n  ${substituted.join(" ")}\n  (cwd ${elsewhere})\n${stdout}${stderr}`,
+    );
+  }
+  // The reply really landed, rather than exiting 0 somewhere harmless.
+  assert.match(zettel(["read", RECORD, "--comments"]), /your reply/);
 });
 
 // ---- the documented refusals ----------------------------------------------

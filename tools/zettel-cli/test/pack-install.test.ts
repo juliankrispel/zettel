@@ -166,7 +166,9 @@ test("the packed tarball installs into a bare directory and works end to end", a
   const commented = run("node", [bin, "--agent", SEAT, "comment", rec, findBlockHandle(rec), "is this right?"], tmp);
   const thread = commented.match(/thread (\S+)/)?.[1];
   assert.ok(thread, `could not find a thread handle in: ${commented}`);
-  const summoned = run("node", [bin, "summon", rec, thread!, "--agent", SEAT], tmp);
+  // Summoned with a RELATIVE dir, standing in the record's parent — the way a human types it.
+  // What the pointer then carries is the whole point of the cwd choice below.
+  const summoned = run("node", [bin, "summon", "rec", thread!, "--agent", SEAT], tmp);
   const lines = summoned.trim().split("\n");
   assert.equal(lines.length, 1, `summon must print exactly one line, got ${lines.length}:\n${summoned}`);
   assert.match(lines[0]!, /^ZETTEL_AGENT=\S+ claude -p '.*'$/);
@@ -204,8 +206,20 @@ test("the packed tarball installs into a bare directory and works end to end", a
     npm_config_offline: "true",
     npm_config_update_notifier: "false",
   };
+  // AND FROM A CWD THAT IS NOT THE RECORD'S PARENT. The line was emitted from `tmp` (where
+  // `rec` resolves); it is pasted into a second terminal standing somewhere else entirely. A
+  // harness that runs it from the record's parent supplies the missing condition, which is the
+  // same assistance the scrubbed PATH above exists to remove.
+  //
+  // A SUBDIRECTORY OF THE INSTALL, deliberately, and the constraint is npx's and not ours: `npm
+  // exec` resolves a local bin by walking UP from cwd, so the pasted line already requires a
+  // terminal somewhere inside the project that installed zettel. That is the real shape of the
+  // paste. What must NOT additionally be required is the one exact directory the summon was run
+  // from — which is what a relative record path in the pointer demands.
+  const foreignCwd = join(install, "notes", "drafts");
+  mkdirSync(foreignCwd, { recursive: true });
   const inStrangerShell = (line: string): { status: number | null; stdout: string; stderr: string } =>
-    spawnSync("/bin/sh", ["-c", line], { cwd: install, encoding: "utf8", env: strangerEnv });
+    spawnSync("/bin/sh", ["-c", line], { cwd: foreignCwd, encoding: "utf8", env: strangerEnv });
 
   assert.notEqual(
     inStrangerShell("command -v zettel").status, 0,

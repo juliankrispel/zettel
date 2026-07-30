@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { readThreads, seatsInDoc } from "@zettel/marginalia";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import type { Wake } from "./watch/decide.ts";
@@ -107,10 +108,29 @@ export const buildPointer = (opts: {
  * reuses the identity: one summon, one seat, however many runs.
  */
 export const cmdSummon = async (
-  dir: string,
+  dirArg: string,
   handle: string,
   opts: { as: string | null; butler: string | null; taken?: ReadonlySet<string> },
 ): Promise<void> => {
+  // THE RECORD PATH IN THE POINTER IS ABSOLUTE, and it is resolved HERE, once, before anything
+  // is built from it.
+  //
+  // A summon line is emitted in one terminal and pasted into ANOTHER — that is the entire point
+  // of printing it rather than acting on it. A relative dir resolves against the pasting
+  // terminal's cwd, which is not, in general, the directory the summon was run from. Measured:
+  // `zettel summon thesis.zettel <handle>` from the record's parent emitted
+  // `… reply thesis.zettel …`, and the pasted line answered `no base.json in thesis.zettel`. It
+  // failed at the last step of the acceptance walk.
+  //
+  // THIS IS NOT THE ABSOLUTE PATH THE EARLIER RULING REJECTED, and a later reader should not
+  // "fix" it back. That pin was about the BINARY: baking a build machine's path to
+  // dist/zettel.js into a shareable command would re-import the exact class this milestone just
+  // proved `dist` clean of — a path that means something only on the machine that produced it.
+  // The RECORD path is the opposite kind of thing: runtime user data, chosen by the person
+  // running the command, naming the one object the summoned agent must be able to find. It
+  // cannot be made portable without being made useless. Two different things that both happen
+  // to be paths.
+  const dir = resolve(dirArg);
   // `--as` is the door that hands a NAME TO A FUTURE SESSION (it is printed as the
   // ZETTEL_AGENT= prefix of the pasted line), so it is a minting door like any other and
   // refuses here rather than letting the summoned session discover it three commands later, in
