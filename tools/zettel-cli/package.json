@@ -1,21 +1,20 @@
 {
-  "name": "@zettel-tools/zettel-cli",
-  "version": "0.0.0",
-  "private": true,
+  "name": "zettel",
+  "version": "0.1.0",
   "type": "module",
-  "description": "The advisor's headless CLI (model + projection): read/comment/reply/resolve/stat over a doc directory as agent advisor/cli.",
+  "description": "A document, and your collaborators, in your codebase. Append-only collaborative editing for humans and agents.",
+  "license": "MIT",
   "bin": {
-    "zettel": "src/index.ts"
+    "zettel": "dist/zettel.js"
   },
+  "files": [
+    "dist/"
+  ],
   "scripts": {
     "zettel": "node --import tsx src/index.ts",
+    "build": "node build.mjs",
+    "prepack": "node build.mjs",
     "test": "node --import tsx --test test/*.test.ts"
-  },
-  "dependencies": {
-    "@zettel/model": "workspace:*",
-    "@zettel/projection": "workspace:*",
-    "@zettel/island-comment": "workspace:*",
-    "@zettel/marginalia": "workspace:*"
   },
   "engines": {
     "node": ">=22.18"

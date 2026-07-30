@@ -1,6 +1,7 @@
 node_modules
 .npmrc
 dist
+tools/zettel-cli/dist/
 *.log
 .DS_Store
 *.tsbuildinfo
