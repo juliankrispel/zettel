@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { deriveAgent } from "./args.ts";
+import { isMintableSeat, normalizeSeat, seatRefusal, SEAT_GRAMMAR } from "../../collab-proto/src/seat-grammar.ts";
 
 // IDENTITY, for a human who has never seen this project.
 //
@@ -190,18 +191,64 @@ export const resolveSeat = (
   return null;
 };
 
+// ---- the grammar, at every non-interactive door ----------------------------
+//
+// NORMALIZATION SPLITS BY DOOR, and the split is the whole ruling in one line:
+//
+//   * The INTERACTIVE PROMPT normalizes and CONFIRMS (see promptForSeat). `Julian Krispel` ->
+//     "write as julian-krispel? [Y/n]". A confirmed proposal IS a chosen identity: a person
+//     was shown the name and said yes. That is the natural answer to "Who are you?" handled
+//     gracefully instead of punished.
+//   * Every OTHER door REFUSES, non-zero, printing the grammar AND the suggestion. It never
+//     silently transforms, because a silently-normalized seat in a non-interactive context is
+//     a name the caller did not choose — which is the entire defect this closes, wearing a
+//     helpful face. `--agent` and `ZETTEL_AGENT` are scripted; the stored seat in seats.json
+//     is a file a person may have hand-edited months ago; the worktree derivation is a regex's
+//     opinion about a directory name. None of the three has anyone standing there to agree.
+
+/** Which door a seat came in through, in words a person can go and look at. */
+const doorOf = (read: SeatRead, opts?: SeatStoreOpts): string => {
+  switch (read.source) {
+    case "flag": return "--agent";
+    case "env": return "ZETTEL_AGENT";
+    case "worktree": return "derived from the git worktree name";
+    case "config": return displayPath(seatsPath(opts));
+    case "prompt": return "chosen at the prompt";
+  }
+};
+
+/**
+ * Throws unless this seat may be minted. Called by `requireAgent` (so every write verb
+ * inherits it) and by the init path — the four non-interactive doors and the prompt's own
+ * confirmed answer all pass through here on their way to a transaction.
+ *
+ * `writeTxn` asserts the same rule again at the point of writing. That is not redundancy for
+ * its own sake: this one exists to produce a message naming the door, and that one exists so a
+ * write verb added later cannot bypass the rule by forgetting to call this.
+ */
+export const assertMintableSeat = (read: SeatRead, opts?: SeatStoreOpts): string => {
+  if (!isMintableSeat(read.seat)) throw new Error(seatRefusal(read.seat, doorOf(read, opts)));
+  return read.seat;
+};
+
 // A default OFFERED to a human who can see it and overrule it -- never a silent fallback. That
 // is what separates this from the suffix-stripping row 14 deleted: there, a regex chose a name
 // and nobody was ever shown it.
+//
+// Run through `normalizeSeat` rather than a local lowercase/space-squash, so the offered
+// default is by construction a name the prompt can accept: `git config user.name` is a HUMAN
+// name ("Julian Krispel", "J. O'Brien", "Ana Ruiz-Pérez"), and offering one the grammar then
+// rejects would make the prompt argue with its own suggestion.
 export const defaultSeatName = (): string | null => {
   try {
     const name = execFileSync("git", ["config", "user.name"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
     const trimmed = nonBlank(name);
-    if (trimmed) return trimmed.replace(/\s+/g, "-").toLowerCase();
+    if (trimmed) return normalizeSeat(trimmed);
   } catch {
     // no git, or no user.name configured -- fall through
   }
-  return nonBlank(process.env["USER"]) ?? null;
+  const user = nonBlank(process.env["USER"]);
+  return user === null ? null : normalizeSeat(user);
 };
 
 /**
@@ -217,21 +264,59 @@ export const promptForSeat = async (dir: string): Promise<string> => {
       "Pass --agent <name> or set ZETTEL_AGENT.",
     );
   }
-  const fallback = defaultSeatName();
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {
     console.log("");
     console.log("Who are you? This name is attributed to everything you write, and the");
     console.log("record is append-only — it cannot be changed retroactively.");
     console.log("");
-    for (;;) {
-      const answer = await rl.question(`  Your name${fallback ? ` [${fallback}]` : ""}: `);
-      const chosen = nonBlank(answer) ?? fallback;
-      if (chosen) return chosen;
-      console.log("  (a name is required)");
-    }
+    return await negotiateSeat(
+      { ask: (q) => rl.question(q), say: (line) => console.log(line) },
+      defaultSeatName(),
+    );
   } finally {
     rl.close();
+  }
+};
+
+/** The prompt's conversation, with its I/O injected so the loop is testable without a terminal. */
+export interface PromptIo {
+  readonly ask: (question: string) => Promise<string>;
+  readonly say: (line: string) => void;
+}
+
+/**
+ * NORMALIZE AND CONFIRM — the one door where a name outside the grammar is not a refusal.
+ *
+ * `Julian Krispel` is not an edge case; it is the single most probable string a stranger
+ * produces at "Who are you?". Refusing it here would mean the acceptance test is one you pass
+ * by knowing what not to type. Instead we show the seat we would write as and ask. The person
+ * SEES the name before it becomes permanent, and saying yes makes it their decision — the same
+ * standard every other seat in this codebase is held to.
+ *
+ * A name that already satisfies the grammar is accepted with no question asked: confirming
+ * something that needed no change is noise, and noise is how confirmations stop being read.
+ */
+export const negotiateSeat = async (io: PromptIo, fallback: string | null): Promise<string> => {
+  for (;;) {
+    const answer = await io.ask(`  Your name${fallback ? ` [${fallback}]` : ""}: `);
+    const raw = nonBlank(answer) ?? fallback;
+    if (raw === null) {
+      io.say("  (a name is required)");
+      continue;
+    }
+    if (isMintableSeat(raw)) return raw;
+    const proposal = normalizeSeat(raw);
+    if (proposal === null) {
+      io.say(`  There is nothing in ${JSON.stringify(raw)} a seat name can be made from — ${SEAT_GRAMMAR}.`);
+      continue;
+    }
+    io.say(`  Your name goes in every filename you write, so it has to be a plain token:`);
+    io.say(`  ${SEAT_GRAMMAR}.`);
+    const yes = await io.ask(`  Write as ${JSON.stringify(proposal)}? [Y/n] `);
+    const t = yes.trim().toLowerCase();
+    if (t === "" || t === "y" || t === "yes") return proposal;
+    io.say("  All right — type the name you want instead.");
   }
 };
 
@@ -262,6 +347,11 @@ export const cmdSeat = (
     console.log(`${before.seat}  (${describeSource(before, opts)})`);
     return;
   }
+
+  // The STORING door. `zettel seat <dir> <name>` is a command line, not a conversation, so it
+  // refuses rather than normalizes — and it refuses BEFORE writing, so a rejected name never
+  // becomes the record's remembered default and never has to be un-stored.
+  if (!isMintableSeat(next)) throw new Error(seatRefusal(next, `zettel seat ${dir}`));
 
   const previous = readStoredSeat(dir, opts);
   writeStoredSeat(dir, next, opts);

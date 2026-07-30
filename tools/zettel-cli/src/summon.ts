@@ -3,6 +3,7 @@ import { Client } from "../../collab-proto/src/client-core.ts";
 import type { Wake } from "./watch/decide.ts";
 import { cliInvocation } from "./paths.ts";
 import { readDir } from "./doc-io.ts";
+import { isMintableSeat, seatRefusal } from "../../collab-proto/src/seat-grammar.ts";
 
 // SUMMONING — handing one thread to an agent, as a line you can paste.
 //
@@ -110,6 +111,15 @@ export const cmdSummon = async (
   handle: string,
   opts: { as: string | null; butler: string | null; taken?: ReadonlySet<string> },
 ): Promise<void> => {
+  // `--as` is the door that hands a NAME TO A FUTURE SESSION (it is printed as the
+  // ZETTEL_AGENT= prefix of the pasted line), so it is a minting door like any other and
+  // refuses here rather than letting the summoned session discover it three commands later, in
+  // a terminal nobody is watching. Checked BEFORE the doc load: an unusable name is the
+  // caller's own error and needs no document to diagnose.
+  if (opts.as !== null && !isMintableSeat(opts.as)) {
+    throw new Error(`zettel summon: ${seatRefusal(opts.as, "--as")}`);
+  }
+
   // The ONLY doc load in this module, and it is here rather than in buildPointer on purpose.
   const { baseJson, txns } = readDir(dir);
   const client = new Client("anonymous/read", baseJson, txns);
@@ -126,6 +136,8 @@ export const cmdSummon = async (
 
   let seat: string;
   if (opts.as) {
+    // (grammar already checked above; `generateSeatName`'s own output is grammatical by
+    // construction — `cc/<adjective>-<animal>`.)
     if (taken.has(opts.as)) {
       throw new Error(`zettel summon: seat ${opts.as} is already in use — pass a different --as <name>`);
     }

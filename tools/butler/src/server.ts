@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, watch, type FSWatcher } from "node:fs";
 import { join, dirname, resolve, sep } from "node:path";
+import { isMintableTxnName } from "../../collab-proto/src/seat-grammar.ts";
 
 // The file butler — a server with no opinions. It serves a doc directory
 // (`base.json` + `txns/**.json`) and accepts append-only txn writes. It NEVER
@@ -9,14 +10,24 @@ import { join, dirname, resolve, sep } from "node:path";
 // `POST /txn` writes the request body verbatim. Swap `fs` for a socket and the
 // trust model is unchanged. All convergence is the client's job, in the model.
 
-// A txn filename is `<agent>.<counter-range>.json`. The agent may be namespaced
-// with `/` (e.g. `advisor/<session-id>`); the counter range is `<n>` or `<n>-<m>`.
-// The pattern forbids `..`, absolute paths, and dotted agent segments by
-// construction — no path can escape the txns directory.
-const TXN_NAME = /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*\.\d+(?:-\d+)?\.json$/;
-
+// A txn filename is `<agent>.<counter-range>.json`. The rule for the agent half is NOT
+// restated here — it is IMPORTED from the one place that owns it (collab-proto's
+// seat-grammar.ts). Two grammars drift into exactly the contradiction one grammar exists to
+// resolve, and this file's previous, wider pattern is the proof: it admitted uppercase,
+// underscores and unbounded `/`-nesting that the minting side never produced, so "the butler
+// accepts it" told you nothing about whether anything could write it.
+//
+// This costs the butler NO DEPENDENCY. seat-grammar.ts has zero imports of its own, so this
+// is one more source file, not a graph; package.json still declares nothing, and the CLI's
+// esbuild build inlines it into dist/butler.js. The relay stays dumb: it still never parses a
+// document byte, and this rule is about a FILENAME, which is the one thing it has always had
+// an opinion about.
+//
+// MINTING ONLY. `listTxnFiles` (GET /doc, GET /txns, the SSE watcher) is deliberately not
+// routed through this: a record written before the grammar existed must still load, render
+// and attribute, forever. Only the POST path narrows.
 const isValidTxnName = (name: string, txnsDir: string): boolean => {
-  if (!TXN_NAME.test(name)) return false;
+  if (!isMintableTxnName(name)) return false;
   // Defence in depth: the resolved path must stay inside txnsDir.
   const target = resolve(txnsDir, name);
   return target === resolve(txnsDir) || target.startsWith(resolve(txnsDir) + sep);

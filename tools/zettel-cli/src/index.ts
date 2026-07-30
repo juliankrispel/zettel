@@ -20,6 +20,7 @@ import { cmdAppend } from "./append.ts";
 import { cmdEdit } from "./edit.ts";
 import {
   resolveSeat, promptForSeat, writeStoredSeat, cmdSeat, describeSource, seatsPath,
+  assertMintableSeat,
   type SeatRead, type SeatSource,
 } from "./seat.ts";
 import { cmdSummon } from "./summon.ts";
@@ -284,6 +285,13 @@ const requireAgent = (dir: string | null): string => {
       "'zettel seat <dir> <name>' to store one for this record.",
     );
   }
+  // The SAME accessor that makes an identity mandatory makes it WELL-FORMED, for the same
+  // structural reason: a verb list has to be remembered, and a check every door performs for
+  // itself is four checks that can drift to three. `--agent`, `ZETTEL_AGENT`, the worktree
+  // derivation and the stored seat in seats.json all arrive here, so all four refuse alike —
+  // including the hand-edited config entry, which is the door nobody thinks of because nobody
+  // typed it today.
+  assertMintableSeat(read);
   ACTING = read;
   return read.seat;
 };
@@ -408,6 +416,11 @@ const main = async (): Promise<void> => {
       seat: await promptForSeat(dir), // throws (does not hang) when stdin is not a TTY
       source: "prompt",
     };
+    // `init` births the record, so its seat is minted like any other and refuses like any
+    // other. The prompt has already normalized-and-confirmed by the time we get here, so this
+    // can only fire for `--agent`/`ZETTEL_AGENT`/a worktree derivation — the doors with nobody
+    // standing at them.
+    assertMintableSeat(read);
 
     // ATTRIBUTION is unconditional: this session really did perform the birth, whatever its
     // name came from, and the birth transaction is signed by whoever wrote it. Persisting is a
