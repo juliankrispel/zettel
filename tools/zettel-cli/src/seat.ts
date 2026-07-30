@@ -132,3 +132,45 @@ export const promptForSeat = async (dir: string): Promise<string> => {
     rl.close();
   }
 };
+
+/**
+ * `zettel seat <dir> [name]` — show or change the name you write as.
+ *
+ * Printing the SOURCE alongside the name is the point, not decoration: a bare name leaves
+ * "why am I writing as THAT?" unanswerable without reading the spec, and in an append-only
+ * record noticing a wrong seat late is noticing too late.
+ *
+ * `opts` is injected for the same reason it is in resolveSeat: so the five sources are
+ * testable without mutating process.env or chdir-ing into a fixture worktree.
+ */
+export const cmdSeat = (
+  dir: string,
+  next: string | undefined,
+  fromArgv: string | null,
+  opts?: { env?: string | null; derived?: string | null },
+): void => {
+  const before = resolveSeat(dir, fromArgv, opts);
+
+  if (next === undefined) {
+    if (before === null) {
+      console.log(`no seat set for ${dir}`);
+      console.error(`zettel: set one with 'zettel seat ${dir} <name>' (or run 'zettel init' in a new record, which asks).`);
+      return;
+    }
+    console.log(`${before.seat}  (${describeSource(before.source)})`);
+    return;
+  }
+
+  const previous = readSeatFile(dir);
+  writeSeatFile(dir, next);
+  console.log(`seat for ${dir} is now ${next}${previous && previous !== next ? `  (was ${previous})` : ""}`);
+
+  // A shadowing override means the file we just wrote will not be what the next command uses.
+  // Saying nothing here would make the write look successful and behave like a no-op.
+  if (before !== null && before.source !== "file" && before.seat !== next) {
+    console.error(
+      `zettel: heads up — writes will still use ${before.seat} (${describeSource(before.source)}), ` +
+      `which takes priority over ${SEAT_FILE}.`,
+    );
+  }
+};
