@@ -19,7 +19,9 @@ export const VERBS: Record<string, VerbHelp> = {
     example: "zettel init thesis.zettel",
     prose:
       "Creates an empty record: a base plus one birth transaction under your seat.\n" +
-      "If no seat is set yet, this asks for your name once and remembers it.\n" +
+      "If no seat is set yet, this asks for your name once and remembers it. A name\n" +
+      "from ZETTEL_AGENT or your worktree signs the record but is NOT remembered —\n" +
+      "only a name you chose about this record becomes its default.\n" +
       "If a record ever misbehaves, KEEP the directory — records are cheap, and a\n" +
       "deleted misbehaving one is a diagnosis you can never re-run.",
   },
@@ -53,7 +55,8 @@ export const VERBS: Record<string, VerbHelp> = {
     example: `zettel comment thesis.zettel julian.12 "Is this the strongest form?"`,
     prose:
       "Opens a thread anchored to a block. The text becomes the first reply.\n" +
-      "Options come BEFORE <dir>: everything after the block handle is your text.",
+      "Options come before the text — anywhere up to the block handle. Everything\n" +
+      "after it is your text, verbatim.",
   },
   reply: {
     usage: "zettel reply [--butler <url>] <dir> <thread-handle> <markdown>",
@@ -131,6 +134,10 @@ Identity: everything you write is attributed to your seat. 'zettel init' asks
           for it once and remembers it; 'zettel seat <dir>' shows or changes it.
           Override per-command with --agent <name> or ZETTEL_AGENT.
           There is no shared default seat — writes refuse without one.
+
+Arguments: options end at the first positional argument. Use -- before a
+          positional that begins with a dash. Everything in content position
+          is written exactly as given.
 
 The record is append-only. Every write is one new file under txns/.
 Nothing is ever edited or deleted; corrections are new writes.`;

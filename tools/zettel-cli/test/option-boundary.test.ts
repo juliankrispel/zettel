@@ -64,27 +64,45 @@ const seeded = (): { h: string; rec: string } => {
 /** The record's reading, as lines, so a claim of "verbatim" is checked against the DOCUMENT. */
 const lines = (rec: string, h: string): string[] => cli(["read", rec], h).split("\n");
 
-// ---- GATE 1: `--`, and where it is (and is not) a sentinel ----------------
+// ---- GATE 1: content position vs option position --------------------------
 //
-// `--` ends option parsing WHILE OPTION PARSING IS STILL HAPPENING, and nowhere else. Anywhere
-// inside a verb's free text it is ordinary content, because that region is not option-scanned at
-// all — there is nothing there for a sentinel to end.
+// SUPERSEDED BY RULING. Round 4's gate here asserted that `zettel append <dir> -- "prose"`
+// writes `prose` with the `--` consumed. That assertion is gone deliberately, and a future
+// reader who finds it deleted deserves the reason rather than a silence.
 //
-// This is not pedantry about POSIX. `--` is ordinary prose in exactly this tool's content: a
-// document about a command line, an em-dash typed as `--`, a quoted line of shell. Swallowing it
-// is the round-4 class again — content silently altered, exit 0, caller told it succeeded.
+// Its INTENT was "flag-looking content reaches the record verbatim". Its WORDING over-specified
+// the mechanism: it demanded `--` be honoured at a position where, under the very semantics that
+// fixed the round-5 regression, option parsing has already ended. As worded it encodes the
+// GNU-permute worldview, where options may appear anywhere. The rule pinned below is the POSIX
+// one — options end at the first positional — and POSIX is the right citizen here for exactly
+// the reason the defect class was real in the first place: THIS CLI'S CONTENT IS PROSE ABOUT
+// CLIS. Markdown hrules are `---`. Frontmatter fences are `---`. Command examples contain `--`
+// constantly. A boundary special case would make the most common content in this tool's actual
+// life require typing `-- --` — the special case would tax the normal case.
 //
-// AMENDMENT, recorded because it changes a gate an earlier round specified: round 4 asserted
-// that `zettel append <dir> -- "prose"` writes `prose` without the `--`. That no longer holds,
-// and cannot: by the time that `--` is read, option parsing has already stopped at <dir>, so the
-// token is inside the data region and belongs to the caller. The sentinel keeps its real job —
-// protecting a POSITIONAL that starts with a dash — which is what the control below pins.
+// Round 5's fix satisfies the original intent STRUCTURALLY instead: parsing stops at the first
+// positional, so content position is never flag-scanned and needs no sentinel at all. Three
+// gates replace the one, below.
 
-test("`--` in the OPTION region ends option parsing and is consumed", () => {
+// 1a. THE INTENT, in its honest form: no sentinel anywhere, and flag spellings still arrive.
+test("content is never flag-scanned: flag spellings round-trip with no sentinel involved", () => {
+  const { h, rec } = seeded();
+  const prose = "-h and --help are flags";
+  try {
+    const out = cli(["--agent", SEAT, "append", rec, prose], h);
+    assert.match(out, /^appended /m, `must write, got: ${out}`);
+    assert.ok(lines(rec, h).includes(prose),
+      `wanted ${JSON.stringify(prose)} verbatim and unescaped, got:\n${lines(rec, h).join("\n")}`);
+  } finally {
+    rmSync(h, { recursive: true, force: true });
+  }
+});
+
+// 1b. THE SENTINEL'S ONE TRUE JOB, which round 4's gate never actually exercised: reaching a
+// POSITIONAL that begins with a dash. Without `--` such a directory is unaddressable.
+test("the sentinel resolves a dash-leading positional at option position", () => {
   const h = home();
   try {
-    // The sentinel's actual purpose: a record directory whose name starts with a dash is
-    // otherwise unreachable, because the parser would read it as an option and refuse.
     const weird = "-weird.zettel";
     cli(["--agent", SEAT, "init", "--", weird], h);
     cli(["--agent", SEAT, "append", "--", weird, "reached through the sentinel"], h);
@@ -98,6 +116,8 @@ test("`--` in the OPTION region ends option parsing and is consumed", () => {
   }
 });
 
+// The paired negative: without the sentinel the same argument is refused, and the refusal has to
+// be actionable or it is a dead end rather than a guard.
 test("without the sentinel, a dash-leading positional is refused — and the error names the escape", () => {
   const h = home();
   try {
@@ -113,12 +133,16 @@ test("without the sentinel, a dash-leading positional is refused — and the err
   }
 });
 
-// The three cases measured against 0598ada, where the sentinel was honoured inside the data
-// region too and silently ate a `--` the caller had typed as content.
+// 1c. LITERAL `--` AND `---` IN CONTENT. The `---` case is the common instance, not the exotic
+// one: it is how markdown writes a horizontal rule and how frontmatter fences open and close.
+// The middle three were measured against 0598ada, where the sentinel was honoured inside the
+// data region and silently ate a `--` the caller had typed.
 for (const [name, words, want] of [
+  ["an hrule and a dash pair in one line", ["--- and -- are ordinary prose"], "--- and -- are ordinary prose"],
   ["mid-prose, before a quoted phrase", ["use", "--", "before your text"], "use -- before your text"],
   ["between two ordinary words", ["hello", "--", "world"], "hello -- world"],
   ["as the entire text", ["--"], "--"],
+  ["as a bare markdown hrule", ["---"], "---"],
 ] as [string, string[], string][]) {
   test(`\`--\` ${name} is CONTENT: it reaches the record verbatim`, () => {
     const { h, rec } = seeded();
@@ -132,19 +156,6 @@ for (const [name, words, want] of [
     }
   });
 }
-
-// Round 4's original case, re-aimed by the amendment above: the prose still arrives verbatim,
-// and the `--` the caller typed is part of it.
-test("a whole line of flag spellings behind a caller-typed `--` arrives verbatim", () => {
-  const { h, rec } = seeded();
-  const want = "-- -h and --help are flags";
-  try {
-    cli(["--agent", SEAT, "append", rec, "--", "-h and --help are flags"], h);
-    assert.ok(lines(rec, h).includes(want), `wanted ${JSON.stringify(want)}, got:\n${lines(rec, h).join("\n")}`);
-  } finally {
-    rmSync(h, { recursive: true, force: true });
-  }
-});
 
 // ---- GATE 2: every option name, as prose, survives -------------------------
 //
