@@ -297,9 +297,25 @@ const [verb, dir, ...rest] = argv;
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 const args = rest.filter((a) => !a.startsWith("--"));
 
-// --help anywhere overrides execution: the verb never runs. Explicit help goes to STDOUT
-// (so it can be piped); usage-on-error goes to stderr, so $(zettel ...) never sees it.
-const wantsHelp = process.argv.slice(2).some((a) => a === "--help" || a === "-h");
+// THE BOUNDARY: `zettel [--option value]... <verb> <dir> <the verb's own arguments>`. Every
+// option this CLI knows was pulled out by the readOption chain above, so the two tokens that
+// remain at the head are the VERB and the RECORD DIRECTORY. Everything from the third token on
+// was chosen by the caller as DATA — a thread handle, an emoji, a line of prose — and the top
+// level does not get to reinterpret it.
+//
+// `rest` (raw) is therefore what the free-TEXT verbs read, while `args`/`flags` above serve the
+// verbs whose arguments are fixed-arity tokens. Two consequences of one boundary; see `text()`.
+const HELP_REGION = argv.slice(0, 2);
+
+// Explicit help goes to STDOUT (so it can be piped); usage-on-error goes to stderr, so
+// $(zettel ...) never sees it. Either way the verb never runs.
+//
+// Scoped to the head region rather than all of argv, and that scoping is load-bearing. Scanning
+// everywhere means `zettel append <rec> "$line"` over a file prints a help page and exits 0 the
+// moment a line is exactly `-h`: the append does not happen and the caller is told it did. A
+// write that silently did not happen while reporting success is the worst failure this format
+// can produce, because the only repair is noticing it. Guarded by test/help-not-content.test.ts.
+const wantsHelp = HELP_REGION.some((a) => a === "--help" || a === "-h");
 if (wantsHelp || !verb) {
   const known = verb !== undefined && Object.prototype.hasOwnProperty.call(VERBS, verb);
   console.log(renderHelp(known ? verb : undefined));
@@ -313,6 +329,20 @@ const usage = () => {
   process.exit(1);
 };
 
+// The free-TEXT tail, taken from `rest` RAW — deliberately not through the `args` filter.
+//
+// `args` drops every `--`-shaped token, which is right for the fixed-arity verbs (a thread
+// handle is never `--off`) and wrong for the three verbs whose last argument is prose an author
+// typed. A word-split `--help` inside a sentence used to vanish from the appended text while the
+// write reported success — a write that quietly lost a word, which is the same failure class as
+// a write that quietly did not happen.
+//
+// This does NOT reopen row 19 (a `--butler` URL landing in a reply's markdown). Row 19 was a
+// RECOGNISED option that nothing extracted; the readOption chain above now extracts every option
+// this CLI knows, before this line is reached. What survives here is by construction not an
+// option, so treating it as content is the only reading left.
+const text = (from: number): string => rest.slice(from).join(" ");
+
 // Async because the minting set may cost a roster fetch. The catch is on the PROMISE rather than
 // a `try` block: a rejected async verb is invisible to a synchronous try/catch, so keeping the old
 // shape would have turned every write failure into an unhandled rejection instead of the one-line
@@ -320,8 +350,8 @@ const usage = () => {
 const main = async (): Promise<void> => {
   if (!verb || !dir) usage();
   else if (verb === "read") cmdRead(dir, flags);
-  else if (verb === "comment") { if (!args[0] || args[1] === undefined) usage(); else await cmdComment(dir, args[0], args.slice(1).join(" "), BUTLER); }
-  else if (verb === "reply") { if (!args[0] || args[1] === undefined) usage(); else await cmdReply(dir, args[0], args.slice(1).join(" "), BUTLER); }
+  else if (verb === "comment") { if (!rest[0] || rest[1] === undefined) usage(); else await cmdComment(dir, rest[0], text(1), BUTLER); }
+  else if (verb === "reply") { if (!rest[0] || rest[1] === undefined) usage(); else await cmdReply(dir, rest[0], text(1), BUTLER); }
   else if (verb === "resolve") { if (!args[0]) usage(); else cmdResolve(dir, args[0]); }
   else if (verb === "react") { if (!args[0] || !args[1] || !args[2]) usage(); else cmdReact(dir, args[0], args[1], args[2], flags.has("--off")); }
   else if (verb === "retract") { if (!args[0]) usage(); else cmdRetract(dir, args[0], args[1]); }
@@ -344,8 +374,8 @@ const main = async (): Promise<void> => {
     console.log(`  seat stored : ${dir}/.seat  (gitignored — identity never travels with the record)`);
   }
   else if (verb === "append") {
-    if (args[0] === undefined) usage();
-    else cmdAppend(dir, args.join(" "), requireAgent(dir));
+    if (rest.length === 0) usage();
+    else cmdAppend(dir, text(0), requireAgent(dir));
   }
   else if (verb === "edit") {
     await cmdEdit(dir, requireAgent(dir), {

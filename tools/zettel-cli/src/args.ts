@@ -66,9 +66,23 @@ export const readOption = (
 
 // Extract the acting agent from argv without disturbing positional order. Resolution order:
 // `--agent <id>` / `--agent=<id>`, then env `ZETTEL_AGENT`, then derivation from the session's
-// worktree, then NULL. The agent flows into meta.agent, the id allocator, and the txn filename
-// (client-core.ts), so this one choke point governs attribution for every verb — which is why
-// it may return null rather than a default: an unnamed session must not land in a shared seat.
+// worktree, then NULL — never a default, because an unnamed session must not land in a shared
+// seat.
+//
+// ⚠️ NOT the chain production code uses. IF YOU ARE ADDING A WRITE VERB, YOU WANT
+// `resolveSeat` IN `./seat.ts`, reached through `requireAgent(dir)` in `index.ts`.
+//
+// This function stops one link short: it has no `<dir>/.seat` step, because it never sees the
+// record directory (that is a POSITIONAL argument, resolved later). A verb wired to `readAgent`
+// would therefore refuse for a person whose seat is stored in the record — pre-`.seat`
+// behaviour, silently reinstated for that one verb while every other verb kept working, which
+// is exactly the shape of bug nobody reports because it looks like their own mistake.
+//
+// It survives as the flag+env+derivation FOLD: one string, no source attribution. `resolveSeat`
+// returns `{ seat, source }` instead, because `zettel seat` has to print WHERE a name came from
+// — a bare name leaves "why am I writing as THAT?" unanswerable, and in an append-only record
+// noticing a wrong seat late is noticing too late. Kept exported and tested (args.test.ts,
+// collab-proto/test/reactions.test.ts) for the fold's own sake.
 export const readAgent = (
   argv: readonly string[],
   cwd: string = process.cwd(),

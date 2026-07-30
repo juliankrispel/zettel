@@ -58,7 +58,11 @@ test("paths never derive from cwd — a subprocess launched from an unrelated cw
 test("source mode spawns through the tsx loader; the entry is last", () => {
   const args = spawnArgsFor("/x/entry.ts");
   assert.equal(args[0], "--import");
-  assert.ok(args[1]!.includes("tsx"), args[1]);
+  // Bound first: under noUncheckedIndexedAccess `args[1]` is `string | undefined`, which is a
+  // legal receiver for `?.` but NOT a legal `assert.ok` message (that parameter is
+  // `string | Error`). Naming it also makes the failure message say what was actually there.
+  const loader = args[1];
+  assert.ok(loader?.includes("tsx"), `the loader argument must be tsx, got: ${loader}`);
   assert.equal(args[2], "/x/entry.ts");
 });
 
