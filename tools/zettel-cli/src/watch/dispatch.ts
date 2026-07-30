@@ -1,16 +1,11 @@
-import { fileURLToPath } from "node:url";
-import { dirname, join } from "node:path";
 import type { Wake } from "./decide.ts";
+import { cliInvocation } from "../paths.ts";
 
-// How this CLI is actually invoked. There is NO `zettel` binary — the package declares a `bin`
-// but it is a private workspace package and nothing links it, so `zettel read …` is a command
-// that does not exist on this machine. The first draft of the pointer told the spawned session
-// to run exactly that, and the first draft of the allowlist permitted exactly that: the session
-// would have been briefed to run an unavailable command, and allowed to run only the command it
-// could not run. Both were caught by Task 7 step 6, before a single real spawn.
-//
-// Resolved from this module's own location so it survives being run from any cwd.
-export const CLI = `node --import tsx ${join(dirname(dirname(fileURLToPath(import.meta.url))), "index.ts")}`;
+// One answer to "how is this CLI invoked", from paths.ts — which knows whether we are running
+// from a tarball (where `zettel` is a real binary) or from source (where it is not). Evaluated
+// at module scope: `cliInvocation()` does not touch the tsx loader in bundle mode, so this is
+// safe to compute eagerly rather than lazily.
+export const CLI = cliInvocation();
 
 // The presence roster IS the dispatch table (spec Part B). A ONE-SHOT read: `watch` stays
 // connectionless, because holding an SSE stream open purely to learn who is connected would
@@ -108,36 +103,4 @@ export const routeWake = (self: string, roster: RosterRead, wakes: readonly Wake
     kind: "unheld",
     line: `no holder for ${self} — summon by hand (${whyUnheld(roster)}) [${files}]`,
   };
-};
-
-// KEPT THROUGH THE 2026-07-28 DESCOPE, deliberately, and currently called by nothing in this verb.
-// The briefing survives its spawner: board row 15 (the summon affordance) copies a paste-able
-// `claude -p` command out of the document, and the whole point of that row is ONE source of truth
-// for the briefing — the terminal summons and any future automated one must say the same words.
-// This moves to `@zettel/marginalia` in that slice, not this one, so it stays here and stays
-// gated. Delete it only if row 15 dies too.
-//
-// What the briefed session is told: WHERE the record is, EVERY file that woke us, and who sent
-// each. Nothing else — no thread text, no projection.
-//
-// There is no txn → thread-handle mapping in the codebase, and building one would require loading
-// the document, the exact coupling this design deletes. So the session runs `zettel read` itself,
-// exactly as an operator session would. The plural matters: one dispatch may answer several
-// summonses (queue.ts), and the session must know every door it was called to.
-export const buildPointer = (dir: string, self: string, wakes: readonly Wake[], cli = CLI): string => {
-  const summons = wakes.map((w) => `  - ${w.file} (from ${w.from})`).join("\n");
-  return [
-    `You are ${self}, answering a mention in the Zettel record at ${dir}.`,
-    ``,
-    `You were summoned by ${wakes.length === 1 ? "this transaction" : `these ${wakes.length} transactions`}:`,
-    summons,
-    ``,
-    `Read CLAUDE.md first. Then find the thread(s) with:`,
-    `  ${cli} read ${dir} --comments`,
-    `and answer in your own voice with:`,
-    `  ${cli} reply ${dir} <thread-handle> <markdown>`,
-    ``,
-    `Reply to every thread you were summoned to, then stop. Do not resolve threads you did not`,
-    `open. If a mention does not actually ask you anything, a brief acknowledgement is fine.`,
-  ].join("\n");
 };

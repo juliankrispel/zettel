@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { CLI, buildPointer, fetchRoster, routeWake, type RosterRead } from "../src/watch/dispatch.ts";
+import { CLI, fetchRoster, routeWake, type RosterRead } from "../src/watch/dispatch.ts";
+import { buildPointer } from "../src/summon.ts";
 import type { Wake } from "../src/watch/decide.ts";
 
 // The presence roster IS the dispatch table (spec Part B): roster-present → the holder answers,
@@ -97,7 +98,7 @@ test("fetchRoster returns an empty set when the butler is unreachable", async ()
 
 // The pointer half of gate 5: the session must know every door it was called to.
 test("the pointer names the record dir and EVERY waking file with its sender", () => {
-  const p = buildPointer("/rec/homepage.zettel", SELF, wakes);
+  const p = buildPointer({ dir: "/rec/homepage.zettel", seat: SELF, butler: null, summons: { kind: "txns", wakes } });
   assert.match(p, /\/rec\/homepage\.zettel/);
   assert.match(p, /julian\.800-817\.json/);
   assert.match(p, /julian\.818\.json/);
@@ -108,10 +109,13 @@ test("the pointer names the record dir and EVERY waking file with its sender", (
 // the package declares a bin but nothing links it — so a pointer saying "zettel read ..." briefs
 // the session to run a command that does not exist, and the matching allowlist permits only that
 // same non-existent command. Caught by Task 7 step 6 before any real spawn.
+//
+// The CLAUDE.md assertion this test used to carry is GONE, not relaxed: the rewritten pointer
+// never mentions CLAUDE.md by design (a stranger's `npx zettel` install has neither a repo nor
+// that file), and summon.test.ts pins the negative directly.
 test("the pointer's read and reply commands are the CLI's REAL invocation, not a bare `zettel`", () => {
-  const p = buildPointer("/rec", SELF, [wakes[0]!]);
+  const p = buildPointer({ dir: "/rec", seat: SELF, butler: null, summons: { kind: "txns", wakes: [wakes[0]!] } });
   assert.ok(p.includes(`${CLI} read /rec`), "read command must be runnable as written");
   assert.ok(p.includes(`${CLI} reply /rec`), "reply command must be runnable as written");
-  assert.match(p, /CLAUDE\.md/);
   assert.equal(/^\s*zettel /m.test(p), false, "no bare `zettel` command — that binary does not exist");
 });
