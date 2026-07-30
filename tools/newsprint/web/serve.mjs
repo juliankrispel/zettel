@@ -24,4 +24,16 @@ const server = createServer(async (req, res) => {
     res.writeHead(404); res.end("not found");
   }
 });
-server.listen(PORT, () => console.log(`newsprint surface on http://127.0.0.1:${server.address().port}  (default butler http://127.0.0.1:4321)`));
+// Same two properties the bundled server has (tools/zettel-cli/src/newsprint-server.ts): a bind
+// failure is a sentence rather than a stack, and the host is bound EXPLICITLY to the one the URL
+// below names — a wildcard bind can succeed while another process owns 127.0.0.1:<port>, which
+// makes the printed address a claim about somebody else's software.
+server.on("error", (err) => {
+  console.error(
+    err.code === "EADDRINUSE"
+      ? `newsprint: port ${PORT} is already in use — the editor surface is not serving`
+      : `newsprint: could not listen on port ${PORT}: ${err.message}`,
+  );
+  process.exit(1);
+});
+server.listen(PORT, "127.0.0.1", () => console.log(`newsprint surface on http://127.0.0.1:${server.address().port}  (default butler http://127.0.0.1:4321)`));

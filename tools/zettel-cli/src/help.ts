@@ -53,9 +53,12 @@ export const VERBS: Record<string, VerbHelp> = {
     usage: "zettel edit <dir> [--port N] [--butler-port N] [--no-browser]",
     example: "zettel edit thesis.zettel",
     prose:
-      "Starts the record server and the editing surface, then opens your browser.\n" +
-      "Ctrl+C stops both. --no-browser (or ZETTEL_NO_BROWSER=1) suppresses the open;\n" +
-      "set it for any automated run.",
+      "Starts the record server and the editing surface, then opens your browser at\n" +
+      "the port they actually bound — if either port is taken, it refuses and opens\n" +
+      "nothing rather than pointing you at somebody else's server. Ctrl+C stops both.\n" +
+      "--no-browser (or ZETTEL_NO_BROWSER=1) suppresses the open; set it for any\n" +
+      "automated run. ZETTEL_OPENER names the program given the URL (default: your\n" +
+      "platform's opener).",
   },
   append: {
     usage: "zettel append <dir> <markdown>",

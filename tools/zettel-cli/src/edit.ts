@@ -10,20 +10,81 @@ import { butlerEntry, newsprintServerEntry, newsprintStaticDir, spawnArgsFor, BU
 const DEFAULT_BUTLER_PORT = 4321;
 const DEFAULT_SURFACE_PORT = 5174;
 
-// Spawn one child async and return it. stdio:"inherit" so butler/newsprint's own console
-// output (including their "serving on http://..." lines) is visible in the parent terminal.
+// How long to wait for a child to say it is serving before giving up on it. Generous: in SOURCE
+// mode the first spawn cold-compiles the CLI's import graph through tsx AND esbuild-bundles the
+// browser surface, which can run into many seconds on a cold cache.
+const BIND_TIMEOUT_MS = 45_000;
+
+// Both servers announce themselves with their BOUND port, from server.address() — see
+// butler/src/index.ts and src/newsprint-server.ts. This is the parent's half of that contract:
+// the number it opens a browser at comes from the child, never from what was requested.
+const SERVING = /on (http:\/\/127\.0\.0\.1:(\d+))/;
+
+interface Child {
+  readonly proc: ChildProcess;
+  /** Resolves with the child's own bound port; rejects if it dies or never says. */
+  readonly serving: Promise<number>;
+}
+
+// Spawn one child and watch it come up.
+//
+// stdio is PIPED rather than inherited, and the difference is the whole finding: the parent has
+// to READ what the child says to learn which port it actually bound. Every byte is relayed
+// through verbatim, so the terminal looks exactly as it did under "inherit" — this is a tap on
+// the stream, not a filter.
 const spawnChild = (
   label: string,
   args: string[],
   env: NodeJS.ProcessEnv,
   cwd?: string,
-): ChildProcess => {
-  const child = spawn("node", args, { env, stdio: "inherit", cwd });
-  child.on("error", (err) => console.error(`zettel edit: ${label} failed to start: ${err.message}`));
-  child.on("exit", (code, sig) => {
-    if (code !== 0 && code !== null) console.error(`zettel edit: ${label} exited ${code} (${sig ?? ""})`);
+): Child => {
+  const proc = spawn("node", args, { env, stdio: ["ignore", "pipe", "pipe"], cwd });
+
+  let settle: (port: number) => void = () => {};
+  let fail: (err: Error) => void = () => {};
+  const serving = new Promise<number>((res, rej) => { settle = res; fail = rej; });
+  // The rejection is handled at the await site below, but the two children are awaited through
+  // Promise.all — which delivers only the FIRST rejection. Without this no-op handler the
+  // second one is an unhandled rejection that takes the process down mid-refusal.
+  serving.catch(() => {});
+
+  const timer = setTimeout(
+    () => fail(new Error(`${label} did not report a bound port within ${BIND_TIMEOUT_MS / 1000}s`)),
+    BIND_TIMEOUT_MS,
+  );
+  timer.unref();
+  void serving.finally(() => clearTimeout(timer));
+
+  let seen = "";
+  const relay = (src: NodeJS.ReadableStream | null, dst: NodeJS.WritableStream): void => {
+    src?.on("data", (d: Buffer) => {
+      dst.write(d);
+      seen += d.toString();
+      const m = SERVING.exec(seen);
+      if (m) settle(Number(m[2]));
+    });
+  };
+  relay(proc.stdout, process.stdout);
+  relay(proc.stderr, process.stderr);
+
+  proc.on("error", (err) => {
+    console.error(`zettel edit: ${label} failed to start: ${err.message}`);
+    fail(new Error(`${label} failed to start: ${err.message}`));
   });
-  return child;
+  proc.on("exit", (code, sig) => {
+    if (code !== 0 && code !== null) console.error(`zettel edit: ${label} exited ${code} (${sig ?? ""})`);
+    fail(new Error(`${label} exited ${code ?? sig} before it was serving`));
+  });
+  return { proc, serving };
+};
+
+// The program handed the URL. `ZETTEL_OPENER` overrides the platform default — an escape hatch
+// for a machine whose browser is not reachable through `xdg-open`, and the seam the port gate in
+// test/edit.test.ts drives so it can assert on WHAT WAS OPENED rather than on a printed line.
+const openerFor = (): string[] => {
+  const override = process.env["ZETTEL_OPENER"];
+  if (override) return override.split(" ").filter(Boolean);
+  return [process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open"];
 };
 
 export const cmdEdit = async (
@@ -57,8 +118,33 @@ export const cmdEdit = async (
     BUNDLED ? undefined : dirname(newsprintStaticDir()),
   );
 
-  const butlerUrl = `http://127.0.0.1:${bport}`;
-  const url = `http://127.0.0.1:${sport}/?butler=${butlerUrl}&agent=${encodeURIComponent(seat)}`;
+  // NOTHING IS OPENED UNTIL BOTH CHILDREN SAY WHERE THEY ARE.
+  //
+  // This function used to compose the URL from the REQUESTED port and spawn the opener in the
+  // next statement, having confirmed nothing. Measured in a lived walk: port 5174 was held by a
+  // stale process and `zettel edit` opened the owner's browser onto that other server's page —
+  // a tool pointing a human at software it did not start, and reporting success. It is also why
+  // `--port 0` echoed `http://127.0.0.1:0`, an address nothing can reach.
+  //
+  // The ports below therefore come from the children's own `server.address()` lines, read off
+  // their stdout. If either never arrives — a port already taken, a crash, a hang — this throws,
+  // both children are stopped, and no browser is opened at an address we cannot vouch for.
+  let boundButler: number;
+  let boundSurface: number;
+  try {
+    [boundButler, boundSurface] = await Promise.all([butler.serving, surface.serving]);
+  } catch (err) {
+    butler.proc.kill("SIGINT");
+    surface.proc.kill("SIGINT");
+    throw new Error(
+      `zettel edit: ${err instanceof Error ? err.message : String(err)}. ` +
+      `Nothing was opened. Requested ports: surface ${sport}, butler ${bport} — ` +
+      `if one is in use, pass --port/--butler-port (or 0 for any free port).`,
+    );
+  }
+
+  const butlerUrl = `http://127.0.0.1:${boundButler}`;
+  const url = `http://127.0.0.1:${boundSurface}/?butler=${butlerUrl}&agent=${encodeURIComponent(seat)}`;
   console.log(`zettel edit ${docDir}`);
   console.log(`  seat    : ${seat}`);
   console.log(`  butler  : ${butlerUrl}`);
@@ -78,7 +164,7 @@ export const cmdEdit = async (
   if (noBrowser) {
     console.log("  browser : suppressed (--no-browser / ZETTEL_NO_BROWSER)");
   } else {
-    const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
+    const [opener, ...openerArgs] = openerFor();
     // spawn() reports a missing binary via an ASYNC 'error' event on the returned
     // ChildProcess, not a synchronous throw -- a try/catch around the spawn() call alone
     // catches nothing here. An EventEmitter's 'error' event with no listener throws inside
@@ -88,7 +174,7 @@ export const cmdEdit = async (
     // minimal Linux box without `xdg-open` installed hits the same path. The listener below
     // is what actually delivers "best-effort, URLs already printed" -- the opener's failure
     // is swallowed instead of taking the CLI down with it.
-    const openerChild = spawn(opener, [url], { stdio: "ignore", detached: true });
+    const openerChild = spawn(opener!, [...openerArgs, url], { stdio: "ignore", detached: true });
     openerChild.on("error", () => {
       // No opener available (headless environment, or a missing platform opener) -- the
       // URLs are already printed above.
@@ -100,8 +186,8 @@ export const cmdEdit = async (
   // spawned directly as `node --import tsx ...` (not the `tsx` CLI binary), so each `child`
   // handle IS the server process -- no child-of-child to reach separately.
   const kill = (): void => {
-    butler.kill("SIGINT");
-    surface.kill("SIGINT");
+    butler.proc.kill("SIGINT");
+    surface.proc.kill("SIGINT");
   };
   process.on("SIGINT", kill);
   process.on("SIGTERM", kill);
@@ -109,7 +195,7 @@ export const cmdEdit = async (
   // Await both children exiting before returning -- this is what keeps `zettel edit` running
   // in the foreground until Ctrl+C (or the children die on their own).
   await Promise.all([
-    new Promise<void>((r) => butler.on("exit", () => r())),
-    new Promise<void>((r) => surface.on("exit", () => r())),
+    new Promise<void>((r) => butler.proc.on("exit", () => r())),
+    new Promise<void>((r) => surface.proc.on("exit", () => r())),
   ]);
 };

@@ -50,7 +50,22 @@ export const createNewsprintServer = (staticDir: string): Server => {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const port = Number(process.env["PORT"] ?? 5174);
   const server = createNewsprintServer(newsprintStaticDir());
-  server.listen(port, () => {
+  // A bind failure must be a sentence, not a stack: `zettel edit` reads this stream to learn
+  // whether its own child came up, and an unhandled 'error' event throws out of the event loop.
+  server.on("error", (err: NodeJS.ErrnoException) => {
+    console.error(
+      err.code === "EADDRINUSE"
+        ? `newsprint: port ${port} is already in use — the editor surface is not serving`
+        : `newsprint: could not listen on port ${port}: ${err.message}`,
+    );
+    process.exit(1);
+  });
+  // 127.0.0.1 EXPLICITLY, matching the URL printed below. A wildcard bind can succeed on macOS
+  // while another process already owns 127.0.0.1:<port> (dual-stack lets both listen), so the
+  // address we advertise would be served by someone else's software — the exact defect that
+  // opened a stranger's page in the owner's browser. Binding the host we name makes the claim
+  // enforceable: if it is not ours, we do not start.
+  server.listen(port, "127.0.0.1", () => {
     // The BOUND port, from server.address() -- not the requested one. With an ephemeral
     // request (port 0) the requested number is 0, and printing it is simply a lie.
     const bound = (server.address() as AddressInfo).port;
