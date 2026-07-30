@@ -44,15 +44,30 @@ const nodeEntry = async (entryPoint, outfile, banner) => {
 export const build = async () => {
   await rm(DIST, { recursive: true, force: true });
   await mkdir(join(DIST, "newsprint-static"), { recursive: true });
+  // `newsprint-static/dist/` -- the SAME shape as tools/newsprint/web/, on purpose. See the
+  // browser-bundle entry below.
+  await mkdir(join(DIST, "newsprint-static/dist"), { recursive: true });
 
   await Promise.all([
     nodeEntry(join(HERE, "src/index.ts"), join(DIST, "zettel.js"), "#!/usr/bin/env node"),
     nodeEntry(join(TOOLS, "butler/src/index.ts"), join(DIST, "butler.js"), "#!/usr/bin/env node"),
     nodeEntry(join(HERE, "src/newsprint-server.ts"), join(DIST, "newsprint-server.js")),
-    // The BROWSER bundle. Same shape as the root package.json demo:build:* scripts.
+    // The BROWSER bundle, at newsprint-static/dist/bundle.js -- BESIDE a copy of index.html,
+    // laid out exactly as tools/newsprint/web/ lays it out.
+    //
+    // THIS PATH IS LOAD-BEARING, and it used to be `newsprint-static/bundle.js`. index.html
+    // says `src="./dist/bundle.js"`, which is true in the source tree and was false here, so
+    // the packaged page 404'd its only script on every load and a stranger got a surface that
+    // rendered, accepted typing, and saved nothing. The copy step below was written to make the
+    // packaged assets byte-identical to the source ones; byte-identity is worth nothing if the
+    // two trees resolve the same reference differently, so the LAYOUT is now identical too and
+    // index.html is one file with one meaning. (Flattening the source tree instead would have
+    // worked equally well for newsprint alone, and would have left it the odd one out among the
+    // three `web/` surfaces -- homepage and collab-proto both build to `web/dist/bundle.js`,
+    // and the repo's `dist` .gitignore rule covers all three for free.)
     esbuild.build({
       entryPoints: [join(TOOLS, "newsprint/web/main.ts")],
-      outfile: join(DIST, "newsprint-static/bundle.js"),
+      outfile: join(DIST, "newsprint-static/dist/bundle.js"),
       bundle: true,
       format: "esm",
       platform: "browser",

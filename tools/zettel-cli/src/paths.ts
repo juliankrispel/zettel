@@ -51,9 +51,24 @@ export const spawnArgsFor = (entry: string): string[] =>
 
 // How this CLI is invoked BY NAME, for text we hand to a human or a spawned session.
 //
-// In a tarball `zettel` is a real binary on PATH, so the pointer can say `zettel` and mean it.
-// From source there is no such binary (the workspace package is private and nothing links it),
-// and a briefing that says `zettel read ...` would tell its reader to run a command that does
-// not exist on this machine -- a defect caught once already, in row 4's Task 7.
+// `npx zettel` in bundle mode, and the `npx` is load-bearing.
+//
+// This used to say bare `zettel`, on the reasoning that "in a tarball `zettel` is a real binary
+// on PATH". It is not. An install -- local tarball or `npx zettel`, the install method this
+// milestone is named for -- puts the binary at ./node_modules/.bin/zettel, which npm adds to
+// PATH only INSIDE its own shells (`npx`, `npm run`). A summon line is pasted into a SECOND,
+// PLAIN terminal, which is exactly the shell that does not have it: measured, the summoned
+// session got `zettel: command not found` from the one line whose whole job is telling it how
+// to answer. `npx` resolves the same local install from any shell, and is the dialect the rest
+// of the product already speaks -- the runsheet, the README and the front page all say
+// `npx zettel`; the pointer was the only voice assuming a different install mode.
+//
+// An absolute path to dist/zettel.js is REJECTED, not overlooked: this milestone's walk was
+// largely about absolute paths not surviving into `dist`, and emitting one inside a copyable
+// command would reintroduce that class in its most shareable form.
+//
+// From source there is no binary at all (the workspace package is private and nothing links
+// it), so a briefing saying `zettel read ...` would name a command that does not exist on this
+// machine -- a defect caught once already, in row 4's Task 7.
 export const cliInvocation = (): string =>
-  BUNDLED ? "zettel" : `node --import ${tsxLoader()} ${join(HERE, "index.ts")}`;
+  BUNDLED ? "npx zettel" : `node --import ${tsxLoader()} ${join(HERE, "index.ts")}`;
