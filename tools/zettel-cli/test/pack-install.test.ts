@@ -46,7 +46,9 @@ test("the packed tarball installs into a bare directory and works end to end", a
   }
 
   // 4. init, from a cwd with no git and no repo.
-  run("node", [bin, "init", rec, "--agent", SEAT], tmp);
+  // XDG_CONFIG_HOME inside the tarball fixture: `init --agent` stores the seat in per-user
+  // config now, and this suite must not write to the developer's real ~/.config/zettel.
+  run("node", [bin, "init", rec, "--agent", SEAT], tmp, { XDG_CONFIG_HOME: join(tmp, "xdg") });
   assert.ok(existsSync(join(rec, "base.json")));
   const txnFiles = readdirSync(join(rec, "txns"), { recursive: true }) as string[];
   assert.ok(txnFiles.some((f) => String(f).endsWith(".json")), "init must write a birth txn");
@@ -56,7 +58,7 @@ test("the packed tarball installs into a bare directory and works end to end", a
   // timeout with no message, which is the failure mode this pairing exists to catch.
   let refused = false;
   try {
-    run("node", [bin, "init", join(tmp, "rec2")], tmp, { ZETTEL_AGENT: "" });
+    run("node", [bin, "init", join(tmp, "rec2")], tmp, { ZETTEL_AGENT: "", XDG_CONFIG_HOME: join(tmp, "xdg") });
   } catch {
     refused = true;
   }

@@ -1,16 +1,21 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cmdSeat, writeSeatFile, readSeatFile } from "../src/seat.ts";
+import { cmdSeat, writeStoredSeat, readStoredSeat } from "../src/seat.ts";
 
 const tmp = () => {
   const d = `/tmp/zettel-seatverb-test-${Math.random().toString(36).slice(2)}`;
   mkdirSync(d, { recursive: true });
   return d;
 };
+
+// An INJECTED config directory per test: the seat store is per-user config, and no suite may
+// write to the developer's real ~/.config/zettel.
+const cfg = () => ({ configDir: mkdtempSync(join(tmpdir(), "zettel-seatverb-cfg-")) });
 
 // Capture both streams: the verb's whole job is what it PRINTS.
 const capture = (fn: () => void): { out: string; err: string } => {
@@ -26,47 +31,57 @@ const capture = (fn: () => void): { out: string; err: string } => {
 
 test("reading prints the seat AND where it came from", () => {
   const d = tmp();
-  writeSeatFile(d, "julian");
-  const { out } = capture(() => cmdSeat(d, undefined, null, { env: null, derived: null }));
+  const c = cfg();
+  writeStoredSeat(d, "julian", c);
+  const { out } = capture(() => cmdSeat(d, undefined, null, { ...c, env: null, derived: null }));
   assert.match(out, /julian/);
-  assert.match(out, /\.seat/, `must name the source, got: ${out}`);
+  assert.match(out, /seats\.json/, `must name the source, got: ${out}`);
   rmSync(d, { recursive: true, force: true });
+  rmSync(c.configDir, { recursive: true, force: true });
 });
 
-test("writing rewrites .seat and reports both the old and the new name", () => {
+test("writing rewrites the stored seat and reports both the old and the new name", () => {
   const d = tmp();
-  writeSeatFile(d, "julian");
-  const { out } = capture(() => cmdSeat(d, "julian-laptop", null, { env: null, derived: null }));
-  assert.equal(readSeatFile(d), "julian-laptop");
+  const c = cfg();
+  writeStoredSeat(d, "julian", c);
+  const { out } = capture(() => cmdSeat(d, "julian-laptop", null, { ...c, env: null, derived: null }));
+  assert.equal(readStoredSeat(d, c)?.seat, "julian-laptop");
   assert.match(out, /julian-laptop/);
   assert.match(out, /was julian/);
   rmSync(d, { recursive: true, force: true });
+  rmSync(c.configDir, { recursive: true, force: true });
 });
 
 test("writing a first seat where none existed does not claim a previous one", () => {
   const d = tmp();
-  const { out } = capture(() => cmdSeat(d, "julian", null, { env: null, derived: null }));
-  assert.equal(readSeatFile(d), "julian");
+  const c = cfg();
+  const { out } = capture(() => cmdSeat(d, "julian", null, { ...c, env: null, derived: null }));
+  assert.equal(readStoredSeat(d, c)?.seat, "julian");
   assert.doesNotMatch(out, /was /);
   rmSync(d, { recursive: true, force: true });
+  rmSync(c.configDir, { recursive: true, force: true });
 });
 
-// Writing .seat while a higher-priority source wins would otherwise look like a no-op: the
-// file changes, the next command ignores it, and nothing said so.
+// Storing a seat while a higher-priority source wins would otherwise look like a no-op: the
+// config changes, the next command ignores it, and nothing said so.
 test("writing under a shadowing override warns on stderr, and still writes", () => {
   const d = tmp();
-  const { err } = capture(() => cmdSeat(d, "julian", null, { env: "cc/env-wins", derived: null }));
-  assert.equal(readSeatFile(d), "julian");
+  const c = cfg();
+  const { err } = capture(() => cmdSeat(d, "julian", null, { ...c, env: "cc/env-wins", derived: null }));
+  assert.equal(readStoredSeat(d, c)?.seat, "julian");
   assert.match(err, /ZETTEL_AGENT/);
   rmSync(d, { recursive: true, force: true });
+  rmSync(c.configDir, { recursive: true, force: true });
 });
 
 test("reading with no seat anywhere says so instead of printing an empty name", () => {
   const d = tmp();
-  const { out, err } = capture(() => cmdSeat(d, undefined, null, { env: null, derived: null }));
+  const c = cfg();
+  const { out, err } = capture(() => cmdSeat(d, undefined, null, { ...c, env: null, derived: null }));
   assert.doesNotMatch(out, /^\s*$/);
   assert.match(`${out}${err}`, /no seat|not set|zettel init/i);
   rmSync(d, { recursive: true, force: true });
+  rmSync(c.configDir, { recursive: true, force: true });
 });
 
 // ---- the dispatch spine, end to end ----------------------------------------
@@ -79,20 +94,23 @@ test("reading with no seat anywhere says so instead of printing an empty name", 
 const CLI_ENTRY = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "index.ts");
 const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 
+// A child process cannot take an injected configDir, so it gets the env the resolver honours,
+// pointed INSIDE the fixture. Config isolation then follows the fixture's lifetime: no test can
+// reach the developer's real ~/.config/zettel, and none can see another's stored seats.
 const cli = (args: string[], cwd: string, env: NodeJS.ProcessEnv = {}): string =>
   execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args], {
     cwd,
     encoding: "utf8",
-    env: { ...process.env, ZETTEL_AGENT: "", ...env },
+    env: { ...process.env, ZETTEL_AGENT: "", XDG_CONFIG_HOME: join(cwd, "xdg"), ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
 
-test("a record with a .seat lets init'd verbs write without --agent or env", () => {
+test("a record with a stored seat lets init'd verbs write without --agent or env", () => {
   const d = tmp();
   const rec = `${d}/r.zettel`;
-  cli(["init", rec, "--agent", "cc/bootstrap"], d);
-  // Simulate what the prompt would have stored.
-  writeSeatFile(rec, "julian");
+  // `init --agent` is a choice about the record, so it stores — this is the prompt's path too.
+  const init = cli(["init", rec, "--agent", "julian"], d);
+  assert.match(init, /seat stored : .*seats\.json/, `init must store a chosen seat, got: ${init}`);
   const out = cli(["append", rec, "a line from the stored seat"], d);
   assert.match(out, /as julian/, `append must echo its seat, got: ${out}`);
   rmSync(d, { recursive: true, force: true });

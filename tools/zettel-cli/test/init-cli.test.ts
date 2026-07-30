@@ -25,7 +25,8 @@ test("init refuses with no seat (unset ZETTEL_AGENT, no --agent, no derivable wo
   const noRepoDir = mkdtempSync(join(tmpdir(), "zettel-init-norepo-"));
   let threw = false;
   try {
-    execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", dir], { env, stdio: "pipe", cwd: noRepoDir });
+    execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", dir], {
+      env: { ...env, XDG_CONFIG_HOME: join(noRepoDir, "xdg") }, stdio: "pipe", cwd: noRepoDir });
   } catch (e) {
     threw = true;
     const msg = (e as { stderr?: Buffer }).stderr?.toString() ?? "";
@@ -42,7 +43,10 @@ test("init succeeds with --agent explicit", () => {
   const env = { ...process.env };
   delete env["ZETTEL_AGENT"];
   try {
-    execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "--agent", "cc/cli-test", "init", dir], { env, stdio: "pipe" });
+    // XDG_CONFIG_HOME inside the fixture: `init --agent` now STORES the seat, and it must not
+    // land in the developer's real config.
+    execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "--agent", "cc/cli-test", "init", dir], {
+      env: { ...env, XDG_CONFIG_HOME: join(dir, "..", "xdg") }, stdio: "pipe" });
     assert.strictEqual(existsSync(`${dir}/base.json`), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });

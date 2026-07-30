@@ -19,7 +19,7 @@ import { cmdInit } from "./init.ts";
 import { cmdAppend } from "./append.ts";
 import { cmdEdit } from "./edit.ts";
 import {
-  resolveSeat, promptForSeat, writeSeatFile, cmdSeat, describeSource,
+  resolveSeat, promptForSeat, writeStoredSeat, cmdSeat, describeSource, seatsPath,
   type SeatRead, type SeatSource,
 } from "./seat.ts";
 import { cmdSummon } from "./summon.ts";
@@ -244,11 +244,11 @@ const cmdStat = (dir: string): void => {
 
 // ---- main ------------------------------------------------------------------
 
-// The FLAG half resolves once, at the top. The <dir>/.seat half CANNOT: .seat lives in the
-// record directory, which is a positional argument, so identity resolves LAZILY once the
+// The FLAG half resolves once, at the top. The STORED-SEAT half CANNOT: a stored seat is keyed
+// by the record directory, which is a positional argument, so identity resolves LAZILY once the
 // verb's dir is in hand. This keeps row 14's one-choke-point property -- every write path
 // calls requireAgent, so a new write verb inherits the refusal for free -- while letting the
-// chain consult the record.
+// chain consult the seat remembered for this particular record.
 //
 // `readOption` rather than `readAgent` on purpose: readAgent folds flag + env + derivation into
 // one string, which loses WHICH source won — and the source is exactly what `zettel seat` has to
@@ -319,12 +319,14 @@ const persistSeat = (dir: string, read: SeatRead): void => {
     // Not an error — the record is born and correctly attributed. It simply has no default, and
     // saying so is the point: silence here reads as "stored", and the next person would only
     // find out when a write refused.
-    console.log(`  seat stored : no — ${describeSource(read.source)}, which is this session's claim about itself, not a choice about this record`);
+    console.log(`  seat stored : no — ${describeSource(read)}, which is this session's claim about itself, not a choice about this record`);
     console.error(`zettel: set this record's default with 'zettel seat ${dir} <name>' (writes here refuse until then).`);
     return;
   }
-  writeSeatFile(dir, read.seat);
-  console.log(`  seat stored : ${dir}/.seat  (gitignored — identity never travels with the record)`);
+  // Stored in per-user config keyed by the record's realpath — OUTSIDE the record, so it cannot
+  // travel by git, by `cp -r`, by tar, or by any transport yet invented. See seat.ts.
+  writeStoredSeat(dir, read.seat);
+  console.log(`  seat stored : ${seatsPath()}  (per-user config — never inside the record, so it cannot travel with it)`);
 };
 
 const [verb, dir, ...rest] = argv;

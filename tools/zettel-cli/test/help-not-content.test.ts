@@ -39,7 +39,8 @@ const cli = (args: string[], cwd: string): string =>
   execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args], {
     cwd,
     encoding: "utf8",
-    env: { ...process.env, ZETTEL_AGENT: "" },
+    // Config isolation follows the fixture: no test may reach the real ~/.config/zettel.
+    env: { ...process.env, ZETTEL_AGENT: "", XDG_CONFIG_HOME: join(cwd, "xdg") },
     stdio: ["ignore", "pipe", "pipe"],
   });
 

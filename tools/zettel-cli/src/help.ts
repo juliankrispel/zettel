@@ -89,8 +89,8 @@ export const VERBS: Record<string, VerbHelp> = {
     example: "zettel seat thesis.zettel",
     prose:
       "Shows the name you write as, and where it came from. With a name, changes it.\n" +
-      "Stored in <dir>/.seat, which is gitignored — identity is per-person, and must\n" +
-      "never travel with the record.",
+      "Stored in your own config (~/.config/zettel/seats.json), keyed by the record's\n" +
+      "path — never inside the record itself, so it cannot travel with a copy of it.",
   },
   watch: {
     usage: "zettel watch <dir> [--butler <url>]",
@@ -140,6 +140,7 @@ export const renderHelp = (verb?: string): string => {
     `Example:`,
     `  ${v.example}`,
     ``,
-    `Identity: --agent <name>, ZETTEL_AGENT, <dir>/.seat, or your git worktree name.`,
+    `Identity: --agent <name>, then ZETTEL_AGENT, then your git worktree name, then`,
+    `          the seat stored for this record in ~/.config/zettel/seats.json.`,
   ].join("\n");
 };
