@@ -56,6 +56,16 @@ header#masthead strong { font-weight: 500; letter-spacing: 0.24em; }
 }
 #editor p + p { text-indent: 1.5em; }
 
+/* the boot notice: the page's own account of itself before the editor exists. Quiet, but
+   present -- a blank measure and a booted one must not look the same. */
+#booting[hidden] { display: none; }
+#booting {
+  margin: 0;
+  font-size: 0.86rem;
+  font-style: italic;
+  color: #8d867a;
+}
+
 /* the editing surface: give it the same air the printed page has */
 #editor {
   padding: 4vh 0 12vh;

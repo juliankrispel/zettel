@@ -202,6 +202,16 @@ const load = async (): Promise<void> => {
   // element actually lost focus, same pattern the amendment calls for.
   document.addEventListener("blur", () => scheduler.flush(), { capture: true });
 
+  // THE SURFACE IS NOW LIVE, and only now does the page stop saying it is loading.
+  //
+  // index.html ships NO `contenteditable` (see the comment there): the attribute is set by
+  // `mount()` above, which is the instant this element becomes the model's. Everything between
+  // that call and this line -- the scheduler, `onCommit`, the composition and blur listeners --
+  // runs in the SAME synchronous block, with no await and no yield, so the browser cannot
+  // deliver a keystroke into the gap. "Editable" and "wired to the record" are therefore one
+  // event-loop turn, not two, which is the property that makes the attribute an honest promise.
+  $("booting").hidden = true;
+
   // Heading keybindings (Task 20's matchHeadingBinding): Cmd/Ctrl+Alt+0/1/2.
   document.addEventListener("keydown", (e) => {
     const b = matchHeadingBinding(e);
@@ -221,8 +231,12 @@ void load().then(connect).catch((err: unknown) => {
   label.textContent = "not connected";
   el.append(label, document.createTextNode(
     ` — could not load the record from ${BUTLER} (${err instanceof Error ? err.message : String(err)}). ` +
-    "Nothing typed here would be saved.",
+    "This page is not editable: nothing typed here could be saved.",
   ));
   el.hidden = false;
   document.body.dataset["writes"] = "failing";
+  // `mount()` was never reached, so the editor is still not editable -- which is now the whole
+  // point rather than an accident. The boot notice stays on screen, correcting itself, because
+  // "loading the editor…" forever is its own quiet lie.
+  $("booting").textContent = "the editor did not start.";
 });

@@ -237,6 +237,69 @@ test("`zettel edit` itself opens a surface that writes", async () => {
   }
 });
 
+// ---- THE JS-LESS PAGE ------------------------------------------------------
+//
+// A surface that is editable before its bundle has booted is the worst member of the exit-0
+// family: `contenteditable` needs no JavaScript, so the page renders, takes the caret, accepts a
+// paragraph of someone's thinking, and drops all of it on refresh. Every safety net this file
+// tests -- the alarm banner, the retry queue, `data-writes="failing"` -- is drawn by the very
+// script that failed to load, so the failure is not merely unreported: it is unreportable.
+//
+// The bundle is blocked at the NETWORK, not by deleting a file, because that is the shape of
+// every real cause: a 404 from a broken reference (which shipped), an offline cache, a CSP, a
+// proxy. The assertions are on what the browser HONOURS (`isContentEditable`) and on what a real
+// keyboard achieves (nothing), never on the attribute string -- an attribute can be present,
+// absent, or overridden by an ancestor, and only one of those three questions matters.
+test("with the bundle blocked, the surface refuses input instead of pretending", async ({ page }) => {
+  const s = await startSession();
+  try {
+    await page.route("**/bundle.js", (route) => route.abort());
+    await page.goto(s.url);
+
+    const editor = page.locator("#editor");
+    await expect(editor).toBeAttached();
+    const before = await editor.innerHTML();
+    const txnsBefore = txnNames(s.rec);
+
+    // The browser's own answer, which is the one that decides whether keystrokes land.
+    expect(
+      await editor.evaluate((el) => el.isContentEditable),
+      "the editor is editable with no editor behind it — every keystroke is lost on refresh",
+    ).toBe(false);
+
+    // ...and the same question asked with a keyboard. `force` because a non-editable div is
+    // still clickable; the point is that focusing and typing changes nothing.
+    await editor.click({ force: true });
+    await page.keyboard.type("a paragraph nobody will ever see again", { delay: 10 });
+
+    expect(await editor.innerHTML(), "typing into the dead surface changed the DOM").toBe(before);
+    expect(txnNames(s.rec), "typing into the dead surface reached the record").toEqual(txnsBefore);
+
+    // The page must also SAY so rather than looking like a slow load forever.
+    await expect(page.locator("#booting")).toBeVisible();
+  } finally {
+    s.stop();
+  }
+});
+
+// The paired positive, so the gate above cannot be satisfied by a surface that is never editable
+// at all: with the bundle allowed to load, the same element becomes editable -- and it does so
+// only once it is wired to the model, which is what makes typing into it mean something.
+test("with the bundle loaded, the surface becomes editable and says it is ready", async ({ page }) => {
+  const s = await startSession();
+  try {
+    await page.goto(s.url);
+    await expect(page.locator("#masthead")).toHaveText("julian-krispel");
+    await expect
+      .poll(() => page.locator("#editor").evaluate((el) => el.isContentEditable), { timeout: 15_000 })
+      .toBe(true);
+    await expect(page.locator("#booting")).toBeAttached();
+    await expect(page.locator("#booting")).toBeHidden();
+  } finally {
+    s.stop();
+  }
+});
+
 // ---- GATE 6 ----------------------------------------------------------------
 
 test("killing the butler mid-session puts a banner on screen within one commit cycle", async ({ page }) => {
