@@ -11,13 +11,16 @@ import { registerGlossIsland } from "@zettel/island-gloss";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
 import { readThreads, seatsInDoc, mentionedSeats } from "@zettel/marginalia";
-import { readAgent, readOption } from "./args.ts";
+import { readOption } from "./args.ts";
 import { runWatch } from "./watch/index.ts";
 import { fetchRoster } from "./watch/dispatch.ts";
 import { readDir, writeTxn } from "./doc-io.ts";
 import { cmdInit } from "./init.ts";
 import { cmdAppend } from "./append.ts";
 import { cmdEdit } from "./edit.ts";
+import { resolveSeat, promptForSeat, writeSeatFile, cmdSeat, type SeatRead } from "./seat.ts";
+import { cmdSummon } from "./summon.ts";
+import { renderHelp, VERBS } from "./help.ts";
 
 // The advisor's headless CLI (model + projection only — no DOM, no editor). Consumer-zero
 // for the collaboration core: it reads a doc DIRECTORY from disk, projects it, and appends
@@ -130,7 +133,7 @@ const cmdRead = (dir: string, flags: Set<string>): void => {
   // Read attributes nothing, so it never needs a real identity — "anonymous/read" is a label
   // for the Client constructor's benefit, not a seat anyone can write under (requireAgent, not
   // this, guards every write path).
-  const c = clientFor(dir, RESOLVED ?? "anonymous/read");
+  const c = clientFor(dir, resolveSeat(dir, ARGV_AGENT)?.seat ?? "anonymous/read");
   if (flags.has("--authors")) console.log(authorsText(c.doc));
   else console.log(readingText(project(c.doc)));
   if (flags.has("--comments")) { console.log("\n--- comments ---"); console.log(commentsText(c.doc, flags.has("--show-deleted"))); }
@@ -172,7 +175,7 @@ const summoned = (file: { json: string }): string => {
 };
 
 const cmdComment = async (dir: string, handle: string, textArg: string, butler: string | null): Promise<void> => {
-  const c = clientFor(dir, requireAgent());
+  const c = clientFor(dir, requireAgent(dir));
   const range = blockRange(c.doc, parsePositionId(handle));
   if (range.to <= range.from) throw new Error("zettel: cannot comment an empty block");
   const { file, handle: thread } = c.comment(range.from, range.to, Date.now());
@@ -185,33 +188,33 @@ const cmdComment = async (dir: string, handle: string, textArg: string, butler: 
     writeTxn(dir, reply);
     note = summoned(reply);
   }
-  console.log(`commented ${handle} → thread ${thread}${note}`);
+  console.log(`commented ${handle} → thread ${thread}${note}${actingSuffix()}`);
 };
 
 const cmdReply = async (dir: string, thread: string, textArg: string, butler: string | null): Promise<void> => {
-  const c = clientFor(dir, requireAgent());
+  const c = clientFor(dir, requireAgent(dir));
   const file = c.reply(thread, textArg, Date.now(), await mintableSeats(c.doc, butler));
   writeTxn(dir, file);
-  console.log(`replied to ${thread}${summoned(file)}`);
+  console.log(`replied to ${thread}${summoned(file)}${actingSuffix()}`);
 };
 
 const cmdResolve = (dir: string, thread: string): void => {
-  const c = clientFor(dir, requireAgent());
+  const c = clientFor(dir, requireAgent(dir));
   writeTxn(dir, c.resolve(thread, Date.now()));
-  console.log(`resolved ${thread}`);
+  console.log(`resolved ${thread}${actingSuffix()}`);
 };
 
 const cmdReact = (dir: string, thread: string, target: string, emoji: string, off: boolean): void => {
-  const c = clientFor(dir, requireAgent());
+  const c = clientFor(dir, requireAgent(dir));
   writeTxn(dir, c.react(thread, target, emoji, !off, Date.now()));
-  console.log(`${off ? "unreacted" : "reacted"} ${emoji} on ${target}`);
+  console.log(`${off ? "unreacted" : "reacted"} ${emoji} on ${target}${actingSuffix()}`);
 };
 
 const cmdRetract = (dir: string, thread: string, reply?: string): void => {
-  const c = clientFor(dir, requireAgent());
+  const c = clientFor(dir, requireAgent(dir));
   const file = reply ? c.retractReply(thread, reply, Date.now()) : c.retractThread(thread, Date.now());
   writeTxn(dir, file);
-  console.log(reply ? `retracted reply ${reply} in ${thread}` : `retracted thread ${thread}`);
+  console.log((reply ? `retracted reply ${reply} in ${thread}` : `retracted thread ${thread}`) + actingSuffix());
 };
 
 // Growth instrumentation — stable, parseable JSON (one object per run → a longitudinal
@@ -238,7 +241,16 @@ const cmdStat = (dir: string): void => {
 
 // ---- main ------------------------------------------------------------------
 
-const { agent: RESOLVED, rest: afterAgent } = readAgent(process.argv.slice(2));
+// The FLAG half resolves once, at the top. The <dir>/.seat half CANNOT: .seat lives in the
+// record directory, which is a positional argument, so identity resolves LAZILY once the
+// verb's dir is in hand. This keeps row 14's one-choke-point property -- every write path
+// calls requireAgent, so a new write verb inherits the refusal for free -- while letting the
+// chain consult the record.
+//
+// `readOption` rather than `readAgent` on purpose: readAgent folds flag + env + derivation into
+// one string, which loses WHICH source won — and the source is exactly what `zettel seat` has to
+// print. resolveSeat performs env + derivation itself, and reports the source with the seat.
+const { value: ARGV_AGENT, rest: afterAgent } = readOption(process.argv.slice(2), "agent");
 // `--butler <url>` is an OPTION, and its value is consumed here rather than left in argv for a
 // positional reader to trip over. Both verbs that take it — `reply`/`comment` (the minting set)
 // and `watch` (the dispatch roster) — read the same butler through the same extractor.
@@ -247,7 +259,16 @@ const { value: BUTLER, rest: afterButler } = readOption(afterAgent, "butler");
 // readOption choke point as `--butler` above (row 19's leak precedent) rather than left
 // in argv for the positional reader below to trip over.
 const { value: PORT, rest: afterPort } = readOption(afterButler, "port");
-const { value: BUTLER_PORT, rest: argv } = readOption(afterPort, "butler-port");
+const { value: BUTLER_PORT, rest: afterButlerPort } = readOption(afterPort, "butler-port");
+// `--as <seat>` is `summon`'s own option, and it goes through the SAME choke point for the same
+// measured reason: a value left in argv becomes a positional (row 19 — a `--butler` URL was
+// appended to a reply's markdown and written into an append-only record).
+const { value: AS, rest: argv } = readOption(afterButlerPort, "as");
+
+// The seat the current command actually acted as, recorded by requireAgent so the verbs can
+// echo it without each re-deriving it.
+let ACTING: SeatRead | null = null;
+
 // Read verbs attribute nothing, so an unnamed session may still read (cmdRead falls back to
 // "anonymous/read" itself). Every write path demands an identity through THIS one accessor
 // instead of a hand-maintained verb allowlist: a verb list has to be remembered and updated
@@ -256,32 +277,39 @@ const { value: BUTLER_PORT, rest: argv } = readOption(afterPort, "butler-port");
 // just moved to a new name. Making the requirement structural (every write command calls
 // this before it can construct a Client) means a new write verb inherits the refusal for
 // free; there is nothing to remember to add it to.
-const requireAgent = (): string => {
-  if (RESOLVED !== null) return RESOLVED;
-  throw new Error(
-    "no agent identity for a write. Pass --agent <id>, set ZETTEL_AGENT, or run from a git " +
-    "worktree whose directory name is the session name (derives cc/<session>).",
-  );
+const requireAgent = (dir: string | null): string => {
+  const read = resolveSeat(dir, ARGV_AGENT);
+  if (read === null) {
+    throw new Error(
+      "no agent identity for a write. Pass --agent <name>, set ZETTEL_AGENT, or run " +
+      "'zettel seat <dir> <name>' to store one for this record.",
+    );
+  }
+  ACTING = read;
+  return read.seat;
 };
+
+// Every write verb echoes the seat it acted as. A seat you cannot see is a seat you cannot
+// notice is wrong, and in an append-only record noticing late is noticing too late.
+const actingSuffix = (): string => (ACTING ? ` as ${ACTING.seat}` : "");
+
 const [verb, dir, ...rest] = argv;
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 const args = rest.filter((a) => !a.startsWith("--"));
 
+// --help anywhere overrides execution: the verb never runs. Explicit help goes to STDOUT
+// (so it can be piped); usage-on-error goes to stderr, so $(zettel ...) never sees it.
+const wantsHelp = process.argv.slice(2).some((a) => a === "--help" || a === "-h");
+if (wantsHelp || !verb) {
+  const known = verb !== undefined && Object.prototype.hasOwnProperty.call(VERBS, verb);
+  console.log(renderHelp(known ? verb : undefined));
+  process.exit(0);
+}
+
+// ONE source for the text (help.ts), two triggers: --help above prints it to stdout, a usage
+// error prints the same page to stderr.
 const usage = () => {
-  console.error(`usage:
-  zettel read <dir> [--authors] [--comments] [--show-deleted]   (--show-deleted also reveals retracted threads/replies)
-  zettel comment <dir> <block-handle> <text> [--butler <url>]
-  zettel reply   <dir> <thread-handle> <markdown> [--butler <url>]   (bold/italic/links/\`code\`; blank line = new paragraph; @seat mentions a seat that has WRITTEN here — add --butler to also mint for a seat that is CONNECTED right now, which is the only way to summon a watcher that has never written)
-  zettel resolve <dir> <thread-handle>
-  zettel react   <dir> <thread> <block> <emoji> [--off]   (block == thread reacts to the opening comment)
-  zettel retract <dir> <thread> [reply]                   (omit reply to retract the whole thread)
-  zettel stat    <dir>
-  zettel init    <dir>                       (creates an empty record; the birth marker is your first txn)
-  zettel append  <dir> <markdown>         (append one or more blocks at doc end; subset: paragraphs, h1, h2, bold/italic/link)
-  zettel watch   <dir> [--butler <url>]   (notice mentions of your seat and say who should answer; starts nothing — when no one holds the seat it tells you to summon by hand)
-  zettel edit    <dir> [--port N] [--butler-port N] [--no-browser]   (spawn butler + newsprint, open browser; Ctrl+C stops both; --no-browser / ZETTEL_NO_BROWSER suppresses the browser open — set this for any test or automated run)
-  (any verb: --agent <id>  — sets the acting agent; else ZETTEL_AGENT, else derived from the
-   git worktree name as cc/<session>. Write verbs REFUSE without one — there is no shared default.)`);
+  console.error(renderHelp(verb));
   process.exit(1);
 };
 
@@ -298,13 +326,29 @@ const main = async (): Promise<void> => {
   else if (verb === "react") { if (!args[0] || !args[1] || !args[2]) usage(); else cmdReact(dir, args[0], args[1], args[2], flags.has("--off")); }
   else if (verb === "retract") { if (!args[0]) usage(); else cmdRetract(dir, args[0], args[1]); }
   else if (verb === "stat") cmdStat(dir);
-  else if (verb === "init") cmdInit(dir, requireAgent());
+  else if (verb === "init") {
+    // init is the ONE place a human may be asked. Everything else refuses, because everything
+    // else can be reached by an automated caller that has no one to answer.
+    //
+    // `resolveSeat(null, ...)` is passed null for the dir DELIBERATELY: the record does not
+    // exist yet, so there is no .seat to consult.
+    let seat: string;
+    const resolved = resolveSeat(null, ARGV_AGENT);
+    if (resolved !== null) {
+      seat = resolved.seat;
+    } else {
+      seat = await promptForSeat(dir); // throws (does not hang) when stdin is not a TTY
+    }
+    cmdInit(dir, seat);
+    writeSeatFile(dir, seat);
+    console.log(`  seat stored : ${dir}/.seat  (gitignored — identity never travels with the record)`);
+  }
   else if (verb === "append") {
     if (args[0] === undefined) usage();
-    else cmdAppend(dir, args.join(" "), requireAgent());
+    else cmdAppend(dir, args.join(" "), requireAgent(dir));
   }
   else if (verb === "edit") {
-    await cmdEdit(dir, requireAgent(), {
+    await cmdEdit(dir, requireAgent(dir), {
       port: PORT ? Number(PORT) : undefined,
       butlerPort: BUTLER_PORT ? Number(BUTLER_PORT) : undefined,
       noBrowser: flags.has("--no-browser"),
@@ -316,12 +360,17 @@ const main = async (): Promise<void> => {
     // watcher that does not know who it is cannot decide whether a mention is for it, and the
     // failure would be silent in the worst direction: it would answer to nobody's name and report
     // nothing wrong. Row 14's refusal, inherited for free.
-    const self = requireAgent();
+    const self = requireAgent(dir);
     runWatch(dir, self, { butler: BUTLER });
     // Deliberately does NOT return or exit: the feed holds the process open. This is the CLI's
     // only long-running verb, and the reason its errors are guarded inside runWatch rather than
     // here — this catch cannot see anything a watcher callback throws.
   }
+  else if (verb === "summon") {
+    if (!args[0]) usage();
+    else await cmdSummon(dir, args[0], { as: AS, butler: BUTLER });
+  }
+  else if (verb === "seat") cmdSeat(dir, args[0], ARGV_AGENT);
   else usage();
 };
 
