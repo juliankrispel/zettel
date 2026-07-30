@@ -110,12 +110,12 @@ test("the packed tarball installs into a bare directory and works end to end", a
   }
 
   // 8. append, then read it back.
-  run("node", [bin, "append", rec, "hello from the tarball", "--agent", SEAT], tmp);
+  run("node", [bin, "--agent", SEAT, "append", rec, "hello from the tarball"], tmp);
   const reading = run("node", [bin, "read", rec], tmp);
   assert.match(reading, /hello from the tarball/);
 
   // 9. comment then summon: exactly ONE line on stdout, and it survives a real shell.
-  const commented = run("node", [bin, "comment", rec, findBlockHandle(rec), "is this right?", "--agent", SEAT], tmp);
+  const commented = run("node", [bin, "--agent", SEAT, "comment", rec, findBlockHandle(rec), "is this right?"], tmp);
   const thread = commented.match(/thread (\S+)/)?.[1];
   assert.ok(thread, `could not find a thread handle in: ${commented}`);
   const summoned = run("node", [bin, "summon", rec, thread!, "--agent", SEAT], tmp);

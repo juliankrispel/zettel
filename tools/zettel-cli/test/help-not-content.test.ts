@@ -53,7 +53,8 @@ const seeded = (): { home: string; rec: string } => {
 const appendsVerbatim = (words: string[], expected: string): void => {
   const { home, rec } = seeded();
   try {
-    const out = cli(["append", rec, ...words, "--agent", "cc/content-test"], home);
+    // Options PRECEDE the text now: everything after <dir> is content, verbatim.
+    const out = cli(["--agent", "cc/content-test", "append", rec, ...words], home);
     assert.match(out, /^appended /m, `append must report a write, got: ${out}`);
     assert.doesNotMatch(out, /QUICK START/, "the front page must not appear on a write");
     assert.doesNotMatch(out, /^usage: /m, "a usage page must not appear on a write");

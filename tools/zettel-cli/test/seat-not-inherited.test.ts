@@ -146,7 +146,7 @@ test("a hand-planted <dir>/.seat is never inherited: a write with no identity RE
   const rec = join(h, "r.zettel");
   try {
     cli(["init", rec, "--agent", "julian"], h);
-    cli(["append", rec, "the argument begins here", "--agent", "julian"], h);
+    cli(["--agent", "julian", "append", rec, "the argument begins here"], h);
 
     // Exactly what a `cp -r` from a pre-change machine leaves behind: the record, plus a stale
     // seat file, and NO entry in this machine's config.
@@ -172,7 +172,7 @@ test("a MOVED record forgets its seat and refuses rather than guessing", () => {
   const rec = join(h, "r.zettel");
   try {
     cli(["init", rec, "--agent", "julian"], h);
-    cli(["append", rec, "the argument begins here", "--agent", "julian"], h);
+    cli(["--agent", "julian", "append", rec, "the argument begins here"], h);
     assert.match(cli(["append", rec, "second line"], h), /as julian/, "the stored seat must work in place");
 
     const moved = join(h, "elsewhere.zettel");
@@ -200,7 +200,7 @@ test("a cloned record does not carry its origin's seat: a write with no identity
 
     const rec = join(origin, "r.zettel");
     cli(["init", rec, "--agent", "julian"], h);
-    cli(["append", rec, "the argument begins here", "--agent", "julian"], h);
+    cli(["--agent", "julian", "append", rec, "the argument begins here"], h);
     assert.equal(storedSeatFor(h, rec), "julian", "the fixture must have a seat that COULD leak");
 
     git(["add", "-A"], origin);

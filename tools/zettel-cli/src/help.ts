@@ -36,7 +36,9 @@ export const VERBS: Record<string, VerbHelp> = {
     example: `zettel append thesis.zettel "The argument begins **here**."`,
     prose:
       "Appends one or more blocks at the end of the document, as one transaction.\n" +
-      "Subset: paragraphs, # and ## headings, bold, italic, links.",
+      "Subset: paragraphs, # and ## headings, bold, italic, links.\n" +
+      "Everything after <dir> is your text, verbatim — a word that looks like a flag\n" +
+      "is written as you typed it. Use -- first if the text begins with a dash.",
   },
   read: {
     usage: "zettel read <dir> [--authors] [--comments] [--show-deleted]",
@@ -46,18 +48,22 @@ export const VERBS: Record<string, VerbHelp> = {
       "block; --show-deleted also reveals retracted threads and replies.",
   },
   comment: {
-    usage: "zettel comment <dir> <block-handle> <text> [--butler <url>]",
+    usage: "zettel comment [--butler <url>] <dir> <block-handle> <text>",
     example: `zettel comment thesis.zettel julian.12 "Is this the strongest form?"`,
-    prose: "Opens a thread anchored to a block. The text becomes the first reply.",
+    prose:
+      "Opens a thread anchored to a block. The text becomes the first reply.\n" +
+      "Options come BEFORE <dir>: everything after the block handle is your text.",
   },
   reply: {
-    usage: "zettel reply <dir> <thread-handle> <markdown> [--butler <url>]",
+    usage: "zettel reply [--butler <url>] <dir> <thread-handle> <markdown>",
     example: `zettel reply thesis.zettel abc123.def "Agreed — @julian, does that land?"`,
     prose:
       "Replies to a thread. Markdown: bold, italic, links, `code`; a blank line starts\n" +
       "a new paragraph. @seat mentions a seat that has WRITTEN here; add --butler to\n" +
       "also mint mentions for a seat CONNECTED right now, which is the only way to\n" +
-      "summon an agent that has never written.",
+      "summon an agent that has never written.\n" +
+      "Options come BEFORE the markdown: everything after the thread handle is your\n" +
+      "text, verbatim, so a line of prose containing --butler stays prose.",
   },
   react: {
     usage: "zettel react <dir> <thread> <target> <emoji> [--off]",

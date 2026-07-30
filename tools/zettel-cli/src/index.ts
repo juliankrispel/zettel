@@ -11,7 +11,7 @@ import { registerGlossIsland } from "@zettel/island-gloss";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
 import { readThreads, seatsInDoc, mentionedSeats } from "@zettel/marginalia";
-import { readOption } from "./args.ts";
+import { parseArgv, CLI_OPTIONS, TEXT_AFTER } from "./args.ts";
 import { runWatch } from "./watch/index.ts";
 import { fetchRoster } from "./watch/dispatch.ts";
 import { readDir, writeTxn } from "./doc-io.ts";
@@ -132,14 +132,14 @@ const blockRange = (doc: Doc, markerId: PositionId): { from: number; to: number 
 
 // ---- verbs -----------------------------------------------------------------
 
-const cmdRead = (dir: string, flags: Set<string>): void => {
+const cmdRead = (dir: string, flags: ReadonlySet<string>): void => {
   // Read attributes nothing, so it never needs a real identity — "anonymous/read" is a label
   // for the Client constructor's benefit, not a seat anyone can write under (requireAgent, not
   // this, guards every write path).
   const c = clientFor(dir, resolveSeat(dir, ARGV_AGENT)?.seat ?? "anonymous/read");
-  if (flags.has("--authors")) console.log(authorsText(c.doc));
+  if (flags.has("authors")) console.log(authorsText(c.doc));
   else console.log(readingText(project(c.doc)));
-  if (flags.has("--comments")) { console.log("\n--- comments ---"); console.log(commentsText(c.doc, flags.has("--show-deleted"))); }
+  if (flags.has("comments")) { console.log("\n--- comments ---"); console.log(commentsText(c.doc, flags.has("show-deleted"))); }
 };
 
 // The MINTING set — which `@token`s in a reply become mention objects. Mirrors the browser's
@@ -250,23 +250,19 @@ const cmdStat = (dir: string): void => {
 // calls requireAgent, so a new write verb inherits the refusal for free -- while letting the
 // chain consult the seat remembered for this particular record.
 //
-// `readOption` rather than `readAgent` on purpose: readAgent folds flag + env + derivation into
+const PARSED = parseArgv(process.argv.slice(2), CLI_OPTIONS, TEXT_AFTER);
+// `parseArgv` rather than `readAgent` for identity: readAgent folds flag + env + derivation into
 // one string, which loses WHICH source won — and the source is exactly what `zettel seat` has to
 // print. resolveSeat performs env + derivation itself, and reports the source with the seat.
-const { value: ARGV_AGENT, rest: afterAgent } = readOption(process.argv.slice(2), "agent");
-// `--butler <url>` is an OPTION, and its value is consumed here rather than left in argv for a
-// positional reader to trip over. Both verbs that take it — `reply`/`comment` (the minting set)
-// and `watch` (the dispatch roster) — read the same butler through the same extractor.
-const { value: BUTLER, rest: afterButler } = readOption(afterAgent, "butler");
-// `--port` / `--butler-port` are `edit`'s own options, extracted through the same
-// readOption choke point as `--butler` above (row 19's leak precedent) rather than left
-// in argv for the positional reader below to trip over.
-const { value: PORT, rest: afterPort } = readOption(afterButler, "port");
-const { value: BUTLER_PORT, rest: afterButlerPort } = readOption(afterPort, "butler-port");
-// `--as <seat>` is `summon`'s own option, and it goes through the SAME choke point for the same
-// measured reason: a value left in argv becomes a positional (row 19 — a `--butler` URL was
-// appended to a reply's markdown and written into an append-only record).
-const { value: AS, rest: argv } = readOption(afterButlerPort, "as");
+const ARGV_AGENT = PARSED.options["agent"] ?? null;
+// `--butler <url>`, read by `reply`/`comment` (the minting set) and `watch` (the dispatch
+// roster); `--port`/`--butler-port` are `edit`'s; `--as <seat>` is `summon`'s. All of them come
+// out of the one parse, so a second option cannot invent a second convention.
+const BUTLER = PARSED.options["butler"] ?? null;
+const PORT = PARSED.options["port"] ?? null;
+const BUTLER_PORT = PARSED.options["butler-port"] ?? null;
+const AS = PARSED.options["as"] ?? null;
+const argv = PARSED.positionals;
 
 // The seat the current command actually acted as, recorded by requireAgent so the verbs can
 // echo it without each re-deriving it.
@@ -329,30 +325,21 @@ const persistSeat = (dir: string, read: SeatRead): void => {
   console.log(`  seat stored : ${seatsPath()}  (per-user config — never inside the record, so it cannot travel with it)`);
 };
 
+// `positionals` already has every option removed AND stops being option-scanned at the free-text
+// boundary, so there is no longer a flag/arg split to make here: `rest` is exactly the verb's own
+// arguments, in the order the caller typed them, with nothing added or dropped.
 const [verb, dir, ...rest] = argv;
-const flags = new Set(rest.filter((a) => a.startsWith("--")));
-const args = rest.filter((a) => !a.startsWith("--"));
-
-// THE BOUNDARY: `zettel [--option value]... <verb> <dir> <the verb's own arguments>`. Every
-// option this CLI knows was pulled out by the readOption chain above, so the two tokens that
-// remain at the head are the VERB and the RECORD DIRECTORY. Everything from the third token on
-// was chosen by the caller as DATA — a thread handle, an emoji, a line of prose — and the top
-// level does not get to reinterpret it.
-//
-// `rest` (raw) is therefore what the free-TEXT verbs read, while `args`/`flags` above serve the
-// verbs whose arguments are fixed-arity tokens. Two consequences of one boundary; see `text()`.
-const HELP_REGION = argv.slice(0, 2);
+const flags = PARSED.flags;
 
 // Explicit help goes to STDOUT (so it can be piped); usage-on-error goes to stderr, so
 // $(zettel ...) never sees it. Either way the verb never runs.
 //
-// Scoped to the head region rather than all of argv, and that scoping is load-bearing. Scanning
-// everywhere means `zettel append <rec> "$line"` over a file prints a help page and exits 0 the
-// moment a line is exactly `-h`: the append does not happen and the caller is told it did. A
-// write that silently did not happen while reporting success is the worst failure this format
-// can produce, because the only repair is noticing it. Guarded by test/help-not-content.test.ts.
-const wantsHelp = HELP_REGION.some((a) => a === "--help" || a === "-h");
-if (wantsHelp || !verb) {
+// `--help` is now an ordinary boolean option, which means it is honoured exactly where options
+// are legal and nowhere else. That is what stops `zettel append <rec> "$line"` over a file from
+// printing help and exiting 0 the moment a line is exactly `-h` — the append would not happen
+// and the caller would be told it did. A write that silently did not happen while reporting
+// success is the worst failure this format can produce, because the only repair is noticing it.
+if (flags.has("help") || !verb) {
   const known = verb !== undefined && Object.prototype.hasOwnProperty.call(VERBS, verb);
   console.log(renderHelp(known ? verb : undefined));
   process.exit(0);
@@ -365,18 +352,17 @@ const usage = () => {
   process.exit(1);
 };
 
-// The free-TEXT tail, taken from `rest` RAW — deliberately not through the `args` filter.
-//
-// `args` drops every `--`-shaped token, which is right for the fixed-arity verbs (a thread
-// handle is never `--off`) and wrong for the three verbs whose last argument is prose an author
-// typed. A word-split `--help` inside a sentence used to vanish from the appended text while the
-// write reported success — a write that quietly lost a word, which is the same failure class as
-// a write that quietly did not happen.
-//
-// This does NOT reopen row 19 (a `--butler` URL landing in a reply's markdown). Row 19 was a
-// RECOGNISED option that nothing extracted; the readOption chain above now extracts every option
-// this CLI knows, before this line is reached. What survives here is by construction not an
-// option, so treating it as content is the only reading left.
+// A malformed option is fatal BEFORE any verb runs. Reporting it and continuing would be the
+// class again: `--butlr http://…` silently ignored is a command that did something other than
+// what was asked, and then said it succeeded.
+if (PARSED.error !== null) {
+  console.error(`zettel: ${PARSED.error}`);
+  usage();
+}
+
+// The free-TEXT tail: everything the caller typed from `from` onward, joined verbatim. Nothing is
+// filtered out of it, because by the time a token reaches here the parser has already guaranteed
+// it was never in option position.
 const text = (from: number): string => rest.slice(from).join(" ");
 
 // Async because the minting set may cost a roster fetch. The catch is on the PROMISE rather than
@@ -388,9 +374,9 @@ const main = async (): Promise<void> => {
   else if (verb === "read") cmdRead(dir, flags);
   else if (verb === "comment") { if (!rest[0] || rest[1] === undefined) usage(); else await cmdComment(dir, rest[0], text(1), BUTLER); }
   else if (verb === "reply") { if (!rest[0] || rest[1] === undefined) usage(); else await cmdReply(dir, rest[0], text(1), BUTLER); }
-  else if (verb === "resolve") { if (!args[0]) usage(); else cmdResolve(dir, args[0]); }
-  else if (verb === "react") { if (!args[0] || !args[1] || !args[2]) usage(); else cmdReact(dir, args[0], args[1], args[2], flags.has("--off")); }
-  else if (verb === "retract") { if (!args[0]) usage(); else cmdRetract(dir, args[0], args[1]); }
+  else if (verb === "resolve") { if (!rest[0]) usage(); else cmdResolve(dir, rest[0]); }
+  else if (verb === "react") { if (!rest[0] || !rest[1] || !rest[2]) usage(); else cmdReact(dir, rest[0], rest[1], rest[2], flags.has("off")); }
+  else if (verb === "retract") { if (!rest[0]) usage(); else cmdRetract(dir, rest[0], rest[1]); }
   else if (verb === "stat") cmdStat(dir);
   else if (verb === "init") {
     // init is the ONE place a human may be asked. Everything else refuses, because everything
@@ -418,7 +404,7 @@ const main = async (): Promise<void> => {
     await cmdEdit(dir, requireAgent(dir), {
       port: PORT ? Number(PORT) : undefined,
       butlerPort: BUTLER_PORT ? Number(BUTLER_PORT) : undefined,
-      noBrowser: flags.has("--no-browser"),
+      noBrowser: flags.has("no-browser"),
     });
   }
   else if (verb === "watch") {
@@ -434,10 +420,10 @@ const main = async (): Promise<void> => {
     // here — this catch cannot see anything a watcher callback throws.
   }
   else if (verb === "summon") {
-    if (!args[0]) usage();
-    else await cmdSummon(dir, args[0], { as: AS, butler: BUTLER });
+    if (!rest[0]) usage();
+    else await cmdSummon(dir, rest[0], { as: AS, butler: BUTLER });
   }
-  else if (verb === "seat") cmdSeat(dir, args[0], ARGV_AGENT);
+  else if (verb === "seat") cmdSeat(dir, rest[0], ARGV_AGENT);
   else usage();
 };
 

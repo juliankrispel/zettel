@@ -34,8 +34,10 @@ const NEWCOMER = "cc/never-written-here";
 const execFileAsync = promisify(execFile);
 const run = async (args: string[]): Promise<{ stdout: string; stderr: string }> =>
   execFileAsync("node", ["--import", "tsx", "src/index.ts", ...args], { cwd: CLI_DIR, encoding: "utf8" });
+// The agent option PRECEDES the verb. Options are legal only before a free-text verb's prose
+// now, because everything after the thread handle is content the caller typed.
 const runAs = async (args: string[], agent = "advisor/cli"): Promise<string> =>
-  (await run([...args, "--agent", agent])).stdout;
+  (await run(["--agent", agent, ...args])).stdout;
 
 const seed = (): string => {
   const dir = mkdtempSync(join(tmpdir(), "zettel-mentions-"));
@@ -96,7 +98,7 @@ test("without a roster, a seat that has never written here stays literal text", 
 
 test("--butler unions the live roster into the minting set, so a newcomer CAN be summoned", async () => {
   const dir = seed();
-  await runAs(["reply", dir, await openThread(dir), `@${NEWCOMER} please look`, "--butler", ROSTER_URL]);
+  await runAs(["reply", "--butler", ROSTER_URL, dir, await openThread(dir), `@${NEWCOMER} please look`]);
   assert.deepEqual(seatsSummoned(dir), [NEWCOMER]);
 });
 
@@ -104,7 +106,7 @@ test("--butler does not displace the record half: a seat that HAS written still 
   const dir = seed();
   const thread = await openThread(dir);
   // advisor/cli has now written (the comment above), and is absent from the stub roster.
-  await runAs(["reply", dir, thread, `@advisor/cli and @${NEWCOMER}`, "--butler", ROSTER_URL]);
+  await runAs(["reply", "--butler", ROSTER_URL, dir, thread, `@advisor/cli and @${NEWCOMER}`]);
   assert.deepEqual(seatsSummoned(dir), ["advisor/cli", NEWCOMER].sort());
 });
 
@@ -112,7 +114,7 @@ test("comment's inline first reply mints from the roster too — the actual firs
   const dir = seed();
   // Opening a thread AND summoning in one command is what someone does first with a fresh
   // watcher; it goes through the same reply path and must not be a second, weaker door.
-  await runAs(["comment", dir, serializePositionId(PARA), `@${NEWCOMER} take a look`, "--butler", ROSTER_URL]);
+  await runAs(["comment", "--butler", ROSTER_URL, dir, serializePositionId(PARA), `@${NEWCOMER} take a look`]);
   assert.deepEqual(seatsSummoned(dir), [NEWCOMER]);
 });
 
@@ -120,7 +122,7 @@ test("comment's inline first reply mints from the roster too — the actual firs
 
 test("the --butler url never leaks into the reply text", async () => {
   const dir = seed();
-  await runAs(["reply", dir, await openThread(dir), "just a note", "--butler", ROSTER_URL]);
+  await runAs(["reply", "--butler", ROSTER_URL, dir, await openThread(dir), "just a note"]);
   const reading = (await run(["read", dir, "--comments"])).stdout;
   assert.match(reading, /just a note/);
   assert.doesNotMatch(reading, /127\.0\.0\.1/, "the option's value must be consumed, not appended to the markdown");
@@ -128,7 +130,7 @@ test("the --butler url never leaks into the reply text", async () => {
 
 test("--butler=<url> is consumed the same way as the two-token form", async () => {
   const dir = seed();
-  await runAs(["reply", dir, await openThread(dir), `@${NEWCOMER} please look`, `--butler=${ROSTER_URL}`]);
+  await runAs(["reply", `--butler=${ROSTER_URL}`, dir, await openThread(dir), `@${NEWCOMER} please look`]);
   assert.deepEqual(seatsSummoned(dir), [NEWCOMER]);
 });
 
@@ -138,7 +140,7 @@ test("an unreachable butler warns on stderr and still writes the reply", async (
   const dir = seed();
   const thread = await openThread(dir);
   // Port 1 is not listening; fetchRoster's own catch turns that into an unreachable roster.
-  const r = await run(["reply", dir, thread, `@${NEWCOMER} hi`, "--butler", "http://127.0.0.1:1", "--agent", "advisor/cli"]);
+  const r = await run(["--agent", "advisor/cli", "--butler", "http://127.0.0.1:1", "reply", dir, thread, `@${NEWCOMER} hi`]);
   assert.match(r.stdout, /replied to/, "a dead butler costs a mention, not the reply");
   assert.match(r.stderr, /roster unreachable/, "silent degradation is the failure mode this row was found in");
   assert.deepEqual(seatsSummoned(dir), [], "an unreachable roster degrades to the record half — it does not invent seats");
@@ -146,6 +148,6 @@ test("an unreachable butler warns on stderr and still writes the reply", async (
 
 test("stdout names the seats a reply actually summoned", async () => {
   const dir = seed();
-  const out = await runAs(["reply", dir, await openThread(dir), `@${NEWCOMER} please look`, "--butler", ROSTER_URL]);
+  const out = await runAs(["reply", "--butler", ROSTER_URL, dir, await openThread(dir), `@${NEWCOMER} please look`]);
   assert.match(out, new RegExp(`summoned ${NEWCOMER}`), "a mention that did not mint is otherwise indistinguishable from one that did");
 });

@@ -37,6 +37,11 @@ export const deriveAgent = (from: string): string | null => {
   }
 };
 
+// ⚠️ SCANS ALL OF ARGV. `parseArgv` below is what the CLI dispatches on; this survives only for
+// `readAgent` and its tests. Global scanning is the defect `parseArgv` exists to fix: it cannot
+// tell a `--butler` a caller TYPED AS PROSE from one they meant as an option, and this CLI's
+// content is frequently prose about CLIs. Do not reach for it in a new code path.
+//
 // Pull `--name <value>` / `--name=<value>` OUT of argv, returning the value and an argv with both
 // the flag and its value removed. Last occurrence wins; a trailing `--name` with nothing after it
 // leaves the previous value alone rather than clobbering it with undefined.
@@ -89,4 +94,133 @@ export const readAgent = (
 ): { agent: string | null; rest: string[] } => {
   const { value, rest } = readOption(argv, "agent");
   return { agent: nonBlank(value) ?? nonBlank(process.env["ZETTEL_AGENT"]) ?? deriveAgent(cwd), rest };
+};
+
+// ---- the real parser -------------------------------------------------------
+//
+// THE CLASS: a write verb that exits 0 without writing, or writes something the caller did not
+// type. An agent trusts exit codes, so a silent no-op teaches it false success — the worst
+// available outcome for an append-only record, where the only repair is noticing.
+//
+// Two instances of it, both measured in this repo:
+//   zettel append <rec> "-h"                    → printed help, exited 0, wrote nothing
+//   zettel append <rec> the value was --butler http://x in the middle
+//                                               → wrote "the value was in the middle"
+//
+// Both come from ONE mistake: scanning for options in a region the caller filled with data. The
+// rule that removes the class, rather than either instance:
+//
+//   ┌ options are legal ─────────────────────┐┌─ data, always ─┐
+//   zettel [--opt v]... <verb> [--opt v]... <dir> [fixed args...] <free text...>
+//
+// Option parsing STOPS at the first of:
+//   * `--`, the explicit sentinel, which is consumed and never written; or
+//   * the start of a free-TEXT verb's prose (see `textAfter`).
+//
+// Past that point nothing is option-scanned, help-scanned or flag-filtered, and every token
+// reaches the verb byte-identically. The invariant, stated once: NO TOKEN A CALLER CHOSE AS DATA
+// IS EVER INTERPRETED AS AN OPTION.
+//
+// The cost, named honestly: options for the free-text verbs must PRECEDE the text.
+// `zettel reply <dir> <thread> "text" --butler <url>` no longer reads that URL as an option — it
+// is prose now, because nothing can distinguish it from prose. `zettel reply --butler <url>
+// <dir> <thread> "text"` is the form, and help.ts documents it. That is not a workaround; it is
+// the only honest reading of an argument the caller placed inside their own content.
+
+export interface OptionSpec {
+  /** `--name <v>` / `--name=<v>`. */
+  readonly value: readonly string[];
+  /** `--name`, presence only. */
+  readonly boolean: readonly string[];
+}
+
+export interface ParsedArgv {
+  /** Value options, by name without dashes. Last occurrence wins. */
+  readonly options: Readonly<Record<string, string>>;
+  /** Boolean flags seen in option position, by name without dashes. */
+  readonly flags: ReadonlySet<string>;
+  /** Verb, dir, fixed arguments and free text, in order, with no options among them. */
+  readonly positionals: readonly string[];
+  /** A usage error to report before anything runs; null when the parse is clean. */
+  readonly error: string | null;
+}
+
+const ALIAS: Readonly<Record<string, string>> = { h: "help" };
+
+/**
+ * @param textAfter verb → how many positionals (the verb itself counts as the first) may precede
+ *   its free text. `append` is 2 (verb, dir); `comment`/`reply` are 3 (verb, dir, handle). A verb
+ *   absent from this map takes no free text, so options stay legal through its whole argument
+ *   list — which is why `read <dir> --comments` and `react ... --off` keep working.
+ */
+export const parseArgv = (
+  argv: readonly string[],
+  spec: OptionSpec,
+  textAfter: Readonly<Record<string, number>> = {},
+): ParsedArgv => {
+  const options: Record<string, string> = {};
+  const flags = new Set<string>();
+  const positionals: string[] = [];
+  let parsing = true;
+  let sentinelUsed = false;
+  let error: string | null = null;
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+
+    // The sentinel is honoured WHEREVER it appears, including after parsing already stopped at a
+    // text boundary -- `zettel append <dir> -- "-h"` is the documented escape hatch, and it would
+    // be worse than useless if the `--` were written into the record as content.
+    if (a === "--" && !sentinelUsed) { sentinelUsed = true; parsing = false; continue; }
+
+    // A lone "-" is conventionally data (stdin), never an option.
+    if (parsing && a.startsWith("-") && a !== "-") {
+      const eq = a.indexOf("=");
+      const raw = (eq === -1 ? a : a.slice(0, eq)).replace(/^--?/, "");
+      const name = ALIAS[raw] ?? raw;
+      if (spec.value.includes(name)) {
+        const v = eq === -1 ? argv[++i] : a.slice(eq + 1);
+        if (v === undefined) error ??= `--${name} needs a value`;
+        else options[name] = v;
+        continue;
+      }
+      if (spec.boolean.includes(name)) { flags.add(name); continue; }
+      // Loud, not ignored. A silently-dropped `--butlr http://…` is a command that did something
+      // other than what was asked while reporting success.
+      error ??= `unknown option ${a}`;
+      continue;
+    }
+
+    positionals.push(a);
+    const verb = positionals[0];
+    const stop = verb === undefined ? undefined : textAfter[verb];
+    if (stop !== undefined && positionals.length >= stop) parsing = false;
+  }
+
+  return { options, flags, positionals, error };
+};
+
+/**
+ * EVERY option this CLI knows, in one place, so nothing has to guess.
+ *
+ * Exported rather than inlined at the dispatch site because the gate in
+ * test/option-boundary.test.ts parameterises over THIS list: a newly added option is
+ * automatically covered by the "survives as prose" gate, instead of being covered only if
+ * whoever added it remembered to extend a hand-written array of names.
+ */
+export const CLI_OPTIONS: OptionSpec = {
+  value: ["agent", "butler", "port", "butler-port", "as"],
+  boolean: ["help", "authors", "comments", "show-deleted", "off", "no-browser"],
+};
+
+/**
+ * Where each free-TEXT verb's prose begins, counted in positionals (the verb itself is the
+ * first). A verb absent from this map takes no free text, so options stay legal through its
+ * whole argument list -- which is why `read <dir> --comments`, `react ... --off`,
+ * `edit ... --no-browser` and `summon ... --as <seat>` keep working unchanged.
+ */
+export const TEXT_AFTER: Readonly<Record<string, number>> = {
+  append: 2,  // verb, dir
+  comment: 3, // verb, dir, block-handle
+  reply: 3,   // verb, dir, thread-handle
 };

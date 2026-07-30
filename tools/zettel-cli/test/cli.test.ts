@@ -23,7 +23,9 @@ const run = (args: string[]): string =>
   execFileSync("node", ["--import", "tsx", "src/index.ts", ...args], { cwd: CLI_DIR, encoding: "utf8" });
 
 // Write verbs no longer have an implicit seat. Tests that exercise them say who they are.
-const runAs = (args: string[], agent = "advisor/cli"): string => run([...args, "--agent", agent]);
+// The agent option PRECEDES the verb. Options are legal only before a free-text verb's
+// prose now — everything after a thread/block handle is content the caller typed.
+const runAs = (args: string[], agent = "advisor/cli"): string => run(["--agent", agent, ...args]);
 
 const seed = (): string => {
   const dir = mkdtempSync(join(tmpdir(), "zettel-cli-"));
@@ -95,7 +97,7 @@ test("--agent \"\" (blank) refuses a write and writes nothing, same as no identi
   delete env["ZETTEL_AGENT"];
   const noRepoDir = mkdtempSync(join(tmpdir(), "no-agent-"));
   assert.throws(
-    () => execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "comment", dir, serializePositionId(PARA), "hi", "--agent", ""],
+    () => execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "--agent", "", "comment", dir, serializePositionId(PARA), "hi"],
       { cwd: noRepoDir, encoding: "utf8", env, stdio: "pipe" }),
     /no agent identity for a write/,
   );
