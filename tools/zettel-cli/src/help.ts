@@ -178,7 +178,12 @@ Nothing is ever edited or deleted; corrections are new writes.`;
 
 export const renderHelp = (verb?: string): string => {
   if (verb === undefined) return FRONT_PAGE;
-  const v = VERBS[verb];
+  // hasOwnProperty, not a bare index: `VERBS` is a plain object, so `VERBS["toString"]` resolves
+  // to Object.prototype's method and passes a truthiness check. Measured — `zettel toString <dir>`
+  // printed `usage: undefined` / `Example: undefined` to stderr instead of the front page, which
+  // is the front page failing at the one moment it is reached: someone typed a verb that does not
+  // exist. index.ts's --help branch already guards this way; usage()-on-error did not.
+  const v = Object.prototype.hasOwnProperty.call(VERBS, verb) ? VERBS[verb] : undefined;
   if (!v) return FRONT_PAGE;
   return [
     `usage: ${v.usage}`,

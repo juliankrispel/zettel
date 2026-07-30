@@ -360,6 +360,25 @@ if (PARSED.error !== null) {
   usage();
 }
 
+// A port option, VALIDATED HERE rather than handed to Node's socket layer to reject.
+//
+// `Number("abc")` is NaN, and `??` passes NaN straight through as a "provided" port. Measured:
+// `zettel edit <rec> --port abc` printed `surface : http://127.0.0.1:NaN`, brought butler up,
+// then killed newsprint with a raw `ERR_SOCKET_BAD_PORT` stack carrying no `zettel:` line at
+// all — and because `cmdEdit` awaits BOTH children, the parent then hung forever on a promise
+// the dead child would never settle. A malformed option must be fatal before anything is
+// spawned, the same way `PARSED.error` is: one line, exit 1, nothing started.
+//
+// `0` is deliberately valid — it means "any free port", and both the help gate and the smoke
+// tests pass it.
+const port = (name: string, raw: string | null): number | undefined => {
+  if (raw === null) return undefined;
+  if (!/^\d+$/.test(raw.trim()) || Number(raw) > 65535) {
+    throw new Error(`--${name} must be a port number between 0 and 65535, not ${JSON.stringify(raw)}`);
+  }
+  return Number(raw);
+};
+
 // The free-TEXT tail: everything the caller typed from `from` onward, joined verbatim. Nothing is
 // filtered out of it, because by the time a token reaches here the parser has already guaranteed
 // it was never in option position.
@@ -402,8 +421,8 @@ const main = async (): Promise<void> => {
   }
   else if (verb === "edit") {
     await cmdEdit(dir, requireAgent(dir), {
-      port: PORT ? Number(PORT) : undefined,
-      butlerPort: BUTLER_PORT ? Number(BUTLER_PORT) : undefined,
+      port: port("port", PORT),
+      butlerPort: port("butler-port", BUTLER_PORT),
       noBrowser: flags.has("no-browser"),
     });
   }
@@ -423,7 +442,34 @@ const main = async (): Promise<void> => {
     if (!rest[0]) usage();
     else await cmdSummon(dir, rest[0], { as: AS, butler: BUTLER });
   }
-  else if (verb === "seat") cmdSeat(dir, rest[0], ARGV_AGENT);
+  else if (verb === "seat") {
+    // REFUSE the extra tokens; do not join them. `zettel seat <dir> Julian Krispel` used to store
+    // `Julian`, drop `Krispel`, and exit 0 — and a silently truncated identity is not a cosmetic
+    // loss here: the stored seat then signs every future transaction in an append-only record,
+    // where attribution can be annotated but never corrected.
+    //
+    // Refusal rather than "take the whole tail as the name", for two reasons:
+    //   * `seat` is not a free-text verb (TEXT_AFTER in args.ts names exactly append/comment/reply,
+    //     and the front page's Arguments paragraph is gated against that list). Making its last
+    //     argument free text would change the parser's shape — options would stop being legal
+    //     after the name — to fix an arity check.
+    //   * The joined name would carry a space, and a seat travels in txn FILENAMES. The butler
+    //     serves only names matching /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*\.\d+(-\d+)?\.json$/, so
+    //     `Julian Krispel` writes `Julian Krispel.0-17.json` locally and the record server then
+    //     refuses to serve it — measured. Accepting a name the transport cannot carry is the same
+    //     class of defect as truncating one, with a longer fuse.
+    // help.ts documents `zettel seat <dir> [name]` — one name slot — so this is the behaviour the
+    // help text already claims.
+    if (rest.length > 1) {
+      throw new Error(
+        `zettel seat: a seat name is a single argument, and ${rest.length} were given ` +
+        `(${rest.join(" ")}). Nothing was stored. Use one token — 'zettel seat ${dir} ${rest[0]}' ` +
+        `or 'zettel seat ${dir} ${rest.join("-").toLowerCase()}' — because the name is written ` +
+        `into every txn filename, and everything you write is attributed to it permanently.`,
+      );
+    }
+    cmdSeat(dir, rest[0], ARGV_AGENT);
+  }
   else usage();
 };
 

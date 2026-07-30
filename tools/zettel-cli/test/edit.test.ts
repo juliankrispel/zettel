@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -155,5 +155,90 @@ test("G-E3: --port and --butler-port are consumed from argv (do not leak into di
     assert.strictEqual(existsSync(join(dir, "base.json")), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A MALFORMED PORT IS FATAL BEFORE ANYTHING IS SPAWNED.
+//
+// Measured on the shipped code: `zettel edit <rec> --port abc` → `Number("abc")` is NaN, `??`
+// passes NaN through as a provided port, the CLI prints `surface : http://127.0.0.1:NaN`, butler
+// comes up, newsprint dies on a raw Node `ERR_SOCKET_BAD_PORT` stack with no `zettel:` line in
+// it — and because cmdEdit awaits BOTH children, the parent then hangs forever waiting on the
+// one that already died. Three failures from one unvalidated string: a wrong URL printed as
+// fact, an error message that names nothing the caller typed, and a wedge with no exit.
+//
+// The value cases are parameterised because each is a different way the old code was wrong:
+// `abc` is NaN, `-1` and `70000` are numbers Node rejects downstream, `""` is Number("") === 0
+// (a "valid" port nobody asked for), and `80.5`/`8 0` parse partially.
+const BAD_PORTS = ["abc", "-1", "70000", "", "80.5", "8 0"];
+
+test("a malformed --port/--butler-port refuses in one line, starts nothing, and exits", () => {
+  const root = mkdtempSync(join(tmpdir(), "zettel-edit-badport-"));
+  const dir = join(root, "record");
+  try {
+    // XDG_CONFIG_HOME inside the fixture: no test may read or write the developer's real
+    // ~/.config/zettel/seats.json.
+    const env = { ...seat("julian"), XDG_CONFIG_HOME: join(root, "xdg") };
+    execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", dir], { env, stdio: "pipe" });
+
+    for (const flag of ["--port", "--butler-port"]) {
+      for (const bad of BAD_PORTS) {
+        const r = spawnSync(
+          "node",
+          ["--import", TSX_LOADER, CLI_ENTRY, "edit", dir, flag, bad, "--no-browser"],
+          { env, encoding: "utf8", timeout: 30_000 },
+        );
+        const both = `${r.stdout}${r.stderr}`;
+        assert.strictEqual(r.status, 1, `${flag} ${JSON.stringify(bad)} should exit 1, got ${r.status}:\n${both}`);
+        assert.ok(
+          r.stderr.includes(`zettel: ${flag} must be a port number`),
+          `${flag} ${JSON.stringify(bad)} must fail with the CLI's own one-line error naming the option:\n${both}`,
+        );
+        assert.doesNotMatch(both, /NaN/, `${flag} ${JSON.stringify(bad)} printed a NaN URL as fact:\n${both}`);
+        assert.doesNotMatch(both, /ERR_SOCKET_BAD_PORT/, `${flag} ${JSON.stringify(bad)} reached Node's socket layer:\n${both}`);
+        assert.doesNotMatch(both, /serving .* on http/, `${flag} ${JSON.stringify(bad)} started a server before refusing:\n${both}`);
+      }
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The other direction, so the guard above cannot pass by rejecting everything: `--port 0` means
+// "any free port", and both the help gate and the tarball smoke test rely on it.
+test("--port 0 is a valid port (any free one), not a malformed one", () => {
+  const root = mkdtempSync(join(tmpdir(), "zettel-edit-port0-"));
+  const dir = join(root, "record");
+  try {
+    const env = { ...seat("julian"), XDG_CONFIG_HOME: join(root, "xdg") };
+    execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", dir], { env, stdio: "pipe" });
+    const child = spawn(
+      "node",
+      ["--import", TSX_LOADER, CLI_ENTRY, "edit", dir, "--port", "0", "--butler-port", "0", "--no-browser"],
+      { env, stdio: "pipe" },
+    );
+    let buf = "";
+    child.stdout?.on("data", (d: Buffer) => { buf += d.toString(); });
+    child.stderr?.on("data", (d: Buffer) => { buf += d.toString(); });
+    return (async () => {
+      try {
+        const up = await waitUntil(
+          async () => /on http:\/\/127\.0\.0\.1:\d+/.test(buf) && !/must be a port number/.test(buf),
+          30_000,
+        );
+        assert.strictEqual(up, true, `--port 0 should be accepted and bind an ephemeral port:\n${buf}`);
+      } finally {
+        child.kill("SIGINT");
+        await delay(500);
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+        for (const m of buf.matchAll(/on http:\/\/127\.0\.0\.1:(\d+)/g)) freePort(Number(m[1]));
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        rmSync(root, { recursive: true, force: true });
+      }
+    })();
+  } catch (err) {
+    rmSync(root, { recursive: true, force: true });
+    throw err;
   }
 });

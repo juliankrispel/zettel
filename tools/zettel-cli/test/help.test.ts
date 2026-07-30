@@ -37,6 +37,18 @@ test("an unknown verb falls back to the front page rather than an empty string",
   assert.match(help, /QUICK START|VERBS/);
 });
 
+// `VERBS` is a plain object, so every Object.prototype key is a truthy "verb" under a bare index.
+// Measured: `zettel toString <dir>` printed `usage: undefined` / `Example: undefined` — the front
+// page failing at the exact moment it is reached, which is someone mistyping a verb. Not exotic:
+// `constructor`, `toString` and `valueOf` are all words, and the fallback is what a stranger gets.
+test("an inherited Object.prototype key is not a verb", () => {
+  for (const key of ["toString", "constructor", "valueOf", "hasOwnProperty", "__proto__"]) {
+    const help = renderHelp(key);
+    assert.match(help, /QUICK START/, `renderHelp('${key}') must fall back to the front page, got:\n${help}`);
+    assert.doesNotMatch(help, /undefined/, `renderHelp('${key}') rendered a prototype member as a verb:\n${help}`);
+  }
+});
+
 // THE DRIFT GATE. The front page can only BE the protocol's front page if it stays true, and
 // the only mechanism that keeps it true is a test that fails when a verb is added without one.
 // The dispatch chain in index.ts is the source of truth for "what verbs exist".
