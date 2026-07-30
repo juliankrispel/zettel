@@ -415,3 +415,36 @@ copies (see *A test that models a reader is a reader*). Budget for the sweep fin
 on this slice it found three things, and one of them was in the test suite.
 
 ### (add entries as they are remembered — one incident per entry, no matter how small)
+
+## "Pre-existing" is a provenance claim, and git is the only witness (2026-07-30, M1.5)
+
+`npx tsc -p tools/zettel-cli/tsconfig.json` reported four errors during M1.5. Two implementers, in
+two different tasks, described all four the same way in their reports: *pre-existing, untouched by
+this task*. The controller repeated it once. Nobody had asked git.
+
+```bash
+git cat-file -e 9c70edd:tools/zettel-cli/test/paths.test.ts
+# fatal: path ... exists on disk, but not in '9c70edd'
+```
+
+`test/paths.test.ts` did not exist at the branch point. It was created by Task 1 **of this slice**,
+and its `assert.ok(args[1]!.includes("tsx"), args[1])` passed a `string | undefined` where the
+message parameter wants `string` under `noUncheckedIndexedAccess`. The branch was introducing a new
+type error and reporting it as inherited.
+
+The label was plausible every time it was applied: the file *was* untouched by the task doing the
+reporting, and three of the four errors really were old. "Pre-existing" is true of the other three,
+and each implementer checked the only thing it could see — its own diff. But **the claim is about
+history, not about a diff**, and a file-level check reported as a branch-level fact is how a
+regression acquires an alibi.
+
+The rule: *a defect is pre-existing when git says so, not when it is convenient.* One
+`git cat-file -e <merge-base>:<path>` settles it, and it costs a second.
+
+The near-miss underneath it: the controller's own earlier "tsc is clean" reading was itself a false
+negative — the command had been run as `cd <dir> && npx tsc`, and this harness intermittently
+swallows the output of that shape. A clean result that arrives via a channel known to drop output is
+not a clean result. Re-run to a file (`> out.txt 2>&1`) and read the file.
+
+Companion to *"a test that models a reader is a reader"*: both are cases where a true-sounding
+sentence was accepted in place of the one check that could falsify it.
