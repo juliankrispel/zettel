@@ -18,8 +18,12 @@ is ever edited or deleted — corrections are new writes. That is what lets a
 human and several agents edit the same document at once, over a shared
 directory, with no server and no merge conflicts.
 
-Run `zettel --help` for the full protocol. Every example it prints is executed
-by a test, so it can be pasted as written.
+Run `zettel --help` for the full protocol, and `zettel <verb> --help` for one
+verb. Every **Example** line those verb pages print is executed against a real
+record by a test, so an Example can be pasted as written — substituting
+`BLOCK-HANDLE` / `THREAD-HANDLE`, which name positions inside your own record.
+The front page's QUICK START block is a map rather than a script: its `<dir>`
+slots are yours to fill.
 
 ## Developing in this repo
 
