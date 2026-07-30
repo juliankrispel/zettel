@@ -56,6 +56,8 @@ export const VERBS: Record<string, VerbHelp> = {
       "Starts the record server and the editing surface, then opens your browser at\n" +
       "the port they actually bound — if either port is taken, it refuses and opens\n" +
       "nothing rather than pointing you at somebody else's server. Ctrl+C stops both.\n" +
+      "The surface edits TEXT. It carries no comment margin in this milestone, so\n" +
+      "threads are opened and answered from here: 'comment', 'reply', 'resolve'.\n" +
       "--no-browser (or ZETTEL_NO_BROWSER=1) suppresses the open; set it for any\n" +
       "automated run. ZETTEL_OPENER names the program given the URL (default: your\n" +
       "platform's opener).",
@@ -71,19 +73,25 @@ export const VERBS: Record<string, VerbHelp> = {
       "own name starts with a dash.)",
   },
   read: {
-    usage: "zettel read <dir> [--authors] [--comments] [--show-deleted]",
-    example: "zettel read thesis.zettel --comments",
+    usage: "zettel read <dir> [--handles] [--authors] [--comments] [--show-deleted]",
+    example: "zettel read thesis.zettel --handles",
     prose:
-      "Prints the document. --comments adds the threads; --authors attributes each\n" +
-      "block; --show-deleted also reveals retracted threads and replies.",
+      "Prints the document; --handles gives the handle 'comment' needs.\n" +
+      "--comments adds the threads; --authors attributes each block;\n" +
+      "--show-deleted also reveals retracted threads and replies.\n" +
+      "A handle prints bare and first on its line, so you can copy it verbatim. A\n" +
+      "block with no text is shown as (empty) instead of a handle: 'comment'\n" +
+      "refuses an empty block, and a handle you can copy but not use is a trap.",
   },
   comment: {
     usage: "zettel comment [--butler <url>] <dir> <block-handle> <text>",
     example: `zettel comment thesis.zettel BLOCK-HANDLE "Is this the strongest form?"`,
     prose:
       "Opens a thread anchored to a block. The text becomes the first reply, and the\n" +
-      "new thread's handle is printed. Refuses on an empty block — a fresh record's\n" +
-      "one block is empty, so append something first.\n" +
+      "new thread's handle is printed.\n" +
+      "The block handle comes from 'zettel read <dir> --handles' — copy one verbatim.\n" +
+      "Refuses on an empty block — a fresh record's one block is empty, so append\n" +
+      "something first; --handles shows those as (empty) rather than as a handle.\n" +
       "Options come before the text — anywhere up to the block handle. Everything\n" +
       "after it is your text, verbatim.",
   },
@@ -173,8 +181,11 @@ Arguments: options are read up to the point a verb's own free text begins —
 
 Handles:  a handle names a position inside ONE record, so no example can carry
           a real one: they appear as BLOCK-HANDLE and THREAD-HANDLE, for you to
-          substitute. 'zettel read <dir> --comments' prints thread and reply
-          handles. No verb prints block handles yet — open threads in the editor.
+          substitute. 'zettel read <dir> --handles' prints a BLOCK-HANDLE for
+          every block that has text; 'zettel read <dir> --comments' prints
+          THREAD-HANDLEs and reply handles. Copy one verbatim — it is the whole
+          argument. Threads live here, in the CLI: the editor this milestone
+          ships has no comment surface.
 
 The record is append-only. Every write is one new file under txns/.
 Nothing is ever edited or deleted; corrections are new writes.`;

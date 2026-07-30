@@ -464,20 +464,68 @@ test("documented refusal: commenting a fresh record's empty block fails and says
 
 // ---- prose claims this fixture can settle ----------------------------------
 
-// The front page tells a reader where handles come from. That is a factual claim about output,
-// and output is exactly what a fixture can check. If a verb starts printing block handles, this
-// goes red and the sentence gets rewritten — which is the point.
+// The front page tells a reader where handles come from. That is a factual claim about output, and
+// output is exactly what a fixture can check.
+//
+// It used to say "No verb prints block handles yet — open threads in the editor", and this gate
+// pinned the first half of that sentence while nothing pinned the second. The second half was
+// FALSE: the shipped editor (tools/newsprint) has no comment affordance at all, so the front page
+// sent a cold agent to a door that does not exist, and the milestone's own acceptance walk — open
+// one thread, summon an agent to it — was unreachable from the product. Both halves are checked
+// now, and the editor half is checked in newsprint's own source rather than taken on trust.
 test("the front page's handle sourcing is true of the shipped output", () => {
   const comments = zettel(["read", RECORD, "--comments"]);
   const threads = [...comments.matchAll(/\b\d+\.[A-Za-z0-9_-]+\b/g)].map((m) => m[0]);
   assert.ok(threads.length > 0, "'read --comments prints thread and reply handles' — none appeared");
-  assert.ok(FRONT_PAGE.includes("--comments"), "the front page must point at the verb that prints handles");
+  assert.ok(FRONT_PAGE.includes("--comments"), "the front page must point at the verb that prints thread handles");
+
+  // The block half, which is the one that was missing entirely.
+  assert.ok(FRONT_PAGE.includes("--handles"), "the front page must point at the verb that prints block handles");
+  assert.ok(
+    namesBlock(zettel(["read", RECORD, "--handles"])),
+    "'read --handles prints a block handle' — the appended block's handle did not appear",
+  );
+  // ...and the modes that do NOT claim to print one still do not, so the column is opt-in.
   for (const out of [comments, zettel(["read", RECORD, "--authors"]), zettel(["read", RECORD])]) {
     assert.ok(
-      !out.includes(BLOCK),
-      `a read verb now prints block handles — the front page says none does. Rewrite that line:\n${out}`,
+      !namesBlock(out),
+      `a read mode that does not document block handles is printing them:\n${out}`,
     );
   }
+});
+
+// `includes(BLOCK)` is WRONG here and was, latently, from the day it was written: a handle is
+// `<counter>.<base64url-agent>`, so once this fixture's counters passed 100 the reply handle
+// `121.anVsaWFu` contained the block handle `1.anVsaWFu` as a substring and `read --comments`
+// "printed a block handle" it had never seen. Measured — it went red the moment the README grew
+// two more commands. Anchor on the token, not the substring.
+const namesBlock = (out: string): boolean =>
+  new RegExp(String.raw`(?<![\w.-])${BLOCK.replace(/[.]/g, String.raw`\.`)}(?![\w-])`).test(out);
+
+// THE CLAIM THAT SHIPPED FALSE. The front page and `edit --help` both now state that the editor
+// carries no comment surface — which is only worth saying because the previous sentence said the
+// opposite. Checked against newsprint's actual source: if a comment/thread/marginalia affordance
+// is ever added there, this goes red and the sentence gets rewritten, in that order.
+test("the 'no comment surface' claim matches what newsprint actually ships", () => {
+  const web = join(CLI_DIR, "..", "newsprint", "web");
+  const sources = readdirSync(web, { withFileTypes: true })
+    .filter((e) => e.isFile() && /\.(ts|html|css)$/.test(e.name) && !e.name.endsWith(".test.ts"))
+    .map((e) => readFileSync(join(web, e.name), "utf8"));
+  assert.ok(sources.length >= 3, `newsprint's surface should be more than ${sources.length} files — is this the right directory?`);
+
+  // Comments in the SOURCE are prose about the code, not an affordance; what would make the claim
+  // false is an identifier or a class name. Strip line comments first, then look for the organs a
+  // comment surface cannot be built without.
+  const code = sources.map((s) => s.replace(/^\s*(\/\/|\*|\/\*).*$/gm, "")).join("\n");
+  for (const organ of [/\bcomment\s*\(/i, /marginalia/i, /\bthread\b/i, /readThreads/, /island-comment/]) {
+    assert.ok(
+      !organ.test(code),
+      `newsprint now has a ${organ} affordance — the front page and 'edit --help' both say it has no comment surface. Rewrite them:\n${organ}`,
+    );
+  }
+
+  const claims = [FRONT_PAGE, VERBS["edit"]!.prose];
+  for (const claim of claims) assert.match(claim, /comment surface|comment margin/, "the claim must actually be stated");
 });
 
 // A path named in help must be a path the tool WRITES. Drift 1 was exactly this: help kept

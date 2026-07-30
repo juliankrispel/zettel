@@ -220,7 +220,7 @@ export const parseArgv = (
  */
 export const CLI_OPTIONS: OptionSpec = {
   value: ["agent", "butler", "port", "butler-port", "as"],
-  boolean: ["help", "authors", "comments", "show-deleted", "off", "no-browser"],
+  boolean: ["help", "authors", "handles", "comments", "show-deleted", "off", "no-browser"],
 };
 
 /**

@@ -4,7 +4,6 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, existsSync, readdirSync, readFileSync, symlinkSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { serializePositionId } from "@zettel/model";
 import { shellWords } from "./shell-words.ts";
 
 // THE gate that proves the bundle is real. It must run from a directory containing no repo
@@ -162,10 +161,37 @@ test("the packed tarball installs into a bare directory and works end to end", a
   const reading = run("node", [bin, "read", rec], tmp);
   assert.match(reading, /hello from the tarball/);
 
+  // 8b. THE DOOR, WALKED FROM THE TARBALL. `zettel comment` needs a block handle, and until this
+  // slice no verb printed one — so this test used to reach into the record's txn JSON and decode a
+  // marker id itself (a `findBlockHandle` helper, four corrections deep). That helper was the
+  // harness supplying the one thing the PRODUCT could not, which meant the gate was green while the
+  // stranger's path was impassable: the front page's advice ("open threads in the editor") named a
+  // surface the shipped editor does not have. It is deleted. The handle now comes out of `read
+  // --handles`, parsed off the screen exactly as a reader lifts it, and pasted VERBATIM.
+  const handlesOut = run("node", [bin, "read", rec, "--handles"], tmp);
+  const handleRows = handlesOut.split("\n")
+    .map((l) => /^(\d+\.[A-Za-z0-9_-]+)\s+(\S.*)$/.exec(l))
+    .filter((m): m is RegExpExecArray => m !== null);
+  assert.ok(
+    handleRows.length >= 1,
+    `'read --handles' gave a stranger no handle to comment on, so 'comment' cannot be reached from a tarball at all:\n${handlesOut}`,
+  );
+  assert.match(handlesOut, /^\(empty\)\s*$/m, `init's empty birth block must be shown as (empty), not handed out as a handle:\n${handlesOut}`);
+  const handle = handleRows[0]![1]!;
+  assert.equal(handleRows[0]![2], "hello from the tarball", "the handle must sit beside the block it names");
+
   // 9. comment then summon: exactly ONE line on stdout, and it survives a real shell.
-  const commented = run("node", [bin, "--agent", SEAT, "comment", rec, findBlockHandle(rec), "is this right?"], tmp);
+  const commented = run("node", [bin, "--agent", SEAT, "comment", rec, handle, "is this right?"], tmp);
   const thread = commented.match(/thread (\S+)/)?.[1];
   assert.ok(thread, `could not find a thread handle in: ${commented}`);
+
+  // ...and the thread is really in the record, readable by the verb the front page names. Exit 0
+  // is not proof; this is the step the milestone's acceptance walk turns on.
+  const threadsOut = run("node", [bin, "read", rec, "--comments"], tmp);
+  assert.ok(
+    threadsOut.includes(thread!) && threadsOut.includes("is this right?"),
+    `the thread opened from a --handles handle is not in 'read --comments':\n${threadsOut}`,
+  );
   // Summoned with a RELATIVE dir, standing in the record's parent — the way a human types it.
   // What the pointer then carries is the whole point of the cwd choice below.
   const summoned = run("node", [bin, "summon", "rec", thread!, "--agent", SEAT], tmp);
@@ -242,60 +268,14 @@ test("the packed tarball installs into a bare directory and works end to end", a
   assert.match(run("node", [bin, "read", rec, "--comments"], tmp), /your reply/);
 });
 
-// A block handle to comment on, read back out of the record's txn files -- specifically a block
-// that has TEXT, not the (still-empty) birth marker.
+// `findBlockHandle` used to live here: ~55 lines that opened the record's txn files, dug the
+// marker ids out of `op.insert.content`, encoded them as `<counter>.<base64url(agent)>`, and
+// skipped `init`'s deliberately-empty birth marker because `comment` refuses one. It carried four
+// documented corrections, every one of them knowledge a READER of this tool would also have needed
+// and had no way to acquire — which is the tell. A test helper that has to reimplement the product
+// is measuring the helper.
 //
-// PROVED against real `zettel init`/`append` output (not guessed), three corrections deep:
-//
-// #1 -- envelope shape: the on-disk txn is FLAT (`{ agent, meta, ops, range, seq, tv }`), no
-// wrapping `tx` field, so the `env.tx.ops` half of the fallback below never actually fires for
-// files this CLI writes; it stays only because it costs nothing and matches @zettel/model's
-// in-memory `{ tx: { ops } }` shape if that ever leaks to disk.
-//
-// #2 -- where the runs live: each splice op carries its inserted runs at `op.insert.content`
-// (packages/model/src/ops.ts's `Splice` type: `insert?: { after, content: readonly Run[] }`),
-// NOT `op.runs` -- there is no `runs` field anywhere in a serialized op. `op.runs` is a method on
-// a live Doc's RunStore (`doc.store.runs()`), not a JSON property; guessing it here silently
-// returned `[]` and made this throw "no block marker found" for a reason unrelated to what the
-// test proves.
-//
-// #3 -- handle encoding: a block HANDLE (what `comment`/`parsePositionId` accept) is NOT
-// `${agent}.${counter}` -- that string failed with "non-digit-start token is a reserved/unknown
-// format". The canonical wire format (packages/model/src/ids.ts, ADR 014) is
-// `${counter}.${base64urlUnpadded(utf8(agent))}`, produced by `serializePositionId` -- the same
-// function index.ts's `cmdComment` path parses via `parsePositionId(handle)`.
-//
-// #4 -- WHICH marker: the first marker found is `init`'s birth marker, an INTENTIONALLY empty
-// paragraph (init.ts: "the birth marker is a paragraph so the newly-init'd doc is mountable as
-// an empty paragraph"). `cmdComment` refuses an empty block (index.ts:177, "cannot comment an
-// empty block") -- confirmed by running it: the birth marker's handle fails there, not at
-// summon. The block worth commenting on is the one `append` created ("hello from the tarball"),
-// identifiable in the raw op shape as a marker immediately followed by a "text" run in the same
-// `content` array. Take the LAST such marker across all txn files, so a record with more than
-// one appended block still lands on real content instead of the first (possibly still-empty)
-// one.
-const findBlockHandle = (rec: string): string => {
-  const dir = join(rec, "txns");
-  const walk = (d: string): string[] =>
-    readdirSync(d, { withFileTypes: true }).flatMap((e) =>
-      e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith(".json") ? [join(d, e.name)] : []);
-  let fallback: string | undefined;
-  let withContent: string | undefined;
-  for (const f of walk(dir)) {
-    const env = JSON.parse(readFileSync(f, "utf8"));
-    const ops = env?.tx?.ops ?? env?.ops ?? [];
-    for (const op of ops) {
-      const content = op?.insert?.content ?? [];
-      for (let i = 0; i < content.length; i++) {
-        const run = content[i];
-        if (run?.kind !== "marker" || !run?.id) continue;
-        fallback ??= serializePositionId(run.id);
-        const next = content[i + 1];
-        if (next && next.kind !== "marker") withContent = serializePositionId(run.id);
-      }
-    }
-  }
-  if (withContent) return withContent;
-  if (fallback) return fallback;
-  throw new Error(`no block marker found in ${rec}`);
-};
+// It is gone. Step 8b above takes the handle from `zettel read --handles`, which is the only form
+// of this fact worth pinning: what a stranger can obtain. The four corrections survive where they
+// belong — `blockSpans`/`commentable` in src/index.ts (the marker walk and the empty-block rule)
+// and `serializePositionId` in @zettel/model (the encoding, ADR 014).

@@ -72,22 +72,53 @@ const readingText = (tree: ProjTree): string => {
   return out.join("\n");
 };
 
-// Per-block author attribution: the block marker's minting agent (insertion authorship).
-const authorsText = (doc: Doc): string => {
-  const lines: string[] = [];
-  const tree = project(doc);
-  let offset = 0;
-  // Walk the doc to pair each block marker with its author, in reading order.
-  for (const r of doc.store.runs()) {
-    if (r.deleted) continue;
-    if (r.kind === "marker" && r.markerType !== "marginalia") {
-      const author = authorship(doc, offset, offset + 1)[0]?.agent ?? r.id.agent;
-      lines.push(`[${author}]`);
-    }
-    offset += r.kind === "text" ? r.text.length : 1;
-  }
-  const reading = readingText(tree).split("\n");
-  return reading.map((l, i) => `${lines[i] ?? "[?]"} ${l}`).join("\n");
+// THE ANNOTATED READING: the body, with one optional column per line.
+//
+// `--authors` has always prefixed each line with `[agent]`. `--handles` adds a column to its LEFT
+// carrying the block handle, because a block handle is the one argument `zettel comment` takes and
+// cannot derive — and until this existed, no verb printed one. (The front page said so, and told
+// the reader to open threads in the editor instead; the shipped editor has no comment surface, so
+// that was a door to nowhere. See help.ts.)
+//
+// THE HANDLE IS PRINTED BARE, first on the line, followed by whitespace. Not `[26.anVsaWFu]`, the
+// way the author column is bracketed: a reader lifts this token off the screen and pastes it into
+// `zettel comment`, and a bracket they have to strip makes the printed thing a DESCRIPTION of a
+// handle rather than a handle. The two columns differ in kind — one is a label, one is an argument
+// — so they are spelled differently on purpose.
+//
+// The handle column is padded to a common width (handles vary in length with the minting agent's
+// name) so the prose stays readable as a column; the author column is not, which keeps `--authors`
+// alone byte-for-byte what it always printed.
+const EMPTY_CELL = "(empty)";
+
+const annotatedText = (
+  doc: Doc,
+  want: { readonly handles: boolean; readonly authors: boolean },
+): { text: string; empties: number } => {
+  // `marginalia` markers are excluded for the same reason `renderBlocks` skips them: the comment
+  // region is shown by --comments, not by the body reading, so a column for it would have no line
+  // to sit on and every row below would slip by one.
+  const spans = blockSpans(doc).filter((b) => !b.marginalia);
+  // A block `comment` would refuse gets `(empty)` instead of its handle. Rationale in help.ts's
+  // `read` prose: a fresh record's only block is empty, so the FIRST handle a stranger could copy
+  // would be the one that refuses — a token that parses, looks copyable, and then fails. That is
+  // the "example that pretends to be executable" class the placeholder vocabulary exists to
+  // abolish, and printing it here would reintroduce it one screen further in.
+  const handles = spans.map((b) => (commentable(b) ? serializePositionId(b.id) : EMPTY_CELL));
+  const width = handles.reduce((w, h) => Math.max(w, h.length), 0);
+  const authors = spans.map((b) => `[${authorship(doc, b.from - 1, b.from)[0]?.agent ?? b.id.agent}]`);
+
+  const text = readingText(project(doc))
+    .split("\n")
+    .map((line, i) => {
+      const cells: string[] = [];
+      if (want.handles) cells.push((handles[i] ?? EMPTY_CELL).padEnd(width));
+      if (want.authors) cells.push(authors[i] ?? "[?]");
+      return [...cells, line].join(" ").replace(/\s+$/, "");
+    })
+    .join("\n");
+
+  return { text, empties: handles.filter((h) => h === EMPTY_CELL).length };
 };
 
 const chip = (rs: readonly ReactionSummary[]): string => rs.length ? "  " + rs.map((r) => `${r.emoji}${r.count}`).join(" ") : "";
@@ -107,28 +138,53 @@ const commentsText = (doc: Doc, showDeleted: boolean): string => {
     .join("\n\n");
 };
 
-// ---- block-handle → text range ---------------------------------------------
+// ---- blocks: ONE walk, shared by the listing and by `comment` ---------------
+//
+// Every block in reading order, with the text range it owns. Both consumers go through this:
+// `--handles` decides what to print, `comment` decides what to anchor and what to refuse. They
+// MUST NOT be two walks — the listing's job is to say which blocks `comment` will accept, and a
+// second implementation of "which blocks are those" is a promise that can drift from the thing it
+// promises. (This is the same lesson as the tarball gate's derived-not-listed asset manifest: a
+// second copy of a fact is the copy that goes stale.)
 
-const blockRange = (doc: Doc, markerId: PositionId): { from: number; to: number } => {
+interface BlockSpan {
+  readonly id: PositionId;
+  /** First text offset inside the block (just past its marker). */
+  readonly from: number;
+  /** One past the block's last atom; equal to `from` when the block is empty. */
+  readonly to: number;
+  readonly marginalia: boolean;
+}
+
+const blockSpans = (doc: Doc): BlockSpan[] => {
   const runs = [...doc.store.runs()].filter((r) => !r.deleted);
+  const out: BlockSpan[] = [];
   let offset = 0;
-  let from = -1;
   for (let i = 0; i < runs.length; i++) {
     const r = runs[i]!;
-    const len = r.kind === "text" ? r.text.length : 1;
-    if (r.kind === "marker" && r.id.agent === markerId.agent && r.id.counter === markerId.counter) {
-      from = offset + 1;
+    if (r.kind === "marker") {
+      const from = offset + 1;
       let to = from;
       for (let j = i + 1; j < runs.length; j++) {
         const rr = runs[j]!;
         if (rr.kind === "marker") break;
         to += rr.kind === "text" ? rr.text.length : 1;
       }
-      return { from, to };
+      out.push({ id: r.id, from, to, marginalia: r.markerType === "marginalia" });
     }
-    offset += len;
+    offset += r.kind === "text" ? r.text.length : 1;
   }
-  throw new Error(`zettel: block handle not found: ${serializePositionId(markerId)}`);
+  return out;
+};
+
+// THE refusal predicate, stated once. `comment` throws on it; `--handles` prints `(empty)` instead
+// of a handle for it. One definition, so the listing cannot advertise a block the verb rejects.
+const commentable = (r: { readonly from: number; readonly to: number }): boolean => r.to > r.from;
+
+const blockRange = (doc: Doc, markerId: PositionId): { from: number; to: number } => {
+  const b = blockSpans(doc).find((x) => x.id.agent === markerId.agent && x.id.counter === markerId.counter);
+  if (!b) throw new Error(`zettel: block handle not found: ${serializePositionId(markerId)}`);
+  return { from: b.from, to: b.to };
 };
 
 // ---- verbs -----------------------------------------------------------------
@@ -138,8 +194,22 @@ const cmdRead = (dir: string, flags: ReadonlySet<string>): void => {
   // for the Client constructor's benefit, not a seat anyone can write under (requireAgent, not
   // this, guards every write path).
   const c = clientFor(dir, resolveSeat(dir, ARGV_AGENT)?.seat ?? "anonymous/read");
-  if (flags.has("authors")) console.log(authorsText(c.doc));
-  else console.log(readingText(project(c.doc)));
+  const handles = flags.has("handles");
+  const authors = flags.has("authors");
+  if (handles || authors) {
+    const { text, empties } = annotatedText(c.doc, { handles, authors });
+    console.log(text);
+    // The legend goes to STDERR, next to persistSeat's advisory and for the same reason: stdout is
+    // the document, and a reader piping `read --handles` into grep must not find prose about the
+    // tool mixed into it. A marker nobody can interpret is a dead end, so it is explained — just
+    // not in the data stream.
+    if (handles && empties > 0) {
+      console.error(
+        `zettel: ${empties} block${empties === 1 ? "" : "s"} shown as ${EMPTY_CELL} — no handle, because ` +
+        `'zettel comment' refuses an empty block. Put text in it first ('zettel append ${dir} …').`,
+      );
+    }
+  } else console.log(readingText(project(c.doc)));
   if (flags.has("comments")) { console.log("\n--- comments ---"); console.log(commentsText(c.doc, flags.has("show-deleted"))); }
 };
 
@@ -181,7 +251,9 @@ const summoned = (file: { json: string }): string => {
 const cmdComment = async (dir: string, handle: string, textArg: string, butler: string | null): Promise<void> => {
   const c = clientFor(dir, requireAgent(dir));
   const range = blockRange(c.doc, parsePositionId(handle));
-  if (range.to <= range.from) throw new Error("zettel: cannot comment an empty block");
+  // Same predicate `read --handles` prints `(empty)` from, so the listing and the refusal cannot
+  // disagree about which blocks are commentable.
+  if (!commentable(range)) throw new Error("zettel: cannot comment an empty block");
   const { file, handle: thread } = c.comment(range.from, range.to, Date.now());
   writeTxn(dir, file);
   // Opening a thread and summoning in one command is the real first-use path for a fresh
