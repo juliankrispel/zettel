@@ -44,14 +44,101 @@ let client: Client | null = null;
 let editor: Editor | null = null;
 
 // ---- transport (same butler as every agent) --------------------------------
-const post = async (file: { name: string; json: string }): Promise<void> => {
-  const res = await fetch(`${BUTLER}/txn?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file.json });
-  if (!res.ok && res.status !== 409) console.error("POST /txn", res.status, await res.text());
+//
+// THE BROWSER-SIDE TWIN OF EXIT-0-WITHOUT-WRITING.
+//
+// This function used to be one line with a `console.error` in it. A refused POST (a seat the
+// record server would not accept, a 500, a butler that died) printed to a console nobody has
+// open, and the editor went on cheerfully accepting keystrokes -- a session reporting success
+// while the record heard nothing. Everything below exists to make that impossible:
+//
+//   * a failed file is KEPT, in `undelivered`, instead of evaporating;
+//   * the failure is SHOWN, in a banner and in the page's own appearance, not logged;
+//   * delivery is RETRIED, so the surface heals itself when the butler comes back rather than
+//     requiring the writer to notice, reload, and lose the burst they just typed.
+//
+// 409 counts as delivered: the butler is append-only and never overwrites, so "that file is
+// already there" means the bytes arrived. Treating it as a failure would strand a retry loop
+// on the one response that proves it succeeded.
+
+interface WireFile { readonly name: string; readonly json: string }
+
+const undelivered: WireFile[] = [];
+let draining = false;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+const setFailing = (reason: string): void => {
+  const el = $("alarm");
+  const n = undelivered.length;
+  el.innerHTML = "";
+  const label = document.createElement("strong");
+  label.textContent = "not saving";
+  el.append(label, document.createTextNode(
+    ` — ${reason}. ${n} edit${n === 1 ? "" : "s"} ${n === 1 ? "is" : "are"} not in the record. ` +
+    "Keep this tab open: delivery is retried every few seconds, and everything you typed is " +
+    "still here.",
+  ));
+  el.hidden = false;
+  document.body.dataset["writes"] = "failing";
+};
+
+const setHealthy = (): void => {
+  $("alarm").hidden = true;
+  delete document.body.dataset["writes"];
+};
+
+const send = async (file: WireFile): Promise<{ ok: true } | { ok: false; reason: string }> => {
+  let res: Response;
+  try {
+    res = await fetch(`${BUTLER}/txn?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file.json });
+  } catch {
+    // A dead butler, a dropped network, a blocked origin -- fetch rejects, and this rejection
+    // is the ONLY notice we get. Unhandled, it was an unhandled promise rejection nobody saw.
+    return { ok: false, reason: `the record server at ${BUTLER} is not answering` };
+  }
+  if (res.ok || res.status === 409) return { ok: true };
+  const detail = await res.text().catch(() => "");
+  return { ok: false, reason: `the record server refused this write (${res.status}${detail ? `: ${detail.slice(0, 200)}` : ""})` };
+};
+
+// Deliver the queue IN ORDER, stopping at the first failure so a later file can never overtake
+// an earlier one on the wire. Re-entrancy-guarded: `post` and the retry timer both call it.
+const drain = async (): Promise<void> => {
+  if (draining) return;
+  draining = true;
+  try {
+    while (undelivered.length > 0) {
+      const result = await send(undelivered[0]!);
+      if (!result.ok) {
+        setFailing(result.reason);
+        if (retryTimer === null) retryTimer = setTimeout(() => { retryTimer = null; void drain(); }, 2000);
+        return;
+      }
+      undelivered.shift();
+    }
+    setHealthy();
+  } finally {
+    draining = false;
+  }
+};
+
+const post = (file: WireFile): void => {
+  undelivered.push(file);
+  void drain();
 };
 
 const refresh = async (): Promise<void> => {
   if (!client || !editor) return;
-  const body = (await (await fetch(`${BUTLER}/txns`)).json()) as { txns: { name: string; content: unknown }[] };
+  // A read failure is NOT an alarm on its own -- the writer's own words are safe, and the
+  // banner must mean exactly one thing ("the record does not have what you typed") or it will
+  // be learned as background noise. It must still not become an unhandled rejection, so the
+  // fetch is guarded here; if the butler really is down, the next commit raises the banner.
+  let body: { txns: { name: string; content: unknown }[] };
+  try {
+    body = (await (await fetch(`${BUTLER}/txns`)).json()) as { txns: { name: string; content: unknown }[] };
+  } catch {
+    return;
+  }
   const known = new Set(client.files().map((f) => f.name));
   const fresh = asFiles(body.txns).filter((f) => !known.has(f.name));
   if (fresh.length === 0) return;
@@ -97,7 +184,7 @@ const load = async (): Promise<void> => {
   // closure only runs after `client = new Client(...)` above).
   const scheduler = createCommitScheduler({
     commitLocal: (txn) => client!.commitLocal(txn),
-    post: (file) => void post(file),
+    post,
   });
   editor.onCommit((txn, meta) => scheduler.onCommit(txn, meta));
 
@@ -124,4 +211,18 @@ const load = async (): Promise<void> => {
   });
 };
 
-void load().then(connect);
+// A bootstrap failure gets the SAME visible surface rather than a blank page and a console
+// line: if the record cannot be loaded there is no editor to type into, and the one thing the
+// human must not conclude is that the page is merely slow.
+void load().then(connect).catch((err: unknown) => {
+  const el = $("alarm");
+  el.innerHTML = "";
+  const label = document.createElement("strong");
+  label.textContent = "not connected";
+  el.append(label, document.createTextNode(
+    ` — could not load the record from ${BUTLER} (${err instanceof Error ? err.message : String(err)}). ` +
+    "Nothing typed here would be saved.",
+  ));
+  el.hidden = false;
+  document.body.dataset["writes"] = "failing";
+});

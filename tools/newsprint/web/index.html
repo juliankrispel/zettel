@@ -7,6 +7,11 @@
     <link rel="stylesheet" href="./newsprint.css" />
   </head>
   <body>
+    <!-- The write-failure surface. Empty and `hidden` until a POST is refused or the record
+         server cannot be reached; see main.ts's `setFailing`. It sits ABOVE the editor, in the
+         reading measure, because a failure notice the writer has to scroll to is a log line
+         with extra steps. role=alert so it is announced, not merely painted. -->
+    <div id="alarm" role="alert" aria-live="assertive" hidden></div>
     <div class="measure">
       <header id="masthead"></header>
       <div id="editor" contenteditable="true"></div>

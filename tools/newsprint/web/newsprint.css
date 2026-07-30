@@ -74,5 +74,28 @@ header#masthead strong { font-weight: 500; letter-spacing: 0.24em; }
 }
 #editor:focus { outline: none; }
 
+/* ---- the write-failure surface -------------------------------------------
+   Deliberately the one loud thing on a quiet page. A failed commit used to be a
+   console.error while the editor kept accepting keystrokes -- the browser-side twin of
+   exiting 0 without writing: a session reporting success while the record hears nothing.
+   This is what "stop pretending" looks like on screen. */
+#alarm[hidden] { display: none; }
+#alarm {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: #7a1f14;
+  color: #f6efe4;
+  padding: 0.7rem 7vw;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  letter-spacing: 0.02em;
+}
+#alarm strong { font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; }
+/* While writes are failing the page itself stops looking normal. The banner alone can be
+   scrolled past; a page that has visibly changed state cannot be mistaken for a working one. */
+body[data-writes="failing"] { background: #e7ded0; }
+body[data-writes="failing"] #editor { opacity: 0.72; }
+
 /* caret + selection: darkroom-friendly, no glaring blue */
 #editor ::selection { background: rgba(122, 74, 31, 0.18); }
