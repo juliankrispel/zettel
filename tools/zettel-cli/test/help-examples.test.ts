@@ -151,6 +151,17 @@ const isListening = (port: number): Promise<boolean> =>
     sock.once("error", () => res(false));
   });
 
+// Kill whatever still holds a port, by asking the OS who has it. Used only as the reclaim after a
+// failed stop — never as the stop itself, which is the behaviour under test.
+const freePort = (port: number): void => {
+  try {
+    const out = execFileSync("lsof", [`-tiTCP:${port}`, "-sTCP:LISTEN"], { stdio: ["ignore", "pipe", "ignore"] }).toString();
+    for (const pid of out.split(/\s+/).filter(Boolean)) {
+      try { process.kill(Number(pid), "SIGKILL"); } catch { /* already gone */ }
+    }
+  } catch { /* lsof exits non-zero when nothing is listening — nothing to free */ }
+};
+
 const waitFor = async <T>(probe: () => T | null | Promise<T | null>, ms: number): Promise<T | null> => {
   const deadline = Date.now() + ms;
   for (;;) {
@@ -206,6 +217,14 @@ test("example: zettel edit brings up butler + surface, and SIGINT stops both", a
     for (const p of ports) if (await isListening(p)) return null;
     return true;
   }, 10_000);
+  // RECLAIM BEFORE ASSERTING. `zettel edit`'s children are spawned with stdio:"inherit", so they
+  // hold THIS test's pipes open: if SIGINT ever stops reaching one of them, SIGKILLing the parent
+  // orphans a server that keeps both the port and the pipe alive, and the suite hangs instead of
+  // failing. Measured, by mutating edit.ts's kill() to skip the surface — the run had to be
+  // interrupted at two minutes. A gate whose failure mode is a wedged machine is not a gate.
+  for (const p of ports) freePort(p);
+  if (child.stdout) child.stdout.destroy();
+  if (child.stderr) child.stderr.destroy();
   assert.ok(freed, `SIGINT left a server listening on ${ports.join(", ")} — 'Ctrl+C stops both' is false`);
 });
 
