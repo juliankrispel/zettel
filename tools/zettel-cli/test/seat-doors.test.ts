@@ -305,7 +305,19 @@ test("the prompt asks nothing when the name already fits, and re-asks when the a
 // macOS-only: `script` takes `-q <file> <cmd...>` on BSD and `-qec "<cmd>" <file>` on
 // util-linux, and a portable wrapper here would be more machinery than the gate is worth. On
 // any other platform this skips and the injected-seam tests above carry the behaviour.
-test("a stranger types 'Julian Krispel' at the real prompt and gets a working record", { skip: process.platform !== "darwin" ? "pty harness is BSD script(1)" : false }, () => {
+//
+// THE SKIP IS LOUD ON PURPOSE. A gate that quietly does not run is how a Linux CI keeps a green
+// suite while losing the strongest form of gate 1 — so the reason is spelled out in the skip
+// message AND shouted on stderr, naming what is lost and what still covers it.
+const PTY_SKIP = process.platform !== "darwin"
+  ? `NOT RUN on ${process.platform}: this drives the real prompt through a pty, and script(1) ` +
+    `takes '-q <file> <cmd...>' on BSD but '-qec "<cmd>" <file>' on util-linux. What is lost: ` +
+    `the real terminal. What still covers it: the negotiateSeat tests above, which exercise the ` +
+    `same normalize-and-confirm loop through injected I/O on every platform.`
+  : false;
+if (PTY_SKIP !== false) console.error(`\n!! seat-doors: the pty prompt gate is being SKIPPED — ${PTY_SKIP}\n`);
+
+test("a stranger types 'Julian Krispel' at the real prompt and gets a working record", { skip: PTY_SKIP }, () => {
   const d = fixture();
   try {
     const rec = join(d, "r.zettel");

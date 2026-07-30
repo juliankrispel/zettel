@@ -16,6 +16,13 @@ import { fileURLToPath } from "node:url";
 // Neither is expressible in jsdom: gate 1 is a keystroke through a contenteditable into a
 // model-authoritative editor and out to an HTTP server, and gate 6 is what a person SEES.
 
+// The pty half of gate 1 is macOS-only: `script(1)` takes `-q <file> <cmd…>` on BSD and
+// `-qec "<cmd>" <file>` on util-linux. Off-darwin the record is born with `--agent` instead,
+// which tests the SAME seat but skips the prompt conversation — so every test that falls back
+// says so LOUDLY, in the run output and in the report annotations. A degraded gate that prints
+// nothing is how a Linux CI silently loses gate 1's strongest form.
+const PTY_AVAILABLE = process.platform === "darwin";
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TOOLS = dirname(dirname(HERE));
 const CLI_ENTRY = join(TOOLS, "zettel-cli", "src", "index.ts");
@@ -96,9 +103,19 @@ const initByPrompt = (home: string, rec: string): string => {
 const startSession = async (): Promise<Session> => {
   const home = mkdtempSync(join(tmpdir(), "newsprint-e2e-"));
   const rec = join(home, "r.zettel");
-  const seat = process.platform === "darwin"
-    ? initByPrompt(home, rec)
-    : (expect(zettel(["init", rec, "--agent", "julian-krispel"], home).status).toBe(0), "julian-krispel");
+  let seat: string;
+  if (PTY_AVAILABLE) {
+    seat = initByPrompt(home, rec);
+  } else {
+    const why = `DEGRADED: the record was born with --agent, not the interactive prompt — ` +
+      `script(1)'s pty flags differ on ${process.platform} (BSD '-q <file> <cmd>' vs util-linux ` +
+      `'-qec "<cmd>" <file>'). Gate 1's prompt half did NOT run here; it is covered ` +
+      `platform-independently by negotiateSeat's unit tests in tools/zettel-cli/test/seat-doors.test.ts.`;
+    console.warn(`\n!! ${why}\n`);
+    test.info().annotations.push({ type: "degraded", description: why });
+    expect(zettel(["init", rec, "--agent", "julian-krispel"], home).status).toBe(0);
+    seat = "julian-krispel";
+  }
 
   const bport = await freePort();
   const sport = await freePort();
@@ -130,6 +147,27 @@ const typeInto = async (page: Page, text: string): Promise<void> => {
   await page.locator("#editor").click();
   await page.keyboard.type(text, { delay: 30 });
 };
+
+/** Counters installed before any page script runs, so nothing the surface does escapes them. */
+interface PostMeter { posts: number; inflight: number; maxInflight: number }
+const meterPosts = (page: Page): Promise<void> =>
+  page.addInitScript(() => {
+    const w = window as unknown as { fetch: typeof fetch; __meter: PostMeter };
+    w.__meter = { posts: 0, inflight: 0, maxInflight: 0 };
+    const real = w.fetch.bind(window);
+    w.fetch = ((...args: Parameters<typeof fetch>) => {
+      const isPost = String(args[0] ?? "").includes("/txn?");
+      if (isPost) {
+        w.__meter.posts++;
+        w.__meter.inflight++;
+        w.__meter.maxInflight = Math.max(w.__meter.maxInflight, w.__meter.inflight);
+      }
+      return real(...args).finally(() => { if (isPost) w.__meter.inflight--; });
+    }) as typeof fetch;
+  });
+
+const readMeter = (page: Page): Promise<PostMeter> =>
+  page.evaluate(() => (window as unknown as { __meter: PostMeter }).__meter);
 
 // ---- GATE 1 ----------------------------------------------------------------
 
@@ -239,6 +277,69 @@ test("killing the butler mid-session puts a banner on screen within one commit c
       await expect(page.locator("#alarm")).toBeHidden({ timeout: 15_000 });
       const read = zettel(["read", s.rec], s.home);
       expect(read.stdout, `${read.stdout}${read.stderr}`).toContain("before after");
+    } finally {
+      revived.kill("SIGKILL");
+    }
+  } finally {
+    s.stop();
+  }
+});
+
+// The retry loop's cost, measured rather than reasoned about. It runs for the life of the tab
+// (deliberately — the banner promises retry, and a loop that quietly gave up would reintroduce,
+// in slow motion, the pretence this whole change removes), so "does it spin, accumulate, or
+// leak?" is a question a long editing session will eventually ask on the user's behalf.
+//
+// Three properties, all asserted from inside the page against a counted `fetch`:
+//
+//   * IT DOES NOT SPIN. Retry is QUEUE-DRIVEN, not heartbeat-driven: `drain()` only schedules
+//     another attempt when it just failed with something still undelivered. With nothing
+//     pending — an idle record, a hidden tab, a healthy butler — nothing is scheduled at all.
+//   * NOTHING ACCUMULATES. One timer at a time (`if (retryTimer === null)`) and one drain at a
+//     time (the `draining` guard), so the post rate stays ~1 per 2s instead of multiplying each
+//     cycle, and never more than one request is in flight.
+//   * A HIDDEN TAB is covered by the first property, not a separate mechanism: with nothing
+//     pending it schedules nothing, and with something pending Chromium's background-timer
+//     throttling makes the loop SLOWER, never faster. (The idle half is asserted below; the
+//     throttling half is the browser's guarantee, not ours, and is not re-tested here.)
+test("the retry loop does not spin, accumulate, or leak over an outage", async ({ page }) => {
+  const s = await startSession();
+  try {
+    await meterPosts(page);
+    await page.goto(s.url);
+    await typeInto(page, "before");
+    await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);
+
+    s.butler.kill("SIGKILL");
+    await new Promise((r) => setTimeout(r, 300));
+    await typeInto(page, " during");
+    await expect(page.locator("#alarm")).toBeVisible({ timeout: 5_000 });
+
+    // Six seconds of a dead server: at ~2s per retry that is 2-5 attempts. A doubling or
+    // per-keystroke pile-up would blow past this ceiling immediately.
+    const start = await readMeter(page);
+    await new Promise((r) => setTimeout(r, 6_000));
+    const after = await readMeter(page);
+    const attempts = after.posts - start.posts;
+    expect(attempts, `${attempts} retries in 6s — the loop is spinning`).toBeLessThanOrEqual(6);
+    expect(attempts, `${attempts} retries in 6s — the loop stopped retrying`).toBeGreaterThanOrEqual(2);
+    expect(after.maxInflight, "never more than one POST in flight").toBe(1);
+    expect(after.inflight, "no request left dangling between attempts").toBeLessThanOrEqual(1);
+
+    // Recovery, then IDLE: the queue drains, the banner clears, and with nothing pending the
+    // loop must go completely quiet. This is the assertion that says "it does not spin".
+    const bport = new URL(new URL(s.url).searchParams.get("butler")!).port;
+    const revived = spawn("node", ["--import", TSX_LOADER, BUTLER_ENTRY, s.rec, bport], {
+      stdio: "ignore", env: { ...process.env, PORT: bport },
+    });
+    try {
+      await waitFor(`http://127.0.0.1:${bport}/doc`);
+      await expect(page.locator("#alarm")).toBeHidden({ timeout: 15_000 });
+      const settled = await readMeter(page);
+      await new Promise((r) => setTimeout(r, 4_000)); // four seconds of nobody typing
+      const idle = await readMeter(page);
+      expect(idle.posts - settled.posts, "an idle, healthy session must POST nothing at all").toBe(0);
+      expect(idle.inflight, "and hold nothing in flight").toBe(0);
     } finally {
       revived.kill("SIGKILL");
     }
