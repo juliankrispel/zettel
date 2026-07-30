@@ -64,19 +64,83 @@ const seeded = (): { h: string; rec: string } => {
 /** The record's reading, as lines, so a claim of "verbatim" is checked against the DOCUMENT. */
 const lines = (rec: string, h: string): string[] => cli(["read", rec], h).split("\n");
 
-// ---- GATE 1: the `--` sentinel ---------------------------------------------
+// ---- GATE 1: `--`, and where it is (and is not) a sentinel ----------------
+//
+// `--` ends option parsing WHILE OPTION PARSING IS STILL HAPPENING, and nowhere else. Anywhere
+// inside a verb's free text it is ordinary content, because that region is not option-scanned at
+// all — there is nothing there for a sentinel to end.
+//
+// This is not pedantry about POSIX. `--` is ordinary prose in exactly this tool's content: a
+// document about a command line, an em-dash typed as `--`, a quoted line of shell. Swallowing it
+// is the round-4 class again — content silently altered, exit 0, caller told it succeeded.
+//
+// AMENDMENT, recorded because it changes a gate an earlier round specified: round 4 asserted
+// that `zettel append <dir> -- "prose"` writes `prose` without the `--`. That no longer holds,
+// and cannot: by the time that `--` is read, option parsing has already stopped at <dir>, so the
+// token is inside the data region and belongs to the caller. The sentinel keeps its real job —
+// protecting a POSITIONAL that starts with a dash — which is what the control below pins.
 
-test("`--` ends option parsing, is consumed, and the text round-trips byte-identically", () => {
-  const { h, rec } = seeded();
-  const prose = "-h and --help are flags";
+test("`--` in the OPTION region ends option parsing and is consumed", () => {
+  const h = home();
   try {
-    const out = cli(["append", rec, "--", prose], h);
-    assert.match(out, /^appended /m, `must write, got: ${out}`);
+    // The sentinel's actual purpose: a record directory whose name starts with a dash is
+    // otherwise unreachable, because the parser would read it as an option and refuse.
+    const weird = "-weird.zettel";
+    cli(["--agent", SEAT, "init", "--", weird], h);
+    cli(["--agent", SEAT, "append", "--", weird, "reached through the sentinel"], h);
 
-    const got = lines(rec, h);
-    assert.ok(got.includes(prose), `wanted ${JSON.stringify(prose)} verbatim, got:\n${got.join("\n")}`);
-    // The sentinel itself is CONSUMED. Writing it would make the escape hatch worse than useless.
-    assert.ok(!got.some((l) => l.startsWith("-- ")), `the -- sentinel must not be written: ${got.join(" | ")}`);
+    const got = cli(["read", "--", weird], h).split("\n");
+    assert.ok(got.includes("reached through the sentinel"),
+      `the text must arrive with no -- of its own, got:\n${got.join("\n")}`);
+    assert.ok(!got.some((l) => l.includes("--")), `the sentinel must be consumed: ${got.join(" | ")}`);
+  } finally {
+    rmSync(h, { recursive: true, force: true });
+  }
+});
+
+test("without the sentinel, a dash-leading positional is refused — and the error names the escape", () => {
+  const h = home();
+  try {
+    const r = runCli(["--agent", SEAT, "init", "-weird.zettel"], h);
+    assert.notEqual(r.code, 0);
+    // The MESSAGE line, not the whole of stderr: the usage page printed after it is full of
+    // `--`, so matching against everything would pass without the escape ever being mentioned.
+    const message = r.err.split("\n").find((l) => l.startsWith("zettel:")) ?? "";
+    assert.match(message, /unknown option -weird\.zettel/);
+    assert.match(message, /put -- before it/, "the refusal must point at the escape, or it is a dead end");
+  } finally {
+    rmSync(h, { recursive: true, force: true });
+  }
+});
+
+// The three cases measured against 0598ada, where the sentinel was honoured inside the data
+// region too and silently ate a `--` the caller had typed as content.
+for (const [name, words, want] of [
+  ["mid-prose, before a quoted phrase", ["use", "--", "before your text"], "use -- before your text"],
+  ["between two ordinary words", ["hello", "--", "world"], "hello -- world"],
+  ["as the entire text", ["--"], "--"],
+] as [string, string[], string][]) {
+  test(`\`--\` ${name} is CONTENT: it reaches the record verbatim`, () => {
+    const { h, rec } = seeded();
+    try {
+      const out = cli(["--agent", SEAT, "append", rec, ...words], h);
+      assert.match(out, /^appended /m, `must write, got: ${out}`);
+      assert.ok(lines(rec, h).includes(want),
+        `wanted ${JSON.stringify(want)}, got:\n${lines(rec, h).join("\n")}`);
+    } finally {
+      rmSync(h, { recursive: true, force: true });
+    }
+  });
+}
+
+// Round 4's original case, re-aimed by the amendment above: the prose still arrives verbatim,
+// and the `--` the caller typed is part of it.
+test("a whole line of flag spellings behind a caller-typed `--` arrives verbatim", () => {
+  const { h, rec } = seeded();
+  const want = "-- -h and --help are flags";
+  try {
+    cli(["--agent", SEAT, "append", rec, "--", "-h and --help are flags"], h);
+    assert.ok(lines(rec, h).includes(want), `wanted ${JSON.stringify(want)}, got:\n${lines(rec, h).join("\n")}`);
   } finally {
     rmSync(h, { recursive: true, force: true });
   }

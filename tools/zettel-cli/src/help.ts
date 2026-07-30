@@ -37,8 +37,9 @@ export const VERBS: Record<string, VerbHelp> = {
     prose:
       "Appends one or more blocks at the end of the document, as one transaction.\n" +
       "Subset: paragraphs, # and ## headings, bold, italic, links.\n" +
-      "Everything after <dir> is your text, verbatim — a word that looks like a flag\n" +
-      "is written as you typed it. Use -- first if the text begins with a dash.",
+      "Everything after <dir> is your text, verbatim — a word that looks like a flag,\n" +
+      "including --, is written exactly as you typed it. (Use -- before a <dir> whose\n" +
+      "own name starts with a dash.)",
   },
   read: {
     usage: "zettel read <dir> [--authors] [--comments] [--show-deleted]",

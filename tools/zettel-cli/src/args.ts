@@ -114,8 +114,11 @@ export const readAgent = (
 //   zettel [--opt v]... <verb> [--opt v]... <dir> [fixed args...] <free text...>
 //
 // Option parsing STOPS at the first of:
-//   * `--`, the explicit sentinel, which is consumed and never written; or
+//   * `--`, the explicit sentinel, consumed where it is honoured; or
 //   * the start of a free-TEXT verb's prose (see `textAfter`).
+//
+// The sentinel is honoured only while parsing is still on. Past the text boundary a `--` is
+// content like any other token -- it needs no escaping there, because nothing is scanned there.
 //
 // Past that point nothing is option-scanned, help-scanned or flag-filtered, and every token
 // reaches the verb byte-identically. The invariant, stated once: NO TOKEN A CALLER CHOSE AS DATA
@@ -162,16 +165,22 @@ export const parseArgv = (
   const flags = new Set<string>();
   const positionals: string[] = [];
   let parsing = true;
-  let sentinelUsed = false;
   let error: string | null = null;
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
 
-    // The sentinel is honoured WHEREVER it appears, including after parsing already stopped at a
-    // text boundary -- `zettel append <dir> -- "-h"` is the documented escape hatch, and it would
-    // be worse than useless if the `--` were written into the record as content.
-    if (a === "--" && !sentinelUsed) { sentinelUsed = true; parsing = false; continue; }
+    // The sentinel ENDS option parsing, so it is only meaningful while option parsing is still
+    // happening. Honouring it after parsing has already stopped at a text boundary would swallow
+    // a `--` the caller typed as CONTENT -- and `--` is ordinary prose in exactly this tool's
+    // content: a document about a command line, an em-dash typed as `--`, a quoted line of
+    // shell. That was measured here: `zettel append <rec> hello -- world` wrote "hello world",
+    // exit 0. The class this whole parser exists to remove, reintroduced by its own sentinel.
+    //
+    // Consequence, and it is the right one: inside a verb's free text `--` needs no escaping,
+    // because that region is never option-scanned. The sentinel keeps its real job -- protecting
+    // a POSITIONAL that starts with a dash, such as `zettel init -- -weird.zettel`.
+    if (parsing && a === "--") { parsing = false; continue; }
 
     // A lone "-" is conventionally data (stdin), never an option.
     if (parsing && a.startsWith("-") && a !== "-") {
@@ -186,8 +195,9 @@ export const parseArgv = (
       }
       if (spec.boolean.includes(name)) { flags.add(name); continue; }
       // Loud, not ignored. A silently-dropped `--butlr http://…` is a command that did something
-      // other than what was asked while reporting success.
-      error ??= `unknown option ${a}`;
+      // other than what was asked while reporting success. The escape is named in the message,
+      // because a refusal a caller cannot act on is a dead end rather than a guard.
+      error ??= `unknown option ${a} (if it is an argument that starts with a dash, put -- before it)`;
       continue;
     }
 
