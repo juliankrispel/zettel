@@ -18,7 +18,10 @@ import { readDir, writeTxn } from "./doc-io.ts";
 import { cmdInit } from "./init.ts";
 import { cmdAppend } from "./append.ts";
 import { cmdEdit } from "./edit.ts";
-import { resolveSeat, promptForSeat, writeSeatFile, cmdSeat, type SeatRead } from "./seat.ts";
+import {
+  resolveSeat, promptForSeat, writeSeatFile, cmdSeat, describeSource,
+  type SeatRead, type SeatSource,
+} from "./seat.ts";
 import { cmdSummon } from "./summon.ts";
 import { renderHelp, VERBS } from "./help.ts";
 
@@ -293,6 +296,37 @@ const requireAgent = (dir: string | null): string => {
 // notice is wrong, and in an append-only record noticing late is noticing too late.
 const actingSuffix = (): string => (ACTING ? ` as ${ACTING.seat}` : "");
 
+// PERSIST ONLY A SEAT A HUMAN CHOSE ABOUT THE RECORD.
+//
+// This falls out of the row-14 house rule — a wrong identity is worse than no identity, and
+// blank is absent, never a name. `.seat` is a DEFAULT THAT OUTLIVES THE SESSION THAT WROTE IT,
+// so the only things allowed into it are choices that were about the RECORD: the init prompt's
+// answer, or an explicit `--agent`. Never a claim that was about the SESSION.
+//
+// A worktree derivation is obviously a session's claim about itself. `ZETTEL_AGENT` is less
+// obviously one, and is the more dangerous of the two: it is the very variable `zettel summon`
+// prints, so by construction it is how tooling hands a one-shot session its identity. If a
+// summoned agent runs `init`, storing the env value would write `cc/<adjective-animal>` in as
+// the record's permanent default — the same inherited-name poisoning, with one more hop in it.
+//
+// The test is the SOURCE, taken from resolveSeat, which already knows. Do not re-derive "did a
+// human choose this" from the shape of the string: a name is not self-describing, and a
+// heuristic over spellings is how `cc/`-prefixed derivations got mistaken for decisions before.
+const CHOSEN_ABOUT_THE_RECORD: readonly SeatSource[] = ["prompt", "flag"];
+
+const persistSeat = (dir: string, read: SeatRead): void => {
+  if (!CHOSEN_ABOUT_THE_RECORD.includes(read.source)) {
+    // Not an error — the record is born and correctly attributed. It simply has no default, and
+    // saying so is the point: silence here reads as "stored", and the next person would only
+    // find out when a write refused.
+    console.log(`  seat stored : no — ${describeSource(read.source)}, which is this session's claim about itself, not a choice about this record`);
+    console.error(`zettel: set this record's default with 'zettel seat ${dir} <name>' (writes here refuse until then).`);
+    return;
+  }
+  writeSeatFile(dir, read.seat);
+  console.log(`  seat stored : ${dir}/.seat  (gitignored — identity never travels with the record)`);
+};
+
 const [verb, dir, ...rest] = argv;
 const flags = new Set(rest.filter((a) => a.startsWith("--")));
 const args = rest.filter((a) => !a.startsWith("--"));
@@ -362,16 +396,17 @@ const main = async (): Promise<void> => {
     //
     // `resolveSeat(null, ...)` is passed null for the dir DELIBERATELY: the record does not
     // exist yet, so there is no .seat to consult.
-    let seat: string;
     const resolved = resolveSeat(null, ARGV_AGENT);
-    if (resolved !== null) {
-      seat = resolved.seat;
-    } else {
-      seat = await promptForSeat(dir); // throws (does not hang) when stdin is not a TTY
-    }
-    cmdInit(dir, seat);
-    writeSeatFile(dir, seat);
-    console.log(`  seat stored : ${dir}/.seat  (gitignored — identity never travels with the record)`);
+    const read: SeatRead = resolved ?? {
+      seat: await promptForSeat(dir), // throws (does not hang) when stdin is not a TTY
+      source: "prompt",
+    };
+
+    // ATTRIBUTION is unconditional: this session really did perform the birth, whatever its
+    // name came from, and the birth transaction is signed by whoever wrote it. Persisting is a
+    // separate act with a stricter test, below. (Do not merge these two.)
+    cmdInit(dir, read.seat);
+    persistSeat(dir, read);
   }
   else if (verb === "append") {
     if (rest.length === 0) usage();
