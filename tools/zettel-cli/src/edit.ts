@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { butlerEntry, newsprintServerEntry, newsprintStaticDir, spawnArgsFor, BUNDLED } from "./paths.ts";
 
 // `zettel edit <dir>` — the dev-server verb. Spawns butler (record server) and newsprint
 // (editor surface) as child processes, opens a browser pointed at the surface with the
@@ -9,19 +9,6 @@ import { fileURLToPath } from "node:url";
 
 const DEFAULT_BUTLER_PORT = 4321;
 const DEFAULT_SURFACE_PORT = 5174;
-
-// tools/zettel-cli/src/edit.ts -> tools/. Butler and newsprint are sibling tool packages;
-// deriving this from import.meta.url (rather than process.cwd()) means `zettel edit` finds
-// them regardless of the invoking shell's working directory -- `pnpm test` runs from
-// tools/zettel-cli/, a manual smoke test typically runs from the repo root, and both must
-// resolve the same sibling paths.
-const TOOLS_DIR = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
-const BUTLER_ENTRY = join(TOOLS_DIR, "butler", "src", "index.ts");
-const NEWSPRINT_DIR = join(TOOLS_DIR, "newsprint");
-// tsx as an --import loader (not the `tsx` binary) so there is no wrapper process between
-// this process and the child -- SIGINT/SIGTERM sent to `child` lands on the actual node
-// process running the server, with no child-of-child to also chase down.
-const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 
 // Spawn one child async and return it. stdio:"inherit" so butler/newsprint's own console
 // output (including their "serving on http://..." lines) is visible in the parent terminal.
@@ -56,17 +43,18 @@ export const cmdEdit = async (
 
   const butler = spawnChild(
     "butler",
-    ["--import", TSX_LOADER, BUTLER_ENTRY, docDir, String(bport)],
+    [...spawnArgsFor(butlerEntry()), docDir, String(bport)],
     butlerEnv,
   );
-  // newsprint's serve.mjs resolves its static files as `join("web", p)` relative to its OWN
-  // cwd (see tools/newsprint/web/serve.mjs) -- it is normally launched via `pnpm dev` from
-  // tools/newsprint/, so cwd is set explicitly here to match rather than inheriting ours.
+  // In SOURCE mode newsprint's serve.mjs resolves its static files as join("web", p) relative
+  // to its own cwd, so cwd is set to the newsprint package (it is normally launched by
+  // `pnpm dev` from there). In BUNDLE mode the server resolves its static dir from
+  // import.meta.url and needs no cwd at all -- passing one would be a lie about what it reads.
   const surface = spawnChild(
     "newsprint",
-    ["--import", TSX_LOADER, "web/serve.mjs"],
+    spawnArgsFor(newsprintServerEntry()),
     surfaceEnv,
-    NEWSPRINT_DIR,
+    BUNDLED ? undefined : dirname(newsprintStaticDir()),
   );
 
   const butlerUrl = `http://127.0.0.1:${bport}`;
