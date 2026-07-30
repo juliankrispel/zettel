@@ -70,6 +70,15 @@ export const buildPointer = (opts: {
   cli?: string;
 }): string => {
   const cli = opts.cli ?? cliInvocation();
+  // BEFORE the positionals, never after. `reply` stops parsing options at its free text (the
+  // thread handle is the last thing scanned), so a trailing `--butler <url>` is CONTENT: it is
+  // written into the append-only record verbatim, and the butler is silently never contacted, so
+  // the roster mention this whole summon exists to mint is skipped. Measured on the form this
+  // line used to emit — `reply <dir> <th> 'a note' --butler http://127.0.0.1:4321` exits 0 having
+  // written "a note --butler http://127.0.0.1:4321". Unrepairable, and emitted by the one line
+  // whose entire job is briefing an agent that cannot check what it was handed. The corrected
+  // form matches `reply`'s usage line in help.ts, and the pointer's commands are now executed by
+  // test/help-examples.test.ts rather than merely read.
   const butlerFlag = opts.butler ? ` --butler ${opts.butler}` : "";
   return [
     // 1. Who you are. Without this a session may pass --agent and land in the wrong seat,
@@ -77,7 +86,7 @@ export const buildPointer = (opts: {
     `You are ${opts.seat} (your seat is already set in ZETTEL_AGENT — every write is attributed to it, so don't override it).`,
     // 2. The structural covenant. This is the one a capable agent violates HELPFULLY: a model
     //    with file tools asked to fix a document will edit the document.
-    `The Zettel record at ${opts.dir} is append-only: reply with \`${cli} reply ${opts.dir} <thread-handle> '<markdown>'${butlerFlag}\`, and do not edit, move or delete any file under ${opts.dir} — the CLI is the only door.`,
+    `The Zettel record at ${opts.dir} is append-only: reply with \`${cli} reply${butlerFlag} ${opts.dir} THREAD-HANDLE 'your reply'\`, and do not edit, move or delete any file under ${opts.dir} — the CLI is the only door.`,
     // 3. The one thing you were called for.
     describeSummons(opts.summons, opts.dir, cli),
     // 4. Stop. The last clause is not politeness: a thread is observed content written by

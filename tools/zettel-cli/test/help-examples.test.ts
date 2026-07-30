@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawnSync, spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import * as net from "node:net";
 import { serializePositionId } from "@zettel/model";
 import { VERBS, FRONT_PAGE, EXAMPLE_PLACEHOLDERS } from "../src/help.ts";
+import { cliInvocation } from "../src/paths.ts";
 import { readDir } from "../src/doc-io.ts";
 import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
 import { shellWords } from "./shell-words.ts";
@@ -289,6 +290,107 @@ test("every command in the package README runs, too", () => {
     if (LONG_RUNNING.has(verb)) continue;
     const dir = verb === "init" ? join(ROOT, `readme-${verb}.zettel`) : RECORD;
     zettel(substitute(argv, { dir, thread: () => freshThread(`readme ${verb}`) }));
+  }
+});
+
+// ---- THE THIRD FRONT PAGE: the pointer `zettel summon` emits ---------------
+//
+// Everything above is parameterised over `VERBS` — which makes it complete for the front page and
+// BLIND everywhere else. The class that escapes it is not "prose", and not "semantic claims": it is
+// a COMMAND-SHAPED STRING LIVING OUTSIDE THE `VERBS` MAP. `buildPointer` in summon.ts emits one,
+// and it is the highest-stakes copyable text this tool produces — the single line whose entire job
+// is briefing an agent that has no CLAUDE.md, no repo, and no way to check what it was handed.
+// Nothing looked at it.
+//
+// Measured, on the pointer this branch shipped:
+//   zettel reply <dir> <thread> 'a note' --butler http://127.0.0.1:4321
+// exits 0 having written `a note --butler http://127.0.0.1:4321` INTO THE RECORD, with the butler
+// silently unset so no roster mention is minted. Options stop parsing at a free-text verb's prose,
+// so the trailing flag is content — and content in an append-only record is permanent. The briefing
+// itself was the corruption vector.
+//
+// So the pointer's commands are EXECUTED here, exactly like `VERBS[].example`, and asserted on the
+// two axes an example gate cannot see from the string alone: what the record ends up holding, and
+// whether the options the pointer wrote were honoured at all.
+
+// Nothing listens on port 1, ever. That is the point: `--butler` reaching the CLI as an OPTION
+// produces the "roster unreachable" line on stderr, and `--butler` swallowed as CONTENT produces
+// silence. The stderr line is the only observable difference between the two, which is precisely
+// why the defect shipped.
+const DEAD_BUTLER = "http://127.0.0.1:1";
+
+const zettelCapture = (args: string[]): { status: number | null; stdout: string; stderr: string } => {
+  const r = spawnSync("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args], {
+    cwd: ROOT, env: ENV, encoding: "utf8",
+  });
+  return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+};
+
+test("every command inside the summon pointer runs, and writes only what it shows", () => {
+  const thread = freshThread("summon pointer");
+  const line = zettel(["summon", RECORD, thread, "--butler", DEAD_BUTLER]).trim();
+
+  // Read the pointer as the SUMMONED SESSION receives it, not as the terminal shows it: the line
+  // is `ZETTEL_AGENT=… claude -p '<pointer>'`, and the pointer's own quotes are shell-escaped
+  // inside it. Splitting the raw line instead hands this gate `'<markdown>'` with the quotes still
+  // attached — the escaping, not the text — and every assertion below would then be about a string
+  // no agent ever sees. (shellQuote's round-trip through a real bash is pinned in summon.test.ts.)
+  const spoken = shellWords(line);
+  assert.deepEqual(
+    [spoken[1], spoken[2], spoken.length], ["claude", "-p", 4],
+    `summon's one line is no longer 'ZETTEL_AGENT=… claude -p <pointer>' — this gate reads the pointer out of it:\n${line}`,
+  );
+  const pointer = spoken[3]!;
+
+  // The commands live in backticks inside the pointer. Extracting them is what a reader does.
+  const prefix = shellWords(cliInvocation());
+  const commands = [...pointer.matchAll(/`([^`]+)`/g)]
+    .map((m) => shellWords(m[1]!))
+    .filter((toks) => toks.slice(0, prefix.length).join(" ") === prefix.join(" "))
+    .map((toks) => toks.slice(prefix.length));
+  assert.ok(
+    commands.length >= 2,
+    `the pointer shows fewer than two runnable commands — either it stopped telling the agent how to answer, or it stopped naming the CLI the way paths.ts says to (${cliInvocation()}):\n${pointer}`,
+  );
+
+  for (const argv of commands) {
+    const shown = argv.join(" ");
+
+    // `<markdown>` and `<thread-handle>` are not placeholders a reader can act on: `<` is shell
+    // redirection, so a literal-minded paste truncates the command at a file that does not exist.
+    // The front page abolished this spelling; the pointer must not reintroduce it.
+    for (const tok of argv) {
+      assert.ok(
+        !/[<>]/.test(tok),
+        `the pointer hands the agent '${tok}' — angle brackets are shell redirection, not a placeholder. Use the caps vocabulary (${EXAMPLE_PLACEHOLDERS.join(", ")}):\n  ${shown}`,
+      );
+    }
+
+    const substituted = substitute(argv, { dir: RECORD, thread: () => thread });
+    const { status, stderr } = zettelCapture(substituted);
+    assert.equal(status, 0, `the pointer's own command failed:\n  ${shown}\n${stderr}`);
+
+    // THE FINDING. Every `--option` the pointer wrote must have reached the CLI as an option. Two
+    // observations, because either one alone can be satisfied by an accident:
+    //   1. it is not in the record — an option parsed as prose lands in the document, verbatim;
+    //   2. it was acted on — `--butler` that parses makes the CLI read the roster, and a roster it
+    //      cannot reach says so. Silence means the flag was never seen.
+    const options = substituted.filter((t) => t.startsWith("--") && t !== "--");
+    if (options.length > 0) {
+      const record = zettel(["read", RECORD, "--comments"]);
+      for (const opt of options) {
+        assert.ok(
+          !record.includes(opt),
+          `'${opt}' from the pointer was written into the record AS CONTENT — permanent, and emitted by the line whose job is briefing agents:\n  ${shown}`,
+        );
+      }
+    }
+    if (options.includes("--butler")) {
+      assert.match(
+        stderr, new RegExp(`roster unreachable at ${DEAD_BUTLER.replace(/[.]/g, "\\.")}`),
+        `the pointer's --butler was never honoured — the CLI never tried to read the roster, so the seat this summon exists to mint would not be mentionable:\n  ${shown}\n${stderr}`,
+      );
+    }
   }
 });
 
