@@ -1,26 +1,41 @@
-# zettel-cli
+# zettel
 
-The advisor's headless CLI — model + projection only, no DOM, no editor. Consumer-zero for the collaboration core: it reads a doc **directory** from disk, projects it, and appends txn files as agent **`advisor/cli`**. Writing into the same directory the butler serves is how the advisor's turns reach Julian's browser live.
+A document, and your collaborators, in your codebase.
 
-```sh
-node --import tsx src/index.ts <verb> <dir> …     # or: npm run zettel -- <verb> <dir> …
-
-zettel read <dir> [--authors] [--comments]   # integrate all, print the reading
-zettel comment <dir> <block-handle> <text>   # comment a block + first reply
-zettel reply   <dir> <thread-handle> <text>  # append a reply to a thread
-zettel resolve <dir> <thread-handle>         # resolve a thread (LWW)
-zettel stat    <dir>                          # growth instrumentation (JSON)
+```bash
+npx zettel init thesis.zettel
+npx zettel edit thesis.zettel
+npx zettel summon thesis.zettel THREAD-HANDLE
 ```
 
-- **`read`** projects the integrated doc to text. `--authors` prefixes each block with its insertion author; `--comments` lists every thread with its anchor text and attributed replies.
-- **`comment` / `reply` / `resolve`** append new txn files (`advisor/cli.<range>.json`) to `<dir>/txns/` — append-only, never overwriting. Block/thread handles are ADR-014 tokens (`serializePositionId`).
-- **`stat`** prints one JSON object per run — a longitudinal, parseable dataset:
-  `{ docBytes, runs, atoms, runsPer1000Atoms, markOps, txnFiles, loadMs }`. `runsPer1000Atoms` is the fragmentation metric (runs per 1000 full-space atoms).
+`init` creates a record and asks your name once. `edit` opens the editor in
+your browser. `summon` prints one paste-ready line that hands a thread to an
+agent — `THREAD-HANDLE` is a placeholder; `zettel read <dir> --comments` prints
+the real ones.
 
-Runs under `tsx` (the model's internal `.js` specifiers need a loader). Depends on `@zettel/model` + `@zettel/projection` + `@zettel/island-comment` and the shared collaboration core in `../collab-proto/src` (client-core, comments, doc-dir).
+The record is append-only: every write is one new file under `txns/`. Nothing
+is ever edited or deleted — corrections are new writes. That is what lets a
+human and several agents edit the same document at once, over a shared
+directory, with no server and no merge conflicts.
 
-## Test
+Run `zettel --help` for the full protocol. Every example it prints is executed
+by a test, so it can be pasted as written.
+
+## Developing in this repo
 
 ```sh
-npm test        # spawns the CLI against tmp dirs: read, stat, comment→reply, resolve
+node --import tsx src/index.ts <verb> <dir> …     # or: npm run zettel -- …
+npm test                                          # node:test, spawns the real CLI
 ```
+
+Runs under `tsx` from source (the model's internal `.js` specifiers need a
+loader); `npm run build` produces the standalone bundle the package ships.
+Depends on `@zettel/model` + `@zettel/projection` + `@zettel/island-comment`
+and the shared collaboration core in `../collab-proto/src` (client-core,
+comments, doc-dir).
+
+Writes have no default seat: `--agent <name>`, then `ZETTEL_AGENT`, then your
+git worktree name, then the seat stored for the record in
+`~/.config/zettel/seats.json`. With none of those, a write refuses rather than
+landing in a shared identity — attribution in an append-only record cannot be
+corrected, only annotated.

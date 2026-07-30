@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, mkdirSync, readdirSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -266,6 +266,31 @@ for (const [verb, v] of Object.entries(VERBS)) {
     assert.equal(typeof out, "string");
   });
 }
+
+// ---- the OTHER front page: the package README ------------------------------
+//
+// npm renders README.md on the package page whether or not it ships in the tarball, so its three
+// commands are read by exactly the audience `--help` is written for — someone who has never seen
+// this repo. Same rule, same fixture. `edit` is not re-run here: the README's line is the same
+// command the edit gate above already brings up and interrupts, and starting a second pair of
+// servers to prove the same fact costs 20 seconds for nothing.
+test("every command in the package README runs, too", () => {
+  const readme = readFileSync(join(CLI_DIR, "README.md"), "utf8");
+  const blocks = [...readme.matchAll(/```(?:bash|sh)\n([\s\S]*?)```/g)].map((m) => m[1]!);
+  const commands = blocks.flatMap((b) => b.split("\n"))
+    .map((l) => l.replace(/#.*$/, "").trim())
+    .filter((l) => l.startsWith("npx zettel ") || l.startsWith("zettel "));
+  assert.ok(commands.length >= 3, `the README should show the walk; found ${commands.length} commands`);
+
+  for (const command of commands) {
+    const argv = shellWords(command.replace(/^npx /, "")).slice(1);
+    const verb = argv[0]!;
+    assert.ok(VERBS[verb], `README runs '${verb}', which is not a verb`);
+    if (LONG_RUNNING.has(verb)) continue;
+    const dir = verb === "init" ? join(ROOT, `readme-${verb}.zettel`) : RECORD;
+    zettel(substitute(argv, { dir, thread: () => freshThread(`readme ${verb}`) }));
+  }
+});
 
 // ---- the documented refusals ----------------------------------------------
 //
