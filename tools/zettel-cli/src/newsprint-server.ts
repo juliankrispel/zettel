@@ -65,6 +65,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   // address we advertise would be served by someone else's software — the exact defect that
   // opened a stranger's page in the owner's browser. Binding the host we name makes the claim
   // enforceable: if it is not ours, we do not start.
+  //
+  // NARROW ON PURPOSE, 2026-07-30: a deliberate behaviour change, accepted by the owner. The
+  // surface is no longer reachable from another machine on the LAN. If that is ever wanted it
+  // wants an explicit `--host`; reverting to `listen(port)` would restore it by accident, along
+  // with the defect above.
   server.listen(port, "127.0.0.1", () => {
     // The BOUND port, from server.address() -- not the requested one. With an ephemeral
     // request (port 0) the requested number is 0, and printing it is simply a lie.

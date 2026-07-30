@@ -27,7 +27,9 @@ const server = createServer(async (req, res) => {
 // Same two properties the bundled server has (tools/zettel-cli/src/newsprint-server.ts): a bind
 // failure is a sentence rather than a stack, and the host is bound EXPLICITLY to the one the URL
 // below names — a wildcard bind can succeed while another process owns 127.0.0.1:<port>, which
-// makes the printed address a claim about somebody else's software.
+// makes the printed address a claim about somebody else's software. NARROW ON PURPOSE
+// (2026-07-30, accepted): no longer reachable from another machine; that wants an explicit
+// `--host` if it is ever wanted, not a silent revert to `listen(PORT)`.
 server.on("error", (err) => {
   console.error(
     err.code === "EADDRINUSE"

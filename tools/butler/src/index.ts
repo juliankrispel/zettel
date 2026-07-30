@@ -49,6 +49,12 @@ server.on("error", (err: NodeJS.ErrnoException) => {
 // name makes the OS enforce the claim: EADDRINUSE if it is not ours.
 // (It also stops an append-only write endpoint from listening on every interface, which the
 // wildcard bind quietly did.)
+//
+// NARROW ON PURPOSE, 2026-07-30: this is a deliberate behaviour change, accepted by the owner.
+// butler is no longer reachable from another machine on the LAN — editing a record from a phone
+// or a second laptop stops working. If that is ever wanted it wants an explicit `--host`, which
+// makes the exposure a decision someone took; reverting to `listen(port)` would restore it by
+// accident, along with the defect above.
 server.listen(port, "127.0.0.1", () => {
   // The BOUND port, not the requested one: `--port 0` asks the OS to choose, and echoing the
   // request back prints "http://127.0.0.1:0", which is useless to a human and unparseable by
