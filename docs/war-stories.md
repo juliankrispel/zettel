@@ -448,3 +448,42 @@ not a clean result. Re-run to a file (`> out.txt 2>&1`) and read the file.
 
 Companion to *"a test that models a reader is a reader"*: both are cases where a true-sounding
 sentence was accepted in place of the one check that could falsify it.
+
+## A test no script reaches is documentation wearing a test's clothes (2026-07-30, M1.5)
+
+Three separate test files, in three packages, existed and passed and were reached by no command
+anyone runs.
+
+- `tools/collab-proto/test/seat-grammar.test.ts` — 8 tests, including the *only* proof that a
+  newly-minted seat grammar still admits every seat the live record has ever written.
+- `tools/newsprint/e2e/surface.e2e.ts` — the two gates that drive a real browser against a live
+  record, and the only ones that could have caught the defect they were written for.
+- `tools/homepage/web/*.test.ts` — **15 files, 114 tests**, dark for an unknown stretch:
+  attribution, gloss slips, mention menu, presence, rail, selection, mark decorations.
+
+None was a bad test. Each was written carefully, passed when named directly, and was reported in a
+slice summary as part of a passing count. **The content was right and the wiring was absent**, and
+a suite reads exactly the same either way — which is the whole problem. A count that includes a
+file nobody runs is not a smaller number than it claims; it is a different claim.
+
+The first two were caught by a reviewer noticing the *shape* — "does anything actually invoke
+this?" The third was caught by the gate built afterwards, on its first run.
+
+The root cause of the collab-proto one is worth keeping, because nobody did anything wrong:
+`git log -L` shows the script was once a glob, was split into two explicit lists when one test
+needed a different loader, and when the second list was later deleted the first outlived its only
+reason to exist. **Every step was correct; the end state was a trap.** Globs do not have this
+failure mode — restore the glob rather than remember the list.
+
+The gate: `scripts/test-files-are-reachable.test.ts`. It **expands** the declared patterns
+(vitest includes, Playwright projects, package.json script tokens) with `globSync` and compares
+against the files on disk — rather than matching filenames against patterns, so it contains no
+glob matcher of its own to get wrong. It asserts a floor on the candidate count so it cannot pass
+vacuously, and it **ships with zero allowlist entries**. It runs inside `pnpm test`, deliberately:
+a gate against orphaned tests that is itself orphaned would be a joke with a long fuse.
+
+Proved by re-creating both historical failures: collapse the collab-proto script back to a file
+list → 14 orphans named; delete the newsprint Playwright project → `surface.e2e.ts` named.
+
+Companion to *"a test that models a reader is a reader"* and *"'pre-existing' is a provenance
+claim"*: three cases where a true-sounding count stood in for the one check that could falsify it.
