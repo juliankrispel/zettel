@@ -466,11 +466,18 @@ const main = async (): Promise<void> => {
     //     and the front page's Arguments paragraph is gated against that list). Making its last
     //     argument free text would change the parser's shape — options would stop being legal
     //     after the name — to fix an arity check.
-    //   * The joined name would carry a space, and a seat travels in txn FILENAMES. The butler
-    //     serves only names matching /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*\.\d+(-\d+)?\.json$/, so
-    //     `Julian Krispel` writes `Julian Krispel.0-17.json` locally and the record server then
-    //     refuses to serve it — measured. Accepting a name the transport cannot carry is the same
-    //     class of defect as truncating one, with a longer fuse.
+    //   * The joined name would carry a space, and a seat travels in txn FILENAMES. A space is
+    //     outside the seat grammar (collab-proto/src/seat-grammar.ts — one or two lowercase
+    //     segments, joined by at most one `/`), which `writeTxn` and the butler's POST path both
+    //     enforce from that one definition. So `Julian Krispel` is now refused at the door with a
+    //     suggestion rather than written locally and then rejected by the record server with a
+    //     400 — which is what used to happen, measured. Accepting a name the transport cannot
+    //     carry is the same class of defect as truncating one, with a longer fuse.
+    //
+    //     (This bullet used to quote the butler's own `TXN_NAME` regex. That regex no longer
+    //     exists — the butler imports the grammar instead of restating it — and prose that
+    //     outlives the code it describes has now bitten this branch four separate times. If you
+    //     are about to paste a pattern into a comment: name the module that owns it instead.)
     // help.ts documents `zettel seat <dir> [name]` — one name slot — so this is the behaviour the
     // help text already claims.
     if (rest.length > 1) {
