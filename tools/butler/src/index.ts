@@ -24,7 +24,12 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) {
   process.exit(1);
 }
 
-createButler(docDir).listen(port, () => {
-  console.log(`butler serving ${docDir} on http://127.0.0.1:${port}`);
+const server = createButler(docDir);
+server.listen(port, () => {
+  // The BOUND port, not the requested one: `--port 0` asks the OS to choose, and echoing the
+  // request back prints "http://127.0.0.1:0", which is useless to a human and unparseable by
+  // the tarball gate that reads this line to find the server.
+  const bound = (server.address() as import("node:net").AddressInfo).port;
+  console.log(`butler serving ${docDir} on http://127.0.0.1:${bound}`);
   console.log("  GET /doc · GET /txns?since=<name> · POST /txn?name=<agent>.<range>.json · GET /events");
 });

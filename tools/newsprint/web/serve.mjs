@@ -10,7 +10,7 @@ await buildWeb();
 const PORT = Number(process.env.PORT ?? 5174);
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".map": "application/json" };
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   let p = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);
   if (p === "/") p = "/index.html";
   // newsprint has no chrome.html (that was a homepage-only design template) -- every
@@ -23,4 +23,5 @@ createServer(async (req, res) => {
   } catch {
     res.writeHead(404); res.end("not found");
   }
-}).listen(PORT, () => console.log(`newsprint surface on http://127.0.0.1:${PORT}  (default butler http://127.0.0.1:4321)`));
+});
+server.listen(PORT, () => console.log(`newsprint surface on http://127.0.0.1:${server.address().port}  (default butler http://127.0.0.1:4321)`));
