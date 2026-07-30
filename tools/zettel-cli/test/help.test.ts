@@ -1,8 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { renderHelp, VERBS } from "../src/help.ts";
+import { readFileSync, readdirSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { renderHelp, VERBS, FRONT_PAGE, EXAMPLE_PLACEHOLDERS } from "../src/help.ts";
 import { parseArgv, CLI_OPTIONS, TEXT_AFTER } from "../src/args.ts";
+import { shellWords as words } from "./shell-words.ts";
 
 test("the front page names every verb", () => {
   const front = renderHelp();
@@ -56,25 +59,6 @@ test("help keys are exactly the verbs index.ts dispatches on", () => {
 // parsed there. Both were shipped text that told a reader to do something the tool would not do.
 // A front page whose job is to be true needs a gate, not good intentions.
 
-// A minimal shell-ish splitter, enough for the quoting the examples actually use.
-const words = (line: string): string[] => {
-  const out: string[] = [];
-  let cur = "";
-  let quote: string | null = null;
-  let started = false;
-  for (const ch of line) {
-    if (quote) {
-      if (ch === quote) { quote = null; continue; }
-      cur += ch; continue;
-    }
-    if (ch === '"' || ch === "'") { quote = ch; started = true; continue; }
-    if (/\s/.test(ch)) { if (started || cur) { out.push(cur); cur = ""; started = false; } continue; }
-    cur += ch;
-  }
-  if (started || cur) out.push(cur);
-  return out;
-};
-
 test("every documented example parses to the verb it documents, with no option error", () => {
   for (const [verb, v] of Object.entries(VERBS)) {
     const argv = words(v.example);
@@ -107,4 +91,158 @@ test("no free-text verb's usage line shows an option after its free text", () =>
       );
     }
   }
+});
+
+// ---- the usage line, EXECUTED through the parser ----------------------------
+//
+// The gate above is syntactic: it checks WHERE an option group sits relative to the free text.
+// This one runs the usage line as a command. Every option is placed exactly where the line shows
+// it, and the assertion is that the parser puts it in `options`/`flags` — not in `positionals`,
+// which is what "documented at a position where it no longer parses" actually looks like from the
+// caller's side. Drift 2 and 3 of this file's history were both this shape, and both were caught
+// by a human reading rather than by a gate. Parameterised over VERBS: a new verb's usage line is
+// covered the day it is written.
+const USAGE_TOKENS = /\[--[^\]]*\]|\[[^\]]*\]|<[^>]*>|\S+/g;
+
+const usageArgv = (usage: string): { argv: string[]; expect: Map<string, string | true>; positionals: number } => {
+  const argv: string[] = [];
+  const expect = new Map<string, string | true>();
+  let positionals = 0;
+  for (const [tok] of usage.matchAll(USAGE_TOKENS)) {
+    if (tok.startsWith("[--")) {
+      const inner = tok.slice(1, -1).split(/\s+/);
+      const name = inner[0]!.replace(/^--/, "");
+      argv.push(`--${name}`);
+      if (CLI_OPTIONS.value.includes(name)) {
+        // `--port N` and `--butler <url>` both take a value; the shape of the slot in the usage
+        // line does not matter, only that the parser consumes ONE token after the flag.
+        const v = name.endsWith("port") ? "0" : `V-${name}`;
+        argv.push(v);
+        expect.set(name, v);
+      } else {
+        assert.ok(CLI_OPTIONS.boolean.includes(name), `usage names --${name}, which the parser does not accept: ${usage}`);
+        expect.set(name, true);
+      }
+      continue;
+    }
+    // `<dir>`, `<thread-handle>`, `[reply]`, `[name]` — an argument slot, required or optional.
+    if (tok.startsWith("<") || tok.startsWith("[")) { argv.push(`P${positionals}`); positionals++; continue; }
+    argv.push(tok); // the literal `zettel` and the verb
+  }
+  return { argv, expect, positionals };
+};
+
+test("every usage line parses as written: options land as options, wherever the line shows them", () => {
+  for (const [verb, v] of Object.entries(VERBS)) {
+    const { argv, expect, positionals } = usageArgv(v.usage);
+    assert.equal(argv[0], "zettel", `${verb}: a usage line must start with the binary: ${v.usage}`);
+    const parsed = parseArgv(argv.slice(1), CLI_OPTIONS, TEXT_AFTER);
+    assert.equal(parsed.error, null, `${verb}: usage line does not parse — ${parsed.error}\n  ${v.usage}`);
+    for (const [name, want] of expect) {
+      if (want === true) assert.ok(parsed.flags.has(name), `${verb}: --${name} is documented where the parser does not honour it:\n  ${v.usage}`);
+      else assert.equal(parsed.options[name], want, `${verb}: --${name} is documented where the parser does not honour it:\n  ${v.usage}`);
+    }
+    // 1 for the verb itself. A leaked option shows up here as an extra positional, which is
+    // exactly the damage: `--butler` written into the record as content.
+    assert.equal(
+      parsed.positionals.length, positionals + 1,
+      `${verb}: an option leaked into the argument list — got ${JSON.stringify(parsed.positionals)}\n  ${v.usage}`,
+    );
+    assert.equal(parsed.positionals[0], verb);
+  }
+});
+
+// ---- prose truth, mechanically ---------------------------------------------
+//
+// The gates above cover usage lines and examples. Every drift this file records was in PROSE, so
+// these close the classes of prose claim that CAN be checked against the shipped code: a flag the
+// parser does not accept, an environment variable nothing reads, a placeholder the gate cannot
+// substitute, a quick-start line that disagrees with its own verb's usage. What remains open is
+// stated in the report: claims about SEMANTICS ("Ctrl+C stops both") are not derivable from a
+// grep, and only an executed example pins those.
+
+const HELP_TEXT = [FRONT_PAGE, ...Object.values(VERBS).flatMap((v) => [v.usage, v.example, v.prose])].join("\n");
+
+const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
+const srcFiles = (d: string): string[] =>
+  readdirSync(d, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? srcFiles(join(d, e.name)) : e.name.endsWith(".ts") ? [join(d, e.name)] : []);
+const SRC = srcFiles(SRC_DIR).map((f) => readFileSync(f, "utf8")).join("\n");
+
+test("every flag named anywhere in help is one the parser accepts", () => {
+  const named = new Set([...HELP_TEXT.matchAll(/--[a-z][a-z0-9-]*/g)].map((m) => m[0]!.slice(2)));
+  const known = new Set([...CLI_OPTIONS.value, ...CLI_OPTIONS.boolean]);
+  for (const n of named) {
+    assert.ok(known.has(n), `help documents --${n}, which the parser does not accept (CLI_OPTIONS in args.ts)`);
+  }
+});
+
+test("every environment variable named in help is one the source actually reads", () => {
+  const named = new Set([...HELP_TEXT.matchAll(/\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b/g)].map((m) => m[0]!));
+  for (const v of named) {
+    assert.ok(
+      SRC.includes(`process.env["${v}"]`) || SRC.includes(`process.env.${v}`),
+      `help names ${v}, which nothing under src/ reads — the same class as the '.seat' file help kept describing after the tool stopped writing it`,
+    );
+  }
+});
+
+test("every placeholder used in an example is in the vocabulary the gate substitutes", () => {
+  const vocab = new Set<string>(EXAMPLE_PLACEHOLDERS);
+  for (const [verb, v] of Object.entries(VERBS)) {
+    for (const [tok] of v.example.matchAll(/\b[A-Z][A-Z0-9-]{2,}\b/g)) {
+      assert.ok(
+        vocab.has(tok),
+        `${verb}: example uses placeholder ${tok}, which is not in EXAMPLE_PLACEHOLDERS — help-examples.test.ts has no real value to substitute for it, so the example would never be executed`,
+      );
+    }
+    // The record directory is the one other substituted token, and it is a fixed spelling for the
+    // same reason: the gate replaces it with a real record.
+    assert.ok(
+      v.example.includes("thesis.zettel"),
+      `${verb}: an example must name the record 'thesis.zettel' — that spelling is the gate's substitution point: ${v.example}`,
+    );
+  }
+  // The other direction: a placeholder nobody uses is dead vocabulary the gate silently carries.
+  for (const p of vocab) {
+    assert.ok(
+      Object.values(VERBS).some((v) => v.example.includes(p)),
+      `${p} is in EXAMPLE_PLACEHOLDERS but no example uses it`,
+    );
+  }
+});
+
+test("the front page explains every placeholder its examples use", () => {
+  for (const p of EXAMPLE_PLACEHOLDERS) {
+    assert.ok(FRONT_PAGE.includes(p), `the front page must say what ${p} is — a placeholder with no explanation is a dead end`);
+  }
+});
+
+// QUICK START is a second, shorter statement of four usage lines, and a second statement is a
+// second thing to forget. Measured: it showed `zettel summon <thread>` — no <dir> — while the
+// verb has required one since it shipped.
+test("every QUICK START line agrees with that verb's own usage line", () => {
+  const block = FRONT_PAGE.split(/\n\s*\n/).find((p) => p.startsWith("QUICK START"));
+  assert.ok(block, "the front page must have a QUICK START block");
+  const lines = block!.split("\n").slice(1);
+  assert.ok(lines.length > 0, "QUICK START must list something");
+  for (const line of lines) {
+    const [command] = line.trim().split(/\s{2,}/);
+    const verb = command!.split(/\s+/)[1]!;
+    const v = VERBS[verb];
+    assert.ok(v, `QUICK START names '${verb}', which is not a verb`);
+    // The required prefix: the usage line with its optional groups removed.
+    const required = v!.usage.replace(/\s*\[[^\]]*\]/g, "").trim();
+    assert.equal(command!.trim(), required, `QUICK START disagrees with 'zettel ${verb} --help':\n  quick start: ${command}\n  usage:       ${v!.usage}`);
+  }
+});
+
+// The Arguments paragraph states the option/text boundary, which is a fact about TEXT_AFTER. A
+// free-text verb added without updating it leaves the front page describing a rule with a hole.
+test("the front page's argument rule names exactly the free-text verbs", () => {
+  const para = FRONT_PAGE.split(/\n\s*\n/).find((p) => p.startsWith("Arguments:"));
+  assert.ok(para, "the front page must state the argument rule");
+  const named = new Set([...para!.matchAll(/'([a-z]+)'/g)].map((m) => m[1]!));
+  assert.deepEqual([...named].sort(), Object.keys(TEXT_AFTER).sort(),
+    "the Arguments paragraph must name exactly the verbs that take free text (TEXT_AFTER in args.ts)");
 });

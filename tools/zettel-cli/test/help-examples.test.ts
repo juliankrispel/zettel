@@ -1,0 +1,308 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { mkdtempSync, mkdirSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
+import * as net from "node:net";
+import { serializePositionId } from "@zettel/model";
+import { VERBS, FRONT_PAGE, EXAMPLE_PLACEHOLDERS } from "../src/help.ts";
+import { readDir } from "../src/doc-io.ts";
+import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
+import { shellWords } from "./shell-words.ts";
+
+// THE EXAMPLE GATE. `zettel --help` is the protocol's front page — the thing a cold agent
+// operates from with no CLAUDE.md — so a wrong copyable example on it is a first-order defect, the
+// same class as a wrong op in the record. The pin: EVERY command-shaped example in help output is
+// executed here, against a real record, and must exit 0 or produce the refusal help documents.
+//
+// It is not hypothetical. The front page drifted FOUR times in this slice, each caught by a human
+// reading rather than by a gate: a `.seat` file the tool had stopped writing; `--` advice that was
+// false after the parser changed; a `comment` rule STRICTER than the parser (a safe subset, which
+// is why three readings let it through — nobody obeying it gets burned, so nothing pushes back);
+// and an `init` claim that a seat is always remembered. And the examples themselves were worse
+// than the prose: `zettel comment thesis.zettel julian.12 …` had the handle's two components
+// INVERTED (a real handle is `<counter>.<base64url-agent>`), so the front page's one comment
+// example could not work in any record, ever.
+//
+// PARAMETERISED OVER `VERBS`, deliberately: a hand-written list of examples to check is the same
+// drift this gate exists to stop, one level up. A new verb is executed the day its help is written.
+
+const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
+const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
+const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
+
+// The fixture's seat. `julian` rather than a `cc/` name so `reply`'s example — which mentions
+// @julian — exercises the minting path it advertises rather than quietly landing as literal text.
+const SEAT = "julian";
+
+// XDG_CONFIG_HOME points INSIDE the fixture: `zettel seat` and `zettel init` both write to the
+// per-user seats file, and a test that writes into the developer's real ~/.config is a test that
+// changes the machine it runs on.
+const ROOT = mkdtempSync(join(tmpdir(), "zettel-help-examples-"));
+const ENV = {
+  ...process.env,
+  ZETTEL_AGENT: SEAT,
+  XDG_CONFIG_HOME: join(ROOT, "config"),
+  // Belt and braces with `edit`'s own --no-browser below: `edit.ts` acts on either, and a run
+  // that forgets both opens a real browser tab on whatever machine runs the suite. That has
+  // already happened once here, against a live Chrome, from an unattended run.
+  ZETTEL_NO_BROWSER: "1",
+};
+
+const zettel = (args: string[]): string =>
+  execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args], {
+    cwd: ROOT, env: ENV, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  });
+
+// ---- the fixture -----------------------------------------------------------
+//
+// A REAL record, built with the real verbs, because the examples have to be genuinely runnable
+// against it. Note the append: a freshly-init'd record's only block is deliberately EMPTY, and
+// `zettel comment` refuses to comment an empty block — so a fixture that stopped at `init` would
+// make the comment example fail for a reason that has nothing to do with the example.
+
+interface Block { readonly handle: string; readonly text: string }
+
+// Handles are DISCOVERED, never hardcoded: they are minted by the record's own writes, and the
+// counter depends on what was written before. Hardcoding one is the same mistake as putting one
+// in the help text.
+const blocksOf = (dir: string): Block[] => {
+  const { baseJson, txns } = readDir(dir);
+  const runs = [...loadDoc(baseJson, txns).store.runs()].filter((r) => !r.deleted);
+  const out: Block[] = [];
+  for (let i = 0; i < runs.length; i++) {
+    const r = runs[i]!;
+    if (r.kind !== "marker") continue;
+    let text = "";
+    for (let j = i + 1; j < runs.length; j++) {
+      const rr = runs[j]!;
+      if (rr.kind === "marker") break;
+      text += rr.kind === "text" ? rr.text : "￼";
+    }
+    out.push({ handle: serializePositionId(r.id), text });
+  }
+  return out;
+};
+
+const RECORD = join(ROOT, "thesis.zettel");
+let BLOCK = "";
+const built = (() => {
+  zettel(["init", RECORD]);
+  zettel(["append", RECORD, "The argument begins **here**."]);
+  // Stores the seat in the per-user config file `seat`'s prose names. The fixture runs this
+  // because the last gate in this file checks every path help names against the files the tool
+  // actually wrote — and a seat resolved from ZETTEL_AGENT, as this fixture's is, is deliberately
+  // NOT persisted, so nothing else here would ever create it. Harmless to the other examples: a
+  // stored seat is the last link in the chain, and ZETTEL_AGENT outranks it.
+  zettel(["seat", RECORD, SEAT]);
+  const block = blocksOf(RECORD).find((b) => b.text.length > 0);
+  assert.ok(block, "fixture: the appended block must be non-empty");
+  BLOCK = block!.handle;
+  return true;
+})();
+assert.ok(built);
+
+// One FRESH thread per example that needs one. `resolve` and `retract` mutate the thread they
+// name, so sharing a single thread would make the gate order-dependent — a green run and a red
+// run separated only by which example went first.
+const freshThread = (label: string): string => {
+  const out = zettel(["comment", RECORD, BLOCK, `seed for the ${label} example`]);
+  const m = out.match(/thread (\S+)/);
+  assert.ok(m, `fixture: comment must print the new thread handle, got: ${out}`);
+  return m![1]!;
+};
+
+// ---- the substitution seam -------------------------------------------------
+//
+// An example carries exactly two kinds of token the gate must replace: the record's name, whose
+// spelling is fixed by a gate in help.test.ts, and a handle placeholder from EXAMPLE_PLACEHOLDERS.
+// Everything else is executed byte-for-byte as a reader would paste it.
+const substitute = (argv: readonly string[], ctx: { dir: string; thread: () => string }): string[] => {
+  let thread: string | null = null;
+  return argv.map((tok) => {
+    if (tok === "thesis.zettel") return ctx.dir;
+    if (tok === "BLOCK-HANDLE") return BLOCK;
+    if (tok === "THREAD-HANDLE") return (thread ??= ctx.thread());
+    return tok;
+  });
+};
+
+// A placeholder with no substitution above would silently execute as the literal string and the
+// verb would refuse — a green-looking gate that never ran the example. Fail loudly instead.
+test("the gate substitutes every placeholder the vocabulary declares", () => {
+  const substituted = substitute([...EXAMPLE_PLACEHOLDERS], { dir: "d", thread: () => "T" });
+  for (let i = 0; i < EXAMPLE_PLACEHOLDERS.length; i++) {
+    assert.notEqual(
+      substituted[i], EXAMPLE_PLACEHOLDERS[i],
+      `${EXAMPLE_PLACEHOLDERS[i]} has no substitution in help-examples.test.ts — the example carrying it would run with the literal placeholder`,
+    );
+  }
+});
+
+// ---- long-running verbs ----------------------------------------------------
+
+const isListening = (port: number): Promise<boolean> =>
+  new Promise((res) => {
+    const sock = net.connect({ port, host: "127.0.0.1" });
+    sock.once("connect", () => { sock.destroy(); res(true); });
+    sock.once("error", () => res(false));
+  });
+
+const waitFor = async <T>(probe: () => T | null | Promise<T | null>, ms: number): Promise<T | null> => {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const got = await probe();
+    if (got !== null) return got;
+    if (Date.now() >= deadline) return null;
+    await delay(100);
+  }
+};
+
+// Both long-running verbs are spawned the same way: stdout+stderr piped into one buffer (butler
+// and newsprint are spawned with stdio:"inherit" by `zettel edit`, so their output arrives on
+// THIS process's pipes), and SIGINT at the end.
+const spawnVerb = (args: string[]): { child: ChildProcess; out: () => string; exited: Promise<void> } => {
+  const child = spawn("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args], {
+    cwd: ROOT, env: ENV, stdio: ["ignore", "pipe", "pipe"],
+  });
+  let buf = "";
+  child.stdout?.on("data", (d: Buffer) => { buf += d.toString(); });
+  child.stderr?.on("data", (d: Buffer) => { buf += d.toString(); });
+  const exited = new Promise<void>((res) => child.on("exit", () => res()));
+  return { child, out: () => buf, exited };
+};
+
+// `zettel edit` is the hardest example to gate and the one most worth gating: it spawns two
+// servers and opens a browser, which is exactly why it would otherwise be exempted and exactly
+// why it would then be free to rot. It is NOT exempted. The example runs with the three options
+// its own usage line documents — `--no-browser` (so no tab opens) and `--port 0 --butler-port 0`
+// (so the run cannot collide with a `zettel edit` already on 4321/5174, and needs no free-port
+// dance). Those are additions to the example string, and the only ones: the verb, the record and
+// everything else are the reader's line. What is asserted is the claim the prose makes — both
+// servers come up, and Ctrl+C stops both.
+test("example: zettel edit brings up butler + surface, and SIGINT stops both", async () => {
+  const argv = substitute(shellWords(VERBS["edit"]!.example).slice(1), { dir: RECORD, thread: () => "" });
+  const { child, out, exited } = spawnVerb([...argv, "--no-browser", "--port", "0", "--butler-port", "0"]);
+  let ports: number[] = [];
+  try {
+    // Both servers print their BOUND port (the ephemeral one the OS chose), which is the only
+    // way to learn it: the parent prints the requested `:0`.
+    const found = await waitFor(() => {
+      const p = [...out().matchAll(/on http:\/\/127\.0\.0\.1:(\d+)/g)].map((m) => Number(m[1]));
+      return p.length >= 2 ? p : null;
+    }, 60_000);
+    assert.ok(found, `edit did not report two bound servers within 60s. Output:\n${out()}`);
+    ports = found!;
+    for (const p of ports) assert.equal(await isListening(p), true, `nothing is listening on ${p}\n${out()}`);
+  } finally {
+    child.kill("SIGINT");
+    await Promise.race([exited, delay(10_000)]);
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  }
+  const freed = await waitFor(async () => {
+    for (const p of ports) if (await isListening(p)) return null;
+    return true;
+  }, 10_000);
+  assert.ok(freed, `SIGINT left a server listening on ${ports.join(", ")} — 'Ctrl+C stops both' is false`);
+});
+
+// `zettel watch` never exits on its own — it holds the process open on the feed, by design (the
+// doorbell). "Exit 0" is therefore the wrong question, and skipping it is the wrong answer: the
+// question it CAN be asked is the one its example implies — does this command start watching this
+// record. So the gate runs the example verbatim (including its `--butler http://127.0.0.1:4321`,
+// which contacts nothing: the roster is fetched only when a mention arrives, and this gate
+// delivers none), waits for the line watch prints when the feed is live, and interrupts it.
+test("example: zettel watch starts watching the record, then stops on SIGINT", async () => {
+  const argv = substitute(shellWords(VERBS["watch"]!.example).slice(1), { dir: RECORD, thread: () => "" });
+  const { child, out, exited } = spawnVerb(argv);
+  try {
+    const up = await waitFor(() => (/watching .*txns/.test(out()) ? true : null), 60_000);
+    assert.ok(up, `watch never reported that it was watching. Output:\n${out()}`);
+    assert.equal(child.exitCode, null, `watch exited on its own: ${out()}`);
+  } finally {
+    child.kill("SIGINT");
+    await Promise.race([exited, delay(10_000)]);
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  }
+  assert.notEqual(child.signalCode ?? child.exitCode, null, "watch did not stop on SIGINT");
+});
+
+// ---- every other example, executed --------------------------------------------
+
+// The two above own their verbs; everything else is run to completion and must exit 0.
+const LONG_RUNNING = new Set(["edit", "watch"]);
+
+for (const [verb, v] of Object.entries(VERBS)) {
+  if (LONG_RUNNING.has(verb)) continue;
+  test(`example: ${v.example}`, () => {
+    // `init` is the one verb whose <dir> must NOT exist: it births a record. Every other example
+    // runs against the seeded fixture. This is the only per-verb exception in the gate, and a
+    // newly added verb inherits the fixture rather than needing an entry here.
+    const dir = verb === "init" ? join(ROOT, `born-${verb}.zettel`) : RECORD;
+    const argv = substitute(shellWords(v.example).slice(1), { dir, thread: () => freshThread(verb) });
+    const out = zettel(argv); // execFileSync throws on a non-zero exit
+    assert.equal(typeof out, "string");
+  });
+}
+
+// ---- the documented refusals ----------------------------------------------
+//
+// "Exit 0 OR the documented refusal" — this is the other half. `comment`'s prose now says it
+// refuses on an empty block, which is the first thing a reader hits: a fresh record's one block is
+// empty, so `init` + `comment` is the natural (and wrong) first pair of commands.
+test("documented refusal: commenting a fresh record's empty block fails and says so", () => {
+  const dir = join(ROOT, "refusal.zettel");
+  zettel(["init", dir]);
+  const empty = blocksOf(dir).find((b) => b.text.length === 0);
+  assert.ok(empty, "a fresh record's only block should be empty");
+  assert.throws(
+    () => zettel(["comment", dir, empty!.handle, "anything"]),
+    /cannot comment an empty block/,
+    "comment's prose documents this refusal",
+  );
+});
+
+// ---- prose claims this fixture can settle ----------------------------------
+
+// The front page tells a reader where handles come from. That is a factual claim about output,
+// and output is exactly what a fixture can check. If a verb starts printing block handles, this
+// goes red and the sentence gets rewritten — which is the point.
+test("the front page's handle sourcing is true of the shipped output", () => {
+  const comments = zettel(["read", RECORD, "--comments"]);
+  const threads = [...comments.matchAll(/\b\d+\.[A-Za-z0-9_-]+\b/g)].map((m) => m[0]);
+  assert.ok(threads.length > 0, "'read --comments prints thread and reply handles' — none appeared");
+  assert.ok(FRONT_PAGE.includes("--comments"), "the front page must point at the verb that prints handles");
+  for (const out of [comments, zettel(["read", RECORD, "--authors"]), zettel(["read", RECORD])]) {
+    assert.ok(
+      !out.includes(BLOCK),
+      `a read verb now prints block handles — the front page says none does. Rewrite that line:\n${out}`,
+    );
+  }
+});
+
+// A path named in help must be a path the tool WRITES. Drift 1 was exactly this: help kept
+// describing `<dir>/.seat` after the seat moved to per-user config. The live set is not a
+// hand-written list here — it is every file the fixture's own real runs created, so the check
+// tracks the tool rather than someone's memory of it.
+test("every file path named in help is one the tool actually writes", () => {
+  const walk = (d: string): string[] =>
+    readdirSync(d, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory() ? [`${join(d, e.name)}/`, ...walk(join(d, e.name))] : [join(d, e.name)]);
+  const written = walk(ROOT).join("\n");
+
+  const help = [FRONT_PAGE, ...Object.values(VERBS).flatMap((x) => [x.usage, x.example, x.prose])].join("\n");
+  const named = new Set([...help.matchAll(/[\w.~/-]*\.(?:json|seat)\b|\btxns\//g)].map((m) => m[0]!));
+  assert.ok(named.size > 0, "help names no paths at all — this gate is watching nothing");
+  for (const path of named) {
+    // Compared by the last two segments, so `~/.config/zettel/seats.json` matches the fixture's
+    // XDG_CONFIG_HOME copy of it without the gate having to model tilde expansion.
+    const tail = path.split("/").filter(Boolean).slice(-2).join("/");
+    assert.ok(
+      written.includes(tail),
+      `help names '${path}', and nothing the fixture ran created a matching file. Either the tool stopped writing it (drift 1's exact shape) or the fixture never exercises it.`,
+    );
+  }
+});

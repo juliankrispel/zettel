@@ -6,12 +6,36 @@
 //
 // ONE source, two triggers: `--help` prints these to stdout, and a usage error prints the same
 // text to stderr. A second copy in index.ts is a second thing to forget to update.
+//
+// EVERY COMMAND-SHAPED EXAMPLE BELOW IS EXECUTED BY A TEST (test/help-examples.test.ts), against
+// a real record, and must exit 0 or produce the refusal this file documents. A wrong copyable
+// example on the front page is a first-order defect -- the same class as a wrong op in the record
+// -- because the front page is what a cold agent operates from. The usage lines and the prose are
+// gated too, as far as a machine can check them (test/help.test.ts).
 
 export interface VerbHelp {
   readonly usage: string;
   readonly example: string;
   readonly prose: string;
 }
+
+// THE PLACEHOLDER VOCABULARY, and the substitution seam the example gate runs on.
+//
+// Two arguments cannot be executed as written, and no amount of care makes them so: a block handle
+// and a thread handle name a position inside ONE record (`<counter>.<base64url-agent>`), minted by
+// that record's own writes. A "realistic" literal like `24.Y2MvdGFyYmFsbC10ZXN0` is the worst of
+// both worlds -- it looks copyable, it parses, and then it fails with "block handle not found" in
+// the reader's record. That is precisely the defect class this file is trying to abolish: an
+// example that pretends to be executable. (The one that shipped was worse still --
+// `zettel comment thesis.zettel julian.12` had the handle's two components INVERTED.)
+//
+// So they are named, in caps, unmistakably not literal. NOT `<block-handle>`: angle brackets are
+// shell redirection, and a front page whose examples are meant to be pasted into a terminal must
+// not hand a reader a `<`. The gate recognises exactly these tokens and substitutes handles
+// discovered from its fixture at runtime, so what runs is the reader's line with one word
+// replaced. A new placeholder that is not listed here fails the gate rather than quietly becoming
+// un-executed text, and the front page must say what each one is.
+export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE"] as const;
 
 export const VERBS: Record<string, VerbHelp> = {
   init: {
@@ -52,15 +76,17 @@ export const VERBS: Record<string, VerbHelp> = {
   },
   comment: {
     usage: "zettel comment [--butler <url>] <dir> <block-handle> <text>",
-    example: `zettel comment thesis.zettel julian.12 "Is this the strongest form?"`,
+    example: `zettel comment thesis.zettel BLOCK-HANDLE "Is this the strongest form?"`,
     prose:
-      "Opens a thread anchored to a block. The text becomes the first reply.\n" +
+      "Opens a thread anchored to a block. The text becomes the first reply, and the\n" +
+      "new thread's handle is printed. Refuses on an empty block — a fresh record's\n" +
+      "one block is empty, so append something first.\n" +
       "Options come before the text — anywhere up to the block handle. Everything\n" +
       "after it is your text, verbatim.",
   },
   reply: {
     usage: "zettel reply [--butler <url>] <dir> <thread-handle> <markdown>",
-    example: `zettel reply thesis.zettel abc123.def "Agreed — @julian, does that land?"`,
+    example: `zettel reply thesis.zettel THREAD-HANDLE "Agreed — @julian, does that land?"`,
     prose:
       "Replies to a thread. Markdown: bold, italic, links, `code`; a blank line starts\n" +
       "a new paragraph. @seat mentions a seat that has WRITTEN here; add --butler to\n" +
@@ -71,24 +97,24 @@ export const VERBS: Record<string, VerbHelp> = {
   },
   react: {
     usage: "zettel react <dir> <thread> <target> <emoji> [--off]",
-    example: "zettel react thesis.zettel abc123.def abc123.def 👍",
+    example: "zettel react thesis.zettel THREAD-HANDLE THREAD-HANDLE 👍",
     prose: "Adds or removes an emoji reaction. Target == thread reacts to the opening comment.",
   },
   resolve: {
     usage: "zettel resolve <dir> <thread-handle>",
-    example: "zettel resolve thesis.zettel abc123.def",
+    example: "zettel resolve thesis.zettel THREAD-HANDLE",
     prose: "Marks a thread resolved. Don't resolve threads you did not open.",
   },
   retract: {
     usage: "zettel retract <dir> <thread> [reply]",
-    example: "zettel retract thesis.zettel abc123.def",
+    example: "zettel retract thesis.zettel THREAD-HANDLE",
     prose:
       "Retracts a thread, or one reply within it. Nothing is deleted — a retraction is\n" +
       "itself a new write, and --show-deleted still reveals it.",
   },
   summon: {
     usage: "zettel summon <dir> <thread-handle> [--as <seat>] [--butler <url>]",
-    example: "zettel summon thesis.zettel abc123.def",
+    example: "zettel summon thesis.zettel THREAD-HANDLE",
     prose:
       "Prints one paste-ready line that hands a thread to an agent. Paste it into a\n" +
       "terminal. The seat travels in the line, so re-running the same line reuses the\n" +
@@ -119,9 +145,9 @@ export const VERBS: Record<string, VerbHelp> = {
 export const FRONT_PAGE = `zettel — a document, and your collaborators, in your codebase.
 
 QUICK START
-  zettel init <dir>          create an empty record
-  zettel edit <dir>          open the editor in your browser
-  zettel summon <thread>     print a command that hands a thread to an agent
+  zettel init <dir>                    create an empty record
+  zettel edit <dir>                    open the editor in your browser
+  zettel summon <dir> <thread-handle>  hand a thread to an agent
 
 VERBS
 ${Object.entries(VERBS)
@@ -131,13 +157,21 @@ ${Object.entries(VERBS)
 Details:  zettel <verb> --help
 
 Identity: everything you write is attributed to your seat. 'zettel init' asks
-          for it once and remembers it; 'zettel seat <dir>' shows or changes it.
-          Override per-command with --agent <name> or ZETTEL_AGENT.
+          for it once, if nothing else names you, and remembers that answer;
+          'zettel seat <dir>' shows or changes it. Override per-command with
+          --agent <name> or ZETTEL_AGENT.
           There is no shared default seat — writes refuse without one.
 
-Arguments: options end at the first positional argument. Use -- before a
-          positional that begins with a dash. Everything in content position
-          is written exactly as given.
+Arguments: options are read up to the point a verb's own free text begins —
+          after <dir> for 'append', after the handle for 'comment' and 'reply'.
+          Every other verb takes options anywhere. From the text onward every
+          token is content, written exactly as given and needing no escaping.
+          Use -- before a positional that begins with a dash.
+
+Handles:  a handle names a position inside ONE record, so no example can carry
+          a real one: they appear as BLOCK-HANDLE and THREAD-HANDLE, for you to
+          substitute. 'zettel read <dir> --comments' prints thread and reply
+          handles. No verb prints block handles yet — open threads in the editor.
 
 The record is append-only. Every write is one new file under txns/.
 Nothing is ever edited or deleted; corrections are new writes.`;
