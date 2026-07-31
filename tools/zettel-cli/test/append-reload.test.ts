@@ -46,6 +46,7 @@ test("G-G5: append after reload mints ids above the range-token high-water for i
     assert.ok(newest, "should have a new file after second append");
     const range = newest.replace(`${advisor}.`, "").replace(".json", "");
     const [from] = range.split("-").map(Number);
+    if (from === undefined) throw new Error(`append-reload: ${newest} has no valid counter range`);
     assert.strictEqual(from >= preHigh, true, `from (${from}) should be >= preHigh (${preHigh})`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
