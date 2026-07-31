@@ -92,11 +92,27 @@ export const loadDoc = (
   // had, and later valid txns still apply. An op that applies cleanly but that this reader cannot
   // fully interpret (an unregistered island type, a dangling id) is a SKIP, not a quarantine — the
   // file was fine, collected per-file and reported once the whole replay is finished.
+  //
+  // `onSkip` fires as a side effect DURING the per-op fold `apply` runs (skip.ts's contract is
+  // per-op, not per-transaction) — so a skip from an EARLIER op in a transaction is already
+  // recorded before a LATER op in that same transaction throws and the whole transaction is
+  // quarantined. A skip merged straight into the record-wide list would then describe an op that
+  // never took effect: the file is reported BOTH as fully rejected (quarantined) AND as a local
+  // capability gap (skipped) for one of its ops, which is a false statement about what happened.
+  // So each transaction's skips are buffered in `fileSkips` (fresh per `apply` call, never shared
+  // across files) and are only folded into the record-wide `skips` once `apply` RETURNS — i.e.
+  // once that transaction is known to have actually applied. A throw discards `fileSkips` along
+  // with the transaction: it never applied, so it has nothing to confess.
   const skips: LoadSkip[] = [];
   let doc = base;
   for (const l of loaded) {
-    try { doc = apply(doc, txnOf(l.env), (s) => skips.push({ ...s, file: l.name })); }
-    catch (e) { quarantined.push({ name: l.name, reason: reasonOf(e) }); }
+    const fileSkips: LoadSkip[] = [];
+    try {
+      doc = apply(doc, txnOf(l.env), (s) => fileSkips.push({ ...s, file: l.name }));
+      skips.push(...fileSkips);
+    } catch (e) {
+      quarantined.push({ name: l.name, reason: reasonOf(e) });
+    }
   }
   if (quarantined.length > 0) onQuarantine(quarantined);
   if (skips.length > 0) onSkips(skips);
