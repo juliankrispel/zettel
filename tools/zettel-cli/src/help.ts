@@ -56,8 +56,9 @@ export const VERBS: Record<string, VerbHelp> = {
       "Starts the record server and the editing surface, then opens your browser at\n" +
       "the port they actually bound — if either port is taken, it refuses and opens\n" +
       "nothing rather than pointing you at somebody else's server. Ctrl+C stops both.\n" +
-      "The surface edits TEXT. It carries no comment margin in this milestone, so\n" +
-      "threads are opened and answered from here: 'comment', 'reply', 'resolve'.\n" +
+      "The surface edits TEXT, with a comment margin alongside it: threads are\n" +
+      "visible there, and openable, answerable, and resolvable right in the\n" +
+      "browser. Starting a new one is still the CLI's: 'comment', here.\n" +
       "--no-browser (or ZETTEL_NO_BROWSER=1) suppresses the open; set it for any\n" +
       "automated run. ZETTEL_OPENER names the program given the URL (default: your\n" +
       "platform's opener).",
@@ -187,8 +188,8 @@ Handles:  a handle names a position inside ONE record, so no example can carry
           substitute. 'zettel read <dir> --handles' prints a BLOCK-HANDLE for
           every block that has text; 'zettel read <dir> --comments' prints
           THREAD-HANDLEs and reply handles. Copy one verbatim — it is the whole
-          argument. Threads live here, in the CLI: the editor this milestone
-          ships has no comment surface.
+          argument. 'comment' starts a thread here, in the CLI; the editor's
+          comment margin is where it's read, answered, and resolved.
 
 The record is append-only. Every write is one new file under txns/.
 Nothing is ever edited or deleted; corrections are new writes.`;
