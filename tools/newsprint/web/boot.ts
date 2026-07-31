@@ -57,11 +57,17 @@ export const mountConversation = (opts: {
   }).mount(opts.editorHost);
 
   // Task 6 gives `onOpen` a real pane; today a click just re-paints (a no-op visually, since
-  // nothing about the doc changed) unless the caller supplied its own `onOpen`.
+  // nothing about the doc changed) unless the caller supplied its own `onOpen`. Until then,
+  // the last-opened handle is the closest honest reading of "active" this seam has, and it
+  // is tracked here (not exposed on `mountConversation`'s own options) because nothing
+  // upstream of this module has a concept of an open pane yet.
+  let activeHandle: string | null = null;
   const paint = (): void => renderMarginalia({
     doc: editor.doc,
     railEl: opts.railEl,
-    onOpen: (handle) => { opts.onOpen?.(handle); paint(); },
+    editorEl: opts.editorHost,
+    activeHandle,
+    onOpen: (handle) => { activeHandle = handle; opts.onOpen?.(handle); paint(); },
   });
   paint();
   editor.subscribe(paint);
