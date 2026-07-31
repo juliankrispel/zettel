@@ -1,5 +1,6 @@
 {
   "name": "@zettel/editor-core",
+  "private": true,
   "version": "0.0.0",
   "type": "module",
   "description": "The DOM-free editor core: the transaction loop (commit -> history -> clock -> notify + dispatch/onCommit/applyExternal) plus the headless replay Store. Depends only on @zettel/model; carries zero DOM surface (grep-gated). The DOM mount (@zettel/view-dom) and the headless collaboration client both drive it.",
