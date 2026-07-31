@@ -1,4 +1,4 @@
-import { apply, positionCount, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator } from "@zettel/model";
+import { apply, positionCount, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink } from "@zettel/model";
 import { project, projector, type Decoration, type ProjTree } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset } from "./selection.js";
@@ -237,6 +237,12 @@ export const mount = (
     // the seed. The loop never observes the seed, so this is the ONLY way to make the
     // allocator start above the seed's own same-agent counters.
     alloc?: Allocator;
+    // Skip-sink pass-through (ADR 021 Task 5b; to createTxnLoop's own `onSkip` opt -- see
+    // txn-loop.ts). Omitted -> silent, byte-identical to prior behavior. Supplied -> reports
+    // both Task 5's `hook-threw` (a presentation hook that threw) AND, via `applyExternal`'s
+    // `apply()` call, a peer transaction's model-level skips (unregistered-island-type/
+    // island-absent/unaddressable-offset) -- one sink for everything this surface could not do.
+    onSkip?: SkipSink;
     // Which TOP-LEVEL blocks this host renders, by effective blockType. Omitted (the default)
     // -> every block, byte-identical to prior behavior. Supplied -> a block the predicate
     // rejects is dropped from the projected tree before reconcile, so it has no DOM, no
@@ -266,7 +272,7 @@ export const mount = (
   // txn-loop.purity.test.ts. `doc`/`history` are no longer mutable locals here; every read
   // goes through `loop.getDoc()`/`loop.getHistory()` so there is exactly one authoritative
   // copy, owned by the loop.
-  const loop: TxnLoop = createTxnLoop(initialDoc, { agent: opts?.agent ?? "user", alloc: opts?.alloc });
+  const loop: TxnLoop = createTxnLoop(initialDoc, { agent: opts?.agent ?? "user", alloc: opts?.alloc, onSkip: opts?.onSkip });
   const alloc = loop.alloc;
   // Re-reads `opts.decorations` against the loop's CURRENT doc -- called fresh at each
   // project() call site below, never memoized here.

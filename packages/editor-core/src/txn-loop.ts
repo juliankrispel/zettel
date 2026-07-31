@@ -332,8 +332,13 @@ export const createTxnLoop = (
     for (const t of txns) {
       // Apply in the ORDER GIVEN (the caller's causal contract) directly onto the ONE
       // authoritative doc, accumulating every txn's ops before the single afterApply hook
-      // below -- no History.commit, no onCommit queueing.
-      doc = apply(doc, t);
+      // below -- no History.commit, no onCommit queueing. `opts?.onSkip` (Task 5b): this is
+      // the THIRD apply() call site (loadDoc and Store's replay are the other two) and the
+      // one newsprint's SSE peer-txn path folds through (main.ts) -- without wiring the sink
+      // here, an unregistered-island-type/island-absent/unaddressable-offset in a peer's
+      // transaction stays silent on this surface while the Client/Store side already reports
+      // it, one running app with two integration paths and opposite behaviour.
+      doc = apply(doc, t, opts?.onSkip);
       // Pin 1: advance the shared allocator's own same-agent high-water past every op id
       // this txn just integrated, so a LATER local undo's fresh counter-op is guaranteed to
       // dominate (pidCompare) any same-agent op integrated here. `observe` no-ops for a

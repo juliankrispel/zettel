@@ -1,4 +1,4 @@
-import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, blockTypeAt, type Doc, type Op, type Transaction, type Allocator } from "@zettel/model";
+import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, blockTypeAt, type Doc, type Op, type Transaction, type Allocator, type SkipSink } from "@zettel/model";
 import { mount, type MountHandle, type CommitOrigin } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { registerTableIsland } from "@zettel/island-table";
@@ -164,6 +164,12 @@ export const createEditor = (opts?: {
   // unchanged). The ONLY safe way to reuse the seed doc's own authoring agent -- see the WARNING
   // above.
   alloc?: Allocator;
+  // Skip-sink pass-through (ADR 021 Task 5b), threaded to view-dom `mount`'s `onSkip` opt ->
+  // createTxnLoop's `onSkip` (see txn-loop.ts). Omitted -> silent, byte-identical to prior
+  // behavior. One sink for both Task 5's hook-containment (`hook-threw`) and a peer transaction's
+  // model-level skips integrated via `applyExternal` -- the seam `editor.dispatch`/newsprint's
+  // SSE peer-txn fold-in (tools/newsprint/web/main.ts) both go through.
+  onSkip?: SkipSink;
   registerBuiltinIslands?: boolean;
   // Pass-through to core view-dom `mount`'s own `decorations` option (see mount.ts) --
   // NOT a new view-dom surface, just re-exposing the existing one at this layer. Runs
@@ -254,7 +260,7 @@ export const createEditor = (opts?: {
       const decorations: (doc: Doc) => readonly Decoration[] = consumerDecorations
         ? (d) => [...decorationsProvider(d), ...consumerDecorations(d)]
         : decorationsProvider;
-      handle = mount(el, seed, { agent, decorations, alloc: opts?.alloc, showBlock: opts?.showBlock });
+      handle = mount(el, seed, { agent, decorations, alloc: opts?.alloc, showBlock: opts?.showBlock, onSkip: opts?.onSkip });
       rootEl = el;
       return editor;
     },
