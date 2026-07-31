@@ -535,7 +535,18 @@ test("the 'no comment surface' claim matches what newsprint actually ships", () 
   // Comments in the SOURCE are prose about the code, not an affordance; what would make the claim
   // false is an identifier or a class name. Strip line comments first, then look for the organs a
   // comment surface cannot be built without.
-  const code = sources.map((s) => s.replace(/^\s*(\/\/|\*|\/\*).*$/gm, "")).join("\n");
+  //
+  // ONE EXEMPTION, and it is the exact opposite of an affordance. newsprint imports
+  // `@zettel/marginalia`'s `isBodyBlock` — the single shared definition of "what counts as body
+  // text", the one `zettel read` skips the comment region by — so that the region does NOT
+  // render. Without it a `zettel comment` painted a raw U+FFFC (a dotted [OBJ] box) under the
+  // writer's prose, because the two readers of one record disagreed about what the document
+  // says. Only that ONE import line is elided before the scan: any other mention of the package,
+  // and every organ below, still goes red.
+  const ALLOWED_IMPORT = /^import \{ isBodyBlock \} from "@zettel\/marginalia";$/gm;
+  const code = sources
+    .map((s) => s.replace(/^\s*(\/\/|\*|\/\*).*$/gm, "").replace(ALLOWED_IMPORT, ""))
+    .join("\n");
   for (const organ of [/\bcomment\s*\(/i, /marginalia/i, /\bthread\b/i, /readThreads/, /island-comment/]) {
     assert.ok(
       !organ.test(code),

@@ -1,5 +1,6 @@
 import { type Allocator } from "@zettel/model";
 import { createEditor, type Editor } from "@zettel/editor";
+import { isBodyBlock } from "@zettel/marginalia";
 import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
@@ -176,7 +177,15 @@ const load = async (): Promise<void> => {
   $("masthead").textContent = AGENT;
 
   const alloc = seatAllocator(AGENT, client.files().map((f) => f.name));
-  editor = createEditor({ agent: AGENT, doc: client.doc, alloc }).mount($("editor"));
+  // `showBlock: isBodyBlock` -- the comment region does not render here (see the header
+  // comment: this surface carries no marginalia organs and registers no island types, so a
+  // `comment-thread` island has no view facet and renders as its raw U+FFFC placeholder --
+  // a dotted [OBJ] box under the writer's prose). The rule is IMPORTED, not restated:
+  // `@zettel/marginalia`'s `isBodyBlock` is the same predicate `zettel read` skips the region
+  // by, so the two readers of one record cannot drift about what the document says. The
+  // region and its threads stay in the record, reachable through `zettel read --comments`;
+  // this hides them, it does not touch them. A comment surface is a later milestone.
+  editor = createEditor({ agent: AGENT, doc: client.doc, alloc, showBlock: isBodyBlock }).mount($("editor"));
 
   // Local commits -> fold into the client's own doc/wire ledger, then POST -- coalesced by
   // the commit-scheduler (M1 acceptance amendment; see commit-scheduler.ts's own doc

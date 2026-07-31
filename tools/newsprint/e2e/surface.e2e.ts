@@ -300,6 +300,116 @@ test("with the bundle loaded, the surface becomes editable and says it is ready"
   }
 });
 
+// ---- THE [OBJ] BOX ---------------------------------------------------------
+//
+// `zettel comment` files a thread as a `comment-thread` island in a `marginalia` block at the
+// document's end. This surface registers no island types (text-only, this milestone), so an
+// unregistered island renders as its raw placeholder: one U+FFFC OBJECT REPLACEMENT CHARACTER,
+// which Chromium paints as a dotted box reading [OBJ]. That is what the owner saw under his own
+// prose during the acceptance walk — the CLI's reading was clean, the record was correct, and
+// only the browser disagreed, because `zettel read` skips the comment region and newsprint did
+// not. Making `comment` REACHABLE from the CLI (`read --handles`, this branch) is what exposed
+// it: before that, a CLI-only user could not obtain a block handle, so newsprint never met an
+// island.
+//
+// This lives here rather than beside the jsdom gates because the defect is a PAINTED CHARACTER
+// in a real browser, over a record built by the real CLI. It asserts on the rendered text, never
+// on a class or an attribute.
+const SENTINEL = "￼";
+
+test("a record commented from the CLI renders in the browser with no object-replacement glyph", async ({ page }) => {
+  const s = await startSession();
+  try {
+    await page.goto(s.url);
+    await typeInto(page, "Das ist ein schoener Zettel");
+    await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);
+
+    // The stranger's own path: `read --handles` for the handle, then `comment`. Both verbs, not
+    // a hand-built record — the point is that the two readers agree about a record the SHIPPED
+    // commands produced.
+    const handles = zettel(["read", s.rec, "--handles"], s.home);
+    const line = handles.stdout.split("\n").find((l) => l.includes("Zettel"));
+    expect(line, `no handle line in:\n${handles.stdout}${handles.stderr}`).toBeTruthy();
+    const handle = line!.trim().split(/\s+/)[0]!;
+    const commented = zettel(["comment", s.rec, handle, "ein", "Kommentar"], s.home);
+    expect(commented.status, `${commented.stdout}${commented.stderr}`).toBe(0);
+
+    // THE CLI'S READING IS THE CONTROL: it was always clean, and stays clean.
+    const read = zettel(["read", s.rec], s.home);
+    expect(read.stdout).toContain("Das ist ein schoener Zettel");
+    expect(read.stdout, "the CLI's body reading must never carry the sentinel").not.toContain(SENTINEL);
+
+    // A FRESH LOAD, which is how the owner met the box: the surface re-derives the doc from the
+    // record and renders it.
+    await page.goto(s.url);
+    await expect(page.locator("#editor")).toContainText("Das ist ein schoener Zettel");
+    const painted = await page.locator("#editor").evaluate((el) => el.textContent ?? "");
+    expect(painted, `the [OBJ] box is on screen: ${JSON.stringify(painted)}`).not.toContain(SENTINEL);
+    // The prose is untouched by the filter — the whole visible document is exactly what was typed.
+    expect(painted.trim()).toBe("Das ist ein schoener Zettel");
+
+    // ...and the thread is still IN the record, reachable where it lives. Hidden, never deleted.
+    const comments = zettel(["read", s.rec, "--comments"], s.home);
+    expect(comments.stdout).toContain("ein Kommentar");
+
+    // THE SURFACE STILL EDITS. A live keystroke on a record that carries an island must land in
+    // the record and come back — a filter that hid the region by shifting the offsets the editor
+    // writes through would corrupt exactly here.
+    await typeInto(page, "!");
+    await expect.poll(
+      () => zettel(["read", s.rec], s.home).stdout.includes("Das ist ein schoener Zettel!"),
+      { timeout: 10_000 },
+    ).toBe(true);
+    await page.goto(s.url);
+    await expect(page.locator("#editor")).toContainText("Das ist ein schoener Zettel!");
+    expect(await page.locator("#editor").evaluate((el) => el.textContent ?? "")).not.toContain(SENTINEL);
+    // The comment survived the edit intact.
+    expect(zettel(["read", s.rec, "--comments"], s.home).stdout).toContain("ein Kommentar");
+    await expect(page.locator("#alarm")).toBeHidden();
+  } finally {
+    s.stop();
+  }
+});
+
+// THE ONE GESTURE THAT COULD REACH THE HIDDEN REGION. The comment region sits immediately after
+// the last body block in MODEL space while having no DOM at all, so a forward-delete at the end
+// of the visible document is the keystroke that asks "what is after this?" — and if the answer
+// crossed the curtain it would merge the region's marker away, spilling the thread island into
+// the writer's own paragraph (and the [OBJ] box back onto the screen) with nothing on screen to
+// explain it. A real browser derives the deleted span from the DOM, so the position it would
+// need does not exist; this measures that rather than assuming it.
+test("forward-delete at the end of the visible document cannot reach the hidden comment region", async ({ page }) => {
+  const s = await startSession();
+  try {
+    await page.goto(s.url);
+    await typeInto(page, "Das ist ein schoener Zettel");
+    await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);
+    const line = zettel(["read", s.rec, "--handles"], s.home).stdout.split("\n").find((l) => l.includes("Zettel"))!;
+    expect(zettel(["comment", s.rec, line.trim().split(/\s+/)[0]!, "ein", "Kommentar"], s.home).status).toBe(0);
+
+    await page.goto(s.url);
+    await expect(page.locator("#editor")).toContainText("Das ist ein schoener Zettel");
+    await page.locator("#editor").click();
+    // To the very end of the visible text, then ask for the character after it. Three times, so a
+    // single absorbed keystroke cannot pass for a boundary.
+    await page.keyboard.press("ControlOrMeta+ArrowDown");
+    await page.keyboard.press("End");
+    for (let i = 0; i < 3; i++) await page.keyboard.press("Delete");
+    await page.waitForTimeout(1_000); // a full commit cycle (the scheduler's 500ms idle flush)
+
+    const after = await page.locator("#editor").evaluate((el) => el.textContent ?? "");
+    expect(after, `forward-delete pulled the hidden region into the body: ${JSON.stringify(after)}`)
+      .not.toContain(SENTINEL);
+    expect(after.trim()).toBe("Das ist ein schoener Zettel");
+    // The record's own answer: the body reading is unchanged and the thread is still filed.
+    expect(zettel(["read", s.rec], s.home).stdout).toContain("Das ist ein schoener Zettel");
+    expect(zettel(["read", s.rec], s.home).stdout).not.toContain("🗨");
+    expect(zettel(["read", s.rec, "--comments"], s.home).stdout).toContain("ein Kommentar");
+  } finally {
+    s.stop();
+  }
+});
+
 // ---- GATE 6 ----------------------------------------------------------------
 
 test("killing the butler mid-session puts a banner on screen within one commit cycle", async ({ page }) => {

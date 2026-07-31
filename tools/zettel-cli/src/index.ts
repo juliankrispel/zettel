@@ -10,7 +10,7 @@ import type { ReactionSummary } from "@zettel/island-comment";
 import { registerGlossIsland } from "@zettel/island-gloss";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
-import { readThreads, seatsInDoc, mentionedSeats } from "@zettel/marginalia";
+import { readThreads, seatsInDoc, mentionedSeats, isBodyBlock } from "@zettel/marginalia";
 import { parseArgv, CLI_OPTIONS, TEXT_AFTER } from "./args.ts";
 import { runWatch } from "./watch/index.ts";
 import { fetchRoster } from "./watch/dispatch.ts";
@@ -50,15 +50,19 @@ const PREFIX: Record<string, (t: string) => string> = {
   "list-item": (t) => `  - ${t}`,
   blockquote: (t) => `> ${t}`,
   code: (t) => t.split("\n").map((l) => `    ${l}`).join("\n"),
-  marginalia: () => "", // the comment region is shown by --comments, not the body reading
+  // No `marginalia` entry: `renderBlocks` never reaches this table for the comment region (see
+  // `isBodyBlock` below). An entry here would be a second, unreachable statement of that rule.
 };
 
 const inlineText = (b: BlockNode): string =>
   b.inline.map((n) => (n.kind === "text" ? n.text : n.kind === "island" ? "🗨" : "￼")).join("");
 
+// `isBodyBlock` is IMPORTED from @zettel/marginalia rather than spelled out here: the newsprint
+// surface hides exactly the same blocks (tools/newsprint/web/main.ts), and two independent copies
+// of "what counts as body text" is precisely the drift that put a raw U+FFFC on someone's screen.
 const renderBlocks = (blocks: readonly BlockNode[], out: string[]): void => {
   for (const b of blocks) {
-    if (b.blockType !== "marginalia") {
+    if (isBodyBlock(b.blockType)) {
       const fn = PREFIX[b.blockType] ?? ((t: string) => t);
       out.push(fn(inlineText(b)));
     }
@@ -170,7 +174,7 @@ const blockSpans = (doc: Doc): BlockSpan[] => {
         if (rr.kind === "marker") break;
         to += rr.kind === "text" ? rr.text.length : 1;
       }
-      out.push({ id: r.id, from, to, marginalia: r.markerType === "marginalia" });
+      out.push({ id: r.id, from, to, marginalia: !isBodyBlock(r.markerType) });
     }
     offset += r.kind === "text" ? r.text.length : 1;
   }
