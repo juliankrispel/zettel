@@ -5,7 +5,7 @@ import { Client } from "../../collab-proto/src/client-core.ts";
 import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
 import { txnFromJson, txnOf, rangeStart } from "../../collab-proto/src/txn-io.ts";
 import { createCommitScheduler } from "./commit-scheduler.ts";
-import { mountConversation } from "./boot.ts";
+import { mountConversation, skipCollector } from "./boot.ts";
 import { classify, type ThreadView } from "./threads.ts";
 import { renderPane } from "./pane.ts";
 import { createComposer } from "./composer.ts";
@@ -284,10 +284,21 @@ const seatAllocator = (agent: string, names: readonly string[]): Allocator => {
   };
 };
 
+// ADR 021 Task 6: one collector for the page's lifetime, fed by BOTH of this surface's
+// integration paths -- `Client`/`Store`'s replay (`client = new Client(..., skips.sink)`,
+// below) AND the live editor's own replay of every peer transaction folded in through
+// `editor.applyExternal` (`mountConversation`'s `onSkip`, below, threaded to
+// `createEditor` -> view-dom `mount` -> `createTxnLoop` -> `apply`). Wiring only one of
+// the two would report a peer's undecodable op on one path and stay silent on the other
+// for the SAME op -- worse than uniform silence, because the surface would then look
+// instrumented. V1 still only console.warns (`skipCollector`'s own doc comment,
+// boot.ts); this is the single place a later pane can ask "what could I not do?".
+const skips = skipCollector();
+
 const load = async (): Promise<void> => {
   const body = (await (await fetch(`${BUTLER}/doc`)).json()) as { base: unknown; txns: { name: string; content: unknown }[] };
   const files = asFiles(body.txns);
-  client = new Client(AGENT, JSON.stringify(body.base), files);
+  client = new Client(AGENT, JSON.stringify(body.base), files, skips.sink);
 
   $("masthead").textContent = AGENT;
 
@@ -317,6 +328,10 @@ const load = async (): Promise<void> => {
   editor = mountConversation({
     agent: AGENT, doc: client.doc, alloc,
     editorHost: $("editor"), railEl: $("rail"),
+    // The SAME collector `client` was constructed with, above -- one place, not two, per
+    // the doc comment on `skips` (round-1 review: two collectors would just be two black
+    // holes instead of one).
+    onSkip: skips.sink,
     // Task 6: a click on a rail card opens the Study pane. Setting `activeHandle` here is
     // enough -- `mountConversation`'s own `onOpen` wrapper (boot.ts) calls its `paint()` right
     // after this returns, and `paint()` calls `onRepaint` (below), which is `paintPane`. No

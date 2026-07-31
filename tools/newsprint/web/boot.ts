@@ -30,9 +30,44 @@ registerCommentIsland();
 
 import { createEditor, type Editor } from "@zettel/editor";
 import { isBodyBlock } from "@zettel/marginalia";
-import type { Allocator, Doc } from "@zettel/model";
+import type { Allocator, Doc, Skip, SkipCode, SkipSink } from "@zettel/model";
 import { decorationsFor } from "./threads.ts";
 import { renderMarginalia } from "./marginalia.ts";
+
+// THE COLLECTION POINT (ADR 021 §5). Row 27's scenario was a human reading a resolved thread as
+// unresolved; a skip that only reaches a devtools console makes that diagnosable, not answered.
+// This aggregates so the pane can eventually say "2 ops skipped: unregistered island type" as a
+// ONE-LINE surface change rather than a re-plumbing.
+//
+// It lives here rather than in main.ts for the same reason `registerCommentIsland()` does:
+// main.ts runs fetch/EventSource/location.search at module top level and cannot be imported by
+// a test, so anything that only exists there is ungated by construction.
+//
+// V1 still only warns. What is load-bearing is that the aggregate EXISTS and is askable.
+export interface SkipCollector {
+  readonly sink: SkipSink;
+  count(): number;
+  codes(): ReadonlyMap<SkipCode, number>;
+  summary(): string;
+}
+
+export const skipCollector = (): SkipCollector => {
+  const all: Skip[] = [];
+  const codes = new Map<SkipCode, number>();
+  return {
+    sink: (s) => {
+      all.push(s);
+      codes.set(s.code, (codes.get(s.code) ?? 0) + 1);
+      console.warn(`newsprint: op skipped — ${s.code}: ${s.detail}`);
+    },
+    count: () => all.length,
+    codes: () => codes,
+    summary: () => {
+      const parts = [...codes].map(([code, n]) => `${n} ops skipped: ${code.split("-").join(" ")}`);
+      return parts.join("; ");
+    },
+  };
+};
 
 // The one assembly every consumer of this surface (the shipped page, this module's own
 // tests) mounts: an @zettel/editor over `opts.doc` with the comment region hidden
@@ -46,6 +81,15 @@ export const mountConversation = (opts: {
   readonly alloc?: Allocator;
   readonly editorHost: HTMLElement;
   readonly railEl: HTMLElement;
+  // Forwarded to `createEditor`'s own `onSkip` (Task 5b), which threads it to view-dom
+  // `mount`'s `onSkip` -> `createTxnLoop`'s `onSkip` -- covering BOTH this editor's local
+  // edits and every peer transaction folded in through `editor.applyExternal` (main.ts's SSE
+  // handler). Supplement to Task 6: main.ts's `Client` construction is the OTHER integration
+  // path (a separate replay engine, Task 3's Store) -- both must be given the SAME collector's
+  // sink, or one path reports a peer's undecodable op while the other stays silent for the
+  // identical op, which is worse than uniform silence (an instrumented-looking surface that
+  // still misses half its own traffic).
+  readonly onSkip?: SkipSink;
   readonly onOpen?: (handle: string) => void;
   // THE ONE REPAINT SEAM for anything else this surface needs redrawn when the doc changes --
   // Task 6's Study pane, today; whatever Task 7's composer needs repainted around it,
@@ -65,6 +109,7 @@ export const mountConversation = (opts: {
     agent: opts.agent,
     doc: opts.doc,
     ...(opts.alloc !== undefined ? { alloc: opts.alloc } : {}),
+    ...(opts.onSkip !== undefined ? { onSkip: opts.onSkip } : {}),
     showBlock: isBodyBlock,
     decorations: decorationsFor,
   }).mount(opts.editorHost);
