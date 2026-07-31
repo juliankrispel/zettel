@@ -47,6 +47,16 @@ inside `tools/`), pnpm workspaces, vitest (`packages/**`, `tools/newsprint/web/*
   packages/view-dom/src/mount.ts(269,51): error TS2379: ... 'alloc: Allocator | undefined' ... exactOptionalPropertyTypes
   ```
 
+  **Re-pinned after Task 5b** (which added an option to both of those object literals): still
+  **exactly three** errors at the same **two locations**, but the line numbers moved and the
+  message text now also enumerates `onSkip: SkipSink | undefined`. Count by LOCATION and
+  COUNT, not by line number — both shift whenever a file above them grows:
+
+  ```
+  1 × packages/editor/src/editor.ts(263,32): error TS2379
+  2 × packages/view-dom/src/mount.ts(275,51): error TS2379
+  ```
+
   Before each commit, run `pnpm typecheck` and confirm the error list is **exactly** those three —
   no more, no fewer, no new locations. A fourth line is yours. Do not "fix" the three: they are out
   of this plan's scope, and touching `editor.ts` invites exactly the scope creep this constraint
