@@ -22,7 +22,11 @@ placeholder; `zettel read <dir> --comments` prints the real ones.
 The record is append-only: every write is one new file under `txns/`. Nothing
 is ever edited or deleted — corrections are new writes. That is what lets a
 human and several agents edit the same document at once, over a shared
-directory, with no server and no merge conflicts.
+directory, with no server and no merge conflicts. The record is plain JSON on
+disk — `cat` a file under `txns/` and read it.
+
+This package is a single self-contained bundle: **zero runtime dependencies**.
+Everything `zettel` needs ships inside it.
 
 Run `zettel --help` for the full protocol, and `zettel <verb> --help` for one
 verb. Every **Example** line those verb pages print is executed against a real
@@ -31,21 +35,28 @@ record by a test, so an Example can be pasted as written — substituting
 The front page's QUICK START block is a map rather than a script: its `<dir>`
 slots are yours to fill.
 
-## Developing in this repo
+## Hacking on the source
+
+The source lives in a monorepo, where this CLI is built from internal packages
+(`@zettel/model`, `@zettel/projection`, `@zettel/island-comment`, and a shared
+collaboration core). Those are bundled at build time — they are not separate
+npm installs. In the monorepo:
 
 ```sh
 node --import tsx src/index.ts <verb> <dir> …     # or: npm run zettel -- …
 npm test                                          # node:test, spawns the real CLI
+npm run build                                     # produces the standalone bundle
 ```
 
-Runs under `tsx` from source (the model's internal `.js` specifiers need a
-loader); `npm run build` produces the standalone bundle the package ships.
-Depends on `@zettel/model` + `@zettel/projection` + `@zettel/island-comment`
-and the shared collaboration core in `../collab-proto/src` (client-core,
-comments, doc-dir).
+(`tsx` is needed from source because the model's internal `.js` specifiers want
+a loader; the published bundle needs nothing.)
 
 Writes have no default seat: `--agent <name>`, then `ZETTEL_AGENT`, then your
 git worktree name, then the seat stored for the record in
 `~/.config/zettel/seats.json`. With none of those, a write refuses rather than
 landing in a shared identity — attribution in an append-only record cannot be
 corrected, only annotated.
+
+## License
+
+MIT
