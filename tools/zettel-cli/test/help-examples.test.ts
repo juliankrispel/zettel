@@ -353,10 +353,28 @@ test("every command inside the summon pointer runs, and writes only what it show
   // no agent ever sees. (shellQuote's round-trip through a real bash is pinned in summon.test.ts.)
   const spoken = shellWords(line);
   assert.deepEqual(
-    [spoken[1], spoken[2], spoken.length], ["claude", "-p", 4],
-    `summon's one line is no longer 'ZETTEL_AGENT=… claude -p <pointer>' — this gate reads the pointer out of it:\n${line}`,
+    [spoken[1], spoken[2], spoken[4], spoken.length], ["claude", "-p", "--allowedTools", 6],
+    `summon's one line is no longer 'ZETTEL_AGENT=… claude -p <pointer> --allowedTools <pattern>' — this gate reads the pointer out of it:\n${line}`,
   );
   const pointer = spoken[3]!;
+
+  // THE GRANT, against the invocation THIS mode emits. `claude -p` is non-interactive: it cannot
+  // ask anyone to approve a tool call and denies by default, so a line with no grant briefs a
+  // session that is then refused the one door the briefing names. Measured on the lived walk —
+  // "This command requires approval", on the read and the reply both.
+  assert.equal(
+    spoken[5], `Bash(${cliInvocation()}:*)`,
+    `the grant must name the invocation the pointer's own commands use (${cliInvocation()}):\n${line}`,
+  );
+  assert.doesNotMatch(line, /dangerously-skip-permissions|bypassPermissions/,
+    "a blanket bypass grants every tool; the line needs exactly one command");
+
+  // The handle is known here — the pointer says so in its next sentence — so nothing in the
+  // emitted command may ask a stranger to substitute one.
+  assert.doesNotMatch(
+    pointer, /THREAD-HANDLE/,
+    `the pointer asks for a substitution it could have made itself (thread ${thread}):\n${pointer}`,
+  );
 
   // The commands live in backticks inside the pointer. Extracting them is what a reader does.
   const commands = commandsIn(pointer);
@@ -430,15 +448,16 @@ test("a pointer emitted from a relative dir runs from a completely different cwd
   // Neither the record's parent nor anywhere beneath it.
   const elsewhere = mkdtempSync(join(tmpdir(), "zettel-elsewhere-"));
 
+  // Nothing is substituted here at all — deliberately NOT `substitute()`, which would rewrite the
+  // record's name to an absolute path and so have the harness supply the very thing the pointer is
+  // on trial for. The thread placeholder used to be swapped in on this line; the pointer now emits
+  // the real handle, so these commands are run exactly as they were printed.
+  assert.ok(commands.every((argv) => !argv.includes("THREAD-HANDLE")), `the pointer still asks for a substitution:\n${pointer}`);
   for (const argv of commands) {
-    // ONLY the thread placeholder is substituted here — deliberately NOT `substitute()`, which
-    // also rewrites the record's name to an absolute path. Using it would have the harness
-    // supply the very thing the pointer is on trial for, and this gate could never go red.
-    const substituted = argv.map((tok) => (tok === "THREAD-HANDLE" ? thread : tok));
-    const { status, stdout, stderr } = zettelCapture(substituted, elsewhere);
+    const { status, stdout, stderr } = zettelCapture(argv, elsewhere);
     assert.equal(
       status, 0,
-      `a summoned session pasting this into a second terminal gets nothing:\n  ${substituted.join(" ")}\n  (cwd ${elsewhere})\n${stdout}${stderr}`,
+      `a summoned session pasting this into a second terminal gets nothing:\n  ${argv.join(" ")}\n  (cwd ${elsewhere})\n${stdout}${stderr}`,
     );
   }
   // The reply really landed, rather than exiting 0 somewhere harmless.

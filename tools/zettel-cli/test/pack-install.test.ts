@@ -197,8 +197,24 @@ test("the packed tarball installs into a bare directory and works end to end", a
   const summoned = run("node", [bin, "summon", "rec", thread!, "--agent", SEAT], tmp);
   const lines = summoned.trim().split("\n");
   assert.equal(lines.length, 1, `summon must print exactly one line, got ${lines.length}:\n${summoned}`);
-  assert.match(lines[0]!, /^ZETTEL_AGENT=\S+ claude -p '.*'$/);
+  assert.match(lines[0]!, /^ZETTEL_AGENT=\S+ claude -p '.*' --allowedTools '\S.*'$/);
   assert.doesNotMatch(lines[0]!, /CLAUDE\.md/);
+
+  // THE GRANT, in the form a stranger actually receives it. `claude -p` is non-interactive: it has
+  // no terminal on which to approve a tool call and denies by default, so the summoned session on
+  // the lived walk was refused every `npx zettel` invocation — read and reply both — with "This
+  // command requires approval". The tarball is the only place this can be asserted with `npx` in
+  // it: from source the invocation is a local `node --import tsx …` path.
+  //
+  // `npx` is in the pattern LITERALLY because Claude Code does not strip it the way it strips
+  // timeout/nice/env — a rule for the bare command would match nothing this session runs — and the
+  // pattern anchors past the runner because npx executes its argument as a command.
+  assert.ok(
+    lines[0]!.endsWith(`--allowedTools 'Bash(npx zettel:*)'`),
+    `an installed zettel must grant the pasted line the one command it tells the session to run:\n${lines[0]}`,
+  );
+  assert.doesNotMatch(lines[0]!, /dangerously-skip-permissions|bypassPermissions/);
+  assert.doesNotMatch(lines[0]!, /THREAD-HANDLE/, "the handle is known at emit time; nothing may ask a stranger to substitute it");
 
   // 9b. THE POINTER'S COMMANDS, RUN AS A STRANGER RUNS THEM.
   //
@@ -255,12 +271,15 @@ test("the packed tarball installs into a bare directory and works end to end", a
   const pointer = shellWords(lines[0]!)[3]!;
   const commands = [...pointer.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
   assert.ok(commands.length >= 2, `the pointer must show its commands in backticks:\n${pointer}`);
+  // Pasted VERBATIM — no substitution, because there is nothing left to substitute: the reply
+  // command carries the thread this summon was for. (It used to carry `THREAD-HANDLE`, and this
+  // harness swapped it in, which meant the gate proved a line no stranger could paste as printed.)
+  assert.ok(commands.some((c) => c.includes(` reply `) && c.includes(thread!)), `the pointer's reply command must name thread ${thread}:\n${pointer}`);
   for (const cmd of commands) {
-    const pasted: string = cmd.replace(/THREAD-HANDLE/g, thread!);
-    const r = inStrangerShell(pasted);
+    const r = inStrangerShell(cmd);
     assert.equal(
       r.status, 0,
-      `a summoned agent pasting this into a plain terminal gets nothing:\n  ${pasted}\n  exit ${r.status}\n${r.stdout}${r.stderr}`,
+      `a summoned agent pasting this into a plain terminal gets nothing:\n  ${cmd}\n  exit ${r.status}\n${r.stdout}${r.stderr}`,
     );
   }
   // Exit 0 is not proof a write landed — `reply` is one of the commands, so the record must now

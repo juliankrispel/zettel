@@ -129,7 +129,10 @@ export const VERBS: Record<string, VerbHelp> = {
     prose:
       "Prints one paste-ready line that hands a thread to an agent. Paste it into a\n" +
       "terminal. The seat travels in the line, so re-running the same line reuses the\n" +
-      "same identity. Nothing is written to the record.",
+      "same identity. The line also grants that session permission to run this CLI and\n" +
+      "nothing else — a headless session cannot be asked to approve anything, so a line\n" +
+      "without it is refused at the one door it is told to use. Nothing is written to\n" +
+      "the record.",
   },
   seat: {
     usage: "zettel seat <dir> [name]",
