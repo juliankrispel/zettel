@@ -107,7 +107,15 @@ The doc outcome is **unchanged** at all three. Convergence is therefore untouche
 existing consumer that forgets to register keeps loading the document it loads today — it just
 finds out that it did.
 
-### Row 28 (`mount.ts:1062`, `:1091`) — refuse
+### Row 28 (`mount.ts:1062` — refuse; `:1091` — clamp)
+
+*Amended while planning, 2026-07-31.* This section originally filed both fallback sites under
+"refuse". They are not the same case, and the principle stated below is what separates them:
+`insertText` (`:1062`) uses its fallback to decide **where text goes** — content, so it refuses.
+`dispatch` (`:1091`) uses its fallback only to snapshot a **selection** it rewrites immediately
+afterwards — a caret, so it clamps via `nearestRenderedOffset`. Applying "refuse" to `dispatch`
+would break it for a cosmetic reason; applying "clamp" to `insertText` would let the editor guess
+where a sentence lands. The rest of this section concerns `:1062`.
 
 `insertText`'s no-selection fallback is `resolveRange() ?? { lo: positionCount(doc), hi: positionCount(doc) }`.
 `positionCount` counts the WHOLE document, including a region `showBlock` deliberately does not
