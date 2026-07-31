@@ -32,7 +32,10 @@ const baseRuns: Run[] = [text(p, "a")];
 // resolved liveness (dead?) and reading for each. Asserts both backends agree.
 const resolve = (ops: Op[]): { dead: boolean; read: string } => {
   const results = onBoth(baseRuns).map((base) => {
-    const out = ops.reduce(applyOp, base);
+    // Explicit lambda, not a bare `applyOp` reference: `reduce` calls its callback with
+    // (acc, value, index, array), and applyOp's new optional third param would receive the
+    // op's index as `onSkip` otherwise (see the note in transaction.ts's `apply`).
+    const out = ops.reduce((d, op) => applyOp(d, op), base);
     return { dead: isDeleted(out, p), read: materialize(out) };
   });
   expect(results[1]).toEqual(results[0]); // arrayStore ≡ sumTree

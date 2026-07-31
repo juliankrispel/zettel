@@ -1,0 +1,30 @@
+// A path is silent when its outcome is indistinguishable from success (ADR 021).
+//
+// This module is that ADR's vocabulary. A `Skip` is what a reader says instead of going quiet:
+// it names WHAT was not done and WHY, in a form a caller can count, aggregate, surface, or
+// assert on. It is deliberately NOT an error — the paths that emit it are ones where continuing
+// is correct (a replay must tolerate what it finds; validity is interpretation at read time).
+// What is not correct is continuing WITHOUT SAYING SO.
+//
+// `SkipCode` is a closed union rather than a free string on purpose: a gate asserts on a code,
+// so rewording a `detail` cannot silently un-guard a test, and a new member of the family cannot
+// be added without the type system asking where it belongs.
+export type SkipCode =
+  // An op:island change against an island whose type has no registered model facet. The op is
+  // dropped (the doc is unchanged) — the surface simply lacks the capability to interpret it.
+  | "unregistered-island-type"
+  // An op names an island — as its target, or as a step in its path — that is not in the doc.
+  | "island-absent"
+  // An offset that the view cannot address, because a view filter renders a subset of the model.
+  | "unaddressable-offset"
+  // A presentation hook threw. The doc mutation it accompanied stands; the hook's effect does not.
+  | "hook-threw";
+
+export interface Skip {
+  readonly code: SkipCode;
+  readonly detail: string;
+}
+
+// Where a skip goes. Injectable everywhere it is accepted, exactly as `loadDoc`'s `onQuarantine`
+// already is — the shape this generalizes.
+export type SkipSink = (skip: Skip) => void;

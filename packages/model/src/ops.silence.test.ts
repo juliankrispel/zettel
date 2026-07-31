@@ -43,3 +43,56 @@ test("baseline: all three silent paths leave the doc byte-identical to its input
   expect(serialize(applyOp(base, targetAbsent))).toBe(bytes);
   expect(serialize(applyOp(base, pathStepAbsent))).toBe(bytes);
 });
+
+import { apply, tx } from "./transaction.js";
+import type { Skip } from "./skip.js";
+
+const collect = (): { skips: Skip[]; sink: (s: Skip) => void } => {
+  const skips: Skip[] = [];
+  return { skips, sink: (s) => skips.push(s) };
+};
+
+test("an island op against an unregistered type reports, and still returns the doc", () => {
+  const { skips, sink } = collect();
+  const out = applyOp(base, unregisteredType, sink);
+  expect(skips).toEqual([{ code: "unregistered-island-type", detail: UNREGISTERED }]);
+  expect(serialize(out)).toBe(serialize(base));
+});
+
+test("an island op whose target is absent reports island-absent", () => {
+  const { skips, sink } = collect();
+  applyOp(base, targetAbsent, sink);
+  expect(skips).toHaveLength(1);
+  expect(skips[0]!.code).toBe("island-absent");
+});
+
+test("a path step naming an absent island reports island-absent", () => {
+  const { skips, sink } = collect();
+  applyOp(base, pathStepAbsent, sink);
+  expect(skips).toHaveLength(1);
+  expect(skips[0]!.code).toBe("island-absent");
+});
+
+// THE ≥2-OPS HONESTY CONDITION (spec §7 gate 1). A single-op fixture cannot distinguish
+// "reported once per op" from "reported once per transaction", AND it passes under the reduce
+// trap for the wrong reason: reduce would feed index 0, which is falsy, so `onSkip?.()` would
+// no-op and the test would see zero skips only if it expected zero. Two ops, both skipping, is
+// the smallest fixture that can tell the truth here.
+test("apply reports once PER OP, not once per transaction", () => {
+  const { skips, sink } = collect();
+  const t = tx({ origin: "test", agent: "a" }, unregisteredType, targetAbsent);
+  expect(t.ops).toHaveLength(2); // prove the fixture before the property
+  apply(base, t, sink);
+  expect(skips.map((s) => s.code)).toEqual(["unregistered-island-type", "island-absent"]);
+});
+
+// THE EXPLICIT-LAMBDA GATE (spec §7 gate 2). If `apply` is ever restored to
+// `t.ops.reduce(applyOp, doc)`, reduce hands applyOp the op's INDEX as its sink: op 0 gets the
+// falsy 0 (silently no sink at all) and op 1 gets 1, which is not callable. This test fails on
+// both halves of that — it is the gate for a footgun that has no other symptom.
+test("apply threads the caller's sink, never reduce's index argument", () => {
+  const { skips, sink } = collect();
+  const t = tx({ origin: "test", agent: "a" }, unregisteredType, unregisteredType);
+  expect(() => apply(base, t, sink)).not.toThrow();
+  expect(skips).toHaveLength(2);
+});

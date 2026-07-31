@@ -41,7 +41,10 @@ export const rawDeliver = (base: Doc, order: readonly Transaction[]): Doc => {
     for (let i = 0; i < pending.length; ) {
       const t = pending[i]!;
       if (deps(t).every((d) => present(acc, d))) {
-        acc = t.ops.reduce(applyOp, acc);
+        // Explicit lambda, not a bare `applyOp` reference: `reduce` calls its callback with
+        // (acc, value, index, array), and applyOp's optional third param would otherwise
+        // receive the op's index as `onSkip` (see the note in @zettel/model's `apply`).
+        acc = t.ops.reduce((d, op) => applyOp(d, op), acc);
         pending.splice(i, 1);
         progress = true;
       } else i++;
