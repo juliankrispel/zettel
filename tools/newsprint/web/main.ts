@@ -1,23 +1,11 @@
 import { type Allocator } from "@zettel/model";
-import { createEditor, type Editor } from "@zettel/editor";
-import { isBodyBlock } from "@zettel/marginalia";
-import { registerCommentIsland } from "@zettel/island-comment";
+import { type Editor } from "@zettel/editor";
 import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
 import { txnFromJson, txnOf, rangeStart } from "../../collab-proto/src/txn-io.ts";
 import { createCommitScheduler } from "./commit-scheduler.ts";
-import { decorationsFor } from "./threads.ts";
-import { renderMarginalia } from "./marginalia.ts";
-
-// A `resolve` is an `op:"island"` structural change (island-comment's `setResolved`), and
-// `applyOp` (packages/model/src/ops.ts) silently no-ops that op when no model facet is
-// registered for the island's type -- loading a record REPLAYS every txn through that same
-// reducer, so without this call (before ANY doc is built from the record's txns) a thread
-// resolved in the past would read UNRESOLVED here while `zettel read --comments` reads it
-// resolved. Same one-line registration as tools/collab-proto/web/main.ts, tools/homepage/web/
-// main.ts, and tools/zettel-cli/src/index.ts.
-registerCommentIsland();
+import { mountConversation } from "./boot.ts";
 
 // The newsprint surface: doc-agnostic, ONE continuous @zettel/editor mount over the WHOLE
 // record -- no data-pos regions, no comments/glosses/marginalia/presence/mention-menu/publish
@@ -189,35 +177,22 @@ const load = async (): Promise<void> => {
   $("masthead").textContent = AGENT;
 
   const alloc = seatAllocator(AGENT, client.files().map((f) => f.name));
-  // `showBlock: isBodyBlock` -- the comment region ITSELF still does not render here (see the
-  // header comment: this surface carries no marginalia organs, so the region's raw block --
-  // a `comment-thread` island under the writer's prose -- stays hidden). But the conversation
-  // ANCHORED in the body now DOES: `decorations: decorationsFor` (Task 3) is view-dom's own
-  // existing pass-through option, re-read on every project() call, so an anchor keeps painting
-  // across edits without any book-keeping here. The rule is IMPORTED, not restated:
-  // `@zettel/marginalia`'s `isBodyBlock` is the same predicate `zettel read` skips the region
-  // by, so the two readers of one record cannot drift about what the document says. The
-  // region's own block stays reachable only through `zettel read --comments`; this hides the
-  // block, not the thread anchored inside the body.
-  editor = createEditor({
-    agent: AGENT, doc: client.doc, alloc, showBlock: isBodyBlock,
-    decorations: decorationsFor,
-  }).mount($("editor"));
-
-  // The rail: indicators for open threads beside the reading column, and the group line for
-  // resolved/orphaned threads behind it. `paint` re-reads `editor.doc` (never a cached
-  // snapshot) each time, and `subscribe` fires on every doc change -- local or applied from a
-  // peer -- AFTER the DOM is reconciled, which is exactly when a rendered thread is
-  // addressable. Task 6 gives `onOpen` a real pane; today it just re-paints (a click on a
-  // thread currently does nothing more).
-  let openThread: string | null = null;
-  const paint = (): void => renderMarginalia({
-    doc: editor!.doc,
-    railEl: $("rail"),
-    onOpen: (handle) => { openThread = handle; paint(); },
+  // `mountConversation` (boot.ts) owns the whole editor+rail assembly: `showBlock:
+  // isBodyBlock` hides the comment region's own raw block (a `comment-thread` island under
+  // the writer's prose -- this surface carries no marginalia organs of its own), while
+  // `decorations: decorationsFor` (Task 3) paints the conversation anchored INSIDE the body,
+  // and the rail paints on mount and repaints on every subsequent doc change. `isBodyBlock`'s
+  // rule is IMPORTED there, not restated: `@zettel/marginalia`'s predicate is the same one
+  // `zettel read` skips the region by, so the two readers of one record cannot drift about
+  // what the document says. The region's own block stays reachable only through
+  // `zettel read --comments`; this hides the block, not the thread anchored inside the body.
+  // Extracted to boot.ts (not inlined here) so a test can call the exact same assembly this
+  // page mounts with -- main.ts itself cannot be imported by a test (fetch/EventSource/
+  // location.search all run at its module top level).
+  editor = mountConversation({
+    agent: AGENT, doc: client.doc, alloc,
+    editorHost: $("editor"), railEl: $("rail"),
   });
-  paint();
-  editor.subscribe(paint);
 
   // Local commits -> fold into the client's own doc/wire ledger, then POST -- coalesced by
   // the commit-scheduler (M1 acceptance amendment; see commit-scheduler.ts's own doc

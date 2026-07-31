@@ -1,25 +1,19 @@
 // @vitest-environment jsdom
 // tools/newsprint/web/marginalia-visible.test.ts
 import { test, expect } from "vitest";
-import { createEditor } from "@zettel/editor";
 import { doc, marker, pid, text, serialize } from "@zettel/model";
-import { isBodyBlock, readThreads } from "@zettel/marginalia";
-import { registerCommentIsland } from "@zettel/island-comment";
+import { readThreads } from "@zettel/marginalia";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
-import { decorationsFor } from "./threads.ts";
+import { txnFromJson, txnOf } from "../../collab-proto/src/txn-io.ts";
 import { selectorFor } from "./thread-class.ts";
-import { renderMarginalia } from "./marginalia.ts";
-
-// `resolve()` is a `setResolved` island-change op, dispatched through the global island
-// registry (packages/model/src/island-registry.ts's `getIslandModel`). Unregistered, `apply`
-// no-ops the change silently (resolved stays false, no error) -- see the registration gate
-// below, proved red by first running this file WITHOUT this call: both the resolve-replay
-// gate and the rail-grouping gate failed for that exact reason (a resolved thread reading
-// back open). Registration is a per-process explicit call, never an import side effect, and
-// vitest isolates modules per test file, so this line is this file's own responsibility --
-// it does not lean on threads.test.ts or main.ts having called it.
-registerCommentIsland();
+// `mountConversation` (boot.ts) is the SAME assembly `main.ts` mounts with -- createEditor with
+// `showBlock`/`decorations`, the rail's paint/subscribe wiring, and `registerCommentIsland()`
+// (a module-top-level side effect of importing boot.ts itself, run before any test body below).
+// Repointing these tests at it (rather than a hand-built `createEditor` call) is what makes them
+// guard main.ts's own wiring: reverting any of the three things boot.ts owns must turn one of
+// these red (round-1 review finding -- see the mutation results in task-4-report.md).
+import { mountConversation } from "./boot.ts";
 
 // THE INVERSION OF marginalia-invisible.test.ts. That file gates the comment REGION staying
 // out of the body text, and every one of its assertions still holds -- hiding the region is
@@ -35,22 +29,30 @@ const commented = () => {
   return { c, handle };
 };
 
+// Every test below mounts two elements -- an editor host and a rail -- exactly as index.html
+// ships them (siblings, never nested), and tears both down in `finally`.
+const mountedPair = (): { editorHost: HTMLElement; railEl: HTMLElement } => {
+  const editorHost = document.createElement("div");
+  const railEl = document.createElement("aside");
+  document.body.append(editorHost, railEl);
+  return { editorHost, railEl };
+};
+
 test("an anchored thread paints a span carrying its own handle", () => {
   const { c, handle } = commented();
-  const root = document.createElement("div");
-  document.body.appendChild(root);
-  // The SAME options main.ts mounts with, plus the decorations seam.
-  const ed = createEditor({ agent: "julian", doc: c.doc, showBlock: isBodyBlock, decorations: decorationsFor }).mount(root);
+  const { editorHost, railEl } = mountedPair();
+  const ed = mountConversation({ agent: "julian", doc: c.doc, editorHost, railEl });
   try {
-    const painted = root.querySelectorAll(selectorFor(handle));
+    const painted = editorHost.querySelectorAll(selectorFor(handle));
     expect(painted.length, "the thread's anchor is painted and addressable").toBeGreaterThan(0);
     expect([...painted].map((e) => e.textContent).join("")).toBe("rich");
     // The hiding gates' own claims, restated here so this file cannot drift from them.
-    expect(root.textContent).toBe(PROSE);
-    expect(root.textContent).not.toContain("￼");
+    expect(editorHost.textContent).toBe(PROSE);
+    expect(editorHost.textContent).not.toContain("￼");
   } finally {
     ed.destroy();
-    root.remove();
+    editorHost.remove();
+    railEl.remove();
   }
 });
 
@@ -58,13 +60,12 @@ test("an anchored thread paints a span carrying its own handle", () => {
 // src/ops.ts:65) silently no-ops an `op:"island"` change when no model facet is registered for
 // the island's type -- `if (!facet) return doc;`. Loading a record REPLAYS every txn through
 // that same reducer, so a thread resolved in the past reads back UNRESOLVED unless
-// `registerCommentIsland()` (from `@zettel/island-comment`) has been called in THIS process
-// before the replay runs. This file deliberately never imports `@zettel/island-comment` itself
-// (registration is an explicit call, never an import side effect -- island-registry.ts), and
-// vitest isolates modules per test file, so the registry here starts empty regardless of what
-// other suites (e.g. threads.test.ts) register in their own isolated instance. That is what
-// makes "re-derive from files, with no registration anywhere in this file" a genuine red state.
-test("a thread resolved in the past reads resolved after being re-derived from txn FILES", () => {
+// `registerCommentIsland()` has run in THIS process before the replay runs. This test mounts
+// the re-derived doc through `mountConversation` itself (not just `readThreads` on a raw
+// `loadDoc` result) so it exercises boot.ts's own registration line, not an independent one --
+// deleting that line from boot.ts is mutation 2 in task-4-report.md, and this is the test that
+// must go red for it.
+test("a thread resolved in the past reads resolved when re-derived from txn FILES and mounted for real", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   const { handle } = c.comment(1 + PROSE.indexOf("rich"), 1 + PROSE.indexOf("rich") + 4, 1_785_000_000_000);
@@ -73,19 +74,29 @@ test("a thread resolved in the past reads resolved after being re-derived from t
   // Re-derive the doc from the append-only FILES, exactly as a reload/replay does -- never from
   // `c.doc`, the in-memory client's own live object.
   const rederived = loadDoc(base, c.files());
-  const thread = readThreads(rederived).find((t) => t.handle === handle);
-  expect(thread, "the thread survives replay").toBeDefined();
-  expect(thread!.resolved, "a resolve op applied during replay must not be silently dropped").toBe(true);
+  const { editorHost, railEl } = mountedPair();
+  const ed = mountConversation({ agent: "julian", doc: rederived, editorHost, railEl });
+  try {
+    const thread = readThreads(ed.doc).find((t) => t.handle === handle);
+    expect(thread, "the thread survives replay").toBeDefined();
+    expect(thread!.resolved, "a resolve op applied during replay must not be silently dropped").toBe(true);
+    // The rail agrees: a resolved thread is behind the group line, never painted as open.
+    expect(railEl.querySelectorAll(":scope > .rail-card").length, "not painted as an open indicator").toBe(0);
+    expect(railEl.querySelector("details.rail-group summary")!.textContent).toBe("1 resolved · 0 orphaned");
+  } finally {
+    ed.destroy();
+    editorHost.remove();
+    railEl.remove();
+  }
 });
 
 test("open threads are indicators; resolved and orphaned are behind the group line", () => {
   const { c, handle } = commented();
   const second = c.comment(1, 7, 1_785_000_000_002).handle;
   c.resolve(second, 1_785_000_000_003);
-  const railEl = document.createElement("aside");
-  document.body.appendChild(railEl);
+  const { editorHost, railEl } = mountedPair();
   const opened: string[] = [];
-  renderMarginalia({ doc: c.doc, railEl, onOpen: (h) => opened.push(h) });
+  const ed = mountConversation({ agent: "julian", doc: c.doc, editorHost, railEl, onOpen: (h) => opened.push(h) });
   try {
     expect(railEl.querySelectorAll(":scope > .rail-card").length, "one open indicator").toBe(1);
     const details = railEl.querySelector("details.rail-group")!;
@@ -95,5 +106,37 @@ test("open threads are indicators; resolved and orphaned are behind the group li
     expect(opened).toEqual([second]);
     (railEl.querySelector(":scope > .rail-card") as HTMLElement).click();
     expect(opened).toEqual([second, handle]);
-  } finally { railEl.remove(); }
+  } finally {
+    ed.destroy();
+    editorHost.remove();
+    railEl.remove();
+  }
+});
+
+// THE SUBSCRIBE-WIRING GATE (round-1 review finding, mutation 3). A doc change that arrives
+// through `Editor.applyExternal` -- a peer's txn landing, exactly as main.ts's own `refresh()`
+// applies one -- must repaint the rail on its own, with nobody calling `paint()` by hand. If
+// `mountConversation` stopped calling `editor.subscribe(paint)`, this is the test that would
+// keep passing on the INITIAL paint (mount always paints once) and only die here, on the
+// second one -- which is exactly the coverage gap the reviewer flagged.
+test("a peer's resolve, applied externally, repaints the rail with no manual paint() call", () => {
+  const { c, handle } = commented();
+  const { editorHost, railEl } = mountedPair();
+  const ed = mountConversation({ agent: "julian", doc: c.doc, editorHost, railEl });
+  try {
+    expect(railEl.querySelectorAll(":scope > .rail-card").length, "starts open").toBe(1);
+
+    // `c` is a second, independent replica of the same record -- its own `resolve` is the
+    // "peer" whose txn arrives over the wire, exactly as main.ts's `refresh()` decodes and
+    // applies one via `editor.applyExternal(txnOf(txnFromJson(f.json)))`.
+    const resolveFile = c.resolve(handle, 1_785_000_000_002);
+    ed.applyExternal(txnOf(txnFromJson(resolveFile.json)));
+
+    expect(railEl.querySelectorAll(":scope > .rail-card").length, "no longer an open indicator, with no paint() call in this test").toBe(0);
+    expect(railEl.querySelector("details.rail-group summary")!.textContent).toBe("1 resolved · 0 orphaned");
+  } finally {
+    ed.destroy();
+    editorHost.remove();
+    railEl.remove();
+  }
 });
