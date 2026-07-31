@@ -20,7 +20,9 @@ M2 makes the conversation visible and answerable **in the editor**, and nothing 
 
 ## 2. Scope — six items, nothing else
 
-1. **See threads** — indicators on anchored ranges in the reading column; open a thread from them.
+1. **See threads** — indicators on anchored ranges in the reading column; open a thread from
+   them. The end-of-rail group (resolved + orphaned) EXPANDS to a list, and every entry opens
+   in the pane like any other thread — see § 4.5.
 2. **Open a thread from a selection** — the selection affordance, comment only.
 3. **The pane, ONE mode** — Study. Drawer and Conversation wait;
    `docs/marginalia-mockups-v3.html` remains the eventual authority.
@@ -220,14 +222,47 @@ subtly — an orphan **has no location**, so pinning invents geometry the record
 F2 seals it structurally: a collapsed anchor paints nothing, so the end-of-rail group is not
 merely the honest home for orphans, it is the **only** one the decoration seam offers.
 
-State derivation, one predicate each, all from `readThreads`:
+**The group EXPANDS (Julian's ruling, 2026-07-31), and this is item 6's floor, not its next
+inch.** Item 6 was boarded as orphan *cards*, not an orphan *count*: a line reading
+`1 orphaned` that cannot open is the `marginalia-invisible` sin at one remove — the surface
+admits the record holds something and still will not show it, and **a locked door with an
+honest label is still a locked door**. For orphans the public claim is *they orphan, not
+vanish*; a count-only rail is a vanishing with a headstone.
+
+Bounded so it stays cheap: a **flat list** under the group line, house fade, dimming as the
+only per-state treatment, **no pagination, no reordering cleverness**. Each entry opens in the
+pane exactly as any thread does. Resolved entries open with **Reopen** available — expansion
+is what makes D2 coherent, and it is "a surface must not show a state it cannot leave"
+completing itself.
+
+State derivation, all from `readThreads`:
 
 | state | predicate | rail |
 |---|---|---|
 | open | `!resolved && anchor.to > anchor.from` | indicator at the union top |
-| orphaned | `!resolved && anchor.to === anchor.from` (F2) | end-of-rail group |
-| resolved | `resolved` (regardless of anchor) | end-of-rail group |
+| orphaned | `anchor.to === anchor.from` (F2) | group, expandable |
+| resolved | `resolved` | group, expandable |
 | retracted | `deleted` | absent (default `readThreads` already hides it) |
+
+**The counts are PROPERTY counts, not a partition — and the record forces the distinction.**
+A thread can be both: the specimen this milestone is gated on, `379.anVsaWFu`, is **resolved
+AND orphaned** (`zettel read --comments` prints it as `● [resolved] "(deleted)"`, and it is
+the copy's *only* orphan). Under a partition with resolved winning, that record's line would
+read `… · 0 orphaned` while an orphan sat in the list — the exact lie of omission the ruling
+exists to prevent. So: **a thread that is both is listed ONCE and counted in BOTH numbers.**
+Gate G11 pins it; the mutation is making the classification a partition, which drops the
+orphan count to zero and goes red.
+
+**The orphan's pane view (Julian's pin) — and the fact that decides it.** An orphaned thread
+must show something *true* about what its anchor pointed at: the island's stored excerpt if
+the record holds one, otherwise an honest sentence — **never a fabricated location, never
+silence**. The record holds none: `CommentProps` is `{resolved, resolvedBy, reactions}`
+(`packages/island-comment/src/index.ts:42`) and `buildComment` files the island with
+`emptyBody()` and no excerpt. So in M2 the sentence is not a fallback, it is **the** path —
+*"the text this thread pointed at was deleted"* — and it is consistent with what the CLI
+already says in the same situation (`(deleted)`), so the two readers of one record do not
+contradict each other. Storing an excerpt at creation time would change this; it is **boarded,
+not absorbed** (§ 11).
 
 ### 4.6 The composer (P3 — load-bearing, not a preference)
 
@@ -292,6 +327,8 @@ from the pre-change implementation**.
 | G6 | allocator: mint a thread, then type ⇒ no duplicate position ids under the seat; a reload re-derives the same doc | node | § 4.4. Mutation: drop the `applyExternal` call ⇒ red. |
 | G7 | selection → comment: `anchorText` equals exactly the selected string | Chromium | Item 2. Guards off-by-one at both anchor ends. |
 | G8 | resolve: a resolved thread leaves the open rail, appears in the group, and the record shows `resolved:true` | jsdom | Item 5. |
+| G10 | **the specimen, end to end**: expand the group on the real record, open `379.anVsaWFu`, read its whole conversation, and see the honest deleted-anchor sentence — no invented location, no silence | jsdom over a record COPY | Julian's pin. Fixture proven first: assert the copy really holds a collapsed anchor for that handle. Note it is a **resolved** orphan — a gate written to find it under "orphaned only" would fail for the wrong reason. |
+| G11 | a thread that is both resolved and orphaned is listed ONCE and counted in BOTH numbers | jsdom | § 4.5. Mutation: classify as a partition ⇒ the orphan count drops to 0 ⇒ red. |
 | G9 | the record is never edited by the surface: no txn file is written except through `Client` | node | The livenessId rule, held. |
 
 **Suites that must stay green, unchanged:** homepage golden (byte-identical),
@@ -342,11 +379,16 @@ comment (G7) → resolve + the group line (G8) → the allocator gate (G6) → a
 - **Row 20 — the pointer's liveness manner.** Unimplemented; named in § 8.
 - **Retract in the editor (D3).** Not free; wants the re-anchoring gates ADR 019 established.
 - **Reopen (D2), if it turns out not to be free.**
+- **Storing an anchor excerpt on the thread island at creation time.** It would let an orphan
+  show the words it was about rather than a sentence about their absence. It is a record-shape
+  change (`CommentProps`), so it is a slice, not a ride-along.
 
-## 12. Open questions for review
+## 12. Review — settled
 
-1. **D1** — pane-over-gutter vs the v3 mockup's side-by-side frame with a narrowing measure.
-2. **D2** — reopen in, or boarded?
-3. Should the group line be **clickable in M2** (expanding to list resolved/orphaned threads),
-   or is the honest *count* enough for this milestone? The count alone satisfies "must not lie
-   about them"; expansion is the natural next inch and the cheapest thing to get wrong.
+1. **D1** — accepted (pane over the gutter, no reflow).
+2. **D2** — accepted (reopen rides along if free; expansion is what makes it reachable).
+3. **D3** — accepted; retract boarded, with the re-anchoring gates left to ADR 019's territory.
+4. **The group line is clickable, in M2** — Julian's ruling, § 4.5: the expansion is item 6's
+   floor, not scope beyond it.
+
+Nothing is open. The plan follows.
