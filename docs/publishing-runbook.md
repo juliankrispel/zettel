@@ -56,13 +56,51 @@ gh repo edit juliankrispel/zettel \
 
 ## Phase 4 — npm **[operator, slice boundary]**
 
+**The fence is in place** (2026-07-31, `docs/superpowers/specs/2026-07-31-publish-identity-pin-design.md`).
+What it guarantees, and what it does not:
+
+- `tools/zettel-cli/package.json` carries `publishConfig` pinning
+  `https://registry.npmjs.org/` and `access: public`. This is tracked in git, so it holds
+  in worktrees, fresh clones and on other machines — unlike the repo root's `.npmrc`,
+  which is gitignored and which npm does not walk up the tree to find anyway.
+- All eleven `@zettel/*` packages are `private: true`. A real publish throws `EPRIVATE`
+  from `libnpmpublish`, before any network call.
+  **Do not try to verify this with `npm publish --dry-run` — it exits 0 and prints a
+  normal "Publishing to" notice.** npm's private guard sits inside `libnpmpublish`, which
+  `lib/commands/publish.js` only calls when NOT dry-running; the check in the command
+  itself is gated on npm-workspaces, which this repo does not use (it uses
+  `pnpm-workspace.yaml`). The fence is real, the cheap check just cannot see it.
+- `prepublishOnly` runs `scripts/preflight-publish.mjs`, which refuses unless the package
+  is allowlisted, its version is not `0.0.0`, its registry is pinned, and
+  `npm whoami` is `juliankrispel`. **`npm publish --ignore-scripts` skips this.**
+- `scripts/publish-fences.test.ts` fails the suite if any manifest becomes publishable
+  without being declared.
+
+**To publish `zettel`:**
+
+```sh
+cd tools/zettel-cli
+npm publish          # preflight runs; publishConfig picks the registry
+```
+
+**To release a `@zettel/*` package for the first time**, deliberately, in one reviewable commit:
+
+1. remove `"private": true` from its `package.json`;
+2. add the same `publishConfig` block `tools/zettel-cli` has;
+3. set a real version (not `0.0.0`);
+4. add its name to `PUBLISHABLE` in `scripts/publish-identity.mjs`;
+5. `pnpm vitest run scripts/publish-fences.test.ts` must be green before you publish.
+
+- [ ] Still open: `--provenance`. It needs CI with OIDC, and publishing was decided to
+      stay a by-hand act on the laptop. Revisit only if publishing moves to GitHub Actions.
+- [ ] Still open: the fate of bare `zettel@0.0.1` from 2019 — leave as a historical marker
+      (recommended; it is part of the provenance story). Do not unpublish.
+- [ ] Still open, different blast radius: a fresh clone or worktree resolves *dependencies*
+      from CodeArtifact too, for the same gitignored-`.npmrc` reason. Not fixed here.
+- [ ] Operator, out of band: `npm profile enable-2fa auth-and-writes`. It is the only
+      measure that survives a stolen token, which no repo configuration can address.
 - [ ] `repository`, `homepage`, `bugs` fields in each `package.json`
       (`git+https://github.com/juliankrispel/zettel.git`) — tracked files, operator's commit.
-- [ ] First publishes: `@zettel/editor` etc. with `npm publish --provenance --access public`
-      (provenance links the package to the GitHub repo/CI — worth it from day one).
-- [ ] Decide the fate of bare `zettel@0.0.1`: leave as historical marker (recommended;
-      it is part of the provenance story) or publish the new meta-package over it later.
-      Do not unpublish.
 
 ## Phase 5 — Site
 
