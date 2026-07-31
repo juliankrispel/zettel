@@ -122,19 +122,33 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
 
 /* ---- the rail --------------------------------------------------------------
    A column beside the measure, not inside it (index.html: a sibling of `.measure`, which is
-   itself a sibling of `#editor`'s mount host). Task 5 replaces this placeholder placement with
-   measured geometry keyed to each thread's own rect; today it is a plain fixed column so the
-   rail exists and is addressable before that measurement lands. */
+   itself a sibling of `#editor`'s mount host).
+   `rail.ts`'s `measureAnchors` produces DOCUMENT-space coordinates (`rect.top + scrollY` --
+   distance from the top of the WHOLE page, not the viewport), and `marginalia.ts` writes them
+   straight onto each card as `position: absolute; top: ${p.y}px`. For that number to land in
+   the right place, `#rail` itself -- the containing block those `top` values are resolved
+   against -- must anchor its OWN origin at document Y=0, not float at a fixed viewport offset.
+   `position: fixed` (the placeholder this used to be) breaks that: a fixed ancestor's box
+   stays pinned to the viewport as the page scrolls, so a document-space `top` measured this
+   paint would be visibly wrong the instant the reader scrolls -- forcing a scroll listener
+   that re-projects viewport <-> document coordinates on every frame just to keep cards from
+   drifting off their anchors. `position: absolute` with `top: 0` instead anchors `#rail` to
+   the document's own initial containing block: it moves with the page exactly like the prose
+   beside it, so a card's document-space `top` IS its position, this paint and every one after,
+   with no listener required. `max-height`/`overflow-y: auto` are gone for the same reason:
+   a thread can anchor anywhere in a document far taller than one screen, and clipping/
+   scrolling the rail's OWN box would reintroduce a second, independent scroll position the
+   placed `top`s are never aware of. `display: flex` is gone too -- it had nothing left to
+   arrange: every anchored card is now taken out of flow by its own `position: absolute`
+   (per spec, absolutely-positioned children are not flex items and flex has no say over
+   them), and the one element still in normal flow -- `.rail-group`, the resolved/orphaned
+   line, which has no anchor and is deliberately never given a `position` of its own -- lays
+   out as an ordinary block without needing a flex container to do it. */
 #rail {
-  position: fixed;
-  top: 4vh;
+  position: absolute;
+  top: 0;
   right: max(1.5vw, calc((100vw - 62rem) / 2 - 15rem));
   width: 14rem;
-  max-height: 88vh;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
 }
 
 .rail-card {
