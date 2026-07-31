@@ -13,7 +13,7 @@
 // on this interface). Confirmed by reading `MountHandle` (mount.ts:51-172) and the returned
 // object literal (mount.ts:2600-2670): no `type` identifier appears anywhere on either.
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid, positionCount, materialize, type Doc } from "@zettel/model";
+import { doc, marker, text, pid, spliceAt, positionCount, materialize, type Doc } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
 
 let root: HTMLElement;
@@ -30,6 +30,30 @@ afterEach(() => {
 });
 
 const isBody = (blockType: string): boolean => blockType === "paragraph";
+
+// Park a collapsed caret at the very end of `el`'s rendered text (copied from
+// mount.showblock-caret.test.ts's own helper of the same name) -- used below only to READ OFF
+// the last addressable offset via liveCaretOffset, then the selection is cleared again so
+// dispatch sees no resolvable selection, same as the refusal test above.
+const caretAtEndOf = (el: Element): void => {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let last: Text | null = null;
+  for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) last = n as unknown as Text;
+  if (last === null) throw new Error("expected a text node to place the caret in");
+  const r = document.createRange();
+  r.setStart(last, last.data.length);
+  r.collapse(true);
+  const s = window.getSelection();
+  if (!s) throw new Error("no window Selection available");
+  s.removeAllRanges();
+  s.addRange(r);
+};
+
+const liveCaretOffset = (h: MountHandle): number => {
+  const s = window.getSelection();
+  if (!s || s.anchorNode === null) throw new Error("no live selection");
+  return h.debugResolveDomPoint(s.anchorNode, s.anchorOffset);
+};
 
 // One rendered block and one the filter hides — the newsprint shape in miniature.
 // Distinct agent letters per run (as mount.showblock-caret.test.ts's own `mixed` fixture does):
@@ -62,4 +86,38 @@ test("with NO view filter, the doc-end fallback still inserts — the fix is not
   handle = mount(root, mixed, { agent: "a" });
   handle.insertText("X");
   expect(materialize(handle.getDoc())).toContain("X");
+});
+
+// The other half of ADR 021's split, uncovered by the tests above (which only exercise
+// `insertText`'s content-refuses path): `dispatch`'s fallback is a SELECTION snapshot, not
+// content, so with a view filter and no resolvable selection it must CLAMP via
+// `nearestRenderedOffset` instead of refusing -- and, unlike `insertText`, it must not throw at
+// all, because a caller dispatching a structural op has no way to "set a selection first" the
+// way a typist does.
+test("with a view filter and no selection, dispatch CLAMPS to the nearest addressable offset — a caret guess, not content", () => {
+  handle = mount(root, mixed, { agent: "a", showBlock: isBody });
+
+  // Read off the last addressable offset via the SAME infra the caret tests use (caret-at-end +
+  // debugResolveDomPoint), then clear the selection again -- this is "no resolvable selection",
+  // not "a selection that happens to equal the fallback".
+  caretAtEndOf(root.querySelector("p")!);
+  const lastAddressableOffset = liveCaretOffset(handle);
+  expect(lastAddressableOffset).toBe(6); // marker(0) + "hello"(1..5) -- the end of the ONE rendered block
+  window.getSelection()!.removeAllRanges();
+
+  // Fixture check, prove-before-property: the raw doc end genuinely sits PAST the last
+  // addressable offset. Without this, a fixture where the two coincide would pass every
+  // assertion below for free and gate nothing.
+  const before = handle.getDoc();
+  expect(positionCount(before)).toBeGreaterThan(lastAddressableOffset);
+
+  // A structural op landing in the HIDDEN region (same shape `appendHiddenBlock` uses in
+  // mount.showblock-caret.test.ts) -- what the op does is irrelevant to this fallback, only
+  // that dispatch has no resolvable selection to snapshot before committing it.
+  expect(() => handle!.dispatch(spliceAt(before, positionCount(before), 0, [text(pid("z", 0), "Q")]))).not.toThrow();
+
+  // The resulting live selection sits at the last RENDERED offset (6), not the new, larger raw
+  // doc end (32) -- the clamp, not the refusal, and not a stale unclamped offset either.
+  expect(positionCount(handle.getDoc())).toBe(32);
+  expect(liveCaretOffset(handle)).toBe(lastAddressableOffset);
 });
