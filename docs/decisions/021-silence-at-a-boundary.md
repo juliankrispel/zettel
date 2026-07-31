@@ -239,17 +239,34 @@ first op (falsy, the sink vanishes), `1` for the second (not callable, it throws
 member of this family: **an API whose misuse is indistinguishable from correct use.** It was named at
 design time and every site became an explicit lambda in the same commit.
 
-The spec named **two** such sites. There were **five**, two of them outside `packages/model`
-([`packages/model/src/liveness-register.test.ts`](../../packages/model/src/liveness-register.test.ts)
-and [`packages/fuzz/src/delivery-order.ts`](../../packages/fuzz/src/delivery-order.ts)) — and those
-two were visible **only as type errors**. No test would ever have caught them.
+The spec named **two** such sites. There were **five**, enumerated here from the diff that fixed
+them (`af2a386`) rather than from any brief:
 
-Their gate is therefore the **pinned `pnpm typecheck` baseline**, not unit-test coverage, and this
-ADR says so plainly rather than letting "gated" imply a suite. It is a legitimate gate of a
-different kind, and it was proved the same way any gate here is proved: each site was reverted
-independently to the bare form and the resulting compiler error recorded at the site (TS2769 /
-TS2345 / TS2322). Because the baseline is pinned at exactly three pre-existing errors at two
-locations, a fourth is a hard build failure. The pin is by **location and count**, never line number.
+- `packages/model/src/transaction.ts` — **three**: `apply` (the one the spec named), and both folds
+  inside `invertWith` (`after`, and the `D` fold).
+- [`packages/model/src/liveness-register.test.ts`](../../packages/model/src/liveness-register.test.ts) — one.
+- [`packages/fuzz/src/delivery-order.ts`](../../packages/fuzz/src/delivery-order.ts) — one, and the
+  **only** one outside `packages/model`.
+
+The **three the spec did not enumerate** — `invertWith`'s `D` fold, the liveness-register test, and
+`delivery-order.ts` — were visible **only as type errors**. No test would ever have caught them: a
+bare reduce hands op 0 the index `0`, which is falsy and simply vanishes, and hands later ops an
+integer that is only ever called if a skip actually fires. Their gate is therefore the **pinned
+`pnpm typecheck` baseline**, not unit-test coverage, and this ADR says so plainly rather than
+letting "gated" imply a suite. It is a legitimate gate of a different kind, and it was proved the
+way any gate here is proved: each site was reverted independently to the bare form and the resulting
+compiler error recorded at the site (TS2769 / TS2345 / TS2322, `a1db18b`). Because the baseline is
+pinned at exactly three pre-existing errors at two locations, a fourth is a hard build failure. The
+pin is by **location and count**, never line number.
+
+> **Corrected 2026-07-31, before merge.** This passage first said "two of them outside
+> `packages/model`" and named `liveness-register.test.ts` as one of the two. That file's own path is
+> `packages/model/src/liveness-register.test.ts` — inside the package, and there since it was
+> created. The error came from the plan's supplement and was carried through unchecked into both
+> this ADR and board row 27; a reviewer caught it. The substantive claim is untouched (five sites,
+> three of them gated by typecheck alone), but an ADR arguing that a call-site list assembled from
+> memory is not a sweep cannot ship a checkable location error in that very argument. Recorded
+> rather than quietly amended, per this document's own subject.
 
 ### (d) Newsprint's collector is V1 — it aggregates and warns; nothing is rendered
 

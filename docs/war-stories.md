@@ -639,11 +639,21 @@ exactly what it did, and was still the worst defect the milestone found.
 
 **And the execution's own lesson, which belongs to this entry as much as the defects do: the plan's
 text was the defect source in three of the seven tasks.** An undercounted call-site list (the spec
-named two bare `reduce(applyOp, …)` sites; there were five, two of them outside `packages/model` and
-visible only as type errors); a cross-channel leak that let one txn file be reported as *both*
+named two bare `reduce(applyOp, …)` sites; there were five — three in `transaction.ts`, one in
+`liveness-register.test.ts`, one in `packages/fuzz/src/delivery-order.ts` — and the three the spec
+did not name were visible only as type errors); a cross-channel leak that let one txn file be reported as *both*
 corrupt and merely-uninterpretable, two true-sounding statements that cannot both describe what
 happened; and a position-id collision in a test fixture that would have made gates pass and fail for
 reasons unrelated to the code under test. Each was caught by a reviewer reading the real source
 instead of trusting the brief — and the same discipline, applied once more while writing ADR 021,
 found two further unwired `apply()` sites and a `SkipCode` member that nothing emits. **A brief is a
 claim about the code, not a reading of it.**
+
+And the sentence above earned its own footnote the hard way: the ADR's first draft, and board row 27
+with it, said two of those five sites were "outside `packages/model`" — one of them
+`packages/model/src/liveness-register.test.ts`, whose path says otherwise and always has. The claim
+came from the controlling brief and was carried through unchecked, into the very passage arguing
+that a call-site list assembled from memory is not a sweep. A reviewer caught it before merge; both
+copies are corrected and the correction is recorded in ADR 021 §6(c) rather than quietly applied.
+**The lesson is not "briefs are unreliable" — it is that a claim of the form "X is in Y" is checkable
+in one command, and prose that argues for precision is exactly where nobody thinks to run it.**
