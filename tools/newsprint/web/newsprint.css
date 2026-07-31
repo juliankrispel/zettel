@@ -109,3 +109,79 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
 
 /* caret + selection: darkroom-friendly, no glaring blue */
 #editor ::selection { background: rgba(122, 74, 31, 0.18); }
+
+/* ---- the conversation, anchored -------------------------------------------
+   An anchored thread's own text: a quiet underline, never a highlight loud enough to compete
+   with the ink around it -- the surface is still a page, not a review tool. */
+.zthread {
+  text-decoration: underline;
+  text-decoration-color: rgba(122, 74, 31, 0.4);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.16em;
+}
+
+/* ---- the rail --------------------------------------------------------------
+   A column beside the measure, not inside it (index.html: a sibling of `.measure`, which is
+   itself a sibling of `#editor`'s mount host). Task 5 replaces this placeholder placement with
+   measured geometry keyed to each thread's own rect; today it is a plain fixed column so the
+   rail exists and is addressable before that measurement lands. */
+#rail {
+  position: fixed;
+  top: 4vh;
+  right: max(1.5vw, calc((100vw - 62rem) / 2 - 15rem));
+  width: 14rem;
+  max-height: 88vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.rail-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  width: 100%;
+  padding: 0.5rem 0.6rem;
+  border: none;
+  border-left: 2px solid rgba(122, 74, 31, 0.4);
+  background: rgba(122, 74, 31, 0.06);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.rail-card:hover { background: rgba(122, 74, 31, 0.12); }
+.rail-excerpt {
+  font-size: 0.82rem;
+  font-style: italic;
+  color: #1a1712;
+}
+.rail-meta {
+  font-size: 0.68rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #8d867a;
+}
+
+/* the group: resolved + orphaned threads, collapsed behind their own count line. Expands on
+   click -- never a state the surface admits exists and still will not show. */
+.rail-group summary {
+  font-size: 0.72rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #8d867a;
+  cursor: pointer;
+  padding: 0.3rem 0;
+}
+.rail-group .rail-card { opacity: 0.7; }
+.rail-group[open] .rail-card {
+  animation: rail-fade-in 0.18s ease-out both;
+}
+.rail-card.is-resolved { border-left-color: rgba(122, 74, 31, 0.25); }
+.rail-card.is-orphaned { border-left-style: dashed; }
+
+@keyframes rail-fade-in {
+  from { opacity: 0; transform: translateY(-2px); }
+  to { opacity: 0.7; transform: translateY(0); }
+}
