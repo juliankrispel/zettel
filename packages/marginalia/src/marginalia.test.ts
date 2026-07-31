@@ -1,7 +1,7 @@
 import { test, expect, beforeAll } from "vitest";
 import { doc, marker, text, createAllocator, apply } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { buildComment, buildReplyRich, readThreads, blockToHtml, buildRetractThread, type InlinePara, type ReplyBlock } from "./index.js";
+import { buildComment, buildReplyRich, buildResolve, buildReopen, readThreads, blockToHtml, buildRetractThread, type InlinePara, type ReplyBlock } from "./index.js";
 
 // Doc-level unit tests for the moved comment mechanics (comments.ts + reply-render.ts).
 // No Client, no importMarkdown (those are tools concerns) — a hand-built Doc + a bare
@@ -51,6 +51,17 @@ test("buildReplyRich with two pre-parsed InlinePara -> ONE reply, two blocks, ri
 test("blockToHtml wraps a bold span in <strong>", () => {
   const block: ReplyBlock = { text: "a b", marks: [{ type: "bold", from: 2, to: 3 }] };
   expect(blockToHtml(block)).toBe("a <strong>b</strong>");
+});
+
+// Task 8's D2 ruling: reopen is a sibling of resolve -- the same setResolved island op with
+// false in place of true, so a resolve -> reopen round trip must leave the thread exactly as
+// buildComment left it: unresolved, open for the rail/pane classify() logic to pick up again.
+test("buildResolve -> buildReopen round-trips a thread back to unresolved", () => {
+  const { doc: d, alloc, handle } = seed();
+  const resolved = apply(d, buildResolve(d, "julian", alloc, handle));
+  expect(readThreads(resolved).find((t) => t.handle === handle)!.resolved).toBe(true);
+  const reopened = apply(resolved, buildReopen(resolved, "julian", alloc, handle));
+  expect(readThreads(reopened).find((t) => t.handle === handle)!.resolved).toBe(false);
 });
 
 test("buildRetractThread: absent from default reading, present + attributed under showDeleted", () => {

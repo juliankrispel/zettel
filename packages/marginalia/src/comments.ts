@@ -136,6 +136,15 @@ const applyToSlot = (doc: Doc, threadId: PositionId, splice: ReturnType<typeof s
 export const buildResolve = (_doc: Doc, agent: AgentId, alloc: Allocator, handle: string): Transaction =>
   tx(meta("resolve", agent), setResolved(parsePositionId(handle), alloc.alloc(1)[0]!, true));
 
+// Reopen a thread — D2's "if it is free": the SAME LWW island op `buildResolve` uses
+// (`setResolved`), with `false` in place of `true`. `setResolved` already takes the boolean, so
+// this needs no new op kind, no model change, and no new island facet — a sibling builder is
+// the whole slice. Converges exactly like `buildResolve`: the highest-ranked `setResolved` op
+// (by `pidCompare`) wins, so a resolve and a reopen racing concurrently settle deterministically
+// regardless of delivery order.
+export const buildReopen = (_doc: Doc, agent: AgentId, alloc: Allocator, handle: string): Transaction =>
+  tx(meta("reopen", agent), setResolved(parsePositionId(handle), alloc.alloc(1)[0]!, false));
+
 // React to a target (the thread's opening comment, target = thread id; or a reply block, target =
 // that block's marker id). One island op on the thread. `value=false` retracts (toggle off).
 export const buildReact = (
@@ -143,25 +152,67 @@ export const buildReact = (
 ): Transaction =>
   tx(meta("react", agent), react(parsePositionId(thread), alloc.alloc(1)[0]!, parsePositionId(target), emoji, value));
 
+// THE ONE BOUNDARY RULE, shared by both walkers of a thread's body slot (the reader below and
+// this retract lookup): a marker starts a NEW reply when it carries REPLY_FIRST (the shape every
+// builder in this repo mints — buildReply/buildReplyRich allocate every block of one call
+// through the same `alloc`, hence the same agent, so no builder has ever produced one reply's
+// blocks under two agents), OR no reply is currently open (`openAuthor === null` — a
+// continuation cannot legally be the first thing in a slot), OR the marker's minting agent
+// differs from the reply already open (a block minted by a DIFFERENT agent can never be someone
+// else's continuation, however it's typed). The third arm is what the live record needs: thread
+// 379.anVsaWFu holds three blocks by two agents (julian, claude-cowork, julian), every one typed
+// REPLY_CONT ("paragraph") because they predate the reply/continuation distinction — without
+// this arm they fold into one Reply and the second author's words render under the first
+// author's byline. See specimen.test.ts (the read side) and its retract-round-trip sibling
+// (the write side, below).
+const opensNewReply = (r: { readonly markerType: string; readonly id: PositionId }, openAuthor: AgentId | null): boolean =>
+  r.markerType === REPLY_FIRST || openAuthor === null || r.id.agent !== openAuthor;
+
 // The live-offset range of a WHOLE reply (all its blocks) whose first-block marker is
-// `replyMarkerId`, within the body slot: from that "reply" marker through every run up to
-// (excluding) the next "reply" marker, or the slot end. Tombstones are skipped in both the
-// offset accumulation (live-offset space) and the length accumulation (retract only live runs).
+// `replyMarkerId`, within the body slot: from that marker through every run up to (excluding)
+// the next reply boundary (`opensNewReply`, above), or the slot end. The marker is found BY ID
+// alone, not by type — `readThreads` can hand back a reply whose boundary marker is typed
+// REPLY_CONT (the legacy shape), and retract must be able to find exactly the block a caller
+// named, whatever it is typed. Tombstones are skipped in both the offset accumulation
+// (live-offset space) and the length accumulation (retract only live runs).
+//
+// Finding the marker by id is not enough on its own: an id can belong to a CONTINUATION block —
+// one `opensNewReply` says does NOT start a reply (same agent, not REPLY_FIRST, something
+// already open). Before this check existed, such an id was accepted anyway and retract sliced
+// out exactly that one continuation block, silently truncating someone's reply with no
+// `deleted`/`deletedBy` anywhere in the reading — a write-side "silently gone", worse than the
+// loud refusal this function used to give back when it keyed on the marker's own REPLY_FIRST
+// type. No reader hands out a continuation block's id today (`Reply.handle` is always the
+// FIRST block), so this refuses a shape nothing in this repo currently produces as input — but
+// the function must not trust its caller to be well-behaved forever. `openAuthor` is threaded
+// through the scan up to the target so the check asks the exact question `readReplies` would:
+// "does this marker open a reply, given what's open right before it?"
 const replyBlockRange = (body: Doc, replyMarkerId: PositionId): { start: number; len: number } => {
   const runs = [...body.store.runs()];
   let offset = 0;
+  let openAuthor: AgentId | null = null; // mirrors readReplies' `current?.author` as we scan forward
   for (let i = 0; i < runs.length; i++) {
     const r = runs[i]!;
     const rlen = r.kind === "text" ? r.text.length : 1;
-    if (r.kind === "marker" && r.markerType === REPLY_FIRST && r.id.agent === replyMarkerId.agent && r.id.counter === replyMarkerId.counter && !r.deleted) {
-      let len = rlen;
-      for (let j = i + 1; j < runs.length; j++) {
-        const rr = runs[j]!;
-        if (rr.kind === "marker" && rr.markerType === REPLY_FIRST) break; // next reply — stop
-        if (rr.deleted) continue;                                          // skip tombstones (Minor-1 fix)
-        len += rr.kind === "text" ? rr.text.length : 1;
+    if (r.kind === "marker" && !r.deleted) {
+      const isTarget = r.id.agent === replyMarkerId.agent && r.id.counter === replyMarkerId.counter;
+      if (isTarget) {
+        if (!opensNewReply(r, openAuthor)) {
+          // A continuation-block id: not a reply boundary. Same loud refusal a REPLY_FIRST-only
+          // type check used to give — retract must never silently drop a fragment of a reply.
+          throw new Error(`retract-reply: reply block not found: ${serializePositionId(replyMarkerId)}`);
+        }
+        const author = r.id.agent;
+        let len = rlen;
+        for (let j = i + 1; j < runs.length; j++) {
+          const rr = runs[j]!;
+          if (rr.kind === "marker" && opensNewReply(rr, author)) break; // next reply — stop
+          if (rr.deleted) continue;                                          // skip tombstones (Minor-1 fix)
+          len += rr.kind === "text" ? rr.text.length : 1;
+        }
+        return { start: offset, len };
       }
-      return { start: offset, len };
+      if (opensNewReply(r, openAuthor)) openAuthor = r.id.agent;
     }
     if (!r.deleted) offset += rlen; // live-offset space skips tombstones
   }
@@ -355,11 +406,19 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
     const live = !r.deleted;                             // Task 1 convention: live-offset space skips tombstones
     if (r.kind === "marker") {
       const start = live ? offset + 1 : offset;           // the block's text starts just after a LIVE marker
-      if (r.markerType === REPLY_FIRST) {                 // a new reply begins
+      // `opensNewReply` (above `replyBlockRange`) is the ONE boundary rule, shared with the
+      // retract lookup: REPLY_FIRST, or nothing open yet, or a change of minting agent — never
+      // the marker's raw type alone, which is what used to fold a second author's paragraph into
+      // the first author's reply (see the comment on `opensNewReply` for the live specimen this
+      // recovers, and why a same-agent run is the only thing a continuation can legally be).
+      if (opensNewReply(r, current?.author ?? null)) {
         flush();
         current = { author: r.id.agent, markerId: r.id, text: "", deleted: r.deleted === true, deletedBy: r.deleted ? r.livenessId?.agent : undefined, blocks: [] };
         current.blocks.push({ text: "", start, end: start, objects: [] });
       } else if (current) {                               // a continuation paragraph of the current reply
+        // `opensNewReply` returning false already implies `current` is non-null (its second arm
+        // is `openAuthor === null`, which is always true otherwise) -- this check is for the
+        // type-checker, which cannot see through the function call, not a new failure mode.
         current.text += "\n";
         current.blocks.push({ text: "", start, end: start, objects: [] });
       }

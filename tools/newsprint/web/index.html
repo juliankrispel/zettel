@@ -31,6 +31,17 @@
            only make it once it can keep it. -->
       <div id="editor"></div>
     </div>
+    <!-- The rail: indicators for open threads, and the group line for the rest. Outside
+         #editor by construction -- anything inside the mount host belongs to the model. -->
+    <aside id="rail" aria-label="conversation"></aside>
+    <!-- The Study pane: where a thread opened from the rail is actually READ (Task 6), and
+         where a summoned agent's reply will land (Task 7's composer, an `#pane-composer`
+         child pane.ts's `renderPane` never rebuilds). Sibling of #rail, not nested inside it
+         -- the rail is the index, this is the reading surface. Starts `hidden`; main.ts shows
+         it the instant a thread is opened and hides it again on close, same "boot notice"
+         posture #alarm and #booting already carry: a surface that isn't wired yet must not
+         look like one that is. -->
+    <aside id="pane" aria-label="thread" hidden></aside>
     <script type="module" src="./dist/bundle.js"></script>
   </body>
 </html>

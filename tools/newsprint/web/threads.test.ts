@@ -1,0 +1,80 @@
+import { test, expect } from "vitest";
+import { doc, marker, pid, text, serialize } from "@zettel/model";
+import { registerCommentIsland } from "@zettel/island-comment";
+import { Client } from "../../collab-proto/src/client-core.ts";
+import { classify, decorationsFor, groupLine, ORPHAN_SENTENCE } from "./threads.ts";
+
+// `resolve()` is a `setResolved` island-change op, dispatched through the global island
+// registry (packages/model/src/island-registry.ts's `getIslandModel`). Unregistered, `apply`
+// no-ops the change silently (resolved stays false with no error) -- confirmed by reading
+// tools/collab-proto/test/resolved-reading.test.ts, which registers for exactly this reason.
+registerCommentIsland();
+
+const PROSE = "Zettel is a rich text editing framework that is different.";
+
+// A record with three threads: one open, one resolved-with-live-anchor, one that is BOTH
+// resolved and orphaned -- the shape the real record actually holds (379.anVsaWFu).
+const seeded = () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const c = new Client("julian", base);
+  const open = c.comment(1, 7, 1_785_000_000_000).handle;              // "Zettel"
+  const resolved = c.comment(13, 17, 1_785_000_000_001).handle;        // "rich"
+  c.resolve(resolved, 1_785_000_000_002);
+  const both = c.comment(18, 22, 1_785_000_000_003).handle;            // "text"
+  c.resolve(both, 1_785_000_000_004);
+  // Kill the third thread's anchored text -- the orphan-making edit, through the Client's own
+  // delete verb (never a hand-forged txn). The verb is `deleteRange`, NOT `delete`.
+  c.deleteRange(18, 4, 1_785_000_000_005);
+  return { c, open, resolved, both };
+};
+
+test("the fixture really produces a collapsed anchor — prove the fixture first", () => {
+  const { c, both } = seeded();
+  const t = classify(c.doc).group.find((v) => v.thread.handle === both)!;
+  expect(t.thread.anchor).not.toBe(null);
+  expect(t.thread.anchor!.to, "an orphan is zero-width, not null (F2)").toBe(t.thread.anchor!.from);
+  expect(t.thread.anchorText).toBe("");
+});
+
+test("open threads are in the rail; resolved and orphaned are in the group", () => {
+  const { c, open, resolved, both } = seeded();
+  const r = classify(c.doc);
+  expect(r.open.map((v) => v.thread.handle)).toEqual([open]);
+  expect(r.group.map((v) => v.thread.handle).sort()).toEqual([resolved, both].sort());
+});
+
+// THE NON-OBVIOUS ONE. A thread that is resolved AND orphaned is listed ONCE and counted in
+// BOTH numbers. Under a partition with resolved winning, the real record's line would read
+// "0 orphaned" while an orphan sat in the list -- the lie of omission the ruling exists to
+// prevent.
+test("counts are property counts, not a partition", () => {
+  const { c } = seeded();
+  const r = classify(c.doc);
+  expect(r.group.length, "listed once").toBe(2);
+  expect(r.counts).toEqual({ resolved: 2, orphaned: 1 });
+  expect(groupLine(r.counts)).toBe("2 resolved · 1 orphaned");
+});
+
+test("the group line uses the published word", () => {
+  expect(groupLine({ resolved: 3, orphaned: 1 })).toBe("3 resolved · 1 orphaned");
+  for (const banned of ["detached", "dead", "lost", "broken"]) {
+    expect(groupLine({ resolved: 1, orphaned: 1 })).not.toContain(banned);
+    expect(ORPHAN_SENTENCE).not.toContain(banned);
+  }
+});
+
+test("only open, anchored threads paint — a zero-width anchor paints nothing", () => {
+  const { c, open } = seeded();
+  const decs = decorationsFor(c.doc);
+  expect(decs.length).toBe(1);
+  expect(decs[0]!.className).toContain(`zthread-${open}`);
+  expect(decs[0]!.to).toBeGreaterThan(decs[0]!.from);
+});
+
+test("a retracted thread is in neither list", () => {
+  const { c, open } = seeded();
+  c.retractThread(open, 1_785_000_000_006);
+  const r = classify(c.doc);
+  expect(r.open).toEqual([]);
+  expect(r.group.some((v) => v.thread.handle === open)).toBe(false);
+});

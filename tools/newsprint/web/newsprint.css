@@ -109,3 +109,244 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
 
 /* caret + selection: darkroom-friendly, no glaring blue */
 #editor ::selection { background: rgba(122, 74, 31, 0.18); }
+
+/* ---- the conversation, anchored -------------------------------------------
+   An anchored thread's own text: a quiet underline, never a highlight loud enough to compete
+   with the ink around it -- the surface is still a page, not a review tool. */
+.zthread {
+  text-decoration: underline;
+  text-decoration-color: rgba(122, 74, 31, 0.4);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.16em;
+}
+
+/* D1 (spec §5): the OPEN thread's own anchor, distinguished from an ordinary anchored span --
+   the connection to it survives the rail's own disappearance (scrolled past, or behind the
+   Study pane). Toggled directly by marginalia.ts (thread-class.ts's THREAD_ACTIVE_CLASS), not
+   painted through the decorations pipeline -- see that module's own doc comment for why. */
+.zthread.zthread-active {
+  text-decoration-color: rgba(122, 74, 31, 0.85);
+  background: rgba(122, 74, 31, 0.08);
+}
+
+/* ---- the rail --------------------------------------------------------------
+   A column beside the measure, not inside it (index.html: a sibling of `.measure`, which is
+   itself a sibling of `#editor`'s mount host).
+   `rail.ts`'s `measureAnchors` produces DOCUMENT-space coordinates (`rect.top + scrollY` --
+   distance from the top of the WHOLE page, not the viewport), and `marginalia.ts` writes them
+   straight onto each card as `position: absolute; top: ${p.y}px`. For that number to land in
+   the right place, `#rail` itself -- the containing block those `top` values are resolved
+   against -- must anchor its OWN origin at document Y=0, not float at a fixed viewport offset.
+   `position: fixed` (the placeholder this used to be) breaks that: a fixed ancestor's box
+   stays pinned to the viewport as the page scrolls, so a document-space `top` measured this
+   paint would be visibly wrong the instant the reader scrolls -- forcing a scroll listener
+   that re-projects viewport <-> document coordinates on every frame just to keep cards from
+   drifting off their anchors. `position: absolute` with `top: 0` instead anchors `#rail` to
+   the document's own initial containing block: it moves with the page exactly like the prose
+   beside it, so a card's document-space `top` IS its position, this paint and every one after,
+   with no listener required. `max-height`/`overflow-y: auto` are gone for the same reason:
+   a thread can anchor anywhere in a document far taller than one screen, and clipping/
+   scrolling the rail's OWN box would reintroduce a second, independent scroll position the
+   placed `top`s are never aware of. `display: flex` is gone too -- it had nothing left to
+   arrange: every anchored card is now taken out of flow by its own `position: absolute`
+   (per spec, absolutely-positioned children are not flex items and flex has no say over
+   them), and the one element still in normal flow -- `.rail-group`, the resolved/orphaned
+   line, which has no anchor and is deliberately never given a `position` of its own -- lays
+   out as an ordinary block without needing a flex container to do it. */
+#rail {
+  position: absolute;
+  top: 0;
+  right: max(1.5vw, calc((100vw - 62rem) / 2 - 15rem));
+  width: 14rem;
+}
+
+.rail-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  width: 100%;
+  padding: 0.5rem 0.6rem;
+  border: none;
+  border-left: 2px solid rgba(122, 74, 31, 0.4);
+  background: rgba(122, 74, 31, 0.06);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.rail-card:hover { background: rgba(122, 74, 31, 0.12); }
+.rail-excerpt {
+  font-size: 0.82rem;
+  font-style: italic;
+  color: #1a1712;
+}
+.rail-meta {
+  font-size: 0.68rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #8d867a;
+}
+
+/* the group: resolved + orphaned threads, collapsed behind their own count line. Expands on
+   click -- never a state the surface admits exists and still will not show. */
+.rail-group summary {
+  font-size: 0.72rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #8d867a;
+  cursor: pointer;
+  padding: 0.3rem 0;
+}
+.rail-group .rail-card { opacity: 0.7; }
+.rail-group[open] .rail-card {
+  animation: rail-fade-in 0.18s ease-out both;
+}
+.rail-card.is-resolved { border-left-color: rgba(122, 74, 31, 0.25); }
+.rail-card.is-orphaned { border-left-style: dashed; }
+
+@keyframes rail-fade-in {
+  from { opacity: 0; transform: translateY(-2px); }
+  to { opacity: 0.7; transform: translateY(0); }
+}
+
+/* ---- the Study pane ---------------------------------------------------------------
+   Where a thread opened from the rail is actually READ (Task 6), and where a summoned
+   agent's reply lands (Task 7's composer). Fixed to the viewport rather than absolutely
+   positioned like a rail card -- unlike a card, which anchors to a point in the prose, the
+   pane is a single reading surface that stays put while the reader scrolls the column
+   beside it. `#pane-body` (pane.ts's own child, never a class here) is deliberately not
+   selected on directly, so nothing here has to be reconciled if Task 7 changes what lives
+   beside it. */
+#pane[hidden] { display: none; }
+#pane {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(26rem, 92vw);
+  overflow-y: auto;
+  padding: 4vh 2rem 4vh 2rem;
+  background: #f7f3e9;
+  border-left: 1px solid rgba(122, 74, 31, 0.25);
+  box-shadow: -0.5rem 0 1.5rem rgba(26, 23, 18, 0.08);
+}
+
+.pane-header {
+  display: flex;
+  align-items: baseline;
+  gap: 0.8rem;
+  margin-bottom: 1rem;
+}
+.pane-title {
+  flex: 1;
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: #8d867a;
+}
+.pane-action, .pane-close {
+  border: none;
+  background: none;
+  font-family: inherit;
+  font-size: 0.72rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #7a4a1f;
+  cursor: pointer;
+  padding: 0;
+}
+.pane-action:hover, .pane-close:hover { text-decoration: underline; }
+.pane-close { color: #8d867a; }
+
+.pane-excerpt {
+  font-size: 0.98rem;
+  font-style: italic;
+  color: #1a1712;
+  margin-bottom: 0.6rem;
+}
+
+/* The orphan sentence: the record's only honest account of what an orphan's anchor once
+   pointed at (no invented location, never silence). Quiet, not alarmed -- the same register
+   the rail's dashed border already gives orphaned cards. */
+.pane-note {
+  font-size: 0.82rem;
+  color: #8d867a;
+  margin: 0 0 1rem;
+}
+
+.pane-replies { display: flex; flex-direction: column; gap: 1rem; }
+.turn { border-top: 1px solid rgba(122, 74, 31, 0.15); padding-top: 0.6rem; }
+.turn:first-child { border-top: none; padding-top: 0; }
+.turn-byline {
+  font-size: 0.68rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #8d867a;
+  margin-bottom: 0.2rem;
+}
+.turn-body {
+  margin: 0;
+  font-size: 0.94rem;
+  line-height: 1.6;
+}
+.turn-body + .turn-body { margin-top: 0.4rem; }
+
+/* The composer (Task 7): a static sibling of `#pane-body`, appended once by main.ts and never
+   rebuilt (composer.ts). Laid out below the replies, pinned to the bottom of the reading
+   measure by `#pane`'s own flex-independence -- `#pane` scrolls as a whole, so this is a normal
+   flow child, not `position: sticky`, which would need a second scroll container to matter. */
+#pane-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 1.2rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid rgba(122, 74, 31, 0.15);
+}
+.composer-input {
+  font-family: inherit;
+  font-size: 0.94rem;
+  line-height: 1.5;
+  color: #1a1712;
+  background: #fffdf8;
+  border: 1px solid rgba(122, 74, 31, 0.25);
+  border-radius: 2px;
+  padding: 0.5rem;
+  resize: vertical;
+}
+.composer-send {
+  align-self: flex-end;
+  border: none;
+  background: none;
+  font-family: inherit;
+  font-size: 0.72rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #7a4a1f;
+  cursor: pointer;
+  padding: 0;
+}
+.composer-send:hover { text-decoration: underline; }
+
+/* Task 9: the floating "Comment" affordance (selection-comment.ts) -- appears over a real,
+   non-collapsed selection inside #editor, positioned from the selection's own measured rect.
+   Filled, unlike .pane-action/.composer-send: those sit on the pane's own paper, this one
+   floats OVER the prose it might otherwise be mistaken for, so it needs its own ground to read
+   against light and dark passages alike. `position: fixed` is set inline (selection-comment.ts)
+   -- this rule is appearance only. */
+.selection-comment-affordance {
+  border: none;
+  border-radius: 3px;
+  background: #7a4a1f;
+  color: #fffdf8;
+  font-family: inherit;
+  font-size: 0.72rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 0.3rem 0.7rem;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+.selection-comment-affordance:hover { background: #8d5a26; }

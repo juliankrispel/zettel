@@ -19,7 +19,8 @@
     "prepublishOnly": "node ../../scripts/preflight-publish.mjs",
     "build": "node build.mjs",
     "prepack": "node build.mjs",
-    "test": "node --import tsx --test test/*.test.ts"
+    "test": "node --import tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "engines": {
     "node": ">=22.18"

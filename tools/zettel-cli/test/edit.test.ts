@@ -95,6 +95,7 @@ const waitUntil = async (pred: () => Promise<boolean>, timeoutMs: number): Promi
 
 test(
   "G-E1 + G-E2: zettel edit binds butler+surface on the given ports, and SIGINT frees both",
+  { timeout: 30_000 },
   async () => {
     const dir = join(mkdtempSync(join(tmpdir(), "zettel-edit-g1g2-")), "record");
     let child: ReturnType<typeof spawn> | undefined;
@@ -144,7 +145,6 @@ test(
       rmSync(dir, { recursive: true, force: true });
     }
   },
-  { timeout: 30_000 },
 );
 
 // ---- THE PORT IT OPENS MUST BE THE PORT IT SERVES --------------------------

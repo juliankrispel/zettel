@@ -487,3 +487,144 @@ list → 14 orphans named; delete the newsprint Playwright project → `surface.
 
 Companion to *"a test that models a reader is a reader"* and *"'pre-existing' is a provenance
 claim"*: three cases where a true-sounding count stood in for the one check that could falsify it.
+
+## Fix the prose, never the gate (2026-07-30 → 2026-07-31, row 24 and M2 Task 8)
+
+Row 24 is the origin, and it is worth re-reading because the repo got it wrong once already.
+`help.ts` said, in the M1.5 era: *"No verb prints block handles yet — open threads in the
+editor"*, and a review pass quoted that sentence as evidence the front page was being honest
+about a gap. **The assessment was wrong, and it downgraded a blocker to a nicety for three
+weeks.** `tools/newsprint` — the editor `zettel edit` actually starts — had no comment, thread,
+or marginalia affordance *at all*; those organs were deliberately deleted when newsprint was
+stripped off the homepage surface. The sentence was not disclosing a gap. It was directing a
+cold agent through a door that did not exist, and walk 2's own acceptance scene died there: a
+stranger with prose in their record got `(no comments)` and no way to make one.
+
+M2's Task 8 handed the repo the mirror-image version of the same mistake, and this time the
+gate itself said so before anyone had to notice by hand. `tools/zettel-cli`'s suite carried a
+test titled to the effect *"newsprint has no comment surface"* — row 24's alarm, built when
+that was true. Task 4 shipped the selection affordance; the sentence the test's own failure
+message asserted was now **false**, and the test went red for exactly the reason it was built
+to catch: a shipped claim about the product had drifted from the product. The tempting fix is
+visible from across the room — delete the assertion, or invert it to `"comment surface exists"`
+and move on. The controller's ruling, against the implementer's own instinct to treat the
+failure as "stale, out of scope": **that red is row 24's mechanism working exactly as
+designed, and shipping the inverse falsehood would repeat row 24's own defect in mirror
+image.** A test that says false things about the product is the same failure whichever
+direction the false sign points.
+
+The fix landed in the same commit as the feature that made the old sentence false, not carried
+forward to "later" — a red assertion that rides along through subsequent tasks stops being a
+signal and becomes background noise, which is exactly how row 24 survived three weeks the first
+time. And the re-pointed prose was signed off rather than accepted quietly: each clause
+(*visible / answerable / resolvable / reopenable*) now traces to its own gate, so the row-24
+defect class — a claim nobody is checking — still fires the day any one of those four stops
+being true.
+
+**Lesson: a failing gate that asserts something false about the shipped product is not a
+nuisance to route around — it is the alarm working.** The fix is always to make the sentence
+true again, never to make the alarm quieter, and the direction of the falsehood (the product
+promises less than it does, or more than it does) doesn't change which repair is correct. Only
+one repair is ever on the table: **fix the prose, never the gate.**
+
+## A disclosed negative is one that can itself go red (2026-07-31, M2 Task 11)
+
+M1's presence work had already found four consecutive slices whose decisive defect was
+invisible to jsdom — a menu clipped off-screen, a gloss gesture, a detached card, a collapsed
+Range measuring zero. Task 11 went looking for the fifth in a real browser on purpose, and this
+time the search itself was the interesting result: **three separate techniques, each aimed at
+forcing Blink to return a wholly-degenerate rect for a *non-collapsed* Range, and all three
+came back measurable.**
+
+- **Every wrap-boundary space in a six-word paragraph** under `white-space: pre-wrap` — a
+  `Range` around each space character, one per wrap point. All measured a real top/bottom.
+- **The leading empty paragraph's own marker-only span** — a `Range` around the lone `<br>`
+  that stands in for an empty block. Non-collapsed, and still not zero.
+- **A zero-width space (U+200B) typed between two words** — the character with the best claim
+  to painting nothing at all. Still a real, non-zero rect.
+
+The honest move here is not "prose saying couldn't reproduce" and it is not deleting the
+suspicion either. `conversation.e2e.ts`'s final test pins **all three attempts as falsifiable
+assertions** — `expect(r.top === 0 && r.bottom === 0, …).toBe(false)` for every candidate — so
+the negative result is not a comment that ages silently out of anyone's attention. It is a gate.
+**A comment saying "could not reproduce" never expires — nobody re-reads it, and nothing tells
+them to.** This test expires on schedule: the day a future Blink (or a future CSS change in
+this surface) makes any one of these three constructions paint a genuinely zero rect, the
+assertion goes red and whoever is looking at the failure re-opens exactly the question this
+entry is answering today. A disclosed negative that cannot go red is just an opinion with a
+timestamp; one that can is still doing work years later.
+
+**Companion, same task, same principle from the other direction — review culture from below.**
+G3's brief specified comparing the anchor's *first* rendered span against the union's top. The
+implementer measured first before writing anything: in ordinary block flow, the DOM-order-first
+fragment of a contiguous anchor is *always* the visually topmost one (168.75px, confirmed for
+both in the probe that shaped the fixture) — so "first span's top" can never differ from the
+true union, and the brief's own comparison would pass on an implementation that measured only
+`els[0]` and ignored the rest. Rather than ship the vacuous version because it was the one
+specified, the implementer swapped to the anchor's **last** fragment — on a wrapped multi-line
+anchor its top is the *bottom* line's top, which the same fixture proves differs from the true
+(topmost) union by more than 5px — and mutation-proved that the new comparison actually fails
+when the code regresses. **An implementer who replaces a mathematically vacuous assertion with
+a mutation-proved one, on their own initiative, before a reviewer ever sees the vacuous version,
+is doing the reviewer's job from underneath.** The deviation was logged and accepted rather than
+silently substituted — the brief's wording was wrong, and saying so is part of the fix.
+
+**Lesson: an inconclusive result is not the same shape as an untested one.** Where the code
+would otherwise carry only a comment, pin the attempts as assertions against the specific claim
+each one tests. "Could not reproduce" is evidence exactly as long as the mechanism that produced
+it stays inspectable and re-runnable — make it a gate, not a note in a commit message.
+
+## Silence at a boundary (2026-07-31, M2 — rows 27, 28, 29)
+
+M2's own retrospective, in Julian's framing: **every serious defect this milestone uncovered
+was a silent one.** Not four unrelated bugs that happened to land in one branch — one family,
+found from three different directions by three different tasks, none of them looking for it.
+
+- **Row 27** (`packages/model/src/ops.ts:65`) — `if (!facet) return doc;`. An `op:"island"`
+  change (a `setResolved`, a reaction) applied against an unregistered island type is dropped
+  with no throw, no warning, no counter. Because loading a record *replays* every txn through
+  this same reducer, the drop is not confined to live edits: a thread resolved months ago reads
+  as unresolved on any surface that forgot to register the island type, while `zettel read
+  --comments` reads it resolved. Found when Task 3's own fixture failed 4/6 until the test
+  registered the island — the root cause was one line, and the consequence was every surface
+  that ever forgets that one call.
+- **Row 28** (Task 8) — `editor.type()` with no resolvable selection falls back to the doc's raw
+  end, which `positionCount` computes over the *whole* document including the hidden
+  `marginalia` region `showBlock` deliberately doesn't render. `offsetToDomPoint` then throws.
+  Not a silent failure in the usual sense — an exception — but the fallback's own contract
+  ("insert at the end") is simply false under `showBlock`, and the failure mode is a crash
+  standing in for a decision nobody made.
+- **Row 29** (Task 11, in a real browser) — the sibling defect, one layer up: a live caret at
+  doc-end resolves into that same hidden region, `applyExternal`'s caret restore throws, and the
+  exception takes that turn's `notify()` down with it. The rail and pane simply stop repainting
+  when a peer's write lands over SSE — no banner, no console line a user would ever see, nothing
+  except a surface that has quietly stopped listening.
+
+Three different mechanisms — a structural no-op, a fallback with a false contract, a thrown
+exception swallowing a notification — but the shape underneath is the same one every time:
+**something failed, and the system's response was to say nothing about it.** ADR 016 already
+makes an unregistered island a *graceful barrier* on the invert path, deliberately — so "silence
+is sometimes the right answer" is a real, considered position in this codebase, not a naive one.
+The milestone's finding is that it is the right answer far less often than the code currently
+assumes, and the three rows above are the receipts.
+
+The presumption the follow-up design session starts from, recorded on the board rather than
+left to be reconstructed from memory:
+
+> **Writes refuse loudly. Readers skip visibly. Nothing ever goes silently.**
+
+A write against an unregistered type, an unreachable offset, or a mid-block retract id gets a
+refusal with a reason and a non-zero exit — the caller can still act on it. A reader replaying
+history has to tolerate what it finds — that principle stands, validity is interpretation at
+read time — but interpretation must *confess its omissions*: a counted, surfaced skip, never a
+quiet one. Provisionally: row 27 is a counted-skip case, row 28 is a refusal case, row 29 is
+containment (one bad resolution must never take `notify()` down with it).
+
+**Lesson: a silent failure is not a smaller failure than a loud one — it is a deferred one,
+paid later by whoever trusts the silence.** Every one of these three was found by someone who
+happened to look directly at the mechanism rather than by a test noticing a wrong answer,
+because a wrong answer is what a *loud* failure produces. A silent one produces no answer at
+all, which reads exactly like nothing having gone wrong. The corrective is not "add more logging
+where convenient" — it is deciding, deliberately, which side of the record's own boundary each
+failure sits on, and giving that side its own guaranteed behaviour rather than leaving it to
+whatever the nearest `if` happened to do.

@@ -521,41 +521,61 @@ test("the front page's handle sourcing is true of the shipped output", () => {
 const namesBlock = (out: string): boolean =>
   new RegExp(String.raw`(?<![\w.-])${BLOCK.replace(/[.]/g, String.raw`\.`)}(?![\w-])`).test(out);
 
-// THE CLAIM THAT SHIPPED FALSE. The front page and `edit --help` both now state that the editor
-// carries no comment surface — which is only worth saying because the previous sentence said the
-// opposite. Checked against newsprint's actual source: if a comment/thread/marginalia affordance
-// is ever added there, this goes red and the sentence gets rewritten, in that order.
-test("the 'no comment surface' claim matches what newsprint actually ships", () => {
+// THE CLAIM'S MIRROR IMAGE (Task 8, fix round 1; Task 9 closes the gap Task 8 named). Through
+// M1 the front page and `edit --help` said the editor carried no comment surface, and this gate
+// scanned newsprint's own source for ZERO evidence of one — the day any organ appeared, it went
+// red and the sentence got rewritten (board row 24: an earlier FALSE claim, in the OTHER
+// direction, sent a cold agent through a door that did not exist). M2 made that premise obsolete
+// ON PURPOSE: threads are now visible, openable, answerable, resolvable, AND STARTABLE — Task 9
+// wires a real selection to `writer.comment` — right in the browser. The gate is re-pointed, not
+// deleted, so the SAME defect class — prose and code disagreeing about what the editor does —
+// still fires the day either side drifts: if newsprint ever LOSES one of these organs while the
+// prose still promises it (a silent regression), or if the prose is ever rewritten to claim
+// something the code does not back.
+test("the comment-margin claim matches what newsprint actually ships", () => {
   const web = join(CLI_DIR, "..", "newsprint", "web");
   const sources = readdirSync(web, { withFileTypes: true })
     .filter((e) => e.isFile() && /\.(ts|html|css)$/.test(e.name) && !e.name.endsWith(".test.ts"))
     .map((e) => readFileSync(join(web, e.name), "utf8"));
   assert.ok(sources.length >= 3, `newsprint's surface should be more than ${sources.length} files — is this the right directory?`);
 
-  // Comments in the SOURCE are prose about the code, not an affordance; what would make the claim
-  // false is an identifier or a class name. Strip line comments first, then look for the organs a
-  // comment surface cannot be built without.
-  //
-  // ONE EXEMPTION, and it is the exact opposite of an affordance. newsprint imports
-  // `@zettel/marginalia`'s `isBodyBlock` — the single shared definition of "what counts as body
-  // text", the one `zettel read` skips the comment region by — so that the region does NOT
-  // render. Without it a `zettel comment` painted a raw U+FFFC (a dotted [OBJ] box) under the
-  // writer's prose, because the two readers of one record disagreed about what the document
-  // says. Only that ONE import line is elided before the scan: any other mention of the package,
-  // and every organ below, still goes red.
-  const ALLOWED_IMPORT = /^import \{ isBodyBlock \} from "@zettel\/marginalia";$/gm;
-  const code = sources
-    .map((s) => s.replace(/^\s*(\/\/|\*|\/\*).*$/gm, "").replace(ALLOWED_IMPORT, ""))
-    .join("\n");
-  for (const organ of [/\bcomment\s*\(/i, /marginalia/i, /\bthread\b/i, /readThreads/, /island-comment/]) {
+  // Comments in the SOURCE are prose about the code, not an affordance; strip line comments
+  // first, then look for the organ backing each clause of the claim below.
+  const code = sources.map((s) => s.replace(/^\s*(\/\/|\*|\/\*).*$/gm, "")).join("\n");
+  for (const [organ, clause] of [
+    [/readThreads/, "visible"],
+    [/\.reply\s*\(/, "answerable"],
+    [/\.resolve\s*\(/, "resolvable"],
+    [/\.reopen\s*\(/, "reopenable"],
+    // Task 9. Round-1 review, Important: through M2 Task 8 this file had NO organ for
+    // `comment(` at all — the old "editor carries no comment surface" check was dropped rather
+    // than flipped when the claim inverted, so a prose claiming "startable" (or one that quietly
+    // stopped claiming it) could drift either way with nothing here to notice.
+    [/\.comment\s*\(/, "startable"],
+  ] as const) {
     assert.ok(
-      !organ.test(code),
-      `newsprint now has a ${organ} affordance — the front page and 'edit --help' both say it has no comment surface. Rewrite them:\n${organ}`,
+      organ.test(code),
+      `newsprint no longer has a ${String(organ)} affordance, but the front page / 'edit --help' still claim threads are ${clause} there. Rewrite them, or restore the affordance.`,
     );
   }
 
   const claims = [FRONT_PAGE, VERBS["edit"]!.prose];
-  for (const claim of claims) assert.match(claim, /comment surface|comment margin/, "the claim must actually be stated");
+  for (const claim of claims) {
+    assert.match(claim, /comment margin|comment surface/i, "the claim must actually be stated");
+    assert.match(claim, /(visible|open|answer|resolv)/i, "the claim must describe what the margin actually does");
+    // The "startable" clause, anchored to ITS OWN organ (`.comment(`, above) rather than folded
+    // into the loose bucket just above: `/open/i` there is already satisfied by this very
+    // prose's own UNRELATED "opens your browser" sentence, so a wrong or missing claim about
+    // STARTING a thread could hide behind it forever (exactly the round-1 finding this test's
+    // new organ entry names). This regex requires "select" and "thread" in the same sentence —
+    // the one thing Task 9 actually shipped: selecting text starts a NEW thread, distinct from
+    // merely opening an existing one.
+    assert.match(
+      claim,
+      /select[^.]*\bthread\b|\bthread\b[^.]*select/i,
+      "the claim must say a selection can start a new thread, not just that existing ones are visible/answerable/resolvable",
+    );
+  }
 });
 
 // A path named in help must be a path the tool WRITES. Drift 1 was exactly this: help kept

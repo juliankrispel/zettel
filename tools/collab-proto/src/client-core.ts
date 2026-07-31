@@ -6,7 +6,7 @@ import { createStore, type Store, type ExternalEntry } from "@zettel/editor-core
 import { docDigest, type TxnFile } from "./doc-dir.ts";
 import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken, rangeEnd } from "./txn-io.ts";
 import {
-  buildComment, buildReplyRich, buildResolve, buildReact, buildRetractThread, buildRetractReply, readThreads, parseMentions,
+  buildComment, buildReplyRich, buildResolve, buildReopen, buildReact, buildRetractThread, buildRetractReply, readThreads, parseMentions,
   type Thread, type InlinePara,
 } from "@zettel/marginalia";
 import { parseInline, parseMarkdown, type Block as MdBlock } from "../../md-import/src/markdown.ts";
@@ -339,6 +339,13 @@ export class Client {
 
   resolve(handle: string, time?: number): TxnFile {
     return this.commit((doc, alloc) => ({ txn: buildResolve(doc, this.agent, alloc, handle), extra: null }), time).file;
+  }
+
+  // D2's "if it is free": a sibling of resolve() using the same setResolved island op with
+  // false -- see buildReopen's own doc comment (marginalia/comments.ts) for why this needs
+  // nothing more than that.
+  reopen(handle: string, time?: number): TxnFile {
+    return this.commit((doc, alloc) => ({ txn: buildReopen(doc, this.agent, alloc, handle), extra: null }), time).file;
   }
 
   react(thread: string, target: string, emoji: string, value: boolean, time?: number): TxnFile {

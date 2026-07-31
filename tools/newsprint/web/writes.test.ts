@@ -1,0 +1,274 @@
+// @vitest-environment jsdom
+// tools/newsprint/web/writes.test.ts
+import { test, expect } from "vitest";
+import { doc, marker, pid, serialize, materialize, type Doc, type Allocator } from "@zettel/model";
+import { createEditor } from "@zettel/editor";
+import { isBodyBlock, readThreads } from "@zettel/marginalia";
+// Needed only by the reopen gate below, which reads a thread's `resolved` state back through
+// `readThreads` -- without this, `applyOp` (packages/model/src/ops.ts) silently drops the
+// island op no facet is registered for (`if (!facet) return doc;`), and `resolved` would read
+// as though the resolve/reopen never happened rather than actually proving the write door.
+import { registerCommentIsland } from "@zettel/island-comment";
+import { Client } from "../../collab-proto/src/client-core.ts";
+import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
+import { createWriter, MintRefusedError } from "./writes.ts";
+
+registerCommentIsland();
+
+// THE COLLISION CLASS. Under M1 only the editor minted ids for the seat. M2 makes the Client
+// mint too (thread islands, reply blocks, mark ids) -- two allocators, one agent. The editor's
+// allocator learns about the Client's ids ONLY through applyExternal's clock advance, so a
+// write path that posts without applying is a duplicate-id generator with a latency fuse.
+
+// A per-call counting allocator seeded from the ledger's own txn FILE NAMES via
+// `nextCounterFor` -- the EXACT shape main.ts's own `seatAllocator` uses, never a doc walk.
+// Mounting `createEditor({ agent: "julian", doc: client.doc, ... })` with NO `alloc` starts a
+// FRESH default allocator at counter 1 (`@zettel/editor`'s own createEditor doc comment names
+// this footgun explicitly), which collides with the seed doc's own julian-authored ids the
+// first time the editor mints ANYTHING locally -- a real bug, but a DIFFERENT one from the
+// cross-allocator hazard this file exists to gate. Seeding the editor's allocator here, the
+// same way production does, is what lets the ACTUAL hazard (the client mints an id the editor
+// never observes) surface on its own, instead of being masked by this unrelated footgun. See
+// Task 8 fix round 1: an earlier version of this file mounted bare and the mutation check
+// (deleting `applyExternal`) went red on THIS footgun instead of the real one.
+const seatAllocator = (agent: string, names: readonly string[]): Allocator => {
+  let next = nextCounterFor(names, agent);
+  return {
+    agent,
+    alloc: (n) => Array.from({ length: n }, () => ({ agent, counter: next++ })),
+    observe: (id) => { if (id.agent === agent && id.counter >= next) next = id.counter + 1; },
+  };
+};
+
+// A record shaped the way production's actually is: an (almost) empty base doc, with every
+// character of prose arriving through a COMMITTED transaction -- never baked directly into the
+// base -- so `client.files()` really does carry a txn file recording those ids, which is the
+// only thing `nextCounterFor` (and therefore `seatAllocator` above) can see. A base doc with
+// text baked directly into it (this file's previous shape) has no such file: `nextCounterFor`
+// over an empty file list returns 0, seeding the editor's allocator BELOW the seed's own ids --
+// worse than not seeding it at all. `Client`'s own internal allocator doesn't share this
+// problem (`createStore` walks its `base` doc once at construction -- packages/editor-core/src/
+// store.ts's `highestCounter` -- so the Client side was always safe); the editor's is the one
+// that needs a real, file-backed seed.
+const seedRecord = (prose: string): Client => {
+  const empty = serialize(doc(marker(pid("julian", 0), "paragraph")));
+  const client = new Client("julian", empty);
+  client.insertText(1, prose, 1_785_000_000_000);
+  return client;
+};
+
+const mountSeeded = (client: Client): ReturnType<typeof createEditor> => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  return createEditor({
+    agent: "julian", doc: client.doc, showBlock: isBodyBlock,
+    alloc: seatAllocator("julian", client.files().map((f) => f.name)),
+  }).mount(root);
+};
+
+// EVERY position id `agent` has minted in `d`. A TextRun carries `startId` and spans one
+// counter PER CHARACTER (packages/model/src/runs.ts:10) -- expanding it is what keeps this from
+// crashing on text and, worse, from comparing only a run's first counter and missing the very
+// overlap this file's gates exist to catch.
+const idsUnder = (d: Doc, agent: string): string[] => {
+  const out: string[] = [];
+  for (const r of d.store.runs()) {
+    if (r.kind === "text") {
+      if (r.startId.agent !== agent) continue;
+      for (let i = 0; i < r.text.length; i++) out.push(`${agent}/${r.startId.counter + i}`);
+    } else if (r.id.agent === agent) out.push(`${agent}/${r.id.counter}`);
+  }
+  return out;
+};
+
+const highestCounter = (d: Doc, agent: string): number =>
+  idsUnder(d, agent).reduce((hi, s) => Math.max(hi, Number(s.split("/")[1])), -1);
+
+// A content fingerprint per counter -- "what is actually AT this id" -- so two docs can be
+// compared for a genuine collision (the SAME id claimed by DIFFERENT content) without being
+// confused by ordinary, correct sync overlap (the SAME id, same content, present in both docs
+// because `applyExternal` replayed it into both). A plain concatenate-and-Set-dedupe over
+// `idsUnder` from both docs would flag every correctly-synced id as a false "duplicate" --
+// client.doc and editor.doc are SUPPOSED to share ids for content applyExternal folded across.
+const fingerprintsOf = (d: Doc, agent: string): Map<number, string> => {
+  const m = new Map<number, string>();
+  for (const r of d.store.runs()) {
+    if (r.kind === "text") {
+      if (r.startId.agent !== agent) continue;
+      for (let i = 0; i < r.text.length; i++) m.set(r.startId.counter + i, `text:${r.text[i]}`);
+    } else if (r.id.agent === agent) {
+      m.set(r.id.counter, r.kind === "marker" ? `marker:${r.markerType}` : r.kind === "island" ? `island:${r.islandType}` : r.kind);
+    }
+  }
+  return m;
+};
+
+// THE CROSS-DOC GATE: no position id may denote two DIFFERENT pieces of content across
+// client.doc and editor.doc combined. Only counters present in BOTH maps are compared -- a
+// counter unique to one side (client content not yet folded into the editor, or an editor-local
+// edit the client hasn't seen) is not, by itself, a collision.
+const assertNoCrossDocCollision = (a: Doc, b: Doc, agent: string): void => {
+  const fa = fingerprintsOf(a, agent);
+  const fb = fingerprintsOf(b, agent);
+  for (const [counter, fp] of fa) {
+    const other = fb.get(counter);
+    if (other === undefined) continue;
+    expect(other, `julian/${counter} is BOTH "${fp}" (client.doc) and "${other}" (editor.doc) -- one id, two positions`).toBe(fp);
+  }
+};
+
+test("minting a thread advances the editor's own allocator past every id the client just spent", () => {
+  const client = seedRecord("Zettel is different.");
+  const editor = mountSeeded(client);
+  const posted: { name: string }[] = [];
+  const writer = createWriter({
+    client, editor, post: (f) => posted.push(f),
+    scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+  });
+
+  // Fixture check FIRST (a gate against a no-op verb passing this test vacuously): capture the
+  // client's high-water mark before minting, then assert the comment really moved it.
+  const beforeCommentHighest = highestCounter(client.doc, "julian");
+
+  writer.comment(1, 7);
+
+  const afterCommentHighest = highestCounter(client.doc, "julian");
+  expect(afterCommentHighest, "writer.comment did not mint any new ids -- the fixture proves nothing").toBeGreaterThan(beforeCommentHighest);
+
+  // A real caret, INTERIOR to the visible prose, before typing -- not incidental setup.
+  // `editor.type()`'s no-selection fallback inserts at the model doc's raw end
+  // (positionCount), which after the mint above sits inside the hidden marginalia region
+  // (showBlock hides it from the DOM entirely, so offsetToDomPoint has nowhere to put a caret
+  // there -- see marginalia-invisible.test.ts's own caretAtEndOf, which every one of its
+  // typing-near-the-hidden-region gates establishes for the same reason). An INTERIOR offset
+  // (not the end-of-prose boundary) is unaffected by an append at doc end and survives
+  // applyExternal's anchor-based caret preservation untouched, so `editor.type("!")` resolves a
+  // real selection instead of falling back.
+  const p = document.querySelector("p")!;
+  const r = document.createRange();
+  r.setStart(p.firstChild!, 0);
+  r.collapse(true);
+  const sel = window.getSelection()!;
+  sel.removeAllRanges();
+  sel.addRange(r);
+
+  editor.type("!");
+
+  // THE GATE THIS TASK EXISTS FOR: the editor's own allocator must have observed every id the
+  // client just minted (via `editor.applyExternal` feeding `alloc.observe`,
+  // packages/view-dom/src/mount.ts:114) -- its own NEXT local mint (the typed "!") must land
+  // STRICTLY ABOVE the client's high-water mark, never reuse one of the client's ids.
+  // `highestCounter(editor.doc, ...)` after exactly one fresh single-character insert IS that
+  // new id's own counter (nothing else in editor.doc changed), so comparing it directly to the
+  // client's high-water mark is comparing "the editor's newest mint" to "the client's newest
+  // mint" without needing to separately diff which run is new.
+  const editorHighestAfterType = highestCounter(editor.doc, "julian");
+  expect(editorHighestAfterType, "the editor re-minted an id the client already spent").toBeGreaterThan(afterCommentHighest);
+
+  // Belt and suspenders: no id denotes two different things across the two docs combined.
+  assertNoCrossDocCollision(client.doc, editor.doc, "julian");
+
+  expect(posted.length, "the write reached the wire").toBe(1);
+  expect(materialize(editor.doc)).toContain("!");
+  editor.destroy();
+});
+
+// The other half of the same seam: a write built against a STALE client doc anchors the wrong
+// text. The scheduler batches local edits for ~500ms, so the client's doc can lag the editor's
+// by a burst of typing -- the writer must flush before it mints.
+test("a pending local burst is flushed before a thread is minted", () => {
+  const client = seedRecord("Zettel is different.");
+  const editor = mountSeeded(client);
+  let flushed = 0;
+  const writer = createWriter({
+    client, editor, post: () => {},
+    scheduler: { flush: () => { flushed++; }, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+  });
+  writer.comment(1, 7);
+  expect(flushed, "flush precedes every mint").toBe(1);
+  editor.destroy();
+});
+
+test("a mint is refused while an IME composition is open, rather than anchored against a stale doc", () => {
+  const client = seedRecord("Zettel is different.");
+  const editor = mountSeeded(client);
+  const writer = createWriter({
+    client, editor, post: () => {},
+    // flush() is a deliberate no-op while composing (commit-scheduler.ts), so pending work
+    // survives the flush -- which is exactly the signal that the doc is not safe to anchor to.
+    scheduler: { flush: () => {}, pendingCount: () => 1, onCommit: () => {}, setComposing: () => {} },
+  });
+  expect(() => writer.comment(1, 7)).toThrow(/composition|pending/i);
+  editor.destroy();
+});
+
+// FINDING 2 (final whole-branch review, M2): main.ts catches this refusal by TYPE
+// (`err instanceof MintRefusedError`), not by sniffing the message, so an unrelated throw
+// elsewhere in a verb's call chain is never mistaken for "an IME composition is open" and
+// shown the wrong banner text. This pins the type itself, independent of main.ts's own
+// (untestable -- it runs fetch/EventSource at module top level) wiring.
+test("the refusal is a MintRefusedError, not a bare Error -- callers can catch it by type", () => {
+  const client = seedRecord("Zettel is different.");
+  const editor = mountSeeded(client);
+  const writer = createWriter({
+    client, editor, post: () => {},
+    scheduler: { flush: () => {}, pendingCount: () => 1, onCommit: () => {}, setComposing: () => {} },
+  });
+  let caught: unknown;
+  try {
+    writer.comment(1, 7);
+  } catch (err) {
+    caught = err;
+  }
+  expect(caught).toBeInstanceOf(MintRefusedError);
+  editor.destroy();
+});
+
+// FINDING 5 (final whole-branch review, M2): `buildReopen` was gated in marginalia.test.ts, but
+// `Client.reopen`/`writer.reopen` -- the write-door verb main.ts's own Study pane calls when a
+// resolved thread's action button reads "Reopen" -- had no test at any level. Same shape as
+// this file's `resolve`-adjacent gates above: flush, mint, post, applyExternal (the two-
+// allocators-one-seat gate every verb here exists to close), and the doc actually reads
+// unresolved afterwards.
+test("writer.reopen flushes, mints through the write door, posts, applies externally, and the doc reads unresolved", () => {
+  const client = seedRecord("Zettel is different.");
+  const editor = mountSeeded(client);
+
+  let flushed = 0;
+  const posted: { name: string }[] = [];
+  const writer = createWriter({
+    client, editor, post: (f) => posted.push(f),
+    scheduler: { flush: () => { flushed++; }, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+  });
+
+  // A thread to reopen -- minted and resolved through THIS SAME writer (not the Client
+  // directly), so both `client.doc` and `editor.doc` already agree on it before the verb under
+  // test runs (each writer call folds its own txn into the editor via `postAndApply`, exactly
+  // as production does when a peer's comment/resolve arrives before this session ever mounted).
+  const handle = writer.comment(1, 7);
+  writer.resolve(handle);
+  expect(readThreads(client.doc).find((t) => t.handle === handle)?.resolved, "fixture check: starts resolved").toBe(true);
+  expect(readThreads(editor.doc).find((t) => t.handle === handle)?.resolved, "fixture check: the editor agrees, before reopen").toBe(true);
+
+  flushed = 0;
+  posted.length = 0;
+
+  writer.reopen(handle);
+
+  expect(flushed, "flush precedes the mint, same as every other verb").toBe(1);
+  expect(posted.length, "the reopen reached the wire").toBe(1);
+
+  // THE GATE writes.test.ts's OWN header comment names: skipping `editor.applyExternal` fails
+  // as a duplicate-id generator, not loudly -- so this checks the editor's allocator actually
+  // observed the op id `client.reopen` just minted, the same way the `comment`/`type` gate
+  // above does for a content id.
+  assertNoCrossDocCollision(client.doc, editor.doc, "julian");
+
+  // The doc actually reads unresolved afterwards -- on the CLIENT's own doc (what `writer.
+  // reopen` anchors against and what the wire now carries) and, since `postAndApply` folds the
+  // same txn back in, on the editor's doc too.
+  expect(readThreads(client.doc).find((t) => t.handle === handle)?.resolved, "the client's own doc reads unresolved").toBe(false);
+  expect(readThreads(editor.doc).find((t) => t.handle === handle)?.resolved, "the editor's doc (applyExternal folded the same txn in) reads unresolved").toBe(false);
+
+  editor.destroy();
+});

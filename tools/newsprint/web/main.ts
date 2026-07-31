@@ -1,11 +1,16 @@
-import { type Allocator } from "@zettel/model";
-import { createEditor, type Editor } from "@zettel/editor";
-import { isBodyBlock } from "@zettel/marginalia";
+import { type Allocator, type Doc } from "@zettel/model";
+import { type Editor } from "@zettel/editor";
 import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
 import { txnFromJson, txnOf, rangeStart } from "../../collab-proto/src/txn-io.ts";
 import { createCommitScheduler } from "./commit-scheduler.ts";
+import { mountConversation } from "./boot.ts";
+import { classify, type ThreadView } from "./threads.ts";
+import { renderPane } from "./pane.ts";
+import { createComposer } from "./composer.ts";
+import { createWriter, MintRefusedError, type Writer } from "./writes.ts";
+import { attachSelectionAffordance } from "./selection-comment.ts";
 
 // The newsprint surface: doc-agnostic, ONE continuous @zettel/editor mount over the WHOLE
 // record -- no data-pos regions, no comments/glosses/marginalia/presence/mention-menu/publish
@@ -43,6 +48,92 @@ const compareOrder = (a: { json: string }, b: { json: string }): number => {
 
 let client: Client | null = null;
 let editor: Editor | null = null;
+// Task 8: the one write door. Created in `load()`, once `client`, `editor`, and the commit
+// scheduler all exist -- every callback below that needs to WRITE (the composer's `onSend`,
+// the pane's onResolve/onReopen) reads this module-scope variable rather than closing over a
+// value from before `load()` ran, same discipline `editor`/`client` already follow. `null`
+// until `load()` finishes its setup; every writing callback guards for that (nothing to write
+// through before the surface has finished booting).
+let writer: Writer | null = null;
+
+// The Study pane's own state: which thread (by handle) is open, if any. Lives here (not
+// inside boot.ts's `mountConversation`, which tracks its OWN `activeHandle` for the rail's
+// highlight) because nothing upstream of main.ts has a concept of an open pane -- same
+// reasoning boot.ts's doc comment gives for why it doesn't own this either.
+let activeHandle: string | null = null;
+
+// Task 7: the composer -- created EXACTLY ONCE, here, at module scope, and never again. Its own
+// doc comment (composer.ts) carries the full "why": the subtree it owns must never be rebuilt,
+// or a repaint landing mid-compose (a peer's reply arriving through `applyExternal`, exactly
+// like any other doc change this surface repaints for) would replace the node holding a
+// half-typed draft -- the defect this task exists to prevent, observed for real on this
+// project's other surface on 2026-07-26. `onSend` reaches the record through Task 8's one write
+// door (`writer.reply`) -- `writer` is null until `load()` finishes booting, which is the same
+// window every other write callback below guards for; a Send clicked before that has nothing to
+// send through yet.
+const composer = createComposer({ onSend: (handle, text) => {
+  try {
+    writer?.reply(handle, text);
+  } catch (err) {
+    if (!(err instanceof MintRefusedError)) throw err;
+    reportRefusal();
+    // RE-THROW: `composer.ts`'s `doSend` clears the textarea and refocuses ONLY after this
+    // callback returns normally -- letting the refusal escape here (as it always did, silently,
+    // before this fix) is what keeps a refused reply's draft on screen instead of clearing a
+    // send that never reached the record.
+    throw err;
+  }
+} });
+
+// Find the ThreadView for `handle` fresh off `doc` -- a thread can be open, resolved, or
+// orphaned, so both halves of `classify`'s partition are searched (the pane must open a
+// resolved or orphaned thread exactly as readily as an open one; only the rail's absolute
+// layer treats them differently).
+const viewFor = (doc: Doc, handle: string): ThreadView | null => {
+  const { open, group } = classify(doc);
+  return open.find((v) => v.thread.handle === handle) ?? group.find((v) => v.thread.handle === handle) ?? null;
+};
+
+// Repaint the pane from the current doc + `activeHandle`. Wired below as `mountConversation`'s
+// `onRepaint` -- the SAME `editor.subscribe(paint)` boot.ts already runs for the rail, not a
+// second `editor.subscribe` of this module's own (round-1 review, Important: two independent
+// subscriptions repainting overlapping DOM is how a surface starts double-firing). That one
+// seam covers open, close (called directly from the pane's own close button, below), and every
+// subsequent doc change -- a peer's reply arriving through `applyExternal` shows up in an
+// already-open pane, not waiting for the reader to close and reopen it.
+//
+// The `!editor` guard matters beyond the obvious "not mounted yet": `onRepaint` is invoked from
+// INSIDE `mountConversation`'s own first synchronous `paint()`, which runs before
+// `mountConversation` has returned -- so on that very first call, `editor` (this module's
+// variable, assigned from `mountConversation`'s return value below) is still its PREVIOUS value
+// (`null`), not yet the fresh `Editor`. Returning early there is correct: `activeHandle` is
+// also still `null` at that point (nothing has been opened yet), so there is nothing to paint.
+//
+// `onResolve`/`onReopen` reach the record through Task 8's writer -- Task 6 rendered the
+// lifecycle control and wired it to call whatever callback it is given (owner ruling); this is
+// that callback. Guarded the same way as `onSend`: `writer` is null before `load()` finishes.
+//
+// `composer.setThread(activeHandle)` runs on EVERY call here -- including the ones triggered by
+// a peer's reply landing through `applyExternal`, mid-compose, with nothing about `activeHandle`
+// having changed. That is deliberate, not incidental: it is this surface's real-world instance
+// of composer.test.ts's "a repaint mid-compose does not touch the draft or the caret" -- calling
+// `setThread` again with the SAME handle is exactly the repaint that test proves is safe,
+// because `setThread` never rebuilds the composer's subtree (composer.ts's own doc comment).
+const paintPane = (): void => {
+  if (!editor) return;
+  composer.setThread(activeHandle);
+  renderPane({
+    view: activeHandle === null ? null : viewFor(editor.doc, activeHandle),
+    paneEl: $("pane"),
+    onResolve: (handle) => {
+      try { writer?.resolve(handle); } catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
+    },
+    onReopen: (handle) => {
+      try { writer?.reopen(handle); } catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
+    },
+    onClose: () => { activeHandle = null; paintPane(); },
+  });
+};
 
 // ---- transport (same butler as every agent) --------------------------------
 //
@@ -86,6 +177,30 @@ const setFailing = (reason: string): void => {
 const setHealthy = (): void => {
   $("alarm").hidden = true;
   delete document.body.dataset["writes"];
+};
+
+// THE OTHER HALF OF "loud refusal, never silent" (finding from the M2 whole-branch review):
+// `writes.ts`'s `ensureFlushed` guard throws a `MintRefusedError` rather than anchor a write
+// against a doc that might still be stale (an IME composition is likely open) -- but every
+// call site below used to be a bare DOM listener with no catch, so the reader clicked
+// Resolve/Send/Comment and the record heard nothing AND the page said nothing. This reuses
+// the SAME `#alarm` element `setFailing`/`setHealthy` already own (never a second notification
+// channel) rather than the raw error text -- a plain reader has no reason to know what "an IME
+// composition" is as a diagnostic, but does know "finish typing, then try again". It does NOT
+// set `document.body.dataset["writes"] = "failing"` (that dims the editor -- wrong register for
+// "try again in a second", right register for "the record cannot be reached at all"), and it
+// needs no explicit un-set of its own: the next successful write of ANY kind already flows
+// through `post` -> `drain` -> `setHealthy()` below, which unconditionally hides `#alarm` --
+// exactly the retry a reader takes once their composition ends.
+const reportRefusal = (): void => {
+  const el = $("alarm");
+  el.innerHTML = "";
+  const label = document.createElement("strong");
+  label.textContent = "not sent";
+  el.append(label, document.createTextNode(
+    " — an edit looks still in progress (an IME composition may be open). Finish it, then try again: nothing you typed was lost.",
+  ));
+  el.hidden = false;
 };
 
 const send = async (file: WireFile): Promise<{ ok: true } | { ok: false; reason: string }> => {
@@ -176,16 +291,49 @@ const load = async (): Promise<void> => {
 
   $("masthead").textContent = AGENT;
 
+  // The composer's `el` (id `pane-composer`) is appended INSIDE `#pane` as a static sibling
+  // BEFORE `mountConversation` below ever runs its first `paint()` -- that first `paint()` is
+  // synchronous, inside the `mountConversation` call itself, and reaches `paintPane` (via
+  // `onRepaint`), which calls `renderPane`. `renderPane` (pane.ts) creates its own `#pane-body`
+  // child with `prepend`, precisely so that a composer already mounted here lands AFTER the
+  // body rather than being fought over by two callers appending to the same parent -- see
+  // pane.ts's own `bodyHost` doc comment. Appended once, here, for the whole life of the page;
+  // nothing after this line ever re-appends or replaces it.
+  $("pane").append(composer.el);
+
   const alloc = seatAllocator(AGENT, client.files().map((f) => f.name));
-  // `showBlock: isBodyBlock` -- the comment region does not render here (see the header
-  // comment: this surface carries no marginalia organs and registers no island types, so a
-  // `comment-thread` island has no view facet and renders as its raw U+FFFC placeholder --
-  // a dotted [OBJ] box under the writer's prose). The rule is IMPORTED, not restated:
-  // `@zettel/marginalia`'s `isBodyBlock` is the same predicate `zettel read` skips the region
-  // by, so the two readers of one record cannot drift about what the document says. The
-  // region and its threads stay in the record, reachable through `zettel read --comments`;
-  // this hides them, it does not touch them. A comment surface is a later milestone.
-  editor = createEditor({ agent: AGENT, doc: client.doc, alloc, showBlock: isBodyBlock }).mount($("editor"));
+  // `mountConversation` (boot.ts) owns the whole editor+rail assembly: `showBlock:
+  // isBodyBlock` hides the comment region's own raw block (a `comment-thread` island under
+  // the writer's prose -- this surface carries no marginalia organs of its own), while
+  // `decorations: decorationsFor` (Task 3) paints the conversation anchored INSIDE the body,
+  // and the rail paints on mount and repaints on every subsequent doc change. `isBodyBlock`'s
+  // rule is IMPORTED there, not restated: `@zettel/marginalia`'s predicate is the same one
+  // `zettel read` skips the region by, so the two readers of one record cannot drift about
+  // what the document says. The region's own block stays reachable only through
+  // `zettel read --comments`; this hides the block, not the thread anchored inside the body.
+  // Extracted to boot.ts (not inlined here) so a test can call the exact same assembly this
+  // page mounts with -- main.ts itself cannot be imported by a test (fetch/EventSource/
+  // location.search all run at its module top level).
+  editor = mountConversation({
+    agent: AGENT, doc: client.doc, alloc,
+    editorHost: $("editor"), railEl: $("rail"),
+    // Task 6: a click on a rail card opens the Study pane. Setting `activeHandle` here is
+    // enough -- `mountConversation`'s own `onOpen` wrapper (boot.ts) calls its `paint()` right
+    // after this returns, and `paint()` calls `onRepaint` (below), which is `paintPane`. No
+    // separate repaint call belongs here; see `onRepaint`'s own comment for why NOT wiring a
+    // second `editor.subscribe` matters (round-1 review, Important).
+    onOpen: (handle) => { activeHandle = handle; },
+    // THE ONE REPAINT SEAM (round-1 review, Important): boot.ts's `editor.subscribe(paint)` is
+    // already this surface's single "the doc changed, redraw" signal for the rail; the pane
+    // rides that SAME signal via `onRepaint` rather than a second, independent
+    // `editor.subscribe(paintPane)` of this module's own. Two subscriptions repainting
+    // overlapping DOM (the pane can show the same reply the rail's excerpt is built from) is
+    // how a surface starts double-firing and how one of them quietly loses -- see boot.ts's
+    // own `onRepaint` doc comment for the full reasoning, including why `paintPane`'s
+    // `!editor` guard is load-bearing here (this callback fires once, synchronously, from
+    // INSIDE `mountConversation`, before this very `editor = ...` assignment completes).
+    onRepaint: paintPane,
+  });
 
   // Local commits -> fold into the client's own doc/wire ledger, then POST -- coalesced by
   // the commit-scheduler (M1 acceptance amendment; see commit-scheduler.ts's own doc
@@ -196,6 +344,38 @@ const load = async (): Promise<void> => {
     post,
   });
   editor.onCommit((txn, meta) => scheduler.onCommit(txn, meta));
+
+  // Task 8: the one write door. Every verb flushes the scheduler first (so the Client's own
+  // doc, which the write anchors against, never lags a burst the editor already committed),
+  // refuses to mint while pending work survives that flush (an IME composition, per
+  // writes.ts's own doc comment), then folds the Client's freshly-minted txn back into THIS
+  // `editor` via `applyExternal` -- closing the two-allocators-one-seat gate `writes.test.ts`
+  // pins. `client`/`editor` are captured non-null here for the same reason `scheduler` above is.
+  writer = createWriter({ client: client!, editor, scheduler, post });
+
+  // Task 9: writer.comment's first caller. One mouseup listener on the SAME element passed to
+  // `mountConversation` as its `editorHost` -- select a phrase, a "Comment" button appears
+  // (selection-comment.ts's own decision, proved against a stub there), and clicking it anchors
+  // a NEW thread to exactly that selection through the one write door Task 8 built. Opens the
+  // Study pane on the freshly minted thread the same way a rail click does (`activeHandle` +
+  // `paintPane()`), so the reader lands somewhere to type the first reply instead of a write
+  // that leaves no visible trace of itself. `editor`/`writer` are read live (not closed over
+  // from before `load()` ran) for the same reason every other callback here does -- both are
+  // still `null` for the brief window before `load()` finishes, and a selection made in that
+  // window has nothing to write through yet.
+  attachSelectionAffordance({
+    host: $("editor"),
+    getSelection: () => editor?.selectionOffsets() ?? null,
+    onComment: (from, to) => {
+      try {
+        const handle = writer?.comment(from, to);
+        if (handle) { activeHandle = handle; paintPane(); }
+      } catch (err) {
+        if (!(err instanceof MintRefusedError)) throw err;
+        reportRefusal();
+      }
+    },
+  });
 
   // Composition safety (gate 4): tracked independently of mount's own internal composition
   // gate, which the public Editor surface doesn't expose. compositionstart/compositionend
