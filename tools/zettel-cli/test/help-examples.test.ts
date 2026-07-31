@@ -521,13 +521,13 @@ test("the front page's handle sourcing is true of the shipped output", () => {
 const namesBlock = (out: string): boolean =>
   new RegExp(String.raw`(?<![\w.-])${BLOCK.replace(/[.]/g, String.raw`\.`)}(?![\w-])`).test(out);
 
-// THE CLAIM'S MIRROR IMAGE (Task 8, fix round 1). Through M1 the front page and `edit --help`
-// said the editor carried no comment surface, and this gate scanned newsprint's own source for
-// ZERO evidence of one — the day any organ appeared, it went red and the sentence got rewritten
-// (board row 24: an earlier FALSE claim, in the OTHER direction, sent a cold agent through a
-// door that did not exist). M2 made that premise obsolete ON PURPOSE: threads are now visible,
-// openable, answerable, and resolvable right in the browser (starting a NEW one is still the
-// CLI's `comment`, until a later task wires a selection to it). The gate is re-pointed, not
+// THE CLAIM'S MIRROR IMAGE (Task 8, fix round 1; Task 9 closes the gap Task 8 named). Through
+// M1 the front page and `edit --help` said the editor carried no comment surface, and this gate
+// scanned newsprint's own source for ZERO evidence of one — the day any organ appeared, it went
+// red and the sentence got rewritten (board row 24: an earlier FALSE claim, in the OTHER
+// direction, sent a cold agent through a door that did not exist). M2 made that premise obsolete
+// ON PURPOSE: threads are now visible, openable, answerable, resolvable, AND STARTABLE — Task 9
+// wires a real selection to `writer.comment` — right in the browser. The gate is re-pointed, not
 // deleted, so the SAME defect class — prose and code disagreeing about what the editor does —
 // still fires the day either side drifts: if newsprint ever LOSES one of these organs while the
 // prose still promises it (a silent regression), or if the prose is ever rewritten to claim
@@ -547,6 +547,11 @@ test("the comment-margin claim matches what newsprint actually ships", () => {
     [/\.reply\s*\(/, "answerable"],
     [/\.resolve\s*\(/, "resolvable"],
     [/\.reopen\s*\(/, "reopenable"],
+    // Task 9. Round-1 review, Important: through M2 Task 8 this file had NO organ for
+    // `comment(` at all — the old "editor carries no comment surface" check was dropped rather
+    // than flipped when the claim inverted, so a prose claiming "startable" (or one that quietly
+    // stopped claiming it) could drift either way with nothing here to notice.
+    [/\.comment\s*\(/, "startable"],
   ] as const) {
     assert.ok(
       organ.test(code),
@@ -558,6 +563,18 @@ test("the comment-margin claim matches what newsprint actually ships", () => {
   for (const claim of claims) {
     assert.match(claim, /comment margin|comment surface/i, "the claim must actually be stated");
     assert.match(claim, /(visible|open|answer|resolv)/i, "the claim must describe what the margin actually does");
+    // The "startable" clause, anchored to ITS OWN organ (`.comment(`, above) rather than folded
+    // into the loose bucket just above: `/open/i` there is already satisfied by this very
+    // prose's own UNRELATED "opens your browser" sentence, so a wrong or missing claim about
+    // STARTING a thread could hide behind it forever (exactly the round-1 finding this test's
+    // new organ entry names). This regex requires "select" and "thread" in the same sentence —
+    // the one thing Task 9 actually shipped: selecting text starts a NEW thread, distinct from
+    // merely opening an existing one.
+    assert.match(
+      claim,
+      /select[^.]*\bthread\b|\bthread\b[^.]*select/i,
+      "the claim must say a selection can start a new thread, not just that existing ones are visible/answerable/resolvable",
+    );
   }
 });
 

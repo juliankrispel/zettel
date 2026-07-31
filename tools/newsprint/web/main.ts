@@ -10,6 +10,7 @@ import { classify, type ThreadView } from "./threads.ts";
 import { renderPane } from "./pane.ts";
 import { createComposer } from "./composer.ts";
 import { createWriter, type Writer } from "./writes.ts";
+import { attachSelectionAffordance } from "./selection-comment.ts";
 
 // The newsprint surface: doc-agnostic, ONE continuous @zettel/editor mount over the WHOLE
 // record -- no data-pos regions, no comments/glosses/marginalia/presence/mention-menu/publish
@@ -311,6 +312,25 @@ const load = async (): Promise<void> => {
   // `editor` via `applyExternal` -- closing the two-allocators-one-seat gate `writes.test.ts`
   // pins. `client`/`editor` are captured non-null here for the same reason `scheduler` above is.
   writer = createWriter({ client: client!, editor, scheduler, post });
+
+  // Task 9: writer.comment's first caller. One mouseup listener on the SAME element passed to
+  // `mountConversation` as its `editorHost` -- select a phrase, a "Comment" button appears
+  // (selection-comment.ts's own decision, proved against a stub there), and clicking it anchors
+  // a NEW thread to exactly that selection through the one write door Task 8 built. Opens the
+  // Study pane on the freshly minted thread the same way a rail click does (`activeHandle` +
+  // `paintPane()`), so the reader lands somewhere to type the first reply instead of a write
+  // that leaves no visible trace of itself. `editor`/`writer` are read live (not closed over
+  // from before `load()` ran) for the same reason every other callback here does -- both are
+  // still `null` for the brief window before `load()` finishes, and a selection made in that
+  // window has nothing to write through yet.
+  attachSelectionAffordance({
+    host: $("editor"),
+    getSelection: () => editor?.selectionOffsets() ?? null,
+    onComment: (from, to) => {
+      const handle = writer?.comment(from, to);
+      if (handle) { activeHandle = handle; paintPane(); }
+    },
+  });
 
   // Composition safety (gate 4): tracked independently of mount's own internal composition
   // gate, which the public Editor surface doesn't expose. compositionstart/compositionend

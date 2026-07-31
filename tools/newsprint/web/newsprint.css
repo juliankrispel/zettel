@@ -320,3 +320,24 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
   padding: 0;
 }
 .composer-send:hover { text-decoration: underline; }
+
+/* Task 9: the floating "Comment" affordance (selection-comment.ts) -- appears over a real,
+   non-collapsed selection inside #editor, positioned from the selection's own measured rect.
+   Filled, unlike .pane-action/.composer-send: those sit on the pane's own paper, this one
+   floats OVER the prose it might otherwise be mistaken for, so it needs its own ground to read
+   against light and dark passages alike. `position: fixed` is set inline (selection-comment.ts)
+   -- this rule is appearance only. */
+.selection-comment-affordance {
+  border: none;
+  border-radius: 3px;
+  background: #7a4a1f;
+  color: #fffdf8;
+  font-family: inherit;
+  font-size: 0.72rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 0.3rem 0.7rem;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+.selection-comment-affordance:hover { background: #8d5a26; }
