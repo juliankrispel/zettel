@@ -645,10 +645,11 @@ test("the eleven @zettel packages are fenced, not merely absent from the allowli
     "editor", "editor-core", "model", "projection", "view-dom", "marginalia",
     "fuzz", "island-comment", "island-figure", "island-gloss", "island-table",
   ];
-  for (const short of fenced) {
+  const actual = fenced.map((short) => {
     const pkg = JSON.parse(readFileSync(resolve(repoRoot, `packages/${short}/package.json`), "utf8"));
-    expect(`${short}: ${pkg.private}`).toBe(`${short}: true`);
-  }
+    return { pkg: short, private: pkg.private };
+  });
+  expect(actual).toEqual(fenced.map((short) => ({ pkg: short, private: true })));
 });
 ```
 
