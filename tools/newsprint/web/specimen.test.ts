@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { registerCommentIsland } from "@zettel/island-comment";
+import { readThreads } from "@zettel/marginalia";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { classify, groupLine, ORPHAN_SENTENCE } from "./threads.ts";
 import { renderMarginalia } from "./marginalia.ts";
@@ -90,4 +91,24 @@ test("gate 1: per-turn authorship is preserved, not folded across a change of au
   expect(turns[1]!.textContent).toContain("physics poetry");
   expect(turns[1]!.textContent, "claude-cowork's words must not have landed in julian's turn").not.toContain("Yes I like that lets do that");
   expect(turns[2]!.textContent).toContain("Yes I like that lets do that");
+});
+
+// Fix round 2, minor: the fix recovers FOUR legacy threads in this specimen, not just 379 --
+// 0.anVsaWFu (4 turns), 133.anVsaWFu (3), 328.anVsaWFu (2), 379.anVsaWFu (3, gated above) --
+// twelve conversational turns that were entirely invisible before round 1, including inside
+// `zettel summon`'s guest briefing (which quotes readThreads). Only 379 had a dedicated gate;
+// this pins the other three so the recovery isn't silently unpinned. Also a fact about the
+// corpus, not the code: none of these four threads has two CONSECUTIVE blocks by the same
+// agent, which is why the agent-mismatch arm of `opensNewReply` is SUFFICIENT to separate every
+// legacy reply here -- a record where two consecutive legacy blocks shared an agent would need
+// a different signal (there isn't one; a same-agent multi-paragraph legacy reply would be
+// unrecoverable from marker type and agent alone), but this record never does that.
+test("the fix recovers three OTHER legacy threads too, not just 379 — counts and author order", () => {
+  const c = new Client("cc/m2-reader", JSON.stringify(specimen.base), specimen.txns);
+  const threads = readThreads(c.doc);
+  const authorsOf = (handle: string) => threads.find((t) => t.handle === handle)!.replies.map((r) => r.author);
+
+  expect(authorsOf("0.anVsaWFu")).toEqual(["julian", "advisor/claude", "julian", "claude-cowork"]);
+  expect(authorsOf("133.anVsaWFu")).toEqual(["julian", "claude-cowork", "julian"]);
+  expect(authorsOf("328.anVsaWFu")).toEqual(["julian", "claude-cowork"]);
 });

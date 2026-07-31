@@ -1,5 +1,5 @@
 import { test, expect, beforeAll } from "vitest";
-import { doc, marker, text, spliceAt, tx, createAllocator, apply, parsePositionId, serializePositionId, type Doc } from "@zettel/model";
+import { doc, marker, text, spliceAt, tx, createAllocator, apply, parsePositionId, serializePositionId, type Doc, type Splice } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { buildComment, buildReply, buildReplyRich, buildRetractReply, readThreads, type InlinePara } from "./index.js";
 
@@ -125,4 +125,33 @@ test("retract round-trip on a legacy-shaped reply handle (REPLY_CONT-typed bound
   expect(shown.replies[1]!.deleted).toBe(true);
   expect(shown.replies[1]!.deletedBy).toBe("cc/retractor");
   expect(shown.replies[1]!.text).toBe("bye"); // append-only: retraction hides, never erases the text
+});
+
+// Fix round 2: `replyBlockRange` widened to "find the marker by id, never by type" (round 1,
+// above) also widened it to accept ANY id -- including a CONTINUATION block's, which does not
+// open a reply at all. Probed against the real record: thread 919.julian is a 5-paragraph
+// buildReplyRich reply by ONE agent (cc/confident-pasteur-d734d6); retracting its THIRD block's
+// own marker id used to throw "reply block not found" (the type check refused it) and, after
+// round 1, silently succeeded -- the reply dropped from 5 blocks to 2, invisible in BOTH
+// readings (`deleted: false` even under `showDeleted`, no `[retracted by …]` anywhere). No
+// reader hands out a continuation block's id today (`Reply.handle` is always the first block),
+// so this is unreachable through this repo's own callers -- but the function must refuse it
+// itself, not rely on every future caller being well-behaved. This builds the shape THE REAL
+// THREAD has (one agent, five paragraphs, via the real `buildReplyRich`) and targets the third
+// paragraph's own marker id directly.
+test("retract refuses a continuation-block marker id, loudly (the pre-round-1 refusal, restored)", () => {
+  const { doc: seeded, handle } = seedThread();
+  const alloc = createAllocator("cc/five", 0);
+  const paras: InlinePara[] = [1, 2, 3, 4, 5].map((n) => ({ text: `para ${n}`, spans: [] }));
+  const txn = buildReplyRich(seeded, "cc/five", alloc, handle, paras);
+  const after = apply(seeded, txn);
+
+  const splice = txn.ops[0] as Splice;
+  const markerIds = (splice.insert?.content ?? []).filter((r) => r.kind === "marker").map((r) => r.id);
+  expect(markerIds.length, "fixture: five paragraphs, five block markers").toBe(5);
+  const thirdBlockId = markerIds[2]!; // a continuation marker: REPLY_CONT-typed, same agent as block 1
+
+  const retractAlloc = createAllocator("cc/retractor", 0);
+  expect(() => buildRetractReply(after, "cc/retractor", retractAlloc, handle, serializePositionId(thirdBlockId)))
+    .toThrow(/reply block not found/);
 });
