@@ -93,22 +93,90 @@ test("gate 1: per-turn authorship is preserved, not folded across a change of au
   expect(turns[2]!.textContent).toContain("Yes I like that lets do that");
 });
 
-// Fix round 2, minor: the fix recovers FOUR legacy threads in this specimen, not just 379 --
-// 0.anVsaWFu (4 turns), 133.anVsaWFu (3), 328.anVsaWFu (2), 379.anVsaWFu (3, gated above) --
-// twelve conversational turns that were entirely invisible before round 1, including inside
-// `zettel summon`'s guest briefing (which quotes readThreads). Only 379 had a dedicated gate;
-// this pins the other three so the recovery isn't silently unpinned. Also a fact about the
-// corpus, not the code: none of these four threads has two CONSECUTIVE blocks by the same
-// agent, which is why the agent-mismatch arm of `opensNewReply` is SUFFICIENT to separate every
-// legacy reply here -- a record where two consecutive legacy blocks shared an agent would need
-// a different signal (there isn't one; a same-agent multi-paragraph legacy reply would be
-// unrecoverable from marker type and agent alone), but this record never does that.
-test("the fix recovers three OTHER legacy threads too, not just 379 — counts and author order", () => {
+// Owner's ruling, CONDITION 3: "prove the fixture before the property" at CORPUS scale. The fix
+// recovers FOUR legacy threads in this specimen, not just 379 -- 0.anVsaWFu (4 turns),
+// 133.anVsaWFu (3), 328.anVsaWFu (2), 379.anVsaWFu (3, gated above) -- twelve conversational
+// turns entirely invisible before round 1, including inside `zettel summon`'s guest briefing
+// (which quotes readThreads' `anchorText`). Asserting these against HARDCODED author arrays (the
+// previous version of this test) only proves the reader matches what a human once observed and
+// typed in; it does not prove the reader matches the RECORD. This decodes the ground truth from
+// the fixture's own transaction bytes instead -- no import of readThreads, classify, or
+// opensNewReply anywhere in the decode below -- so a regression that made both sides of a
+// comparison drift together (the failure mode a hardcoded-array test cannot catch) still shows
+// up here.
+//
+// The decode leans on one fact, verified directly against these txn files (not assumed): every
+// legacy turn in this corpus is exactly ONE whole transaction file, authored by exactly one
+// agent (`env.agent`), that path-splices into the thread island's `body` slot -- e.g. 379's three
+// turns are three separate files (julian.381-428, claude-cowork.1639-2467, julian.429-457), never
+// one txn whose ops span two agents (an Allocator mints under exactly one agent, so a single txn
+// could not do that even if someone tried -- packages/model/src/ids.ts). Ordering by the
+// envelope's own Lamport `seq` reproduces the causal order every reader is supposed to agree on.
+interface RawEnvelope {
+  readonly agent: string;
+  readonly seq: number;
+  readonly ops: readonly {
+    readonly op?: string;
+    readonly insert?: unknown;
+    readonly path?: readonly { readonly islandId?: { readonly agent?: string; readonly counter?: number }; readonly slotId?: string }[];
+  }[];
+}
+
+// The author of each turn of thread `<threadCounter>.julian`, in seq order, decoded from the raw
+// txn JSON alone -- ground truth this test's OWN reading, independent of every reader under test.
+const rawTurnAuthorsOf = (threadCounter: number): string[] => {
+  const hits: { seq: number; agent: string }[] = [];
+  for (const t of specimen.txns) {
+    const env = JSON.parse(t.json) as RawEnvelope;
+    for (const op of env.ops) {
+      const step = op.path?.[0];
+      if (op.op === "splice" && op.insert !== undefined &&
+          step?.islandId?.agent === "julian" && step.islandId.counter === threadCounter && step.slotId === "body") {
+        hits.push({ seq: env.seq, agent: env.agent });
+        break; // one txn contributes at most one turn to any one thread in this corpus
+      }
+    }
+  }
+  hits.sort((a, b) => a.seq - b.seq);
+  return hits.map((h) => h.agent);
+};
+
+const LEGACY_THREADS = [
+  { handle: "0.anVsaWFu", counter: 0 },
+  { handle: "133.anVsaWFu", counter: 133 },
+  { handle: "328.anVsaWFu", counter: 328 },
+  { handle: "379.anVsaWFu", counter: 379 },
+];
+
+test("corpus: readThreads' bylines agree with the RAW TXN AUTHORS on all four legacy threads", () => {
   const c = new Client("cc/m2-reader", JSON.stringify(specimen.base), specimen.txns);
   const threads = readThreads(c.doc);
-  const authorsOf = (handle: string) => threads.find((t) => t.handle === handle)!.replies.map((r) => r.author);
+  const readAuthorsOf = (handle: string) => threads.find((t) => t.handle === handle)!.replies.map((r) => r.author);
 
-  expect(authorsOf("0.anVsaWFu")).toEqual(["julian", "advisor/claude", "julian", "claude-cowork"]);
-  expect(authorsOf("133.anVsaWFu")).toEqual(["julian", "claude-cowork", "julian"]);
-  expect(authorsOf("328.anVsaWFu")).toEqual(["julian", "claude-cowork"]);
+  let total = 0;
+  for (const { handle, counter } of LEGACY_THREADS) {
+    const raw = rawTurnAuthorsOf(counter);
+    expect(raw.length, `fixture: thread ${handle} decodes to at least one raw turn`).toBeGreaterThan(0);
+    expect(readAuthorsOf(handle), `${handle}: readThreads agrees with the raw txn authors, in order`).toEqual(raw);
+    total += raw.length;
+  }
+  expect(total, "twelve conversational turns across the four legacy threads").toBe(12);
+});
+
+// A fact about THIS corpus, not a guarantee the code enforces: none of the four legacy threads
+// above has two CONSECUTIVE turns by the same agent (every one alternates author turn by turn).
+// That is why `opensNewReply`'s agent-mismatch arm is SUFFICIENT to separate every legacy reply
+// in this specific record, not merely an improvement -- a legacy multi-paragraph reply from a
+// single agent would be unrecoverable from marker type and agent alone (nothing would distinguish
+// its continuation blocks from a second reply by the same author arriving right after), and this
+// record happens never to do that. Checked directly against the raw decode above, not asserted
+// as a property the reader verifies -- a different corpus could violate it and would need a
+// different signal.
+test("fact about the corpus: no legacy thread has two consecutive turns by the same agent", () => {
+  for (const { counter } of LEGACY_THREADS) {
+    const authors = rawTurnAuthorsOf(counter);
+    for (let i = 1; i < authors.length; i++) {
+      expect(authors[i], `thread ${counter}.julian: turns ${i - 1} and ${i} are both ${authors[i]!}`).not.toBe(authors[i - 1]);
+    }
+  }
 });
