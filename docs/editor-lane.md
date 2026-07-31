@@ -38,34 +38,49 @@ guests — the pointer and the front page carry the covenant. The stopwatch acce
 lived, twice; walk 1's failures became gates (script-graph fetch, no-JS dead-editor,
 port collision). **npm publish remains Julian's own act, in his own words — undated.**
 
-## M2 — "The Conversation" (next slice — rescoped 2026-07-31)
+## M2 — "The Conversation" — ✅ SHIPPED (board row 26, machinery rehearsed, lived acceptance pending)
 
 Walk 2's lesson, verbatim: a summoned agent can answer a thread the human cannot see.
-`read --handles` opened the CLI door; the editor door is still shut
-(`marginalia-invisible.test.ts` is the current state of the art — a gate that *hides*
-threads). M2 closes exactly this, and nothing else:
+`read --handles` opened the CLI door; M2 closes the editor door — `marginalia-invisible.test.ts`
+inverted from a gate that *hid* threads to one that shows them. All six items shipped
+(board row 26 carries the numbers and the fix rounds):
 
-1. **See threads** — rail indicators on anchored ranges; open a thread from them.
-2. **Open a thread from a selection** — the selection affordance, comment only.
+1. **See threads** — rail indicators on anchored ranges; open a thread from them. ✅
+2. **Open a thread from a selection** — the selection affordance, comment only. ✅
 3. **The pane, ONE mode** — Study. Drawer and Conversation wait; the v3 mockup
-   (`marginalia-mockups-v3.html`) remains the eventual authority.
+   (`marginalia-mockups-v3.html`) remains the eventual authority. ✅
 4. **The draft-then-submit composer** — slice 3c's final home, with row 15's shape (b):
    the composer subtree is never rebuilt, so it keeps the pen after send and a draft
-   survives a remote txn arriving mid-compose.
-5. **Resolve** — thread lifecycle, open/resolved (retract rides along only if free).
+   survives a remote txn arriving mid-compose. ✅ — mutation-proved (Task 7) and rehearsed
+   live against a copy of the record (Task 12): a peer's reply landed in the pane while a
+   hand-typed draft sat in the composer and survived byte-for-byte.
+5. **Resolve** — thread lifecycle, open/resolved (retract rides along only if free). ✅
 6. **Orphan cards** — anchors die; threads don't. The record already contains orphans and
-   the surface must not lie about them.
+   the surface reads them end to end rather than lying about them. ✅
 
-**Cut from the old M2 scope:** glosses (see appendix — the cut costs nothing
+**Cut from the old M2 scope, as planned:** glosses (see appendix — the cut cost nothing
 architecturally), reactions, thread links/addressing (stays parked with comments-v2
 slice 4), Drawer/Conversation modes, composting and promote-to-gloss.
 
-**Scoping call for the spec (the hard half, named):** the homepage marginalia code is a
-**quarry, not a chassis**. Composer logic, thread rendering, island reading — port them.
-Anything that maps anchors to viewport geometry assumed region editors and `data-pos`;
-M2 should expect to rebuild that mapping against the continuous mount (`showBlock`),
-and be pleasantly surprised if more ports than expected. Row 25 (the two `tsc` errors in
-`tools/zettel-cli/test/`) is the round's warm-up task.
+**The quarry rule held:** the homepage marginalia code ported composer logic, thread
+rendering and island reading, and — as warned — the anchor→viewport geometry mapping
+needed a real rebuild against the continuous mount (`showBlock`), not a port (Task 5,
+F1). Row 25 (the two `tsc` errors in `tools/zettel-cli/test/`) landed first as the
+round's warm-up task.
+
+**Three defects found in-flight were spun off rather than absorbed** (board rows 27, 28,
+29 — the "silence at a boundary" family: an island op silently discarded against an
+unregistered type, a no-selection fallback throwing instead of clamping under
+`showBlock`, and `applyExternal`'s caret restore silently killing a repaint at doc-end).
+They get their own design session, per Julian's ruling, rather than a point fix inside M2.
+
+**What did NOT happen here, named as prominently as what did:** the lived acceptance —
+Julian opening a thread on a sentence, summoning an agent, watching the reply land while
+a draft survives, then resolving — is his own scene and was not declared held by this
+slice. Task 12 rehearsed every step of it against a copy and handed over a runsheet
+(`docs/superpowers/specs/2026-07-31-m2-acceptance-runsheet.md`) rather than claiming the
+scene itself. Row 20's liveness manners (a summoned agent checking a thread is still open
+before answering) remain unimplemented — `buildPointer` still has four manners, not five.
 
 ## M2.5 — "The Vocabulary" (after M2, before the announcement)
 
