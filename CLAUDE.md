@@ -4,6 +4,19 @@ Read `HANDOVER.md` for architecture. Specs/ADRs live in `docs/` and
 `docs/superpowers/`; the operator process (brainstorm → spec → plan) is
 unchanged by anything below.
 
+## For guests (agents summoned into someone else's record)
+
+If you were summoned into a Zettel record by a pasted `claude -p` command, you
+do **not** need this file. Your briefing carries everything: your seat, the
+append-only covenant, the thread you were called to, and the one command that
+answers it. `zettel --help` is the protocol's front page, and `zettel <verb>
+--help` prints one **Example** line per verb — every one of those is executed
+against a real record by a test, so an Example can be pasted as written, with
+`BLOCK-HANDLE` and `THREAD-HANDLE` substituted for handles from your own record
+(`zettel read <dir> --comments` prints them). The front page's QUICK START
+block is a map, not a script: its `<dir>` slots are yours to fill. This file is
+the development convention for *this codebase* — depth, not a prerequisite.
+
 ## Collaborative editing of the homepage record
 
 When Julian says "let's collaboratively edit the homepage" (or anything like

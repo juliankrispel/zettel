@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runWatch, type Watcher } from "../src/watch/index.ts";
-import { buildPointer } from "../src/watch/dispatch.ts";
+import { buildPointer } from "../src/summon.ts";
 
 // The whole loop, wired: notice -> decide -> debounce -> route. There is no spawn step any more
 // (2026-07-28 descope), so the observable is the LOG LINE rather than an injected spawn callback —
@@ -203,15 +203,17 @@ test("the watch verb cannot start a process — no child-process import survives
   assert.equal(/child_process/.test(codeOf("../src/watch/dispatch.ts")), false);
 });
 
-// buildPointer is KEPT and deliberately uncalled — board row 15 (the summon affordance) makes it
-// the one source of truth for the briefing, shared by the copied terminal command. Pinned here so
-// the descope does not quietly take it too: an uncalled export is exactly what a later tidy-up
-// deletes.
+// buildPointer now lives in src/summon.ts (the summon affordance, task 5) as the one source of
+// truth for the briefing, shared between `zettel summon` and watch's txns-shaped call here. Pinned
+// in this file too so the wiring stays proven from watch's side, not just summon's.
 test("the briefing survives its spawner — buildPointer still names the record, the seat and every file", () => {
-  const pointer = buildPointer("/some/record", SELF, [
-    { file: "julian.5.json", from: "julian" },
-    { file: "julian.6.json", from: "julian" },
-  ]);
+  const pointer = buildPointer({
+    dir: "/some/record", seat: SELF, butler: null,
+    summons: { kind: "txns", wakes: [
+      { file: "julian.5.json", from: "julian" },
+      { file: "julian.6.json", from: "julian" },
+    ] },
+  });
   assert.ok(pointer.includes("/some/record"));
   assert.ok(pointer.includes(SELF));
   assert.ok(pointer.includes("julian.5.json") && pointer.includes("julian.6.json"));

@@ -7,9 +7,29 @@
     <link rel="stylesheet" href="./newsprint.css" />
   </head>
   <body>
+    <!-- The write-failure surface. Empty and `hidden` until a POST is refused or the record
+         server cannot be reached; see main.ts's `setFailing`. It sits ABOVE the editor, in the
+         reading measure, because a failure notice the writer has to scroll to is a log line
+         with extra steps. role=alert so it is announced, not merely painted. -->
+    <div id="alarm" role="alert" aria-live="assertive" hidden></div>
     <div class="measure">
       <header id="masthead"></header>
-      <div id="editor" contenteditable="true"></div>
+      <!-- The boot notice. Visible in the STATIC page and hidden by main.ts only once the
+           editor is mounted over the record and its commits are wired to the butler. A page
+           that has not booted must look like one; the alternative is a surface that looks
+           finished and is inert. -->
+      <p id="booting">loading the editor…</p>
+      <!-- NOT `contenteditable` — that attribute is added by the editor's own mount(), in the
+           browser, at the moment this element becomes the model's.
+           `contenteditable="true"` used to be hardcoded here, and it is the worst thing this
+           page could say: the attribute needs no JavaScript, so a page whose bundle 404'd (as
+           the packaged one did, on every load) still rendered, still took the caret, and still
+           accepted paragraphs — into a DOM wired to nothing, lost on the next refresh. Every
+           safety net this surface has, including the "not saving" banner above, is drawn by the
+           script that failed to load, so that failure was not merely unreported but
+           unreportable. An editable surface is now a PROMISE THE JAVASCRIPT MAKES, and it can
+           only make it once it can keep it. -->
+      <div id="editor"></div>
     </div>
     <script type="module" src="./dist/bundle.js"></script>
   </body>

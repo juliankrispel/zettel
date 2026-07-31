@@ -1,0 +1,216 @@
+// THE PROTOCOL'S FRONT PAGE.
+//
+// The bar: a developer who just ran `npx zettel` cold, with no checkout and no CLAUDE.md, can
+// get from here to a live co-editing session without reading anything else. CLAUDE.md is not
+// demoted by deleting it -- it is demoted by making the guest path complete without it.
+//
+// ONE source, two triggers: `--help` prints these to stdout, and a usage error prints the same
+// text to stderr. A second copy in index.ts is a second thing to forget to update.
+//
+// EVERY COMMAND-SHAPED EXAMPLE BELOW IS EXECUTED BY A TEST (test/help-examples.test.ts), against
+// a real record, and must exit 0 or produce the refusal this file documents. A wrong copyable
+// example on the front page is a first-order defect -- the same class as a wrong op in the record
+// -- because the front page is what a cold agent operates from. The usage lines and the prose are
+// gated too, as far as a machine can check them (test/help.test.ts).
+
+export interface VerbHelp {
+  readonly usage: string;
+  readonly example: string;
+  readonly prose: string;
+}
+
+// THE PLACEHOLDER VOCABULARY, and the substitution seam the example gate runs on.
+//
+// Two arguments cannot be executed as written, and no amount of care makes them so: a block handle
+// and a thread handle name a position inside ONE record (`<counter>.<base64url-agent>`), minted by
+// that record's own writes. A "realistic" literal like `24.Y2MvdGFyYmFsbC10ZXN0` is the worst of
+// both worlds -- it looks copyable, it parses, and then it fails with "block handle not found" in
+// the reader's record. That is precisely the defect class this file is trying to abolish: an
+// example that pretends to be executable. (The one that shipped was worse still --
+// `zettel comment thesis.zettel julian.12` had the handle's two components INVERTED.)
+//
+// So they are named, in caps, unmistakably not literal. NOT `<block-handle>`: angle brackets are
+// shell redirection, and a front page whose examples are meant to be pasted into a terminal must
+// not hand a reader a `<`. The gate recognises exactly these tokens and substitutes handles
+// discovered from its fixture at runtime, so what runs is the reader's line with one word
+// replaced. A new placeholder that is not listed here fails the gate rather than quietly becoming
+// un-executed text, and the front page must say what each one is.
+export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE"] as const;
+
+export const VERBS: Record<string, VerbHelp> = {
+  init: {
+    usage: "zettel init <dir>",
+    example: "zettel init thesis.zettel",
+    prose:
+      "Creates an empty record: a base plus one birth transaction under your seat.\n" +
+      "If no seat is set yet, this asks for your name once and remembers it. A name\n" +
+      "from ZETTEL_AGENT or your worktree signs the record but is NOT remembered —\n" +
+      "only a name you chose about this record becomes its default.\n" +
+      "If a record ever misbehaves, KEEP the directory — records are cheap, and a\n" +
+      "deleted misbehaving one is a diagnosis you can never re-run.",
+  },
+  edit: {
+    usage: "zettel edit <dir> [--port N] [--butler-port N] [--no-browser]",
+    example: "zettel edit thesis.zettel",
+    prose:
+      "Starts the record server and the editing surface, then opens your browser at\n" +
+      "the port they actually bound — if either port is taken, it refuses and opens\n" +
+      "nothing rather than pointing you at somebody else's server. Ctrl+C stops both.\n" +
+      "The surface edits TEXT. It carries no comment margin in this milestone, so\n" +
+      "threads are opened and answered from here: 'comment', 'reply', 'resolve'.\n" +
+      "--no-browser (or ZETTEL_NO_BROWSER=1) suppresses the open; set it for any\n" +
+      "automated run. ZETTEL_OPENER names the program given the URL (default: your\n" +
+      "platform's opener).",
+  },
+  append: {
+    usage: "zettel append <dir> <markdown>",
+    example: `zettel append thesis.zettel "The argument begins **here**."`,
+    prose:
+      "Appends one or more blocks at the end of the document, as one transaction.\n" +
+      "Subset: paragraphs, # and ## headings, bold, italic, links.\n" +
+      "Everything after <dir> is your text, verbatim — a word that looks like a flag,\n" +
+      "including --, is written exactly as you typed it. (Use -- before a <dir> whose\n" +
+      "own name starts with a dash.)",
+  },
+  read: {
+    usage: "zettel read <dir> [--handles] [--authors] [--comments] [--show-deleted]",
+    example: "zettel read thesis.zettel --handles",
+    prose:
+      "Prints the document; --handles gives the handle 'comment' needs.\n" +
+      "--comments adds the threads; --authors attributes each block;\n" +
+      "--show-deleted also reveals retracted threads and replies.\n" +
+      "A handle prints bare and first on its line, so you can copy it verbatim. A\n" +
+      "block with no text is shown as (empty) instead of a handle: 'comment'\n" +
+      "refuses an empty block, and a handle you can copy but not use is a trap.",
+  },
+  comment: {
+    usage: "zettel comment [--butler <url>] <dir> <block-handle> <text>",
+    example: `zettel comment thesis.zettel BLOCK-HANDLE "Is this the strongest form?"`,
+    prose:
+      "Opens a thread anchored to a block. The text becomes the first reply, and the\n" +
+      "new thread's handle is printed.\n" +
+      "The block handle comes from 'zettel read <dir> --handles' — copy one verbatim.\n" +
+      "Refuses on an empty block — a fresh record's one block is empty, so append\n" +
+      "something first; --handles shows those as (empty) rather than as a handle.\n" +
+      "Options come before the text — anywhere up to the block handle. Everything\n" +
+      "after it is your text, verbatim.",
+  },
+  reply: {
+    usage: "zettel reply [--butler <url>] <dir> <thread-handle> <markdown>",
+    example: `zettel reply thesis.zettel THREAD-HANDLE "Agreed — @julian, does that land?"`,
+    prose:
+      "Replies to a thread. Markdown: bold, italic, links, `code`; a blank line starts\n" +
+      "a new paragraph. @seat mentions a seat that has WRITTEN here; add --butler to\n" +
+      "also mint mentions for a seat CONNECTED right now, which is the only way to\n" +
+      "summon an agent that has never written.\n" +
+      "Options come BEFORE the markdown: everything after the thread handle is your\n" +
+      "text, verbatim, so a line of prose containing --butler stays prose.",
+  },
+  react: {
+    usage: "zettel react <dir> <thread> <target> <emoji> [--off]",
+    example: "zettel react thesis.zettel THREAD-HANDLE THREAD-HANDLE 👍",
+    prose: "Adds or removes an emoji reaction. Target == thread reacts to the opening comment.",
+  },
+  resolve: {
+    usage: "zettel resolve <dir> <thread-handle>",
+    example: "zettel resolve thesis.zettel THREAD-HANDLE",
+    prose: "Marks a thread resolved. Don't resolve threads you did not open.",
+  },
+  retract: {
+    usage: "zettel retract <dir> <thread> [reply]",
+    example: "zettel retract thesis.zettel THREAD-HANDLE",
+    prose:
+      "Retracts a thread, or one reply within it. Nothing is deleted — a retraction is\n" +
+      "itself a new write, and --show-deleted still reveals it.",
+  },
+  summon: {
+    usage: "zettel summon <dir> <thread-handle> [--as <seat>] [--butler <url>]",
+    example: "zettel summon thesis.zettel THREAD-HANDLE",
+    prose:
+      "Prints one paste-ready line that hands a thread to an agent. Paste it into a\n" +
+      "terminal. The seat travels in the line, so re-running the same line reuses the\n" +
+      "same identity. The line also grants that session permission to run this CLI and\n" +
+      "nothing else — a headless session cannot be asked to approve anything, so a line\n" +
+      "without it is refused at the one door it is told to use. Nothing is written to\n" +
+      "the record.",
+  },
+  seat: {
+    usage: "zettel seat <dir> [name]",
+    example: "zettel seat thesis.zettel",
+    prose:
+      "Shows the name you write as, and where it came from. With a name, changes it.\n" +
+      "Stored in your own config (~/.config/zettel/seats.json), keyed by the record's\n" +
+      "path — never inside the record itself, so it cannot travel with a copy of it.",
+  },
+  watch: {
+    usage: "zettel watch <dir> [--butler <url>]",
+    example: "zettel watch thesis.zettel --butler http://127.0.0.1:4321",
+    prose:
+      "Notices mentions of your seat and says who should answer. Starts nothing: when\n" +
+      "nobody holds the seat it tells you to summon by hand.",
+  },
+  stat: {
+    usage: "zettel stat <dir>",
+    example: "zettel stat thesis.zettel",
+    prose: "Prints growth statistics as one line of JSON.",
+  },
+};
+
+export const FRONT_PAGE = `zettel — a document, and your collaborators, in your codebase.
+
+QUICK START
+  zettel init <dir>                    create an empty record
+  zettel edit <dir>                    open the editor in your browser
+  zettel summon <dir> <thread-handle>  hand a thread to an agent
+
+VERBS
+${Object.entries(VERBS)
+  .map(([verb, v]) => `  ${verb.padEnd(9)} ${v.prose.split("\n")[0]!}`)
+  .join("\n")}
+
+Details:  zettel <verb> --help
+
+Identity: everything you write is attributed to your seat. 'zettel init' asks
+          for it once, if nothing else names you, and remembers that answer;
+          'zettel seat <dir>' shows or changes it. Override per-command with
+          --agent <name> or ZETTEL_AGENT.
+          There is no shared default seat — writes refuse without one.
+
+Arguments: options are read up to the point a verb's own free text begins —
+          after <dir> for 'append', after the handle for 'comment' and 'reply'.
+          Every other verb takes options anywhere. From the text onward every
+          token is content, written exactly as given and needing no escaping.
+          Use -- before a positional that begins with a dash.
+
+Handles:  a handle names a position inside ONE record, so no example can carry
+          a real one: they appear as BLOCK-HANDLE and THREAD-HANDLE, for you to
+          substitute. 'zettel read <dir> --handles' prints a BLOCK-HANDLE for
+          every block that has text; 'zettel read <dir> --comments' prints
+          THREAD-HANDLEs and reply handles. Copy one verbatim — it is the whole
+          argument. Threads live here, in the CLI: the editor this milestone
+          ships has no comment surface.
+
+The record is append-only. Every write is one new file under txns/.
+Nothing is ever edited or deleted; corrections are new writes.`;
+
+export const renderHelp = (verb?: string): string => {
+  if (verb === undefined) return FRONT_PAGE;
+  // hasOwnProperty, not a bare index: `VERBS` is a plain object, so `VERBS["toString"]` resolves
+  // to Object.prototype's method and passes a truthiness check. Measured — `zettel toString <dir>`
+  // printed `usage: undefined` / `Example: undefined` to stderr instead of the front page, which
+  // is the front page failing at the one moment it is reached: someone typed a verb that does not
+  // exist. index.ts's --help branch already guards this way; usage()-on-error did not.
+  const v = Object.prototype.hasOwnProperty.call(VERBS, verb) ? VERBS[verb] : undefined;
+  if (!v) return FRONT_PAGE;
+  return [
+    `usage: ${v.usage}`,
+    ``,
+    v.prose,
+    ``,
+    `Example:`,
+    `  ${v.example}`,
+    ``,
+    `Identity: --agent <name>, then ZETTEL_AGENT, then your git worktree name, then`,
+    `          the seat stored for this record in ~/.config/zettel/seats.json.`,
+  ].join("\n");
+};

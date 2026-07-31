@@ -13,6 +13,7 @@
     "@zettel/model": "workspace:*",
     "@zettel/view-dom": "workspace:*",
     "@zettel/projection": "workspace:*",
-    "@zettel/editor": "workspace:*"
+    "@zettel/editor": "workspace:*",
+    "@zettel/marginalia": "workspace:*"
   }
 }

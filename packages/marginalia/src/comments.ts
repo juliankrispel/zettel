@@ -18,6 +18,22 @@ export const COMMENT_MARK = "comment"; // mark type whose value is a thread hand
 const REPLY_FIRST = "reply";       // markerType of a reply's FIRST block — the boundary signal
 const REPLY_CONT = "paragraph";    // continuation blocks within a reply
 
+// THE ONE DEFINITION OF "WHAT COUNTS AS BODY TEXT", shared by every reader of a record.
+//
+// The comment region is a real block at the document's end, and it is NOT prose: it holds one
+// opaque `comment-thread` island per thread, whose only text-space footprint is a single U+FFFC
+// OBJECT REPLACEMENT CHARACTER. A reader that shows it shows a glyph nobody wrote. `zettel read`
+// has always skipped it (the region is shown by `--comments`); the newsprint surface — a
+// text-only editor that registers no island types this milestone — must skip exactly the same
+// blocks, or two readers of one record disagree about what the document says. That disagreement
+// is what produced the dotted [OBJ] box a `zettel comment` put under someone's prose.
+//
+// It lives HERE, in the package that owns the region's name, precisely so it cannot be
+// half-changed: a second copy of this rule beside a second reader is the failure mode, not the
+// cost. Callers on the CLI side hold a projected `BlockNode.blockType`; the browser side hands
+// this straight to `createEditor`'s `showBlock`.
+export const isBodyBlock = (blockType: string): boolean => blockType !== MARGINALIA;
+
 const meta = (origin: string, agent: AgentId) => ({ origin, agent });
 
 // The comment mark is NON-EXPANDING (like `link`): editing at either boundary does not

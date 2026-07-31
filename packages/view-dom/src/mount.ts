@@ -237,6 +237,22 @@ export const mount = (
     // the seed. The loop never observes the seed, so this is the ONLY way to make the
     // allocator start above the seed's own same-agent counters.
     alloc?: Allocator;
+    // Which TOP-LEVEL blocks this host renders, by effective blockType. Omitted (the default)
+    // -> every block, byte-identical to prior behavior. Supplied -> a block the predicate
+    // rejects is dropped from the projected tree before reconcile, so it has no DOM, no
+    // OffsetMap entry, and no caret.
+    //
+    // This is a VIEW filter, never a model one: the block, its runs and its ids stay in the
+    // doc untouched, and every offset the editor writes through is unaffected, because a
+    // block's model offset is read from its OWN marker id (`offsetOf`, see selection.ts's
+    // blockStartOffset) and never accumulated from tree order. Hiding a block therefore cannot
+    // shift another block's offsets -- which is the property that makes this safe at all.
+    //
+    // mount stays type-agnostic: it names no blockType, exactly as it names no islandType.
+    // The consumer supplies the rule (the newsprint surface passes `@zettel/marginalia`'s
+    // `isBodyBlock`, the one definition of "what counts as body text" that `zettel read`
+    // also reads by).
+    showBlock?: (blockType: string) => boolean;
   },
 ): MountHandle => {
   // Core view-dom is island-AGNOSTIC: mount() names no island type and registers none.
@@ -255,6 +271,18 @@ export const mount = (
   // Re-reads `opts.decorations` against the loop's CURRENT doc -- called fresh at each
   // project() call site below, never memoized here.
   const currentDecorations = (): readonly Decoration[] | undefined => opts?.decorations ? opts.decorations(loop.getDoc()) : undefined;
+  // `opts.showBlock` applied to a freshly projected tree (see the option's doc comment). Returns
+  // the SAME tree object when nothing is hidden -- both with no predicate at all and with one
+  // that keeps every block -- so the incremental projector's whole point (BlockNode reference
+  // identity across projections, which reconcile reads) survives untouched. When something IS
+  // hidden only the root's `children` array is rebuilt; every surviving BlockNode is passed
+  // through by reference.
+  const visibleTree = (t: ProjTree): ProjTree => {
+    const show = opts?.showBlock;
+    if (show === undefined) return t;
+    const kept = t.children.filter((b) => show(b.blockType));
+    return kept.length === t.children.length ? t : { kind: "root", children: kept };
+  };
   // The Ctrl/Cmd+K gesture's URL source -- defaults to the browser's native
   // window.prompt (prefilled with the current link, if any), injectable so
   // tests never touch a real prompt dialog.
@@ -439,6 +467,21 @@ export const mount = (
     let nodeMap: NodeMap = gen.nodeMap;
     let lastTouched = gen.touched;
     let lastRemoved = gen.removed;
+
+    // Does this host actually PAINT the given model offset? `offsetToDomPoint` answers by
+    // consulting the live OffsetMap and throws when no rendered block covers the offset --
+    // which, since `showBlock` (see mount's opts) may leave a block out of the tree entirely,
+    // is now a reachable answer rather than an internal invariant. Used by the delete
+    // SYNTHESIS below, the one place that invents a model span instead of reading one from
+    // the DOM. Read-only and allocation-free apart from the returned point.
+    const renders = (d: Doc, offset: number): boolean => {
+      try {
+        offsetToDomPoint(d, map, offset);
+        return true;
+      } catch {
+        return false;
+      }
+    };
 
     // --- Coalescing burst state (§C.1): a coalesced typing burst is contiguous
     // to THIS host, so this state is per-binding. The undo/redo STACKS it feeds
@@ -2053,11 +2096,30 @@ export const mount = (
           e.inputType === "deleteWordForward" ||
           e.inputType === "deleteHardLineForward" ||
           e.inputType === "deleteSoftLineForward";
+        const caret = lo; // the collapsed offset, before either endpoint is invented
         if (isBackwardDelete) {
           lo = lo - 1;
         } else if (isForwardDelete) {
           hi = hi + 1;
         }
+        // ...but NEVER onto a position this host does not render. The synthesized span is pure
+        // model arithmetic (±1 in offset space), and it is the one place in the input path that
+        // assumes "adjacent in the model" means "adjacent on screen". `showBlock` breaks that
+        // assumption by design: the comment region sits immediately after the last body block in
+        // offset space while having no DOM at all, so a Delete at the end of the visible document
+        // would synthesize a span reaching straight into it — merging the region's marker away and
+        // spilling its thread island into the writer's own paragraph, [OBJ] box and all, with
+        // nothing on screen to explain what was hit. A real browser cannot do this (its own
+        // getTargetRanges() span is derived from the DOM, where that position does not exist,
+        // which is the "target" arm above and is gated in tools/newsprint/e2e/surface.e2e.ts);
+        // this arm, which invents the span instead of reading it, could.
+        //
+        // The rule is the honest one and needs no knowledge of WHY a block is missing: a
+        // synthesized endpoint must be addressable in this host's own OffsetMap. Every ordinary
+        // cross-block merge stays untouched -- a visible neighbour's boundary offset IS
+        // addressable (it lies at the end of the preceding block's span) -- and an unaddressable
+        // one degrades to the same genuine no-op the doc boundary already degrades to.
+        if (lo !== hi && !(renders(doc, lo) && renders(doc, hi))) { lo = caret; hi = caret; }
       }
 
       let intent = intentOf(e.inputType, e.data, lo, hi);
@@ -2346,7 +2408,10 @@ export const mount = (
   // (or undo/redo) keeps every cell binding in sync with the new outer doc.
   const rootBinding = createBinding(rootEl, {
     getDoc: () => loop.getDoc(),
-    project: (d) => p.project(d, currentDecorations()),
+    // The ROOT tree only: a nested host (a table cell) projects its own slot doc, where the
+    // consumer's body-text rule has no meaning -- `makeHostBinding` below deliberately keeps
+    // the pure `project`.
+    project: (d) => visibleTree(p.project(d, currentDecorations())),
     pathPrefix: [],
     commit: applyTxn,
     applyHistory: applyHistoryShared,

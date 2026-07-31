@@ -173,6 +173,12 @@ export const createEditor = (opts?: {
   // off live mark state, which isn't expressible as a per-blockType plain-text tokenizer)
   // without losing `decorate()`'s existing paint-decoration mechanics.
   decorations?: (doc: Doc) => readonly Decoration[];
+  // Pass-through to core view-dom `mount`'s own `showBlock` option (see mount.ts for the full
+  // contract) -- NOT a new view-dom surface, just re-exposing the existing one at this layer.
+  // A VIEW filter over top-level blockTypes: a rejected block is not rendered, has no DOM and
+  // no caret, and its model offsets are untouched (block offsets come from each block's own
+  // marker id, never from tree order). Omitted -> every block renders, unchanged.
+  showBlock?: (blockType: string) => boolean;
 }): Editor => {
   // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic, no
   // auto-registration -- see mount.ts), createEditor registers the built-in island types
@@ -248,7 +254,7 @@ export const createEditor = (opts?: {
       const decorations: (doc: Doc) => readonly Decoration[] = consumerDecorations
         ? (d) => [...decorationsProvider(d), ...consumerDecorations(d)]
         : decorationsProvider;
-      handle = mount(el, seed, { agent, decorations, alloc: opts?.alloc });
+      handle = mount(el, seed, { agent, decorations, alloc: opts?.alloc, showBlock: opts?.showBlock });
       rootEl = el;
       return editor;
     },

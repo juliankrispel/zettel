@@ -10,5 +10,7 @@ export const cmdAppend = (dir: string, markdown: string, seat: string): void => 
   const client = new Client(seat, baseJson, txns);
   const file = client.append(markdown, Date.now());
   writeTxn(dir, file);
-  console.log(`appended ${file.name}`);
+  // Echo the seat: a seat you cannot see is a seat you cannot notice is wrong, and in an
+  // append-only record noticing late is noticing too late.
+  console.log(`appended ${file.name} as ${seat}`);
 };

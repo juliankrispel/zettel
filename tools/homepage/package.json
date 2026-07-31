@@ -5,7 +5,7 @@
   "type": "module",
   "description": "The homepage as a Zettel record: extract site/index.html into an ADR-015 record, render it back (the golden gate), publish, collaborate.",
   "scripts": {
-    "test": "node --import tsx --test test/*.test.ts",
+    "test": "node --import tsx --test test/*.test.ts web/*.test.ts",
     "extract": "node --import tsx src/extract.ts",
     "publish-homepage": "node --import tsx src/publish.ts",
     "build:web": "node web/build.mjs",

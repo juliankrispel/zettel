@@ -1,12 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import * as net from "node:net";
+// http, not net: the stand-in for the stale process must be able to SERVE a page, so that
+// "a browser was opened onto a stranger's server" is a thing this fixture could actually observe.
+import { createServer } from "node:http";
 
 // node:test, not vitest -- vitest imports won't collect here (Tasks 9-17's pattern).
 //
@@ -39,11 +42,16 @@ const SPORT = 15174;
 
 // Detect "is something listening on this port" by CONNECTING, not by trying to bind. A
 // bind-attempt check (create a server, try to listen, see if it errors) is the more obvious
-// approach but is unreliable on this platform: butler/newsprint call `.listen(port)` with no
-// host, which binds the IPv6 wildcard (`::`); macOS's dual-stack default then lets a SECOND,
-// separate server bind explicitly to `127.0.0.1:port` on top of that without erroring, so a
-// bind-based check reports "free" for a port that lsof shows very much in LISTEN. Connecting
-// instead asks the question from the client's actual perspective and has no such blind spot.
+// approach but was unreliable here: butler/newsprint used to call `.listen(port)` with no host,
+// binding the IPv6 wildcard (`::`), and macOS's dual-stack default then lets a SECOND, separate
+// server bind explicitly to `127.0.0.1:port` on top of that without erroring — so a bind-based
+// check reported "free" for a port lsof showed very much in LISTEN. Connecting instead asks the
+// question from the client's actual perspective and has no such blind spot.
+//
+// Both servers now bind `127.0.0.1` explicitly, which is what makes that dual-stack overlap
+// impossible in the first place (see butler/src/index.ts and src/newsprint-server.ts: the URL
+// they print is the address they bind, so the OS enforces the claim). This check is kept as it
+// is anyway — it asks the same question the browser asks.
 const isListening = (port: number): Promise<boolean> =>
   new Promise((resolveP) => {
     const sock = net.connect({ port, host: "127.0.0.1" });
@@ -139,6 +147,142 @@ test(
   { timeout: 30_000 },
 );
 
+// ---- THE PORT IT OPENS MUST BE THE PORT IT SERVES --------------------------
+//
+// Lived-walk finding: port 5174 was held by a stale process, and `zettel edit` opened the
+// owner's browser onto THAT SERVER'S PAGE. It built the URL from the port it ASKED for and
+// spawned the opener immediately, never confirming its own child had bound anything. A stranger
+// with anything at all on 5174 gets the same misdirection — pointed at someone else's software
+// by a tool reporting success.
+//
+// The gate is driven off what the CLI DOES, not off what it prints: `ZETTEL_OPENER` names the
+// program the CLI hands the URL to, and here it is a recorder that writes its argv to a file.
+// A log line saying "surface : ..." proves the string was composed; only the recorder proves
+// what was opened. It doubles as the safety belt that makes this the ONE test in the suite that
+// may run without `ZETTEL_NO_BROWSER`: even a total regression cannot reach a real browser,
+// because the opener it would reach is the recorder.
+const OPENER_RECORDER = (log: string): string =>
+  `import { appendFileSync } from "node:fs";\n` +
+  `appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + "\\n");\n`;
+
+// A server on the port `zettel edit` will ask for, standing in for the stale process the owner
+// actually had. It counts what reaches it, so "no browser was opened onto a foreign server" is
+// asserted against the foreign server too, not only against the opener.
+const foreignServer = (): Promise<{ port: number; hits: () => number; close: () => void }> =>
+  new Promise((res) => {
+    let hits = 0;
+    const s = createServer((_req, resp) => { hits++; resp.writeHead(200); resp.end("someone else's page"); });
+    s.listen(0, "127.0.0.1", () => {
+      res({ port: (s.address() as { port: number }).port, hits: () => hits, close: () => s.close() });
+    });
+  });
+
+test("an occupied surface port refuses and opens nothing — never a stranger's server", async () => {
+  const root = mkdtempSync(join(tmpdir(), "zettel-edit-occupied-"));
+  const dir = join(root, "record");
+  const log = join(root, "opened.log");
+  const opener = join(root, "opener.mjs");
+  const foreign = await foreignServer();
+  try {
+    writeFileSync(opener, OPENER_RECORDER(log));
+    const env = {
+      ...process.env,
+      ZETTEL_AGENT: "julian",
+      XDG_CONFIG_HOME: join(root, "xdg"),
+      // Deliberately NO ZETTEL_NO_BROWSER: suppressing the opener would make this gate assert
+      // nothing at all. ZETTEL_OPENER is what keeps it safe.
+      ZETTEL_OPENER: `${process.execPath} ${opener}`,
+    };
+    delete (env as Record<string, unknown>)["ZETTEL_NO_BROWSER"];
+    execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", dir], { env, stdio: "pipe" });
+
+    const r = spawnSync(
+      "node",
+      ["--import", TSX_LOADER, CLI_ENTRY, "edit", dir, "--port", String(foreign.port), "--butler-port", "0"],
+      { env, encoding: "utf8", timeout: 60_000 },
+    );
+    const both = `${r.stdout}${r.stderr}`;
+
+    assert.notStrictEqual(r.status, 0, `an occupied port must refuse, not exit 0:\n${both}`);
+    assert.strictEqual(
+      existsSync(log), false,
+      `zettel edit opened ${existsSync(log) ? readFileSync(log, "utf8") : ""} — the surface port was held by another server`,
+    );
+    assert.strictEqual(foreign.hits(), 0, "something was pointed at the foreign server");
+    assert.match(
+      both, new RegExp(String(foreign.port)),
+      `the refusal must name the port that is taken, so the human can pick another:\n${both}`,
+    );
+  } finally {
+    foreign.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The mirror image, and the fix for `--port 0` echoing `http://127.0.0.1:0`: the URL handed to
+// the opener must be the one a client can actually reach. Asserted by FETCHING it — the opener's
+// own argv is the CLI's claim, and the surface answering on that exact URL is the proof.
+// (name, options, fn) -- node:test's real signature. The `(name, fn, options)` form used
+// above at G-E1 type-errors and silently drops the options object.
+test("the URL zettel edit opens is the one its own child is serving", { timeout: 60_000 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "zettel-edit-opens-"));
+  const dir = join(root, "record");
+  const log = join(root, "opened.log");
+  const opener = join(root, "opener.mjs");
+  writeFileSync(opener, OPENER_RECORDER(log));
+  const env = {
+    ...process.env,
+    ZETTEL_AGENT: "julian",
+    XDG_CONFIG_HOME: join(root, "xdg"),
+    ZETTEL_OPENER: `${process.execPath} ${opener}`,
+  };
+  delete (env as Record<string, unknown>)["ZETTEL_NO_BROWSER"];
+  execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", dir], { env, stdio: "pipe" });
+
+  const child = spawn(
+    "node",
+    ["--import", TSX_LOADER, CLI_ENTRY, "edit", dir, "--port", "0", "--butler-port", "0"],
+    { env, stdio: "pipe" },
+  );
+  let buf = "";
+  child.stdout?.on("data", (d: Buffer) => { buf += d.toString(); });
+  child.stderr?.on("data", (d: Buffer) => { buf += d.toString(); });
+  try {
+    const opened = await waitUntil(async () => existsSync(log), 40_000);
+    assert.strictEqual(opened, true, `zettel edit never opened anything:\n${buf}`);
+
+    const argv = JSON.parse(readFileSync(log, "utf8").trim().split("\n")[0]!) as string[];
+    assert.strictEqual(argv.length, 1, `the opener takes exactly one argument, the URL: ${JSON.stringify(argv)}`);
+    const url = new URL(argv[0]!);
+    assert.notStrictEqual(url.port, "0", `--port 0 opened the literal port 0: ${url.href}`);
+
+    // The claim, checked against the world: that URL serves the newsprint page.
+    const res = await fetch(url);
+    assert.strictEqual(res.status, 200, `${url.href} answered ${res.status}`);
+    assert.match(await res.text(), /id="editor"/, `${url.href} is not the newsprint surface`);
+
+    // ...and the printed line says the same thing, so a human reading the terminal and the
+    // browser that opened are looking at one port.
+    assert.ok(
+      buf.includes(`surface : ${argv[0]!}`),
+      `the printed surface URL and the opened URL differ:\nprinted:\n${buf}\nopened: ${argv[0]!}`,
+    );
+    // The butler it baked into the query string must be live too — a surface pointed at a dead
+    // record server is the same defect one layer down.
+    const butler = new URL(url.searchParams.get("butler")!);
+    assert.notStrictEqual(butler.port, "0");
+    assert.strictEqual((await fetch(new URL("/doc", butler))).status, 200);
+  } finally {
+    child.kill("SIGINT");
+    await delay(500);
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    for (const m of buf.matchAll(/on http:\/\/127\.0\.0\.1:(\d+)/g)) freePort(Number(m[1]));
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("G-E3: --port and --butler-port are consumed from argv (do not leak into dispatch)", () => {
   const dir = join(mkdtempSync(join(tmpdir(), "zettel-edit-g3-")), "record");
   try {
@@ -155,5 +299,90 @@ test("G-E3: --port and --butler-port are consumed from argv (do not leak into di
     assert.strictEqual(existsSync(join(dir, "base.json")), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// A MALFORMED PORT IS FATAL BEFORE ANYTHING IS SPAWNED.
+//
+// Measured on the shipped code: `zettel edit <rec> --port abc` → `Number("abc")` is NaN, `??`
+// passes NaN through as a provided port, the CLI prints `surface : http://127.0.0.1:NaN`, butler
+// comes up, newsprint dies on a raw Node `ERR_SOCKET_BAD_PORT` stack with no `zettel:` line in
+// it — and because cmdEdit awaits BOTH children, the parent then hangs forever waiting on the
+// one that already died. Three failures from one unvalidated string: a wrong URL printed as
+// fact, an error message that names nothing the caller typed, and a wedge with no exit.
+//
+// The value cases are parameterised because each is a different way the old code was wrong:
+// `abc` is NaN, `-1` and `70000` are numbers Node rejects downstream, `""` is Number("") === 0
+// (a "valid" port nobody asked for), and `80.5`/`8 0` parse partially.
+const BAD_PORTS = ["abc", "-1", "70000", "", "80.5", "8 0"];
+
+test("a malformed --port/--butler-port refuses in one line, starts nothing, and exits", () => {
+  const root = mkdtempSync(join(tmpdir(), "zettel-edit-badport-"));
+  const dir = join(root, "record");
+  try {
+    // XDG_CONFIG_HOME inside the fixture: no test may read or write the developer's real
+    // ~/.config/zettel/seats.json.
+    const env = { ...seat("julian"), XDG_CONFIG_HOME: join(root, "xdg") };
+    execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", dir], { env, stdio: "pipe" });
+
+    for (const flag of ["--port", "--butler-port"]) {
+      for (const bad of BAD_PORTS) {
+        const r = spawnSync(
+          "node",
+          ["--import", TSX_LOADER, CLI_ENTRY, "edit", dir, flag, bad, "--no-browser"],
+          { env, encoding: "utf8", timeout: 30_000 },
+        );
+        const both = `${r.stdout}${r.stderr}`;
+        assert.strictEqual(r.status, 1, `${flag} ${JSON.stringify(bad)} should exit 1, got ${r.status}:\n${both}`);
+        assert.ok(
+          r.stderr.includes(`zettel: ${flag} must be a port number`),
+          `${flag} ${JSON.stringify(bad)} must fail with the CLI's own one-line error naming the option:\n${both}`,
+        );
+        assert.doesNotMatch(both, /NaN/, `${flag} ${JSON.stringify(bad)} printed a NaN URL as fact:\n${both}`);
+        assert.doesNotMatch(both, /ERR_SOCKET_BAD_PORT/, `${flag} ${JSON.stringify(bad)} reached Node's socket layer:\n${both}`);
+        assert.doesNotMatch(both, /serving .* on http/, `${flag} ${JSON.stringify(bad)} started a server before refusing:\n${both}`);
+      }
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// The other direction, so the guard above cannot pass by rejecting everything: `--port 0` means
+// "any free port", and both the help gate and the tarball smoke test rely on it.
+test("--port 0 is a valid port (any free one), not a malformed one", () => {
+  const root = mkdtempSync(join(tmpdir(), "zettel-edit-port0-"));
+  const dir = join(root, "record");
+  try {
+    const env = { ...seat("julian"), XDG_CONFIG_HOME: join(root, "xdg") };
+    execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", dir], { env, stdio: "pipe" });
+    const child = spawn(
+      "node",
+      ["--import", TSX_LOADER, CLI_ENTRY, "edit", dir, "--port", "0", "--butler-port", "0", "--no-browser"],
+      { env, stdio: "pipe" },
+    );
+    let buf = "";
+    child.stdout?.on("data", (d: Buffer) => { buf += d.toString(); });
+    child.stderr?.on("data", (d: Buffer) => { buf += d.toString(); });
+    return (async () => {
+      try {
+        const up = await waitUntil(
+          async () => /on http:\/\/127\.0\.0\.1:\d+/.test(buf) && !/must be a port number/.test(buf),
+          30_000,
+        );
+        assert.strictEqual(up, true, `--port 0 should be accepted and bind an ephemeral port:\n${buf}`);
+      } finally {
+        child.kill("SIGINT");
+        await delay(500);
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+        for (const m of buf.matchAll(/on http:\/\/127\.0\.0\.1:(\d+)/g)) freePort(Number(m[1]));
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        rmSync(root, { recursive: true, force: true });
+      }
+    })();
+  } catch (err) {
+    rmSync(root, { recursive: true, force: true });
+    throw err;
   }
 });

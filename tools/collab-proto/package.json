@@ -6,7 +6,7 @@
   "description": "Collaboration-prototype pieces: the margin-rail layout (pure, zero-dep) + provisional txn I/O and the browser client (workspace-dep on @zettel/*).",
   "scripts": {
     "test": "npm run test:model",
-    "test:model": "node --import tsx --test test/txn-io.test.ts test/collab.test.ts test/gates.test.ts test/resolved-reading.test.ts test/undo.test.ts test/reactions.test.ts test/id-allocation.test.ts test/id-allocation-reload.test.ts test/loader-quarantine.test.ts test/store-oracle.test.ts test/deletion.test.ts test/rich-reply.test.ts test/reply-render.test.ts test/mentions.test.ts test/client-core-append.test.ts",
+    "test:model": "node --import tsx --test test/*.test.ts",
     "build:web": "node web/build.mjs",
     "web": "node web/serve.mjs",
     "seed": "node ../md-import/src/index.ts ../md-import/test/fixtures/first-principles.md --agent import/md --out demo/base.json"

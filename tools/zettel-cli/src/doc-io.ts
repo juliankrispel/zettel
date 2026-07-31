@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { join, dirname, resolve, sep } from "node:path";
 import type { TxnFile } from "../../collab-proto/src/doc-dir.ts";
+import { isMintableTxnName, seatOfTxnName, seatRefusal } from "../../collab-proto/src/seat-grammar.ts";
 
 // Doc-directory I/O, extracted from index.ts so it can be unit-tested: index.ts runs a CLI
 // dispatch at import time, so nothing defined there is safely importable from a test.
@@ -24,7 +25,35 @@ export const readDir = (dir: string): { baseJson: string; txns: TxnFile[] } => {
   return { baseJson: readFileSync(basePath, "utf8"), txns };
 };
 
+// THE CHOKE POINT. Every mint — `init`, `append`, `comment`, `reply`, `resolve`, `react`,
+// `retract`, and every write verb not yet written — arrives here, so the seat grammar is
+// enforced HERE rather than at each door. The doors (the prompt, `--agent`, `ZETTEL_AGENT`,
+// the stored seat in seats.json) refuse earlier and with better messages, but this is what
+// makes the refusal structural: a new door that forgets to check still cannot mint.
+//
+// It is also the publish gate for the traversal hole. `--agent "../../evil"` used to write a
+// txn OUTSIDE the record directory and exit 0. The grammar closes that for free — `.` is not
+// in the alphabet, so `..` is unspellable — and the containment assertion below closes it
+// again, explicitly, because a hole that a stranger's first `npx zettel` could fall into is
+// not something to guard by implication.
+const assertMintable = (dir: string, name: string): void => {
+  if (!isMintableTxnName(name)) {
+    const seat = seatOfTxnName(name);
+    throw new Error(
+      seat === null
+        ? `refusing to write ${JSON.stringify(name)} — a txn file is named <seat>.<counter-range>.json`
+        : `refusing to write a transaction as ${seatRefusal(seat, "the acting seat")}`,
+    );
+  }
+  const txnsRoot = resolve(join(dir, "txns"));
+  const target = resolve(join(dir, "txns", name));
+  if (target !== txnsRoot && !target.startsWith(txnsRoot + sep)) {
+    throw new Error(`refusing to write ${JSON.stringify(name)} — it resolves outside ${txnsRoot}`);
+  }
+};
+
 export const writeTxn = (dir: string, file: TxnFile): void => {
+  assertMintable(dir, file.name);
   const target = join(dir, "txns", file.name);
   mkdirSync(dirname(target), { recursive: true });
   try {
