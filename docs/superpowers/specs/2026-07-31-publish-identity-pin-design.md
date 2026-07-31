@@ -219,8 +219,26 @@ the baseline itself rather than by a manufactured red.
 `tools/zettel-cli/package.json` must return G1 to CodeArtifact. Proving the gate red is
 not the same as proving it red *for the right reason*.
 
-**G3 — private means refused.** `npm publish --dry-run` in one of the newly-private
-packages must refuse on the ground of privacy.
+**G3 — private means refused.** A real publish of a newly-private package must throw
+`EPRIVATE`.
+
+**`npm publish --dry-run` cannot prove this, and the first draft of this spec wrongly
+said it could.** Read from the installed npm 10.9.7 rather than assumed:
+`lib/commands/publish.js:136` throws `EPRIVATE` only under `if (workspace &&
+manifest.private)` — the npm-workspaces iteration path, and this repo uses
+`pnpm-workspace.yaml`, so `workspace` is falsy. The guard that actually applies is
+`libnpmpublish/lib/publish.js:15`, the first statement of `publish()`, which
+`lib/commands/publish.js:161` reaches only inside `if (!dryRun)`. A dry run therefore
+exits 0 on a private package and prints a normal "Publishing to" notice.
+
+The wall is real — `libnpmpublish` refuses before any network call — but it is invisible
+to the cheap observation. G3 is proved instead by calling `libnpmpublish`'s `publish()`
+in-process with the real manifest and asserting it throws `EPRIVATE`, which reaches the
+guard without reaching the network.
+
+This distinction matters beyond the gate: anyone verifying the fence later will reach for
+`--dry-run`, see exit 0, and conclude the fence is broken. Task 6 records the caveat in
+the runbook for that reason.
 
 **G4 — the class gate catches a newcomer.** Adding a manifest with `private` unset and
 no `publishConfig` turns `scripts/publish-fences.test.ts` red; removing it returns green.

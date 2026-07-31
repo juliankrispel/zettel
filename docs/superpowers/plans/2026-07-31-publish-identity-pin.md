@@ -266,18 +266,40 @@ Apply the identical edit to all eleven. Do not change versions, exports, or any 
 
 - [ ] **Step 3: Verify npm now refuses (G3)**
 
+**CORRECTED MID-SLICE — the original text of this step was wrong.** It expected `npm
+publish --dry-run` to fail on a private package. It does not, and the plan's author
+assumed rather than checked. Verified against the installed npm 10.9.7:
+`lib/commands/publish.js:136` throws `EPRIVATE` only under `if (workspace &&
+manifest.private)` — the npm-workspaces path, which is dead here because this repo uses
+`pnpm-workspace.yaml`. The guard that applies is `libnpmpublish/lib/publish.js:15`,
+reached from `lib/commands/publish.js:161` only inside `if (!dryRun)`. So a dry run exits
+0 and prints a normal notice.
+
+The fence is real; the cheap observation just cannot see it. Prove it by reaching the
+guard in-process, which stops before any network call:
+
 ```bash
 cd /Users/juliankrispel/projects/zettel/.claude/worktrees/publish-identity-pin/packages/model
-npm publish --dry-run --ignore-scripts 2>&1 | tail -5
+node -e '
+const { readFileSync } = require("node:fs");
+const publish = require("/Users/juliankrispel/.nvm/versions/node/v22.22.2/lib/node_modules/npm/node_modules/libnpmpublish/lib/publish.js");
+const manifest = JSON.parse(readFileSync("./package.json", "utf8"));
+publish(manifest, Buffer.alloc(0), {}).then(
+  () => { console.log("NOT REFUSED — fence is broken"); process.exit(1); },
+  (err) => { console.log("refused with code:", err.code); process.exit(err.code === "EPRIVATE" ? 0 : 1); },
+);
+'; echo "exit=$?"
 ```
 
-Expected: a non-zero exit with an error naming privacy, e.g. `This package has been marked as private`. Confirm the exit code:
+Expected: `refused with code: EPRIVATE` and `exit=0`.
+
+Then record, for the report, what the misleading cheap check actually does:
 
 ```bash
-npm publish --dry-run --ignore-scripts >/dev/null 2>&1; echo "exit=$?"
+npm publish --dry-run --ignore-scripts >/dev/null 2>&1; echo "dry-run exit=$?"
 ```
 
-Expected: `exit=1`.
+Expected: `dry-run exit=0` — documented precisely so nobody later reads it as a broken fence.
 
 - [ ] **Step 4: Verify nothing in the workspace broke**
 
@@ -734,7 +756,13 @@ What it guarantees, and what it does not:
   `https://registry.npmjs.org/` and `access: public`. This is tracked in git, so it holds
   in worktrees, fresh clones and on other machines — unlike the repo root's `.npmrc`,
   which is gitignored and which npm does not walk up the tree to find anyway.
-- All eleven `@zettel/*` packages are `private: true`. npm refuses to publish them.
+- All eleven `@zettel/*` packages are `private: true`. A real publish throws `EPRIVATE`
+  from `libnpmpublish`, before any network call.
+  **Do not try to verify this with `npm publish --dry-run` — it exits 0 and prints a
+  normal "Publishing to" notice.** npm's private guard sits inside `libnpmpublish`, which
+  `lib/commands/publish.js` only calls when NOT dry-running; the check in the command
+  itself is gated on npm-workspaces, which this repo does not use (it uses
+  `pnpm-workspace.yaml`). The fence is real, the cheap check just cannot see it.
 - `prepublishOnly` runs `scripts/preflight-publish.mjs`, which refuses unless the package
   is allowlisted, its version is not `0.0.0`, its registry is pinned, and
   `npm whoami` is `juliankrispel`. **`npm publish --ignore-scripts` skips this.**
