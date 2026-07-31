@@ -364,11 +364,18 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
     const live = !r.deleted;                             // Task 1 convention: live-offset space skips tombstones
     if (r.kind === "marker") {
       const start = live ? offset + 1 : offset;           // the block's text starts just after a LIVE marker
-      if (r.markerType === REPLY_FIRST) {                 // a new reply begins
+      // `current === null` means no reply is open, so THIS marker must be the first block of one —
+      // a continuation marker cannot legally appear with nothing open. Most of the time it also
+      // carries REPLY_FIRST, but the live record holds a thread (379.anVsaWFu) whose three reply
+      // blocks were minted before that distinction existed and carry REPLY_CONT ("paragraph") on
+      // every block, first included. Reading `current === null` as the boundary signal (rather than
+      // the marker's own type) recovers that conversation instead of silently dropping it — the
+      // one place this reader would otherwise make a real reply invisible. See specimen.test.ts.
+      if (r.markerType === REPLY_FIRST || current === null) {
         flush();
         current = { author: r.id.agent, markerId: r.id, text: "", deleted: r.deleted === true, deletedBy: r.deleted ? r.livenessId?.agent : undefined, blocks: [] };
         current.blocks.push({ text: "", start, end: start, objects: [] });
-      } else if (current) {                               // a continuation paragraph of the current reply
+      } else {                                             // a continuation paragraph of the current reply
         current.text += "\n";
         current.blocks.push({ text: "", start, end: start, objects: [] });
       }
