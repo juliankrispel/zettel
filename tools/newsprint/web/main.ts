@@ -8,6 +8,7 @@ import { createCommitScheduler } from "./commit-scheduler.ts";
 import { mountConversation } from "./boot.ts";
 import { classify, type ThreadView } from "./threads.ts";
 import { renderPane } from "./pane.ts";
+import { createComposer } from "./composer.ts";
 
 // The newsprint surface: doc-agnostic, ONE continuous @zettel/editor mount over the WHOLE
 // record -- no data-pos regions, no comments/glosses/marginalia/presence/mention-menu/publish
@@ -52,6 +53,16 @@ let editor: Editor | null = null;
 // reasoning boot.ts's doc comment gives for why it doesn't own this either.
 let activeHandle: string | null = null;
 
+// Task 7: the composer -- created EXACTLY ONCE, here, at module scope, and never again. Its own
+// doc comment (composer.ts) carries the full "why": the subtree it owns must never be rebuilt,
+// or a repaint landing mid-compose (a peer's reply arriving through `applyExternal`, exactly
+// like any other doc change this surface repaints for) would replace the node holding a
+// half-typed draft -- the defect this task exists to prevent, observed for real on this
+// project's other surface on 2026-07-26. `onSend` is a no-op today: this task's job is only to
+// get the trimmed text OUT of the DOM and into ordinary code, not to write it into the record
+// (Task 8 wires `Client.reply` + the allocator + the commit scheduler onto this same seam).
+const composer = createComposer({ onSend: () => {} });
+
 // Find the ThreadView for `handle` fresh off `doc` -- a thread can be open, resolved, or
 // orphaned, so both halves of `classify`'s partition are searched (the pane must open a
 // resolved or orphaned thread exactly as readily as an open one; only the rail's absolute
@@ -78,8 +89,16 @@ const viewFor = (doc: Doc, handle: string): ThreadView | null => {
 //
 // `onResolve`/`onReopen` are no-ops here: this task renders the lifecycle control and wires it
 // to call whatever callback it is given (owner ruling) -- the write path itself is Task 8's.
+//
+// `composer.setThread(activeHandle)` runs on EVERY call here -- including the ones triggered by
+// a peer's reply landing through `applyExternal`, mid-compose, with nothing about `activeHandle`
+// having changed. That is deliberate, not incidental: it is this surface's real-world instance
+// of composer.test.ts's "a repaint mid-compose does not touch the draft or the caret" -- calling
+// `setThread` again with the SAME handle is exactly the repaint that test proves is safe,
+// because `setThread` never rebuilds the composer's subtree (composer.ts's own doc comment).
 const paintPane = (): void => {
   if (!editor) return;
+  composer.setThread(activeHandle);
   renderPane({
     view: activeHandle === null ? null : viewFor(editor.doc, activeHandle),
     paneEl: $("pane"),
@@ -220,6 +239,16 @@ const load = async (): Promise<void> => {
   client = new Client(AGENT, JSON.stringify(body.base), files);
 
   $("masthead").textContent = AGENT;
+
+  // The composer's `el` (id `pane-composer`) is appended INSIDE `#pane` as a static sibling
+  // BEFORE `mountConversation` below ever runs its first `paint()` -- that first `paint()` is
+  // synchronous, inside the `mountConversation` call itself, and reaches `paintPane` (via
+  // `onRepaint`), which calls `renderPane`. `renderPane` (pane.ts) creates its own `#pane-body`
+  // child with `prepend`, precisely so that a composer already mounted here lands AFTER the
+  // body rather than being fought over by two callers appending to the same parent -- see
+  // pane.ts's own `bodyHost` doc comment. Appended once, here, for the whole life of the page;
+  // nothing after this line ever re-appends or replaces it.
+  $("pane").append(composer.el);
 
   const alloc = seatAllocator(AGENT, client.files().map((f) => f.name));
   // `mountConversation` (boot.ts) owns the whole editor+rail assembly: `showBlock:

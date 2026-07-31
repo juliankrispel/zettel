@@ -283,3 +283,40 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
   line-height: 1.6;
 }
 .turn-body + .turn-body { margin-top: 0.4rem; }
+
+/* The composer (Task 7): a static sibling of `#pane-body`, appended once by main.ts and never
+   rebuilt (composer.ts). Laid out below the replies, pinned to the bottom of the reading
+   measure by `#pane`'s own flex-independence -- `#pane` scrolls as a whole, so this is a normal
+   flow child, not `position: sticky`, which would need a second scroll container to matter. */
+#pane-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 1.2rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid rgba(122, 74, 31, 0.15);
+}
+.composer-input {
+  font-family: inherit;
+  font-size: 0.94rem;
+  line-height: 1.5;
+  color: #1a1712;
+  background: #fffdf8;
+  border: 1px solid rgba(122, 74, 31, 0.25);
+  border-radius: 2px;
+  padding: 0.5rem;
+  resize: vertical;
+}
+.composer-send {
+  align-self: flex-end;
+  border: none;
+  background: none;
+  font-family: inherit;
+  font-size: 0.72rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #7a4a1f;
+  cursor: pointer;
+  padding: 0;
+}
+.composer-send:hover { text-decoration: underline; }
