@@ -25,6 +25,21 @@ test("the collector can render the line a surface will eventually show", () => {
   expect(c.summary()).toBe("2 ops skipped: unregistered island type");
 });
 
+// Fix 5: `hook-threw` is not a model op the collector skipped -- it is a presentation hook that
+// threw while the doc mutation above it already stood (ADR 021 §5's containment code). "1 ops
+// skipped: hook threw" would describe something that did not happen; the sentence must say a
+// repaint failed instead. The three model codes above keep the spec's literal sentence.
+test("the collector renders hook-threw truthfully, not as an op skip", () => {
+  const c = skipCollector();
+  c.sink({ code: "hook-threw", detail: "restoreCaret threw" });
+  expect(c.summary()).toBe("1 repaint failed: hook threw");
+
+  const c2 = skipCollector();
+  c2.sink({ code: "hook-threw", detail: "restoreCaret threw" });
+  c2.sink({ code: "hook-threw", detail: "afterApply threw" });
+  expect(c2.summary()).toBe("2 repaints failed: hook threw");
+});
+
 // SUPPLEMENT gate: newsprint has TWO integration paths into a live editor (Client/Store's
 // replay, and this editor's own replay of every peer transaction folded in through
 // `editor.applyExternal`) and both must feed the SAME collector. This proves the second path --

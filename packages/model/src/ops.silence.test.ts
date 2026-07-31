@@ -96,3 +96,60 @@ test("apply threads the caller's sink, never reduce's index argument", () => {
   expect(() => apply(base, t, sink)).not.toThrow();
   expect(skips).toHaveLength(2);
 });
+
+// THE NESTED-SLOT SINK FORWARD (ops.ts:55 -- `applyOp(slot, { ...op, path: rest }, onSkip)`). Task
+// 1's own claim was "a skip inside a nested island slot reaches the same sink as a top-level one",
+// but the three tests above only ever exercise an ABSENT path step (pathStepAbsent, ops.ts:47's
+// `if (idx < 0) return skip(...)`), which returns before the recursive call at line 55 is ever
+// reached. A path step that resolves successfully and then hits a skip ONE LEVEL DOWN is a
+// different code path, and until now nothing pinned it: deleting the `, onSkip` forward at line 55
+// makes the nested skip vanish into a bare recursive call with no sink, and every existing test
+// still passes.
+const OUTER_ISLAND = pid("a", 10);
+const INNER_ISLAND = pid("a", 11);
+const NESTED_SLOT = "body";
+
+// The outer island's OWN type is irrelevant to this test -- path traversal (ops.ts's path.length>0
+// branch) matches on id, not on facet registration, so the outer type is never looked up. What
+// matters is the INNER island, sitting in the outer island's slot, is of the unregistered type.
+const nestedBase: Doc = doc(
+  marker(pid("a", 0), "paragraph"),
+  text(pid("a", 1), "hello"),
+  island(OUTER_ISLAND, "outer-type-irrelevant-to-path-traversal", {}, {
+    [NESTED_SLOT]: doc(island(INNER_ISLAND, UNREGISTERED)),
+  }),
+);
+
+// A one-step path: [{ islandId: OUTER_ISLAND, slotId: NESTED_SLOT }] resolves at ops.ts's path
+// branch, recurses via line 55 into the slot doc with `path: []`, and THAT call hits the
+// op:"island" branch (ops.ts:65) against INNER_ISLAND -- unregistered, so it skips. The skip
+// happens one level below the call applyOp was invoked with; whether it reaches the ORIGINAL
+// caller's sink depends entirely on line 55 forwarding `onSkip` rather than dropping it.
+const nestedUnregisteredType: IslandChange = {
+  op: "island",
+  islandId: INNER_ISLAND,
+  change: { kind: "irrelevant" },
+  path: [{ islandId: OUTER_ISLAND, slotId: NESTED_SLOT }],
+};
+
+// PROVE THE FIXTURE BEFORE THE PROPERTY: if the outer island didn't actually have a `body` slot
+// holding one island of the unregistered type, the property test below would pass for free --
+// there'd be no skip to forward at any depth, nested or not.
+test("fixture: nestedBase's outer island has a slot holding exactly one island, of the unregistered type", () => {
+  const outer = [...nestedBase.store.runs()].find((r) => r.kind === "island");
+  expect(outer).toBeDefined();
+  expect(outer).toMatchObject({ id: OUTER_ISLAND });
+  const slotDoc = (outer as { slots: Record<string, Doc> }).slots[NESTED_SLOT];
+  expect(slotDoc).toBeDefined();
+  const innerIslands = [...slotDoc!.store.runs()].filter((r) => r.kind === "island");
+  expect(innerIslands).toHaveLength(1);
+  expect(innerIslands[0]).toMatchObject({ id: INNER_ISLAND, islandType: UNREGISTERED });
+});
+
+test("a skip inside a nested island slot, reached by a one-step path, reports through the caller's sink", () => {
+  const { skips, sink } = collect();
+  const out = applyOp(nestedBase, nestedUnregisteredType, sink);
+  expect(skips).toEqual([{ code: "unregistered-island-type", detail: UNREGISTERED }]);
+  // Same silent-return characterization as the top-level case: the doc comes back unchanged.
+  expect(serialize(out)).toBe(serialize(nestedBase));
+});

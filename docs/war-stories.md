@@ -638,18 +638,39 @@ author's intent or the presence of a comment: row 27's line carried an honest co
 exactly what it did, and was still the worst defect the milestone found.
 
 **And the execution's own lesson, which belongs to this entry as much as the defects do: the plan's
-text was the defect source in three of the seven tasks.** An undercounted call-site list (the spec
-named two bare `reduce(applyOp, …)` sites; there were five — three in `transaction.ts`, one in
-`liveness-register.test.ts`, one in `packages/fuzz/src/delivery-order.ts` — and the three the spec
-did not name were visible only as type errors); a cross-channel leak that let one txn file be reported as *both*
-corrupt and merely-uninterpretable, two true-sounding statements that cannot both describe what
-happened; and a position-id collision in a test fixture that would have made gates pass and fail for
-reasons unrelated to the code under test. Each was caught by a reviewer reading the real source
-instead of trusting the brief — and the same discipline, applied once more while writing ADR 021,
-found two further unwired `apply()` sites and a `SkipCode` member that nothing emits. **A brief is a
-claim about the code, not a reading of it.**
+text was the defect source in four of the seven tasks, plus a fifth of a different kind.** An
+undercounted call-site list (the spec named two bare `reduce(applyOp, …)` sites; there were five —
+three in `transaction.ts`, one in `liveness-register.test.ts`, one in
+`packages/fuzz/src/delivery-order.ts` — and the three the spec did not name were visible only as
+type errors — Task 1); a cross-channel leak that let one txn file be reported as *both* corrupt and
+merely-uninterpretable, two true-sounding statements that cannot both describe what happened (Task
+2); a position-id collision in a test fixture that would have made gates pass and fail for reasons
+unrelated to the code under test (Task 4); and a checkable locational claim — "outside
+`packages/model`" — that was wrong in the controlling brief and carried unchecked into the ADR and
+board row 27 (Task 7, told in full two paragraphs below). Each was caught by a reviewer reading the
+real source instead of trusting the brief — and the same discipline, applied once more while writing
+ADR 021, separately found two further unwired `apply()` sites and a `SkipCode` member that nothing
+emits (not defects the plan's text caused, but the same undercount habit showing up once more in the
+document meant to close the account of it). **A brief is a claim about the code, not a reading of
+it.**
 
-And the sentence above earned its own footnote the hard way: the ADR's first draft, and board row 27
+**The fifth is the most interesting one, because it is not a wrong count or a wrong line — it is a
+wrong premise.** The spec and the plan both said "the two replay engines," naming `loadDoc` and
+`Store`. Execution found three: `txn-loop.ts`'s `applyExternal`, the live editor's own
+peer-transaction path, which newsprint folds every SSE-delivered transaction through *independently*
+of the `Store` — a real, live integration path the plan's premise had simply defined out of
+existence by counting to two. Nothing caught this by rereading a number, because there was no wrong
+number to reread; it took a Task 5 reviewer noticing that one running application has two
+integration paths with opposite behaviour — one reporting a peer's undecodable op, one silent for
+the identical op — and tracing that asymmetry back to what the plan had assumed rather than checked.
+The fix was not a line edit inside an existing task: it was an entire additional task, 5b, added
+mid-execution to close the path the premise's undercount had left open, because shipping the ADR
+without it would have shipped a false central claim. A wrong count under-covers what you already
+knew to look for; a wrong premise mis-shapes the plan before a single task is written, and it took
+the same discipline — reading the real source instead of trusting the brief — to catch it, one layer
+further up than the other four.
+
+And the Task 7 locational claim named two paragraphs above earned its own footnote the hard way: the ADR's first draft, and board row 27
 with it, said two of those five sites were "outside `packages/model`" — one of them
 `packages/model/src/liveness-register.test.ts`, whose path says otherwise and always has. The claim
 came from the controlling brief and was carried through unchecked, into the very passage arguing

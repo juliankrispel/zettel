@@ -44,6 +44,18 @@ import { renderMarginalia } from "./marginalia.ts";
 // a test, so anything that only exists there is ungated by construction.
 //
 // V1 still only warns. What is load-bearing is that the aggregate EXISTS and is askable.
+//
+// COUNTS EVENTS, NOT OPS (ADR 021 §6(d), disclosed there in full). Two independent causes inflate
+// `count()`/`summary()` above the number of distinct capability gaps: (1) `@zettel/editor-core`'s
+// `Store.getDoc()` is a memoized FULL REPLAY -- every mutation invalidates it, and the next read
+// re-derives the whole doc from `base`, re-emitting every skip the log has EVER produced, not just
+// the newest one; (2) this module's own caller (`main.ts`) deliberately folds every fresh peer
+// transaction through BOTH of this surface's integration paths (`client.integrate`, which drives
+// the Store above, and `editor.applyExternal`) into this SAME collector, so one op is also counted
+// once per path. Neither corrupts the document; both mean this collector's numbers grow with
+// editing/reading activity, not with new capability gaps. Not fixed here (a follow-up's shape:
+// dedup the sink on transaction identity + op index, or bucket by replay and report only the
+// latest).
 export interface SkipCollector {
   readonly sink: SkipSink;
   count(): number;
@@ -62,8 +74,18 @@ export const skipCollector = (): SkipCollector => {
     },
     count: () => all.length,
     codes: () => codes,
+    // `hook-threw` (ADR 021 §5's containment code) is NOT a model op that got skipped -- it is a
+    // presentation hook (`afterApply`/`restoreCaret`) that threw while the doc mutation above it
+    // already stood. "N ops skipped: hook threw" would describe something that did not happen
+    // (nothing was skipped; a repaint failed). The other three `SkipCode`s ARE ops the model
+    // declined to apply, so they keep the sentence the spec specifies
+    // (skip-collector.test.ts pins it).
     summary: () => {
-      const parts = [...codes].map(([code, n]) => `${n} ops skipped: ${code.split("-").join(" ")}`);
+      const parts = [...codes].map(([code, n]) =>
+        code === "hook-threw"
+          ? `${n} repaint${n === 1 ? "" : "s"} failed: hook threw`
+          : `${n} ops skipped: ${code.split("-").join(" ")}`,
+      );
       return parts.join("; ");
     },
   };

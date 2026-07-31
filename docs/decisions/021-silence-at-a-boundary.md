@@ -1,7 +1,10 @@
 # ADR 021 — Silence at a boundary
 
 **Status:** **Implemented 2026-07-31** (board rows 27, 28, 29; branch `claude/silence-at-a-boundary`,
-11 commits). Ruled by Julian on 2026-07-31 out of M2's own retrospective — *every serious defect
+range `0213d17..d67a486` — see `git log 0213d17..d67a486` for the commits; a commit count is
+deliberately not pinned here, because it changes every time the branch grows, including by this
+document's own review-fix passes, and a stale number is exactly the checkable-and-unchecked failure
+this round exists to stop shipping). Ruled by Julian on 2026-07-31 out of M2's own retrospective — *every serious defect
 this milestone uncovered was a silent one* — and designed in the session recorded at
 [`docs/superpowers/specs/2026-07-31-silence-at-a-boundary-design.md`](../superpowers/specs/2026-07-31-silence-at-a-boundary-design.md),
 whose §1 is this ADR's opening line. Sits beside
@@ -226,10 +229,24 @@ Recorded rather than fixed, because widening two exported model signatures is a 
 blast radius and this slice's scope is closed. **The count in the plan's own supplement — "four call
 sites" — was itself an undercount**, and it undercounted for exactly the reason ADR 019 undercounted
 its readers: a call-site list assembled from the sites you were already thinking about is not a
-sweep. (The remaining production `apply()` occurrences — `comments.ts:133`, `client-core.ts:62`,
+sweep.
+
+The list above is scoped to **authoritative-document `apply()` call sites in production/library
+code** — paths where the doc coming back is the one a user's edits, undo, or replay actually lands
+in. The remaining occurrences in that population — `comments.ts:133`, `client-core.ts:62`,
 `mount.ts:1730`/`:1778` — fold a transaction the caller *just built* into a throwaway doc to resolve
-anchors against, and are not authoritative-document paths. They are named here so the next sweep
-starts from a complete list rather than re-deriving it.)
+anchors against, and are not authoritative-document paths. They are named here so the next sweep of
+*this* population starts from a complete list rather than re-deriving it.
+
+That scope deliberately **excludes `packages/fuzz`** (five files, on the order of fifty `apply()`
+calls) and the `view-dom/demo/table.ts` browser fixture: both drive synthetic documents built for
+property tests or manual e2e demonstration, and nothing either one applies ever reaches a user's
+record — there is no capability gap for a real reader to inherit. This is not the same population
+§6(c) below sweeps: that sub-section counts `packages/fuzz/src/delivery-order.ts` as **one of five**
+sites where a *bare* `reduce(applyOp, …)` silently misfeeds the op's array index as its sink — a
+repo-wide sweep for a specific footgun, gated by typecheck, orthogonal to whether the site is
+authoritative. A file can be irrelevant to this list and still matter to that one; the two counts
+are deliberately different scopes, not a contradiction.
 
 ### (c) The reduce trap was worse than the spec predicted, and its gate is typecheck, not tests
 
@@ -276,6 +293,34 @@ can render the line (`summary()`), and it `console.warn`s each skip. **No reader
 The requirement this slice actually met is that the aggregate exists and is askable, so putting
 "2 ops skipped: unregistered island type" in front of a user is a one-line surface change rather than
 a re-plumbing. Anyone reading this ADR as "the surface tells you now" is reading it wrong.
+
+**The count is events, not ops — disclosed here rather than left for someone to discover by
+distrusting a number.** `Store.getDoc()` ([`packages/editor-core/src/store.ts`](../../packages/editor-core/src/store.ts))
+is a memoized full replay: every mutation nulls `docMemo`, and the next `getDoc()` call re-derives
+the whole doc from `base` by reducing `apply` over the ordered log again, with `opts.onSkip` sitting
+inside that fold. So a skip that already happened is re-emitted to the sink on every subsequent
+invalidating read, not reported once. Verified directly against this branch's `Store`: one skipping
+op, committed, followed by two later transactions that skip nothing themselves (each invalidating
+the memo and each read back with `getDoc()`), fires the sink **three times** for that one op — not
+one. Separately, and for an unrelated reason, `tools/newsprint/web/main.ts` deliberately folds every
+fresh peer transaction through **both** engines this surface runs on top of — `client.integrate`
+(which drives the `Store` above) and `editor.applyExternal` (the live editor's own replay) — and
+wires both to the **same** collector (§5's "two integration paths," kept symmetric on purpose so
+neither is silent for an op the other reports). So one op is also counted once per path, on top of
+the re-derivation above. Neither cause corrupts the document or a replica; both inflate what
+`skipCollector.count()`/`summary()` report. `skipCollector`'s count therefore means **"skip events
+observed," not "ops skipped"** — the two would coincide only for a doc read exactly once, cold,
+before or without a second integration path, which is not this surface's shape.
+
+This does not touch gate 5 (§9) — "the same record replayed through `loadDoc` and through `Store`
+produces the same skips, same codes, same count." That gate forces a **single** lazy replay per
+engine (`void client.doc` once, immediately) and never invalidates either one afterward, so it sits
+exactly in the case this defect does not perturb; the divergence needs a second read after
+invalidation, or a second engine wired to the same op, to show up at all — neither of which the gate
+exercises. Not attempted this round, because a fix belongs to a follow-up and this slice's scope is
+closed: the shape it would take is either deduping the sink on `(transaction identity, op index)` so
+a re-replay of an already-reported op is a no-op, or giving each replay its own bucket and reporting
+only the most recent one's counts.
 
 ### (e) `unaddressable-offset` is a word with no speaker
 
