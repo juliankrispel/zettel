@@ -9,6 +9,7 @@ import { mountConversation } from "./boot.ts";
 import { classify, type ThreadView } from "./threads.ts";
 import { renderPane } from "./pane.ts";
 import { createComposer } from "./composer.ts";
+import { createWriter, type Writer } from "./writes.ts";
 
 // The newsprint surface: doc-agnostic, ONE continuous @zettel/editor mount over the WHOLE
 // record -- no data-pos regions, no comments/glosses/marginalia/presence/mention-menu/publish
@@ -46,6 +47,13 @@ const compareOrder = (a: { json: string }, b: { json: string }): number => {
 
 let client: Client | null = null;
 let editor: Editor | null = null;
+// Task 8: the one write door. Created in `load()`, once `client`, `editor`, and the commit
+// scheduler all exist -- every callback below that needs to WRITE (the composer's `onSend`,
+// the pane's onResolve/onReopen) reads this module-scope variable rather than closing over a
+// value from before `load()` ran, same discipline `editor`/`client` already follow. `null`
+// until `load()` finishes its setup; every writing callback guards for that (nothing to write
+// through before the surface has finished booting).
+let writer: Writer | null = null;
 
 // The Study pane's own state: which thread (by handle) is open, if any. Lives here (not
 // inside boot.ts's `mountConversation`, which tracks its OWN `activeHandle` for the rail's
@@ -58,10 +66,11 @@ let activeHandle: string | null = null;
 // or a repaint landing mid-compose (a peer's reply arriving through `applyExternal`, exactly
 // like any other doc change this surface repaints for) would replace the node holding a
 // half-typed draft -- the defect this task exists to prevent, observed for real on this
-// project's other surface on 2026-07-26. `onSend` is a no-op today: this task's job is only to
-// get the trimmed text OUT of the DOM and into ordinary code, not to write it into the record
-// (Task 8 wires `Client.reply` + the allocator + the commit scheduler onto this same seam).
-const composer = createComposer({ onSend: () => {} });
+// project's other surface on 2026-07-26. `onSend` reaches the record through Task 8's one write
+// door (`writer.reply`) -- `writer` is null until `load()` finishes booting, which is the same
+// window every other write callback below guards for; a Send clicked before that has nothing to
+// send through yet.
+const composer = createComposer({ onSend: (handle, text) => { writer?.reply(handle, text); } });
 
 // Find the ThreadView for `handle` fresh off `doc` -- a thread can be open, resolved, or
 // orphaned, so both halves of `classify`'s partition are searched (the pane must open a
@@ -87,8 +96,9 @@ const viewFor = (doc: Doc, handle: string): ThreadView | null => {
 // (`null`), not yet the fresh `Editor`. Returning early there is correct: `activeHandle` is
 // also still `null` at that point (nothing has been opened yet), so there is nothing to paint.
 //
-// `onResolve`/`onReopen` are no-ops here: this task renders the lifecycle control and wires it
-// to call whatever callback it is given (owner ruling) -- the write path itself is Task 8's.
+// `onResolve`/`onReopen` reach the record through Task 8's writer -- Task 6 rendered the
+// lifecycle control and wired it to call whatever callback it is given (owner ruling); this is
+// that callback. Guarded the same way as `onSend`: `writer` is null before `load()` finishes.
 //
 // `composer.setThread(activeHandle)` runs on EVERY call here -- including the ones triggered by
 // a peer's reply landing through `applyExternal`, mid-compose, with nothing about `activeHandle`
@@ -102,8 +112,8 @@ const paintPane = (): void => {
   renderPane({
     view: activeHandle === null ? null : viewFor(editor.doc, activeHandle),
     paneEl: $("pane"),
-    onResolve: () => {},
-    onReopen: () => {},
+    onResolve: (handle) => { writer?.resolve(handle); },
+    onReopen: (handle) => { writer?.reopen(handle); },
     onClose: () => { activeHandle = null; paintPane(); },
   });
 };
@@ -293,6 +303,14 @@ const load = async (): Promise<void> => {
     post,
   });
   editor.onCommit((txn, meta) => scheduler.onCommit(txn, meta));
+
+  // Task 8: the one write door. Every verb flushes the scheduler first (so the Client's own
+  // doc, which the write anchors against, never lags a burst the editor already committed),
+  // refuses to mint while pending work survives that flush (an IME composition, per
+  // writes.ts's own doc comment), then folds the Client's freshly-minted txn back into THIS
+  // `editor` via `applyExternal` -- closing the two-allocators-one-seat gate `writes.test.ts`
+  // pins. `client`/`editor` are captured non-null here for the same reason `scheduler` above is.
+  writer = createWriter({ client: client!, editor, scheduler, post });
 
   // Composition safety (gate 4): tracked independently of mount's own internal composition
   // gate, which the public Editor surface doesn't expose. compositionstart/compositionend

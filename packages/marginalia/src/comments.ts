@@ -136,6 +136,15 @@ const applyToSlot = (doc: Doc, threadId: PositionId, splice: ReturnType<typeof s
 export const buildResolve = (_doc: Doc, agent: AgentId, alloc: Allocator, handle: string): Transaction =>
   tx(meta("resolve", agent), setResolved(parsePositionId(handle), alloc.alloc(1)[0]!, true));
 
+// Reopen a thread — D2's "if it is free": the SAME LWW island op `buildResolve` uses
+// (`setResolved`), with `false` in place of `true`. `setResolved` already takes the boolean, so
+// this needs no new op kind, no model change, and no new island facet — a sibling builder is
+// the whole slice. Converges exactly like `buildResolve`: the highest-ranked `setResolved` op
+// (by `pidCompare`) wins, so a resolve and a reopen racing concurrently settle deterministically
+// regardless of delivery order.
+export const buildReopen = (_doc: Doc, agent: AgentId, alloc: Allocator, handle: string): Transaction =>
+  tx(meta("reopen", agent), setResolved(parsePositionId(handle), alloc.alloc(1)[0]!, false));
+
 // React to a target (the thread's opening comment, target = thread id; or a reply block, target =
 // that block's marker id). One island op on the thread. `value=false` retracts (toggle off).
 export const buildReact = (
