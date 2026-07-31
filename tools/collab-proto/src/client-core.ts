@@ -1,6 +1,6 @@
 import {
   spliceAt, text, marker, tx, apply, addMark, materialize, positionCount, deserialize,
-  type Doc, type Transaction, type Allocator, type Op, type Run,
+  type Doc, type Transaction, type Allocator, type Op, type Run, type SkipSink,
 } from "@zettel/model";
 import { createStore, type Store, type ExternalEntry } from "@zettel/editor-core";
 import { docDigest, type TxnFile } from "./doc-dir.ts";
@@ -152,9 +152,13 @@ export class Client {
   private seen: Set<string>;
   private clock: number; // Lamport clock: strictly above every seq this client has integrated
 
-  constructor(agent: string, baseJson: string, txns: readonly TxnFile[] = []) {
+  constructor(agent: string, baseJson: string, txns: readonly TxnFile[] = [], onSkip?: SkipSink) {
     this.agent = agent;
-    this.store = createStore(deserialize(baseJson), { agent, canonicalizeTxn });
+    // `exactOptionalPropertyTypes`: an omitted `onSkip` must be an ABSENT key, not a present one
+    // holding `undefined` -- StoreOptions.onSkip is `SkipSink | undefined` only in the sense that
+    // it may be omitted, never in the sense that `undefined` is a valid value for the key.
+    this.store = createStore(deserialize(baseJson),
+      onSkip === undefined ? { agent, canonicalizeTxn } : { agent, canonicalizeTxn, onSkip });
     this.txns = [...txns];
     this.seen = new Set(this.txns.map((t) => t.name));
     this.clock = this.txns.reduce((m, t) => Math.max(m, txnFromJson(t.json).seq), 0);

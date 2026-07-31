@@ -43,6 +43,7 @@ import {
   type History,
   type PositionId,
   type Transaction,
+  type SkipSink,
 } from "@zettel/model";
 import { type CommitListener, type CommitOrigin } from "./txn-loop.js";
 
@@ -137,6 +138,10 @@ export interface StoreOptions {
   // reader already applies (that is how the pre-Store client, which always re-derived from its
   // serialized txn files, stayed convergent). A host with no wire (a pure in-memory test) omits it.
   readonly canonicalizeTxn?: (txn: Transaction) => Transaction;
+  // Where this replica's skipped ops go (ADR 021). The Store is the BROWSER's replay engine --
+  // `loadDoc` is never on that path -- so a sink installed only there would leave every browser
+  // surface silent, which is the exact shape row 27 was found in.
+  readonly onSkip?: SkipSink;
 }
 
 // A counting allocator: like the model's base allocator but it reports the counter RANGE a batch
@@ -215,7 +220,7 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
   const getDoc = (): Doc => {
     if (docMemo === null) {
       const ordered = [...log].sort((a, b) => compareOrder(a.order, b.order));
-      docMemo = ordered.reduce((d, e) => apply(d, e.txn), base);
+      docMemo = ordered.reduce((d, e) => apply(d, e.txn, opts.onSkip), base);
     }
     return docMemo;
   };

@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { serialize, doc, marker, text, island, pid, tx } from "@zettel/model";
-import type { IslandChange, Splice } from "@zettel/model";
+import type { IslandChange, Splice, Skip } from "@zettel/model";
 import { loadDoc, type TxnFile, type LoadSkip, type QuarantinedTxn } from "../src/doc-dir.ts";
 import { envelopeOf, txnToJson } from "../src/txn-io.ts";
+import { Client } from "../src/client-core.ts";
 
 // A type name registered nowhere in this repo: the record holds an island whose meaning this
 // reader cannot interpret. That is a CAPABILITY GAP, not a corrupt file — the distinction this
@@ -96,4 +97,21 @@ test("a clean record with real, successfully-applied ops calls onSkips not at al
   // Prove the fixture: the op really did apply (the record is not silently a no-op).
   assert.ok(serialize(d).includes("!"), "the real edit must have taken effect");
   assert.equal(called, 0);
+});
+
+// THE ENGINE DIFFERENTIAL (spec §7 gate 4). This repo replays a record two ways, and they are
+// already pinned equal on ORDER (store.ts's compareOrder is "IDENTICAL to doc-dir.ts's orderKey,
+// by contract"). Their skip reporting inherits that obligation: the same record must produce the
+// same skips through either engine, or a defect is visible to CLI readers and invisible to
+// browser readers — which is how this family stayed hidden in the first place.
+test("loadDoc and Store report the SAME skips for the same record", () => {
+  const loaderSkips: Skip[] = [];
+  loadDoc(seed(), files(), undefined, (s) => loaderSkips.push(...s.map(({ file: _f, ...rest }) => rest)));
+
+  const storeSkips: Skip[] = [];
+  const client = new Client("obs", seed(), files(), (s) => storeSkips.push(s));
+  void client.doc; // force the lazy replay
+
+  assert.deepEqual(storeSkips, loaderSkips);
+  assert.equal(loaderSkips.length, 1); // prove the fixture: a differential over two empty arrays proves nothing
 });
