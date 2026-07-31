@@ -239,19 +239,16 @@ test("G5-ii: after clicking Send, real keystrokes land in the composer, not the 
 
     await typeInto(page, "a paragraph a thread will anchor to");
     await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);
-    // Clear the live DOM selection before the CLI's `comment` lands over SSE. Found empirically
-    // while building this gate (a real-Chromium-only defect, exactly the class this task exists
-    // to surface): applyExternal's caret-preservation (packages/view-dom/src/mount.ts's
-    // `debugRestoreCaretFromAnchor`) throws "offset N maps to no block" when a live caret still
-    // sits at the exact end of the body text and a peer's write appends new (hidden, per
-    // `showBlock: isBodyBlock`) marginalia content there -- the thrown error aborts BEFORE
-    // `notify()` fires, so `editor.subscribe(paint)` (boot.ts) never runs and the rail never
-    // updates. `view-dom` is off-limits for this task (zero core edits), so this is reported,
-    // not fixed here -- see this file's own final report. Clearing the selection first (a
-    // realistic reader action -- clicking a rail card, scrolling, or simply not leaving the
-    // caret parked at doc-end) sidesteps it the same way `snapshotCaretAsAnchor`'s own
-    // `resolveRange() === null` guard would if there were simply no selection to preserve.
-    await page.evaluate(() => { window.getSelection()?.removeAllRanges(); (document.activeElement as HTMLElement | null)?.blur(); });
+    // The caret is deliberately LEFT parked at the end of the body text, live and focused,
+    // while the CLI's `comment` lands over SSE. This gate used to clear the selection first,
+    // because doing so was the only way past a defect this file found empirically: the peer's
+    // write appends marginalia content that `showBlock: isBodyBlock` hides, the doc-end caret
+    // anchor re-resolved into that hidden region, and `applyExternal`'s caret restore threw
+    // "offset N maps to no block" -- BEFORE `notify()`, so `editor.subscribe(paint)` (boot.ts)
+    // never ran and the rail silently stopped updating. Fixed in view-dom (task-board.md row
+    // 29): the restore now lands on the nearest offset the view can address. Leaving the caret
+    // parked is therefore no longer a workaround to avoid -- it is the real-Chromium half of
+    // that fix's proof, and the `.rail-card` assertion below is what would go red without it.
     const handle = blockHandleFor(s.rec, s.home, "a paragraph a thread");
     expect(zettel(["comment", s.rec, handle, "opening note"], s.home).status).toBe(0);
 

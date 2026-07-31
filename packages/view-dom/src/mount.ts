@@ -1,7 +1,7 @@
 import { apply, positionCount, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator } from "@zettel/model";
 import { project, projector, type Decoration, type ProjTree } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
-import { offsetToDomPoint, domPointToOffset } from "./selection.js";
+import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset } from "./selection.js";
 import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, type Intent } from "./input.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
@@ -822,10 +822,40 @@ export const mount = (
     // resolves against) and writes the result as the live selection. Returns
     // the resolved Sel so a caller (or a test) can inspect it without a second
     // DOM selection round-trip.
+    //
+    // Under `showBlock` (see mount's opts) the resolved offsets can land in a region the
+    // view deliberately does not render, and then offsetToDomPoint would throw -- taking
+    // the whole applyExternal call with it, including the `notify()` that fires AFTER it
+    // (mount.ts's applyExternalNow -> txn-loop's applyExternal), so a cosmetic concern
+    // (where the caret sits) would silently kill a correctness one (the surface repaints
+    // when a peer's write lands). The newsprint conversation surface reaches this on its
+    // most ordinary shape: a caret at the end of the body text IS the doc end, `anchorAt`
+    // snapshots it as the `doc-end` ref, and the peer's write appends a comment thread --
+    // a block `showBlock: isBodyBlock` hides -- so `doc-end` re-resolves INTO the hidden
+    // region. `nearestRenderedOffset` gives that offset its correct answer instead: the
+    // nearest offset this view can address, which for the doc-end case is the end of the
+    // last visible block -- exactly where the caret already was on screen. Nothing is
+    // dropped and nothing is guessed; the caret simply does not follow the model into a
+    // region that has no DOM.
+    //
+    // With NO filter installed every model offset is renderable by construction, so the
+    // raw resolve is used verbatim and offsetToDomPoint keeps its strictness: an
+    // unaddressable offset there is a genuine defect and must still be loud.
     const restoreCaretFromAnchor = (snap: { lo: Anchor; hi: Anchor }, doc: Doc): Sel => {
       const sel: Sel = { lo: resolveAnchor(doc, snap.lo), hi: resolveAnchor(doc, snap.hi) };
-      writeSelection(sel);
-      return sel;
+      if (opts?.showBlock === undefined) {
+        writeSelection(sel);
+        return sel;
+      }
+      const lo = nearestRenderedOffset(doc, map, sel.lo);
+      const hi = nearestRenderedOffset(doc, map, sel.hi);
+      // This host renders no block at all (an empty projection): there is no position a
+      // caret could occupy, so leave the live Selection untouched and report the offsets
+      // the anchors named -- the alternative, writing a caret, has nowhere to write it.
+      if (lo === null || hi === null) return sel;
+      const clamped: Sel = { lo, hi };
+      writeSelection(clamped);
+      return clamped;
     };
 
     // THIS binding's caret-restoration identity, stamped onto every UndoUnit it

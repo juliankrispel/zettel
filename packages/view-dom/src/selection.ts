@@ -167,3 +167,38 @@ export const offsetToDomPoint = (doc: Doc, map: OffsetMap, offset: number): { no
   }
   throw new Error(`offset ${offset} maps to no block`);
 };
+
+// The offset closest to `offset` that this OffsetMap can actually address, or null when the
+// map holds no blocks at all (an empty host -- there is no caret to be had). When `offset`
+// IS addressable this returns it unchanged, so a caller can use it unconditionally and only
+// the unaddressable case moves.
+//
+// Why this exists: mount's `showBlock` view filter (see mount.ts's opts) deliberately leaves
+// whole top-level blocks out of the rendered tree, so the model's offset space is LARGER
+// than the offset space this map can address -- a gap that is legitimate, not a bug. An
+// offset landing in that gap (a doc-end anchor re-resolved after a peer appended a hidden
+// block, say) has a correct answer: the nearest offset the view CAN put a caret on. That is
+// what this computes, and offsetToDomPoint stays strict for every caller that has no filter
+// installed and for whom such an offset really is a bug.
+//
+// Nearest is measured against each block's own addressable span [start, start+len]; ties
+// resolve to the SMALLER offset (a caret conventionally falls back toward the text it came
+// from). That tie-break also makes the mapping monotone -- projection onto a closed subset
+// of the line is nondecreasing once ties are broken consistently -- so clamping the two ends
+// of an ordered Sel independently can never invert them.
+export const nearestRenderedOffset = (doc: Doc, map: OffsetMap, offset: number): number | null => {
+  let best: number | null = null;
+  let bestDist = Infinity;
+  for (const [, entry] of map.blocks) {
+    const start = blockStartOffset(doc, entry.markerId);
+    const len = entry.inlines.reduce((n, i) => n + i.len, 0);
+    const candidate = offset < start ? start : offset > start + len ? start + len : offset;
+    if (candidate === offset) return offset;
+    const dist = Math.abs(offset - candidate);
+    if (dist < bestDist || (dist === bestDist && best !== null && candidate < best)) {
+      bestDist = dist;
+      best = candidate;
+    }
+  }
+  return best;
+};
