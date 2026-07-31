@@ -35,6 +35,10 @@ const resolve = (ops: Op[]): { dead: boolean; read: string } => {
     // Explicit lambda, not a bare `applyOp` reference: `reduce` calls its callback with
     // (acc, value, index, array), and applyOp's new optional third param would receive the
     // op's index as `onSkip` otherwise (see the note in transaction.ts's `apply`).
+    // GATED BY TYPECHECK, not by a test in this file: reverting this line to bare
+    // `ops.reduce(applyOp, base)` doesn't fail any assertion below (the ops here never take a
+    // skip path), but it DOES fail `pnpm typecheck` (TS2769 on this line, TS2345 on the next) —
+    // confirmed by reverting and running typecheck (2026-07-31, task 1 fix round).
     const out = ops.reduce((d, op) => applyOp(d, op), base);
     return { dead: isDeleted(out, p), read: materialize(out) };
   });
