@@ -1,77 +1,135 @@
 # The Editor — the one lane
 
-*Advisor-authored, 2026-07-27, from a scope session with Julian. This page supersedes the
-prior queue: one lane, three milestones, everything else mothballed (appendix). Ruthless by
-instruction.*
+*Advisor-authored, 2026-07-27, from a scope session with Julian. Revised 2026-07-31 after
+M1 and M1.5 shipped: M2 rescoped from "The Margins" to "The Conversation" (glosses cut —
+see appendix), M2.5 (vocabulary) added, sequence-to-announce stated. Ruthless by
+instruction, both times.*
 
 ## The user story (the product's first true one)
 
 > **Anyone can `zettel init` a document into their codebase and collaborate on it with
 > their agent.**
 
-The user is a developer whose repo already contains an agent (and a `CLAUDE.md`). The pain
-is real and daily: agentic codebases run their design lives through markdown files and chat
-scrollback — losing attribution, anchored discussion, and reversibility. The record fixes
-exactly that, and its carrier (files merged by union) means the document commits and
-branches with the code it describes. The filesystem is not a stopgap here; it is the native
-habitat. `zettel` is the CLI the way `git` is; the editor is the product's face; the
-packages remain the framework beneath, for people building their own surfaces.
+The user is a developer whose repo already contains an agent. The pain is real and daily:
+agentic codebases run their design lives through markdown files and chat scrollback —
+losing attribution, anchored discussion, and reversibility. The record fixes exactly that,
+and its carrier (files merged by union) means the document commits and branches with the
+code it describes. The filesystem is not a stopgap here; it is the native habitat. `zettel`
+is the CLI the way `git` is; the editor is the product's face; the packages remain the
+framework beneath, for people building their own surfaces.
 
 We are the first user. The first document is the framework's own thesis.
 
-## M1 — "The Blank Page" (the next slice)
+## M1 — "The Blank Page" — ✅ SHIPPED (board row 22, acceptance held)
 
-Three deliverables, nothing else:
+`zettel init` (no importer), the doc-agnostic continuous editor (one `createEditor` over
+the whole record, newsprint face, v0 vocabulary: paragraph + two headings +
+bold/italic/link), `thesis.zettel` born empty. Acceptance was the milestone itself: Julian
+and an agent co-wrote against the record live, editor + CLI converging. Composition (IME),
+the commit scheduler, and the records-are-cheap rule all landed here. Details: row 22.
 
-1. **`zettel init <dir>`** — creates an empty record: `base.json` holding a single
-   paragraph marker, an empty `txns/`. The first record-birth that involves no importer.
-2. **The generic editor surface** — doc-agnostic, built from the newsprint guts of
-   `tools/homepage/web` with every homepage-specific organ removed (no golden gate, no
-   publish, no chrome, no extract/render, no `data-pos` mapping). Loads any record dir via
-   the butler; mounts **one `createEditor` over the whole record** — continuous, no
-   regions. v0 vocabulary: paragraph + two heading levels (a block-rendering table),
-   bold/italic/link. Typing, Enter-split, Backspace-join, undo/redo, IME. `onCommit` →
-   POST; SSE → `applyExternal`. Masthead with the seat. Nothing in the margins.
-3. **`thesis.zettel`** — created by `init`; first keystroke is Julian's.
+## M1.5 — "npx-able" — ✅ SHIPPED (board row 23, merged `095e260`)
 
-**Acceptance = the milestone itself:** Julian and the advisor co-write the thesis's opening
-paragraphs live — editor + CLI, over the butler, converging while he watches. If that
-session holds, M1 ships. (The first-conversation gate, applied to writing.)
+The bootstrap story: single-bundle CLI, embedded surface + butler, `zettel summon`
+printing a paste-able one-line `claude -p` pointer with the minimal manners inline,
+`--help` as the protocol front page, seat grammar + machine-local seats
+(`~/.config/zettel/seats.json`), `read --handles` (row 24). No CLAUDE.md required for
+guests — the pointer and the front page carry the covenant. The stopwatch acceptance was
+lived, twice; walk 1's failures became gates (script-graph fetch, no-JS dead-editor,
+port collision). **npm publish remains Julian's own act, in his own words — undated.**
 
-**Day-one risk check for the brainstorm:** does `@zettel/editor`'s continuous mount already
-handle structural typing (Enter-split / join) over a full record? Project B deferred
-cross-block ops; they may never have been exercised in a whole-doc mount. If they work, M1
-is mostly deletion and CSS. If not, that gap IS the slice — it is core typing.
+## M2 — "The Conversation" (next slice — rescoped 2026-07-31)
 
-## M2 — The margins
+Walk 2's lesson, verbatim: a summoned agent can answer a thread the human cannot see.
+`read --handles` opened the CLI door; the editor door is still shut
+(`marginalia-invisible.test.ts` is the current state of the art — a gate that *hides*
+threads). M2 closes exactly this, and nothing else:
 
-The marginalia surface re-mounts onto the editor: rail, pane (Drawer/Study/Conversation +
-the rich draft-then-submit composer, slice 3c's final home), comments, glosses,
-selection affordance, composer-keeps-the-pen (board row 15's shape (b)). All existing code,
-re-homed. The composting cycle and promote-to-gloss wake up here if wanted.
+1. **See threads** — rail indicators on anchored ranges; open a thread from them.
+2. **Open a thread from a selection** — the selection affordance, comment only.
+3. **The pane, ONE mode** — Study. Drawer and Conversation wait; the v3 mockup
+   (`marginalia-mockups-v3.html`) remains the eventual authority.
+4. **The draft-then-submit composer** — slice 3c's final home, with row 15's shape (b):
+   the composer subtree is never rebuilt, so it keeps the pen after send and a draft
+   survives a remote txn arriving mid-compose.
+5. **Resolve** — thread lifecycle, open/resolved (retract rides along only if free).
+6. **Orphan cards** — anchors die; threads don't. The record already contains orphans and
+   the surface must not lie about them.
+
+**Cut from the old M2 scope:** glosses (see appendix — the cut costs nothing
+architecturally), reactions, thread links/addressing (stays parked with comments-v2
+slice 4), Drawer/Conversation modes, composting and promote-to-gloss.
+
+**Scoping call for the spec (the hard half, named):** the homepage marginalia code is a
+**quarry, not a chassis**. Composer logic, thread rendering, island reading — port them.
+Anything that maps anchors to viewport geometry assumed region editors and `data-pos`;
+M2 should expect to rebuild that mapping against the continuous mount (`showBlock`),
+and be pleasantly surprised if more ports than expected. Row 25 (the two `tsc` errors in
+`tools/zettel-cli/test/`) is the round's warm-up task.
+
+## M2.5 — "The Vocabulary" (after M2, before the announcement)
+
+The credibility floor for the audience the discourse assembled (see
+[docs/discourse.md](discourse.md)): a developer's design doc needs **lists** and **code**.
+
+1. **Lists** — the depth-property design defended in public (depth as a property on the
+   block marker; sibling-follow cascades are gesture policy, never forced re-parenting).
+   Note: the editor packages already carry list machinery from the m3.1c era
+   (`m3.1c-list-*` verdicts: depth, input, outdent-split, backspace-reparent) — this
+   slice is likely re-exposure through newsprint's vocabulary table + `append`/`read`,
+   not new model work. The spec's day-one risk check is exactly that question.
+2. **Code** — inline code and fenced code blocks. Dev design docs are unwritable without
+   them; they outrank tables by daily frequency, and the newsprint face needs its
+   monospace voice anyway.
+3. **Blockquote** — only if it is an hour.
+
+**Explicitly deferred, with design notes rather than silence:** tables (a real slice —
+the axes-register design exists; not vocabulary), images/embeds (object positions make
+them natural; later). `zettel append` throws clearly on constructs the vocabulary lacks —
+refusal over mangling, as everywhere.
+
+## The announcement (after M2.5)
+
+Publish to npm may happen quietly any time (it claims the name and costs no attention).
+The announcement waits until a stranger can: install in 90 seconds, write a real design
+doc (lists + code), open a thread on a sentence, and summon an agent into it. Launch
+material and the claims-to-gates README section draw from
+[docs/discourse.md](discourse.md) — every public claim ships with the gate that proves it.
 
 ## M3 — Attention
 
-Mentions in the editor, the sitting, the summon command (buildPointer → `@zettel/marginalia`),
-roster/masthead identity. The doorbell stays as descoped: summon by hand; the local daemon
-remains the only speed rung beyond, in scope but unscheduled.
+Mentions in the editor, the sitting, roster/masthead identity. Summon already shipped in
+M1.5; row 20's ruling (2026-07-31): **the pointer instructs liveness-checking** — a
+summoned session checks the thread is still open before answering; if resolved or
+retracted since the line was minted, it says so and stops. The doorbell stays descoped:
+summon by hand; the local daemon remains the only speed rung beyond, in scope but
+unscheduled.
 
-## Appendix — mothballed, and where each re-awakens
+## Appendix — cut or mothballed, and where each re-awakens
 
+- **Glosses — CUT (2026-07-31), not mothballed, and the cut is free.** Entry 011's finding
+  stands: gloss and comment are one island mechanism distinguished by type name, and the
+  type name is the publish boundary — comments face collaborators, glosses face readers.
+  The homepage's retirement removed the lane's only publish surface, so glosses are
+  currently a boundary with nothing on the other side. Because the boundary lives in a
+  type name and not in machinery, the day a publish surface exists again a gloss is just
+  a new type name on the same mechanism. Composting and promote-to-gloss stay down with it.
 - **The homepage**: retires as a finished artifact after Julian publishes Revision 4
   (clause 4 is lift-ready; his act alone). Its record stays as the first collaboration's
   memory. No further slices target it.
-- **ADR 019 implementation (row 10)**: deferred to the docket. The atemporality trap fired
-  on migrating legacy marks — a museum crime; fresh records set handle-values once at birth.
-  The ADR stands as the decision of record; implementation waits for a document that
-  actually hits it. The freeze becomes moot-by-retirement (it binds a document that stops
-  changing).
+- **ADR 019 implementation**: shipped after all (retirement-by-name merged, `a0ffa78`);
+  the freeze clauses bind only the retiring homepage record.
 - **Readings in motion (row 11)**: re-awakens as an editor feature (the scrubber gets
   *better* there — no chrome to re-render).
 - **Record repo split (row 13)**: moot in the codebase story — records live in the user's
   repo by design. `document.md` (the standing readable projection) is filed with it: later.
-- **Comments-v2 slice 4 (links/addressing)**: re-homes to M2/M3.
-- **Legacy glosses stay as they are** — readable, published, unedited. Nobody cares, per
-  the owner.
+- **Comments-v2 slice 4 (links/addressing)**: parked; re-homes to M3 at the earliest.
+- **Drawer and Conversation pane modes**: wait behind Study; v3 mockup is the authority.
+- **Tables, images**: deferred with design notes (see M2.5).
+- **Personal space / `zettel new` (~/Zettel)**: parked by Julian, 2026-07-30 — "there are
+  other things that are more important for now." Not a board row. If it returns, it is a
+  default location, not a new mechanism, and bare `zettel` stays the front page.
+- **Legacy glosses in the homepage record stay as they are** — readable, published,
+  unedited. Nobody cares, per the owner.
 
-One lane. Nothing parallel until Julian and the advisor are writing in it.
+One lane. The sequence is: conversation, vocabulary, announcement, attention.
