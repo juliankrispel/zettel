@@ -628,3 +628,22 @@ all, which reads exactly like nothing having gone wrong. The corrective is not "
 where convenient" — it is deciding, deliberately, which side of the record's own boundary each
 failure sits on, and giving that side its own guaranteed behaviour rather than leaving it to
 whatever the nearest `if` happened to do.
+
+**The question future reviewers inherit:** *can the caller distinguish this return from success?*
+If not, the path is silent, whatever its comment says. The three members here were found from three
+directions by three tasks, none of them looking — which is what a family without a detector costs.
+ADR 021 (`docs/decisions/021-silence-at-a-boundary.md`) carries the rule; this is the question that
+finds the next one. It is deliberately a question about the *caller's information*, not about the
+author's intent or the presence of a comment: row 27's line carried an honest comment describing
+exactly what it did, and was still the worst defect the milestone found.
+
+**And the execution's own lesson, which belongs to this entry as much as the defects do: the plan's
+text was the defect source in three of the seven tasks.** An undercounted call-site list (the spec
+named two bare `reduce(applyOp, …)` sites; there were five, two of them outside `packages/model` and
+visible only as type errors); a cross-channel leak that let one txn file be reported as *both*
+corrupt and merely-uninterpretable, two true-sounding statements that cannot both describe what
+happened; and a position-id collision in a test fixture that would have made gates pass and fail for
+reasons unrelated to the code under test. Each was caught by a reviewer reading the real source
+instead of trusting the brief — and the same discipline, applied once more while writing ADR 021,
+found two further unwired `apply()` sites and a `SkipCode` member that nothing emits. **A brief is a
+claim about the code, not a reading of it.**
