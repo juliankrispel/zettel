@@ -1051,6 +1051,36 @@ export const mount = (
       return true;
     };
 
+    // The no-selection fallback, split by what the caller is about to do with it (ADR 021).
+    //
+    // A CARET may be clamped: it is ephemeral UI state that self-corrects on the next keystroke,
+    // and `nearestRenderedOffset` lands it on the pixel it already occupied. CONTENT may not: an
+    // insert becomes a permanent, attributed fact in an append-only record, where a misplaced
+    // sentence cannot be edited away — only annotated. The covenant is that what I said is what
+    // the record holds, and that includes WHERE. So a view filter plus no resolvable selection is
+    // a refusal on the content path, with a message naming the condition and the remedy, rather
+    // than an `offset N maps to no block` thrown from inside offsetToDomPoint.
+    //
+    // With no filter installed every model offset is renderable by construction, so the original
+    // doc-end fallback stands unchanged — gated, so this cannot silently become a regression.
+    const contentFallback = (d: Doc): { lo: number; hi: number } => {
+      if (opts?.showBlock !== undefined)
+        throw new Error(
+          "insertText: no resolvable selection, and this view renders a filtered subset of the document (showBlock) — set a selection before inserting",
+        );
+      const end = positionCount(d);
+      return { lo: end, hi: end };
+    };
+
+    // The caret counterpart: clamp to the nearest offset this view can actually address. Falls
+    // back to the raw end only when the map holds no blocks at all (an empty projection), where
+    // there is no addressable offset to clamp to and nothing will be written anyway.
+    const caretFallback = (d: Doc): { lo: number; hi: number } => {
+      const end = positionCount(d);
+      const near = nearestRenderedOffset(d, map, end) ?? end;
+      return { lo: near, hi: near };
+    };
+
     // Programmatic model-authoritative insert (the DX façade's `type` delegates
     // here). Mirrors doMark's plan/apply/commit/syncDom/writeSelection/undo tail.
     // Inserts at the current selection; with NO resolvable selection (e.g. right
@@ -1059,7 +1089,7 @@ export const mount = (
     const insertText = (str: string): void => {
       const doc = ctx.getDoc();
       if (str.length === 0) return;
-      const r = resolveRange() ?? { lo: positionCount(doc), hi: positionCount(doc) };
+      const r = resolveRange() ?? contentFallback(doc);
       commitInsertAt(r.lo, r.hi, str);
     };
 
@@ -1088,7 +1118,7 @@ export const mount = (
       const ops: Op[] = Array.isArray(op) ? [...op] : [op];
       if (ops.length === 0) return;
       const doc = ctx.getDoc();
-      const before = resolveRange() ?? { lo: positionCount(doc), hi: positionCount(doc) };
+      const before = resolveRange() ?? caretFallback(doc);
       const group = `group-${groupSeq++}`;
       const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
       const txn = tx(meta, ...ops);
