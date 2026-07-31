@@ -39,9 +39,27 @@ test("every manifest is either private or fully declared", () => {
     if (pkg.publishConfig?.access !== "public") {
       offenders.push(`${rel}: publishConfig.access is ${JSON.stringify(pkg.publishConfig?.access)}, expected "public"`);
     }
+    if (pkg.scripts?.prepublishOnly !== "node ../../scripts/preflight-publish.mjs") {
+      offenders.push(
+        `${rel}: scripts.prepublishOnly is ${JSON.stringify(pkg.scripts?.prepublishOnly)}, expected ` +
+          `"node ../../scripts/preflight-publish.mjs". A declared package with publishConfig but no ` +
+          `prepublishOnly ships without the account preflight — add the script tools/zettel-cli has.`,
+      );
+    }
   }
 
   expect(offenders).toEqual([]);
+});
+
+test("the packages glob actually found manifests (not silently empty)", () => {
+  // The test above only inspects what manifests() returns. If packages/*/package.json ever
+  // matched nothing — repo reorganized, glob typo'd — that test would pass having checked
+  // zero files. PUBLISHABLE's one member lives under tools/, which the "every name in
+  // PUBLISHABLE is a real manifest" test below already exercises; this guards the other half.
+  // Floor, not an exact count: 12 manifests exist under packages/ today, but a legitimate new
+  // or removed package shouldn't break this test the way a hardcoded 12 would.
+  const packageManifests = manifests().filter((rel) => rel.startsWith("packages/"));
+  expect(packageManifests.length).toBeGreaterThanOrEqual(10);
 });
 
 test("every name in PUBLISHABLE is a real manifest in this repo", () => {

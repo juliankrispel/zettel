@@ -63,7 +63,8 @@ What it guarantees, and what it does not:
   `https://registry.npmjs.org/` and `access: public`. This is tracked in git, so it holds
   in worktrees, fresh clones and on other machines — unlike the repo root's `.npmrc`,
   which is gitignored and which npm does not walk up the tree to find anyway.
-- All eleven `@zettel/*` packages are `private: true`. A real publish throws `EPRIVATE`
+- All eleven newly-fenced `@zettel/*` packages are `private: true` (a twelfth,
+  `@zettel/test-islands`, was already private before this slice). A real publish throws `EPRIVATE`
   from `libnpmpublish`, before any network call.
   **Do not try to verify this with `npm publish --dry-run` — it exits 0 and prints a
   normal "Publishing to" notice.** npm's private guard sits inside `libnpmpublish`, which
@@ -87,9 +88,12 @@ npm publish          # preflight runs; publishConfig picks the registry
 
 1. remove `"private": true` from its `package.json`;
 2. add the same `publishConfig` block `tools/zettel-cli` has;
-3. set a real version (not `0.0.0`);
-4. add its name to `PUBLISHABLE` in `scripts/publish-identity.mjs`;
-5. `pnpm vitest run scripts/publish-fences.test.ts` must be green before you publish.
+3. add the same `prepublishOnly` script `tools/zettel-cli` has —
+   `"node ../../scripts/preflight-publish.mjs"` — so the account check is wired, not just the
+   registry pin;
+4. set a real version (not `0.0.0`);
+5. add its name to `PUBLISHABLE` in `scripts/publish-identity.mjs`;
+6. `pnpm vitest run scripts/publish-fences.test.ts` must be green before you publish.
 
 - [ ] Still open: `--provenance`. It needs CI with OIDC, and publishing was decided to
       stay a by-hand act on the laptop. Revisit only if publishing moves to GitHub Actions.

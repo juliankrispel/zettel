@@ -186,6 +186,16 @@ gaps.
 
 - **`--ignore-scripts` bypasses Layer 3.** It does not bypass Layers 1, 2 or 4. This is
   why the account check is the *thinnest* layer and not the design's centre.
+- **So does `npm publish <tarball>`.** Publishing a packed tarball rather than a directory
+  skips lifecycle scripts entirely — verified in npm 10.9.7's source,
+  `lib/commands/publish.js:96`, where the lifecycle branch is gated on
+  `spec.type === 'directory'`. Neither of these is something a normal `cd` and `npm
+  publish` reaches by accident; both require deliberately typing an unusual invocation.
+- **An explicit `--registry=` flag beats `publishConfig`.** Also verified in
+  `lib/commands/publish.js:216-221`: the CLI filters `publishConfig` keys out of the
+  options it applies whenever the same key is also passed as a flag. The preflight would
+  not catch this either, because Check 3 reads the registry from the manifest, not from
+  what npm is about to actually use.
 - **Install-time resolution is not fixed.** A fresh clone or worktree still resolves
   *dependencies* from CodeArtifact, because the root `.npmrc` is gitignored and npm does
   not walk up. That is a real adjacent issue with a different blast radius (what comes
