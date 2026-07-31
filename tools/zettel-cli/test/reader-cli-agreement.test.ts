@@ -17,10 +17,19 @@ import { Client } from "../../collab-proto/src/client-core.ts";
 // distinction existed -- read with zero replies). This asserts, going forward, that the CLI's
 // OWN printer (`commentsText` in tools/zettel-cli/src/index.ts, which itself calls
 // `readThreads`) and a direct `readThreads` call over the SAME directory report the same
-// threads, the same turn counts, and the same bylines in the same order -- so a future change
-// that makes either side drift (a stale copy of the grouping logic, a printer that stops calling
-// the shared reader, a reader that regresses) fails HERE, mechanically, rather than needing a
-// repeat of the investigation that found this the first time.
+// threads, the same turn counts, and the same bylines in the same order.
+//
+// WHAT THIS DOES NOT CATCH, stated precisely because it is easy to overclaim: both sides call
+// the identical `readThreads` (and, underneath, the identical `opensNewReply`/`readReplies`) from
+// the same workspace source. A defect reintroduced INSIDE that shared logic makes both sides
+// wrong in the same way, and they still agree -- this gate would stay green through exactly the
+// round-1 authorship-folding bug. What it DOES catch is the two readers DIVERGING: a second
+// printer that stops going through `readThreads`, a stale copied-out version of the grouping
+// logic, or a materialization difference (one side seeing a different txn set than the other --
+// proven red this way, see reply-boundary and specimen.test.ts's own red-first records). The
+// shared-regression case is what `specimen.test.ts`'s corpus test catches instead, by decoding
+// its ground truth from raw transaction JSON that shares no code with either reader. See
+// ADR 020's Gates section for the fuller statement of this pairing.
 
 registerCommentIsland();
 

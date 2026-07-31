@@ -68,10 +68,10 @@ against the fixture's bytes:
   instance of the identical disease), and once, as before, to find where that reply ends.
 - `commentsText` (`tools/zettel-cli/src/index.ts`) — the CLI's `--comments` printer. Does not
   call `opensNewReply` directly; it walks the `Reply[]` `readThreads` already grouped. Named here
-  because it is the second reader the milestone's own thesis is about — `readThreads` and this
-  printer must never again quietly disagree about turn counts or bylines, which is why that
-  agreement is now a standing gate (`tools/zettel-cli/test/reader-cli-agreement.test.ts`), not a
-  fact established once and left to rot.
+  because it is the second reader the milestone's own thesis is about, and its agreement with
+  `readThreads` is now a standing gate (`tools/zettel-cli/test/reader-cli-agreement.test.ts`) —
+  see the Gates section below for precisely what that gate does and does not catch, since both
+  readers share this same `opensNewReply`/`readReplies` call underneath.
 - `zettel summon`'s guest briefing (`tools/zettel-cli/src/summon.ts`) — reads a thread's
   `anchorText` via `readThreads`, not its replies, but is named because it is exactly the kind of
   consumer a silently-empty `replies` array could brief a guest agent wrongly from, without this
@@ -106,6 +106,18 @@ against the fixture's bytes:
   through both `readThreads` and the pane's bylines) and against authors decoded straight from the
   raw txn payloads, independent of every reader under test (all four threads, "corpus" test).
 - `tools/zettel-cli/test/reader-cli-agreement.test.ts` — the CLI's own `--comments` printer and a
-  direct `readThreads` call agree on turn counts and bylines for all four legacy threads,
-  standing, so a future drift between the two readers fails here rather than needing a repeat of
-  this investigation.
+  direct `readThreads` call agree on turn counts and bylines for all four legacy threads. **Stated
+  precisely, because this is the sentence the milestone is named for and the one most likely to be
+  quoted without its caveat:** `commentsText` calls `readThreads` directly, and this gate's
+  "direct" side calls the same `readThreads` from the same workspace source — so the two paths
+  share `opensNewReply`/`readReplies` underneath. This gate therefore catches the two readers
+  **DIVERGING** — a second printer that stops going through `readThreads`, a stale copied-out
+  version of the grouping logic, or (proven red, see the round-2/owner's-conditions report) a
+  **materialization difference** (one side seeing a different, e.g. stale, txn set than the
+  other). It does **not** and **cannot** catch the two readers **regressing TOGETHER**: a defect
+  reintroduced inside `opensNewReply`/`readReplies` itself would make both sides wrong in the same
+  way, and they would still agree. That failure class — the one round 1 actually was — is what the
+  corpus test in `specimen.test.ts` catches instead, because its ground truth is decoded from raw
+  transaction JSON and shares no code with either reader. The two gates are a pair, not
+  redundant: one covers divergence, the other covers shared regression, and neither substitutes
+  for the other.
