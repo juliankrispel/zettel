@@ -1,0 +1,41 @@
+import { parsePositionId } from "@zettel/model";
+
+// THE IDENTITY CHANNEL. A `Decoration` is `{from, to, className}` and nothing else -- there is
+// no attribute channel from a decoration through view-dom (row 12's finding, unchanged). So a
+// thread's identity travels in its own class TOKEN, and the generic class carries every style
+// rule.
+//
+// This is boring on purpose, and the record's grammar is what makes it boring: a thread handle
+// is an ADR-014 position id, `${counter}.${toBase64Url(agent)}` (packages/model/src/ids.ts),
+// so the alphabet is [0-9]+ "." [A-Za-z0-9_-]+. A seat's slash never survives into the handle;
+// the dot is the only character hostile to CSS, and it is hostile ONLY to `.`-form selectors,
+// which is why this module emits `[class~="..."]` instead. Whitespace -- the one character
+// that would break word-matching -- is unrepresentable in a handle.
+export const THREAD_CLASS = "zthread";
+const PREFIX = `${THREAD_CLASS}-`;
+
+// Refuse rather than encode. `parsePositionId` is the record's own validator (it throws on a
+// malformed token), and the whitespace check is belt-and-braces for the ONE property
+// `[class~=]` depends on -- if the handle grammar ever widens, this fails loudly here rather
+// than silently matching a neighbouring thread's span.
+const assertUsable = (handle: string): void => {
+  if (/\s/.test(handle)) throw new Error(`thread-class: handle contains whitespace, which [class~=] cannot address: ${JSON.stringify(handle)}`);
+  parsePositionId(handle); // throws on a malformed handle
+};
+
+export const classFor = (handle: string): string => {
+  assertUsable(handle);
+  return `${THREAD_CLASS} ${PREFIX}${handle}`;
+};
+
+// Attribute-WORD matching: no CSS escaping, and never the `.379\.anVsaWFu` problem.
+export const selectorFor = (handle: string): string => {
+  assertUsable(handle);
+  return `[class~="${PREFIX}${handle}"]`;
+};
+
+export const handleFromClassList = (list: DOMTokenList | readonly string[]): string | null => {
+  const tokens = Array.isArray(list) ? list : [...(list as DOMTokenList)];
+  for (const t of tokens) if (t.startsWith(PREFIX) && t.length > PREFIX.length) return t.slice(PREFIX.length);
+  return null;
+};
