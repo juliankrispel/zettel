@@ -32,6 +32,14 @@ import type { Client } from "../../collab-proto/src/client-core.ts";
 import type { CommitScheduler } from "./commit-scheduler.ts";
 import { txnFromJson, txnOf } from "../../collab-proto/src/txn-io.ts";
 
+// Thrown by `ensureFlushed`'s guard, below. A DEDICATED type (not a bare `Error`) so a caller
+// (main.ts) can catch exactly THIS refusal and show it, without mistaking some other,
+// unrelated throw from deeper in a verb's call chain for "an IME composition is open" and
+// silently mis-explaining it. See main.ts's own `reportRefusal` -- the fix for the finding
+// that this refusal used to reach a bare DOM listener with no catch at all, so a reader who
+// clicked Resolve mid-composition saw nothing happen.
+export class MintRefusedError extends Error {}
+
 export interface WriteDeps {
   readonly client: Client;
   readonly editor: Editor;
@@ -57,7 +65,7 @@ export const createWriter = (deps: WriteDeps): Writer => {
   const ensureFlushed = (): void => {
     scheduler.flush();
     if (scheduler.pendingCount() > 0) {
-      throw new Error(
+      throw new MintRefusedError(
         "newsprint: refusing to mint against a doc with pending local edits (an IME composition is likely open) -- flush left work pending",
       );
     }

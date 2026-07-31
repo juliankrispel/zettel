@@ -3,10 +3,17 @@
 import { test, expect } from "vitest";
 import { doc, marker, pid, serialize, materialize, type Doc, type Allocator } from "@zettel/model";
 import { createEditor } from "@zettel/editor";
-import { isBodyBlock } from "@zettel/marginalia";
+import { isBodyBlock, readThreads } from "@zettel/marginalia";
+// Needed only by the reopen gate below, which reads a thread's `resolved` state back through
+// `readThreads` -- without this, `applyOp` (packages/model/src/ops.ts) silently drops the
+// island op no facet is registered for (`if (!facet) return doc;`), and `resolved` would read
+// as though the resolve/reopen never happened rather than actually proving the write door.
+import { registerCommentIsland } from "@zettel/island-comment";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
-import { createWriter } from "./writes.ts";
+import { createWriter, MintRefusedError } from "./writes.ts";
+
+registerCommentIsland();
 
 // THE COLLISION CLASS. Under M1 only the editor minted ids for the seat. M2 makes the Client
 // mint too (thread islands, reply blocks, mark ids) -- two allocators, one agent. The editor's
@@ -192,5 +199,76 @@ test("a mint is refused while an IME composition is open, rather than anchored a
     scheduler: { flush: () => {}, pendingCount: () => 1, onCommit: () => {}, setComposing: () => {} },
   });
   expect(() => writer.comment(1, 7)).toThrow(/composition|pending/i);
+  editor.destroy();
+});
+
+// FINDING 2 (final whole-branch review, M2): main.ts catches this refusal by TYPE
+// (`err instanceof MintRefusedError`), not by sniffing the message, so an unrelated throw
+// elsewhere in a verb's call chain is never mistaken for "an IME composition is open" and
+// shown the wrong banner text. This pins the type itself, independent of main.ts's own
+// (untestable -- it runs fetch/EventSource at module top level) wiring.
+test("the refusal is a MintRefusedError, not a bare Error -- callers can catch it by type", () => {
+  const client = seedRecord("Zettel is different.");
+  const editor = mountSeeded(client);
+  const writer = createWriter({
+    client, editor, post: () => {},
+    scheduler: { flush: () => {}, pendingCount: () => 1, onCommit: () => {}, setComposing: () => {} },
+  });
+  let caught: unknown;
+  try {
+    writer.comment(1, 7);
+  } catch (err) {
+    caught = err;
+  }
+  expect(caught).toBeInstanceOf(MintRefusedError);
+  editor.destroy();
+});
+
+// FINDING 5 (final whole-branch review, M2): `buildReopen` was gated in marginalia.test.ts, but
+// `Client.reopen`/`writer.reopen` -- the write-door verb main.ts's own Study pane calls when a
+// resolved thread's action button reads "Reopen" -- had no test at any level. Same shape as
+// this file's `resolve`-adjacent gates above: flush, mint, post, applyExternal (the two-
+// allocators-one-seat gate every verb here exists to close), and the doc actually reads
+// unresolved afterwards.
+test("writer.reopen flushes, mints through the write door, posts, applies externally, and the doc reads unresolved", () => {
+  const client = seedRecord("Zettel is different.");
+  const editor = mountSeeded(client);
+
+  let flushed = 0;
+  const posted: { name: string }[] = [];
+  const writer = createWriter({
+    client, editor, post: (f) => posted.push(f),
+    scheduler: { flush: () => { flushed++; }, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+  });
+
+  // A thread to reopen -- minted and resolved through THIS SAME writer (not the Client
+  // directly), so both `client.doc` and `editor.doc` already agree on it before the verb under
+  // test runs (each writer call folds its own txn into the editor via `postAndApply`, exactly
+  // as production does when a peer's comment/resolve arrives before this session ever mounted).
+  const handle = writer.comment(1, 7);
+  writer.resolve(handle);
+  expect(readThreads(client.doc).find((t) => t.handle === handle)?.resolved, "fixture check: starts resolved").toBe(true);
+  expect(readThreads(editor.doc).find((t) => t.handle === handle)?.resolved, "fixture check: the editor agrees, before reopen").toBe(true);
+
+  flushed = 0;
+  posted.length = 0;
+
+  writer.reopen(handle);
+
+  expect(flushed, "flush precedes the mint, same as every other verb").toBe(1);
+  expect(posted.length, "the reopen reached the wire").toBe(1);
+
+  // THE GATE writes.test.ts's OWN header comment names: skipping `editor.applyExternal` fails
+  // as a duplicate-id generator, not loudly -- so this checks the editor's allocator actually
+  // observed the op id `client.reopen` just minted, the same way the `comment`/`type` gate
+  // above does for a content id.
+  assertNoCrossDocCollision(client.doc, editor.doc, "julian");
+
+  // The doc actually reads unresolved afterwards -- on the CLIENT's own doc (what `writer.
+  // reopen` anchors against and what the wire now carries) and, since `postAndApply` folds the
+  // same txn back in, on the editor's doc too.
+  expect(readThreads(client.doc).find((t) => t.handle === handle)?.resolved, "the client's own doc reads unresolved").toBe(false);
+  expect(readThreads(editor.doc).find((t) => t.handle === handle)?.resolved, "the editor's doc (applyExternal folded the same txn in) reads unresolved").toBe(false);
+
   editor.destroy();
 });

@@ -9,7 +9,7 @@ import { mountConversation } from "./boot.ts";
 import { classify, type ThreadView } from "./threads.ts";
 import { renderPane } from "./pane.ts";
 import { createComposer } from "./composer.ts";
-import { createWriter, type Writer } from "./writes.ts";
+import { createWriter, MintRefusedError, type Writer } from "./writes.ts";
 import { attachSelectionAffordance } from "./selection-comment.ts";
 
 // The newsprint surface: doc-agnostic, ONE continuous @zettel/editor mount over the WHOLE
@@ -71,7 +71,19 @@ let activeHandle: string | null = null;
 // door (`writer.reply`) -- `writer` is null until `load()` finishes booting, which is the same
 // window every other write callback below guards for; a Send clicked before that has nothing to
 // send through yet.
-const composer = createComposer({ onSend: (handle, text) => { writer?.reply(handle, text); } });
+const composer = createComposer({ onSend: (handle, text) => {
+  try {
+    writer?.reply(handle, text);
+  } catch (err) {
+    if (!(err instanceof MintRefusedError)) throw err;
+    reportRefusal();
+    // RE-THROW: `composer.ts`'s `doSend` clears the textarea and refocuses ONLY after this
+    // callback returns normally -- letting the refusal escape here (as it always did, silently,
+    // before this fix) is what keeps a refused reply's draft on screen instead of clearing a
+    // send that never reached the record.
+    throw err;
+  }
+} });
 
 // Find the ThreadView for `handle` fresh off `doc` -- a thread can be open, resolved, or
 // orphaned, so both halves of `classify`'s partition are searched (the pane must open a
@@ -113,8 +125,12 @@ const paintPane = (): void => {
   renderPane({
     view: activeHandle === null ? null : viewFor(editor.doc, activeHandle),
     paneEl: $("pane"),
-    onResolve: (handle) => { writer?.resolve(handle); },
-    onReopen: (handle) => { writer?.reopen(handle); },
+    onResolve: (handle) => {
+      try { writer?.resolve(handle); } catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
+    },
+    onReopen: (handle) => {
+      try { writer?.reopen(handle); } catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
+    },
     onClose: () => { activeHandle = null; paintPane(); },
   });
 };
@@ -161,6 +177,30 @@ const setFailing = (reason: string): void => {
 const setHealthy = (): void => {
   $("alarm").hidden = true;
   delete document.body.dataset["writes"];
+};
+
+// THE OTHER HALF OF "loud refusal, never silent" (finding from the M2 whole-branch review):
+// `writes.ts`'s `ensureFlushed` guard throws a `MintRefusedError` rather than anchor a write
+// against a doc that might still be stale (an IME composition is likely open) -- but every
+// call site below used to be a bare DOM listener with no catch, so the reader clicked
+// Resolve/Send/Comment and the record heard nothing AND the page said nothing. This reuses
+// the SAME `#alarm` element `setFailing`/`setHealthy` already own (never a second notification
+// channel) rather than the raw error text -- a plain reader has no reason to know what "an IME
+// composition" is as a diagnostic, but does know "finish typing, then try again". It does NOT
+// set `document.body.dataset["writes"] = "failing"` (that dims the editor -- wrong register for
+// "try again in a second", right register for "the record cannot be reached at all"), and it
+// needs no explicit un-set of its own: the next successful write of ANY kind already flows
+// through `post` -> `drain` -> `setHealthy()` below, which unconditionally hides `#alarm` --
+// exactly the retry a reader takes once their composition ends.
+const reportRefusal = (): void => {
+  const el = $("alarm");
+  el.innerHTML = "";
+  const label = document.createElement("strong");
+  label.textContent = "not sent";
+  el.append(label, document.createTextNode(
+    " — an edit looks still in progress (an IME composition may be open). Finish it, then try again: nothing you typed was lost.",
+  ));
+  el.hidden = false;
 };
 
 const send = async (file: WireFile): Promise<{ ok: true } | { ok: false; reason: string }> => {
@@ -327,8 +367,13 @@ const load = async (): Promise<void> => {
     host: $("editor"),
     getSelection: () => editor?.selectionOffsets() ?? null,
     onComment: (from, to) => {
-      const handle = writer?.comment(from, to);
-      if (handle) { activeHandle = handle; paintPane(); }
+      try {
+        const handle = writer?.comment(from, to);
+        if (handle) { activeHandle = handle; paintPane(); }
+      } catch (err) {
+        if (!(err instanceof MintRefusedError)) throw err;
+        reportRefusal();
+      }
     },
   });
 

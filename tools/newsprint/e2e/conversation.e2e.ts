@@ -583,3 +583,81 @@ test("carried: the whole scene end to end -- select, comment, reply, resolve, th
     s.stop();
   }
 });
+
+// ---- FINDING 2 (final whole-branch review): a refused write is no longer silent -----------
+//
+// writes.ts's `ensureFlushed` guard throws when `scheduler.pendingCount() > 0` survives a
+// flush -- the signal that an IME composition is (likely) still open. That only happens for
+// real when an "edit"-origin commit is sitting in the scheduler's ~500ms idle window AND
+// composing is true (commit-scheduler.ts's `flush()` is then a deliberate, never-rescheduled
+// no-op -- see its own doc comment). Reproduced here without a real IME: type one character
+// into `#editor` (lands in the pending queue, timer running) and IMMEDIATELY dispatch a real
+// `compositionstart` on the SAME element -- the exact event main.ts's own listener (registered
+// after `.mount()`) is wired to. Once `composing` is true the pending edit stays stuck
+// (unaffected by whether the timer already fired), so the timing here is not a race: clicking
+// Send now, at any point before `compositionend`, reliably hits the guard.
+test("FINDING 2: a refused write shows a visible banner and leaves the composer's draft intact", async ({ page }) => {
+  const s = await startSession();
+  try {
+    await page.goto(s.url);
+    await expect(page.locator("#masthead")).toHaveText("julian-krispel");
+
+    await typeInto(page, "a paragraph a thread will anchor to");
+    await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);
+    const handle = blockHandleFor(s.rec, s.home, "a paragraph a thread");
+    expect(zettel(["comment", s.rec, handle, "opening note"], s.home).status).toBe(0);
+
+    await expect(page.locator(".rail-card")).toHaveCount(1, { timeout: 10_000 });
+    await page.locator(".rail-card").first().click();
+    await expect(page.locator("#pane")).toBeVisible();
+
+    // RED-FIRST PROOF (recorded in final-fix-report.md): against the pre-fix code, this same
+    // sequence throws an uncaught `Error` inside the composer's click handler -- the banner
+    // below never appears, and `#alarm` stays hidden the whole test, which is exactly the
+    // "reader clicks Resolve/Send and nothing happens at all" defect the finding names.
+    const composerInput = page.locator(".composer-input");
+    await composerInput.click();
+    await page.keyboard.type("a draft that must not be lost", { delay: 15 });
+
+    // Put the MAIN editor's commit-scheduler into "pending work survives a flush" -- an
+    // ordinary keystroke there (an "edit"-origin commit lands in the shared scheduler every
+    // writer verb flushes first), followed at once by a real `compositionstart` on the same
+    // host, before its ~500ms idle timer can drain it.
+    await page.locator("#editor").click();
+    await page.keyboard.press("End");
+    await page.keyboard.type("Z", { delay: 5 });
+    await page.locator("#editor").evaluate((el) => el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })));
+
+    await expect(page.locator("#alarm")).toBeHidden();
+    await page.locator(".composer-send").click();
+
+    await expect(page.locator("#alarm")).toBeVisible({ timeout: 2_000 });
+    await expect(page.locator("#alarm")).toContainText(/finish|try again/i);
+    // The banner explains itself in the reader's own terms -- never the raw thrown message
+    // (writes.ts's own wording, "refusing to mint against a doc...").
+    await expect(page.locator("#alarm")).not.toContainText("refusing to mint");
+    // THE DRAFT SURVIVES: composer.ts's `doSend` only clears the textarea AFTER `onSend`
+    // returns normally -- the refusal re-thrown out of main.ts's `onSend` wrapper (so the
+    // draft is not silently discarded) means that line never runs.
+    await expect(composerInput).toHaveValue("a draft that must not be lost");
+
+    // The record never saw the reply either -- consistent with "no data is lost, but nothing
+    // was filed": the CLI's own reader agrees no reply landed.
+    const midRead = zettel(["read", s.rec, "--comments"], s.home).stdout;
+    expect(midRead).not.toContain("a draft that must not be lost");
+
+    // End the (synthetic) composition and retry -- the SAME successful write that follows
+    // clears the banner on its own (main.ts's `reportRefusal` doc comment: any successful
+    // `post` -> `drain` -> `setHealthy()` already hides `#alarm`, no separate un-set needed).
+    await page.locator("#editor").evaluate((el) => el.dispatchEvent(new CompositionEvent("compositionend", { data: "", bubbles: true })));
+    await page.locator(".composer-send").click();
+    await expect(composerInput).toHaveValue("");
+    await expect(page.locator("#alarm")).toBeHidden({ timeout: 10_000 });
+    await expect.poll(
+      () => zettel(["read", s.rec, "--comments"], s.home).stdout.includes("a draft that must not be lost"),
+      { timeout: 10_000 },
+    ).toBe(true);
+  } finally {
+    s.stop();
+  }
+});

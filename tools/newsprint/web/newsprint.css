@@ -120,6 +120,15 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
   text-underline-offset: 0.16em;
 }
 
+/* D1 (spec §5): the OPEN thread's own anchor, distinguished from an ordinary anchored span --
+   the connection to it survives the rail's own disappearance (scrolled past, or behind the
+   Study pane). Toggled directly by marginalia.ts (thread-class.ts's THREAD_ACTIVE_CLASS), not
+   painted through the decorations pipeline -- see that module's own doc comment for why. */
+.zthread.zthread-active {
+  text-decoration-color: rgba(122, 74, 31, 0.85);
+  background: rgba(122, 74, 31, 0.08);
+}
+
 /* ---- the rail --------------------------------------------------------------
    A column beside the measure, not inside it (index.html: a sibling of `.measure`, which is
    itself a sibling of `#editor`'s mount host).

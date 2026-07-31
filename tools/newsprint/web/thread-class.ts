@@ -14,6 +14,13 @@ import { parsePositionId } from "@zettel/model";
 export const THREAD_CLASS = "zthread";
 const PREFIX = `${THREAD_CLASS}-`;
 
+// D1 (spec §5, docs/superpowers/specs/2026-07-31-m2-conversation-design.md): the OPEN thread's
+// own anchor stays distinguished in the reading column, so the connection to it survives even
+// once the rail itself is out of view (scrolled past, or behind the Study pane). A plain,
+// generic class -- not handle-keyed like `classFor`'s output above, since at most one thread is
+// ever active at a time and nothing needs to address it by identity, only by state.
+export const THREAD_ACTIVE_CLASS = "zthread-active";
+
 // Refuse rather than encode. `parsePositionId` is the record's own validator (it throws on a
 // malformed token), and the whitespace check is belt-and-braces for the ONE property
 // `[class~=]` depends on -- if the handle grammar ever widens, this fails loudly here rather

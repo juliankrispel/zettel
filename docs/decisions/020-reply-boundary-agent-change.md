@@ -76,6 +76,20 @@ against the fixture's bytes:
   `anchorText` via `readThreads`, not its replies, but is named because it is exactly the kind of
   consumer a silently-empty `replies` array could brief a guest agent wrongly from, without this
   fix.
+- `readMarginalia` (`packages/marginalia/src/annotations.ts:107`) — the unified comment+gloss
+  reader the homepage rail and panel read through. Maps `readThreads`' output straight into its
+  `Annotation` union, replies included, so it changes in the correct direction here too: the same
+  twelve turns that were invisible to `readThreads` were invisible through this consumer as well,
+  and are now recovered.
+- `Client.threads()` (`tools/collab-proto/src/client-core.ts:172`) — `readThreads(this.store.
+  getDoc())` verbatim; every caller of the headless collab-proto `Client` (including its own
+  tests) sees the recovered turns for the same reason.
+- `tools/collab-proto/web/seam-demo.ts` (lines 186, 271, 319) — the ADR 017 mount-transaction-
+  seam acceptance page, a SECOND, independent printer from `readThreads` (rail + appendix +
+  panel, distinct from `zettel read --comments`). Named as the most on-topic of these three: it
+  renders replies with their own bylines, the exact shape the milestone's own thesis (two readers
+  of one record disagreeing) is about, and until this fix it silently agreed with `readThreads`
+  on the wrong, smaller number rather than disagreeing with it.
 
 ## What this deliberately does not do
 
