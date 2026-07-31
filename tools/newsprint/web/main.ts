@@ -61,11 +61,23 @@ const viewFor = (doc: Doc, handle: string): ThreadView | null => {
   return open.find((v) => v.thread.handle === handle) ?? group.find((v) => v.thread.handle === handle) ?? null;
 };
 
-// Repaint the pane from the current doc + `activeHandle`. Called on open, on close, and on
-// every subsequent doc change (a peer's reply arriving through `applyExternal` must show up
-// in an already-open pane, not wait for the reader to close and reopen it). `onResolve`/
-// `onReopen` are no-ops here: this task renders the lifecycle control and wires it to call
-// whatever callback it is given (owner ruling) -- the write path itself is Task 8's.
+// Repaint the pane from the current doc + `activeHandle`. Wired below as `mountConversation`'s
+// `onRepaint` -- the SAME `editor.subscribe(paint)` boot.ts already runs for the rail, not a
+// second `editor.subscribe` of this module's own (round-1 review, Important: two independent
+// subscriptions repainting overlapping DOM is how a surface starts double-firing). That one
+// seam covers open, close (called directly from the pane's own close button, below), and every
+// subsequent doc change -- a peer's reply arriving through `applyExternal` shows up in an
+// already-open pane, not waiting for the reader to close and reopen it.
+//
+// The `!editor` guard matters beyond the obvious "not mounted yet": `onRepaint` is invoked from
+// INSIDE `mountConversation`'s own first synchronous `paint()`, which runs before
+// `mountConversation` has returned -- so on that very first call, `editor` (this module's
+// variable, assigned from `mountConversation`'s return value below) is still its PREVIOUS value
+// (`null`), not yet the fresh `Editor`. Returning early there is correct: `activeHandle` is
+// also still `null` at that point (nothing has been opened yet), so there is nothing to paint.
+//
+// `onResolve`/`onReopen` are no-ops here: this task renders the lifecycle control and wires it
+// to call whatever callback it is given (owner ruling) -- the write path itself is Task 8's.
 const paintPane = (): void => {
   if (!editor) return;
   renderPane({
@@ -225,15 +237,23 @@ const load = async (): Promise<void> => {
   editor = mountConversation({
     agent: AGENT, doc: client.doc, alloc,
     editorHost: $("editor"), railEl: $("rail"),
-    // Task 6: a click on a rail card opens the Study pane. Setting `activeHandle` here (not
-    // inside `paintPane`) keeps the one piece of state main.ts owns in one place.
-    onOpen: (handle) => { activeHandle = handle; paintPane(); },
+    // Task 6: a click on a rail card opens the Study pane. Setting `activeHandle` here is
+    // enough -- `mountConversation`'s own `onOpen` wrapper (boot.ts) calls its `paint()` right
+    // after this returns, and `paint()` calls `onRepaint` (below), which is `paintPane`. No
+    // separate repaint call belongs here; see `onRepaint`'s own comment for why NOT wiring a
+    // second `editor.subscribe` matters (round-1 review, Important).
+    onOpen: (handle) => { activeHandle = handle; },
+    // THE ONE REPAINT SEAM (round-1 review, Important): boot.ts's `editor.subscribe(paint)` is
+    // already this surface's single "the doc changed, redraw" signal for the rail; the pane
+    // rides that SAME signal via `onRepaint` rather than a second, independent
+    // `editor.subscribe(paintPane)` of this module's own. Two subscriptions repainting
+    // overlapping DOM (the pane can show the same reply the rail's excerpt is built from) is
+    // how a surface starts double-firing and how one of them quietly loses -- see boot.ts's
+    // own `onRepaint` doc comment for the full reasoning, including why `paintPane`'s
+    // `!editor` guard is load-bearing here (this callback fires once, synchronously, from
+    // INSIDE `mountConversation`, before this very `editor = ...` assignment completes).
+    onRepaint: paintPane,
   });
-  // The pane repaints on every subsequent doc change too, the same trigger the rail already
-  // uses (boot.ts's own `editor.subscribe(paint)`) -- so a reply arriving through
-  // `applyExternal` (a peer's txn, or this reader's own commit) shows up in an already-open
-  // pane without requiring a close/reopen round trip.
-  editor.subscribe(paintPane);
 
   // Local commits -> fold into the client's own doc/wire ledger, then POST -- coalesced by
   // the commit-scheduler (M1 acceptance amendment; see commit-scheduler.ts's own doc

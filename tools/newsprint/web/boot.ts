@@ -47,6 +47,19 @@ export const mountConversation = (opts: {
   readonly editorHost: HTMLElement;
   readonly railEl: HTMLElement;
   readonly onOpen?: (handle: string) => void;
+  // THE ONE REPAINT SEAM for anything else this surface needs redrawn when the doc changes --
+  // Task 6's Study pane, today; whatever Task 7's composer needs repainted around it,
+  // tomorrow. `paint()` below is already the surface's single "the doc changed, redraw"
+  // signal (mount, every `editor.subscribe` firing, and every rail-card open); `onRepaint` is
+  // called from INSIDE that same `paint()`, once per paint, rather than a caller adding its
+  // own independent `editor.subscribe(...)`. Two independent subscriptions repainting
+  // overlapping DOM is how a surface starts double-firing and how one of them quietly loses --
+  // round-1 review finding, Task 6. Called with no arguments; a caller that needs the doc
+  // reads it off the `Editor` this function returns (main.ts does, via its own module-scope
+  // `editor` variable) -- never off a value closed over from before `mount()` returned, which
+  // is exactly the reference this call itself cannot supply (the FIRST `paint()` below runs
+  // before `mountConversation` has returned to its caller).
+  readonly onRepaint?: () => void;
 }): Editor => {
   const editor = createEditor({
     agent: opts.agent,
@@ -62,13 +75,16 @@ export const mountConversation = (opts: {
   // is tracked here (not exposed on `mountConversation`'s own options) because nothing
   // upstream of this module has a concept of an open pane yet.
   let activeHandle: string | null = null;
-  const paint = (): void => renderMarginalia({
-    doc: editor.doc,
-    railEl: opts.railEl,
-    editorEl: opts.editorHost,
-    activeHandle,
-    onOpen: (handle) => { activeHandle = handle; opts.onOpen?.(handle); paint(); },
-  });
+  const paint = (): void => {
+    renderMarginalia({
+      doc: editor.doc,
+      railEl: opts.railEl,
+      editorEl: opts.editorHost,
+      activeHandle,
+      onOpen: (handle) => { activeHandle = handle; opts.onOpen?.(handle); paint(); },
+    });
+    opts.onRepaint?.();
+  };
   paint();
   editor.subscribe(paint);
 

@@ -86,6 +86,25 @@ test("a retracted reply does not render, its live sibling still does", () => {
   expect(el.querySelectorAll(".turn").length).toBe(1);
 });
 
+// MINOR 2 (round-1 review): `turn()` loops over `reply.blocks`, but nothing exercised a reply
+// with more than one block. `Client.reply` splits markdown into paragraphs on a BLANK line
+// (client-core.ts's `parseMarkdownToParas`), so a two-paragraph reply is two blocks in the
+// record -- proven below BEFORE the DOM assertion, so this is a real fixture and not an
+// accidentally-single-block one.
+test("a reply with two paragraphs renders one .turn-body per block, in order", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const c = new Client("julian", base);
+  const { handle } = c.comment(1, 7, 1_785_000_000_000);
+  c.reply(handle, "first paragraph\n\nsecond paragraph", 1_785_000_000_001);
+  const view = classify(c.doc).open.find((v) => v.thread.handle === handle)!;
+  expect(view.thread.replies[0]!.blocks.length, "fixture first: the record really holds 2 blocks").toBe(2);
+  const el = paneEl();
+  renderPane({ view, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
+  const bodies = [...el.querySelectorAll(".turn-body")];
+  expect(bodies.length).toBe(2);
+  expect(bodies.map((b) => b.textContent)).toEqual(["first paragraph", "second paragraph"]);
+});
+
 // RULE 1 (owner ruling): the pane must NEVER own or rebuild the composer. A render landing
 // mid-compose once ate a half-typed draft on this project's other surface (tools/homepage/
 // web) -- the gate against that regression here is cheap; in Task 7, wiring the real composer
