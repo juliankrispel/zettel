@@ -29,11 +29,21 @@ test("a repaint mid-compose does not touch the draft or the caret", () => {
   expect(ta.selectionStart).toBe(4);
 });
 
+// This gate was vacuous once (round-1 review, Important): jsdom's synthetic `button.click()`
+// does not move focus the way a real browser's click does, so if `ta.focus()` is the last focus
+// call before the click, the textarea is STILL focused afterward no matter what `doSend` does --
+// deleting `textarea.focus()` from composer.ts left this test green. Fixed by putting focus
+// somewhere else (the send button itself) and blurring the textarea BEFORE clicking, so the DOM
+// is in the state a real browser would actually produce at the moment of click -- the final
+// assertion can then only pass if `doSend` itself moves focus back.
 test("after Send the caret is still in the composer and the field is empty", () => {
   const { c, sent, ta } = mounted();
   ta.value = "a reply";
-  ta.focus();
-  (c.el.querySelector(".composer-send") as HTMLElement).click();
+  const send = c.el.querySelector(".composer-send") as HTMLElement;
+  send.focus();
+  ta.blur();
+  expect(document.activeElement, "fixture: the textarea must not already hold focus before Send").not.toBe(ta);
+  send.click();
   expect(sent).toEqual([{ handle: "149.anVsaWFu", text: "a reply" }]);
   expect(ta.value).toBe("");
   expect(document.activeElement, "the next reply costs a word, not a click").toBe(ta);

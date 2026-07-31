@@ -27,6 +27,17 @@ const WEB_DIR = dirname(fileURLToPath(import.meta.url));
 // Strip full-line comments (// ..., and lines that are/start a block comment) before scanning --
 // mirrors help-examples.test.ts's own strip, which is proven against this exact directory
 // already (its "no comment surface" gate reads these same files this way).
+//
+// DELIBERATE LIMITATION (round-1 review, Minor): this strips only WHOLE comment lines, not a
+// trailing `// ...` after real code on the same line (`code(); // .subscribe(` would be
+// double-counted today). Not fixed, on purpose: a same-line strip (`.replace(/\/\/.*$/gm, "")`)
+// would also truncate any string literal containing `//` -- and this exact directory has one,
+// main.ts's `BUTLER` default `"http://127.0.0.1:4321"`, which a naive strip would cut down to
+// `"http:`, silently corrupting the source this gate reads without ever touching disk. No
+// `.subscribe(` call in this codebase currently sits after a trailing same-line comment, so the
+// cheap, safe strip is the right trade today. If one ever does, this gate will OVER-count (fail
+// closed, not open) rather than silently miscount -- the failure mode a maintainer would still
+// have to look at, not one that hides a second subscription.
 const stripComments = (src: string): string => src.replace(/^\s*(\/\/|\*|\/\*).*$/gm, "");
 
 test("exactly one `.subscribe(` call across newsprint's own non-test source", () => {
