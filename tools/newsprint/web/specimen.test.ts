@@ -59,3 +59,35 @@ test("it is reachable from the expanded group, and reads end to end", () => {
   }
   expect(paneEl.textContent).not.toMatch(/detached|dead|lost|broken/);
 });
+
+// Fix round 1 gate 1. The specimen's body slot holds three blocks from THREE transactions by
+// TWO agents (julian.381-428 seq32 julian, claude-cowork.1639-2467 seq33 claude-cowork,
+// julian.429-457 seq34 julian), every one typed REPLY_CONT ("paragraph") because they predate
+// the reply/continuation distinction. A reader keyed on marker TYPE alone (this file's first
+// merged fix) opens on block 1 and never closes, so blocks 2 and 3 fold into block 1's Reply —
+// claude-cowork's paragraph renders under julian's byline. This asserts the three turns stay
+// separate, in seq order, each under its own author, through both readThreads (`classify`) and
+// the rendered pane's bylines — the two places a reader could still get this wrong independently.
+test("gate 1: per-turn authorship is preserved, not folded across a change of author", () => {
+  const c = new Client("cc/m2-reader", JSON.stringify(specimen.base), specimen.txns);
+  const view = classify(c.doc).group.find((x) => x.thread.handle === HANDLE)!;
+
+  expect(view.thread.replies.length, "three transactions, not one folded reply").toBe(3);
+  expect(view.thread.replies.map((r) => r.author)).toEqual(["julian", "claude-cowork", "julian"]);
+  expect(view.thread.replies[0]!.text).toContain("it's hard to understand what this means exactly");
+  expect(view.thread.replies[1]!.text).toContain("Fair");
+  expect(view.thread.replies[1]!.text).toContain("physics poetry");
+  expect(view.thread.replies[2]!.text).toContain("Yes I like that lets do that");
+
+  const paneEl = document.createElement("div");
+  document.body.append(paneEl);
+  renderPane({ view, paneEl, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
+  const bylines = [...paneEl.querySelectorAll<HTMLElement>(".turn-byline")].map((el) => el.textContent);
+  expect(bylines, "one .turn per Reply, bylines in seq order").toEqual(["julian", "claude-cowork", "julian"]);
+  // Each turn's OWN body must carry its OWN author's words — not just "somewhere on the page".
+  const turns = [...paneEl.querySelectorAll<HTMLElement>(".turn")];
+  expect(turns[0]!.textContent).toContain("it's hard to understand");
+  expect(turns[1]!.textContent).toContain("physics poetry");
+  expect(turns[1]!.textContent, "claude-cowork's words must not have landed in julian's turn").not.toContain("Yes I like that lets do that");
+  expect(turns[2]!.textContent).toContain("Yes I like that lets do that");
+});
