@@ -34,7 +34,7 @@ test("refuses a manifest with no publishConfig at all", () => {
 
 test("refuses a manifest pinned at some other registry", () => {
   const verdict = checkPublish(
-    { ...GOOD, publishConfig: { registry: "https://guru-495243515911.d.codeartifact.us-west-2.amazonaws.com/npm/npm/" } },
+    { ...GOOD, publishConfig: { registry: "https://example-corp-000000000000.d.codeartifact.us-east-1.amazonaws.com/npm/npm/" } },
     NPM_USER,
   );
   expect(verdict.ok).toBe(false);

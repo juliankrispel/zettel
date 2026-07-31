@@ -29,8 +29,8 @@ conversation that produced this spec*, with the signature of `aws codeartifact l
 
 ```
 //registry.npmjs.org/:_authToken=<redacted>
-registry=https://guru-495243515911.d.codeartifact.us-west-2.amazonaws.com/npm/npm/
-//guru-495243515911.d.codeartifact.us-west-2.amazonaws.com/npm/npm/:_authToken=<redacted>
+registry=https://example-corp-000000000000.d.codeartifact.us-east-1.amazonaws.com/npm/npm/
+//example-corp-000000000000.d.codeartifact.us-east-1.amazonaws.com/npm/npm/:_authToken=<redacted>
 ```
 
 It sets the **default** registry, not a scoped one. Every npm operation outside a
@@ -46,8 +46,8 @@ Composed, as measured:
 | cwd | resolves to |
 |---|---|
 | `projects/zettel` (primary checkout root) | `registry.npmjs.org` |
-| `projects/zettel/tools/zettel-cli` | **Guru CodeArtifact** |
-| any worktree, any fresh clone, any other machine | **Guru CodeArtifact** |
+| `projects/zettel/tools/zettel-cli` | **private CodeArtifact** |
+| any worktree, any fresh clone, any other machine | **private CodeArtifact** |
 
 `tools/zettel-cli` is the directory holding the only publishable package, and the
 directory a person naturally `cd`s into to publish it. npm states the consequence in
@@ -56,7 +56,7 @@ its own voice — `npm publish --dry-run --ignore-scripts`, run there today:
 ```
 npm notice name: zettel
 npm notice version: 0.1.0
-npm notice Publishing to https://guru-495243515911.d.codeartifact.us-west-2.amazonaws.com/npm/npm/ with tag latest and default access (dry-run)
+npm notice Publishing to https://example-corp-000000000000.d.codeartifact.us-east-1.amazonaws.com/npm/npm/ with tag latest and default access (dry-run)
 ```
 
 **That line is the red baseline for this slice.** The work is done when it reads
