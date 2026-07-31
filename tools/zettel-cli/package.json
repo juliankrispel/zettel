@@ -4,6 +4,10 @@
   "type": "module",
   "description": "A document, and your collaborators, in your codebase. Append-only collaborative editing for humans and agents.",
   "license": "MIT",
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
   "bin": {
     "zettel": "dist/zettel.js"
   },
