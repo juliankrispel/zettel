@@ -1,4 +1,4 @@
-import { type Allocator } from "@zettel/model";
+import { type Allocator, type Doc } from "@zettel/model";
 import { type Editor } from "@zettel/editor";
 import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts";
 import { Client } from "../../collab-proto/src/client-core.ts";
@@ -6,6 +6,8 @@ import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
 import { txnFromJson, txnOf, rangeStart } from "../../collab-proto/src/txn-io.ts";
 import { createCommitScheduler } from "./commit-scheduler.ts";
 import { mountConversation } from "./boot.ts";
+import { classify, type ThreadView } from "./threads.ts";
+import { renderPane } from "./pane.ts";
 
 // The newsprint surface: doc-agnostic, ONE continuous @zettel/editor mount over the WHOLE
 // record -- no data-pos regions, no comments/glosses/marginalia/presence/mention-menu/publish
@@ -43,6 +45,37 @@ const compareOrder = (a: { json: string }, b: { json: string }): number => {
 
 let client: Client | null = null;
 let editor: Editor | null = null;
+
+// The Study pane's own state: which thread (by handle) is open, if any. Lives here (not
+// inside boot.ts's `mountConversation`, which tracks its OWN `activeHandle` for the rail's
+// highlight) because nothing upstream of main.ts has a concept of an open pane -- same
+// reasoning boot.ts's doc comment gives for why it doesn't own this either.
+let activeHandle: string | null = null;
+
+// Find the ThreadView for `handle` fresh off `doc` -- a thread can be open, resolved, or
+// orphaned, so both halves of `classify`'s partition are searched (the pane must open a
+// resolved or orphaned thread exactly as readily as an open one; only the rail's absolute
+// layer treats them differently).
+const viewFor = (doc: Doc, handle: string): ThreadView | null => {
+  const { open, group } = classify(doc);
+  return open.find((v) => v.thread.handle === handle) ?? group.find((v) => v.thread.handle === handle) ?? null;
+};
+
+// Repaint the pane from the current doc + `activeHandle`. Called on open, on close, and on
+// every subsequent doc change (a peer's reply arriving through `applyExternal` must show up
+// in an already-open pane, not wait for the reader to close and reopen it). `onResolve`/
+// `onReopen` are no-ops here: this task renders the lifecycle control and wires it to call
+// whatever callback it is given (owner ruling) -- the write path itself is Task 8's.
+const paintPane = (): void => {
+  if (!editor) return;
+  renderPane({
+    view: activeHandle === null ? null : viewFor(editor.doc, activeHandle),
+    paneEl: $("pane"),
+    onResolve: () => {},
+    onReopen: () => {},
+    onClose: () => { activeHandle = null; paintPane(); },
+  });
+};
 
 // ---- transport (same butler as every agent) --------------------------------
 //
@@ -192,7 +225,15 @@ const load = async (): Promise<void> => {
   editor = mountConversation({
     agent: AGENT, doc: client.doc, alloc,
     editorHost: $("editor"), railEl: $("rail"),
+    // Task 6: a click on a rail card opens the Study pane. Setting `activeHandle` here (not
+    // inside `paintPane`) keeps the one piece of state main.ts owns in one place.
+    onOpen: (handle) => { activeHandle = handle; paintPane(); },
   });
+  // The pane repaints on every subsequent doc change too, the same trigger the rail already
+  // uses (boot.ts's own `editor.subscribe(paint)`) -- so a reply arriving through
+  // `applyExternal` (a peer's txn, or this reader's own commit) shows up in an already-open
+  // pane without requiring a close/reopen round trip.
+  editor.subscribe(paintPane);
 
   // Local commits -> fold into the client's own doc/wire ledger, then POST -- coalesced by
   // the commit-scheduler (M1 acceptance amendment; see commit-scheduler.ts's own doc
