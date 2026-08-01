@@ -101,7 +101,7 @@ export const attachMentionMenu = (
       name.textContent = s.seat;
       const status = field.ownerDocument.createElement("span");
       status.className = "status";
-      status.textContent = s.present ? "here now" : "in record";
+      status.textContent = s.present ? "here now" : "seen before";
       body.append(name, status);
       b.append(mono, body);
       b.title = s.present ? `${s.seat} - here now` : s.seat;

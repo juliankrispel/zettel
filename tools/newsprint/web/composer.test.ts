@@ -114,7 +114,7 @@ test("the @ menu consumes Enter instead of sending the draft", () => {
   expect(c.el.querySelector(".composer-mention.minted")?.textContent).toBe("@codex");
 });
 
-test("the @ menu matches readable seat tails and labels live seats", () => {
+test("the @ menu matches readable seat tails and distinguishes reachable seats from known seats", () => {
   const c = createComposer({
     seats: () => [
       { seat: "cc/fresh-watch", present: true },
@@ -127,14 +127,21 @@ test("the @ menu matches readable seat tails and labels live seats", () => {
   c.setThread("149.anVsaWFu");
   const ta = c.el.querySelector("textarea")!;
 
-  ta.value = "@fresh";
-  ta.setSelectionRange(6, 6);
+  ta.value = "@";
+  ta.setSelectionRange(1, 1);
   ta.dispatchEvent(new Event("input", { bubbles: true }));
 
-  const menu = c.el.querySelector(".mention-menu")!;
+  let menu = c.el.querySelector(".mention-menu")!;
   expect(menu.getAttribute("role")).toBe("listbox");
   expect(menu.textContent).toContain("cc/fresh-watch");
   expect(menu.textContent).toContain("here now");
+  expect(menu.textContent).toContain("seen before");
+
+  ta.value = "@fresh";
+  ta.setSelectionRange(6, 6);
+  ta.dispatchEvent(new Event("input", { bubbles: true }));
+  menu = c.el.querySelector(".mention-menu")!;
+  expect(menu.textContent).toContain("cc/fresh-watch");
 
   ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
 
