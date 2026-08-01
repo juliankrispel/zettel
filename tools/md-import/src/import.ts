@@ -1,5 +1,5 @@
 import { canonicalJson } from "./canonical-json.ts";
-import { parseMarkdown, type Block, type Inline, type ListItem, type Span } from "./markdown.ts";
+import { parse as parseMarkdown, type Block, type Inline, type ListItem, type Span } from "@zettel/markdown";
 
 // Turn a parsed markdown Block[] into an ADR-015 v1 document body, built by hand
 // (no @zettel/model runtime). Every position id is minted `{agent, counter}` from

@@ -9,7 +9,7 @@ import {
   buildComment, buildReplyRich, buildResolve, buildReopen, buildReact, buildRetractThread, buildRetractReply, readThreads, parseMentions,
   type Thread, type InlinePara,
 } from "@zettel/marginalia";
-import { parseInline, parseMarkdown, type Block as MdBlock } from "../../md-import/src/markdown.ts";
+import { parseInline, parse as parseMarkdown, type Block as MdBlock } from "@zettel/markdown";
 
 // M1 § G: `Client.append` restricts markdown to paragraphs + two heading levels (h1/h2) +
 // inline bold/italic/link -- the CLI's `zettel append` verb (Task 15) refuses anything wider.

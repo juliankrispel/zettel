@@ -4,7 +4,6 @@ import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { importMarkdown } from "../src/import.ts";
-import { parseInline, parseMarkdown } from "../src/markdown.ts";
 import { canonicalJson } from "../src/canonical-json.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -108,33 +107,6 @@ test("the real first-principles.md corpus imports to a valid v1 body without thr
   const types = new Set(doc.runs.filter((r: { kind: string }) => r.kind === "marker").map((m: { markerType: string }) => m.markerType));
   assert.ok(types.has("heading"));
   assert.ok(types.has("list-item"));
-});
-
-// ---- inline parser --------------------------------------------------------
-
-test("parseInline: bold, italic, bold-italic, link, and inline code", () => {
-  assert.deepEqual(parseInline("**b**"), { text: "b", spans: [{ type: "bold", from: 0, to: 1 }] });
-  assert.deepEqual(parseInline("*i*"), { text: "i", spans: [{ type: "italic", from: 0, to: 1 }] });
-  assert.deepEqual(parseInline("***x***"), {
-    text: "x",
-    spans: [{ type: "bold", from: 0, to: 1 }, { type: "italic", from: 0, to: 1 }],
-  });
-  assert.deepEqual(parseInline("`c`"), { text: "c", spans: [{ type: "code", from: 0, to: 1 }] });
-  assert.deepEqual(parseInline("[t](u)"), { text: "t", spans: [{ type: "link", from: 0, to: 1, value: "u" }] });
-});
-
-test("parseInline: intra-word underscores are NOT emphasis (identifier safety)", () => {
-  assert.deepEqual(parseInline("a_b_c"), { text: "a_b_c", spans: [] });
-});
-
-test("parseInline: an unterminated delimiter is treated as a literal", () => {
-  assert.deepEqual(parseInline("a * b"), { text: "a * b", spans: [] });
-  assert.deepEqual(parseInline("`unclosed"), { text: "`unclosed", spans: [] });
-});
-
-test("parseMarkdown: a fenced code block is captured verbatim with its language", () => {
-  const [block] = parseMarkdown("```js\nlet a = 1;\nlet b = 2;\n```");
-  assert.deepEqual(block, { kind: "code", lang: "js", text: "let a = 1;\nlet b = 2;" });
 });
 
 // ---- canonical-json rejections (ADR 015 rules 4 & 5) ----------------------
