@@ -1,4 +1,4 @@
-import { spliceAt, text, marker, tx, positionCount, addMark, removeMark, attributesAt, turnInto, indent, type Doc, type Allocator, type Transaction, type PositionId } from "@zettel/model";
+import { spliceAt, text, marker, tx, positionCount, addMark, removeMark, attributesAt, turnInto, indent, type Doc, type Allocator, type Transaction, type PositionId, type Run } from "@zettel/model";
 
 // Range-based intent: every intent now carries the model-offset span
 // [lo, hi) that the DOM reported as affected (via getTargetRanges(), mapped
@@ -25,8 +25,17 @@ import { spliceAt, text, marker, tx, positionCount, addMark, removeMark, attribu
 //    `marker(newId, "paragraph")` split (paragraph, heading, or any other
 //    non-list block; also intentOf's own bare-split output before mount.ts
 //    ever inspects it, and every pre-existing input.test.ts split fixture).
+// The `paste` intent is `replace` plus block structure: its text may contain
+// newlines, and a newline in pasted text means what pressing Enter there means --
+// a new BLOCK, never a literal "\n" inside a text run (the model has no such
+// character; a text run is intra-block by construction). It therefore carries the
+// same `sibling` context `split` does, folded in by the same call site (mount.ts's
+// onInput) for the same reason: intentOf has no `doc` to read the current block
+// from. Set -> each new block is a same-type sibling (pasting two lines into a
+// list item yields two list items); unset -> plain paragraphs.
 export type Intent =
   | { kind: "replace"; lo: number; hi: number; text: string }
+  | { kind: "paste"; lo: number; hi: number; text: string; sibling?: { type: string; parent: PositionId } }
   | { kind: "delete"; lo: number; hi: number }
   | { kind: "split"; lo: number; hi: number; sibling?: { type: string; parent: PositionId }; emptyExit?: { markerId: PositionId } }
   | { kind: "mark"; markType: "bold" | "italic" | "link"; action: "add" | "remove"; lo: number; hi: number; value?: string };
@@ -60,6 +69,41 @@ export const planEdit = (
       if (intent.text.length === 0 && del === 0) return null;
       const content = intent.text.length ? [text(alloc.alloc(intent.text.length)[0]!, intent.text)] : undefined;
       return { txn: tx(meta, spliceAt(doc, lo, del, content, undefined, undefined, lid)), caretAfter: lo + intent.text.length };
+    }
+    case "paste": {
+      // ONE splice for the whole paste, however many blocks it spans: the content
+      // array is just the run sequence those blocks ARE (text, marker, text, ...),
+      // so the entire paste is a single op, a single transaction, and therefore a
+      // single undo unit -- undoing a pasted essay must not take one Cmd+Z per line.
+      //
+      // \r\n and a lone \r are normalized to \n first (Windows and old-Mac
+      // clipboards both reach us verbatim), so line splitting is decided in one
+      // place rather than three.
+      const lines = intent.text.replace(/\r\n?/g, "\n").split("\n");
+      const content: Run[] = [];
+      let inserted = 0; // positions added, = where the caret ends up relative to lo
+      for (const [i, line] of lines.entries()) {
+        if (i > 0) {
+          // The block boundary itself. Same shape as split's new marker, and for
+          // the same reason -- markerType/parent are FIELDS on the run, not marks.
+          content.push(intent.sibling
+            ? marker(alloc.alloc(1)[0]!, intent.sibling.type, {}, intent.sibling.parent)
+            : marker(alloc.alloc(1)[0]!, "paragraph"));
+          inserted += 1;
+        }
+        // A blank line contributes its boundary marker and no text run -- an empty
+        // block, exactly what two consecutive Enters produce.
+        if (line.length > 0) {
+          content.push(text(alloc.alloc(line.length)[0]!, line));
+          inserted += line.length;
+        }
+      }
+      // Reachable only via a caller that built a paste intent from empty text
+      // (intentOf declines to); with nothing to insert and nothing selected there
+      // is no edit to make, and spliceAt with neither content nor deletes would be
+      // an empty op.
+      if (content.length === 0 && del === 0) return null;
+      return { txn: tx(meta, spliceAt(doc, lo, del, content.length ? content : undefined, undefined, undefined, lid)), caretAfter: lo + inserted };
     }
     case "delete": {
       if (del === 0) return null; // nothing selected and no implied range -> no-op
@@ -107,15 +151,39 @@ export const planEdit = (
 
 // Maps a beforeinput event's inputType (+ data + the [lo,hi) model span read
 // from getTargetRanges(), or a collapsed lo===hi span from the caret) to a
-// planEdit Intent. Unhandled inputTypes (formatting, history, drag/drop,
-// etc.) return null -- the call site records that as an escape since we
-// don't preventDefault for it. This IS the supported-inputType set; anything
-// not listed here is a deliberate bail, not an oversight.
+// planEdit Intent. Unhandled inputTypes (drag/drop, line break, the browser's
+// own list/indent commands, anything a future browser invents) return null --
+// and the call site CANCELS those, rather than letting the browser's default
+// run: an edit we cannot model must not reach the DOM, or the DOM stops being a
+// projection of the model. The refusal is reported as a `unsupported-input`
+// Skip. This IS the supported-inputType set; anything not listed here is a
+// deliberate refusal, not an oversight.
+//
+// `data` means "the text payload this event carries", which is NOT always the
+// event's own `.data` field: for a paste the payload rides on `dataTransfer` and
+// `.data` is null (per Input Events Level 2). The call site reads it from
+// whichever field the inputType puts it on and passes it here, so this function
+// stays what it is -- a pure inputType -> Intent table with no event in it.
 export const intentOf = (inputType: string, data: string | null, lo: number, hi: number): Intent | null => {
   switch (inputType) {
     case "insertText":
     case "insertReplacementText":
       return data !== null ? { kind: "replace", lo, hi, text: data } : null;
+    // Paste. `insertFromPasteAsQuotation` is the same edit for our purposes: we
+    // take text/plain either way, and the blockquote wrapper it asks for is a
+    // block type this vocabulary does not yet have -- pasting the text plainly is
+    // the honest degradation, and it is still a CONTROLLED edit rather than a bail
+    // that lets the browser write into the DOM behind the model's back.
+    // An empty clipboard yields null (a genuine no-op, not an empty transaction).
+    case "insertFromPaste":
+    case "insertFromPasteAsQuotation":
+      return data ? { kind: "paste", lo, hi, text: data } : null;
+    // Cut is a delete as far as the model is concerned -- the clipboard write is
+    // the `cut` event's own default action, which completes before this
+    // beforeinput is dispatched, so preventDefault()ing HERE suppresses only the
+    // browser's uncontrolled DOM removal, not the copy. (Proven in real Chromium:
+    // ../e2e/paste.e2e.ts reads the clipboard back after a Cmd+X.)
+    case "deleteByCut":
     case "deleteContentBackward":
     case "deleteContentForward":
     case "deleteWordBackward":
