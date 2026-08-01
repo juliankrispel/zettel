@@ -50,14 +50,29 @@ export const parseInline = (s: string): Inline => {
   while (i < s.length) {
     const c = s[i]!;
 
-    // inline code — literal inner, no nested parsing
+    // inline code — literal inner, no nested parsing. CommonMark: an opening run of N
+    // backticks is closed by the next run of EXACTLY N backticks (not part of a longer
+    // run) — this is what lets a code span's interior contain a shorter backtick run
+    // literally (e.g. `` `x ` y` `` fenced with two). A naive "next single backtick
+    // closes" match (the prior form of this branch) mis-closes on that interior
+    // backtick, producing a spurious zero-width span.
     if (c === "`") {
-      const close = s.indexOf("`", i + 1);
+      let len = 0;
+      while (s[i + len] === "`") len++;
+      let close = -1;
+      let j = i + len;
+      while (j < s.length) {
+        if (s[j] !== "`") { j++; continue; }
+        const runStart = j;
+        let runLength = 0;
+        while (s[j] === "`") { j++; runLength++; }
+        if (runLength === len) { close = runStart; break; }
+      }
       if (close !== -1) {
         const from = text.length;
-        text += s.slice(i + 1, close);
+        text += s.slice(i + len, close);
         spans.push({ type: "code", from, to: text.length });
-        i = close + 1;
+        i = close + len;
         continue;
       }
     }

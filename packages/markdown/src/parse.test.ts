@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { parseInline, parseMarkdown } from "./parse.js";
+import { parseInline, parseMarkdown } from "./parse.ts";
 
 // ---- inline parser --------------------------------------------------------
 
