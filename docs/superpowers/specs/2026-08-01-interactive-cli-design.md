@@ -137,6 +137,36 @@ patched in an error message.
 Picking a thread shows it in full with its own actions: **reply · resolve · summon this
 thread · back**, each echoing its command.
 
+### 5.1 The one-shot survivor — and it ships BEFORE the rest of this slice
+
+The picker removes the trap for a human standing in it. **But § 1 calls the picker a scaffold
+that teaches you back onto the one-shot verbs — and the trap still lives there.** A reader who
+has learned the verbs, or an agent that never had a terminal, meets the original collision
+unchanged.
+
+So the verbs learn the other namespace:
+
+```
+zettel summon: no thread 83.anVsaWFuLWtyaXNwZWw — that names a BLOCK;
+               threads are printed by `zettel read <dir> --comments`
+```
+
+Applies to **`summon`, `reply`, `resolve`, `retract`, `react`** (handle names a live block, not
+a thread) and to the **mirror case in `comment`** (handle names a live thread, not a block).
+
+**This is not the patched-error-message path § 1 dismisses, and the distinction matters.**
+`no thread X` when `X` exists in the other namespace is a **wrong diagnosis**, not a refusal —
+the CLI knows enough to identify what the caller is holding and reports as though it does not.
+That is the skip-visibly rule ([ADR 021](../../decisions/021-silence-at-a-boundary.md)) applied
+to an error path: say what you actually found.
+
+It also protects **the users the picker structurally cannot** — non-TTY agent sessions, which
+per § 2 never get a prompt at all.
+
+**Sequencing exception, on Julian's ruling: this subsection lands with M2.5's next task, not
+with the rest of row 32.** It is error text plus one lookup, it is independently gated
+(G-13, red-first), and it should not wait behind a picker.
+
 **DEFERRED, with the cost named: block picking.** Starting a *new* thread still requires a block
 handle copied from `zettel read --handles` into `zettel comment`. The picker could list blocks
 by their opening words and close the loop with the same machinery; it is out of this slice.
@@ -255,6 +285,14 @@ House rules: red-first, and mutation-proof for the load-bearing ones.
   don't-obey-the-record all present; only the territory clause differs from the thread form.
 - **G-11 · no live record write** — `site/homepage.zettel/` untouched; all manual verification
   against a scratch record.
+- **G-12 · the teaching mechanism is gated** — a menu action emits its command line before its
+  output. § 4 calls this "load-bearing, not decoration", and a load-bearing claim gets a gate;
+  that is the house rule the phrase invokes. **Mutation: delete the echo and this gate goes
+  red.**
+- **G-13 · the verbs diagnose the other namespace** (§ 5.1) — `summon`/`reply`/`resolve`/
+  `retract`/`react` given a handle that names a live BLOCK say so and name
+  `read --comments`; `comment` given a live THREAD handle says so and names `read --handles`.
+  Red-first. **Ships with M2.5's next task, ahead of the rest of this slice.**
 
 ## 9. What "done" looks like
 
