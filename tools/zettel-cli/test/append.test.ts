@@ -38,7 +38,12 @@ test("G-G1: init then append 'hello' produces readable text", () => {
   }
 });
 
-test("G-G4: append with a code fence exits non-zero and writes no txn", () => {
+// G-G4 RE-AIMED by M2.5 Task 6. It pinned M1's boundary — a code fence was refused — and the
+// vocabulary slice moved that boundary on purpose. The GATE it was really protecting is
+// "a refused append leaves the record untouched", which matters more in an append-only
+// record than which construct is refused; so it now fires at the construct M2.5 actually
+// refuses, a table, and keeps every other assertion exactly as it was.
+test("G-G4: append with a TABLE exits non-zero and writes no txn", () => {
   const dir = join(mkdtempSync(join(tmpdir(), "zettel-append-g4-")), "record");
   try {
     execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", dir], {
@@ -49,7 +54,7 @@ test("G-G4: append with a code fence exits non-zero and writes no txn", () => {
     let threw = false;
     let stderrText = "";
     try {
-      execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "append", dir, "```\ncode\n```"], {
+      execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "append", dir, "| a | b |\n|---|---|\n| 1 | 2 |"], {
         env: seat("advisor/cli"),
         stdio: "pipe",
       });
@@ -57,8 +62,8 @@ test("G-G4: append with a code fence exits non-zero and writes no txn", () => {
       threw = true;
       stderrText = (e as { stderr?: Buffer }).stderr?.toString() ?? "";
     }
-    assert.strictEqual(threw, true, "append with code fence should throw");
-    assert.match(stderrText, /unsupported/i, "stderr should match /unsupported/i");
+    assert.strictEqual(threw, true, "append with a table should throw");
+    assert.match(stderrText, /table/i, "the refusal must name what it refused");
     const afterTxns = readdirSync(join(dir, "txns"), { recursive: true }).length;
     assert.strictEqual(afterTxns, beforeTxns, "txn count should not change after rejected append");
   } finally {

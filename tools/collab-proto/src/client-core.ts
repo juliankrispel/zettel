@@ -11,50 +11,132 @@ import {
 } from "@zettel/marginalia";
 import { parseInline, parse as parseMarkdown, type Block as MdBlock } from "@zettel/markdown";
 
-// M1 § G: `Client.append` restricts markdown to paragraphs + two heading levels (h1/h2) +
-// inline bold/italic/link -- the CLI's `zettel append` verb (Task 15) refuses anything wider.
-// Validated BEFORE any op is minted: an unsupported construct (a list, a code fence, an inline
-// code span) must not leave the record half-written -- see `Client.append` below, which calls
-// this first and only then starts allocating ids.
-const APPEND_ALLOWED_MARKS = new Set(["bold", "italic", "link"]);
+// M2.5 § 4: `Client.append` takes the vocabulary -- paragraphs, two heading levels, bullet and
+// ordered lists with ONE level of nesting, fenced code, blockquote, and inline
+// bold/italic/link/code. Widened from M1's paragraphs-and-headings subset.
+// Validated BEFORE any op is minted: an unsupported construct must not leave the record
+// half-written -- see `Client.append` below, which calls this first and only then starts
+// allocating ids. In an append-only record a half-written refusal is not a failed write, it is
+// a permanent one.
+const APPEND_ALLOWED_MARKS = new Set(["bold", "italic", "link", "code"]);
+const APPEND_ALLOWED_BLOCKS = new Set(["paragraph", "heading", "blockquote", "code", "list"]);
 
-const validateForAppend = (blocks: readonly MdBlock[]): void => {
-  for (const b of blocks) {
-    if (b.kind !== "paragraph" && b.kind !== "heading") {
-      throw new Error(`zettel append: unsupported markdown construct '${b.kind}' (M1 subset: paragraphs, headings; bold/italic/link inline)`);
-    }
-    if (b.kind === "heading" && (b.level < 1 || b.level > 2)) {
-      throw new Error(`zettel append: unsupported heading level ${b.level} (M1 subset: h1, h2)`);
-    }
-    for (const s of b.inline.spans) {
-      if (!APPEND_ALLOWED_MARKS.has(s.type)) {
-        throw new Error(`zettel append: unsupported inline mark '${s.type}' (M1 subset: bold, italic, link)`);
-      }
+// A GFM table is refused BEFORE parsing, on the raw text, and that is not squeamishness about
+// where validation lives: the parser has no table construct, so `| a | b |` reaches
+// validateForAppend already flattened into ordinary paragraphs. By then there is nothing left
+// to refuse and the table would land in the record as mangled prose -- permanently, because the
+// record is append-only. The delimiter row is what makes the line above a header rather than
+// prose, so it is the honest thing to detect.
+const TABLE_DELIMITER = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/;
+
+const refuseTables = (markdown: string): void => {
+  if (markdown.split("\n").some((line) => TABLE_DELIMITER.test(line))) {
+    throw new Error(
+      "zettel append: markdown tables are not yet supported (M2.5 leaves them out; " +
+      "@zettel/island-table exists but its markdown grammar is a slice of its own). " +
+      "Nothing was written.",
+    );
+  }
+};
+
+const validateInline = (inline: { spans: readonly { type: string }[] }): void => {
+  for (const s of inline.spans) {
+    if (!APPEND_ALLOWED_MARKS.has(s.type)) {
+      throw new Error(`zettel append: unsupported inline mark '${s.type}' (M2.5 subset: bold, italic, link, code)`);
     }
   }
 };
 
-// Walk validated blocks (paragraph/heading only) and build the append content: one marker per
-// block ("heading" for h1, "heading-2" for h2, "paragraph" otherwise) + its text run, followed
-// by addMark ops for each inline span -- exactly buildReplyRich's shape (comments.ts), but at
-// the document's top level (no island path) and appending at doc END rather than into a thread
-// body slot.
+const validateForAppend = (blocks: readonly MdBlock[], depth = 0): void => {
+  for (const b of blocks) {
+    if (!APPEND_ALLOWED_BLOCKS.has(b.kind)) {
+      // Named refusal. A table is the construct a reader is most likely to try -- 11 of this
+      // project's own 59 spec files use one -- and the one M2.5 deliberately left out. Saying
+      // "table" is the difference between a reader who reformats and a reader who guesses.
+      throw new Error(
+        `zettel append: unsupported markdown construct '${b.kind}' ` +
+        "(M2.5 subset: paragraphs, headings, lists, code, blockquote -- tables are not yet supported)",
+      );
+    }
+    if (b.kind === "heading" && (b.level < 1 || b.level > 2)) {
+      throw new Error(`zettel append: unsupported heading level ${b.level} (M2.5 subset: h1, h2)`);
+    }
+    if (b.kind === "list") {
+      // depth 0 = a top-level list, depth 1 = the ONE level of nesting M2.5 § 4 promises,
+      // depth 2 = deeper than the slice supports. (The plan's snippet refused at >= 1, which
+      // would have refused the nesting the slice exists to add.)
+      if (depth >= 2) throw new Error("zettel append: list nesting deeper than one level is not yet supported");
+      for (const item of b.items) { validateInline(item.inline); validateForAppend(item.children, depth + 1); }
+      continue;
+    }
+    if (b.kind !== "code") validateInline(b.inline); // a fence is literal: it carries no spans
+  }
+};
+
+// Walk validated blocks and build the append content: one marker per block + its text run,
+// followed by addMark ops for each inline span -- buildReplyRich's shape (comments.ts), but at
+// the document's top level and appending at doc END rather than into a thread body slot.
+//
+// The ORDERED-LIST BLOCK TYPE, not a `list` marker with an `ordered` attribute. M2.5 § 5.3
+// chose a block type deliberately: an attribute would force `blockTag()`'s signature and
+// reconcile.ts's retag path to start reading attrs for one boolean. tools/md-import
+// (import.ts:105) still emits the attribute form because it predates that decision -- so this
+// does NOT follow the importer's layout, and the difference is the point rather than a
+// divergence. `list-item` is the child of both containers.
 const buildAppendOps = (doc: Doc, agent: string, alloc: Allocator, blocks: readonly MdBlock[]): Op[] => {
   const base = positionCount(doc);
   const content: Run[] = [];
   const markSpecs: { from: number; to: number; type: string; value: string | undefined }[] = [];
   let off = base;
-  for (const b of blocks) {
-    if (b.kind !== "paragraph" && b.kind !== "heading") continue; // unreachable: validateForAppend already threw
-    const markerType = b.kind === "heading" ? (b.level === 2 ? "heading-2" : "heading") : "paragraph";
-    content.push(marker(alloc.alloc(1)[0]!, markerType));
+
+  // A marker plus (optionally) its text, recording any inline spans against their final
+  // offsets. Returns the marker's id so a container can parent its children to it.
+  const emit = (
+    markerType: string,
+    inline: { text: string; spans: readonly { type: string; from: number; to: number; value?: string }[] },
+    attrs: Record<string, unknown>,
+    parent?: ReturnType<Allocator["alloc"]>[number],
+  ): ReturnType<Allocator["alloc"]>[number] => {
+    const id = alloc.alloc(1)[0]!;
+    content.push(parent === undefined ? marker(id, markerType, attrs) : marker(id, markerType, attrs, parent));
+    const markerOffset = off;
     off += 1;
-    for (const sp of b.inline.spans) markSpecs.push({ from: off + sp.from, to: off + sp.to, type: sp.type, value: sp.value });
-    if (b.inline.text.length > 0) {
-      content.push(text(alloc.alloc(b.inline.text.length)[0]!, b.inline.text));
-      off += b.inline.text.length;
+    for (const sp of inline.spans) markSpecs.push({ from: off + sp.from, to: off + sp.to, type: sp.type, value: sp.value });
+    if (inline.text.length > 0) {
+      content.push(text(alloc.alloc(inline.text.length)[0]!, inline.text));
+      off += inline.text.length;
     }
-  }
+    // A fence's language rides as a MARK over the marker's own position, the same mechanism
+    // `blockType` and `parent` use -- marker ATTRS are fields on the run, but nothing reads
+    // them for `lang` (BlockNode carries no attrs), whereas `attributesAt` is what both the
+    // editor's turnInto path and `fromDoc`'s langOf already consult. One spelling, not two.
+    if (typeof attrs["lang"] === "string") {
+      markSpecs.push({ from: markerOffset, to: markerOffset + 1, type: "lang", value: attrs["lang"] });
+    }
+    return id;
+  };
+
+  const emitBlock = (b: MdBlock, parent?: ReturnType<Allocator["alloc"]>[number]): void => {
+    switch (b.kind) {
+      case "heading": emit(b.level === 2 ? "heading-2" : "heading", b.inline, {}, parent); return;
+      case "paragraph": emit("paragraph", b.inline, {}, parent); return;
+      case "blockquote": emit("blockquote", b.inline, {}, parent); return;
+      case "code":
+        emit("code", { text: b.text, spans: [] }, b.lang === undefined ? {} : { lang: b.lang }, parent);
+        return;
+      case "list": {
+        const listId = emit(b.ordered ? "ordered-list" : "list", { text: "", spans: [] }, {}, parent);
+        for (const item of b.items) {
+          const itemId = emit("list-item", item.inline, {}, listId);
+          for (const child of item.children) emitBlock(child, itemId);
+        }
+        return;
+      }
+    }
+  };
+
+  for (const b of blocks) emitBlock(b);
+
   const splice = spliceAt(doc, base, 0, content);
   // Marks anchor against the POST-splice doc (anchorAt can only resolve offsets that already
   // exist) -- same two-step buildReplyRich uses (build the splice, apply it locally to derive
@@ -259,6 +341,7 @@ export class Client {
   // minted, then appends every block at doc END in ONE transaction -- ids come from the same
   // seat/allocator/commit seam every other verb here uses, never a hand-forged txn.
   append(markdown: string, time?: number): TxnFile {
+    refuseTables(markdown); // before parse: the parser would flatten a table into prose
     const blocks = parseMarkdown(markdown);
     if (blocks.length === 0) throw new Error("zettel append: empty markdown");
     validateForAppend(blocks);

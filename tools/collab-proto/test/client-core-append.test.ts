@@ -36,18 +36,37 @@ test("append('## Sub') adds a heading-2 marker", () => {
   assert.ok(types.includes("heading-2"));
 });
 
-test("append('```\\ncode\\n```') THROWS -- code blocks unsupported in M1", () => {
+// M2.5 Task 6 RE-AIMED these two. They pinned M1's boundary — code fences and lists were
+// refused — and that boundary is exactly what the vocabulary slice moved. Kept rather than
+// deleted, and pointed at the NEW edge: the refusal still exists, still names what it refused,
+// and still leaves the record untouched. What changed is where it sits.
+test("append('```\\ncode\\n```') now ACCEPTS — a fence is in the M2.5 subset", () => {
   const base = seedBase();
   const c = new Client("advisor/cli", base);
-  assert.throws(() => c.append("```\ncode\n```"), /unsupported/i);
-  // record untouched
-  assert.equal(c.files().length, 0);
+  c.append("```\ncode\n```");
+  assert.equal(c.files().length, 1);
+  const types = [...c.doc.store.runs()]
+    .filter((r) => !r.deleted && r.kind === "marker")
+    .map((r) => (r as { markerType: string }).markerType);
+  assert.ok(types.includes("code"));
 });
 
-test("append('- item') THROWS -- lists unsupported in M1", () => {
+test("append('- item') now ACCEPTS — a list is in the M2.5 subset", () => {
   const base = seedBase();
   const c = new Client("advisor/cli", base);
-  assert.throws(() => c.append("- item"), /unsupported/i);
+  c.append("- item");
+  const types = [...c.doc.store.runs()]
+    .filter((r) => !r.deleted && r.kind === "marker")
+    .map((r) => (r as { markerType: string }).markerType);
+  assert.ok(types.includes("list"));
+  assert.ok(types.includes("list-item"));
+});
+
+test("the refusal MOVED rather than vanished: a table is still refused, record untouched", () => {
+  const base = seedBase();
+  const c = new Client("advisor/cli", base);
+  assert.throws(() => c.append("| a | b |\n|---|---|\n| 1 | 2 |"), /table/i);
+  assert.equal(c.files().length, 0);
 });
 
 test("append with **bold** and *italic* and [link](https://x) preserves the marks", () => {
