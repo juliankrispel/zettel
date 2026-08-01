@@ -5,11 +5,54 @@
 // output feeds import.ts, which lays it out as an ADR-015 document.
 
 import type { Span, Inline, Block, ListItem } from "./blocks.ts";
+import { canonicalizeSpans } from "./span-order.ts";
 
 // ---- inline ---------------------------------------------------------------
 
 const isSpace = (c: string | undefined): boolean => c === undefined || c === " " || c === "\t";
 const isAlnum = (c: string | undefined): boolean => c !== undefined && /[A-Za-z0-9]/.test(c);
+
+// Skip an entire backtick-delimited code span (opening run at `k`), returning the index right
+// after its closing run — or, if no closing run exists, right after the opening run alone (so
+// the caller's scan still makes forward progress). Used by nextUnescaped below: a code span's
+// content is opaque to ANY outer delimiter search (G-1 — nothing formats inside code, and
+// symmetrically nothing OUTSIDE can see in either), so a literal `]`/`` ` `` etc. sitting inside
+// one must never be mistaken for an enclosing construct's own delimiter.
+const skipCodeSpan = (s: string, k: number): number => {
+  let len = 0;
+  while (s[k + len] === "`") len++;
+  let j = k + len;
+  while (j < s.length) {
+    if (s[j] === "\\") { j += 2; continue; }
+    if (s[j] !== "`") { j++; continue; }
+    const runStart = j;
+    let runLength = 0;
+    while (s[j] === "`") { j++; runLength++; }
+    if (runLength === len) return j;
+    j = runStart + runLength; // not a match; keep scanning past this (differently-sized) run
+  }
+  return k + len; // unterminated — only the opening run was consumed
+};
+
+// FIX ROUND 1, Important 5 / Critical 2: every "search forward for a delimiter" scan in this
+// file must (a) skip escaped `\X` pairs as a unit — otherwise the byte value of an ESCAPED
+// character (meant to be inert literal text) can still be found and mistaken for a real
+// delimiter (found via a link label of escaped text "\]a": `s.indexOf("]", ...)` found the
+// escaped bracket's own byte before the label's real closing one) — and (b) skip embedded code
+// spans wholesale — otherwise a literal `]` sitting INSIDE a code span nested in a link's label
+// (`` [`]`](u) ``) gets found by the link's own `]` search before the code span's closing fence
+// even runs, breaking the link on a bracket that was never meant to be visible to it.
+// `nextUnescaped` is the shared primitive; findCloser and the link scans below all apply it.
+const nextUnescaped = (s: string, ch: string, from: number): number => {
+  let k = from;
+  while (k < s.length) {
+    if (s[k] === "\\") { k += 2; continue; }
+    if (s[k] === "`") { k = skipCodeSpan(s, k); continue; }
+    if (s[k] === ch) return k;
+    k++;
+  }
+  return -1;
+};
 
 // Find the first closing delimiter run of `ch` repeated `len` times at or after
 // `start`, whose left edge is not preceded by whitespace (right-flanking). For
@@ -17,6 +60,8 @@ const isAlnum = (c: string | undefined): boolean => c !== undefined && /[A-Za-z0
 const findCloser = (s: string, start: number, ch: string, len: number): number => {
   const needle = ch.repeat(len);
   for (let j = start; j + len <= s.length; j++) {
+    if (s[j] === "\\") { j++; continue; } // skip an escape pair as a unit (loop's own j++ covers the 2nd char)
+    if (s[j] === "`") { j = skipCodeSpan(s, j) - 1; continue; } // -1: the loop's own j++ lands exactly past it
     if (s.slice(j, j + len) !== needle) continue;
     if (s[j + len] === ch) continue; // part of a longer run; keep scanning
     if (isSpace(s[j - 1])) continue; // not right-flanking
@@ -50,6 +95,18 @@ export const parseInline = (s: string): Inline => {
   while (i < s.length) {
     const c = s[i]!;
 
+    // FIX ROUND 1, Important 5: a backslash before any character makes that character literal
+    // and consumes the backslash. This is checked FIRST, before code/link/emphasis, so an
+    // escaped special character never reaches those branches at all — it is exactly the inverse
+    // of serialize.ts's escapeBlockStart / inlineText backslash-insertion, and is what makes
+    // "export -> reparse" the identity for text that merely LOOKS like markup (a leading `-`,
+    // a literal `**b**`, ...).
+    if (c === "\\" && i + 1 < s.length) {
+      text += s[i + 1];
+      i += 2;
+      continue;
+    }
+
     // inline code — literal inner, no nested parsing. CommonMark: an opening run of N
     // backticks is closed by the next run of EXACTLY N backticks (not part of a longer
     // run) — this is what lets a code span's interior contain a shorter backtick run
@@ -62,6 +119,7 @@ export const parseInline = (s: string): Inline => {
       let close = -1;
       let j = i + len;
       while (j < s.length) {
+        if (s[j] === "\\") { j += 2; continue; } // an escaped char can't start (or be) a closing run
         if (s[j] !== "`") { j++; continue; }
         const runStart = j;
         let runLength = 0;
@@ -69,8 +127,19 @@ export const parseInline = (s: string): Inline => {
         if (runLength === len) { close = runStart; break; }
       }
       if (close !== -1) {
+        let content = s.slice(i + len, close);
+        // FIX ROUND 1, Important 4: CommonMark's strip rule, the necessary other half of
+        // serialize.ts's codeFence pad. If content both begins AND ends with a space, and isn't
+        // ALL spaces, exactly one space is removed from each end. This exists so a body that
+        // itself starts/ends with a backtick (or with real edge-space) can be fenced without the
+        // fence's own delimiter — or the reader's own whitespace-collapsing — eating content;
+        // codeFence pads with exactly one space whenever it needs this rule to fire, so one
+        // round of pad-then-strip is an exact inverse regardless of which reason triggered it.
+        if (content.startsWith(" ") && content.endsWith(" ") && content.trim() !== "") {
+          content = content.slice(1, -1);
+        }
         const from = text.length;
-        text += s.slice(i + len, close);
+        text += content;
         spans.push({ type: "code", from, to: text.length });
         i = close + len;
         continue;
@@ -79,15 +148,19 @@ export const parseInline = (s: string): Inline => {
 
     // link [label](href) — label parsed recursively
     if (c === "[") {
-      const close = s.indexOf("]", i + 1);
+      const close = nextUnescaped(s, "]", i + 1);
       if (close !== -1 && s[close + 1] === "(") {
-        const paren = s.indexOf(")", close + 2);
+        const paren = nextUnescaped(s, ")", close + 2);
         if (paren !== -1) {
           const inner = parseInline(s.slice(i + 1, close));
           const from = text.length;
           text += inner.text;
-          shift(inner, from);
+          // Push the OUTER span (this link) before merging in the recursively-parsed inner
+          // spans — canonical span order (span-order.ts) is a stable sort that leaves same-
+          // range ties in construction order, so "outer first" here is what makes serialize's
+          // opens-loop (array order) emit "[" before the inner span's own opener.
           spans.push({ type: "link", from, to: text.length, value: s.slice(close + 2, paren) });
+          shift(inner, from);
           i = paren + 1;
           continue;
         }
@@ -104,8 +177,9 @@ export const parseInline = (s: string): Inline => {
           const inner = parseInline(s.slice(i + len, closer));
           const from = text.length;
           text += inner.text;
-          shift(inner, from);
+          // Same "outer before inner" push order as the link branch above.
           for (const sp of emphasisSpans(len, from, text.length)) spans.push(sp);
+          shift(inner, from);
           i = closer + len;
           continue;
         }
@@ -115,13 +189,25 @@ export const parseInline = (s: string): Inline => {
     text += c;
     i++;
   }
-  return { text, spans };
+  // Canonical span order (span-order.ts), applied once per call. The construction above already
+  // pushes outer-before-inner for real nesting, so this is a stable no-op reorder for the
+  // common case — it earns its keep on the SIMULTANEOUS case (`***x***`'s literal
+  // [bold, italic] from emphasisSpans) and as a safety net for any future branch that doesn't
+  // maintain the invariant by construction.
+  return { text, spans: canonicalizeSpans(spans) };
 };
 
 // ---- blocks ---------------------------------------------------------------
 
 const LIST_RE = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
-const HEADING_RE = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
+// FIX ROUND 1, Critical 2 (widened round-trip property): CommonMark's optional ATX closing
+// sequence ("# Title #", "# Title ###") must be preceded by a space/tab — a trailing `#` with
+// NO preceding space is just part of the content. The prior `\s*#*\s*$` made that space
+// optional, so a heading whose content genuinely ENDS in `#` (e.g. a heading whose text is
+// exactly "#") had its trailing hash silently stripped as if it were a closing decoration —
+// found the moment the widened generator's alphabet could produce a `#` at all. `(?:\s+#+)?`
+// requires the mandatory space before any trailing run is treated as decoration.
+const HEADING_RE = /^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/;
 const FENCE_RE = /^```(.*)$/;
 const QUOTE_RE = /^>\s?(.*)$/;
 

@@ -385,6 +385,42 @@ reading exactly like coverage. It was reverted for a self-contained property who
 real ops", asserting a floor on how many). **Prove the fixture before the property applies to
 generators too — and the assertion belongs in the suite, not in the session that wrote it.**
 
+## The generator that certified nothing, twice (2026-08-01, M2.5 Task 2)
+
+Knowing the war story above does not immunize you against it. Julian's framing, verbatim,
+because it is sharper than any paraphrase: *"I quoted it while committing it."*
+
+M2.5's Task 2 plan specified the round-trip generator's exact code: `arbInline`'s `spans` field
+was `fc.constant([])` and its `text` alphabet was `/^[a-z ]{1,20}$/`. The task's own dispatch
+cited this file's "generator that never generates the case" entry by name, as a warning to watch
+for narrowing. The generator that shipped in the first review pass had, itself, never generated
+a single span or a single markdown-special character, across **500 green runs**. Same defect,
+same author's own warning, restated while committing it.
+
+The blind spot was not empty. A review pass attacking the code directly — not the generator —
+found three real defects sitting entirely inside it: a bold/link span sharing a code span's
+boundary silently dropped its own delimiter (`serialize.ts`'s opens/closes loop `continue`d past
+the code-span branch before running); no escaping existed for plain text that merely looked like
+markup (a leading `-`, a literal `**b**`); and two spans sharing a range could come back in
+either array order depending on which parse path matched, with no canonical order defined
+anywhere. None of the three needed an exotic input — the FIRST widened run, spans and specials
+both turned on, found the first of them in under a dozen samples.
+
+**The upgrade, not just the fix: every property generator now carries a coverage
+self-assertion.** Not "every block kind appears" (that bar is too low — it was already
+satisfied, and it caught nothing) but "every interesting SHAPE within each kind appears": at
+least one span of each type, at least one markdown-special character in plain text, at least one
+genuinely nested pair. `round-trip.test.ts`'s `GENERATOR COVERAGE SELF-ASSERTION` test is the
+first instance of this rule — it samples 500 draws and asserts floors on span count, span-type
+coverage, special-character presence, and nesting, so a FUTURE narrowing (deliberate or
+accidental) fails loudly here before it can hide behind a green property run again.
+
+**Lesson: citing the lesson is not the same as applying it.** A generator's shape is a claim
+about what the property has actually checked, and that claim needs its own falsifiable test —
+the same discipline "prove the fixture before the property" already asks of the DATA a property
+consumes, one level up, applied to the GENERATOR itself. Reading the war story is necessary and
+not sufficient; write the assertion.
+
 ## The did-I-miss-one sweep (2026-07-28, ADR 019)
 
 Two of ADR 019's six readers were found by neither a failing test nor review. They were found by a

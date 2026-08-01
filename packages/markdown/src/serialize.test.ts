@@ -64,7 +64,6 @@ test("FINDING: block-level inline text (heading/paragraph/blockquote) has its le
   // anchors, blockquote's trailing .trim()). This is standard for line-oriented markdown —
   // the same fact-class as G-3's renumbering, not a defect — so round-trip.test.ts's arbInline
   // generator is constrained to text that starts and ends on a non-space character.
-  expect(serialize(parse("# Title"))).not.toBe(undefined); // sanity: parse still succeeds
   const leading: import("./blocks.ts").Block[] = [{ kind: "paragraph", inline: { text: " one", spans: [] } }];
   expect(parse(serialize(leading))).toEqual([{ kind: "paragraph", inline: { text: "one", spans: [] } }]);
   const trailing: import("./blocks.ts").Block[] = [{ kind: "heading", level: 1, inline: { text: "one ", spans: [] } }];
@@ -109,4 +108,81 @@ test("FINDING: two adjacent marks of the IDENTICAL type, touching with no text b
   const md = serialize(touching);
   expect(md).toBe("**a****b**\n");
   expect(parse(md)).not.toEqual(touching); // documented loss, not a silent one
+});
+
+// ---- FIX ROUND 1 (review) --------------------------------------------------
+
+// Critical 1: a span that opens or closes at EXACTLY the offset where a code span starts was
+// silently dropped. inlineText's per-offset loop `continue`d into the code-fence branch before
+// ever running the closes/opens loops for that same offset `i` — so a bold/link boundary sharing
+// a code span's `from` never got emitted at all.
+test("FIX ROUND 1, Critical 1: bold wrapping an ENTIRE code span keeps its opening delimiter", () => {
+  const boldWrapsCode: import("./blocks.ts").Block[] = [
+    { kind: "paragraph", inline: { text: "x", spans: [{ type: "bold", from: 0, to: 1 }, { type: "code", from: 0, to: 1 }] } },
+  ];
+  expect(serialize(boldWrapsCode)).toBe("**`x`**\n");
+});
+
+test("FIX ROUND 1, Critical 1: a link wrapping an ENTIRE code span keeps its opening bracket", () => {
+  const linkWrapsCode: import("./blocks.ts").Block[] = [
+    { kind: "paragraph", inline: { text: "a", spans: [{ type: "link", from: 0, to: 1, value: "u" }, { type: "code", from: 0, to: 1 }] } },
+  ];
+  expect(serialize(linkWrapsCode)).toBe("[`a`](u)\n");
+});
+
+// Important 4: codeFence pads a code span's body with a single space whenever the body starts
+// or ends with a backtick (so the fence's own delimiter doesn't collide with the content) — but
+// CommonMark's reader-side counterpart to that pad (strip exactly one leading+trailing space
+// when both edges are space and the content isn't all-space) wasn't implemented in parse.ts, so
+// the pad was never undone on reparse.
+test("FIX ROUND 1, Important 4: a code span whose body itself starts AND ends with a backtick round-trips through the pad", () => {
+  const blocks: import("./blocks.ts").Block[] = [
+    { kind: "paragraph", inline: { text: "`x`", spans: [{ type: "code", from: 0, to: 3 }] } },
+  ];
+  expect(serialize(blocks)).toBe("`` `x` ``\n");
+  expect(parse(serialize(blocks))).toEqual(blocks);
+});
+
+// Important 5 (RULED IN SCOPE BY JULIAN): plain text that looks like markup must not silently
+// become markup on reparse. The dial is CONTEXTUAL, not maximal (Pin 1) — escape only where the
+// character would actually parse as a construct in that position; a lone special character with
+// no partner needs no armour, or these exports (committed to docs/, read by humans) would read
+// as backslash soup.
+test("FIX ROUND 1, Important 5: a paragraph that merely LOOKS like a list/heading/quote/ordered-list at its start round-trips as a paragraph, not that other block", () => {
+  const cases: readonly string[] = ["- one", "* one", "+ one", "# one", "> one", "1. one", "1) one"];
+  for (const text of cases) {
+    const blocks: import("./blocks.ts").Block[] = [{ kind: "paragraph", inline: { text, spans: [] } }];
+    const md = serialize(blocks);
+    expect(parse(md), `escaping "${text}" -> ${JSON.stringify(md)}`).toEqual(blocks);
+  }
+});
+
+test("FIX ROUND 1, Important 5: literal emphasis-shaped text in a paragraph does not become a real span on reparse", () => {
+  const blocks: import("./blocks.ts").Block[] = [
+    { kind: "paragraph", inline: { text: "a **b** c", spans: [] } },
+  ];
+  expect(parse(serialize(blocks))).toEqual(blocks);
+});
+
+test("FIX ROUND 1, Important 5 / Pin 1: a lone asterisk with no partner is NOT escaped — contextual, not maximal", () => {
+  const blocks: import("./blocks.ts").Block[] = [
+    { kind: "paragraph", inline: { text: "great job* keep going", spans: [] } },
+  ];
+  expect(serialize(blocks)).toBe("great job* keep going\n"); // no backslash: this * has no closer
+  expect(parse(serialize(blocks))).toEqual(blocks);
+});
+
+test("FIX ROUND 1, Important 5: an intra-word underscore (identifier) is NOT escaped, matching the parser's own intra-word exemption", () => {
+  const blocks: import("./blocks.ts").Block[] = [
+    { kind: "paragraph", inline: { text: "a_b_c", spans: [] } },
+  ];
+  expect(serialize(blocks)).toBe("a_b_c\n"); // no backslashes needed at all
+  expect(parse(serialize(blocks))).toEqual(blocks);
+});
+
+test("FIX ROUND 1, Important 5: a literal backtick or bracket in prose does not open code/a link on reparse", () => {
+  const blocks: import("./blocks.ts").Block[] = [
+    { kind: "paragraph", inline: { text: "see the ` char and a [bracket] here, and [label](href) later", spans: [] } },
+  ];
+  expect(parse(serialize(blocks))).toEqual(blocks);
 });
