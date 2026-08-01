@@ -17,7 +17,8 @@
     "@zettel/view-dom": "workspace:*",
     "@zettel/editor": "workspace:*",
     "@zettel/island-comment": "workspace:*",
-    "@zettel/marginalia": "workspace:*"
+    "@zettel/marginalia": "workspace:*",
+    "@zettel/markdown": "workspace:*"
   },
   "engines": {
     "node": ">=22.18"

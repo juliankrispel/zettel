@@ -4,7 +4,7 @@ import { registerCommentIsland } from "@zettel/island-comment";
 import { Client } from "../src/client-core.ts";
 import { readThreads, buildReplyRich, type InlinePara } from "@zettel/marginalia";
 import { importMarkdown } from "../../md-import/src/import.ts";
-import { parseInline } from "../../md-import/src/markdown.ts";
+import { parseInline } from "@zettel/markdown";
 
 registerCommentIsland();
 

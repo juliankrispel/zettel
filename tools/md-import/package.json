@@ -13,6 +13,9 @@
     "test:zero-dep": "node --test test/*.test.ts",
     "test:model": "node --import tsx --test test/crossval/*.test.ts"
   },
+  "dependencies": {
+    "@zettel/markdown": "workspace:*"
+  },
   "engines": {
     "node": ">=22.18"
   }
