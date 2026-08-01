@@ -99,13 +99,31 @@ test("open threads are indicators; resolved and orphaned are behind the group li
   const ed = mountConversation({ agent: "julian", doc: c.doc, editorHost, railEl, onOpen: (h) => opened.push(h) });
   try {
     expect(railEl.querySelectorAll(":scope > .rail-card").length, "one open indicator").toBe(1);
+    const openIndicator = railEl.querySelector<HTMLElement>(":scope > .rail-card")!;
+    expect(openIndicator.textContent, "the rail indicator is metadata, not a duplicate quote").not.toContain("rich");
     const details = railEl.querySelector("details.rail-group")!;
     expect(details.querySelector("summary")!.textContent).toBe("1 resolved · 0 orphaned");
     // EVERY entry opens, exactly as any thread does -- the expansion is item 6's floor.
     (details.querySelector(".rail-card") as HTMLElement).click();
     expect(opened).toEqual([second]);
-    (railEl.querySelector(":scope > .rail-card") as HTMLElement).click();
+    openIndicator.click();
     expect(opened).toEqual([second, handle]);
+  } finally {
+    ed.destroy();
+    editorHost.remove();
+    railEl.remove();
+  }
+});
+
+test("clicking the anchored text opens its thread", () => {
+  const { c, handle } = commented();
+  const { editorHost, railEl } = mountedPair();
+  const opened: string[] = [];
+  const ed = mountConversation({ agent: "julian", doc: c.doc, editorHost, railEl, onOpen: (h) => opened.push(h) });
+  try {
+    const anchor = editorHost.querySelector<HTMLElement>(selectorFor(handle))!;
+    anchor.click();
+    expect(opened).toEqual([handle]);
   } finally {
     ed.destroy();
     editorHost.remove();

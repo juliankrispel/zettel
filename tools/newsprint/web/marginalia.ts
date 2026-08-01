@@ -38,14 +38,14 @@ const indicator = (v: ThreadView, onOpen: (handle: string) => void): HTMLElement
   el.type = "button";
   el.className = "rail-card";
   el.dataset["thread"] = v.thread.handle;
-  const excerpt = document.createElement("span");
-  excerpt.className = "rail-excerpt";
-  excerpt.textContent = v.thread.anchorText;
+  const kind = document.createElement("span");
+  kind.className = "rail-kind";
+  kind.textContent = "Thread";
   const meta = document.createElement("span");
   meta.className = "rail-meta";
   const n = v.thread.replies.length;
   meta.textContent = `${v.thread.replies[0]?.author ?? ""} · ${n} ${n === 1 ? "reply" : "replies"}`;
-  el.append(excerpt, meta);
+  el.append(kind, meta);
   el.onclick = () => onOpen(v.thread.handle);
   return el;
 };
@@ -120,7 +120,6 @@ export const renderMarginalia = (opts: {
     for (const v of group) {
       const el = indicator(v, opts.onOpen);
       el.classList.add(v.resolved ? "is-resolved" : "is-orphaned");
-      if (v.orphaned) el.querySelector(".rail-excerpt")!.textContent = "";
       details.append(el);
     }
     cache.set(opts.railEl, { groupSignature: signature, groupEl: details });

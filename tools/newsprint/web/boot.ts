@@ -33,6 +33,7 @@ import { isBodyBlock } from "@zettel/marginalia";
 import type { Allocator, Doc, Skip, SkipCode, SkipSink } from "@zettel/model";
 import { decorationsFor } from "./threads.ts";
 import { renderMarginalia } from "./marginalia.ts";
+import { handleFromClassList, THREAD_CLASS } from "./thread-class.ts";
 
 // THE COLLECTION POINT (ADR 021 §5). Row 27's scenario was a human reading a resolved thread as
 // unresolved; a skip that only reaches a devtools console makes that diagnosable, not answered.
@@ -142,18 +143,42 @@ export const mountConversation = (opts: {
   // is tracked here (not exposed on `mountConversation`'s own options) because nothing
   // upstream of this module has a concept of an open pane yet.
   let activeHandle: string | null = null;
+  const openThread = (handle: string): void => {
+    activeHandle = handle;
+    opts.onOpen?.(handle);
+    paint();
+  };
   const paint = (): void => {
     renderMarginalia({
       doc: editor.doc,
       railEl: opts.railEl,
       editorEl: opts.editorHost,
       activeHandle,
-      onOpen: (handle) => { activeHandle = handle; opts.onOpen?.(handle); paint(); },
+      onOpen: openThread,
     });
     opts.onRepaint?.();
   };
+  const onAnchorClick = (event: MouseEvent): void => {
+    const selected = window.getSelection();
+    if (selected && !selected.isCollapsed) return;
+    const start = event.target instanceof Element
+      ? event.target
+      : event.target instanceof Node ? event.target.parentElement : null;
+    const anchor = start?.closest(`.${THREAD_CLASS}`);
+    if (!anchor || !opts.editorHost.contains(anchor)) return;
+    const handle = handleFromClassList(anchor.classList);
+    if (handle === null) return;
+    openThread(handle);
+  };
+  opts.editorHost.addEventListener("click", onAnchorClick);
   paint();
   editor.subscribe(paint);
+
+  const destroy = editor.destroy.bind(editor);
+  editor.destroy = () => {
+    opts.editorHost.removeEventListener("click", onAnchorClick);
+    destroy();
+  };
 
   return editor;
 };

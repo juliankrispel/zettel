@@ -301,6 +301,33 @@ test("G5-ii: after clicking Send, real keystrokes land in the composer, not the 
   }
 });
 
+test("clicking a text anchor opens its comment thread without duplicating the quote in the rail", async ({ page }) => {
+  const s = await startSession();
+  try {
+    await page.goto(s.url);
+    await expect(page.locator("#masthead")).toHaveText("julian-krispel");
+
+    const sentence = "a paragraph whose anchored text should be the only quote";
+    await typeInto(page, sentence);
+    await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);
+
+    const handle = blockHandleFor(s.rec, s.home, "anchored text should");
+    expect(zettel(["comment", s.rec, handle, "opening note"], s.home).status).toBe(0);
+
+    const card = page.locator(".rail-card").first();
+    await expect(card).toHaveCount(1, { timeout: 10_000 });
+    await expect(card, "the rail indicator is metadata, not a duplicate quote").not.toContainText("anchored text should");
+    const threadHandle = await card.getAttribute("data-thread");
+    expect(threadHandle).toBeTruthy();
+
+    await page.locator(`[class~="zthread-${threadHandle}"]`).first().click();
+    await expect(page.locator("#pane")).toBeVisible();
+    await expect(page.locator(".pane-excerpt")).toContainText(sentence);
+  } finally {
+    s.stop();
+  }
+});
+
 test("mentions UX: a never-written watcher appears in the menu, mints visibly, and wakes", async ({ page }) => {
   const s = await startSession();
   const watcherSeat = "cc/newsprint-fresh-watch";
@@ -692,11 +719,16 @@ test("FINDING 2: a refused write shows a visible banner and leaves the composer'
     // Put the MAIN editor's commit-scheduler into "pending work survives a flush" -- an
     // ordinary keystroke there (an "edit"-origin commit lands in the shared scheduler every
     // writer verb flushes first), followed at once by a real `compositionstart` on the same
-    // host, before its ~500ms idle timer can drain it.
+    // host, before its ~500ms idle timer can drain it. Close the pane first: the Study pane's
+    // scrim correctly blocks pointer clicks into the editor while a thread is open, and this
+    // gate is about the write refusal path, not about clicking through that modal layer.
+    await page.locator(".pane-close").click();
     await page.locator("#editor").click();
     await page.keyboard.press("End");
     await page.keyboard.type("Z", { delay: 5 });
     await page.locator("#editor").evaluate((el) => el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })));
+    await page.locator(".rail-card").first().click();
+    await expect(composerInput).toHaveValue("a draft that must not be lost");
 
     await expect(page.locator("#alarm")).toBeHidden();
     await page.locator(".composer-send").click();

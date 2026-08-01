@@ -175,9 +175,11 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
   cursor: pointer;
 }
 .rail-card:hover { background: rgba(122, 74, 31, 0.12); }
-.rail-excerpt {
+.rail-kind {
   font-size: 0.82rem;
-  font-style: italic;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   color: #1a1712;
 }
 .rail-meta {
