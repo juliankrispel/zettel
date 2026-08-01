@@ -13,7 +13,10 @@
          with extra steps. role=alert so it is announced, not merely painted. -->
     <div id="alarm" role="alert" aria-live="assertive" hidden></div>
     <div class="measure">
-      <header id="masthead"></header>
+      <header id="masthead">
+        <div id="record-tools"></div>
+        <div id="masthead-attribution"></div>
+      </header>
       <!-- The boot notice. Visible in the STATIC page and hidden by main.ts only once the
            editor is mounted over the record and its commits are wired to the butler. A page
            that has not booted must look like one; the alternative is a surface that looks

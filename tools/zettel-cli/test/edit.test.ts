@@ -255,6 +255,7 @@ test("the URL zettel edit opens is the one its own child is serving", { timeout:
     assert.strictEqual(argv.length, 1, `the opener takes exactly one argument, the URL: ${JSON.stringify(argv)}`);
     const url = new URL(argv[0]!);
     assert.notStrictEqual(url.port, "0", `--port 0 opened the literal port 0: ${url.href}`);
+    assert.strictEqual(url.searchParams.get("doc"), dir, `opened URL must carry the record path: ${url.href}`);
 
     // The claim, checked against the world: that URL serves the newsprint page.
     const res = await fetch(url);

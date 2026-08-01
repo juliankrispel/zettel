@@ -144,7 +144,9 @@ export const cmdEdit = async (
   }
 
   const butlerUrl = `http://127.0.0.1:${boundButler}`;
-  const url = `http://127.0.0.1:${boundSurface}/?butler=${butlerUrl}&agent=${encodeURIComponent(seat)}`;
+  const url =
+    `http://127.0.0.1:${boundSurface}/?butler=${encodeURIComponent(butlerUrl)}` +
+    `&agent=${encodeURIComponent(seat)}&doc=${encodeURIComponent(docDir)}`;
   console.log(`zettel edit ${docDir}`);
   console.log(`  seat    : ${seat}`);
   console.log(`  butler  : ${butlerUrl}`);

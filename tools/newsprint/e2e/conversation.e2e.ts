@@ -121,7 +121,9 @@ const startSession = async (): Promise<Session> => {
   return {
     rec, home,
     butlerUrl: `http://127.0.0.1:${bport}`,
-    url: `http://127.0.0.1:${sport}/?butler=${encodeURIComponent(`http://127.0.0.1:${bport}`)}&agent=${encodeURIComponent(seat)}`,
+    url:
+      `http://127.0.0.1:${sport}/?butler=${encodeURIComponent(`http://127.0.0.1:${bport}`)}` +
+      `&agent=${encodeURIComponent(seat)}&doc=${encodeURIComponent(rec)}`,
     butler, surface,
     stop: () => {
       butler.kill("SIGKILL");

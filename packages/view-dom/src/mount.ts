@@ -714,6 +714,33 @@ export const mount = (
       return true; // nothing live follows at all -> doc end -> empty
     };
 
+    // True iff `caret` stands on the EMPTY LAST LINE of its block: the position
+    // immediately before it is a literal "\n", and nothing but the block's own end
+    // follows. That is the one Enter inside a fence that means "let me out" rather
+    // than "give me another line" — the fence equivalent of an empty list-item's
+    // Enter exiting the list (isBlockEmpty, above, answers that one).
+    const onEmptyLastLine = (caret: number): boolean => {
+      if (caret <= 0) return false;
+      const doc = ctx.getDoc();
+      let o = 0;
+      let before: string | undefined;
+      let atCaretIsMarker: boolean | undefined;
+      for (const r of doc.store.runs()) {
+        if (r.deleted) continue;
+        if (r.kind === "text") {
+          if (caret - 1 >= o && caret - 1 < o + r.text.length) before = r.text[caret - 1 - o];
+          if (caret >= o && caret < o + r.text.length) atCaretIsMarker = false;
+          o += r.text.length;
+          continue;
+        }
+        if (caret - 1 === o) before = undefined; // a marker/island, not a newline
+        if (caret === o) atCaretIsMarker = r.kind === "marker";
+        o += 1;
+      }
+      // `atCaretIsMarker === undefined` means the caret is at the doc end.
+      return before === "\n" && (atCaretIsMarker === undefined || atCaretIsMarker);
+    };
+
     // The live selection's collapsed caret offset, or -1 for "no resolvable
     // selection" OR "a real (non-collapsed) range" -- either way, not a single
     // caret offset onSelectionChange below could meaningfully compare against
@@ -2218,7 +2245,12 @@ export const mount = (
         ? e.dataTransfer?.getData("text/plain") ?? null
         : e.data;
 
-      let intent = intentOf(e.inputType, payload, lo, hi);
+      // The caret's EFFECTIVE block type — what Enter means depends on it (a fence
+      // takes a line where a paragraph takes a split). `blockInfo` reads the marker
+      // the caret sits under; with no resolvable block there is nothing fence-like to
+      // be inside, so "paragraph" is the honest answer rather than a guess.
+      const caretBlockType = blockInfo(lo)?.type ?? "paragraph";
+      let intent = intentOf(e.inputType, payload, lo, hi, caretBlockType);
       if (!intent) {
         // REFUSED, not declined. An inputType we cannot model is cancelled here,
         // so the browser's default never runs and the DOM cannot acquire content
@@ -2252,6 +2284,18 @@ export const mount = (
       // untouched. A list-item's parent is always a real marker id, never
       // "root" (see toggleList's identical comment above) -- the `!== "root"`
       // guard is defensive/type-narrowing, not an expected-false branch.
+      // The fence's own context fold, the sibling of the list rule below. intentOf
+      // has already turned Enter-inside-a-fence into a newline (it is in the matrix,
+      // where the whole truth about an inputType belongs); what it cannot see is
+      // WHERE in the fence the caret is. On the empty last line the gesture means
+      // "leave", and a split over exactly that newline IS the exit: planEdit's split
+      // deletes [lo,hi) and puts a paragraph marker in its place, so the empty line
+      // becomes the new block's boundary. No new Intent vocabulary is needed for it.
+      if (intent.kind === "replace" && intent.text === "\n" && lo === hi && onEmptyLastLine(lo)) {
+        const bi = blockInfo(lo);
+        if (bi && bi.type === "code") intent = { kind: "split", lo: lo - 1, hi: lo };
+      }
+
       if (intent.kind === "split") {
         const bi = blockInfo(lo);
         if (bi && bi.type === "list-item" && bi.parent !== "root") {

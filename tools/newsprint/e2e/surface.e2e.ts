@@ -133,7 +133,9 @@ const startSession = async (): Promise<Session> => {
 
   return {
     rec, home,
-    url: `http://127.0.0.1:${sport}/?butler=${encodeURIComponent(`http://127.0.0.1:${bport}`)}&agent=${encodeURIComponent(seat)}`,
+    url:
+      `http://127.0.0.1:${sport}/?butler=${encodeURIComponent(`http://127.0.0.1:${bport}`)}` +
+      `&agent=${encodeURIComponent(seat)}&doc=${encodeURIComponent(rec)}`,
     butler, surface,
     stop: () => {
       butler.kill("SIGKILL");
@@ -280,6 +282,7 @@ test("`zettel edit` itself opens a surface that writes", async () => {
     });
     expect(posted.status).toBe(201);
     expect(new URL(url!).searchParams.get("agent")).toBe("julian-krispel");
+    expect(new URL(url!).searchParams.get("doc")).toBe(rec);
   } finally {
     edit.kill("SIGKILL");
     rmSync(home, { recursive: true, force: true });
@@ -344,6 +347,9 @@ test("with the bundle loaded, the surface becomes editable and says it is ready"
       .toBe(true);
     await expect(page.locator("#booting")).toBeAttached();
     await expect(page.locator("#booting")).toBeHidden();
+    await expect(page.locator("#record-tools")).toContainText(s.rec);
+    await page.locator(".record-commands summary").click();
+    await expect(page.locator(".record-command").nth(1)).toContainText(s.rec);
   } finally {
     s.stop();
   }

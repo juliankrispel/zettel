@@ -169,6 +169,11 @@ export const walkBlocks = (doc: Doc): BlockSpan[] => {
 export const createEditor = (opts?: {
   agent?: string;
   doc?: Doc;
+  // How the link gesture (Cmd/Ctrl+K, bound inside view-dom's mount) asks for a URL.
+  // Forwarded rather than left to mount's `window.prompt` default because a native
+  // dialog is stock browser chrome on a page that has none elsewhere — this is the
+  // seam a surface replaces it through, without either of them reaching into mount.
+  promptFor?: (current: string | undefined) => string | null;
   // Injected session Allocator, threaded to view-dom `mount`'s `alloc` opt -> createTxnLoop's
   // `alloc` (see txn-loop.ts). Omitted -> the loop's own `createAllocator(agent, 1)` (default,
   // unchanged). The ONLY safe way to reuse the seed doc's own authoring agent -- see the WARNING
@@ -270,7 +275,7 @@ export const createEditor = (opts?: {
       const decorations: (doc: Doc) => readonly Decoration[] = consumerDecorations
         ? (d) => [...decorationsProvider(d), ...consumerDecorations(d)]
         : decorationsProvider;
-      handle = mount(el, seed, { agent, decorations, alloc: opts?.alloc, showBlock: opts?.showBlock, onSkip: opts?.onSkip });
+      handle = mount(el, seed, { agent, decorations, alloc: opts?.alloc, showBlock: opts?.showBlock, onSkip: opts?.onSkip, promptFor: opts?.promptFor });
       rootEl = el;
       return editor;
     },

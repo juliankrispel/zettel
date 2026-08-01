@@ -21,10 +21,26 @@ body {
 }
 
 /* the reading measure — half of what makes it newsprint */
-.measure { max-width: 62rem; margin: 0 auto; padding: 0 7vw; }
+.measure {
+  --measure-xpad: 7vw;
+  --zattrib-gap: 1.1rem;
+  --zattrib-lane: clamp(9.5rem, 14vw, 12rem);
+  max-width: 62rem;
+  margin: 0 auto;
+  padding: 0 var(--measure-xpad);
+}
+
+@media (min-width: 760px) {
+  .measure {
+    padding-left: max(var(--measure-xpad), calc(var(--zattrib-lane) + var(--zattrib-gap) + 1rem));
+  }
+}
 
 /* masthead: quiet, small, above the ink */
 header#masthead {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
   padding: 4vh 0 6vh;
   font-size: 0.72rem;
   letter-spacing: 0.24em;
@@ -38,6 +54,91 @@ header#masthead em {
 }
 header#masthead .zattrib-seat {
   white-space: nowrap;
+}
+
+.record-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 0.55rem;
+  min-width: 0;
+}
+.record-label {
+  flex: none;
+}
+.record-path {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.7rem;
+  letter-spacing: 0;
+  text-transform: none;
+  color: #1a1712;
+}
+.record-commands {
+  letter-spacing: 0;
+  text-transform: none;
+}
+.record-commands summary {
+  width: max-content;
+  max-width: 100%;
+  cursor: pointer;
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #7a4a1f;
+}
+.record-command-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-top: 0.55rem;
+}
+.record-command {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  gap: 0.55rem;
+  align-items: start;
+}
+.record-command button {
+  border: 1px solid rgba(122, 74, 31, 0.25);
+  border-radius: 2px;
+  background: rgba(255, 253, 248, 0.52);
+  color: #7a4a1f;
+  font: inherit;
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 0.18rem 0.35rem;
+  cursor: pointer;
+}
+.record-command button:hover {
+  background: rgba(122, 74, 31, 0.08);
+}
+.record-command code {
+  overflow-wrap: anywhere;
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.68rem;
+  line-height: 1.45;
+  letter-spacing: 0;
+  color: #1a1712;
+}
+.record-copy-status {
+  display: block;
+  min-height: 1rem;
+  margin-top: 0.4rem;
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #3f7160;
+}
+
+@media (max-width: 640px) {
+  .record-command {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* headings and paragraphs, generic — no homepage numbering or apparatus */
@@ -163,9 +264,10 @@ header#masthead .zattrib-seat {
 #editor [data-attribution-caption]::before {
   content: attr(data-attribution-caption);
   position: absolute;
-  right: calc(100% + 1.1rem);
+  right: calc(100% + var(--zattrib-gap));
   top: 0.28em;
-  width: 8rem;
+  box-sizing: border-box;
+  width: var(--zattrib-lane);
   opacity: 0;
   pointer-events: none;
   font-size: 0.62rem;
@@ -173,12 +275,23 @@ header#masthead .zattrib-seat {
   letter-spacing: 0.06em;
   text-transform: uppercase;
   text-align: right;
+  overflow-wrap: anywhere;
   color: rgba(141, 134, 122, 0.86);
   transition: opacity 160ms ease 120ms;
 }
 #editor [data-attribution-caption]:hover::before,
 #editor [data-attribution-caption].zattrib-caret::before {
   opacity: 1;
+}
+
+@media (max-width: 759px) {
+  #editor [data-attribution-caption]::before {
+    left: 0;
+    right: auto;
+    top: -1.25em;
+    width: 100%;
+    text-align: left;
+  }
 }
 
 /* ---- the write-failure surface -------------------------------------------

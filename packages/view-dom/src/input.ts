@@ -164,7 +164,13 @@ export const planEdit = (
 // `.data` is null (per Input Events Level 2). The call site reads it from
 // whichever field the inputType puts it on and passes it here, so this function
 // stays what it is -- a pure inputType -> Intent table with no event in it.
-export const intentOf = (inputType: string, data: string | null, lo: number, hi: number): Intent | null => {
+// `blockType` is the caret's EFFECTIVE block type, and it is REQUIRED rather than
+// defaulted: one inputType already means two different edits depending on where the
+// caret is (Enter splits a paragraph, but adds a line to a fence — shape A, M2.5 § 3),
+// and a default would let a call site forget to say where it is and get the paragraph
+// answer in a code block, silently. That is the failure class ADR 021 is about, so the
+// type system asks the question instead.
+export const intentOf = (inputType: string, data: string | null, lo: number, hi: number, blockType: string): Intent | null => {
   switch (inputType) {
     case "insertText":
     case "insertReplacementText":
@@ -193,8 +199,17 @@ export const intentOf = (inputType: string, data: string | null, lo: number, hi:
     case "deleteSoftLineBackward":
     case "deleteSoftLineForward":
       return { kind: "delete", lo, hi };
+    // Enter. In a fence it is a LINE, not a block boundary: the block holds its own
+    // newlines, so splitting here would cut one code block into two. Kept inside the
+    // matrix rather than special-cased at the call site, so this table stays the whole
+    // truth about what an inputType means.
     case "insertParagraph":
-      return { kind: "split", lo, hi };
+      return blockType === "code" ? { kind: "replace", lo, hi, text: "\n" } : { kind: "split", lo, hi };
+    // Shift+Enter. Unsupported everywhere else (it falls through to the refusal below,
+    // as it always has); inside a fence it is the same edit as Enter, and refusing it
+    // there would be a refusal with nothing behind it.
+    case "insertLineBreak":
+      return blockType === "code" ? { kind: "replace", lo, hi, text: "\n" } : null;
     default:
       return null; // unknown/unsupported -> caller bails (counted). Matrix IS the supported set.
   }

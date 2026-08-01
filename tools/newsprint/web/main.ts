@@ -15,6 +15,7 @@ import { createWriter, MintRefusedError, type Writer } from "./writes.ts";
 import { attachSelectionAffordance } from "./selection-comment.ts";
 import { createPaneShell, type PaneShell } from "./pane-shell.ts";
 import { mentionableFrom, type MentionableSeat } from "./mention-menu.ts";
+import { renderRecordTools } from "./record-tools.ts";
 import { createReliablePoster, type ReliablePoster, type WireFile } from "../../collab-proto/web/reliable-post.ts";
 import {
   applyBlockCaptions,
@@ -39,6 +40,7 @@ import {
 const nonBlank = (s: string | null): string | null => (s !== null && s.trim() !== "" ? s : null);
 const params = new URLSearchParams(location.search);
 const BUTLER = params.get("butler") ?? "http://127.0.0.1:4321";
+const DOC_DIR = nonBlank(params.get("doc"));
 const AGENT = nonBlank(params.get("agent"));
 if (AGENT === null) {
   document.body.textContent = "newsprint: missing ?agent= parameter";
@@ -169,7 +171,7 @@ const paintPane = (): void => {
 const paintAttribution = (): void => {
   if (!client || !editor) return;
   const index = buildAttributionIndex(claimsFromFiles(client.files()));
-  renderMastheadAttribution($("masthead"), mastheadAttribution(editor.doc, index));
+  renderMastheadAttribution($("masthead-attribution"), mastheadAttribution(editor.doc, index));
   applyBlockCaptions($("editor"), blockCaptions(editor.doc, index));
   syncCaretCaption($("editor"));
 };
@@ -307,6 +309,7 @@ const seatAllocator = (agent: string, names: readonly string[]): Allocator => {
 const skips = skipCollector();
 
 const load = async (): Promise<void> => {
+  renderRecordTools($("record-tools"), { docDir: DOC_DIR, butler: BUTLER });
   const body = (await (await fetch(`${BUTLER}/doc`)).json()) as { base: unknown; txns: { name: string; content: unknown }[] };
   const files = asFiles(body.txns);
   client = new Client(AGENT, JSON.stringify(body.base), files, skips.sink);
