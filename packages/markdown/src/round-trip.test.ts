@@ -1,7 +1,7 @@
 import { test, expect } from "vitest";
 import fc from "fast-check";
 import { execFileSync } from "node:child_process";
-import { parseMarkdown as parse } from "./parse.ts";
+import { parseMarkdown as parse, BLOCK_START_CONSTRUCTS } from "./parse.ts";
 import { serialize, canonicalizeSpans } from "./serialize.ts";
 import type { Block, Inline, Span } from "./blocks.ts";
 
@@ -164,16 +164,40 @@ const arbInline: fc.Arbitrary<Inline> = fc
   })
   .filter((inline) => inline.text.trim() === inline.text && inline.text.length > 0);
 
+// FIX ROUND 2 (review amendment): a coverage self-assertion "asserts the territory you thought
+// of" (Julian, verbatim) — fix round 1's self-assertion proved spans and special characters were
+// generated, but nothing swept the territory of "plain text that would parse as a BLOCK-level
+// construct at line start" (a paragraph reading "```ts" corrupting into a code block, found by
+// direct review, sat entirely inside that unswept gap). The fix is not a hand-written list of
+// dangers to remember — that list is exactly what drifted from parse.ts's real regexes in
+// escapeBlockStart before this round (see serialize.ts's comment there) — it's DERIVING the
+// generator's territory from `BLOCK_START_CONSTRUCTS`, parse.ts's own line-start dispatch table,
+// so a construct the parser gains is a construct this generator gains too, automatically.
+const arbHazardText: fc.Arbitrary<string> = fc.constantFrom(...BLOCK_START_CONSTRUCTS).chain((c) =>
+  fc.oneof(
+    fc.constant(c.probe),
+    arbLeaf(PROSE_CHARS, 1, 5).map((suffix) => `${c.probe} ${suffix}`),
+  ),
+);
+const arbHazardParagraph: fc.Arbitrary<Block> = arbHazardText.map((text) => ({
+  kind: "paragraph" as const,
+  inline: { text, spans: [] as Span[] },
+}));
+
 const arbBlock: fc.Arbitrary<Block> = fc.oneof(
-  fc.record({ kind: fc.constant("paragraph" as const), inline: arbInline }),
-  fc.record({ kind: fc.constant("heading" as const), level: fc.integer({ min: 1, max: 2 }), inline: arbInline }),
-  fc.record({ kind: fc.constant("blockquote" as const), inline: arbInline }),
-  fc.record({ kind: fc.constant("code" as const), lang: fc.constantFrom(undefined, "ts"), text: arbLeaf(CODE_BLOCK_CHARS, 1, 20) }),
-  fc.record({
-    kind: fc.constant("list" as const),
-    ordered: fc.boolean(),
-    items: fc.array(fc.record({ inline: arbInline, children: fc.constant([]) }), { minLength: 1, maxLength: 3 }),
-  }),
+  { weight: 5, arbitrary: fc.record({ kind: fc.constant("paragraph" as const), inline: arbInline }) },
+  { weight: 2, arbitrary: arbHazardParagraph },
+  { weight: 5, arbitrary: fc.record({ kind: fc.constant("heading" as const), level: fc.integer({ min: 1, max: 2 }), inline: arbInline }) },
+  { weight: 5, arbitrary: fc.record({ kind: fc.constant("blockquote" as const), inline: arbInline }) },
+  { weight: 5, arbitrary: fc.record({ kind: fc.constant("code" as const), lang: fc.constantFrom(undefined, "ts"), text: arbLeaf(CODE_BLOCK_CHARS, 1, 20) }) },
+  {
+    weight: 5,
+    arbitrary: fc.record({
+      kind: fc.constant("list" as const),
+      ordered: fc.boolean(),
+      items: fc.array(fc.record({ inline: arbInline, children: fc.constant([]) }), { minLength: 1, maxLength: 3 }),
+    }),
+  },
 );
 
 test("GENERATOR FIXTURE CHECK: 200 samples cover every block kind in the vocabulary", () => {
@@ -212,10 +236,27 @@ test("GENERATOR COVERAGE SELF-ASSERTION: 500 samples actually build inline spans
   expect(sawNesting, "at least one sample must contain a nested span pair (one span's range containing another's)").toBe(true);
 });
 
+// FIX ROUND 2 (review amendment): "a coverage self-assertion asserts the territory you thought
+// of" (Julian, verbatim) — the sentence this test exists to stop being true a second time. It
+// sweeps BLOCK_START_CONSTRUCTS (parse.ts's own line-start dispatch table) mechanically: for
+// EVERY construct the parser recognizes, at least one generated PARAGRAPH must contain literal
+// text that trips that construct's own `test`. A construct added to parse.ts without a matching
+// BLOCK_START_CONSTRUCTS entry doesn't just leave this generator blind to it (parse.test.ts's
+// own sweep, "every construct terminates a preceding paragraph", already covers that) — it also
+// leaves G-2 blind to it, since G-2 draws from this exact `arbBlock`.
+test("GENERATOR COVERAGE SELF-ASSERTION: every BLOCK_START_CONSTRUCTS entry is generated as literal paragraph-start text, across 500 samples", () => {
+  const samples = fc.sample(arbBlock, 500);
+  const paragraphTexts = samples.filter((b) => b.kind === "paragraph").map((b) => (b as { inline: Inline }).inline.text);
+  for (const c of BLOCK_START_CONSTRUCTS) {
+    const hit = paragraphTexts.some((t) => c.test(t));
+    expect(hit, `${c.name} (probe ${JSON.stringify(c.probe)}) should appear as literal paragraph-start text somewhere in 500 samples`).toBe(true);
+  }
+});
+
 test("G-2: parse(serialize(b)) is b, for every block in the vocabulary", () => {
   fc.assert(fc.property(fc.array(arbBlock, { minLength: 1, maxLength: 6 }), (blocks) => {
     expect(parse(serialize(blocks))).toEqual(blocks);
-  }), { numRuns: 500 });
+  }), { numRuns: 5000 });
 });
 
 // PIN 2: the zero-width code-span hang (Important 3) gets its own named, TIME-BOUNDED gate, not

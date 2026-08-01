@@ -211,6 +211,43 @@ const HEADING_RE = /^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/;
 const FENCE_RE = /^```(.*)$/;
 const QUOTE_RE = /^>\s?(.*)$/;
 
+// FIX ROUND 2 (review amendment): the parser's line-start dispatch table, exported as DATA
+// instead of living only in the shape of the `if`s below. Each `test` calls the SAME regex
+// object the dispatch (and the paragraph-continuation check further down) uses — never a
+// re-implementation — so this list cannot silently drift from what the parser actually
+// recognizes. `probe` is a minimal literal string that trips `test`, for anything (a test, a
+// generator) that needs a concrete example of "text that would be misread as this construct if
+// it opened a bare paragraph line."
+//
+// This is load-bearing, not documentation: `parseMarkdown`'s paragraph-gathering loop stops on
+// `BLOCK_START_CONSTRUCTS`, not on its own hand-written copy of these four regex checks (that
+// hand-written copy is exactly what this replaces — see git history). So a construct added to
+// the top dispatch WITHOUT a matching entry here doesn't just under-count test coverage: a
+// paragraph immediately followed by that construct's line will silently SWALLOW it instead of
+// stopping, which is a real, observable parsing bug any reasonable test for the new construct is
+// likely to trip over (`parse.test.ts`'s "each construct terminates a preceding paragraph" test,
+// below, is exactly that trip-wire, made explicit).
+export interface BlockStartConstruct {
+  readonly name: string;
+  readonly test: (line: string) => boolean;
+  readonly probe: string;
+}
+
+export const BLOCK_START_CONSTRUCTS: readonly BlockStartConstruct[] = [
+  { name: "fence", test: (line) => FENCE_RE.test(line), probe: "```ts" },
+  { name: "heading", test: (line) => HEADING_RE.test(line), probe: "# heading" },
+  { name: "blockquote", test: (line) => QUOTE_RE.test(line), probe: "> quote" },
+  { name: "list-dash", test: (line) => LIST_RE.test(line), probe: "- item" },
+  { name: "list-star", test: (line) => LIST_RE.test(line), probe: "* item" },
+  { name: "list-plus", test: (line) => LIST_RE.test(line), probe: "+ item" },
+  { name: "list-ordered-dot", test: (line) => LIST_RE.test(line), probe: "1. item" },
+  { name: "list-ordered-paren", test: (line) => LIST_RE.test(line), probe: "1) item" },
+];
+
+// Used by the paragraph-gathering loop further down, in place of a hand-written copy of the
+// four checks above.
+const startsNewBlock = (line: string): boolean => BLOCK_START_CONSTRUCTS.some((c) => c.test(line));
+
 interface ListLine {
   readonly indent: number;
   readonly ordered: boolean;
@@ -289,14 +326,7 @@ export const parseMarkdown = (src: string): Block[] => {
 
     // paragraph: gather consecutive plain lines
     const para: string[] = [];
-    while (
-      i < lines.length &&
-      lines[i]!.trim() !== "" &&
-      !FENCE_RE.test(lines[i]!) &&
-      !HEADING_RE.test(lines[i]!) &&
-      !QUOTE_RE.test(lines[i]!) &&
-      !LIST_RE.test(lines[i]!)
-    ) {
+    while (i < lines.length && lines[i]!.trim() !== "" && !startsNewBlock(lines[i]!)) {
       para.push(lines[i]!.trim());
       i++;
     }

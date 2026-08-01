@@ -186,3 +186,35 @@ test("FIX ROUND 1, Important 5: a literal backtick or bracket in prose does not 
   ];
   expect(parse(serialize(blocks))).toEqual(blocks);
 });
+
+// ---- FIX ROUND 2 (review) --------------------------------------------------
+
+// A paragraph whose LITERAL text (no spans at all) merely LOOKS like a fence marker must not
+// become a fenced code BLOCK on reparse — the same corruption class as "- one" becoming a list,
+// which fix round 1 already escapes correctly. escapeBlockStart never checked for a leading
+// "```" at all; this is the gap the round-2 review found with a direct round-trip.
+test("FIX ROUND 2: a paragraph whose literal text starts with a fence marker round-trips as a paragraph, not a code block", () => {
+  const blocks: import("./blocks.ts").Block[] = [{ kind: "paragraph", inline: { text: "```ts", spans: [] } }];
+  const md = serialize(blocks);
+  expect(parse(md), `escaping "\`\`\`ts" -> ${JSON.stringify(md)}`).toEqual(blocks);
+});
+
+test("FIX ROUND 2: a paragraph whose literal text is JUST three backticks (no trailing content) still round-trips", () => {
+  const blocks: import("./blocks.ts").Block[] = [{ kind: "paragraph", inline: { text: "```", spans: [] } }];
+  expect(parse(serialize(blocks))).toEqual(blocks);
+});
+
+// The REAL-code-span counterpart, from fix round 1's Critical 2 item 10: a paragraph beginning
+// with an inline code span whose OWN fence needs 3+ backticks (because its body has 2+
+// consecutive backticks) collides with FENCE_RE the same way — but here escaping is not
+// available (a backslash before the span's own delimiter breaks the span's recognition instead
+// of preserving it, verified by hand in the round-1 report). serialize now REFUSES this case
+// outright instead of silently emitting output that corrupts on reparse (spec § 10: refusal
+// over mangling) — upgraded this round from "documented + excluded from the generator" to an
+// active, tested refusal, per the review's instruction to record a genuine boundary precisely.
+test("FIX ROUND 2: serialize REFUSES a paragraph starting with a code span whose own fence needs 3+ backticks, rather than silently corrupting", () => {
+  const blocks: import("./blocks.ts").Block[] = [
+    { kind: "paragraph", inline: { text: "``aa", spans: [{ type: "code", from: 0, to: 3 }] } },
+  ];
+  expect(() => serialize(blocks)).toThrow(/fence|backtick/i);
+});

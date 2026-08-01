@@ -421,6 +421,29 @@ the same discipline "prove the fixture before the property" already asks of the 
 consumes, one level up, applied to the GENERATOR itself. Reading the war story is necessary and
 not sufficient; write the assertion.
 
+**And then the rule met its own limit, in the same task.** With the self-assertion in place and
+green, an eleven-line hand probe still found a corrupting case it had never generated: a
+paragraph whose literal text is ` ```ts ` exported unescaped and came back a *code block*. The
+assertion proved spans and special characters because those were the territories we had just
+been burned in. Julian's phrasing, kept verbatim because it names the failure exactly:
+
+> **A coverage self-assertion asserts the territory you thought of.**
+
+**The fix is structural, and it is this repo's usual move: derive the territory from the
+grammar, not from memory.** `parse` recognises a finite, enumerable set of line-start
+constructs, so that set is now exported as data — `BLOCK_START_CONSTRUCTS` (`parse.ts`) — and
+the coverage assertion sweeps it mechanically: every construct the parser recognises must be
+generated as literal text at a block start and must survive the round trip. The list is
+load-bearing rather than documentation, because `startsNewBlock` is built FROM it instead of
+re-stating the checks; a construct added to the dispatch without an entry is a real parsing bug
+(a paragraph silently swallowing the following line), not merely thinner coverage.
+
+The payoff is the part worth copying: when tables arrive as a block construct, they join the
+generator's coverage **on the day they join the parser**, by construction rather than by
+somebody remembering. Same one-source-of-truth shape as the seat grammar and `agentColor`.
+An assertion over a hand-written list is a better assertion; an assertion over the grammar's
+own list is a closed loop.
+
 ## The did-I-miss-one sweep (2026-07-28, ADR 019)
 
 Two of ADR 019's six readers were found by neither a failing test nor review. They were found by a

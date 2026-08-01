@@ -1,5 +1,5 @@
 import type { Block, Inline, ListItem, Span } from "./blocks.ts";
-import { parseInline } from "./parse.ts";
+import { parseInline, BLOCK_START_CONSTRUCTS } from "./parse.ts";
 import { canonicalizeSpans, compareSpans } from "./span-order.ts";
 
 // The canonical spellings this project's export path commits to (spec § 6). Chosen once, here,
@@ -20,9 +20,17 @@ const ITALIC = "_";
 // removes exactly one from each side, so one pad-and-strip round trip is an exact inverse pair
 // regardless of which reason triggered it. All-space bodies are exempt from (b), matching the
 // reader's own "not entirely space" exemption — otherwise a pad would never be stripped back.
-const codeFence = (body: string): string => {
+// The shortest backtick-run length that does NOT appear inside `body` — extracted so the
+// block-start refusal below (a paragraph-leading code span whose OWN fence needs 3+ backticks)
+// can ask the same question codeFence asks, without duplicating the computation.
+const codeFenceLength = (body: string): number => {
   let n = 1;
   while (body.includes("`".repeat(n))) n++;
+  return n;
+};
+
+const codeFence = (body: string): string => {
+  const n = codeFenceLength(body);
   const notAllSpace = body.trim() !== "";
   const needsPad = body.startsWith("`") || body.endsWith("`") || (notAllSpace && body.startsWith(" ") && body.endsWith(" "));
   const pad = needsPad ? " " : "";
@@ -159,20 +167,51 @@ const inlineText = (inline: Inline): string => {
   return inlineTextRaw(inline, true);
 };
 
-// Important 5 / block-start escaping (fix round 1): unlike heading/blockquote/list-item content
-// (whose block-level regex captures the REST of the line opaquely, never re-examined for block
-// type), a PARAGRAPH's rendered line is bare — nothing anchors it as a paragraph — so if its own
-// text happens to start with a bullet/heading/quote/ordered-list marker, reparsing would read it
-// as that OTHER block type instead. This is deterministic (no ambiguity about whether escaping
-// is "necessary" the way inline emphasis has) so, unlike inlineText above, no self-check is
-// needed: the regexes below are lifted directly from parse.ts's own block dispatch. A leading
-// fenced-code marker doesn't need a separate rule here — inlineText already escapes every
-// literal backtick unconditionally, which already breaks a leading ``` before this ever runs.
-const escapeBlockStart = (line: string): string => {
+// Important 5 / block-start escaping (fix round 1, corrected fix round 2): unlike
+// heading/blockquote/list-item content (whose block-level regex captures the REST of the line
+// opaquely, never re-examined for block type), a PARAGRAPH's rendered line is bare — nothing
+// anchors it as a paragraph — so if its own text happens to start with a bullet/heading/quote/
+// ordered-list/fence marker, reparsing would read it as that OTHER block type instead.
+//
+// FIX ROUND 2 (review): the danger check is now `BLOCK_START_CONSTRUCTS` itself — parse.ts's OWN
+// line-start dispatch table — rather than a hand-written approximation of parse.ts's regexes.
+// The earlier version of this function had its own `/^[-+*]\s/` / `/^#{1,6}\s/` / etc., each
+// independently hand-derived to match FENCE_RE/HEADING_RE/QUOTE_RE/LIST_RE — and it simply never
+// grew a check for FENCE_RE at all: a paragraph whose literal text is "```ts" round-tripped
+// straight to a fenced code block, unescaped, because nothing here was watching for it. Driving
+// this off the shared table closes that class of gap structurally (a forgotten regex here is now
+// a forgotten TABLE ENTRY, and the entry is the same one the paragraph-continuation check in
+// parse.ts depends on — see parse.ts's own comment on `BLOCK_START_CONSTRUCTS`).
+//
+// The escape MECHANISM still needs per-shape logic, unified single-source-of-truth notwithstanding:
+// - Ordered list: the backslash goes BETWEEN the digits and the punctuation (LIST_RE's own
+//   alternation requires them adjacent; escaping the digits wouldn't break that pairing).
+// - Fence: a plain `\` prefix is safe ONLY if the leading "```" is literal TEXT. If it is instead
+//   a REAL inline code span's own fence (the paragraph begins with a code span whose body needs
+//   3+ backticks), a `\` prefix breaks the code span's OWN delimiter recognition instead of
+//   preserving it (parse.ts's escape branch consumes exactly the backtick the fence needed to
+//   count) — there is no backslash placement that escapes the block-level danger without also
+//   destroying the span, so that case is REFUSED (spec § 10, § 6: recorded as a stated boundary,
+//   not silently mangled). heading/blockquote/list-item are structurally immune to this variant —
+//   their mandatory prefix means a code span can never be the literal first thing on the line.
+// - Everything else (heading/blockquote/dash/star/plus bullets): a plain `\` prefix is always safe.
+const escapeBlockStart = (inline: Inline, line: string): string => {
+  if (!BLOCK_START_CONSTRUCTS.some((c) => c.test(line))) return line;
+
   const ordered = /^(\d+)([.)])\s/.exec(line);
   if (ordered) return `${ordered[1]}\\${line.slice(ordered[1]!.length)}`;
-  if (/^[-+*]\s/.test(line) || /^#{1,6}\s/.test(line) || line.startsWith(">")) return `\\${line}`;
-  return line;
+
+  if (/^```/.test(line)) {
+    const leadingCode = canonicalizeSpans(inline.spans).find((s) => s.type === "code" && s.from === 0);
+    if (leadingCode && codeFenceLength(inline.text.slice(leadingCode.from, leadingCode.to)) >= 3) {
+      throw new Error(
+        "serialize: a paragraph beginning with an inline code span whose own fence needs 3 or more backticks has no markdown spelling — escaping the leading backticks to dodge the block-level fence marker would break the code span's own opening-run recognition instead of preserving it (spec § 6, § 10)",
+      );
+    }
+    return `\\${line}`;
+  }
+
+  return `\\${line}`;
 };
 
 // A HEADING's own content has one internal ambiguity that "the regex captures the rest opaquely"
@@ -205,7 +244,7 @@ const listLines = (items: readonly ListItem[], ordered: boolean, depth: number, 
 const blockText = (b: Block): string => {
   switch (b.kind) {
     case "heading": return `${"#".repeat(b.level)} ${escapeHeadingTrailingHash(inlineText(b.inline))}`;
-    case "paragraph": return escapeBlockStart(inlineText(b.inline));
+    case "paragraph": return escapeBlockStart(b.inline, inlineText(b.inline));
     case "blockquote": return `> ${inlineText(b.inline)}`;
     case "code": return `\`\`\`${b.lang ?? ""}\n${b.text}\n\`\`\``;
     case "list": { const out: string[] = []; listLines(b.items, b.ordered, 0, out); return out.join("\n"); }

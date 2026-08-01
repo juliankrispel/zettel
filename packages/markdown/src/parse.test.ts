@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { parseInline, parseMarkdown } from "./parse.ts";
+import { parseInline, parseMarkdown, BLOCK_START_CONSTRUCTS } from "./parse.ts";
 
 // ---- inline parser --------------------------------------------------------
 
@@ -54,4 +54,44 @@ test("parseInline: canonical span order — bold-wraps-link and link-wraps-bold 
     text: "t",
     spans: [{ type: "link", from: 0, to: 1, value: "u" }, { type: "bold", from: 0, to: 1 }],
   });
+});
+
+// ---- FIX ROUND 2 (review amendment): BLOCK_START_CONSTRUCTS -----------------------------
+//
+// Julian's sentence, verbatim, is the rule this section exists to enforce: "a coverage
+// self-assertion asserts the territory you thought of." Fix round 1's coverage self-assertion
+// proved the generator emits spans and special characters; it never proved the generator emits
+// text that would parse as a BLOCK-level construct at line start, and the review found a real
+// corruption (a paragraph reading "```ts" silently becoming a code block) sitting in exactly
+// that unswept territory. BLOCK_START_CONSTRUCTS (parse.ts) is the fix: the parser's own
+// line-start dispatch table, exported as data, so the generator's sweep is DERIVED FROM THE
+// GRAMMAR rather than hand-copied from it — the two cannot drift apart the way a hand-written
+// list and the real regexes could.
+
+test("BLOCK_START_CONSTRUCTS: every construct's own probe actually trips its test (sanity — the exported data is honest about what it claims)", () => {
+  for (const c of BLOCK_START_CONSTRUCTS) {
+    expect(c.test(c.probe), `${c.name}'s probe ${JSON.stringify(c.probe)} should trip its own test`).toBe(true);
+  }
+});
+
+test("BLOCK_START_CONSTRUCTS: a plain safe line trips none of them (negative control)", () => {
+  for (const c of BLOCK_START_CONSTRUCTS) {
+    expect(c.test("just plain text"), `${c.name} should not fire on ordinary prose`).toBe(false);
+  }
+});
+
+// The load-bearing proof, not just documentation: BLOCK_START_CONSTRUCTS actually DRIVES the
+// paragraph-gathering stop condition in parseMarkdown (fix round 2 replaced that loop's own
+// hand-written copy of the four regex checks with `startsNewBlock`, which walks this array). If
+// a future construct were added to the top dispatch without a matching entry here, a paragraph
+// immediately followed by that construct's line would silently SWALLOW it instead of stopping —
+// this test proves the CURRENT table does terminate a preceding paragraph for every construct it
+// claims to recognize, which is exactly the property that would break first.
+test("BLOCK_START_CONSTRUCTS: every construct terminates a preceding paragraph instead of being swallowed into it", () => {
+  for (const c of BLOCK_START_CONSTRUCTS) {
+    const blocks = parseMarkdown(`plain paragraph text\n${c.probe}`);
+    expect(blocks.length, `${c.name}: "plain paragraph text" + ${JSON.stringify(c.probe)} should be TWO blocks, not one merged paragraph`).toBe(2);
+    expect(blocks[0]!.kind, `${c.name} should not have been swallowed into the paragraph`).toBe("paragraph");
+    expect(blocks[1]!.kind, `${c.name}'s probe should have started its own, different-kind block`).not.toBe("paragraph");
+  }
 });
