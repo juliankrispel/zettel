@@ -112,7 +112,7 @@ const emptyDocFor = (agent: string): Doc => ({ store: sumTree([marker({ agent, c
 // edits, since an edit never changes a live marker's own id), effective
 // blockType, plain text content, and content-start doc offset (the marker's
 // own offset + 1 -- text immediately follows the marker it belongs to).
-interface BlockSpan {
+export interface BlockSpan {
   readonly key: string;
   readonly type: string;
   readonly text: string;
@@ -125,7 +125,7 @@ interface BlockSpan {
 // block's content. Islands/inline-objects occupy one offset each but
 // contribute no text (a decorated block is plain-text-only, same scope as
 // segment.ts's per-block text). Doc-only, no view/model-mutation: pure read.
-const walkBlocks = (doc: Doc): BlockSpan[] => {
+export const walkBlocks = (doc: Doc): BlockSpan[] => {
   const blocks: BlockSpan[] = [];
   let current: { key: string; type: string; text: string; contentStart: number } | null = null;
   let offset = 0;
