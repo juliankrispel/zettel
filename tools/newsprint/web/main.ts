@@ -15,6 +15,7 @@ import { createWriter, MintRefusedError, type Writer } from "./writes.ts";
 import { attachSelectionAffordance } from "./selection-comment.ts";
 import { createPaneShell, type PaneShell } from "./pane-shell.ts";
 import { mentionableFrom, type MentionableSeat } from "./mention-menu.ts";
+import { createReliablePoster, type ReliablePoster, type WireFile } from "../../collab-proto/web/reliable-post.ts";
 
 // The newsprint surface: doc-agnostic, ONE continuous @zettel/editor mount over the WHOLE
 // record -- no data-pos regions, no comments/glosses/marginalia/publish
@@ -59,6 +60,8 @@ let editor: Editor | null = null;
 // until `load()` finishes its setup; every writing callback guards for that (nothing to write
 // through before the surface has finished booting).
 let writer: Writer | null = null;
+let poster: ReliablePoster | null = null;
+let flushLocalEdits: (() => void) | null = null;
 let rosterSeats: readonly string[] = [];
 
 // The Study pane's own state: which thread (by handle) is open, if any. Lives here (not
@@ -171,20 +174,13 @@ const paintPane = (): void => {
 // already there" means the bytes arrived. Treating it as a failure would strand a retry loop
 // on the one response that proves it succeeded.
 
-interface WireFile { readonly name: string; readonly json: string }
-
-const undelivered: WireFile[] = [];
-let draining = false;
-let retryTimer: ReturnType<typeof setTimeout> | null = null;
-
-const setFailing = (reason: string): void => {
+const setFailing = (reason: string, pendingCount: number): void => {
   const el = $("alarm");
-  const n = undelivered.length;
   el.innerHTML = "";
   const label = document.createElement("strong");
   label.textContent = "not saving";
   el.append(label, document.createTextNode(
-    ` — ${reason}. ${n} edit${n === 1 ? "" : "s"} ${n === 1 ? "is" : "are"} not in the record. ` +
+    ` — ${reason}. ${pendingCount} edit${pendingCount === 1 ? "" : "s"} ${pendingCount === 1 ? "is" : "are"} not in the record. ` +
     "Keep this tab open: delivery is retried every few seconds, and everything you typed is " +
     "still here.",
   ));
@@ -221,44 +217,9 @@ const reportRefusal = (): void => {
   el.hidden = false;
 };
 
-const send = async (file: WireFile): Promise<{ ok: true } | { ok: false; reason: string }> => {
-  let res: Response;
-  try {
-    res = await fetch(`${BUTLER}/txn?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file.json });
-  } catch {
-    // A dead butler, a dropped network, a blocked origin -- fetch rejects, and this rejection
-    // is the ONLY notice we get. Unhandled, it was an unhandled promise rejection nobody saw.
-    return { ok: false, reason: `the record server at ${BUTLER} is not answering` };
-  }
-  if (res.ok || res.status === 409) return { ok: true };
-  const detail = await res.text().catch(() => "");
-  return { ok: false, reason: `the record server refused this write (${res.status}${detail ? `: ${detail.slice(0, 200)}` : ""})` };
-};
-
-// Deliver the queue IN ORDER, stopping at the first failure so a later file can never overtake
-// an earlier one on the wire. Re-entrancy-guarded: `post` and the retry timer both call it.
-const drain = async (): Promise<void> => {
-  if (draining) return;
-  draining = true;
-  try {
-    while (undelivered.length > 0) {
-      const result = await send(undelivered[0]!);
-      if (!result.ok) {
-        setFailing(result.reason);
-        if (retryTimer === null) retryTimer = setTimeout(() => { retryTimer = null; void drain(); }, 2000);
-        return;
-      }
-      undelivered.shift();
-    }
-    setHealthy();
-  } finally {
-    draining = false;
-  }
-};
-
 const post = (file: WireFile): void => {
-  undelivered.push(file);
-  void drain();
+  if (!poster) throw new Error("newsprint: writer is not ready");
+  poster.post(file);
 };
 
 const refresh = async (): Promise<void> => {
@@ -390,6 +351,8 @@ const load = async (): Promise<void> => {
     commitLocal: (txn) => client!.commitLocal(txn),
     post,
   });
+  poster = createReliablePoster({ butler: BUTLER, onFailing: setFailing, onHealthy: setHealthy });
+  flushLocalEdits = () => scheduler.flush();
   editor.onCommit((txn, meta) => scheduler.onCommit(txn, meta));
 
   // Task 8: the one write door. Every verb flushes the scheduler first (so the Client's own
@@ -461,15 +424,16 @@ const load = async (): Promise<void> => {
   // Tab/Shift+Tab are absent on purpose: mount()'s own onKeyDown handles indent/outdent,
   // so this surface has had them since M1 and a second handler would double-fire.
   document.addEventListener("keydown", (e) => {
-    if (!editor) return;
+    const current = editor;
+    if (!current) return;
     const b = matchHeadingBinding(e);
     if (b) {
       e.preventDefault();
-      editor.setBlockType(b.type);
+      current.setBlockType(b.type);
       return;
     }
     handleVocabularyKeydown(e, {
-      editor: () => editor,
+      editor: () => current,
       alloc,
       composing: () => composing,
     });
@@ -495,3 +459,10 @@ void load().then(connect).catch((err: unknown) => {
   // "loading the editor…" forever is its own quiet lie.
   $("booting").textContent = "the editor did not start.";
 });
+
+const flushForPageExit = (): void => {
+  flushLocalEdits?.();
+  poster?.flushForUnload();
+};
+addEventListener("pagehide", flushForPageExit);
+addEventListener("beforeunload", flushForPageExit);

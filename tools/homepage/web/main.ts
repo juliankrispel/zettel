@@ -16,6 +16,7 @@ import { mountGlossSlips } from "./gloss-slips.ts";
 import { guard } from "./guard.ts";
 import { renderRoster, type Seat } from "./presence.ts";
 import { mentionableFrom, type MentionableSeat } from "./mention-menu.ts";
+import { createReliablePoster, type WireFile } from "../../collab-proto/web/reliable-post.ts";
 
 // The newsprint surface: the homepage's own projection (render.ts, imported not forked) IS the
 // collaboration view. We render it addressable (data-pos handles per block), transplant it into
@@ -76,9 +77,20 @@ const menuSeats = (): readonly MentionableSeat[] =>
 let bannerTimer: ReturnType<typeof setTimeout> | undefined; // clears the guard banner; cleared per-call
 
 // ---- transport (same butler as every agent) --------------------------------
-const post = async (file: { name: string; json: string }): Promise<void> => {
-  const res = await fetch(`${BUTLER}/txn?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file.json });
-  if (!res.ok && res.status !== 409) console.error("POST /txn", res.status, await res.text());
+const setSavingFailure = (reason: string, pendingCount: number): void => {
+  const b = $("guardBanner");
+  b.textContent =
+    `Not saving — ${reason}. ${pendingCount} edit${pendingCount === 1 ? "" : "s"} ` +
+    `${pendingCount === 1 ? "is" : "are"} not in the record yet. Keep this tab open; delivery is retried.`;
+  b.classList.add("show");
+  clearTimeout(bannerTimer);
+};
+const setSavingHealthy = (): void => {
+  $("guardBanner").classList.remove("show");
+};
+const poster = createReliablePoster({ butler: BUTLER, onFailing: setSavingFailure, onHealthy: setSavingHealthy });
+const post = (file: WireFile): void => {
+  poster.post(file);
 };
 // A throwing record-mutating handler surfaces here and the surface STAYS MOUNTED (guard the
 // white-screen failure class: no `void (async …)()` that lets a rejection vanish and a
@@ -462,6 +474,9 @@ addEventListener("keydown", (e) => {
   void (e.shiftKey ? doRedo() : doUndo());
 });
 addEventListener("resize", () => client && renderRail());
+const flushForPageExit = (): void => { poster.flushForUnload(); };
+addEventListener("pagehide", flushForPageExit);
+addEventListener("beforeunload", flushForPageExit);
 
 const flash = (msg: string): void => { const el = $("runhead").querySelector(".who")! as HTMLElement; const old = el.textContent; el.textContent = msg + " · "; setTimeout(() => (el.textContent = old), 1400); };
 
