@@ -106,10 +106,13 @@ export const renderPane = (opts: RenderPaneOpts): void => {
   body.replaceChildren();
 
   if (view === null) {
-    paneEl.hidden = true;
+    paneEl.classList.remove("is-open");
+    paneEl.setAttribute("aria-hidden", "true");
     return;
   }
   paneEl.hidden = false;
+  paneEl.classList.add("is-open");
+  paneEl.setAttribute("aria-hidden", "false");
 
   body.append(header(view, opts), excerpt(view));
   if (view.orphaned) body.append(orphanNote());

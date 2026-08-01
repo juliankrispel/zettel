@@ -132,4 +132,6 @@ test("renderPane never rebuilds a pre-existing #pane-composer sibling", () => {
   renderPane({ view: null, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
   expect(el.querySelector("#pane-composer")).toBe(composer);
   expect(composer.firstChild).toBe(marker1);
+  expect(el.classList.contains("is-open")).toBe(false);
+  expect(el.hidden).toBe(false);
 });
