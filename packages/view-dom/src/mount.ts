@@ -48,6 +48,14 @@ interface UndoUnit {
 // `CommitOrigin` -- who "caused" a committed transaction -- now lives in txn-loop.ts
 // (re-exported above) alongside the loop it's threaded through.
 
+// The inline marks a toggle gesture turns on and off, at a caret or over a range. `link`
+// is deliberately not one of them: it carries a value, so it has its own entry point.
+export type ToggleMark = "bold" | "italic" | "code";
+// The view-side pending set (see `pendingMarks`): which toggles are armed for the next
+// typed characters. Keyed by ToggleMark so a new toggle cannot be added to one and
+// forgotten in the other.
+type PendingMarks = Partial<Record<ToggleMark, true>>;
+
 export interface MountHandle {
   getDoc(): Doc;
   escapes(): number;
@@ -58,7 +66,7 @@ export interface MountHandle {
   removed(): number;
   undo(): void;
   redo(): void;
-  toggleMark(markType: "bold" | "italic"): void;
+  toggleMark(markType: ToggleMark): void;
   link(url: string | null): void;
   toggleList(): void;
   // Turns the block at the current caret/selection into `type` (e.g.
@@ -119,7 +127,7 @@ export interface MountHandle {
   // allocator only ever mints under its own agent; cross-agent LWW is agent-name-ordered,
   // not counter-ordered, so a different agent's counter never needs advancing here).
   applyExternal(txn: Transaction | readonly Transaction[]): void;
-  activeMarks(): { bold?: boolean; italic?: boolean; link?: string; blockType?: string };
+  activeMarks(): { bold?: boolean; italic?: boolean; code?: boolean; link?: string; blockType?: string };
   // The live DOM Selection as a `[from, to)` MODEL-offset range, or null when there is no
   // resolvable selection (ADR 017's deferred production selection->model-offset seam). Runs
   // the SAME resolveRange mapping onInput/dispatch use -- a real editing-API accessor, NOT
@@ -511,7 +519,7 @@ export const mount = (
     // out AT this exact caret" (report the empty set, not the caret's real
     // marks -- otherwise toggling bold OFF from inside a bold run would
     // misreport {bold:true} right back).
-    let pendingMarks: { bold?: true; italic?: true } | null = null;
+    let pendingMarks: PendingMarks | null = null;
     let pendingCaret = -1;
     // The caret offset a pending toggle EXPECTS the next selectionchange to
     // land at -- either where setPendingToggle armed it, or (once a typed
@@ -1143,12 +1151,13 @@ export const mount = (
     // returns the FULL Attrs record, including e.g. link) down to just the two
     // pending-eligible mark types -- the seed setPendingToggle starts from when
     // there's no pending set active yet (init-from-caret, see the design spec).
-    const marksAtCaret = (o: number): { bold?: true; italic?: true } => {
+    const marksAtCaret = (o: number): PendingMarks => {
       const doc = ctx.getDoc();
       const a = attributesAt(doc, o);
-      const out: { bold?: true; italic?: true } = {};
+      const out: PendingMarks = {};
       if (a["bold"] === true) out.bold = true;
       if (a["italic"] === true) out.italic = true;
+      if (a["code"] === true) out.code = true;
       return out;
     };
 
@@ -1159,12 +1168,12 @@ export const mount = (
     // toolbar click and a keyboard gesture over a collapsed caret behave
     // identically. Deliberately does NOT touch the Doc, History, or
     // undo/redo/notify.
-    const setPendingToggle = (markType: "bold" | "italic", caret: number): void => {
+    const setPendingToggle = (markType: ToggleMark, caret: number): void => {
       const base = pendingMarks ?? marksAtCaret(caret);
-      const next: { bold?: true; italic?: true } = { ...base };
+      const next: PendingMarks = { ...base };
       if (next[markType]) delete next[markType];
       else next[markType] = true;
-      pendingMarks = next.bold || next.italic ? next : null;
+      pendingMarks = next.bold || next.italic || next.code ? next : null;
       pendingCaret = caret;
       // Arm the expected caret at this same offset: a selectionchange that
       // fires here (the DOM Selection hasn't actually moved -- this gesture
@@ -1262,7 +1271,7 @@ export const mount = (
     // methods resolve the CURRENT selection via resolveRange and reuse doMark
     // for the actual commit, so a toolbar click and the equivalent keyboard
     // gesture produce identical transactions.
-    const toggleMark = (markType: "bold" | "italic"): void => {
+    const toggleMark = (markType: ToggleMark): void => {
       const doc = ctx.getDoc();
       const r = resolveRange();
       if (r === null) return;
@@ -1862,9 +1871,9 @@ export const mount = (
       redoStack = []; resetBurst();
     };
 
-    const activeMarks = (): { bold?: boolean; italic?: boolean; link?: string; blockType?: string } => {
+    const activeMarks = (): { bold?: boolean; italic?: boolean; code?: boolean; link?: string; blockType?: string } => {
       const doc = ctx.getDoc();
-      const out: { bold?: boolean; italic?: boolean; link?: string; blockType?: string } = {};
+      const out: { bold?: boolean; italic?: boolean; code?: boolean; link?: string; blockType?: string } = {};
       const r = resolveRange();
       if (r === null) return Object.freeze(out);
       // blockType is orthogonal to bold/italic/link and to the pending-toggle
@@ -2343,6 +2352,7 @@ export const mount = (
         const ops = [];
         if (pendingMarks.bold) ops.push(addMark(postInsert, lo, plan.caretAfter, "bold", alloc.alloc(1)[0]!, true));
         if (pendingMarks.italic) ops.push(addMark(postInsert, lo, plan.caretAfter, "italic", alloc.alloc(1)[0]!, true));
+        if (pendingMarks.code) ops.push(addMark(postInsert, lo, plan.caretAfter, "code", alloc.alloc(1)[0]!, true));
         if (ops.length > 0) {
           const mtx = tx(meta, ...ops); // tx is varargs (meta, ...ops: Op[]) -- spread, each addMark call returns ONE op
           ctx.commit(mtx, "edit");

@@ -18,6 +18,12 @@ export interface Editor {
   type(text: string): void;
   bold(): void;
   italic(): void;
+  // Toggles the inline `code` mark over the selection, or arms it at a collapsed
+  // caret so the next typed characters carry it — the same contract as bold()
+  // and italic(), which is why it is named for the mark rather than for the
+  // gesture (`code`, not `toggleCode`: this is a sibling of bold/italic, not of
+  // toggleList). The newsprint surface binds Cmd/Ctrl+E to it.
+  code(): void;
   link(url: string | null): void;
   toggleList(): void;
   // Turns the block at the current caret/selection into `type` (e.g.
@@ -106,7 +112,7 @@ const emptyDocFor = (agent: string): Doc => ({ store: sumTree([marker({ agent, c
 // edits, since an edit never changes a live marker's own id), effective
 // blockType, plain text content, and content-start doc offset (the marker's
 // own offset + 1 -- text immediately follows the marker it belongs to).
-interface BlockSpan {
+export interface BlockSpan {
   readonly key: string;
   readonly type: string;
   readonly text: string;
@@ -119,7 +125,7 @@ interface BlockSpan {
 // block's content. Islands/inline-objects occupy one offset each but
 // contribute no text (a decorated block is plain-text-only, same scope as
 // segment.ts's per-block text). Doc-only, no view/model-mutation: pure read.
-const walkBlocks = (doc: Doc): BlockSpan[] => {
+export const walkBlocks = (doc: Doc): BlockSpan[] => {
   const blocks: BlockSpan[] = [];
   let current: { key: string; type: string; text: string; contentStart: number } | null = null;
   let offset = 0;
@@ -267,6 +273,7 @@ export const createEditor = (opts?: {
     type(text) { need().insertText(text); },
     bold() { need().toggleMark("bold"); },
     italic() { need().toggleMark("italic"); },
+    code() { need().toggleMark("code"); },
     link(url) { need().link(url); },
     toggleList() { need().toggleList(); },
     setBlockType(type) { need().setBlockType(type); },

@@ -8,15 +8,17 @@ import type { IslandRenderCtx } from "./islands/island-registry.js";
 export interface OffsetMapEntry { markerId: PositionId; inlines: { node: Node; len: number }[] }
 export interface OffsetMap { blocks: Map<HTMLElement, OffsetMapEntry> }
 
-const TAGS: Record<string, string> = { paragraph: "p", heading: "h1", "heading-2": "h2", "list-item": "li", blockquote: "blockquote", list: "ul" };
+const TAGS: Record<string, string> = { paragraph: "p", heading: "h1", "heading-2": "h2", "list-item": "li", blockquote: "blockquote", list: "ul", "ordered-list": "ol", code: "pre" };
 export const blockTag = (blockType: string): string => TAGS[blockType] ?? "p";
 
 // The single source of truth for the `data-z` key format, shared by render.ts (which writes
 // it) and reconcile.ts (which both writes and reads it to match blocks across reconciles).
 export const zid = (id: PositionId): string => `${id.agent}:${id.counter}`;
 
-// Canonical inline-mark nesting: OUTER first. strong wraps em.
-const MARK_TAGS: readonly (readonly [attr: string, tag: string])[] = [["bold", "strong"], ["italic", "em"]];
+// Canonical inline-mark nesting: OUTER first. strong wraps em wraps code. `code` is LAST,
+// and that position is load-bearing: markdown's code span is literal — nothing formats
+// inside it — so the <code> wrapper must be the innermost one (spec § 5.3).
+const MARK_TAGS: readonly (readonly [attr: string, tag: string])[] = [["bold", "strong"], ["italic", "em"], ["code", "code"]];
 
 // Allow only safe href schemes; the projection keeps the raw value, the VIEW sanitizes here.
 // Blocks javascript:/data:/vbscript: (incl. case + control-char/whitespace obfuscation).

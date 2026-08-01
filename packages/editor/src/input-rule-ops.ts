@@ -1,0 +1,93 @@
+// M2.5 Task 8, the op half. `matchInputRule` (input-rules.ts) decides WHAT a typed
+// trigger means; this turns that decision into the model's own ops, as ONE list. The
+// surface hands the list to `dispatch`, which commits it as one compound transaction —
+// so the whole conversion is a single undo unit and one Cmd+Z gives the author back the
+// literal characters they typed (ADR 017's seam contract).
+//
+// Model-level and DOM-free, so every property worth pinning — the trigger really
+// disappears, an ordered item really gets an `ordered-list` container, undo really
+// returns the text — is answerable without a browser.
+import {
+  parsePositionId, spliceAt, turnInto, indent, addMark, marker,
+  type Doc, type Op, type Allocator,
+} from "@zettel/model";
+import { walkBlocks, type BlockSpan } from "./editor.js";
+import type { InputRule } from "./input-rules.js";
+
+// The block a caret at `offset` sits in — the LAST block whose content starts at or
+// before it. Returns null for a doc with no blocks at all (nothing to convert), which
+// the caller must treat as "no rule applies" rather than guessing a target.
+export const blockSpanAt = (doc: Doc, offset: number): BlockSpan | null => {
+  let found: BlockSpan | null = null;
+  for (const b of walkBlocks(doc)) {
+    if (b.contentStart > offset) break;
+    found = b;
+  }
+  return found;
+};
+
+// `list-item` is the child of BOTH list containers — what makes an item ordered is the
+// container above it, not a different item type (see CONTAINMENT in
+// packages/projection/src/corrections.ts). So the rule's `ordered-list-item` name maps
+// here to a container choice, and nowhere else.
+const containerFor = (blockType: "list-item" | "ordered-list-item"): string =>
+  blockType === "ordered-list-item" ? "ordered-list" : "list";
+
+/**
+ * Build the ops that apply `rule` to the block containing `caretOffset`.
+ *
+ * Every op is computed against the SAME `doc` and anchored by position id, never by raw
+ * offset (`spliceAt` resolves both its deletes and its insertion point to ids), so the
+ * list composes in one transaction without the ops having to be applied in a particular
+ * order to stay meaningful.
+ *
+ * Returns null when the caret sits in no block — a refusal, not a guess.
+ */
+export const inputRuleOps = (
+  doc: Doc,
+  alloc: Allocator,
+  rule: InputRule,
+  caretOffset: number,
+): Op[] | null => {
+  const span = blockSpanAt(doc, caretOffset);
+  if (span === null) return null;
+  const markerId = parsePositionId(span.key);
+  const markerOffset = span.contentStart - 1;
+  const ops: Op[] = [];
+
+  // The trigger characters themselves, deleted from the block's start. They are the
+  // only thing consumed: text the author had already typed to the caret's right stays.
+  if (rule.consume > 0) {
+    ops.push(spliceAt(doc, span.contentStart, rule.consume, undefined, undefined, undefined, alloc.alloc(1)[0]!));
+  }
+
+  if (rule.kind === "code") {
+    ops.push(turnInto(doc, markerId, "code", alloc.alloc(1)[0]!));
+    if (rule.lang !== undefined) {
+      // `lang` rides as a mark over the marker's own position, exactly as `blockType`
+      // and `parent` do — segment.ts reads all three through `attributesAt`. NOTE: no
+      // renderer reads it yet (BlockNode carries no attrs), so today this is written
+      // for the SERIALIZER, which reads the Doc rather than the projection. Recorded
+      // rather than dropped: a fence whose language the author typed and the record
+      // silently forgot is the kind of loss that is invisible until export.
+      ops.push(addMark(doc, markerOffset, markerOffset + 1, "lang", alloc.alloc(1)[0]!, rule.lang));
+    }
+    return ops;
+  }
+
+  if (rule.blockType === "blockquote") {
+    ops.push(turnInto(doc, markerId, "blockquote", alloc.alloc(1)[0]!));
+    return ops;
+  }
+
+  // A list item needs a container to live in. This always mints a FRESH one rather
+  // than joining a preceding list the way mount's own toggleList does: joining is a
+  // merge decision that depends on what sits above, and getting it wrong silently
+  // welds two lists together. Adjacent-list merging belongs with the gesture that can
+  // see the neighbourhood — named in the task report as deliberately not done here.
+  const listId = alloc.alloc(1)[0]!;
+  ops.push(spliceAt(doc, markerOffset, 0, [marker(listId, containerFor(rule.blockType))]));
+  ops.push(turnInto(doc, markerId, "list-item", alloc.alloc(1)[0]!));
+  ops.push(indent(doc, markerId, listId, alloc.alloc(1)[0]!));
+  return ops;
+};

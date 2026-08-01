@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import { doc, marker, text, pid, materialize, apply, createAllocator } from "@zettel/model";
+import { doc, marker, text, pid, materialize, apply, applyOp, addMark, createAllocator } from "@zettel/model";
 import { project } from "@zettel/projection";
-import { planEdit, intentOf, isComposition } from "./input.js";
+import { planEdit, intentOf, isComposition, markIntentOf } from "./input.js";
 import { render } from "./render.js";
 import { offsetToDomPoint, domPointToOffset } from "./selection.js";
 
@@ -248,4 +248,24 @@ test("insertParagraph over a non-collapsed range deletes the selection and inser
 test("unknown inputType (formatBold) -> intentOf returns null regardless of range", () => {
   expect(intentOf("formatBold", null, 1, 3)).toBeNull();
   expect(intentOf("formatBold", null, 2, 2)).toBeNull();
+});
+
+// M2.5 Task 3 — `code` joins bold/italic as a toggleable inline mark. The gate that went
+// red for this unit was the TYPECHECK, not vitest: `markIntentOf` is type-agnostic at
+// runtime, so what was missing was the `Intent` union's willingness to name `code` at all.
+// These pin the toggle semantics the input rules (Task 8) will lean on.
+test("markIntentOf plans an ADD for an unmarked range under the code mark", () => {
+  const d = twoBlockDoc();
+  expect(markIntentOf(d, "code", 1, 3)).toEqual({ kind: "mark", markType: "code", action: "add", lo: 1, hi: 3 });
+});
+
+test("markIntentOf plans a REMOVE once the range is fully code-marked", () => {
+  let d = twoBlockDoc();
+  d = applyOp(d, addMark(d, 1, 3, "code", pid("m", 0), true));
+  expect(markIntentOf(d, "code", 1, 3)).toEqual({ kind: "mark", markType: "code", action: "remove", lo: 1, hi: 3 });
+});
+
+test("markIntentOf still bails on a collapsed range for code, as it does for bold", () => {
+  const d = twoBlockDoc();
+  expect(markIntentOf(d, "code", 2, 2)).toBeNull();
 });

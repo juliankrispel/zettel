@@ -233,3 +233,36 @@ test("isBlockBoundary: true for a splice that inserts a marker run, false for a 
   expect(isBlockBoundary(splitTxn)).toBe(true);
   expect(isBlockBoundary(charTxn)).toBe(false);
 });
+
+// ---------------------------------------------------------------------------
+// Gate 5: a non-"edit" commit flushes the burst before it, so the wire sees the
+// same order the document did.
+//
+// The scheduler has always done this -- `onCommit`'s non-"edit" branch flushes
+// first and says why in a comment -- but nothing gated it, which was found while
+// wiring M2.5's input rules: the plan for that task had the SURFACE call
+// `scheduler.flush()` before dispatching, on the belief that the batching would
+// otherwise blur the conversion. The surface does not need to, and now cannot
+// quietly start needing to: a structural `dispatch` (an input-rule conversion, a
+// table op) landing on the wire BEFORE the keystrokes that preceded it would hand
+// a peer a list conversion for text it has not been told about yet.
+// ---------------------------------------------------------------------------
+
+test("Gate 5: a dispatch-origin commit posts AFTER the typing burst it followed", () => {
+  const { scheduler, posted, editorRef } = wireSurface("julian");
+
+  // Three keystrokes buffer; nothing has reached the wire yet.
+  for (let i = 0; i < 3; i++) typeChar(i, "abc"[i]!);
+  expect(posted.length).toBe(0);
+  expect(scheduler.pendingCount()).toBe(3);
+
+  // A real structural dispatch — the shape an M2.5 input-rule conversion takes —
+  // arrives while that burst is still buffered. Ids well clear of the burst's own.
+  const e = editorRef();
+  e.dispatch(spliceAt(e.doc, positionCount(e.doc), 0, [text(pid("julian", 9000), "Z")]));
+
+  // Two posts, in document order: the burst drained first, then the discrete action.
+  expect(posted.length).toBe(2);
+  expect(scheduler.pendingCount()).toBe(0);
+  expect(materialize(e.doc)).toBe(" abcZ");
+});

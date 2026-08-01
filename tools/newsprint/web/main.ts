@@ -2,6 +2,7 @@ import { type Allocator, type Doc } from "@zettel/model";
 import { type Editor } from "@zettel/editor";
 import { seatsInDoc } from "@zettel/marginalia";
 import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts";
+import { handleVocabularyKeydown } from "./input-rules-wiring.ts";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
 import { txnFromJson, txnOf, rangeStart } from "../../collab-proto/src/txn-io.ts";
@@ -430,8 +431,12 @@ const load = async (): Promise<void> => {
   // for the SAME element + SAME event, the DOM fires same-element listeners in registration
   // order: mount's own compositionend handler (which commits the composed run, landing it in
   // the scheduler's pending queue via onCommit) always runs before this one.
-  $("editor").addEventListener("compositionstart", () => scheduler.setComposing(true));
-  $("editor").addEventListener("compositionend", () => scheduler.setComposing(false));
+  // The same two events also gate the input rules: a markdown trigger must not fire under
+  // a half-formed IME character (matchInputRule's third condition), and the rules run in
+  // this file rather than inside mount, so they need their own view of the flag.
+  let composing = false;
+  $("editor").addEventListener("compositionstart", () => { composing = true; scheduler.setComposing(true); });
+  $("editor").addEventListener("compositionend", () => { composing = false; scheduler.setComposing(false); });
 
   // blur does not bubble -- capture on `document` catches it on its way down to whatever
   // element actually lost focus, same pattern the amendment calls for.
@@ -447,12 +452,27 @@ const load = async (): Promise<void> => {
   // event-loop turn, not two, which is the property that makes the attribute an honest promise.
   $("booting").hidden = true;
 
-  // Heading keybindings (Task 20's matchHeadingBinding): Cmd/Ctrl+Alt+0/1/2.
+  // Heading keybindings (Task 20's matchHeadingBinding): Cmd/Ctrl+Alt+0/1/2, and the
+  // M2.5 vocabulary gestures: "- "/"* "/"+ ", "1. ", "> ", a ``` fence on Enter, and
+  // Cmd/Ctrl+E for inline code. Headings are matched FIRST because they are an explicit
+  // chord and cannot collide with a text trigger; the vocabulary handler then gets its
+  // turn and declines anything it does not recognise, so ordinary typing is untouched.
+  //
+  // Tab/Shift+Tab are absent on purpose: mount()'s own onKeyDown handles indent/outdent,
+  // so this surface has had them since M1 and a second handler would double-fire.
   document.addEventListener("keydown", (e) => {
+    if (!editor) return;
     const b = matchHeadingBinding(e);
-    if (!b || !editor) return;
-    e.preventDefault();
-    editor.setBlockType(b.type);
+    if (b) {
+      e.preventDefault();
+      editor.setBlockType(b.type);
+      return;
+    }
+    handleVocabularyKeydown(e, {
+      editor: () => editor,
+      alloc,
+      composing: () => composing,
+    });
   });
 };
 
