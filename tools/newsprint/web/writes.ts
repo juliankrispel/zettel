@@ -44,6 +44,7 @@ export interface WriteDeps {
   readonly client: Client;
   readonly editor: Editor;
   readonly scheduler: CommitScheduler;
+  readonly mentionableSeats?: () => readonly string[];
   post(file: { name: string; json: string }): void;
 }
 
@@ -88,7 +89,7 @@ export const createWriter = (deps: WriteDeps): Writer => {
     },
     reply(handle, text) {
       ensureFlushed();
-      const file = client.reply(handle, text);
+      const file = client.reply(handle, text, undefined, deps.mentionableSeats?.() ?? []);
       postAndApply(file);
     },
     resolve(handle) {

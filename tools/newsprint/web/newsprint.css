@@ -342,12 +342,19 @@ body.is-resizing-pane {
   line-height: 1.6;
 }
 .turn-body + .turn-body { margin-top: 0.4rem; }
+.turn-body .mention {
+  font-weight: 600;
+}
+.turn-body .mention[data-self="true"] {
+  box-shadow: inset 0 -1px 0 currentColor;
+}
 
 /* The composer (Task 7): a static sibling of `#pane-body`, appended once by main.ts and never
    rebuilt (composer.ts). Laid out below the replies, pinned to the bottom of the reading
    measure by `#pane`'s own flex-independence -- `#pane` scrolls as a whole, so this is a normal
    flow child, not `position: sticky`, which would need a second scroll container to matter. */
 #pane-composer {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
@@ -365,6 +372,73 @@ body.is-resizing-pane {
   border-radius: 2px;
   padding: 0.5rem;
   resize: vertical;
+}
+.composer-mentions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  min-height: 1rem;
+}
+.composer-mentions[hidden] {
+  display: none;
+}
+.composer-mention {
+  font-size: 0.72rem;
+  line-height: 1;
+}
+.composer-mention.minted {
+  font-weight: 600;
+}
+.composer-mention.plain {
+  color: #8d867a;
+  font-style: italic;
+}
+.mention-menu {
+  position: absolute;
+  left: 0;
+  bottom: 4.3rem;
+  z-index: 5;
+  min-width: 11rem;
+  max-height: 40vh;
+  overflow-y: auto;
+  background: #fffdf8;
+  border: 1px solid rgba(26, 23, 18, 0.18);
+  box-shadow: 0 2px 8px rgba(26, 23, 18, 0.12);
+}
+.mention-menu button {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+  text-align: left;
+  padding: 0.18rem 0.5rem;
+  background: none;
+  border: 0;
+  font: inherit;
+  font-size: 0.72rem;
+  color: #1a1712;
+  cursor: pointer;
+}
+.mention-menu button.active {
+  background: rgba(26, 23, 18, 0.07);
+}
+.mention-menu .monogram {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 1px solid rgba(141, 134, 122, 0.35);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 8px;
+  letter-spacing: 0.04em;
+  color: transparent;
+}
+.mention-menu button.present .monogram {
+  border-color: currentColor;
+}
+.mention-menu button:not(.present) {
+  color: #8d867a;
 }
 .composer-send {
   align-self: flex-end;

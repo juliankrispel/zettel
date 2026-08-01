@@ -92,6 +92,36 @@ test("mentions ALREADY in the record when the watcher starts wake nothing", asyn
   assert.deepEqual(lines.filter((l) => l.includes("no holder")), []);
 });
 
+test("with --butler, watch holds ephemeral presence for its own seat until stopped", () => {
+  const calls: { butler: string | null; self: string }[] = [];
+  let stopped = 0;
+  w = runWatch(dir, SELF, {
+    butler: "http://127.0.0.1:4321",
+    presenceOf: (butler, self) => {
+      calls.push({ butler, self });
+      return { stop: () => { stopped++; } };
+    },
+    log: () => {},
+  });
+
+  assert.deepEqual(calls, [{ butler: "http://127.0.0.1:4321", self: SELF }]);
+  w.stop();
+  w = null;
+  assert.equal(stopped, 1);
+});
+
+test("without --butler, watch does not announce presence anywhere", () => {
+  const calls: { butler: string | null; self: string }[] = [];
+  w = runWatch(dir, SELF, {
+    presenceOf: (butler, self) => {
+      calls.push({ butler, self });
+      return { stop: () => {} };
+    },
+    log: () => {},
+  });
+  assert.deepEqual(calls, [{ butler: null, self: SELF }]);
+});
+
 test("a txn this seat wrote itself never wakes it, even mentioning itself", async () => {
   const lines: string[] = [];
   w = runWatch(dir, SELF, {

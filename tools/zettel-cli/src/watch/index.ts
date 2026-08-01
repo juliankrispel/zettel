@@ -25,11 +25,34 @@ export interface WatchOpts {
   readonly log?: (line: string) => void;
   /** Injected so no test ever needs a butler. */
   readonly rosterOf?: (butler: string | null) => Promise<RosterRead>;
+  /** Injected so tests can assert presence without opening a real SSE stream. */
+  readonly presenceOf?: (butler: string | null, self: string, log: (line: string) => void) => Watcher;
 }
 
 export interface Watcher {
   stop(): void;
 }
+
+const connectPresence = (butler: string | null, self: string, log: (line: string) => void): Watcher => {
+  if (butler === null) return { stop: () => {} };
+  const ac = new AbortController();
+  void (async () => {
+    try {
+      const res = await fetch(`${butler.replace(/\/$/, "")}/events?as=${encodeURIComponent(self)}`, {
+        signal: ac.signal,
+      });
+      if (!res.ok || !res.body) return;
+      const reader = res.body.getReader();
+      for (;;) {
+        const { done } = await reader.read();
+        if (done) return;
+      }
+    } catch (err) {
+      if (!ac.signal.aborted) log(`presence unavailable at ${butler}: ${(err as Error).message}`);
+    }
+  })();
+  return { stop: () => ac.abort() };
+};
 
 // The doorbell: notice → decide → debounce → route. Each step lives in its own module; this only
 // wires them, which is deliberate — the wiring is the part no headless test can fully cover, so
@@ -46,6 +69,7 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
   const log = opts?.log ?? ((l: string) => console.log(`zettel watch: ${l}`));
   const butler = opts?.butler ?? null;
   const rosterOf = opts?.rosterOf ?? fetchRoster;
+  const presence = (opts?.presenceOf ?? connectPresence)(butler, self, log);
 
   // Both branches now end the same way: a line, and nothing else. The verb's whole output is what
   // it noticed and who it believes should answer — the acting is a human's.
@@ -79,5 +103,10 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
     { sweepMs: opts?.sweepMs ?? 2000 },
   );
 
-  return { stop: () => feed.stop() };
+  return {
+    stop: () => {
+      feed.stop();
+      presence.stop();
+    },
+  };
 };
