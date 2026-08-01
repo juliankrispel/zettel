@@ -38,7 +38,7 @@ export type Intent =
   | { kind: "paste"; lo: number; hi: number; text: string; sibling?: { type: string; parent: PositionId } }
   | { kind: "delete"; lo: number; hi: number }
   | { kind: "split"; lo: number; hi: number; sibling?: { type: string; parent: PositionId }; emptyExit?: { markerId: PositionId } }
-  | { kind: "mark"; markType: "bold" | "italic" | "link"; action: "add" | "remove"; lo: number; hi: number; value?: string };
+  | { kind: "mark"; markType: "bold" | "italic" | "code" | "link"; action: "add" | "remove"; lo: number; hi: number; value?: string };
 
 // Pure intent -> transaction planner. The view is itself a CRDT agent: every
 // insert mints fresh PositionIds from `alloc`, and every delete mints a fresh
@@ -221,7 +221,7 @@ export const rangeFullyMarked = (doc: Doc, lo: number, hi: number, markType: str
 // has nothing to toggle -> null, same bail contract as intentOf.
 export const markIntentOf = (
   doc: Doc,
-  markType: "bold" | "italic",
+  markType: "bold" | "italic" | "code",
   lo: number,
   hi: number,
 ): Extract<Intent, { kind: "mark" }> | null => {

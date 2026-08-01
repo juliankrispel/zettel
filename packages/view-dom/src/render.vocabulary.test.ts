@@ -1,0 +1,92 @@
+// @vitest-environment jsdom
+// M2.5 Task 3 — the vocabulary reaches the view: the `ordered-list` and `code` BLOCK types,
+// and the `code` MARK. Companion to render.heading-2.test.ts, which is the precedent this
+// file follows for adding a block type (tight blockTag pin + a mounted tag assertion).
+import { test, expect } from "vitest";
+import { doc, marker, text, pid, applyOp, addMark } from "@zettel/model";
+import { project } from "@zettel/projection";
+import { mount } from "./mount.js";
+import { render, blockTag } from "./render.js";
+
+test("blockTag maps the two new block types: ordered-list -> ol, code -> pre", () => {
+  expect(blockTag("ordered-list")).toBe("ol");
+  expect(blockTag("code")).toBe("pre");
+});
+
+test("an ordered-list block mounts as <ol>, not the <p> fallback", () => {
+  const d = doc(
+    marker(pid("a", 0), "ordered-list"),
+    marker(pid("a", 1), "list-item", {}, pid("a", 0)),
+    text(pid("a", 2), "first"),
+  );
+  const root = document.createElement("div");
+  document.body.appendChild(root);
+  const h = mount(root, d, { agent: "v" });
+  try {
+    expect(root.querySelectorAll("ol").length).toBe(1);
+    expect(root.querySelectorAll("ul").length).toBe(0);
+    const li = root.querySelector("ol > li");
+    expect(li).not.toBeNull();
+    expect(li!.textContent).toBe("first");
+  } finally {
+    h.destroy();
+    root.remove();
+  }
+});
+
+test("a code block mounts as <pre> and keeps its interior newlines (shape A)", () => {
+  // Task 0 answered shape A: a text run may hold "\n", so a fence is ONE block whose
+  // body carries its own newlines — not a container of per-line children.
+  const d = doc(marker(pid("a", 0), "code", { lang: "ts" }), text(pid("a", 1), "a\nb"));
+  const root = document.createElement("div");
+  document.body.appendChild(root);
+  const h = mount(root, d, { agent: "v" });
+  try {
+    expect(root.querySelectorAll("pre").length).toBe(1);
+    expect(root.querySelectorAll("p").length).toBe(0);
+    expect(root.querySelector("pre")!.textContent).toBe("a\nb");
+  } finally {
+    h.destroy();
+    root.remove();
+  }
+});
+
+test("G-1 (render half): a code-marked run's interior is LITERAL — ** renders verbatim inside <code>", () => {
+  // The code span's whole point: nothing formats inside it. The view must show the
+  // asterisks as characters and must not manufacture emphasis from them.
+  let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "**bold**"));
+  d = applyOp(d, addMark(d, 1, 9, "code", pid("base", 5), true)); // the whole run
+  const { root } = render(d, project(d));
+  const p = root.children[0]!;
+  expect(p.querySelectorAll("strong").length).toBe(0);
+  expect(p.querySelectorAll("em").length).toBe(0);
+  const code = p.querySelector("code");
+  expect(code).not.toBeNull();
+  expect(code!.textContent).toBe("**bold**");
+});
+
+test("code nests INNERMOST: a run that is bold and code renders <strong><code>", () => {
+  // MARK_TAGS order is load-bearing — strong wraps em wraps code.
+  let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "x"));
+  d = applyOp(d, addMark(d, 1, 2, "bold", pid("base", 5), true));
+  d = applyOp(d, addMark(d, 1, 2, "code", pid("base", 6), true));
+  const { root } = render(d, project(d));
+  const p = root.children[0]!;
+  expect(p.childNodes).toHaveLength(1);
+  const strong = p.childNodes[0] as HTMLElement;
+  expect(strong.tagName).toBe("STRONG");
+  expect(strong.childNodes).toHaveLength(1);
+  const code = strong.childNodes[0] as HTMLElement;
+  expect(code.tagName).toBe("CODE");
+  expect(code.textContent).toBe("x");
+});
+
+test("code nests inside em too: italic + code renders <em><code>", () => {
+  let d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "y"));
+  d = applyOp(d, addMark(d, 1, 2, "italic", pid("base", 5), true));
+  d = applyOp(d, addMark(d, 1, 2, "code", pid("base", 6), true));
+  const { root } = render(d, project(d));
+  const em = root.children[0]!.childNodes[0] as HTMLElement;
+  expect(em.tagName).toBe("EM");
+  expect((em.childNodes[0] as HTMLElement).tagName).toBe("CODE");
+});

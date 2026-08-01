@@ -12,11 +12,15 @@ export interface RawBlock { readonly id: PositionId; readonly blockType: string;
 // list) that is the WRONG merge outcome; a gesture that needs a specific child
 // outcome must compose the ops to achieve it (see the Backspace-merge deferral
 // in view-dom's mount.ts).
+// NOTE: "root" is declared vocabulary, not enforcement — `resolveParentDetailed` returns
+// early for a block with no parent, so nothing consults this row. It is the answer to
+// "what may a document contain" that the serializer and the input rules read.
 export const CONTAINMENT: Readonly<Record<string, readonly string[]>> = {
-  root: ["paragraph", "heading", "list", "blockquote"],
+  root: ["paragraph", "heading", "list", "ordered-list", "blockquote", "code"],
   list: ["list-item"],
-  "list-item": ["paragraph", "list"],
-  blockquote: ["paragraph", "heading", "list"],
+  "ordered-list": ["list-item"],
+  "list-item": ["paragraph", "list", "ordered-list", "code"],
+  blockquote: ["paragraph", "heading", "list", "ordered-list"],
 };
 
 const canContain = (parentType: string, childType: string): boolean =>
