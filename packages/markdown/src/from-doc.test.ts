@@ -1,0 +1,163 @@
+// M2.5 Task 4 — the exit. `fromDoc` turns a record into the Block[] `serialize` already
+// knows how to write, which is what finally lets a document LEAVE a record.
+//
+// The load-bearing half is not the happy path: it is what happens to the things markdown
+// cannot say. A record holds comment threads, gloss handles, decorations — none of which
+// are prose. Dropping them silently would make the export quietly lossy in a way nobody
+// notices until they diff a file against the record it came from, so every one of them is
+// REPORTED through ADR 021's sink. That is G-11.
+import { test, expect } from "vitest";
+import { doc, marker, text, pid, applyOp, addMark, island, inlineObject, type Skip } from "@zettel/model";
+import { defineIslandProjection } from "@zettel/projection";
+import { fromDoc } from "./from-doc.js";
+import { serialize } from "./serialize.js";
+
+// A minimal island projection, so `project` yields an IslandNode for `fromDoc` to meet.
+// Registered here rather than pulling in @zettel/test-islands: this package has no such
+// dependency, and one stub is cheaper than an edge in the graph.
+defineIslandProjection("thread", {
+  project: (isl) => ({ kind: "island", id: isl.id, islandType: isl.islandType, props: isl.props, slots: {} }),
+  liveSlots: () => [],
+  corrections: () => [],
+});
+
+const collect = (d: Parameters<typeof fromDoc>[0]) => {
+  const skips: Skip[] = [];
+  const blocks = fromDoc(d, (s) => skips.push(s));
+  return { blocks, skips, md: serialize(blocks) };
+};
+
+test("a heading, a paragraph and a bullet list come back in reading order", () => {
+  const listId = pid("a", 20);
+  const d = doc(
+    marker(pid("a", 0), "heading"), text(pid("a", 1), "Title"),
+    marker(pid("a", 10), "paragraph"), text(pid("a", 11), "Prose."),
+    marker(listId, "list"),
+    marker(pid("a", 21), "list-item", {}, listId), text(pid("a", 22), "one"),
+    marker(pid("a", 30), "list-item", {}, listId), text(pid("a", 31), "two"),
+  );
+  const { blocks, md, skips } = collect(d);
+  expect(blocks.map((b) => b.kind)).toEqual(["heading", "paragraph", "list"]);
+  expect(md).toBe("# Title\n\nProse.\n\n- one\n- two\n");
+  expect(skips).toEqual([]);
+});
+
+test("an ordered list exports as an ordered list, renumbered from 1", () => {
+  const listId = pid("a", 20);
+  const d = doc(
+    marker(listId, "ordered-list"),
+    marker(pid("a", 21), "list-item", {}, listId), text(pid("a", 22), "first"),
+    marker(pid("a", 30), "list-item", {}, listId), text(pid("a", 31), "second"),
+  );
+  expect(collect(d).md).toBe("1. first\n2. second\n");
+});
+
+test("marks fold back into spans: bold, italic, code and a link", () => {
+  let d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abcd"));
+  d = applyOp(d, addMark(d, 1, 2, "bold", pid("m", 1), true));
+  d = applyOp(d, addMark(d, 2, 3, "italic", pid("m", 2), true));
+  d = applyOp(d, addMark(d, 3, 4, "code", pid("m", 3), true));
+  d = applyOp(d, addMark(d, 4, 5, "link", pid("m", 4), "https://x.test"));
+  expect(collect(d).md).toBe("**a**_b_`c`[d](https://x.test)\n");
+});
+
+test("a mark spanning an ISLAND coalesces into ONE span, not two", () => {
+  // The case coalesce actually exists for. Two adjacent bold marks over neighbouring
+  // characters do NOT reach fromDoc as two nodes — segment.ts already seam-merges
+  // same-attrs runs, so that fixture proves nothing (measured: removing coalesce left
+  // it green). An island BETWEEN two bold runs does split them, and because the island
+  // contributes no text, the two halves are adjacent in the block's own offset space.
+  // Without coalesce this exports as `**ab****cd**`.
+  let d = doc(
+    marker(pid("a", 0), "paragraph"),
+    text(pid("a", 1), "ab"),
+    island(pid("a", 8), "thread"),
+    text(pid("a", 9), "cd"),
+  );
+  d = applyOp(d, addMark(d, 1, 3, "bold", pid("m", 1), true));
+  d = applyOp(d, addMark(d, 4, 6, "bold", pid("m", 2), true));
+  expect(collect(d).md).toBe("**abcd**\n");
+});
+
+test("a fence exports with its lang, read from the marker's own attribute", () => {
+  // The `lang` mark M2.5 Task 8 writes. Nothing RENDERS it (BlockNode carries no attrs),
+  // so this is the first consumer — the serializer reads the Doc, not the tree.
+  let d = doc(marker(pid("a", 0), "code"), text(pid("a", 1), "const x = 1\nconst y = 2"));
+  d = applyOp(d, addMark(d, 0, 1, "lang", pid("m", 1), "ts"));
+  expect(collect(d).md).toBe("```ts\nconst x = 1\nconst y = 2\n```\n");
+});
+
+test("a fence with no lang exports a bare fence", () => {
+  const d = doc(marker(pid("a", 0), "code"), text(pid("a", 1), "plain"));
+  expect(collect(d).md).toBe("```\nplain\n```\n");
+});
+
+test("a blockquote exports as one", () => {
+  const d = doc(marker(pid("a", 0), "blockquote"), text(pid("a", 1), "said so"));
+  expect(collect(d).md).toBe("> said so\n");
+});
+
+// --- G-11: the export says what it could not take ---
+
+test("G-11: an island is skipped as island-not-exportable, and the prose still exports", () => {
+  const d = doc(
+    marker(pid("a", 0), "paragraph"),
+    text(pid("a", 1), "before"),
+    island(pid("a", 8), "thread"),
+    text(pid("a", 9), "after"),
+  );
+  const { skips, md } = collect(d);
+  expect(skips.map((s) => s.code)).toContain("island-not-exportable");
+  expect(md).toBe("beforeafter\n");
+  expect(md).not.toContain("￼"); // the object char never reaches the file
+});
+
+test("G-11: a mark markdown cannot spell is skipped as no-markdown-spelling", () => {
+  let d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "annotated"));
+  d = applyOp(d, addMark(d, 1, 5, "comment", pid("m", 1), "thread-handle"));
+  const { skips, md } = collect(d);
+  expect(skips.map((s) => s.code)).toContain("no-markdown-spelling");
+  expect(skips.find((s) => s.code === "no-markdown-spelling")!.detail).toContain("comment");
+  expect(md).toBe("annotated\n"); // the prose survives; only the formatting is lost
+});
+
+test("G-11: one unspellable mark reports ONCE, not once per run", () => {
+  let d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abcd"));
+  d = applyOp(d, addMark(d, 1, 2, "comment", pid("m", 1), "h"));
+  d = applyOp(d, addMark(d, 3, 4, "comment", pid("m", 2), "h"));
+  const { skips } = collect(d);
+  expect(skips.filter((s) => s.code === "no-markdown-spelling")).toHaveLength(1);
+});
+
+test("G-11: an inline object is skipped as no-markdown-spelling", () => {
+  const d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "x"), inlineObject(pid("a", 5), "widget"));
+  expect(collect(d).skips.map((s) => s.code)).toContain("no-markdown-spelling");
+});
+
+test("G-11: a block type with no markdown spelling is skipped", () => {
+  const region = pid("a", 0);
+  const d = doc(
+    marker(region, "marginalia"),
+    marker(pid("a", 10), "paragraph", {}, region), text(pid("a", 11), "a private remark"),
+    marker(pid("a", 20), "paragraph"), text(pid("a", 21), "real prose"),
+  );
+  const { skips, md } = collect(d);
+  expect(skips.map((s) => s.code)).toContain("no-markdown-spelling");
+  expect(skips.find((s) => s.code === "no-markdown-spelling")!.detail).toContain("marginalia");
+
+  // AND ITS CHILD EXPORTS ANYWAY — asserted because it is TRUE, not because it is
+  // wanted. `marginalia` is not in CONTAINMENT (packages/projection/src/corrections.ts),
+  // so the projection's invalid-nesting correction promotes its child to ROOT before
+  // fromDoc ever sees the tree: measured, `project` returns `marginalia(kids=0),
+  // paragraph(kids=0)`. The plan's "its CHILDREN are not walked" clause therefore
+  // protects nothing for any block type absent from that table — there are no children
+  // left to decline. Pinned here so the gap is a recorded fact rather than a belief;
+  // closing it means deciding what an export owes a block the projection has already
+  // re-parented, which is Task 5's contract to settle, not this one's.
+  expect(md).toBe("a private remark\n\nreal prose\n");
+});
+
+test("a doc with nothing unexportable emits NO skips — the sink is not chatty", () => {
+  const d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "just prose"));
+  expect(collect(d).skips).toEqual([]);
+});

@@ -216,8 +216,24 @@ const allInlinesIn = (blocks: readonly Block[]): Inline[] =>
     b.kind === "list" ? b.items.map((it) => it.inline) : b.kind === "code" ? [] : [b.inline],
   );
 
+// The coverage self-assertions below are SEEDED, and that is not a detail. `fc.sample(arb, 500)`
+// draws a fresh random seed every run, so "does the generator produce every construct in 500
+// samples?" was being answered by a different experiment each time — and the answer is not
+// always yes. Observed twice on 2026-08-01 while working on unrelated code: once as a single
+// unattributable failure in a full-suite run, then reproducibly as
+// `heading (probe "# heading") should appear ... : expected false to be true`. Neither run had
+// touched the parser or the generator.
+//
+// A gate that reddens at random on work it does not cover teaches people to re-run rather than
+// to read, which costs more than the coverage is worth. Seeded, the question becomes a fixed one
+// with a stable answer: for THIS draw, the generator reaches every construct — and if a change
+// to the generator stops it doing so, that is a real, reproducible red. It buys determinism, not
+// certainty, and it does not widen what Julian's own limit says a self-assertion can claim:
+// "a coverage self-assertion asserts the territory you thought of".
+const COVERAGE_SEED = 20260801;
+
 test("GENERATOR COVERAGE SELF-ASSERTION: 500 samples actually build inline spans and emit markdown-special characters", () => {
-  const samples = fc.sample(arbBlock, 500);
+  const samples = fc.sample(arbBlock, { numRuns: 500, seed: COVERAGE_SEED });
   const inlines = allInlinesIn(samples);
   const totalSpans = inlines.reduce((n, inl) => n + inl.spans.length, 0);
   const spanTypesSeen = new Set(inlines.flatMap((inl) => inl.spans.map((s) => s.type)));
@@ -245,7 +261,7 @@ test("GENERATOR COVERAGE SELF-ASSERTION: 500 samples actually build inline spans
 // own sweep, "every construct terminates a preceding paragraph", already covers that) — it also
 // leaves G-2 blind to it, since G-2 draws from this exact `arbBlock`.
 test("GENERATOR COVERAGE SELF-ASSERTION: every BLOCK_START_CONSTRUCTS entry is generated as literal paragraph-start text, across 500 samples", () => {
-  const samples = fc.sample(arbBlock, 500);
+  const samples = fc.sample(arbBlock, { numRuns: 500, seed: COVERAGE_SEED });
   const paragraphTexts = samples.filter((b) => b.kind === "paragraph").map((b) => (b as { inline: Inline }).inline.text);
   for (const c of BLOCK_START_CONSTRUCTS) {
     const hit = paragraphTexts.some((t) => c.test(t));

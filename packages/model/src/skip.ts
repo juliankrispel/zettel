@@ -26,7 +26,14 @@ export type SkipCode =
   // Refusing keeps the invariant (the DOM is a projection of the model, never a second source of
   // truth) and makes the gap a visible no-op. `detail` names the inputType, which is what a
   // consumer needs to decide whether to implement it.
-  | "unsupported-input";
+  | "unsupported-input"
+  // A mark or block type the markdown vocabulary cannot express (M2.5). The prose is
+  // exported; the formatting is not, and saying so is what stops the export being
+  // lossy in silence.
+  | "no-markdown-spelling"
+  // An island run met while exporting prose — a comment thread is not prose. It stays
+  // in the record; it does not appear in the file.
+  | "island-not-exportable";
 
 export interface Skip {
   readonly code: SkipCode;
