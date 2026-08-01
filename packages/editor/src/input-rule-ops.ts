@@ -34,12 +34,20 @@ const containerFor = (blockType: "list-item" | "ordered-list-item"): string =>
   blockType === "ordered-list-item" ? "ordered-list" : "list";
 
 /**
- * Build the ops that apply `rule` to the block containing `caretOffset`.
+ * Build the ops that apply `rule` to the block containing `caretOffset`, plus the caret
+ * position they leave behind — in POST-commit offsets, for `dispatch`'s `select`.
  *
  * Every op is computed against the SAME `doc` and anchored by position id, never by raw
  * offset (`spliceAt` resolves both its deletes and its insertion point to ids), so the
  * list composes in one transaction without the ops having to be applied in a particular
  * order to stay meaningful.
+ *
+ * The caret is reported rather than inferred because only this function knows how many
+ * positions it removed before the caret (`consume`) and how many it put back (the list
+ * container's marker). Leaving that to the mount's preserve-or-clamp fallback is what
+ * put the caret in the NEXT block on a real record: with a sibling after the converted
+ * paragraph the stale offset stays "valid", so nothing notices it now means something
+ * else. Measured 2026-08-01 — `> ` off by one, a ```fence off by five.
  *
  * Returns null when the caret sits in no block — a refusal, not a guess.
  */
@@ -48,7 +56,7 @@ export const inputRuleOps = (
   alloc: Allocator,
   rule: InputRule,
   caretOffset: number,
-): Op[] | null => {
+): { ops: Op[]; select: { lo: number; hi: number } } | null => {
   const span = blockSpanAt(doc, caretOffset);
   if (span === null) return null;
   const markerId = parsePositionId(span.key);
@@ -61,6 +69,11 @@ export const inputRuleOps = (
     ops.push(spliceAt(doc, span.contentStart, rule.consume, undefined, undefined, undefined, alloc.alloc(1)[0]!));
   }
 
+  // The block's content start, which is where the author goes on typing. Unchanged by
+  // the consume (it deletes what follows this offset) and by turnInto/indent (marks
+  // move nothing); a list container's marker, spliced in BEFORE the block, shifts it +1.
+  const caretAt = (shift: number) => ({ lo: span.contentStart + shift, hi: span.contentStart + shift });
+
   if (rule.kind === "code") {
     ops.push(turnInto(doc, markerId, "code", alloc.alloc(1)[0]!));
     if (rule.lang !== undefined) {
@@ -72,12 +85,12 @@ export const inputRuleOps = (
       // silently forgot is the kind of loss that is invisible until export.
       ops.push(addMark(doc, markerOffset, markerOffset + 1, "lang", alloc.alloc(1)[0]!, rule.lang));
     }
-    return ops;
+    return { ops, select: caretAt(0) };
   }
 
   if (rule.blockType === "blockquote") {
     ops.push(turnInto(doc, markerId, "blockquote", alloc.alloc(1)[0]!));
-    return ops;
+    return { ops, select: caretAt(0) };
   }
 
   // A list item needs a container to live in. This always mints a FRESH one rather
@@ -89,5 +102,5 @@ export const inputRuleOps = (
   ops.push(spliceAt(doc, markerOffset, 0, [marker(listId, containerFor(rule.blockType))]));
   ops.push(turnInto(doc, markerId, "list-item", alloc.alloc(1)[0]!));
   ops.push(indent(doc, markerId, listId, alloc.alloc(1)[0]!));
-  return ops;
+  return { ops, select: caretAt(1) }; // +1 for the container marker inserted before
 };

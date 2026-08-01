@@ -120,7 +120,9 @@ const usageArgv = (usage: string): { argv: string[]; expect: Map<string, string 
   const argv: string[] = [];
   const expect = new Map<string, string | true>();
   let positionals = 0;
-  for (const [tok] of usage.matchAll(USAGE_TOKENS)) {
+  const tokens = [...usage.matchAll(USAGE_TOKENS)].map(([tok]) => tok);
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i]!;
     if (tok.startsWith("[--")) {
       const inner = tok.slice(1, -1).split(/\s+/);
       const name = inner[0]!.replace(/^--/, "");
@@ -131,6 +133,22 @@ const usageArgv = (usage: string): { argv: string[]; expect: Map<string, string 
         const v = name.endsWith("port") ? "0" : `V-${name}`;
         argv.push(v);
         expect.set(name, v);
+      } else {
+        assert.ok(CLI_OPTIONS.boolean.includes(name), `usage names --${name}, which the parser does not accept: ${usage}`);
+        expect.set(name, true);
+      }
+      continue;
+    }
+    if (tok.startsWith("--")) {
+      const name = tok.replace(/^--/, "");
+      argv.push(`--${name}`);
+      if (CLI_OPTIONS.value.includes(name)) {
+        const next = tokens[i + 1];
+        assert.ok(next?.startsWith("<"), `--${name} takes a value, but usage has no value slot: ${usage}`);
+        const v = name.endsWith("port") ? "0" : `V-${name}`;
+        argv.push(v);
+        expect.set(name, v);
+        i++;
       } else {
         assert.ok(CLI_OPTIONS.boolean.includes(name), `usage names --${name}, which the parser does not accept: ${usage}`);
         expect.set(name, true);

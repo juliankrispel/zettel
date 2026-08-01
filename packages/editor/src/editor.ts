@@ -41,7 +41,11 @@ export interface Editor {
   // loop, as one undo unit. The seam a collaboration client (or any code
   // driving the editor programmatically -- e.g. a structural table op)
   // targets instead of re-implementing the doc/commit loop beside the editor.
-  dispatch(op: Op | readonly Op[]): void;
+  // `opts.select` names where the caret belongs afterwards, in POST-commit offsets.
+  // Omit it only when the op leaves the positions before the caret untouched: without
+  // it the mount preserves the caret's stale NUMBER, which after a structural op lands
+  // in whatever now occupies that offset (see mount.ts's dispatch).
+  dispatch(op: Op | readonly Op[], opts?: { select?: { lo: number; hi: number } }): void;
   // Transactions OUT (ADR 017, the mount transaction seam): re-exposes
   // MountHandle.onCommit -- fires once per LOCAL commit (edit/dispatch/undo/redo)
   // with the exact committed Transaction + its origin. See mount.ts's onCommit doc
@@ -311,7 +315,7 @@ export const createEditor = (opts?: {
     },
     undo() { need().undo(); },
     redo() { need().redo(); },
-    dispatch(op) { need().dispatch(op); },
+    dispatch(op, opts) { need().dispatch(op, opts); },
     onCommit(listener) { return need().onCommit(listener); },
     applyExternal(txn) { need().applyExternal(txn); },
     subscribe(listener) { return need().subscribe(listener); },

@@ -553,6 +553,12 @@ const main = async (): Promise<void> => {
     // failure would be silent in the worst direction: it would answer to nobody's name and report
     // nothing wrong. Row 14's refusal, inherited for free.
     const self = requireAgent(dir);
+    if (BUTLER === null) {
+      throw new Error(
+        "zettel watch requires --butler <url>, because without presence the editor cannot offer " +
+        `@${self} as a mention target. Start the editor with 'zettel edit ${dir}' and use its butler URL.`,
+      );
+    }
     runWatch(dir, self, { butler: BUTLER });
     // Deliberately does NOT return or exit: the feed holds the process open. This is the CLI's
     // only long-running verb, and the reason its errors are guarded inside runWatch rather than

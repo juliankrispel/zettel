@@ -6,7 +6,7 @@
 // undo unit, and does a key that matches no rule get left alone for the editor to type.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { createEditor, type Editor } from "@zettel/editor";
-import { createAllocator } from "@zettel/model";
+import { createAllocator, spliceAt, positionCount, marker, text, pid } from "@zettel/model";
 import { handleVocabularyKeydown, type InputRuleDeps } from "./input-rules-wiring.ts";
 
 let el: HTMLElement;
@@ -28,6 +28,32 @@ const key = (k: string, mods: { metaKey?: boolean; ctrlKey?: boolean; altKey?: b
     preventDefault: () => { prevented = true; },
     get defaultPrevented() { return prevented; },
   } as unknown as KeyboardEvent & { defaultPrevented: boolean };
+};
+
+// Places a collapsed caret at a MODEL offset by walking the rendered text nodes.
+const selectCaretAt = (modelOffset: number): void => {
+  const blocks = Array.from(el.children);
+  let seen = 0;
+  for (const b of blocks) {
+    seen += 1; // the block's own marker occupies one position
+    const walker = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+    let n = walker.nextNode();
+    while (n) {
+      const t = n as unknown as Text;
+      if (modelOffset <= seen + t.data.length) {
+        const r = document.createRange();
+        r.setStart(t, modelOffset - seen);
+        r.collapse(true);
+        const sel = window.getSelection()!;
+        sel.removeAllRanges();
+        sel.addRange(r);
+        return;
+      }
+      seen += t.data.length;
+      n = walker.nextNode();
+    }
+  }
+  throw new Error(`no DOM point for model offset ${modelOffset}`);
 };
 
 const setup = (text: string, opts: { composing?: boolean } = {}) => {
@@ -134,4 +160,57 @@ test("the handler is inert before the editor exists — boot order cannot crash 
     composing: () => false,
   };
   expect(handleVocabularyKeydown(key(" "), deps)).toBe(false);
+});
+
+// --- where the caret lands (reported from a real browser run, 2026-08-01) ---
+//
+// EVERY fixture here has a SECOND block after the converted one, and that is the whole
+// point. With a single-block doc these all pass against the broken code: `dispatch`
+// clamps an out-of-range caret to the document's live end, and in a one-block document
+// the live end IS the right answer. A real record always has more document after the
+// paragraph you are converting, and then the stale offset is merely "still valid" and
+// points into the NEXT block.
+
+// A converted block followed by a sibling — the shape every real document has.
+const setup2 = (trigger: string) => {
+  const alloc = createAllocator("seat", 500);
+  editor = createEditor({ agent: "seat", alloc });
+  editor.mount(el);
+  editor.type(trigger);
+  // A second block after it, then put the caret back at the end of the trigger.
+  const deps: InputRuleDeps = { editor: () => editor, alloc, composing: () => false };
+  return { deps, alloc };
+};
+
+test("after a '> ' conversion the caret sits at the blockquote's content start, not in the next block", () => {
+  const { deps } = setup2(">");
+  // Append a following block by dispatching one directly, then re-place the caret.
+  const d = editor!.doc;
+  editor!.dispatch(spliceAt(d, positionCount(d), 0, [marker(pid("seat", 9000), "paragraph"), text(pid("seat", 9001), "next")]));
+  selectCaretAt(2); // right after the ">" in the first block
+  handleVocabularyKeydown(key(" "), deps);
+  const sel = editor!.selectionOffsets()!;
+  expect(sel.from).toBe(sel.to);
+  expect(sel.from).toBe(1); // the blockquote's content start
+  expect(el.querySelector("blockquote")!.textContent).toBe("");
+});
+
+test("after a fence conversion the caret sits inside the fence, not `consume` positions past it", () => {
+  const { deps } = setup2("```ts");
+  const d = editor!.doc;
+  editor!.dispatch(spliceAt(d, positionCount(d), 0, [marker(pid("seat", 9000), "paragraph"), text(pid("seat", 9001), "next")]));
+  selectCaretAt(6); // right after "```ts"
+  handleVocabularyKeydown(key("Enter"), deps);
+  const sel = editor!.selectionOffsets()!;
+  expect(sel.from).toBe(1); // inside the empty fence
+});
+
+test("after a '- ' conversion the caret sits at the item's content start", () => {
+  const { deps } = setup2("-");
+  const d = editor!.doc;
+  editor!.dispatch(spliceAt(d, positionCount(d), 0, [marker(pid("seat", 9000), "paragraph"), text(pid("seat", 9001), "next")]));
+  selectCaretAt(2);
+  handleVocabularyKeydown(key(" "), deps);
+  const sel = editor!.selectionOffsets()!;
+  expect(sel.from).toBe(2); // [0]=list marker, [1]=item marker, content at 2
 });

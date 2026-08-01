@@ -157,11 +157,12 @@ export const VERBS: Record<string, VerbHelp> = {
       "path — never inside the record itself, so it cannot travel with a copy of it.",
   },
   watch: {
-    usage: "zettel watch <dir> [--butler <url>]",
+    usage: "zettel watch <dir> --butler <url>",
     example: "zettel watch thesis.zettel --butler http://127.0.0.1:4321",
     prose:
-      "Notices mentions of your seat and says who should answer. Starts nothing: when\n" +
-      "nobody holds the seat it tells you to summon by hand.",
+      "Notices mentions of your seat while holding presence in the editor roster, so\n" +
+      "people can mention you. Starts nothing: when nobody holds the seat it tells\n" +
+      "you to summon by hand.",
   },
   stat: {
     usage: "zettel stat <dir>",

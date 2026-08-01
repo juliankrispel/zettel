@@ -87,7 +87,7 @@ export interface MountHandle {
   // This is what retires the spans demo's destroy()+remount(apply(...))
   // hack -- a structural table op (mergeCells/unmergeCells) is now a real,
   // undoable, rendering `dispatch` call instead of a full re-mount.
-  dispatch(op: Op | readonly Op[]): void;
+  dispatch(op: Op | readonly Op[], opts?: { select?: { lo: number; hi: number } }): void;
   // Transactions OUT (ADR 017, the mount transaction seam): fires once per LOCAL commit
   // -- edit, dispatch, undo, or redo -- with the EXACT `Transaction` just committed to
   // history and its `origin`. This is the collab client's broadcast/persist channel;
@@ -1128,7 +1128,7 @@ export const mount = (
     //     caret lands at a valid, nearby offset rather than a stale one.
     // A no-op dispatch (empty ops array) commits nothing and pushes no undo
     // unit -- mirrors insertText's `str.length === 0` early return.
-    const dispatch = (op: Op | readonly Op[]): void => {
+    const dispatch = (op: Op | readonly Op[], opts?: { select?: Sel }): void => {
       const ops: Op[] = Array.isArray(op) ? [...op] : [op];
       if (ops.length === 0) return;
       const doc = ctx.getDoc();
@@ -1140,7 +1140,17 @@ export const mount = (
       syncDom();
       const count = positionCount(ctx.getDoc());
       const clamp = (n: number): number => Math.max(0, Math.min(n, count));
-      const selAfter: Sel = (before.lo <= count && before.hi <= count) ? before : { lo: clamp(before.lo), hi: clamp(before.hi) };
+      // `opts.select` is the caller SAYING where the caret belongs, in post-commit
+      // offsets. The preserve-or-clamp fallback below is a guess, and once an op
+      // changes how many positions precede the caret that guess is only right by
+      // luck: the stale offset stays "valid" whenever there is more document after
+      // this block, so the caret silently lands in the NEXT one. Measured against a
+      // real record 2026-08-01 — a `> ` conversion left the caret one position past
+      // where the author was typing, a ```fence five. A caller composing a
+      // structural op knows where the caret belongs; nothing in here can.
+      const selAfter: Sel = opts?.select
+        ? { lo: clamp(opts.select.lo), hi: clamp(opts.select.hi) }
+        : (before.lo <= count && before.hi <= count) ? before : { lo: clamp(before.lo), hi: clamp(before.hi) };
       writeSelection(selAfter);
       pushUndo({ group, selBefore: before, selAfter });
       redoStack = [];
@@ -2736,7 +2746,7 @@ export const mount = (
     toggleList: () => loop.runExclusive(() => rootBinding.toggleList()),
     setBlockType: (type) => loop.runExclusive(() => rootBinding.setBlockType(type)),
     insertText: (text) => loop.runExclusive(() => rootBinding.insertText(text)),
-    dispatch: (op) => loop.runExclusive(() => rootBinding.dispatch(op)),
+    dispatch: (op, opts) => loop.runExclusive(() => rootBinding.dispatch(op, opts)),
     onCommit: (listener) => loop.onCommit(listener),
     applyExternal: (txn) => applyExternalPublic(txn),
     activeMarks: () => rootBinding.activeMarks(),

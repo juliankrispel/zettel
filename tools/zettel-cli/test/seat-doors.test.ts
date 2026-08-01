@@ -98,6 +98,23 @@ test("every write verb inherits the refusal, not just init", () => {
   }
 });
 
+test("watch requires a butler URL so the watched seat is mentionable", () => {
+  const d = fixture();
+  try {
+    const rec = join(d, "r.zettel");
+    assert.equal(cli(["init", rec, "--agent", "julian"], d).status, 0);
+    const before = treeOf(rec);
+
+    const r = cli(["--agent", "cc/codex", "watch", rec], d);
+    assert.notEqual(r.status, 0, `watch without --butler must refuse:\n${r.both}`);
+    assert.match(r.stderr, /requires --butler <url>/, r.both);
+    assert.match(r.stderr, /cannot offer @cc\/codex as a mention target/, r.both);
+    assert.deepEqual(treeOf(rec), before, "watch refusal must not write into the record");
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+});
+
 // ---- GATE 3: ZETTEL_AGENT="../../evil" refuses, nothing outside the record --
 
 test("ZETTEL_AGENT='../../evil' refuses and writes zero bytes outside the record dir", () => {

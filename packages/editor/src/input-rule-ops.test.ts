@@ -26,9 +26,9 @@ const fire = (trigger: string, typed: string) => {
   const alloc = createAllocator("user", 100);
   const rule = matchInputRule(trigger, "paragraph", typed, false);
   if (!rule) throw new Error(`expected ${JSON.stringify(trigger)} + ${typed} to match a rule`);
-  const ops = inputRuleOps(d, alloc, rule, caretAtEnd(trigger));
-  if (!ops) throw new Error("expected ops");
-  return { before: d, after: apply(d, tx({ origin: "user", agent: "user" }, ...ops)), ops };
+  const built = inputRuleOps(d, alloc, rule, caretAtEnd(trigger));
+  if (!built) throw new Error("expected ops");
+  return { before: d, after: apply(d, tx({ origin: "user", agent: "user" }, ...built.ops)), ops: built.ops, select: built.select };
 };
 
 test("'- ' makes a bullet list containing one item, and the dash is gone", () => {
@@ -80,8 +80,8 @@ test("the trigger text is consumed exactly — no more, no less", () => {
   const d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "42.keep me"));
   const alloc = createAllocator("user", 100);
   const rule = matchInputRule("42.", "paragraph", " ", false)!;
-  const ops = inputRuleOps(d, alloc, rule, 4)!; // caret sits right after "42."
-  const after = apply(d, tx({ origin: "user", agent: "user" }, ...ops));
+  const built = inputRuleOps(d, alloc, rule, 4)!; // caret sits right after "42."
+  const after = apply(d, tx({ origin: "user", agent: "user" }, ...built.ops));
   const item = project(after).children[0]!.children[0]!;
   expect(item.inline.map((i) => (i.kind === "text" ? i.text : "")).join("")).toBe("keep me");
 });
@@ -113,4 +113,13 @@ test("inputRuleOps refuses rather than guesses when the caret is in no block", (
   const empty = doc();
   const alloc = createAllocator("user", 100);
   expect(inputRuleOps(empty, alloc, { kind: "block", blockType: "list-item", consume: 1 }, 0)).toBeNull();
+});
+
+test("the reported caret is the converted block's content start, container marker included", () => {
+  // The number `dispatch` is handed. A list gains a container marker BEFORE the block,
+  // so its content start moves one further along; a blockquote and a fence do not.
+  expect(fire("-", " ").select).toEqual({ lo: 2, hi: 2 });
+  expect(fire("1.", " ").select).toEqual({ lo: 2, hi: 2 });
+  expect(fire(">", " ").select).toEqual({ lo: 1, hi: 1 });
+  expect(fire("```ts", "Enter").select).toEqual({ lo: 1, hi: 1 });
 });

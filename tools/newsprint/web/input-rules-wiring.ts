@@ -58,8 +58,8 @@ export const handleVocabularyKeydown = (e: KeyboardEvent, deps: InputRuleDeps): 
 
   // Build BEFORE preventing: a refusal here must leave the keystroke alone rather than
   // swallow a character in exchange for nothing.
-  const ops = inputRuleOps(editor.doc, deps.alloc, rule, sel.from);
-  if (ops === null) return false;
+  const built = inputRuleOps(editor.doc, deps.alloc, rule, sel.from);
+  if (built === null) return false;
 
   e.preventDefault();
   // ONE dispatch, so the whole conversion is ONE undo unit (ADR 017) and one Cmd+Z
@@ -67,6 +67,6 @@ export const handleVocabularyKeydown = (e: KeyboardEvent, deps: InputRuleDeps): 
   // the commit scheduler on the way past: a "dispatch"-origin commit already makes it
   // flush whatever typing burst preceded it before posting this one, so wire order
   // matches document order (commit-scheduler.ts onCommit, gated by its Gate 5).
-  editor.dispatch(ops);
+  editor.dispatch(built.ops, { select: built.select });
   return true;
 };

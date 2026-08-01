@@ -56,6 +56,70 @@ header#masthead strong { font-weight: 500; letter-spacing: 0.24em; }
 }
 #editor p + p { text-indent: 1.5em; }
 
+/* M2.5 — the vocabulary on paper. Every block type the editor can now produce needs a
+   voice here, or it inherits the browser's (a blockquote reads as a bare indent, which
+   on this measure reads as nothing at all — reported from a real run, 2026-08-01).
+   The register is the rest of the page's: hairlines, oldstyle numerals, no boxes. */
+
+/* A list is prose that happens to be enumerated: same measure, same leading. The marker
+   sits in the margin rather than pushing the text in, so a list and a paragraph share
+   one left edge and the page keeps its spine. */
+#editor ul, #editor ol {
+  margin: 0.5rem 0;
+  padding-left: 1.35em;
+  max-width: 52ch;
+  font-size: 1.04rem;
+  line-height: 1.8;
+}
+#editor li { margin: 0.15rem 0; }
+#editor li::marker { color: #8d867a; }        /* the marker is apparatus, not content */
+#editor ol { list-style: decimal; }
+#editor ul { list-style: disc; }
+#editor li > ul, #editor li > ol { margin: 0.15rem 0; }  /* one nested level, no extra air */
+/* A list item's paragraph must not re-indent: `p + p`'s text-indent is for running
+   prose, and inside an item it reads as a wobble. */
+#editor li p, #editor blockquote p + p { text-indent: 0; }
+
+/* A quotation steps back from the measure and is held by a rule, not by italics or
+   quote marks — the page already has a voice for "someone else is speaking". */
+#editor blockquote {
+  margin: 0.9rem 0;
+  padding: 0 0 0 1.15em;
+  border-left: 1px solid rgba(122, 74, 31, 0.42);
+  color: #4a4137;
+  max-width: 50ch;
+}
+
+/* Code is the one place the serif gives way: a fence is a specimen, shown as it is.
+   `white-space: pre-wrap` is load-bearing — a fence is ONE block holding its own
+   newlines (M2.5 Task 0, shape A), so the newlines have to survive to the screen. */
+#editor pre {
+  margin: 1rem 0;
+  padding: 0.75rem 1rem;
+  background: rgba(26, 23, 18, 0.045);
+  border-left: 1px solid rgba(26, 23, 18, 0.18);
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.86rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-x: auto;
+  font-variant-numeric: lining-nums;
+  font-feature-settings: "onum" 0;
+}
+#editor code {
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.88em;   /* em, not rem: a code span inside a heading scales with it */
+  font-variant-numeric: lining-nums;
+  font-feature-settings: "onum" 0;
+}
+/* An INLINE code span gets the tint; a fence's interior does not, or every line of a
+   code block would be double-shaded. */
+#editor :not(pre) > code {
+  background: rgba(26, 23, 18, 0.055);
+  padding: 0.08em 0.3em;
+  border-radius: 2px;
+}
+
 /* the boot notice: the page's own account of itself before the editor exists. Quiet, but
    present -- a blank measure and a booted one must not look the same. */
 #booting[hidden] { display: none; }
