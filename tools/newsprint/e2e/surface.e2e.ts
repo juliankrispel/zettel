@@ -202,6 +202,48 @@ test("a keystroke typed under the prompt-confirmed seat reaches the record and c
   }
 });
 
+// The reported defect, walked in the stranger's own path rather than a demo page:
+// pasting into the editor `zettel edit` opens did nothing. `insertFromPaste` was
+// not in the input matrix (../../../packages/view-dom/src/input.ts), so the surface
+// declined the event, the browser pasted into the contenteditable behind the
+// model's back, and the record never heard about it -- the text was gone at the
+// next reconcile or the next page load.
+//
+// ../../../packages/view-dom/e2e/paste.e2e.ts proves the mount-level loop against a
+// real clipboard; this proves the SAME keystroke reaches a real record through a
+// real butler -- the thing the user was actually missing. Multi-line on purpose:
+// blocks are where a paste can go wrong in ways a single line never shows.
+test("pasted text reaches the record, blocks and all", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const s = await startSession();
+  try {
+    await page.goto(s.url);
+    await expect(page.locator("#masthead")).toHaveText("julian-krispel");
+    const before = txnNames(s.rec);
+
+    await page.locator("#editor").click();
+    await page.evaluate(() => navigator.clipboard.writeText("pasted first line\npasted second line"));
+    await page.keyboard.press("ControlOrMeta+v");
+
+    await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(before.length);
+
+    // The CLI -- a different reader entirely, with no DOM in it -- sees both lines,
+    // which is only possible if the paste became a model transaction.
+    const read = zettel(["read", s.rec], s.home);
+    expect(read.stdout, `${read.stdout}${read.stderr}`).toContain("pasted first line");
+    expect(read.stdout, `${read.stdout}${read.stderr}`).toContain("pasted second line");
+
+    // And it survives a reload -- the property the old uncontrolled paste could
+    // never have had, since nothing about it was ever written down.
+    await page.goto(s.url);
+    await expect(page.locator("#editor")).toContainText("pasted first line");
+    await expect(page.locator("#editor")).toContainText("pasted second line");
+    await expect(page.locator("#alarm")).toBeHidden();
+  } finally {
+    s.stop();
+  }
+});
+
 test("`zettel edit` itself opens a surface that writes", async () => {
   // The verb the stranger actually runs, end to end: it spawns both servers, bakes the seat
   // into the URL, and that URL must be one the record server will accept writes from.

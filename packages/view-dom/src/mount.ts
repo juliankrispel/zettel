@@ -2188,9 +2188,38 @@ export const mount = (
         if (lo !== hi && !(renders(doc, lo) && renders(doc, hi))) { lo = caret; hi = caret; }
       }
 
-      let intent = intentOf(e.inputType, e.data, lo, hi);
+      // Where this event's text payload actually lives. For a paste the browser
+      // puts it on `dataTransfer` and leaves `.data` null (Input Events Level 2);
+      // for everything else `.data` is it. Reading it HERE keeps intentOf a pure
+      // table (see its comment). `dataTransfer` is only readable during dispatch,
+      // which is exactly where we are -- and the optional chaining is not
+      // defensive dressing: jsdom's InputEvent has no such field at all, and a
+      // clipboard carrying no text/plain flavour (an image, say) yields "".
+      const payload = e.inputType === "insertFromPaste" || e.inputType === "insertFromPasteAsQuotation"
+        ? e.dataTransfer?.getData("text/plain") ?? null
+        : e.data;
+
+      let intent = intentOf(e.inputType, payload, lo, hi);
       if (!intent) {
-        bailed++; // unhandled inputType: we let the browser's default happen uncontrolled (see note above)
+        // REFUSED, not declined. An inputType we cannot model is cancelled here,
+        // so the browser's default never runs and the DOM cannot acquire content
+        // the model does not have.
+        //
+        // This arm used to return WITHOUT preventDefault, on the reasoning that
+        // letting the browser proceed was the gentler degradation. Measured, it is
+        // the opposite: a real drag-drop into the editor produced 14 unauthored DOM
+        // mutations and text present in the DOM and absent from the model, and
+        // Shift+Enter (insertLineBreak) appended a "\n\n" the model never saw. Both
+        // last exactly until the next reconcile discards them -- a failure that
+        // looks like success, which is the one shape ADR 021 exists to forbid.
+        //
+        // Note this is reached only by events we could otherwise have handled:
+        // composition and non-cancelable events return EARLIER (see the gate
+        // above), so IME is untouched and nothing is preventDefault()'d that
+        // cannot be.
+        e.preventDefault();
+        bailed++;
+        opts?.onSkip?.({ code: "unsupported-input", detail: `beforeinput inputType "${e.inputType}" is not modelled by this surface; the gesture was cancelled` });
         return;
       }
 
@@ -2210,6 +2239,23 @@ export const mount = (
           intent = isBlockEmpty(bi)
             ? { ...intent, emptyExit: { markerId: bi.markerId } }
             : { ...intent, sibling: { type: "list-item", parent: bi.parent } };
+        }
+      }
+
+      // The same context fold for paste's own block boundaries (see the Intent
+      // comment in input.ts). A newline in pasted text must do what Enter does at
+      // that spot, so it reads the SAME `blockInfo(lo)` against the SAME pre-edit
+      // doc and hands planEdit the same `sibling` shape -- pasting three lines
+      // into a list item yields three list items, not an item followed by two
+      // paragraphs wedged inside the <ul>.
+      //
+      // There is deliberately no `emptyExit` counterpart: that gesture means "an
+      // Enter on an EMPTY item leaves the list", and a paste is not empty -- it
+      // has text to place, and the item it lands in stops being empty.
+      if (intent.kind === "paste") {
+        const bi = blockInfo(lo);
+        if (bi && bi.type === "list-item" && bi.parent !== "root") {
+          intent = { ...intent, sibling: { type: "list-item", parent: bi.parent } };
         }
       }
 

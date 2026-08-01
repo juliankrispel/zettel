@@ -18,7 +18,15 @@ export type SkipCode =
   // An offset that the view cannot address, because a view filter renders a subset of the model.
   | "unaddressable-offset"
   // A presentation hook threw. The doc mutation it accompanied stands; the hook's effect does not.
-  | "hook-threw";
+  | "hook-threw"
+  // An editing gesture arrived as an inputType this surface does not model, so it was CANCELLED
+  // rather than allowed to proceed. The alternative — letting the browser's default run — is not
+  // a lesser degradation but a worse one: the browser writes into the DOM, the model never hears
+  // about it, and the two diverge until the next reconcile silently discards the difference.
+  // Refusing keeps the invariant (the DOM is a projection of the model, never a second source of
+  // truth) and makes the gap a visible no-op. `detail` names the inputType, which is what a
+  // consumer needs to decide whether to implement it.
+  | "unsupported-input";
 
 export interface Skip {
   readonly code: SkipCode;
