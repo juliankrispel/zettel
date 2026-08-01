@@ -112,6 +112,11 @@ const handlePostTxn = async (req: IncomingMessage, res: ServerResponse, txnsDir:
 
 type Seat = { agent: string; since: number };
 
+interface ButlerOptions {
+  readonly eventSweepMs?: number;
+  readonly eventWatch?: boolean;
+}
+
 // SSE: emit the name of every new txn file the watcher observes, plus a `presence` roster of
 // connections that named themselves with `?as=`. The roster is CONNECTION METADATA about
 // sockets this process already owns — no document byte is parsed to build it, so the relay
@@ -126,6 +131,7 @@ const handleEvents = (
   seats: Map<ServerResponse, string>,
   since: Map<string, number>,
   broadcastPresence: (only?: ServerResponse) => void,
+  opts: ButlerOptions,
 ): void => {
   mkdirSync(txnsDir, { recursive: true }); // the watcher needs the directory to exist
   res.writeHead(200, {
@@ -140,18 +146,33 @@ const handleEvents = (
     seats.set(res, as);
     if (!since.has(as)) since.set(as, Date.now());
   }
-  const seen = new Set<string>();
-  let watcher: FSWatcher;
+  const seen = new Set<string>(listTxnFiles(txnsDir));
+  let watcher: FSWatcher | undefined;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const offer = (name: string): void => {
+    if (!name.endsWith(".json") || seen.has(name)) return;
+    if (!existsSync(join(txnsDir, name))) return; // ignore deletes/renames-away
+    seen.add(name);
+    res.write(`event: txn\ndata: ${name}\n\n`);
+  };
+  const sweep = (): void => {
+    for (const name of listTxnFiles(txnsDir)) offer(name);
+  };
   try {
-    watcher = watch(txnsDir, { recursive: true }, (_event, filename) => {
-      if (filename === null) return;
-      const name = filename.split(sep).join("/");
-      if (!name.endsWith(".json") || seen.has(name)) return;
-      if (!existsSync(join(txnsDir, name))) return; // ignore deletes/renames-away
-      seen.add(name);
-      res.write(`event: txn\ndata: ${name}\n\n`);
-    });
+    if (opts.eventWatch !== false) {
+      watcher = watch(txnsDir, { recursive: true }, (_event, filename) => {
+        if (typeof filename !== "string") return;
+        offer(filename.split(sep).join("/"));
+      });
+      watcher.on("error", () => {
+        watcher?.close();
+        watcher = undefined;
+      });
+    }
+    timer = setInterval(sweep, opts.eventSweepMs ?? 2000);
   } catch (err) {
+    timer && clearInterval(timer);
+    watcher?.close();
     clients.delete(res);
     seats.delete(res);
     // Same guard as the normal close path: drop the `since` stamp only when no other live
@@ -162,7 +183,8 @@ const handleEvents = (
     throw err;
   }
   req.on("close", () => {
-    watcher.close();
+    timer && clearInterval(timer);
+    watcher?.close();
     const agent = seats.get(res);
     clients.delete(res);
     seats.delete(res);
@@ -177,7 +199,7 @@ const handleEvents = (
   if (as !== null && as !== "") broadcastPresence();
 };
 
-export const createButler = (docDir: string): Server => {
+export const createButler = (docDir: string, opts: ButlerOptions = {}): Server => {
   const txnsDir = join(docDir, "txns");
   const clients = new Set<ServerResponse>();
   const seats = new Map<ServerResponse, string>();
@@ -239,7 +261,7 @@ export const createButler = (docDir: string): Server => {
       return void res.end(rosterJson());
     }
     if (req.method === "GET" && path === "/events")
-      return handleEvents(req, res, txnsDir, url.searchParams.get("as"), clients, seats, since, broadcastPresence);
+      return handleEvents(req, res, txnsDir, url.searchParams.get("as"), clients, seats, since, broadcastPresence, opts);
     if (req.method === "POST" && path === "/txn")
       return void handlePostTxn(req, res, txnsDir, url.searchParams.get("name")).catch(() => sendError(res, 500, "write failed"));
     sendError(res, 404, `no route for ${req.method} ${path}`);

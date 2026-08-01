@@ -26,23 +26,28 @@ beforeEach(() => {
   docDir = mkdtempSync(join(tmpdir(), "butler-"));
 });
 
-const startWith = async (files: Record<string, string>, writeBase = true): Promise<void> => {
+const startWith = async (
+  files: Record<string, string>,
+  writeBase = true,
+  opts?: Parameters<typeof createButler>[1],
+): Promise<void> => {
   if (writeBase) writeFileSync(join(docDir, "base.json"), BASE_JSON);
   const txns = join(docDir, "txns");
   mkdirSync(txns, { recursive: true });
   for (const [name, content] of Object.entries(files)) writeFileSync(join(txns, name), content);
-  server = createButler(docDir);
+  server = createButler(docDir, opts);
   const port = await listen(server);
   base = `http://127.0.0.1:${port}`;
 };
 
 // Read SSE frames from a live connection. Returns a handle that accumulates `presence`
 // payloads and can be closed — the butler drops a seat when the request closes.
-const openEvents = async (as?: string): Promise<{ presence: unknown[][]; close: () => void }> => {
+const openEvents = async (as?: string): Promise<{ presence: unknown[][]; txns: string[]; close: () => void }> => {
   const url = `${base}/events${as === undefined ? "" : `?as=${encodeURIComponent(as)}`}`;
   const ctrl = new AbortController();
   const res = await fetch(url, { signal: ctrl.signal });
   const presence: unknown[][] = [];
+  const txns: string[] = [];
   const reader = res.body!.getReader();
   void (async () => {
     const dec = new TextDecoder();
@@ -55,15 +60,25 @@ const openEvents = async (as?: string): Promise<{ presence: unknown[][]; close: 
         for (const frame of buf.split("\n\n").slice(0, -1)) {
           const m = /^event: presence\ndata: (.*)$/m.exec(frame);
           if (m) presence.push(JSON.parse(m[1]!) as unknown[]);
+          const txn = /^event: txn\ndata: (.*)$/m.exec(frame);
+          if (txn) txns.push(txn[1]!);
         }
         buf = buf.slice(buf.lastIndexOf("\n\n") + 2);
       }
     } catch { /* aborted */ }
   })();
-  return { presence, close: () => ctrl.abort() };
+  return { presence, txns, close: () => ctrl.abort() };
 };
 
 const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 60));
+const until = async (ok: () => boolean, ms = 1000): Promise<void> => {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    if (ok()) return;
+    if (Date.now() > deadline) throw new Error("timed out waiting for condition");
+    await new Promise((r) => setTimeout(r, 20));
+  }
+};
 
 after(() => {
   server?.close();
@@ -208,6 +223,15 @@ test("GET /events emits an SSE message when a new txn file appears", async (t) =
   await Promise.race([done, new Promise((_, rej) => setTimeout(() => rej(new Error("SSE timeout")), 3000))]);
   controller.abort();
   assert.ok(got.includes("julian.0-2.json"), `expected the new txn name in ${JSON.stringify(got)}`);
+});
+
+test("GET /events reconciles txn files missed by fs.watch", async (t) => {
+  t.after(cleanup);
+  await startWith({}, true, { eventWatch: false, eventSweepMs: 20 });
+  const events = await openEvents();
+  writeFileSync(join(docDir, "txns", "julian.0-2.json"), txnBytes(1));
+  await until(() => events.txns.includes("julian.0-2.json"));
+  events.close();
 });
 
 test("unknown routes return 404", async (t) => {
