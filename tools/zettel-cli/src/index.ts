@@ -18,6 +18,7 @@ import { readDir, writeTxn } from "./doc-io.ts";
 import { cmdInit } from "./init.ts";
 import { cmdAppend } from "./append.ts";
 import { cmdEdit } from "./edit.ts";
+import { bootstrapCheck, bootstrapWarning, cmdBootstrap, promptBootstrapTargets } from "./bootstrap.ts";
 import {
   resolveSeat, promptForSeat, writeStoredSeat, cmdSeat, describeSource, seatsPath,
   assertMintableSeat,
@@ -468,20 +469,47 @@ const port = (name: string, raw: string | null): number | undefined => {
 // it was never in option position.
 const text = (from: number): string => rest.slice(from).join(" ");
 
+const warnIfUnbootstrapped = (v: string, d: string): void => {
+  const warning = bootstrapWarning(v, d);
+  if (warning) console.error(warning);
+};
+
 // Async because the minting set may cost a roster fetch. The catch is on the PROMISE rather than
 // a `try` block: a rejected async verb is invisible to a synchronous try/catch, so keeping the old
 // shape would have turned every write failure into an unhandled rejection instead of the one-line
 // `zettel: <message>` every other error already produces.
 const main = async (): Promise<void> => {
-  if (!verb || !dir) usage();
-  else if (verb === "read") cmdRead(dir, flags);
-  else if (verb === "comment") { if (!rest[0] || rest[1] === undefined) usage(); else await cmdComment(dir, rest[0], text(1), BUTLER); }
-  else if (verb === "reply") { if (!rest[0] || rest[1] === undefined) usage(); else await cmdReply(dir, rest[0], text(1), BUTLER); }
-  else if (verb === "resolve") { if (!rest[0]) usage(); else cmdResolve(dir, rest[0]); }
-  else if (verb === "react") { if (!rest[0] || !rest[1] || !rest[2]) usage(); else cmdReact(dir, rest[0], rest[1], rest[2], flags.has("off")); }
-  else if (verb === "retract") { if (!rest[0]) usage(); else cmdRetract(dir, rest[0], rest[1]); }
+  if (!verb) usage();
+  else if (verb === "bootstrap") {
+    if (dir !== undefined || rest.length > 0) usage();
+    if (flags.has("check")) {
+      for (const line of bootstrapCheck()) console.log(line);
+      return;
+    }
+    const explicitTarget = flags.has("repo") || flags.has("claude") || flags.has("user");
+    const targets = explicitTarget
+      ? { repo: flags.has("repo"), claude: flags.has("claude"), user: flags.has("user") }
+      : process.stdin.isTTY
+        ? await promptBootstrapTargets()
+        : { repo: true, claude: true, user: false };
+    const results = cmdBootstrap(targets);
+    for (const r of results) {
+      console.log(`${r.action} ${r.path}${r.note ? ` — ${r.note}` : ""}`);
+    }
+  }
+  else if (!dir) usage();
+  else if (verb === "read") {
+    warnIfUnbootstrapped(verb, dir);
+    cmdRead(dir, flags);
+  }
+  else if (verb === "comment") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdComment(dir, rest[0], text(1), BUTLER); }
+  else if (verb === "reply") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdReply(dir, rest[0], text(1), BUTLER); }
+  else if (verb === "resolve") { warnIfUnbootstrapped(verb, dir); if (!rest[0]) usage(); else cmdResolve(dir, rest[0]); }
+  else if (verb === "react") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || !rest[1] || !rest[2]) usage(); else cmdReact(dir, rest[0], rest[1], rest[2], flags.has("off")); }
+  else if (verb === "retract") { warnIfUnbootstrapped(verb, dir); if (!rest[0]) usage(); else cmdRetract(dir, rest[0], rest[1]); }
   else if (verb === "stat") cmdStat(dir);
   else if (verb === "init") {
+    warnIfUnbootstrapped(verb, dir);
     // init is the ONE place a human may be asked. Everything else refuses, because everything
     // else can be reached by an automated caller that has no one to answer.
     //
@@ -505,10 +533,12 @@ const main = async (): Promise<void> => {
     persistSeat(dir, read);
   }
   else if (verb === "append") {
+    warnIfUnbootstrapped(verb, dir);
     if (rest.length === 0) usage();
     else cmdAppend(dir, text(0), requireAgent(dir));
   }
   else if (verb === "edit") {
+    warnIfUnbootstrapped(verb, dir);
     await cmdEdit(dir, requireAgent(dir), {
       port: port("port", PORT),
       butlerPort: port("butler-port", BUTLER_PORT),
@@ -516,6 +546,7 @@ const main = async (): Promise<void> => {
     });
   }
   else if (verb === "watch") {
+    warnIfUnbootstrapped(verb, dir);
     // `watch` no longer writes anything (2026-07-28 descope: it starts no session), but it still
     // demands an identity, for a different and equally hard reason — the seat IS the filter. A
     // watcher that does not know who it is cannot decide whether a mention is for it, and the
@@ -528,10 +559,12 @@ const main = async (): Promise<void> => {
     // here — this catch cannot see anything a watcher callback throws.
   }
   else if (verb === "summon") {
+    warnIfUnbootstrapped(verb, dir);
     if (!rest[0]) usage();
     else await cmdSummon(dir, rest[0], { as: AS, butler: BUTLER });
   }
   else if (verb === "seat") {
+    warnIfUnbootstrapped(verb, dir);
     // REFUSE the extra tokens; do not join them. `zettel seat <dir> Julian Krispel` used to store
     // `Julian`, drop `Krispel`, and exit 0 — and a silently truncated identity is not a cosmetic
     // loss here: the stored seat then signs every future transaction in an append-only record,

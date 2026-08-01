@@ -49,6 +49,17 @@ export const VERBS: Record<string, VerbHelp> = {
       "If a record ever misbehaves, KEEP the directory — records are cheap, and a\n" +
       "deleted misbehaving one is a diagnosis you can never re-run.",
   },
+  bootstrap: {
+    usage: "zettel bootstrap [--repo] [--claude] [--user] [--check]",
+    example: "zettel bootstrap --repo",
+    prose:
+      "Installs agent-facing zettel instructions. --repo writes AGENTS.md in the\n" +
+      "current git repo; --claude adds a CLAUDE.md bridge when there is no Claude\n" +
+      "file yet; --user writes Codex user instructions under CODEX_HOME (usually\n" +
+      "~/.codex). With no target flags, bootstrap prompts on a terminal; in a\n" +
+      "non-interactive shell it uses --repo --claude. --check prints what is\n" +
+      "present and missing without writing.",
+  },
   edit: {
     usage: "zettel edit <dir> [--port N] [--butler-port N] [--no-browser]",
     example: "zettel edit thesis.zettel",
@@ -163,6 +174,7 @@ export const FRONT_PAGE = `zettel — a document, and your collaborators, in you
 
 QUICK START
   zettel init <dir>                    create an empty record
+  zettel bootstrap                     teach agents how to collaborate through the CLI
   zettel edit <dir>                    open the editor in your browser
   zettel summon <dir> <thread-handle>  hand a thread to an agent
 

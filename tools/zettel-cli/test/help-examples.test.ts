@@ -43,6 +43,7 @@ const SEAT = "julian";
 // per-user seats file, and a test that writes into the developer's real ~/.config is a test that
 // changes the machine it runs on.
 const ROOT = mkdtempSync(join(tmpdir(), "zettel-help-examples-"));
+execFileSync("git", ["init", "-q", "-b", "main"], { cwd: ROOT, stdio: "pipe" });
 const ENV = {
   ...process.env,
   ZETTEL_AGENT: SEAT,

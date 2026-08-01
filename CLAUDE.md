@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+@AGENTS.md
+
 Read `HANDOVER.md` for architecture. Specs/ADRs live in `docs/` and
 `docs/superpowers/`; the operator process (brainstorm → spec → plan) is
 unchanged by anything below.

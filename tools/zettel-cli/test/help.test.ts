@@ -210,10 +210,12 @@ test("every placeholder used in an example is in the vocabulary the gate substit
     }
     // The record directory is the one other substituted token, and it is a fixed spelling for the
     // same reason: the gate replaces it with a real record.
-    assert.ok(
-      v.example.includes("thesis.zettel"),
-      `${verb}: an example must name the record 'thesis.zettel' — that spelling is the gate's substitution point: ${v.example}`,
-    );
+    if (verb !== "bootstrap") {
+      assert.ok(
+        v.example.includes("thesis.zettel"),
+        `${verb}: an example must name the record 'thesis.zettel' — that spelling is the gate's substitution point: ${v.example}`,
+      );
+    }
   }
   // The other direction: a placeholder nobody uses is dead vocabulary the gate silently carries.
   for (const p of vocab) {
