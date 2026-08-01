@@ -39,6 +39,7 @@ import {
   type Path,
   type PositionId,
   type Run,
+  type SkipSink,
   type Transaction,
 } from "@zettel/model";
 
@@ -193,7 +194,10 @@ const idsInOp = (doc: Doc, op: Op): PositionId[] => {
   return ids;
 };
 
-export const createTxnLoop = (initialDoc: Doc, opts?: { agent?: string; alloc?: Allocator }): TxnLoop => {
+export const createTxnLoop = (
+  initialDoc: Doc,
+  opts?: { agent?: string; alloc?: Allocator; onSkip?: SkipSink },
+): TxnLoop => {
   let doc = initialDoc;
   // The session Allocator. DEFAULT (no `opts.alloc`): a fresh `createAllocator(agent, 1)` -- a
   // distinct agent from the base doc's authors, so its ids never collide with the seed (the
@@ -328,8 +332,13 @@ export const createTxnLoop = (initialDoc: Doc, opts?: { agent?: string; alloc?: 
     for (const t of txns) {
       // Apply in the ORDER GIVEN (the caller's causal contract) directly onto the ONE
       // authoritative doc, accumulating every txn's ops before the single afterApply hook
-      // below -- no History.commit, no onCommit queueing.
-      doc = apply(doc, t);
+      // below -- no History.commit, no onCommit queueing. `opts?.onSkip` (Task 5b): this is
+      // the THIRD apply() call site (loadDoc and Store's replay are the other two) and the
+      // one newsprint's SSE peer-txn path folds through (main.ts) -- without wiring the sink
+      // here, an unregistered-island-type/island-absent/unaddressable-offset in a peer's
+      // transaction stays silent on this surface while the Client/Store side already reports
+      // it, one running app with two integration paths and opposite behaviour.
+      doc = apply(doc, t, opts?.onSkip);
       // Pin 1: advance the shared allocator's own same-agent high-water past every op id
       // this txn just integrated, so a LATER local undo's fresh counter-op is guaranteed to
       // dominate (pidCompare) any same-agent op integrated here. `observe` no-ops for a
@@ -339,13 +348,28 @@ export const createTxnLoop = (initialDoc: Doc, opts?: { agent?: string; alloc?: 
       // retained) even if this same op just deleted it.
       for (const op of t.ops) for (const id of idsInOp(doc, op)) alloc.observe(id);
     }
+    // CONTAINMENT (ADR 021, row 29). These two hooks are PRESENTATION: they repaint and they move
+    // a caret. A throw in either used to propagate out of applyExternal and skip the caller's
+    // notify(), so a cosmetic failure silently killed a correctness one -- the surface simply
+    // stopped repainting when a peer's write landed, with nothing a user could see.
+    //
+    // The `doc = apply(...)` loop ABOVE is deliberately NOT contained: failing to mutate the
+    // Doc is a correctness failure and stays loud. Failing to paint it is survivable --
+    // provided it is said, which is what the sink is for. Containment without the report would be
+    // this same bug wearing a `try`.
+    const runHook = (what: "afterApply" | "restoreCaret", fn: () => void): void => {
+      try { fn(); }
+      catch (e) {
+        opts?.onSkip?.({ code: "hook-threw", detail: `${what}: ${e instanceof Error ? e.message : String(e)}` });
+      }
+    };
     // ONE re-render for the whole batch, driven by the caller's own hook (mount.ts's
     // rootBinding.update() + refreshCellLayer()).
-    hooks.afterApply?.();
+    runHook("afterApply", () => hooks.afterApply?.());
     // Restore the caret against the POST-integration doc -- resolveAnchor is pure over
     // (doc, anchor), so this lands on the same logical character(s) the snapshot named,
     // wherever the integrated ops left them (amendment 3's three-row gate).
-    if (snap && hooks.restoreCaret) hooks.restoreCaret(snap, doc);
+    if (snap && hooks.restoreCaret) runHook("restoreCaret", () => hooks.restoreCaret!(snap, doc));
     return true;
   };
 

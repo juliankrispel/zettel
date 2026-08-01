@@ -41,7 +41,14 @@ export const rawDeliver = (base: Doc, order: readonly Transaction[]): Doc => {
     for (let i = 0; i < pending.length; ) {
       const t = pending[i]!;
       if (deps(t).every((d) => present(acc, d))) {
-        acc = t.ops.reduce(applyOp, acc);
+        // Explicit lambda, not a bare `applyOp` reference: `reduce` calls its callback with
+        // (acc, value, index, array), and applyOp's optional third param would otherwise
+        // receive the op's index as `onSkip` (see the note in @zettel/model's `apply`).
+        // GATED BY TYPECHECK: reverting this line to bare `t.ops.reduce(applyOp, acc)` fails
+        // `pnpm typecheck` (TS2322 + TS2769 on this line) — confirmed by reverting and running
+        // typecheck (2026-07-31, task 1 fix round). No fuzz run here currently drives a skipped
+        // op through this fold, so it is typecheck, not a red test, that guards this site.
+        acc = t.ops.reduce((d, op) => applyOp(d, op), acc);
         pending.splice(i, 1);
         progress = true;
       } else i++;

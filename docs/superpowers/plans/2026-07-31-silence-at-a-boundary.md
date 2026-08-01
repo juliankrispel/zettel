@@ -35,6 +35,42 @@ inside `tools/`), pnpm workspaces, vitest (`packages/**`, `tools/newsprint/web/*
 - **Never pass a bare function reference to `Array.prototype.reduce`** once that function takes
   an optional third parameter — see Task 1, Step 1.
 - Run `pnpm test` and `pnpm typecheck` before every commit.
+- **`pnpm typecheck` is RED at this branch's base, and that is not yours to fix.** Verified by
+  running it on the primary checkout at the same commit, not inferred from a label — "pre-existing"
+  is a provenance claim and the board carries a whole row (25) about someone asserting one without
+  a witness. The baseline is **exactly these three lines** (`mount.ts:269` appears twice; `tsc -b`
+  reports it once per referencing project):
+
+  ```
+  packages/editor/src/editor.ts(257,32): error TS2379: ... 'alloc: Allocator | undefined' ... exactOptionalPropertyTypes
+  packages/view-dom/src/mount.ts(269,51): error TS2379: ... 'alloc: Allocator | undefined' ... exactOptionalPropertyTypes
+  packages/view-dom/src/mount.ts(269,51): error TS2379: ... 'alloc: Allocator | undefined' ... exactOptionalPropertyTypes
+  ```
+
+  **Re-pinned after Task 5b** (which added an option to both of those object literals): still
+  **exactly three** errors at the same **two locations**, but the line numbers moved and the
+  message text now also enumerates `onSkip: SkipSink | undefined`. Count by LOCATION and
+  COUNT, not by line number — both shift whenever a file above them grows:
+
+  ```
+  1 × packages/editor/src/editor.ts(263,32): error TS2379
+  2 × packages/view-dom/src/mount.ts(275,51): error TS2379
+  ```
+
+  Before each commit, run `pnpm typecheck` and confirm the error list is **exactly** those three —
+  no more, no fewer, no new locations. A fourth line is yours. Do not "fix" the three: they are out
+  of this plan's scope, and touching `editor.ts` invites exactly the scope creep this constraint
+  exists to prevent.
+- **All three baseline errors are the same shape — passing an optional property as
+  `T | undefined` under `exactOptionalPropertyTypes: true`.** Tasks 3 and 5 add optional
+  properties (`StoreOptions.onSkip`, `createTxnLoop`'s `opts.onSkip`) and can easily produce a
+  fourth of the same kind. If you do, fix YOUR error (omit the key rather than passing
+  `undefined`); do not add `| undefined` to the target's type.
+- **`tools/*` are NOT pnpm workspace projects** — `pnpm-workspace.yaml` declares only
+  `packages/*`. `pnpm --filter @zettel-tools/... test` matches nothing and exits without running a
+  thing. Run collab-proto's suite as `cd tools/collab-proto; npm run test:model` (87 tests at
+  baseline). Use `;` and never `&&` after `cd`: this environment's `cd` is nvm-wrapped and returns
+  non-zero without a `.nvmrc`, so `cd X && cmd` silently runs nothing and reports success.
 
 ---
 
@@ -433,7 +469,7 @@ test("a clean record calls onSkips not at all", () => {
 
 - [ ] **Step 2: Run it — it must FAIL**
 
-Run: `pnpm --filter @zettel-tools/collab-proto test`
+Run: `cd tools/collab-proto; npm run test:model`
 Expected: FAIL — `loadDoc` takes three parameters, so the fourth argument is ignored and
 `seen.length` is 0, and `LoadSkip` does not exist (a type error under `pnpm typecheck`).
 
@@ -491,7 +527,7 @@ and inside phase 2:
 
 - [ ] **Step 4: Run — it must PASS**
 
-Run: `pnpm --filter @zettel-tools/collab-proto test`
+Run: `cd tools/collab-proto; npm run test:model`
 Expected: both new tests pass, and `loader-quarantine.test.ts` still passes untouched (the
 default parameter keeps every existing caller working).
 
@@ -635,7 +671,8 @@ the wrong reason" entry records.
 
 - [ ] **Step 6: Run both suites — they must PASS**
 
-Run: `pnpm vitest run packages/editor-core/src/store.skips.test.ts && pnpm --filter @zettel-tools/collab-proto test`
+Run, from the repo root: `pnpm vitest run packages/editor-core/src/store.skips.test.ts`
+Then, separately: `cd tools/collab-proto; npm run test:model`
 Expected: all green.
 
 - [ ] **Step 7: Mutation-prove**

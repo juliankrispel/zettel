@@ -5,6 +5,7 @@ import { applyOp, type Op, type Splice } from "./ops.js";
 import { diffMarks, fallbackAlloc } from "./mark-invert.js";
 import { docAtPath, type Path } from "./islands.js";
 import { getIslandModel } from "./island-registry.js";
+import type { SkipSink } from "./skip.js";
 
 export interface TxMeta { readonly origin: string; readonly agent: AgentId; readonly undoGroup?: string }
 export interface Transaction { readonly ops: readonly Op[]; readonly meta: TxMeta }
@@ -15,7 +16,13 @@ export type Inverted =
 
 export const tx = (meta: TxMeta, ...ops: Op[]): Transaction => ({ ops, meta });
 
-export const apply = (doc: Doc, t: Transaction): Doc => t.ops.reduce(applyOp, doc);
+// NOT `t.ops.reduce(applyOp, doc)`: reduce calls its callback with (acc, value, index, array), so
+// a bare `applyOp` reference would receive the op's INDEX as its `onSkip` argument — 0 for the
+// first op (falsy, so the sink silently vanishes) and 1 for the second (not callable, so it
+// throws). An API whose misuse is indistinguishable from correct use is itself a member of the
+// family this parameter exists to end. Gated by ops.silence.test.ts's explicit-lambda test.
+export const apply = (doc: Doc, t: Transaction, onSkip?: SkipSink): Doc =>
+  t.ops.reduce((d, op) => applyOp(d, op, onSkip), doc);
 
 // Splice and mark ops are invertible — INCLUDING path-scoped ones (a cell edit), whose
 // inverse carries the same path (see invert). `island` (structural) ops are ALSO
@@ -110,7 +117,10 @@ export const invertWith = (t: Transaction, before: Doc, alloc: Allocator | undef
     states = s;
     after = s[s.length - 1]!;
   } else {
-    after = t.ops.reduce(applyOp, before);
+    // `invert` computes a HYPOTHETICAL inverse; it does not apply to the record. A skip reported
+    // from here would be a phantom event no user action caused, so no sink is threaded. The
+    // lambda is still required: see the reduce note on `apply` above.
+    after = t.ops.reduce((d, op) => applyOp(d, op), before);
   }
   // One allocator for BOTH splice livenessIds and mark counter-op ids.
   // fallbackAlloc's dominance (2M seed) only holds if t's own mark-op ids share
@@ -146,7 +156,17 @@ export const invertWith = (t: Transaction, before: Doc, alloc: Allocator | undef
     // mark: handled by diffMarks below, not here.
   }
   // 2. D = after with splice/island inverses applied → live-atom set + island state equal `before`'s.
-  const D = spliceInvs.reduce(applyOp, after);
+  // Same reduce trap as `apply`'s (see the note above), and the same no-sink rationale as the
+  // `after` fold above: this is still `invert`'s internal hypothetical, not an applied transaction.
+  // GATED BY TYPECHECK, not by a unit test: reverting this to the bare `spliceInvs.reduce(applyOp,
+  // after)` form does not fail any of the 245 packages/model tests (spliceInvs's ops are always
+  // constructed against islands/positions the walk already confirmed exist, so `skip(...)` is
+  // never reached here in current usage) — but it DOES fail `pnpm typecheck` (TS2769 at this line
+  // plus a TS2345 at the next), because `reduce`'s 4-arg callback shape no longer matches
+  // `applyOp`'s widened signature. The plan pins typecheck's baseline at exactly 3 pre-existing
+  // lines, so a 4th is a hard, enforced failure — confirmed by reverting this line and running
+  // `pnpm typecheck` (2026-07-31, task 1 fix round).
+  const D = spliceInvs.reduce((d, op) => applyOp(d, op), after);
   // 3. Base-diff marks (full-walk in Task 1; domain-restricted in Task 3).
   const markInvs = diffMarks(before, D, t.ops, a, mode);
 

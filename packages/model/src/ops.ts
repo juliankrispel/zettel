@@ -5,6 +5,7 @@ import { runLength, type Run, type IslandRun } from "./runs.js";
 import type { MarkOp } from "./marks.js";
 import type { Path } from "./islands.js";
 import { getIslandModel } from "./island-registry.js";
+import type { Skip, SkipSink } from "./skip.js";
 
 export type InsertRef = PositionId | "doc-start";
 
@@ -38,16 +39,20 @@ const idOfPositionInRun = (r: Run, i: number): PositionId =>
   r.kind === "text" ? pid(r.startId.agent, r.startId.counter + i) : r.id;
 
 // Expand runs to a flat position list, filter deletes, insert content after `after`, re-compress text.
-export const applyOp = (doc: Doc, op: Op): Doc => {
+export const applyOp = (doc: Doc, op: Op, onSkip?: SkipSink): Doc => {
+  const skip = (code: Skip["code"], detail: string): Doc => {
+    onSkip?.({ code, detail });
+    return doc;
+  };
   const path = op.path ?? [];
   if (path.length > 0) {
     const [step, ...rest] = path;
     const runs = [...doc.store.runs()];
     const idx = runs.findIndex((r) => r.kind === "island" && pidEquals(r.id, step!.islandId));
-    if (idx < 0) return doc; // island deleted -> drop
+    if (idx < 0) return skip("island-absent", `path step names island ${step!.islandId.agent}@${step!.islandId.counter}, not in doc`);
     const isl = runs[idx] as IslandRun;
     const slot = isl.slots[step!.slotId] ?? { store: arrayStore([]), markOps: [] };
-    const newSlot = applyOp(slot, { ...op, path: rest });
+    const newSlot = applyOp(slot, { ...op, path: rest }, onSkip);
     const updatedIsland: IslandRun = { ...isl, slots: { ...isl.slots, [step!.slotId]: newSlot } };
     // replaceRun (Task 5): path-copies only the island's own chunk/leaf — the outer store
     // keeps its backend (sumTree stays sumTree) and every other chunk keeps id+version
@@ -60,9 +65,10 @@ export const applyOp = (doc: Doc, op: Op): Doc => {
   if (op.op === "island") {
     const runs = [...doc.store.runs()];
     const idx = runs.findIndex((r) => r.kind === "island" && pidEquals(r.id, op.islandId));
-    if (idx < 0) return doc;
-    const facet = getIslandModel((runs[idx] as IslandRun).islandType);
-    if (!facet) return doc; // unregistered island type: structural op is a no-op (fallback)
+    if (idx < 0) return skip("island-absent", `op targets island ${op.islandId.agent}@${op.islandId.counter}, not in doc`);
+    const islandType = (runs[idx] as IslandRun).islandType;
+    const facet = getIslandModel(islandType);
+    if (!facet) return skip("unregistered-island-type", islandType);
     const updatedIsland = facet.applyChange(runs[idx] as IslandRun, op.change);
     return { store: doc.store.replaceRun(op.islandId, updatedIsland), markOps: doc.markOps };
   }
