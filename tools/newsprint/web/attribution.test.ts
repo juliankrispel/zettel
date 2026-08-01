@@ -1,0 +1,205 @@
+// @vitest-environment jsdom
+import { expect, test } from "vitest";
+import {
+  apply,
+  doc,
+  marker,
+  pid,
+  serialize,
+  spliceAt,
+  text,
+  tx,
+} from "@zettel/model";
+import { project } from "@zettel/projection";
+import { txnToJson, envelopeOf } from "../../collab-proto/src/txn-io.ts";
+import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
+import {
+  agentShaped,
+  applyBlockCaptions,
+  blockCaptions,
+  buildAttributionIndex,
+  captionText,
+  formatClaimedTime,
+  mastheadAttribution,
+  renderMastheadAttribution,
+  syncCaretCaption,
+  timestampedCommitLocal,
+} from "./attribution.ts";
+
+const claims = (...items: { agent: string; range: string; time?: number }[]) => buildAttributionIndex(items);
+
+test("G-4: agent italic is grammar, not registry", () => {
+  expect(agentShaped("julian")).toBe(false);
+  expect(agentShaped("advisor/claude")).toBe(true);
+  expect(agentShaped("cc/confident-pasteur-d734d6")).toBe(true);
+});
+
+test("G-1: mixed block requires +N and equal counts break lexicographically", () => {
+  const d = doc(
+    marker(pid("m", 0), "paragraph"),
+    text(pid("bob", 0), "bb"),
+    text(pid("alice", 0), "aa"),
+  );
+  const index = claims(
+    { agent: "bob", range: "0-1", time: 10 },
+    { agent: "alice", range: "0-1", time: 20 },
+  );
+
+  const first = blockCaptions(d, index);
+  const second = blockCaptions(d, index);
+
+  expect(JSON.stringify(first)).toBe(JSON.stringify(second));
+  expect(first).toHaveLength(1);
+  expect(first[0]!.seat).toBe("alice");
+  expect(first[0]!.others).toBe(1);
+  expect(captionText(first[0]!, 20)).toContain("alice +1");
+});
+
+test("G-1: a majority hand in a mixed block is still not a bare name", () => {
+  const d = doc(
+    marker(pid("m", 0), "paragraph"),
+    text(pid("julian", 0), "abc"),
+    text(pid("claude", 0), "d"),
+  );
+  const [caption] = blockCaptions(d, claims({ agent: "julian", range: "0-2" }, { agent: "claude", range: "0" }));
+  expect(caption).toMatchObject({ seat: "julian", others: 1 });
+  expect(captionText(caption!)).toContain("julian +1");
+});
+
+test("G-2: undated renders visibly in masthead and caption", () => {
+  const d = doc(marker(pid("m", 0), "paragraph"), text(pid("julian", 0), "hello"));
+  const index = claims({ agent: "m", range: "0" }, { agent: "julian", range: "0-4" });
+  const host = document.createElement("header");
+  renderMastheadAttribution(host, mastheadAttribution(d, index));
+  const [caption] = blockCaptions(d, index);
+
+  expect(host.textContent).toContain("revised time unclaimed");
+  expect(formatClaimedTime(undefined).text).toBe("time unclaimed");
+  expect(captionText(caption!)).toContain("time unclaimed");
+});
+
+test("L0: delete-only txns move revised time but do not add a seat", () => {
+  const yesterday = 100;
+  const today = 200;
+  const base = doc(
+    marker(pid("julian", 0), "paragraph"),
+    text(pid("julian", 1), "keep"),
+    marker(pid("julian", 5), "paragraph"),
+    text(pid("julian", 6), "drop"),
+  );
+  const deleted = apply(base, tx(
+    { origin: "delete", agent: "claude" },
+    { op: "splice", deleteIds: [pid("julian", 5), pid("julian", 6), pid("julian", 7), pid("julian", 8), pid("julian", 9)], livenessId: pid("claude", 0) },
+  ));
+  const masthead = mastheadAttribution(deleted, claims(
+    { agent: "julian", range: "0-9", time: yesterday },
+    { agent: "claude", range: "0", time: today },
+  ));
+
+  expect(masthead.seats.map((s) => s.seat)).toEqual(["julian"]);
+  expect(masthead.revisedTime).toBe(today);
+});
+
+test("L0: marker-only seats do not enter the byline", () => {
+  const d = doc(marker(pid("outline", 0), "paragraph"), text(pid("julian", 0), "words"));
+  const masthead = mastheadAttribution(d, claims(
+    { agent: "outline", range: "0", time: 100 },
+    { agent: "julian", range: "0-4", time: 100 },
+  ));
+  expect(masthead.seats.map((s) => s.seat)).toEqual(["julian"]);
+});
+
+test("L1 named limit: deleting another hand leaves caption live-only", () => {
+  const base = doc(
+    marker(pid("m", 0), "paragraph"),
+    text(pid("julian", 0), "old"),
+    text(pid("claude", 0), "new"),
+  );
+  const trimmed = apply(base, tx(
+    { origin: "delete", agent: "claude" },
+    { op: "splice", deleteIds: [pid("claude", 0), pid("claude", 1), pid("claude", 2)], livenessId: pid("claude", 3) },
+  ));
+  const [caption] = blockCaptions(trimmed, claims(
+    { agent: "m", range: "0" },
+    { agent: "julian", range: "0-2", time: 100 },
+    { agent: "claude", range: "0-3", time: 200 },
+  ));
+
+  expect(caption).toMatchObject({ seat: "julian", others: 0, time: 100 });
+  expect(captionText(caption!, 100)).toContain("julian · just now");
+});
+
+test("G-3: meta.time never reorders replay or projection", () => {
+  const base = serialize(doc(marker(pid("base", 0), "paragraph")));
+  const t1 = tx({ origin: "insert", agent: "alice" }, spliceAt(doc(marker(pid("base", 0), "paragraph")), 1, 0, [text(pid("alice", 0), "a")]));
+  const d1 = apply(doc(marker(pid("base", 0), "paragraph")), t1);
+  const t2 = tx({ origin: "insert", agent: "bob" }, spliceAt(d1, 2, 0, [text(pid("bob", 0), "b")]));
+  const timed = [
+    { name: "alice.0.json", json: txnToJson(envelopeOf(t1, "0", { seq: 1, time: 1_000 })) },
+    { name: "bob.0.json", json: txnToJson(envelopeOf(t2, "0", { seq: 2, time: 2_000 })) },
+  ];
+  const untimed = [
+    { name: "alice.0.json", json: txnToJson(envelopeOf(t1, "0", { seq: 1 })) },
+    { name: "bob.0.json", json: txnToJson(envelopeOf(t2, "0", { seq: 2 })) },
+  ];
+  const timedDoc = loadDoc(base, timed, () => {}, () => {});
+  const untimedDoc = loadDoc(base, untimed, () => {}, () => {});
+
+  expect(serialize(timedDoc)).toBe(serialize(untimedDoc));
+  expect(JSON.stringify(project(timedDoc))).toBe(JSON.stringify(project(untimedDoc)));
+});
+
+test("DOM: masthead italicizes agent-shaped seats and block captions skip empty blocks", () => {
+  const mastheadHost = document.createElement("header");
+  renderMastheadAttribution(mastheadHost, {
+    seats: [
+      { seat: "julian", liveCount: 4, agentShaped: false },
+      { seat: "advisor/claude", liveCount: 2, agentShaped: true },
+    ],
+    revisedTime: 1_000,
+  }, 1_000);
+  expect(mastheadHost.textContent).toContain("julian, advisor/claude · revised just now");
+  expect(mastheadHost.querySelector("em")?.textContent).toBe("advisor/claude");
+
+  const editorEl = document.createElement("div");
+  const p = document.createElement("p");
+  p.dataset["z"] = "m:0";
+  const empty = document.createElement("p");
+  empty.dataset["z"] = "m:1";
+  editorEl.append(p, empty);
+  applyBlockCaptions(editorEl, [{ blockId: "m:0", seat: "julian", others: 0 }]);
+  expect(p.getAttribute("data-attribution-caption")).toContain("julian");
+  expect(empty.hasAttribute("data-attribution-caption")).toBe(false);
+});
+
+test("DOM: caret class is local view state only", () => {
+  const editorEl = document.createElement("div");
+  document.body.append(editorEl);
+  const p = document.createElement("p");
+  p.dataset["z"] = "m:0";
+  p.setAttribute("data-attribution-caption", "julian · time unclaimed");
+  p.append(document.createTextNode("hello"));
+  editorEl.append(p);
+
+  const range = document.createRange();
+  range.setStart(p.firstChild!, 1);
+  range.collapse(true);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  syncCaretCaption(editorEl);
+
+  expect(p.classList.contains("zattrib-caret")).toBe(true);
+});
+
+test("generic newsprint typing adapter stamps a fresh meta.time claim", () => {
+  const txn = tx({ origin: "edit", agent: "julian" });
+  const seen: number[] = [];
+  const commit = timestampedCommitLocal((_txn, time) => {
+    seen.push(time);
+    return { name: "julian.1.json", json: "{}" };
+  }, () => 1234);
+
+  expect(commit(txn)).toEqual({ name: "julian.1.json", json: "{}" });
+  expect(seen).toEqual([1234]);
+});

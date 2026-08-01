@@ -32,6 +32,13 @@ header#masthead {
   color: #8d867a;
 }
 header#masthead strong { font-weight: 500; letter-spacing: 0.24em; }
+header#masthead em {
+  font-style: italic;
+  letter-spacing: 0.18em;
+}
+header#masthead .zattrib-seat {
+  white-space: nowrap;
+}
 
 /* headings and paragraphs, generic — no homepage numbering or apparatus */
 #editor h1 {
@@ -83,6 +90,32 @@ header#masthead strong { font-weight: 500; letter-spacing: 0.24em; }
   white-space: pre-wrap;
 }
 #editor:focus { outline: none; }
+
+/* L1 attribution captions: left-margin testimony, visible only on hover/caret. The text is
+   read-side projection in data attributes; CSS only decides when it whispers. */
+#editor [data-attribution-caption] {
+  position: relative;
+}
+#editor [data-attribution-caption]::before {
+  content: attr(data-attribution-caption);
+  position: absolute;
+  right: calc(100% + 1.1rem);
+  top: 0.28em;
+  width: 8rem;
+  opacity: 0;
+  pointer-events: none;
+  font-size: 0.62rem;
+  line-height: 1.25;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: right;
+  color: rgba(141, 134, 122, 0.86);
+  transition: opacity 160ms ease 120ms;
+}
+#editor [data-attribution-caption]:hover::before,
+#editor [data-attribution-caption].zattrib-caret::before {
+  opacity: 1;
+}
 
 /* ---- the write-failure surface -------------------------------------------
    Deliberately the one loud thing on a quiet page. A failed commit used to be a

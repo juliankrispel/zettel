@@ -148,6 +148,13 @@ const typeInto = async (page: Page, text: string): Promise<void> => {
   await page.keyboard.type(text, { delay: 30 });
 };
 
+const waitUntilReady = async (page: Page): Promise<void> => {
+  await expect(page.locator("#booting")).toBeHidden();
+  await expect
+    .poll(() => page.locator("#editor").evaluate((el) => el.isContentEditable), { timeout: 15_000 })
+    .toBe(true);
+};
+
 /** Counters installed before any page script runs, so nothing the surface does escapes them. */
 interface PostMeter { posts: number; inflight: number; maxInflight: number }
 const meterPosts = (page: Page): Promise<void> =>
@@ -175,7 +182,7 @@ test("a keystroke typed under the prompt-confirmed seat reaches the record and c
   const s = await startSession();
   try {
     await page.goto(s.url);
-    await expect(page.locator("#masthead")).toHaveText("julian-krispel");
+    await waitUntilReady(page);
     const before = txnNames(s.rec);
 
     await typeInto(page, "the stranger types this");
@@ -218,7 +225,7 @@ test("pasted text reaches the record, blocks and all", async ({ page, context })
   const s = await startSession();
   try {
     await page.goto(s.url);
-    await expect(page.locator("#masthead")).toHaveText("julian-krispel");
+    await waitUntilReady(page);
     const before = txnNames(s.rec);
 
     await page.locator("#editor").click();
@@ -331,7 +338,7 @@ test("with the bundle loaded, the surface becomes editable and says it is ready"
   const s = await startSession();
   try {
     await page.goto(s.url);
-    await expect(page.locator("#masthead")).toHaveText("julian-krispel");
+    await waitUntilReady(page);
     await expect
       .poll(() => page.locator("#editor").evaluate((el) => el.isContentEditable), { timeout: 15_000 })
       .toBe(true);

@@ -136,6 +136,13 @@ const typeInto = async (page: Page, text: string): Promise<void> => {
   await page.keyboard.type(text, { delay: 20 });
 };
 
+const waitUntilReady = async (page: Page): Promise<void> => {
+  await expect(page.locator("#booting")).toBeHidden();
+  await expect
+    .poll(() => page.locator("#editor").evaluate((el) => el.isContentEditable), { timeout: 15_000 })
+    .toBe(true);
+};
+
 // The block handle for the paragraph containing `needle` -- `zettel read --handles` prints one
 // line per body block, handle first. Skips `(empty)` rows (an empty block has no handle at all).
 const blockHandleFor = (rec: string, home: string, needle: string): string => {
@@ -178,7 +185,7 @@ test("G3: an anchor split into >=3 spans positions the rail indicator at the uni
   const s = await startSession();
   try {
     await page.goto(s.url);
-    await expect(page.locator("#masthead")).toHaveText("julian-krispel");
+    await waitUntilReady(page);
 
     // Long enough to wrap across several lines at the default viewport width, with a markdown
     // link over words 10-12 -- strictly inside the anchor, touching neither edge.
@@ -252,7 +259,7 @@ test("G5-ii: after clicking Send, real keystrokes land in the composer, not the 
   const s = await startSession();
   try {
     await page.goto(s.url);
-    await expect(page.locator("#masthead")).toHaveText("julian-krispel");
+    await waitUntilReady(page);
 
     await typeInto(page, "a paragraph a thread will anchor to");
     await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);
@@ -305,7 +312,7 @@ test("clicking a text anchor opens its comment thread without duplicating the qu
   const s = await startSession();
   try {
     await page.goto(s.url);
-    await expect(page.locator("#masthead")).toHaveText("julian-krispel");
+    await waitUntilReady(page);
 
     const sentence = "a paragraph whose anchored text should be the only quote";
     await typeInto(page, sentence);
@@ -352,7 +359,7 @@ test("mentions UX: a never-written watcher appears in the menu, mints visibly, a
     }, { timeout: 10_000 }).toBe(true);
 
     await page.goto(s.url);
-    await expect(page.locator("#masthead")).toHaveText("julian-krispel");
+    await waitUntilReady(page);
     await typeInto(page, "a paragraph that needs an agent");
     await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);
 
@@ -391,7 +398,7 @@ test("G7: a mouse selection commented from the browser reads back, verbatim, fro
   const s = await startSession();
   try {
     await page.goto(s.url);
-    await expect(page.locator("#masthead")).toHaveText("julian-krispel");
+    await waitUntilReady(page);
 
     const sentence = "The quick brown fox jumps over the lazy dog";
     await typeInto(page, sentence);
@@ -452,7 +459,7 @@ test("carried (Task 5 review): the resolved/orphaned group is never absolutely p
   const s = await startSession();
   try {
     await page.goto(s.url);
-    await expect(page.locator("#masthead")).toHaveText("julian-krispel");
+    await waitUntilReady(page);
 
     await typeInto(page, "a paragraph whose thread will be resolved into the group");
     await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);
@@ -496,7 +503,7 @@ test("carried (Task 5 review): a late anchor on a tall record is reached by page
   const s = await startSession();
   try {
     await page.goto(s.url);
-    await expect(page.locator("#masthead")).toHaveText("julian-krispel");
+    await waitUntilReady(page);
 
     // 40 short, distinct paragraphs -- comfortably taller than any one viewport.
     const paras = Array.from({ length: 40 }, (_, i) => `paragraph number ${i} of the tall record`);
@@ -560,7 +567,7 @@ test("carried (Task 9 review): could not reproduce a genuinely all-zero Range re
   try {
     await page.setViewportSize({ width: 400, height: 800 });
     await page.goto(s.url);
-    await expect(page.locator("#masthead")).toHaveText("julian-krispel");
+    await waitUntilReady(page);
 
     expect(zettel(["append", s.rec, "aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd eeeeeeeeee ffffffffff"], s.home).status).toBe(0);
     await expect(page.locator("#editor")).toContainText("aaaaaaaaaa", { timeout: 10_000 });
@@ -624,7 +631,7 @@ test("carried: the whole scene end to end -- select, comment, reply, resolve, th
   const s = await startSession();
   try {
     await page.goto(s.url);
-    await expect(page.locator("#masthead")).toHaveText("julian-krispel");
+    await waitUntilReady(page);
 
     const sentence = "Somewhere in this sentence a phrase gets its own thread";
     await typeInto(page, sentence);
@@ -697,7 +704,7 @@ test("FINDING 2: a refused write shows a visible banner and leaves the composer'
   const s = await startSession();
   try {
     await page.goto(s.url);
-    await expect(page.locator("#masthead")).toHaveText("julian-krispel");
+    await waitUntilReady(page);
 
     await typeInto(page, "a paragraph a thread will anchor to");
     await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);

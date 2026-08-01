@@ -15,6 +15,16 @@ import { createWriter, MintRefusedError, type Writer } from "./writes.ts";
 import { attachSelectionAffordance } from "./selection-comment.ts";
 import { createPaneShell, type PaneShell } from "./pane-shell.ts";
 import { mentionableFrom, type MentionableSeat } from "./mention-menu.ts";
+import {
+  applyBlockCaptions,
+  blockCaptions,
+  buildAttributionIndex,
+  claimsFromFiles,
+  mastheadAttribution,
+  renderMastheadAttribution,
+  syncCaretCaption,
+  timestampedCommitLocal,
+} from "./attribution.ts";
 
 // The newsprint surface: doc-agnostic, ONE continuous @zettel/editor mount over the WHOLE
 // record -- no data-pos regions, no comments/glosses/marginalia/publish
@@ -151,6 +161,19 @@ const paintPane = (): void => {
     },
     onClose: () => { activeHandle = null; paintPane(); },
   });
+};
+
+const paintAttribution = (): void => {
+  if (!client || !editor) return;
+  const index = buildAttributionIndex(claimsFromFiles(client.files()));
+  renderMastheadAttribution($("masthead"), mastheadAttribution(editor.doc, index));
+  applyBlockCaptions($("editor"), blockCaptions(editor.doc, index));
+  syncCaretCaption($("editor"));
+};
+
+const paintSurface = (): void => {
+  paintPane();
+  paintAttribution();
 };
 
 // ---- transport (same butler as every agent) --------------------------------
@@ -327,8 +350,6 @@ const load = async (): Promise<void> => {
   const files = asFiles(body.txns);
   client = new Client(AGENT, JSON.stringify(body.base), files, skips.sink);
 
-  $("masthead").textContent = AGENT;
-
   // The composer's `el` (id `pane-composer`) is appended INSIDE `#pane` as a static sibling
   // BEFORE `mountConversation` below ever runs its first `paint()` -- that first `paint()` is
   // synchronous, inside the `mountConversation` call itself, and reaches `paintPane` (via
@@ -379,15 +400,20 @@ const load = async (): Promise<void> => {
     // own `onRepaint` doc comment for the full reasoning, including why `paintPane`'s
     // `!editor` guard is load-bearing here (this callback fires once, synchronously, from
     // INSIDE `mountConversation`, before this very `editor = ...` assignment completes).
-    onRepaint: paintPane,
+    onRepaint: paintSurface,
   });
+  paintAttribution();
 
   // Local commits -> fold into the client's own doc/wire ledger, then POST -- coalesced by
   // the commit-scheduler (M1 acceptance amendment; see commit-scheduler.ts's own doc
   // comment for the full rationale/verification). `client` is captured non-null here (this
   // closure only runs after `client = new Client(...)` above).
   const scheduler = createCommitScheduler({
-    commitLocal: (txn) => client!.commitLocal(txn),
+    commitLocal: timestampedCommitLocal((txn, time) => {
+      const file = client!.commitLocal(txn, time);
+      queueMicrotask(paintAttribution);
+      return file;
+    }),
     post,
   });
   editor.onCommit((txn, meta) => scheduler.onCommit(txn, meta));
@@ -441,6 +467,7 @@ const load = async (): Promise<void> => {
   // blur does not bubble -- capture on `document` catches it on its way down to whatever
   // element actually lost focus, same pattern the amendment calls for.
   document.addEventListener("blur", () => scheduler.flush(), { capture: true });
+  document.addEventListener("selectionchange", () => paintAttribution());
 
   // THE SURFACE IS NOW LIVE, and only now does the page stop saying it is loading.
   //
@@ -462,14 +489,15 @@ const load = async (): Promise<void> => {
   // so this surface has had them since M1 and a second handler would double-fire.
   document.addEventListener("keydown", (e) => {
     if (!editor) return;
+    const liveEditor = editor;
     const b = matchHeadingBinding(e);
     if (b) {
       e.preventDefault();
-      editor.setBlockType(b.type);
+      liveEditor.setBlockType(b.type);
       return;
     }
     handleVocabularyKeydown(e, {
-      editor: () => editor,
+      editor: () => liveEditor,
       alloc,
       composing: () => composing,
     });
