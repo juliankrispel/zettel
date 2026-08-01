@@ -114,6 +114,34 @@ test("the @ menu consumes Enter instead of sending the draft", () => {
   expect(c.el.querySelector(".composer-mention.minted")?.textContent).toBe("@codex");
 });
 
+test("the @ menu matches readable seat tails and labels live seats", () => {
+  const c = createComposer({
+    seats: () => [
+      { seat: "cc/fresh-watch", present: true },
+      { seat: "advisor/claude", present: false },
+    ],
+    mentionableSeats: () => ["cc/fresh-watch", "advisor/claude"],
+    onSend: () => {},
+  });
+  document.body.append(c.el);
+  c.setThread("149.anVsaWFu");
+  const ta = c.el.querySelector("textarea")!;
+
+  ta.value = "@fresh";
+  ta.setSelectionRange(6, 6);
+  ta.dispatchEvent(new Event("input", { bubbles: true }));
+
+  const menu = c.el.querySelector(".mention-menu")!;
+  expect(menu.getAttribute("role")).toBe("listbox");
+  expect(menu.textContent).toContain("cc/fresh-watch");
+  expect(menu.textContent).toContain("here now");
+
+  ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+
+  expect(ta.value).toBe("@cc/fresh-watch ");
+  expect(c.el.querySelector(".composer-mention.minted")?.textContent).toBe("@cc/fresh-watch");
+});
+
 test("mention token classification is longest-seat and visibly separates misses", () => {
   expect(mentionTokens("ping @cc/fresh and @cc/nope", ["cc/fresh", "cc/fresh-extra"]))
     .toEqual([{ token: "@cc/fresh", seat: "cc/fresh" }, { token: "@cc/nope", seat: null }]);

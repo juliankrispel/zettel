@@ -38,6 +38,18 @@ const activeQuery = (field: HTMLTextAreaElement): { at: number; query: string } 
   return { at, query };
 };
 
+const seatTail = (seat: string): string => seat.split("/").at(-1) ?? seat;
+
+const rankMatch = (seat: string, query: string): number | null => {
+  if (query === "") return 0;
+  const full = seat.toLowerCase();
+  const tail = seatTail(seat).toLowerCase();
+  if (full.startsWith(query)) return 0;
+  if (tail.startsWith(query)) return 1;
+  if (full.includes(query)) return 2;
+  return null;
+};
+
 export const attachMentionMenu = (
   field: HTMLTextAreaElement,
   host: HTMLElement,
@@ -67,6 +79,8 @@ export const attachMentionMenu = (
     if (!el) {
       el = field.ownerDocument.createElement("div");
       el.className = "mention-menu";
+      el.setAttribute("role", "listbox");
+      el.setAttribute("aria-label", "mention seats");
       host.appendChild(el);
     }
     el.textContent = "";
@@ -74,14 +88,22 @@ export const attachMentionMenu = (
       const b = field.ownerDocument.createElement("button");
       b.type = "button";
       b.className = [i === active ? "active" : "", s.present ? "present" : ""].filter(Boolean).join(" ");
+      b.setAttribute("role", "option");
+      b.setAttribute("aria-selected", String(i === active));
       const mono = field.ownerDocument.createElement("span");
       mono.className = "monogram";
       mono.textContent = initialOf(s.seat);
       if (s.present) mono.style.color = agentColor(s.seat);
+      const body = field.ownerDocument.createElement("span");
+      body.className = "mention-menu-body";
       const name = field.ownerDocument.createElement("span");
       name.className = "name";
       name.textContent = s.seat;
-      b.append(mono, name);
+      const status = field.ownerDocument.createElement("span");
+      status.className = "status";
+      status.textContent = s.present ? "here now" : "in record";
+      body.append(name, status);
+      b.append(mono, body);
       b.title = s.present ? `${s.seat} - here now` : s.seat;
       b.onmousedown = (e) => { e.preventDefault(); };
       b.onclick = () => pick(s.seat);
@@ -93,7 +115,15 @@ export const attachMentionMenu = (
     const q = activeQuery(field);
     if (!q) { close(); return; }
     const needle = q.query.toLowerCase();
-    matches = seats().filter((s) => s.seat.toLowerCase().startsWith(needle)).slice(0, 8);
+    matches = seats()
+      .map((s) => ({ seat: s, rank: rankMatch(s.seat, needle) }))
+      .filter((s): s is { seat: MentionableSeat; rank: number } => s.rank !== null)
+      .sort((a, b) =>
+        a.rank - b.rank ||
+        Number(b.seat.present) - Number(a.seat.present) ||
+        a.seat.seat.localeCompare(b.seat.seat))
+      .map((s) => s.seat)
+      .slice(0, 8);
     if (matches.length === 0) { close(); return; }
     if (active >= matches.length) active = 0;
     paint();
