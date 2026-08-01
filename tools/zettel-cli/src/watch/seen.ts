@@ -46,7 +46,7 @@ export const startFeed = (
   txnsDir: string,
   seen: Set<string>,
   onNew: (file: string) => void,
-  opts?: { sweepMs?: number; watch?: boolean },
+  opts?: { sweepMs?: number; watch?: boolean; watchFn?: typeof watch },
 ): Feed => {
   let stopped = false;
 
@@ -63,9 +63,13 @@ export const startFeed = (
   let watcher: FSWatcher | undefined;
   if (opts?.watch !== false) {
     try {
-      watcher = watch(txnsDir, { recursive: true }, (_event, name) => {
+      watcher = (opts?.watchFn ?? watch)(txnsDir, { recursive: true }, (_event, name) => {
         if (typeof name !== "string" || !name.endsWith(".json")) return;
         offer(name.split("\\").join("/")); // normalise the separator win32 reports
+      });
+      watcher.on("error", () => {
+        watcher?.close();
+        watcher = undefined;
       });
     } catch {
       // Recursive watching is unavailable on this platform or filesystem. Not fatal: the sweep

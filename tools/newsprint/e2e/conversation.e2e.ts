@@ -1,10 +1,11 @@
 import { test, expect, type Page } from "@playwright/test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { mentionedSeats } from "@zettel/marginalia";
 
 // TASK 11: THE CHROMIUM GATES FOR THE CONVERSATION SURFACE (G3, G5-ii, G7 + four gates carried
 // forward from earlier reviews). jsdom reports every rect as zero and never moves real focus,
@@ -72,6 +73,7 @@ interface Session {
   readonly rec: string;
   readonly home: string;
   readonly url: string;
+  readonly butlerUrl: string;
   readonly butler: ChildProcess;
   readonly surface: ChildProcess;
   stop(): void;
@@ -118,6 +120,7 @@ const startSession = async (): Promise<Session> => {
 
   return {
     rec, home,
+    butlerUrl: `http://127.0.0.1:${bport}`,
     url: `http://127.0.0.1:${sport}/?butler=${encodeURIComponent(`http://127.0.0.1:${bport}`)}&agent=${encodeURIComponent(seat)}`,
     butler, surface,
     stop: () => {
@@ -142,6 +145,20 @@ const blockHandleFor = (rec: string, home: string, needle: string): string => {
   const handle = line.trim().split(/\s+/)[0]!;
   if (handle === "(empty)") throw new Error(`the block containing ${JSON.stringify(needle)} is empty:\n${out}`);
   return handle;
+};
+
+const seatsSummoned = (rec: string): string[] => {
+  const out = new Set<string>();
+  const walk = (d: string): void => {
+    for (const e of readdirSync(d)) {
+      const p = join(d, e);
+      if (statSync(p).isDirectory()) { walk(p); continue; }
+      if (!e.endsWith(".json")) continue;
+      for (const s of mentionedSeats(JSON.parse(readFileSync(p, "utf8")))) out.add(s);
+    }
+  };
+  walk(join(rec, "txns"));
+  return [...out].sort();
 };
 
 // ---- G3: UNION GEOMETRY -----------------------------------------------------
@@ -280,6 +297,59 @@ test("G5-ii: after clicking Send, real keystrokes land in the composer, not the 
       { timeout: 10_000 },
     ).toBe(true);
   } finally {
+    s.stop();
+  }
+});
+
+test("mentions UX: a never-written watcher appears in the menu, mints visibly, and wakes", async ({ page }) => {
+  const s = await startSession();
+  const watcherSeat = "cc/newsprint-fresh-watch";
+  const watcher = spawn("node", [
+    "--import", TSX_LOADER, CLI_ENTRY,
+    "--agent", watcherSeat,
+    "--butler", s.butlerUrl,
+    "watch", s.rec,
+  ], {
+    cwd: s.home,
+    env: { ...process.env, ZETTEL_AGENT: "", XDG_CONFIG_HOME: join(s.home, "xdg") },
+  });
+  let watcherOut = "";
+  watcher.stdout?.on("data", (d) => { watcherOut += String(d); });
+  watcher.stderr?.on("data", (d) => { watcherOut += String(d); });
+
+  try {
+    await expect.poll(() => watcherOut.includes("watching"), { timeout: 10_000 }).toBe(true);
+    await expect.poll(async () => {
+      const seats = (await (await fetch(`${s.butlerUrl}/roster`)).json()) as { agent: string }[];
+      return seats.map((x) => x.agent).includes(watcherSeat);
+    }, { timeout: 10_000 }).toBe(true);
+
+    await page.goto(s.url);
+    await expect(page.locator("#masthead")).toHaveText("julian-krispel");
+    await typeInto(page, "a paragraph that needs an agent");
+    await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);
+
+    const handle = blockHandleFor(s.rec, s.home, "a paragraph that needs");
+    expect(zettel(["comment", s.rec, handle, "opening note"], s.home).status).toBe(0);
+    await expect(page.locator(".rail-card")).toHaveCount(1, { timeout: 10_000 });
+    await page.locator(".rail-card").first().click();
+
+    const input = page.locator(".composer-input");
+    await input.click();
+    await page.keyboard.type("@cc/news", { delay: 10 });
+    const menuRow = page.locator(".mention-menu button", { hasText: watcherSeat });
+    await expect(menuRow).toBeVisible({ timeout: 10_000 });
+    await menuRow.click();
+    await expect(input).toHaveValue(`@${watcherSeat} `);
+    await expect(page.locator(".composer-mention.minted")).toHaveText(`@${watcherSeat}`);
+    await page.keyboard.type("please look", { delay: 10 });
+    await page.locator(".composer-send").click();
+
+    await expect(page.locator(".turn-body .mention", { hasText: `@${watcherSeat}` })).toBeVisible({ timeout: 10_000 });
+    expect(seatsSummoned(s.rec)).toContain(watcherSeat);
+    await expect.poll(() => watcherOut.includes(`awaiting ${watcherSeat}`), { timeout: 10_000 }).toBe(true);
+  } finally {
+    watcher.kill("SIGKILL");
     s.stop();
   }
 });

@@ -1,6 +1,7 @@
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, type FSWatcher } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listTxnFiles, startFeed, type Feed } from "../src/watch/seen.ts";
@@ -86,6 +87,25 @@ test("the reconcile sweep reports a file fs.watch never announced", async () => 
   write("julian.5.json");
   await until(() => got.length > 0);
   assert.deepEqual(got, ["julian.5.json"]);
+});
+
+test("an async fs.watch error falls back to the reconcile sweep", async () => {
+  const seen = new Set(listTxnFiles(txns));
+  const got: string[] = [];
+  let watcher: EventEmitter | null = null;
+  let closed = false;
+  const watchFn = ((_dir: string, _opts: { recursive: boolean }, _onChange: () => void) => {
+    watcher = new EventEmitter();
+    return Object.assign(watcher, { close: () => { closed = true; } }) as FSWatcher;
+  }) as typeof import("node:fs").watch;
+
+  feed = startFeed(txns, seen, (f) => got.push(f), { sweepMs: 20, watchFn });
+  watcher!.emit("error", new Error("EMFILE"));
+  write("julian.7.json");
+  await until(() => got.length > 0);
+
+  assert.equal(closed, true);
+  assert.deepEqual(got, ["julian.7.json"]);
 });
 
 test("stop() ends the feed — nothing is reported after it returns", async () => {

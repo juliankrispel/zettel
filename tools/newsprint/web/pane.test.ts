@@ -105,6 +105,21 @@ test("a reply with two paragraphs renders one .turn-body per block, in order", (
   expect(bodies.map((b) => b.textContent)).toEqual(["first paragraph", "second paragraph"]);
 });
 
+test("a minted mention renders as a mention chip while an unminted @token stays plain text", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const c = new Client("julian", base);
+  const { handle } = c.comment(1, 7, 1_785_000_000_000);
+  c.reply(handle, "@codex can you look?", 1_785_000_000_001, ["codex"]);
+  c.reply(handle, "@not-mintable should stay plain", 1_785_000_000_002, ["codex"]);
+  const view = classify(c.doc).open.find((v) => v.thread.handle === handle)!;
+  const el = paneEl();
+  renderPane({ view, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
+
+  const chips = [...el.querySelectorAll(".turn-body .mention")];
+  expect(chips.map((x) => x.textContent)).toEqual(["@codex"]);
+  expect(el.textContent).toContain("@not-mintable should stay plain");
+});
+
 // RULE 1 (owner ruling): the pane must NEVER own or rebuild the composer. A render landing
 // mid-compose once ate a half-typed draft on this project's other surface (tools/homepage/
 // web) -- the gate against that regression here is cheap; in Task 7, wiring the real composer

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // tools/newsprint/web/composer.test.ts
 import { test, expect } from "vitest";
-import { createComposer } from "./composer.ts";
+import { createComposer, mentionTokens } from "./composer.ts";
 
 const mounted = () => {
   const sent: { handle: string; text: string }[] = [];
@@ -72,4 +72,49 @@ test("an empty draft sends nothing", () => {
   ta.value = "   ";
   (c.el.querySelector(".composer-send") as HTMLElement).click();
   expect(sent).toEqual([]);
+});
+
+test("the composer shows minted mentions as chips and unknown @tokens as plain text", () => {
+  const c = createComposer({
+    mentionableSeats: () => ["codex"],
+    onSend: () => {},
+  });
+  document.body.append(c.el);
+  c.setThread("149.anVsaWFu");
+  const ta = c.el.querySelector("textarea")!;
+  ta.value = "@codex and @not-here";
+  ta.dispatchEvent(new Event("input", { bubbles: true }));
+
+  const chips = [...c.el.querySelectorAll(".composer-mention")];
+  expect(chips.map((x) => x.textContent)).toEqual(["@codex", "@not-here"]);
+  expect(chips[0]!.classList.contains("minted")).toBe(true);
+  expect(chips[1]!.classList.contains("plain")).toBe(true);
+});
+
+test("the @ menu consumes Enter instead of sending the draft", () => {
+  const { c, sent, ta } = (() => {
+    const sent: { handle: string; text: string }[] = [];
+    const c = createComposer({
+      seats: () => [{ seat: "codex", present: true }],
+      mentionableSeats: () => ["codex"],
+      onSend: (handle, text) => sent.push({ handle, text }),
+    });
+    document.body.append(c.el);
+    c.setThread("149.anVsaWFu");
+    return { c, sent, ta: c.el.querySelector("textarea")! };
+  })();
+
+  ta.value = "@co";
+  ta.setSelectionRange(3, 3);
+  ta.dispatchEvent(new Event("input", { bubbles: true }));
+  ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+
+  expect(sent).toEqual([]);
+  expect(ta.value).toBe("@codex ");
+  expect(c.el.querySelector(".composer-mention.minted")?.textContent).toBe("@codex");
+});
+
+test("mention token classification is longest-seat and visibly separates misses", () => {
+  expect(mentionTokens("ping @cc/fresh and @cc/nope", ["cc/fresh", "cc/fresh-extra"]))
+    .toEqual([{ token: "@cc/fresh", seat: "cc/fresh" }, { token: "@cc/nope", seat: null }]);
 });

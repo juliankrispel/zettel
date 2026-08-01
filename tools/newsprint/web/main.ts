@@ -1,5 +1,6 @@
 import { type Allocator, type Doc } from "@zettel/model";
 import { type Editor } from "@zettel/editor";
+import { seatsInDoc } from "@zettel/marginalia";
 import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
@@ -11,9 +12,10 @@ import { renderPane } from "./pane.ts";
 import { createComposer } from "./composer.ts";
 import { createWriter, MintRefusedError, type Writer } from "./writes.ts";
 import { attachSelectionAffordance } from "./selection-comment.ts";
+import { mentionableFrom, type MentionableSeat } from "./mention-menu.ts";
 
 // The newsprint surface: doc-agnostic, ONE continuous @zettel/editor mount over the WHOLE
-// record -- no data-pos regions, no comments/glosses/marginalia/presence/mention-menu/publish
+// record -- no data-pos regions, no comments/glosses/marginalia/publish
 // pipeline/golden gate (those are homepage-specific organs this surface deliberately does not
 // carry -- M1's scope is the blank page: type, and heading keybindings). Wired to the same
 // butler transport every other agent uses (GET /doc, GET /txns, POST /txn, SSE /events).
@@ -55,12 +57,19 @@ let editor: Editor | null = null;
 // until `load()` finishes its setup; every writing callback guards for that (nothing to write
 // through before the surface has finished booting).
 let writer: Writer | null = null;
+let rosterSeats: readonly string[] = [];
 
 // The Study pane's own state: which thread (by handle) is open, if any. Lives here (not
 // inside boot.ts's `mountConversation`, which tracks its OWN `activeHandle` for the rail's
 // highlight) because nothing upstream of main.ts has a concept of an open pane -- same
 // reasoning boot.ts's doc comment gives for why it doesn't own this either.
 let activeHandle: string | null = null;
+
+const mentionableSeats = (): readonly string[] =>
+  [...new Set([...rosterSeats, ...(client ? seatsInDoc(client.doc) : [])])].sort();
+
+const menuSeats = (): readonly MentionableSeat[] =>
+  mentionableFrom(rosterSeats, client ? seatsInDoc(client.doc) : [], AGENT);
 
 // Task 7: the composer -- created EXACTLY ONCE, here, at module scope, and never again. Its own
 // doc comment (composer.ts) carries the full "why": the subtree it owns must never be rebuilt,
@@ -71,19 +80,23 @@ let activeHandle: string | null = null;
 // door (`writer.reply`) -- `writer` is null until `load()` finishes booting, which is the same
 // window every other write callback below guards for; a Send clicked before that has nothing to
 // send through yet.
-const composer = createComposer({ onSend: (handle, text) => {
-  try {
-    writer?.reply(handle, text);
-  } catch (err) {
-    if (!(err instanceof MintRefusedError)) throw err;
-    reportRefusal();
-    // RE-THROW: `composer.ts`'s `doSend` clears the textarea and refocuses ONLY after this
-    // callback returns normally -- letting the refusal escape here (as it always did, silently,
-    // before this fix) is what keeps a refused reply's draft on screen instead of clearing a
-    // send that never reached the record.
-    throw err;
-  }
-} });
+const composer = createComposer({
+  seats: menuSeats,
+  mentionableSeats,
+  onSend: (handle, text) => {
+    try {
+      writer?.reply(handle, text);
+    } catch (err) {
+      if (!(err instanceof MintRefusedError)) throw err;
+      reportRefusal();
+      // RE-THROW: `composer.ts`'s `doSend` clears the textarea and refocuses ONLY after this
+      // callback returns normally -- letting the refusal escape here (as it always did, silently,
+      // before this fix) is what keeps a refused reply's draft on screen instead of clearing a
+      // send that never reached the record.
+      throw err;
+    }
+  },
+});
 
 // Find the ThreadView for `handle` fresh off `doc` -- a thread can be open, resolved, or
 // orphaned, so both halves of `classify`'s partition are searched (the pane must open a
@@ -267,6 +280,15 @@ const refresh = async (): Promise<void> => {
 const connect = (): void => {
   const es = new EventSource(`${BUTLER}/events?as=${encodeURIComponent(AGENT)}`);
   es.addEventListener("txn", () => void refresh());
+  es.addEventListener("presence", (e) => {
+    try {
+      const seats = JSON.parse((e as MessageEvent).data) as { agent?: unknown }[];
+      rosterSeats = seats.map((s) => s.agent).filter((s): s is string => typeof s === "string");
+      composer.refreshMentions();
+    } catch {
+      // Presence is advisory. A malformed frame should cost the menu, not the document surface.
+    }
+  });
 };
 
 // A per-call counting allocator seeded from the append-only ledger's own filenames
@@ -366,7 +388,7 @@ const load = async (): Promise<void> => {
   // writes.ts's own doc comment), then folds the Client's freshly-minted txn back into THIS
   // `editor` via `applyExternal` -- closing the two-allocators-one-seat gate `writes.test.ts`
   // pins. `client`/`editor` are captured non-null here for the same reason `scheduler` above is.
-  writer = createWriter({ client: client!, editor, scheduler, post });
+  writer = createWriter({ client: client!, editor, scheduler, post, mentionableSeats });
 
   // Task 9: writer.comment's first caller. One mouseup listener on the SAME element passed to
   // `mountConversation` as its `editorHost` -- select a phrase, a "Comment" button appears

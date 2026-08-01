@@ -23,15 +23,50 @@
 // into its own `#pane-body` child and never touches a sibling `#pane-composer` -- see that
 // file's own doc comment. `createComposer` sets `el.id = "pane-composer"` so main.ts's static
 // sibling (mounted once, beside `#pane-body`) is this exact element.
+import { agentColor } from "@zettel/marginalia";
+import { attachMentionMenu, type MentionableSeat, type MentionMenu } from "./mention-menu.ts";
 
 export interface Composer {
   readonly el: HTMLElement;
   setThread(handle: string | null): void;
   draftOf(handle: string): string;
+  refreshMentions(): void;
   focus(): void;
 }
 
-export const createComposer = (opts: { onSend(handle: string, text: string): void }): Composer => {
+export interface MentionToken {
+  readonly token: string;
+  readonly seat: string | null;
+}
+
+export const mentionTokens = (text: string, seats: readonly string[]): readonly MentionToken[] => {
+  const known = [...seats].sort((a, b) => b.length - a.length);
+  const out: MentionToken[] = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== "@") continue;
+    const prev = i === 0 ? undefined : text[i - 1];
+    if (prev !== undefined && /[\p{L}\p{N}]/u.test(prev)) continue;
+    const tail = text.slice(i + 1);
+    const seat = known.find((s) => tail.startsWith(s) && (tail.length === s.length || /[\s.,;:!?)]/.test(tail[s.length]!)));
+    if (seat) {
+      out.push({ token: `@${seat}`, seat });
+      i += seat.length;
+      continue;
+    }
+    const m = /^[^\s]+/.exec(tail);
+    if (m) {
+      out.push({ token: `@${m[0]}`, seat: null });
+      i += m[0].length;
+    }
+  }
+  return out;
+};
+
+export const createComposer = (opts: {
+  onSend(handle: string, text: string): void;
+  seats?: () => readonly MentionableSeat[];
+  mentionableSeats?: () => readonly string[];
+}): Composer => {
   const el = document.createElement("div");
   el.id = "pane-composer";
   el.className = "composer";
@@ -49,7 +84,12 @@ export const createComposer = (opts: { onSend(handle: string, text: string): voi
   send.className = "composer-send";
   send.textContent = "Send";
 
-  el.append(textarea, send);
+  const preview = document.createElement("div");
+  preview.className = "composer-mentions";
+  preview.hidden = true;
+
+  el.append(textarea, preview, send);
+  const menu: MentionMenu | null = opts.seats ? attachMentionMenu(textarea, el, opts.seats) : null;
 
   // Per-thread drafts, keyed by handle. `current` is the thread the textarea's live value
   // currently belongs to (or `null` before the first `setThread` call) -- NOT necessarily the
@@ -61,6 +101,19 @@ export const createComposer = (opts: { onSend(handle: string, text: string): voi
   const drafts = new Map<string, string>();
   let current: string | null = null;
 
+  const refreshMentions = (): void => {
+    const tokens = mentionTokens(textarea.value, opts.mentionableSeats?.() ?? []);
+    preview.textContent = "";
+    preview.hidden = tokens.length === 0;
+    for (const t of tokens) {
+      const chip = document.createElement("span");
+      chip.className = t.seat ? "composer-mention minted" : "composer-mention plain";
+      chip.textContent = t.token;
+      if (t.seat) chip.style.color = agentColor(t.seat);
+      preview.appendChild(chip);
+    }
+  };
+
   const doSend = (): void => {
     if (current === null) return;
     const text = textarea.value.trim();
@@ -68,13 +121,16 @@ export const createComposer = (opts: { onSend(handle: string, text: string): voi
     opts.onSend(current, text);
     textarea.value = "";
     drafts.set(current, "");
+    refreshMentions();
     textarea.focus();
   };
 
   send.addEventListener("click", () => doSend());
+  textarea.addEventListener("input", refreshMentions);
 
   // Enter sends; Shift+Enter makes a newline (the textarea's own default, left alone).
   textarea.addEventListener("keydown", (e) => {
+    if (menu?.handleKey(e)) return;
     if (e.key !== "Enter" || e.shiftKey) return;
     e.preventDefault();
     doSend();
@@ -100,6 +156,8 @@ export const createComposer = (opts: { onSend(handle: string, text: string): voi
       const end = textarea.selectionEnd ?? 0;
 
       textarea.value = handle === null ? "" : (drafts.get(handle) ?? "");
+      refreshMentions();
+      menu?.refresh();
 
       if (hadFocus) {
         textarea.focus();
@@ -110,6 +168,11 @@ export const createComposer = (opts: { onSend(handle: string, text: string): voi
 
     draftOf(handle) {
       return handle === current ? textarea.value : (drafts.get(handle) ?? "");
+    },
+
+    refreshMentions() {
+      refreshMentions();
+      menu?.refresh();
     },
 
     focus() {

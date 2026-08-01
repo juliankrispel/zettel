@@ -3,7 +3,7 @@
 import { test, expect } from "vitest";
 import { doc, marker, pid, serialize, materialize, type Doc, type Allocator } from "@zettel/model";
 import { createEditor } from "@zettel/editor";
-import { isBodyBlock, readThreads } from "@zettel/marginalia";
+import { isBodyBlock, mentionedSeats, readThreads } from "@zettel/marginalia";
 // Needed only by the reopen gate below, which reads a thread's `resolved` state back through
 // `readThreads` -- without this, `applyOp` (packages/model/src/ops.ts) silently drops the
 // island op no facet is registered for (`if (!facet) return doc;`), and `resolved` would read
@@ -270,5 +270,25 @@ test("writer.reopen flushes, mints through the write door, posts, applies extern
   expect(readThreads(client.doc).find((t) => t.handle === handle)?.resolved, "the client's own doc reads unresolved").toBe(false);
   expect(readThreads(editor.doc).find((t) => t.handle === handle)?.resolved, "the editor's doc (applyExternal folded the same txn in) reads unresolved").toBe(false);
 
+  editor.destroy();
+});
+
+test("writer.reply computes the mentionable set at send time and mints real mention objects", () => {
+  const client = seedRecord("Zettel is different.");
+  const editor = mountSeeded(client);
+  let seats: readonly string[] = [];
+  const posted: { name: string; json: string }[] = [];
+  const writer = createWriter({
+    client, editor,
+    post: (f) => posted.push(f),
+    mentionableSeats: () => seats,
+    scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+  });
+
+  const handle = writer.comment(1, 7);
+  seats = ["cc/never-written"];
+  writer.reply(handle, "@cc/never-written please look");
+
+  expect(mentionedSeats(JSON.parse(posted.at(-1)!.json))).toEqual(["cc/never-written"]);
   editor.destroy();
 });
