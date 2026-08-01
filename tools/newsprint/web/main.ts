@@ -11,6 +11,7 @@ import { renderPane } from "./pane.ts";
 import { createComposer } from "./composer.ts";
 import { createWriter, MintRefusedError, type Writer } from "./writes.ts";
 import { attachSelectionAffordance } from "./selection-comment.ts";
+import { createPaneShell, type PaneShell } from "./pane-shell.ts";
 
 // The newsprint surface: doc-agnostic, ONE continuous @zettel/editor mount over the WHOLE
 // record -- no data-pos regions, no comments/glosses/marginalia/presence/mention-menu/publish
@@ -61,6 +62,7 @@ let writer: Writer | null = null;
 // highlight) because nothing upstream of main.ts has a concept of an open pane -- same
 // reasoning boot.ts's doc comment gives for why it doesn't own this either.
 let activeHandle: string | null = null;
+let paneShell: PaneShell | null = null;
 
 // Task 7: the composer -- created EXACTLY ONCE, here, at module scope, and never again. Its own
 // doc comment (composer.ts) carries the full "why": the subtree it owns must never be rebuilt,
@@ -122,8 +124,10 @@ const viewFor = (doc: Doc, handle: string): ThreadView | null => {
 const paintPane = (): void => {
   if (!editor) return;
   composer.setThread(activeHandle);
+  const view = activeHandle === null ? null : viewFor(editor.doc, activeHandle);
+  paneShell?.setOpen(view !== null);
   renderPane({
-    view: activeHandle === null ? null : viewFor(editor.doc, activeHandle),
+    view,
     paneEl: $("pane"),
     onResolve: (handle) => {
       try { writer?.resolve(handle); } catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
@@ -310,6 +314,11 @@ const load = async (): Promise<void> => {
   // body rather than being fought over by two callers appending to the same parent -- see
   // pane.ts's own `bodyHost` doc comment. Appended once, here, for the whole life of the page;
   // nothing after this line ever re-appends or replaces it.
+  paneShell = createPaneShell({
+    paneEl: $("pane"),
+    scrimEl: $("pane-scrim"),
+    onClose: () => { activeHandle = null; paintPane(); },
+  });
   $("pane").append(composer.el);
 
   const alloc = seatAllocator(AGENT, client.files().map((f) => f.name));

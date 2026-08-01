@@ -14,6 +14,7 @@ import { doc, marker, pid, text, serialize } from "@zettel/model";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { txnFromJson, txnOf } from "../../collab-proto/src/txn-io.ts";
 import { mountConversation } from "./boot.ts";
+import { renderMarginalia } from "./marginalia.ts";
 
 const PROSE = "Zettel is a rich text editing framework that is different.";
 
@@ -78,4 +79,26 @@ test("the group stays expanded across a peer's txn arriving mid-open", () => {
     editorHost.remove();
     railEl.remove();
   }
+});
+
+test("body typing does not rebuild the resolved/orphaned group list", () => {
+  const { c } = twoResolved();
+  const { editorHost, railEl } = mountedPair();
+  const opened: string[] = [];
+  renderMarginalia({ doc: c.doc, railEl, editorEl: editorHost, activeHandle: null, onOpen: () => { opened.push("before"); } });
+  const details = railEl.querySelector("details.rail-group") as HTMLDetailsElement;
+  details.open = true;
+  const firstEntry = details.querySelector(".rail-card");
+
+  c.insertText(c.positionCount() - 1, "!", 1_785_000_000_004);
+  renderMarginalia({ doc: c.doc, railEl, editorEl: editorHost, activeHandle: null, onOpen: () => { opened.push("after"); } });
+
+  const afterTyping = railEl.querySelector("details.rail-group") as HTMLDetailsElement;
+  expect(afterTyping).toBe(details);
+  expect(afterTyping.querySelector(".rail-card")).toBe(firstEntry);
+  expect(afterTyping.open).toBe(true);
+  (afterTyping.querySelector(".rail-card") as HTMLElement).click();
+  expect(opened).toEqual(["after"]);
+  editorHost.remove();
+  railEl.remove();
 });

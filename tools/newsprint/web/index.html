@@ -41,7 +41,10 @@
          it the instant a thread is opened and hides it again on close, same "boot notice"
          posture #alarm and #booting already carry: a surface that isn't wired yet must not
          look like one that is. -->
-    <aside id="pane" aria-label="thread" hidden></aside>
+    <div id="pane-scrim" hidden></div>
+    <aside id="pane" aria-label="thread" hidden>
+      <div id="pane-resize" role="separator" aria-orientation="vertical" aria-label="resize thread pane"></div>
+    </aside>
     <script type="module" src="./dist/bundle.js"></script>
   </body>
 </html>

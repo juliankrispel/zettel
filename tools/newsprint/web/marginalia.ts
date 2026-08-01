@@ -4,13 +4,35 @@ import { classify, groupLine, type ThreadView } from "./threads.ts";
 import { measureAnchors, placeCards } from "./rail.ts";
 import { selectorFor, THREAD_ACTIVE_CLASS } from "./thread-class.ts";
 
-// The rail's DOM, rebuilt per render. This is NOT the composer's case (composer.ts is never
-// rebuilt because it holds a half-typed draft) -- the rail holds no COMPOSED input of its own.
-// It does hold one piece of reader state that a rebuild can destroy: whether the resolved/
-// orphaned `<details>` is open. `renderMarginalia` reads that state off the OLD rail (below,
-// `wasOpen`) before replacing it, and restores it on the fresh `<details>` -- a repaint (the
-// reader's own click on an entry inside the group, or a peer's txn landing mid-open) must not
-// snap the group shut behind whoever is looking at it. See marginalia-group-persists.test.ts.
+// The rail's anchored OPEN indicators are rebuilt per render because their geometry is tied to
+// the current prose layout. The resolved/orphaned group is different: typing in the body usually
+// changes none of its content, so rebuilding that list would make a reader's expanded resolved
+// comments visibly churn under ordinary editing. Cache that one subtree by content signature and
+// move the same `<details>` node through rail rebuilds until the group itself changes.
+interface RailCache {
+  readonly groupSignature: string;
+  readonly groupEl: HTMLDetailsElement;
+}
+
+const cache = new WeakMap<HTMLElement, RailCache>();
+
+const groupSignature = (group: readonly ThreadView[], counts: { resolved: number; orphaned: number }): string =>
+  JSON.stringify({
+    line: groupLine(counts),
+    entries: group.map((v) => ({
+      handle: v.thread.handle,
+      resolved: v.resolved,
+      orphaned: v.orphaned,
+      anchorText: v.orphaned ? "" : v.thread.anchorText,
+      replies: v.thread.replies.map((r) => ({
+        handle: r.handle,
+        author: r.author,
+        deleted: r.deleted,
+        blocks: r.blocks,
+      })),
+    })),
+  });
+
 const indicator = (v: ThreadView, onOpen: (handle: string) => void): HTMLElement => {
   const el = document.createElement("button");
   el.type = "button";
@@ -24,8 +46,15 @@ const indicator = (v: ThreadView, onOpen: (handle: string) => void): HTMLElement
   const n = v.thread.replies.length;
   meta.textContent = `${v.thread.replies[0]?.author ?? ""} · ${n} ${n === 1 ? "reply" : "replies"}`;
   el.append(excerpt, meta);
-  el.addEventListener("click", () => onOpen(v.thread.handle));
+  el.onclick = () => onOpen(v.thread.handle);
   return el;
+};
+
+const refreshGroupHandlers = (details: HTMLDetailsElement, group: readonly ThreadView[], onOpen: (handle: string) => void): void => {
+  for (const v of group) {
+    const el = details.querySelector<HTMLButtonElement>(`.rail-card[data-thread="${v.thread.handle}"]`);
+    if (el) el.onclick = () => onOpen(v.thread.handle);
+  }
 };
 
 export const renderMarginalia = (opts: {
@@ -36,15 +65,13 @@ export const renderMarginalia = (opts: {
   onOpen: (handle: string) => void;
 }): void => {
   const { open, group, counts } = classify(opts.doc);
-  // Captured BEFORE the rail is torn down -- this is the one piece of reader state a repaint
-  // must carry across the rebuild (see this module's own doc comment, above).
   const wasOpen = opts.railEl.querySelector("details.rail-group")?.hasAttribute("open") ?? false;
-  opts.railEl.replaceChildren();
-  for (const v of open) opts.railEl.append(indicator(v, opts.onOpen));
+  const children: HTMLElement[] = open.map((v) => indicator(v, opts.onOpen));
 
   // Placement happens AFTER the cards are in the DOM (their heights are needed) and in the
   // SAME turn as the render -- mount re-renders synchronously, so a rect measured now is the
   // rect the reader sees (F3).
+  opts.railEl.replaceChildren(...children);
   const handles = open.map((v) => v.thread.handle);
   const boxes = measureAnchors(opts.editorEl, handles, window.scrollY);
   const heights = new Map(handles.map((h) => [h, (opts.railEl.querySelector(`[data-thread="${h}"]`) as HTMLElement | null)?.offsetHeight ?? 0]));
@@ -74,22 +101,32 @@ export const renderMarginalia = (opts: {
     for (const el of opts.editorEl.querySelectorAll(selectorFor(opts.activeHandle))) el.classList.add(THREAD_ACTIVE_CLASS);
   }
 
-  if (group.length === 0) return;
+  if (group.length === 0) {
+    cache.delete(opts.railEl);
+    return;
+  }
 
   // The group EXPANDS. A line reading "1 orphaned" that cannot open is the marginalia-invisible
   // sin at one remove: the surface admits the record holds something and still will not show
   // it. Flat list, dimming as the only per-state treatment -- no pagination, no reordering.
-  const details = document.createElement("details");
-  details.className = "rail-group";
-  details.open = wasOpen;
-  const summary = document.createElement("summary");
-  summary.textContent = groupLine(counts);
-  details.append(summary);
-  for (const v of group) {
-    const el = indicator(v, opts.onOpen);
-    el.classList.add(v.resolved ? "is-resolved" : "is-orphaned");
-    if (v.orphaned) el.querySelector(".rail-excerpt")!.textContent = "";
-    details.append(el);
+  const signature = groupSignature(group, counts);
+  const cached = cache.get(opts.railEl);
+  const details = cached?.groupSignature === signature ? cached.groupEl : document.createElement("details");
+  if (cached?.groupSignature !== signature) {
+    details.className = "rail-group";
+    const summary = document.createElement("summary");
+    summary.textContent = groupLine(counts);
+    details.replaceChildren(summary);
+    for (const v of group) {
+      const el = indicator(v, opts.onOpen);
+      el.classList.add(v.resolved ? "is-resolved" : "is-orphaned");
+      if (v.orphaned) el.querySelector(".rail-excerpt")!.textContent = "";
+      details.append(el);
+    }
+    cache.set(opts.railEl, { groupSignature: signature, groupEl: details });
+  } else {
+    refreshGroupHandlers(details, group, opts.onOpen);
   }
+  details.open = wasOpen;
   opts.railEl.append(details);
 };
