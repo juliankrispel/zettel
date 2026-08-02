@@ -192,6 +192,38 @@ header#masthead {
 }
 #editor p + p { text-indent: 1.5em; }
 
+/* Block-format controls — visible once the editor is live (main.ts unhides #format-toolbar). */
+#format-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  padding: 0.35rem 0 0.75rem;
+  border-bottom: 1px solid rgba(122, 74, 31, 0.1);
+  margin-bottom: 0.5rem;
+}
+#format-toolbar[hidden] { display: none; }
+.format-toolbar-btn {
+  font: inherit;
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #6f6860;
+  background: rgba(255, 255, 255, 0.35);
+  border: 1px solid rgba(122, 74, 31, 0.18);
+  border-radius: 3px;
+  padding: 0.2rem 0.45rem;
+  cursor: pointer;
+}
+.format-toolbar-btn:hover {
+  color: #1a1712;
+  border-color: rgba(122, 74, 31, 0.35);
+  background: rgba(255, 255, 255, 0.55);
+}
+.format-toolbar-btn:focus-visible {
+  outline: 2px solid rgba(122, 74, 31, 0.45);
+  outline-offset: 1px;
+}
+
 /* M2.5 — the vocabulary on paper. Every block type the editor can now produce needs a
    voice here, or it inherits the browser's (a blockquote reads as a bare indent, which
    on this measure reads as nothing at all — reported from a real run, 2026-08-01).

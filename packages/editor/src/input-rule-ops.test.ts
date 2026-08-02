@@ -59,6 +59,11 @@ test("'> ' makes a blockquote in place — no container marker is inserted", () 
     .toBe([...before.store.runs()].filter((r) => r.kind === "marker" && !r.deleted).length);
 });
 
+test("'# ' and '## ' make h1 and h2 in place", () => {
+  expect(project(fire("#", " ").after).children[0]!.blockType).toBe("heading");
+  expect(project(fire("##", " ").after).children[0]!.blockType).toBe("heading-2");
+});
+
 test("a fence turns the block into `code` and keeps its lang", () => {
   const { after } = fire("```ts", "Enter");
   const tree = project(after);
@@ -121,5 +126,7 @@ test("the reported caret is the converted block's content start, container marke
   expect(fire("-", " ").select).toEqual({ lo: 2, hi: 2 });
   expect(fire("1.", " ").select).toEqual({ lo: 2, hi: 2 });
   expect(fire(">", " ").select).toEqual({ lo: 1, hi: 1 });
+  expect(fire("#", " ").select).toEqual({ lo: 1, hi: 1 });
+  expect(fire("##", " ").select).toEqual({ lo: 1, hi: 1 });
   expect(fire("```ts", "Enter").select).toEqual({ lo: 1, hi: 1 });
 });

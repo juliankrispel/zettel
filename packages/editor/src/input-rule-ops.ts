@@ -93,6 +93,11 @@ export const inputRuleOps = (
     return { ops, select: caretAt(0) };
   }
 
+  if (rule.blockType === "heading" || rule.blockType === "heading-2") {
+    ops.push(turnInto(doc, markerId, rule.blockType, alloc.alloc(1)[0]!));
+    return { ops, select: caretAt(0) };
+  }
+
   // A list item needs a container to live in. This always mints a FRESH one rather
   // than joining a preceding list the way mount's own toggleList does: joining is a
   // merge decision that depends on what sits above, and getting it wrong silently

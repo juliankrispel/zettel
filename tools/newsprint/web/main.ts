@@ -16,6 +16,7 @@ import { attachSelectionAffordance } from "./selection-comment.ts";
 import { createPaneShell, type PaneShell } from "./pane-shell.ts";
 import { mentionableFrom, type MentionableSeat } from "./mention-menu.ts";
 import { renderRecordPresence, renderRecordTools, type PresenceSeat } from "./record-tools.tsx";
+import { renderFormatToolbar } from "./format-toolbar.tsx";
 import { createReliablePoster, type ReliablePoster, type WireFile } from "../../collab-proto/web/reliable-post.ts";
 import {
   applyBlockCaptions,
@@ -509,6 +510,8 @@ const load = async (): Promise<void> => {
   // deliver a keystroke into the gap. "Editable" and "wired to the record" are therefore one
   // event-loop turn, not two, which is the property that makes the attribute an honest promise.
   $("booting").hidden = true;
+  $("format-toolbar").hidden = false;
+  renderFormatToolbar($("format-toolbar"), { editor: () => editor ?? undefined });
 
   // Heading keybindings (Task 20's matchHeadingBinding): Cmd/Ctrl+Alt+0/1/2, and the
   // M2.5 vocabulary gestures: "- "/"* "/"+ ", "1. ", "> ", a ``` fence on Enter, and

@@ -36,6 +36,15 @@ test("'> ' becomes a blockquote", () => {
   expect(matchInputRule(">", "paragraph", " ", false)).toEqual({ kind: "block", blockType: "blockquote", consume: 1 });
 });
 
+test("'# ' and '## ' become h1 and h2", () => {
+  expect(matchInputRule("#", "paragraph", " ", false)).toEqual({ kind: "block", blockType: "heading", consume: 1 });
+  expect(matchInputRule("##", "paragraph", " ", false)).toEqual({ kind: "block", blockType: "heading-2", consume: 2 });
+});
+
+test("'### ' is not a trigger — only h1 and h2 are in the M2.5 subset", () => {
+  expect(matchInputRule("###", "paragraph", " ", false)).toBeNull();
+});
+
 test("a fence fires on ENTER, not on space, and carries its lang", () => {
   expect(matchInputRule("```ts", "paragraph", " ", false)).toBeNull();
   expect(matchInputRule("```ts", "paragraph", "Enter", false)).toEqual({ kind: "code", lang: "ts", consume: 5 });
@@ -89,6 +98,8 @@ test("G-4: no rule fires inside a code block", () => {
   expect(matchInputRule("-", "code", " ", false)).toBeNull();
   expect(matchInputRule("1.", "code", " ", false)).toBeNull();
   expect(matchInputRule(">", "code", " ", false)).toBeNull();
+  expect(matchInputRule("#", "code", " ", false)).toBeNull();
+  expect(matchInputRule("##", "code", " ", false)).toBeNull();
   expect(matchInputRule("```", "code", "Enter", false)).toBeNull();
 });
 

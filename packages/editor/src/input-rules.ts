@@ -9,7 +9,7 @@
 // build; applying it (container marker + indent + turnInto, as one dispatch) is the
 // surface's job.
 export type InputRule =
-  | { readonly kind: "block"; readonly blockType: "list-item" | "ordered-list-item" | "blockquote"; readonly consume: number }
+  | { readonly kind: "block"; readonly blockType: "list-item" | "ordered-list-item" | "blockquote" | "heading" | "heading-2"; readonly consume: number }
   | { readonly kind: "code"; readonly lang: string | undefined; readonly consume: number };
 
 // The typed start number is deliberately NOT captured: G-3 renumbers on export
@@ -52,6 +52,9 @@ export const matchInputRule = (
   }
   if (typed !== " ") return null;
   // Condition 1 for the rest: the trigger text IS everything typed so far in this block.
+  // `##` before `#` — only h1 and h2 are in the M2.5 subset; deeper ATX levels stay prose.
+  if (textBeforeCaret === "##") return { kind: "block", blockType: "heading-2", consume: 2 };
+  if (textBeforeCaret === "#") return { kind: "block", blockType: "heading", consume: 1 };
   if (textBeforeCaret === "-" || textBeforeCaret === "*" || textBeforeCaret === "+") {
     return { kind: "block", blockType: "list-item", consume: 1 };
   }

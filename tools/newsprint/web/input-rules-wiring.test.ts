@@ -91,6 +91,21 @@ test("'> ' converts to a blockquote", () => {
   expect(el.querySelector("blockquote")).not.toBeNull();
 });
 
+test("'# ' and '## ' convert to h1 and h2", () => {
+  const h1 = setup("#");
+  expect(handleVocabularyKeydown(key(" "), h1.deps)).toBe(true);
+  expect(el.querySelector("h1")).not.toBeNull();
+  expect(el.querySelector("p")).toBeNull();
+
+  editor?.destroy();
+  editor = undefined;
+  el.innerHTML = "";
+
+  const h2 = setup("##");
+  expect(handleVocabularyKeydown(key(" "), h2.deps)).toBe(true);
+  expect(el.querySelector("h2")).not.toBeNull();
+});
+
 test("a fence converts on Enter and renders as <pre>", () => {
   const { deps } = setup("```ts");
   expect(handleVocabularyKeydown(key("Enter"), deps)).toBe(true);

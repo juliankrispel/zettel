@@ -37,6 +37,18 @@ const open = async (page: Page): Promise<Session> => {
 // A real keypress, with a delay, so the surface sees the same event stream a person produces.
 const type = (page: Page, text: string) => page.keyboard.type(text, { delay: 30 });
 
+test("G-8: '# ' becomes a heading, and what the author types next lands INSIDE it", async ({ page }) => {
+  const s = await open(page);
+  try {
+    await type(page, "# ");
+    await expect(page.locator("#editor h1")).toHaveCount(1);
+
+    await type(page, "Title");
+    await expect(page.locator("#editor h1")).toHaveText("Title");
+    await expect(page.locator("#editor > p")).toHaveCount(0);
+  } finally { s.stop(); }
+});
+
 test("G-8: '- ' becomes a bullet, and what the author types next lands INSIDE the item", async ({ page }) => {
   const s = await open(page);
   try {
