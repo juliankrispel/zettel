@@ -83,14 +83,16 @@ const parseFrame = (frame: string): ButlerEvent | null => {
   return event && data ? eventPayload(event, data) : null;
 };
 
-const responseError = async (res: Response): Promise<Error> => {
+const responseError = async (res: Response): Promise<Error & { status?: number }> => {
+  let err: Error & { status?: number };
   try {
     const body = await res.json() as { error?: unknown };
-    if (typeof body.error === "string") return new Error(`HTTP ${res.status}: ${body.error}`);
+    err = typeof body.error === "string" ? new Error(`HTTP ${res.status}: ${body.error}`) : new Error(`HTTP ${res.status}`);
   } catch {
-    /* fall through to the status-only error */
+    err = new Error(`HTTP ${res.status}`);
   }
-  return new Error(`HTTP ${res.status}`);
+  err.status = res.status;
+  return err;
 };
 
 const connectPresence = (butler: string | null, self: string, log: (line: string) => void): Watcher => {
@@ -168,7 +170,13 @@ const connectButlerEvents = (
           }
         }
       } catch (err) {
-        if (!ac.signal.aborted) log(`events unavailable at ${butler}: ${(err as Error).message}`);
+        if (!ac.signal.aborted) {
+          log(`events unavailable at ${butler}: ${(err as Error).message}`);
+          if ((err as { status?: number }).status === 409) {
+            cursor = 0;
+            first = true;
+          }
+        }
       }
       if (!ac.signal.aborted) await new Promise((r) => setTimeout(r, 1000));
     }

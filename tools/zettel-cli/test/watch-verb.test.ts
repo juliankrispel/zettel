@@ -207,6 +207,47 @@ test("with --butler, a stale event cursor reports the butler's refusal text", as
   assert.match(line, /reconnect without since/);
 });
 
+test("a 409 events-floor rejection drops the cursor instead of looping", async () => {
+  const lines: string[] = [];
+  const eventUrls: string[] = [];
+  const real = globalThis.fetch;
+  restoreFetch = () => { globalThis.fetch = real; };
+  let call = 0;
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+    if (href.includes("/roster")) return new Response("[]", { status: 200 });
+    if (!href.includes("/events")) return new Response("not found", { status: 404 });
+    eventUrls.push(href);
+    call += 1;
+    if (call === 1) {
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(eventFrame("txn", {
+            event: "txn",
+            seq: 7,
+            file: "julian.1.json",
+            mintingSeat: "julian",
+          })));
+          controller.close();
+        },
+      }), { status: 200 });
+    }
+    if (href.includes("since=")) {
+      return new Response(
+        JSON.stringify({ error: "events cursor 7 is older than retained event floor 90; reconnect without since to avoid a silent gap" }),
+        { status: 409, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response(new ReadableStream({ start(controller) { controller.close(); } }), { status: 200 });
+  }) as typeof fetch;
+
+  w = runWatch(dir, SELF, { butler: "http://butler.test", debounceMs: 10, log: (l) => lines.push(l) });
+  await until(() => eventUrls.length >= 3, 8000);
+  const afterFirst = eventUrls.slice(1);
+  assert.ok(afterFirst.some((u) => u.includes("since=7")), "reconnect carried the cursor");
+  assert.ok(afterFirst.some((u) => !u.includes("since=")), "409 must force a since-less reconnect");
+});
+
 test("with --butler and onNext, watch reports the first mention and stops without routing", async () => {
   const butler = "http://127.0.0.1:4321";
   installFetch([
