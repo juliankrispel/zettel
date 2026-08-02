@@ -95,7 +95,17 @@ const blocksOf = (doc: Doc, nodes: readonly BlockNode[], onSkip?: SkipSink): Blo
     switch (b.blockType) {
       case "heading": out.push({ kind: "heading", level: 1, inline: inlineOf(b, onSkip) }); break;
       case "heading-2": out.push({ kind: "heading", level: 2, inline: inlineOf(b, onSkip) }); break;
-      case "paragraph": out.push({ kind: "paragraph", inline: inlineOf(b, onSkip) }); break;
+      case "paragraph": {
+        // An EMPTY paragraph has no markdown spelling: blank lines are separators, so
+        // `a\n\n\n\nb` parses back as two paragraphs and the emptiness cannot survive the
+        // trip anyway. Emitting one put two blank lines at the top of every record born
+        // from `zettel init`. Not reported through the sink — nothing is lost, and an
+        // advisory that fires for every record teaches readers to ignore advisories.
+        const inline = inlineOf(b, onSkip);
+        if (inline.text.length === 0 && inline.spans.length === 0) break;
+        out.push({ kind: "paragraph", inline });
+        break;
+      }
       case "blockquote": out.push({ kind: "blockquote", inline: inlineOf(b, onSkip) }); break;
       case "code": out.push({ kind: "code", lang: langOf(doc, b), text: inlineOf(b, onSkip).text }); break;
       case "list":

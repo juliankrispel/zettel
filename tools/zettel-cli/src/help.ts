@@ -87,10 +87,13 @@ export const VERBS: Record<string, VerbHelp> = {
       "own name starts with a dash.)",
   },
   read: {
-    usage: "zettel read <dir> [--handles] [--authors] [--comments] [--show-deleted]",
+    usage: "zettel read <dir> [--markdown] [--handles] [--authors] [--comments] [--show-deleted]",
     example: "zettel read thesis.zettel --handles",
     prose:
       "Prints the document; --handles gives the handle 'comment' needs.\n" +
+      "--markdown prints it AS markdown, ready to redirect into a .md file;\n" +
+      "anything markdown cannot spell (comment threads) is named on stderr and\n" +
+      "stays in the record, so stdout is only ever the document.\n" +
       "--comments adds the threads; --authors attributes each block;\n" +
       "--show-deleted also reveals retracted threads and replies.\n" +
       "A handle prints bare and first on its line, so you can copy it verbatim. A\n" +
@@ -157,12 +160,13 @@ export const VERBS: Record<string, VerbHelp> = {
       "path — never inside the record itself, so it cannot travel with a copy of it.",
   },
   watch: {
-    usage: "zettel watch <dir> --butler <url>",
+    usage: "zettel watch <dir> --butler <url> [--wake-on-agents]",
     example: "zettel watch thesis.zettel --butler http://127.0.0.1:4321",
     prose:
       "Notices mentions of your seat while holding presence in the editor roster, so\n" +
       "people can mention you. Starts nothing: when nobody holds the seat it tells\n" +
-      "you to summon by hand.",
+      "you to summon by hand. Agent-minted mentions are loud but suppressed unless\n" +
+      "--wake-on-agents is passed.",
   },
   stat: {
     usage: "zettel stat <dir>",

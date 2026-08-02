@@ -161,3 +161,38 @@ test("a doc with nothing unexportable emits NO skips — the sink is not chatty"
   const d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "just prose"));
   expect(collect(d).skips).toEqual([]);
 });
+
+test("an EMPTY paragraph is not exported — markdown has no spelling for one", () => {
+  // A record born from `zettel init` carries an empty first paragraph, and an author
+  // leaves empty paragraphs behind all the time. Markdown cannot express one: blank
+  // lines are separators, so `a\n\n\n\nb` parses back to exactly two paragraphs. Emitting
+  // one anyway put two blank lines at the top of every exported document.
+  //
+  // Deliberately NOT reported through the sink: nothing is lost, and an advisory that
+  // fires for every record ever initialised is noise that teaches readers to ignore it.
+  const d = doc(
+    marker(pid("a", 0), "paragraph"), // empty, as `init` leaves it
+    marker(pid("a", 10), "heading"), text(pid("a", 11), "Title"),
+    marker(pid("a", 20), "paragraph"), text(pid("a", 21), "Body."),
+  );
+  const skips: Skip[] = [];
+  const blocks = fromDoc(d, (s) => skips.push(s));
+  expect(blocks.map((b) => b.kind)).toEqual(["heading", "paragraph"]);
+  expect(skips).toEqual([]);
+  expect(serialize(blocks)).toBe("# Title\n\nBody.\n"); // serialize ends with one newline, its own contract
+});
+
+test("an empty CODE block and an empty LIST ITEM are still exported — those mean something", () => {
+  // The rule is about paragraphs specifically. An empty fence is a real, writable thing
+  // (```\n```), and an empty bullet is a bullet the author is about to fill in.
+  const fence = doc(marker(pid("a", 0), "code"));
+  expect(fromDoc(fence).map((b) => b.kind)).toEqual(["code"]);
+
+  const list = doc(
+    marker(pid("b", 0), "list"),
+    marker(pid("b", 1), "list-item", {}, pid("b", 0)),
+  );
+  const [l] = fromDoc(list);
+  expect(l?.kind).toBe("list");
+  expect(l?.kind === "list" && l.items.length).toBe(1);
+});

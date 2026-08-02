@@ -2,9 +2,10 @@
 import { performance } from "node:perf_hooks";
 import {
   deserialize, serialize, positionIdAt, positionCount, parsePositionId, serializePositionId,
-  authorship, type Doc, type PositionId,
+  authorship, type Doc, type PositionId, type Skip,
 } from "@zettel/model";
 import { project, type ProjTree, type BlockNode } from "@zettel/projection";
+import { fromDoc, serialize as toMarkdown } from "@zettel/markdown";
 import { registerCommentIsland } from "@zettel/island-comment";
 import type { ReactionSummary } from "@zettel/island-comment";
 import { registerGlossIsland } from "@zettel/island-gloss";
@@ -47,6 +48,7 @@ const clientFor = (dir: string, agent: string): Client => {
 
 const PREFIX: Record<string, (t: string) => string> = {
   heading: (t) => `# ${t}`,
+  "heading-2": (t) => `## ${t}`,
   paragraph: (t) => t,
   "list-item": (t) => `  - ${t}`,
   blockquote: (t) => `> ${t}`,
@@ -61,13 +63,24 @@ const inlineText = (b: BlockNode): string =>
 // `isBodyBlock` is IMPORTED from @zettel/marginalia rather than spelled out here: the newsprint
 // surface hides exactly the same blocks (tools/newsprint/web/main.ts), and two independent copies
 // of "what counts as body text" is precisely the drift that put a raw U+FFFC on someone's screen.
-const renderBlocks = (blocks: readonly BlockNode[], out: string[]): void => {
+// `parentType` is threaded so a list ITEM can be rendered according to the container it
+// sits in: `list-item` is the child of both `list` and `ordered-list` (M2.5 — what makes an
+// item ordered is its container, not a second item type), and a numbered list read back as
+// bullets would misreport the document it is reading. The counter is per children-array, so
+// each list numbers from 1 and a nested list restarts.
+const renderBlocks = (blocks: readonly BlockNode[], out: string[], parentType?: string): void => {
+  let ordinal = 0;
   for (const b of blocks) {
     if (isBodyBlock(b.blockType)) {
-      const fn = PREFIX[b.blockType] ?? ((t: string) => t);
-      out.push(fn(inlineText(b)));
+      if (b.blockType === "list-item") {
+        ordinal += 1;
+        out.push(parentType === "ordered-list" ? `  ${ordinal}. ${inlineText(b)}` : `  - ${inlineText(b)}`);
+      } else {
+        const fn = PREFIX[b.blockType] ?? ((t: string) => t);
+        out.push(fn(inlineText(b)));
+      }
     }
-    renderBlocks(b.children, out);
+    renderBlocks(b.children, out, b.blockType);
   }
 };
 
@@ -199,6 +212,24 @@ const cmdRead = (dir: string, flags: ReadonlySet<string>): void => {
   // for the Client constructor's benefit, not a seat anyone can write under (requireAgent, not
   // this, guards every write path).
   const c = clientFor(dir, resolveSeat(dir, ARGV_AGENT)?.seat ?? "anonymous/read");
+  // THE EXIT. stdout is the document — a reader piping this into a file must get markdown and
+  // nothing else — so what could NOT be exported is said on stderr instead of being dropped in
+  // silence (ADR 021 at a boundary, gated as G-11). The lossy direction is the export, never the
+  // record: the conversation stays home, which is what the parenthetical tells the human who is
+  // right now wondering whether they just lost it.
+  if (flags.has("markdown")) {
+    const skips: Skip[] = [];
+    console.log(toMarkdown(fromDoc(c.doc, (s) => skips.push(s))).trimEnd());
+    if (skips.length > 0) {
+      const islands = skips.filter((s) => s.code === "island-not-exportable").length;
+      const marks = skips.length - islands;
+      const parts: string[] = [];
+      if (islands > 0) parts.push(`${islands} comment thread${islands === 1 ? "" : "s"}`);
+      if (marks > 0) parts.push(`${marks} unrepresentable mark${marks === 1 ? "" : "s"}`);
+      console.error(`zettel: ${parts.join(" and ")} ${skips.length === 1 ? "was" : "were"} not exported (they remain in the record)`);
+    }
+    return;
+  }
   const handles = flags.has("handles");
   const authors = flags.has("authors");
   if (handles || authors) {
@@ -559,7 +590,7 @@ const main = async (): Promise<void> => {
         `@${self} as a mention target. Start the editor with 'zettel edit ${dir}' and use its butler URL.`,
       );
     }
-    runWatch(dir, self, { butler: BUTLER });
+    runWatch(dir, self, { butler: BUTLER, wakeOnAgents: flags.has("wake-on-agents") });
     // Deliberately does NOT return or exit: the feed holds the process open. This is the CLI's
     // only long-running verb, and the reason its errors are guarded inside runWatch rather than
     // here — this catch cannot see anything a watcher callback throws.
