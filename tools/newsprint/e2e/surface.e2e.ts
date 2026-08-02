@@ -1,10 +1,13 @@
 import { test, expect, type Page } from "@playwright/test";
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { createServer } from "node:net";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import {
+  BUTLER_ENTRY, CLI_ENTRY, TSX_LOADER,
+  freePort, startSession as start, txnNames, typeInto, waitFor, waitUntilReady, zettel,
+  type Session,
+} from "./harness.ts";
 
 // THE TWO GATES THAT NEED A REAL BROWSER.
 //
@@ -15,147 +18,12 @@ import { fileURLToPath } from "node:url";
 //
 // Neither is expressible in jsdom: gate 1 is a keystroke through a contenteditable into a
 // model-authoritative editor and out to an HTTP server, and gate 6 is what a person SEES.
-
-// The pty half of gate 1 is macOS-only: `script(1)` takes `-q <file> <cmd…>` on BSD and
-// `-qec "<cmd>" <file>` on util-linux. Off-darwin the record is born with `--agent` instead,
-// which tests the SAME seat but skips the prompt conversation — so every test that falls back
-// says so LOUDLY, in the run output and in the report annotations. A degraded gate that prints
-// nothing is how a Linux CI silently loses gate 1's strongest form.
-const PTY_AVAILABLE = process.platform === "darwin";
-
-const HERE = dirname(fileURLToPath(import.meta.url));
-const TOOLS = dirname(dirname(HERE));
-const CLI_ENTRY = join(TOOLS, "zettel-cli", "src", "index.ts");
-const BUTLER_ENTRY = join(TOOLS, "butler", "src", "index.ts");
-const NEWSPRINT_SERVE = join(TOOLS, "newsprint", "web", "serve.mjs");
-const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
-
-const freePort = (): Promise<number> =>
-  new Promise((res, rej) => {
-    const s = createServer();
-    s.on("error", rej);
-    s.listen(0, "127.0.0.1", () => {
-      const p = (s.address() as { port: number }).port;
-      s.close(() => res(p));
-    });
-  });
-
-const waitFor = async (url: string, ms = 20_000): Promise<void> => {
-  const deadline = Date.now() + ms;
-  for (;;) {
-    try {
-      await fetch(url);
-      return;
-    } catch {
-      if (Date.now() > deadline) throw new Error(`nothing came up at ${url}`);
-      await new Promise((r) => setTimeout(r, 150));
-    }
-  }
-};
-
-const zettel = (args: string[], cwd: string, env: NodeJS.ProcessEnv = {}) =>
-  spawnSync("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args], {
-    cwd, encoding: "utf8",
-    env: { ...process.env, ZETTEL_AGENT: "", XDG_CONFIG_HOME: join(cwd, "xdg"), ...env },
-  });
-
-const txnNames = (rec: string): string[] => {
-  const out: string[] = [];
-  const walk = (d: string, prefix: string): void => {
-    for (const e of readdirSync(d, { withFileTypes: true })) {
-      const rel = prefix ? `${prefix}/${e.name}` : e.name;
-      if (e.isDirectory()) walk(join(d, e.name), rel);
-      else if (e.name.endsWith(".json")) out.push(rel);
-    }
-  };
-  walk(join(rec, "txns"), "");
-  return out.sort();
-};
-
-interface Session {
-  readonly rec: string;
-  readonly home: string;
-  readonly url: string;
-  readonly butler: ChildProcess;
-  readonly surface: ChildProcess;
-  stop(): void;
-}
-
-/**
- * GATE 1's FIRST HALF, done exactly as a stranger does it: the record is born through the REAL
- * interactive prompt, answered `Julian Krispel`, with a real terminal underneath (`script(1)`
- * allocates the pty; the prompt is TTY-only by design). The seat the rest of this file uses is
- * therefore the one the prompt proposed and a human confirmed — never one the test chose.
- */
-const initByPrompt = (home: string, rec: string): string => {
-  const feed = `{ sleep 0.4; printf 'Julian Krispel\\n'; sleep 0.6; printf '\\n'; sleep 0.6; }`;
-  const cmd = `${feed} | script -q /dev/null node --import ${JSON.stringify(TSX_LOADER)} ${JSON.stringify(CLI_ENTRY)} init ${JSON.stringify(rec)}`;
-  const r = spawnSync("/bin/sh", ["-c", cmd], {
-    cwd: home, encoding: "utf8",
-    env: { ...process.env, ZETTEL_AGENT: "", XDG_CONFIG_HOME: join(home, "xdg") },
-  });
-  const both = `${r.stdout ?? ""}${r.stderr ?? ""}`;
-  expect(both, both).toMatch(/Write as "julian-krispel"\?/);
-  expect(both, both).toMatch(/seat {8}: julian-krispel/);
-  return "julian-krispel";
-};
-
-const startSession = async (): Promise<Session> => {
-  const home = mkdtempSync(join(tmpdir(), "newsprint-e2e-"));
-  const rec = join(home, "r.zettel");
-  let seat: string;
-  if (PTY_AVAILABLE) {
-    seat = initByPrompt(home, rec);
-  } else {
-    const why = `DEGRADED: the record was born with --agent, not the interactive prompt — ` +
-      `script(1)'s pty flags differ on ${process.platform} (BSD '-q <file> <cmd>' vs util-linux ` +
-      `'-qec "<cmd>" <file>'). Gate 1's prompt half did NOT run here; it is covered ` +
-      `platform-independently by negotiateSeat's unit tests in tools/zettel-cli/test/seat-doors.test.ts.`;
-    console.warn(`\n!! ${why}\n`);
-    test.info().annotations.push({ type: "degraded", description: why });
-    expect(zettel(["init", rec, "--agent", "julian-krispel"], home).status).toBe(0);
-    seat = "julian-krispel";
-  }
-
-  const bport = await freePort();
-  const sport = await freePort();
-  // The same two entrypoints `zettel edit` spawns (tools/zettel-cli/src/paths.ts), started
-  // here directly so the test holds each handle — which is the only way "kill the butler
-  // mid-session" can be more than a metaphor.
-  const butler = spawn("node", ["--import", TSX_LOADER, BUTLER_ENTRY, rec, String(bport)], {
-    stdio: "ignore", env: { ...process.env, PORT: String(bport) },
-  });
-  const surface = spawn("node", [NEWSPRINT_SERVE], {
-    stdio: "ignore", cwd: join(TOOLS, "newsprint"), env: { ...process.env, PORT: String(sport) },
-  });
-  await waitFor(`http://127.0.0.1:${bport}/doc`);
-  await waitFor(`http://127.0.0.1:${sport}/index.html`);
-
-  return {
-    rec, home,
-    url:
-      `http://127.0.0.1:${sport}/?butler=${encodeURIComponent(`http://127.0.0.1:${bport}`)}` +
-      `&agent=${encodeURIComponent(seat)}&doc=${encodeURIComponent(rec)}`,
-    butler, surface,
-    stop: () => {
-      butler.kill("SIGKILL");
-      surface.kill("SIGKILL");
-      rmSync(home, { recursive: true, force: true });
-    },
-  };
-};
-
-const typeInto = async (page: Page, text: string): Promise<void> => {
-  await page.locator("#editor").click();
-  await page.keyboard.type(text, { delay: 30 });
-};
-
-const waitUntilReady = async (page: Page): Promise<void> => {
-  await expect(page.locator("#booting")).toBeHidden();
-  await expect
-    .poll(() => page.locator("#editor").evaluate((el) => el.isContentEditable), { timeout: 15_000 })
-    .toBe(true);
-};
+//
+// The scene each gate needs lives in ./harness.ts — a NON-spec module, so importing it here does
+// not make Playwright collect its contents as a second suite. Gate 1's first half is the `seat`
+// option: `"prompt"` births the record through the REAL interactive prompt (pty and all), which
+// is what makes the seat below one a human confirmed rather than one this test chose.
+const startSession = (): Promise<Session> => start({ prefix: "newsprint-e2e-", seat: "prompt" });
 
 /** Counters installed before any page script runs, so nothing the surface does escapes them. */
 interface PostMeter { posts: number; inflight: number; maxInflight: number }

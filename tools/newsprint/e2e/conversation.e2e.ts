@@ -1,11 +1,13 @@
 import { test, expect, type Page } from "@playwright/test";
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { createServer } from "node:net";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { spawn } from "node:child_process";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { mentionedSeats } from "@zettel/marginalia";
+import {
+  CLI_ENTRY, TSX_LOADER,
+  startSession as start, txnNames, typeInto as typeIntoAt, waitUntilReady, zettel,
+  type Session,
+} from "./harness.ts";
 
 // TASK 11: THE CHROMIUM GATES FOR THE CONVERSATION SURFACE (G3, G5-ii, G7 + four gates carried
 // forward from earlier reviews). jsdom reports every rect as zero and never moves real focus,
@@ -13,137 +15,16 @@ import { mentionedSeats } from "@zettel/marginalia";
 // real browser runs them. G7 additionally checks that the CLI -- a second, independent reader
 // of the same record -- agrees with what the browser just wrote.
 //
-// Harness: copied from ../e2e/surface.e2e.ts (free-port helper, `zettel` spawner, butler+surface
-// startup via `startSession`) rather than imported, because that file exports nothing -- see its
-// own top-of-file comment for why each test there starts its own pair of servers over its own
-// temp record. Kept byte-for-byte identical in shape (same PTY-vs-`--agent` fallback, same
-// degraded-gate annotation) so this file does not become a second, drifting harness.
-const PTY_AVAILABLE = process.platform === "darwin";
+// Harness: ./harness.ts, shared with surface.e2e.ts and vocabulary.e2e.ts. It was copied into
+// each of the three for a real reason -- a spec importing another SPEC makes Playwright discover
+// and run that file's tests a second time -- and the fix is that harness.ts is deliberately NOT
+// named `*.e2e.ts`, so it falls outside the config's testMatch and can simply be imported.
+// See its own header before renaming it.
+const startSession = (): Promise<Session> => start({ prefix: "newsprint-conv-e2e-", seat: "prompt" });
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const TOOLS = dirname(dirname(HERE));
-const CLI_ENTRY = join(TOOLS, "zettel-cli", "src", "index.ts");
-const BUTLER_ENTRY = join(TOOLS, "butler", "src", "index.ts");
-const NEWSPRINT_SERVE = join(TOOLS, "newsprint", "web", "serve.mjs");
-const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
-
-const freePort = (): Promise<number> =>
-  new Promise((res, rej) => {
-    const s = createServer();
-    s.on("error", rej);
-    s.listen(0, "127.0.0.1", () => {
-      const p = (s.address() as { port: number }).port;
-      s.close(() => res(p));
-    });
-  });
-
-const waitFor = async (url: string, ms = 20_000): Promise<void> => {
-  const deadline = Date.now() + ms;
-  for (;;) {
-    try {
-      await fetch(url);
-      return;
-    } catch {
-      if (Date.now() > deadline) throw new Error(`nothing came up at ${url}`);
-      await new Promise((r) => setTimeout(r, 150));
-    }
-  }
-};
-
-const zettel = (args: string[], cwd: string, env: NodeJS.ProcessEnv = {}) =>
-  spawnSync("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args], {
-    cwd, encoding: "utf8",
-    env: { ...process.env, ZETTEL_AGENT: "", XDG_CONFIG_HOME: join(cwd, "xdg"), ...env },
-  });
-
-const txnNames = (rec: string): string[] => {
-  const out: string[] = [];
-  const walk = (d: string, prefix: string): void => {
-    for (const e of readdirSync(d, { withFileTypes: true })) {
-      const rel = prefix ? `${prefix}/${e.name}` : e.name;
-      if (e.isDirectory()) walk(join(d, e.name), rel);
-      else if (e.name.endsWith(".json")) out.push(rel);
-    }
-  };
-  walk(join(rec, "txns"), "");
-  return out.sort();
-};
-
-interface Session {
-  readonly rec: string;
-  readonly home: string;
-  readonly url: string;
-  readonly butlerUrl: string;
-  readonly butler: ChildProcess;
-  readonly surface: ChildProcess;
-  stop(): void;
-}
-
-const initByPrompt = (home: string, rec: string): string => {
-  const feed = `{ sleep 0.4; printf 'Julian Krispel\\n'; sleep 0.6; printf '\\n'; sleep 0.6; }`;
-  const cmd = `${feed} | script -q /dev/null node --import ${JSON.stringify(TSX_LOADER)} ${JSON.stringify(CLI_ENTRY)} init ${JSON.stringify(rec)}`;
-  const r = spawnSync("/bin/sh", ["-c", cmd], {
-    cwd: home, encoding: "utf8",
-    env: { ...process.env, ZETTEL_AGENT: "", XDG_CONFIG_HOME: join(home, "xdg") },
-  });
-  const both = `${r.stdout ?? ""}${r.stderr ?? ""}`;
-  expect(both, both).toMatch(/Write as "julian-krispel"\?/);
-  expect(both, both).toMatch(/seat {8}: julian-krispel/);
-  return "julian-krispel";
-};
-
-const startSession = async (): Promise<Session> => {
-  const home = mkdtempSync(join(tmpdir(), "newsprint-conv-e2e-"));
-  const rec = join(home, "r.zettel");
-  let seat: string;
-  if (PTY_AVAILABLE) {
-    seat = initByPrompt(home, rec);
-  } else {
-    const why = `DEGRADED: the record was born with --agent, not the interactive prompt -- see ` +
-      `surface.e2e.ts's own startSession for the full reasoning (platform script(1) flag drift).`;
-    console.warn(`\n!! ${why}\n`);
-    test.info().annotations.push({ type: "degraded", description: why });
-    expect(zettel(["init", rec, "--agent", "julian-krispel"], home).status).toBe(0);
-    seat = "julian-krispel";
-  }
-
-  const bport = await freePort();
-  const sport = await freePort();
-  const butler = spawn("node", ["--import", TSX_LOADER, BUTLER_ENTRY, rec, String(bport)], {
-    stdio: "ignore", env: { ...process.env, PORT: String(bport) },
-  });
-  const surface = spawn("node", [NEWSPRINT_SERVE], {
-    stdio: "ignore", cwd: join(TOOLS, "newsprint"), env: { ...process.env, PORT: String(sport) },
-  });
-  await waitFor(`http://127.0.0.1:${bport}/doc`);
-  await waitFor(`http://127.0.0.1:${sport}/index.html`);
-
-  return {
-    rec, home,
-    butlerUrl: `http://127.0.0.1:${bport}`,
-    url:
-      `http://127.0.0.1:${sport}/?butler=${encodeURIComponent(`http://127.0.0.1:${bport}`)}` +
-      `&agent=${encodeURIComponent(seat)}&doc=${encodeURIComponent(rec)}`,
-    butler, surface,
-    stop: () => {
-      butler.kill("SIGKILL");
-      surface.kill("SIGKILL");
-      rmSync(home, { recursive: true, force: true });
-    },
-  };
-};
-
-const typeInto = async (page: Page, text: string): Promise<void> => {
-  await page.locator("#editor").click();
-  await page.keyboard.type(text, { delay: 20 });
-};
-
-const waitUntilReady = async (page: Page): Promise<void> => {
-  await expect(page.locator("#booting")).toBeHidden();
-  await expect
-    .poll(() => page.locator("#editor").evaluate((el) => el.isContentEditable), { timeout: 15_000 })
-    .toBe(true);
-};
+// This file types a little faster than surface.e2e.ts's default: these gates run long scenes
+// (a 40-paragraph record, a mouse-drag selection, a whole select/comment/reply/resolve pass).
+const typeInto = (page: Page, text: string): Promise<void> => typeIntoAt(page, text, 20);
 
 // The block handle for the paragraph containing `needle` -- `zettel read --handles` prints one
 // line per body block, handle first. Skips `(empty)` rows (an empty block has no handle at all).

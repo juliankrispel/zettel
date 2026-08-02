@@ -1,10 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { createServer } from "node:net";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { startSession as start, waitUntilReady, type Session } from "./harness.ts";
 
 // M2.5 Task 10 — THE GESTURES IN A REAL BROWSER.
 //
@@ -20,99 +15,16 @@ import { fileURLToPath } from "node:url";
 // to read. Adding one purely for a test would put a debug seam in a shipping surface. The gates
 // below assert what a person can see instead, which is the stronger claim anyway.
 //
-// The harness is COPIED from surface.e2e.ts, as conversation.e2e.ts already copies it and for
-// the same stated reason — that file exports nothing, and importing a test module would make
-// Playwright run its tests a second time. This is now the third copy, which is one too many;
-// the fix is a shared `harness.ts`, and it is filed rather than done here because it would mean
-// editing two files whose browser gates currently pass, inside a task about adding gates.
-const PTY_AVAILABLE = process.platform === "darwin";
-
-const HERE = dirname(fileURLToPath(import.meta.url));
-const TOOLS = dirname(dirname(HERE));
-const CLI_ENTRY = join(TOOLS, "zettel-cli", "src", "index.ts");
-const BUTLER_ENTRY = join(TOOLS, "butler", "src", "index.ts");
-const NEWSPRINT_SERVE = join(TOOLS, "newsprint", "web", "serve.mjs");
-const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
-
-const freePort = (): Promise<number> =>
-  new Promise((res, rej) => {
-    const s = createServer();
-    s.on("error", rej);
-    s.listen(0, "127.0.0.1", () => {
-      const p = (s.address() as { port: number }).port;
-      s.close(() => res(p));
-    });
-  });
-
-const waitFor = async (url: string, ms = 20_000): Promise<void> => {
-  const deadline = Date.now() + ms;
-  for (;;) {
-    try {
-      await fetch(url);
-      return;
-    } catch {
-      if (Date.now() > deadline) throw new Error(`nothing came up at ${url}`);
-      await new Promise((r) => setTimeout(r, 150));
-    }
-  }
-};
-
-const zettel = (args: string[], cwd: string, env: NodeJS.ProcessEnv = {}) =>
-  spawnSync("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args], {
-    cwd, encoding: "utf8",
-    env: { ...process.env, ZETTEL_AGENT: "", XDG_CONFIG_HOME: join(cwd, "xdg"), ...env },
-  });
-
-interface Session {
-  readonly rec: string;
-  readonly home: string;
-  readonly url: string;
-  readonly butler: ChildProcess;
-  readonly surface: ChildProcess;
-  stop(): void;
-}
-
-const startSession = async (): Promise<Session> => {
-  const home = mkdtempSync(join(tmpdir(), "newsprint-vocab-"));
-  const rec = join(home, "r.zettel");
-  // The seat is not what these gates are about — surface.e2e.ts owns the prompt half of that,
-  // with the platform caveat. Here the record is simply born with a seat so the surface can write.
-  if (!PTY_AVAILABLE) {
-    test.info().annotations.push({ type: "note", description: "record born with --agent; seat prompting is surface.e2e.ts's gate, not this file's" });
-  }
-  expect(zettel(["init", rec, "--agent", "julian-krispel"], home).status).toBe(0);
-
-  const bport = await freePort();
-  const sport = await freePort();
-  const butler = spawn("node", ["--import", TSX_LOADER, BUTLER_ENTRY, rec, String(bport)], {
-    stdio: "ignore", env: { ...process.env, PORT: String(bport) },
-  });
-  const surface = spawn("node", [NEWSPRINT_SERVE], {
-    stdio: "ignore", cwd: join(TOOLS, "newsprint"), env: { ...process.env, PORT: String(sport) },
-  });
-  await waitFor(`http://127.0.0.1:${bport}/doc`);
-  await waitFor(`http://127.0.0.1:${sport}/index.html`);
-
-  return {
-    rec, home,
-    url:
-      `http://127.0.0.1:${sport}/?butler=${encodeURIComponent(`http://127.0.0.1:${bport}`)}` +
-      `&agent=${encodeURIComponent("julian-krispel")}&doc=${encodeURIComponent(rec)}`,
-    butler, surface,
-    stop: () => {
-      butler.kill("SIGKILL");
-      surface.kill("SIGKILL");
-      rmSync(home, { recursive: true, force: true });
-    },
-  };
-};
-
-const waitUntilReady = async (page: Page): Promise<void> => {
-  await expect(page.locator("#booting")).toBeHidden();
-  await expect
-    .poll(() => page.locator("#editor").evaluate((el) => el.isContentEditable), { timeout: 15_000 })
-    .toBe(true);
-};
+// The harness is ./harness.ts, shared with surface.e2e.ts and conversation.e2e.ts. It used to be
+// copied into all three, for a reason that was real — a spec importing another SPEC makes
+// Playwright discover and run that file's tests a second time — and the fix is that harness.ts is
+// deliberately NOT named `*.e2e.ts`, so it falls outside the config's testMatch and can simply be
+// imported. Read its header before renaming it.
+//
+// `seat: "agent"` on purpose: the seat is not what these gates are about — surface.e2e.ts owns
+// the prompt half of that, with the platform caveat. Here the record is simply born with a seat
+// so the surface can write.
+const startSession = (): Promise<Session> => start({ prefix: "newsprint-vocab-", seat: "agent" });
 
 const open = async (page: Page): Promise<Session> => {
   const s = await startSession();
