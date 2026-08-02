@@ -201,6 +201,65 @@ importers:
         specifier: workspace:*
         version: link:../test-islands
 
+  tools/butler: {}
+
+  tools/collab-proto:
+    dependencies:
+      '@zettel/editor':
+        specifier: workspace:*
+        version: link:../../packages/editor
+      '@zettel/editor-core':
+        specifier: workspace:*
+        version: link:../../packages/editor-core
+      '@zettel/island-comment':
+        specifier: workspace:*
+        version: link:../../packages/island-comment
+      '@zettel/marginalia':
+        specifier: workspace:*
+        version: link:../../packages/marginalia
+      '@zettel/markdown':
+        specifier: workspace:*
+        version: link:../../packages/markdown
+      '@zettel/model':
+        specifier: workspace:*
+        version: link:../../packages/model
+      '@zettel/projection':
+        specifier: workspace:*
+        version: link:../../packages/projection
+      '@zettel/view-dom':
+        specifier: workspace:*
+        version: link:../../packages/view-dom
+
+  tools/homepage:
+    dependencies:
+      '@zettel/editor':
+        specifier: workspace:*
+        version: link:../../packages/editor
+      '@zettel/island-comment':
+        specifier: workspace:*
+        version: link:../../packages/island-comment
+      '@zettel/island-figure':
+        specifier: workspace:*
+        version: link:../../packages/island-figure
+      '@zettel/island-table':
+        specifier: workspace:*
+        version: link:../../packages/island-table
+      '@zettel/marginalia':
+        specifier: workspace:*
+        version: link:../../packages/marginalia
+      '@zettel/model':
+        specifier: workspace:*
+        version: link:../../packages/model
+      '@zettel/projection':
+        specifier: workspace:*
+        version: link:../../packages/projection
+
+  tools/md-import:
+    dependencies:
+      '@zettel/markdown':
+        specifier: workspace:*
+        version: link:../../packages/markdown
+
   tools/newsprint:
     dependencies:
       '@zettel/editor':
@@ -224,6 +283,27 @@ importers:
       preact:
         specifier: ^10.29.7
         version: 10.29.7
+
+  tools/zettel-cli:
+    devDependencies:
+      '@zettel/island-comment':
+        specifier: workspace:*
+        version: link:../../packages/island-comment
+      '@zettel/island-gloss':
+        specifier: workspace:*
+        version: link:../../packages/island-gloss
+      '@zettel/marginalia':
+        specifier: workspace:*
+        version: link:../../packages/marginalia
+      '@zettel/markdown':
+        specifier: workspace:*
+        version: link:../../packages/markdown
+      '@zettel/model':
+        specifier: workspace:*
+        version: link:../../packages/model
+      '@zettel/projection':
+        specifier: workspace:*
+        version: link:../../packages/projection
 
 packages:
 

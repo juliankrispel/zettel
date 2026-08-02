@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   BUTLER_ENTRY, CLI_ENTRY, TSX_LOADER,
   freePort, startSession as start, txnNames, typeInto, waitFor, waitUntilReady, zettel,
@@ -215,7 +215,8 @@ test("with the bundle loaded, the surface becomes editable and says it is ready"
       .toBe(true);
     await expect(page.locator("#booting")).toBeAttached();
     await expect(page.locator("#booting")).toBeHidden();
-    await expect(page.locator("#record-tools")).toContainText(s.rec);
+    await expect(page.locator("#record-tools")).toContainText(basename(s.rec));
+    await expect(page.locator(".record-path")).toHaveAttribute("title", s.rec);
     await expect(page.locator(".record-command button")).toHaveText("Invite agent");
   } finally {
     s.stop();

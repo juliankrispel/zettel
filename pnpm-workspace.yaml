@@ -1,5 +1,6 @@
 packages:
   - "packages/*"
+  - "tools/*"
 allowBuilds:
   esbuild: false
 minimumReleaseAge: 4320

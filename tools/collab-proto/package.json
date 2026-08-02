@@ -16,6 +16,7 @@
     "@zettel/projection": "workspace:*",
     "@zettel/view-dom": "workspace:*",
     "@zettel/editor": "workspace:*",
+    "@zettel/editor-core": "workspace:*",
     "@zettel/island-comment": "workspace:*",
     "@zettel/marginalia": "workspace:*",
     "@zettel/markdown": "workspace:*"

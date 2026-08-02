@@ -22,6 +22,14 @@
     "test": "node --import tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
+  "devDependencies": {
+    "@zettel/island-comment": "workspace:*",
+    "@zettel/island-gloss": "workspace:*",
+    "@zettel/marginalia": "workspace:*",
+    "@zettel/markdown": "workspace:*",
+    "@zettel/model": "workspace:*",
+    "@zettel/projection": "workspace:*"
+  },
   "engines": {
     "node": ">=22.18"
   }
