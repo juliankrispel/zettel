@@ -25,13 +25,13 @@ export const Tooltip = ({ label, children }: TooltipProps) => {
   );
 };
 
-export interface ButtonProps extends Omit<JSX.HTMLAttributes<HTMLButtonElement>, "type"> {
+export interface ButtonProps extends Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, "type"> {
   readonly type?: "button" | "submit" | "reset";
   readonly tooltip?: string;
 }
 
 export const Button = ({ type = "button", tooltip, ...props }: ButtonProps) => {
-  const button = (extra: Partial<JSX.HTMLAttributes<HTMLButtonElement>> = {}) => (
+  const button = (extra: Partial<JSX.ButtonHTMLAttributes<HTMLButtonElement>> = {}) => (
     <button type={type} {...props} {...extra} />
   );
 

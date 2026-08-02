@@ -27,7 +27,7 @@ body {
   --zattrib-lane: clamp(9.5rem, 14vw, 12rem);
   max-width: 62rem;
   margin: 0 auto;
-  padding: 0 var(--measure-xpad);
+  padding: calc(var(--masthead-height, 3.25rem) + 0.5rem) var(--measure-xpad) 0;
 }
 
 @media (min-width: 760px) {
@@ -38,15 +38,27 @@ body {
 
 /* masthead: quiet sticky chrome above the ink */
 header#masthead {
-  position: sticky;
+  position: fixed;
   top: 0;
+  left: 0;
+  right: 0;
   z-index: 9;
+  box-sizing: border-box;
   padding: 0.65rem 0;
   background: rgba(239, 235, 224, 0.94);
   border-bottom: 1px solid rgba(122, 74, 31, 0.12);
   backdrop-filter: blur(8px);
   font-size: 0.72rem;
   color: #8d867a;
+}
+.masthead-inner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.7rem;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0 max(1rem, 2vw);
 }
 
 #masthead-attribution {
@@ -152,6 +164,49 @@ header#masthead {
   text-transform: uppercase;
   color: #3f7160;
 }
+.comment-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.comment-control-button {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 1px solid rgba(122, 74, 31, 0.24);
+  border-radius: 3px;
+  background: rgba(255, 253, 248, 0.5);
+  color: #7a4a1f;
+  padding: 0;
+  cursor: pointer;
+}
+.comment-control-button:hover {
+  background: rgba(122, 74, 31, 0.08);
+}
+.comment-control-button[aria-pressed="true"] {
+  border-color: rgba(122, 74, 31, 0.45);
+  background: rgba(122, 74, 31, 0.11);
+  color: #4a4137;
+}
+.comment-control-button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.comment-control-icon {
+  width: 1rem;
+  height: 1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+header#masthead .ui-tooltip {
+  top: calc(100% + 0.35rem);
+  bottom: auto;
+}
 
 .ui-tooltip-root {
   position: relative;
@@ -193,6 +248,9 @@ header#masthead {
 }
 
 @media (max-width: 640px) {
+  .masthead-inner {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .record-toolbar {
     grid-template-columns: minmax(0, 1fr) auto;
   }
@@ -205,6 +263,9 @@ header#masthead {
     align-items: flex-start;
     flex-direction: column;
     gap: 0.25rem;
+  }
+  .comment-controls {
+    justify-self: start;
   }
 }
 
@@ -382,6 +443,9 @@ header#masthead {
 #editor [data-attribution-caption].zattrib-caret::before {
   opacity: 1;
 }
+#editor blockquote[data-attribution-caption]::before {
+  right: calc(100% + var(--zattrib-gap) + 0.65rem);
+}
 
 @media (max-width: 759px) {
   #editor [data-attribution-caption]::before {
@@ -401,7 +465,7 @@ header#masthead {
 #alarm[hidden] { display: none; }
 #alarm {
   position: sticky;
-  top: 0;
+  top: var(--masthead-height, 3.25rem);
   z-index: 10;
   background: #7a1f14;
   color: #f6efe4;
@@ -467,6 +531,12 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
   top: 0;
   right: max(1.5vw, calc((100vw - 62rem) / 2 - 15rem));
   width: 14rem;
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+body[data-comments-sidebar="hidden"] #rail {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(calc(100% + 1rem));
 }
 
 .rail-card {
@@ -501,6 +571,13 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
 /* the group: resolved + orphaned threads, collapsed behind their own count line. Expands on
    click -- never a state the surface admits exists and still will not show. */
 .rail-group summary {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
   font-size: 0.72rem;
   letter-spacing: 0.05em;
   text-transform: uppercase;
