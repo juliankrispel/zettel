@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import {
   deserialize, serialize, positionIdAt, positionCount, parsePositionId, serializePositionId,
-  authorship, type Doc, type PositionId, type Skip,
+  authorship, materialize, type Doc, type PositionId, type Skip,
 } from "@zettel/model";
 import { project, type ProjTree, type BlockNode } from "@zettel/projection";
 import { fromDoc, serialize as toMarkdown } from "@zettel/markdown";
@@ -374,6 +374,22 @@ const cmdComment = async (dir: string, handle: string, textArg: string, butler: 
   console.log(`commented ${handle} → thread ${thread}${note}${actingSuffix()}`);
 };
 
+const cmdRevise = (dir: string, handle: string, newText: string): void => {
+  const c = clientFor(dir, requireAgent(dir));
+  const range = blockRange(c.doc, parsePositionId(handle));
+  const oldText = materialize(c.doc).slice(range.from, range.to);
+  if (oldText.includes("￼")) {
+    throw new Error("zettel revise: this first slice only revises plain text blocks");
+  }
+  if (oldText === newText) {
+    console.log(`unchanged ${handle}${actingSuffix()}`);
+    return;
+  }
+  const file = c.replaceBlockText(range.from, oldText, newText, Date.now());
+  writeTxn(dir, file);
+  console.log(`revised ${handle}${actingSuffix()}`);
+};
+
 const cmdReply = async (dir: string, thread: string, textArg: string, butler: string | null): Promise<void> => {
   const c = clientFor(dir, requireAgent(dir));
   const target = threadTargetForHandle(c.doc, thread);
@@ -648,6 +664,7 @@ const main = async (): Promise<void> => {
     cmdRead(dir, flags);
   }
   else if (verb === "comment") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdComment(dir, rest[0], text(1), BUTLER); }
+  else if (verb === "revise") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else cmdRevise(dir, rest[0], text(1)); }
   else if (verb === "reply") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdReply(dir, rest[0], text(1), BUTLER); }
   else if (verb === "answer") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdAnswer(dir, rest[0], text(1), BUTLER); }
   else if (verb === "resolve") { warnIfUnbootstrapped(verb, dir); if (!rest[0]) usage(); else cmdResolve(dir, rest[0]); }

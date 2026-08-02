@@ -112,6 +112,16 @@ export const VERBS: Record<string, VerbHelp> = {
       "Options come before the text — anywhere up to the block handle. Everything\n" +
       "after it is your text, verbatim.",
   },
+  revise: {
+    usage: "zettel revise <dir> <block-handle> <new-text>",
+    example: `zettel revise thesis.zettel BLOCK-HANDLE "The argument begins here, revised."`,
+    prose:
+      "Replaces one block's plain text in place, as one transaction. The block handle\n" +
+      "comes from 'zettel read <dir> --handles' — copy one verbatim.\n" +
+      "This first slice is text-only: it preserves the block type and leaves marks on\n" +
+      "unchanged spans in place; markdown-aware mark reconciliation comes later.\n" +
+      "Everything after the block handle is your new text, verbatim.",
+  },
   reply: {
     usage: "zettel reply [--butler <url>] <dir> <thread-handle> <markdown>",
     example: `zettel reply thesis.zettel THREAD-HANDLE "Agreed — @julian, does that land?"`,
@@ -210,8 +220,8 @@ Identity: everything you write is attributed to your seat. 'zettel init' asks
           There is no shared default seat — writes refuse without one.
 
 Arguments: options are read up to the point a verb's own free text begins —
-          after <dir> for 'append', after the handle for 'comment', 'reply',
-          and 'answer'.
+          after <dir> for 'append', after the handle for 'comment', 'revise',
+          'reply', and 'answer'.
           Every other verb takes options anywhere. From the text onward every
           token is content, written exactly as given and needing no escaping.
           Use -- before a positional that begins with a dash.

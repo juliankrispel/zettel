@@ -227,6 +227,78 @@ const ownRangeOf = (txn: Transaction, agent: string): { from: number; used: numb
   return { from, used: to - from + 1 };
 };
 
+interface TextHunk {
+  readonly oldStart: number;
+  readonly deleteCount: number;
+  readonly insertText: string;
+}
+
+// Character-level LCS diff, after trimming common edges. This is deliberately local and
+// dependency-free: `replaceBlockText` is a core write primitive, so the CLI can get stable block
+// revisions without teaching every caller how to build safe splices.
+const textDiffHunks = (oldText: string, newText: string): TextHunk[] => {
+  if (oldText === newText) return [];
+
+  let prefix = 0;
+  while (prefix < oldText.length && prefix < newText.length && oldText[prefix] === newText[prefix]) prefix++;
+
+  let suffix = 0;
+  while (
+    suffix < oldText.length - prefix &&
+    suffix < newText.length - prefix &&
+    oldText[oldText.length - 1 - suffix] === newText[newText.length - 1 - suffix]
+  ) suffix++;
+
+  const oldMid = oldText.slice(prefix, oldText.length - suffix);
+  const newMid = newText.slice(prefix, newText.length - suffix);
+  const n = oldMid.length;
+  const m = newMid.length;
+  const w = m + 1;
+  const lcs = new Uint32Array((n + 1) * (m + 1));
+
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      lcs[i * w + j] = oldMid[i] === newMid[j]
+        ? lcs[(i + 1) * w + j + 1]! + 1
+        : Math.max(lcs[(i + 1) * w + j]!, lcs[i * w + j + 1]!);
+    }
+  }
+
+  const hunks: TextHunk[] = [];
+  let i = 0;
+  let j = 0;
+  let start: number | null = null;
+  let deleteCount = 0;
+  let insertText = "";
+
+  const open = () => { if (start === null) start = i; };
+  const flush = () => {
+    if (start === null) return;
+    hunks.push({ oldStart: prefix + start, deleteCount, insertText });
+    start = null;
+    deleteCount = 0;
+    insertText = "";
+  };
+
+  while (i < n || j < m) {
+    if (i < n && j < m && oldMid[i] === newMid[j]) {
+      flush();
+      i++;
+      j++;
+    } else if (j < m && (i === n || lcs[i * w + j + 1]! >= lcs[(i + 1) * w + j]!)) {
+      open();
+      insertText += newMid[j]!;
+      j++;
+    } else {
+      open();
+      deleteCount++;
+      i++;
+    }
+  }
+  flush();
+  return hunks;
+};
+
 export class Client {
   readonly agent: string;
   private store: Store;
@@ -382,21 +454,17 @@ export class Client {
     return this.writeFile(ctxn, from, used, seq, time);
   }
 
-  // Replace a block's whole text via a MINIMAL diff: the common prefix and suffix are left
-  // untouched, so their positions (and any marks anchored over them — glosses, comments)
-  // survive by name; only the changed middle is deleted + re-inserted. One transaction.
+  // Replace a block's text via a minimal character diff. Unchanged spans between edits are left
+  // untouched, so their positions and any marks anchored over them survive by name. One
+  // transaction, potentially multiple splice ops.
   replaceBlockText(start: number, oldText: string, newText: string, time?: number): TxnFile {
     return this.commit((doc, alloc) => {
-      let p = 0;
-      while (p < oldText.length && p < newText.length && oldText[p] === newText[p]) p++;
-      let s = 0;
-      while (s < oldText.length - p && s < newText.length - p && oldText[oldText.length - 1 - s] === newText[newText.length - 1 - s]) s++;
-      const delLen = oldText.length - p - s;
-      const insText = newText.slice(p, newText.length - s);
-      const content = insText ? [text(alloc.alloc(insText.length)[0]!, insText)] : undefined;
-      const livenessId = delLen > 0 ? alloc.alloc(1)[0]! : undefined;
-      const splice = spliceAt(doc, start + p, delLen, content, undefined, undefined, livenessId);
-      return { txn: tx({ origin: "edit", agent: this.agent }, splice), extra: null };
+      const ops = textDiffHunks(oldText, newText).map((h) => {
+        const content = h.insertText ? [text(alloc.alloc(h.insertText.length)[0]!, h.insertText)] : undefined;
+        const livenessId = h.deleteCount > 0 ? alloc.alloc(1)[0]! : undefined;
+        return spliceAt(doc, start + h.oldStart, h.deleteCount, content, undefined, undefined, livenessId);
+      });
+      return { txn: tx({ origin: "edit", agent: this.agent }, ...ops), extra: null };
     }, time).file;
   }
 

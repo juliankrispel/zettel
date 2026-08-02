@@ -1,0 +1,124 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { authorship, materialize } from "@zettel/model";
+import { Client } from "../../collab-proto/src/client-core.ts";
+import { cmdInit } from "../src/init.ts";
+import { readDir } from "../src/doc-io.ts";
+import { txnFromJson } from "../../collab-proto/src/txn-io.ts";
+
+const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
+const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
+const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
+
+const env = (root: string, seat?: string): NodeJS.ProcessEnv => {
+  const out: NodeJS.ProcessEnv = {
+    ...process.env,
+    XDG_CONFIG_HOME: join(root, "config"),
+    ZETTEL_NO_BROWSER: "1",
+  };
+  if (seat === undefined) delete out["ZETTEL_AGENT"];
+  else out["ZETTEL_AGENT"] = seat;
+  return out;
+};
+
+const zettel = (root: string, args: string[], seat = "julian"): string =>
+  execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args], {
+    cwd: root, env: env(root, seat), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  });
+
+const txnCount = (dir: string): number =>
+  (readdirSync(join(dir, "txns"), { recursive: true }) as string[]).filter((f) => f.endsWith(".json")).length;
+
+const HANDLE = /^(\d+\.[A-Za-z0-9_-]+)\s+(.*)$/;
+const handleBeside = (out: string, text: string): string => {
+  for (const line of out.split("\n")) {
+    const m = HANDLE.exec(line);
+    if (m && m[2] === text) return m[1]!;
+  }
+  throw new Error(`no handle printed beside ${JSON.stringify(text)}:\n${out}`);
+};
+
+test("revise resolves a block handle, edits in place, and no-ops without writing", () => {
+  const root = mkdtempSync(join(tmpdir(), "zettel-revise-cli-"));
+  const dir = join(root, "record.zettel");
+  try {
+    zettel(root, ["init", dir]);
+    zettel(root, ["append", dir, "alpha beta gamma"]);
+    const handle = handleBeside(zettel(root, ["read", dir, "--handles"]), "alpha beta gamma");
+    const before = txnCount(dir);
+
+    const out = zettel(root, ["revise", dir, handle, "alpha BETA gamma!"], "advisor/cli");
+    assert.match(out, new RegExp(`revised ${handle} as advisor/cli`));
+    assert.equal(txnCount(dir), before + 1, "a real revision writes exactly one txn");
+    assert.match(zettel(root, ["read", dir]), /alpha BETA gamma!/);
+    assert.equal(
+      handleBeside(zettel(root, ["read", dir, "--handles"]), "alpha BETA gamma!"),
+      handle,
+      "the block marker handle must survive the text revision",
+    );
+
+    const noOp = zettel(root, ["revise", dir, handle, "alpha BETA gamma!"], "advisor/cli");
+    assert.match(noOp, new RegExp(`unchanged ${handle} as advisor/cli`));
+    assert.equal(txnCount(dir), before + 1, "an unchanged revision must not write a txn");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("revise refuses before writing when no identity is available", () => {
+  const root = mkdtempSync(join(tmpdir(), "zettel-revise-identity-"));
+  const dir = join(root, "record.zettel");
+  try {
+    zettel(root, ["init", dir]);
+    zettel(root, ["append", dir, "hello"]);
+    const handle = handleBeside(zettel(root, ["read", dir, "--handles"]), "hello");
+    const before = txnCount(dir);
+
+    const r = spawnSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "revise", dir, handle, "goodbye"], {
+      cwd: root, env: env(root), encoding: "utf8",
+    });
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /no agent identity/);
+    assert.equal(txnCount(dir), before);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("replaceBlockText emits separate hunks so unchanged middle spans keep authorship", () => {
+  const dir = join(mkdtempSync(join(tmpdir(), "zettel-revise-diff-")), "record.zettel");
+  try {
+    cmdInit(dir, "julian");
+    const { baseJson, txns } = readDir(dir);
+    const c = new Client("julian", baseJson, txns);
+    c.append("alpha beta gamma", 1);
+
+    const start = 2; // birth marker, appended paragraph marker, then the paragraph text
+    const file = c.replaceBlockText(start, "alpha beta gamma", "alpha BETA gamma!", 2);
+    const env = txnFromJson(file.json);
+
+    assert.equal(materialize(c.doc).slice(start, start + "alpha BETA gamma!".length), "alpha BETA gamma!");
+    assert.equal(env.ops.length, 2, "two separated edits should be two splices, not one broad middle replacement");
+    const [first, second] = env.ops;
+    if (first?.op !== "splice" || second?.op !== "splice") {
+      throw new Error(`expected two splice ops, got ${env.ops.map((op) => op.op).join(", ")}`);
+    }
+    assert.equal(first.deleteIds.length, 4);
+    assert.equal(first.insert?.content[0]?.kind, "text");
+    assert.equal(first.insert?.content[0]?.text, "BETA");
+    assert.equal(second.deleteIds.length, 0);
+    assert.equal(second.insert?.content[0]?.kind, "text");
+    assert.equal(second.insert?.content[0]?.text, "!");
+
+    const gammaStart = start + "alpha BETA ".length;
+    const gamma = authorship(c.doc, gammaStart, gammaStart + "gamma".length);
+    assert.deepEqual(gamma, [{ from: gammaStart, to: gammaStart + "gamma".length, agent: "julian" }]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
