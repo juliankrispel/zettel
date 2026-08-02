@@ -1,13 +1,22 @@
+import { agentColor } from "@zettel/marginalia";
+import { initialOf } from "./mention-menu.ts";
+
 export interface RecordCommand {
   readonly label: string;
   readonly command: string;
   readonly copyText: string;
+  readonly tooltip: string;
 }
 
 export interface RecordToolsOptions {
   readonly docDir: string | null;
   readonly butler: string;
   readonly cli?: string;
+}
+
+export interface PresenceSeat {
+  readonly agent: string;
+  readonly since: number;
 }
 
 export const shellQuote = (s: string): string => `'${s.split("'").join(`'"'"'`)}'`;
@@ -21,15 +30,16 @@ export const recordCommands = (opts: RecordToolsOptions): readonly RecordCommand
   const qdir = shellQuote(dir);
   const qbutler = shellQuote(opts.butler || "BUTLER-URL");
   const watch = command([cli, "--agent", agentSeat, "watch", qdir, "--butler", qbutler, "--next", "--json"]);
+  const tooltip = "Copy a terminal-ready brief for starting an agent watcher on this record.";
   const brief = [
-    `Start a Zettel agent session for ${qdir}.`,
+    `Invite a Zettel agent session into ${qdir}.`,
     `Choose an agent seat for this session, replace ${agentSeat} with it, and wait for the next mention: ${watch}`,
     `Use the zettel CLI only. Do not edit, move, or delete files under ${qdir} directly.`,
     `When woken, read with ${cli} read ${qdir} --comments and answer with ${cli} --agent ${agentSeat} answer --butler ${qbutler} ${qdir} WAKE-FILE 'your reply'. Use the file field from the wake JSON as WAKE-FILE; do not guess a thread handle.`,
   ].join("\n");
 
   return [
-    { label: "Start agent", command: watch, copyText: brief },
+    { label: "Invite agent", command: watch, copyText: brief, tooltip },
   ];
 };
 
@@ -58,22 +68,60 @@ export const copyText = async (text: string, win: Window): Promise<void> => {
   if (!copyWithFallback(text, win.document)) throw new Error("clipboard unavailable");
 };
 
+const formatPresenceSince = (since: number, now = Date.now()): string => {
+  if (!Number.isFinite(since) || since <= 0) return "active now";
+  const delta = Math.max(0, now - since);
+  const minute = 60_000;
+  const hour = 60 * minute;
+  if (delta < minute) return "active just now";
+  if (delta < hour) return `active ${Math.floor(delta / minute)}m ago`;
+  return `active ${Math.floor(delta / hour)}h ago`;
+};
+
+export const renderRecordPresence = (host: HTMLElement, seats: readonly PresenceSeat[], now?: number): void => {
+  const presence = host.querySelector<HTMLElement>(".record-presence");
+  if (!presence) return;
+  presence.textContent = "";
+  presence.setAttribute("aria-label", seats.length === 0 ? "active seats: none" : `active seats: ${seats.map((s) => s.agent).join(", ")}`);
+
+  if (seats.length === 0) {
+    const empty = host.ownerDocument.createElement("span");
+    empty.className = "record-presence-empty";
+    empty.textContent = "no active seats";
+    presence.append(empty);
+    return;
+  }
+
+  for (const seat of seats) {
+    const avatar = host.ownerDocument.createElement("span");
+    avatar.className = "record-seat-avatar";
+    avatar.textContent = initialOf(seat.agent);
+    avatar.title = `${seat.agent} · ${formatPresenceSince(seat.since, now)}`;
+    avatar.style.borderColor = agentColor(seat.agent);
+    avatar.style.color = agentColor(seat.agent);
+    presence.append(avatar);
+  }
+};
+
 export const renderRecordTools = (host: HTMLElement, opts: RecordToolsOptions): void => {
   host.textContent = "";
 
+  const toolbar = host.ownerDocument.createElement("div");
+  toolbar.className = "record-toolbar";
+
   const summary = host.ownerDocument.createElement("div");
   summary.className = "record-summary";
-
-  const label = host.ownerDocument.createElement("span");
-  label.className = "record-label";
-  label.textContent = "Editing";
 
   const path = host.ownerDocument.createElement("code");
   path.className = "record-path";
   path.textContent = opts.docDir ?? "record path unavailable";
   path.title = opts.docDir ?? `Loaded from ${opts.butler}; reopen with zettel edit to copy path-specific commands.`;
 
-  summary.append(label, path);
+  summary.append(path);
+
+  const presence = host.ownerDocument.createElement("div");
+  presence.className = "record-presence";
+  presence.setAttribute("aria-label", "active seats: none");
 
   const actions = host.ownerDocument.createElement("div");
   actions.className = "record-commands";
@@ -88,18 +136,20 @@ export const renderRecordTools = (host: HTMLElement, opts: RecordToolsOptions): 
     const button = host.ownerDocument.createElement("button");
     button.type = "button";
     button.textContent = item.label;
+    button.setAttribute("aria-label", item.tooltip);
     button.addEventListener("click", () => {
       void copyText(item.copyText, host.ownerDocument.defaultView ?? window).then(
         () => { status.textContent = `copied ${item.label.toLowerCase()}`; },
         () => { status.textContent = "clipboard unavailable"; },
       );
     });
-    button.title = item.command;
+    button.title = `${item.tooltip}\n\n${item.command}`;
 
     row.append(button);
     actions.append(row);
   }
 
   actions.append(status);
-  host.append(summary, actions);
+  toolbar.append(summary, presence, actions);
+  host.append(toolbar);
 };

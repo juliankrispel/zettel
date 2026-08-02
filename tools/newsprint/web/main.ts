@@ -15,7 +15,7 @@ import { createWriter, MintRefusedError, type Writer } from "./writes.ts";
 import { attachSelectionAffordance } from "./selection-comment.ts";
 import { createPaneShell, type PaneShell } from "./pane-shell.ts";
 import { mentionableFrom, type MentionableSeat } from "./mention-menu.ts";
-import { renderRecordTools } from "./record-tools.ts";
+import { renderRecordPresence, renderRecordTools, type PresenceSeat } from "./record-tools.ts";
 import { createReliablePoster, type ReliablePoster, type WireFile } from "../../collab-proto/web/reliable-post.ts";
 import {
   applyBlockCaptions,
@@ -75,6 +75,7 @@ let writer: Writer | null = null;
 let poster: ReliablePoster | null = null;
 let flushLocalEdits: (() => void) | null = null;
 let rosterSeats: readonly string[] = [];
+let rosterPresence: readonly PresenceSeat[] = [];
 // Incremental envelope index: every integrated txn's `agent`, O(1) per file — never recomputed
 // from a doc replay. Same summarizer doctrine as attribution L0/L1 (`claimsFromFiles`): seats-
 // in-doc, the byline, and the mention menu read maintained indices, not ad-hoc history scans.
@@ -310,8 +311,12 @@ const connect = (): void => {
   es.addEventListener("txn", () => void refresh());
   es.addEventListener("presence", (e) => {
     try {
-      const seats = JSON.parse((e as MessageEvent).data) as { agent?: unknown }[];
-      rosterSeats = seats.map((s) => s.agent).filter((s): s is string => typeof s === "string");
+      const seats = JSON.parse((e as MessageEvent).data) as { agent?: unknown; since?: unknown }[];
+      rosterPresence = seats
+        .filter((s): s is PresenceSeat => typeof s.agent === "string" && typeof s.since === "number")
+        .sort((a, b) => a.since - b.since || a.agent.localeCompare(b.agent));
+      rosterSeats = rosterPresence.map((s) => s.agent);
+      renderRecordPresence($("record-tools"), rosterPresence);
       recomputeMentionSeats();
     } catch {
       // Presence is advisory. A malformed frame should cost the menu, not the document surface.
