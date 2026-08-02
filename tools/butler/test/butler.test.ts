@@ -114,6 +114,51 @@ const openEvents = async (
   return { presence, txns, mentions, working, events, close: () => ctrl.abort() };
 };
 
+const parsedFrame = (frame: string): { event: string; data: unknown } | null => {
+  if (frame.startsWith(":")) return null;
+  const event = frame.split("\n").find((l) => l.startsWith("event: "))?.slice("event: ".length).trim();
+  const data = frame.split("\n").find((l) => l.startsWith("data: "))?.slice("data: ".length).trim();
+  return event && data ? { event, data: JSON.parse(data) as unknown } : null;
+};
+
+const readFramesFor = async (
+  url: string,
+  ms = 120,
+): Promise<{ event: string; data: unknown }[]> => {
+  const ctrl = new AbortController();
+  const res = await fetch(url, { signal: ctrl.signal });
+  assert.equal(res.status, 200);
+  const frames: { event: string; data: unknown }[] = [];
+  const reader = res.body!.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const parts = buf.split("\n\n");
+      buf = parts.pop() ?? "";
+      for (const frame of parts) {
+        const parsed = parsedFrame(frame);
+        if (parsed !== null) frames.push(parsed);
+      }
+    }
+  } catch {
+    /* expected when the deadline aborts the stream */
+  } finally {
+    clearTimeout(timer);
+  }
+  return frames;
+};
+
+const readFirstFrame = async (url: string): Promise<{ event: string; data: unknown }> => {
+  const frames = await readFramesFor(url, 100);
+  assert.ok(frames[0], "expected a first SSE event frame");
+  return frames[0]!;
+};
+
 const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 60));
 const until = async (ok: () => boolean, ms = 1000): Promise<void> => {
   const deadline = Date.now() + ms;
@@ -270,6 +315,44 @@ test("GET /events emits an SSE message when a new txn file appears", async (t) =
   await Promise.race([done, new Promise((_, rej) => setTimeout(() => rej(new Error("SSE timeout")), 3000))]);
   controller.abort();
   assert.ok(got.includes("julian.0-2.json"), `expected the new txn name in ${JSON.stringify(got)}`);
+});
+
+test("every /events connection opens with a hello frame carrying epoch and head seq", async (t) => {
+  t.after(cleanup);
+  await startWith({});
+
+  const first = await readFirstFrame(`${base}/events?as=julian`);
+  const second = await readFirstFrame(`${base}/events?as=cc%2Fprobe`);
+
+  assert.equal(first.event, "hello");
+  assert.equal(second.event, "hello");
+  const a = first.data as { event?: unknown; epoch?: unknown; seq?: unknown };
+  const b = second.data as { event?: unknown; epoch?: unknown; seq?: unknown };
+  assert.equal(a.event, "hello");
+  assert.equal(b.event, "hello");
+  assert.equal(typeof a.epoch, "string");
+  assert.equal(a.epoch, b.epoch, "all connections to one butler process share an epoch");
+  assert.equal(a.seq, 0);
+  assert.equal(b.seq, 0);
+});
+
+test("GET /events ignores a since cursor from a foreign epoch", async (t) => {
+  t.after(cleanup);
+  await startWith({}, true, { eventWatch: false, eventSweepMs: 20 });
+  const post = await fetch(`${base}/txn?name=julian.0-0.json`, {
+    method: "POST",
+    body: mentionBytes("julian", "cc/probe"),
+  });
+  assert.equal(post.status, 201);
+
+  const frames = await readFramesFor(`${base}/events?as=cc%2Fprobe&since=0&epoch=not-this-instance`, 150);
+
+  assert.equal(frames[0]?.event, "hello");
+  assert.deepEqual(
+    frames.filter((f) => f.event === "txn" || f.event === "mention"),
+    [],
+    "a foreign epoch cursor must not replay this process's retained event log",
+  );
 });
 
 test("GET /events reconciles txn files missed by fs.watch", async (t) => {
