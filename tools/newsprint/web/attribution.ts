@@ -137,8 +137,8 @@ export const blockCaptions = (doc: Doc, index: AttributionIndex): readonly Block
   return out;
 };
 
-export const formatClaimedTime = (time: number | undefined, now: number = Date.now()): { text: string; title: string } => {
-  if (time === undefined) return { text: "time unclaimed", title: "time unclaimed" };
+export const formatClaimedTime = (time: number | undefined, now: number = Date.now()): { text: string; exact: string } => {
+  if (time === undefined) return { text: "time unclaimed", exact: "time unclaimed" };
   const delta = Math.max(0, now - time);
   const minute = 60_000, hour = 60 * minute, day = 24 * hour;
   let text: string;
@@ -147,7 +147,7 @@ export const formatClaimedTime = (time: number | undefined, now: number = Date.n
   else if (delta < day) text = `${Math.floor(delta / hour)}h ago`;
   else if (delta < 7 * day) text = `${Math.floor(delta / day)}d ago`;
   else text = new Date(time).toISOString().slice(0, 10);
-  return { text, title: new Date(time).toISOString() };
+  return { text, exact: new Date(time).toISOString() };
 };
 
 export const captionText = (caption: BlockCaption, now?: number): string => {
@@ -171,7 +171,7 @@ export const renderMastheadAttribution = (host: HTMLElement, masthead: MastheadA
   }
   const revised = formatClaimedTime(masthead.revisedTime, now);
   host.append(document.createTextNode(` · revised ${revised.text}`));
-  host.title = revised.title;
+  host.setAttribute("aria-label", `revised ${revised.exact}`);
 };
 
 export const applyBlockCaptions = (editorEl: HTMLElement, captions: readonly BlockCaption[], now?: number): void => {
@@ -180,6 +180,7 @@ export const applyBlockCaptions = (editorEl: HTMLElement, captions: readonly Blo
     el.removeAttribute("data-attribution-caption");
     el.removeAttribute("data-attribution-avatar");
     el.removeAttribute("data-attribution-time");
+    el.removeAttribute("aria-label");
     el.removeAttribute("title");
     el.style.removeProperty("--zattrib-color");
     el.classList.remove("zattrib-hover");
@@ -193,8 +194,8 @@ export const applyBlockCaptions = (editorEl: HTMLElement, captions: readonly Blo
     el.setAttribute("data-attribution-caption", captionText(caption, now));
     el.setAttribute("data-attribution-avatar", captionAvatarText(caption));
     el.setAttribute("data-attribution-time", time.text);
+    el.setAttribute("aria-label", `${captionText(caption, now)}; ${time.exact}`);
     el.style.setProperty("--zattrib-color", agentColor(caption.seat));
-    el.title = time.title;
   }
 };
 

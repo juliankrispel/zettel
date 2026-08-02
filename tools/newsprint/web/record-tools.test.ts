@@ -41,15 +41,19 @@ describe("record tools", () => {
 
     renderRecordTools(host, { docDir: "/tmp/r.zettel", butler: "http://127.0.0.1:4321" });
     const button = [...host.querySelectorAll("button")].find((b) => b.textContent === "Invite agent")!;
-    expect(button.title).toContain("Copy a terminal-ready brief");
+    const buttonTooltipId = button.getAttribute("aria-describedby");
+    expect(host.querySelector(`#${buttonTooltipId}`)?.textContent).toBe("");
+    expect(host.querySelector(`#${buttonTooltipId}`)?.getAttribute("data-label")).toContain("Copy a terminal-ready brief");
     button.click();
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining("zettel --agent AGENT-SEAT watch '/tmp/r.zettel' --butler 'http://127.0.0.1:4321' --next --json")));
     await vi.waitFor(() => expect(host.querySelector("[role=status]")?.textContent).toBe("copied invite agent"));
     expect(host.textContent).toContain("r.zettel");
     expect(host.textContent).not.toContain("/tmp/r.zettel");
-    expect(host.querySelector(".record-path")?.getAttribute("title")).toBe("/tmp/r.zettel");
+    const path = host.querySelector(".record-path")!;
+    expect(host.querySelector(`#${path.getAttribute("aria-describedby")}`)?.getAttribute("data-label")).toBe("/tmp/r.zettel");
     expect(host.textContent).not.toContain("Editing");
     expect(host.querySelectorAll("button")).toHaveLength(1);
+    expect(host.querySelectorAll("[title]")).toHaveLength(0);
   });
 
   test("presence renders active seats as avatars", () => {
@@ -64,8 +68,9 @@ describe("record tools", () => {
     expect(host.querySelector(".record-presence")?.getAttribute("aria-label")).toBe("active seats: julian-krispel, advisor/claude");
     expect([...host.querySelectorAll(".record-seat-avatar")].map((el) => el.textContent)).toEqual(["J", "C"]);
     const firstSeat = host.querySelector<HTMLElement>(".record-seat-avatar [aria-describedby]");
-    expect(firstSeat?.getAttribute("title")).toContain("julian-krispel");
     expect(host.querySelector(`#${firstSeat?.getAttribute("aria-describedby")}`)?.getAttribute("role")).toBe("tooltip");
+    expect(host.querySelector(`#${firstSeat?.getAttribute("aria-describedby")}`)?.getAttribute("data-label")).toContain("julian-krispel");
+    expect(host.querySelectorAll("[title]")).toHaveLength(0);
     expect(host.querySelector(".record-presence-empty")).toBeNull();
   });
 });

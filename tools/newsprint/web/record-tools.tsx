@@ -136,12 +136,13 @@ interface RecordToolsProps {
 const RecordTools = ({ opts, win }: RecordToolsProps) => (
   <div className="record-toolbar">
     <div className="record-summary">
-      <code
-        className="record-path"
-        title={opts.docDir ?? `Loaded from ${opts.butler}; reopen with zettel edit to copy path-specific commands.`}
-      >
-        {recordDisplayName(opts.docDir)}
-      </code>
+      <Tooltip label={opts.docDir ?? `Loaded from ${opts.butler}; reopen with zettel edit to copy path-specific commands.`}>
+        {(tooltipProps) => (
+          <code className="record-path" {...tooltipProps}>
+            {recordDisplayName(opts.docDir)}
+          </code>
+        )}
+      </Tooltip>
     </div>
     <RecordPresence seats={[]} />
     <div className="record-commands">

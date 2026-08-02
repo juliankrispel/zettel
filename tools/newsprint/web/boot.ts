@@ -140,15 +140,17 @@ export const mountConversation = (opts: {
   editor.decorate("code", tokenizeCode);
   editor.mount(opts.editorHost);
 
-  // Task 6 gives `onOpen` a real pane; today a click just re-paints (a no-op visually, since
-  // nothing about the doc changed) unless the caller supplied its own `onOpen`. Until then,
-  // the last-opened handle is the closest honest reading of "active" this seam has, and it
-  // is tracked here (not exposed on `mountConversation`'s own options) because nothing
-  // upstream of this module has a concept of an open pane yet.
+  // Task 6 gives rail cards an `onOpen` path into the Study pane. Inline anchors use the
+  // lighter `selectThread` path below: they mark the text as active but do not summon the pane
+  // just because a reader clicked commented prose.
   let activeHandle: string | null = null;
   const openThread = (handle: string): void => {
     activeHandle = handle;
     opts.onOpen?.(handle);
+    paint();
+  };
+  const selectThread = (handle: string): void => {
+    activeHandle = handle;
     paint();
   };
   const paint = (): void => {
@@ -171,7 +173,7 @@ export const mountConversation = (opts: {
     if (!anchor || !opts.editorHost.contains(anchor)) return;
     const handle = handleFromClassList(anchor.classList);
     if (handle === null) return;
-    openThread(handle);
+    selectThread(handle);
   };
   opts.editorHost.addEventListener("click", onAnchorClick);
   paint();

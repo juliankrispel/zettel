@@ -11,7 +11,6 @@ export interface TooltipProps {
   readonly label: string;
   readonly children: (props: {
     readonly "aria-describedby": string;
-    readonly title: string;
   }) => ComponentChildren;
 }
 
@@ -19,7 +18,7 @@ export const Tooltip = ({ label, children }: TooltipProps) => {
   const id = useTooltipId();
   return (
     <span className="ui-tooltip-root">
-      {children({ "aria-describedby": id, title: label })}
+      {children({ "aria-describedby": id })}
       <span id={id} role="tooltip" className="ui-tooltip" aria-label={label} data-label={label} />
     </span>
   );

@@ -115,7 +115,7 @@ test("open threads are indicators; resolved and orphaned are behind the group li
   }
 });
 
-test("clicking the anchored text opens its thread", () => {
+test("clicking the anchored text selects its thread without opening the pane", () => {
   const { c, handle } = commented();
   const { editorHost, railEl } = mountedPair();
   const opened: string[] = [];
@@ -123,6 +123,9 @@ test("clicking the anchored text opens its thread", () => {
   try {
     const anchor = editorHost.querySelector<HTMLElement>(selectorFor(handle))!;
     anchor.click();
+    expect(opened).toEqual([]);
+    expect(anchor.classList.contains("zthread-active")).toBe(true);
+    railEl.querySelector<HTMLElement>(":scope > .rail-card")!.click();
     expect(opened).toEqual([handle]);
   } finally {
     ed.destroy();

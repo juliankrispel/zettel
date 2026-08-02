@@ -115,7 +115,7 @@ export const attachMentionMenu = (
       name.className = "name";
       name.textContent = s.seat;
       b.append(mono, name);
-      b.title = `${s.seat} — here now`;
+      b.setAttribute("aria-label", `${s.seat} - here now`);
       b.onmousedown = (e) => { e.preventDefault(); };
       b.onclick = () => pick(s.seat);
       el!.appendChild(b);
