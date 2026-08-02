@@ -23,6 +23,12 @@ export const shellQuote = (s: string): string => `'${s.split("'").join(`'"'"'`)}
 
 const command = (parts: readonly string[]): string => parts.join(" ");
 
+export const recordDisplayName = (docDir: string | null): string => {
+  if (docDir === null || docDir.trim() === "") return "record path unavailable";
+  const trimmed = docDir.replace(/[\\/]+$/, "");
+  return trimmed.split(/[\\/]/).at(-1) || docDir;
+};
+
 export const recordCommands = (opts: RecordToolsOptions): readonly RecordCommand[] => {
   const cli = opts.cli ?? "zettel";
   const agentSeat = "AGENT-SEAT";
@@ -114,7 +120,7 @@ export const renderRecordTools = (host: HTMLElement, opts: RecordToolsOptions): 
 
   const path = host.ownerDocument.createElement("code");
   path.className = "record-path";
-  path.textContent = opts.docDir ?? "record path unavailable";
+  path.textContent = recordDisplayName(opts.docDir);
   path.title = opts.docDir ?? `Loaded from ${opts.butler}; reopen with zettel edit to copy path-specific commands.`;
 
   summary.append(path);

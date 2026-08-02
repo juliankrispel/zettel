@@ -41,24 +41,28 @@ header#masthead {
   position: sticky;
   top: 0;
   z-index: 9;
-  display: flex;
-  flex-direction: column;
-  gap: 0.55rem;
-  padding: 0.65rem 0 0.85rem;
+  padding: 0.65rem 0;
   background: rgba(239, 235, 224, 0.94);
   border-bottom: 1px solid rgba(122, 74, 31, 0.12);
   backdrop-filter: blur(8px);
+  font-size: 0.72rem;
+  color: #8d867a;
+}
+
+#masthead-attribution {
+  padding: 0.75rem 0 1rem;
+  border-bottom: 1px solid rgba(122, 74, 31, 0.12);
   font-size: 0.72rem;
   letter-spacing: 0.24em;
   text-transform: uppercase;
   color: #8d867a;
 }
-header#masthead strong { font-weight: 500; letter-spacing: 0.24em; }
-header#masthead em {
+#masthead-attribution strong { font-weight: 500; letter-spacing: 0.24em; }
+#masthead-attribution em {
   font-style: italic;
   letter-spacing: 0.18em;
 }
-header#masthead .zattrib-seat {
+#masthead-attribution .zattrib-seat {
   white-space: nowrap;
 }
 
@@ -84,7 +88,7 @@ header#masthead .zattrib-seat {
   font-size: 0.7rem;
   letter-spacing: 0;
   text-transform: none;
-  color: #1a1712;
+  color: #4a4137;
 }
 .record-presence {
   display: flex;

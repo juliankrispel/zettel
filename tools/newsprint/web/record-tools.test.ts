@@ -1,10 +1,16 @@
 // @vitest-environment jsdom
 import { describe, expect, test, vi } from "vitest";
-import { recordCommands, renderRecordPresence, renderRecordTools, shellQuote } from "./record-tools.ts";
+import { recordCommands, recordDisplayName, renderRecordPresence, renderRecordTools, shellQuote } from "./record-tools.ts";
 
 describe("record tools", () => {
   test("shellQuote preserves spaces and single quotes", () => {
     expect(shellQuote("/tmp/one two/bob's.zettel")).toBe(`'/tmp/one two/bob'"'"'s.zettel'`);
+  });
+
+  test("recordDisplayName shows only the filename", () => {
+    expect(recordDisplayName("/tmp/my rec.zettel")).toBe("my rec.zettel");
+    expect(recordDisplayName("C:\\tmp\\my rec.zettel")).toBe("my rec.zettel");
+    expect(recordDisplayName(null)).toBe("record path unavailable");
   });
 
   test("the record tool copies an agent-neutral watch brief for the current record", () => {
@@ -39,7 +45,9 @@ describe("record tools", () => {
     button.click();
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining("zettel --agent AGENT-SEAT watch '/tmp/r.zettel' --butler 'http://127.0.0.1:4321' --next --json")));
     await vi.waitFor(() => expect(host.querySelector("[role=status]")?.textContent).toBe("copied invite agent"));
-    expect(host.textContent).toContain("/tmp/r.zettel");
+    expect(host.textContent).toContain("r.zettel");
+    expect(host.textContent).not.toContain("/tmp/r.zettel");
+    expect(host.querySelector(".record-path")?.getAttribute("title")).toBe("/tmp/r.zettel");
     expect(host.textContent).not.toContain("Editing");
     expect(host.querySelectorAll("button")).toHaveLength(1);
   });
