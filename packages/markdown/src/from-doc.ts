@@ -95,6 +95,7 @@ const blocksOf = (doc: Doc, nodes: readonly BlockNode[], onSkip?: SkipSink): Blo
     switch (b.blockType) {
       case "heading": out.push({ kind: "heading", level: 1, inline: inlineOf(b, onSkip) }); break;
       case "heading-2": out.push({ kind: "heading", level: 2, inline: inlineOf(b, onSkip) }); break;
+      case "heading-3": out.push({ kind: "heading", level: 3, inline: inlineOf(b, onSkip) }); break;
       case "paragraph": {
         // An EMPTY paragraph has no markdown spelling: blank lines are separators, so
         // `a\n\n\n\nb` parses back as two paragraphs and the emptiness cannot survive the

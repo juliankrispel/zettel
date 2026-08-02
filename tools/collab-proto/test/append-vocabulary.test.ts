@@ -54,6 +54,12 @@ test("append accepts a blockquote", () => {
   assert.deepEqual(types(c), ["paragraph", "blockquote"]);
 });
 
+test("append accepts heading level 3", () => {
+  const c = fresh();
+  c.append("### Minor\n");
+  assert.deepEqual(types(c), ["paragraph", "heading-3"]);
+});
+
 test("append accepts a fenced block, carrying its lang and its newlines", () => {
   const c = fresh();
   c.append("```ts\nconst x = 1\nconst y = 2\n```\n");

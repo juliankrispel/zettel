@@ -8,7 +8,7 @@ import type { IslandRenderCtx } from "./islands/island-registry.js";
 export interface OffsetMapEntry { markerId: PositionId; inlines: { node: Node; len: number }[] }
 export interface OffsetMap { blocks: Map<HTMLElement, OffsetMapEntry> }
 
-const TAGS: Record<string, string> = { paragraph: "p", heading: "h1", "heading-2": "h2", "list-item": "li", blockquote: "blockquote", list: "ul", "ordered-list": "ol", code: "pre" };
+const TAGS: Record<string, string> = { paragraph: "p", heading: "h1", "heading-2": "h2", "heading-3": "h3", "list-item": "li", blockquote: "blockquote", list: "ul", "ordered-list": "ol", code: "pre" };
 export const blockTag = (blockType: string): string => TAGS[blockType] ?? "p";
 
 // The single source of truth for the `data-z` key format, shared by render.ts (which writes

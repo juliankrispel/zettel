@@ -34,6 +34,7 @@ import type { Allocator, Doc, Skip, SkipCode, SkipSink } from "@zettel/model";
 import { decorationsFor } from "./threads.ts";
 import { renderMarginalia } from "./marginalia.ts";
 import { handleFromClassList, THREAD_CLASS } from "./thread-class.ts";
+import { tokenizeCode } from "./code-highlighting.ts";
 
 // THE COLLECTION POINT (ADR 021 §5). Row 27's scenario was a human reading a resolved thread as
 // unresolved; a skip that only reaches a devtools console makes that diagnosable, not answered.
@@ -135,7 +136,9 @@ export const mountConversation = (opts: {
     ...(opts.onSkip !== undefined ? { onSkip: opts.onSkip } : {}),
     showBlock: isBodyBlock,
     decorations: decorationsFor,
-  }).mount(opts.editorHost);
+  });
+  editor.decorate("code", tokenizeCode);
+  editor.mount(opts.editorHost);
 
   // Task 6 gives `onOpen` a real pane; today a click just re-paints (a no-op visually, since
   // nothing about the doc changed) unless the caller supplied its own `onOpen`. Until then,

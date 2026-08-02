@@ -6,7 +6,7 @@
 // undo unit, and does a key that matches no rule get left alone for the editor to type.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { createEditor, type Editor } from "@zettel/editor";
-import { createAllocator, spliceAt, positionCount, marker, text, pid } from "@zettel/model";
+import { attributesAt, createAllocator, spliceAt, positionCount, marker, text, pid } from "@zettel/model";
 import { handleVocabularyKeydown, type InputRuleDeps } from "./input-rules-wiring.ts";
 
 let el: HTMLElement;
@@ -91,7 +91,7 @@ test("'> ' converts to a blockquote", () => {
   expect(el.querySelector("blockquote")).not.toBeNull();
 });
 
-test("'# ' and '## ' convert to h1 and h2", () => {
+test("'# ', '## ', and '### ' convert to h1, h2, and h3", () => {
   const h1 = setup("#");
   expect(handleVocabularyKeydown(key(" "), h1.deps)).toBe(true);
   expect(el.querySelector("h1")).not.toBeNull();
@@ -104,6 +104,26 @@ test("'# ' and '## ' convert to h1 and h2", () => {
   const h2 = setup("##");
   expect(handleVocabularyKeydown(key(" "), h2.deps)).toBe(true);
   expect(el.querySelector("h2")).not.toBeNull();
+
+  editor?.destroy();
+  editor = undefined;
+  el.innerHTML = "";
+
+  const h3 = setup("###");
+  expect(handleVocabularyKeydown(key(" "), h3.deps)).toBe(true);
+  expect(el.querySelector("h3")).not.toBeNull();
+});
+
+test("a space after a backtick-delimited span converts it to inline code and leaves a plain exit space", () => {
+  const { deps } = setup("`console.log('')`");
+  expect(handleVocabularyKeydown(key(" "), deps)).toBe(true);
+  const code = el.querySelector("code");
+  expect(code).not.toBeNull();
+  expect(code!.textContent).toBe("console.log('')");
+  expect(el.textContent).toBe("console.log('') ");
+  const sel = editor!.selectionOffsets()!;
+  expect(sel.from).toBe(sel.to);
+  expect(attributesAt(editor!.doc, sel.from - 1)["code"]).toBeUndefined();
 });
 
 test("a fence converts on Enter and renders as <pre>", () => {

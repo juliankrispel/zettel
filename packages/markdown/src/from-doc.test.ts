@@ -42,6 +42,11 @@ test("a heading, a paragraph and a bullet list come back in reading order", () =
   expect(skips).toEqual([]);
 });
 
+test("a heading-3 block exports as an h3 markdown heading", () => {
+  const d = doc(marker(pid("a", 0), "heading-3"), text(pid("a", 1), "Minor"));
+  expect(collect(d).md).toBe("### Minor\n");
+});
+
 test("an ordered list exports as an ordered list, renumbered from 1", () => {
   const listId = pid("a", 20);
   const d = doc(

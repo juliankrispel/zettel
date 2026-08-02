@@ -49,6 +49,29 @@ test("G-8: '# ' becomes a heading, and what the author types next lands INSIDE i
   } finally { s.stop(); }
 });
 
+test("G-8: '### ' becomes a third-level heading", async ({ page }) => {
+  const s = await open(page);
+  try {
+    await type(page, "### ");
+    await expect(page.locator("#editor h3")).toHaveCount(1);
+
+    await type(page, "Minor");
+    await expect(page.locator("#editor h3")).toHaveText("Minor");
+  } finally { s.stop(); }
+});
+
+test("G-8: backtick-space converts inline code and leaves the caret after a plain space", async ({ page }) => {
+  const s = await open(page);
+  try {
+    await type(page, "`console.log('')` ");
+    await expect(page.locator("#editor code")).toHaveText("console.log('')");
+    await type(page, "next");
+
+    await expect(page.locator("#editor code")).toHaveText("console.log('')");
+    await expect(page.locator("#editor")).toHaveText("console.log('') next");
+  } finally { s.stop(); }
+});
+
 test("G-8: '- ' becomes a bullet, and what the author types next lands INSIDE the item", async ({ page }) => {
   const s = await open(page);
   try {
@@ -102,6 +125,40 @@ test("G-8: inside a fence the caret crosses the newline, and typing lands on the
     await page.keyboard.press("End");
     await type(page, "!");
     await expect(page.locator("#editor pre")).toHaveText("one!\ntwo");
+  } finally { s.stop(); }
+});
+
+test("G-8: code blocks get syntax highlighting on first typed content", async ({ page }) => {
+  const s = await open(page);
+  try {
+    await type(page, "```ts");
+    await page.keyboard.press("Enter");
+    await type(page, "const x = 1");
+
+    await expect(page.locator("#editor pre .zcode-keyword")).toHaveText("const");
+    await expect(page.locator("#editor pre .zcode-number")).toHaveText("1");
+  } finally { s.stop(); }
+});
+
+test("G-8: nested ordered lists use document-style marker cycling", async ({ page }) => {
+  const s = await open(page);
+  try {
+    await page.locator("#editor").evaluate((editor) => {
+      editor.innerHTML = [
+        "<ol><li>A",
+        "<ol><li>B",
+        "<ol><li>C",
+        "<ol><li>D</li></ol>",
+        "</li></ol>",
+        "</li></ol>",
+        "</li></ol>",
+      ].join("");
+    });
+
+    await expect(page.locator("#editor ol")).toHaveCount(4);
+    const styles = await page.locator("#editor ol").evaluateAll((els) =>
+      els.map((el) => getComputedStyle(el).listStyleType));
+    expect(styles).toEqual(["decimal", "lower-alpha", "lower-roman", "decimal"]);
   } finally { s.stop(); }
 });
 

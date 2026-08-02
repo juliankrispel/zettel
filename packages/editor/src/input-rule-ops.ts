@@ -8,7 +8,7 @@
 // disappears, an ordered item really gets an `ordered-list` container, undo really
 // returns the text — is answerable without a browser.
 import {
-  parsePositionId, spliceAt, turnInto, indent, addMark, marker,
+  parsePositionId, spliceAt, turnInto, indent, addMark, marker, text,
   type Doc, type Op, type Allocator,
 } from "@zettel/model";
 import { walkBlocks, type BlockSpan } from "./editor.js";
@@ -63,6 +63,17 @@ export const inputRuleOps = (
   const markerOffset = span.contentStart - 1;
   const ops: Op[] = [];
 
+  if (rule.kind === "inline-code") {
+    const open = span.contentStart + rule.open;
+    const close = span.contentStart + rule.close;
+    ops.push(spliceAt(doc, close, 1, undefined, undefined, undefined, alloc.alloc(1)[0]!));
+    ops.push(spliceAt(doc, open, 1, undefined, undefined, undefined, alloc.alloc(1)[0]!));
+    ops.push(spliceAt(doc, close + 1, 0, [text(alloc.alloc(1)[0]!, " ")]));
+    ops.push(addMark(doc, open + 1, close, "code", alloc.alloc(1)[0]!, true));
+    const caret = caretOffset - 2 + 1; // two backticks removed, one plain space inserted
+    return { ops, select: { lo: caret, hi: caret } };
+  }
+
   // The trigger characters themselves, deleted from the block's start. They are the
   // only thing consumed: text the author had already typed to the caret's right stays.
   if (rule.consume > 0) {
@@ -93,7 +104,7 @@ export const inputRuleOps = (
     return { ops, select: caretAt(0) };
   }
 
-  if (rule.blockType === "heading" || rule.blockType === "heading-2") {
+  if (rule.blockType === "heading" || rule.blockType === "heading-2" || rule.blockType === "heading-3") {
     ops.push(turnInto(doc, markerId, rule.blockType, alloc.alloc(1)[0]!));
     return { ops, select: caretAt(0) };
   }

@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { pid } from "./ids.js";
 import { text, doc } from "./fixtures.js";
-import { applyOp } from "./ops.js";
+import { applyOp, spliceAt } from "./ops.js";
 import { attributesAt, addMark, removeMark } from "./marks.js";
 
 const base = doc(text(pid("base", 0), "abcd")); // offsets 0..3
@@ -29,6 +29,14 @@ test("an earlier op never overrides a later one regardless of apply order", () =
 test("valued marks carry their value", () => {
   const d = applyOp(base, addMark(base, 0, 2, "link", pid("a", 0), "http://x"));
   expect(attributesAt(d, 1)).toEqual({ link: "http://x" });
+});
+
+test("code is non-expanding at its right edge, so typing after inline code exits it", () => {
+  let d = applyOp(base, addMark(base, 1, 3, "code", pid("a", 0), true));
+  d = applyOp(d, spliceAt(d, 3, 0, [text(pid("user", 0), "X")]));
+  expect(attributesAt(d, 1)).toEqual({ code: true });
+  expect(attributesAt(d, 2)).toEqual({ code: true });
+  expect(attributesAt(d, 3)).toEqual({});
 });
 
 import { turnInto, indent, blockTypeAt, parentAt } from "./marks.js";

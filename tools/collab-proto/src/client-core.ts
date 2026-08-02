@@ -11,7 +11,7 @@ import {
 } from "@zettel/marginalia";
 import { parseInline, parse as parseMarkdown, type Block as MdBlock } from "@zettel/markdown";
 
-// M2.5 § 4: `Client.append` takes the vocabulary -- paragraphs, two heading levels, bullet and
+// M2.5 § 4: `Client.append` takes the vocabulary -- paragraphs, three heading levels, bullet and
 // ordered lists with ONE level of nesting, fenced code, blockquote, and inline
 // bold/italic/link/code. Widened from M1's paragraphs-and-headings subset.
 // Validated BEFORE any op is minted: an unsupported construct must not leave the record
@@ -58,8 +58,8 @@ const validateForAppend = (blocks: readonly MdBlock[], depth = 0): void => {
         "(M2.5 subset: paragraphs, headings, lists, code, blockquote -- tables are not yet supported)",
       );
     }
-    if (b.kind === "heading" && (b.level < 1 || b.level > 2)) {
-      throw new Error(`zettel append: unsupported heading level ${b.level} (M2.5 subset: h1, h2)`);
+    if (b.kind === "heading" && (b.level < 1 || b.level > 3)) {
+      throw new Error(`zettel append: unsupported heading level ${b.level} (M2.5 subset: h1, h2, h3)`);
     }
     if (b.kind === "list") {
       // depth 0 = a top-level list, depth 1 = the ONE level of nesting M2.5 § 4 promises,
@@ -118,7 +118,7 @@ const buildAppendOps = (doc: Doc, agent: string, alloc: Allocator, blocks: reado
 
   const emitBlock = (b: MdBlock, parent?: ReturnType<Allocator["alloc"]>[number]): void => {
     switch (b.kind) {
-      case "heading": emit(b.level === 2 ? "heading-2" : "heading", b.inline, {}, parent); return;
+      case "heading": emit(b.level === 3 ? "heading-3" : b.level === 2 ? "heading-2" : "heading", b.inline, {}, parent); return;
       case "paragraph": emit("paragraph", b.inline, {}, parent); return;
       case "blockquote": emit("blockquote", b.inline, {}, parent); return;
       case "code":

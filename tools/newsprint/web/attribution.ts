@@ -1,5 +1,7 @@
 import { authorship, runLength, type AgentId, type Doc, type PositionId, type Run, type Transaction } from "@zettel/model";
+import { agentColor } from "@zettel/marginalia";
 import { txnFromJson } from "../../collab-proto/src/txn-io.ts";
+import { initialOf } from "./mention-menu.ts";
 
 export interface TxnClaim {
   readonly agent: AgentId;
@@ -153,6 +155,9 @@ export const captionText = (caption: BlockCaption, now?: number): string => {
   return `${owner} · ${formatClaimedTime(caption.time, now).text}`;
 };
 
+export const captionAvatarText = (caption: BlockCaption): string =>
+  `${initialOf(caption.seat)}${caption.others === 0 ? "" : `+${caption.others}`}`;
+
 export const renderMastheadAttribution = (host: HTMLElement, masthead: MastheadAttribution, now?: number): void => {
   host.textContent = "";
   const seats = masthead.seats.length === 0 ? ["no live hands"] : masthead.seats.map((s) => s.seat);
@@ -171,10 +176,13 @@ export const renderMastheadAttribution = (host: HTMLElement, masthead: MastheadA
 
 export const applyBlockCaptions = (editorEl: HTMLElement, captions: readonly BlockCaption[], now?: number): void => {
   const byBlock = new Map(captions.map((caption) => [caption.blockId, caption]));
-  for (const el of editorEl.querySelectorAll<HTMLElement>("[data-attribution-caption]")) {
+  for (const el of editorEl.querySelectorAll<HTMLElement>("[data-attribution-caption], [data-attribution-avatar]")) {
     el.removeAttribute("data-attribution-caption");
+    el.removeAttribute("data-attribution-avatar");
     el.removeAttribute("data-attribution-time");
     el.removeAttribute("title");
+    el.style.removeProperty("--zattrib-color");
+    el.classList.remove("zattrib-hover");
     el.classList.remove("zattrib-caret");
   }
   for (const el of editorEl.querySelectorAll<HTMLElement>("[data-z]")) {
@@ -183,20 +191,44 @@ export const applyBlockCaptions = (editorEl: HTMLElement, captions: readonly Blo
     if (caption === undefined) continue;
     const time = formatClaimedTime(caption.time, now);
     el.setAttribute("data-attribution-caption", captionText(caption, now));
+    el.setAttribute("data-attribution-avatar", captionAvatarText(caption));
     el.setAttribute("data-attribution-time", time.text);
+    el.style.setProperty("--zattrib-color", agentColor(caption.seat));
     el.title = time.title;
   }
 };
 
+const hoverState = new WeakMap<HTMLElement, HTMLElement | null>();
+const hoverCleanup = new WeakMap<HTMLElement, () => void>();
+
+const setHoverCaption = (editorEl: HTMLElement, next: HTMLElement | null): void => {
+  const prev = hoverState.get(editorEl) ?? null;
+  if (prev === next) return;
+  prev?.classList.remove("zattrib-hover");
+  if (next !== null) next.classList.add("zattrib-hover");
+  hoverState.set(editorEl, next);
+};
+
+export const syncHoverCaption = (editorEl: HTMLElement): void => {
+  hoverCleanup.get(editorEl)?.();
+  const onMove = (event: PointerEvent) => {
+    const start = event.target instanceof Element
+      ? event.target
+      : event.target instanceof Node ? event.target.parentElement : null;
+    const block = start?.closest<HTMLElement>("[data-attribution-avatar]") ?? null;
+    setHoverCaption(editorEl, block !== null && editorEl.contains(block) ? block : null);
+  };
+  const onLeave = () => setHoverCaption(editorEl, null);
+  editorEl.addEventListener("pointermove", onMove);
+  editorEl.addEventListener("pointerleave", onLeave);
+  hoverCleanup.set(editorEl, () => {
+    editorEl.removeEventListener("pointermove", onMove);
+    editorEl.removeEventListener("pointerleave", onLeave);
+  });
+};
+
 export const syncCaretCaption = (editorEl: HTMLElement): void => {
   for (const el of editorEl.querySelectorAll<HTMLElement>(".zattrib-caret")) el.classList.remove("zattrib-caret");
-  const selection = editorEl.ownerDocument.defaultView?.getSelection();
-  if (!selection || selection.rangeCount === 0) return;
-  const node = selection.anchorNode;
-  const start = node instanceof Element ? node : node?.parentElement;
-  const block = start?.closest<HTMLElement>("[data-z]");
-  if (!block || !editorEl.contains(block) || !block.hasAttribute("data-attribution-caption")) return;
-  block.classList.add("zattrib-caret");
 };
 
 export const timestampedCommitLocal = <T>(

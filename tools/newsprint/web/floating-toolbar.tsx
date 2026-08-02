@@ -6,6 +6,7 @@ import {
   Code,
   Heading1,
   Heading2,
+  Heading3,
   Link,
   Link2Off,
   MessageSquarePlus,
@@ -126,7 +127,7 @@ const IconButton = ({ label, children, onClick }: IconButtonProps) => (
 );
 
 interface ToolbarProps extends ToolbarState {
-  onFormat(type: "paragraph" | "heading" | "heading-2" | "code"): void;
+  onFormat(type: "paragraph" | "heading" | "heading-2" | "heading-3" | "code"): void;
   onInlineCode(): void;
   onComment(): void;
   onOpenLink(): void;
@@ -156,6 +157,7 @@ const FloatingToolbar = (props: ToolbarProps) => {
         <IconButton label="Paragraph" onClick={() => props.onFormat("paragraph")}><Pilcrow {...iconProps} /></IconButton>
         <IconButton label="Heading 1" onClick={() => props.onFormat("heading")}><Heading1 {...iconProps} /></IconButton>
         <IconButton label="Heading 2" onClick={() => props.onFormat("heading-2")}><Heading2 {...iconProps} /></IconButton>
+        <IconButton label="Heading 3" onClick={() => props.onFormat("heading-3")}><Heading3 {...iconProps} /></IconButton>
         <IconButton label="Code block" onClick={() => props.onFormat("code")}><SquareCode {...iconProps} /></IconButton>
         <IconButton label="Inline code" onClick={props.onInlineCode}><Code {...iconProps} /></IconButton>
         <span className="floating-toolbar-separator" aria-hidden="true" />

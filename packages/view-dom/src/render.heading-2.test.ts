@@ -35,6 +35,22 @@ test("G-C2: heading-2 -> h2 renders as <h2>; blockTag('heading-2') returns 'h2'"
   }
 });
 
+test("heading-3 -> h3 renders as <h3>; blockTag('heading-3') returns 'h3'", () => {
+  expect(blockTag("heading-3")).toBe("h3");
+  const d = doc(marker(pid("a", 0), "heading-3"), text(pid("a", 1), "Minor"));
+  const root = document.createElement("div");
+  document.body.appendChild(root);
+  const h = mount(root, d, { agent: "v" });
+  try {
+    expect(root.querySelectorAll("h3").length).toBe(1);
+    expect(root.querySelectorAll("p").length).toBe(0);
+    expect(root.querySelector("h3")!.textContent).toBe("Minor");
+  } finally {
+    h.destroy();
+    root.remove();
+  }
+});
+
 test("G-C2 fallback proof: blockTag returns 'p' for any unmapped type (mutation reference)", () => {
   // If the "heading-2": "h2" entry is deleted from TAGS, blockTag('heading-2')
   // returns 'p' (the fallback), causing G-C2 to fail because <h2> is missing

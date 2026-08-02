@@ -284,6 +284,13 @@ header#masthead .ui-tooltip {
   margin: 1.6rem 0 0.9rem;
   line-height: 1.35;
 }
+#editor h3 {
+  font-weight: 600;
+  font-size: 1.12rem;
+  letter-spacing: 0.004em;
+  margin: 1.25rem 0 0.65rem;
+  line-height: 1.4;
+}
 #editor p {
   margin: 0;
   font-size: 1.04rem;
@@ -400,7 +407,10 @@ header#masthead .ui-tooltip {
 }
 #editor li { margin: 0.15rem 0; }
 #editor li::marker { color: #8d867a; }        /* the marker is apparatus, not content */
-#editor ol { list-style: decimal; }
+#editor ol { list-style-type: decimal; }
+#editor ol ol { list-style-type: lower-alpha; }
+#editor ol ol ol { list-style-type: lower-roman; }
+#editor ol ol ol ol { list-style-type: decimal; }
 #editor ul { list-style: disc; }
 #editor li > ul, #editor li > ol { margin: 0.15rem 0; }  /* one nested level, no extra air */
 /* A list item's paragraph must not re-indent: `p + p`'s text-indent is for running
@@ -433,6 +443,11 @@ header#masthead .ui-tooltip {
   font-variant-numeric: lining-nums;
   font-feature-settings: "onum" 0;
 }
+#editor pre .zcode-keyword { color: #8b3a16; font-weight: 600; }
+#editor pre .zcode-string { color: #2f6f4e; }
+#editor pre .zcode-number { color: #7057a4; }
+#editor pre .zcode-comment { color: #8d867a; font-style: italic; }
+#editor pre .zcode-punctuation { color: #6f6258; }
 #editor code {
   font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
   font-size: 0.88em;   /* em, not rem: a code span inside a heading scales with it */
@@ -475,43 +490,48 @@ header#masthead .ui-tooltip {
 }
 #editor:focus { outline: none; }
 
-/* L1 attribution captions: left-margin testimony, visible only on hover/caret. The text is
-   read-side projection in data attributes; CSS only decides when it whispers. */
-#editor [data-attribution-caption] {
+/* L1 attribution captions: left-margin testimony, visible only for the deepest hovered block. */
+#editor [data-attribution-avatar] {
   position: relative;
 }
-#editor [data-attribution-caption]::before {
-  content: attr(data-attribution-caption);
+#editor [data-attribution-avatar]::before {
+  content: attr(data-attribution-avatar);
   position: absolute;
   right: calc(100% + var(--zattrib-gap));
-  top: 0.28em;
+  top: 0.22em;
   box-sizing: border-box;
-  width: var(--zattrib-lane);
+  min-width: 1.32rem;
+  height: 1.32rem;
+  padding: 0 0.28rem;
+  border: 1px solid var(--zattrib-color, rgba(141, 134, 122, 0.72));
+  border-radius: 999px;
+  background: rgba(255, 253, 248, 0.88);
   opacity: 0;
   pointer-events: none;
-  font-size: 0.62rem;
-  line-height: 1.25;
-  letter-spacing: 0.06em;
+  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-size: 0.66rem;
+  font-weight: 700;
+  line-height: 1.22rem;
+  letter-spacing: 0;
   text-transform: uppercase;
-  text-align: right;
-  overflow-wrap: anywhere;
-  color: rgba(141, 134, 122, 0.86);
+  text-align: center;
+  color: var(--zattrib-color, rgba(141, 134, 122, 0.86));
+  box-shadow: 0 0.12rem 0.35rem rgba(26, 23, 18, 0.08);
   transition: opacity 160ms ease 120ms;
 }
-#editor [data-attribution-caption]:hover::before,
-#editor [data-attribution-caption].zattrib-caret::before {
+#editor [data-attribution-avatar].zattrib-hover::before {
   opacity: 1;
 }
-#editor blockquote[data-attribution-caption]::before {
+#editor blockquote[data-attribution-avatar]::before {
   right: calc(100% + var(--zattrib-gap) + 0.65rem);
 }
 
 @media (max-width: 759px) {
-  #editor [data-attribution-caption]::before {
+  #editor [data-attribution-avatar]::before {
     left: 0;
     right: auto;
-    top: -1.25em;
-    width: 100%;
+    top: -1.55em;
+    width: auto;
     text-align: left;
   }
 }

@@ -36,13 +36,29 @@ test("'> ' becomes a blockquote", () => {
   expect(matchInputRule(">", "paragraph", " ", false)).toEqual({ kind: "block", blockType: "blockquote", consume: 1 });
 });
 
-test("'# ' and '## ' become h1 and h2", () => {
+test("'# ', '## ', and '### ' become h1, h2, and h3", () => {
   expect(matchInputRule("#", "paragraph", " ", false)).toEqual({ kind: "block", blockType: "heading", consume: 1 });
   expect(matchInputRule("##", "paragraph", " ", false)).toEqual({ kind: "block", blockType: "heading-2", consume: 2 });
+  expect(matchInputRule("###", "paragraph", " ", false)).toEqual({ kind: "block", blockType: "heading-3", consume: 3 });
 });
 
-test("'### ' is not a trigger — only h1 and h2 are in the M2.5 subset", () => {
-  expect(matchInputRule("###", "paragraph", " ", false)).toBeNull();
+test("'#### ' is not a trigger — h4 stays prose", () => {
+  expect(matchInputRule("####", "paragraph", " ", false)).toBeNull();
+});
+
+test("a closing backtick followed by space converts the preceding span to inline code", () => {
+  expect(matchInputRule("`console.log('')`", "paragraph", " ", false))
+    .toEqual({ kind: "inline-code", open: 0, close: 16 });
+  expect(matchInputRule("see `x`", "paragraph", " ", false))
+    .toEqual({ kind: "inline-code", open: 4, close: 6 });
+});
+
+test("inline code shortcut ignores empty, escaped, double-fenced, and unclosed runs", () => {
+  expect(matchInputRule("``", "paragraph", " ", false)).toBeNull();
+  expect(matchInputRule("\\`x`", "paragraph", " ", false)).toBeNull();
+  expect(matchInputRule("`x\\`", "paragraph", " ", false)).toBeNull();
+  expect(matchInputRule("``x``", "paragraph", " ", false)).toBeNull();
+  expect(matchInputRule("`x", "paragraph", " ", false)).toBeNull();
 });
 
 test("a fence fires on ENTER, not on space, and carries its lang", () => {
@@ -100,6 +116,8 @@ test("G-4: no rule fires inside a code block", () => {
   expect(matchInputRule(">", "code", " ", false)).toBeNull();
   expect(matchInputRule("#", "code", " ", false)).toBeNull();
   expect(matchInputRule("##", "code", " ", false)).toBeNull();
+  expect(matchInputRule("###", "code", " ", false)).toBeNull();
+  expect(matchInputRule("`x`", "code", " ", false)).toBeNull();
   expect(matchInputRule("```", "code", "Enter", false)).toBeNull();
 });
 

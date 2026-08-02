@@ -20,14 +20,17 @@ test("Ctrl+Alt+1 -> heading (Linux/Windows)", () => {
 test("Cmd+Alt+2 -> heading-2", () => {
   expect(matchHeadingBinding(key({ key: "2", metaKey: true, altKey: true }))).toEqual({ type: "heading-2" });
 });
+test("Cmd+Alt+3 -> heading-3", () => {
+  expect(matchHeadingBinding(key({ key: "3", metaKey: true, altKey: true }))).toEqual({ type: "heading-3" });
+});
 test("Cmd+Alt+0 -> paragraph", () => {
   expect(matchHeadingBinding(key({ key: "0", metaKey: true, altKey: true }))).toEqual({ type: "paragraph" });
 });
 test("Cmd+1 (no Alt) -> null (does NOT match)", () => {
   expect(matchHeadingBinding(key({ key: "1", metaKey: true }))).toBeNull();
 });
-test("Cmd+Alt+3 -> null (no h3 in M1)", () => {
-  expect(matchHeadingBinding(key({ key: "3", metaKey: true, altKey: true }))).toBeNull();
+test("Cmd+Alt+4 -> null (no h4)", () => {
+  expect(matchHeadingBinding(key({ key: "4", metaKey: true, altKey: true }))).toBeNull();
 });
 test("Cmd+Alt+Shift+1 -> null (shifted variants unclaimed)", () => {
   expect(matchHeadingBinding(key({ key: "1", metaKey: true, altKey: true, shiftKey: true }))).toBeNull();

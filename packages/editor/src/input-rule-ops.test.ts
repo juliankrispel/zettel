@@ -59,9 +59,27 @@ test("'> ' makes a blockquote in place — no container marker is inserted", () 
     .toBe([...before.store.runs()].filter((r) => r.kind === "marker" && !r.deleted).length);
 });
 
-test("'# ' and '## ' make h1 and h2 in place", () => {
+test("'# ', '## ', and '### ' make h1, h2, and h3 in place", () => {
   expect(project(fire("#", " ").after).children[0]!.blockType).toBe("heading");
   expect(project(fire("##", " ").after).children[0]!.blockType).toBe("heading-2");
+  expect(project(fire("###", " ").after).children[0]!.blockType).toBe("heading-3");
+});
+
+test("inline code shortcut strips the backticks, inserts a plain exit space, and marks only the body", () => {
+  const { after, select } = fire("`x`", " ");
+  expect(materialize(after)).toBe(" x ");
+  expect(attributesAt(after, 0)["code"]).toBeUndefined();
+  expect(attributesAt(after, 1)["code"]).toBe(true);
+  expect(attributesAt(after, 2)["code"]).toBeUndefined();
+  expect(select).toEqual({ lo: 3, hi: 3 });
+});
+
+test("inline code shortcut works mid-block without consuming earlier prose", () => {
+  const { after, select } = fire("see `x`", " ");
+  expect(materialize(after)).toBe(" see x ");
+  expect(attributesAt(after, 5)["code"]).toBe(true);
+  expect(attributesAt(after, 6)["code"]).toBeUndefined();
+  expect(select).toEqual({ lo: 7, hi: 7 });
 });
 
 test("a fence turns the block into `code` and keeps its lang", () => {
@@ -128,5 +146,6 @@ test("the reported caret is the converted block's content start, container marke
   expect(fire(">", " ").select).toEqual({ lo: 1, hi: 1 });
   expect(fire("#", " ").select).toEqual({ lo: 1, hi: 1 });
   expect(fire("##", " ").select).toEqual({ lo: 1, hi: 1 });
+  expect(fire("###", " ").select).toEqual({ lo: 1, hi: 1 });
   expect(fire("```ts", "Enter").select).toEqual({ lo: 1, hi: 1 });
 });

@@ -42,6 +42,17 @@ test("a code block is legal inside a list-item", () => {
   expect(corrections(d)).toEqual([]);
 });
 
+test("a heading-3 is legal inside a list-item", () => {
+  const l = pid("a", 0), li = pid("a", 1);
+  const d = doc(
+    marker(l, "list"),
+    marker(li, "list-item", {}, l),
+    marker(pid("a", 2), "heading-3", {}, li),
+    text(pid("a", 3), "Minor"),
+  );
+  expect(corrections(d)).toEqual([]);
+});
+
 test("a blockquote may hold an ordered list", () => {
   const bq = pid("a", 0), ol = pid("a", 1);
   const d = doc(
@@ -78,6 +89,7 @@ test("the declared root vocabulary carries both new types", () => {
   // gap no correction test can catch.
   expect(CONTAINMENT["root"]).toContain("ordered-list");
   expect(CONTAINMENT["root"]).toContain("code");
+  expect(CONTAINMENT["root"]).toContain("heading-3");
   expect(CONTAINMENT["ordered-list"]).toEqual(["list-item"]);
   expect(CONTAINMENT["code"]).toBeUndefined(); // absent key => leaf
 });

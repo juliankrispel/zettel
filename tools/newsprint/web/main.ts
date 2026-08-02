@@ -25,7 +25,7 @@ import {
   claimsFromFiles,
   mastheadAttribution,
   renderMastheadAttribution,
-  syncCaretCaption,
+  syncHoverCaption,
   timestampedCommitLocal,
 } from "./attribution.ts";
 
@@ -257,7 +257,7 @@ const paintAttribution = (): void => {
   const index = buildAttributionIndex(claimsFromFiles(client.files()));
   renderMastheadAttribution($("masthead-attribution"), mastheadAttribution(editor.doc, index));
   applyBlockCaptions($("editor"), blockCaptions(editor.doc, index));
-  syncCaretCaption($("editor"));
+  syncHoverCaption($("editor"));
 };
 
 // INVARIANT: nothing in this repaint seam may be O(history). The editor's live doc

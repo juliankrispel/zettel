@@ -95,3 +95,23 @@ test("mountConversation forwards its onSkip to the editor, so a peer's applyExte
     railEl.remove();
   }
 });
+
+test("mountConversation highlights existing code blocks on first paint", () => {
+  const seed = doc(
+    marker(pid("julian", 0), "code"),
+    text(pid("julian", 1), "const x = 1"),
+  );
+  const editorHost = document.createElement("div");
+  const railEl = document.createElement("div");
+  document.body.append(editorHost, railEl);
+  const editor = mountConversation({ agent: "julian", doc: seed, editorHost, railEl });
+
+  try {
+    expect(editorHost.querySelector("pre .zcode-keyword")?.textContent).toBe("const");
+    expect(editorHost.querySelector("pre .zcode-number")?.textContent).toBe("1");
+  } finally {
+    editor.destroy();
+    editorHost.remove();
+    railEl.remove();
+  }
+});

@@ -9,14 +9,27 @@
 // build; applying it (container marker + indent + turnInto, as one dispatch) is the
 // surface's job.
 export type InputRule =
-  | { readonly kind: "block"; readonly blockType: "list-item" | "ordered-list-item" | "blockquote" | "heading" | "heading-2"; readonly consume: number }
-  | { readonly kind: "code"; readonly lang: string | undefined; readonly consume: number };
+  | { readonly kind: "block"; readonly blockType: "list-item" | "ordered-list-item" | "blockquote" | "heading" | "heading-2" | "heading-3"; readonly consume: number }
+  | { readonly kind: "code"; readonly lang: string | undefined; readonly consume: number }
+  | { readonly kind: "inline-code"; readonly open: number; readonly close: number };
 
 // The typed start number is deliberately NOT captured: G-3 renumbers on export
 // (`3. 7. 9.` exits as `1. 2. 3.`), so storing it would store something no reader sees.
 const ORDERED = /^\d+\.$/;
 
 const FENCE = "```";
+
+const inlineCodeRule = (textBeforeCaret: string): InputRule | null => {
+  const close = textBeforeCaret.length - 1;
+  if (close < 2 || textBeforeCaret[close] !== "`") return null;
+  if (textBeforeCaret[close - 1] === "`") return null;
+  const open = textBeforeCaret.lastIndexOf("`", close - 1);
+  if (open < 0 || close === open + 1) return null;
+  if (textBeforeCaret[open + 1] === "`") return null;
+  if (textBeforeCaret[open - 1] === "\\" || textBeforeCaret[close - 1] === "\\") return null;
+  if (textBeforeCaret.slice(open + 1, close).includes("\n")) return null;
+  return { kind: "inline-code", open, close };
+};
 
 /**
  * @param textBeforeCaret the block's text up to the caret, BEFORE the typed character is
@@ -51,8 +64,11 @@ export const matchInputRule = (
     return { kind: "code", lang: lang === "" ? undefined : lang, consume: textBeforeCaret.length };
   }
   if (typed !== " ") return null;
+  const inline = inlineCodeRule(textBeforeCaret);
+  if (inline !== null) return inline;
   // Condition 1 for the rest: the trigger text IS everything typed so far in this block.
-  // `##` before `#` — only h1 and h2 are in the M2.5 subset; deeper ATX levels stay prose.
+  // Longest first: `###`, then `##`, then `#`.
+  if (textBeforeCaret === "###") return { kind: "block", blockType: "heading-3", consume: 3 };
   if (textBeforeCaret === "##") return { kind: "block", blockType: "heading-2", consume: 2 };
   if (textBeforeCaret === "#") return { kind: "block", blockType: "heading", consume: 1 };
   if (textBeforeCaret === "-" || textBeforeCaret === "*" || textBeforeCaret === "+") {

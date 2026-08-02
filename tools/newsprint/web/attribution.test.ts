@@ -17,11 +17,13 @@ import {
   agentShaped,
   applyBlockCaptions,
   blockCaptions,
+  captionAvatarText,
   buildAttributionIndex,
   captionText,
   formatClaimedTime,
   mastheadAttribution,
   renderMastheadAttribution,
+  syncHoverCaption,
   syncCaretCaption,
   timestampedCommitLocal,
 } from "./attribution.ts";
@@ -64,6 +66,7 @@ test("G-1: a majority hand in a mixed block is still not a bare name", () => {
   const [caption] = blockCaptions(d, claims({ agent: "julian", range: "0-2" }, { agent: "claude", range: "0" }));
   expect(caption).toMatchObject({ seat: "julian", others: 1 });
   expect(captionText(caption!)).toContain("julian +1");
+  expect(captionAvatarText(caption!)).toBe("J+1");
 });
 
 test("G-2: undated renders visibly in masthead and caption", () => {
@@ -169,27 +172,41 @@ test("DOM: masthead italicizes agent-shaped seats and block captions skip empty 
   editorEl.append(p, empty);
   applyBlockCaptions(editorEl, [{ blockId: "m:0", seat: "julian", others: 0 }]);
   expect(p.getAttribute("data-attribution-caption")).toContain("julian");
+  expect(p.getAttribute("data-attribution-avatar")).toBe("J");
+  expect(p.style.getPropertyValue("--zattrib-color")).not.toBe("");
   expect(empty.hasAttribute("data-attribution-caption")).toBe(false);
 });
 
-test("DOM: caret class is local view state only", () => {
+test("DOM: only the hovered block gets an attribution class", () => {
   const editorEl = document.createElement("div");
   document.body.append(editorEl);
   const p = document.createElement("p");
   p.dataset["z"] = "m:0";
   p.setAttribute("data-attribution-caption", "julian · time unclaimed");
+  p.setAttribute("data-attribution-avatar", "J");
   p.append(document.createTextNode("hello"));
+  const child = document.createElement("span");
+  child.textContent = "child";
+  const nested = document.createElement("span");
+  nested.dataset["z"] = "m:1";
+  nested.setAttribute("data-attribution-caption", "claude · time unclaimed");
+  nested.setAttribute("data-attribution-avatar", "C");
+  nested.append(child);
+  p.append(nested);
   editorEl.append(p);
 
-  const range = document.createRange();
-  range.setStart(p.firstChild!, 1);
-  range.collapse(true);
-  const selection = window.getSelection()!;
-  selection.removeAllRanges();
-  selection.addRange(range);
-  syncCaretCaption(editorEl);
+  syncHoverCaption(editorEl);
+  child.dispatchEvent(new Event("pointermove", { bubbles: true }));
 
-  expect(p.classList.contains("zattrib-caret")).toBe(true);
+  expect(nested.classList.contains("zattrib-hover")).toBe(true);
+  expect(p.classList.contains("zattrib-hover")).toBe(false);
+
+  p.dispatchEvent(new Event("pointermove", { bubbles: true }));
+  expect(p.classList.contains("zattrib-hover")).toBe(true);
+  expect(nested.classList.contains("zattrib-hover")).toBe(false);
+
+  syncCaretCaption(editorEl);
+  expect(p.classList.contains("zattrib-caret")).toBe(false);
 });
 
 test("generic newsprint typing adapter stamps a fresh meta.time claim", () => {

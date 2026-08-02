@@ -16,11 +16,11 @@ export interface RawBlock { readonly id: PositionId; readonly blockType: string;
 // early for a block with no parent, so nothing consults this row. It is the answer to
 // "what may a document contain" that the serializer and the input rules read.
 export const CONTAINMENT: Readonly<Record<string, readonly string[]>> = {
-  root: ["paragraph", "heading", "list", "ordered-list", "blockquote", "code"],
+  root: ["paragraph", "heading", "heading-2", "heading-3", "list", "ordered-list", "blockquote", "code"],
   list: ["list-item"],
   "ordered-list": ["list-item"],
-  "list-item": ["paragraph", "list", "ordered-list", "code"],
-  blockquote: ["paragraph", "heading", "list", "ordered-list"],
+  "list-item": ["paragraph", "heading", "heading-2", "heading-3", "list", "ordered-list", "code"],
+  blockquote: ["paragraph", "heading", "heading-2", "heading-3", "list", "ordered-list"],
 };
 
 const canContain = (parentType: string, childType: string): boolean =>

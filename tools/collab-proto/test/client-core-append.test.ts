@@ -36,6 +36,15 @@ test("append('## Sub') adds a heading-2 marker", () => {
   assert.ok(types.includes("heading-2"));
 });
 
+test("append('### Minor') adds a heading-3 marker", () => {
+  const base = seedBase();
+  const c = new Client("advisor/cli", base);
+  c.append("### Minor");
+  const runs = [...c.doc.store.runs()].filter((r) => !r.deleted && r.kind === "marker");
+  const types = runs.map((r) => (r as { markerType: string }).markerType);
+  assert.ok(types.includes("heading-3"));
+});
+
 // M2.5 Task 6 RE-AIMED these two. They pinned M1's boundary — code fences and lists were
 // refused — and that boundary is exactly what the vocabulary slice moved. Kept rather than
 // deleted, and pointed at the NEW edge: the refusal still exists, still names what it refused,

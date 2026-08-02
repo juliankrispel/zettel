@@ -66,6 +66,7 @@ export interface MarkTypeConfig { readonly startBias: Bias; readonly endBias: Bi
 export const DEFAULT_MARK_CONFIG: MarkTypeConfig = { startBias: "after", endBias: "before" };
 export const markConfig: Readonly<Record<string, MarkTypeConfig>> = {
   link: { startBias: "before", endBias: "after" }, // non-expanding
+  code: { startBias: "before", endBias: "after" },
   blockType: { startBias: "before", endBias: "after" },
   parent: { startBias: "before", endBias: "after" },
 };
