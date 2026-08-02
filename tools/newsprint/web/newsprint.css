@@ -292,36 +292,95 @@ header#masthead .ui-tooltip {
 }
 #editor p + p { text-indent: 1.5em; }
 
-/* Block-format controls — visible once the editor is live (main.ts unhides #format-toolbar). */
-#format-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-  padding: 0.35rem 0 0.75rem;
-  border-bottom: 1px solid rgba(122, 74, 31, 0.1);
-  margin-bottom: 0.5rem;
+.floating-toolbar-shell {
+  z-index: 40;
+  pointer-events: none;
 }
-#format-toolbar[hidden] { display: none; }
-.format-toolbar-btn {
-  font: inherit;
-  font-size: 0.68rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: #6f6860;
-  background: rgba(255, 255, 255, 0.35);
-  border: 1px solid rgba(122, 74, 31, 0.18);
-  border-radius: 3px;
-  padding: 0.2rem 0.45rem;
+.floating-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  box-sizing: border-box;
+  max-width: calc(100vw - 1rem);
+  padding: 0.25rem;
+  border: 1px solid rgba(122, 74, 31, 0.24);
+  border-radius: 5px;
+  background: rgba(255, 253, 248, 0.96);
+  color: #1a1712;
+  box-shadow: 0 0.65rem 1.6rem rgba(26, 23, 18, 0.2);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(0.25rem) scale(0.98);
+  transition: opacity 130ms ease, transform 130ms ease, visibility 130ms step-end;
+  visibility: hidden;
+}
+.floating-toolbar.is-open {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0) scale(1);
+  transition: opacity 130ms ease, transform 130ms ease, visibility 0ms;
+  visibility: visible;
+}
+.floating-toolbar.is-below {
+  transform: translateY(-0.25rem) scale(0.98);
+}
+.floating-toolbar.is-below.is-open {
+  transform: translateY(0) scale(1);
+}
+.floating-toolbar-buttons,
+.floating-link-form {
+  display: flex;
+  align-items: center;
+  gap: 0.18rem;
+}
+.floating-toolbar-btn {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 1.7rem;
+  height: 1.7rem;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #4a4137;
+  padding: 0;
   cursor: pointer;
 }
-.format-toolbar-btn:hover {
+.floating-toolbar-btn:hover,
+.floating-toolbar-btn:focus-visible {
+  border-color: rgba(122, 74, 31, 0.24);
+  background: rgba(122, 74, 31, 0.08);
   color: #1a1712;
-  border-color: rgba(122, 74, 31, 0.35);
-  background: rgba(255, 255, 255, 0.55);
+  outline: none;
 }
-.format-toolbar-btn:focus-visible {
-  outline: 2px solid rgba(122, 74, 31, 0.45);
-  outline-offset: 1px;
+.floating-toolbar-separator {
+  width: 1px;
+  height: 1.25rem;
+  margin: 0 0.1rem;
+  background: rgba(122, 74, 31, 0.18);
+}
+.floating-link-form {
+  min-width: min(20rem, calc(100vw - 2rem));
+  padding-left: 0.25rem;
+  border-left: 1px solid rgba(122, 74, 31, 0.18);
+}
+.floating-link-input {
+  box-sizing: border-box;
+  flex: 1 1 10rem;
+  min-width: 7rem;
+  height: 1.7rem;
+  border: 1px solid rgba(122, 74, 31, 0.2);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.62);
+  color: #1a1712;
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.62rem;
+  letter-spacing: 0;
+  padding: 0 0.45rem;
+}
+.floating-link-input:focus {
+  border-color: rgba(122, 74, 31, 0.46);
+  outline: none;
 }
 
 /* M2.5 — the vocabulary on paper. Every block type the editor can now produce needs a
@@ -902,24 +961,3 @@ body.is-resizing-pane {
   padding: 0;
 }
 .composer-send:hover { text-decoration: underline; }
-
-/* Task 9: the floating "Comment" affordance (selection-comment.ts) -- appears over a real,
-   non-collapsed selection inside #editor, positioned from the selection's own measured rect.
-   Filled, unlike .pane-action/.composer-send: those sit on the pane's own paper, this one
-   floats OVER the prose it might otherwise be mistaken for, so it needs its own ground to read
-   against light and dark passages alike. `position: fixed` is set inline (selection-comment.ts)
-   -- this rule is appearance only. */
-.selection-comment-affordance {
-  border: none;
-  border-radius: 3px;
-  background: #7a4a1f;
-  color: #fffdf8;
-  font-family: inherit;
-  font-size: 0.72rem;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  padding: 0.3rem 0.7rem;
-  cursor: pointer;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
-}
-.selection-comment-affordance:hover { background: #8d5a26; }

@@ -16,6 +16,7 @@
     "@zettel/model": "workspace:*",
     "@zettel/projection": "workspace:*",
     "@zettel/view-dom": "workspace:*",
+    "lucide-preact": "^1.28.0",
     "preact": "^10.29.7"
   }
 }
