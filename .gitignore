@@ -1,4 +1,5 @@
 node_modules
+.pnpm-store/
 .npmrc
 dist
 tools/zettel-cli/dist/

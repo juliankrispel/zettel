@@ -1,0 +1,1 @@
+{"agent":"julian-krispel","meta":{"agent":"julian-krispel","origin":"user","time":1785675595112,"undoGroup":"group-8"},"ops":[{"deleteIds":[],"insert":{"after":{"agent":"cc/alex-reply","counter":5347},"content":[{"attrs":{},"kind":"text","startId":{"agent":"julian-krispel","counter":11543},"text":"d"}]},"op":"splice"}],"range":"11543","seq":441,"tv":0}
