@@ -118,6 +118,7 @@ const connectButlerEvents = (
   butler: string,
   self: string,
   wakeOnAgents: boolean,
+  seen: Set<string>,
   onMention: (wake: Wake) => void,
   log: (line: string) => void,
 ): Watcher => {
@@ -155,6 +156,14 @@ const connectButlerEvents = (
               );
               continue;
             }
+            // The doorbell answers what arrives, never the archive. This is the
+            // same seeded set the fs fallback owns; replayed butler frames must
+            // not wake twice, whether they are startup archive or reconnect gap-fill.
+            if (seen.has(event.file)) {
+              log(`stale mention replay for ${event.file} - already on disk at start; ignoring`);
+              continue;
+            }
+            seen.add(event.file);
             onMention({ file: event.file, from: event.mintingSeat ?? "unknown" });
           }
         }
@@ -205,6 +214,8 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
   };
 
   const queue = createQueue(dispatch, { debounceMs: opts?.debounceMs ?? 250 });
+  // SEEDED from what is already on disk: the doorbell answers what arrives, never the archive.
+  const seen = new Set(listTxnFiles(txnsDir));
   let eventDispatch = Promise.resolve();
   const routeEvent = (wake: Wake): void => {
     if (opts?.onNext !== undefined) {
@@ -221,10 +232,8 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
       ? opts.presenceOf(butler, self, log)
       : butler === null
         ? connectPresence(butler, self, log)
-        : connectButlerEvents(butler, self, wakeOnAgents, routeEvent, log);
+        : connectButlerEvents(butler, self, wakeOnAgents, seen, routeEvent, log);
 
-  // SEEDED from what is already on disk: the doorbell answers what arrives, never the archive.
-  const seen = new Set(listTxnFiles(txnsDir));
   feed =
     butler !== null && opts?.presenceOf === undefined
       ? { stop: () => {} }

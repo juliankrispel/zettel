@@ -149,6 +149,41 @@ test("with --butler, watch consumes mention frames and names the minting seat", 
   assert.match(line, /from julian/);
 });
 
+test("a butler mention naming a file already on disk at start is ignored (archive replay)", async () => {
+  const lines: string[] = [];
+  write("julian.100.json", mention("julian", [SELF]));
+  installFetch([
+    eventFrame("mention", { event: "mention", seq: 1, file: "julian.100.json", to: SELF, mintingSeat: "julian" }),
+  ], [{ agent: "julian", since: 0 }]);
+  let woke = 0;
+  w = runWatch(dir, SELF, {
+    butler: "http://butler.test",
+    debounceMs: 10,
+    log: (l) => lines.push(l),
+    onNext: () => { woke += 1; },
+  });
+
+  await until(() => lines.some((l) => l.includes("stale mention replay")));
+
+  assert.equal(woke, 0);
+});
+
+test("a butler mention naming a fresh file still wakes, and a duplicate of it does not double-wake", async () => {
+  const lines: string[] = [];
+  const fresh = { event: "mention", seq: 2, file: "julian.200.json", to: SELF, mintingSeat: "julian" };
+  installFetch([
+    eventFrame("mention", fresh),
+    eventFrame("mention", { ...fresh, seq: 3 }),
+  ], [{ agent: "julian", since: 0 }]);
+  w = runWatch(dir, SELF, { butler: "http://butler.test", debounceMs: 10, log: (l) => lines.push(l) });
+
+  await until(() => lines.some((l) => l.includes("julian.200.json") && !l.includes("stale mention replay")));
+  await new Promise((r) => setTimeout(r, 50));
+
+  assert.equal(lines.filter((l) => l.includes("julian.200.json") && !l.includes("stale mention replay")).length, 1);
+  assert.equal(lines.filter((l) => l.includes("stale mention replay for julian.200.json")).length, 1);
+});
+
 test("with --butler, a stale event cursor reports the butler's refusal text", async () => {
   const real = globalThis.fetch;
   restoreFetch = () => { globalThis.fetch = real; };
