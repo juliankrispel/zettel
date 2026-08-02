@@ -14,16 +14,33 @@ export interface MentionableSeat {
 export const initialOf = (seat: string): string =>
   (seat.split("/").at(-1)?.[0] ?? seat[0] ?? "?").toUpperCase();
 
+// The @ menu lists only seats on the butler roster right now — who can actually be summoned.
+// Record authorship (`inDoc`) feeds send-time minting separately; historical authors stay
+// reachable by hand-typing `@seat`, they just do not clutter autocomplete.
 export const mentionableFrom = (
   roster: readonly string[],
-  inDoc: readonly string[],
   self: string,
-): readonly MentionableSeat[] => {
-  const here = new Set(roster);
-  return [...new Set([...roster, ...inDoc])]
+): readonly MentionableSeat[] =>
+  [...new Set(roster)]
     .filter((seat) => seat !== self)
-    .map((seat) => ({ seat, present: here.has(seat) }))
-    .sort((a, b) => Number(b.present) - Number(a.present) || a.seat.localeCompare(b.seat));
+    .map((seat) => ({ seat, present: true }))
+    .sort((a, b) => a.seat.localeCompare(b.seat));
+
+// Which way the menu opens. Above by default so it does not cover the words being typed; flip
+// when the viewport leaves no room on that side, and pick the side with more space when neither
+// fits the full menu height (scroll handles the overflow).
+export const menuPlacement = (
+  fieldTop: number,
+  fieldBottom: number,
+  menuHeight: number,
+  viewportHeight: number,
+  margin = 4,
+): "above" | "below" => {
+  const spaceAbove = fieldTop - margin;
+  const spaceBelow = viewportHeight - fieldBottom - margin;
+  if (spaceAbove >= menuHeight) return "above";
+  if (spaceBelow >= menuHeight) return "below";
+  return spaceBelow > spaceAbove ? "below" : "above";
 };
 
 const activeQuery = (field: HTMLTextAreaElement): { at: number; query: string } | null => {
@@ -87,28 +104,31 @@ export const attachMentionMenu = (
     matches.forEach((s, i) => {
       const b = field.ownerDocument.createElement("button");
       b.type = "button";
-      b.className = [i === active ? "active" : "", s.present ? "present" : ""].filter(Boolean).join(" ");
+      b.className = [i === active ? "active" : "", "present"].filter(Boolean).join(" ");
       b.setAttribute("role", "option");
       b.setAttribute("aria-selected", String(i === active));
       const mono = field.ownerDocument.createElement("span");
       mono.className = "monogram";
       mono.textContent = initialOf(s.seat);
-      if (s.present) mono.style.color = agentColor(s.seat);
-      const body = field.ownerDocument.createElement("span");
-      body.className = "mention-menu-body";
+      mono.style.color = agentColor(s.seat);
       const name = field.ownerDocument.createElement("span");
       name.className = "name";
       name.textContent = s.seat;
-      const status = field.ownerDocument.createElement("span");
-      status.className = "status";
-      status.textContent = s.present ? "here now" : "seen before";
-      body.append(name, status);
-      b.append(mono, body);
-      b.title = s.present ? `${s.seat} - here now` : s.seat;
+      b.append(mono, name);
+      b.title = `${s.seat} — here now`;
       b.onmousedown = (e) => { e.preventDefault(); };
       b.onclick = () => pick(s.seat);
       el!.appendChild(b);
     });
+    const fieldRect = field.getBoundingClientRect();
+    const menuHeight = el.getBoundingClientRect().height;
+    const viewportHeight = field.ownerDocument.defaultView?.innerHeight ?? 0;
+    const place = menuPlacement(fieldRect.top, fieldRect.bottom, menuHeight, viewportHeight);
+    el.classList.toggle("below", place === "below");
+    const available = place === "above"
+      ? fieldRect.top - 4
+      : viewportHeight - fieldRect.bottom - 4;
+    el.style.maxHeight = `${Math.max(0, Math.min(viewportHeight * 0.4, available))}px`;
   };
 
   const refresh = (): void => {
@@ -120,10 +140,8 @@ export const attachMentionMenu = (
       .filter((s): s is { seat: MentionableSeat; rank: number } => s.rank !== null)
       .sort((a, b) =>
         a.rank - b.rank ||
-        Number(b.seat.present) - Number(a.seat.present) ||
         a.seat.seat.localeCompare(b.seat.seat))
-      .map((s) => s.seat)
-      .slice(0, 8);
+      .map((s) => s.seat);
     if (matches.length === 0) { close(); return; }
     if (active >= matches.length) active = 0;
     paint();

@@ -114,12 +114,9 @@ test("the @ menu consumes Enter instead of sending the draft", () => {
   expect(c.el.querySelector(".composer-mention.minted")?.textContent).toBe("@codex");
 });
 
-test("the @ menu matches readable seat tails and distinguishes reachable seats from known seats", () => {
+test("the @ menu matches readable seat tails and lists only active roster seats", () => {
   const c = createComposer({
-    seats: () => [
-      { seat: "cc/fresh-watch", present: true },
-      { seat: "advisor/claude", present: false },
-    ],
+    seats: () => [{ seat: "cc/fresh-watch", present: true }],
     mentionableSeats: () => ["cc/fresh-watch", "advisor/claude"],
     onSend: () => {},
   });
@@ -134,8 +131,7 @@ test("the @ menu matches readable seat tails and distinguishes reachable seats f
   let menu = c.el.querySelector(".mention-menu")!;
   expect(menu.getAttribute("role")).toBe("listbox");
   expect(menu.textContent).toContain("cc/fresh-watch");
-  expect(menu.textContent).toContain("here now");
-  expect(menu.textContent).toContain("seen before");
+  expect(menu.textContent).not.toContain("advisor/claude");
 
   ta.value = "@fresh";
   ta.setSelectionRange(6, 6);

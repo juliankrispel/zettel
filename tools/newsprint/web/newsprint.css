@@ -735,11 +735,16 @@ body.is-resizing-pane {
   max-width: 100%;
   max-height: 40vh;
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: #fffdf8;
   border: 1px solid rgba(26, 23, 18, 0.18);
   border-radius: 3px;
   box-shadow: 0 0.4rem 1rem rgba(26, 23, 18, 0.14);
   padding: 0.18rem;
+}
+.mention-menu.below {
+  bottom: auto;
+  top: calc(100% - 0.1rem);
 }
 .mention-menu button {
   display: flex;

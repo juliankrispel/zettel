@@ -90,7 +90,7 @@ const agentsFromFiles = (files: readonly { json: string }[]): Iterable<string> =
 const recomputeMentionSeats = (): void => {
   const inDoc = seatsFromEnvelopes(seatsInRecord);
   cachedMentionable = [...new Set([...rosterSeats, ...inDoc])].sort();
-  cachedMenuSeats = mentionableFrom(rosterSeats, inDoc, AGENT);
+  cachedMenuSeats = mentionableFrom(rosterSeats, AGENT);
   composer.refreshMentions();
 };
 
