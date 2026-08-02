@@ -44,6 +44,12 @@ interface ButlerTxnEvent {
   readonly mintingSeat: string | null;
 }
 
+interface ButlerHelloEvent {
+  readonly event: "hello";
+  readonly seq: number;
+  readonly epoch: string;
+}
+
 interface ButlerMentionEvent {
   readonly event: "mention";
   readonly seq: number;
@@ -52,14 +58,18 @@ interface ButlerMentionEvent {
   readonly mintingSeat: string | null;
 }
 
-type ButlerEvent = ButlerTxnEvent | ButlerMentionEvent;
+type ButlerEvent = ButlerHelloEvent | ButlerTxnEvent | ButlerMentionEvent;
 
 const eventPayload = (event: string, data: string): ButlerEvent | null => {
-  if (event !== "txn" && event !== "mention") return null;
+  if (event !== "hello" && event !== "txn" && event !== "mention") return null;
   try {
     const payload = JSON.parse(data) as Partial<ButlerEvent>;
     if (payload.event !== event) return null;
     if (typeof payload.seq !== "number" || !Number.isInteger(payload.seq)) return null;
+    if (event === "hello") {
+      if (typeof (payload as Partial<ButlerHelloEvent>).epoch !== "string") return null;
+      return payload as ButlerHelloEvent;
+    }
     if (typeof payload.file !== "string") return null;
     if (payload.mintingSeat !== null && typeof payload.mintingSeat !== "string") return null;
     if (event === "mention") {
@@ -126,13 +136,15 @@ const connectButlerEvents = (
 ): Watcher => {
   const ac = new AbortController();
   let cursor = 0;
-  let first = true;
+  let epoch: string | null = null;
 
   void (async () => {
     while (!ac.signal.aborted) {
       const params = new URLSearchParams({ as: self });
-      if (!first) params.set("since", String(cursor));
-      first = false;
+      if (epoch !== null) {
+        params.set("since", String(cursor));
+        params.set("epoch", epoch);
+      }
       try {
         const res = await fetch(`${butler.replace(/\/$/, "")}/events?${params}`, { signal: ac.signal });
         if (!res.ok) throw await responseError(res);
@@ -149,6 +161,13 @@ const connectButlerEvents = (
           for (const frame of parsed.frames) {
             const event = parseFrame(frame);
             if (event === null) continue;
+            if (event.event === "hello") {
+              if (event.epoch !== epoch) {
+                epoch = event.epoch;
+                cursor = event.seq;
+              }
+              continue;
+            }
             cursor = Math.max(cursor, event.seq);
             if (event.event !== "mention" || event.to !== self) continue;
             if (!wakeOnAgents && isAgentSeat(event.mintingSeat)) {
@@ -174,7 +193,7 @@ const connectButlerEvents = (
           log(`events unavailable at ${butler}: ${(err as Error).message}`);
           if ((err as { status?: number }).status === 409) {
             cursor = 0;
-            first = true;
+            epoch = null;
           }
         }
       }
