@@ -4,6 +4,7 @@ import { decideWake, type Wake } from "./decide.ts";
 import { listTxnFiles, startFeed, type Feed } from "./seen.ts";
 import { createQueue } from "./queue.ts";
 import { fetchRoster, routeWake, type RosterRead } from "./dispatch.ts";
+import { isMintableSeat } from "../../../collab-proto/src/seat-grammar.ts";
 
 // DESCOPED 2026-07-28, Julian's merge ruling for `claude/gate-practice`, superseding "spawn behind
 // an opt-in flag": the spawn path is gone — `defaultSpawn`, the tool allowlist, the seatbelt
@@ -22,6 +23,7 @@ export interface WatchOpts {
   readonly dryRun?: boolean;
   readonly debounceMs?: number;
   readonly sweepMs?: number;
+  readonly wakeOnAgents?: boolean;
   readonly log?: (line: string) => void;
   /** Injected so no test ever needs a butler. */
   readonly rosterOf?: (butler: string | null) => Promise<RosterRead>;
@@ -32,6 +34,52 @@ export interface WatchOpts {
 export interface Watcher {
   stop(): void;
 }
+
+interface ButlerTxnEvent {
+  readonly event: "txn";
+  readonly seq: number;
+  readonly file: string;
+  readonly mintingSeat: string | null;
+}
+
+interface ButlerMentionEvent {
+  readonly event: "mention";
+  readonly seq: number;
+  readonly file: string;
+  readonly to: string;
+  readonly mintingSeat: string | null;
+}
+
+type ButlerEvent = ButlerTxnEvent | ButlerMentionEvent;
+
+const eventPayload = (event: string, data: string): ButlerEvent | null => {
+  if (event !== "txn" && event !== "mention") return null;
+  try {
+    const payload = JSON.parse(data) as Partial<ButlerEvent>;
+    if (payload.event !== event) return null;
+    if (typeof payload.seq !== "number" || !Number.isInteger(payload.seq)) return null;
+    if (typeof payload.file !== "string") return null;
+    if (payload.mintingSeat !== null && typeof payload.mintingSeat !== "string") return null;
+    if (event === "mention") {
+      if (typeof (payload as Partial<ButlerMentionEvent>).to !== "string") return null;
+      return payload as ButlerMentionEvent;
+    }
+    return payload as ButlerTxnEvent;
+  } catch {
+    return null;
+  }
+};
+
+const framesOf = (chunked: string): { frames: string[]; rest: string } => {
+  const parts = chunked.split("\n\n");
+  return { frames: parts.slice(0, -1), rest: parts.at(-1) ?? "" };
+};
+
+const parseFrame = (frame: string): ButlerEvent | null => {
+  const event = frame.split("\n").find((l) => l.startsWith("event: "))?.slice("event: ".length).trim();
+  const data = frame.split("\n").find((l) => l.startsWith("data: "))?.slice("data: ".length).trim();
+  return event && data ? eventPayload(event, data) : null;
+};
 
 const connectPresence = (butler: string | null, self: string, log: (line: string) => void): Watcher => {
   if (butler === null) return { stop: () => {} };
@@ -54,6 +102,62 @@ const connectPresence = (butler: string | null, self: string, log: (line: string
   return { stop: () => ac.abort() };
 };
 
+const connectButlerEvents = (
+  butler: string,
+  self: string,
+  wakeOnAgents: boolean,
+  onMention: (wake: Wake) => void,
+  log: (line: string) => void,
+): Watcher => {
+  const ac = new AbortController();
+  let cursor = 0;
+  let first = true;
+
+  void (async () => {
+    while (!ac.signal.aborted) {
+      const params = new URLSearchParams({ as: self });
+      if (!first) params.set("since", String(cursor));
+      first = false;
+      try {
+        const res = await fetch(`${butler.replace(/\/$/, "")}/events?${params}`, { signal: ac.signal });
+        if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = "";
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          const parsed = framesOf(buf);
+          buf = parsed.rest;
+          for (const frame of parsed.frames) {
+            const event = parseFrame(frame);
+            if (event === null) continue;
+            cursor = Math.max(cursor, event.seq);
+            if (event.event !== "mention" || event.to !== self) continue;
+            if (!wakeOnAgents && isAgentSeat(event.mintingSeat)) {
+              log(
+                `mention from agent seat ${event.mintingSeat} - not auto-waking; ` +
+                  `pass --wake-on-agents to change this [${event.file}]`,
+              );
+              continue;
+            }
+            onMention({ file: event.file, from: event.mintingSeat ?? "unknown" });
+          }
+        }
+      } catch (err) {
+        if (!ac.signal.aborted) log(`events unavailable at ${butler}: ${(err as Error).message}`);
+      }
+      if (!ac.signal.aborted) await new Promise((r) => setTimeout(r, 1000));
+    }
+  })();
+
+  return { stop: () => ac.abort() };
+};
+
+const isAgentSeat = (seat: string | null): seat is string =>
+  seat !== null && seat.includes("/") && isMintableSeat(seat);
+
 // The doorbell: notice → decide → debounce → route. Each step lives in its own module; this only
 // wires them, which is deliberate — the wiring is the part no headless test can fully cover, so
 // there should be as little of it as possible (the row-9 lesson: a pin can guard an extracted
@@ -69,7 +173,7 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
   const log = opts?.log ?? ((l: string) => console.log(`zettel watch: ${l}`));
   const butler = opts?.butler ?? null;
   const rosterOf = opts?.rosterOf ?? fetchRoster;
-  const presence = (opts?.presenceOf ?? connectPresence)(butler, self, log);
+  const wakeOnAgents = opts?.wakeOnAgents ?? false;
 
   // Both branches now end the same way: a line, and nothing else. The verb's whole output is what
   // it noticed and who it believes should answer — the acting is a human's.
@@ -79,29 +183,43 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
   };
 
   const queue = createQueue(dispatch, { debounceMs: opts?.debounceMs ?? 250 });
+  let eventDispatch = Promise.resolve();
+  const routeEvent = (wake: Wake): void => {
+    eventDispatch = eventDispatch
+      .then(() => dispatch([wake]))
+      .catch((err) => log(`dispatch failed for ${wake.file}: ${(err as Error).stack ?? (err as Error).message}`));
+  };
+  const presence =
+    opts?.presenceOf !== undefined
+      ? opts.presenceOf(butler, self, log)
+      : butler === null
+        ? connectPresence(butler, self, log)
+        : connectButlerEvents(butler, self, wakeOnAgents, routeEvent, log);
 
   // SEEDED from what is already on disk: the doorbell answers what arrives, never the archive.
   const seen = new Set(listTxnFiles(txnsDir));
+  const feed: Feed =
+    butler !== null && opts?.presenceOf === undefined
+      ? { stop: () => {} }
+      : startFeed(
+          txnsDir,
+          seen,
+          (file) => {
+            // Guarded per file. `watch` is the CLI's first long-running verb, and index.ts's single
+            // synchronous try/catch cannot catch anything thrown from a watcher callback — a doorbell
+            // that dies silently is worse than no doorbell. A read failure here is ordinary traffic
+            // too: fs.watch fires on files that are still being written.
+            try {
+              const json = readFileSync(join(txnsDir, file), "utf8");
+              const wake = decideWake(file, json, self);
+              if (wake) queue.add(wake);
+            } catch (err) {
+              log(`skipped ${file}: ${(err as Error).message}`);
+            }
+          },
+          { sweepMs: opts?.sweepMs ?? 2000 },
+        );
   log(`watching ${txnsDir} as ${self} (${seen.size} txns already present, none will be answered)`);
-
-  const feed: Feed = startFeed(
-    txnsDir,
-    seen,
-    (file) => {
-      // Guarded per file. `watch` is the CLI's first long-running verb, and index.ts's single
-      // synchronous try/catch cannot catch anything thrown from a watcher callback — a doorbell
-      // that dies silently is worse than no doorbell. A read failure here is ordinary traffic
-      // too: fs.watch fires on files that are still being written.
-      try {
-        const json = readFileSync(join(txnsDir, file), "utf8");
-        const wake = decideWake(file, json, self);
-        if (wake) queue.add(wake);
-      } catch (err) {
-        log(`skipped ${file}: ${(err as Error).message}`);
-      }
-    },
-    { sweepMs: opts?.sweepMs ?? 2000 },
-  );
 
   return {
     stop: () => {

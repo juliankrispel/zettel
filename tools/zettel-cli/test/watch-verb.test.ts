@@ -15,6 +15,7 @@ const SELF = "cc/confident-pasteur-d734d6";
 
 let dir: string;
 let w: Watcher | null = null;
+let restoreFetch: (() => void) | null = null;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "watch-verb-"));
@@ -25,6 +26,8 @@ beforeEach(() => {
 afterEach(() => {
   w?.stop();
   w = null;
+  restoreFetch?.();
+  restoreFetch = null;
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -52,14 +55,35 @@ const mention = (agent: string, seats: string[]): string =>
 
 const write = (rel: string, body: string): void => writeFileSync(join(dir, "txns", rel), body);
 
-const until = async (cond: () => boolean, ms = 3000): Promise<void> => {
+const until = async (cond: () => boolean | Promise<boolean>, ms = 3000): Promise<void> => {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
-    if (cond()) return;
+    if (await cond()) return;
     await new Promise((r) => setTimeout(r, 10));
   }
   assert.fail("condition not met in time");
 };
+
+const installFetch = (frames: readonly string[], roster: readonly { agent: string; since: number }[]): void => {
+  const real = globalThis.fetch;
+  restoreFetch = () => { globalThis.fetch = real; };
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+    if (href.includes("/roster")) return new Response(JSON.stringify(roster), { status: 200 });
+    if (href.includes("/events")) {
+      return new Response(new ReadableStream({
+        start(controller) {
+          for (const frame of frames) controller.enqueue(new TextEncoder().encode(frame));
+          controller.close();
+        },
+      }), { status: 200 });
+    }
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+};
+
+const eventFrame = (event: string, payload: unknown): string =>
+  `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
 
 test("a mention arriving after start is reported, naming the file and the seat", async () => {
   const lines: string[] = [];
@@ -108,6 +132,54 @@ test("with --butler, watch holds ephemeral presence for its own seat until stopp
   w.stop();
   w = null;
   assert.equal(stopped, 1);
+});
+
+test("with --butler, watch consumes mention frames and names the minting seat", async () => {
+  const butler = "http://127.0.0.1:4321";
+  installFetch([
+    eventFrame("mention", { event: "mention", seq: 1, file: "julian.5-5.json", to: SELF, mintingSeat: "julian" }),
+  ], [{ agent: SELF, since: 1 }]);
+  const lines: string[] = [];
+  w = runWatch(dir, SELF, { butler, debounceMs: 10, log: (l) => lines.push(l) });
+
+  await until(() => lines.some((l) => l.includes("julian.5-5.json")));
+
+  const line = lines.find((l) => l.includes("julian.5-5.json"))!;
+  assert.match(line, /awaiting/);
+  assert.match(line, /from julian/);
+});
+
+test("with --butler, an agent-minted mention frame is loud but does not auto-wake by default", async () => {
+  const butler = "http://127.0.0.1:4321";
+  installFetch([
+    eventFrame("mention", { event: "mention", seq: 1, file: "advisor/claude.9-9.json", to: SELF, mintingSeat: "advisor/claude" }),
+  ], [{ agent: SELF, since: 1 }]);
+  const lines: string[] = [];
+  w = runWatch(dir, SELF, { butler, debounceMs: 10, log: (l) => lines.push(l) });
+
+  await until(() => lines.some((l) => l.includes("not auto-waking")));
+
+  const line = lines.find((l) => l.includes("not auto-waking"))!;
+  assert.match(line, /mention from agent seat advisor\/claude/);
+  assert.match(line, /pass --wake-on-agents/);
+  assert.match(line, /advisor\/claude\.9-9\.json/);
+  assert.equal(lines.some((l) => l.includes("awaiting")), false, "suppressed must not also route");
+});
+
+test("with --butler --wake-on-agents, an agent-minted mention does wake", async () => {
+  const butler = "http://127.0.0.1:4321";
+  installFetch([
+    eventFrame("mention", { event: "mention", seq: 1, file: "advisor/claude.9-9.json", to: SELF, mintingSeat: "advisor/claude" }),
+  ], [{ agent: SELF, since: 1 }]);
+  const lines: string[] = [];
+  w = runWatch(dir, SELF, { butler, wakeOnAgents: true, debounceMs: 10, log: (l) => lines.push(l) });
+
+  await until(() => lines.some((l) => l.includes("advisor/claude.9-9.json")));
+
+  const line = lines.find((l) => l.includes("advisor/claude.9-9.json"))!;
+  assert.match(line, /awaiting/);
+  assert.match(line, /from advisor\/claude/);
+  assert.equal(lines.some((l) => l.includes("not auto-waking")), false);
 });
 
 test("without --butler, watch does not announce presence anywhere", () => {

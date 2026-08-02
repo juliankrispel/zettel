@@ -95,9 +95,9 @@ const whyUnheld = (roster: RosterRead): string =>
       : "other seats connected, not this one";
 
 export const routeWake = (self: string, roster: RosterRead, wakes: readonly Wake[]): Route => {
-  const files = wakes.map((w) => w.file).join(", ");
+  const files = wakes.map((w) => `${w.file} from ${w.from}`).join(", ");
   if (roster.seats.has(self)) {
-    return { kind: "await", seat: self, line: `awaiting ${self} (holder owns the poll)` };
+    return { kind: "await", seat: self, line: `awaiting ${self} (holder owns the poll) [${files}]` };
   }
   return {
     kind: "unheld",

@@ -101,6 +101,14 @@ Agents should not answer every keystroke; they should be summoned by writing.
 - A **mention** is already designed: a void inline object holding a seat + an external
   identity claim. Mentioning an agent in a comment is the wake signal; the daemon filters
   SSE for mentions of its identity and for threads it already participates in.
+- The butler's held `/events?as=<seat>` connection now carries sequenced `txn` announcements and
+  `mention` frames. `?since=<seq>` is the reconnect cursor: a subscriber that drops and reconnects
+  drains the frames it missed without loading the record again.
+- A `mention` frame names the `mintingSeat` and carries the summons pointer: record dir, waking
+  txn, mandate, manners and stop-condition. The butler announces; subscribers enforce policy.
+  Default policy is loop-guarded: agent-minted mention frames (slash-shaped seats such as
+  `cc/...` or `advisor/...`) are visible but do not auto-trigger unless the subscriber explicitly
+  opts in.
 - **Comment links** (v2) compose with this: a mention is, in effect, handing the agent that
   thread's permanent address. Same grammar for humans and daemons.
 - Default manners: respond when mentioned, respond in your own threads, stay quiet
@@ -164,6 +172,10 @@ All seven green before any public rung:
    before a confined session could authenticate). So `watch` closes the NOTICE gap, which is the
    gap the 668 s incident actually measured, and leaves the answering to a human. What this costs
    is unattended operation; what it buys is that there is no longer anything to verify.
+   2026-08-02 update (board row 33): `watch --butler` is now the reference subscriber on the held presence
+   connection. It consumes butler `txn` and `mention` frames, reconnects with `since=<seq>`, names
+   the minting seat on wake lines, and suppresses agent-minted mention frames by default
+   (`--wake-on-agents` opts back in).
    Spec: `docs/superpowers/specs/2026-07-26-zettel-watch-design.md` (header + dated correction).
 5. Comments-v2 (panel, rich text, reactions, links).
 6. Mention routing — **the daemon-side half is `watch`'s own body (merged into 4)**; what

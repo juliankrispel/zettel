@@ -28,7 +28,7 @@ test("a seat somebody is holding is left for them — no spawn", () => {
 // least nothing claimed the mention had been picked up.
 test("the roster-present log line names the duty and NEVER claims delivery", () => {
   const r = routeWake(SELF, held(SELF), wakes);
-  assert.equal(r.line, `awaiting ${SELF} (holder owns the poll)`);
+  assert.equal(r.line, `awaiting ${SELF} (holder owns the poll) [julian.800-817.json from julian, julian.818.json from julian]`);
   assert.equal(/deliver/i.test(r.line), false, "watch cannot observe whether the holder looks");
 });
 

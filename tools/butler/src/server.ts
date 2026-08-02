@@ -1,14 +1,17 @@
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, watch, type FSWatcher } from "node:fs";
 import { join, dirname, resolve, sep } from "node:path";
+import { mentionedSeats } from "../../../packages/marginalia/src/mentions.ts";
 import { isMintableTxnName } from "../../collab-proto/src/seat-grammar.ts";
 
 // The file butler — a server with no opinions. It serves a doc directory
 // (`base.json` + `txns/**.json`) and accepts append-only txn writes. It NEVER
-// parses, merges, or transforms document content: `GET /doc` and `GET /txns`
-// splice the on-disk file bytes verbatim into the response envelope, and
-// `POST /txn` writes the request body verbatim. Swap `fs` for a socket and the
-// trust model is unchanged. All convergence is the client's job, in the model.
+// merges, or transforms document content: `GET /doc` and `GET /txns` splice
+// the on-disk file bytes verbatim into the response envelope, and `POST /txn`
+// writes the request body verbatim. `/events` is the one derived surface: it
+// parses txn JSON only to announce txn metadata and mention frames. Swap `fs`
+// for a socket and the trust model is unchanged. All convergence is the
+// client's job, in the model.
 
 // A txn filename is `<agent>.<counter-range>.json`. The rule for the agent half is NOT
 // restated here — it is IMPORTED from the one place that owns it (collab-proto's
@@ -94,7 +97,13 @@ const readBody = (req: IncomingMessage): Promise<Buffer> =>
     req.on("error", rej);
   });
 
-const handlePostTxn = async (req: IncomingMessage, res: ServerResponse, txnsDir: string, name: string | null): Promise<void> => {
+const handlePostTxn = async (
+  req: IncomingMessage,
+  res: ServerResponse,
+  txnsDir: string,
+  name: string | null,
+  offerTxn: (name: string) => void,
+): Promise<void> => {
   if (name === null || name === "") return sendError(res, 400, "missing ?name=<agent>.<counter-range>.json");
   if (!isValidTxnName(name, txnsDir)) return sendError(res, 400, `invalid txn filename ${JSON.stringify(name)}`);
   const target = join(txnsDir, name);
@@ -107,15 +116,54 @@ const handlePostTxn = async (req: IncomingMessage, res: ServerResponse, txnsDir:
       return sendError(res, 409, `txn ${JSON.stringify(name)} already exists (append-only, never overwritten)`);
     throw err;
   }
+  offerTxn(name);
   sendJson(res, 201, JSON.stringify({ name }));
 };
 
 type Seat = { agent: string; since: number };
 
+type ButlerEvent =
+  | { readonly event: "txn"; readonly seq: number; readonly file: string; readonly mintingSeat: string | null }
+  | {
+      readonly event: "mention";
+      readonly seq: number;
+      readonly file: string;
+      readonly to: string;
+      readonly mintingSeat: string | null;
+      readonly pointer: {
+        readonly kind: "txns";
+        readonly seat: string;
+        readonly dir: string;
+        readonly wakes: readonly { readonly file: string; readonly from: string | null }[];
+        readonly manners: string;
+        readonly mandate: string;
+        readonly stopCondition: string;
+      };
+    };
+type MentionPointer = Extract<ButlerEvent, { event: "mention" }>["pointer"];
+type NewButlerEvent =
+  | Omit<Extract<ButlerEvent, { event: "txn" }>, "seq">
+  | Omit<Extract<ButlerEvent, { event: "mention" }>, "seq">;
+
 interface ButlerOptions {
   readonly eventSweepMs?: number;
   readonly eventWatch?: boolean;
 }
+
+const parseTxn = (txnsDir: string, name: string): unknown | null => {
+  try {
+    return JSON.parse(readFileSync(join(txnsDir, name), "utf8"));
+  } catch {
+    return null;
+  }
+};
+
+const mintingSeatOf = (txn: unknown): string | null => {
+  const agent = (txn as { agent?: unknown } | null)?.agent;
+  return typeof agent === "string" ? agent : null;
+};
+
+const eventFrame = (e: ButlerEvent): string => `event: ${e.event}\ndata: ${JSON.stringify(e)}\n\n`;
 
 // SSE: emit the name of every new txn file the watcher observes, plus a `presence` roster of
 // connections that named themselves with `?as=`. The roster is CONNECTION METADATA about
@@ -125,15 +173,14 @@ interface ButlerOptions {
 const handleEvents = (
   req: IncomingMessage,
   res: ServerResponse,
-  txnsDir: string,
   as: string | null,
+  sinceSeq: number | null,
   clients: Set<ServerResponse>,
   seats: Map<ServerResponse, string>,
   since: Map<string, number>,
+  eventLog: readonly ButlerEvent[],
   broadcastPresence: (only?: ServerResponse) => void,
-  opts: ButlerOptions,
 ): void => {
-  mkdirSync(txnsDir, { recursive: true }); // the watcher needs the directory to exist
   res.writeHead(200, {
     "content-type": "text/event-stream",
     "cache-control": "no-cache",
@@ -146,45 +193,10 @@ const handleEvents = (
     seats.set(res, as);
     if (!since.has(as)) since.set(as, Date.now());
   }
-  const seen = new Set<string>(listTxnFiles(txnsDir));
-  let watcher: FSWatcher | undefined;
-  let timer: ReturnType<typeof setInterval> | undefined;
-  const offer = (name: string): void => {
-    if (!name.endsWith(".json") || seen.has(name)) return;
-    if (!existsSync(join(txnsDir, name))) return; // ignore deletes/renames-away
-    seen.add(name);
-    res.write(`event: txn\ndata: ${name}\n\n`);
-  };
-  const sweep = (): void => {
-    for (const name of listTxnFiles(txnsDir)) offer(name);
-  };
-  try {
-    if (opts.eventWatch !== false) {
-      watcher = watch(txnsDir, { recursive: true }, (_event, filename) => {
-        if (typeof filename !== "string") return;
-        offer(filename.split(sep).join("/"));
-      });
-      watcher.on("error", () => {
-        watcher?.close();
-        watcher = undefined;
-      });
-    }
-    timer = setInterval(sweep, opts.eventSweepMs ?? 2000);
-  } catch (err) {
-    timer && clearInterval(timer);
-    watcher?.close();
-    clients.delete(res);
-    seats.delete(res);
-    // Same guard as the normal close path: drop the `since` stamp only when no other live
-    // connection still holds this agent, so it isn't orphaned for the process's lifetime when
-    // the watcher fails to construct.
-    if (as !== null && as !== "" && ![...seats.values()].includes(as)) since.delete(as);
-    res.end();
-    throw err;
+  if (sinceSeq !== null) {
+    for (const e of eventLog) if (e.seq > sinceSeq) res.write(eventFrame(e));
   }
   req.on("close", () => {
-    timer && clearInterval(timer);
-    watcher?.close();
     const agent = seats.get(res);
     clients.delete(res);
     seats.delete(res);
@@ -204,7 +216,69 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
   const clients = new Set<ServerResponse>();
   const seats = new Map<ServerResponse, string>();
   const since = new Map<string, number>();
+  const eventLog: ButlerEvent[] = [];
+  const seenEvents = new Set<string>();
+  let nextEventSeq = 1;
   let lastRoster = "";
+
+  const publish = (event: NewButlerEvent): void => {
+    const e = { ...event, seq: nextEventSeq++ } as ButlerEvent;
+    eventLog.push(e);
+    for (const c of clients) {
+      try {
+        c.write(eventFrame(e));
+      } catch {
+        /* socket already gone; req.on("close") will clean up shortly */
+      }
+    }
+  };
+
+  const pointerFor = (file: string, mintingSeat: string | null, seat: string): MentionPointer => ({
+    kind: "txns",
+    seat,
+    dir: docDir,
+    wakes: [{ file, from: mintingSeat }],
+    manners: "Respond only to the thread(s) named by this summons; do not survey unrelated threads.",
+    mandate: `Find the thread(s) with \`zettel read ${docDir} --comments\` and answer what you were asked.`,
+    stopCondition: "Post one reply, then stop.",
+  });
+
+  const offerTxn = (name: string): void => {
+    if (!name.endsWith(".json") || seenEvents.has(name)) return;
+    if (!existsSync(join(txnsDir, name))) return; // ignore deletes/renames-away
+    seenEvents.add(name);
+    const txn = parseTxn(txnsDir, name);
+    const mintingSeat = mintingSeatOf(txn);
+    publish({ event: "txn", file: name, mintingSeat });
+    for (const to of mentionedSeats(txn)) {
+      publish({ event: "mention", file: name, to, mintingSeat, pointer: pointerFor(name, mintingSeat, to) });
+    }
+  };
+
+  mkdirSync(txnsDir, { recursive: true });
+  for (const name of listTxnFiles(txnsDir)) seenEvents.add(name);
+  let eventWatcher: FSWatcher | undefined;
+  let eventTimer: ReturnType<typeof setInterval> | undefined;
+  const sweepEvents = (): void => {
+    for (const name of listTxnFiles(txnsDir)) offerTxn(name);
+  };
+  try {
+    if (opts.eventWatch !== false) {
+      eventWatcher = watch(txnsDir, { recursive: true }, (_event, filename) => {
+        if (typeof filename !== "string") return;
+        offerTxn(filename.split(sep).join("/"));
+      });
+      eventWatcher.on("error", () => {
+        eventWatcher?.close();
+        eventWatcher = undefined;
+      });
+    }
+    eventTimer = setInterval(sweepEvents, opts.eventSweepMs ?? 2000);
+  } catch {
+    eventWatcher?.close();
+    eventWatcher = undefined;
+    eventTimer = setInterval(sweepEvents, opts.eventSweepMs ?? 2000);
+  }
 
   const rosterJson = (): string => {
     const out: Seat[] = [];
@@ -260,10 +334,28 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
       res.writeHead(200, { ...CORS, "content-type": "application/json" });
       return void res.end(rosterJson());
     }
-    if (req.method === "GET" && path === "/events")
-      return handleEvents(req, res, txnsDir, url.searchParams.get("as"), clients, seats, since, broadcastPresence, opts);
+    if (req.method === "GET" && path === "/events") {
+      const rawSince = url.searchParams.get("since");
+      const parsedSince = rawSince === null ? null : Number(rawSince);
+      const sinceSeq =
+        parsedSince !== null && Number.isInteger(parsedSince) && parsedSince >= 0 ? parsedSince : null;
+      return handleEvents(
+        req,
+        res,
+        url.searchParams.get("as"),
+        sinceSeq,
+        clients,
+        seats,
+        since,
+        eventLog,
+        broadcastPresence,
+      );
+    }
     if (req.method === "POST" && path === "/txn")
-      return void handlePostTxn(req, res, txnsDir, url.searchParams.get("name")).catch(() => sendError(res, 500, "write failed"));
+      return void handlePostTxn(req, res, txnsDir, url.searchParams.get("name"), offerTxn).catch(() => sendError(res, 500, "write failed"));
     sendError(res, 404, `no route for ${req.method} ${path}`);
+  }).on("close", () => {
+    eventWatcher?.close();
+    if (eventTimer) clearInterval(eventTimer);
   });
 };

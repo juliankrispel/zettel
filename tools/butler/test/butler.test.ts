@@ -21,6 +21,20 @@ const listen = (srv: Server): Promise<number> =>
 // A minimal-but-valid ADR-015 v1 body used purely as opaque payload here.
 const BASE_JSON = '{"markOps":[],"runs":[],"v":1}';
 const txnBytes = (n: number) => `{"markOps":[],"ops":[${n}]}`;
+const mentionBytes = (agent: string, seat: string): string =>
+  JSON.stringify({
+    agent,
+    markOps: [],
+    ops: [
+      {
+        insert: {
+          content: [
+            { kind: "inline-object", objectType: "mention", props: { seat }, id: { agent, counter: 1 } },
+          ],
+        },
+      },
+    ],
+  });
 
 beforeEach(() => {
   docDir = mkdtempSync(join(tmpdir(), "butler-"));
@@ -42,12 +56,26 @@ const startWith = async (
 
 // Read SSE frames from a live connection. Returns a handle that accumulates `presence`
 // payloads and can be closed — the butler drops a seat when the request closes.
-const openEvents = async (as?: string): Promise<{ presence: unknown[][]; txns: string[]; close: () => void }> => {
-  const url = `${base}/events${as === undefined ? "" : `?as=${encodeURIComponent(as)}`}`;
+const openEvents = async (
+  as?: string,
+  since?: number,
+): Promise<{
+  presence: unknown[][];
+  txns: string[];
+  mentions: unknown[];
+  events: { event: string; seq: number; file: string }[];
+  close: () => void;
+}> => {
+  const params = new URLSearchParams();
+  if (as !== undefined) params.set("as", as);
+  if (since !== undefined) params.set("since", String(since));
+  const url = `${base}/events${params.size === 0 ? "" : `?${params}`}`;
   const ctrl = new AbortController();
   const res = await fetch(url, { signal: ctrl.signal });
   const presence: unknown[][] = [];
   const txns: string[] = [];
+  const mentions: unknown[] = [];
+  const events: { event: string; seq: number; file: string }[] = [];
   const reader = res.body!.getReader();
   void (async () => {
     const dec = new TextDecoder();
@@ -61,13 +89,25 @@ const openEvents = async (as?: string): Promise<{ presence: unknown[][]; txns: s
           const m = /^event: presence\ndata: (.*)$/m.exec(frame);
           if (m) presence.push(JSON.parse(m[1]!) as unknown[]);
           const txn = /^event: txn\ndata: (.*)$/m.exec(frame);
-          if (txn) txns.push(txn[1]!);
+          if (txn) {
+            const payload = JSON.parse(txn[1]!) as { event?: unknown; seq?: unknown; file?: unknown };
+            if (typeof payload.file === "string") txns.push(payload.file);
+            if (typeof payload.event === "string" && typeof payload.seq === "number" && typeof payload.file === "string")
+              events.push({ event: payload.event, seq: payload.seq, file: payload.file });
+          }
+          const mention = /^event: mention\ndata: (.*)$/m.exec(frame);
+          if (mention) {
+            const payload = JSON.parse(mention[1]!) as { event?: unknown; seq?: unknown; file?: unknown };
+            mentions.push(payload);
+            if (typeof payload.event === "string" && typeof payload.seq === "number" && typeof payload.file === "string")
+              events.push({ event: payload.event, seq: payload.seq, file: payload.file });
+          }
         }
         buf = buf.slice(buf.lastIndexOf("\n\n") + 2);
       }
     } catch { /* aborted */ }
   })();
-  return { presence, txns, close: () => ctrl.abort() };
+  return { presence, txns, mentions, events, close: () => ctrl.abort() };
 };
 
 const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 60));
@@ -212,7 +252,10 @@ test("GET /events emits an SSE message when a new txn file appears", async (t) =
       buf = frames.pop() ?? "";
       for (const f of frames) {
         const line = f.split("\n").find((l) => l.startsWith("data:"));
-        if (line) got.push(line.slice("data:".length).trim());
+        if (line) {
+          const payload = JSON.parse(line.slice("data:".length).trim()) as { file?: unknown };
+          if (typeof payload.file === "string") got.push(payload.file);
+        }
       }
       if (got.includes("julian.0-2.json")) return;
     }
@@ -232,6 +275,79 @@ test("GET /events reconciles txn files missed by fs.watch", async (t) => {
   writeFileSync(join(docDir, "txns", "julian.0-2.json"), txnBytes(1));
   await until(() => events.txns.includes("julian.0-2.json"));
   events.close();
+});
+
+test("GET /events?since drains missed txn and mention frames by event sequence", async (t) => {
+  t.after(cleanup);
+  await startWith({}, true, { eventWatch: false, eventSweepMs: 20 });
+  const first = await openEvents("julian");
+  await fetch(`${base}/txn?name=julian.0-2.json`, { method: "POST", body: txnBytes(1) });
+  await until(() => first.txns.includes("julian.0-2.json"));
+  first.close();
+
+  const cursor = 1;
+  await fetch(`${base}/txn?name=julian.3-4.json`, { method: "POST", body: mentionBytes("julian", "cc/probe") });
+  const catchup = await openEvents("julian", cursor);
+  await until(() => catchup.txns.includes("julian.3-4.json") && catchup.mentions.length === 1);
+  assert.deepEqual(
+    catchup.events.map((e) => `${e.seq}:${e.event}:${e.file}`),
+    ["2:txn:julian.3-4.json", "3:mention:julian.3-4.json"],
+    "since=<seq> drains only events above the cursor, exactly once and in seq order",
+  );
+  const mention = catchup.mentions[0] as {
+    seq: number;
+    file: string;
+    to: string;
+    mintingSeat: string;
+    pointer: {
+      kind: "txns";
+      seat: string;
+      dir: string;
+      wakes: { file: string; from: string }[];
+      manners: string;
+      mandate: string;
+      stopCondition: string;
+    };
+  };
+  assert.equal(mention.file, "julian.3-4.json");
+  assert.equal(mention.to, "cc/probe");
+  assert.equal(mention.mintingSeat, "julian");
+  assert.ok(mention.seq > cursor, "the reconnect cursor advances over txn and mention events");
+  assert.equal(mention.pointer.kind, "txns");
+  assert.equal(mention.pointer.seat, "cc/probe");
+  assert.equal(mention.pointer.dir, docDir);
+  assert.deepEqual(mention.pointer.wakes, [{ file: "julian.3-4.json", from: "julian" }]);
+  assert.match(mention.pointer.manners, /Respond only to the thread/);
+  assert.match(mention.pointer.manners, /do not survey unrelated threads/);
+  assert.match(mention.pointer.mandate, /zettel read/);
+  assert.match(mention.pointer.mandate, /answer what you were asked/);
+  assert.match(mention.pointer.stopCondition, /Post one reply, then stop/);
+  catchup.close();
+});
+
+test("GET /events?since drains retained stale cursor frames once, then continues live without a seam duplicate", async (t) => {
+  t.after(cleanup);
+  await startWith({}, true, { eventWatch: false, eventSweepMs: 20 });
+  await fetch(`${base}/txn?name=julian.0-0.json`, { method: "POST", body: txnBytes(1) });
+
+  // since=0 is stale but still inside the process-retained log. The contract is full drain from
+  // retained history, not a silent gap.
+  const stream = await openEvents("julian", 0);
+  await until(() => stream.events.length === 1);
+  await fetch(`${base}/txn?name=julian.1-1.json`, { method: "POST", body: mentionBytes("julian", "cc/probe") });
+  await until(() => stream.events.length === 3);
+  await settle();
+
+  assert.deepEqual(
+    stream.events.map((e) => `${e.seq}:${e.event}:${e.file}`),
+    [
+      "1:txn:julian.0-0.json",
+      "2:txn:julian.1-1.json",
+      "3:mention:julian.1-1.json",
+    ],
+    "catch-up and live frames must be seq-ordered exactly once, with no duplicate at the seam",
+  );
+  stream.close();
 });
 
 test("unknown routes return 404", async (t) => {

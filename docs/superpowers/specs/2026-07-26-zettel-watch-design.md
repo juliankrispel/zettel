@@ -1,8 +1,9 @@
 # `zettel watch` — the doorbell
 
-Board row 4. Spec source: `docs/agent-presence.md` § 3 (and its 2026-07-26 AMENDED note),
-§ 4 (attention routing), § 7 (the bar). Depends on row 6 (mention objects) and row 14 (identity
-+ presence), both landed.
+Board row 4. The 2026-08-02 held-event-stream amendment is board row 33; its event-retention
+follow-up is row 34. Spec source: `docs/agent-presence.md` § 3 (and its 2026-07-26 AMENDED note),
+§ 4 (attention routing), § 7 (the bar). Depends on row 6 (mention objects) and row 14 (identity +
+presence), both landed.
 
 > **DESCOPED 2026-07-28 — read this before the rest.** What shipped is smaller than what this
 > document specifies. `watch` notices a mention, decides from the envelope alone, debounces a burst
@@ -10,8 +11,10 @@ Board row 4. Spec source: `docs/agent-presence.md` § 3 (and its 2026-07-26 AMEN
 > Everything below about spawning, confining, briefing a spawned process or flipping a `--spawn`
 > default describes a path that was built, measured, and then deleted before merge; the Security
 > note that governed it is gone (dated correction at the foot). Scope ruling:
-> `docs/agent-presence.md` § 8, whose ladder item 4 carries the matching amendment. The parts that
-> shipped are Parts A–C, `GET /roster`, and gate 13's wording, all unchanged.
+> `docs/agent-presence.md` § 8, whose ladder item 4 carries the matching amendment. Since
+> 2026-08-02 the roster-present branch no longer depends on the holder manually noticing raw txn
+> names: the butler's held `/events?as=<seat>` connection carries sequenced `txn` and `mention`
+> frames, and `watch --butler` is the reference subscriber. The spawn path is still gone.
 
 ## Why now — the spec opens with its own measured failure
 
@@ -120,18 +123,18 @@ roster of which seats are connected. That is exactly the fact this decision need
 > **Dispatch rule: roster-present → notify; roster-absent → spawn.**
 
 - **Roster-present.** The seat is held by a live session, so the mention is left *for* it and the
-  watcher does not spawn. In v0 the pickup is the held session's own top-of-turn poll of the
-  stream (Part C) — presumed, not confirmed. In v1 it is a butler `event: mention` frame pushed to
-  that connection, which is the version that cannot black-hole.
+  watcher does not spawn. As of 2026-08-02 the butler pushes a sequenced `event: mention` frame to
+  held `/events?as=<seat>` connections. The frame names the txn file, the target seat, and the
+  `mintingSeat`, and carries a summons pointer with the mandate, manners and stop-condition
+  required by any host that chooses to act.
 - **Roster-absent.** Nobody holds the seat. The watcher spawns `claude -p` with the narrow
   allowlist and the pointer prompt, `ZETTEL_AGENT=self` in its environment.
 
-**What `watch` actually does on the present branch, concretely.** "Notify" in v0 is not an action
-`watch` performs on the session — the delivery is Part C's poll, which belongs to the session, not
-the watcher. So on this branch `watch` **records the wake as awaiting the holder and does not
-spawn**: one log line naming the txn, the seat, and the branch taken. That is the whole behaviour,
-and it is what gate 10 asserts. Stating it this way keeps the branch implementable and testable in
-v0 instead of describing a v1 capability in the present tense.
+**What `watch` actually does on the present branch, concretely.** `watch --butler` holds the
+presence connection and consumes the butler's sequenced event stream. A mention frame for its own
+seat becomes one routed line naming the txn and the minting seat; it still starts no process. The
+line says `awaiting <seat> (holder owns the poll)` because `watch` can observe the frame and the
+roster, not whether a human or model has actually answered.
 
 **The log line must not claim the handoff happened.** `watch` knows only that a seat is *held*; it
 cannot observe whether the holder ever looks. A line reading `delivered` would assert a fact not in
@@ -139,14 +142,13 @@ evidence, and would be strictly worse than the 668 s incident — there, nothing
 had been picked up. So the wording is `awaiting <seat> (holder owns the poll)`, never `delivered`,
 and gate 13 asserts it.
 
-**Residual risk, stated rather than papered over: v0's roster-present branch is only as good as
-the holder's manners.** Presence proves a connection exists, not that anyone is reading. The duty
-is therefore written where every session reads it — `CLAUDE.md`, landed with this spec: *a session
-that connects `?as=<seat>` owns the top-of-turn stream poll; if you will not poll, do not hold the
-seat.* That is a covenant, and a covenant is weaker than a mechanism. **This is precisely why the
-v1 `event: mention` frame exists**: it replaces "the holder promised to look" with "the holder was
-told", which is the only version that cannot black-hole. Until then, the honest description of
-this branch is *presumed* delivery, and the log line says so.
+**Loop guard doctrine.** The butler announces facts; subscribers decide what to act on. Every
+`mention` frame names its `mintingSeat`, so a host can reject loops without parsing the record.
+The default subscriber rule is conservative: mentions minted by agent-shaped seats (mintable seats
+containing `/`, such as `cc/...` or `advisor/...`) are logged and suppressed, not auto-triggered.
+Human-minted wakes still route by default. Broader agent-to-agent auto-trigger policies must be
+explicit; `watch --wake-on-agents` is the local opt-in. The wire frame contains the field hosts
+need, but the default does not turn one agent's write into another unattended action by accident.
 
 ### Where the roster comes from
 
@@ -192,15 +194,27 @@ all of what woke it, rather than the last thing that did.
 This is a deliberate trade: one extra read by the session, in exchange for `watch` holding no
 document state and taking no dependency on `@zettel/marginalia` beyond `mentionedSeats`.
 
-## Part C · The crude rung, shipped first
+## Part C · The event stream rung
 
-The two rungs are not alternatives. Before any of the above exists, a live session polls the
-stream **at the top of every turn** — the same cadence discipline the advisor's "sitting" used.
-The manners exist before the machinery.
+The butler `/events` stream now has three frame kinds:
 
-This is v0 delivery for the roster-present branch of Part B. It has no lower bound on latency and
-is not a doorbell; it costs nothing, and it would have caught the 22:44 mention inside a turn
-instead of eleven minutes later.
+- `presence`: the ephemeral roster snapshot, unchanged.
+- `txn`: a sequenced transaction announcement, `data` JSON carrying `seq`, `file` and
+  `mintingSeat`.
+- `mention`: a sequenced summons frame, `data` JSON carrying `seq`, `file`, `to`, `mintingSeat`
+  and a pointer object containing the record dir, waking file, mandate, manners and stop-condition.
+
+`GET /events?as=<seat>&since=<seq>` drains frames with a higher sequence before continuing live.
+The first `watch --butler` subscription omits `since`, so it does not replay the butler's in-memory
+archive on startup; reconnects include the last seen sequence and catch up without re-reading the
+record. The event log is process-lifetime retained and currently unbounded; a stale cursor below
+the retained floor therefore full-drains retained history rather than silently skipping. If this
+log is ever bounded, the truncation behavior needs its own loud failure/full-drain gate before
+merge.
+
+This is delivery for the roster-present branch of Part B. It is still not unattended action:
+`watch` consumes the frame, routes it, and prints one line per mention frame, with the minting
+seat named on the line.
 
 ## Gates
 
@@ -221,7 +235,12 @@ test ever launches a process.
 | 10 | **Dispatch routing:** seat in roster → notify, no spawn. Seat absent → spawn. Empty/unreachable roster → spawn, and `--dry-run` says why. |
 | 11 | `watch` without a resolvable identity exits non-zero and watches nothing (row 14's refusal, inherited). |
 | 12 | `GET /roster` returns the same seats the presence frames carry, and writes no record byte (§ 5 fence asserted, not assumed — the form row 14 used). |
-| 13 | The roster-present log line reads `awaiting <seat> (holder owns the poll)` and **never** claims `delivered` — `watch` cannot observe whether the holder looks, and must not assert a fact not in evidence. |
+| 13 | The roster-present log line reads `awaiting <seat> (holder owns the poll)` and **never** claims `delivered` — `watch` cannot observe whether the holder answers, and must not assert a fact not in evidence. |
+| 14 | `/events?since=<seq>` drains missed `txn` and `mention` frames with higher event sequences, exactly once and in sequence order. |
+| 15 | Catch-up then live continuation has no gap and no duplicate at the seam. |
+| 16 | A stale retained cursor full-drains retained event history; no silent gap. |
+| 17 | A `mention` frame carries `mintingSeat` plus the summons pointer: target seat, exactly one waking door, territory/manners, mandate and stop-condition. |
+| 18 | An agent-minted mention frame is visibly suppressed by default, not auto-triggered; `--wake-on-agents` opts in. |
 
 ### The latency ledger
 
@@ -246,7 +265,9 @@ to the improvement, and the number is already in the record rather than in someo
 ## Out of scope for v0
 
 - Thread-following (§ 4's "respond in your own threads") — v1, behind the same dispatch.
-- The butler SSE transport and the `event: mention` frame — v1 delivery for roster-present.
+- Unattended auto-action from mention frames. The wire carries enough pointer data for a host that
+  deliberately chooses to act, but `watch` remains a reporting subscriber. Agent-minted frames are
+  suppressed by default unless `--wake-on-agents` is passed.
 - Streaming sentence-grain replies (§ 6) — welcome later, not now.
 - Any HTTP mode for records not on local disk — the known limit § 3 already defers; it argues for
   the CLI growing an HTTP mode eventually, not for a second client now.
