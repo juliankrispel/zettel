@@ -1421,26 +1421,6 @@ export const mount = (
       return best;
     };
 
-    const sameParent = (a: PositionId | "root", b: PositionId | "root"): boolean =>
-      a === "root" || b === "root" ? a === b : pidEquals(a, b);
-
-    // Backspace at the content-start of a root paragraph immediately after a container's child
-    // reports (or, on the fallback arm, synthesizes) a delete that STARTS on the paragraph's own
-    // marker. Deleting that marker is a structural merge. It is safe between siblings with the
-    // same parent; across parent boundaries it silently moves the paragraph text into the
-    // preceding container (the `@hausdorff_space:` line after a blockquote became part of the
-    // quote). Until cross-parent block merges are modelled deliberately, make this a controlled
-    // no-op instead of letting generic delete remove the boundary marker.
-    const deletesCrossParentBlockBoundary = (lo: number, hi: number): boolean => {
-      if (hi <= lo) return false;
-      const current = blockInfo(lo + 1);
-      if (current === null || current.off !== lo) return false;
-      const prevId = mergeHost(current.off);
-      if (prevId === null) return false;
-      const prev = infoForMarker(prevId);
-      return prev !== null && !sameParent(prev.parent, current.parent);
-    };
-
     // The next block after the caret: the live marker with the SMALLEST offset
     // >= caretOff (via offsetOf, skipping tombstones), read through infoForMarker
     // (EFFECTIVE type/parent). At the END of a block this is the marker that
@@ -2205,11 +2185,6 @@ export const mount = (
       if (source === "fallback") fallbacks++;
       else if (source === "multi-first") multiRange++;
       if (range === null) return; // no target range and no live selection -> no-op, not an escape
-      const selectionWasCollapsed =
-        selRange !== null &&
-        selRange.startContainer === selRange.endContainer &&
-        selRange.startOffset === selRange.endOffset;
-
       let lo: number;
       let hi: number;
       try {
@@ -2269,21 +2244,6 @@ export const mount = (
         // addressable (it lies at the end of the preceding block's span) -- and an unaddressable
         // one degrades to the same genuine no-op the doc boundary already degrades to.
         if (lo !== hi && !(renders(doc, lo) && renders(doc, hi))) { lo = caret; hi = caret; }
-      }
-
-      if (
-        selectionWasCollapsed &&
-        (
-          e.inputType === "deleteContentBackward" ||
-          e.inputType === "deleteWordBackward" ||
-          e.inputType === "deleteHardLineBackward" ||
-          e.inputType === "deleteSoftLineBackward"
-        ) &&
-        deletesCrossParentBlockBoundary(lo, hi)
-      ) {
-        e.preventDefault();
-        bailed++;
-        return;
       }
 
       // Where this event's text payload actually lives. For a paste the browser

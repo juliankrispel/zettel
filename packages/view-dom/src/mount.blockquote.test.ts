@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid, materialize } from "@zettel/model";
+import { doc, marker, text, pid } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
 
 let root: HTMLElement;
@@ -27,15 +27,6 @@ const quoteParagraphDoc = (first: string, second = "") =>
     ...(second.length > 0 ? [text(pid("q", 21), second)] : []),
   );
 
-const quoteThenParagraphDoc = (quoted: string, after: string) =>
-  doc(
-    marker(pid("q", 0), "blockquote"),
-    marker(pid("q", 1), "paragraph", {}, pid("q", 0)),
-    text(pid("q", 2), quoted),
-    marker(pid("p", 0), "paragraph"),
-    text(pid("p", 1), after),
-  );
-
 const selectIn = (el: Element, charOffset: number): void => {
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   const textNode = walker.nextNode() as Text | null;
@@ -55,12 +46,6 @@ const fireEnter = (): void => {
 
 const fireInsertText = (data: string): void => {
   root.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data, cancelable: true, bubbles: true }));
-};
-
-const fireBackspace = (): InputEvent => {
-  const event = new InputEvent("beforeinput", { inputType: "deleteContentBackward", cancelable: true, bubbles: true });
-  root.dispatchEvent(event);
-  return event;
 };
 
 const placeCaretIn = (el: Element, domOffset: number): void => {
@@ -138,19 +123,4 @@ test("Enter in an empty legacy leaf blockquote exits to a root paragraph", () =>
   const rootChildren = [...root.children];
   expect(rootChildren.map((el) => el.tagName)).toEqual(["P"]);
   expect(rootChildren[0]!.textContent).toBe("outside");
-});
-
-test("Backspace at the start of a paragraph after a blockquote does not delete that paragraph", () => {
-  handle = mount(root, quoteThenParagraphDoc("similar query to what you'd write in PM.", "@hausdorff_space:"));
-  const after = [...root.children].find((el) => el.tagName === "P")!;
-  selectIn(after, 0);
-  const before = materialize(handle.getDoc());
-
-  const event = fireBackspace();
-
-  expect(event.defaultPrevented).toBe(true);
-  expect(materialize(handle.getDoc())).toBe(before);
-  expect(root.querySelector("blockquote")!.textContent).toBe("similar query to what you'd write in PM.");
-  expect([...root.children].map((el) => el.tagName)).toEqual(["BLOCKQUOTE", "P"]);
-  expect([...root.children][1]!.textContent).toBe("@hausdorff_space:");
 });
