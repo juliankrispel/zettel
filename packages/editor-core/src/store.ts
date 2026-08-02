@@ -216,6 +216,9 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
   let history: History = emptyHistory(agent);
 
   // Memoized replay doc: null means "dirty, recompute on next getDoc". Every mutation nulls it.
+  // INVARIANT: callers on a keypress/paint path must NOT read this — the live editor's txn-loop
+  // doc is O(1) per edit; this replay is O(history) and belongs on cold paths only (CLI load,
+  // send-time anchoring against the Client's convergent doc, digest checks).
   let docMemo: Doc | null = null;
   const getDoc = (): Doc => {
     if (docMemo === null) {

@@ -1,6 +1,6 @@
 import { type Allocator, type Doc } from "@zettel/model";
 import { type Editor } from "@zettel/editor";
-import { seatsInDoc } from "@zettel/marginalia";
+import { seatsFromEnvelopes } from "@zettel/marginalia";
 import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts";
 import { handleVocabularyKeydown } from "./input-rules-wiring.ts";
 import { Client } from "../../collab-proto/src/client-core.ts";
@@ -75,6 +75,30 @@ let writer: Writer | null = null;
 let poster: ReliablePoster | null = null;
 let flushLocalEdits: (() => void) | null = null;
 let rosterSeats: readonly string[] = [];
+// Incremental envelope index: every integrated txn's `agent`, O(1) per file — never recomputed
+// from a doc replay. Same summarizer doctrine as attribution L0/L1 (`claimsFromFiles`): seats-
+// in-doc, the byline, and the mention menu read maintained indices, not ad-hoc history scans.
+let seatsInRecord = new Set<string>();
+let cachedMentionable: readonly string[] = [];
+let cachedMenuSeats: readonly MentionableSeat[] = [];
+
+const agentsFromFiles = (files: readonly { json: string }[]): Iterable<string> =>
+  files.map((f) => txnFromJson(f.json).agent);
+
+const recomputeMentionSeats = (): void => {
+  const inDoc = seatsFromEnvelopes(seatsInRecord);
+  cachedMentionable = [...new Set([...rosterSeats, ...inDoc])].sort();
+  cachedMenuSeats = mentionableFrom(rosterSeats, inDoc, AGENT);
+  composer.refreshMentions();
+};
+
+// Authoritative at send time (row 18 ruling): roster ∪ record authors, recomputed from the
+// cached envelope index — NOT from `client.doc`, which replays the whole txn log on every read
+// after a mutation (`@zettel/editor-core`'s Store.getDoc invalidates its memo per edit).
+const mentionableSeats = (): readonly string[] =>
+  [...new Set([...rosterSeats, ...seatsFromEnvelopes(seatsInRecord)])].sort();
+
+const menuSeats = (): readonly MentionableSeat[] => cachedMenuSeats;
 interface WorkingClaim {
   readonly seat: string;
   readonly thread: string;
@@ -89,12 +113,6 @@ let workingClaims: readonly WorkingClaim[] = [];
 // reasoning boot.ts's doc comment gives for why it doesn't own this either.
 let activeHandle: string | null = null;
 let paneShell: PaneShell | null = null;
-
-const mentionableSeats = (): readonly string[] =>
-  [...new Set([...rosterSeats, ...(client ? seatsInDoc(client.doc) : [])])].sort();
-
-const menuSeats = (): readonly MentionableSeat[] =>
-  mentionableFrom(rosterSeats, client ? seatsInDoc(client.doc) : [], AGENT);
 
 const workingSeatsFor = (thread: string | null): readonly string[] =>
   thread === null
@@ -112,7 +130,7 @@ const workingSeatsFor = (thread: string | null): readonly string[] =>
 // send through yet.
 const composer = createComposer({
   seats: menuSeats,
-  mentionableSeats,
+  mentionableSeats: () => cachedMentionable,
   onSend: (handle, text) => {
     try {
       writer?.reply(handle, text);
@@ -189,6 +207,10 @@ const paintAttribution = (): void => {
   syncCaretCaption($("editor"));
 };
 
+// INVARIANT: nothing in this repaint seam may be O(history). The editor's live doc
+// (`editor.doc`, txn-loop's in-place mutation) is the only doc a keypress reads; `client.doc`
+// is a Store replay (base + every txn, memo invalidated on every edit) and belongs on cold
+// paths only — send-time mention minting uses the envelope index above, not a replay.
 const paintSurface = (): void => {
   paintPane();
   paintAttribution();
@@ -276,6 +298,8 @@ const refresh = async (): Promise<void> => {
   const fresh = asFiles(body.txns).filter((f) => !known.has(f.name));
   if (fresh.length === 0) return;
   client.integrate(fresh); // fold every remote txn into the full doc first (caller-sync contract)
+  for (const agent of agentsFromFiles(fresh)) seatsInRecord.add(agent);
+  recomputeMentionSeats();
   fresh.sort(compareOrder);
   for (const f of fresh) editor.applyExternal(txnOf(txnFromJson(f.json)));
 };
@@ -288,7 +312,7 @@ const connect = (): void => {
     try {
       const seats = JSON.parse((e as MessageEvent).data) as { agent?: unknown }[];
       rosterSeats = seats.map((s) => s.agent).filter((s): s is string => typeof s === "string");
-      composer.refreshMentions();
+      recomputeMentionSeats();
     } catch {
       // Presence is advisory. A malformed frame should cost the menu, not the document surface.
     }
@@ -344,6 +368,8 @@ const load = async (): Promise<void> => {
   const body = (await (await fetch(`${BUTLER}/doc`)).json()) as { base: unknown; txns: { name: string; content: unknown }[] };
   const files = asFiles(body.txns);
   client = new Client(AGENT, JSON.stringify(body.base), files, skips.sink);
+  for (const agent of agentsFromFiles(files)) seatsInRecord.add(agent);
+  recomputeMentionSeats();
 
   // The composer's `el` (id `pane-composer`) is appended INSIDE `#pane` as a static sibling
   // BEFORE `mountConversation` below ever runs its first `paint()` -- that first `paint()` is
@@ -385,7 +411,10 @@ const load = async (): Promise<void> => {
     // after this returns, and `paint()` calls `onRepaint` (below), which is `paintPane`. No
     // separate repaint call belongs here; see `onRepaint`'s own comment for why NOT wiring a
     // second `editor.subscribe` matters (round-1 review, Important).
-    onOpen: (handle) => { activeHandle = handle; },
+    onOpen: (handle) => {
+      activeHandle = handle;
+      recomputeMentionSeats(); // composer opened: refresh the @ menu from current roster ∪ authors
+    },
     // THE ONE REPAINT SEAM (round-1 review, Important): boot.ts's `editor.subscribe(paint)` is
     // already this surface's single "the doc changed, redraw" signal for the rail; the pane
     // rides that SAME signal via `onRepaint` rather than a second, independent

@@ -154,3 +154,17 @@ reply landing live while a draft survives, then resolve moving the thread to the
 the whole of M2's six items in one sitting. If every step above matched what you saw, M2 ships,
 in your own words. If any step didn't, that step is real information about what M2 does not yet
 do, and belongs back on the board rather than smoothed over here.
+
+## Scaling walk — typing latency vs record history
+
+After any change to the mention menu or repaint wiring, verify typing stays flat as history
+grows:
+
+1. Use a record you have been living in all day (or copy `site/homepage.zettel` to `/tmp/`).
+2. Open newsprint with `?agent=julian&butler=http://127.0.0.1:4321&doc=/path/to/record`.
+3. Open a thread so the composer is visible, then type steadily in the **body** for ~30 seconds.
+4. **Pass:** each keystroke feels immediate; no creeping lag as you type.
+5. **Fail:** latency grows the longer you type — that is quadratic replay (profile: `refreshMentions`
+   → `getDoc` → `applySplice` × N on the keypress paint path). Gate: `tools/newsprint/web/
+   keypress-replay.test.ts`.
+

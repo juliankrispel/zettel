@@ -136,6 +136,17 @@ export const mentionedSeats = (txn: unknown): readonly string[] => {
   return out;
 };
 
+// Every seat named on a txn envelope — the incrementally-maintainable record half of the
+// mentionable set. Each applied envelope's `agent` is a seat that has written here (including
+// reply-only authors, whose prose lives in island slots and never appears at the top level).
+// Prefer this on hot paths: O(1) per txn, never replays history. `seatsInDoc` remains the
+// oracle for tests and cold paths that already hold a materialized doc.
+export const seatsFromEnvelopes = (agents: Iterable<string>): readonly string[] => {
+  const seats = new Set<string>();
+  for (const agent of agents) seats.add(agent);
+  return [...seats].sort();
+};
+
 // Every seat that has written into this doc — the record half of the mentionable set (the other
 // half, who is connected right now, is the butler's ephemeral roster and reaches the composer as
 // a parameter). Recurses into island slots because a seat that has only ever REPLIED wrote

@@ -140,10 +140,15 @@ export const createComposer = (opts: {
     el,
 
     setThread(handle) {
+      // A repaint with the SAME thread (main.ts's `paintPane` on every doc change while the
+      // Study pane stays open) must do NOTHING -- not even refresh mentions. Mention inputs
+      // (roster, record authors, which thread is open) did not change; touching the textarea
+      // or calling `mentionableSeats()` would be wasted work on the keypress paint path.
+      if (handle === current) return;
+
       // Save the OUTGOING thread's draft as the textarea's CURRENT value (not whatever was
       // last saved for it) -- a keystroke typed since the previous `setThread` call must not be
-      // lost when the reader switches threads, or when a repaint calls this with the SAME
-      // handle (the mid-compose case this whole module exists for).
+      // lost when the reader switches threads.
       if (current !== null) drafts.set(current, textarea.value);
       current = handle;
 
