@@ -1,0 +1,1 @@
+{"agent":"julian-krispel","meta":{"agent":"julian-krispel","origin":"invert(user)","time":1785677665941,"undoGroup":"group-20"},"ops":[{"deleteIds":[{"agent":"julian-krispel","counter":13863}],"livenessId":{"agent":"julian-krispel","counter":13874},"op":"splice"}],"range":"13874","seq":531,"tv":0}
