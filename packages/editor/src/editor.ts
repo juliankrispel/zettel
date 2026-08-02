@@ -275,7 +275,19 @@ export const createEditor = (opts?: {
       const decorations: (doc: Doc) => readonly Decoration[] = consumerDecorations
         ? (d) => [...decorationsProvider(d), ...consumerDecorations(d)]
         : decorationsProvider;
-      handle = mount(el, seed, { agent, decorations, alloc: opts?.alloc, showBlock: opts?.showBlock, onSkip: opts?.onSkip, promptFor: opts?.promptFor });
+      const mountOpts: {
+        agent: string;
+        decorations: (doc: Doc) => readonly Decoration[];
+        alloc?: Allocator;
+        showBlock?: (blockType: string) => boolean;
+        onSkip?: SkipSink;
+        promptFor?: (current: string | undefined) => string | null;
+      } = { agent, decorations };
+      if (opts?.alloc !== undefined) mountOpts.alloc = opts.alloc;
+      if (opts?.showBlock !== undefined) mountOpts.showBlock = opts.showBlock;
+      if (opts?.onSkip !== undefined) mountOpts.onSkip = opts.onSkip;
+      if (opts?.promptFor !== undefined) mountOpts.promptFor = opts.promptFor;
+      handle = mount(el, seed, mountOpts);
       rootEl = el;
       return editor;
     },

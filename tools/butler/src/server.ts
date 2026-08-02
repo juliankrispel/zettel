@@ -149,7 +149,15 @@ type NewButlerEvent =
 interface ButlerOptions {
   readonly eventSweepMs?: number;
   readonly eventWatch?: boolean;
+  readonly eventRetentionLimit?: number;
 }
+
+const DEFAULT_EVENT_RETENTION_LIMIT = 1024;
+
+const eventRetentionLimitOf = (opts: ButlerOptions): number =>
+  Number.isInteger(opts.eventRetentionLimit) && (opts.eventRetentionLimit ?? 0) > 0
+    ? opts.eventRetentionLimit as number
+    : DEFAULT_EVENT_RETENTION_LIMIT;
 
 const parseTxn = (txnsDir: string, name: string): unknown | null => {
   try {
@@ -220,15 +228,19 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
   const seats = new Map<ServerResponse, string>();
   const since = new Map<string, number>();
   const eventLog: ButlerEvent[] = [];
+  const eventRetentionLimit = eventRetentionLimitOf(opts);
   const working = new Map<string, WorkingClaim>();
   const seenEvents = new Set<string>();
   let nextEventSeq = 1;
+  let retainedEventFloor = 0;
   let lastRoster = "";
   let lastWorking = "";
 
   const publish = (event: NewButlerEvent): void => {
     const e = { ...event, seq: nextEventSeq++ } as ButlerEvent;
     eventLog.push(e);
+    while (eventLog.length > eventRetentionLimit) eventLog.shift();
+    retainedEventFloor = eventLog.length === 0 ? nextEventSeq - 1 : eventLog[0]!.seq - 1;
     for (const c of clients) {
       try {
         c.write(eventFrame(e));
@@ -407,6 +419,19 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
       const parsedSince = rawSince === null ? null : Number(rawSince);
       const sinceSeq =
         parsedSince !== null && Number.isInteger(parsedSince) && parsedSince >= 0 ? parsedSince : null;
+      if (sinceSeq !== null && sinceSeq < retainedEventFloor) {
+        return sendJson(
+          res,
+          409,
+          JSON.stringify({
+            error:
+              `events cursor ${sinceSeq} is older than retained event floor ${retainedEventFloor}; ` +
+              "reconnect without since to avoid a silent gap",
+            since: sinceSeq,
+            retainedFloor: retainedEventFloor,
+          }),
+        );
+      }
       return handleEvents(
         req,
         res,

@@ -1,5 +1,5 @@
 import { test, expect, beforeAll } from "vitest";
-import { parseMentions, mentionedSeats, seatsInDoc, MENTION_SENTINEL } from "./mentions.js";
+import { parseMentions, mentionedSeats, seatsInDoc, seatsFromEnvelopes, MENTION_SENTINEL } from "./mentions.js";
 import { doc, marker, text, createAllocator, apply, invert, parsePositionId } from "@zettel/model";
 import type { Doc, Run } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
@@ -269,6 +269,14 @@ test("seatsInDoc lists every seat that has written, including reply-only seats",
   expect(seats).toContain("sam");                          // reply lives inside the thread's body SLOT
   expect(seats).toEqual([...seats].sort());                // stable order for a menu
   expect(new Set(seats).size).toBe(seats.length);
+});
+
+test("seatsFromEnvelopes matches seatsInDoc for reply-only authors", () => {
+  const { doc: d, alloc, handle } = seed();
+  void alloc;
+  const sam = createAllocator("sam", 0);
+  const after = apply(d, buildReplyRich(d, "sam", sam, handle, [{ text: "only ever replied", spans: [] }]));
+  expect(seatsFromEnvelopes(["julian", "sam"])).toEqual(seatsInDoc(after));
 });
 
 // --- rendering: the chip ---------------------------------------------------------------------
