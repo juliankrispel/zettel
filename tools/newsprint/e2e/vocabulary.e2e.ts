@@ -101,15 +101,16 @@ test("G-8: Enter inside a blockquote keeps the empty line and continuation insid
 
     await type(page, "quoted");
     await page.keyboard.press("Enter");
-    await expect(page.locator("#editor blockquote")).toHaveCount(2);
-    await expect(page.locator("#editor p")).toHaveCount(0);
+    await expect(page.locator("#editor blockquote")).toHaveCount(1);
+    await expect(page.locator("#editor blockquote > p")).toHaveCount(2);
+    await expect(page.locator("#editor > p")).toHaveCount(0);
 
     await type(page, "continued");
-    const quotes = page.locator("#editor blockquote");
-    await expect(quotes).toHaveCount(2);
-    await expect(quotes.nth(0)).toHaveText("quoted");
-    await expect(quotes.nth(1)).toHaveText("continued");
-    await expect(page.locator("#editor p")).toHaveCount(0);
+    const paragraphs = page.locator("#editor blockquote > p");
+    await expect(page.locator("#editor blockquote")).toHaveCount(1);
+    await expect(paragraphs).toHaveCount(2);
+    await expect.poll(() => paragraphs.evaluateAll((els) => els.map((el) => el.textContent))).toEqual(["quoted", "continued"]);
+    await expect(page.locator("#editor > p")).toHaveCount(0);
   } finally { s.stop(); }
 });
 
