@@ -92,6 +92,13 @@ test("a fence turns the block into `code` and keeps its lang", () => {
   expect(attributesAt(after, 0)["lang"]).toBe("ts");
 });
 
+test("a fence triggered by space uses the same code-block op path", () => {
+  const { after, select } = fire("```ts", " ");
+  expect(project(after).children[0]!.blockType).toBe("code");
+  expect(attributesAt(after, 0)["lang"]).toBe("ts");
+  expect(select).toEqual({ lo: 1, hi: 1 });
+});
+
 test("a fence with no lang sets no lang mark at all, rather than an empty one", () => {
   const { after } = fire("```", "Enter");
   expect(project(after).children[0]!.blockType).toBe("code");

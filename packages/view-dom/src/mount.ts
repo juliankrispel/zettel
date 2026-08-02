@@ -1371,13 +1371,13 @@ export const mount = (
     // the task report -- regression tests in mount.list.test.ts reproduce this
     // via the real gesture, not a field-parented fixture). Excludes
     // `excludeId` by id and skips tombstones.
-    // The `list` marker (effective type "list") whose effective parent is
-    // `itemId`, or null if `itemId` has no sub-list of its own yet.
-    const subListChildOf = (itemId: PositionId, doc: Doc = ctx.getDoc()): PositionId | null => {
+    // The list marker (effective type "list" or "ordered-list") whose effective parent is
+    // `itemId`, or null if `itemId` has no matching sub-list of its own yet.
+    const subListChildOf = (itemId: PositionId, listType: "list" | "ordered-list", doc: Doc = ctx.getDoc()): PositionId | null => {
       for (const r of doc.store.runs()) {
         if (r.kind !== "marker" || r.deleted === true) continue;
         const info = infoForMarker(r.id, doc);
-        if (info !== null && info.type === "list" && info.parent !== "root" && pidEquals(info.parent, itemId)) return r.id;
+        if (info !== null && info.type === listType && info.parent !== "root" && pidEquals(info.parent, itemId)) return r.id;
       }
       return null;
     };
@@ -1625,12 +1625,14 @@ export const mount = (
       // real list marker (see outdentOne's own note below).
       const prev = previousSiblingItem(info.parent as PositionId, info.off, doc);
       if (prev === null) return null;
-      const existingSubList = subListChildOf(prev, doc);
+      const parentList = info.parent === "root" ? null : infoForMarker(info.parent as PositionId, doc);
+      const listType = parentList?.type === "ordered-list" ? "ordered-list" : "list";
+      const existingSubList = subListChildOf(prev, listType, doc);
       if (existingSubList !== null) {
         return { ops: [indent(doc, markerId, existingSubList, alloc.alloc(1)[0]!)], caretShift: 0 }; // join prev's sub-list
       }
       const subListId = alloc.alloc(1)[0]!;
-      const ops = [spliceAt(doc, info.off, 0, [marker(subListId, "list", {}, prev)]), indent(doc, markerId, subListId, alloc.alloc(1)[0]!)];
+      const ops = [spliceAt(doc, info.off, 0, [marker(subListId, listType, {}, prev)]), indent(doc, markerId, subListId, alloc.alloc(1)[0]!)];
       return { ops, caretShift: 1 }; // inserted sub-list marker shifts later positions +1
     };
 

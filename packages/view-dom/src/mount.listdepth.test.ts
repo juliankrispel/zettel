@@ -149,6 +149,31 @@ test("Tab in the second item of a 2-item list indents it under the first (new su
   expect(items[1]!.contains(sel.anchorNode)).toBe(true);
 });
 
+test("Tab inside an ordered list creates an ordered sub-list, not a bullet sub-list", () => {
+  handle = mount(root, doc(
+    marker(pid("a", 0), "ordered-list"),
+    marker(pid("a", 1), "list-item", {}, pid("a", 0)), text(pid("a", 2), "a"),
+    marker(pid("a", 3), "list-item", {}, pid("a", 0)), text(pid("a", 4), "b"),
+  ));
+
+  const items = root.querySelectorAll("li");
+  selectIn(items[1]!, 1);
+
+  fireTab();
+
+  const outerOl = root.querySelector("ol")!;
+  expect(outerOl.children).toHaveLength(1);
+  const innerOl = outerOl.children[0]!.querySelector("ol");
+  expect(innerOl).not.toBeNull();
+  expect(innerOl!.children).toHaveLength(1);
+  expect(innerOl!.children[0]!.textContent).toBe("b");
+  expect(outerOl.querySelector("ul")).toBeNull();
+
+  const item2Info = effectiveInfo(handle.getDoc(), pid("a", 3));
+  expect(item2Info.parent).not.toBe("root");
+  expect(effectiveInfo(handle.getDoc(), item2Info.parent as PositionId).type).toBe("ordered-list");
+});
+
 test("Tab joins an EXISTING sub-list instead of creating a second nested <ul>", () => {
   handle = mount(root, oneBlockDoc("a"));
   buildTwoItemList(); // item1 "a", item2 "b"

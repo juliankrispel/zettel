@@ -1,0 +1,1 @@
+{"agent":"cc/codex","meta":{"agent":"cc/codex","origin":"user","time":1785684048931,"undoGroup":"group-2"},"ops":[{"deleteIds":[{"agent":"cc/codex","counter":4161}],"livenessId":{"agent":"cc/codex","counter":4162},"op":"splice"}],"range":"4162","seq":736,"tv":0}

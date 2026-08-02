@@ -61,7 +61,7 @@ implementation stay on the branch; **the row does not.**
 `main`**: Task 9 in `9f7b134` makes Enter inside a fence insert a newline in the same code block,
 with empty-last-line exit to a paragraph, and Task 10's real-Chromium gates live in
 `tools/newsprint/e2e/vocabulary.e2e.ts`. Focused Task 9 gates passed `33/33`; focused M2.5
-browser vocabulary gates passed `10/10`; focused markdown/CLI/newsprint/view-dom/collab suites
+browser vocabulary gates passed `11/11`; focused markdown/CLI/newsprint/view-dom/collab suites
 passed `234/234`; `pnpm exec tsc -b` is clean; `tools/homepage/` and `site/homepage.zettel/`
 are untouched. Task 11's handoff runsheet is now
 `docs/superpowers/specs/2026-08-01-m2.5-acceptance-runsheet.md`; it records the scratch-record

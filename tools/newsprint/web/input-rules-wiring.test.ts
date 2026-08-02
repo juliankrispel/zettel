@@ -132,6 +132,12 @@ test("a fence converts on Enter and renders as <pre>", () => {
   expect(el.querySelector("pre")).not.toBeNull();
 });
 
+test("a fence converts on Space and renders as <pre>", () => {
+  const { deps } = setup("```");
+  expect(handleVocabularyKeydown(key(" "), deps)).toBe(true);
+  expect(el.querySelector("pre")).not.toBeNull();
+});
+
 test("ONE undo gives back the literal trigger text, not an empty paragraph", () => {
   // The undo unit comes from `dispatch` committing the whole conversion as ONE
   // compound transaction (ADR 017). The failure this guards is a conversion split

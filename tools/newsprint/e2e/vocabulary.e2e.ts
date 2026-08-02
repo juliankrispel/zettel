@@ -128,6 +128,17 @@ test("G-8: inside a fence the caret crosses the newline, and typing lands on the
   } finally { s.stop(); }
 });
 
+test("G-8: triple-backtick Space opens a code block", async ({ page }) => {
+  const s = await open(page);
+  try {
+    await type(page, "``` ");
+    await expect(page.locator("#editor pre")).toHaveCount(1);
+
+    await type(page, "const x = 1");
+    await expect(page.locator("#editor pre")).toHaveText("const x = 1");
+  } finally { s.stop(); }
+});
+
 test("G-8: code blocks get syntax highlighting on first typed content", async ({ page }) => {
   const s = await open(page);
   try {
@@ -143,17 +154,16 @@ test("G-8: code blocks get syntax highlighting on first typed content", async ({
 test("G-8: nested ordered lists use document-style marker cycling", async ({ page }) => {
   const s = await open(page);
   try {
-    await page.locator("#editor").evaluate((editor) => {
-      editor.innerHTML = [
-        "<ol><li>A",
-        "<ol><li>B",
-        "<ol><li>C",
-        "<ol><li>D</li></ol>",
-        "</li></ol>",
-        "</li></ol>",
-        "</li></ol>",
-      ].join("");
-    });
+    await type(page, "1. A");
+    await page.keyboard.press("Enter");
+    await type(page, "B");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await type(page, "C");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await type(page, "D");
+    await page.keyboard.press("Tab");
 
     await expect(page.locator("#editor ol")).toHaveCount(4);
     const styles = await page.locator("#editor ol").evaluateAll((els) =>

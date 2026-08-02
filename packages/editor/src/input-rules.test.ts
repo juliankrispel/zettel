@@ -61,8 +61,9 @@ test("inline code shortcut ignores empty, escaped, double-fenced, and unclosed r
   expect(matchInputRule("`x", "paragraph", " ", false)).toBeNull();
 });
 
-test("a fence fires on ENTER, not on space, and carries its lang", () => {
-  expect(matchInputRule("```ts", "paragraph", " ", false)).toBeNull();
+test("a fence fires on ENTER or space, and carries its lang", () => {
+  expect(matchInputRule("```ts", "paragraph", " ", false)).toEqual({ kind: "code", lang: "ts", consume: 5 });
+  expect(matchInputRule("```", "paragraph", " ", false)).toEqual({ kind: "code", lang: undefined, consume: 3 });
   expect(matchInputRule("```ts", "paragraph", "Enter", false)).toEqual({ kind: "code", lang: "ts", consume: 5 });
   expect(matchInputRule("```", "paragraph", "Enter", false)).toEqual({ kind: "code", lang: undefined, consume: 3 });
 });

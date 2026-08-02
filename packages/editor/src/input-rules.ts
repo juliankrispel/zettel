@@ -64,6 +64,10 @@ export const matchInputRule = (
     return { kind: "code", lang: lang === "" ? undefined : lang, consume: textBeforeCaret.length };
   }
   if (typed !== " ") return null;
+  if (textBeforeCaret.startsWith(FENCE)) {
+    const lang = textBeforeCaret.slice(FENCE.length).trim();
+    return { kind: "code", lang: lang === "" ? undefined : lang, consume: textBeforeCaret.length };
+  }
   const inline = inlineCodeRule(textBeforeCaret);
   if (inline !== null) return inline;
   // Condition 1 for the rest: the trigger text IS everything typed so far in this block.

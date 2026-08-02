@@ -498,29 +498,32 @@ header#masthead .ui-tooltip {
   content: attr(data-attribution-avatar);
   position: absolute;
   right: calc(100% + var(--zattrib-gap));
-  top: 0.22em;
+  top: 0.5lh;
+  display: inline-grid;
+  place-items: center;
   box-sizing: border-box;
-  min-width: 1.32rem;
-  height: 1.32rem;
-  padding: 0 0.28rem;
-  border: 1px solid var(--zattrib-color, rgba(141, 134, 122, 0.72));
+  min-width: 1.08rem;
+  height: 1.08rem;
+  padding: 0 0.22rem;
+  border: 1px solid rgba(141, 134, 122, 0.38);
   border-radius: 999px;
-  background: rgba(255, 253, 248, 0.88);
+  background: rgba(239, 235, 224, 0.74);
   opacity: 0;
   pointer-events: none;
   font-family: ui-sans-serif, system-ui, sans-serif;
-  font-size: 0.66rem;
+  font-size: 0.54rem;
   font-weight: 700;
-  line-height: 1.22rem;
+  line-height: 1;
   letter-spacing: 0;
   text-transform: uppercase;
   text-align: center;
-  color: var(--zattrib-color, rgba(141, 134, 122, 0.86));
-  box-shadow: 0 0.12rem 0.35rem rgba(26, 23, 18, 0.08);
-  transition: opacity 160ms ease 120ms;
+  color: rgba(74, 65, 55, 0.72);
+  box-shadow: none;
+  transform: translateY(-50%);
+  transition: opacity 140ms ease 100ms;
 }
 #editor [data-attribution-avatar].zattrib-hover::before {
-  opacity: 1;
+  opacity: 0.82;
 }
 #editor blockquote[data-attribution-avatar]::before {
   right: calc(100% + var(--zattrib-gap) + 0.65rem);
