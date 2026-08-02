@@ -33,6 +33,8 @@ test("bootstrap --repo writes the shared zettel agent instructions into AGENTS.m
   const agents = readFileSync(join(repo, "AGENTS.md"), "utf8");
   assert.match(agents, /Working With Zettel Documents/);
   assert.match(agents, /zettel read <dir> --comments/);
+  assert.match(agents, /identifies this agent\/session, not the human collaborator/);
+  assert.match(agents, /zettel --agent cc\/codex watch <dir> --butler <url>/);
   assert.match(agents, /Do not run `zettel edit`/);
 
   const again = run(["bootstrap", "--repo"], repo);
