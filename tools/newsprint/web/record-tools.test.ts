@@ -63,7 +63,9 @@ describe("record tools", () => {
 
     expect(host.querySelector(".record-presence")?.getAttribute("aria-label")).toBe("active seats: julian-krispel, advisor/claude");
     expect([...host.querySelectorAll(".record-seat-avatar")].map((el) => el.textContent)).toEqual(["J", "C"]);
-    expect(host.querySelector(".record-seat-avatar")?.getAttribute("title")).toContain("julian-krispel");
+    const firstSeat = host.querySelector<HTMLElement>(".record-seat-avatar [aria-describedby]");
+    expect(firstSeat?.getAttribute("title")).toContain("julian-krispel");
+    expect(host.querySelector(`#${firstSeat?.getAttribute("aria-describedby")}`)?.getAttribute("role")).toBe("tooltip");
     expect(host.querySelector(".record-presence-empty")).toBeNull();
   });
 });
