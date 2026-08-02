@@ -181,6 +181,31 @@ const threadTargetForHandle = (doc: Doc, handle: string): ThreadTarget | null =>
   return null;
 };
 
+const blockHandleExists = (doc: Doc, handle: string): boolean =>
+  blockSpans(doc).some((x) => serializePositionId(x.id) === unlabeledHandle(handle));
+
+const threadHandleExists = (doc: Doc, handle: string): boolean =>
+  readThreads(doc).some((t) => t.handle === unlabeledHandle(handle));
+
+const blockAsThreadError = (dir: string, handle: string): Error =>
+  new Error(
+    `no thread ${unlabeledHandle(handle)} — that names a BLOCK; ` +
+    `threads are printed by 'zettel read ${dir} --comments'`,
+  );
+
+const threadAsBlockError = (dir: string, handle: string): Error =>
+  new Error(
+    `comment: no block ${unlabeledHandle(handle)} — that names a THREAD; ` +
+    `blocks are printed by 'zettel read ${dir} --handles'`,
+  );
+
+const requireThreadHandle = (doc: Doc, dir: string, handle: string): string => {
+  const target = unlabeledHandle(handle);
+  if (threadHandleExists(doc, target)) return target;
+  if (blockHandleExists(doc, target)) throw blockAsThreadError(dir, target);
+  throw new Error(`thread handle not found: ${target}`);
+};
+
 interface WakeContext {
   readonly thread: string | null;
   readonly reply: string | null;
@@ -357,6 +382,7 @@ const summoned = (file: { json: string }): string => {
 
 const cmdComment = async (dir: string, handle: string, textArg: string, butler: string | null): Promise<void> => {
   const c = clientFor(dir, requireAgent(dir));
+  if (threadHandleExists(c.doc, handle) && !blockHandleExists(c.doc, handle)) throw threadAsBlockError(dir, handle);
   const range = blockRange(c.doc, parsePositionId(handle));
   // Same predicate `read --handles` prints `(empty)` from, so the listing and the refusal cannot
   // disagree about which blocks are commentable.
@@ -394,6 +420,7 @@ const cmdReply = async (dir: string, thread: string, textArg: string, butler: st
   const c = clientFor(dir, requireAgent(dir));
   const target = threadTargetForHandle(c.doc, thread);
   if (target === null) {
+    if (blockHandleExists(c.doc, thread)) throw blockAsThreadError(dir, thread);
     throw new Error(
       `thread handle not found: ${thread}. ` +
       `Copy a thread= handle from 'zettel read ${dir} --comments', ` +
@@ -430,21 +457,24 @@ const cmdAnswer = async (dir: string, targetArg: string, textArg: string, butler
 
 const cmdResolve = (dir: string, thread: string): void => {
   const c = clientFor(dir, requireAgent(dir));
-  writeTxn(dir, c.resolve(thread, Date.now()));
-  console.log(`resolved ${thread}${actingSuffix()}`);
+  const target = requireThreadHandle(c.doc, dir, thread);
+  writeTxn(dir, c.resolve(target, Date.now()));
+  console.log(`resolved ${target}${actingSuffix()}`);
 };
 
 const cmdReact = (dir: string, thread: string, target: string, emoji: string, off: boolean): void => {
   const c = clientFor(dir, requireAgent(dir));
-  writeTxn(dir, c.react(thread, target, emoji, !off, Date.now()));
+  const targetThread = requireThreadHandle(c.doc, dir, thread);
+  writeTxn(dir, c.react(targetThread, target, emoji, !off, Date.now()));
   console.log(`${off ? "unreacted" : "reacted"} ${emoji} on ${target}${actingSuffix()}`);
 };
 
 const cmdRetract = (dir: string, thread: string, reply?: string): void => {
   const c = clientFor(dir, requireAgent(dir));
-  const file = reply ? c.retractReply(thread, reply, Date.now()) : c.retractThread(thread, Date.now());
+  const targetThread = requireThreadHandle(c.doc, dir, thread);
+  const file = reply ? c.retractReply(targetThread, reply, Date.now()) : c.retractThread(targetThread, Date.now());
   writeTxn(dir, file);
-  console.log((reply ? `retracted reply ${reply} in ${thread}` : `retracted thread ${thread}`) + actingSuffix());
+  console.log((reply ? `retracted reply ${reply} in ${targetThread}` : `retracted thread ${targetThread}`) + actingSuffix());
 };
 
 // Growth instrumentation — stable, parseable JSON (one object per run → a longitudinal

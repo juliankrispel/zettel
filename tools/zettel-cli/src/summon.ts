@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { readThreads, seatsInDoc } from "@zettel/marginalia";
+import { serializePositionId } from "@zettel/model";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import type { Wake } from "./watch/decide.ts";
 import { cliInvocation } from "./paths.ts";
@@ -209,7 +210,17 @@ export const cmdSummon = async (
   const { baseJson, txns } = readDir(dir);
   const client = new Client("anonymous/read", baseJson, txns);
   const thread = readThreads(client.doc).find((t) => t.handle === handle);
-  if (!thread) throw new Error(`zettel summon: no thread ${handle} in ${dir}`);
+  if (!thread) {
+    const block = [...client.doc.store.runs()]
+      .some((r) => r.kind === "marker" && !r.deleted && serializePositionId(r.id) === handle);
+    if (block) {
+      throw new Error(
+        `zettel summon: no thread ${handle} — that names a BLOCK; ` +
+        `threads are printed by 'zettel read ${dir} --comments'`,
+      );
+    }
+    throw new Error(`zettel summon: no thread ${handle} in ${dir}`);
+  }
 
   const snippet = thread.anchorText.length > 80 ? `${thread.anchorText.slice(0, 77)}...` : thread.anchorText;
 

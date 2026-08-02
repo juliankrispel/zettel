@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -26,6 +26,14 @@ const run = (args: string[]): string =>
 // The agent option PRECEDES the verb. Options are legal only before a free-text verb's
 // prose now — everything after a thread/block handle is content the caller typed.
 const runAs = (args: string[], agent = "advisor/cli"): string => run(["--agent", agent, ...args]);
+
+const captureAs = (args: string[], agent = "advisor/cli"): { status: number | null; stdout: string; stderr: string } => {
+  const r = spawnSync("node", ["--import", "tsx", "src/index.ts", "--agent", agent, ...args], {
+    cwd: CLI_DIR,
+    encoding: "utf8",
+  });
+  return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+};
 
 const seed = (): string => {
   const dir = mkdtempSync(join(tmpdir(), "zettel-cli-"));
@@ -69,6 +77,39 @@ test("resolve marks the thread resolved in the reading", () => {
   const thread = runAs(["comment", dir, handle, "x"]).match(/thread (\S+)/)![1]!;
   runAs(["resolve", dir, thread]);
   assert.match(run(["read", dir, "--comments"]), /\[resolved\]/);
+});
+
+test("thread verbs diagnose a block handle as the other namespace, not as missing", () => {
+  const dir = seed();
+  const block = serializePositionId(PARA);
+  const thread = runAs(["comment", dir, block, "x"]).match(/thread (\S+)/)![1]!;
+
+  const cases: [string, string[]][] = [
+    ["reply", ["reply", dir, block, "wrong namespace"]],
+    ["resolve", ["resolve", dir, block]],
+    ["retract", ["retract", dir, block]],
+    ["react", ["react", dir, block, thread, "👍"]],
+    ["summon", ["summon", dir, block]],
+  ];
+
+  for (const [verb, args] of cases) {
+    const r = captureAs(args);
+    assert.notEqual(r.status, 0, `${verb} must refuse a block handle`);
+    assert.match(r.stderr, new RegExp(`${verb === "summon" ? "summon: " : ""}no thread ${block}.*names a BLOCK`, "s"), r.stderr);
+    assert.match(r.stderr, /threads are printed by 'zettel read .* --comments'/s, r.stderr);
+  }
+});
+
+test("comment diagnoses a thread handle as the other namespace, not as a missing block", () => {
+  const dir = seed();
+  const block = serializePositionId(PARA);
+  const thread = runAs(["comment", dir, block, "x"]).match(/thread (\S+)/)![1]!;
+
+  const r = captureAs(["comment", dir, thread, "wrong namespace"]);
+
+  assert.notEqual(r.status, 0, "comment must refuse a thread handle");
+  assert.match(r.stderr, new RegExp(`comment: no block ${thread}.*names a THREAD`, "s"), r.stderr);
+  assert.match(r.stderr, /blocks are printed by 'zettel read .* --handles'/s, r.stderr);
 });
 
 test("a write verb with no derivable identity refuses and writes nothing", () => {
