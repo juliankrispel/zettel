@@ -56,7 +56,7 @@ test("a txns summons with a butler tells a live watcher how to resume after answ
     summons: { kind: "txns", wakes: [{ file: "a.json", from: "julian" }] },
   });
   assert.match(p, /resume watching/);
-  assert.match(p, /npx zettel --agent cc\/x watch \/rec --butler http:\/\/127\.0\.0\.1:4321 --next --json/);
+  assert.match(p, /npx zettel --agent 'cc\/x' watch '\/rec' --butler 'http:\/\/127\.0\.0\.1:4321' --next --json/);
   assert.equal(p.includes("\n"), false);
 });
 

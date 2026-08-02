@@ -179,6 +179,6 @@ test("answering a wake file with --butler prints the command that resumes watch"
 
   assert.match(r.stdout, /answered/);
   assert.match(r.stdout, /resume watch:/);
-  assert.match(r.stdout, /--agent cc\/cursor watch /);
+  assert.match(r.stdout, /--agent 'cc\/cursor' watch /);
   assert.match(r.stdout, / --next --json/);
 });

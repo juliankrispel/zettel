@@ -57,7 +57,7 @@ const answerCommands = (s: Summons, dir: string, cli: string, butlerFlag: string
     : s.wakes.map((w) => `${cli} answer${butlerFlag} ${dir} ${w.file} 'your reply'`);
 
 export const resumeWatchCommand = (opts: { cli?: string; dir: string; seat: string; butler: string }): string =>
-  `${opts.cli ?? cliInvocation()} --agent ${opts.seat} watch ${opts.dir} --butler ${opts.butler} --next --json`;
+  `${opts.cli ?? cliInvocation()} --agent ${shellQuote(opts.seat)} watch ${shellQuote(opts.dir)} --butler ${shellQuote(opts.butler)} --next --json`;
 
 const describeSummons = (s: Summons, dir: string, cli: string): string =>
   s.kind === "thread"
