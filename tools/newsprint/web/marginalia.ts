@@ -114,8 +114,10 @@ export const renderMarginalia = (opts: {
   const details = cached?.groupSignature === signature ? cached.groupEl : document.createElement("details");
   if (cached?.groupSignature !== signature) {
     details.className = "rail-group";
+    details.id = "rail-resolved-group";
     const summary = document.createElement("summary");
     summary.textContent = groupLine(counts);
+    summary.setAttribute("aria-label", groupLine(counts));
     details.replaceChildren(summary);
     for (const v of group) {
       const el = indicator(v, opts.onOpen);

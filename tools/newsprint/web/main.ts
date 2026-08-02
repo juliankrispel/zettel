@@ -17,6 +17,7 @@ import { createPaneShell, type PaneShell } from "./pane-shell.ts";
 import { mentionableFrom, type MentionableSeat } from "./mention-menu.ts";
 import { renderRecordPresence, renderRecordTools, type PresenceSeat } from "./record-tools.tsx";
 import { renderFormatToolbar } from "./format-toolbar.tsx";
+import { renderCommentControls } from "./comment-controls.tsx";
 import { createReliablePoster, type ReliablePoster, type WireFile } from "../../collab-proto/web/reliable-post.ts";
 import {
   applyBlockCaptions,
@@ -115,11 +116,62 @@ let workingClaims: readonly WorkingClaim[] = [];
 // reasoning boot.ts's doc comment gives for why it doesn't own this either.
 let activeHandle: string | null = null;
 let paneShell: PaneShell | null = null;
+let commentsSidebarVisible = true;
 
 const workingSeatsFor = (thread: string | null): readonly string[] =>
   thread === null
     ? []
     : [...new Set(workingClaims.filter((c) => c.thread === thread).map((c) => c.seat))].sort();
+
+const syncMastheadHeight = (): void => {
+  const masthead = $("masthead");
+  document.documentElement.style.setProperty("--masthead-height", `${masthead.offsetHeight}px`);
+};
+
+const installMastheadMeasure = (): void => {
+  syncMastheadHeight();
+  if ("ResizeObserver" in window) {
+    new ResizeObserver(syncMastheadHeight).observe($("masthead"));
+  } else {
+    addEventListener("resize", syncMastheadHeight);
+  }
+};
+
+const syncCommentsSidebarVisibility = (): void => {
+  document.body.dataset["commentsSidebar"] = commentsSidebarVisible ? "visible" : "hidden";
+  $("rail").setAttribute("aria-hidden", commentsSidebarVisible ? "false" : "true");
+};
+
+const resolvedGroup = (): HTMLDetailsElement | null =>
+  $("rail").querySelector<HTMLDetailsElement>("details.rail-group");
+
+const paintCommentControls = (): void => {
+  if (!editor) return;
+  const { group, counts } = classify(editor.doc);
+  const details = resolvedGroup();
+  renderCommentControls($("comment-controls"), {
+    sidebarVisible: commentsSidebarVisible,
+    resolvedOpen: details?.open ?? false,
+    resolvedCount: counts.resolved,
+    orphanedCount: counts.orphaned,
+    hasResolvedGroup: group.length > 0,
+    onToggleSidebar: () => {
+      commentsSidebarVisible = !commentsSidebarVisible;
+      syncCommentsSidebarVisibility();
+      paintCommentControls();
+    },
+    onToggleResolved: () => {
+      const groupEl = resolvedGroup();
+      if (!groupEl) return;
+      groupEl.open = !groupEl.open;
+      if (groupEl.open && !commentsSidebarVisible) {
+        commentsSidebarVisible = true;
+        syncCommentsSidebarVisibility();
+      }
+      paintCommentControls();
+    },
+  });
+};
 
 // Task 7: the composer -- created EXACTLY ONCE, here, at module scope, and never again. Its own
 // doc comment (composer.ts) carries the full "why": the subtree it owns must never be rebuilt,
@@ -216,6 +268,7 @@ const paintAttribution = (): void => {
 const paintSurface = (): void => {
   paintPane();
   paintAttribution();
+  paintCommentControls();
 };
 
 // ---- transport (same butler as every agent) --------------------------------
@@ -371,6 +424,8 @@ const skips = skipCollector();
 
 const load = async (): Promise<void> => {
   renderRecordTools($("record-tools"), { docDir: DOC_DIR, butler: BUTLER });
+  installMastheadMeasure();
+  syncCommentsSidebarVisibility();
   const body = (await (await fetch(`${BUTLER}/doc`)).json()) as { base: unknown; txns: { name: string; content: unknown }[] };
   const files = asFiles(body.txns);
   client = new Client(AGENT, JSON.stringify(body.base), files, skips.sink);
@@ -433,6 +488,7 @@ const load = async (): Promise<void> => {
     onRepaint: paintSurface,
   });
   paintAttribution();
+  paintCommentControls();
 
   // Local commits -> fold into the client's own doc/wire ledger, then POST -- coalesced by
   // the commit-scheduler (M1 acceptance amendment; see commit-scheduler.ts's own doc
