@@ -81,7 +81,7 @@ const parsePrintedComments = (out: string): Map<string, PrintedThread> => {
     const lines = block.split("\n").filter((l) => l.length > 0);
     if (lines.length === 0) continue;
     const head = lines[0]!;
-    const handleMatch = /  (\d+\.[A-Za-z0-9_-]+)(?:  |$)/.exec(head);
+    const handleMatch = /\bthread=(\d+\.[A-Za-z0-9_-]+)/.exec(head);
     if (!handleMatch) continue; // not a thread head (shouldn't happen; be honest if it does)
     const authors: string[] = [];
     for (const line of lines.slice(1)) {

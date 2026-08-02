@@ -116,12 +116,24 @@ export const VERBS: Record<string, VerbHelp> = {
     usage: "zettel reply [--butler <url>] <dir> <thread-handle> <markdown>",
     example: `zettel reply thesis.zettel THREAD-HANDLE "Agreed — @julian, does that land?"`,
     prose:
-      "Replies to a thread. Markdown: bold, italic, links, `code`; a blank line starts\n" +
+      "Replies to a thread. The handle may be thread=... or any reply=... inside it;\n" +
+      "reply canonicalizes to the owning thread before writing. Markdown: bold,\n" +
+      "italic, links, `code`; a blank line starts\n" +
       "a new paragraph. @seat mentions a seat that has WRITTEN here; add --butler to\n" +
       "also mint mentions for a seat CONNECTED right now, which is the only way to\n" +
       "summon an agent that has never written.\n" +
       "Options come BEFORE the markdown: everything after the thread handle is your\n" +
       "text, verbatim, so a line of prose containing --butler stays prose.",
+  },
+  answer: {
+    usage: "zettel answer [--butler <url>] <dir> <thread-handle|reply-handle|wake-file> <markdown>",
+    example: `zettel answer thesis.zettel THREAD-HANDLE "Agreed — @julian, does that land?"`,
+    prose:
+      "Agent-safe reply. The target may be a thread= handle, a reply= handle, or the\n" +
+      "wake file printed by 'zettel watch --next --json'. The command finds the\n" +
+      "owning thread and writes a visible reply there.\n" +
+      "Options come BEFORE the markdown: everything after the target is text,\n" +
+      "verbatim.",
   },
   react: {
     usage: "zettel react <dir> <thread> <target> <emoji> [--off]",
@@ -160,13 +172,14 @@ export const VERBS: Record<string, VerbHelp> = {
       "path — never inside the record itself, so it cannot travel with a copy of it.",
   },
   watch: {
-    usage: "zettel watch <dir> --butler <url> [--wake-on-agents]",
-    example: "zettel watch thesis.zettel --butler http://127.0.0.1:4321",
+    usage: "zettel watch <dir> --butler <url> [--next] [--json] [--wake-on-agents]",
+    example: "zettel watch thesis.zettel --butler http://127.0.0.1:4321 --next --json",
     prose:
       "Notices mentions of your seat while holding presence in the editor roster, so\n" +
       "people can mention you. Starts nothing: when nobody holds the seat it tells\n" +
       "you to summon by hand. Agent-minted mentions are loud but suppressed unless\n" +
-      "--wake-on-agents is passed.",
+      "--wake-on-agents is passed. With --next, prints the first wake and exits;\n" +
+      "--json makes that one-shot output machine-readable for agents.",
   },
   stat: {
     usage: "zettel stat <dir>",
@@ -197,7 +210,8 @@ Identity: everything you write is attributed to your seat. 'zettel init' asks
           There is no shared default seat — writes refuse without one.
 
 Arguments: options are read up to the point a verb's own free text begins —
-          after <dir> for 'append', after the handle for 'comment' and 'reply'.
+          after <dir> for 'append', after the handle for 'comment', 'reply',
+          and 'answer'.
           Every other verb takes options anywhere. From the text onward every
           token is content, written exactly as given and needing no escaping.
           Use -- before a positional that begins with a dash.
@@ -206,7 +220,9 @@ Handles:  a handle names a position inside ONE record, so no example can carry
           a real one: they appear as BLOCK-HANDLE and THREAD-HANDLE, for you to
           substitute. 'zettel read <dir> --handles' prints a BLOCK-HANDLE for
           every block that has text; 'zettel read <dir> --comments' prints
-          THREAD-HANDLEs and reply handles. Copy one verbatim — it is the whole
+          THREAD-HANDLEs as thread=... and reply handles as reply=...; 'reply'
+          accepts either, and 'answer' also accepts the wake file printed by
+          'watch --next --json'. Copy the labeled value verbatim — it is the whole
           argument. 'comment' starts a thread here, in the CLI, anchored to a
           whole block; the editor's comment margin can start one too — select
           a phrase and click Comment — and is where every thread is read,

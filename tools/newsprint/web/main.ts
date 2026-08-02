@@ -75,6 +75,13 @@ let writer: Writer | null = null;
 let poster: ReliablePoster | null = null;
 let flushLocalEdits: (() => void) | null = null;
 let rosterSeats: readonly string[] = [];
+interface WorkingClaim {
+  readonly seat: string;
+  readonly thread: string;
+  readonly file: string;
+  readonly since: number;
+}
+let workingClaims: readonly WorkingClaim[] = [];
 
 // The Study pane's own state: which thread (by handle) is open, if any. Lives here (not
 // inside boot.ts's `mountConversation`, which tracks its OWN `activeHandle` for the rail's
@@ -88,6 +95,11 @@ const mentionableSeats = (): readonly string[] =>
 
 const menuSeats = (): readonly MentionableSeat[] =>
   mentionableFrom(rosterSeats, client ? seatsInDoc(client.doc) : [], AGENT);
+
+const workingSeatsFor = (thread: string | null): readonly string[] =>
+  thread === null
+    ? []
+    : [...new Set(workingClaims.filter((c) => c.thread === thread).map((c) => c.seat))].sort();
 
 // Task 7: the composer -- created EXACTLY ONCE, here, at module scope, and never again. Its own
 // doc comment (composer.ts) carries the full "why": the subtree it owns must never be rebuilt,
@@ -158,6 +170,7 @@ const paintPane = (): void => {
   renderPane({
     view,
     paneEl: $("pane"),
+    workingSeats: workingSeatsFor(view?.thread.handle ?? null),
     onResolve: (handle) => {
       try { writer?.resolve(handle); } catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
     },
@@ -278,6 +291,24 @@ const connect = (): void => {
       composer.refreshMentions();
     } catch {
       // Presence is advisory. A malformed frame should cost the menu, not the document surface.
+    }
+  });
+  es.addEventListener("working", (e) => {
+    try {
+      const claims = JSON.parse((e as MessageEvent).data) as {
+        seat?: unknown;
+        thread?: unknown;
+        file?: unknown;
+        since?: unknown;
+      }[];
+      workingClaims = claims.filter((c): c is WorkingClaim =>
+        typeof c.seat === "string" &&
+        typeof c.thread === "string" &&
+        typeof c.file === "string" &&
+        typeof c.since === "number");
+      paintPane();
+    } catch {
+      // Working status is ephemeral; malformed status must not disturb editing.
     }
   });
 };

@@ -50,6 +50,16 @@ test("the txns summons (watch's caller) still names every waking file", () => {
   assert.equal(p.includes("\n"), false);
 });
 
+test("a txns summons with a butler tells a live watcher how to resume after answering", () => {
+  const p = buildPointer({
+    dir: "/rec", seat: "cc/x", butler: "http://127.0.0.1:4321", cli: NPX,
+    summons: { kind: "txns", wakes: [{ file: "a.json", from: "julian" }] },
+  });
+  assert.match(p, /resume watching/);
+  assert.match(p, /npx zettel --agent cc\/x watch \/rec --butler http:\/\/127\.0\.0\.1:4321 --next --json/);
+  assert.equal(p.includes("\n"), false);
+});
+
 // THE quoting gate. Inspection cannot prove this; only execution can. The snippet is record
 // text, so it is the one field an adversary chooses.
 test("the emitted command round-trips through a real shell", () => {
@@ -145,11 +155,11 @@ test("the grant covers every command the pointer shows, in either invocation mod
 // The reply command used to carry `THREAD-HANDLE` — a convention borrowed from the help front page,
 // where no real handle exists. Here one does: it is known at emit time, and the very next sentence
 // prints it. Substitution is a step that can only be got wrong, and a literal paste got it wrong.
-test("the emitted reply command carries the real thread handle", () => {
+test("the emitted answer command carries the real thread handle", () => {
   const line = summonLine({ dir: "/rec", seat: "cc/x", butler: null, summons: THREAD, cli: NPX });
-  const reply = commandsIn(shellWords(line)[3]!).find((c) => c.includes(" reply "));
-  assert.ok(reply, `the pointer must show a reply command:\n${line}`);
-  assert.ok(reply!.includes("abc123.def"), `the reply command must name the thread it was summoned to:\n  ${reply}`);
+  const answer = commandsIn(shellWords(line)[3]!).find((c) => c.includes(" answer "));
+  assert.ok(answer, `the pointer must show an answer command:\n${line}`);
+  assert.ok(answer!.includes("abc123.def"), `the answer command must name the thread it was summoned to:\n  ${answer}`);
   assert.doesNotMatch(
     line, /THREAD-HANDLE/,
     `the line still asks a stranger to substitute a handle it already knows:\n${line}`,
@@ -161,17 +171,15 @@ test("the emitted reply command carries the real thread handle", () => {
 // own words as further subcommands the grant does not cover.
 test("the reply text is a single quoted argument, not a second subcommand", () => {
   const line = summonLine({ dir: "/rec", seat: "cc/x", butler: null, summons: THREAD, cli: NPX });
-  const reply = commandsIn(shellWords(line)[3]!).find((c) => c.includes(" reply "))!;
-  assert.equal(shellWords(reply).at(-1), "your reply", `the reply text must survive splitting as one word:\n  ${reply}`);
+  const answer = commandsIn(shellWords(line)[3]!).find((c) => c.includes(" answer "))!;
+  assert.equal(shellWords(answer).at(-1), "your reply", `the reply text must survive splitting as one word:\n  ${answer}`);
 });
 
-// The asymmetry is deliberate, not an oversight: watch's summons names FILES, and which thread(s)
-// they belong to is exactly what it declines to load a document to find out. The placeholder is
-// honest there and dishonest in a thread summons.
-test("the txns summons keeps the placeholder, because it genuinely does not know the thread", () => {
+test("the txns summons answers by wake file, not a guessed thread handle", () => {
   const p = buildPointer({
     dir: "/rec", seat: "cc/x", butler: null, cli: NPX,
     summons: { kind: "txns", wakes: [{ file: "a.json", from: "julian" }] },
   });
-  assert.match(p, /THREAD-HANDLE/);
+  assert.match(p, / answer \/rec a\.json 'your reply'/);
+  assert.doesNotMatch(p, /THREAD-HANDLE/);
 });

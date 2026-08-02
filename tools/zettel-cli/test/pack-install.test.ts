@@ -271,10 +271,10 @@ test("the packed tarball installs into a bare directory and works end to end", a
   const pointer = shellWords(lines[0]!)[3]!;
   const commands = [...pointer.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
   assert.ok(commands.length >= 2, `the pointer must show its commands in backticks:\n${pointer}`);
-  // Pasted VERBATIM — no substitution, because there is nothing left to substitute: the reply
+  // Pasted VERBATIM — no substitution, because there is nothing left to substitute: the answer
   // command carries the thread this summon was for. (It used to carry `THREAD-HANDLE`, and this
   // harness swapped it in, which meant the gate proved a line no stranger could paste as printed.)
-  assert.ok(commands.some((c) => c.includes(` reply `) && c.includes(thread!)), `the pointer's reply command must name thread ${thread}:\n${pointer}`);
+  assert.ok(commands.some((c) => c.includes(` answer `) && c.includes(thread!)), `the pointer's answer command must name thread ${thread}:\n${pointer}`);
   for (const cmd of commands) {
     const r = inStrangerShell(cmd);
     assert.equal(
@@ -282,7 +282,7 @@ test("the packed tarball installs into a bare directory and works end to end", a
       `a summoned agent pasting this into a plain terminal gets nothing:\n  ${cmd}\n  exit ${r.status}\n${r.stdout}${r.stderr}`,
     );
   }
-  // Exit 0 is not proof a write landed — `reply` is one of the commands, so the record must now
+  // Exit 0 is not proof a write landed — `answer` is one of the commands, so the record must now
   // hold what it was told to say.
   assert.match(run("node", [bin, "read", rec, "--comments"], tmp), /your reply/);
 });

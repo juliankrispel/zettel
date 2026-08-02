@@ -51,8 +51,13 @@ const runCli = (args: string[], cwd: string): { code: number; out: string; err: 
   return { code: r.status ?? -1, out: r.stdout ?? "", err: r.stderr ?? "" };
 };
 
-const txnCount = (rec: string): number =>
-  (readdirSync(join(rec, "txns"), { recursive: true }) as string[]).filter((f) => String(f).endsWith(".json")).length;
+const txnNames = (rec: string): string[] =>
+  (readdirSync(join(rec, "txns"), { recursive: true }) as string[])
+    .filter((f) => String(f).endsWith(".json"))
+    .map(String)
+    .sort();
+
+const txnCount = (rec: string): number => txnNames(rec).length;
 
 const seeded = (): { h: string; rec: string } => {
   const h = home();
@@ -239,6 +244,22 @@ test("options still work where options are legal", () => {
     const thread = commented.match(/thread (\S+)/)?.[1];
     assert.ok(thread, `expected a thread handle in: ${commented}`);
     assert.match(cli(["--agent", SEAT, "reply", rec, thread!, "agreed"], h), /replied to/);
+    const replyHandle = cli(["read", rec, "--comments"], h).match(/\breply=(\d+\.[A-Za-z0-9_-]+)/)?.[1];
+    assert.ok(replyHandle, "expected read --comments to print a labeled reply handle");
+    const viaReply = cli(["--agent", SEAT, "reply", rec, `reply=${replyHandle!}`, "canonicalized upward"], h);
+    assert.match(viaReply, new RegExp(`replied to ${thread}`));
+    assert.match(viaReply, new RegExp(`via reply=${replyHandle}`));
+    assert.match(cli(["read", rec, "--comments"], h), /canonicalized upward/);
+    assert.match(cli(["--agent", SEAT, "answer", rec, `thread=${thread!}`, "answer accepts labeled thread handles too"], h), /answered /);
+    assert.match(cli(["read", rec, "--comments"], h), /answer accepts labeled thread handles too/);
+    assert.match(cli(["--agent", SEAT, "answer", rec, `reply=${replyHandle!}`, "answer accepts reply handles too"], h), /answered /);
+    assert.match(cli(["read", rec, "--comments"], h), /answer accepts reply handles too/);
+    const beforeMention = new Set(txnNames(rec));
+    cli(["--agent", "cc/other-agent", "reply", rec, thread!, `@${SEAT} please answer by wake file`], h);
+    const wakeFile = txnNames(rec).find((name) => !beforeMention.has(name));
+    assert.ok(wakeFile, "expected the mention reply to write one new txn file");
+    assert.match(cli(["--agent", SEAT, "answer", rec, wakeFile!, "answer accepts wake files too"], h), /answered /);
+    assert.match(cli(["read", rec, "--comments"], h), /answer accepts wake files too/);
 
     // summon takes no free text, so --as stays an option wherever it sits.
     const summoned = cli(["--agent", SEAT, "summon", rec, thread!, "--as", "cc/named-guest"], h);

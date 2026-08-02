@@ -33,11 +33,13 @@ import { spliceAt, text, marker, tx, positionCount, addMark, removeMark, attribu
 // onInput) for the same reason: intentOf has no `doc` to read the current block
 // from. Set -> each new block is a same-type sibling (pasting two lines into a
 // list item yields two list items); unset -> plain paragraphs.
+export interface SplitSibling { readonly type: string; readonly parent?: PositionId }
+
 export type Intent =
   | { kind: "replace"; lo: number; hi: number; text: string }
-  | { kind: "paste"; lo: number; hi: number; text: string; sibling?: { type: string; parent: PositionId } }
+  | { kind: "paste"; lo: number; hi: number; text: string; sibling?: SplitSibling }
   | { kind: "delete"; lo: number; hi: number }
-  | { kind: "split"; lo: number; hi: number; sibling?: { type: string; parent: PositionId }; emptyExit?: { markerId: PositionId } }
+  | { kind: "split"; lo: number; hi: number; sibling?: SplitSibling; emptyExit?: { markerId: PositionId } }
   | { kind: "mark"; markType: "bold" | "italic" | "code" | "link"; action: "add" | "remove"; lo: number; hi: number; value?: string };
 
 // Pure intent -> transaction planner. The view is itself a CRDT agent: every

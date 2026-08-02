@@ -348,8 +348,7 @@ test("with the bundle loaded, the surface becomes editable and says it is ready"
     await expect(page.locator("#booting")).toBeAttached();
     await expect(page.locator("#booting")).toBeHidden();
     await expect(page.locator("#record-tools")).toContainText(s.rec);
-    await page.locator(".record-commands summary").click();
-    await expect(page.locator(".record-command").nth(1)).toContainText(s.rec);
+    await expect(page.locator(".record-command button")).toHaveText("Start agent");
   } finally {
     s.stop();
   }

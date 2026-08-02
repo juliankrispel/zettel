@@ -222,7 +222,7 @@ export const CLI_OPTIONS: OptionSpec = {
   value: ["agent", "butler", "port", "butler-port", "as"],
   boolean: [
     "help", "authors", "handles", "comments", "show-deleted", "markdown", "off", "no-browser",
-    "repo", "claude", "user", "check", "wake-on-agents",
+    "repo", "claude", "user", "check", "wake-on-agents", "next", "json",
   ],
 };
 
@@ -236,4 +236,5 @@ export const TEXT_AFTER: Readonly<Record<string, number>> = {
   append: 2,  // verb, dir
   comment: 3, // verb, dir, block-handle
   reply: 3,   // verb, dir, thread-handle
+  answer: 3,  // verb, dir, thread-handle/reply-handle/wake-file
 };

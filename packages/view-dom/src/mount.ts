@@ -2302,6 +2302,8 @@ export const mount = (
           intent = isBlockEmpty(bi)
             ? { ...intent, emptyExit: { markerId: bi.markerId } }
             : { ...intent, sibling: { type: "list-item", parent: bi.parent } };
+        } else if (bi && bi.type === "blockquote") {
+          intent = { ...intent, sibling: { type: "blockquote" } };
         }
       }
 
@@ -2319,6 +2321,8 @@ export const mount = (
         const bi = blockInfo(lo);
         if (bi && bi.type === "list-item" && bi.parent !== "root") {
           intent = { ...intent, sibling: { type: "list-item", parent: bi.parent } };
+        } else if (bi && bi.type === "blockquote") {
+          intent = { ...intent, sibling: { type: "blockquote" } };
         }
       }
 

@@ -24,6 +24,8 @@ export interface WatchOpts {
   readonly debounceMs?: number;
   readonly sweepMs?: number;
   readonly wakeOnAgents?: boolean;
+  /** One-shot mode for agents: called with the first wake, then the watcher stops. */
+  readonly onNext?: (wake: Wake) => void;
   readonly log?: (line: string) => void;
   /** Injected so no test ever needs a butler. */
   readonly rosterOf?: (butler: string | null) => Promise<RosterRead>;
@@ -174,6 +176,15 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
   const butler = opts?.butler ?? null;
   const rosterOf = opts?.rosterOf ?? fetchRoster;
   const wakeOnAgents = opts?.wakeOnAgents ?? false;
+  let stopped = false;
+  let presence: Watcher = { stop: () => {} };
+  let feed: Feed = { stop: () => {} };
+  const stop = (): void => {
+    if (stopped) return;
+    stopped = true;
+    feed.stop();
+    presence.stop();
+  };
 
   // Both branches now end the same way: a line, and nothing else. The verb's whole output is what
   // it noticed and who it believes should answer — the acting is a human's.
@@ -185,11 +196,16 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
   const queue = createQueue(dispatch, { debounceMs: opts?.debounceMs ?? 250 });
   let eventDispatch = Promise.resolve();
   const routeEvent = (wake: Wake): void => {
+    if (opts?.onNext !== undefined) {
+      opts.onNext(wake);
+      stop();
+      return;
+    }
     eventDispatch = eventDispatch
       .then(() => dispatch([wake]))
       .catch((err) => log(`dispatch failed for ${wake.file}: ${(err as Error).stack ?? (err as Error).message}`));
   };
-  const presence =
+  presence =
     opts?.presenceOf !== undefined
       ? opts.presenceOf(butler, self, log)
       : butler === null
@@ -198,7 +214,7 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
 
   // SEEDED from what is already on disk: the doorbell answers what arrives, never the archive.
   const seen = new Set(listTxnFiles(txnsDir));
-  const feed: Feed =
+  feed =
     butler !== null && opts?.presenceOf === undefined
       ? { stop: () => {} }
       : startFeed(
@@ -212,6 +228,11 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
             try {
               const json = readFileSync(join(txnsDir, file), "utf8");
               const wake = decideWake(file, json, self);
+              if (wake && opts?.onNext !== undefined) {
+                opts.onNext(wake);
+                stop();
+                return;
+              }
               if (wake) queue.add(wake);
             } catch (err) {
               log(`skipped ${file}: ${(err as Error).message}`);
@@ -222,9 +243,6 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
   log(`watching ${txnsDir} as ${self} (${seen.size} txns already present, none will be answered)`);
 
   return {
-    stop: () => {
-      feed.stop();
-      presence.stop();
-    },
+    stop,
   };
 };

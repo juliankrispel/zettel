@@ -96,7 +96,7 @@ test("every handle 'read --handles' prints opens a thread on the block shown bes
     // the WRONG block passes every regex and anchors the conversation to the wrong prose.
     const comments = zettel(["read", RECORD, "--comments"]);
     assert.ok(
-      comments.includes(`“${row.rest}”  ${thread}`),
+      comments.includes(`“${row.rest}”  thread=${thread}`),
       `the thread opened from ${row.handle} is not anchored to the text printed beside it (${JSON.stringify(row.rest)}):\n${comments}`,
     );
   }

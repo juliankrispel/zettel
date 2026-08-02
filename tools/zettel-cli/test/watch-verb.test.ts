@@ -149,6 +149,46 @@ test("with --butler, watch consumes mention frames and names the minting seat", 
   assert.match(line, /from julian/);
 });
 
+test("with --butler and onNext, watch reports the first mention and stops without routing", async () => {
+  const butler = "http://127.0.0.1:4321";
+  installFetch([
+    eventFrame("mention", { event: "mention", seq: 1, file: "julian.5-5.json", to: SELF, mintingSeat: "julian" }),
+  ], [{ agent: SELF, since: 1 }]);
+  const lines: string[] = [];
+  const wakes: { file: string; from: string }[] = [];
+  w = runWatch(dir, SELF, {
+    butler,
+    debounceMs: 10,
+    log: (l) => lines.push(l),
+    onNext: (wake) => wakes.push(wake),
+  });
+
+  await until(() => wakes.length === 1);
+
+  assert.deepEqual(wakes, [{ file: "julian.5-5.json", from: "julian" }]);
+  assert.equal(lines.some((l) => l.includes("awaiting")), false, "--next is the output; do not also route");
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(wakes, [{ file: "julian.5-5.json", from: "julian" }], "one-shot mode stops after the first wake");
+});
+
+test("onNext also works through the directory feed when no SSE transport is injected", async () => {
+  const wakes: { file: string; from: string }[] = [];
+  const lines: string[] = [];
+  w = runWatch(dir, SELF, {
+    rosterOf: async () => ({ reachable: true, seats: new Set<string>() }),
+    debounceMs: 10,
+    sweepMs: 20,
+    log: (l) => lines.push(l),
+    onNext: (wake) => wakes.push(wake),
+  });
+
+  write("julian.5.json", mention("julian", [SELF]));
+  await until(() => wakes.length === 1);
+
+  assert.deepEqual(wakes, [{ file: "julian.5.json", from: "julian" }]);
+  assert.equal(lines.some((l) => l.includes("no holder")), false);
+});
+
 test("with --butler, an agent-minted mention frame is loud but does not auto-wake by default", async () => {
   const butler = "http://127.0.0.1:4321";
   installFetch([

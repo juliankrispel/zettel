@@ -121,6 +121,7 @@ const handlePostTxn = async (
 };
 
 type Seat = { agent: string; since: number };
+type WorkingClaim = { seat: string; thread: string; file: string; since: number };
 
 type ButlerEvent =
   | { readonly event: "txn"; readonly seq: number; readonly file: string; readonly mintingSeat: string | null }
@@ -180,6 +181,7 @@ const handleEvents = (
   since: Map<string, number>,
   eventLog: readonly ButlerEvent[],
   broadcastPresence: (only?: ServerResponse) => void,
+  broadcastWorking: (only?: ServerResponse) => void,
 ): void => {
   res.writeHead(200, {
     "content-type": "text/event-stream",
@@ -208,6 +210,7 @@ const handleEvents = (
   // Every new connection gets a snapshot, named or not — a second tab under an agent already
   // in the roster changes nothing, so the change gate below would otherwise leave it blind.
   broadcastPresence(res);
+  broadcastWorking(res);
   if (as !== null && as !== "") broadcastPresence();
 };
 
@@ -217,9 +220,11 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
   const seats = new Map<ServerResponse, string>();
   const since = new Map<string, number>();
   const eventLog: ButlerEvent[] = [];
+  const working = new Map<string, WorkingClaim>();
   const seenEvents = new Set<string>();
   let nextEventSeq = 1;
   let lastRoster = "";
+  let lastWorking = "";
 
   const publish = (event: NewButlerEvent): void => {
     const e = { ...event, seq: nextEventSeq++ } as ButlerEvent;
@@ -287,6 +292,9 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
     return JSON.stringify(out);
   };
 
+  const workingJson = (): string =>
+    JSON.stringify([...working.values()].sort((a, b) => a.since - b.since || a.seat.localeCompare(b.seat)));
+
   // A presence seat is an unauthenticated self-claim — the butler stores whatever `?as=` says,
   // verbatim, with no proof behind it. That's fine for a private two-agent repo, but a later
   // networked rung must not inherit the assumption that a square in the roster is identity
@@ -316,6 +324,66 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
         /* socket already gone; req.on("close") will clean up the roster shortly */
       }
     }
+  };
+
+  const broadcastWorking = (only?: ServerResponse): void => {
+    const json = workingJson();
+    if (only !== undefined) {
+      try {
+        only.write(`event: working\ndata: ${json}\n\n`);
+      } catch {
+        /* socket already gone; req.on("close") will clean up shortly */
+      }
+      return;
+    }
+    if (json === lastWorking) return;
+    lastWorking = json;
+    for (const c of clients) {
+      try {
+        c.write(`event: working\ndata: ${json}\n\n`);
+      } catch {
+        /* socket already gone; req.on("close") will clean up shortly */
+      }
+    }
+  };
+
+  const readJsonBody = async (req: IncomingMessage): Promise<Record<string, unknown>> => {
+    const body = await readBody(req);
+    try {
+      const parsed = JSON.parse(body.toString("utf8")) as unknown;
+      return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+        ? parsed as Record<string, unknown>
+        : {};
+    } catch {
+      return {};
+    }
+  };
+
+  const handlePostWorking = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const body = await readJsonBody(req);
+    const seat = typeof body.seat === "string" ? body.seat : "";
+    const thread = typeof body.thread === "string" ? body.thread : "";
+    const file = typeof body.file === "string" ? body.file : "";
+    if (seat === "" || thread === "" || file === "") return sendError(res, 400, "working claim requires seat, thread, and file");
+    working.set(`${seat}\0${thread}\0${file}`, { seat, thread, file, since: Date.now() });
+    broadcastWorking();
+    sendJson(res, 200, JSON.stringify({ ok: true }));
+  };
+
+  const handleClearWorking = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const body = await readJsonBody(req);
+    const seat = typeof body.seat === "string" ? body.seat : "";
+    const thread = typeof body.thread === "string" ? body.thread : null;
+    const file = typeof body.file === "string" ? body.file : null;
+    if (seat === "") return sendError(res, 400, "working clear requires seat");
+    for (const [key, claim] of working) {
+      if (claim.seat !== seat) continue;
+      if (thread !== null && claim.thread !== thread) continue;
+      if (file !== null && claim.file !== file) continue;
+      working.delete(key);
+    }
+    broadcastWorking();
+    sendJson(res, 200, JSON.stringify({ ok: true }));
   };
 
   return createServer((req, res) => {
@@ -349,8 +417,13 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
         since,
         eventLog,
         broadcastPresence,
+        broadcastWorking,
       );
     }
+    if (req.method === "POST" && path === "/working")
+      return void handlePostWorking(req, res).catch(() => sendError(res, 500, "working claim failed"));
+    if (req.method === "POST" && path === "/working/clear")
+      return void handleClearWorking(req, res).catch(() => sendError(res, 500, "working clear failed"));
     if (req.method === "POST" && path === "/txn")
       return void handlePostTxn(req, res, txnsDir, url.searchParams.get("name"), offerTxn).catch(() => sendError(res, 500, "write failed"));
     sendError(res, 404, `no route for ${req.method} ${path}`);

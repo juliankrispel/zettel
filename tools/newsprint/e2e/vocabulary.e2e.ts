@@ -181,6 +181,26 @@ test("G-8: inside a fence the caret crosses the newline, and typing lands on the
   } finally { s.stop(); }
 });
 
+test("G-8: Enter inside a blockquote keeps the empty line and continuation inside the quote", async ({ page }) => {
+  const s = await open(page);
+  try {
+    await type(page, "> ");
+    await expect(page.locator("#editor blockquote")).toHaveCount(1);
+
+    await type(page, "quoted");
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#editor blockquote")).toHaveCount(2);
+    await expect(page.locator("#editor p")).toHaveCount(0);
+
+    await type(page, "continued");
+    const quotes = page.locator("#editor blockquote");
+    await expect(quotes).toHaveCount(2);
+    await expect(quotes.nth(0)).toHaveText("quoted");
+    await expect(quotes.nth(1)).toHaveText("continued");
+    await expect(page.locator("#editor p")).toHaveCount(0);
+  } finally { s.stop(); }
+});
+
 test("G-5: newsprint INHERITS Tab — it indents inside a list and never moves focus out", async ({ page }) => {
   // A confirmation, not a re-proof. Tab is handled inside mount()'s own onKeyDown, so
   // packages/view-dom/e2e/list.e2e.ts is the primary pin for the gesture; the only thing a
