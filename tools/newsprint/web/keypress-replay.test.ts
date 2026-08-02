@@ -25,6 +25,13 @@ import { mentionableFrom } from "./mention-menu.ts";
 
 const PROSE = "Zettel is a rich text editing framework that is different.";
 
+type ApplyOpSpy = typeof model.applyOp & {
+  readonly mock: { readonly calls: readonly unknown[] };
+  mockClear(): void;
+};
+
+const applyOpSpy = (): ApplyOpSpy => model.applyOp as ApplyOpSpy;
+
 const corpusWithManyTxns = (n: number) => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const files: { name: string; json: string }[] = [];
@@ -73,7 +80,7 @@ const mountLikeMain = (docSeed: Doc, files: readonly { name: string; json: strin
 
   const paintPane = (): void => {
     if (!ed) return;
-    const before = model.applyOp.mock?.calls.length ?? 0;
+    const before = applyOpSpy().mock.calls.length;
     composer.setThread(activeHandle);
     const { open, group } = classify(ed.doc);
     const view = activeHandle === null
@@ -82,7 +89,7 @@ const mountLikeMain = (docSeed: Doc, files: readonly { name: string; json: strin
         ?? group.find((v) => v.thread.handle === activeHandle)
         ?? null);
     renderPane({ view, paneEl, onResolve: () => {}, onReopen: () => {}, onClose: () => { activeHandle = null; paintPane(); } });
-    replayOpsDuringPaint += (model.applyOp.mock?.calls.length ?? 0) - before;
+    replayOpsDuringPaint += applyOpSpy().mock.calls.length - before;
   };
 
   ed = mountConversation({
@@ -127,7 +134,7 @@ test("the paint seam replays zero history ops when the open thread is unchanged,
   );
 
   try {
-    (model.applyOp as ReturnType<typeof vi.spyOn>).mockClear();
+    applyOpSpy().mockClear();
     resetReplayCounter();
     const replayBefore = getReplayOpsDuringPaint();
 
@@ -136,7 +143,7 @@ test("the paint seam replays zero history ops when the open thread is unchanged,
     repaint();
     expect(getReplayOpsDuringPaint() - replayBefore, "opening the pane must not replay history").toBe(0);
 
-    (model.applyOp as ReturnType<typeof vi.spyOn>).mockClear();
+    applyOpSpy().mockClear();
     resetReplayCounter();
 
     // A doc-change repaint with the SAME open thread — exactly what every body keypress

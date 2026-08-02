@@ -10,10 +10,12 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@zettel/model": "workspace:*",
-    "@zettel/view-dom": "workspace:*",
-    "@zettel/projection": "workspace:*",
     "@zettel/editor": "workspace:*",
-    "@zettel/marginalia": "workspace:*"
+    "@zettel/island-comment": "workspace:*",
+    "@zettel/marginalia": "workspace:*",
+    "@zettel/model": "workspace:*",
+    "@zettel/projection": "workspace:*",
+    "@zettel/view-dom": "workspace:*",
+    "preact": "^10.29.7"
   }
 }

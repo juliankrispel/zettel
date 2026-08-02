@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, test, vi } from "vitest";
-import { recordCommands, recordDisplayName, renderRecordPresence, renderRecordTools, shellQuote } from "./record-tools.ts";
+import { recordCommands, recordDisplayName, renderRecordPresence, renderRecordTools, shellQuote } from "./record-tools.tsx";
 
 describe("record tools", () => {
   test("shellQuote preserves spaces and single quotes", () => {
