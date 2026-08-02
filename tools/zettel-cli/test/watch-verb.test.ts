@@ -149,6 +149,41 @@ test("with --butler, watch consumes mention frames and names the minting seat", 
   assert.match(line, /from julian/);
 });
 
+test("a butler mention naming a file already on disk at start is ignored (archive replay)", async () => {
+  const lines: string[] = [];
+  write("julian.100.json", mention("julian", [SELF]));
+  installFetch([
+    eventFrame("mention", { event: "mention", seq: 1, file: "julian.100.json", to: SELF, mintingSeat: "julian" }),
+  ], [{ agent: "julian", since: 0 }]);
+  let woke = 0;
+  w = runWatch(dir, SELF, {
+    butler: "http://butler.test",
+    debounceMs: 10,
+    log: (l) => lines.push(l),
+    onNext: () => { woke += 1; },
+  });
+
+  await until(() => lines.some((l) => l.includes("stale mention replay")));
+
+  assert.equal(woke, 0);
+});
+
+test("a butler mention naming a fresh file still wakes, and a duplicate of it does not double-wake", async () => {
+  const lines: string[] = [];
+  const fresh = { event: "mention", seq: 2, file: "julian.200.json", to: SELF, mintingSeat: "julian" };
+  installFetch([
+    eventFrame("mention", fresh),
+    eventFrame("mention", { ...fresh, seq: 3 }),
+  ], [{ agent: "julian", since: 0 }]);
+  w = runWatch(dir, SELF, { butler: "http://butler.test", debounceMs: 10, log: (l) => lines.push(l) });
+
+  await until(() => lines.some((l) => l.includes("julian.200.json") && !l.includes("stale mention replay")));
+  await new Promise((r) => setTimeout(r, 50));
+
+  assert.equal(lines.filter((l) => l.includes("julian.200.json") && !l.includes("stale mention replay")).length, 1);
+  assert.equal(lines.filter((l) => l.includes("stale mention replay for julian.200.json")).length, 1);
+});
+
 test("with --butler, a stale event cursor reports the butler's refusal text", async () => {
   const real = globalThis.fetch;
   restoreFetch = () => { globalThis.fetch = real; };
@@ -170,6 +205,116 @@ test("with --butler, a stale event cursor reports the butler's refusal text", as
   const line = lines.find((l) => l.includes("older than retained event floor"))!;
   assert.match(line, /HTTP 409/);
   assert.match(line, /reconnect without since/);
+});
+
+test("a 409 events-floor rejection drops the cursor instead of looping", async () => {
+  const lines: string[] = [];
+  const eventUrls: string[] = [];
+  const real = globalThis.fetch;
+  restoreFetch = () => { globalThis.fetch = real; };
+  let call = 0;
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+    if (href.includes("/roster")) return new Response("[]", { status: 200 });
+    if (!href.includes("/events")) return new Response("not found", { status: 404 });
+    eventUrls.push(href);
+    call += 1;
+    if (call === 1) {
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(eventFrame("hello", {
+            event: "hello",
+            seq: 7,
+            epoch: "epoch-a",
+          })));
+          controller.enqueue(new TextEncoder().encode(eventFrame("txn", {
+            event: "txn",
+            seq: 7,
+            file: "julian.1.json",
+            mintingSeat: "julian",
+          })));
+          controller.close();
+        },
+      }), { status: 200 });
+    }
+    if (href.includes("since=")) {
+      return new Response(
+        JSON.stringify({ error: "events cursor 7 is older than retained event floor 90; reconnect without since to avoid a silent gap" }),
+        { status: 409, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response(new ReadableStream({ start(controller) { controller.close(); } }), { status: 200 });
+  }) as typeof fetch;
+
+  w = runWatch(dir, SELF, { butler: "http://butler.test", debounceMs: 10, log: (l) => lines.push(l) });
+  await until(() => eventUrls.length >= 3, 8000);
+  const afterFirst = eventUrls.slice(1);
+  assert.ok(afterFirst.some((u) => u.includes("since=7") && u.includes("epoch=epoch-a")), "reconnect carried the epoch cursor");
+  assert.ok(afterFirst.some((u) => !u.includes("since=") && !u.includes("epoch=")), "409 must force an epoch-less reconnect");
+});
+
+test("with --butler, hello baselines the reconnect cursor before any replay", async () => {
+  const lines: string[] = [];
+  const eventUrls: string[] = [];
+  const real = globalThis.fetch;
+  restoreFetch = () => { globalThis.fetch = real; };
+  let call = 0;
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+    if (href.includes("/roster")) return new Response("[]", { status: 200 });
+    if (!href.includes("/events")) return new Response("not found", { status: 404 });
+    eventUrls.push(href);
+    call += 1;
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(eventFrame("hello", {
+          event: "hello",
+          seq: call === 1 ? 42 : 43,
+          epoch: "epoch-a",
+        })));
+        controller.close();
+      },
+    }), { status: 200 });
+  }) as typeof fetch;
+
+  w = runWatch(dir, SELF, { butler: "http://butler.test", debounceMs: 10, log: (l) => lines.push(l) });
+  await until(() => eventUrls.length >= 2, 8000);
+
+  assert.equal(eventUrls[0], `http://butler.test/events?as=${encodeURIComponent(SELF)}`);
+  assert.ok(eventUrls[1]!.includes("since=42"), "first hello defines the reconnect cursor");
+  assert.ok(eventUrls[1]!.includes("epoch=epoch-a"), "cursor is scoped to the hello epoch");
+  assert.equal(lines.some((l) => l.includes("events unavailable")), false);
+});
+
+test("with --butler, a changed hello epoch rebases the cursor to that process head", async () => {
+  const eventUrls: string[] = [];
+  const real = globalThis.fetch;
+  restoreFetch = () => { globalThis.fetch = real; };
+  let call = 0;
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+    if (href.includes("/roster")) return new Response("[]", { status: 200 });
+    if (!href.includes("/events")) return new Response("not found", { status: 404 });
+    eventUrls.push(href);
+    call += 1;
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(eventFrame("hello", {
+          event: "hello",
+          seq: call < 3 ? 10 : 99,
+          epoch: call < 3 ? "epoch-a" : "epoch-b",
+        })));
+        controller.close();
+      },
+    }), { status: 200 });
+  }) as typeof fetch;
+
+  w = runWatch(dir, SELF, { butler: "http://butler.test", debounceMs: 10, log: () => {} });
+  await until(() => eventUrls.length >= 4, 8000);
+
+  assert.ok(eventUrls[1]!.includes("since=10") && eventUrls[1]!.includes("epoch=epoch-a"));
+  assert.ok(eventUrls[2]!.includes("since=10") && eventUrls[2]!.includes("epoch=epoch-a"));
+  assert.ok(eventUrls[3]!.includes("since=99") && eventUrls[3]!.includes("epoch=epoch-b"));
 });
 
 test("with --butler and onNext, watch reports the first mention and stops without routing", async () => {

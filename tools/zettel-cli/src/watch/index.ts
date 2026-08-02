@@ -44,6 +44,12 @@ interface ButlerTxnEvent {
   readonly mintingSeat: string | null;
 }
 
+interface ButlerHelloEvent {
+  readonly event: "hello";
+  readonly seq: number;
+  readonly epoch: string;
+}
+
 interface ButlerMentionEvent {
   readonly event: "mention";
   readonly seq: number;
@@ -52,14 +58,18 @@ interface ButlerMentionEvent {
   readonly mintingSeat: string | null;
 }
 
-type ButlerEvent = ButlerTxnEvent | ButlerMentionEvent;
+type ButlerEvent = ButlerHelloEvent | ButlerTxnEvent | ButlerMentionEvent;
 
 const eventPayload = (event: string, data: string): ButlerEvent | null => {
-  if (event !== "txn" && event !== "mention") return null;
+  if (event !== "hello" && event !== "txn" && event !== "mention") return null;
   try {
     const payload = JSON.parse(data) as Partial<ButlerEvent>;
     if (payload.event !== event) return null;
     if (typeof payload.seq !== "number" || !Number.isInteger(payload.seq)) return null;
+    if (event === "hello") {
+      if (typeof (payload as Partial<ButlerHelloEvent>).epoch !== "string") return null;
+      return payload as ButlerHelloEvent;
+    }
     if (typeof payload.file !== "string") return null;
     if (payload.mintingSeat !== null && typeof payload.mintingSeat !== "string") return null;
     if (event === "mention") {
@@ -83,14 +93,16 @@ const parseFrame = (frame: string): ButlerEvent | null => {
   return event && data ? eventPayload(event, data) : null;
 };
 
-const responseError = async (res: Response): Promise<Error> => {
+const responseError = async (res: Response): Promise<Error & { status?: number }> => {
+  let err: Error & { status?: number };
   try {
     const body = await res.json() as { error?: unknown };
-    if (typeof body.error === "string") return new Error(`HTTP ${res.status}: ${body.error}`);
+    err = typeof body.error === "string" ? new Error(`HTTP ${res.status}: ${body.error}`) : new Error(`HTTP ${res.status}`);
   } catch {
-    /* fall through to the status-only error */
+    err = new Error(`HTTP ${res.status}`);
   }
-  return new Error(`HTTP ${res.status}`);
+  err.status = res.status;
+  return err;
 };
 
 const connectPresence = (butler: string | null, self: string, log: (line: string) => void): Watcher => {
@@ -118,18 +130,21 @@ const connectButlerEvents = (
   butler: string,
   self: string,
   wakeOnAgents: boolean,
+  seen: Set<string>,
   onMention: (wake: Wake) => void,
   log: (line: string) => void,
 ): Watcher => {
   const ac = new AbortController();
   let cursor = 0;
-  let first = true;
+  let epoch: string | null = null;
 
   void (async () => {
     while (!ac.signal.aborted) {
       const params = new URLSearchParams({ as: self });
-      if (!first) params.set("since", String(cursor));
-      first = false;
+      if (epoch !== null) {
+        params.set("since", String(cursor));
+        params.set("epoch", epoch);
+      }
       try {
         const res = await fetch(`${butler.replace(/\/$/, "")}/events?${params}`, { signal: ac.signal });
         if (!res.ok) throw await responseError(res);
@@ -146,6 +161,13 @@ const connectButlerEvents = (
           for (const frame of parsed.frames) {
             const event = parseFrame(frame);
             if (event === null) continue;
+            if (event.event === "hello") {
+              if (event.epoch !== epoch) {
+                epoch = event.epoch;
+                cursor = event.seq;
+              }
+              continue;
+            }
             cursor = Math.max(cursor, event.seq);
             if (event.event !== "mention" || event.to !== self) continue;
             if (!wakeOnAgents && isAgentSeat(event.mintingSeat)) {
@@ -155,11 +177,25 @@ const connectButlerEvents = (
               );
               continue;
             }
+            // The doorbell answers what arrives, never the archive. This is the
+            // same seeded set the fs fallback owns; replayed butler frames must
+            // not wake twice, whether they are startup archive or reconnect gap-fill.
+            if (seen.has(event.file)) {
+              log(`stale mention replay for ${event.file} - already on disk at start; ignoring`);
+              continue;
+            }
+            seen.add(event.file);
             onMention({ file: event.file, from: event.mintingSeat ?? "unknown" });
           }
         }
       } catch (err) {
-        if (!ac.signal.aborted) log(`events unavailable at ${butler}: ${(err as Error).message}`);
+        if (!ac.signal.aborted) {
+          log(`events unavailable at ${butler}: ${(err as Error).message}`);
+          if ((err as { status?: number }).status === 409) {
+            cursor = 0;
+            epoch = null;
+          }
+        }
       }
       if (!ac.signal.aborted) await new Promise((r) => setTimeout(r, 1000));
     }
@@ -205,6 +241,8 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
   };
 
   const queue = createQueue(dispatch, { debounceMs: opts?.debounceMs ?? 250 });
+  // SEEDED from what is already on disk: the doorbell answers what arrives, never the archive.
+  const seen = new Set(listTxnFiles(txnsDir));
   let eventDispatch = Promise.resolve();
   const routeEvent = (wake: Wake): void => {
     if (opts?.onNext !== undefined) {
@@ -221,10 +259,8 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
       ? opts.presenceOf(butler, self, log)
       : butler === null
         ? connectPresence(butler, self, log)
-        : connectButlerEvents(butler, self, wakeOnAgents, routeEvent, log);
+        : connectButlerEvents(butler, self, wakeOnAgents, seen, routeEvent, log);
 
-  // SEEDED from what is already on disk: the doorbell answers what arrives, never the archive.
-  const seen = new Set(listTxnFiles(txnsDir));
   feed =
     butler !== null && opts?.presenceOf === undefined
       ? { stop: () => {} }

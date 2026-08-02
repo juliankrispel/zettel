@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
+import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, watch, type FSWatcher } from "node:fs";
 import { join, dirname, resolve, sep } from "node:path";
 import { mentionedSeats } from "../../../packages/marginalia/src/mentions.ts";
@@ -123,7 +124,7 @@ const handlePostTxn = async (
 type Seat = { agent: string; since: number };
 type WorkingClaim = { seat: string; thread: string; file: string; since: number };
 
-type ButlerEvent =
+type ButlerReplayEvent =
   | { readonly event: "txn"; readonly seq: number; readonly file: string; readonly mintingSeat: string | null }
   | {
       readonly event: "mention";
@@ -141,10 +142,12 @@ type ButlerEvent =
         readonly stopCondition: string;
       };
     };
-type MentionPointer = Extract<ButlerEvent, { event: "mention" }>["pointer"];
+type ButlerHelloEvent = { readonly event: "hello"; readonly seq: number; readonly epoch: string };
+type ButlerEvent = ButlerHelloEvent | ButlerReplayEvent;
+type MentionPointer = Extract<ButlerReplayEvent, { event: "mention" }>["pointer"];
 type NewButlerEvent =
-  | Omit<Extract<ButlerEvent, { event: "txn" }>, "seq">
-  | Omit<Extract<ButlerEvent, { event: "mention" }>, "seq">;
+  | Omit<Extract<ButlerReplayEvent, { event: "txn" }>, "seq">
+  | Omit<Extract<ButlerReplayEvent, { event: "mention" }>, "seq">;
 
 interface ButlerOptions {
   readonly eventSweepMs?: number;
@@ -184,10 +187,12 @@ const handleEvents = (
   res: ServerResponse,
   as: string | null,
   sinceSeq: number | null,
+  epoch: string,
+  headSeq: number,
   clients: Set<ServerResponse>,
   seats: Map<ServerResponse, string>,
   since: Map<string, number>,
-  eventLog: readonly ButlerEvent[],
+  eventLog: readonly ButlerReplayEvent[],
   broadcastPresence: (only?: ServerResponse) => void,
   broadcastWorking: (only?: ServerResponse) => void,
 ): void => {
@@ -197,6 +202,7 @@ const handleEvents = (
     connection: "keep-alive",
     ...CORS,
   });
+  res.write(eventFrame({ event: "hello", seq: headSeq, epoch }));
   res.write(": connected\n\n"); // a comment frame flushes headers immediately
   clients.add(res);
   if (as !== null && as !== "") {
@@ -227,17 +233,18 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
   const clients = new Set<ServerResponse>();
   const seats = new Map<ServerResponse, string>();
   const since = new Map<string, number>();
-  const eventLog: ButlerEvent[] = [];
+  const eventLog: ButlerReplayEvent[] = [];
   const eventRetentionLimit = eventRetentionLimitOf(opts);
   const working = new Map<string, WorkingClaim>();
   const seenEvents = new Set<string>();
+  const epoch = randomUUID();
   let nextEventSeq = 1;
   let retainedEventFloor = 0;
   let lastRoster = "";
   let lastWorking = "";
 
   const publish = (event: NewButlerEvent): void => {
-    const e = { ...event, seq: nextEventSeq++ } as ButlerEvent;
+    const e = { ...event, seq: nextEventSeq++ } as ButlerReplayEvent;
     eventLog.push(e);
     while (eventLog.length > eventRetentionLimit) eventLog.shift();
     retainedEventFloor = eventLog.length === 0 ? nextEventSeq - 1 : eventLog[0]!.seq - 1;
@@ -416,9 +423,11 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
     }
     if (req.method === "GET" && path === "/events") {
       const rawSince = url.searchParams.get("since");
+      const clientEpoch = url.searchParams.get("epoch");
       const parsedSince = rawSince === null ? null : Number(rawSince);
-      const sinceSeq =
+      const requestedSince =
         parsedSince !== null && Number.isInteger(parsedSince) && parsedSince >= 0 ? parsedSince : null;
+      const sinceSeq = clientEpoch !== null && clientEpoch !== epoch ? null : requestedSince;
       if (sinceSeq !== null && sinceSeq < retainedEventFloor) {
         return sendJson(
           res,
@@ -437,6 +446,8 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
         res,
         url.searchParams.get("as"),
         sinceSeq,
+        epoch,
+        nextEventSeq - 1,
         clients,
         seats,
         since,
