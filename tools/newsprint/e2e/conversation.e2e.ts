@@ -312,9 +312,9 @@ test("G7: a mouse selection commented from the browser reads back, verbatim, fro
     await page.mouse.move(endX, endY, { steps: 8 });
     await page.mouse.up();
 
-    const affordance = page.locator(".selection-comment-affordance");
-    await expect(affordance).toBeVisible({ timeout: 5_000 });
-    await affordance.click();
+    const commentButton = page.getByRole("button", { name: "Comment on selection" });
+    await expect(commentButton).toBeVisible({ timeout: 5_000 });
+    await commentButton.click();
 
     await expect(page.locator("#pane")).toBeVisible();
     await expect.poll(
@@ -426,11 +426,11 @@ test("carried (Task 5 review): a late anchor on a tall record is reached by page
 
 // ---- CARRIED GATE (Task 9's review): a genuine-but-zero rect ------------------------------
 //
-// `selection-comment.ts`'s guard checks whether `getBoundingClientRect` EXISTS, not whether it
-// returned a USABLE rect -- if a real, non-collapsed selection's Range ever measured (0,0,0,0) in
-// Blink, the "Comment" button would render at the viewport's literal top-left corner instead of
-// near the selection. Three real-Chromium attempts to produce that case (each measured, not
-// assumed):
+// The floating toolbar's guard checks whether `getBoundingClientRect` returns a usable rect,
+// not merely whether the method exists. If a real, non-collapsed selection's Range ever
+// measured (0,0,0,0) in Blink, the "Comment" button would render at the viewport's literal
+// top-left corner instead of near the selection. Three real-Chromium attempts to produce that
+// case (each measured, not assumed):
 //
 //   1. A trailing space at a `white-space: pre-wrap` soft-wrap boundary (the mechanism this
 //      surface's own CSS doc comment names for the CARET case) -- real rect, ~4.6px wide, never
@@ -536,9 +536,9 @@ test("carried: the whole scene end to end -- select, comment, reply, resolve, th
     await page.mouse.move(endX, endY, { steps: 8 });
     await page.mouse.up();
 
-    const affordance = page.locator(".selection-comment-affordance");
-    await expect(affordance).toBeVisible({ timeout: 5_000 });
-    await affordance.click();
+    const commentButton = page.getByRole("button", { name: "Comment on selection" });
+    await expect(commentButton).toBeVisible({ timeout: 5_000 });
+    await commentButton.click();
 
     // Comment opened the pane on the new thread -- REPLY through the real composer.
     await expect(page.locator("#pane")).toBeVisible();

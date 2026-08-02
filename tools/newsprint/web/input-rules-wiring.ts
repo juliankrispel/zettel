@@ -3,8 +3,8 @@
 // decides what a trigger means, `inputRuleOps` says it in ops — so this file is only the
 // seam: read the caret, ask, and either commit or get out of the way.
 //
-// Kept out of main.ts (already 455 lines) as a sibling, the same way composer.ts,
-// writes.ts and selection-comment.ts are, and exported as a plain handler so a test can
+// Kept out of main.ts as a sibling, the same way composer.ts, writes.ts, and
+// floating-toolbar.tsx are, and exported as a plain handler so a test can
 // call it without booting the butler.
 //
 // TAB IS NOT HANDLED HERE. Indent/outdent live inside mount()'s own onKeyDown

@@ -12,11 +12,10 @@ import { classify, type ThreadView } from "./threads.ts";
 import { renderPane } from "./pane.ts";
 import { createComposer } from "./composer.ts";
 import { createWriter, MintRefusedError, type Writer } from "./writes.ts";
-import { attachSelectionAffordance } from "./selection-comment.ts";
 import { createPaneShell, type PaneShell } from "./pane-shell.ts";
 import { mentionableFrom, type MentionableSeat } from "./mention-menu.ts";
 import { renderRecordPresence, renderRecordTools, type PresenceSeat } from "./record-tools.tsx";
-import { renderFormatToolbar } from "./format-toolbar.tsx";
+import { attachFloatingToolbar } from "./floating-toolbar.tsx";
 import { createReliablePoster, type ReliablePoster, type WireFile } from "../../collab-proto/web/reliable-post.ts";
 import {
   applyBlockCaptions,
@@ -458,18 +457,12 @@ const load = async (): Promise<void> => {
   // pins. `client`/`editor` are captured non-null here for the same reason `scheduler` above is.
   writer = createWriter({ client: client!, editor, scheduler, post, mentionableSeats });
 
-  // Task 9: writer.comment's first caller. One mouseup listener on the SAME element passed to
-  // `mountConversation` as its `editorHost` -- select a phrase, a "Comment" button appears
-  // (selection-comment.ts's own decision, proved against a stub there), and clicking it anchors
-  // a NEW thread to exactly that selection through the one write door Task 8 built. Opens the
-  // Study pane on the freshly minted thread the same way a rail click does (`activeHandle` +
-  // `paintPane()`), so the reader lands somewhere to type the first reply instead of a write
-  // that leaves no visible trace of itself. `editor`/`writer` are read live (not closed over
-  // from before `load()` ran) for the same reason every other callback here does -- both are
-  // still `null` for the brief window before `load()` finishes, and a selection made in that
-  // window has nothing to write through yet.
-  attachSelectionAffordance({
+  // Selection tools: one floating toolbar outside the editor's owned DOM. Formatting actions
+  // call the editor API directly; comments still enter through Task 8's one write door and open
+  // the Study pane on the newly minted thread.
+  attachFloatingToolbar({
     host: $("editor"),
+    editor: () => editor,
     getSelection: () => editor?.selectionOffsets() ?? null,
     onComment: (from, to) => {
       try {
@@ -510,8 +503,6 @@ const load = async (): Promise<void> => {
   // deliver a keystroke into the gap. "Editable" and "wired to the record" are therefore one
   // event-loop turn, not two, which is the property that makes the attribute an honest promise.
   $("booting").hidden = true;
-  $("format-toolbar").hidden = false;
-  renderFormatToolbar($("format-toolbar"), { editor: () => editor ?? undefined });
 
   // Heading keybindings (Task 20's matchHeadingBinding): Cmd/Ctrl+Alt+0/1/2, and the
   // M2.5 vocabulary gestures: "- "/"* "/"+ ", "1. ", "> ", a ``` fence on Enter, and

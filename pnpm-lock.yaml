@@ -280,6 +280,9 @@ importers:
       '@zettel/view-dom':
         specifier: workspace:*
         version: link:../../packages/view-dom
+      lucide-preact:
+        specifier: ^1.28.0
+        version: 1.28.0(preact@10.29.7)
       preact:
         specifier: ^10.29.7
         version: 10.29.7
@@ -1191,6 +1194,11 @@ packages:
 
   lru-cache@10.4.3:
     resolution: {integrity: sha512-JNAzZcXrCt42VGLuYz0zfAzDfAvJWW6AfYlDBQyDV5DClI2m5sAmK+OIO7s59XfsRsWHp02jAJrRadPRGTt6SQ==}
+
+  lucide-preact@1.28.0:
+    resolution: {integrity: sha512-PVJGF+wapRdnMXpb7mce6Dz45maUK1driq9NyeH50eaR2dGhMkkFiDcEVgXnH8mJDjh4WU7mQD3/OHFD2I9N0A==}
+    peerDependencies:
+      preact: ^10.27.2
 
   magic-string@0.30.21:
     resolution: {integrity: sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ==}
@@ -2142,6 +2150,10 @@ snapshots:
       lightningcss-win32-x64-msvc: 1.32.0
 
   lru-cache@10.4.3: {}
+
+  lucide-preact@1.28.0(preact@10.29.7):
+    dependencies:
+      preact: 10.29.7
 
   magic-string@0.30.21:
     dependencies:
