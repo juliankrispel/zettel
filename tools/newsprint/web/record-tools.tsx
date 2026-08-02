@@ -2,6 +2,7 @@
 import { agentColor } from "@zettel/marginalia";
 import { render } from "preact";
 import { initialOf } from "./mention-menu.ts";
+import { Button, Tooltip } from "./ui.tsx";
 
 export interface RecordCommand {
   readonly label: string;
@@ -105,10 +106,15 @@ const PresenceContents = ({ seats, now }: PresenceProps) => (
           <span
             key={seat.agent}
             className="record-seat-avatar"
-            title={`${seat.agent} · ${formatPresenceSince(seat.since, now)}`}
             style={{ borderColor: color, color }}
           >
-            {initialOf(seat.agent)}
+            <Tooltip label={`${seat.agent} · ${formatPresenceSince(seat.since, now)}`}>
+              {(tooltipProps) => (
+                <span {...tooltipProps}>
+                  {initialOf(seat.agent)}
+                </span>
+              )}
+            </Tooltip>
           </span>
         );
       })
@@ -141,10 +147,9 @@ const RecordTools = ({ opts, win }: RecordToolsProps) => (
     <div className="record-commands">
       {recordCommands(opts).map((item) => (
         <div className="record-command" key={item.label}>
-          <button
-            type="button"
-            aria-label={item.tooltip}
-            title={`${item.tooltip}\n\n${item.command}`}
+          <Button
+            aria-label={item.label}
+            tooltip={`${item.tooltip}\n\n${item.command}`}
             onClick={(event) => {
               const status = (event.currentTarget as HTMLElement)
                 .closest(".record-toolbar")
@@ -156,7 +161,7 @@ const RecordTools = ({ opts, win }: RecordToolsProps) => (
             }}
           >
             {item.label}
-          </button>
+          </Button>
         </div>
       ))}
       <span className="record-copy-status" role="status" />

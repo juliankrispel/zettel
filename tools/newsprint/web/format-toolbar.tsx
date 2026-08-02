@@ -1,6 +1,7 @@
 /** @jsxImportSource preact */
 import { type Editor } from "@zettel/editor";
 import { render } from "preact";
+import { Button } from "./ui.tsx";
 
 export interface FormatToolbarOptions {
   readonly editor: () => Editor | undefined;
@@ -23,12 +24,11 @@ export const formatActions = (): readonly FormatAction[] => [
 const FormatToolbar = ({ opts }: { readonly opts: FormatToolbarOptions }) => (
   <div className="format-toolbar" role="toolbar" aria-label="Block formatting">
     {formatActions().map((action) => (
-      <button
-        type="button"
+      <Button
         key={action.label}
         className="format-toolbar-btn"
-        title={action.title}
         aria-label={action.title}
+        tooltip={action.title}
         onMouseDown={(event) => {
           // Keep the caret in the editor; a button click would otherwise blur it first.
           event.preventDefault();
@@ -37,7 +37,7 @@ const FormatToolbar = ({ opts }: { readonly opts: FormatToolbarOptions }) => (
         }}
       >
         {action.label}
-      </button>
+      </Button>
     ))}
   </div>
 );

@@ -38,6 +38,9 @@ const click = (label: string): void => {
 test("format toolbar renders one button per action", () => {
   mount();
   expect(host.querySelectorAll(".format-toolbar-btn").length).toBe(5);
+  const first = host.querySelector<HTMLElement>(".format-toolbar-btn")!;
+  expect(first.getAttribute("aria-describedby")).toMatch(/^newsprint-tooltip-/);
+  expect(host.querySelector(`#${first.getAttribute("aria-describedby")}`)?.getAttribute("role")).toBe("tooltip");
 });
 
 test("H1 turns the paragraph into an h1", () => {
