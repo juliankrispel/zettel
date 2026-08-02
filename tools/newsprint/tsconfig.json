@@ -8,9 +8,11 @@
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "allowImportingTsExtensions": true,
+    "jsx": "react-jsx",
+    "jsxImportSource": "preact",
     "verbatimModuleSyntax": true,
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["web/**/*.ts"]
+  "include": ["web/**/*.ts", "web/**/*.tsx"]
 }

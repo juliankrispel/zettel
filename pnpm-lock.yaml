@@ -201,6 +201,27 @@ importers:
         specifier: workspace:*
         version: link:../test-islands
 
+  tools/newsprint:
+    dependencies:
+      '@zettel/editor':
+        specifier: workspace:*
+        version: link:../../packages/editor
+      '@zettel/marginalia':
+        specifier: workspace:*
+        version: link:../../packages/marginalia
+      '@zettel/model':
+        specifier: workspace:*
+        version: link:../../packages/model
+      '@zettel/projection':
+        specifier: workspace:*
+        version: link:../../packages/projection
+      '@zettel/view-dom':
+        specifier: workspace:*
+        version: link:../../packages/view-dom
+      preact:
+        specifier: ^10.29.7
+        version: 10.29.7
+
 packages:
 
   '@asamuzakjp/css-color@3.2.0':
@@ -1145,6 +1166,14 @@ packages:
     resolution: {integrity: sha512-Mz8SaolMd8nB+G13WkORcxQKHZ/NE4xXevtkJHVuG+guo9/wYKlIMTKAqGdEmYOXR2ijPjTYNHssizdaVSUNdQ==}
     engines: {node: ^10 || ^12 || >=14}
 
+  preact@10.29.7:
+    resolution: {integrity: sha512-DCHYrK/B10yUD3ZjLfhZ3WIE/9Vf9VFUODcRE2dRomTYDpJk6z6L9wecSfhfE6M9ZTHUdyQkoC46arIDhEV84Q==}
+    peerDependencies:
+      preact-render-to-string: '>=5'
+    peerDependenciesMeta:
+      preact-render-to-string:
+        optional: true
+
   punycode@2.3.1:
     resolution: {integrity: sha512-vYt7UD1U9Wg6138shLtLOvdAu+8DsC/ilFtEVHcH+wydcSpNE20AfSOduf6MkRFahL5FY7X1oU7nKVZFtfq8Fg==}
     engines: {node: '>=6'}
@@ -2074,6 +2103,8 @@ snapshots:
       nanoid: 3.3.16
       picocolors: 1.1.1
       source-map-js: 1.2.1
+
+  preact@10.29.7: {}
 
   punycode@2.3.1: {}
 

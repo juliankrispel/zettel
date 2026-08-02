@@ -1,4 +1,6 @@
+/** @jsxImportSource preact */
 import { agentColor } from "@zettel/marginalia";
+import { render } from "preact";
 import { initialOf } from "./mention-menu.ts";
 
 export interface RecordCommand {
@@ -78,78 +80,91 @@ const formatPresenceSince = (since: number, now = Date.now()): string => {
   return `active ${Math.floor(delta / hour)}h ago`;
 };
 
+interface PresenceProps {
+  readonly seats: readonly PresenceSeat[];
+  readonly now?: number;
+}
+
+const presenceLabel = (seats: readonly PresenceSeat[]): string =>
+  seats.length === 0 ? "active seats: none" : `active seats: ${seats.map((s) => s.agent).join(", ")}`;
+
+const PresenceContents = ({ seats, now }: PresenceProps) => (
+  <>
+    {seats.length === 0 ? (
+      <span className="record-presence-empty">no active seats</span>
+    ) : (
+      seats.map((seat) => {
+        const color = agentColor(seat.agent);
+        return (
+          <span
+            key={seat.agent}
+            className="record-seat-avatar"
+            title={`${seat.agent} · ${formatPresenceSince(seat.since, now)}`}
+            style={{ borderColor: color, color }}
+          >
+            {initialOf(seat.agent)}
+          </span>
+        );
+      })
+    )}
+  </>
+);
+
+const RecordPresence = ({ seats, now }: PresenceProps) => (
+  <div className="record-presence" aria-label={presenceLabel(seats)}>
+    <PresenceContents seats={seats} now={now} />
+  </div>
+);
+
+interface RecordToolsProps {
+  readonly opts: RecordToolsOptions;
+  readonly win: Window;
+}
+
+const RecordTools = ({ opts, win }: RecordToolsProps) => (
+  <div className="record-toolbar">
+    <div className="record-summary">
+      <code
+        className="record-path"
+        title={opts.docDir ?? `Loaded from ${opts.butler}; reopen with zettel edit to copy path-specific commands.`}
+      >
+        {opts.docDir ?? "record path unavailable"}
+      </code>
+    </div>
+    <RecordPresence seats={[]} />
+    <div className="record-commands">
+      {recordCommands(opts).map((item) => (
+        <div className="record-command" key={item.label}>
+          <button
+            type="button"
+            aria-label={item.tooltip}
+            title={`${item.tooltip}\n\n${item.command}`}
+            onClick={(event) => {
+              const status = (event.currentTarget as HTMLElement)
+                .closest(".record-toolbar")
+                ?.querySelector<HTMLElement>(".record-copy-status");
+              void copyText(item.copyText, win).then(
+                () => { if (status) status.textContent = `copied ${item.label.toLowerCase()}`; },
+                () => { if (status) status.textContent = "clipboard unavailable"; },
+              );
+            }}
+          >
+            {item.label}
+          </button>
+        </div>
+      ))}
+      <span className="record-copy-status" role="status" />
+    </div>
+  </div>
+);
+
 export const renderRecordPresence = (host: HTMLElement, seats: readonly PresenceSeat[], now?: number): void => {
   const presence = host.querySelector<HTMLElement>(".record-presence");
   if (!presence) return;
-  presence.textContent = "";
-  presence.setAttribute("aria-label", seats.length === 0 ? "active seats: none" : `active seats: ${seats.map((s) => s.agent).join(", ")}`);
-
-  if (seats.length === 0) {
-    const empty = host.ownerDocument.createElement("span");
-    empty.className = "record-presence-empty";
-    empty.textContent = "no active seats";
-    presence.append(empty);
-    return;
-  }
-
-  for (const seat of seats) {
-    const avatar = host.ownerDocument.createElement("span");
-    avatar.className = "record-seat-avatar";
-    avatar.textContent = initialOf(seat.agent);
-    avatar.title = `${seat.agent} · ${formatPresenceSince(seat.since, now)}`;
-    avatar.style.borderColor = agentColor(seat.agent);
-    avatar.style.color = agentColor(seat.agent);
-    presence.append(avatar);
-  }
+  presence.setAttribute("aria-label", presenceLabel(seats));
+  render(<PresenceContents seats={seats} now={now} />, presence);
 };
 
 export const renderRecordTools = (host: HTMLElement, opts: RecordToolsOptions): void => {
-  host.textContent = "";
-
-  const toolbar = host.ownerDocument.createElement("div");
-  toolbar.className = "record-toolbar";
-
-  const summary = host.ownerDocument.createElement("div");
-  summary.className = "record-summary";
-
-  const path = host.ownerDocument.createElement("code");
-  path.className = "record-path";
-  path.textContent = opts.docDir ?? "record path unavailable";
-  path.title = opts.docDir ?? `Loaded from ${opts.butler}; reopen with zettel edit to copy path-specific commands.`;
-
-  summary.append(path);
-
-  const presence = host.ownerDocument.createElement("div");
-  presence.className = "record-presence";
-  presence.setAttribute("aria-label", "active seats: none");
-
-  const actions = host.ownerDocument.createElement("div");
-  actions.className = "record-commands";
-  const status = host.ownerDocument.createElement("span");
-  status.className = "record-copy-status";
-  status.setAttribute("role", "status");
-
-  for (const item of recordCommands(opts)) {
-    const row = host.ownerDocument.createElement("div");
-    row.className = "record-command";
-
-    const button = host.ownerDocument.createElement("button");
-    button.type = "button";
-    button.textContent = item.label;
-    button.setAttribute("aria-label", item.tooltip);
-    button.addEventListener("click", () => {
-      void copyText(item.copyText, host.ownerDocument.defaultView ?? window).then(
-        () => { status.textContent = `copied ${item.label.toLowerCase()}`; },
-        () => { status.textContent = "clipboard unavailable"; },
-      );
-    });
-    button.title = `${item.tooltip}\n\n${item.command}`;
-
-    row.append(button);
-    actions.append(row);
-  }
-
-  actions.append(status);
-  toolbar.append(summary, presence, actions);
-  host.append(toolbar);
+  render(<RecordTools opts={opts} win={host.ownerDocument.defaultView ?? window} />, host);
 };

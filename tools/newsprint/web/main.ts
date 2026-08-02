@@ -15,7 +15,7 @@ import { createWriter, MintRefusedError, type Writer } from "./writes.ts";
 import { attachSelectionAffordance } from "./selection-comment.ts";
 import { createPaneShell, type PaneShell } from "./pane-shell.ts";
 import { mentionableFrom, type MentionableSeat } from "./mention-menu.ts";
-import { renderRecordPresence, renderRecordTools, type PresenceSeat } from "./record-tools.ts";
+import { renderRecordPresence, renderRecordTools, type PresenceSeat } from "./record-tools.tsx";
 import { createReliablePoster, type ReliablePoster, type WireFile } from "../../collab-proto/web/reliable-post.ts";
 import {
   applyBlockCaptions,
