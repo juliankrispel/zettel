@@ -78,29 +78,14 @@ header#masthead .zattrib-seat {
   color: #1a1712;
 }
 .record-commands {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
   letter-spacing: 0;
   text-transform: none;
 }
-.record-commands summary {
-  width: max-content;
-  max-width: 100%;
-  cursor: pointer;
-  font-size: 0.68rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: #7a4a1f;
-}
-.record-command-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  margin-top: 0.55rem;
-}
 .record-command {
-  display: grid;
-  grid-template-columns: 6.5rem minmax(0, 1fr);
-  gap: 0.55rem;
-  align-items: start;
+  display: flex;
 }
 .record-command button {
   border: 1px solid rgba(122, 74, 31, 0.25);
@@ -117,18 +102,9 @@ header#masthead .zattrib-seat {
 .record-command button:hover {
   background: rgba(122, 74, 31, 0.08);
 }
-.record-command code {
-  overflow-wrap: anywhere;
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
-  font-size: 0.68rem;
-  line-height: 1.45;
-  letter-spacing: 0;
-  color: #1a1712;
-}
 .record-copy-status {
-  display: block;
+  display: inline-block;
   min-height: 1rem;
-  margin-top: 0.4rem;
   font-size: 0.62rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -136,8 +112,10 @@ header#masthead .zattrib-seat {
 }
 
 @media (max-width: 640px) {
-  .record-command {
-    grid-template-columns: 1fr;
+  .record-commands {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 0.25rem;
   }
 }
 
@@ -536,6 +514,18 @@ body.is-resizing-pane {
   font-size: 0.82rem;
   color: #8d867a;
   margin: 0 0 1rem;
+}
+.pane-working {
+  width: max-content;
+  max-width: 100%;
+  margin: 0 0 1rem;
+  padding: 0.25rem 0.45rem;
+  border: 1px solid rgba(46, 112, 92, 0.22);
+  background: rgba(46, 112, 92, 0.08);
+  color: #2e705c;
+  font-size: 0.72rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .pane-replies { display: flex; flex-direction: column; gap: 1rem; }

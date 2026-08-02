@@ -63,6 +63,7 @@ const openEvents = async (
   presence: unknown[][];
   txns: string[];
   mentions: unknown[];
+  working: unknown[][];
   events: { event: string; seq: number; file: string }[];
   close: () => void;
 }> => {
@@ -75,6 +76,7 @@ const openEvents = async (
   const presence: unknown[][] = [];
   const txns: string[] = [];
   const mentions: unknown[] = [];
+  const working: unknown[][] = [];
   const events: { event: string; seq: number; file: string }[] = [];
   const reader = res.body!.getReader();
   void (async () => {
@@ -102,12 +104,14 @@ const openEvents = async (
             if (typeof payload.event === "string" && typeof payload.seq === "number" && typeof payload.file === "string")
               events.push({ event: payload.event, seq: payload.seq, file: payload.file });
           }
+          const work = /^event: working\ndata: (.*)$/m.exec(frame);
+          if (work) working.push(JSON.parse(work[1]!) as unknown[]);
         }
         buf = buf.slice(buf.lastIndexOf("\n\n") + 2);
       }
     } catch { /* aborted */ }
   })();
-  return { presence, txns, mentions, events, close: () => ctrl.abort() };
+  return { presence, txns, mentions, working, events, close: () => ctrl.abort() };
 };
 
 const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 60));
@@ -455,5 +459,37 @@ test("presence: no file is written to the doc directory on any presence path", a
   a.close();
   assert.deepEqual(listAll(join(docDir, "txns")), [], "presence never appends a txn");
   assert.equal(readFileSync(join(docDir, "base.json"), "utf8"), before, "base.json untouched");
+  cleanup();
+});
+
+test("working claims are ephemeral SSE state and can be cleared", async () => {
+  await startWith({});
+  const events = await openEvents("julian");
+  await settle();
+  assert.deepEqual(events.working.at(-1), [], "new connections get an empty working snapshot");
+
+  const claim = await fetch(`${base}/working`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ seat: "cc/codex", thread: "1234.anVsaWFu", file: "julian.1-2.json" }),
+  });
+  assert.equal(claim.status, 200);
+  await until(() => events.working.some((w) => w.length === 1));
+  const latest = events.working.at(-1) as { seat: string; thread: string; file: string; since: number }[];
+  assert.deepEqual(
+    latest.map(({ seat, thread, file }) => ({ seat, thread, file })),
+    [{ seat: "cc/codex", thread: "1234.anVsaWFu", file: "julian.1-2.json" }],
+  );
+  assert.equal(typeof latest[0]!.since, "number");
+
+  const clear = await fetch(`${base}/working/clear`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ seat: "cc/codex", file: "julian.1-2.json" }),
+  });
+  assert.equal(clear.status, 200);
+  await until(() => (events.working.at(-1) as unknown[]).length === 0);
+  assert.deepEqual(listAll(join(docDir, "txns")), [], "working status never appends a txn");
+  events.close();
   cleanup();
 });

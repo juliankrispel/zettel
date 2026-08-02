@@ -16,34 +16,20 @@ const command = (parts: readonly string[]): string => parts.join(" ");
 
 export const recordCommands = (opts: RecordToolsOptions): readonly RecordCommand[] => {
   const cli = opts.cli ?? "zettel";
+  const agentSeat = "AGENT-SEAT";
   const dir = opts.docDir ?? "RECORD-DIR";
   const qdir = shellQuote(dir);
-  const butler = opts.butler ? ["--butler", shellQuote(opts.butler)] : [];
-  const read = command([cli, "read", qdir]);
-  const comments = command([cli, "read", qdir, "--comments"]);
-  const handles = command([cli, "read", qdir, "--handles"]);
-  const append = command([cli, "append", qdir, shellQuote("your markdown")]);
-  const comment = command([cli, "comment", ...butler, qdir, "BLOCK-HANDLE", shellQuote("your first reply")]);
-  const reply = command([cli, "reply", ...butler, qdir, "THREAD-HANDLE", shellQuote("your reply")]);
-  const watch = command([cli, "watch", qdir, "--butler", shellQuote(opts.butler)]);
+  const qbutler = shellQuote(opts.butler || "BUTLER-URL");
+  const watch = command([cli, "--agent", agentSeat, "watch", qdir, "--butler", qbutler, "--next", "--json"]);
   const brief = [
-    `Work on the Zettel record at ${qdir}.`,
-    `Use the zettel CLI only; do not edit, move, or delete files under ${qdir} directly.`,
-    `Start with: ${read}`,
-    `Read threads with: ${comments}`,
-    `Find block handles with: ${handles}`,
-    `Write only with append/comment/reply, for example: ${reply}`,
+    `Start a Zettel agent session for ${qdir}.`,
+    `Choose an agent seat for this session, replace ${agentSeat} with it, and wait for the next mention: ${watch}`,
+    `Use the zettel CLI only. Do not edit, move, or delete files under ${qdir} directly.`,
+    `When woken, read with ${cli} read ${qdir} --comments and answer with ${cli} --agent ${agentSeat} answer --butler ${qbutler} ${qdir} WAKE-FILE 'your reply'. Use the file field from the wake JSON as WAKE-FILE; do not guess a thread handle.`,
   ].join("\n");
 
   return [
-    { label: "Agent brief", command: "copy agent brief", copyText: brief },
-    { label: "Read", command: read, copyText: read },
-    { label: "Comments", command: comments, copyText: comments },
-    { label: "Handles", command: handles, copyText: handles },
-    { label: "Append", command: append, copyText: append },
-    { label: "Comment", command: comment, copyText: comment },
-    { label: "Reply", command: reply, copyText: reply },
-    { label: "Watch", command: watch, copyText: watch },
+    { label: "Start agent", command: watch, copyText: brief },
   ];
 };
 
@@ -89,14 +75,8 @@ export const renderRecordTools = (host: HTMLElement, opts: RecordToolsOptions): 
 
   summary.append(label, path);
 
-  const details = host.ownerDocument.createElement("details");
-  details.className = "record-commands";
-  const trigger = host.ownerDocument.createElement("summary");
-  trigger.textContent = "agent commands";
-  details.append(trigger);
-
-  const list = host.ownerDocument.createElement("div");
-  list.className = "record-command-list";
+  const actions = host.ownerDocument.createElement("div");
+  actions.className = "record-commands";
   const status = host.ownerDocument.createElement("span");
   status.className = "record-copy-status";
   status.setAttribute("role", "status");
@@ -114,13 +94,12 @@ export const renderRecordTools = (host: HTMLElement, opts: RecordToolsOptions): 
         () => { status.textContent = "clipboard unavailable"; },
       );
     });
+    button.title = item.command;
 
-    const code = host.ownerDocument.createElement("code");
-    code.textContent = item.command;
-    row.append(button, code);
-    list.append(row);
+    row.append(button);
+    actions.append(row);
   }
 
-  details.append(list, status);
-  host.append(summary, details);
+  actions.append(status);
+  host.append(summary, actions);
 };

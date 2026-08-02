@@ -1,4 +1,6 @@
 #!/usr/bin/env -S node --import tsx
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import {
   deserialize, serialize, positionIdAt, positionCount, parsePositionId, serializePositionId,
@@ -14,6 +16,7 @@ import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
 import { readThreads, seatsInDoc, mentionedSeats, isBodyBlock } from "@zettel/marginalia";
 import { parseArgv, CLI_OPTIONS, TEXT_AFTER } from "./args.ts";
 import { runWatch } from "./watch/index.ts";
+import type { Wake } from "./watch/decide.ts";
 import { fetchRoster } from "./watch/dispatch.ts";
 import { readDir, writeTxn } from "./doc-io.ts";
 import { cmdInit } from "./init.ts";
@@ -25,7 +28,7 @@ import {
   assertMintableSeat,
   type SeatRead, type SeatSource,
 } from "./seat.ts";
-import { cmdSummon } from "./summon.ts";
+import { cmdSummon, resumeWatchCommand } from "./summon.ts";
 import { renderHelp, VERBS } from "./help.ts";
 
 // The advisor's headless CLI (model + projection only — no DOM, no editor). Consumer-zero
@@ -147,13 +150,81 @@ const commentsText = (doc: Doc, showDeleted: boolean): string => {
   return threads
     .map((t) => {
       const state = t.deleted ? tag(true, t.deletedBy) : t.resolved ? "[resolved] " : "";
-      const head = `● ${state}“${t.anchorText || "(deleted)"}”  ${t.handle}${chip(t.reactions)}`;
+      const head = `● ${state}“${t.anchorText || "(deleted)"}”  thread=${t.handle}${chip(t.reactions)}`;
       const replies = t.replies
-        .map((r) => `    ${tag(r.deleted, r.deletedBy)}${r.author}: ${r.text}${chip(r.reactions)}   [${r.handle}]`)
+        .map((r) => `    ${tag(r.deleted, r.deletedBy)}${r.author}: ${r.text}${chip(r.reactions)}   reply=${r.handle}`)
         .join("\n");
       return replies ? `${head}\n${replies}` : head;
     })
     .join("\n\n");
+};
+
+const positionLike = (v: unknown): v is PositionId =>
+  v !== null && typeof v === "object" &&
+  typeof (v as Partial<PositionId>).agent === "string" &&
+  typeof (v as Partial<PositionId>).counter === "number";
+
+interface ThreadTarget {
+  readonly thread: string;
+  readonly source: "thread" | "reply";
+}
+
+const unlabeledHandle = (handle: string): string =>
+  handle.startsWith("thread=") || handle.startsWith("reply=") ? handle.slice(handle.indexOf("=") + 1) : handle;
+
+const threadTargetForHandle = (doc: Doc, handle: string): ThreadTarget | null => {
+  const target = unlabeledHandle(handle);
+  for (const t of readThreads(doc)) {
+    if (t.handle === target) return { thread: t.handle, source: "thread" };
+    if (t.replies.some((r) => r.handle === target)) return { thread: t.handle, source: "reply" };
+  }
+  return null;
+};
+
+interface WakeContext {
+  readonly thread: string | null;
+  readonly reply: string | null;
+}
+
+const wakeContextFromFile = (dir: string, file: string, doc: Doc): WakeContext => {
+  const threads = new Set(readThreads(doc, { showDeleted: true }).map((t) => t.handle));
+  let thread: string | null = null;
+  let reply: string | null = null;
+  try {
+    const env = JSON.parse(readFileSync(join(dir, "txns", file), "utf8"));
+    for (const op of Array.isArray(env?.ops) ? env.ops : []) {
+      const path = Array.isArray(op?.path) ? op.path : [];
+      const islandId = path[0]?.islandId;
+      if (thread === null && positionLike(islandId)) {
+        const candidate = serializePositionId(islandId);
+        if (threads.has(candidate)) thread = candidate;
+      }
+      const content = Array.isArray(op?.insert?.content) ? op.insert.content : [];
+      for (const run of content) {
+        if (reply === null && run?.kind === "marker" && positionLike(run.id)) reply = serializePositionId(run.id);
+      }
+    }
+  } catch {
+    return { thread: null, reply: null };
+  }
+  return { thread, reply };
+};
+
+const postWorking = async (
+  butler: string | null,
+  body: { seat: string; thread?: string | null; file?: string | null },
+  clear = false,
+): Promise<void> => {
+  if (butler === null) return;
+  try {
+    await fetch(`${butler.replace(/\/$/, "")}/working${clear ? "/clear" : ""}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    // Working indicators are advisory presence. A dead butler must not block a real answer.
+  }
 };
 
 // ---- blocks: ONE walk, shared by the listing and by `comment` ---------------
@@ -305,9 +376,40 @@ const cmdComment = async (dir: string, handle: string, textArg: string, butler: 
 
 const cmdReply = async (dir: string, thread: string, textArg: string, butler: string | null): Promise<void> => {
   const c = clientFor(dir, requireAgent(dir));
+  const target = threadTargetForHandle(c.doc, thread);
+  if (target === null) {
+    throw new Error(
+      `thread handle not found: ${thread}. ` +
+      `Copy a thread= handle from 'zettel read ${dir} --comments', ` +
+      "or pass any reply= handle inside that thread.",
+    );
+  }
+  const file = c.reply(target.thread, textArg, Date.now(), await mintableSeats(c.doc, butler));
+  writeTxn(dir, file);
+  console.log(`replied to ${target.thread}${target.source === "reply" ? ` via ${thread}` : ""}${summoned(file)}${actingSuffix()}`);
+};
+
+const cmdAnswer = async (dir: string, targetArg: string, textArg: string, butler: string | null): Promise<void> => {
+  const self = requireAgent(dir);
+  const c = clientFor(dir, self);
+  const byHandle = threadTargetForHandle(c.doc, targetArg);
+  const wakeContext = wakeContextFromFile(dir, targetArg, c.doc);
+  const thread =
+    byHandle?.thread ??
+    wakeContext.thread;
+  if (thread === null) {
+    throw new Error(
+      `cannot find a comment thread for ${targetArg}. ` +
+      `Pass a thread= handle, a reply= handle, or the wake file printed by 'zettel watch --next --json'.`,
+    );
+  }
   const file = c.reply(thread, textArg, Date.now(), await mintableSeats(c.doc, butler));
   writeTxn(dir, file);
-  console.log(`replied to ${thread}${summoned(file)}${actingSuffix()}`);
+  await postWorking(butler, { seat: self, thread, file: wakeContext.thread === null ? null : targetArg }, true);
+  console.log(`answered ${targetArg} in ${thread}${summoned(file)}${actingSuffix()}`);
+  if (butler !== null && wakeContext.thread !== null) {
+    console.log(`resume watch: ${resumeWatchCommand({ dir, seat: self, butler })}`);
+  }
 };
 
 const cmdResolve = (dir: string, thread: string): void => {
@@ -349,6 +451,18 @@ const cmdStat = (dir: string): void => {
     loadMs,
   };
   console.log(JSON.stringify(stat));
+};
+
+const printWake = async (dir: string, self: string, wake: Wake, json: boolean, butler: string | null): Promise<void> => {
+  const ctx = wakeContextFromFile(dir, wake.file, clientFor(dir, self).doc);
+  if (ctx.thread !== null) await postWorking(butler, { seat: self, thread: ctx.thread, file: wake.file });
+  if (json) {
+    console.log(JSON.stringify({ event: "wake", dir, seat: self, file: wake.file, from: wake.from, thread: ctx.thread, reply: ctx.reply }));
+    return;
+  }
+  const thread = ctx.thread === null ? "" : ` thread=${ctx.thread}`;
+  const reply = ctx.reply === null ? "" : ` reply=${ctx.reply}`;
+  console.log(`wake for ${self}: ${wake.file} from ${wake.from}${thread}${reply}`);
 };
 
 // ---- main ------------------------------------------------------------------
@@ -535,6 +649,7 @@ const main = async (): Promise<void> => {
   }
   else if (verb === "comment") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdComment(dir, rest[0], text(1), BUTLER); }
   else if (verb === "reply") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdReply(dir, rest[0], text(1), BUTLER); }
+  else if (verb === "answer") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdAnswer(dir, rest[0], text(1), BUTLER); }
   else if (verb === "resolve") { warnIfUnbootstrapped(verb, dir); if (!rest[0]) usage(); else cmdResolve(dir, rest[0]); }
   else if (verb === "react") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || !rest[1] || !rest[2]) usage(); else cmdReact(dir, rest[0], rest[1], rest[2], flags.has("off")); }
   else if (verb === "retract") { warnIfUnbootstrapped(verb, dir); if (!rest[0]) usage(); else cmdRetract(dir, rest[0], rest[1]); }
@@ -590,7 +705,14 @@ const main = async (): Promise<void> => {
         `@${self} as a mention target. Start the editor with 'zettel edit ${dir}' and use its butler URL.`,
       );
     }
-    runWatch(dir, self, { butler: BUTLER, wakeOnAgents: flags.has("wake-on-agents") });
+    const next = flags.has("next");
+    runWatch(dir, self, {
+      butler: BUTLER,
+      wakeOnAgents: flags.has("wake-on-agents"),
+      onNext: next ? (wake) => {
+        void printWake(dir, self, wake, flags.has("json"), BUTLER).finally(() => process.exit(0));
+      } : undefined,
+    });
     // Deliberately does NOT return or exit: the feed holds the process open. This is the CLI's
     // only long-running verb, and the reason its errors are guarded inside runWatch rather than
     // here — this catch cannot see anything a watcher callback throws.

@@ -65,6 +65,21 @@ const seatsSummoned = (dir: string): string[] => {
   return [...out].sort();
 };
 
+const txnNames = (dir: string): string[] => {
+  const out: string[] = [];
+  const root = join(dir, "txns");
+  const walk = (d: string, prefix = ""): void => {
+    for (const entry of readdirSync(d)) {
+      const p = join(d, entry);
+      const rel = prefix ? `${prefix}/${entry}` : entry;
+      if (statSync(p).isDirectory()) { walk(p, rel); continue; }
+      if (entry.endsWith(".json")) out.push(rel);
+    }
+  };
+  walk(root);
+  return out.sort();
+};
+
 // A stub butler: exactly the `/roster` shape `fetchRoster` already parses (an array of objects
 // with an `agent` field), and nothing else.
 let server: Server;
@@ -150,4 +165,20 @@ test("stdout names the seats a reply actually summoned", async () => {
   const dir = seed();
   const out = await runAs(["reply", "--butler", ROSTER_URL, dir, await openThread(dir), `@${NEWCOMER} please look`]);
   assert.match(out, new RegExp(`summoned ${NEWCOMER}`), "a mention that did not mint is otherwise indistinguishable from one that did");
+});
+
+test("answering a wake file with --butler prints the command that resumes watch", async () => {
+  const dir = seed();
+  const thread = await openThread(dir);
+  const before = new Set(txnNames(dir));
+  await run(["--agent", "julian", "reply", dir, thread, "@cc/cursor do I really?"]);
+  const wake = txnNames(dir).find((name) => !before.has(name) && name.startsWith("julian."));
+  assert.ok(wake, "fixture: julian's reply txn should be the wake file");
+
+  const r = await run(["--agent", "cc/cursor", "--butler", ROSTER_URL, "answer", dir, wake!, "yes"]);
+
+  assert.match(r.stdout, /answered/);
+  assert.match(r.stdout, /resume watch:/);
+  assert.match(r.stdout, /--agent 'cc\/cursor' watch /);
+  assert.match(r.stdout, / --next --json/);
 });

@@ -15,6 +15,7 @@ import { ORPHAN_SENTENCE, type ThreadView } from "./threads.ts";
 export interface RenderPaneOpts {
   readonly view: ThreadView | null;
   readonly paneEl: HTMLElement;
+  readonly workingSeats?: readonly string[];
   readonly onResolve: (handle: string) => void;
   readonly onReopen: (handle: string) => void;
   readonly onClose: () => void;
@@ -81,6 +82,13 @@ const orphanNote = (): HTMLElement => {
   return el;
 };
 
+const workingNote = (seats: readonly string[]): HTMLElement => {
+  const el = document.createElement("div");
+  el.className = "pane-working";
+  el.textContent = `${seats.join(", ")} working`;
+  return el;
+};
+
 // One `.turn` per LIVE reply -- a retracted (`deleted`) reply carries its own flag
 // independent of the thread's, and never renders here (readThreads hides deleted THREADS by
 // default; a surviving thread can still hold individually-retracted replies).
@@ -116,6 +124,8 @@ export const renderPane = (opts: RenderPaneOpts): void => {
 
   body.append(header(view, opts), excerpt(view));
   if (view.orphaned) body.append(orphanNote());
+  const workingSeats = opts.workingSeats ?? [];
+  if (workingSeats.length > 0) body.append(workingNote(workingSeats));
 
   const replies = document.createElement("div");
   replies.className = "pane-replies";

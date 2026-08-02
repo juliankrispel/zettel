@@ -113,9 +113,9 @@ test("the pointer names the record dir and EVERY waking file with its sender", (
 // The CLAUDE.md assertion this test used to carry is GONE, not relaxed: the rewritten pointer
 // never mentions CLAUDE.md by design (a stranger's `npx zettel` install has neither a repo nor
 // that file), and summon.test.ts pins the negative directly.
-test("the pointer's read and reply commands are the CLI's REAL invocation, not a bare `zettel`", () => {
+test("the pointer's read and answer commands are the CLI's REAL invocation, not a bare `zettel`", () => {
   const p = buildPointer({ dir: "/rec", seat: SELF, butler: null, summons: { kind: "txns", wakes: [wakes[0]!] } });
   assert.ok(p.includes(`${CLI} read /rec`), "read command must be runnable as written");
-  assert.ok(p.includes(`${CLI} reply /rec`), "reply command must be runnable as written");
+  assert.ok(p.includes(`${CLI} answer /rec`), "answer command must be runnable as written");
   assert.equal(/^\s*zettel /m.test(p), false, "no bare `zettel` command — that binary does not exist");
 });
