@@ -1,4 +1,4 @@
-import { spliceAt, text, marker, tx, positionCount, addMark, removeMark, attributesAt, turnInto, indent, type Doc, type Allocator, type Transaction, type PositionId, type Run } from "@zettel/model";
+import { spliceAt, text, marker, tx, positionCount, addMark, removeMark, attributesAt, turnInto, indent, type Doc, type Allocator, type Transaction, type PositionId, type Run, type Op } from "@zettel/model";
 
 // Range-based intent: every intent now carries the model-offset span
 // [lo, hi) that the DOM reported as affected (via getTargetRanges(), mapped
@@ -34,12 +34,17 @@ import { spliceAt, text, marker, tx, positionCount, addMark, removeMark, attribu
 // from. Set -> each new block is a same-type sibling (pasting two lines into a
 // list item yields two list items); unset -> plain paragraphs.
 export interface SplitSibling { readonly type: string; readonly parent?: PositionId }
+export interface SplitContainer {
+  readonly markerId: PositionId;
+  readonly contentStart: number;
+  readonly childType: string;
+}
 
 export type Intent =
   | { kind: "replace"; lo: number; hi: number; text: string }
   | { kind: "paste"; lo: number; hi: number; text: string; sibling?: SplitSibling }
   | { kind: "delete"; lo: number; hi: number }
-  | { kind: "split"; lo: number; hi: number; sibling?: SplitSibling; emptyExit?: { markerId: PositionId } }
+  | { kind: "split"; lo: number; hi: number; sibling?: SplitSibling; emptyExit?: { markerId: PositionId }; container?: SplitContainer }
   | { kind: "mark"; markType: "bold" | "italic" | "code" | "link"; action: "add" | "remove"; lo: number; hi: number; value?: string };
 
 // Pure intent -> transaction planner. The view is itself a CRDT agent: every
@@ -126,6 +131,20 @@ export const planEdit = (
           ),
           caretAfter: lo,
         };
+      }
+      if (intent.container) {
+        const { markerId, contentStart, childType } = intent.container;
+        if (lo < contentStart) return null;
+        const [firstId, secondId] = alloc.alloc(2);
+        const first = marker(firstId!, childType, {}, markerId);
+        const second = marker(secondId!, childType, {}, markerId);
+        const ops: Op[] = lo === contentStart
+          ? [spliceAt(doc, lo, del, [first, second], undefined, undefined, lid)]
+          : [
+              spliceAt(doc, contentStart, 0, [first]),
+              spliceAt(doc, lo, del, [second], undefined, undefined, lid),
+            ];
+        return { txn: tx(meta, ...ops), caretAfter: lo + 2 };
       }
       // Non-empty list-item -> a new SAME-TYPE sibling marker (fields, not
       // marks -- segment.ts reads markerType/parent straight off the run);

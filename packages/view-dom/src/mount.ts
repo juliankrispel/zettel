@@ -280,7 +280,10 @@ export const mount = (
   // txn-loop.purity.test.ts. `doc`/`history` are no longer mutable locals here; every read
   // goes through `loop.getDoc()`/`loop.getHistory()` so there is exactly one authoritative
   // copy, owned by the loop.
-  const loop: TxnLoop = createTxnLoop(initialDoc, { agent: opts?.agent ?? "user", alloc: opts?.alloc, onSkip: opts?.onSkip });
+  const loopOpts: { agent: string; alloc?: Allocator; onSkip?: SkipSink } = { agent: opts?.agent ?? "user" };
+  if (opts?.alloc !== undefined) loopOpts.alloc = opts.alloc;
+  if (opts?.onSkip !== undefined) loopOpts.onSkip = opts.onSkip;
+  const loop: TxnLoop = createTxnLoop(initialDoc, loopOpts);
   const alloc = loop.alloc;
   // Re-reads `opts.decorations` against the loop's CURRENT doc -- called fresh at each
   // project() call site below, never memoized here.
@@ -712,6 +715,16 @@ export const mount = (
         return r.kind === "marker"; // immediately followed by another marker -> empty; text/island/inline-object -> has content
       }
       return true; // nothing live follows at all -> doc end -> empty
+    };
+
+    const hasChildBlocks = (parentId: PositionId): boolean => {
+      const doc = ctx.getDoc();
+      for (const r of doc.store.runs()) {
+        if (r.deleted || r.kind !== "marker") continue;
+        const info = infoForMarker(r.id, doc);
+        if (info && info.parent !== "root" && pidEquals(info.parent, parentId)) return true;
+      }
+      return false;
     };
 
     // True iff `caret` stands on the EMPTY LAST LINE of its block: the position
@@ -2302,8 +2315,16 @@ export const mount = (
           intent = isBlockEmpty(bi)
             ? { ...intent, emptyExit: { markerId: bi.markerId } }
             : { ...intent, sibling: { type: "list-item", parent: bi.parent } };
+        } else if (bi && bi.type === "paragraph" && bi.parent !== "root" && infoForMarker(bi.parent)?.type === "blockquote") {
+          intent = isBlockEmpty(bi)
+            ? { ...intent, emptyExit: { markerId: bi.markerId } }
+            : { ...intent, sibling: { type: "paragraph", parent: bi.parent } };
         } else if (bi && bi.type === "blockquote") {
-          intent = { ...intent, sibling: { type: "blockquote" } };
+          intent = hasChildBlocks(bi.markerId)
+            ? { ...intent, sibling: { type: "paragraph", parent: bi.markerId } }
+            : isBlockEmpty(bi)
+              ? { ...intent, emptyExit: { markerId: bi.markerId } }
+              : { ...intent, container: { markerId: bi.markerId, contentStart: bi.off + 1, childType: "paragraph" } };
         }
       }
 
@@ -2321,8 +2342,10 @@ export const mount = (
         const bi = blockInfo(lo);
         if (bi && bi.type === "list-item" && bi.parent !== "root") {
           intent = { ...intent, sibling: { type: "list-item", parent: bi.parent } };
+        } else if (bi && bi.type === "paragraph" && bi.parent !== "root" && infoForMarker(bi.parent)?.type === "blockquote") {
+          intent = { ...intent, sibling: { type: "paragraph", parent: bi.parent } };
         } else if (bi && bi.type === "blockquote") {
-          intent = { ...intent, sibling: { type: "blockquote" } };
+          intent = { ...intent, sibling: { type: "paragraph", parent: bi.markerId } };
         }
       }
 
