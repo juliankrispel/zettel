@@ -83,6 +83,16 @@ const parseFrame = (frame: string): ButlerEvent | null => {
   return event && data ? eventPayload(event, data) : null;
 };
 
+const responseError = async (res: Response): Promise<Error> => {
+  try {
+    const body = await res.json() as { error?: unknown };
+    if (typeof body.error === "string") return new Error(`HTTP ${res.status}: ${body.error}`);
+  } catch {
+    /* fall through to the status-only error */
+  }
+  return new Error(`HTTP ${res.status}`);
+};
+
 const connectPresence = (butler: string | null, self: string, log: (line: string) => void): Watcher => {
   if (butler === null) return { stop: () => {} };
   const ac = new AbortController();
@@ -122,7 +132,8 @@ const connectButlerEvents = (
       first = false;
       try {
         const res = await fetch(`${butler.replace(/\/$/, "")}/events?${params}`, { signal: ac.signal });
-        if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) throw await responseError(res);
+        if (!res.body) throw new Error(`HTTP ${res.status}`);
         const reader = res.body.getReader();
         const dec = new TextDecoder();
         let buf = "";

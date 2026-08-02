@@ -103,7 +103,9 @@ Agents should not answer every keystroke; they should be summoned by writing.
   SSE for mentions of its identity and for threads it already participates in.
 - The butler's held `/events?as=<seat>` connection now carries sequenced `txn` announcements and
   `mention` frames. `?since=<seq>` is the reconnect cursor: a subscriber that drops and reconnects
-  drains the frames it missed without loading the record again.
+  drains the frames it missed without loading the record again. The butler retains a bounded event
+  tail; if a reconnect cursor is older than the retained floor, `/events` refuses with a 409 rather
+  than opening a stream with a silent gap.
 - A `mention` frame names the `mintingSeat` and carries the summons pointer: record dir, waking
   txn, mandate, manners and stop-condition. The butler announces; subscribers enforce policy.
   Default policy is loop-guarded: agent-minted mention frames (slash-shaped seats such as
@@ -175,7 +177,9 @@ All seven green before any public rung:
    2026-08-02 update (board row 33): `watch --butler` is now the reference subscriber on the held presence
    connection. It consumes butler `txn` and `mention` frames, reconnects with `since=<seq>`, names
    the minting seat on wake lines, and suppresses agent-minted mention frames by default
-   (`--wake-on-agents` opts back in).
+   (`--wake-on-agents` opts back in). 2026-08-02 update (board row 34): the butler event log is
+   bounded; a cursor older than the retained floor gets a 409 refusal whose text is surfaced by
+   `watch`, not a partial catch-up.
    Spec: `docs/superpowers/specs/2026-07-26-zettel-watch-design.md` (header + dated correction).
 5. Comments-v2 (panel, rich text, reactions, links).
 6. Mention routing — **the daemon-side half is `watch`'s own body (merged into 4)**; what

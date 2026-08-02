@@ -354,6 +354,41 @@ test("GET /events?since drains retained stale cursor frames once, then continues
   stream.close();
 });
 
+test("GET /events?since at the retained floor drains the bounded event tail", async (t) => {
+  t.after(cleanup);
+  await startWith({}, true, { eventWatch: false, eventSweepMs: 20, eventRetentionLimit: 2 });
+  await fetch(`${base}/txn?name=julian.0-0.json`, { method: "POST", body: txnBytes(1) });
+  await fetch(`${base}/txn?name=julian.1-1.json`, { method: "POST", body: txnBytes(2) });
+  await fetch(`${base}/txn?name=julian.2-2.json`, { method: "POST", body: txnBytes(3) });
+
+  const stream = await openEvents("julian", 1);
+  await until(() => stream.events.length === 2);
+
+  assert.deepEqual(
+    stream.events.map((e) => `${e.seq}:${e.event}:${e.file}`),
+    ["2:txn:julian.1-1.json", "3:txn:julian.2-2.json"],
+    "a cursor at retainedFloor drains every retained frame without replaying dropped history",
+  );
+  stream.close();
+});
+
+test("GET /events?since older than the retained floor refuses loudly", async (t) => {
+  t.after(cleanup);
+  await startWith({}, true, { eventWatch: false, eventSweepMs: 20, eventRetentionLimit: 2 });
+  await fetch(`${base}/txn?name=julian.0-0.json`, { method: "POST", body: txnBytes(1) });
+  await fetch(`${base}/txn?name=julian.1-1.json`, { method: "POST", body: txnBytes(2) });
+  await fetch(`${base}/txn?name=julian.2-2.json`, { method: "POST", body: txnBytes(3) });
+
+  const res = await fetch(`${base}/events?as=julian&since=0`);
+  assert.equal(res.status, 409);
+  assert.match(res.headers.get("content-type") ?? "", /application\/json/);
+  const body = (await res.json()) as { error?: string; retainedFloor?: number; since?: number };
+  assert.equal(body.since, 0);
+  assert.equal(body.retainedFloor, 1);
+  assert.match(body.error ?? "", /older than retained event floor/);
+  assert.match(body.error ?? "", /reconnect without since/);
+});
+
 test("unknown routes return 404", async (t) => {
   t.after(cleanup);
   await startWith({});

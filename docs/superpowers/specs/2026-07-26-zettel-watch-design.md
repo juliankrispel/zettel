@@ -207,10 +207,10 @@ The butler `/events` stream now has three frame kinds:
 `GET /events?as=<seat>&since=<seq>` drains frames with a higher sequence before continuing live.
 The first `watch --butler` subscription omits `since`, so it does not replay the butler's in-memory
 archive on startup; reconnects include the last seen sequence and catch up without re-reading the
-record. The event log is process-lifetime retained and currently unbounded; a stale cursor below
-the retained floor therefore full-drains retained history rather than silently skipping. If this
-log is ever bounded, the truncation behavior needs its own loud failure/full-drain gate before
-merge.
+record. **Row 34 bounded the event log**: the butler keeps a retained tail (default 1024 events).
+The retained floor is the cursor immediately before the oldest retained event. A reconnect cursor at
+that floor drains the whole tail; a cursor below it gets a 409 JSON refusal naming the floor and
+telling the caller to reconnect without `since`, rather than opening a stream with a silent gap.
 
 This is delivery for the roster-present branch of Part B. It is still not unattended action:
 `watch` consumes the frame, routes it, and prints one line per mention frame, with the minting
@@ -238,7 +238,7 @@ test ever launches a process.
 | 13 | The roster-present log line reads `awaiting <seat> (holder owns the poll)` and **never** claims `delivered` — `watch` cannot observe whether the holder answers, and must not assert a fact not in evidence. |
 | 14 | `/events?since=<seq>` drains missed `txn` and `mention` frames with higher event sequences, exactly once and in sequence order. |
 | 15 | Catch-up then live continuation has no gap and no duplicate at the seam. |
-| 16 | A stale retained cursor full-drains retained event history; no silent gap. |
+| 16 | A cursor at the retained floor drains the bounded event tail; a cursor older than the floor gets a loud 409 refusal; no silent gap. |
 | 17 | A `mention` frame carries `mintingSeat` plus the summons pointer: target seat, exactly one waking door, territory/manners, mandate and stop-condition. |
 | 18 | An agent-minted mention frame is visibly suppressed by default, not auto-triggered; `--wake-on-agents` opts in. |
 

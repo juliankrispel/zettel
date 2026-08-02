@@ -149,6 +149,29 @@ test("with --butler, watch consumes mention frames and names the minting seat", 
   assert.match(line, /from julian/);
 });
 
+test("with --butler, a stale event cursor reports the butler's refusal text", async () => {
+  const real = globalThis.fetch;
+  restoreFetch = () => { globalThis.fetch = real; };
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+    if (href.includes("/events")) {
+      return new Response(
+        JSON.stringify({ error: "events cursor 0 is older than retained event floor 4; reconnect without since" }),
+        { status: 409, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+  const lines: string[] = [];
+  w = runWatch(dir, SELF, { butler: "http://127.0.0.1:4321", debounceMs: 10, log: (l) => lines.push(l) });
+
+  await until(() => lines.some((l) => l.includes("older than retained event floor")));
+
+  const line = lines.find((l) => l.includes("older than retained event floor"))!;
+  assert.match(line, /HTTP 409/);
+  assert.match(line, /reconnect without since/);
+});
+
 test("with --butler and onNext, watch reports the first mention and stops without routing", async () => {
   const butler = "http://127.0.0.1:4321";
   installFetch([
