@@ -140,6 +140,8 @@ export const captureInline = (
   // from the loop index `i` once a table island has been seen.
   const inlines: { node: Node; len: number }[] = [];
   let anyText = false;
+  // The block's last text content, for the trailing-newline filler decision below.
+  let lastText = "";
   // The two COALESCING wrappers, outermost first: the <a> for the valued `link` mark, and the
   // <span class> for the decoration overlay. Each stays open across consecutive runs sharing
   // its exact value, so link[1,10)+bold[4,7)'s three projected runs (link / link+bold / link)
@@ -195,6 +197,7 @@ export const captureInline = (
         el.appendChild(islandEl);
         inlines.push({ node: islandEl, len: 1 }); // ONE opaque inline position, same as a live island offset
         anyText = true;
+        lastText = ""; // an island is not text: it paints its own box, so it ends no line
         continue;
       }
     }
@@ -249,6 +252,7 @@ export const captureInline = (
     (openSpan ?? openAnchor ?? el).appendChild(inner);
     inlines.push({ node, len: target.length });
     anyText = anyText || target.length > 0;
+    if (target.length > 0) lastText = target;
     ti++;
   }
   for (let i = ti; i < existingTexts.length; i++) existingTexts[i]!.remove();
@@ -256,9 +260,19 @@ export const captureInline = (
   // among `b.inline`, e.g. removed) is genuinely gone — remove its shell from the DOM.
   if (existingIslands) for (const [key, tableEl] of existingIslands) if (!usedIslandKeys.has(key)) tableEl.remove();
 
-  // Caret filler only for a leaf block with no own text: a container (has children)
-  // gets no <br>, since a real child block element exists for the caret to land on.
-  const needsBr = !anyText && b.children.length === 0;
+  // Caret filler for a leaf block the caret would otherwise have nowhere to sit in.
+  // Two cases, one reason — a line with no box is a line no caret can occupy:
+  //   - no text at all (the empty block), and
+  //   - text ENDING in a newline. A trailing "\n" in a `white-space: pre-wrap` block
+  //     paints no line box after itself, so Blink snaps a caret aimed past it back in
+  //     FRONT of it, and the next characters typed land before the newline instead of on
+  //     the new line. Measured in real Chromium (M2.5 Task 10): typing "one", Enter, "two"
+  //     inside a fence produced "onetwo\n". jsdom cannot see this — it has no layout —
+  //     which is exactly why that gate runs in a browser.
+  // A container (has children) still gets no filler: a real child block element exists
+  // for the caret to land on.
+  const endsWithNewline = lastText.endsWith("\n");
+  const needsBr = (!anyText || endsWithNewline) && b.children.length === 0;
   if (needsBr) el.appendChild(existing?.br ?? document.createElement("br"));
   else if (existing?.br) existing.br.remove();
 

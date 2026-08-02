@@ -90,3 +90,35 @@ test("code nests inside em too: italic + code renders <em><code>", () => {
   expect(em.tagName).toBe("EM");
   expect((em.childNodes[0] as HTMLElement).tagName).toBe("CODE");
 });
+
+test("a leaf block whose text ENDS with a newline gets a trailing <br>, so the last line exists", () => {
+  // Found in real Chromium (M2.5 Task 10), not reasoning: pressing Enter at the end of a
+  // fence inserted the "\n" correctly and then the next characters landed BEFORE it —
+  // "one\n" + "two" came out as "onetwo\n". A trailing newline in a `white-space: pre-wrap`
+  // block paints no line box, so there is no position after it for a caret to occupy, and
+  // Blink snaps the caret back in front of the newline. The <br> gives that last line a box.
+  // Same mechanism as the empty-block filler directly above it in render.ts, one case wider.
+  const d = doc(marker(pid("a", 0), "code"), text(pid("a", 1), "one\n"));
+  const { root } = render(d, project(d));
+  const pre = root.children[0]!;
+  expect(pre.tagName).toBe("PRE");
+  expect(pre.querySelector("br")).not.toBeNull();
+  expect(pre.textContent).toBe("one\n"); // the filler adds no text
+});
+
+test("a block NOT ending in a newline gets no filler", () => {
+  const d = doc(marker(pid("a", 0), "code"), text(pid("a", 1), "one\ntwo"));
+  const { root } = render(d, project(d));
+  expect(root.children[0]!.querySelector("br")).toBeNull();
+});
+
+test("the trailing-newline filler leaves the offset map alone", () => {
+  // The caret maps through TEXT nodes; a filler that got counted would shift every
+  // offset after it and move the bug rather than fix it.
+  const d = doc(marker(pid("a", 0), "code"), text(pid("a", 1), "x\n"));
+  const { root, map } = render(d, project(d));
+  const entry = map.blocks.get(root.children[0] as HTMLElement)!;
+  expect(entry.inlines).toHaveLength(1);
+  expect(entry.inlines[0]!.len).toBe(2);
+  expect(entry.inlines[0]!.node.nodeType).toBe(Node.TEXT_NODE);
+});
