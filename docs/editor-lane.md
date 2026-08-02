@@ -87,12 +87,13 @@ before answering) remain unimplemented — `buildPointer` still has four manners
 The credibility floor for the audience the discourse assembled (see
 [docs/discourse.md](discourse.md)): a developer's design doc needs **lists** and **code**.
 
-1. **Lists** — the depth-property design defended in public (depth as a property on the
-   block marker; sibling-follow cascades are gesture policy, never forced re-parenting).
-   Note: the editor packages already carry list machinery from the m3.1c era
+1. **Lists** — parent-pointers with nearest-valid-ancestor correction (ADR 008), the
+   shape that has shipped since m3.1c. Earlier wording here said "depth as a property
+   on the block marker"; that was a design-time phrasing error, not the implemented
+   model. Note: the editor packages already carry list machinery from the m3.1c era
    (`m3.1c-list-*` verdicts: depth, input, outdent-split, backspace-reparent) — this
-   slice is likely re-exposure through newsprint's vocabulary table + `append`/`read`,
-   not new model work. The spec's day-one risk check is exactly that question.
+   slice is re-exposure through newsprint's vocabulary table + `append`/`read`, not
+   new list model work.
 2. **Code** — inline code and fenced code blocks. Dev design docs are unwritable without
    them; they outrank tables by daily frequency, and the newsprint face needs its
    monospace voice anyway.
