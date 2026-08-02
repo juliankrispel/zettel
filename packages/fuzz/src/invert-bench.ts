@@ -24,7 +24,8 @@
 //
 // Run: `pnpm -w exec tsx packages/fuzz/src/invert-bench.ts`
 import {
-  pid, sumTree, text, addMark, removeMark, tx, invert, createAllocator,
+  pid, sumTree, text, marker, addMark, removeMark, tx, invert, createAllocator,
+  debugBuildTreeCount, debugResetBuildTreeCount,
   type Doc, type Op, type Transaction,
 } from "@zettel/model";
 
@@ -128,13 +129,42 @@ const runHeavyMarksTxn = (
   return { ms, markOpCount: t.ops.length };
 };
 
+// ── Row 3: sumTree revive fast path ────────────────────────────────────────────────
+// Undo of a delete reaches applySplice as a reviveIds-only splice. This row times the
+// store transition directly: a multi-leaf contiguous delete is applied once, then the
+// exact deleted id set is revived repeatedly from that deleted version.
+const runSumTreeRevive = (
+  docSize: number,
+  start: number,
+  count: number,
+  iters: number,
+  warmup: number,
+): { ms: number; revived: number; chunksChanged: number } => {
+  const runs = Array.from({ length: docSize }, (_, i) => marker(pid("rev-base", i), "paragraph"));
+  const deleteIds = Array.from({ length: count }, (_, i) => pid("rev-base", start + i));
+  const before = sumTree(runs);
+  const deleted = before.applySplice(deleteIds, [], pid("rev-live", 0), "doc-start", []);
+
+  debugResetBuildTreeCount();
+  const probe = deleted.applySplice([], deleteIds, pid("rev-live", 1), "doc-start", []);
+  if (debugBuildTreeCount() !== 0) throw new Error(`sumTree revive benchmark hit buildTree ${debugBuildTreeCount()} time(s)`);
+  if (probe.liveLength() !== before.liveLength()) throw new Error("sumTree revive benchmark failed to restore live length");
+
+  const ms = medianMs(() => {
+    const revived = deleted.applySplice([], deleteIds, pid("rev-live", 1), "doc-start", []);
+    if (revived.liveLength() !== before.liveLength()) throw new Error("sumTree revive benchmark failed to restore live length");
+  }, iters, warmup);
+
+  return { ms, revived: count, chunksChanged: probe.changedChunks().length };
+};
+
 // ── main ─────────────────────────────────────────────────────────────────────────────
 const main = (): void => {
   const N = 20;
   const WARMUP = 3;
 
   console.log("=".repeat(78));
-  console.log("Undo-engine invert() latency bench — two rows (Task 5)");
+  console.log("Undo-engine invert() latency bench — three rows (Task 5 + sumTree revive)");
   console.log(`node ${process.version}, N=${N} inversions/row (median reported), warmup=${WARMUP}`);
   console.log("=".repeat(78));
 
@@ -159,6 +189,19 @@ const main = (): void => {
   );
   console.log(
     "  (scales with mark-op count / overlap density, not doc size — the shape that hid the multi-mark gap)",
+  );
+
+  const REVIVE_DOC_SIZE = 10_000;
+  const REVIVE_START = 3_000;
+  const REVIVE_COUNT = 4_000;
+  const row3 = runSumTreeRevive(REVIVE_DOC_SIZE, REVIVE_START, REVIVE_COUNT, N, WARMUP);
+  console.log(
+    `\nsumTree revive fast path doc=${REVIVE_DOC_SIZE.toLocaleString()} marker runs, ` +
+    `revive=${row3.revived.toLocaleString()} ids, changedChunks=${row3.chunksChanged}  →  ` +
+    `median applySplice(reviveIds) = ${fmt(row3.ms)}`,
+  );
+  console.log(
+    "  (undo-shaped revive of a contiguous multi-leaf delete; buildTree count is asserted at 0)",
   );
 
   console.log("\n[done]");

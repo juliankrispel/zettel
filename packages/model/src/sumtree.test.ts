@@ -1,7 +1,13 @@
 import { expect, test } from "vitest";
 import { pid } from "./ids.js";
 import { text, marker, island } from "./fixtures.js";
-import { sumTree, debugIdIndexSetCount, debugResetIdIndexSetCount } from "./sumtree.js";
+import {
+  sumTree,
+  debugBuildTreeCount,
+  debugIdIndexSetCount,
+  debugResetBuildTreeCount,
+  debugResetIdIndexSetCount,
+} from "./sumtree.js";
 import { arrayStore } from "./array-store.js";
 import type { Run } from "./runs.js";
 
@@ -470,4 +476,37 @@ test("incremental idIndex update sets only the touched leaf's atoms, and a retai
   expect(s.offsetOf(farId)).toBe(farOffsetBefore);
   expect(s.isDeleted(farId)).toBe(farDeletedBefore);
   expect([...s.chunks()]).toEqual(before);
+});
+
+test("undo-shaped revive over a bounded leaf range does not call buildTree and matches arrayStore", () => {
+  const runs: Run[] = [];
+  for (let i = 0; i < 3_000; i++) runs.push(marker(pid("base", i), "paragraph"));
+
+  const baseTree = sumTree(runs);
+  const baseArray = arrayStore(runs);
+  expect([...baseTree.chunks()].length).toBeGreaterThan(10);
+
+  const deleteIds = Array.from({ length: 1_200 }, (_, i) => pid("base", 900 + i));
+  const deletedTree = baseTree.applySplice(deleteIds, [], pid("live", 0), "doc-start", []);
+  const deletedArray = baseArray.applySplice(deleteIds, [], pid("live", 0), "doc-start", []);
+  expect(deletedTree.liveLength()).toBe(1_800);
+  expect(deletedTree.isDeleted(pid("base", 900))).toBe(true);
+  expect(deletedTree.isDeleted(pid("base", 2_099))).toBe(true);
+
+  debugResetBuildTreeCount();
+  debugResetIdIndexSetCount();
+  const revivedTree = deletedTree.applySplice([], deleteIds, pid("live", 1), "doc-start", []);
+  const revivedArray = deletedArray.applySplice([], deleteIds, pid("live", 1), "doc-start", []);
+
+  expect(debugBuildTreeCount()).toBe(0);
+  expect(debugIdIndexSetCount()).toBeLessThan(runs.length);
+  expect(revivedTree.liveLength()).toBe(baseTree.liveLength());
+  expect(revivedTree.fullLength()).toBe(baseTree.fullLength());
+  for (let offset = 0; offset < runs.length; offset++) {
+    expect(revivedTree.positionIdAt(offset)).toEqual(revivedArray.positionIdAt(offset));
+  }
+  for (const sample of Array.from({ length: runs.length }, (_, i) => i)) {
+    expect(revivedTree.offsetOf(pid("base", sample))).toBe(revivedArray.offsetOf(pid("base", sample)));
+    expect(revivedTree.isDeleted(pid("base", sample))).toBe(false);
+  }
 });

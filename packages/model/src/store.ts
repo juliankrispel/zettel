@@ -11,6 +11,7 @@ export interface RunStore {
   liveLength(): number;                            // LIVE positions
   fullLength(): number;                            // incl. tombstones
   chunks(): Iterable<Chunk>;                       // [rider 1] chunk-level, id + version
+  chunk(id: ChunkId): Chunk | undefined;           // direct lookup for changedChunks consumers
   runs(): Iterable<Run>;                          // flat convenience iterate
   positionIdAt(liveOffset: number): PositionId;    // LIVE
   offsetOf(id: PositionId): number | null;         // LIVE, collapse-point for a dead id

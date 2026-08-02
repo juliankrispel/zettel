@@ -17,14 +17,16 @@ import { idMapFromEntries, type IdMap } from "./id-hamt.js";
 // copy only the root→leaf path, share every sibling subtree by reference, local seam
 // re-canonicalization at the ≤3 affected leaves, BALANCED split on overflow with the
 // left half keeping the leaf's id and the right half(ves) getting fresh id(s) — see
-// "Path-copy applySplice" below and ADR 007) AND for multi-leaf RANGE DELETES
-// (tombstone each affected leaf independently in place — no merge, no rebalance,
-// since a delete never shrinks a leaf's full length — splitting only the ONE leaf
-// that also receives inserted content, if any, on overflow; see "Multi-leaf
-// RANGE DELETE path-copy" below). It falls back to the original REBUILD-FIRST path
-// (spliceRuns → re-chunk → rebuild, O(n)) only for the narrow shapes neither fast
-// path can yet attribute cleanly (see each function's own doc comment) — every
-// path is provably bit-identical to arrayStore (same spliceRuns).
+// "Path-copy applySplice" below and ADR 007) AND for multi-leaf LIVENESS RANGES
+// or REVIVES (flip liveness in each affected leaf independently in place — no
+// merge, no rebalance, since a liveness flip never shrinks a leaf's full length —
+// splitting only the ONE leaf that also receives inserted content, if any, on
+// overflow; see "Multi-leaf LIVENESS RANGE path-copy" below). It falls back to the
+// original REBUILD-FIRST path (spliceRuns → re-chunk → rebuild, O(n)) only for the
+// narrow shapes neither fast path can yet attribute cleanly (see each function's
+// own doc comment) — every path is provably bit-identical to arrayStore (same
+// spliceRuns). Doctrine: any rebuild-first shape must name its known clients here
+// or at the fallback site; undo/redo revive is a real client, not "unrealistic."
 // No classes — factory functions + frozen plain-data nodes.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -217,6 +219,12 @@ export const debugResetIdIndexSetCount = (): void => {
   idIndexSetCount = 0;
 };
 
+let buildTreeCount = 0;
+export const debugBuildTreeCount = (): number => buildTreeCount;
+export const debugResetBuildTreeCount = (): void => {
+  buildTreeCount = 0;
+};
+
 // Incremental idIndex update (M2 Task 3, Step B — the win): start from the
 // PREVIOUS version's HAMT and `.set` only the atoms belonging to `changedLeaves`
 // (the leaves in a path-copy edit's `replacements` map, flattened — i.e. new
@@ -242,6 +250,7 @@ const indexLeavesIncremental = (
 };
 
 const buildTree = (runs: readonly Run[], prevLeaves: readonly Leaf[] | undefined, startCounter: number): Built => {
+  buildTreeCount++;
   const slices = chunkRuns(runs, LEAF_TARGET);
   let counter = startCounter;
   const leaves: Leaf[] = slices.map((slice, i) => {
@@ -471,6 +480,7 @@ const resolveTargetLeaf = (
   idIndex: IdMap<Leaf>,
   leaves: readonly Leaf[],
   deleteIds: readonly PositionId[],
+  reviveIds: readonly PositionId[],
   after: InsertRef,
   hasContent: boolean,
 ): Leaf | null => {
@@ -479,7 +489,7 @@ const resolveTargetLeaf = (
     target = after === "doc-start" ? leaves[0] : idIndex.get(idKey(after));
     if (!target) return null;
   }
-  for (const id of deleteIds) {
+  for (const id of [...deleteIds, ...reviveIds]) {
     const leaf = idIndex.get(idKey(id));
     if (!leaf) return null;
     if (target === undefined) target = leaf;
@@ -563,10 +573,9 @@ const tryFastSplice = (
   after: InsertRef,
   content: readonly Run[],
 ): { built: Built; changed: readonly ChunkId[] } | null => {
-  if (reviveIds.length > 0) return null; // revives always take the rebuild-first path (may flip liveness anywhere)
   const { root, leaves, idIndex, leafIndex, leafFullStart, nextCounter } = built;
   const hasContent = content.length > 0;
-  const target = resolveTargetLeaf(idIndex, leaves, deleteIds, after, hasContent);
+  const target = resolveTargetLeaf(idIndex, leaves, deleteIds, reviveIds, after, hasContent);
   if (!target) return null;
 
   const idx = leafIndex.get(target.id)!;
@@ -642,26 +651,27 @@ const tryFastSplice = (
   return { built: { root: newRoot, leaves: newLeaves, ...indexLeavesIncremental(idIndex, changedLeaves, newLeaves), nextCounter: counter }, changed };
 };
 
-// ── Multi-leaf RANGE DELETE path-copy (Task 4) ──────────────────────────────
+// ── Multi-leaf LIVENESS RANGE path-copy (Task 4 + revive fast path) ─────────
 //
-// A delete only ever TOMBSTONES (ADR 006): spliceRuns flips `deleted: true` on
-// matching atoms and re-splits any run whose atoms end up with a mixed deleted
-// flag — it never removes an atom, so a leaf's FULL length is unchanged by a
-// delete (chunkRuns packs leaves by full length — see ADR 007). That means a
-// range delete spanning multiple leaves needs NO merge, NO rebalance, and NO
-// split on the delete side: each affected leaf is independently re-tombstoned
-// in place (same id, version+1), and every leaf outside the span is shared by
-// reference, untouched. The one exception is the SINGLE leaf that also
-// receives inserted content (`insert.after`'s own leaf, if any) — if the
+// A delete only ever TOMBSTONES and a revive only ever resurrects tombstones
+// (ADR 006 + the LWW liveness register): spliceRuns flips `deleted` on matching
+// atoms and re-splits any run whose atoms end up with a mixed deleted flag — it
+// never removes an atom, so a leaf's FULL length is unchanged by either liveness
+// flip (chunkRuns packs leaves by full length — see ADR 007). That means a range
+// delete or undo-shaped revive spanning multiple leaves needs NO merge, NO
+// rebalance, and NO split on the liveness side: each affected leaf is independently
+// path-copied in place (same id, version+1), and every leaf outside the bounded
+// window is shared by reference, untouched. The one exception is the SINGLE leaf
+// that also receives inserted content (`insert.after`'s own leaf, if any) — if the
 // insert pushes IT past LEAF_TARGET, that one leaf still splits, reusing
 // `splitBalanced`/`buildLeafReplacement` exactly like the single-leaf path
-// (Task 3). No neighbor's boundary run is pulled into a window here (unlike
-// the single-leaf path's seam re-canonicalization): a pure delete can never
-// need one — deleting doesn't change any atom's id or attrs, so whatever was
-// or wasn't mergeable across a leaf boundary before the edit is unchanged by
-// it, and per ADR 007 run GROUPING across a leaf boundary is unobservable
-// regardless (materialize/offsetOf/positionIdAt/blockAt/project never inspect
-// Run-object boundaries, only per-atom content in order).
+// (Task 3). No neighbor's boundary run is pulled into a window here (unlike the
+// single-leaf path's seam re-canonicalization): a pure liveness flip can never
+// need one — it doesn't change any atom's id or attrs, so whatever was or wasn't
+// mergeable across a leaf boundary before the edit is unchanged by it, and per
+// ADR 007 run GROUPING across a leaf boundary is unobservable regardless
+// (materialize/offsetOf/positionIdAt/blockAt/project never inspect Run-object
+// boundaries, only per-atom content in order).
 //
 // Also covers the N=1 case — a delete confined to ONE leaf whose insert lands
 // in a genuinely DIFFERENT, adjacent leaf (classically: a delete starting
@@ -685,10 +695,11 @@ const tryFastSplice = (
 // silently assumed away. A real editor wanting this merge would need to extend
 // the content-leaf's window the same way the single-leaf path does.
 //
-// Returns null (→ rebuild-first) when: any id is unknown, a leaf in the span is
-// degenerate (empty), or `insert.after` lands in a leaf this function can't
-// attribute to prev/range/next (an exotic, disconnected after/delete
-// combination no realistic op produces).
+// Returns null (→ rebuild-first) when: any id is unknown, reviveIds resolve to a
+// scattered non-contiguous leaf set (real undo revives produced from a contiguous
+// delete resolve to a bounded leaf window), a leaf in the span is degenerate
+// (empty), or `insert.after` lands in a leaf this function can't attribute to
+// prev/range/next (an exotic, disconnected after/delete/revive combination).
 
 // Build the replacement leaf(ves) for a leaf whose runs became `newRuns`: a
 // single leaf (same id, version+1) if it still fits LEAF_TARGET, or a BALANCED
@@ -726,13 +737,12 @@ const tryFastRangeDelete = (
   after: InsertRef,
   content: readonly Run[],
 ): { built: Built; changed: readonly ChunkId[] } | null => {
-  if (reviveIds.length > 0) return null; // revives always take the rebuild-first path
-  if (deleteIds.length === 0) return null; // not a delete — the single-leaf path (or its own fallback) owns pure inserts
+  if (deleteIds.length === 0 && reviveIds.length === 0) return null; // no liveness range — the single-leaf path owns pure inserts
   const { root, leaves, idIndex, leafIndex, leafFullStart, nextCounter } = built;
   const hasContent = content.length > 0;
 
   const touchedLeaves = new Set<Leaf>();
-  for (const id of deleteIds) {
+  for (const id of [...deleteIds, ...reviveIds]) {
     const leaf = idIndex.get(idKey(id));
     if (!leaf) return null; // unknown id — let rebuild-first sort it out
     touchedLeaves.add(leaf);
@@ -749,7 +759,10 @@ const tryFastRangeDelete = (
   // separate case needed. When N=1 AND content (if any) lands in that same one
   // leaf, `tryFastSplice` already succeeded and this function is never reached
   // (see the `??` dispatch in `applySplice`), so there's no redundant work.
-  const indices = [...touchedLeaves].map((l) => leafIndex.get(l.id)!);
+  const indices = [...touchedLeaves].map((l) => leafIndex.get(l.id)!).sort((a, b) => a - b);
+  if (reviveIds.length > 0 && indices[indices.length - 1]! - indices[0]! + 1 !== indices.length) {
+    return null; // scattered revive: keep the true fallback for shapes undo's contiguous delete cannot produce
+  }
   const loIdx = Math.min(...indices);
   const hiIdx = Math.max(...indices);
   // Every leaf spanned, even one with no deleteIds of its own (an already-fully-
@@ -913,6 +926,12 @@ const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], pre
     chunks: function* () {
       for (const leaf of leaves) yield { id: leaf.id, version: leaf.version, runs: leaf.runs, liveLength: leaf.summary.liveLen } satisfies Chunk;
     },
+    chunk: (id) => {
+      const idx = leafIndex.get(id);
+      if (idx === undefined) return undefined;
+      const leaf = leaves[idx]!;
+      return { id: leaf.id, version: leaf.version, runs: leaf.runs, liveLength: leaf.summary.liveLen };
+    },
     runs: function* () {
       for (const leaf of leaves) yield* leafRuns(leaf);
     },
@@ -931,9 +950,10 @@ const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], pre
       // Fallback (narrow — see tryFastSplice's and tryFastRangeDelete's own doc
       // comments for exactly which shapes each declines): flatten the whole tree
       // and let spliceRuns recompress it end-to-end, exactly as before path-copy
-      // existed. No realistic op from this repo's op generators reaches here —
-      // both fast paths together cover single-leaf edits (incl. overflow-split)
-      // and multi-leaf range deletes (incl. one split on the content-receiving leaf).
+      // existed. Known clients are genuinely scattered revives, unknown ids,
+      // degenerate empty-leaf windows, and disconnected insert-after/liveness
+      // combinations. Undo/redo revives from contiguous deletes are NOT clients:
+      // idIndex resolves those into the bounded leaf windows fast-pathed above.
       const flat = [...iterLeaves(root)].flatMap((leaf) => [...leafRuns(leaf)]);
       const newRuns = spliceRuns(flat, deleteIds, reviveIds, livenessId, after, content);
       const newBuilt = buildTree(newRuns, leaves, nextCounter);

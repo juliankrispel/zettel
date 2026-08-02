@@ -218,6 +218,17 @@ test("hard-shape: COMBINED range-delete-across-leaves + overflow-causing insert 
   ]);
 });
 
+test("hard-shape: sumtree-revive undo of a multi-leaf range delete is bit-identical", () => {
+  const base: Run[] = [];
+  for (let i = 0; i < 3_000; i++) base.push(marker(pid("base", i), "paragraph"));
+  expect(chunkLiveBounds(sumTree(base)).length).toBeGreaterThan(10);
+
+  differential(arrayStore, sumTree, base, [
+    { at: 900, del: 1_200, insText: "" },
+    { at: 0, del: 0, insText: "", reviveCount: 1_200 },
+  ]);
+});
+
 // Task 3's Low finding, closed: a single insert whose content alone is >128
 // atoms (well past 2×LEAF_TARGET) forces splitBalanced's 3+-piece branch, which
 // the earlier insert-causing-split property (100 chars, 2-piece regime) never
