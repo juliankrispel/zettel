@@ -65,6 +65,7 @@ const openEvents = async (
   txns: string[];
   mentions: unknown[];
   working: unknown[][];
+  selections: unknown[][];
   events: { event: string; seq: number; file: string }[];
   close: () => void;
 }> => {
@@ -79,6 +80,7 @@ const openEvents = async (
   const txns: string[] = [];
   const mentions: unknown[] = [];
   const working: unknown[][] = [];
+  const selections: unknown[][] = [];
   const events: { event: string; seq: number; file: string }[] = [];
   const reader = res.body!.getReader();
   void (async () => {
@@ -108,12 +110,14 @@ const openEvents = async (
           }
           const work = /^event: working\ndata: (.*)$/m.exec(frame);
           if (work) working.push(JSON.parse(work[1]!) as unknown[]);
+          const selection = /^event: selection\ndata: (.*)$/m.exec(frame);
+          if (selection) selections.push(JSON.parse(selection[1]!) as unknown[]);
         }
         buf = buf.slice(buf.lastIndexOf("\n\n") + 2);
       }
     } catch { /* aborted */ }
   })();
-  return { presence, txns, mentions, working, events, close: () => ctrl.abort() };
+  return { presence, txns, mentions, working, selections, events, close: () => ctrl.abort() };
 };
 
 const parsedFrame = (frame: string): { event: string; data: unknown } | null => {
@@ -647,5 +651,50 @@ test("working claims are ephemeral SSE state and can be cleared", async () => {
   await until(() => (events.working.at(-1) as unknown[]).length === 0);
   assert.deepEqual(listAll(join(docDir, "txns")), [], "working status never appends a txn");
   events.close();
+  cleanup();
+});
+
+test("selection claims are ephemeral SSE state and clear on request or disconnect", async () => {
+  await startWith({});
+  const events = await openEvents("julian");
+  await settle();
+  assert.deepEqual(events.selections.at(-1), [], "new connections get an empty selection snapshot");
+
+  const claim = await fetch(`${base}/selection`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ seat: "julian", from: 5, to: 2 }),
+  });
+  assert.equal(claim.status, 200);
+  await until(() => events.selections.some((s) => s.length === 1));
+  const latest = events.selections.at(-1) as { seat: string; from: number; to: number; since: number }[];
+  assert.deepEqual(
+    latest.map(({ seat, from, to }) => ({ seat, from, to })),
+    [{ seat: "julian", from: 2, to: 5 }],
+  );
+  assert.equal(typeof latest[0]!.since, "number");
+
+  const clear = await fetch(`${base}/selection/clear`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ seat: "julian" }),
+  });
+  assert.equal(clear.status, 200);
+  await until(() => (events.selections.at(-1) as unknown[]).length === 0);
+
+  const claimAgain = await fetch(`${base}/selection`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ seat: "julian", from: 3, to: 3 }),
+  });
+  assert.equal(claimAgain.status, 200);
+  await until(() => events.selections.some((s) => (s as unknown[]).length === 1));
+  events.close();
+  await settle();
+  const observer = await openEvents();
+  await settle();
+  assert.deepEqual(observer.selections.at(-1), [], "closing a claimed seat clears its cursor/selection");
+  assert.deepEqual(listAll(join(docDir, "txns")), [], "selection status never appends a txn");
+  observer.close();
   cleanup();
 });

@@ -128,6 +128,9 @@ export interface MountHandle {
   // not counter-ordered, so a different agent's counter never needs advancing here).
   applyExternal(txn: Transaction | readonly Transaction[]): void;
   activeMarks(): { bold?: boolean; italic?: boolean; code?: boolean; link?: string; blockType?: string };
+  // Presentation refresh outside the transaction path: recomputes projection/decorations and
+  // reconciles the DOM without changing Doc, History, allocator, or onCommit stream.
+  refresh(): void;
   // The live DOM Selection as a `[from, to)` MODEL-offset range, or null when there is no
   // resolvable selection (ADR 017's deferred production selection->model-offset seam). Runs
   // the SAME resolveRange mapping onInput/dispatch use -- a real editing-API accessor, NOT
@@ -2850,6 +2853,34 @@ export const mount = (
     onCommit: (listener) => loop.onCommit(listener),
     applyExternal: (txn) => applyExternalPublic(txn),
     activeMarks: () => rootBinding.activeMarks(),
+    // The caret snapshot/restore here is the SAME pair `applyExternal` uses, for the same
+    // reason: `rootBinding.update()` reconciles, and reconcileBlockInto removes and
+    // re-appends a block's inline nodes whenever its inline shape changes -- which collapses
+    // any live Range anchored inside them. A decoration set is exactly such a shape change,
+    // and remote cursor/selection presence frames repaint decorations on every peer
+    // keystroke, so without this a peer merely MOVING THEIR CURSOR through the paragraph you
+    // are typing in drops your caret. The doc does not change across a refresh, so the
+    // anchors re-resolve to the offsets they were taken at.
+    //
+    // Contained and reported, per ADR 021 row 29 -- the same rule the applyExternal hooks
+    // follow: failing to put a caret back is survivable, provided it is said. A silent
+    // `try {} catch {}` here would be the swallowed-repaint bug wearing a `try`.
+    refresh: () => loop.runExclusive(() => {
+      const snap = rootBinding.debugSnapshotCaretAsAnchor();
+      rootBinding.update();
+      refreshCellLayer();
+      if (snap !== null) {
+        try {
+          rootBinding.debugRestoreCaretFromAnchor(snap, loop.getDoc());
+        } catch (e) {
+          opts?.onSkip?.({
+            code: "hook-threw",
+            detail: `refresh restoreCaret: ${e instanceof Error ? e.message : String(e)}`,
+          });
+        }
+      }
+      notify();
+    }),
     // Root-delegated: resolves against the ROOT binding's doc-view + offset map. A selection
     // inside a table cell is foreign to the root binding, so this returns null for it (the
     // Minor nested-host limitation -- see the interface doc comment).
