@@ -357,9 +357,14 @@ const bodyDocOf = (doc: Doc, threadId: PositionId): Doc => {
 // mark ops against anchors). Runs of identical attribute sets merge into one span; `from`/`to`
 // come back BLOCK-LOCAL (shifted by `start`).
 //
-// Kept as the differential oracle for `blockMarks` below — not dead code. It is the one thing in
-// the repo that still calls `attributesAt` per offset, on purpose, so the equivalence test in
-// block-marks-equivalence.test.ts has something independent to compare against.
+// ORACLE — sole caller is the differential gate; deleting it unproves the equivalence claim;
+// same pattern as arrayStore/sumtree. It is the one thing in the repo that still calls
+// `attributesAt` per offset, on purpose, so block-marks-equivalence.test.ts has something
+// independent to compare `blockMarks` against.
+//
+// FROZEN. Any future change to this function needs its own justification note in the commit —
+// an oracle "fixed" in the same change as the fast path it's meant to check proves nothing but
+// that the two agree with each other, not that either is correct.
 const blockMarksPerOffset = (body: Doc, start: number, end: number): ReplyMarkSpan[] => {
   const spans: ReplyMarkSpan[] = [];
   const open = new Map<string, { from: number; value?: string | undefined }>(); // exactOptionalPropertyTypes: allow explicit `undefined` writes below

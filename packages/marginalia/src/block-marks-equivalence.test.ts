@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 import fc from "fast-check";
-import { addMark, apply, doc, marker, pid, spliceAt, text, tx, type Doc } from "@zettel/model";
+import { addMark, apply, doc, marker, pid, removeMark, text, tx, type Doc } from "@zettel/model";
 import * as model from "@zettel/model";
 import { __debugBlockMarks } from "./comments.js";
 
@@ -35,6 +35,25 @@ describe("blockMarks per-run equals blockMarks per-offset", () => {
     expect(__debugBlockMarks.perRun(d, 1, 17)).toEqual(__debugBlockMarks.perOffset(d, 1, 17));
   });
 
+  // Review round 1, Important 1: bold/italic/code render as bare presence (`true`), so two
+  // overlapping ops of the same type were indistinguishable from each other in the OUTPUT --
+  // lowest-pidCompare, first-seen or last-seen would all look identical to "highest wins". Two
+  // overlapping same-type marks with DIFFERENT string values force a real choice: whichever wins
+  // publishes its own value, so a divergent winner rule now shows up as a divergent span.
+  test("overlapping same-type marks with different values force a winner choice", () => {
+    const d = markedBody([
+      { from: 1, to: 13, type: "link", value: "https://a.example" },
+      { from: 5, to: 17, type: "link", value: "https://b.example" },
+    ]);
+    const perRun = __debugBlockMarks.perRun(d, 1, 17);
+    expect(perRun).toEqual(__debugBlockMarks.perOffset(d, 1, 17));
+    // A genuine choice was made: the overlap region does not carry both values at once, and it
+    // does carry one of them -- this is what makes the equivalence check above meaningful rather
+    // than vacuous.
+    const overlapSpan = perRun.find((s) => s.type === "link" && s.from <= 4 && s.to > 4);
+    expect(["https://a.example", "https://b.example"]).toContain(overlapSpan?.value);
+  });
+
   test("random overlapping arrangements agree", () => {
     fc.assert(
       fc.property(
@@ -47,12 +66,36 @@ describe("blockMarks per-run equals blockMarks per-offset", () => {
           { minLength: 0, maxLength: 6 },
         ),
         (raw) => {
-          const d = markedBody(raw.map((r) => ({ from: r.from, to: Math.min(17, r.from + r.len), type: r.type })));
+          // Review round 1, Important 1: give every generated op a distinct value (indexed by
+          // its position in the array) so that WHICHEVER op wins the (type, offset) slot is
+          // visible in the resulting span's `value`, not just its presence. Without this, a
+          // wrong winner rule (e.g. lowest pidCompare, or first/last-seen) would still produce
+          // identical perRun/perOffset output for these three boolean-ish types, and 500 runs
+          // would pass for the wrong reason.
+          const d = markedBody(raw.map((r, i) => ({ from: r.from, to: Math.min(17, r.from + r.len), type: r.type, value: `v${i}` })));
           expect(__debugBlockMarks.perRun(d, 1, 17)).toEqual(__debugBlockMarks.perOffset(d, 1, 17));
         },
       ),
       { numRuns: 500 },
     );
+  });
+
+  // Review round 1, Important 2: `w === undefined || w.action !== "add"` in blockMarks is the
+  // SUPPRESSION branch -- a live non-add op doesn't just fail to publish, it actively closes an
+  // already-open span from a lower-ranked add. No `addMark`-only body can reach it. `removeMark`
+  // (no `target`) constructs the legacy key-form remove that marks.ts documents as a live LWW
+  // competitor within the (type, start, end) key (see marks.ts:20-24, isLiveClaim) -- distinct
+  // from `retireMark`'s ADR-019 retirement-by-name, which would remove the op from contention
+  // entirely rather than winning against it.
+  test("a legacy-form remove (no target) suppresses rather than fails to publish", () => {
+    let d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abcdefghijklmnop"));
+    d = apply(d, tx(meta, addMark(d, 1, 17, "bold", pid("m", 0))));       // whole-range add, lower pidCompare
+    d = apply(d, tx(meta, removeMark(d, 5, 10, "bold", pid("m", 1))));    // higher pidCompare, wins [5,10) and suppresses
+    const perRun = __debugBlockMarks.perRun(d, 1, 17);
+    expect(perRun).toEqual(__debugBlockMarks.perOffset(d, 1, 17));
+    // The suppression must actually have happened: one continuous bold span would mean the
+    // remove's win was never observed by the sweep.
+    expect(perRun.filter((s) => s.type === "bold").length).toBeGreaterThanOrEqual(2);
   });
 });
 
