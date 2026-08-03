@@ -334,10 +334,17 @@ test("the first insert into an empty document reports degenerate-empty-leaf+no-l
 // ids or content), so this is a reachability control rather than a hot-path finding — but it is a
 // real O(record) rebuild producing an identical tree, and it is reachable through the public API,
 // so it is reported rather than assumed away.
-test("a splice with no ids and no content reports empty-edit+no-liveness-range", () => {
+//
+// THE LAYER IS PINNED HERE, not just the reason (2026-08-03, whole-branch review). `reasonsOf`
+// discards `layer`, so before this assertion `sumtree.ts`'s `layer: "sumtree"` was asserted
+// NOWHERE: renaming it to `"WRONG-LAYER"` left 391 tests green. A mis-tagged layer silently empties
+// every `byLayer("sumtree")` query and routes a real alarm to the wrong owner, so one control per
+// layer asserts the whole object. (The projector's cold-start control already does; threads'
+// cold-start control now does too.)
+test("a splice with no ids and no content reports empty-edit+no-liveness-range, on the sumtree layer", () => {
   const store = seamStore();
   const reported = collectFallbacks(() => { store.applySplice([], [], undefined, "doc-start", []); });
-  expect(reasonsOf(reported)).toEqual(["empty-edit+no-liveness-range"]);
+  expect(reported).toEqual([{ layer: "sumtree", reason: "empty-edit+no-liveness-range" }]);
 });
 
 // NO CONTROL, DECLARED: `degenerate-range-leaf` (sumtree.ts:853) and `degenerate-neighbour-leaf`

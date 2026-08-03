@@ -22,7 +22,7 @@
 import { expect, test } from "vitest";
 import {
   apply, fallbackCollector, indent, marker, pid, spliceAt, sumTree, text, tx,
-  type Chunk, type Doc, type Fallback, type Run,
+  type Chunk, type Doc, type Fallback, type Run, type RunStore,
 } from "@zettel/model";
 import { projector, debugSetFallbackSinkForTest } from "@zettel/projection";
 import { buildAgedRecord } from "./aged-record.js";
@@ -45,6 +45,19 @@ const meta = { origin: "t", agent: "a" } as const;
 // splits. So a fixture proves "no corpus shape reaches a fallback" only for records whose
 // RECEIVING LEAF has headroom — which every fixture below states in its own arithmetic instead of
 // leaving it to luck.
+//
+// EVERY FIXTURE BELOW STATES ITS LEAF SIZES IN A `leaves:` FIELD AND THE GATE ASSERTS THEM
+// (2026-08-03, whole-branch review). Before that this arithmetic lived only in prose, and it had
+// ALREADY DRIFTED: `proseMultiChunk`'s comment claimed "41 positions each ... 23 free per leaf and
+// one block per leaf" while the measured sizes are `[42, 41, 41, 40]`. Nothing asserted any of it,
+// so replacing `proseMultiChunk` with a single one-block, one-chunk doc — destroying its entire
+// reason to exist — left this file green at 11/11. That is FINDING 1's own defect class
+// (commit f402cae) recurring in the file f402cae fixed, which is what a stated-but-unasserted
+// fixture claim will always eventually do. `sumtree-fallback.test.ts:150` does it this way; so
+// does this file now.
+const leafSizes = (store: RunStore): number[] =>
+  [...store.chunks()].map((c) => c.runs.reduce((n, r) => n + (r.kind === "text" ? r.text.length : 1), 0));
+
 const blockRuns = (blocks: number, textLen: number): Run[] => {
   const runs: Run[] = [];
   for (let i = 0; i < blocks; i++) {
@@ -65,14 +78,23 @@ const proseOneChunk = (): Doc => {
   return { store: sumTree(runs), markOps: [] };
 };
 
-// FOUR blocks over FOUR chunks — 41 positions each (marker + 40), so 23 free per leaf and one
-// block per leaf. This is the multi-chunk coverage FINDING 1 asked for: the corpus edits land in
-// chunk 0 of a doc that genuinely has chunks 1-3 behind it.
+// FOUR blocks over FOUR chunks. Each block is 41 positions (marker + 40), but the LEAVES are
+// `[42, 41, 41, 40]` — measured, and corrected 2026-08-03 from a comment that claimed "41
+// positions each ... one block per leaf". `chunkRuns` closes a leaf when the NEXT RUN would push
+// it past LEAF_TARGET=64, and a run is a marker or a text run, not a block: leaf 0 takes
+// marker+text+marker (1+40+1 = 42) and stops because the following 40-char text would make 82.
+// So every leaf straddles a block boundary, holding one block's text and the NEXT block's marker.
+// "One block per leaf" was never true of this fixture.
+//
+// The receiving leaf (leaf 0, where every corpus generation edits — live offsets 1 and 2) is the
+// one at 42, so it has 22 free positions, not 23. That still clears `paste`'s k=11, which is what
+// the negative gate needs from it. This is the multi-chunk coverage FINDING 1 asked for: the
+// corpus edits land in chunk 0 of a doc that genuinely has chunks 1-3 behind it.
 const proseMultiChunk = (): Doc => ({ store: sumTree(blockRuns(4, 40)), markOps: [] });
 
 const HEADROOM_FIXTURES = [
-  { name: "one block, four text runs, one chunk (31 free positions)", make: proseOneChunk },
-  { name: "four blocks, four chunks (23 free positions each)", make: proseMultiChunk },
+  { name: "one block, four text runs, one chunk (31 free positions)", make: proseOneChunk, leaves: [33] },
+  { name: "four blocks, four chunks (22 free in the receiving leaf)", make: proseMultiChunk, leaves: [42, 41, 41, 40] },
 ] as const;
 
 // The fixture the positive controls prime with. Same as `proseOneChunk` — a control forces its own
@@ -107,8 +129,19 @@ const collectFallbacks = (body: () => void): Fallback[] => {
 // version, never once per multi-transaction edit. Jumping straight to the end of a multi-step
 // member would advance the store more than one step and trip the foreign-lineage guard, which is
 // a different question (the external-apply batch gap, audit row 6) with its own pin below.
-test("no op-corpus shape sends the projector to a fallback, generation by generation", () => {
+//
+// THE NAME CARRIES THE QUALIFIER (2026-08-03, whole-branch review). It used to read "no op-corpus
+// shape sends the projector to a fallback" flat — a claim the PIN directly below proves false for
+// four of six members. The branch settled this question one commit earlier, for the pin's own
+// name: the name is what a CI reader sees, so a qualifier that lives only in the header is a
+// qualifier that is not there.
+test("on a record whose receiving leaf has room, no op-corpus shape sends the projector to a fallback, generation by generation", () => {
   for (const fixture of HEADROOM_FIXTURES) {
+    // The fixture's stated leaf arithmetic, asserted rather than narrated: this gate's whole
+    // claim is scoped by "the receiving leaf has room", so a fixture that silently stops having
+    // headroom would keep the gate green while draining its meaning.
+    expect(leafSizes(fixture.make().store), `fixture "${fixture.name}" no longer has its stated leaf arithmetic`)
+      .toEqual([...fixture.leaves]);
     for (const member of OP_CORPUS) {
       if (member.pending !== undefined) continue; // declared, not yet runnable — see op-corpus.ts
       const p = projector();
