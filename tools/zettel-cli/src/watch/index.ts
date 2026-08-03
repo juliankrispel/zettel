@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { decideWake, type Wake } from "./decide.ts";
 import { listTxnFiles, startFeed, type Feed } from "./seen.ts";
 import { createQueue } from "./queue.ts";
@@ -128,6 +128,7 @@ const connectPresence = (butler: string | null, self: string, log: (line: string
 
 const connectButlerEvents = (
   butler: string,
+  docDir: string,
   self: string,
   wakeOnAgents: boolean,
   seen: Set<string>,
@@ -140,7 +141,7 @@ const connectButlerEvents = (
 
   void (async () => {
     while (!ac.signal.aborted) {
-      const params = new URLSearchParams({ as: self });
+      const params = new URLSearchParams({ as: self, doc: docDir });
       if (epoch !== null) {
         params.set("since", String(cursor));
         params.set("epoch", epoch);
@@ -220,6 +221,7 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
   if (!existsSync(join(dir, "base.json"))) throw new Error(`no base.json in ${dir} — not a record directory`);
   if (!existsSync(txnsDir)) throw new Error(`no txns/ in ${dir} — not a record directory`);
   const log = opts?.log ?? ((l: string) => console.log(`zettel watch: ${l}`));
+  const docDir = resolve(dir);
   const butler = opts?.butler ?? null;
   const rosterOf = opts?.rosterOf ?? fetchRoster;
   const wakeOnAgents = opts?.wakeOnAgents ?? false;
@@ -259,7 +261,7 @@ export const runWatch = (dir: string, self: string, opts?: WatchOpts): Watcher =
       ? opts.presenceOf(butler, self, log)
       : butler === null
         ? connectPresence(butler, self, log)
-        : connectButlerEvents(butler, self, wakeOnAgents, seen, routeEvent, log);
+        : connectButlerEvents(butler, docDir, self, wakeOnAgents, seen, routeEvent, log);
 
   feed =
     butler !== null && opts?.presenceOf === undefined

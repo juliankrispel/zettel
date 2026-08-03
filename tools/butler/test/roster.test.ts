@@ -33,8 +33,11 @@ const startWith = async (): Promise<void> => {
   base = `http://127.0.0.1:${await listen(server)}`;
 };
 
-const openEvents = async (as?: string): Promise<{ close: () => void }> => {
-  const url = `${base}/events${as === undefined ? "" : `?as=${encodeURIComponent(as)}`}`;
+const openEvents = async (as?: string, doc: string | null | undefined = as === undefined ? undefined : docDir): Promise<{ close: () => void }> => {
+  const params = new URLSearchParams();
+  if (as !== undefined) params.set("as", as);
+  if (doc !== undefined && doc !== null) params.set("doc", doc);
+  const url = `${base}/events${params.size === 0 ? "" : `?${params}`}`;
   const ctrl = new AbortController();
   const res = await fetch(url, { signal: ctrl.signal });
   const reader = res.body!.getReader();
@@ -75,6 +78,22 @@ test("GET /roster names a connected seat", async (t) => {
   await settle();
   assert.deepEqual((await roster()).map((s) => s.agent), ["cc/probe"]);
   conn.close();
+});
+
+test("GET /roster ignores a named events connection for another record", async (t) => {
+  t.after(cleanup);
+  await startWith();
+  const noDoc = await openEvents("cc/stale-watch", null);
+  const wrongDoc = await openEvents("cc/other-record", join(tmpdir(), "other.zettel"));
+  const currentDoc = await openEvents("cc/current-record");
+  try {
+    await settle();
+    assert.deepEqual((await roster()).map((s) => s.agent), ["cc/current-record"]);
+  } finally {
+    noDoc.close();
+    wrongDoc.close();
+    currentDoc.close();
+  }
 });
 
 // The property `zettel watch` leans on: an absent seat means nobody is holding it, so the

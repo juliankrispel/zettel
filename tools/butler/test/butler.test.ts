@@ -59,6 +59,7 @@ const startWith = async (
 const openEvents = async (
   as?: string,
   since?: number,
+  doc: string | null | undefined = as === undefined ? undefined : docDir,
 ): Promise<{
   presence: unknown[][];
   txns: string[];
@@ -70,6 +71,7 @@ const openEvents = async (
   const params = new URLSearchParams();
   if (as !== undefined) params.set("as", as);
   if (since !== undefined) params.set("since", String(since));
+  if (doc !== undefined && doc !== null) params.set("doc", doc);
   const url = `${base}/events${params.size === 0 ? "" : `?${params}`}`;
   const ctrl = new AbortController();
   const res = await fetch(url, { signal: ctrl.signal });

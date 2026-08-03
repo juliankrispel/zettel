@@ -360,7 +360,9 @@ const refresh = async (): Promise<void> => {
 
 // `?as=` is how this tab appears in the butler's presence roster.
 const connect = (): void => {
-  const es = new EventSource(`${BUTLER}/events?as=${encodeURIComponent(AGENT)}`);
+  const params = new URLSearchParams({ as: AGENT });
+  if (DOC_DIR !== null) params.set("doc", DOC_DIR);
+  const es = new EventSource(`${BUTLER}/events?${params}`);
   es.addEventListener("txn", () => void refresh());
   es.addEventListener("presence", (e) => {
     try {

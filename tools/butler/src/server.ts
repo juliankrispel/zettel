@@ -177,6 +177,11 @@ const mintingSeatOf = (txn: unknown): string | null => {
 
 const eventFrame = (e: ButlerEvent): string => `event: ${e.event}\ndata: ${JSON.stringify(e)}\n\n`;
 
+const sameDoc = (servedDocDir: string, claimedDocDir: string | null): boolean => {
+  if (claimedDocDir === null || claimedDocDir === "") return false;
+  return resolve(claimedDocDir) === servedDocDir;
+};
+
 // SSE: emit the name of every new txn file the watcher observes, plus a `presence` roster of
 // connections that named themselves with `?as=`. The roster is CONNECTION METADATA about
 // sockets this process already owns — no document byte is parsed to build it, so the relay
@@ -186,7 +191,9 @@ const handleEvents = (
   req: IncomingMessage,
   res: ServerResponse,
   as: string | null,
+  doc: string | null,
   sinceSeq: number | null,
+  servedDocDir: string,
   epoch: string,
   headSeq: number,
   clients: Set<ServerResponse>,
@@ -205,7 +212,7 @@ const handleEvents = (
   res.write(eventFrame({ event: "hello", seq: headSeq, epoch }));
   res.write(": connected\n\n"); // a comment frame flushes headers immediately
   clients.add(res);
-  if (as !== null && as !== "") {
+  if (as !== null && as !== "" && sameDoc(servedDocDir, doc)) {
     seats.set(res, as);
     if (!since.has(as)) since.set(as, Date.now());
   }
@@ -229,7 +236,8 @@ const handleEvents = (
 };
 
 export const createButler = (docDir: string, opts: ButlerOptions = {}): Server => {
-  const txnsDir = join(docDir, "txns");
+  const servedDocDir = resolve(docDir);
+  const txnsDir = join(servedDocDir, "txns");
   const clients = new Set<ServerResponse>();
   const seats = new Map<ServerResponse, string>();
   const since = new Map<string, number>();
@@ -260,10 +268,10 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
   const pointerFor = (file: string, mintingSeat: string | null, seat: string): MentionPointer => ({
     kind: "txns",
     seat,
-    dir: docDir,
+    dir: servedDocDir,
     wakes: [{ file, from: mintingSeat }],
     manners: "Respond only to the thread(s) named by this summons; do not survey unrelated threads.",
-    mandate: `Find the thread(s) with \`zettel read ${docDir} --comments\` and answer what you were asked.`,
+    mandate: `Find the thread(s) with \`zettel read ${servedDocDir} --comments\` and answer what you were asked.`,
     stopCondition: "Post one reply, then stop.",
   });
 
@@ -409,7 +417,7 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
     const url = new URL(req.url ?? "/", "http://localhost");
     const path = url.pathname;
     if (req.method === "OPTIONS") { res.writeHead(204, CORS); return void res.end(); } // CORS preflight
-    if (req.method === "GET" && path === "/doc") return handleGetDoc(res, docDir, txnsDir);
+    if (req.method === "GET" && path === "/doc") return handleGetDoc(res, servedDocDir, txnsDir);
     if (req.method === "GET" && path === "/txns") return handleGetTxns(res, txnsDir, url.searchParams.get("since"));
     // A ONE-SHOT read of the same in-memory roster the `presence` frames carry. `zettel watch`
     // routes its dispatch on this (spec Part B: roster-present → the holder answers,
@@ -445,7 +453,9 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
         req,
         res,
         url.searchParams.get("as"),
+        url.searchParams.get("doc"),
         sinceSeq,
+        servedDocDir,
         epoch,
         nextEventSeq - 1,
         clients,

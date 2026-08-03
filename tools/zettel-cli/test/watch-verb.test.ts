@@ -2,7 +2,7 @@ import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { runWatch, type Watcher } from "../src/watch/index.ts";
 
 // The whole loop, wired: notice -> decide -> debounce -> route. There is no spawn step any more
@@ -279,7 +279,10 @@ test("with --butler, hello baselines the reconnect cursor before any replay", as
   w = runWatch(dir, SELF, { butler: "http://butler.test", debounceMs: 10, log: (l) => lines.push(l) });
   await until(() => eventUrls.length >= 2, 8000);
 
-  assert.equal(eventUrls[0], `http://butler.test/events?as=${encodeURIComponent(SELF)}`);
+  const first = new URL(eventUrls[0]!);
+  assert.equal(first.origin + first.pathname, "http://butler.test/events");
+  assert.equal(first.searchParams.get("as"), SELF);
+  assert.equal(first.searchParams.get("doc"), resolve(dir));
   assert.ok(eventUrls[1]!.includes("since=42"), "first hello defines the reconnect cursor");
   assert.ok(eventUrls[1]!.includes("epoch=epoch-a"), "cursor is scoped to the hello epoch");
   assert.equal(lines.some((l) => l.includes("events unavailable")), false);
