@@ -6,6 +6,9 @@
 // rather than as a rediscovery in a profiler.
 //
 // Adding to this list is the standing response to an incident. Name the shape, add the member.
+//
+// Admission standard: a member ships with its observed live/full delta, measured against a real
+// doc, or it does not ship -- a member is what it does, not what it is named.
 
 import { apply, positionIdAt, revive, spliceAt, text as textRun, tx, type Doc } from "@zettel/model";
 
