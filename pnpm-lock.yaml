@@ -59,6 +59,9 @@ importers:
 
   packages/fuzz:
     dependencies:
+      '@zettel/editor-core':
+        specifier: workspace:*
+        version: link:../editor-core
       '@zettel/model':
         specifier: workspace:*
         version: link:../model
