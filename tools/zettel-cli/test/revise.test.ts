@@ -54,6 +54,7 @@ test("revise resolves a block handle, edits in place, and no-ops without writing
 
     const out = zettel(root, ["revise", dir, handle, "alpha BETA gamma!"], "advisor/cli");
     assert.match(out, new RegExp(`revised ${handle} as advisor/cli`));
+    assert.match(out, /replaced:\nalpha beta gamma\n?$/);
     assert.equal(txnCount(dir), before + 1, "a real revision writes exactly one txn");
     assert.match(zettel(root, ["read", dir]), /alpha BETA gamma!/);
     assert.equal(
@@ -65,6 +66,80 @@ test("revise resolves a block handle, edits in place, and no-ops without writing
     const noOp = zettel(root, ["revise", dir, handle, "alpha BETA gamma!"], "advisor/cli");
     assert.match(noOp, new RegExp(`unchanged ${handle} as advisor/cli`));
     assert.equal(txnCount(dir), before + 1, "an unchanged revision must not write a txn");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("revise parses multiline markdown into real blocks and reports blast radius", () => {
+  const root = mkdtempSync(join(tmpdir(), "zettel-revise-structural-"));
+  const dir = join(root, "record.zettel");
+  try {
+    zettel(root, ["init", dir]);
+    zettel(root, ["append", dir, "one paragraph"]);
+    const handle = handleBeside(zettel(root, ["read", dir, "--handles"]), "one paragraph");
+    const before = txnCount(dir);
+
+    const out = zettel(root, ["revise", dir, handle, "- alpha\n- beta\n- gamma"], "advisor/cli");
+    assert.match(out, new RegExp(`revised ${handle} as advisor/cli`));
+    assert.match(out, /blast radius: replaced 1 block with 3 blocks/);
+    assert.match(out, /replaced:\none paragraph\n?$/);
+    assert.equal(txnCount(dir), before + 1, "a structural revision writes one txn");
+
+    const handles = zettel(root, ["read", dir, "--handles"]);
+    assert.match(handles, /- alpha/);
+    assert.match(handles, /- beta/);
+    assert.match(handles, /- gamma/);
+    assert.notEqual(handleBeside(handles, "- alpha"), handle, "structural replacement tombstones the old block marker");
+
+    const afterStructural = txnCount(dir);
+    const stale = spawnSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "revise", dir, handle, "wrong place"], {
+      cwd: root, env: env(root, "advisor/cli"), encoding: "utf8",
+    });
+    assert.notEqual(stale.status, 0);
+    assert.match(stale.stderr, /block handle not found/);
+    assert.equal(txnCount(dir), afterStructural, "a dead handle must refuse before writing");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("revise parses inline markdown while preserving the block marker handle", () => {
+  const root = mkdtempSync(join(tmpdir(), "zettel-revise-inline-"));
+  const dir = join(root, "record.zettel");
+  try {
+    zettel(root, ["init", dir]);
+    zettel(root, ["append", dir, "plain text"]);
+    const handle = handleBeside(zettel(root, ["read", dir, "--handles"]), "plain text");
+
+    zettel(root, ["revise", dir, handle, "plain **bold** [link](https://x.test)"], "advisor/cli");
+
+    const afterHandles = zettel(root, ["read", dir, "--handles"]);
+    assert.equal(handleBeside(afterHandles, "plain bold link"), handle);
+    assert.match(zettel(root, ["read", dir, "--markdown"]), /plain \*\*bold\*\* \[link\]\(https:\/\/x\.test\)/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("revise of one list item preserves sibling handles", () => {
+  const root = mkdtempSync(join(tmpdir(), "zettel-revise-list-siblings-"));
+  const dir = join(root, "record.zettel");
+  try {
+    zettel(root, ["init", dir]);
+    zettel(root, ["append", dir, "1. one\n2. two\n3. three\n4. four\n5. five\n6. six\n7. seven"]);
+    const beforeHandles = zettel(root, ["read", dir, "--handles"]);
+    const siblings = ["1. one", "3. three", "4. four", "5. five", "6. six", "7. seven"]
+      .map((label) => [label, handleBeside(beforeHandles, label)] as const);
+    const item2 = handleBeside(beforeHandles, "2. two");
+
+    zettel(root, ["revise", dir, item2, "TWO"], "advisor/cli");
+
+    const afterHandles = zettel(root, ["read", dir, "--handles"]);
+    assert.equal(handleBeside(afterHandles, "2. TWO"), item2, "the revised item keeps its own marker handle");
+    for (const [label, handle] of siblings) {
+      assert.equal(handleBeside(afterHandles, label), handle, `${label}'s handle must not move`);
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

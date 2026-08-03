@@ -110,22 +110,15 @@ const readingText = (tree: ProjTree): string => {
 // The handle column is padded to a common width (handles vary in length with the minting agent's
 // name) so the prose stays readable as a column; the author column is not, which keeps `--authors`
 // alone byte-for-byte what it always printed.
-const EMPTY_CELL = "(empty)";
-
 const annotatedText = (
   doc: Doc,
   want: { readonly handles: boolean; readonly authors: boolean },
 ): { text: string; empties: number } => {
-  // `marginalia` markers are excluded for the same reason `renderBlocks` skips them: the comment
-  // region is shown by --comments, not by the body reading, so a column for it would have no line
-  // to sit on and every row below would slip by one.
-  const spans = blockSpans(doc).filter((b) => !b.marginalia);
-  // A block `comment` would refuse gets `(empty)` instead of its handle. Rationale in help.ts's
-  // `read` prose: a fresh record's only block is empty, so the FIRST handle a stranger could copy
-  // would be the one that refuses — a token that parses, looks copyable, and then fails. That is
-  // the "example that pretends to be executable" class the placeholder vocabulary exists to
-  // abolish, and printing it here would reintroduce it one screen further in.
-  const handles = spans.map((b) => (commentable(b) ? serializePositionId(b.id) : EMPTY_CELL));
+  // The rows must match `renderBlocks`: body blocks only. List/container markers are real model
+  // structure but they render no line here; printing handles for them shifts every following
+  // handle beside the wrong visible text.
+  const spans = blockSpans(doc).filter((b) => isBodyBlock(b.markerType));
+  const handles = spans.map((b) => serializePositionId(b.id));
   const width = handles.reduce((w, h) => Math.max(w, h.length), 0);
   const authors = spans.map((b) => `[${authorship(doc, b.from - 1, b.from)[0]?.agent ?? b.id.agent}]`);
 
@@ -133,13 +126,13 @@ const annotatedText = (
     .split("\n")
     .map((line, i) => {
       const cells: string[] = [];
-      if (want.handles) cells.push((handles[i] ?? EMPTY_CELL).padEnd(width));
+      if (want.handles) cells.push((handles[i] ?? "").padEnd(width));
       if (want.authors) cells.push(authors[i] ?? "[?]");
       return [...cells, line].join(" ").replace(/\s+$/, "");
     })
     .join("\n");
 
-  return { text, empties: handles.filter((h) => h === EMPTY_CELL).length };
+  return { text, empties: 0 };
 };
 
 const chip = (rs: readonly ReactionSummary[]): string => rs.length ? "  " + rs.map((r) => `${r.emoji}${r.count}`).join(" ") : "";
@@ -263,11 +256,13 @@ const postWorking = async (
 
 interface BlockSpan {
   readonly id: PositionId;
+  readonly markerOffset: number;
+  readonly markerType: string;
+  readonly parent: PositionId | undefined;
   /** First text offset inside the block (just past its marker). */
   readonly from: number;
   /** One past the block's last atom; equal to `from` when the block is empty. */
   readonly to: number;
-  readonly marginalia: boolean;
 }
 
 const blockSpans = (doc: Doc): BlockSpan[] => {
@@ -277,6 +272,7 @@ const blockSpans = (doc: Doc): BlockSpan[] => {
   for (let i = 0; i < runs.length; i++) {
     const r = runs[i]!;
     if (r.kind === "marker") {
+      const markerOffset = offset;
       const from = offset + 1;
       let to = from;
       for (let j = i + 1; j < runs.length; j++) {
@@ -284,21 +280,21 @@ const blockSpans = (doc: Doc): BlockSpan[] => {
         if (rr.kind === "marker") break;
         to += rr.kind === "text" ? rr.text.length : 1;
       }
-      out.push({ id: r.id, from, to, marginalia: !isBodyBlock(r.markerType) });
+      out.push({ id: r.id, markerOffset, markerType: r.markerType, parent: r.parent, from, to });
     }
     offset += r.kind === "text" ? r.text.length : 1;
   }
   return out;
 };
 
-// THE refusal predicate, stated once. `comment` throws on it; `--handles` prints `(empty)` instead
-// of a handle for it. One definition, so the listing cannot advertise a block the verb rejects.
+// THE refusal predicate, stated once. `comment` throws on it; `--handles` still prints the marker
+// handle because the handle names the block, while the write verb owns this refusal.
 const commentable = (r: { readonly from: number; readonly to: number }): boolean => r.to > r.from;
 
-const blockRange = (doc: Doc, markerId: PositionId): { from: number; to: number } => {
+const blockRange = (doc: Doc, markerId: PositionId): BlockSpan => {
   const b = blockSpans(doc).find((x) => x.id.agent === markerId.agent && x.id.counter === markerId.counter);
   if (!b) throw new Error(`zettel: block handle not found: ${serializePositionId(markerId)}`);
-  return { from: b.from, to: b.to };
+  return b;
 };
 
 // ---- verbs -----------------------------------------------------------------
@@ -329,18 +325,8 @@ const cmdRead = (dir: string, flags: ReadonlySet<string>): void => {
   const handles = flags.has("handles");
   const authors = flags.has("authors");
   if (handles || authors) {
-    const { text, empties } = annotatedText(c.doc, { handles, authors });
+    const { text } = annotatedText(c.doc, { handles, authors });
     console.log(text);
-    // The legend goes to STDERR, next to persistSeat's advisory and for the same reason: stdout is
-    // the document, and a reader piping `read --handles` into grep must not find prose about the
-    // tool mixed into it. A marker nobody can interpret is a dead end, so it is explained — just
-    // not in the data stream.
-    if (handles && empties > 0) {
-      console.error(
-        `zettel: ${empties} block${empties === 1 ? "" : "s"} shown as ${EMPTY_CELL} — no handle, because ` +
-        `'zettel comment' refuses an empty block. Put text in it first ('zettel append ${dir} …').`,
-      );
-    }
   } else console.log(readingText(project(c.doc)));
   if (flags.has("comments")) { console.log("\n--- comments ---"); console.log(commentsText(c.doc, flags.has("show-deleted"))); }
 };
@@ -416,9 +402,23 @@ const cmdRevise = (dir: string, handle: string, newText: string): void => {
     console.log(`unchanged ${handle}${actingSuffix()}`);
     return;
   }
-  const file = c.replaceBlockText(range.from, oldText, newText, Date.now());
-  writeTxn(dir, file);
+  const result = c.replaceBlockMarkdown(
+    range.markerOffset,
+    range.from,
+    range.to,
+    range.markerType,
+    range.parent,
+    oldText,
+    newText,
+    Date.now(),
+  );
+  writeTxn(dir, result.file);
   console.log(`revised ${handle}${actingSuffix()}`);
+  if (!result.preservedMarker || result.insertedBlocks !== 1) {
+    console.log(`blast radius: replaced 1 block with ${result.insertedBlocks} block${result.insertedBlocks === 1 ? "" : "s"}`);
+  }
+  console.log("replaced:");
+  console.log(oldText);
 };
 
 const cmdReply = async (dir: string, thread: string, textArg: string, butler: string | null): Promise<void> => {

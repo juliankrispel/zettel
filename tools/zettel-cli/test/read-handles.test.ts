@@ -1,11 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { serializePositionId } from "@zettel/model";
 
 // THE DOOR GATE. `zettel comment <dir> <block-handle> <text>` is the only way to OPEN a thread
 // from the CLI, and until this slice no verb printed a block handle — so the argument it requires
@@ -76,9 +75,9 @@ assert.ok(built);
 
 // ---- gate 1: every printed handle is one `comment` accepts ------------------
 
-test("every handle 'read --handles' prints opens a thread on the block shown beside it", () => {
+test("every non-empty handle 'read --handles' prints opens a thread on the block shown beside it", () => {
   const rows = rowsOf(zettel(["read", RECORD, "--handles"]));
-  const withHandles = rows.filter((r) => r.handle !== null);
+  const withHandles = rows.filter((r) => r.handle !== null && r.rest.length > 0);
   assert.ok(
     withHandles.length >= 2,
     `--handles printed no usable handle for a record with two appended blocks — the door is still shut:\n${rows.map((r) => JSON.stringify(r)).join("\n")}`,
@@ -105,40 +104,25 @@ test("every handle 'read --handles' prints opens a thread on the block shown bes
 // ---- gate 2: the empty block ------------------------------------------------
 //
 // A freshly-init'd record's only block is empty, and `comment` REFUSES an empty block — correct
-// behaviour, and the first thing a stranger meets. Printing that block's handle anyway would hand
-// the reader a token that parses, looks copyable, and then refuses: the same "example that pretends
-// to be executable" class the front page's placeholder vocabulary exists to abolish. So the handle
-// column shows `(empty)` for it instead, and the command says on stderr why.
+// behaviour, and the first thing a stranger meets. The handle itself is still a real block marker:
+// read prints it, and the write verb owns the refusal.
 
-test("a block with no text is marked '(empty)', never handed out as a handle", () => {
+test("a block with no text still prints its marker handle", () => {
   const r = capture(["read", FRESH, "--handles"]);
   assert.equal(r.status, 0, `read --handles failed on a fresh record: ${r.stderr}`);
   const rows = rowsOf(r.stdout);
-  assert.deepEqual(
-    rows.map((x) => x.handle), [null],
-    `a fresh record's one block is empty and 'comment' refuses it — its handle must not be printed:\n${r.stdout}`,
-  );
-  assert.match(r.stdout, /\(empty\)/, `the empty block must still be SHOWN, or a stranger sees a blank screen:\n${r.stdout}`);
-  assert.match(
-    r.stderr, /empty block/,
-    `the '(empty)' marker must explain itself — an unexplained marker is a dead end:\n${r.stderr}`,
-  );
+  assert.equal(rows.length, 1);
+  assert.match(rows[0]!.handle ?? "", /^\d+\.[A-Za-z0-9_-]+$/);
+  assert.equal(rows[0]!.rest, "");
+  assert.equal(r.stderr, "");
 });
 
-// The marker is not decoration: it must agree with the refusal it predicts. Both facts are read
-// from the same fresh record, so a change to either side goes red.
-test("'(empty)' predicts exactly the refusal 'comment' produces for that block", () => {
-  const mixed = capture(["read", RECORD, "--handles"]);
-  const rows = rowsOf(mixed.stdout);
-  const marked = rows.filter((x) => x.handle === null);
-  assert.equal(marked.length, 1, `the mixed fixture has exactly one empty block (init's birth marker):\n${mixed.stdout}`);
-  assert.match(marked[0]!.rest, /^\(empty\)/, `the empty block's row must carry the marker:\n${mixed.stdout}`);
-  assert.equal(mixed.status, 0);
+test("comment refuses the empty block handle that read --handles prints", () => {
+  const rows = rowsOf(capture(["read", FRESH, "--handles"]).stdout);
+  const handle = rows[0]!.handle;
+  assert.ok(handle, `fresh record should print its empty block handle:\n${rows.map((r) => r.rest).join("\n")}`);
 
-  // ...and the record really does contain a block that comment refuses, so the marker is reporting
-  // a fact and not describing an imaginary one. (The handle is not obtainable from --handles by
-  // design; it is derived here from the birth txn, which is the only remaining way to name it.)
-  const r = capture(["comment", FRESH, birthHandle(FRESH), "anything"]);
+  const r = capture(["comment", FRESH, handle, "anything"]);
   assert.notEqual(r.status, 0, "comment must still refuse an empty block");
   assert.match(r.stderr, /cannot comment an empty block/);
 });
@@ -172,22 +156,3 @@ test("--handles and --authors stack, and --authors alone still prints no handle"
     assert.match(line, /^\[/, `--authors prefixes each line with [agent]:\n${authorsOnly}`);
   }
 });
-
-// The birth marker's handle, read out of the record's own txn JSON. This is the ONLY thing in this
-// file that decodes the record by hand, and it is here precisely because the product deliberately
-// refuses to print it.
-function birthHandle(rec: string): string {
-  const dir = join(rec, "txns");
-  const walk = (d: string): string[] =>
-    readdirSync(d, { withFileTypes: true }).flatMap((e) =>
-      e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith(".json") ? [join(d, e.name)] : []);
-  for (const f of walk(dir)) {
-    const env = JSON.parse(readFileSync(f, "utf8")) as { ops?: { insert?: { content?: { kind?: string; id?: { agent: string; counter: number } }[] } }[] };
-    for (const op of env.ops ?? []) {
-      for (const run of op?.insert?.content ?? []) {
-        if (run?.kind === "marker" && run.id) return serializePositionId(run.id);
-      }
-    }
-  }
-  throw new Error(`no block marker found in ${rec}`);
-}

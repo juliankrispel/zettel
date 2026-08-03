@@ -90,7 +90,9 @@ test("G-11: a comment thread is reported on STDERR and never reaches stdout", ()
   // The only way to open a thread from the CLI is a block handle, and `read --handles`
   // is the only verb that prints one. Feed it back rather than hand-building it.
   const handles = run(["read", dir, "--handles"]).stdout;
-  const handle = handles.split("\n").map((l) => l.trim().split(/\s+/)[0]).find((h) => h && /\./.test(h));
+  const handle = handles.split("\n")
+    .map((l) => /^(\d+\.[A-Za-z0-9_-]+)\s+(.+)$/.exec(l))
+    .find((m): m is RegExpExecArray => m !== null && m[2] === "a sentence worth annotating")?.[1];
   assert.ok(handle, `expected a block handle in: ${handles}`);
   run(["comment", dir, handle!, "a private remark about the sentence"]);
 

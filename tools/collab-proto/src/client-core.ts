@@ -1,6 +1,6 @@
 import {
-  spliceAt, text, marker, tx, apply, addMark, materialize, positionCount, deserialize,
-  type Doc, type Transaction, type Allocator, type Op, type Run, type SkipSink,
+  spliceAt, text, marker, tx, apply, addMark, retireMark, materialize, positionCount, deserialize, resolveAnchor, retiredSet, isLiveClaim,
+  type Doc, type Transaction, type Allocator, type Op, type Run, type SkipSink, type PositionId,
 } from "@zettel/model";
 import { createStore, type Store, type ExternalEntry } from "@zettel/editor-core";
 import { docDigest, type TxnFile } from "./doc-dir.ts";
@@ -83,10 +83,28 @@ const validateForAppend = (blocks: readonly MdBlock[], depth = 0): void => {
 // (import.ts:105) still emits the attribute form because it predates that decision -- so this
 // does NOT follow the importer's layout, and the difference is the point rather than a
 // divergence. `list-item` is the child of both containers.
-const buildAppendOps = (doc: Doc, agent: string, alloc: Allocator, blocks: readonly MdBlock[]): Op[] => {
-  const base = positionCount(doc);
+const visibleBlockCount = (blocks: readonly MdBlock[]): number => {
+  let out = 0;
+  for (const b of blocks) {
+    if (b.kind === "list") {
+      out += b.items.length;
+      for (const item of b.items) out += visibleBlockCount(item.children);
+    } else out += 1;
+  }
+  return out;
+};
+
+const buildAppendOps = (
+  doc: Doc,
+  agent: string,
+  alloc: Allocator,
+  blocks: readonly MdBlock[],
+  opts: { readonly at?: number; readonly deleteCount?: number; readonly parent?: PositionId } = {},
+): Op[] => {
+  const base = opts.at ?? positionCount(doc);
+  const deleteCount = opts.deleteCount ?? 0;
   const content: Run[] = [];
-  const markSpecs: { from: number; to: number; type: string; value: string | undefined }[] = [];
+  const markSpecs: { from: number; to: number; type: string; value: unknown }[] = [];
   let off = base;
 
   // A marker plus (optionally) its text, recording any inline spans against their final
@@ -139,15 +157,39 @@ const buildAppendOps = (doc: Doc, agent: string, alloc: Allocator, blocks: reado
     }
   };
 
-  for (const b of blocks) emitBlock(b);
+  for (const b of blocks) emitBlock(b, opts.parent);
 
-  const splice = spliceAt(doc, base, 0, content);
+  const livenessId = deleteCount > 0 ? alloc.alloc(1)[0]! : undefined;
+  const splice = spliceAt(doc, base, deleteCount, content, undefined, undefined, livenessId);
   // Marks anchor against the POST-splice doc (anchorAt can only resolve offsets that already
   // exist) -- same two-step buildReplyRich uses (build the splice, apply it locally to derive
   // the anchoring doc, then addMark against that), just without a slot path.
   const postDoc = apply(doc, tx({ origin: "append", agent }, splice));
   const markOps: Op[] = markSpecs.map((m) => addMark(postDoc, m.from, m.to, m.type, alloc.alloc(1)[0]!, m.value));
   return [splice, ...markOps];
+};
+
+const markerTypeFor = (b: MdBlock): string | null => {
+  switch (b.kind) {
+    case "heading": return b.level === 3 ? "heading-3" : b.level === 2 ? "heading-2" : "heading";
+    case "paragraph": return "paragraph";
+    case "blockquote": return "blockquote";
+    case "code": return "code";
+    case "list": return null;
+  }
+};
+
+type InlineSpec = {
+  readonly text: string;
+  readonly spans: readonly { readonly type: string; readonly from: number; readonly to: number; readonly value?: string }[];
+};
+
+const inlineForCompatible = (b: MdBlock, markerType: string): InlineSpec | null => {
+  if (b.kind === "paragraph" && (markerType === "paragraph" || markerType === "list-item")) return b.inline;
+  if (b.kind === "blockquote" && markerType === "blockquote") return b.inline;
+  if (b.kind === "heading" && markerTypeFor(b) === markerType) return b.inline;
+  if (b.kind === "code" && markerType === "code") return { text: b.text, spans: [] };
+  return null;
 };
 
 // Markdown parsing is a TOOLS concern (the marginalia package is DOM-free AND tools-free —
@@ -470,6 +512,73 @@ export class Client {
       });
       return { txn: tx({ origin: "edit", agent: this.agent }, ...ops), extra: null };
     }, time).file;
+  }
+
+  replaceBlockInlineMarkdown(start: number, end: number, oldText: string, next: InlineSpec, time?: number): TxnFile {
+    return this.commit((doc, alloc) => {
+      const textOps = textDiffHunks(oldText, next.text).map((h) => {
+        const content = h.insertText ? [text(alloc.alloc(h.insertText.length)[0]!, h.insertText)] : undefined;
+        const livenessId = h.deleteCount > 0 ? alloc.alloc(1)[0]! : undefined;
+        return spliceAt(doc, start + h.oldStart, h.deleteCount, content, undefined, undefined, livenessId);
+      });
+      const retired = retiredSet(doc.markOps);
+      const retireOps = doc.markOps
+        .filter((m) => APPEND_ALLOWED_MARKS.has(m.type) && isLiveClaim(m, retired))
+        .filter((m) => {
+          const from = resolveAnchor(doc, m.start);
+          const to = resolveAnchor(doc, m.end);
+          return from < end && to > start;
+        })
+        .map((m) => retireMark(m, alloc.alloc(1)[0]!));
+      const postDoc = apply(doc, tx({ origin: "revise", agent: this.agent }, ...textOps, ...retireOps));
+      const markOps = next.spans.map((m) => (
+        addMark(postDoc, start + m.from, start + m.to, m.type, alloc.alloc(1)[0]!, m.value)
+      ));
+      return { txn: tx({ origin: "revise", agent: this.agent }, ...textOps, ...retireOps, ...markOps), extra: null };
+    }, time).file;
+  }
+
+  replaceBlockMarkdown(
+    markerOffset: number,
+    contentStart: number,
+    contentEnd: number,
+    markerType: string,
+    parent: PositionId | undefined,
+    oldText: string,
+    markdown: string,
+    time?: number,
+  ): { file: TxnFile; insertedBlocks: number; preservedMarker: boolean } {
+    refuseTables(markdown);
+    const blocks = parseMarkdown(markdown);
+    if (blocks.length === 0) throw new Error("zettel revise: empty markdown");
+    validateForAppend(blocks);
+
+    if (blocks.length === 1) {
+      const next = inlineForCompatible(blocks[0]!, markerType);
+      if (next !== null) {
+        return {
+          file: this.replaceBlockInlineMarkdown(contentStart, contentEnd, oldText, next, time),
+          insertedBlocks: 1,
+          preservedMarker: true,
+        };
+      }
+    }
+
+    return {
+      file: this.commit((doc, alloc) => ({
+        txn: tx(
+          { origin: "revise", agent: this.agent },
+          ...buildAppendOps(doc, this.agent, alloc, blocks, {
+            at: markerOffset,
+            deleteCount: contentEnd - markerOffset,
+            parent,
+          }),
+        ),
+        extra: null,
+      }), time).file,
+      insertedBlocks: visibleBlockCount(blocks),
+      preservedMarker: false,
+    };
   }
 
   deleteRange(offset: number, count: number, time?: number): TxnFile {

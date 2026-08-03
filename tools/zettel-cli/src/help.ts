@@ -97,8 +97,8 @@ export const VERBS: Record<string, VerbHelp> = {
       "--comments adds the threads; --authors attributes each block;\n" +
       "--show-deleted also reveals retracted threads and replies.\n" +
       "A handle prints bare and first on its line, so you can copy it verbatim. A\n" +
-      "block with no text is shown as (empty) instead of a handle: 'comment'\n" +
-      "refuses an empty block, and a handle you can copy but not use is a trap.",
+      "block handles are marker handles, so even empty blocks have handles. 'comment'\n" +
+      "still refuses an empty block; the refusal belongs to the write verb.",
   },
   comment: {
     usage: "zettel comment [--butler <url>] <dir> <block-handle> <text>",
@@ -118,8 +118,9 @@ export const VERBS: Record<string, VerbHelp> = {
     prose:
       "Replaces one block's plain text in place, as one transaction. The block handle\n" +
       "comes from 'zettel read <dir> --handles' — copy one verbatim.\n" +
-      "This first slice is text-only: it preserves the block type and leaves marks on\n" +
-      "unchanged spans in place; markdown-aware mark reconciliation comes later.\n" +
+      "The new text is parsed through the same markdown grammar as append. Compatible\n" +
+      "single-block revisions preserve the block marker; structural revisions say their\n" +
+      "blast radius and print the old text they replaced.\n" +
       "Everything after the block handle is your new text, verbatim.",
   },
   reply: {

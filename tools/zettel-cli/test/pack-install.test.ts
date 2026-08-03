@@ -175,7 +175,7 @@ test("the packed tarball installs into a bare directory and works end to end", a
     handleRows.length >= 1,
     `'read --handles' gave a stranger no handle to comment on, so 'comment' cannot be reached from a tarball at all:\n${handlesOut}`,
   );
-  assert.match(handlesOut, /^\(empty\)\s*$/m, `init's empty birth block must be shown as (empty), not handed out as a handle:\n${handlesOut}`);
+  assert.match(handlesOut, /^\d+\.[A-Za-z0-9_-]+\s*$/m, `init's empty birth block must still have a marker handle:\n${handlesOut}`);
   const handle = handleRows[0]![1]!;
   assert.equal(handleRows[0]![2], "hello from the tarball", "the handle must sit beside the block it names");
 
