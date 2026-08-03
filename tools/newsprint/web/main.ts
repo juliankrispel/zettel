@@ -15,6 +15,8 @@ import { createWriter, MintRefusedError, type Writer } from "./writes.ts";
 import { createPaneShell, type PaneShell } from "./pane-shell.ts";
 import { mentionableFrom, type MentionableSeat } from "./mention-menu.ts";
 import { renderRecordPresence, renderRecordTools, type PresenceSeat } from "./record-tools.tsx";
+import { buildAttention, createArrivalLog } from "./attention.ts";
+import { renderAttentionPanel } from "./attention-panel.tsx";
 import { renderCommentControls } from "./comment-controls.tsx";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
 import { parseRemoteSelections, remoteSelectionDecorations, type RemoteSelection } from "./selection-presence.ts";
@@ -85,6 +87,79 @@ let cachedMenuSeats: readonly MentionableSeat[] = [];
 let remoteSelections: readonly RemoteSelection[] = [];
 let selectionTimer: ReturnType<typeof setTimeout> | null = null;
 let lastSelectionPayload = "";
+
+// Reader-local attention state. None of this is ever written back to the record: the arrival
+// log is what THIS tab saw on the SSE stream, and the watermark is how far THIS reader has
+// read. Both die with the tab, which is the correct lifetime for "have I looked at this yet" —
+// a receipt visible to other seats would be a different feature with different consent.
+const arrivals = createArrivalLog();
+let attentionOpen = false;
+let attentionWatermark = -1;
+
+/**
+ * Seed the feed from the record itself, so a freshly opened tab shows the history it is sitting
+ * on instead of an empty panel until somebody happens to type. The proposal's wording is "the
+ * record PLUS the event stream", and wiring only the stream is what made the bell look broken.
+ *
+ * Two honest compromises live here, both deliberate:
+ *
+ * (1) These transactions have no arrival order for THIS reader — nobody recorded when this tab
+ *     would have seen them, and it did not exist yet. They are seeded in the SAME canonical
+ *     order the Store replays by (`compareOrder`: seq, agent, first counter), which is the one
+ *     order every replica agrees on. It is explicitly NOT claimed-time order — pin (1) holds
+ *     for backfill exactly as it holds live.
+ * (2) They are seeded as plain `txn` arrivals with no mention flags. The butler computes
+ *     recipients server-side and does not do so retroactively, and re-deriving that here would
+ *     mean parsing mention marks in a second place. Since the backfill lands BELOW the
+ *     watermark (see below) it cannot affect the badge, so the missing flag costs a highlight
+ *     on already-read history and nothing else.
+ *
+ * The watermark is then set past the whole backfill: a tab that has just opened should not
+ * claim 200 unread items the reader never had a chance to miss. History starts read; only what
+ * arrives while this tab is watching can make the bell ring.
+ */
+const seedAttentionFromRecord = (files: readonly { readonly name: string; readonly json: string }[]): void => {
+  for (const f of [...files].sort(compareOrder)) {
+    const env = txnFromJson(f.json);
+    arrivals.offer({
+      kind: "txn",
+      file: f.name,
+      seat: env.agent,
+      ...(env.meta.time === undefined ? {} : { claimedTime: env.meta.time }),
+    });
+  }
+  attentionWatermark = arrivals.events().length - 1;
+};
+
+const paintAttention = (): void => {
+  const host = document.getElementById("attention");
+  if (host === null) return;
+  const model = buildAttention(arrivals.events(), { reader: AGENT, watermark: attentionWatermark });
+  renderAttentionPanel(
+    host,
+    {
+      model,
+      present: rosterSeats,
+      known: [...seatsFromEnvelopes(seatsInRecord)].sort(),
+      open: attentionOpen,
+      reader: AGENT,
+      watermark: attentionWatermark,
+    },
+    {
+      onToggle: () => {
+        attentionOpen = !attentionOpen;
+        // Opening the panel is the act of reading it, so the watermark advances on open and
+        // not on arrival — otherwise frames that landed while the panel sat open would be
+        // marked read by a reader who never looked at the screen.
+        if (attentionOpen) attentionWatermark = buildAttention(arrivals.events(), {
+          reader: AGENT,
+          watermark: attentionWatermark,
+        }).newestArrival;
+        paintAttention();
+      },
+    },
+  );
+};
 
 const agentsFromFiles = (files: readonly { json: string }[]): Iterable<string> =>
   files.map((f) => txnFromJson(f.json).agent);
@@ -216,7 +291,10 @@ const composer = createComposer({
   mentionableSeats: () => cachedMentionable,
   onSend: (handle, text) => {
     try {
-      writer?.reply(handle, text);
+      // Optional chaining here used to turn a pre-ready writer into a silent successful send:
+      // the composer cleared its local draft even though no transaction was minted.
+      if (writer === null) return false;
+      writer.reply(handle, text);
     } catch (err) {
       if (!(err instanceof MintRefusedError)) throw err;
       reportRefusal();
@@ -395,7 +473,48 @@ const connect = (): void => {
   const params = new URLSearchParams({ as: AGENT });
   if (DOC_DIR !== null) params.set("doc", DOC_DIR);
   const es = new EventSource(`${BUTLER}/events?${params}`);
-  es.addEventListener("txn", () => void refresh());
+
+  // The claimed time is read back off the integrated file rather than taken from the frame:
+  // the butler's txn frame carries only `file` and `mintingSeat`, and `meta.time` is the
+  // writer's own claim living inside the envelope. This is a linear scan of the ledger, which
+  // is fine HERE and would not be inside a keypress — it runs once per arriving transaction,
+  // never per keystroke, and the keypress ADR's O(record) bar is about the typing path.
+  const claimedTimeOf = (file: string): number | undefined => {
+    const found = client?.files().find((f) => f.name === file);
+    if (found === undefined) return undefined;
+    try {
+      return txnFromJson(found.json).meta.time;
+    } catch {
+      return undefined; // an undecodable envelope costs a label, never the feed
+    }
+  };
+
+  const noteArrival = (raw: string, kind: "txn" | "mention"): void => {
+    try {
+      const frame = JSON.parse(raw) as { file?: unknown; mintingSeat?: unknown; to?: unknown };
+      if (typeof frame.file !== "string" || typeof frame.mintingSeat !== "string") return;
+      const claimedTime = claimedTimeOf(frame.file);
+      arrivals.offer({
+        kind,
+        file: frame.file,
+        seat: frame.mintingSeat,
+        ...(kind === "mention" && typeof frame.to === "string" ? { to: frame.to } : {}),
+        ...(claimedTime === undefined ? {} : { claimedTime }),
+      });
+      paintAttention();
+    } catch {
+      // Attention is advisory. A malformed frame costs an entry, never the document surface.
+    }
+  };
+
+  es.addEventListener("txn", (e) => {
+    // Integrate FIRST, so the claimed time is readable off the ledger when the arrival is
+    // recorded. The arrival's position in the feed is still the order this tab saw the frame.
+    void refresh().then(() => noteArrival((e as MessageEvent).data, "txn"));
+  });
+  es.addEventListener("mention", (e) => {
+    void refresh().then(() => noteArrival((e as MessageEvent).data, "mention"));
+  });
   es.addEventListener("presence", (e) => {
     try {
       const seats = JSON.parse((e as MessageEvent).data) as { agent?: unknown; since?: unknown }[];
@@ -405,6 +524,7 @@ const connect = (): void => {
       rosterSeats = rosterPresence.map((s) => s.agent);
       renderRecordPresence($("record-tools"), rosterPresence);
       recomputeMentionSeats();
+      paintAttention();
     } catch {
       // Presence is advisory. A malformed frame should cost the menu, not the document surface.
     }
@@ -465,13 +585,16 @@ const skips = skipCollector();
 
 const load = async (): Promise<void> => {
   renderRecordTools($("record-tools"), { docDir: DOC_DIR, butler: BUTLER });
+  paintAttention();
   installMastheadMeasure();
   syncCommentsSidebarVisibility();
   const body = (await (await fetch(`${BUTLER}/doc`)).json()) as { base: unknown; txns: { name: string; content: unknown }[] };
   const files = asFiles(body.txns);
   client = new Client(AGENT, JSON.stringify(body.base), files, skips.sink);
   for (const agent of agentsFromFiles(files)) seatsInRecord.add(agent);
+  seedAttentionFromRecord(files);
   recomputeMentionSeats();
+  paintAttention();
 
   // The composer's `el` (id `pane-composer`) is appended INSIDE `#pane` as a static sibling
   // BEFORE `mountConversation` below ever runs its first `paint()` -- that first `paint()` is

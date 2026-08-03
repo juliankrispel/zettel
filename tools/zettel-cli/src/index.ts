@@ -350,9 +350,13 @@ const cmdRead = (dir: string, flags: ReadonlySet<string>): void => {
 const mintableSeats = async (doc: Doc, butler: string | null): Promise<readonly string[]> => {
   const inDoc = seatsInDoc(doc);
   if (butler === null) return inDoc;
-  const roster = await fetchRoster(butler);
+  // Writing a comment/reply must not sit behind a degraded presence service.  A roster is an
+  // enhancement: it lets a just-connected (and therefore not-yet-authored) seat be mentioned.
+  // Give the local snapshot a small optimistic budget, then publish from the record's known
+  // seats.  The longer default remains for `watch`, where roster accuracy is its whole job.
+  const roster = await fetchRoster(butler, 100);
   if (!roster.reachable) {
-    console.error(`zettel: roster unreachable at ${butler} — minting from record authors only`);
+    console.error(`zettel: roster unavailable within 100ms at ${butler} — minting from record authors only`);
     return inDoc;
   }
   return [...new Set([...inDoc, ...roster.seats])].sort();

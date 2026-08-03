@@ -271,6 +271,9 @@ importers:
       '@zettel/marginalia':
         specifier: workspace:*
         version: link:../../packages/marginalia
+      '@zettel/markdown':
+        specifier: workspace:*
+        version: link:../../packages/markdown
       '@zettel/model':
         specifier: workspace:*
         version: link:../../packages/model

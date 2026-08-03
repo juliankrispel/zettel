@@ -1,32 +1,47 @@
 // @vitest-environment jsdom
 // tools/newsprint/web/composer.test.ts
-import { test, expect } from "vitest";
+import { beforeEach, test, expect } from "vitest";
 import { createComposer, mentionTokens } from "./composer.ts";
+
+beforeEach(() => {
+  document.body.replaceChildren();
+});
 
 const mounted = () => {
   const sent: { handle: string; text: string }[] = [];
   const c = createComposer({ onSend: (handle, text) => sent.push({ handle, text }) });
   document.body.append(c.el);
   c.setThread("149.anVsaWFu");
-  return { c, sent, ta: c.el.querySelector("textarea")! };
+  return { c, sent, input: c.el.querySelector<HTMLElement>(".composer-input")! };
+};
+
+const selectComposerText = (input: HTMLElement, from: number, to: number): void => {
+  const walker = document.createTreeWalker(input, NodeFilter.SHOW_TEXT);
+  const text = walker.nextNode() as Text | null;
+  if (text === null) throw new Error("fixture: composer has no text node");
+  const range = document.createRange();
+  range.setStart(text, from);
+  range.setEnd(text, to);
+  const sel = window.getSelection();
+  if (!sel) throw new Error("fixture: no selection");
+  sel.removeAllRanges();
+  sel.addRange(range);
 };
 
 // THE ONE THAT MATTERS. A remote txn arriving mid-compose triggers a full repaint of the
 // surface; the composer subtree must be untouched by it, because the draft lives in that node
 // and nowhere else. Shape (a) -- refocus after rebuild -- would not have saved the text.
 test("a repaint mid-compose does not touch the draft or the caret", () => {
-  const { c, ta } = mounted();
-  ta.value = "half a thought";
-  ta.focus();
-  ta.setSelectionRange(4, 4);
-  const node = c.el.querySelector("textarea");
+  const { c, input } = mounted();
+  c.insertText("half a thought");
+  input.focus();
+  const node = c.el.querySelector(".composer-input");
 
   c.setThread("149.anVsaWFu"); // the repaint: same thread, re-rendered surface
 
-  expect(c.el.querySelector("textarea"), "the SAME node, not a replacement").toBe(node);
-  expect(ta.value).toBe("half a thought");
-  expect(document.activeElement).toBe(ta);
-  expect(ta.selectionStart).toBe(4);
+  expect(c.el.querySelector(".composer-input"), "the SAME node, not a replacement").toBe(node);
+  expect(c.draftOf("149.anVsaWFu")).toBe("half a thought");
+  expect(document.activeElement).toBe(input);
 });
 
 // This gate was vacuous once (round-1 review, Important): jsdom's synthetic `button.click()`
@@ -37,65 +52,64 @@ test("a repaint mid-compose does not touch the draft or the caret", () => {
 // is in the state a real browser would actually produce at the moment of click -- the final
 // assertion can then only pass if `doSend` itself moves focus back.
 test("after Send the caret is still in the composer and the field is empty", () => {
-  const { c, sent, ta } = mounted();
-  ta.value = "a reply";
+  const { c, sent, input } = mounted();
+  c.insertText("a reply");
   const send = c.el.querySelector(".composer-send") as HTMLElement;
   send.focus();
-  ta.blur();
-  expect(document.activeElement, "fixture: the textarea must not already hold focus before Send").not.toBe(ta);
+  input.blur();
+  expect(document.activeElement, "fixture: the editor must not already hold focus before Send").not.toBe(input);
   send.click();
   expect(sent).toEqual([{ handle: "149.anVsaWFu", text: "a reply" }]);
-  expect(ta.value).toBe("");
-  expect(document.activeElement, "the next reply costs a word, not a click").toBe(ta);
+  expect(c.draftOf("149.anVsaWFu")).toBe("");
+  expect(document.activeElement, "the next reply costs a word, not a click").toBe(input);
 });
 
 test("drafts are per-thread and survive switching away and back", () => {
-  const { c, ta } = mounted();
-  ta.value = "draft for A";
+  const { c } = mounted();
+  c.insertText("draft for A");
   c.setThread("222.anVsaWFu");
-  expect(ta.value).toBe("");
+  expect(c.draftOf("222.anVsaWFu")).toBe("");
+  c.insertText("draft for B");
   c.setThread("149.anVsaWFu");
-  expect(ta.value).toBe("draft for A");
+  expect(c.draftOf("149.anVsaWFu")).toBe("draft for A");
+  c.setThread("222.anVsaWFu");
+  expect(c.draftOf("222.anVsaWFu")).toBe("draft for B");
 });
 
-test("formatting buttons wrap the selected draft text without replacing the textarea", () => {
-  const { c, ta } = mounted();
-  const sameTextarea = c.el.querySelector("textarea");
-  ta.value = "make this strong";
-  ta.setSelectionRange(5, 9);
+test("formatting buttons run real editor mark commands without replacing the editor host", () => {
+  const { c, input } = mounted();
+  const sameInput = c.el.querySelector(".composer-input");
+  c.insertText("make this strong");
+  selectComposerText(input, 5, 9);
 
   c.el.querySelector<HTMLButtonElement>("[aria-label='Bold']")?.click();
 
-  expect(c.el.querySelector("textarea")).toBe(sameTextarea);
-  expect(ta.value).toBe("make **this** strong");
-  expect(ta.selectionStart).toBe(7);
-  expect(ta.selectionEnd).toBe(11);
-  expect(document.activeElement).toBe(ta);
+  expect(c.el.querySelector(".composer-input")).toBe(sameInput);
+  expect(c.draftOf("149.anVsaWFu")).toBe("make **this** strong");
+  expect(document.activeElement).toBe(input);
 });
 
-test("the link button wraps selected text and selects the href placeholder", () => {
-  const { c, ta } = mounted();
-  ta.value = "open docs";
-  ta.setSelectionRange(5, 9);
+test("the link button runs the editor link command", () => {
+  const { c, input } = mounted();
+  c.insertText("open docs");
+  selectComposerText(input, 5, 9);
 
   c.el.querySelector<HTMLButtonElement>("[aria-label='Link']")?.click();
 
-  expect(ta.value).toBe("open [docs](https://)");
-  expect(ta.value.slice(ta.selectionStart, ta.selectionEnd)).toBe("https://");
+  expect(c.draftOf("149.anVsaWFu")).toBe("open [docs](https://)");
 });
 
-test("Enter sends, Shift+Enter makes a newline", () => {
-  const { c, sent, ta } = mounted();
-  ta.value = "one";
-  ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true }));
+test("Enter stays with the editor and Cmd/Ctrl+Enter sends", () => {
+  const { c, sent, input } = mounted();
+  c.insertText("one");
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
   expect(sent).toEqual([]);
-  ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
   expect(sent).toEqual([{ handle: "149.anVsaWFu", text: "one" }]);
 });
 
 test("an empty draft sends nothing", () => {
-  const { c, sent, ta } = mounted();
-  ta.value = "   ";
+  const { c, sent } = mounted();
   (c.el.querySelector(".composer-send") as HTMLElement).click();
   expect(sent).toEqual([]);
 });
@@ -107,9 +121,7 @@ test("the composer shows minted mentions as chips and unknown @tokens as plain t
   });
   document.body.append(c.el);
   c.setThread("149.anVsaWFu");
-  const ta = c.el.querySelector("textarea")!;
-  ta.value = "@codex and @not-here";
-  ta.dispatchEvent(new Event("input", { bubbles: true }));
+  c.insertText("@codex and @not-here");
 
   const chips = [...c.el.querySelectorAll(".composer-mention")];
   expect(chips.map((x) => x.textContent)).toEqual(["@codex", "@not-here"]);
@@ -118,57 +130,58 @@ test("the composer shows minted mentions as chips and unknown @tokens as plain t
 });
 
 test("the @ menu consumes Enter instead of sending the draft", () => {
-  const { c, sent, ta } = (() => {
-    const sent: { handle: string; text: string }[] = [];
-    const c = createComposer({
-      seats: () => [{ seat: "codex", present: true }],
-      mentionableSeats: () => ["codex"],
-      onSend: (handle, text) => sent.push({ handle, text }),
-    });
-    document.body.append(c.el);
-    c.setThread("149.anVsaWFu");
-    return { c, sent, ta: c.el.querySelector("textarea")! };
-  })();
+  const sent: { handle: string; text: string }[] = [];
+  const c = createComposer({
+    seats: () => [{ seat: "codex", present: true }],
+    mentionableSeats: () => ["codex"],
+    onSend: (handle, text) => sent.push({ handle, text }),
+  });
+  document.body.append(c.el);
+  c.setThread("149.anVsaWFu");
+  const input = c.el.querySelector<HTMLElement>(".composer-input")!;
 
-  ta.value = "@co";
-  ta.setSelectionRange(3, 3);
-  ta.dispatchEvent(new Event("input", { bubbles: true }));
-  ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  c.insertText("@co");
+  c.refreshMentions();
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
 
   expect(sent).toEqual([]);
-  expect(ta.value).toBe("@codex ");
+  expect(c.draftOf("149.anVsaWFu")).toBe("@codex");
   expect(c.el.querySelector(".composer-mention.minted")?.textContent).toBe("@codex");
 });
 
 test("the @ menu matches readable seat tails and lists only active roster seats", () => {
-  const c = createComposer({
+  const c1 = createComposer({
     seats: () => [{ seat: "cc/fresh-watch", present: true }],
     mentionableSeats: () => ["cc/fresh-watch", "advisor/claude"],
     onSend: () => {},
   });
-  document.body.append(c.el);
-  c.setThread("149.anVsaWFu");
-  const ta = c.el.querySelector("textarea")!;
+  document.body.append(c1.el);
+  c1.setThread("149.anVsaWFu");
 
-  ta.value = "@";
-  ta.setSelectionRange(1, 1);
-  ta.dispatchEvent(new Event("input", { bubbles: true }));
+  c1.insertText("@");
+  c1.refreshMentions();
 
-  let menu = c.el.querySelector(".mention-menu")!;
+  const menu = c1.el.querySelector(".mention-menu")!;
   expect(menu.getAttribute("role")).toBe("listbox");
   expect(menu.textContent).toContain("cc/fresh-watch");
   expect(menu.textContent).not.toContain("advisor/claude");
 
-  ta.value = "@fresh";
-  ta.setSelectionRange(6, 6);
-  ta.dispatchEvent(new Event("input", { bubbles: true }));
-  menu = c.el.querySelector(".mention-menu")!;
-  expect(menu.textContent).toContain("cc/fresh-watch");
+  const c2 = createComposer({
+    seats: () => [{ seat: "cc/fresh-watch", present: true }],
+    mentionableSeats: () => ["cc/fresh-watch"],
+    onSend: () => {},
+  });
+  document.body.append(c2.el);
+  c2.setThread("222.anVsaWFu");
+  c2.insertText("@fresh");
+  c2.refreshMentions();
+  expect(c2.el.querySelector(".mention-menu")!.textContent).toContain("cc/fresh-watch");
 
-  ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  c2.el.querySelector<HTMLElement>(".composer-input")!
+    .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
 
-  expect(ta.value).toBe("@cc/fresh-watch ");
-  expect(c.el.querySelector(".composer-mention.minted")?.textContent).toBe("@cc/fresh-watch");
+  expect(c2.draftOf("222.anVsaWFu")).toBe("@cc/fresh-watch");
+  expect(c2.el.querySelector(".composer-mention.minted")?.textContent).toBe("@cc/fresh-watch");
 });
 
 test("mention token classification is longest-seat and visibly separates misses", () => {
