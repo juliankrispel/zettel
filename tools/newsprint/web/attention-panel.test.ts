@@ -1,12 +1,17 @@
 // @vitest-environment jsdom
 import { describe, expect, test, vi } from "vitest";
-import { buildAttention, type ArrivalEvent } from "./attention.ts";
+import { buildAttention, type ArrivalEvent, type FeedEntry } from "./attention.ts";
 import { bellLabel, dormantSeats, renderAttentionPanel, type AttentionPanelState } from "./attention-panel.tsx";
 
 const txn = (file: string, seat: string, claimedTime?: number): ArrivalEvent =>
   claimedTime === undefined ? { kind: "txn", file, seat } : { kind: "txn", file, seat, claimedTime };
 
-const paint = (over: Partial<AttentionPanelState> = {}, onToggle = () => {}): HTMLElement => {
+const paint = (
+  over: Partial<AttentionPanelState> = {},
+  onToggle = () => {},
+  onSelect: (e: FeedEntry) => void = () => {},
+  onDismiss = () => {},
+): HTMLElement => {
   const host = document.createElement("div");
   document.body.append(host);
   const state: AttentionPanelState = {
@@ -18,7 +23,7 @@ const paint = (over: Partial<AttentionPanelState> = {}, onToggle = () => {}): HT
     watermark: -1,
     ...over,
   };
-  renderAttentionPanel(host, state, { onToggle });
+  renderAttentionPanel(host, state, { onToggle, onSelect, onDismiss });
   return host;
 };
 
@@ -50,9 +55,25 @@ describe("the roster keeps present and historical seats apart", () => {
 
   test("with nobody connected the roster says so instead of showing historical seats as present", () => {
     const host = paint({ present: [], known: ["cc/codex"] });
-    const present = host.querySelector(".attention-roster-group");
-    expect(present?.textContent).toContain("nobody is connected");
-    expect(host.querySelector(".attention-roster-dormant")?.textContent).toContain("C");
+    expect(host.querySelector(".attention-roster")?.textContent).toContain("nobody is connected");
+    expect(host.querySelector(".attention-roster-dormant")?.textContent).toContain("cc/codex");
+  });
+
+  // Seat names were initial-only circles with the name in a hover tooltip, and the popover
+  // scrolls -- a scroll box clips an absolutely positioned tooltip, so the name was cut off.
+  // The name is now text. This pins that it is READABLE without hovering anything.
+  test("each roster row states the seat's full name and status as text", () => {
+    const host = paint({ present: ["agent/session-6de777"], known: ["agent/session-6de777", "cc/codex"] });
+    const rows = [...host.querySelectorAll(".attention-seat-row")].map((r) => r.textContent);
+
+    expect(rows[0]).toContain("agent/session-6de777");
+    expect(rows[0]).toContain("connected");
+    expect(rows.some((r) => r?.includes("cc/codex") && r.includes("not connected"))).toBe(true);
+  });
+
+  test("no roster tooltip is used at all, so nothing in the roster can be clipped", () => {
+    const host = paint({ present: ["julian"], known: ["julian", "cc/codex"] });
+    expect(host.querySelector(".attention-roster .ui-tooltip")).toBeNull();
   });
 });
 
@@ -193,5 +214,98 @@ describe("the feed", () => {
       fetchSpy.mockRestore();
     }
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("selecting an entry", () => {
+  const commented: ArrivalEvent = {
+    kind: "txn", file: "j.1.json", seat: "julian", activity: "comment", thread: "3385.anVsaWFu",
+  };
+  const revised: ArrivalEvent = {
+    kind: "txn", file: "j.2.json", seat: "julian", activity: "revision", anchor: "julian:12",
+  };
+  const targetless: ArrivalEvent = { kind: "txn", file: "j.3.json", seat: "julian", activity: "revision" };
+
+  test("a thread entry is a button and hands the whole entry back", () => {
+    const seen: FeedEntry[] = [];
+    const host = paint(
+      { model: buildAttention([commented], { reader: null, watermark: -1 }) },
+      () => {},
+      (e) => seen.push(e),
+    );
+
+    const go = host.querySelector<HTMLButtonElement>(".attention-entry-go");
+    expect(go?.tagName).toBe("BUTTON");
+    go?.click();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.thread).toBe("3385.anVsaWFu");
+  });
+
+  test("a body entry carries its anchor so the caller can find the block", () => {
+    const seen: FeedEntry[] = [];
+    const host = paint(
+      { model: buildAttention([revised], { reader: null, watermark: -1 }) },
+      () => {},
+      (e) => seen.push(e),
+    );
+    host.querySelector<HTMLButtonElement>(".attention-entry-go")?.click();
+    expect(seen[0]?.anchor).toBe("julian:12");
+  });
+
+  // A control that looks clickable and goes nowhere teaches the reader the panel is broken.
+  test("an entry with nowhere to go is not a button", () => {
+    const host = paint({ model: buildAttention([targetless], { reader: null, watermark: -1 }) });
+    const go = host.querySelector(".attention-entry-go");
+    expect(go?.tagName).not.toBe("BUTTON");
+    expect(go?.className).toContain("attention-entry-inert");
+  });
+});
+
+describe("dismissing the popover", () => {
+  test("a pointerdown outside dismisses, and one inside does not", () => {
+    let dismissed = 0;
+    const host = paint({ open: true }, () => {}, () => {}, () => { dismissed++; });
+
+    // jsdom has no PointerEvent constructor; the handler only reads `event.target`, so a
+    // generic Event exercises the same path. Real pointer behaviour is verified in a browser.
+    host.querySelector(".attention-popover")!.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(dismissed, "a press inside the panel must not dismiss it").toBe(0);
+
+    const outside = document.createElement("div");
+    document.body.append(outside);
+    outside.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(dismissed).toBe(1);
+  });
+
+  test("Escape dismisses", () => {
+    let dismissed = 0;
+    paint({ open: true }, () => {}, () => {}, () => { dismissed++; });
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(dismissed).toBe(1);
+  });
+
+  // The listener is on the whole document, so a closed panel that kept listening would keep
+  // firing on every click in the app forever -- and one per repaint if they stacked.
+  test("a closed panel listens to nothing", () => {
+    let dismissed = 0;
+    paint({ open: false }, () => {}, () => {}, () => { dismissed++; });
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(dismissed).toBe(0);
+  });
+
+  test("repainting an open panel does not stack a second listener", () => {
+    let dismissed = 0;
+    const onDismiss = () => { dismissed++; };
+    const host = document.createElement("div");
+    document.body.append(host);
+    const state: AttentionPanelState = {
+      model: buildAttention([], { reader: null, watermark: -1 }),
+      present: [], known: [], open: true, reader: null, watermark: -1,
+    };
+    renderAttentionPanel(host, state, { onToggle: () => {}, onSelect: () => {}, onDismiss });
+    renderAttentionPanel(host, state, { onToggle: () => {}, onSelect: () => {}, onDismiss });
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(dismissed, "two repaints must not mean two dismissals").toBe(1);
   });
 });

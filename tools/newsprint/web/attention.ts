@@ -24,6 +24,7 @@
 //     unread watermark is an index this reader holds, not a receipt anyone else can observe.
 
 import type { AgentId } from "@zettel/model";
+import { activityNoun, type ActivityKind } from "./activity.ts";
 
 /** A frame as it reached this reader. `arrival` is assigned by the receiver, not the sender. */
 export interface ArrivalEvent {
@@ -36,6 +37,12 @@ export interface ArrivalEvent {
   readonly to?: AgentId;
   /** The writer's CLAIMED wall-clock. A label, never a sort key. See pin (1). */
   readonly claimedTime?: number;
+  /** What kind of thing this was. Absent is read as a body revision. */
+  readonly activity?: ActivityKind;
+  /** The thread this belongs to, when it belongs to one. */
+  readonly thread?: string;
+  /** An `agent:counter` key naming a body position, for scrolling to a revision. */
+  readonly anchor?: string;
 }
 
 export interface FeedEntry {
@@ -58,6 +65,12 @@ export interface FeedEntry {
    * block-memoir rows and the memoir is unbuilt. See pin (2).
    */
   readonly expandable: boolean;
+  /** What kind of activity this burst is. Bursts never mix kinds. */
+  readonly activity: ActivityKind;
+  /** The thread to open when this entry is selected, when it has one. */
+  readonly thread?: string;
+  /** The body position to scroll to when this entry is selected and has no thread. */
+  readonly anchor?: string;
 }
 
 export interface AttentionModel {
@@ -129,7 +142,17 @@ export const buildAttention = (
   for (const [arrival, event] of events.entries()) {
     const mine = mentionsReader(event, opts.reader);
     const open = entries[entries.length - 1];
-    const continues = open !== undefined && open.seat === event.seat && !mine && !open.mentionsYou;
+    const activity = event.activity ?? "revision";
+    // A burst never mixes kinds. Folding two comments into a neighbouring run of body edits
+    // would report "7 revisions" for a stretch that contained the conversation -- which is the
+    // exact complaint that produced this classification in the first place. Kind is structural,
+    // read off the transaction's own ops, so breaking on it does not smuggle a clock into the
+    // folding rule the way a time-gap heuristic would (pin 1).
+    const continues = open !== undefined
+      && open.seat === event.seat
+      && open.activity === activity
+      && !mine
+      && !open.mentionsYou;
     // Implausible claims are dropped HERE rather than at the label, so a single `"time": 0`
     // cannot occupy `claimedFirst` and suppress every real claim behind it in the same burst.
     const claim = plausibleClaim(event.claimedTime) ? event.claimedTime : undefined;
@@ -158,6 +181,12 @@ export const buildAttention = (
       lastArrival: arrival,
       ...(claim === undefined ? {} : { claimedFirst: claim, claimedLast: claim }),
       expandable: false, // pin (2): the rows are the memoir's, and the memoir is unbuilt.
+      activity,
+      // The burst keeps the FIRST target it was given. Later transactions in the same burst are
+      // the same seat doing the same kind of thing, so any of them is a fair destination, and
+      // the first is the stable one -- it cannot move under a reader as the burst grows.
+      ...(event.thread === undefined ? {} : { thread: event.thread }),
+      ...(event.anchor === undefined ? {} : { anchor: event.anchor }),
     });
   }
   const unread = entries.filter((e) => e.lastArrival > opts.watermark);
@@ -209,9 +238,17 @@ export const claimedSpanLabel = (entry: FeedEntry): string | null => {
   return `${Math.round(sec)}s`;
 };
 
-/** "cc/codex · 9 revisions · 2m" -- seat, count, claimed span. No verb; see pin (2). */
+/**
+ * "cc/codex · 9 revisions · 2m" -- seat, count, noun, claimed span. The noun names the KIND of
+ * activity (comment, reply, resolve, revision), never what changed inside it: no verb, see
+ * pin (2).
+ */
 export const entrySummary = (entry: FeedEntry): string => {
-  const noun = entry.count === 1 ? "revision" : "revisions";
   const span = claimedSpanLabel(entry);
+  const noun = activityNoun(entry.activity, entry.count);
   return `${entry.seat} · ${entry.count} ${noun}${span === null ? "" : ` · ${span}`}`;
 };
+
+/** Whether selecting this entry can take the reader anywhere. */
+export const entryHasTarget = (entry: FeedEntry): boolean =>
+  entry.thread !== undefined || entry.anchor !== undefined;

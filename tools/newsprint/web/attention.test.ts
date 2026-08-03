@@ -286,3 +286,41 @@ describe("the arrival log survives a butler restart", () => {
     expect(log.events()).toHaveLength(1);
   });
 });
+
+describe("kinds never fold into each other", () => {
+  const ev = (file: string, seat: string, activity: ArrivalEvent["activity"], thread?: string): ArrivalEvent =>
+    thread === undefined ? { kind: "txn", file, seat, activity } : { kind: "txn", file, seat, activity, thread };
+
+  // The complaint that produced this: a record full of conversation read as "N revisions",
+  // because comments were folded into the neighbouring run of body edits by the same seat.
+  test("one seat's comments do not disappear into their own run of revisions", () => {
+    const model = feed([
+      ev("j.1.json", "julian", "revision"),
+      ev("j.2.json", "julian", "revision"),
+      ev("j.3.json", "julian", "comment", "3385.anVsaWFu"),
+      ev("j.4.json", "julian", "revision"),
+    ]);
+
+    expect(model.entries.map((e) => [e.activity, e.count])).toEqual([
+      ["revision", 1],
+      ["comment", 1],
+      ["revision", 2],
+    ]);
+    expect(entrySummary(model.entries[1]!)).toBe("julian · 1 comment");
+  });
+
+  test("consecutive replies by one seat still coalesce, and keep the first thread as target", () => {
+    const model = feed([
+      ev("j.1.json", "julian", "reply", "3385.anVsaWFu"),
+      ev("j.2.json", "julian", "reply", "9999.anVsaWFu"),
+    ]);
+    expect(model.entries).toHaveLength(1);
+    expect(entrySummary(model.entries[0]!)).toBe("julian · 2 replies");
+    // The FIRST target, so the destination cannot move under a reader as the burst grows.
+    expect(model.entries[0]?.thread).toBe("3385.anVsaWFu");
+  });
+
+  test("an event with no stated activity is read as a revision", () => {
+    expect(feed([txn("a.1.json", "julian")]).entries[0]?.activity).toBe("revision");
+  });
+});

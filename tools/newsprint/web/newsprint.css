@@ -1160,24 +1160,36 @@ body.is-resizing-pane {
   color: rgba(141, 134, 122, 0.95);
 }
 .attention-heading:first-child { margin-top: 0; }
-.attention-roster-group { display: flex; align-items: center; flex-wrap: wrap; gap: 0.24rem; }
-.attention-roster-group .attention-heading { flex: 1 0 100%; margin-bottom: 0.16rem; }
-.attention-roster-dormant .attention-seat { opacity: 0.55; }
-.attention-seat {
-  display: inline-grid;
-  place-items: center;
-  box-sizing: border-box;
-  width: 1.18rem;
-  height: 1.18rem;
-  border: 1px solid currentColor;
-  border-radius: 999px;
-  background: rgba(255, 253, 248, 0.46);
-  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
-  font-size: 0.52rem;
-  line-height: 1;
-  letter-spacing: 0;
-  text-transform: uppercase;
+.attention-seat-list { margin: 0 0 0.2rem; padding: 0; list-style: none; }
+.attention-seat-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.16rem 0;
 }
+/* The seat NAME is text, not a hover tooltip: the popover scrolls, and a scroll box clips an
+   absolutely positioned tooltip. Saying the name outright removes the bug class instead of
+   relocating it, and reading eight seats no longer means hovering eight circles. */
+.attention-seat-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.6rem;
+  letter-spacing: 0;
+  color: #4a4137;
+}
+.attention-seat-status {
+  flex: 0 0 auto;
+  font-size: 0.52rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(141, 134, 122, 0.95);
+}
+.attention-roster-dormant .attention-seat { opacity: 0.55; }
+.attention-roster-dormant .attention-seat-name { color: rgba(74, 65, 55, 0.62); }
 .attention-empty {
   font-size: 0.58rem;
   letter-spacing: 0.08em;
@@ -1220,3 +1232,25 @@ body.is-resizing-pane {
   letter-spacing: 0.04em;
   color: rgba(141, 134, 122, 0.9);
 }
+
+/* The whole row is the control, so the click target is the row and not a word inside it. */
+.attention-entry-go {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  width: 100%;
+  margin: 0;
+  padding: 0.1rem 0.2rem;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.attention-entry-go:hover { background: rgba(122, 74, 31, 0.06); }
+.attention-entry-go:focus-visible { outline: none; border-color: rgba(122, 74, 31, 0.45); }
+/* An entry with nowhere to go must not look clickable. */
+.attention-entry-inert { cursor: default; }
+.attention-entry-inert:hover { background: none; }

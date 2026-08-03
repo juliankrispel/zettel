@@ -1,4 +1,4 @@
-import { type Allocator, type Doc } from "@zettel/model";
+import { runLength, type Allocator, type Doc } from "@zettel/model";
 import { type Editor } from "@zettel/editor";
 import { seatsFromEnvelopes } from "@zettel/marginalia";
 import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts";
@@ -15,8 +15,10 @@ import { createWriter, MintRefusedError, type Writer } from "./writes.ts";
 import { createPaneShell, type PaneShell } from "./pane-shell.ts";
 import { mentionableFrom, type MentionableSeat } from "./mention-menu.ts";
 import { renderRecordPresence, renderRecordTools, type PresenceSeat } from "./record-tools.tsx";
-import { buildAttention, createArrivalLog } from "./attention.ts";
+import { buildAttention, createArrivalLog, type FeedEntry } from "./attention.ts";
 import { renderAttentionPanel } from "./attention-panel.tsx";
+import { classifyTxnActivity } from "./activity.ts";
+import { selectorFor } from "./thread-class.ts";
 import { renderCommentControls } from "./comment-controls.tsx";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
 import { parseRemoteSelections, remoteSelectionDecorations, type RemoteSelection } from "./selection-presence.ts";
@@ -24,6 +26,7 @@ import { createReliablePoster, type ReliablePoster, type WireFile } from "../../
 import {
   createAttributionPainter,
   createAttributionIndexCache,
+  idKey,
   type AttributionPainter,
   timestampedCommitLocal,
 } from "./attribution.ts";
@@ -93,6 +96,8 @@ let lastSelectionPayload = "";
 // read. Both die with the tab, which is the correct lifetime for "have I looked at this yet" —
 // a receipt visible to other seats would be a different feature with different consent.
 const arrivals = createArrivalLog();
+// The mount's own thread opener, handed over by `mountConversation` once it exists.
+let openThreadInMount: ((handle: string) => void) | null = null;
 let attentionOpen = false;
 let attentionWatermark = -1;
 
@@ -121,14 +126,73 @@ let attentionWatermark = -1;
 const seedAttentionFromRecord = (files: readonly { readonly name: string; readonly json: string }[]): void => {
   for (const f of [...files].sort(compareOrder)) {
     const env = txnFromJson(f.json);
+    const activity = classifyTxnActivity(env.ops);
     arrivals.offer({
       kind: "txn",
       file: f.name,
       seat: env.agent,
       ...(env.meta.time === undefined ? {} : { claimedTime: env.meta.time }),
+      activity: activity.kind,
+      ...(activity.thread === undefined ? {} : { thread: activity.thread }),
+      ...(activity.anchor === undefined ? {} : { anchor: activity.anchor }),
     });
   }
   attentionWatermark = arrivals.events().length - 1;
+};
+
+/**
+ * Take the reader to what a feed entry is about.
+ *
+ * A thread entry opens the Study pane on that thread and scrolls its anchor in the reading
+ * column into view — the same destination a rail click reaches, so there is one notion of
+ * "where that conversation is" rather than a second one owned by the panel. A body entry has
+ * no thread, so it scrolls to the block containing the position it touched.
+ *
+ * Both lookups can fail honestly: an anchor whose text was deleted has no element to scroll to,
+ * and a thread can be resolved away. Failing quietly and leaving the reader where they are is
+ * correct — the alternative is scrolling somewhere arbitrary and calling it a destination.
+ */
+const goToEntry = (entry: FeedEntry): void => {
+  const editorEl = $("editor");
+  if (entry.thread !== undefined) {
+    const handle = entry.thread;
+    const anchorEl = editorEl.querySelector<HTMLElement>(selectorFor(handle));
+    // Open the pane even when the anchor is gone: an orphaned thread is still readable, and
+    // `classify` gives it an orphan card precisely so it does not vanish. This goes through
+    // the mount's OWN opener so the anchor is marked active too -- setting main.ts's
+    // `activeHandle` alone opens the pane but leaves the prose unmarked, which is a
+    // half-opened thread.
+    if (openThreadInMount !== null) openThreadInMount(handle);
+    else { activeHandle = handle; paintPane(); } // pre-mount safety; nothing to decorate yet
+    anchorEl?.scrollIntoView({ block: "center", behavior: "smooth" });
+    return;
+  }
+  if (entry.anchor === undefined) return;
+  const blockId = blockIdContaining(entry.anchor);
+  if (blockId === null) return;
+  const blockEl = editorEl.querySelector<HTMLElement>(`[data-z="${CSS.escape(blockId)}"]`);
+  blockEl?.scrollIntoView({ block: "center", behavior: "smooth" });
+};
+
+/**
+ * The block that owns a position, as the `data-z` key the DOM is addressed by.
+ *
+ * Walks the live doc once. That is O(record), which is exactly what the keypress ADR forbids
+ * downstream of a keystroke — and this is downstream of a CLICK on a feed entry, which happens
+ * when a human decides to go somewhere. Keep it that way: do not call this from a paint.
+ */
+const blockIdContaining = (anchorKey: string): string | null => {
+  if (client === null) return null;
+  let current: string | null = null;
+  for (const run of client.doc.store.runs()) {
+    if (run.deleted === true) continue;
+    if (run.kind === "marker") current = idKey(run.id);
+    const keys = run.kind === "text"
+      ? Array.from({ length: runLength(run) }, (_, i) => `${run.startId.agent}:${run.startId.counter + i}`)
+      : [idKey(run.id)];
+    if (keys.includes(anchorKey)) return current;
+  }
+  return null;
 };
 
 const paintAttention = (): void => {
@@ -156,6 +220,18 @@ const paintAttention = (): void => {
           watermark: attentionWatermark,
         }).newestArrival;
         paintAttention();
+      },
+      onDismiss: () => {
+        if (!attentionOpen) return;
+        attentionOpen = false;
+        paintAttention();
+      },
+      onSelect: (entry) => {
+        // Going somewhere closes the panel: it is a popover covering the text the reader just
+        // asked to be taken to, so leaving it open would hide the destination.
+        attentionOpen = false;
+        paintAttention();
+        goToEntry(entry);
       },
     },
   );
@@ -474,18 +550,16 @@ const connect = (): void => {
   if (DOC_DIR !== null) params.set("doc", DOC_DIR);
   const es = new EventSource(`${BUTLER}/events?${params}`);
 
-  // The claimed time is read back off the integrated file rather than taken from the frame:
-  // the butler's txn frame carries only `file` and `mintingSeat`, and `meta.time` is the
-  // writer's own claim living inside the envelope. This is a linear scan of the ledger, which
-  // is fine HERE and would not be inside a keypress — it runs once per arriving transaction,
-  // never per keystroke, and the keypress ADR's O(record) bar is about the typing path.
-  const claimedTimeOf = (file: string): number | undefined => {
-    const found = client?.files().find((f) => f.name === file);
-    if (found === undefined) return undefined;
+  // The claimed time and the activity kind are read back off the integrated file rather than
+  // taken from the frame: the butler's txn frame carries only `file` and `mintingSeat`, while
+  // `meta.time` and the ops both live inside the envelope. This is a linear scan of the ledger,
+  // which is fine HERE and would not be inside a keypress — it runs once per arriving
+  // transaction, never per keystroke, and the keypress ADR's O(record) bar is about typing.
+  const tryEnvelope = (json: string) => {
     try {
-      return txnFromJson(found.json).meta.time;
+      return txnFromJson(json);
     } catch {
-      return undefined; // an undecodable envelope costs a label, never the feed
+      return null; // an undecodable envelope costs a label, never the feed
     }
   };
 
@@ -493,13 +567,20 @@ const connect = (): void => {
     try {
       const frame = JSON.parse(raw) as { file?: unknown; mintingSeat?: unknown; to?: unknown };
       if (typeof frame.file !== "string" || typeof frame.mintingSeat !== "string") return;
-      const claimedTime = claimedTimeOf(frame.file);
+      const found = client?.files().find((f) => f.name === frame.file);
+      const env = found === undefined ? null : tryEnvelope(found.json);
+      const activity = env === null ? null : classifyTxnActivity(env.ops);
       arrivals.offer({
         kind,
         file: frame.file,
         seat: frame.mintingSeat,
         ...(kind === "mention" && typeof frame.to === "string" ? { to: frame.to } : {}),
-        ...(claimedTime === undefined ? {} : { claimedTime }),
+        ...(env?.meta.time === undefined ? {} : { claimedTime: env.meta.time }),
+        ...(activity === null ? {} : {
+          activity: activity.kind,
+          ...(activity.thread === undefined ? {} : { thread: activity.thread }),
+          ...(activity.anchor === undefined ? {} : { anchor: activity.anchor }),
+        }),
       });
       paintAttention();
     } catch {
@@ -637,6 +718,7 @@ const load = async (): Promise<void> => {
     // after this returns, and `paint()` calls `onRepaint` (below), which is `paintPane`. No
     // separate repaint call belongs here; see `onRepaint`'s own comment for why NOT wiring a
     // second `editor.subscribe` matters (round-1 review, Important).
+    registerOpenThread: (open) => { openThreadInMount = open; },
     onOpen: (handle) => {
       activeHandle = handle;
       recomputeMentionSeats(); // composer opened: refresh the @ menu from current roster ∪ authors
