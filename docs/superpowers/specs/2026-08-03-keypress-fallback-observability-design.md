@@ -129,10 +129,37 @@ no realistic op can reach it today — and asserts the sink received `{ layer, r
 Negative gate plus positive control closes both directions: **the fallback cannot fire silently, and
 the reporting cannot vanish silently.**
 
-**Corollary — an unconstructible canary means dead code.** If no input at any level reaches a
-layer's fallback, that fallback is not a safety net, it is unreachable code. It gets **deleted**, not
-instrumented. An unreachable fallback wearing a sink is ceremony, and ceremony is what this design is
-trying to stop shipping.
+**Corollary — an unconstructible canary means dead code, but only for ACCIDENTAL unreachability.**
+If no input at any level reaches a layer's fallback and nobody meant it that way, it is not a safety
+net, it is unreachable code: **deleted**, not instrumented. An unreachable fallback wearing a sink is
+ceremony, and ceremony is what this design is trying to stop shipping.
+
+Deliberately pre-built machinery is the exception, and it has house precedent that has already paid
+off — `reconcileOverLive` sat unreachable for weeks and turned out to be the selective-undo
+reconciler. Three conditions apply to such a path, and they are not lenient:
+
+1. **It declares itself** as deliberate future-proofing. An existing self-description counts;
+   `projector.ts`'s "near-unreachable today" note is exactly this.
+2. **It gets the sink anyway.** Being deliberate does not buy silence.
+3. **It gets a positive control at whatever level can construct one** — unit-level through an
+   internal API is fine.
+
+If no control can be constructed at any level, it is not future-proofing, it is speculation, and it
+goes. **Future-proofing must be observable too.**
+
+### Scope split: instrumentation is for layers that HAVE a fast path
+
+The audit found layers that are *unconditionally* O(record) — one path, no fast path, nothing to
+fall back from. A sink there reports "always", which is a fact rather than an alarm, and gating it at
+zero would be a test that can only fail.
+
+Those layers are **out of this work's scope** and become named build-a-fast-path rows on the
+roadmap, ranked by the audit table: `editor.ts`'s decorations walk (O(record) per keypress) first,
+`input-rule-ops.ts`'s `blockSpanAt` (per Space/Enter) second, then `attribution.ts` and the
+`mount.ts` record-wide helpers. None of that construction is absorbed here.
+
+Instrumentation applies where a fast path exists — and that set **includes `packages/editor`**, which
+this spec originally failed to scope.
 
 **Coordination — do not build a second two-seat fixture.** The ADR 023 branch
 (`agent/editor-derives-from-store`) is building the minimum two-seat concurrency fixture under its
@@ -159,10 +186,34 @@ A recompute-from-scratch path must not only *name* its known clients — it must
 invocations through a sink a test can observe**. That promotes "no realistic op reaches here" from a
 comment we hope stays true to an assertion that goes red when it stops.
 
-The amendment's rationale carries the survey finding: the header-comment requirement is not
-bookkeeping. In its first field test its absence predicted both defect sites — `threads.ts` names no
-clients and held both bugs, while `sumtree.ts`, `projector.ts` and `mount.ts` do name theirs.
-Compliance markers that predict bugs are the cheapest static analysis there is.
+### Rationale: a comment is unfalsifiable, a counter is not
+
+An earlier draft of this spec argued that the header-comment requirement had proved itself — that in
+its first field test its *absence* predicted both defect sites. **The audit refuted that, and the
+refutation was independently verified against commit dates.** It is recorded here rather than
+quietly deleted, because the correction is what produced the real argument:
+
+- `sumtree.ts`'s doctrine line and ADR 022 itself entered the tree in the **same commit**
+  (`473d18c`), whose subject is the sumtree fix that ADR 022's own Context cites. The marker is a
+  post-incident scar, not a prediction. The same holds for `main.ts`'s and `editor-core/store.ts`'s
+  markers, both added in `490fb9c` — the mention-refresh fix.
+- Of the three layers the draft called compliant, exactly **one** is. `projector.ts` matched the
+  survey's grep on an unreachability note written 2026-07-20; `mount.ts` matched on a comment about
+  `selectionchange` caret timing written 2026-07-21. Neither concerns fallback clients.
+- Both regressions were in one file, so the non-compliant side is a sample of one, counted twice.
+
+What survived the audit is a different marker, and a better one: **every layer with a call-count
+gate has a bounded, tested fast path; every layer without one carries record-wide work nobody has
+measured.** That correlation is checkable today and stays checkable, which is precisely the property
+a comment lacks. A header comment asserts something about a path no test can contradict. A counter
+through a sink can be contradicted — by a red test — which is the whole argument for this amendment.
+
+**The validation standard this work converged on, and which the amendment requires.** A claim that a
+test discriminates must be demonstrated, not asserted: invert the rule under test and report which
+tests go red. Applied here it caught a 500-run property test that would have passed identically
+under a wrong winner rule, and then caught a replacement example test that still could not fail. A
+test that appears to pin a rule and structurally cannot is worse than no test, because it invites
+future readers to trust it.
 
 ## Non-goals
 

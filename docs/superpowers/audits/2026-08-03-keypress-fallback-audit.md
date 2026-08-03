@@ -28,6 +28,16 @@ is a first-class entry point** — a remote transaction is a keypress from elsew
 **Out of boundary:** bench harnesses (`packages/fuzz/src/bench/**`, `invert-bench.ts`),
 test-only code, and the CLI's cold load path.
 
+> ### ⚠️ Worst cost class found: `hasChildBlocks` is O(record²)
+>
+> `packages/view-dom/src/mount.ts:753-761` walks every run and calls `infoForMarker` — itself a
+> full `runs()` scan — per marker. Every other row in this table is at worst O(record); this one
+> is quadratic in the record, and it is **ungated**. It is called out here, above the table,
+> because a single quadratic row is exactly the kind of finding that disappears into position 5
+> of a fourteen-row list. It is not fixed by this work (see the scope split below): `mount.ts`'s
+> record-wide helpers have no fast path to fall back FROM, so they are a build-a-fast-path row on
+> the roadmap, not an instrumentation row.
+
 **Columns.** *Fast-path coverage* quotes the actual guard. *Fallback cost class* states
 how it was determined — **measured**, **read** (from the code, by what it iterates),
 or **inferred** — and never guesses silently. *Names its clients* is judged against ADR
