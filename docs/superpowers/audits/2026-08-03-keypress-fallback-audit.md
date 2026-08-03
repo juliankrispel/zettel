@@ -1,0 +1,219 @@
+# Keypress-downstream derived layers and their fallbacks — audit
+
+- **Date:** 2026-08-03
+- **Status:** Read-only survey. Nothing here was fixed while being measured.
+- **Serves:** [the keypress fallback observability spec](../specs/2026-08-03-keypress-fallback-observability-design.md),
+  workstream 2. Workstream 3 is scoped *by* this table.
+- **Governing constraint:** [ADR 022](../../decisions/022-keypress-derived-state-locality.md) —
+  *nothing downstream of a keypress may be O(record)*, and any derived layer with a
+  recompute-from-scratch path must name the known clients of that path in a header comment.
+
+## Method and boundary
+
+Candidates came from three sweeps: a grep for the model's own change facts
+(`lineage` / `prevLineage` / `changedChunks`) across `packages/*/src` and
+`tools/newsprint/web`; the three layers the brief named because they memoize on other
+keys (`attribution.ts` on `files.length`, `marginalia/comments.ts`'s `readThreads`,
+`main.ts`'s `recomputeMentionSeats`); and a call-graph walk outward from the entry
+points until every reachable derived reader was accounted for — which is how
+`editor.ts`'s `decorationsProvider`, `input-rule-ops.ts`'s `blockSpanAt`, `marginalia.ts`'s
+rail-group signature and `attention.ts`'s `buildAttention` entered the list. Every layer
+was read in full; nothing below is second-hand from the preliminary survey, and where
+this audit disagrees with that survey it says so.
+
+**In boundary:** anything reachable from `dispatch` / `onInput` / `doUndo` through to
+paint, including the decoration and marginalia providers. **The external-apply path (SSE
+transaction arrival: `main.ts`'s `refresh()` → `client.integrate` → `editor.applyExternal`)
+is a first-class entry point** — a remote transaction is a keypress from elsewhere.
+**Out of boundary:** bench harnesses (`packages/fuzz/src/bench/**`, `invert-bench.ts`),
+test-only code, and the CLI's cold load path.
+
+**Columns.** *Fast-path coverage* quotes the actual guard. *Fallback cost class* states
+how it was determined — **measured**, **read** (from the code, by what it iterates),
+or **inferred** — and never guesses silently. *Names its clients* is judged against ADR
+022's text, not against a grep for a phrase; the grep the brief supplied produces both
+false negatives and false positives, documented under "The ADR 022 compliance signal"
+below. *Gate present* asks whether an assertion **counts calls**; a wall-time assertion
+does not count, and this repo has none anyway (grep for `performance.now` / `Date.now()`
+across every `*.test.ts` in `packages/*/src` and `tools/newsprint/web` returns nothing).
+
+**Ranking:** reachable × fallback cost class × ungated, with prior-incident sites floated
+to the top regardless of formula. `threads.ts` is row 1 — it held both of today's defects.
+
+## The table
+
+| # | layer | fast-path coverage (guard quoted) | fallback cost class | names its clients | gate present |
+|---|---|---|---|---|---|
+| 1 | **`tools/newsprint/web/threads.ts`** — `classify` / `decorationsFor` <br>*(prior incident ×2)* | Memo hit on `d.store.lineage` + `d.markOps` identity (`cacheEntryFor`, :74). Then a whitelist of three shapes, all behind `if (d.store.prevLineage !== previous.lineage \|\| d.markOps !== previous.markOps) return null;` (:122): insertion `liveDelta > 0 && liveDelta === fullDelta` (:127), deletion `liveDelta < 0 && fullDelta === 0` (:148), revive `liveDelta > 0 && fullDelta === 0` (:177). Any thread the arithmetic cannot patch aborts the whole translation: `if (anchorText === null) return null;` (:258). **Not covered:** paste, multi-range, mark+splice in one txn, any multi-op or multi-txn batch (all fail :122 or `contiguousStart`). | **O(record). MEASURED** — `return remember(d, classifyViews(threadReader(d).map(viewOf)))` (:318) → `readThreads`. **8.2 ms** on a 327-txn / 23,951-position record (Task 2 bench; 20.6 ms cold, then 8.2/8.2/8.8/8.3). Was ~700 ms before Task 1 hoisted anchor resolution out of `blockMarks`. | **No.** No header comment names who reaches :318. The comment there (`readThreads already hides retracted threads by default`) is about policy, not clients. The three shape comments (:145-147, :168-176) narrate *why each shape was added*, which is the opposite of naming who still falls through. | **Yes, call-counting — partial.** `thread-cache.test.ts` injects a counting reader: `expect(reads).toBe(0)` for a pure text splice (:74), `expect(reads).toBe(1)` for a mark txn across project+rail paint (:213), `expect(reads, "an undo must not re-read the whole record").toBe(0)` (:244). Three shapes gated; paste / multi-range / multi-op / external-batch ungated. |
+| 2 | **`packages/editor/src/editor.ts`** — `decorationsProvider` / `walkBlocks` / `effectiveBlockTypes` | Per-block text-identity memo, and only over the tokenize call: `if (cached && cached.text === block.text) { ranges = cached.ranges; }` (:313). **There is no guard on the walk.** `for (const block of walkBlocks(d))` (:308) runs unconditionally on every `project()` call, and `mount.ts:325-327` states the provider is *"called fresh at each project() call site below, never memoized here."* | **O(record) every keypress — not a fallback, the base cost. READ.** `walkBlocks` iterates all of `doc.store.runs()` and concatenates each block's text (:184-205). `effectiveBlockTypes` (:158-176) then walks every `blockType` markOp calling `resolveAnchor` twice each. Both run per project, i.e. per keystroke *and* per external apply. | **Partial.** `:157` reads *"live blockType claims once per projection. Known caller: `walkBlocks` below."* — that names a caller (and is a false negative for the brief's grep), but nothing names the clients of the unconditional record-wide walk, because it is not framed as a fallback at all. | **No, for the walk.** `decoration.test.ts` does count calls — `expect(e.retokenized()).toBe(before + 1)` (:40) and `.toBe(before)` on a memo hit (:62) — but `retokenized()` counts tokenizer invocations only. Nothing counts `walkBlocks` calls or sweeps record size. |
+| 3 | **`packages/editor/src/input-rule-ops.ts`** — `blockSpanAt` (via `input-rules-wiring.ts`) | **None.** `for (const b of walkBlocks(doc)) { if (b.contentStart > offset) break; found = b; }` (:22-25). The `break` bounds the *loop*, not the work: `walkBlocks` has already materialised every block. | **O(record) per Space and per Enter. READ.** `input-rules-wiring.ts:53` calls `blockSpanAt(editor.doc, sel.from)` from a synchronous `keydown` handler, *before* deciding whether any rule applies — so a Space that converts nothing still pays the full walk. | **No.** | **No.** `input-rules-wiring.test.ts` is behavioural; no counter, no size sweep. |
+| 4 | **`tools/newsprint/web/attribution.ts`** — `createAttributionIndexCache` / `mastheadAttribution` / `blockCaptions` | Index memo on **ledger length alone**: `if (cached !== null && files.length === seenLength) return cached;` (:83). `mastheadAttribution` and `blockCaptions` have **no fast path whatsoever**. | **O(record) + O(ledger). READ.** Index miss re-parses every txn JSON and expands every counter in every range (`buildAttributionIndex`, :59-75). `mastheadAttribution` walks `doc.store.runs()` (:94); `blockCaptions` walks all runs *and* does a map lookup per character (:138-141). Runs once per repaint via `scheduleAttribution()` (`main.ts:455`), coalesced to one per task by the `pending` flag (:269-273) — deferred off the synchronous input seam, but still once per typing burst. | **Partial, and in the wrong file.** `main.ts:447-452` states the seam invariant and explicitly rules attribution off the synchronous path. `attribution.ts` itself names nobody and states no cost. | **No.** `attribution.test.ts` contains no call-count assertion at all (its only `count` is a lexicographic tie-break test). |
+| 5 | **`packages/view-dom/src/mount.ts`** — `blockInfoForMarker`, `isBlockEmpty`, `hasChildBlocks`, `enumerateHostBindings` | **None** — these are unconditional record walks, not fallbacks. `const run = [...doc.store.runs()].find(...)` (:77-79); `const runsArr = [...doc.store.runs()];` (:742); `for (const run of loop.getDoc().store.runs())` (:2881). | **O(record); `hasChildBlocks` is O(record²). READ.** `blockInfoForMarker` fires on every `beforeinput` (`:2472` → `blockInfo` → `infoForMarker`). `enumerateHostBindings` fires on every local commit (`:1033` `ctx.onCommitted?.()` → `:2839` `refreshCellLayer()` → `:2937-2940`); its `if (run.kind !== "island") continue` does not short-circuit the walk. `hasChildBlocks` (:753-761) calls `infoForMarker` per marker. | **Partial — 1 of 4.** `:66-69` names `blockInfo` as `blockInfoForMarker`'s known caller, but frames the O(record) `runs()` scan as already-paid rather than as a client-bearing path. `enumerateHostBindings` at `:2899-2900` says *"For a plain (table-less) doc the enumeration is empty, so this is a no-op"* — literally the "no realistic op reaches here" shape ADR 022 rejects; an empty *enumeration* is not a skipped *walk*. | **No.** `block-info.test.ts:5` counts the injected `readAttrs` (`expect(reads).toBe(1)`) on a **one-marker** fixture — it counts the right kind of thing about the wrong function, at N=1, with no sweep. Nothing counts `enumerateHostBindings` per commit. (`reconcile` itself is separately gated: `incremental-gate.test.ts:298` counts `genB.touched`.) |
+| 6 | **EXTERNAL-APPLY: `tools/newsprint/web/main.ts`** — `refresh()` → `client.integrate` → `editor.applyExternal` <br>*(separate row today — see the collapse note)* | Filename dedupe plus an early-out: `const known = new Set(client.files().map((f) => f.name));` (:537), `const fresh = asFiles(body.txns).filter((f) => !known.has(f.name));` (:538), `if (fresh.length === 0) return;` (:539). | **O(ledger) per SSE frame; O(renders) = N per batch. READ.** The dedupe set (:537) and the frame lookup `client.files().find(...)` (:570) are linear ledger scans per arrival — ruled in-bounds by the file's own note at :553-557 ("once per arriving transaction, never per keystroke"). The real cost is `:544` `for (const f of fresh) editor.applyExternal(txnOf(txnFromJson(f.json)));` — **one** `applyExternal` per file, so a reconnect with N queued txns pays N full apply→reconcile→repaint cycles, against `mount.ts:143-146`'s stated contract of a single render per batch. Separately, `client.integrate` invalidates the replay memo (`editor-core/store.ts:335`), making any later `client.doc` read O(history). | **Yes — the best in the survey.** `main.ts:447-452` (the repaint-seam invariant, naming `client.doc` as cold-path-only), `:180-182` (`blockIdContaining`: *"do not call this from a paint"*), `:84-86` (the maintained envelope index), `:553-557` (the ledger scan, ruled in-bounds with a reason). | **No, for this trace.** `mount.applyExternal.test.ts` pins single-reconcile for a bulk **array**, which is not what `:544` passes. Nothing counts renders across a `refresh()` with N > 1 fresh files, and nothing asserts `lastStructureDirty() === false` after a batched or multi-op external apply. `keypress-replay.test.ts` re-implements `recomputeMentionSeats`/`paintPane` (`:50-105`) rather than importing them — `main.ts` is unimportable (`:706-707`) — so it gates a copy. |
+| 7 | **`tools/newsprint/web/marginalia.ts`** — rail resolved/orphaned group cache | `const details = cached?.groupSignature === signature ? cached.groupEl : document.createElement("details");` (:114). | **O(grouped threads × replies × blocks) every paint. READ.** The guard is cheap; computing its key is not. `groupSignature` (:19-34) `JSON.stringify`s every grouped thread's handle, anchor text, and every reply's blocks — unconditionally, on every `renderMarginalia` call, whether or not the group changed. The cache prevents DOM churn; it does not prevent the work. | **No.** The header (:7-11) explains *why* the group is cached (reader-visible churn), not who pays for the signature or what it costs. | **No.** `marginalia-*.test.ts` are behavioural (visibility, active anchor, group persistence); none counts signature computations. |
+| 8 | **`packages/marginalia/src/comments.ts`** — `readThreads` / `readReplies` / `blockMarks` | **None — this layer *is* row 1's fallback body.** `blockMarks` now hoists resolution out of the offset loop (`const marks = resolveLiveMarks(body);`, :417) and sweeps `for (let o = start; o < end; o++)` (:422) against pre-resolved ranges. | **O(record). MEASURED end-to-end at 8.2 ms** through row 1 (Task 2). By read: `retiredSet(doc.markOps)` + a full `markByHandle` pass (:314-317), `materialize(doc)` (:318 — the whole document as one string), and a full `doc.store.runs()` walk (:321). Per block, `blockMarks` is O(offsets × live marks) with `resolveLiveMarks` re-run per block. | **No.** The `readThreads` header (:305-309) describes the reading policy, not the callers who reach it from a paint. | **No, for "the fallback is not hit".** `block-marks-equivalence.test.ts:111` does count calls (`vi.spyOn(model, "resolveAnchor")`), but it gates the per-offset → per-op *equivalence and hoist*, which is a different question. |
+| 9 | **`tools/newsprint/web/attention.ts`** — `buildAttention` <br>*(external-apply entry only)* | **None.** `for (const [arrival, event] of events.entries())` (:142) over the entire arrival log, every call. | **O(arrivals) per SSE frame and per panel interaction. READ.** `paintAttention` is called on frame arrival (`main.ts:585`, `:608`), at boot (`:669`, `:678`), and on every panel toggle (`:222`, `:227`, `:233`); each call rebuilds the whole coalesced feed from scratch. Not reachable from a keystroke. | **No.** The module header states three pins about ordering and reading-never-writes; none is about recompute cost or clients. | **No.** `attention.test.ts` / `attention-panel.test.ts` are behavioural; the only `toHaveBeenCalledTimes` there counts UI callbacks. |
+| 10 | **`packages/projection/src/projector.ts`** | Three valves. Pass 1: same-store `if (lastLineage !== undefined && lineage === lastLineage)` (:709) for mark-only ops; single-step successor `} else if (lastLineage !== undefined && doc.store.prevLineage === lastLineage) {` (:716) → `spliceDirty = new Set(doc.store.changedChunks())`. Pass 3: `const assembled = structureDirty ? runFallback() : runFastPath();` (:971), with `structureDirty` raised at :797 (chunk shape changed), :818 (a chunk id vanished), :820 (cold start). Pass 4: `if (changedOrNewRoots.size === 0 && !removed) {` (:1016), with `fullRecompute` on `removed` (:1029) and on cycle form/break (:1064). Foreign lineage resets everything: `if (lastLineage !== undefined && lineage !== lastLineage && doc.store.prevLineage !== lastLineage) { resetIncrementalState(); }` (:704). | **O(record) on all three valves. READ.** Version diff over all chunks (:730-733); `runFallback` walks every chunk (:853) and every block (:897); `fullRecompute` calls `resolveParentDetailed` per block (:238-249). Note the *fast* path is not O(change) either: unconditional O(chunks) at :682-688 and :817, O(blocks) at :934, :983-985, :1005-1011. | **Partial — no header.** No file or factory header names fallback clients. Each fallback *site* does: :722-728 (cold start / post-reset), :809-816 (chunk-id removal, "near-unreachable today, kept as future-proofing"), :840-842 ("cold start / marker op / leaf split"). Pass 4's `fullRecompute` clients are described in prose at :1029-1036 and :1055-1063 but collected nowhere. | **Yes, call-counting.** `packages/fuzz/src/keypress-scaling.test.ts:20`, swept over `SIZES = [8, 80, 800, 8_000]` × three edit positions: `expect(p.lastStructureDirty()).toBe(false)` (:37), `expect(p.recomputes()).toBe(1)` (:38), `expect(p.blockRecomputes()).toBe(1)` (:39), `expect(p.forestNodeAllocs()).toBe(1)` (:40). Its own header (:6-8) says counters, never wall time. **But** the same file pins a disclosed hole green at :59 — `expect(p.forestVisits()).toBe(n)` (:72) — an O(blocks) forest visit per keystroke on flat prose (`projector.ts:669`). |
+| 11 | **`packages/model/src/sumtree.ts`** | Two fast paths tried in order: `const fast = tryFastSplice(...) ?? tryFastRangeDelete(...); if (fast) return ...` (:947-949). `tryFastSplice` (:568) takes single-leaf edits, declining on `if (!target) return null;` (:579) and degenerate empty leaves (:584). `tryFastRangeDelete` (:732) takes contiguous multi-leaf liveness ranges, declining on `if (deleteIds.length === 0 && reviveIds.length === 0) return null;` (:740), unknown ids (:747), and scattered revives (:763-764). | **O(record). READ.** Fallback at :957-959 flattens the whole tree (`[...iterLeaves(root)].flatMap(...)`), re-splices, and rebuilds — `indexLeavesFresh` (:199-209) writes one HAMT entry **per atom in the document**. Residual on the *fast* path: `indexLeafMaps` rebuilds the full leaf maps every edit, self-declared at :171-177 as O(leaves). | **Yes — the reference case.** File header :24-30: *"Doctrine: any rebuild-first shape must name its known clients here or at the fallback site; undo/redo revive is a real client, not 'unrealistic.'"* And at the site, :950-956: *"Known clients are genuinely scattered revives, unknown ids, degenerate empty-leaf windows, and disconnected insert-after/liveness combinations."* | **Yes, call-counting — partial.** `sumtree.test.ts:481`, *"undo-shaped revive over a bounded leaf range does not call buildTree"*: `expect(debugBuildTreeCount()).toBe(0)` (:501) on a 3,000-marker fixture. Covers the **revive shape only** — there is no `=== 0` assertion for an ordinary typing burst or for a range-delete-with-insert at a chunk seam. |
+| 12 | **`packages/model/src/array-store.ts`** | **None, by design.** Every read is a linear scan (`liveLength` :113, `offsetOf` :121, `blockAt` :123) and `changedChunks()` always answers `["root"]` (:128) — "everything is dirty" on every edit. | **O(slot), not O(record). READ.** Not the top-level backend: the editor seeds `sumTree` (`editor.ts:116`) and `serialize.ts:53` deserializes into `sumTree`. `arrayStore` backs **island slot docs** — `ops.ts:54`, and the `emptyDoc()` of island-comment (:62), island-table (:238), island-figure (:40), island-gloss (:17), plus `comments.ts:533`'s `emptyBody`. So it is reachable from a keypress *inside a table cell or a comment reply*, bounded by that slot. | **N/A, then No.** It has no fast path to fall back *from*, so ADR 022's naming clause has no fallback site to attach to — but its header (:102-109) also never states the per-edit cost class a caller inherits. This is a cost-class row, not a fallback row. | **No.** The differential conformance harness compares it against `sumTree` for correctness; nothing counts its scans. |
+| 13 | **`packages/editor-core/src/store.ts`** — the replay `Store.getDoc()` | `if (docMemo === null)` (:224). The memo is invalidated by **every** mutation — `commit` (:274), `undoRedo` (:310), `applyExternal` (:335). | **O(history). READ.** `const ordered = [...log].sort(...); docMemo = ordered.reduce((d, e) => apply(d, e.txn, opts.onSkip), base);` (:225-226) — sort the whole log, replay every transaction from base. | **Yes** — and the preliminary survey scored this wrong. `:219-221`: *"INVARIANT: callers on a keypress/paint path must NOT read this — the live editor's txn-loop doc is O(1) per edit; this replay is O(history) and belongs on cold paths only (CLI load, send-time anchoring against the Client's convergent doc, digest checks)."* That names the clients; it just does not use the phrase the grep looked for. | **Yes, call-counting.** `keypress-replay.test.ts:125`, *"the paint seam replays zero history ops when the open thread is unchanged, even with hundreds of txns"*: `vi.spyOn(model, "applyOp")` (:126) and `expect(getReplayOpsDuringPaint()).toBe(0)` (:144, :153) over a 150-txn corpus. Weakened by gating a re-implementation of `main.ts` rather than `main.ts` itself. |
+| 14 | **`packages/island-comment/src/index.ts`** | **Not applicable — no incremental/fallback split exists.** `applyComment` (:93) is O(1) LWW register writes; `summarizeReactions` (:156) is O(reactions on one thread); `projectComment` (:203) projects the single `body` slot. | **O(1) / O(reactions-on-this-thread). READ.** Reached from paint through `readThreads` → `summarizeReactions`, at a cost proportional to one thread's own reactions, never to the record. | **N/A.** There is no recompute-from-scratch path for a header comment to name. The preliminary survey listed this as non-compliant; the correct reading is that the rule does not apply. | **N/A.** |
+
+**Not rows.** `packages/model/src/store.ts` is a pure `interface` declaration (40 lines, no
+executable path); it appeared in the preliminary survey's non-compliant list because the
+candidate grep matched its `lineage` doc comment. `packages/fuzz/src/invert-bench.ts` and
+`packages/fuzz/src/bench/**` are bench harnesses, out of boundary by the spec.
+`tools/newsprint/web/selection-presence.ts`'s `remoteSelectionDecorations` is a real
+decoration provider on the paint path but is O(remote selections) with no doc walk beyond
+one `liveLength()` — nothing to rank.
+
+## The external-apply row, and when it collapses
+
+**Row 6 is a separate row today.** The external-apply path is a genuinely distinct route
+to paint: it enters at `main.ts:544` rather than through a binding commit, it accumulates
+into `txn-loop`'s `applyExternal` (`mount.ts:2962-2974`) with its own `afterApply` hook, it
+fires `notify()` but deliberately never `onCommit` (`mount.ts:2948-2951`), and it carries
+fallback opportunities the local path does not have — the per-file loop at `:544`, the
+per-frame ledger scans at `:537`/`:570`, and the multi-step store advance that trips
+`projector.ts:704`'s foreign-lineage reset. It converges with the local path only at
+`reconcileHost` (`mount.ts:2776` / `:1027`), which is downstream of everything listed.
+
+**It collapses into row 1's row once ADR 023's derive-from-Store work lands.** ADR 023 —
+*The editor derives from the Store*, accepted 2026-08-03, living on branch
+`agent/editor-derives-from-store` and **not yet on `main`** — makes local commit and
+external arrival share one derivation, at which point "a remote transaction is a keypress
+from elsewhere" stops being an analogy and becomes the same code path with the same
+fallback and the same gate. That ADR is cited by name and deliberately **not linked**: the
+path does not resolve on `main`, and a broken link in an audit is a broken promise.
+Whichever of the two branches lands second owns upgrading this citation to a real link.
+
+## The ADR 022 compliance signal — it does not hold up
+
+The preliminary survey reported that layers naming their fallback clients (`sumtree.ts`,
+`projector.ts`, `mount.ts`) held no defects while layers that do not (`threads.ts`,
+`store.ts`, `array-store.ts`, `island-comment/index.ts`) included both defect sites, and
+the spec carries that as the rationale for its ADR 022 amendment: *"In its first field test
+its absence predicted both defect sites."* Verified independently, **that claim does not
+survive.** Four findings, in order of how much they cost the claim:
+
+1. **The markers are scars, not predictions.** `sumtree.ts`'s doctrine line (:24-30) was
+   added in commit `473d18c` (2026-08-02) — **the same commit that added ADR 022 itself**,
+   and the same commit whose subject is "fast-path revive and cache thread decorations",
+   i.e. the fix. `main.ts`'s index doctrine (:84-86) was added in `490fb9c` (2026-08-02),
+   whose subject is "fix(newsprint): stop mention refresh from replaying txn history on
+   every keypress" — the fix for the `mentionableSeats` incident ADR 022's own Context
+   cites. These comments were written *by* the incidents they document. They could not
+   have predicted them. What the marker actually correlates with is "this layer has
+   already had a perf incident", which is a fossil, not a detector.
+
+2. **The sample is one layer, not four.** Both 2026-08-03 defects were in `threads.ts`.
+   "Both defect sites were non-compliant" is one layer counted twice; `store.ts`,
+   `array-store.ts` and `island-comment/index.ts` contributed no defects to either side of
+   the comparison.
+
+3. **The grep mis-scores in both directions.** False negatives: `editor-core/store.ts:219-221`
+   names its clients precisely ("belongs on cold paths only (CLI load, send-time anchoring
+   …, digest checks)") and `editor.ts:157` says "Known caller: `walkBlocks` below" — both
+   scored non-compliant for using different words. False positives: `packages/model/src/store.ts`
+   is a type declaration and `island-comment/index.ts` has no recompute path, so neither can
+   comply or fail to. And on the compliant side, `projector.ts` has **no header comment at
+   all** naming fallback clients (only per-branch site notes), while `mount.ts` names them
+   for 1 of its 4 record-wide helpers — and `mount.ts:2899-2900` states, in the file scored
+   compliant, exactly the invariant ADR 022 rejects.
+
+4. **A compliant layer still ships an O(record) keystroke.** `projector.ts:669` visits every
+   root block per keystroke on flat prose, disclosed honestly and pinned green by
+   `keypress-scaling.test.ts:59` (`expect(p.forestVisits()).toBe(n)`, :72). Naming your clients
+   did not prevent it; it only made it legible.
+
+**What did hold up** is a different marker, and it is the one the spec's amendment already
+proposes. Every layer in this table with a **call-count gate** — `sumtree` (11),
+`projector` (10), `editor-core/store` (13), and `threads.ts` (1) after today — has a
+bounded, tested fast path. Every layer without one — `editor.ts`'s walk (2),
+`input-rule-ops` (3), `attribution` (4), `mount.ts`'s helpers (5), the external-apply trace
+(6), `marginalia.ts` (7), `attention.ts` (9) — carries unconditional record-wide work that
+nobody has ever measured. The gate is the predictive marker; the header comment is the
+receipt. So: **keep the amendment, and drop the rationale currently given for it.** The
+argument for counting invocations through an observable sink is not that the comment
+predicted anything — it is that a comment is unfalsifiable and a counter is not.
+
+## Notes — fixable, deliberately not fixed
+
+Every item below was found during the read and left alone on purpose. Detail is included so
+each can be acted on without re-deriving it.
+
+1. **`main.ts:544` pays N renders for an N-transaction batch.**
+   `for (const f of fresh) editor.applyExternal(txnOf(txnFromJson(f.json)));` issues one
+   `applyExternal` per file. `mount.ts:143-146` states the opposite contract verbatim — a
+   client catching up on hundreds of queued txns after reconnect must not pay hundreds of
+   renders — and `mount.ts:2984-2986` explains that passing an **array** is what preserves
+   it. The one-line change is `editor.applyExternal(fresh.map(f => txnOf(txnFromJson(f.json))))`,
+   but see item 2 before making it.
+
+2. **The batch contract and the projector's incremental contract are in tension, and nobody
+   has written that down.** `apply` steps the store once **per op** (`transaction.ts:24-25`),
+   and `txn-loop.ts:332-341` accumulates a whole batch before one `afterApply`. So any batch
+   advancing the store more than one step arrives at `projector.ts:704` with
+   `doc.store.prevLineage !== lastLineage` and triggers `resetIncrementalState()` — a full
+   O(record) rebuild of every projector cache. This is true for a multi-txn batch **and for
+   any single transaction carrying two or more splice ops**. `mount.ts:344-351` asserts
+   forward-lineage soundness without qualifying it as *single-step* forward lineage. Fixing
+   item 1 as written trades N renders for one render plus a cold-start rebuild; which is
+   cheaper is unmeasured. *(Determination: inferred from `transaction.ts:24-25`,
+   `store.ts:27` and `txn-loop.ts:332-341` — not executed. This deserves a test before a
+   fix.)*
+
+3. **`walkBlocks` runs at least twice per keystroke, unmemoized.** Once from
+   `decorationsProvider` (`editor.ts:308`) on every `project()`, and once from `blockSpanAt`
+   (`input-rule-ops.ts:22`) on every Space/Enter `keydown`. Both build the full block list
+   from `doc.store.runs()`. There is no per-doc memo on `walkBlocks` and `mount.ts:325-327`
+   explicitly declines to memoize `currentDecorations`. A `WeakMap<Doc, BlockSpan[]>` would
+   collapse the duplicate, and `effectiveBlockTypes`' per-markOp `resolveAnchor` pair
+   (`editor.ts:164-165`) is the same hoist Task 1 just performed on `blockMarks`.
+
+4. **`createAttributionIndexCache` memoizes on `files.length`.** `attribution.ts:83`. Two
+   distinct ledgers of equal length are a stale hit; more importantly, a single arriving txn
+   invalidates the entire index and re-parses every envelope's JSON. The index is
+   append-structured (`buildAttributionIndex` never revises an existing key —
+   `if (!byId.has(key))`, :69), so it can be extended incrementally by the new files alone.
+
+5. **`marginalia.ts` computes its own cache key unconditionally.** `groupSignature` (:19-34)
+   `JSON.stringify`s every grouped thread's replies and blocks on every `renderMarginalia`.
+   The cheaper key already exists one layer up: `classify` returns reference-stable
+   `ThreadView`s on a memo hit, so identity of the `group` array is a sound signature.
+
+6. **`mount.ts:2937-2940` walks every run per commit to find islands.**
+   `refreshCellLayer()` → `ensureCells()` → `enumerateHostBindings` (`:2881`) iterates
+   `loop.getDoc().store.runs()` on every local commit, `continue`-ing past every non-island
+   run. A doc with no islands pays the full walk to discover it has none. The comment at
+   `:2899-2900` treats the empty *result* as the no-op; the *walk* is what costs.
+
+7. **`hasChildBlocks` is O(record²).** `mount.ts:753-761` walks every run and calls
+   `infoForMarker` per marker, and `infoForMarker` (`:70-90`) itself materialises all runs.
+   Reached from the Enter-in-list path.
+
+8. **`block-info.test.ts` counts the right kind of thing about the wrong function.**
+   `expect(reads).toBe(1)` (:14) counts injected `readAttrs` calls, not the
+   `[...doc.store.runs()].find(...)` at `mount.ts:77-79`, and the fixture is a single marker
+   — so the O(record) scan is invisible at N=1. A size sweep would go red immediately.
+
+9. **`keypress-replay.test.ts` gates a copy of `main.ts`.** `mountLikeMain` (:50-105)
+   re-implements `recomputeMentionSeats` and `paintPane` because `main.ts` cannot be imported
+   (`fetch`/`EventSource`/`location.search` run at module top level, `main.ts:706-707`).
+   A regression that reverted `main.ts:244` to a doc-replay read would leave this gate green.
+   Extracting the paint seam into an importable sibling is the structural fix.
+
+10. **`sumtree`'s zero-fallback gate covers only the revive shape.**
+    `sumtree.test.ts:501` is the sole `expect(debugBuildTreeCount()).toBe(0)`. There is no
+    equivalent for an ordinary typing burst or a range-delete-with-insert at a chunk seam,
+    and `packages/fuzz/src/invert-bench.ts:150`'s check is a bench script, not a test.
+
+11. **`projector.ts` has no header naming its fallback clients**, and its pass-4
+    `fullRecompute` clients (`removed`; cycle form/break) are described only inline at
+    `:1029-1036` and `:1055-1063`. Collecting them into the factory's leading comment is a
+    comment-only change that would make the file actually comply with ADR 022's letter.
+
+12. **Not a finding, recorded so a later reader does not "clean it up":**
+    `blockMarksPerOffset` (`comments.ts:368-385`) is a **deliberate frozen oracle**, the
+    differential comparison target for `block-marks-equivalence.test.ts`. It is the one place
+    in the repo that still calls `attributesAt` per offset, on purpose. It is not dead code.
