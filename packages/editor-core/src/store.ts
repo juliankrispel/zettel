@@ -121,6 +121,10 @@ export interface Store {
   // unsubscribe. (web/main.ts's newsprint surface re-projects on this; the collaboration gates
   // read the doc directly and don't need it.)
   subscribe(listener: () => void): () => void;
+  // Total `apply()` calls doc derivation has made since construction. Exists for ADR 022
+  // call-count gates (spy on calls, never wall time) -- the same role `projector()`'s
+  // `recomputes()` plays for projection. Not part of the convergence contract.
+  debugApplyCount(): number;
 }
 
 export interface StoreOptions {
@@ -208,7 +212,23 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
   // moves), and the raw/canon split is invisible to convergence because the authoritative doc is
   // always the canon-log replay.
   const canon = opts.canonicalizeTxn ?? ((t: Transaction) => t);
+  // The log is kept SORTED by `compareOrder` at insert time rather than sorted on every read.
+  // Two reasons: an in-order arrival (the overwhelmingly common case) is then a push, and an
+  // out-of-order one has a known insertion INDEX -- which is what Task 3's suffix replay needs
+  // to avoid re-deriving from base. `insertSorted` returns that index.
   const log: LogEntry[] = [];
+  let applyCount = 0;
+
+  // Rightmost position such that every entry before it is <= `order`. Linear from the END, so an
+  // in-order append is O(1) and an out-of-order one costs only the distance it travels back --
+  // the concurrency gap, not the record.
+  const insertSorted = (entry: LogEntry): number => {
+    let i = log.length;
+    while (i > 0 && compareOrder(log[i - 1]!.order, entry.order) > 0) i--;
+    log.splice(i, 0, entry);
+    return i;
+  };
+
   // History is INCREMENTAL and local-agent-only -- never rebuilt from replay (see the module doc
   // comment). Every id allocation (including undo/redo's inverse ops) goes through a fresh
   // `counting(agent, from)` per mutation, which also satisfies `historyUndo`/`historyRedo`'s
@@ -222,8 +242,7 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
   let docMemo: Doc | null = null;
   const getDoc = (): Doc => {
     if (docMemo === null) {
-      const ordered = [...log].sort((a, b) => compareOrder(a.order, b.order));
-      docMemo = ordered.reduce((d, e) => apply(d, e.txn, opts.onSkip), base);
+      docMemo = log.reduce((d, e) => { applyCount++; return apply(d, e.txn, opts.onSkip); }, base);
     }
     return docMemo;
   };
@@ -269,7 +288,7 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     // History keeps the RAW in-memory txn (invert anchors on ids); the DOC log keeps the CANON form.
     history = historyCommit(history, txn, before);
     const ctxn = canon(txn);
-    log.push({ txn: ctxn, order: { seq, agent, counter: from } });
+    insertSorted({ txn: ctxn, order: { seq, agent, counter: from } });
     nextCounter = from + used;
     invalidate();
     fireCommit(ctxn, "edit");
@@ -305,7 +324,7 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     // 0-id inverse burns its `from` and cannot collide with the next local commit's id range/filename.
     const used = alloc.used();
     const ctxn = canon(txn);
-    log.push({ txn: ctxn, order: { seq, agent, counter: from } });
+    insertSorted({ txn: ctxn, order: { seq, agent, counter: from } });
     nextCounter = from + Math.max(used, 1);
     invalidate();
     fireCommit(ctxn, kind);
@@ -329,7 +348,7 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     // reconstruct (the reload double-sell that closed here). Other agents' counters live in a
     // disjoint space and never threaten ours, so only same-agent entries advance the clock.
     for (const e of entries) {
-      log.push({ txn: canon(e.txn), order: e.order });
+      insertSorted({ txn: canon(e.txn), order: e.order });
       if (e.order.agent === agent) nextCounter = Math.max(nextCounter, e.consumed + 1);
     }
     invalidate();
@@ -339,5 +358,5 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     return true;
   };
 
-  return { agent, getDoc, commit, undo, redo, applyExternal, onCommit, subscribe };
+  return { agent, getDoc, commit, undo, redo, applyExternal, onCommit, subscribe, debugApplyCount: () => applyCount };
 };
