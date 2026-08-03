@@ -137,6 +137,13 @@ Two structural rules follow, and they are what make the boundary rule safe rathe
    the typist rests". The deferral machinery is the EXISTING composition gate extended to hold "peer
    render pending"; do not build a sibling gate.
 
+   *Clarified 2026-08-03, after this was misread once:* one authority on composition state; render
+   policy may live in a dedicated module that consults it — what is forbidden is a second tracker,
+   which is what "sibling gate" meant. Two things tracking "is a composition open" is the
+   two-authorities pattern in miniature, the exact shape this ADR exists to kill one level up. A
+   separable, testable boundary-policy module is fine and actually good. Composition state is
+   readable in many places and writable in exactly one.
+
 **Priced honestly:** expedited flushes mean smaller, more frequent transactions during active
 co-typing sessions specifically. That is a record-granularity cost, not a correctness cost; undo is
 unaffected (units come from dispatch); and it occurs only when a second hand is present. Accepted.
