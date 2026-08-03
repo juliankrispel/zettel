@@ -1,6 +1,6 @@
 import type { ProjTree, BlockNode } from "@zettel/projection";
 import type { Doc } from "@zettel/model";
-import { blockTag, captureInline, checkedOf, renderBlock, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
+import { blockTag, captureInline, renderBlock, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
 
 // Two-generation node map: BlockNode (the projector's own object identity) -> the element +
 // offset entry it produced. `reconcile` builds a FRESH one every call and hands it back; the
@@ -84,8 +84,8 @@ const directTaskCheckbox = (el: HTMLElement): HTMLInputElement | undefined => {
   return undefined;
 };
 
-const refreshTaskCheckbox = (el: HTMLElement, b: BlockNode, doc: Doc | undefined): boolean => {
-  const checked = checkedOf(doc, b);
+const refreshTaskCheckbox = (el: HTMLElement, b: BlockNode): boolean => {
+  const checked = b.blockType === "list-item" ? b.checked : undefined;
   const box = directTaskCheckbox(el);
   if (checked === undefined) return box === undefined;
   if (box === undefined) return false;
@@ -221,7 +221,7 @@ const reconcileChildren = (
 
     const cached = prev?.get(b);
     let el: HTMLElement;
-    if (cached && b.children.length === 0 && refreshTaskCheckbox(cached.el, b, doc)) {
+    if (cached && b.children.length === 0 && refreshTaskCheckbox(cached.el, b)) {
       // FAST PATH: a reference-skipped LEAF block (no descendants to lose) -- reuse the exact
       // element + offset entry from last generation verbatim, and carry the cache entry forward
       // into the NEW generation's nodeMap so a later reconcile can still hit it as long as the

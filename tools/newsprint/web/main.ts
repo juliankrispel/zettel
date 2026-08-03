@@ -21,8 +21,7 @@ import { createReliablePoster, type ReliablePoster, type WireFile } from "../../
 import {
   applyBlockCaptions,
   blockCaptions,
-  buildAttributionIndex,
-  claimsFromFiles,
+  createAttributionIndexCache,
   mastheadAttribution,
   renderMastheadAttribution,
   syncHoverCaption,
@@ -75,6 +74,7 @@ let editor: Editor | null = null;
 let writer: Writer | null = null;
 let poster: ReliablePoster | null = null;
 let flushLocalEdits: (() => void) | null = null;
+const attributionIndexFor = createAttributionIndexCache();
 let rosterSeats: readonly string[] = [];
 let rosterPresence: readonly PresenceSeat[] = [];
 // Incremental envelope index: every integrated txn's `agent`, O(1) per file — never recomputed
@@ -254,7 +254,7 @@ const paintPane = (): void => {
 
 const paintAttribution = (): void => {
   if (!client || !editor) return;
-  const index = buildAttributionIndex(claimsFromFiles(client.files()));
+  const index = attributionIndexFor(client.files());
   renderMastheadAttribution($("masthead-attribution"), mastheadAttribution(editor.doc, index));
   applyBlockCaptions($("editor"), blockCaptions(editor.doc, index));
   syncHoverCaption($("editor"));

@@ -76,7 +76,16 @@ export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?
       const blockType = typeof attrs["blockType"] === "string" ? (attrs["blockType"] as string) : r.markerType;
       const parentAttr = attrs["parent"];
       const parent = parentAttr === "root" ? undefined : (parentAttr as PositionId | undefined) ?? r.parent;
-      items.push({ kind: "marker", block: { id: r.id, blockType, parent } });
+      const checked = attrs["checked"];
+      items.push({
+        kind: "marker",
+        block: {
+          id: r.id,
+          blockType,
+          parent,
+          ...(typeof checked === "boolean" ? { checked } : {}),
+        },
+      });
       offset += 1; continue;
     }
     if (r.kind === "inline-object") {
@@ -135,6 +144,7 @@ export interface AssembledBlock {
   readonly id: PositionId;
   readonly blockType: string;
   readonly parent: PositionId | undefined;
+  readonly checked?: boolean;
   readonly inline: readonly InlineNode[];
 }
 
@@ -149,7 +159,12 @@ export const buildForestFromCorrectedParents = (
   correctedParent: ReadonlyMap<string, PositionId | undefined>,
 ): ProjTree => {
   const nodeOf = new Map<string, BlockNode & { _children: BlockNode[] }>();
-  const nodes = blocks.map((b) => { const n = { kind: "block" as const, blockType: b.blockType, id: b.id, inline: b.inline, children: [] as BlockNode[], _children: [] as BlockNode[] }; nodeOf.set(key(b.id), n); return n; });
+  const nodes = blocks.map((b) => {
+    const base = { kind: "block" as const, blockType: b.blockType, id: b.id, inline: b.inline, children: [] as BlockNode[], _children: [] as BlockNode[] };
+    const n = b.checked === undefined ? base : { ...base, checked: b.checked };
+    nodeOf.set(key(b.id), n);
+    return n;
+  });
   const roots: BlockNode[] = [];
   for (const n of nodes) {
     const cp = correctedParent.get(key(n.id));
@@ -157,7 +172,10 @@ export const buildForestFromCorrectedParents = (
     else roots.push(n);
   }
   // freeze _children into children
-  const finalize = (n: BlockNode & { _children: BlockNode[] }): BlockNode => ({ kind: "block", blockType: n.blockType, id: n.id, inline: n.inline, children: n._children.map((c) => finalize(c as BlockNode & { _children: BlockNode[] })) });
+  const finalize = (n: BlockNode & { _children: BlockNode[] }): BlockNode => {
+    const base = { kind: "block" as const, blockType: n.blockType, id: n.id, inline: n.inline, children: n._children.map((c) => finalize(c as BlockNode & { _children: BlockNode[] })) };
+    return n.checked === undefined ? base : { ...base, checked: n.checked };
+  };
   return { kind: "root", children: roots.map((n) => finalize(n as BlockNode & { _children: BlockNode[] })) };
 };
 
@@ -177,7 +195,7 @@ export const buildForest = (blocks: readonly AssembledBlock[]): ProjTree => {
 // IMPLICIT paragraph when there's no leading marker), seam-merge each block's
 // inline, correct parents, and build the block forest in document order.
 export const assembleForest = (items: readonly SegItem[]): ProjTree => {
-  type Raw = { id: PositionId; markerType: string; parent: PositionId | undefined; inline: InlineNode[] };
+  type Raw = { id: PositionId; markerType: string; parent: PositionId | undefined; checked?: boolean; inline: InlineNode[] };
   const raws: Raw[] = [];
   const ensure = (): Raw => {
     if (raws.length === 0) raws.push({ id: IMPLICIT, markerType: "paragraph", parent: undefined, inline: [] });
@@ -185,12 +203,24 @@ export const assembleForest = (items: readonly SegItem[]): ProjTree => {
   };
   for (const item of items) {
     if (item.kind === "marker") {
-      raws.push({ id: item.block.id, markerType: item.block.blockType, parent: item.block.parent, inline: [] });
+      raws.push({
+        id: item.block.id,
+        markerType: item.block.blockType,
+        parent: item.block.parent,
+        ...(item.block.checked === undefined ? {} : { checked: item.block.checked }),
+        inline: [],
+      });
       continue;
     }
     ensure().inline.push(item.node);
   }
   if (raws.length === 0) raws.push({ id: IMPLICIT, markerType: "paragraph", parent: undefined, inline: [] });
 
-  return buildForest(raws.map((r) => ({ id: r.id, blockType: r.markerType, parent: r.parent, inline: mergeInline(r.inline) })));
+  return buildForest(raws.map((r) => ({
+    id: r.id,
+    blockType: r.markerType,
+    parent: r.parent,
+    ...(r.checked === undefined ? {} : { checked: r.checked }),
+    inline: mergeInline(r.inline),
+  })));
 };

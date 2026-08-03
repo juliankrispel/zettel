@@ -172,7 +172,16 @@ const buildChunkItems = (runs: readonly Run[], chunkLo: number, chunkHi: number,
       const blockType = typeof attrs["blockType"] === "string" ? (attrs["blockType"] as string) : r.markerType;
       const parentAttr = attrs["parent"];
       const parent = parentAttr === "root" ? undefined : (parentAttr as PositionId | undefined) ?? r.parent;
-      items.push({ kind: "marker", block: { id: r.id, blockType, parent } });
+      const checked = attrs["checked"];
+      items.push({
+        kind: "marker",
+        block: {
+          id: r.id,
+          blockType,
+          parent,
+          ...(typeof checked === "boolean" ? { checked } : {}),
+        },
+      });
       offset += 1;
       continue;
     }
@@ -466,7 +475,14 @@ export const projector = (): Projector => {
       // base node itself — keeps undecorated blocks reference-stable with the base tree.
       const out = childrenSame && inline === node.inline
         ? node
-        : Object.freeze({ kind: "block", blockType: node.blockType, id: node.id, inline, children: kids }) as BlockNode;
+        : Object.freeze({
+          kind: "block",
+          blockType: node.blockType,
+          id: node.id,
+          inline,
+          children: kids,
+          ...(node.checked === undefined ? {} : { checked: node.checked }),
+        }) as BlockNode;
       nextDecoCache.set(k, { input: node, sig, out });
       return out;
     };
@@ -573,7 +589,14 @@ export const projector = (): Projector => {
       // Field order MATCHES the oracle's `finalize` (segment.ts) exactly —
       // kind, blockType, id, inline, children — so the output is bit-identical
       // even under raw key-order-sensitive JSON.stringify, not just stableStringify.
-      const node = Object.freeze({ kind: "block", blockType: ab.blockType, id: ab.id, inline: ab.inline, children: kids }) as BlockNode;
+      const node = Object.freeze({
+        kind: "block",
+        blockType: ab.blockType,
+        id: ab.id,
+        inline: ab.inline,
+        children: kids,
+        ...(ab.checked === undefined ? {} : { checked: ab.checked }),
+      }) as BlockNode;
       nextCache.set(k, { node, ab });
       return node;
     };
@@ -822,7 +845,13 @@ export const projector = (): Projector => {
         blockRecomputeCount++;
         dirtyBlockKeys.add(agg.key); // record the recomputed key (Task 6)
         const flat: InlineNode[] = ([] as InlineNode[]).concat(...agg.parts);
-        const ab = Object.freeze({ id: agg.block.id, blockType: agg.block.blockType, parent: agg.block.parent, inline: mergeInline(flat) }) as AssembledBlock;
+        const ab = Object.freeze({
+          id: agg.block.id,
+          blockType: agg.block.blockType,
+          parent: agg.block.parent,
+          ...(agg.block.checked === undefined ? {} : { checked: agg.block.checked }),
+          inline: mergeInline(flat),
+        }) as AssembledBlock;
         nextBlockCache.set(agg.key, ab);
         return ab;
       });
@@ -858,7 +887,13 @@ export const projector = (): Projector => {
         const rb: RawBlock = start
           ? cache.get(start.chunkId)!.segments.pieces[start.pieceIdx]!.block
           : { id: IMPLICIT, blockType: "paragraph", parent: undefined }; // leading-only IMPLICIT block
-        const ab = Object.freeze({ id: rb.id, blockType: rb.blockType, parent: rb.parent, inline: mergeInline(flat) }) as AssembledBlock;
+        const ab = Object.freeze({
+          id: rb.id,
+          blockType: rb.blockType,
+          parent: rb.parent,
+          ...(rb.checked === undefined ? {} : { checked: rb.checked }),
+          inline: mergeInline(flat),
+        }) as AssembledBlock;
         assembled[blockIndexByKey.get(key)!] = ab;
         blockCache.set(key, ab);
         blockRecomputeCount++;

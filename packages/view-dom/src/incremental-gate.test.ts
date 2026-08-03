@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
+import * as model from "@zettel/model";
 import {
+  addMark,
   sumTree,
   arrayStore,
   marker,
@@ -48,6 +50,23 @@ const flatRuns = (agentId: string, n = BLOCK_COUNT): Run[] => {
 const sumTreeDoc = (agentId = "base", n = BLOCK_COUNT): Doc => ({ store: sumTree(flatRuns(agentId, n)), markOps: [] });
 const arrayStoreDoc = (agentId = "base", n = BLOCK_COUNT): Doc => ({ store: arrayStore(flatRuns(agentId, n)), markOps: [] });
 
+const CHECKED_TASK_COUNT = 40;
+const TASK_TEXT = "x".repeat(LEAF - 2);
+const checkedTaskDoc = (): Doc => {
+  const listId = pid("tasks", 0);
+  const runs: Run[] = [marker(listId, "list")];
+  for (let i = 0; i < CHECKED_TASK_COUNT; i++) {
+    runs.push(marker(pid("tasks", 1 + i * LEAF), "list-item", {}, listId));
+    runs.push(text(pid("tasks", 2 + i * LEAF), TASK_TEXT));
+  }
+  let d: Doc = { store: sumTree(runs), markOps: [] };
+  for (let i = 0; i < CHECKED_TASK_COUNT; i++) {
+    const itemOffset = 1 + i * LEAF;
+    d = applyOp(d, addMark(d, itemOffset, itemOffset + 1, "checked", pid("checked", i), i % 2 === 0));
+  }
+  return d;
+};
+
 test("Gate 1 -- O(dirty) on sumTree: a one-char edit in one middle block touches exactly 1, removed 0, the other 39 elements stay ===", () => {
   const doc1 = sumTreeDoc();
   const p = projector();
@@ -89,6 +108,28 @@ test("Gate 1 -- O(dirty) on sumTree: a one-char edit in one middle block touches
     expect(root.children[i]).toBe(elsBefore[i]); // untouched blocks' DOM elements are reference-identical
   }
   expect(root.children[EDIT_BLOCK]!.textContent!.length).toBe(LEAF - 2); // 63 minus the deleted char
+});
+
+test("Gate 1b -- checked task reconcile consumes projected checked state, not record-wide marker attrs", () => {
+  const attrsAt = vi.spyOn(model, "attributesAt");
+  try {
+    const doc1 = checkedTaskDoc();
+    const p = projector();
+    const tree1 = p.project(doc1);
+    const root = document.createElement("div");
+    const gen1 = reconcile(root, tree1, undefined, doc1);
+
+    const editOffset = 1 + 20 * LEAF + 10;
+    const doc2 = applyOp(doc1, spliceAt(doc1, editOffset, 1, undefined, undefined, undefined, pid("del-task", 0)));
+    const tree2 = p.project(doc2);
+    attrsAt.mockClear();
+
+    reconcile(root, tree2, gen1.nodeMap, doc2);
+
+    expect(attrsAt).not.toHaveBeenCalled();
+  } finally {
+    attrsAt.mockRestore();
+  }
 });
 
 test("Gate 2 -- arrayStore non-vacuity twin: the SAME edit touches ALL 40 blocks, and both backends project identical text", () => {

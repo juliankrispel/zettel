@@ -1,4 +1,4 @@
-import { attributesAt, canonicalJson, offsetOf, type Doc, type PositionId, type Attrs } from "@zettel/model";
+import { canonicalJson, type Doc, type PositionId, type Attrs } from "@zettel/model";
 import type { ProjTree, BlockNode } from "@zettel/projection";
 import { getIslandView } from "./islands/island-registry.js";
 import type { IslandRenderCtx } from "./islands/island-registry.js";
@@ -67,14 +67,6 @@ const linkOf = (attrs: Attrs): string | undefined => {
 const classOf = (attrs: Attrs): string | undefined => {
   const c = attrs["class"];
   return typeof c === "string" && c.length > 0 ? c : undefined;
-};
-
-export const checkedOf = (doc: Doc | undefined, b: BlockNode): boolean | undefined => {
-  if (doc === undefined || b.blockType !== "list-item") return undefined;
-  const off = offsetOf(doc, b.id);
-  if (off === null) return undefined;
-  const checked = attributesAt(doc, off)["checked"];
-  return typeof checked === "boolean" ? checked : undefined;
 };
 
 const appendTaskCheckbox = (el: HTMLElement, checked: boolean): void => {
@@ -149,10 +141,10 @@ const islandPropsSeen = new WeakMap<HTMLElement, string>();
 export const captureInline = (
   el: HTMLElement,
   b: BlockNode,
-  doc?: Doc,
+  _doc?: Doc,
   existing?: { readonly texts: readonly Text[]; readonly br: HTMLBRElement | undefined; readonly islands?: ReadonlyMap<string, HTMLElement> },
 ): { node: Node; len: number }[] => {
-  const checked = checkedOf(doc, b);
+  const checked = b.blockType === "list-item" ? b.checked : undefined;
   if (checked !== undefined) appendTaskCheckbox(el, checked);
 
   const existingTexts = existing?.texts ?? [];

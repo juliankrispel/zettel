@@ -61,11 +61,12 @@ test("regression: a tombstoned marker produces no phantom repair", () => {
 });
 
 test("corrections recurses into island slot docs", () => {
-  // A table island whose one live cell (r0,c0) holds a heading parented under a
-  // list-item — invalid per CONTAINMENT ("list-item" only allows paragraph/list).
+  // A table island whose one live cell (r0,c0) holds a blockquote parented under a
+  // list-item — invalid per CONTAINMENT (list-items allow prose/list/code children,
+  // but not blockquote).
   const cellDoc = doc(
     marker(pid("s", 0), "list-item"),
-    marker(pid("s", 1), "heading", {}, pid("s", 0)),
+    marker(pid("s", 1), "blockquote", {}, pid("s", 0)),
     text(pid("s", 2), "x"),
   );
   const rowId = pid("r", 0), colId = pid("c", 0);

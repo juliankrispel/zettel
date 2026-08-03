@@ -1,6 +1,11 @@
 import type { PositionId } from "@zettel/model";
 
-export interface RawBlock { readonly id: PositionId; readonly blockType: string; readonly parent: PositionId | undefined }
+export interface RawBlock {
+  readonly id: PositionId;
+  readonly blockType: string;
+  readonly parent: PositionId | undefined;
+  readonly checked?: boolean;
+}
 
 // Which block types may contain which. Absent key => leaf (contains no blocks).
 // "root" is the implicit top level.

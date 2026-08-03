@@ -20,6 +20,7 @@ import {
   captionAvatarText,
   buildAttributionIndex,
   captionText,
+  createAttributionIndexCache,
   formatClaimedTime,
   mastheadAttribution,
   renderMastheadAttribution,
@@ -150,6 +151,30 @@ test("G-3: meta.time never reorders replay or projection", () => {
 
   expect(serialize(timedDoc)).toBe(serialize(untimedDoc));
   expect(JSON.stringify(project(timedDoc))).toBe(JSON.stringify(project(untimedDoc)));
+});
+
+test("keypress repaint attribution cache rebuilds only when the ledger grows", () => {
+  const base = doc(marker(pid("base", 0), "paragraph"));
+  const t1 = tx({ origin: "insert", agent: "alice" }, spliceAt(base, 1, 0, [text(pid("alice", 0), "a")]));
+  const d1 = apply(base, t1);
+  const t2 = tx({ origin: "insert", agent: "bob" }, spliceAt(d1, 2, 0, [text(pid("bob", 0), "b")]));
+  const files = [
+    { json: txnToJson(envelopeOf(t1, "0", { seq: 1, time: 1_000 })) },
+    { json: txnToJson(envelopeOf(t2, "0", { seq: 2, time: 2_000 })) },
+  ];
+  let builds = 0;
+  const cache = createAttributionIndexCache((claims) => {
+    builds++;
+    return buildAttributionIndex(claims);
+  });
+
+  expect(cache(files)).toBe(cache(files));
+  expect(builds).toBe(1);
+
+  files.push({ json: txnToJson(envelopeOf(tx({ origin: "noop", agent: "carol" }), "0", { seq: 3, time: 3_000 })) });
+
+  cache(files);
+  expect(builds).toBe(2);
 });
 
 test("DOM: masthead italicizes agent-shaped seats and block captions skip empty blocks", () => {

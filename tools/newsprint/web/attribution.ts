@@ -68,6 +68,19 @@ export const buildAttributionIndex = (claims: readonly TxnClaim[]): AttributionI
   return newestRecordTime === undefined ? { byId } : { byId, newestRecordTime };
 };
 
+export const createAttributionIndexCache = (
+  build: (claims: readonly TxnClaim[]) => AttributionIndex = buildAttributionIndex,
+): ((files: readonly { readonly json: string }[]) => AttributionIndex) => {
+  let seenLength = -1;
+  let cached: AttributionIndex | null = null;
+  return (files) => {
+    if (cached !== null && files.length === seenLength) return cached;
+    seenLength = files.length;
+    cached = build(claimsFromFiles(files));
+    return cached;
+  };
+};
+
 const authorOfRun = (run: Run): AgentId => run.kind === "text" ? run.startId.agent : run.id.agent;
 
 export const mastheadAttribution = (doc: Doc, index: AttributionIndex): MastheadAttribution => {
