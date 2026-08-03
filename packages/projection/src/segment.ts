@@ -1,4 +1,4 @@
-import { attributesAt, attrsEqual, type Doc, type PositionId } from "@zettel/model";
+import { attributesAt, attrsEqual, isDeleted, offsetOf, type Doc, type PositionId } from "@zettel/model";
 import type { BlockNode, InlineNode, IslandNode, ProjTree, TextNode } from "./tree.js";
 import { resolveParent, type RawBlock } from "./corrections.js";
 import { project } from "./project.js";
@@ -24,7 +24,46 @@ export const key = (p: PositionId): string => `${p.agent}:${p.counter}`;
 // A paint decoration overlays a computed `class` attr onto the covered text offsets
 // at render time, WITHOUT touching the record (doc/markOps are never mutated). Half-open
 // range [from, to). Purely additive: never overrides a real mark attr.
-export type Decoration = { readonly from: number; readonly to: number; readonly className: string };
+export interface AbsoluteDecoration {
+  readonly from: number;
+  readonly to: number;
+  readonly className: string;
+}
+
+// A block-relative decoration is anchored to the block marker, which survives
+// text edits. `from`/`to` are offsets in that block's inline content (zero is
+// its first character), never document offsets. This gives incremental
+// projectors a stable identity while absolute decorations remain the generic
+// interop form.
+export interface BlockDecoration {
+  readonly block: PositionId;
+  readonly from: number;
+  readonly to: number;
+  readonly className: string;
+}
+
+export type Decoration = AbsoluteDecoration | BlockDecoration;
+
+export const isBlockDecoration = (decoration: Decoration): decoration is BlockDecoration => "block" in decoration;
+
+export const resolveDecorations = (doc: Doc, decorations: readonly Decoration[]): readonly AbsoluteDecoration[] => {
+  const out: AbsoluteDecoration[] = [];
+  for (const decoration of decorations) {
+    if (!isBlockDecoration(decoration)) {
+      out.push(decoration);
+      continue;
+    }
+    if (isDeleted(doc, decoration.block)) continue;
+    const markerOffset = offsetOf(doc, decoration.block);
+    if (markerOffset === null) continue;
+    out.push({
+      from: markerOffset + 1 + decoration.from,
+      to: markerOffset + 1 + decoration.to,
+      className: decoration.className,
+    });
+  }
+  return out;
+};
 
 // showDeleted (a read-only track-changes READING): when true, `segment`/`project` emit
 // deleted TEXT runs as {deleted:true, deletedBy} TextNodes at their document position,
@@ -35,7 +74,7 @@ export interface ProjectOpts { readonly showDeleted?: boolean }
 // ALL covering decorations' classNames split on whitespace, collected into a Set, sorted,
 // and joined by a single space -- so equal coverage produces an equal string, which is what
 // `mergeInline`'s attrsEqual seam-merge needs to coalesce runs correctly.
-export const buildClassAt = (decorations: readonly Decoration[]): ((offset: number) => string | undefined) => {
+export const buildClassAt = (decorations: readonly AbsoluteDecoration[]): ((offset: number) => string | undefined) => {
   if (decorations.length === 0) return () => undefined;
   const classesAt = new Map<number, Set<string>>();
   for (const d of decorations) {
@@ -54,7 +93,7 @@ export const buildClassAt = (decorations: readonly Decoration[]): ((offset: numb
 // inline-object / island, and one SegItem per character for text runs (pre-merge).
 export const segment = (doc: Doc, decorations: readonly Decoration[] = [], opts?: ProjectOpts): Segmentation => {
   const items: SegItem[] = [];
-  const classAt = buildClassAt(decorations);
+  const classAt = buildClassAt(resolveDecorations(doc, decorations));
   let offset = 0;
   for (const r of doc.store.runs()) {
     if (r.deleted === true) {

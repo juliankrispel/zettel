@@ -20,6 +20,7 @@ import {
   captionAvatarText,
   buildAttributionIndex,
   captionText,
+  createAttributionPainter,
   createAttributionIndexCache,
   formatClaimedTime,
   mastheadAttribution,
@@ -175,6 +176,60 @@ test("keypress repaint attribution cache rebuilds only when the ledger grows", (
 
   cache(files);
   expect(builds).toBe(2);
+});
+
+test("keypress repaint attribution paint is deferred and coalesced", () => {
+  const d = doc(marker(pid("m", 0), "paragraph"), text(pid("julian", 0), "hello"));
+  const editorEl = document.createElement("div");
+  const block = document.createElement("p");
+  block.dataset["z"] = "m:0";
+  editorEl.append(block);
+  const mastheadEl = document.createElement("header");
+  const deferred: (() => void)[] = [];
+  const painter = createAttributionPainter({
+    editorEl,
+    mastheadEl,
+    doc: () => d,
+    index: () => claims({ agent: "julian", range: "0-4", time: 1_000 }),
+    defer: (fn) => { deferred.push(fn); },
+  });
+
+  painter.schedule();
+  painter.schedule();
+
+  expect(deferred).toHaveLength(1);
+  expect(block.hasAttribute("data-attribution-caption")).toBe(false);
+
+  deferred[0]!();
+
+  expect(block.getAttribute("data-attribution-caption")).toContain("julian");
+  expect(mastheadEl.textContent).toContain("julian");
+});
+
+test("block captions scan runs once instead of asking live offsets per block", () => {
+  const d = doc(
+    marker(pid("m", 0), "paragraph"),
+    text(pid("julian", 0), "hello"),
+    marker(pid("m", 1), "paragraph"),
+    text(pid("alex", 0), "world"),
+  );
+  const guardedDoc = {
+    ...d,
+    store: new Proxy(d.store, {
+      get(target, prop, receiver) {
+        if (prop === "positionIdAt") return () => { throw new Error("positionIdAt must not run during block captions"); };
+        return Reflect.get(target, prop, receiver);
+      },
+    }),
+  };
+
+  expect(blockCaptions(guardedDoc, claims(
+    { agent: "julian", range: "0-4", time: 1_000 },
+    { agent: "alex", range: "0-4", time: 2_000 },
+  ))).toEqual([
+    { blockId: "m:0", seat: "julian", others: 0, time: 1_000 },
+    { blockId: "m:1", seat: "alex", others: 0, time: 2_000 },
+  ]);
 });
 
 test("DOM: masthead italicizes agent-shaped seats and block captions skip empty blocks", () => {

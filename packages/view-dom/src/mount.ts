@@ -1,4 +1,4 @@
-import { apply, positionCount, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink } from "@zettel/model";
+import { apply, positionCount, attributesAt, addMark, tx, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, type Doc, type MarkerRun, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink } from "@zettel/model";
 import { project, projector, type Decoration, type ProjTree } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset } from "./selection.js";
@@ -56,6 +56,39 @@ export type ToggleMark = "bold" | "italic" | "code";
 // forgotten in the other.
 type PendingMarks = Partial<Record<ToggleMark, true>>;
 
+export interface BlockInfo {
+  readonly markerId: PositionId;
+  readonly off: number;
+  readonly type: string;
+  readonly parent: PositionId | "root";
+}
+
+// The input loop needs a block's effective type and parent at once. Folding
+// marks separately through blockTypeAt() and parentAt() charged every normal
+// keypress two full attributesAt() scans. Keep the generic point query, but
+// read its winner set once here. Known caller: the binding-local blockInfo.
+export const blockInfoForMarker = (
+  doc: Doc,
+  markerId: PositionId,
+  readAttrs: typeof attributesAt = attributesAt,
+): BlockInfo | null => {
+  const off = offsetOf(doc, markerId);
+  if (off === null) return null;
+  const run = [...doc.store.runs()].find((r): r is MarkerRun =>
+    r.kind === "marker" && !r.deleted && r.id.agent === markerId.agent && r.id.counter === markerId.counter,
+  );
+  const attrs = readAttrs(doc, off);
+  const markedType = attrs["blockType"];
+  const type = typeof markedType === "string" ? markedType : run?.markerType ?? "paragraph";
+  const markedParent = attrs["parent"];
+  const parent: PositionId | "root" = markedParent === "root"
+    ? "root"
+    : markedParent && typeof markedParent === "object" && "agent" in markedParent
+      ? markedParent as PositionId
+      : run?.parent ?? "root";
+  return { markerId, off, type, parent };
+};
+
 export interface MountHandle {
   getDoc(): Doc;
   escapes(): number;
@@ -69,6 +102,7 @@ export interface MountHandle {
   toggleMark(markType: ToggleMark): void;
   link(url: string | null): void;
   toggleList(): void;
+  todoList(): void;
   // Turns the block at the current caret/selection into `type` (e.g.
   // "paragraph" <-> "heading") -- the newsprint surface's heading-keybinding
   // seam. Same shape as toggleList/toggleMark: one compound transaction, one
@@ -128,6 +162,9 @@ export interface MountHandle {
   // not counter-ordered, so a different agent's counter never needs advancing here).
   applyExternal(txn: Transaction | readonly Transaction[]): void;
   activeMarks(): { bold?: boolean; italic?: boolean; code?: boolean; link?: string; blockType?: string };
+  // Presentation refresh outside the transaction path: recomputes projection/decorations and
+  // reconciles the DOM without changing Doc, History, allocator, or onCommit stream.
+  refresh(): void;
   // The live DOM Selection as a `[from, to)` MODEL-offset range, or null when there is no
   // resolvable selection (ADR 017's deferred production selection->model-offset seam). Runs
   // the SAME resolveRange mapping onInput/dispatch use -- a real editing-API accessor, NOT
@@ -674,22 +711,15 @@ export const mount = (
     // outdent batch (indentOne/outdentOne below) passes an evolving PROBE doc
     // instead, so every lookup this function makes must go through the SAME
     // `doc` param -- never re-derive via ctx.getDoc() internally.
-    const infoForMarker = (markerId: PositionId, doc: Doc = ctx.getDoc()): { markerId: PositionId; off: number; type: string; parent: PositionId | "root" } | null => {
-      const off = offsetOf(doc, markerId);
-      if (off === null) return null;
-      const run = [...doc.store.runs()].find((r) => r.kind === "marker" && !r.deleted && r.id.agent === markerId.agent && r.id.counter === markerId.counter) as { markerType: string; parent?: PositionId } | undefined;
-      const type = blockTypeAt(doc, off) ?? run?.markerType ?? "paragraph";
-      const pMark = parentAt(doc, off); // "root" | PositionId | undefined (the MARK)
-      const parent: PositionId | "root" = pMark !== undefined ? pMark : (run?.parent ?? "root");
-      return { markerId, off, type, parent };
-    };
+    const infoForMarker = (markerId: PositionId, doc: Doc = ctx.getDoc()): BlockInfo | null =>
+      blockInfoForMarker(doc, markerId);
 
     // The block owning `caretOffset`: its marker id/offset, effective blockType,
     // and effective parent -- the nearest PRECEDING marker (doc.store.blockAt's
     // strictly-preceding contract), read via infoForMarker above. Returns null
     // when the caret has no preceding block marker at all (nothing precedes it
     // in the doc).
-    const blockInfo = (caretOffset: number): { markerId: PositionId; off: number; type: string; parent: PositionId | "root" } | null => {
+    const blockInfo = (caretOffset: number): BlockInfo | null => {
       const doc = ctx.getDoc();
       const markerId = doc.store.blockAt(caretOffset);
       if (markerId === null) return null;
@@ -795,12 +825,33 @@ export const mount = (
     // by setPendingToggle, reset only by clearPending) is the correct "is
     // anything armed at all" signal in every case, independent of whether
     // pendingMarks itself currently holds a record or null.
+    let normalizingTaskBoundary = false;
     const onSelectionChange = (): void => {
       // selectionchange is document-level: every binding's listener fires for a
       // caret move anywhere. Only the binding that OWNS the current selection
       // should act on it (route to its own pending-format bookkeeping); a caret
       // that moved into another host is not this binding's concern.
       if (isForeign(selAnchor())) return;
+      // A task checkbox is synthetic DOM before the item's text. Chromium can
+      // expose `(li, 0)` as an extra keyboard stop; turn it into text-start.
+      const s = window.getSelection();
+      const anchor = s?.anchorNode;
+      if (
+        !normalizingTaskBoundary &&
+        s?.isCollapsed === true &&
+        anchor instanceof HTMLElement &&
+        anchor.tagName === "LI" &&
+        s.anchorOffset === 0 &&
+        Array.from(anchor.children).some(
+          (child) => child.tagName === "INPUT" && child.getAttribute("data-z-task-checkbox") === "true",
+        )
+      ) {
+        const offset = domPointToOffset(ctx.getDoc(), map, anchor, 0);
+        normalizingTaskBoundary = true;
+        writeCaret(offset);
+        normalizingTaskBoundary = false;
+        return;
+      }
       if (pendingCaret === -1) return;
       if (currentCaret() !== pendingExpectedCaret) clearPending();
     };
@@ -1609,17 +1660,45 @@ export const mount = (
     const setBlockType = (type: string): void => {
       const r = resolveRange();
       if (r === null) { bailed++; return; }
-      const bi = blockInfo(r.lo);
-      if (bi === null) { bailed++; return; }
-      if (bi.type === type) return; // already this type -- no-op, no empty tx
-      const doc = ctx.getDoc();
+      const roots = selectedBlocks(r.lo, r.hi);
+      if (roots.length === 0) { bailed++; return; }
+      if (type === "list-item") {
+        setSelectedListItems(r);
+        return;
+      }
+      let probe = ctx.getDoc();
+      const allOps: Op[] = [];
+      let caretShift = 0;
+      for (const id of roots) {
+        const info = infoForMarker(id, probe);
+        if (info === null || info.type === type) continue;
+        const ops: Op[] = [turnInto(probe, id, type, alloc.alloc(1)[0]!)];
+        if (info.type === "list-item") {
+          ops.push(indent(probe, id, "root", alloc.alloc(1)[0]!));
+          if (info.parent !== "root") {
+            const un = unlistSplitOps(id, info.parent, info.off, undefined, probe);
+            ops.push(...un.ops);
+            if (roots.length === 1) caretShift = un.caretShift;
+          }
+        }
+        allOps.push(...ops);
+        probe = apply(probe, tx({ origin: "probe", agent: alloc.agent }, ...ops));
+      }
+      if (allOps.length === 0) return; // already this type -- no-op, no empty tx
       const group = `group-${groupSeq++}`;
       const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
-      const txn = tx(meta, turnInto(doc, bi.markerId, type, alloc.alloc(1)[0]!));
+      const txn = tx(meta, ...allOps);
       ctx.commit(txn, "edit");
       syncDom();
-      writeSelection({ lo: r.lo, hi: r.hi });
-      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo, hi: r.hi } });
+      let selAfter: Sel;
+      if (roots.length === 1 && r.lo === r.hi) {
+        selAfter = { lo: r.lo + caretShift, hi: r.hi + caretShift };
+      } else {
+        const firstOff = offsetOf(ctx.getDoc(), roots[0]!);
+        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
+      }
+      writeSelection(selAfter);
+      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter });
       redoStack = [];
       resetBurst();
     };
@@ -1767,6 +1846,38 @@ export const mount = (
       return items.filter((it) => !hasSelectedAncestor(it.id)).map((it) => it.id);
     };
 
+    const selectedBlocks = (lo: number, hi: number): PositionId[] => {
+      const doc = ctx.getDoc();
+      const items: { id: PositionId; off: number }[] = [];
+      const seen = new Set<string>();
+      const key = (id: PositionId): string => `${id.agent}:${id.counter}`;
+      const add = (markerId: PositionId | null): void => {
+        if (markerId === null || seen.has(key(markerId))) return;
+        const info = infoForMarker(markerId, doc);
+        if (info === null || info.type === "list" || info.type === "ordered-list") return;
+        seen.add(key(markerId));
+        items.push({ id: markerId, off: info.off });
+      };
+      add(doc.store.blockAt(lo));
+      for (const rr of doc.store.runs()) {
+        if (rr.kind !== "marker" || rr.deleted === true) continue;
+        const off = offsetOf(doc, rr.id);
+        if (off === null || off <= lo || off >= hi) continue;
+        add(rr.id);
+      }
+      items.sort((a, b) => a.off - b.off);
+      const idSet = new Set(items.map((it) => key(it.id)));
+      const hasSelectedAncestor = (id: PositionId): boolean => {
+        let cur = infoForMarker(id, doc);
+        for (;;) {
+          if (cur === null || cur.parent === "root") return false;
+          if (idSet.has(key(cur.parent))) return true;
+          cur = infoForMarker(cur.parent, doc);
+        }
+      };
+      return items.filter((it) => !hasSelectedAncestor(it.id)).map((it) => it.id);
+    };
+
     // The offset just past `markerId`'s OWN inline content (its content-end):
     // the next live marker's own offset (a block's content is exactly the run
     // of positions between its marker and the next one, whatever that next
@@ -1780,6 +1891,69 @@ export const mount = (
       if (off === null) return positionCount(doc);
       const next = nextMarkerAt(off + 1);
       return next ? next.off : positionCount(doc);
+    };
+
+    const setSelectedListItems = (r: { lo: number; hi: number }, checked?: boolean): void => {
+      const roots = selectedBlocks(r.lo, r.hi);
+      if (roots.length === 0) { bailed++; return; }
+      let probe = ctx.getDoc();
+      const allOps: Op[] = [];
+      let caretShift = 0;
+      for (const id of roots) {
+        const info = infoForMarker(id, probe);
+        if (info === null) continue;
+        const ops: Op[] = [];
+        if (info.type !== "list-item") {
+          const prev = info.off > 0 ? probe.store.blockAt(info.off - 1) : null;
+          const prevInfo = prev ? infoForMarker(prev, probe) : null;
+          if (prevInfo && prevInfo.type === "list-item" && prevInfo.parent !== "root") {
+            const parentInfo = infoForMarker(prevInfo.parent, probe);
+            if (parentInfo?.type === "list") {
+              ops.push(turnInto(probe, id, "list-item", alloc.alloc(1)[0]!));
+              ops.push(indent(probe, id, prevInfo.parent, alloc.alloc(1)[0]!));
+            }
+          }
+          if (ops.length === 0) {
+            const listId = alloc.alloc(1)[0]!;
+            ops.push(spliceAt(probe, info.off, 0, [marker(listId, "list")]));
+            ops.push(turnInto(probe, id, "list-item", alloc.alloc(1)[0]!));
+            ops.push(indent(probe, id, listId, alloc.alloc(1)[0]!));
+            if (roots.length === 1) caretShift = 1;
+          }
+        }
+        if (checked !== undefined) {
+          const currentInfo = infoForMarker(id, probe);
+          if (currentInfo !== null && typeof attributesAt(probe, currentInfo.off)["checked"] !== "boolean") {
+            ops.push(addMark(probe, currentInfo.off, currentInfo.off + 1, "checked", alloc.alloc(1)[0]!, checked));
+          }
+        }
+        if (ops.length === 0) continue;
+        allOps.push(...ops);
+        probe = apply(probe, tx({ origin: "probe", agent: alloc.agent }, ...ops));
+      }
+      if (allOps.length === 0) return;
+      const group = `group-${groupSeq++}`;
+      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      const txn = tx(meta, ...allOps);
+      ctx.commit(txn, "edit");
+      syncDom();
+      let selAfter: Sel;
+      if (roots.length === 1 && r.lo === r.hi) {
+        selAfter = { lo: r.lo + caretShift, hi: r.hi + caretShift };
+      } else {
+        const firstOff = offsetOf(ctx.getDoc(), roots[0]!);
+        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
+      }
+      writeSelection(selAfter);
+      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter });
+      redoStack = [];
+      resetBurst();
+    };
+
+    const todoList = (): void => {
+      const r = resolveRange();
+      if (r === null) { bailed++; return; }
+      setSelectedListItems(r, false);
     };
 
     // Tab: indents the SELECTED list-item(s) one level each -- a lone caret is
@@ -1998,6 +2172,20 @@ export const mount = (
       // unless the selection is ours -- the owning binding handles it.
       if (isForeign(selAnchor())) return;
       const key = e.key.toLowerCase();
+      if (key === "arrowleft" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+        const r = resolveRange();
+        if (r !== null && r.lo === r.hi) {
+          const bi = blockInfo(r.lo);
+          if (bi?.type === "list-item" && r.lo === bi.off + 1) {
+            const previous = nearestRenderedOffset(ctx.getDoc(), map, r.lo - 1);
+            if (previous !== null && previous !== r.lo) {
+              e.preventDefault();
+              writeCaret(previous);
+              return;
+            }
+          }
+        }
+      }
       if (key === "tab" && !e.metaKey && !e.ctrlKey && !e.altKey) {
         // Only a PLAIN Tab/Shift+Tab is captured here -- Ctrl/Cmd/Alt+Tab are
         // OS/browser gestures (tab-switching, app-switching) that must fall
@@ -2593,6 +2781,7 @@ export const mount = (
       toggleMark,
       link,
       toggleList,
+      todoList,
       setBlockType,
       insertText,
       dispatch,
@@ -2844,12 +3033,41 @@ export const mount = (
     toggleMark: (markType) => loop.runExclusive(() => rootBinding.toggleMark(markType)),
     link: (url) => loop.runExclusive(() => rootBinding.link(url)),
     toggleList: () => loop.runExclusive(() => rootBinding.toggleList()),
+    todoList: () => loop.runExclusive(() => rootBinding.todoList()),
     setBlockType: (type) => loop.runExclusive(() => rootBinding.setBlockType(type)),
     insertText: (text) => loop.runExclusive(() => rootBinding.insertText(text)),
     dispatch: (op, opts) => loop.runExclusive(() => rootBinding.dispatch(op, opts)),
     onCommit: (listener) => loop.onCommit(listener),
     applyExternal: (txn) => applyExternalPublic(txn),
     activeMarks: () => rootBinding.activeMarks(),
+    // The caret snapshot/restore here is the SAME pair `applyExternal` uses, for the same
+    // reason: `rootBinding.update()` reconciles, and reconcileBlockInto removes and
+    // re-appends a block's inline nodes whenever its inline shape changes -- which collapses
+    // any live Range anchored inside them. A decoration set is exactly such a shape change,
+    // and remote cursor/selection presence frames repaint decorations on every peer
+    // keystroke, so without this a peer merely MOVING THEIR CURSOR through the paragraph you
+    // are typing in drops your caret. The doc does not change across a refresh, so the
+    // anchors re-resolve to the offsets they were taken at.
+    //
+    // Contained and reported, per ADR 021 row 29 -- the same rule the applyExternal hooks
+    // follow: failing to put a caret back is survivable, provided it is said. A silent
+    // `try {} catch {}` here would be the swallowed-repaint bug wearing a `try`.
+    refresh: () => loop.runExclusive(() => {
+      const snap = rootBinding.debugSnapshotCaretAsAnchor();
+      rootBinding.update();
+      refreshCellLayer();
+      if (snap !== null) {
+        try {
+          rootBinding.debugRestoreCaretFromAnchor(snap, loop.getDoc());
+        } catch (e) {
+          opts?.onSkip?.({
+            code: "hook-threw",
+            detail: `refresh restoreCaret: ${e instanceof Error ? e.message : String(e)}`,
+          });
+        }
+      }
+      notify();
+    }),
     // Root-delegated: resolves against the ROOT binding's doc-view + offset map. A selection
     // inside a table cell is foreign to the root binding, so this returns null for it (the
     // Minor nested-host limitation -- see the interface doc comment).

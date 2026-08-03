@@ -127,11 +127,13 @@ test(
 
       child.kill("SIGINT");
 
-      // Freeing is fast once both children are actually up (measured ~100ms: SIGINT with no
-      // handler registered in butler/newsprint is Node's default immediate-terminate path,
-      // and both are spawned directly as `node --import tsx ...` with no wrapper process in
-      // between -- see edit.ts's header comment). 8s leaves ample margin without masking a
-      // real "SIGINT didn't propagate" regression.
+      // Freeing is fast once both children are actually up (measured ~100ms: newsprint still
+      // has no SIGINT handler, so it hits Node's default immediate-terminate path; butler now
+      // installs one to release its single-instance lock file before exiting, which is one
+      // JS turnaround, not a meaningfully different order of magnitude. Both are spawned
+      // directly as `node --import tsx ...` with no wrapper process in between -- see edit.ts's
+      // header comment). 8s leaves ample margin without masking a real "SIGINT didn't propagate"
+      // regression.
       const freed = await waitUntil(async () => !(await isListening(BPORT)) && !(await isListening(SPORT)), 8_000);
       assert.strictEqual(freed, true, "butler + surface should both release their ports after SIGINT");
     } finally {
@@ -387,3 +389,80 @@ test("--port 0 is a valid port (any free one), not a malformed one", () => {
     throw err;
   }
 });
+
+// ---- THE TWO-BUTLERS INCIDENT: REUSE, NOT A SECOND SERVER ------------------
+//
+// A second `zettel edit` against the same record used to spawn a second butler on its own free
+// port — nothing collided, so nothing refused, and two processes quietly relayed the same
+// directory to two different browser tabs. butler's own single-instance guard (tools/butler/src
+// /lock.ts) now refuses that outright; this is `zettel edit`'s half — it checks BEFORE spawning
+// and joins the live one instead.
+test(
+  "zettel edit reuses a running butler already serving the same record, instead of starting a second one",
+  { timeout: 40_000 },
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "zettel-edit-reuse-"));
+    const dir = join(root, "record");
+    const env = { ...seat("julian"), XDG_CONFIG_HOME: join(root, "xdg") };
+    let first: ReturnType<typeof spawn> | undefined;
+    let second: ReturnType<typeof spawn> | undefined;
+    let firstBuf = "";
+    let secondBuf = "";
+    try {
+      execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", dir], { env, stdio: "pipe" });
+
+      first = spawn(
+        "node",
+        ["--import", TSX_LOADER, CLI_ENTRY, "edit", dir, "--port", "0", "--butler-port", "0", "--no-browser"],
+        { env, stdio: "pipe" },
+      );
+      first.stdout?.on("data", (d: Buffer) => { firstBuf += d.toString(); });
+      first.stderr?.on("data", (d: Buffer) => { firstBuf += d.toString(); });
+      const firstUp = await waitUntil(async () => /butler {2}: http/.test(firstBuf), 30_000);
+      assert.strictEqual(firstUp, true, `first zettel edit never reported its butler:\n${firstBuf}`);
+      const firstButlerPort = Number(/butler {2}: http:\/\/127\.0\.0\.1:(\d+)/.exec(firstBuf)?.[1]);
+      assert.ok(
+        Number.isInteger(firstButlerPort) && firstButlerPort > 0,
+        `could not read a butler port from:\n${firstBuf}`,
+      );
+
+      second = spawn(
+        "node",
+        ["--import", TSX_LOADER, CLI_ENTRY, "edit", dir, "--port", "0", "--butler-port", "0", "--no-browser"],
+        { env, stdio: "pipe" },
+      );
+      second.stdout?.on("data", (d: Buffer) => { secondBuf += d.toString(); });
+      second.stderr?.on("data", (d: Buffer) => { secondBuf += d.toString(); });
+      const secondUp = await waitUntil(async () => /butler {2}: http/.test(secondBuf), 30_000);
+      assert.strictEqual(secondUp, true, `second zettel edit never reported its butler:\n${secondBuf}`);
+
+      assert.match(
+        secondBuf, /reusing running butler/,
+        `the second invocation must say it reused the running butler, not silently share a port:\n${secondBuf}`,
+      );
+      const secondButlerPort = Number(/butler {2}: http:\/\/127\.0\.0\.1:(\d+)/.exec(secondBuf)?.[1]);
+      assert.strictEqual(
+        secondButlerPort, firstButlerPort,
+        "the reused butler URL must name the SAME butler the first invocation started, not a second server",
+      );
+
+      // Killing the reuser must not take the shared butler down with it -- it never spawned
+      // that process and has no claim to stop it.
+      second.kill("SIGINT");
+      await delay(500);
+      assert.strictEqual(
+        await isListening(firstButlerPort), true,
+        "a reused butler must survive the reusing invocation's own shutdown",
+      );
+    } finally {
+      if (second && second.exitCode === null && second.signalCode === null) second.kill("SIGKILL");
+      if (first) {
+        first.kill("SIGINT");
+        await delay(500);
+        if (first.exitCode === null && first.signalCode === null) first.kill("SIGKILL");
+      }
+      for (const m of `${firstBuf}${secondBuf}`.matchAll(/on http:\/\/127\.0\.0\.1:(\d+)/g)) freePort(Number(m[1]));
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
+import { addMark, doc, marker, pid, removeMark, text } from "@zettel/model";
 import { createEditor } from "./index.js";
-import type { TokenRange } from "./editor.js";
+import { walkBlocks, type TokenRange } from "./editor.js";
 
 let el: HTMLElement;
 beforeEach(() => { el = document.createElement("div"); document.body.append(el); });
@@ -80,4 +81,37 @@ test("e) a re-project that doesn't change a decorated block's text reuses the me
   e.bold();
   expect(e.retokenized()).toBe(afterType);
   expect(el.querySelector("strong")).not.toBeNull(); // sanity: the mark actually applied
+});
+
+test("walkBlocks does not resolve unrelated marks while finding effective block types", () => {
+  const source = doc(marker(pid("block", 0), "paragraph"), text(pid("text", 0), "hello"));
+  const comment = addMark(source, 1, 2, "comment", pid("comment", 0), "thread");
+  if (comment.op !== "mark") throw new Error("expected mark op");
+  const d = { ...source, markOps: [comment.markOp] };
+  let offsetLookups = 0;
+  const guarded = {
+    ...d,
+    store: new Proxy(d.store, {
+      get(target, prop, receiver) {
+        if (prop === "offsetOf") return (...args: Parameters<typeof target.offsetOf>) => {
+          offsetLookups++;
+          return target.offsetOf(...args);
+        };
+        return Reflect.get(target, prop, receiver);
+      },
+    }),
+  };
+
+  expect(walkBlocks(guarded)).toHaveLength(1);
+  expect(offsetLookups).toBe(0);
+});
+
+test("walkBlocks preserves blockType LWW and native-type fallback", () => {
+  const source = doc(marker(pid("block", 0), "paragraph"), text(pid("text", 0), "hello"));
+  const heading = addMark(source, 0, 1, "blockType", pid("mark", 0), "heading");
+  const removeHeading = removeMark(source, 0, 1, "blockType", pid("mark", 1));
+  if (heading.op !== "mark" || removeHeading.op !== "mark") throw new Error("expected mark ops");
+
+  expect(walkBlocks({ ...source, markOps: [heading.markOp] })[0]?.type).toBe("heading");
+  expect(walkBlocks({ ...source, markOps: [heading.markOp, removeHeading.markOp] })[0]?.type).toBe("paragraph");
 });

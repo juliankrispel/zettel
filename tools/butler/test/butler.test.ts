@@ -36,6 +36,20 @@ const mentionBytes = (agent: string, seat: string): string =>
     ],
   });
 
+const threadReplyBytes = (agent: string, threadAgent: string, threadCounter: number, seat?: string): string =>
+  JSON.stringify({
+    agent,
+    markOps: [],
+    ops: [{
+      path: [{ islandId: { agent: threadAgent, counter: threadCounter }, slotId: "body" }],
+      insert: {
+        content: seat === undefined
+          ? [{ kind: "text", startId: { agent, counter: 1 }, text: "following reply" }]
+          : [{ kind: "inline-object", objectType: "mention", props: { seat }, id: { agent, counter: 1 } }],
+      },
+    }],
+  });
+
 beforeEach(() => {
   docDir = mkdtempSync(join(tmpdir(), "butler-"));
 });
@@ -65,6 +79,7 @@ const openEvents = async (
   txns: string[];
   mentions: unknown[];
   working: unknown[][];
+  selections: unknown[][];
   events: { event: string; seq: number; file: string }[];
   close: () => void;
 }> => {
@@ -79,6 +94,7 @@ const openEvents = async (
   const txns: string[] = [];
   const mentions: unknown[] = [];
   const working: unknown[][] = [];
+  const selections: unknown[][] = [];
   const events: { event: string; seq: number; file: string }[] = [];
   const reader = res.body!.getReader();
   void (async () => {
@@ -108,12 +124,14 @@ const openEvents = async (
           }
           const work = /^event: working\ndata: (.*)$/m.exec(frame);
           if (work) working.push(JSON.parse(work[1]!) as unknown[]);
+          const selection = /^event: selection\ndata: (.*)$/m.exec(frame);
+          if (selection) selections.push(JSON.parse(selection[1]!) as unknown[]);
         }
         buf = buf.slice(buf.lastIndexOf("\n\n") + 2);
       }
     } catch { /* aborted */ }
   })();
-  return { presence, txns, mentions, working, events, close: () => ctrl.abort() };
+  return { presence, txns, mentions, working, selections, events, close: () => ctrl.abort() };
 };
 
 const parsedFrame = (frame: string): { event: string; data: unknown } | null => {
@@ -454,6 +472,30 @@ test("GET /events?since drains missed txn and mention frames by event sequence",
   catchup.close();
 });
 
+test("a mention subscribes its seated agent to every later reply in that thread", async (t) => {
+  t.after(cleanup);
+  await startWith({});
+  const watcher = await openEvents("cc/probe");
+
+  const mentioned = await fetch(`${base}/txn?name=julian.0-1.json`, {
+    method: "POST",
+    body: threadReplyBytes("julian", "julian", 99, "cc/probe"),
+  });
+  assert.equal(mentioned.status, 201);
+  await until(() => watcher.mentions.some((m) => (m as { file?: unknown; to?: unknown }).file === "julian.0-1.json"));
+
+  const followUp = await fetch(`${base}/txn?name=julian.2-3.json`, {
+    method: "POST",
+    body: threadReplyBytes("julian", "julian", 99),
+  });
+  assert.equal(followUp.status, 201);
+  await until(() => watcher.mentions.some((m) => (m as { file?: unknown; to?: unknown }).file === "julian.2-3.json"));
+
+  const followUpWake = watcher.mentions.find((m) => (m as { file?: unknown }).file === "julian.2-3.json") as { to?: unknown };
+  assert.equal(followUpWake.to, "cc/probe");
+  watcher.close();
+});
+
 test("GET /events?since drains retained stale cursor frames once, then continues live without a seam duplicate", async (t) => {
   t.after(cleanup);
   await startWith({}, true, { eventWatch: false, eventSweepMs: 20 });
@@ -647,5 +689,50 @@ test("working claims are ephemeral SSE state and can be cleared", async () => {
   await until(() => (events.working.at(-1) as unknown[]).length === 0);
   assert.deepEqual(listAll(join(docDir, "txns")), [], "working status never appends a txn");
   events.close();
+  cleanup();
+});
+
+test("selection claims are ephemeral SSE state and clear on request or disconnect", async () => {
+  await startWith({});
+  const events = await openEvents("julian");
+  await settle();
+  assert.deepEqual(events.selections.at(-1), [], "new connections get an empty selection snapshot");
+
+  const claim = await fetch(`${base}/selection`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ seat: "julian", from: 5, to: 2 }),
+  });
+  assert.equal(claim.status, 200);
+  await until(() => events.selections.some((s) => s.length === 1));
+  const latest = events.selections.at(-1) as { seat: string; from: number; to: number; since: number }[];
+  assert.deepEqual(
+    latest.map(({ seat, from, to }) => ({ seat, from, to })),
+    [{ seat: "julian", from: 2, to: 5 }],
+  );
+  assert.equal(typeof latest[0]!.since, "number");
+
+  const clear = await fetch(`${base}/selection/clear`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ seat: "julian" }),
+  });
+  assert.equal(clear.status, 200);
+  await until(() => (events.selections.at(-1) as unknown[]).length === 0);
+
+  const claimAgain = await fetch(`${base}/selection`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ seat: "julian", from: 3, to: 3 }),
+  });
+  assert.equal(claimAgain.status, 200);
+  await until(() => events.selections.some((s) => (s as unknown[]).length === 1));
+  events.close();
+  await settle();
+  const observer = await openEvents();
+  await settle();
+  assert.deepEqual(observer.selections.at(-1), [], "closing a claimed seat clears its cursor/selection");
+  assert.deepEqual(listAll(join(docDir, "txns")), [], "selection status never appends a txn");
+  observer.close();
   cleanup();
 });

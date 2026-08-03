@@ -123,6 +123,7 @@ const handlePostTxn = async (
 
 type Seat = { agent: string; since: number };
 type WorkingClaim = { seat: string; thread: string; file: string; since: number };
+type SelectionClaim = { seat: string; from: number; to: number; since: number };
 
 type ButlerReplayEvent =
   | { readonly event: "txn"; readonly seq: number; readonly file: string; readonly mintingSeat: string | null }
@@ -182,6 +183,27 @@ const mintingSeatOf = (txn: unknown): string | null => {
   return typeof agent === "string" ? agent : null;
 };
 
+// A reply lives in a comment thread island's `body` slot. The butler never needs to
+// materialize that island: the transaction path already names its permanent id. Keep
+// this key internal rather than serializing it as a user-facing thread handle.
+const threadKeysOf = (txn: unknown): readonly string[] => {
+  const out = new Set<string>();
+  const ops = (txn as { ops?: unknown } | null)?.ops;
+  if (!Array.isArray(ops)) return [];
+  for (const op of ops) {
+    const path = (op as { path?: unknown } | null)?.path;
+    if (!Array.isArray(path)) continue;
+    for (const step of path) {
+      const islandId = (step as { islandId?: { agent?: unknown; counter?: unknown } } | null)?.islandId;
+      if (typeof islandId?.agent === "string" && typeof islandId.counter === "number") {
+        out.add(`${islandId.agent}\0${islandId.counter}`);
+        break;
+      }
+    }
+  }
+  return [...out];
+};
+
 const eventFrame = (e: ButlerEvent): string => `event: ${e.event}\ndata: ${JSON.stringify(e)}\n\n`;
 
 const sameDoc = (servedDocDir: string, claimedDocDir: string | null): boolean => {
@@ -210,6 +232,8 @@ const handleEvents = (
   heartbeatMs: number,
   broadcastPresence: (only?: ServerResponse) => void,
   broadcastWorking: (only?: ServerResponse) => void,
+  broadcastSelection: (only?: ServerResponse) => void,
+  clearSelectionForSeat: (seat: string) => void,
 ): void => {
   const claimsSeat = as !== null && as !== "" && sameDoc(servedDocDir, doc);
   if (claimsSeat && [...seats.values()].includes(as)) {
@@ -246,12 +270,14 @@ const handleEvents = (
     clients.delete(res);
     seats.delete(res);
     if (agent !== undefined) since.delete(agent);
+    if (agent !== undefined) clearSelectionForSeat(agent);
     broadcastPresence();
   });
   // Every new connection gets a snapshot, named or not — a second tab under an agent already
   // in the roster is refused above, but anonymous and wrong-doc observers still need a view.
   broadcastPresence(res);
   broadcastWorking(res);
+  broadcastSelection(res);
   if (as !== null && as !== "") broadcastPresence();
 };
 
@@ -265,12 +291,18 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
   const eventRetentionLimit = eventRetentionLimitOf(opts);
   const eventHeartbeatMs = eventHeartbeatMsOf(opts);
   const working = new Map<string, WorkingClaim>();
+  const selections = new Map<string, SelectionClaim>();
+  // A direct mention hands its recipient the thread's permanent address. From then on,
+  // replies in that thread are notifications too. This is derived, ephemeral routing
+  // state: the record remains the source of truth and a restart rebuilds it below.
+  const threadSubscribers = new Map<string, Set<string>>();
   const seenEvents = new Set<string>();
   const epoch = randomUUID();
   let nextEventSeq = 1;
   let retainedEventFloor = 0;
   let lastRoster = "";
   let lastWorking = "";
+  let lastSelection = "";
 
   const publish = (event: NewButlerEvent): void => {
     const e = { ...event, seq: nextEventSeq++ } as ButlerReplayEvent;
@@ -296,6 +328,15 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
     stopCondition: "Post one reply, then stop.",
   });
 
+  const subscribe = (txn: unknown, seatsToSubscribe: readonly string[]): void => {
+    const threads = threadKeysOf(txn);
+    for (const thread of threads) {
+      const subscribers = threadSubscribers.get(thread) ?? new Set<string>();
+      threadSubscribers.set(thread, subscribers);
+      for (const seat of seatsToSubscribe) subscribers.add(seat);
+    }
+  };
+
   const offerTxn = (name: string): void => {
     if (!name.endsWith(".json") || seenEvents.has(name)) return;
     if (!existsSync(join(txnsDir, name))) return; // ignore deletes/renames-away
@@ -303,13 +344,24 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
     const txn = parseTxn(txnsDir, name);
     const mintingSeat = mintingSeatOf(txn);
     publish({ event: "txn", file: name, mintingSeat });
-    for (const to of mentionedSeats(txn)) {
+    const directMentions = mentionedSeats(txn);
+    const recipients = new Set(directMentions);
+    for (const thread of threadKeysOf(txn))
+      for (const seat of threadSubscribers.get(thread) ?? []) recipients.add(seat);
+    // Subscribe after collecting recipients so a direct mention emits exactly one frame,
+    // even though it becomes a subscriber for every later reply in this transaction's thread.
+    subscribe(txn, directMentions);
+    for (const to of recipients) {
       publish({ event: "mention", file: name, to, mintingSeat, pointer: pointerFor(name, mintingSeat, to) });
     }
   };
 
   mkdirSync(txnsDir, { recursive: true });
-  for (const name of listTxnFiles(txnsDir)) seenEvents.add(name);
+  for (const name of listTxnFiles(txnsDir)) {
+    seenEvents.add(name);
+    const txn = parseTxn(txnsDir, name);
+    subscribe(txn, mentionedSeats(txn));
+  }
   let eventWatcher: FSWatcher | undefined;
   let eventTimer: ReturnType<typeof setInterval> | undefined;
   const sweepEvents = (): void => {
@@ -342,6 +394,9 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
 
   const workingJson = (): string =>
     JSON.stringify([...working.values()].sort((a, b) => a.since - b.since || a.seat.localeCompare(b.seat)));
+
+  const selectionJson = (): string =>
+    JSON.stringify([...selections.values()].sort((a, b) => a.since - b.since || a.seat.localeCompare(b.seat)));
 
   // A presence seat is an unauthenticated self-claim — the butler stores whatever `?as=` says,
   // verbatim, with no proof behind it. That's fine for a private two-agent repo, but a later
@@ -395,6 +450,27 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
     }
   };
 
+  const broadcastSelection = (only?: ServerResponse): void => {
+    const json = selectionJson();
+    if (only !== undefined) {
+      try {
+        only.write(`event: selection\ndata: ${json}\n\n`);
+      } catch {
+        /* socket already gone; req.on("close") will clean up shortly */
+      }
+      return;
+    }
+    if (json === lastSelection) return;
+    lastSelection = json;
+    for (const c of clients) {
+      try {
+        c.write(`event: selection\ndata: ${json}\n\n`);
+      } catch {
+        /* socket already gone; req.on("close") will clean up shortly */
+      }
+    }
+  };
+
   const readJsonBody = async (req: IncomingMessage): Promise<Record<string, unknown>> => {
     const body = await readBody(req);
     try {
@@ -432,6 +508,31 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
     }
     broadcastWorking();
     sendJson(res, 200, JSON.stringify({ ok: true }));
+  };
+
+  const handlePostSelection = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const body = await readJsonBody(req);
+    const seat = typeof body.seat === "string" ? body.seat : "";
+    const from = typeof body.from === "number" && Number.isFinite(body.from) ? Math.max(0, Math.floor(body.from)) : null;
+    const to = typeof body.to === "number" && Number.isFinite(body.to) ? Math.max(0, Math.floor(body.to)) : null;
+    if (seat === "" || from === null || to === null) return sendError(res, 400, "selection claim requires seat, from, and to");
+    selections.set(seat, { seat, from: Math.min(from, to), to: Math.max(from, to), since: Date.now() });
+    broadcastSelection();
+    sendJson(res, 200, JSON.stringify({ ok: true }));
+  };
+
+  const handleClearSelection = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const body = await readJsonBody(req);
+    const seat = typeof body.seat === "string" ? body.seat : "";
+    if (seat === "") return sendError(res, 400, "selection clear requires seat");
+    selections.delete(seat);
+    broadcastSelection();
+    sendJson(res, 200, JSON.stringify({ ok: true }));
+  };
+
+  const clearSelectionForSeat = (seat: string): void => {
+    if (!selections.delete(seat)) return;
+    broadcastSelection();
   };
 
   return createServer((req, res) => {
@@ -486,12 +587,18 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
         eventHeartbeatMs,
         broadcastPresence,
         broadcastWorking,
+        broadcastSelection,
+        clearSelectionForSeat,
       );
     }
     if (req.method === "POST" && path === "/working")
       return void handlePostWorking(req, res).catch(() => sendError(res, 500, "working claim failed"));
     if (req.method === "POST" && path === "/working/clear")
       return void handleClearWorking(req, res).catch(() => sendError(res, 500, "working clear failed"));
+    if (req.method === "POST" && path === "/selection")
+      return void handlePostSelection(req, res).catch(() => sendError(res, 500, "selection claim failed"));
+    if (req.method === "POST" && path === "/selection/clear")
+      return void handleClearSelection(req, res).catch(() => sendError(res, 500, "selection clear failed"));
     if (req.method === "POST" && path === "/txn")
       return void handlePostTxn(req, res, txnsDir, url.searchParams.get("name"), offerTxn).catch(() => sendError(res, 500, "write failed"));
     sendError(res, 404, `no route for ${req.method} ${path}`);

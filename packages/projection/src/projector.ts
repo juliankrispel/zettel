@@ -4,8 +4,8 @@ import {
 } from "@zettel/model";
 import type { BlockNode, InlineNode, IslandNode, ProjTree } from "./tree.js";
 import {
-  IMPLICIT, key as blockKey, mergeInline, buildClassAt,
-  type AssembledBlock, type Decoration, type RawBlock, type SegItem,
+  IMPLICIT, key as blockKey, mergeInline, buildClassAt, isBlockDecoration, resolveDecorations,
+  type AbsoluteDecoration, type AssembledBlock, type Decoration, type RawBlock, type SegItem,
 } from "./segment.js";
 import { resolveParentDetailed } from "./corrections.js";
 import { createPositionIndexedMarkIndex, foldAttrsAt, type PositionIndexedMarkIndex, type MarkIndex } from "./mark-index.js";
@@ -75,6 +75,10 @@ export interface Projector {
   // must keep this ≤ dirty+depth (skipping clean sibling subtrees without recursion),
   // NOT O(blocks) as route-A did.
   forestVisits(): number;
+  // Test-only: inline offsets inspected by the decoration overlay on the last
+  // project call. Block-relative decorations must stay proportional to their
+  // decorated blocks, not the whole record.
+  decorationInlineVisits(): number;
 }
 
 // A chunk's items, decomposed at its OWN local marker boundaries (Mechanism 3 —
@@ -365,6 +369,7 @@ export const projector = (): Projector => {
   // an unchanged doc yields reference-stable decorated blocks (the anti-churn guarantee).
   interface DecoNode { readonly input: BlockNode; readonly sig: string; readonly out: BlockNode }
   let decoNodeCache = new Map<string, DecoNode>();
+  let lastDecorationInlineVisits = 0;
 
   // Reset EVERY incremental cache to its cold-start value. Called when project() is handed a
   // store from a FOREIGN lineage — one that is neither the same as, nor the immediate successor
@@ -440,8 +445,9 @@ export const projector = (): Projector => {
   // unchanged relative coverage still reuses); a block is re-inlined iff its signature
   // is non-empty, and its decorated node is reused by reference whenever base node +
   // signature + decorated children are all unchanged.
-  const applyDecorations = (base: ProjTree, decorations: readonly Decoration[]): ProjTree => {
-    const classAt = buildClassAt(decorations);
+  const applyDecorations = (base: ProjTree, doc: Doc, decorations: readonly Decoration[]): ProjTree => {
+    if (decorations.every(isBlockDecoration)) return applyBlockDecorations(base, decorations);
+    const classAt = buildClassAt(resolveDecorations(doc, decorations));
     // Absolute inline-start offset per block key (doc order = `assembledCache` order).
     const inlineStart = new Map<string, number>();
     let off = 0;
@@ -460,6 +466,7 @@ export const projector = (): Projector => {
       // whose base node + relative coverage are unchanged still reuses its cached node.
       let sig = "";
       for (let o = start; o < end; o++) {
+        lastDecorationInlineVisits++;
         const cls = classAt(o);
         if (cls !== undefined) sig += `${o - start}:${cls};`;
       }
@@ -484,6 +491,65 @@ export const projector = (): Projector => {
           ...(node.checked === undefined ? {} : { checked: node.checked }),
         }) as BlockNode;
       nextDecoCache.set(k, { input: node, sig, out });
+      return out;
+    };
+    const children = base.children.map(transform);
+    decoNodeCache = nextDecoCache;
+    return { kind: "root", children };
+  };
+
+  // Stable marker-relative decorations avoid the absolute-offset recovery pass
+  // above. The common comment-thread case therefore constructs class maps only
+  // for blocks that actually carry a highlight; clean blocks no longer have each
+  // inline offset visited merely to produce an empty signature. Mixed/absolute
+  // callers retain the generic path for exact legacy semantics.
+  const applyBlockDecorations = (base: ProjTree, decorations: readonly Decoration[]): ProjTree => {
+    const byBlock = new Map<string, AbsoluteDecoration[]>();
+    for (const decoration of decorations) {
+      if (!isBlockDecoration(decoration)) continue;
+      const key = blockKey(decoration.block);
+      const ranges = byBlock.get(key) ?? [];
+      ranges.push({ from: decoration.from, to: decoration.to, className: decoration.className });
+      if (ranges.length === 1) byBlock.set(key, ranges);
+    }
+    const classesByBlock = new Map<string, (offset: number) => string | undefined>();
+    for (const [key, ranges] of byBlock) classesByBlock.set(key, buildClassAt(ranges));
+
+    const nextDecoCache = new Map<string, DecoNode>();
+    const transform = (node: BlockNode): BlockNode => {
+      const key = blockKey(node.id);
+      const classAt = classesByBlock.get(key);
+      let sig = "";
+      if (classAt !== undefined) {
+        let offset = 0;
+        for (const inline of node.inline) {
+          const length = inline.kind === "text" ? inline.text.length : 1;
+          for (let i = 0; i < length; i++) {
+            lastDecorationInlineVisits++;
+            const cls = classAt(offset++);
+            if (cls !== undefined) sig += `${offset - 1}:${cls};`;
+          }
+        }
+      }
+      const kids = node.children.map(transform);
+      const childrenSame = kids.length === node.children.length && kids.every((child, index) => child === node.children[index]);
+      const cached = decoNodeCache.get(key);
+      if (cached && cached.input === node && cached.sig === sig && childrenSame) {
+        nextDecoCache.set(key, cached);
+        return cached.out;
+      }
+      const inline = classAt === undefined || sig === "" ? node.inline : decoratedInline(node.inline, 0, classAt);
+      const out = childrenSame && inline === node.inline
+        ? node
+        : Object.freeze({
+          kind: "block",
+          blockType: node.blockType,
+          id: node.id,
+          inline,
+          children: kids,
+          ...(node.checked === undefined ? {} : { checked: node.checked }),
+        }) as BlockNode;
+      nextDecoCache.set(key, { input: node, sig, out });
       return out;
     };
     const children = base.children.map(transform);
@@ -1061,9 +1127,10 @@ export const projector = (): Projector => {
   // counters (recomputes / blockRecomputes / forestRecomputes / reference-skip) are
   // byte-for-byte unchanged.
   const project = (doc: Doc, decorations?: readonly Decoration[]): ProjTree => {
+    lastDecorationInlineVisits = 0;
     const base = projectBase(doc);
     if (decorations === undefined || decorations.length === 0) return base;
-    return applyDecorations(base, decorations);
+    return applyDecorations(base, doc, decorations);
   };
 
   return Object.freeze({
@@ -1071,5 +1138,6 @@ export const projector = (): Projector => {
     forestRecomputes: () => lastForestRecomputes,
     lastStructureDirty: () => lastStructureDirty, assembledBlocks: () => assembledCache.slice(), // slice: hand out a fresh container so a caster can't mutate the live cache (element identities preserved — that's what the ref-stability test checks)
     forestNodeAllocs: () => lastForestNodeAllocs, forestVisits: () => lastForestVisits,
+    decorationInlineVisits: () => lastDecorationInlineVisits,
   });
 };

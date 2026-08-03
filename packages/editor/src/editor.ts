@@ -1,4 +1,4 @@
-import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, blockTypeAt, type Doc, type Op, type Transaction, type Allocator, type SkipSink } from "@zettel/model";
+import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, pidCompare, resolveAnchor, retiredSet, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink } from "@zettel/model";
 import { mount, type MountHandle, type CommitOrigin } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { registerTableIsland } from "@zettel/island-table";
@@ -26,6 +26,7 @@ export interface Editor {
   code(): void;
   link(url: string | null): void;
   toggleList(): void;
+  todoList(): void;
   // Turns the block at the current caret/selection into `type` (e.g.
   // "paragraph", "heading", "heading-2") -- delegates to MountHandle's
   // own setBlockType (which owns the compound turnInto tx end-to-end,
@@ -60,6 +61,8 @@ export interface Editor {
   // applyExternal doc comment for the full contract.
   applyExternal(txn: Transaction | readonly Transaction[]): void;
   subscribe(listener: () => void): () => void;
+  // Re-render the current Doc and decoration providers without producing a transaction.
+  refresh(): void;
   // The live DOM Selection as a `[from, to)` MODEL-offset range, or null when there is no
   // resolvable selection (ADR 017's deferred production selection->model-offset seam --
   // re-exposes MountHandle.selectionOffsets). This is the production path from a live
@@ -123,6 +126,55 @@ export interface BlockSpan {
   readonly contentStart: number;
 }
 
+interface WalkedBlock extends Omit<BlockSpan, "type"> {
+  readonly markerOffset: number;
+  readonly markerType: string;
+}
+
+interface MutableWalkedBlock {
+  readonly key: string;
+  text: string;
+  readonly contentStart: number;
+  readonly markerOffset: number;
+  readonly markerType: string;
+}
+
+const lowerBound = (values: readonly number[], needle: number): number => {
+  let lo = 0;
+  let hi = values.length;
+  while (lo < hi) {
+    const mid = lo + Math.floor((hi - lo) / 2);
+    if (values[mid]! < needle) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+};
+
+// `blockTypeAt()` is the general-purpose point query: it folds every mark and
+// resolves every live claim. Calling it once per marker made ordinary typing
+// O(blocks * marks), including comment anchors unrelated to block type. This
+// batch form preserves its LWW result for every marker while resolving only
+// live blockType claims once per projection. Known caller: `walkBlocks` below.
+const effectiveBlockTypes = (doc: Doc, blocks: readonly WalkedBlock[]): ReadonlyMap<number, string> => {
+  const retired = retiredSet(doc.markOps);
+  const markerOffsets = blocks.map((block) => block.markerOffset);
+  const winners = new Map<number, MarkOp>();
+  for (const op of doc.markOps) {
+    if (op.type !== "blockType" || !isLiveClaim(op, retired)) continue;
+    const from = resolveAnchor(doc, op.start);
+    const to = resolveAnchor(doc, op.end);
+    for (let i = lowerBound(markerOffsets, from); i < blocks.length && markerOffsets[i]! < to; i++) {
+      const markerOffset = markerOffsets[i]!;
+      const previous = winners.get(markerOffset);
+      if (previous === undefined || pidCompare(op.id, previous.id) > 0) winners.set(markerOffset, op);
+    }
+  }
+  const out = new Map<number, string>();
+  for (const [markerOffset, op] of winners)
+    if (op.action === "add" && typeof op.value === "string") out.set(markerOffset, op.value);
+  return out;
+};
+
 // Walks `doc.store.runs()` once, in document order, mirroring segment.ts's own
 // rule for what starts a block: a live marker starts a new block at its
 // offset; every following live TEXT run (until the next marker) is that
@@ -130,15 +182,17 @@ export interface BlockSpan {
 // contribute no text (a decorated block is plain-text-only, same scope as
 // segment.ts's per-block text). Doc-only, no view/model-mutation: pure read.
 export const walkBlocks = (doc: Doc): BlockSpan[] => {
-  const blocks: BlockSpan[] = [];
-  let current: { key: string; type: string; text: string; contentStart: number } | null = null;
+  const blocks: WalkedBlock[] = [];
+  let current: MutableWalkedBlock | null = null;
   let offset = 0;
   for (const r of doc.store.runs()) {
     if (r.deleted) continue; // tombstone: invisible, contributes no live offset
     if (r.kind === "marker") {
       if (current) blocks.push(current);
-      const type = blockTypeAt(doc, offset) ?? r.markerType; // effective type: mark wins, falls back to the run's own field
-      current = { key: serializePositionId(r.id), type, text: "", contentStart: offset + 1 };
+      current = {
+        key: serializePositionId(r.id), text: "", contentStart: offset + 1,
+        markerOffset: offset, markerType: r.markerType,
+      };
       offset += 1;
       continue;
     }
@@ -150,7 +204,11 @@ export const walkBlocks = (doc: Doc): BlockSpan[] => {
     offset += 1; // island / inline-object: one live position, no text contribution
   }
   if (current) blocks.push(current);
-  return blocks;
+  const types = effectiveBlockTypes(doc, blocks);
+  return blocks.map(({ markerOffset, markerType, ...block }) => ({
+    ...block,
+    type: types.get(markerOffset) ?? markerType,
+  }));
 };
 
 // Create an editor. `opts.agent` defaults to a fresh opaque id (so two editors,
@@ -297,6 +355,7 @@ export const createEditor = (opts?: {
     code() { need().toggleMark("code"); },
     link(url) { need().link(url); },
     toggleList() { need().toggleList(); },
+    todoList() { need().todoList(); },
     setBlockType(type) { need().setBlockType(type); },
     selectAll() {
       need();
@@ -336,6 +395,7 @@ export const createEditor = (opts?: {
     onCommit(listener) { return need().onCommit(listener); },
     applyExternal(txn) { need().applyExternal(txn); },
     subscribe(listener) { return need().subscribe(listener); },
+    refresh() { need().refresh(); },
     selectionOffsets() { return need().selectionOffsets(); },
     blockHandleAt(offset) {
       const d = need().getDoc();
