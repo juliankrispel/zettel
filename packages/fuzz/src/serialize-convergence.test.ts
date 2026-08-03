@@ -1,8 +1,5 @@
-import { test, vi } from "vitest";
+import { test } from "vitest";
 import fc from "fast-check";
-
-// Same fuzz-timeout convention as the other property files.
-vi.setConfig({ testTimeout: 30_000 });
 
 import { apply, rebase, serialize, type Doc, type Transaction } from "@zettel/model";
 import {

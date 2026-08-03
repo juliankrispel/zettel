@@ -1,10 +1,5 @@
-import { test, vi } from "vitest";
+import { test } from "vitest";
 import fc from "fast-check";
-
-// Same fuzz-timeout convention as the other property files: 2000-run fast-check
-// properties over concurrent CRDT edits routinely exceed vitest's 5s default under
-// parallel load. Raise the per-file timeout generously.
-vi.setConfig({ testTimeout: 30_000 });
 
 import { apply, rebase, deleterOf, type Doc, type PositionId } from "@zettel/model";
 import { project } from "@zettel/projection";

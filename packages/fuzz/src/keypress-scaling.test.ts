@@ -40,7 +40,7 @@ test("a pure text keystroke recomputes O(1) chunks and blocks, independent of re
       expect(p.forestNodeAllocs(), `n=${n} block=${blockIndex}: forest nodes allocated`).toBe(1);
     }
   }
-}, 30_000);
+});
 
 // THE DISCLOSED GAP (ADR 022's enforcement clause: a recompute-from-scratch path must name its
 // known clients, not hide behind "no realistic op reaches here"). Every existing pass-4 regression
