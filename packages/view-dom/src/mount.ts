@@ -69,6 +69,7 @@ export interface MountHandle {
   toggleMark(markType: ToggleMark): void;
   link(url: string | null): void;
   toggleList(): void;
+  todoList(): void;
   // Turns the block at the current caret/selection into `type` (e.g.
   // "paragraph" <-> "heading") -- the newsprint surface's heading-keybinding
   // seam. Same shape as toggleList/toggleMark: one compound transaction, one
@@ -1609,17 +1610,45 @@ export const mount = (
     const setBlockType = (type: string): void => {
       const r = resolveRange();
       if (r === null) { bailed++; return; }
-      const bi = blockInfo(r.lo);
-      if (bi === null) { bailed++; return; }
-      if (bi.type === type) return; // already this type -- no-op, no empty tx
-      const doc = ctx.getDoc();
+      const roots = selectedBlocks(r.lo, r.hi);
+      if (roots.length === 0) { bailed++; return; }
+      if (type === "list-item") {
+        setSelectedListItems(r);
+        return;
+      }
+      let probe = ctx.getDoc();
+      const allOps: Op[] = [];
+      let caretShift = 0;
+      for (const id of roots) {
+        const info = infoForMarker(id, probe);
+        if (info === null || info.type === type) continue;
+        const ops: Op[] = [turnInto(probe, id, type, alloc.alloc(1)[0]!)];
+        if (info.type === "list-item") {
+          ops.push(indent(probe, id, "root", alloc.alloc(1)[0]!));
+          if (info.parent !== "root") {
+            const un = unlistSplitOps(id, info.parent, info.off, undefined, probe);
+            ops.push(...un.ops);
+            if (roots.length === 1) caretShift = un.caretShift;
+          }
+        }
+        allOps.push(...ops);
+        probe = apply(probe, tx({ origin: "probe", agent: alloc.agent }, ...ops));
+      }
+      if (allOps.length === 0) return; // already this type -- no-op, no empty tx
       const group = `group-${groupSeq++}`;
       const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
-      const txn = tx(meta, turnInto(doc, bi.markerId, type, alloc.alloc(1)[0]!));
+      const txn = tx(meta, ...allOps);
       ctx.commit(txn, "edit");
       syncDom();
-      writeSelection({ lo: r.lo, hi: r.hi });
-      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo, hi: r.hi } });
+      let selAfter: Sel;
+      if (roots.length === 1 && r.lo === r.hi) {
+        selAfter = { lo: r.lo + caretShift, hi: r.hi + caretShift };
+      } else {
+        const firstOff = offsetOf(ctx.getDoc(), roots[0]!);
+        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
+      }
+      writeSelection(selAfter);
+      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter });
       redoStack = [];
       resetBurst();
     };
@@ -1767,6 +1796,38 @@ export const mount = (
       return items.filter((it) => !hasSelectedAncestor(it.id)).map((it) => it.id);
     };
 
+    const selectedBlocks = (lo: number, hi: number): PositionId[] => {
+      const doc = ctx.getDoc();
+      const items: { id: PositionId; off: number }[] = [];
+      const seen = new Set<string>();
+      const key = (id: PositionId): string => `${id.agent}:${id.counter}`;
+      const add = (markerId: PositionId | null): void => {
+        if (markerId === null || seen.has(key(markerId))) return;
+        const info = infoForMarker(markerId, doc);
+        if (info === null || info.type === "list" || info.type === "ordered-list") return;
+        seen.add(key(markerId));
+        items.push({ id: markerId, off: info.off });
+      };
+      add(doc.store.blockAt(lo));
+      for (const rr of doc.store.runs()) {
+        if (rr.kind !== "marker" || rr.deleted === true) continue;
+        const off = offsetOf(doc, rr.id);
+        if (off === null || off <= lo || off >= hi) continue;
+        add(rr.id);
+      }
+      items.sort((a, b) => a.off - b.off);
+      const idSet = new Set(items.map((it) => key(it.id)));
+      const hasSelectedAncestor = (id: PositionId): boolean => {
+        let cur = infoForMarker(id, doc);
+        for (;;) {
+          if (cur === null || cur.parent === "root") return false;
+          if (idSet.has(key(cur.parent))) return true;
+          cur = infoForMarker(cur.parent, doc);
+        }
+      };
+      return items.filter((it) => !hasSelectedAncestor(it.id)).map((it) => it.id);
+    };
+
     // The offset just past `markerId`'s OWN inline content (its content-end):
     // the next live marker's own offset (a block's content is exactly the run
     // of positions between its marker and the next one, whatever that next
@@ -1780,6 +1841,69 @@ export const mount = (
       if (off === null) return positionCount(doc);
       const next = nextMarkerAt(off + 1);
       return next ? next.off : positionCount(doc);
+    };
+
+    const setSelectedListItems = (r: { lo: number; hi: number }, checked?: boolean): void => {
+      const roots = selectedBlocks(r.lo, r.hi);
+      if (roots.length === 0) { bailed++; return; }
+      let probe = ctx.getDoc();
+      const allOps: Op[] = [];
+      let caretShift = 0;
+      for (const id of roots) {
+        const info = infoForMarker(id, probe);
+        if (info === null) continue;
+        const ops: Op[] = [];
+        if (info.type !== "list-item") {
+          const prev = info.off > 0 ? probe.store.blockAt(info.off - 1) : null;
+          const prevInfo = prev ? infoForMarker(prev, probe) : null;
+          if (prevInfo && prevInfo.type === "list-item" && prevInfo.parent !== "root") {
+            const parentInfo = infoForMarker(prevInfo.parent, probe);
+            if (parentInfo?.type === "list") {
+              ops.push(turnInto(probe, id, "list-item", alloc.alloc(1)[0]!));
+              ops.push(indent(probe, id, prevInfo.parent, alloc.alloc(1)[0]!));
+            }
+          }
+          if (ops.length === 0) {
+            const listId = alloc.alloc(1)[0]!;
+            ops.push(spliceAt(probe, info.off, 0, [marker(listId, "list")]));
+            ops.push(turnInto(probe, id, "list-item", alloc.alloc(1)[0]!));
+            ops.push(indent(probe, id, listId, alloc.alloc(1)[0]!));
+            if (roots.length === 1) caretShift = 1;
+          }
+        }
+        if (checked !== undefined) {
+          const currentInfo = infoForMarker(id, probe);
+          if (currentInfo !== null && typeof attributesAt(probe, currentInfo.off)["checked"] !== "boolean") {
+            ops.push(addMark(probe, currentInfo.off, currentInfo.off + 1, "checked", alloc.alloc(1)[0]!, checked));
+          }
+        }
+        if (ops.length === 0) continue;
+        allOps.push(...ops);
+        probe = apply(probe, tx({ origin: "probe", agent: alloc.agent }, ...ops));
+      }
+      if (allOps.length === 0) return;
+      const group = `group-${groupSeq++}`;
+      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      const txn = tx(meta, ...allOps);
+      ctx.commit(txn, "edit");
+      syncDom();
+      let selAfter: Sel;
+      if (roots.length === 1 && r.lo === r.hi) {
+        selAfter = { lo: r.lo + caretShift, hi: r.hi + caretShift };
+      } else {
+        const firstOff = offsetOf(ctx.getDoc(), roots[0]!);
+        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
+      }
+      writeSelection(selAfter);
+      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter });
+      redoStack = [];
+      resetBurst();
+    };
+
+    const todoList = (): void => {
+      const r = resolveRange();
+      if (r === null) { bailed++; return; }
+      setSelectedListItems(r, false);
     };
 
     // Tab: indents the SELECTED list-item(s) one level each -- a lone caret is
@@ -2593,6 +2717,7 @@ export const mount = (
       toggleMark,
       link,
       toggleList,
+      todoList,
       setBlockType,
       insertText,
       dispatch,
@@ -2844,6 +2969,7 @@ export const mount = (
     toggleMark: (markType) => loop.runExclusive(() => rootBinding.toggleMark(markType)),
     link: (url) => loop.runExclusive(() => rootBinding.link(url)),
     toggleList: () => loop.runExclusive(() => rootBinding.toggleList()),
+    todoList: () => loop.runExclusive(() => rootBinding.todoList()),
     setBlockType: (type) => loop.runExclusive(() => rootBinding.setBlockType(type)),
     insertText: (text) => loop.runExclusive(() => rootBinding.insertText(text)),
     dispatch: (op, opts) => loop.runExclusive(() => rootBinding.dispatch(op, opts)),

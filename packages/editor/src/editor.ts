@@ -26,6 +26,7 @@ export interface Editor {
   code(): void;
   link(url: string | null): void;
   toggleList(): void;
+  todoList(): void;
   // Turns the block at the current caret/selection into `type` (e.g.
   // "paragraph", "heading", "heading-2") -- delegates to MountHandle's
   // own setBlockType (which owns the compound turnInto tx end-to-end,
@@ -297,6 +298,7 @@ export const createEditor = (opts?: {
     code() { need().toggleMark("code"); },
     link(url) { need().link(url); },
     toggleList() { need().toggleList(); },
+    todoList() { need().todoList(); },
     setBlockType(type) { need().setBlockType(type); },
     selectAll() {
       need();

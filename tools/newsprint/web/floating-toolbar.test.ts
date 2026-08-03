@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
-import { doc, marker, pid, serialize } from "@zettel/model";
+import { doc, marker, pid, positionCount, serialize, spliceAt, text } from "@zettel/model";
 import type { Allocator } from "@zettel/model";
 import { createEditor, type Editor } from "@zettel/editor";
 import { isBodyBlock, readThreads } from "@zettel/marginalia";
@@ -49,6 +49,7 @@ const setup = () => {
   let current: { from: number; to: number } | null = { from: 3, to: 9 };
   const editor = {
     setBlockType: vi.fn(),
+    todoList: vi.fn(),
     code: vi.fn(),
     link: vi.fn(),
   } as unknown as Editor;
@@ -117,10 +118,50 @@ test("formatting buttons run editor commands against the preserved selection", (
   mouseup();
 
   toolbar()?.querySelector<HTMLButtonElement>("[aria-label='Heading 1']")?.click();
+  toolbar()?.querySelector<HTMLButtonElement>("[aria-label='Todo list']")?.click();
   toolbar()?.querySelector<HTMLButtonElement>("[aria-label='Inline code']")?.click();
 
   expect(editor.setBlockType).toHaveBeenCalledWith("heading");
+  expect(editor.todoList).toHaveBeenCalledOnce();
   expect(editor.code).toHaveBeenCalledOnce();
+});
+
+test("todo button turns a multi-block selection into task list items", () => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const editor = createEditor({ agent: "julian" }).mount(root);
+  editor.type("one");
+  editor.dispatch([
+    spliceAt(editor.doc, positionCount(editor.doc), 0, [marker(pid("julian", 50), "paragraph"), text(pid("julian", 51), "two")]),
+  ]);
+
+  const first = root.querySelectorAll("p")[0]!.firstChild as Text;
+  const second = root.querySelectorAll("p")[1]!.firstChild as Text;
+  const range = document.createRange();
+  range.setStart(first, 0);
+  range.setEnd(second, second.data.length);
+  Object.defineProperty(range, "getBoundingClientRect", { value: () => rect(200, 100, 80, 16) });
+  const sel = window.getSelection()!;
+  sel.removeAllRanges();
+  sel.addRange(range);
+
+  const detach = attachFloatingToolbar({
+    host: root,
+    editor: () => editor,
+    getSelection: () => editor.selectionOffsets(),
+    onComment: () => {},
+  });
+
+  root.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  root.parentElement!.querySelector<HTMLButtonElement>("[aria-label='Todo list']")?.click();
+
+  expect(root.querySelectorAll("ul > li")).toHaveLength(2);
+  const boxes = root.querySelectorAll<HTMLInputElement>('input[type="checkbox"][data-z-task-checkbox="true"]');
+  expect(boxes).toHaveLength(2);
+  expect([...boxes].map((box) => box.checked)).toEqual([false, false]);
+
+  detach();
+  editor.destroy();
 });
 
 test("link editor applies and removes links through editor.link", () => {

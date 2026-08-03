@@ -45,6 +45,7 @@ test("a checked list item renders a checkbox before its text", () => {
   const li = root.querySelector("li")!;
   const box = li.querySelector<HTMLInputElement>('input[type="checkbox"][data-z-task-checkbox="true"]')!;
   expect(box).not.toBeNull();
+  expect(li.classList.contains("z-task-list-item")).toBe(true);
   expect(box.checked).toBe(true);
   expect(li.textContent).toBe("done");
   expect(map.blocks.get(li)!.inlines).toHaveLength(1);

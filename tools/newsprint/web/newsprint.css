@@ -406,6 +406,11 @@ header#masthead .ui-tooltip {
 }
 #editor li { margin: 0.15rem 0; }
 #editor li::marker { color: #8d867a; }        /* the marker is apparatus, not content */
+#editor li.z-task-list-item { list-style: none; }
+#editor li.z-task-list-item > .z-task-checkbox {
+  margin: 0 0.35em 0 -1.35em;
+  vertical-align: 0.05em;
+}
 #editor ol { list-style-type: decimal; }
 #editor ol ol { list-style-type: lower-alpha; }
 #editor ol ol ol { list-style-type: lower-roman; }

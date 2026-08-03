@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { addMark, applyOp, attributesAt, doc, marker, offsetOf, pid, text } from "@zettel/model";
+import { addMark, applyOp, attributesAt, blockTypeAt, doc, marker, offsetOf, parentAt, pid, text } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
 
 let root: HTMLElement;
@@ -16,6 +16,16 @@ afterEach(() => {
   handle = undefined;
   root.remove();
 });
+
+const selectIn = (el: Element, start: number, end = start): void => {
+  const textNode = el.firstChild as Text;
+  const range = document.createRange();
+  range.setStart(textNode, start);
+  range.setEnd(textNode, end);
+  const sel = window.getSelection()!;
+  sel.removeAllRanges();
+  sel.addRange(range);
+};
 
 test("clicking a task-list checkbox commits checked state as a marker mark", () => {
   const itemId = pid("a", 1);
@@ -36,4 +46,47 @@ test("clicking a task-list checkbox commits checked state as a marker mark", () 
   expect(off).not.toBeNull();
   expect(attributesAt(handle.getDoc(), off!)["checked"]).toBe(true);
   expect(root.querySelector<HTMLInputElement>('input[type="checkbox"][data-z-task-checkbox="true"]')!.checked).toBe(true);
+});
+
+test("todoList() turns the current paragraph into an unchecked task-list item", () => {
+  const itemId = pid("a", 0);
+  handle = mount(root, doc(marker(itemId, "paragraph"), text(pid("a", 1), "open")));
+  selectIn(root.querySelector("p")!, 2);
+
+  handle.todoList();
+
+  expect(root.querySelectorAll("ul > li")).toHaveLength(1);
+  const box = root.querySelector<HTMLInputElement>('input[type="checkbox"][data-z-task-checkbox="true"]')!;
+  expect(box.checked).toBe(false);
+  const off = offsetOf(handle.getDoc(), itemId)!;
+  expect(blockTypeAt(handle.getDoc(), off)).toBe("list-item");
+  expect(parentAt(handle.getDoc(), off)).not.toBe("root");
+  expect(attributesAt(handle.getDoc(), off)["checked"]).toBe(false);
+});
+
+test("todoList() turns every selected paragraph into unchecked task-list items", () => {
+  const first = pid("a", 0);
+  const second = pid("b", 0);
+  handle = mount(root, doc(
+    marker(first, "paragraph"), text(pid("a", 1), "one"),
+    marker(second, "paragraph"), text(pid("b", 1), "two"),
+  ));
+  const paragraphs = root.querySelectorAll("p");
+  const range = document.createRange();
+  range.setStart(paragraphs[0]!.firstChild as Text, 0);
+  range.setEnd(paragraphs[1]!.firstChild as Text, 3);
+  const sel = window.getSelection()!;
+  sel.removeAllRanges();
+  sel.addRange(range);
+
+  handle.todoList();
+
+  expect(root.querySelectorAll("ul > li")).toHaveLength(2);
+  const d = handle.getDoc();
+  for (const id of [first, second]) {
+    const off = offsetOf(d, id)!;
+    expect(blockTypeAt(d, off)).toBe("list-item");
+    expect(parentAt(d, off)).not.toBe("root");
+    expect(attributesAt(d, off)["checked"]).toBe(false);
+  }
 });

@@ -70,6 +70,7 @@ const classOf = (attrs: Attrs): string | undefined => {
 };
 
 const appendTaskCheckbox = (el: HTMLElement, checked: boolean): void => {
+  el.classList.add("z-task-list-item");
   const box = document.createElement("input");
   box.type = "checkbox";
   box.checked = checked;

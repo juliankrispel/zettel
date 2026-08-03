@@ -9,7 +9,7 @@
 // build; applying it (container marker + indent + turnInto, as one dispatch) is the
 // surface's job.
 export type InputRule =
-  | { readonly kind: "block"; readonly blockType: "list-item" | "ordered-list-item" | "blockquote" | "heading" | "heading-2" | "heading-3"; readonly consume: number }
+  | { readonly kind: "block"; readonly blockType: "list-item" | "ordered-list-item" | "task-list-item" | "blockquote" | "heading" | "heading-2" | "heading-3"; readonly consume: number; readonly checked?: boolean }
   | { readonly kind: "code"; readonly lang: string | undefined; readonly consume: number }
   | { readonly kind: "inline-code"; readonly open: number; readonly close: number };
 
@@ -78,6 +78,8 @@ export const matchInputRule = (
   if (textBeforeCaret === "-" || textBeforeCaret === "*" || textBeforeCaret === "+") {
     return { kind: "block", blockType: "list-item", consume: 1 };
   }
+  if (textBeforeCaret === "[ ]") return { kind: "block", blockType: "task-list-item", consume: 3, checked: false };
+  if (textBeforeCaret === "[x]" || textBeforeCaret === "[X]") return { kind: "block", blockType: "task-list-item", consume: 3, checked: true };
   if (textBeforeCaret === ">") return { kind: "block", blockType: "blockquote", consume: 1 };
   if (ORDERED.test(textBeforeCaret)) {
     return { kind: "block", blockType: "ordered-list-item", consume: textBeforeCaret.length };
