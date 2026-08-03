@@ -47,9 +47,11 @@ it."* Collaboration disproved it.
 
 ## Why A, and not an equivalence
 
-Under this decision the divergence class does not get *fixed* - it becomes **unconstructible**. The
-gate we would otherwise have wanted ("editor doc equals Store doc after every external transaction")
-turns trivially green forever, because there is no second doc to disagree.
+Under this decision the divergence class does not get *fixed* - it becomes **unconstructible** on any
+surface that derives from the Store. The gate we would otherwise have wanted ("editor doc equals
+Store doc after every external transaction") turns trivially green forever, because there is no
+second doc to disagree. (Scope, learned in implementation: that is currently newsprint only — see
+the Consequences.)
 
 **Rejected - B, rebase inside `applyExternal`.** It would have used a real rule (see below) and kept
 integration incremental. It is rejected because it keeps the class alive as a *tested equivalence*:
@@ -161,7 +163,20 @@ second fold on the hot path is the disease this ADR cures).
   whatever consumes Store transitions.
 - The Store's replay must gain the suffix fast path *before* this is load-bearing, or ADR 022 is
   violated by peer keystrokes. Condition 1 is a gate on shipping, not a follow-up.
-- `packages/view-dom/src/mount.sibling-order.test.ts` and
-  `tools/collab-proto/test/sibling-order-live.test.ts` are characterization tests of the CURRENT
-  divergence. When this lands they should be **deleted**, not adjusted: the behaviour they describe
-  becomes unconstructible.
+- **Scope (amended 2026-08-03, after implementation).** The divergence class is unconstructible on
+  surfaces that derive from the Store — currently **newsprint only**. It remains constructible on the
+  legacy homepage surface (`tools/homepage/web/main.ts`, `tools/homepage/web/region-editors.ts`) and
+  on `tools/collab-proto/web/seam-demo.ts`, which still fold peer transactions in arrival order
+  through `MountHandle.applyExternal`. That residue is pinned by
+  `packages/view-dom/src/mount.sibling-order.test.ts` and
+  `tools/collab-proto/test/sibling-order-live.test.ts`, which are therefore **kept, not deleted** —
+  they stop being characterization of a defect and become tests of a named debt.
+  **Expected resolution: homepage retires at Revision 4.**
+
+  Those pins going red the day someone migrates homepage is the intended tripwire, not a regression:
+  it means the debt was paid and the pins have outlived their subject. The original consequence
+  claimed deletion because it assumed one live surface; the plan and this ADR both treated
+  "newsprint = the live surface" as self-evident and wrote it nowhere, which is how a scope gap
+  survives review. Migrating homepage was considered and rejected: `region-editors.ts` carries its
+  own deferred-transaction queue and homepage has the golden-gate publish pipeline in its blast
+  radius, which is a large rework bought for a surface with a scheduled funeral.

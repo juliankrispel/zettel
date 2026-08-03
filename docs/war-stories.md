@@ -737,3 +737,27 @@ that a call-site list assembled from memory is not a sweep. A reviewer caught it
 copies are corrected and the correction is recorded in ADR 021 §6(c) rather than quietly applied.
 **The lesson is not "briefs are unreliable" — it is that a claim of the form "X is in Y" is checkable
 in one command, and prose that argues for precision is exactly where nobody thinks to run it.**
+
+## "typecheck clean" was indistinguishable from "typecheck never ran"
+
+ADR 023's branch migrated `tools/newsprint` and reported `pnpm -w typecheck` clean at the end of
+every task. The claim was true and meaningless: the root `tsconfig.json`'s project references cover
+`packages/*` only, so the typechecker never looked at `tools/newsprint` at all. The gap surfaced by
+accident — an implementer added a required field to a `WriteDeps` interface, which was a genuine type
+error in two test files, and it reached them as a *runtime* `TypeError` under vitest rather than as a
+compile failure. Running `tsc -p tools/newsprint` directly then turned up four more pre-existing
+errors nobody had ever seen.
+
+This is the silence family wearing an infrastructure costume. The other members of that family are
+runtime: a `catch {}` that swallows, a sink nobody installed, a fallback that reports success. This
+one is structural — the gate could not observe the directory, so its green light carried no
+information about it, and there was no wrong number to reread because there was no number. A gate
+that structurally cannot see a thing does not report "no problems"; it reports nothing, in a voice
+that sounds exactly like "no problems."
+
+**The lesson: a verification's silence is only evidence if you know what it was watching.** For any
+gate you cite as proof, the cheap check is not "did it pass" but "would it have failed" — and for a
+whole-repo claim, "which directories does it actually enumerate?" is one command. The branch fixed
+its own directory, because a migration whose verification could not see the migrated code has not
+been verified; the broader hole (every other `tools/*` directory is equally unseen) went to the
+roadmap as its own row rather than being chased sideways mid-branch.
