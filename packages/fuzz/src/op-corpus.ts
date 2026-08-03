@@ -39,6 +39,39 @@
 //   multi-range               (2 generations): gen1->gen2 (cut):    live -3, full 0 | gen2->gen3 (insert): live +2, full +2
 //   contiguous-double-insert  (2 generations): gen1->gen2 (insert a): live +1, full +1 | gen2->gen3 (insert b): live +1, full +1
 //
+// ── KNOWN HOLES ───────────────────────────────────────────────────────────────────────────────
+//
+// The admission standard above says what a member must carry to SHIP. It said nothing about what
+// is MISSING, and this corpus drives the negative gates of all three instrumented layers
+// (`threads.ts`, `projector.ts`, `sumtree.ts`) -- so a hole here is a hole in three gates at once,
+// and this header is where a consumer looks. Added 2026-08-03 by the whole-branch review; both
+// holes were known, and both were disclosed only in a sibling test's comment or an audit note.
+//
+// Neither is closed here. Adding members is a genuine cross-layer change -- every gate's expected
+// results would have to be re-measured on every fixture -- and belongs to its own slice.
+//
+// 1. NO MEMBER EXERCISES `tryFastRangeDelete` (sumtree.ts). No member produces a delete AND an
+//    insert in ONE splice: the two multi-shape members (`multi-range`,
+//    `contiguous-double-insert`) each use two transactions, so every generation is insert-only or
+//    delete-only, and `tryFastSplice` takes them all. Proven by inversion, not argued: making
+//    `tryFastRangeDelete` decline unconditionally leaves `sumtree-fallback.test.ts`'s negative gate
+//    GREEN on all three fixtures. That layer covers the shape with a hand-built seam test of its
+//    own; the CORPUS does not, so any future gate that assumes corpus coverage of it is wrong.
+//    The missing member would be a one-splice replace-selection.
+//
+// 2. EVERY MEMBER EDITS AT LIVE OFFSET 1 OR 2, i.e. at the very start of the record. This is
+//    stated above as a neutral fact; it is also a COVERAGE LIMIT and is stated as one here.
+//    Measured on `projector-fallback.test.ts`'s four-chunk fixture (`blockRuns(4, 40)`, leaves
+//    `[42,41,41,40]`): all six members, every generation, report `changedChunks() == [chunk 0]`.
+//    So no negative gate on this branch has ever exercised a MID-RECORD or END-OF-RECORD edit.
+//    That matters because the front of a record is where fast paths are most likely to be right --
+//    the repo's own ADR 009 incident was a front-of-doc-specific tail, and
+//    `keypress-scaling.test.ts` sweeps three edit positions precisely because locality must hold
+//    wherever the keystroke lands. The fixtures cannot compensate: the edit offset is the member's
+//    choice, not the fixture's.
+//
+// ──────────────────────────────────────────────────────────────────────────────────────────────
+//
 // Each generation lands on exactly one of `threads.ts`'s three whitelisted arithmetic shapes
 // (deletion, revive, or insertion respectively) -- confirming, independently of the sink, that a
 // gate classifying generation by generation SHOULD see zero fallbacks for every member above.
