@@ -35,23 +35,29 @@ describe("blockMarks per-run equals blockMarks per-offset", () => {
     expect(__debugBlockMarks.perRun(d, 1, 17)).toEqual(__debugBlockMarks.perOffset(d, 1, 17));
   });
 
-  // Review round 1, Important 1: bold/italic/code render as bare presence (`true`), so two
-  // overlapping ops of the same type were indistinguishable from each other in the OUTPUT --
-  // lowest-pidCompare, first-seen or last-seen would all look identical to "highest wins". Two
-  // overlapping same-type marks with DIFFERENT string values force a real choice: whichever wins
-  // publishes its own value, so a divergent winner rule now shows up as a divergent span.
-  test("overlapping same-type marks with different values force a winner choice", () => {
+  // Review round 2 (escalated to Important): the round-1 version of this test gave the two
+  // overlapping marks DIFFERENT `from` offsets ([1,13) and [5,17)). Traced by the reviewer to
+  // comments.ts's span-coalescing loop: a span's `value` is captured only at the offset where it
+  // OPENS, and the close condition never fires just because the winning op changed mid-span. With
+  // those ranges the union [1,17) is gap-free, so the span opens once at offset 1 -- where only
+  // ONE mark is live and no comparison happens -- and never closes. Whichever op the winner map
+  // picked during the later overlap was therefore never observable; the test could not fail under
+  // a winner-rule inversion. Confirmed empirically (see git history / task-1-report.md): inverting
+  // the comparator did not turn it red.
+  //
+  // Fixed by giving both marks the SAME `from`: the head-to-head is now decided at the opening
+  // offset itself, so the captured value IS whichever op the winner rule picked.
+  test("overlapping same-type marks with different values force a winner choice at the opening offset", () => {
     const d = markedBody([
-      { from: 1, to: 13, type: "link", value: "https://a.example" },
-      { from: 5, to: 17, type: "link", value: "https://b.example" },
+      { from: 1, to: 17, type: "link", value: "https://a.example" },
+      { from: 1, to: 17, type: "link", value: "https://b.example" },
     ]);
     const perRun = __debugBlockMarks.perRun(d, 1, 17);
     expect(perRun).toEqual(__debugBlockMarks.perOffset(d, 1, 17));
-    // A genuine choice was made: the overlap region does not carry both values at once, and it
-    // does carry one of them -- this is what makes the equivalence check above meaningful rather
-    // than vacuous.
-    const overlapSpan = perRun.find((s) => s.type === "link" && s.from <= 4 && s.to > 4);
-    expect(["https://a.example", "https://b.example"]).toContain(overlapSpan?.value);
+    // A genuine choice was made, and it is directly hand-checkable: pid("m",1) outranks
+    // pid("m",0) by pidCompare (same agent, higher counter), so "b" -- the later mark -- wins the
+    // whole range and is the only value published.
+    expect(perRun).toEqual([{ type: "link", from: 0, to: 16, value: "https://b.example" }]);
   });
 
   test("random overlapping arrangements agree", () => {
