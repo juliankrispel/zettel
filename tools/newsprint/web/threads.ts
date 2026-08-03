@@ -1,4 +1,4 @@
-import { isLiveClaim, resolveAnchor, retiredSet, type Doc, type MarkOp, type PositionId, type Run } from "@zettel/model";
+import { isLiveClaim, pidEquals, resolveAnchor, retiredSet, type Doc, type MarkOp, type PositionId, type Run } from "@zettel/model";
 import type { Decoration } from "@zettel/projection";
 import { COMMENT_MARK, readThreads, type Thread } from "@zettel/marginalia";
 import { classFor } from "./thread-class.ts";
@@ -236,6 +236,21 @@ export const groupLine = (counts: { resolved: number; orphaned: number }): strin
   `${counts.resolved} resolved · ${counts.orphaned} orphaned`;
 
 export const decorationsFor = (d: Doc): Decoration[] =>
-  classify(d).open.flatMap((v) =>
-    v.thread.anchor ? [{ from: v.thread.anchor.from, to: v.thread.anchor.to, className: classFor(v.thread.handle) }] : [],
-  );
+  classify(d).open.flatMap((v) => {
+    const anchor = v.thread.anchor;
+    if (!anchor || anchor.to <= anchor.from) return [];
+    const firstBlock = d.store.blockAt(anchor.from);
+    const lastBlock = d.store.blockAt(anchor.to - 1);
+    if (firstBlock !== null && lastBlock !== null && pidEquals(firstBlock, lastBlock)) {
+      const markerOffset = d.store.offsetOf(firstBlock);
+      if (markerOffset !== null) return [{
+        block: firstBlock,
+        from: anchor.from - markerOffset - 1,
+        to: anchor.to - markerOffset - 1,
+        className: classFor(v.thread.handle),
+      }];
+    }
+    // A thread spanning block boundaries is uncommon and needs one range per
+    // block. Keep the established absolute form until that representation exists.
+    return [{ from: anchor.from, to: anchor.to, className: classFor(v.thread.handle) }];
+  });

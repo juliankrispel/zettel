@@ -80,7 +80,13 @@ test("pure text splice before a thread translates cached decoration offsets", ()
 
     expect(reads).toBe(0);
     const decoration = decorationsFor(editor.doc)[0]!;
-    expect({ from: decoration.from, to: decoration.to }).toEqual(readThreads(editor.doc)[0]!.anchor);
+    expect("block" in decoration).toBe(true);
+    if (!("block" in decoration)) throw new Error("expected block-relative decoration");
+    const markerOffset = editor.doc.store.offsetOf(decoration.block)!;
+    expect({
+      from: markerOffset + 1 + decoration.from,
+      to: markerOffset + 1 + decoration.to,
+    }).toEqual(readThreads(editor.doc)[0]!.anchor);
   } finally {
     editor.destroy();
     editorHost.remove();

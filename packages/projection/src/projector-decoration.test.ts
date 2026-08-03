@@ -66,6 +66,30 @@ test("parity: projector.project(doc, decos) deep-equals project(doc, decos) on a
   expect(JSON.stringify(projector().project(d, decos))).toBe(JSON.stringify(project(d, decos)));
 });
 
+test("block-relative decoration projects like its absolute equivalent", () => {
+  const d = twoBlockDoc();
+  const absolute: Decoration[] = [{ from: 2, to: 4, className: "kw" }];
+  const relative: Decoration[] = [{ block: pid("b", 0), from: 1, to: 3, className: "kw" }];
+
+  expect(JSON.stringify(project(d, relative))).toBe(JSON.stringify(project(d, absolute)));
+  expect(JSON.stringify(projector().project(d, relative))).toBe(JSON.stringify(projector().project(d, absolute)));
+});
+
+test("block-relative decoration probes only decorated inline content after an unrelated edit", () => {
+  const p = projector();
+  const runs = Array.from({ length: 40 }, (_, index) => [
+    marker(pid("b", index * 10), "paragraph"), text(pid("b", index * 10 + 1), "hello"),
+  ]).flat();
+  let d: Doc = { store: sumTree(runs), markOps: [] };
+  const decos: Decoration[] = [{ block: pid("b", 0), from: 1, to: 3, className: "kw" }];
+  p.project(d, decos);
+  expect(p.decorationInlineVisits()).toBe(5);
+
+  d = apply(d, tx({ origin: "t", agent: "a" }, spliceAt(d, 236, 0, [text(pid("a", 0), "X")])));
+  p.project(d, decos);
+  expect(p.decorationInlineVisits()).toBe(5);
+});
+
 test("parity: still deep-equals after an incremental edit (project → tx → re-project) — exercises the incremental path", () => {
   const p = projector();
   let d = twoBlockDoc();

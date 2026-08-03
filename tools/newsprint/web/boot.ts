@@ -31,6 +31,7 @@ registerCommentIsland();
 import { createEditor, type Editor } from "@zettel/editor";
 import { isBodyBlock } from "@zettel/marginalia";
 import type { Allocator, Doc, Skip, SkipCode, SkipSink } from "@zettel/model";
+import type { Decoration } from "@zettel/projection";
 import { decorationsFor } from "./threads.ts";
 import { renderMarginalia } from "./marginalia.ts";
 import { handleFromClassList, THREAD_CLASS } from "./thread-class.ts";
@@ -114,6 +115,7 @@ export const mountConversation = (opts: {
   // identical op, which is worse than uniform silence (an instrumented-looking surface that
   // still misses half its own traffic).
   readonly onSkip?: SkipSink;
+  readonly extraDecorations?: (doc: Doc) => readonly Decoration[];
   readonly onOpen?: (handle: string) => void;
   // THE ONE REPAINT SEAM for anything else this surface needs redrawn when the doc changes --
   // Task 6's Study pane, today; whatever Task 7's composer needs repainted around it,
@@ -135,7 +137,7 @@ export const mountConversation = (opts: {
     ...(opts.alloc !== undefined ? { alloc: opts.alloc } : {}),
     ...(opts.onSkip !== undefined ? { onSkip: opts.onSkip } : {}),
     showBlock: isBodyBlock,
-    decorations: decorationsFor,
+    decorations: (doc) => [...decorationsFor(doc), ...(opts.extraDecorations?.(doc) ?? [])],
   });
   editor.decorate("code", tokenizeCode);
   editor.mount(opts.editorHost);

@@ -61,6 +61,8 @@ export interface Editor {
   // applyExternal doc comment for the full contract.
   applyExternal(txn: Transaction | readonly Transaction[]): void;
   subscribe(listener: () => void): () => void;
+  // Re-render the current Doc and decoration providers without producing a transaction.
+  refresh(): void;
   // The live DOM Selection as a `[from, to)` MODEL-offset range, or null when there is no
   // resolvable selection (ADR 017's deferred production selection->model-offset seam --
   // re-exposes MountHandle.selectionOffsets). This is the production path from a live
@@ -393,6 +395,7 @@ export const createEditor = (opts?: {
     onCommit(listener) { return need().onCommit(listener); },
     applyExternal(txn) { need().applyExternal(txn); },
     subscribe(listener) { return need().subscribe(listener); },
+    refresh() { need().refresh(); },
     selectionOffsets() { return need().selectionOffsets(); },
     blockHandleAt(offset) {
       const d = need().getDoc();

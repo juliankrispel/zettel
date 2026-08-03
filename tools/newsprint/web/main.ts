@@ -19,6 +19,7 @@ import { buildAttention, createArrivalLog } from "./attention.ts";
 import { renderAttentionPanel } from "./attention-panel.tsx";
 import { renderCommentControls } from "./comment-controls.tsx";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
+import { parseRemoteSelections, remoteSelectionDecorations, type RemoteSelection } from "./selection-presence.ts";
 import { createReliablePoster, type ReliablePoster, type WireFile } from "../../collab-proto/web/reliable-post.ts";
 import {
   createAttributionPainter,
@@ -83,6 +84,9 @@ let rosterPresence: readonly PresenceSeat[] = [];
 let seatsInRecord = new Set<string>();
 let cachedMentionable: readonly string[] = [];
 let cachedMenuSeats: readonly MentionableSeat[] = [];
+let remoteSelections: readonly RemoteSelection[] = [];
+let selectionTimer: ReturnType<typeof setTimeout> | null = null;
+let lastSelectionPayload = "";
 
 // Reader-local attention state. None of this is ever written back to the record: the arrival
 // log is what THIS tab saw on the SSE stream, and the watermark is how far THIS reader has
@@ -163,6 +167,34 @@ const workingSeatsFor = (thread: string | null): readonly string[] =>
 const syncMastheadHeight = (): void => {
   const masthead = $("masthead");
   document.documentElement.style.setProperty("--masthead-height", `${masthead.offsetHeight}px`);
+};
+
+const postEphemeral = (path: string, body: unknown): void => {
+  void fetch(`${BUTLER}${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }).catch(() => {
+    // Ephemeral presence is advisory. Failed cursor frames must not raise the write alarm.
+  });
+};
+
+const publishSelectionNow = (): void => {
+  selectionTimer = null;
+  const range = editor?.selectionOffsets() ?? null;
+  const payload = range === null ? "" : JSON.stringify({ seat: AGENT, from: range.from, to: range.to });
+  if (payload === lastSelectionPayload) return;
+  lastSelectionPayload = payload;
+  if (range === null) {
+    postEphemeral("/selection/clear", { seat: AGENT });
+  } else {
+    postEphemeral("/selection", { seat: AGENT, from: range.from, to: range.to });
+  }
+};
+
+const scheduleSelectionPublish = (): void => {
+  if (selectionTimer !== null) clearTimeout(selectionTimer);
+  selectionTimer = setTimeout(publishSelectionNow, 80);
 };
 
 const installMastheadMeasure = (): void => {
@@ -477,6 +509,14 @@ const connect = (): void => {
       // Working status is ephemeral; malformed status must not disturb editing.
     }
   });
+  es.addEventListener("selection", (e) => {
+    try {
+      remoteSelections = parseRemoteSelections(JSON.parse((e as MessageEvent).data)).filter((s) => s.seat !== AGENT);
+      editor?.refresh();
+    } catch {
+      // Selection presence is advisory; malformed frames cost only remote cursors.
+    }
+  });
 };
 
 // A per-call counting allocator seeded from the append-only ledger's own filenames
@@ -551,6 +591,7 @@ const load = async (): Promise<void> => {
     // the doc comment on `skips` (round-1 review: two collectors would just be two black
     // holes instead of one).
     onSkip: skips.sink,
+    extraDecorations: (doc) => remoteSelectionDecorations(doc, remoteSelections, AGENT),
     // Task 6: a click on a rail card opens the Study pane. Setting `activeHandle` here is
     // enough -- `mountConversation`'s own `onOpen` wrapper (boot.ts) calls its `paint()` right
     // after this returns, and `paint()` calls `onRepaint` (below), which is `paintPane`. No
@@ -639,7 +680,14 @@ const load = async (): Promise<void> => {
   // blur does not bubble -- capture on `document` catches it on its way down to whatever
   // element actually lost focus, same pattern the amendment calls for.
   document.addEventListener("blur", () => scheduler.flush(), { capture: true });
-  document.addEventListener("selectionchange", () => attributionPainter?.selectionChanged());
+  document.addEventListener("selectionchange", () => {
+    attributionPainter?.selectionChanged();
+    // Live co-typing: the same gesture that repaints attribution also publishes this seat's
+    // caret to peers (debounced). Deliberately NOT folded into the painter -- attribution is
+    // reader-local paint, this is an outbound presence POST; they should stay independently
+    // disableable, and only one of them costs the network.
+    scheduleSelectionPublish();
+  });
 
   // THE SURFACE IS NOW LIVE, and only now does the page stop saying it is loading.
   //
