@@ -21,6 +21,7 @@ import { classifyTxnActivity } from "./activity.ts";
 import { selectorFor } from "./thread-class.ts";
 import { renderCommentControls } from "./comment-controls.tsx";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
+import { installImageIngest } from "./image-ingest.ts";
 import { parseRemoteSelections, remoteSelectionDecorations, type RemoteSelection } from "./selection-presence.ts";
 import { createReliablePoster, type ReliablePoster, type WireFile } from "../../collab-proto/web/reliable-post.ts";
 import {
@@ -517,6 +518,15 @@ const reportRefusal = (): void => {
   el.hidden = false;
 };
 
+const reportImageFailure = (error: Error): void => {
+  const el = $("alarm");
+  el.innerHTML = "";
+  const label = document.createElement("strong");
+  label.textContent = "image not added";
+  el.append(label, document.createTextNode(` — ${error.message}.`));
+  el.hidden = false;
+};
+
 const post = (file: WireFile): void => {
   if (!poster) throw new Error("newsprint: writer is not ready");
   poster.post(file);
@@ -766,6 +776,13 @@ const load = async (): Promise<void> => {
   // `editor` via `applyExternal` -- closing the two-allocators-one-seat gate `writes.test.ts`
   // pins. `client`/`editor` are captured non-null here for the same reason `scheduler` above is.
   writer = createWriter({ client: client!, editor, scheduler, post, mentionableSeats });
+
+  installImageIngest({
+    host: $("editor"),
+    butler: BUTLER,
+    onInsert: (image, alt) => writer!.image(image.path, alt),
+    onError: (error) => error instanceof MintRefusedError ? reportRefusal() : reportImageFailure(error),
+  });
 
   // Selection tools: one floating toolbar outside the editor's owned DOM. Formatting actions
   // call the editor API directly; comments still enter through Task 8's one write door and open

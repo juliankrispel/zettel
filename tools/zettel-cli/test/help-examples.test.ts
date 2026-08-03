@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,6 +42,7 @@ const SEAT = "julian";
 // per-user seats file, and a test that writes into the developer's real ~/.config is a test that
 // changes the machine it runs on.
 const ROOT = mkdtempSync(join(tmpdir(), "zettel-help-examples-"));
+writeFileSync(join(ROOT, "diagram.png"), Buffer.from("89504e470d0a1a0a", "hex"));
 execFileSync("git", ["init", "-q", "-b", "main"], { cwd: ROOT, stdio: "pipe" });
 const ENV = {
   ...process.env,

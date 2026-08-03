@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, watch, type FSWatcher } from "node:fs";
 import { join, dirname, resolve, sep } from "node:path";
 import { mentionedSeats } from "../../../packages/marginalia/src/mentions.ts";
@@ -119,6 +119,57 @@ const handlePostTxn = async (
   }
   offerTxn(name);
   sendJson(res, 201, JSON.stringify({ name }));
+};
+
+const IMAGE_TYPES: Readonly<Record<string, string>> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/gif": "gif",
+  "image/webp": "webp",
+};
+const MAX_ASSET_BYTES = 25 * 1024 * 1024;
+
+const hasImageSignature = (body: Buffer, mime: string): boolean => {
+  if (mime === "image/png")
+    return body.length >= 8 && body.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  if (mime === "image/jpeg")
+    return body.length >= 3 && body[0] === 0xff && body[1] === 0xd8 && body[2] === 0xff;
+  if (mime === "image/gif") {
+    const signature = body.subarray(0, 6).toString("ascii");
+    return signature === "GIF87a" || signature === "GIF89a";
+  }
+  return mime === "image/webp"
+    && body.length >= 12
+    && body.subarray(0, 4).toString("ascii") === "RIFF"
+    && body.subarray(8, 12).toString("ascii") === "WEBP";
+};
+
+const handlePostAsset = async (
+  req: IncomingMessage,
+  res: ServerResponse,
+  docDir: string,
+): Promise<void> => {
+  const mime = (req.headers["content-type"] ?? "").split(";", 1)[0]!.trim().toLowerCase();
+  const ext = IMAGE_TYPES[mime];
+  if (ext === undefined) return sendError(res, 415, "asset must be PNG, JPEG, GIF, or WebP");
+  const claimedLength = Number(req.headers["content-length"] ?? 0);
+  if (Number.isFinite(claimedLength) && claimedLength > MAX_ASSET_BYTES)
+    return sendError(res, 413, "asset exceeds the 25 MiB limit");
+  const body = await readBody(req);
+  if (body.length === 0) return sendError(res, 400, "asset body is empty");
+  if (body.length > MAX_ASSET_BYTES) return sendError(res, 413, "asset exceeds the 25 MiB limit");
+  if (!hasImageSignature(body, mime)) return sendError(res, 415, `asset bytes do not match ${mime}`);
+  const hash = createHash("sha256").update(body).digest("hex");
+  const relative = `assets/${hash}.${ext}`;
+  const assetsDir = join(docDir, "assets");
+  const target = join(docDir, relative);
+  mkdirSync(assetsDir, { recursive: true });
+  try {
+    writeFileSync(target, body, { flag: "wx" });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+  }
+  sendJson(res, 201, JSON.stringify({ path: relative, mime, bytes: body.length }));
 };
 
 type Seat = { agent: string; since: number };
@@ -601,6 +652,8 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
       return void handleClearSelection(req, res).catch(() => sendError(res, 500, "selection clear failed"));
     if (req.method === "POST" && path === "/txn")
       return void handlePostTxn(req, res, txnsDir, url.searchParams.get("name"), offerTxn).catch(() => sendError(res, 500, "write failed"));
+    if (req.method === "POST" && path === "/asset")
+      return void handlePostAsset(req, res, servedDocDir).catch(() => sendError(res, 500, "asset write failed"));
     sendError(res, 404, `no route for ${req.method} ${path}`);
   }).on("close", () => {
     eventWatcher?.close();

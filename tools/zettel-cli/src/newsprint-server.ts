@@ -21,12 +21,24 @@ const TYPES: Record<string, string> = {
   ".css": "text/css",
   ".json": "application/json",
   ".map": "application/json",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
 };
 
-export const createNewsprintServer = (staticDir: string): Server => {
+export const createNewsprintServer = (staticDir: string, assetDir?: string): Server => {
   const root = resolve(staticDir);
+  const assets = assetDir === undefined ? null : resolve(assetDir);
   return createServer(async (req, res) => {
     let p = decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname);
+    if (p.startsWith("/assets/") && assets !== null) {
+      const file = resolve(join(assets, p.slice("/assets/".length)));
+      if (!file.startsWith(assets + sep)) { res.writeHead(403); res.end("forbidden"); return; }
+      try { const buf = await readFile(file); res.writeHead(200, { "content-type": TYPES[extname(p)] ?? "application/octet-stream" }); res.end(buf); }
+      catch { res.writeHead(404); res.end("not found"); }
+      return;
+    }
     if (p === "/") p = "/index.html";
     // Resolve THEN check containment: join() alone happily walks out of the root on "..".
     const file = resolve(join(root, p));
@@ -49,7 +61,7 @@ export const createNewsprintServer = (staticDir: string): Server => {
 // Entrypoint: only when run directly, so the test can import createNewsprintServer freely.
 if (import.meta.url === `file://${process.argv[1]}`) {
   const port = Number(process.env["PORT"] ?? 5174);
-  const server = createNewsprintServer(newsprintStaticDir());
+  const server = createNewsprintServer(newsprintStaticDir(), process.env["ZETTEL_ASSET_DIR"]);
   // A bind failure must be a sentence, not a stack: `zettel edit` reads this stream to learn
   // whether its own child came up, and an unhandled 'error' event throws out of the event loop.
   server.on("error", (err: NodeJS.ErrnoException) => {

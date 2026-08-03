@@ -88,7 +88,16 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   const media = document.createElement("div");
   media.className = "fig-media";
   media.setAttribute("contenteditable", "false");
-  renderSlot(media, node.slots[MEDIA], ctx);
+  const asset = typeof node.props["asset"] === "string" ? node.props["asset"] : null;
+  if (asset !== null && /^assets\/[a-f0-9]{64}\.(png|jpg|gif|webp)$/.test(asset)) {
+    const image = document.createElement("img");
+    image.src = `/${asset}`;
+    image.alt = typeof node.props["alt"] === "string" ? node.props["alt"] : "";
+    image.loading = "lazy";
+    media.appendChild(image);
+  } else {
+    renderSlot(media, node.slots[MEDIA], ctx);
+  }
   figure.appendChild(media);
 
   const caption = document.createElement("figcaption");

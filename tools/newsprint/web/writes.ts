@@ -53,6 +53,7 @@ export interface Writer {
   reply(handle: string, text: string): void;
   resolve(handle: string): void;
   reopen(handle: string): void;
+  image(src: string, alt: string): void;
 }
 
 export const createWriter = (deps: WriteDeps): Writer => {
@@ -100,6 +101,11 @@ export const createWriter = (deps: WriteDeps): Writer => {
     reopen(handle) {
       ensureFlushed();
       const file = client.reopen(handle);
+      postAndApply(file);
+    },
+    image(src, alt) {
+      ensureFlushed();
+      const file = client.appendImage(src, alt);
       postAndApply(file);
     },
   };

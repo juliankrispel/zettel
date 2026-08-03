@@ -598,6 +598,18 @@ header#masthead .ui-tooltip {
   letter-spacing: 0.02em;
 }
 #alarm strong { font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; }
+
+#editor.is-image-dragover {
+  outline: 2px dashed color-mix(in srgb, currentColor 42%, transparent);
+  outline-offset: 8px;
+}
+
+#editor figure { margin: 1.5rem 0; }
+#editor .fig-media img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
 /* While writes are failing the page itself stops looking normal. The banner alone can be
    scrolled past; a page that has visibly changed state cannot be mistaken for a working one. */
 body[data-writes="failing"] { background: #e7ded0; }
