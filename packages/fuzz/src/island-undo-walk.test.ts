@@ -20,10 +20,8 @@
 // hand-authored op or `invertChange`'s fresh-id correction) — so this is expected to be GREEN.
 // A failure here would mean undo-produced register writes are somehow special-cased or
 // mis-ordered relative to directly-authored ones — a real bug, not a test-authoring slip.
-import { test, vi } from "vitest";
+import { test } from "vitest";
 import fc from "fast-check";
-
-vi.setConfig({ testTimeout: 30_000 });
 
 import {
   doc, pid, tx, apply, emptyHistory, commit, undo, createAllocator,

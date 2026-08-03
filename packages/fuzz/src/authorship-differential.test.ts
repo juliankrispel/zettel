@@ -1,10 +1,5 @@
-import { test, vi } from "vitest";
+import { test } from "vitest";
 import fc from "fast-check";
-
-// Same fuzz-timeout convention as properties.test.ts: 2000-run fast-check
-// properties over concurrent CRDT edits routinely exceed vitest's 5s default
-// under parallel load. Raise the per-file timeout generously.
-vi.setConfig({ testTimeout: 30_000 });
 
 import { apply, rebase, authorship, authorOf, positionIdAt, positionCount, type Doc } from "@zettel/model";
 import { arbMultiAgentBase, arbConcurrentPair, arbCrossPair } from "./arbitraries.js";

@@ -1,10 +1,5 @@
-import { test, vi } from "vitest";
+import { test } from "vitest";
 import fc from "fast-check";
-
-// Same fuzz-timeout convention as sibling differential files: fast-check properties
-// folding a multi-op transaction through nested-doc path resolution, at numRuns in the
-// thousands, routinely exceed vitest's 5s default under parallel load.
-vi.setConfig({ testTimeout: 30_000 });
 
 import {
   pid, text, doc, docAtPath, spliceAt, addMark, removeMark, tx, apply, invert,

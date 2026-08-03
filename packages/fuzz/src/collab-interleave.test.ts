@@ -8,7 +8,7 @@
 // `deliveryOrderFree` checks raw delivery agrees with itself across every such order AND with
 // rebase-delivery. See docs/decisions/017-mount-transaction-seam.md and
 // docs/superpowers/specs/2026-07-24-mount-transaction-seam-design.md (Gates, pin 2).
-import { test, expect, vi } from "vitest";
+import { test, expect } from "vitest";
 import fc from "fast-check";
 import {
   doc, marker, apply, rebase, tx, spliceAt, text, pid, pidEquals, createAllocator, emptyHistory, commit, undo, redo,
@@ -16,8 +16,6 @@ import {
 } from "@zettel/model";
 import { arbBaseDoc, arbEditFor } from "./arbitraries.js";
 import { causalOrders, rawDeliver, deliveryOrderFree, type DeliveryDivergence } from "./delivery-order.js";
-
-vi.setConfig({ testTimeout: 30_000 });
 
 // Mirrors MountHandle.applyExternal's Pin 1 clock-advance (packages/view-dom/src/mount.ts's
 // idsInOp), scoped to the splice/mark ops this corpus generates (no islands in this file).

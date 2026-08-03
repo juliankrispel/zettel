@@ -6,10 +6,8 @@
 // Harness style mirrors table-spans-differential.test.ts (same registerBuiltinIslandsForTest +
 // bothOrders + fast-check property shape); this gate is deliberately SEPARATE from that file
 // because it targets the register's LWW race specifically, not merge-resolution degeneracies.
-import { test, vi } from "vitest";
+import { test } from "vitest";
 import fc from "fast-check";
-
-vi.setConfig({ testTimeout: 30_000 });
 
 import { apply, rebase, pid, doc, tx, type Doc, type IslandRun, type PositionId, type Transaction } from "@zettel/model";
 import {

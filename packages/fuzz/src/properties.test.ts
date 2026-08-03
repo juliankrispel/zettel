@@ -1,12 +1,6 @@
-import { test, vi } from "vitest";
+import { test } from "vitest";
 import fc from "fast-check";
 
-// Heavy property tests (fast-check numRuns 2000 each, concurrent CRDT edits +
-// convergence checks) routinely exceed vitest's 5s default testTimeout under
-// parallel load -> spurious timeout failures on the full suite. Raise the
-// per-file timeout generously; it never masks a real failure (assertions fail
-// immediately; a genuine hang is still caught at 30s), only removes flake.
-vi.setConfig({ testTimeout: 30_000 });
 import { doc, text, pid, positionIdAt } from "@zettel/model";
 import {
   arbBaseDoc, arbConcurrentPair, arbIslandBase, arbIslandPair, arbMarkerBase, arbMarkerPair,

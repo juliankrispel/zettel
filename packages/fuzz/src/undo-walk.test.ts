@@ -1,13 +1,6 @@
-import { test, expect, vi } from "vitest";
+import { test, expect } from "vitest";
 import fc from "fast-check";
 
-// These are heavy property tests (fast-check numRuns up to 5000, each doing
-// concurrent CRDT edits + convergence checks). They routinely take 6-12s and
-// exceed vitest's 5s default testTimeout under parallel load -> spurious
-// timeout failures on the full suite. Raise the per-file timeout generously;
-// this never masks a real failure (an assertion fails immediately regardless,
-// and a genuine hang is still caught at 30s), it only removes load-variance flake.
-vi.setConfig({ testTimeout: 30_000 });
 import {
   emptyHistory, commit, undo, redo, apply, materialize, positionCount, tx, spliceAt, text, pid,
   createAllocator, addMark, removeMark, attributesAt, type Doc,
