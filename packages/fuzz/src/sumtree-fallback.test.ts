@@ -27,7 +27,7 @@
 // ordinary typing burst; a range-delete-with-insert at a chunk seam) are closed below by name.
 import { expect, test } from "vitest";
 import {
-  debugSetFallbackSinkForTest, fallbackCollector, marker, pid, sumTree, text,
+  arrayStore, debugSetFallbackSinkForTest, fallbackCollector, marker, pid, sumTree, text,
   type Doc, type Fallback, type PositionId, type Run, type RunStore,
 } from "@zettel/model";
 import { buildAgedRecord } from "./aged-record.js";
@@ -44,12 +44,28 @@ import { OP_CORPUS } from "./op-corpus.js";
 // one is asserted against the store it actually builds, so a fixture that silently stops having
 // its stated shape fails here rather than quietly weakening the gate.
 //
-// Every corpus member edits at live offset 1 (`spliceAt(d, 1, ...)`), which is a property of the
-// corpus, not a choice available here. That makes the FIXTURE the only lever on where the edit
-// lands relative to a leaf boundary — which is exactly why `seamDoc` exists.
+// Every corpus generation edits at live offset 1 or 2 — `spliceAt(d, 1, ...)` for all of them
+// except `contiguous-double-insert`'s second generation, which is `spliceAt(first, 2, 0, …)` so
+// that the two inserts land adjacent (review round 1: an earlier version of this comment said
+// "offset 1" flatly, which is false). Either way the position is the document's opening and it is
+// a property of the corpus, not a choice available here — so the FIXTURE is the only lever on the
+// leaf topology the edit meets there. That is why `seamDoc` exists, and the argument is unchanged
+// by the correction, and the gate now ASSERTS it rather than asserting it in prose: offsets 1 and
+// 2 resolve into the same leaf on every fixture below.
 
 const leafSizes = (store: RunStore): number[] =>
   [...store.chunks()].map((c) => c.runs.reduce((n, r) => n + (r.kind === "text" ? r.text.length : 1), 0));
+
+// Which leaf owns the atom at a given LIVE offset. Used only to check the fixture claim above —
+// that a corpus member's offset-1 and offset-2 generations meet the same leaf topology.
+const leafOfLiveOffset = (store: RunStore, offset: number): number => {
+  const id = store.positionIdAt(offset);
+  const chunks = [...store.chunks()];
+  return chunks.findIndex((c) => c.runs.some((r) =>
+    r.kind === "text"
+      ? r.startId.agent === id.agent && id.counter >= r.startId.counter && id.counter < r.startId.counter + r.text.length
+      : r.id.agent === id.agent && r.id.counter === id.counter));
+};
 
 // ONE leaf with room. marker(1) + 4 × text(8) = 33 positions ⇒ 31 free, more than any corpus
 // member inserts (`paste` is the largest at 11). Multi-run on purpose: a single run cannot expose
@@ -61,8 +77,8 @@ const headroomDoc = (): Doc => {
 };
 
 // THE SEAM FIXTURE. marker(1) + text(64): 1 + 64 = 65 > 64, so `chunkRuns` closes the leaf after
-// the marker and leaf sizes come out 1, 64, 1, 64. Live offset 1 — where every corpus member edits
-// — is therefore the FIRST CHARACTER OF LEAF 1, while the `after` reference `spliceAt` derives for
+// the marker and leaf sizes come out 1, 64, 1, 64. Live offsets 1 and 2 — where every corpus
+// generation edits — are therefore inside LEAF 1, while the `after` reference `spliceAt` derives for
 // an insert there (`positionIdAt(d, 0)`, ops.ts:192) is the marker in LEAF 0. So an insert-shaped
 // member lands in a 1-atom leaf that HAS a next neighbour (exercising `tryFastSplice`'s seam
 // re-canonicalization window, which the one-leaf headroom fixture skips entirely — both `prevLeaf`
@@ -130,8 +146,15 @@ const collectFallbacks = (body: () => void): Fallback[] => {
 // post-edit state at all: the collector IS the per-generation record.
 test("no op-corpus shape sends the sumtree to the rebuild-first fallback", () => {
   for (const fixture of FIXTURES) {
-    expect(leafSizes(fixture.make().store), `fixture "${fixture.name}" no longer has its stated leaf arithmetic`)
+    const probe = fixture.make().store;
+    expect(leafSizes(probe), `fixture "${fixture.name}" no longer has its stated leaf arithmetic`)
       .toEqual([...fixture.leaves]);
+    // The header's "the fixture is the only lever" argument, asserted rather than argued: every
+    // corpus generation edits at live offset 1 or 2 (`contiguous-double-insert`'s second is at 2),
+    // and both land in the same leaf here — so no member meets a topology this fixture's stated
+    // arithmetic does not describe.
+    expect(leafOfLiveOffset(probe, 1), `fixture "${fixture.name}": offsets 1 and 2 are in different leaves`)
+      .toBe(leafOfLiveOffset(probe, 2));
     for (const member of OP_CORPUS) {
       if (member.pending !== undefined) continue; // declared, not yet runnable — see op-corpus.ts
       const d = fixture.make();
@@ -195,21 +218,54 @@ test("a range delete whose insert lands in the previous leaf (chunk seam) never 
 const seamStore = (): RunStore => seamDoc().store;
 const UNKNOWN: PositionId = pid("not-in-this-doc", 0);
 
-test("a pure insert after an unknown id reports unresolvable-after+no-liveness-range", () => {
+// BOTH `unresolvable-after` controls ASSERT THE RESULTING DOCUMENT, not only the reason, because
+// on this input `spliceRuns` SILENTLY DROPS THE INSERTED CONTENT: it emits `contentAtoms` only at
+// `doc-start` or beside a matching atom id (ops.ts:135-141), so a foreign `after` matches nothing
+// and the insert is never emitted. Review round 1 raised this as possibly a correctness finding
+// above Minor. Measured, it is NOT one, and the reason is worth stating precisely:
+//
+//   - It is `spliceRuns` semantics, not the fallback's. `arrayStore` — the oracle — produces a
+//     BYTE-IDENTICAL run list on the same call, which the assertions below pin. The fallback is
+//     faithfully reproducing the model's own answer; there is nothing here for this layer to fix.
+//   - `ops.ts:138-140` calls the shape "Unreachable for well-formed ops, since tombstones
+//     guarantee any id that was ever present is still present". That is the same standing as
+//     `unknown-id` below: cross-document, truncated or corrupted input, not a rebase artifact.
+//     The reason table's earlier description ("a foreign/rebased insert reference") overstated it
+//     and has been corrected — a rebase against this same document cannot produce it.
+//
+// What remains is a real design observation, reported rather than fixed here (it belongs to
+// `ops.ts`, not to this layer): malformed input loses content SILENTLY rather than throwing, and
+// before this commit nothing anywhere observed the loss. Now the reason is counted and the drop is
+// pinned, so a future change to either goes red.
+test("a pure insert after an unknown id reports unresolvable-after+no-liveness-range, and drops the content", () => {
   const store = seamStore();
-  const reported = collectFallbacks(() => { store.applySplice([], [], undefined, UNKNOWN, [text(pid("ins", 0), "h")]); });
+  const oracle = arrayStore([...store.runs()]);
+  const content = [text(pid("ins", 0), "h")];
+  let out!: RunStore;
+  const reported = collectFallbacks(() => { out = store.applySplice([], [], undefined, UNKNOWN, content); });
   expect(reasonsOf(reported)).toEqual(["unresolvable-after+no-liveness-range"]);
+  expect(out.liveLength(), "the content is DROPPED, not inserted — see the note above").toBe(store.liveLength());
+  expect(out.fullLength()).toBe(store.fullLength());
+  expect([...out.runs()], "and the fallback matches the arrayStore oracle exactly, so the drop is spliceRuns', not ours")
+    .toEqual([...oracle.applySplice([], [], undefined, UNKNOWN, content).runs()]);
 });
 
-test("a delete-and-insert after an unknown id reports unresolvable-after+unresolvable-after", () => {
+test("a delete-and-insert after an unknown id reports unresolvable-after+unresolvable-after, and drops the content", () => {
   const store = seamStore();
+  const oracle = arrayStore([...store.runs()]);
   // Same left tag, DIFFERENT right tag: carrying a liveness range takes `tryFastRangeDelete` past
   // its `no-liveness-range` early-out and into its own `after` resolution. The pair is what tells
   // the two apart, which is the argument for the composite being positional.
-  const reported = collectFallbacks(() => {
-    store.applySplice([pid("b", 2)], [], pid("l", 8), UNKNOWN, [text(pid("ins", 0), "zz")]);
-  });
+  const del = [pid("b", 2)], content = [text(pid("ins", 0), "zz")];
+  let out!: RunStore;
+  const reported = collectFallbacks(() => { out = store.applySplice(del, [], pid("l", 8), UNKNOWN, content); });
   expect(reasonsOf(reported)).toEqual(["unresolvable-after+unresolvable-after"]);
+  // The DELETE lands (live -1) and the INSERT does not (full unchanged): a half-applied op, which
+  // is exactly why the drop is worth pinning rather than leaving implied.
+  expect(out.liveLength()).toBe(store.liveLength() - 1);
+  expect(out.fullLength()).toBe(store.fullLength());
+  expect([...out.runs()], "byte-identical to the arrayStore oracle")
+    .toEqual([...oracle.applySplice(del, [], pid("l", 8), UNKNOWN, content).runs()]);
 });
 
 // The adversarial/corrupted-input control. No realistic op names a position the store has never
@@ -291,12 +347,44 @@ test("a splice with no ids and no content reports empty-edit+no-liveness-range",
 // dead-code corollary does not reach them — it retires a fallback no input can reach, and this
 // layer's fallback has the eight clients controlled above. Recorded here so a future reader meets
 // the reachability argument instead of re-deriving it, or "cleaning up" a guard on the model's
-// correctness path. This assertion is the tripwire: if a run list ever CAN produce a zero-run leaf
-// beside a populated one, it goes red and the two tags need controls.
-test("a zero-run leaf can only exist alone, which is why two decline tags have no control", () => {
+// correctness path.
+//
+// The argument has TWO halves and this tripwire guards BOTH (review round 1: an earlier version
+// guarded only the first, while claiming the whole thing in its title).
+//
+//   1. CONSTRUCTION — `chunkRuns` emits a zero-run leaf only for an empty run list, never beside a
+//      populated one. Asserted over three run lists, including one long enough to span leaves.
+//   2. EDITING — no edit can empty a POPULATED leaf, because `spliceRuns` pushes every existing
+//      atom into `out` and `recompress` emits at least one run per atom (ops.ts:112-144): a delete
+//      tombstones in place, it does not remove. This is the load-bearing half — nothing else in the
+//      suite would catch a future `recompress` that dropped fully-tombstoned runs — and it is
+//      asserted the only way that matters: delete EVERY position in the document and check that no
+//      leaf lost its runs. Both dispatch routes are exercised, because the guards live on both: the
+//      fast path (a clean delete of every id) and the rebuild-first fallback (the same delete with
+//      one unknown id mixed in, which forces `unknown-id+unknown-id`).
+test("a zero-run leaf can only exist alone: neither construction nor any edit can produce one beside a populated leaf", () => {
+  // Half 1: construction.
   for (const runs of [[], [marker(pid("b", 0), "paragraph")], [marker(pid("b", 0), "paragraph"), text(pid("b", 1), "x".repeat(200))]]) {
     const sizes = leafSizes(sumTree(runs));
     expect(sizes.filter((n) => n === 0).length, `a zero-run leaf appeared beside others: ${sizes.join(",")}`)
       .toBe(runs.length === 0 ? 1 : 0);
   }
+
+  // Half 2: editing. Tombstone the entire document and confirm every leaf still holds runs.
+  const store = seamDoc().store;
+  const everyId = [...store.runs()].flatMap((r) =>
+    r.kind === "text" ? Array.from({ length: r.text.length }, (_, i) => pid(r.startId.agent, r.startId.counter + i)) : [r.id]);
+  expect(everyId.length, "fixture check: the whole document is being deleted").toBe(store.fullLength());
+
+  // The zero-run check comes FIRST deliberately: an edit that removed atoms would also collapse
+  // `fullLength`, and if that assertion ran first the failure message would name the symptom
+  // rather than the fact this test is titled after. Verified by injecting a `recompress` that
+  // drops tombstoned atoms — this line is the one that fires.
+  const viaFastPath = store.applySplice(everyId, [], pid("l", 90), "doc-start", []);
+  expect([...viaFastPath.chunks()].filter((c) => c.runs.length === 0), "a fully-tombstoned leaf still holds its runs").toEqual([]);
+  expect(viaFastPath.liveLength(), "fixture check: nothing is live any more").toBe(0);
+  expect(viaFastPath.fullLength(), "a delete tombstones in place — full length is unchanged").toBe(store.fullLength());
+
+  const viaFallback = store.applySplice([...everyId, UNKNOWN], [], pid("l", 91), "doc-start", []);
+  expect([...viaFallback.chunks()].filter((c) => c.runs.length === 0), "and so does one rebuilt by the fallback").toEqual([]);
 });
