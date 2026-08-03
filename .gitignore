@@ -17,4 +17,5 @@ packages/view-dom/demo/m1-ime-fixture.bundle.js
 test-results
 playwright-report
 blob-report
+.butler.lock
 .worktrees/

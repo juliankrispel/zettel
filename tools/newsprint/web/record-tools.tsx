@@ -46,6 +46,7 @@ export const recordCommands = (opts: RecordToolsOptions): readonly RecordCommand
     `Reuse an existing seat only when explicitly resuming that same session; a live seat cannot be claimed twice.`,
     `Use the zettel CLI only. Do not edit, move, or delete files under ${qdir} directly.`,
     `When woken, read with ${cli} read ${qdir} --comments and answer with ${cli} --agent ${agentSeat} answer --butler ${qbutler} ${qdir} WAKE-FILE 'your reply'. Use the file field from the wake JSON as WAKE-FILE; do not guess a thread handle.`,
+    `A wake is the start of a turn: answer acknowledges the mention; it is not completion. If the mention assigns work, do that work in this session after answering, report progress and completion back on the same thread via answer/reply, and resume watch only when idle or waiting on a human.`,
   ].join("\n");
 
   return [

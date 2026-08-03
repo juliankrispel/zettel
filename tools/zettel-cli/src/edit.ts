@@ -2,10 +2,18 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { butlerEntry, newsprintServerEntry, newsprintStaticDir, spawnArgsFor, BUNDLED } from "./paths.ts";
+import { liveButlerLock } from "../../butler/src/lock.ts";
 
 // `zettel edit <dir>` — the dev-server verb. Spawns butler (record server) and newsprint
 // (editor surface) as child processes, opens a browser pointed at the surface with the
 // butler + seat baked into the query string, and propagates Ctrl+C to both children.
+//
+// Butler is the one child this reuses instead of spawning: `liveButlerLock` reads the same
+// lock file butler's own single-instance guard writes (tools/butler/src/lock.ts). A running
+// butler already serving this exact record is joined, not duplicated — spawning a second one
+// would just hit that guard's refusal a moment later, but only after cold-starting a process,
+// printing an error under the "zettel edit" banner, and leaving newsprint pointed at a butler
+// that never came up.
 
 const DEFAULT_BUTLER_PORT = 4321;
 const DEFAULT_SURFACE_PORT = 5174;
@@ -23,6 +31,13 @@ const SERVING = /on (http:\/\/127\.0\.0\.1:(\d+))/;
 interface Child {
   readonly proc: ChildProcess;
   /** Resolves with the child's own bound port; rejects if it dies or never says. */
+  readonly serving: Promise<number>;
+}
+
+// A REUSED butler is not a `Child`: this invocation never spawned it, so there is no process
+// handle to hold, kill, or wait on — only the port it already told the lock file it bound.
+interface ReusedButler {
+  readonly proc: null;
   readonly serving: Promise<number>;
 }
 
@@ -99,14 +114,34 @@ export const cmdEdit = async (
   const bport = opts.butlerPort ?? DEFAULT_BUTLER_PORT;
   const sport = opts.port ?? DEFAULT_SURFACE_PORT;
 
-  const butlerEnv = { ...process.env, PORT: String(bport) };
   const surfaceEnv = { ...process.env, PORT: String(sport) };
 
-  const butler = spawnChild(
-    "butler",
-    [...spawnArgsFor(butlerEntry()), docDir, String(bport)],
-    butlerEnv,
-  );
+  // Reuse before spawn: a live lock means some process — a previous `zettel edit`, a bare
+  // `node butler/src/index.ts` — is already relaying this exact directory. `resolve(dir)` is
+  // the same normalization butler's own claim uses (see index.ts), so the two agree on
+  // "the same record" without string-comparing raw, possibly-relative paths.
+  const reused = liveButlerLock(docDir);
+  const butlerNote = reused === null
+    ? ""
+    : ` (reusing running butler, pid ${reused.pid}, started ${new Date(reused.startedAt).toISOString()})`;
+  // An explicit, SPECIFIC --butler-port cannot be honoured once we're reusing someone else's
+  // socket — say so rather than silently act on a different port than the one asked for. `0`
+  // ("any free port") is exempt: it names no port in particular, and the reused butler already
+  // satisfies "some free port was used" without a second process to hold one.
+  if (reused !== null && opts.butlerPort !== undefined && opts.butlerPort !== 0 && opts.butlerPort !== reused.port) {
+    console.log(
+      `  butler  : ignoring --butler-port ${opts.butlerPort} — a butler is already serving ` +
+      `${docDir} on port ${reused.port}; reusing it rather than starting a second one`,
+    );
+  }
+
+  const butler: Child | ReusedButler = reused !== null
+    ? { proc: null, serving: Promise.resolve(reused.port) }
+    : spawnChild(
+        "butler",
+        [...spawnArgsFor(butlerEntry()), docDir, String(bport)],
+        { ...process.env, PORT: String(bport) },
+      );
   // In SOURCE mode newsprint's serve.mjs resolves its static files as join("web", p) relative
   // to its own cwd, so cwd is set to the newsprint package (it is normally launched by
   // `pnpm dev` from there). In BUNDLE mode the server resolves its static dir from
@@ -127,14 +162,17 @@ export const cmdEdit = async (
   // `--port 0` echoed `http://127.0.0.1:0`, an address nothing can reach.
   //
   // The ports below therefore come from the children's own `server.address()` lines, read off
-  // their stdout. If either never arrives — a port already taken, a crash, a hang — this throws,
-  // both children are stopped, and no browser is opened at an address we cannot vouch for.
+  // their stdout — or, when reused, from the lock file butler already wrote once it bound.
+  // If either never arrives — a port already taken, a crash, a hang — this throws, every
+  // process THIS INVOCATION spawned is stopped, and no browser is opened at an address we
+  // cannot vouch for. A reused butler is never touched by that cleanup: this invocation did
+  // not start it and has no claim to stop it.
   let boundButler: number;
   let boundSurface: number;
   try {
     [boundButler, boundSurface] = await Promise.all([butler.serving, surface.serving]);
   } catch (err) {
-    butler.proc.kill("SIGINT");
+    butler.proc?.kill("SIGINT");
     surface.proc.kill("SIGINT");
     throw new Error(
       `zettel edit: ${err instanceof Error ? err.message : String(err)}. ` +
@@ -149,7 +187,7 @@ export const cmdEdit = async (
     `&agent=${encodeURIComponent(seat)}&doc=${encodeURIComponent(docDir)}`;
   console.log(`zettel edit ${docDir}`);
   console.log(`  seat    : ${seat}`);
-  console.log(`  butler  : ${butlerUrl}`);
+  console.log(`  butler  : ${butlerUrl}${butlerNote}`);
   console.log(`  surface : ${url}`);
 
   // Open the browser -- macOS 'open', Windows 'start', else 'xdg-open' (Linux and friends).
@@ -184,20 +222,22 @@ export const cmdEdit = async (
     openerChild.unref();
   }
 
-  // Propagate SIGINT/SIGTERM to both children on parent Ctrl+C / kill. Both entries are
-  // spawned directly as `node --import tsx ...` (not the `tsx` CLI binary), so each `child`
+  // Propagate SIGINT/SIGTERM to every child THIS invocation spawned, on parent Ctrl+C / kill.
+  // A reused butler is deliberately excluded: it outlives this `zettel edit`, the same way a
+  // second terminal's `tail -f` does not get to kill the server it's reading from. Both spawned
+  // entries are `node --import tsx ...` directly (not the `tsx` CLI binary), so each `proc`
   // handle IS the server process -- no child-of-child to reach separately.
   const kill = (): void => {
-    butler.proc.kill("SIGINT");
+    butler.proc?.kill("SIGINT");
     surface.proc.kill("SIGINT");
   };
   process.on("SIGINT", kill);
   process.on("SIGTERM", kill);
 
-  // Await both children exiting before returning -- this is what keeps `zettel edit` running
-  // in the foreground until Ctrl+C (or the children die on their own).
-  await Promise.all([
-    new Promise<void>((r) => butler.proc.on("exit", () => r())),
-    new Promise<void>((r) => surface.proc.on("exit", () => r())),
-  ]);
+  // Await every spawned child exiting before returning -- this is what keeps `zettel edit`
+  // running in the foreground until Ctrl+C (or a child dies on its own). A reused butler has
+  // no exit to wait for here: its lifetime belongs to whoever started it.
+  const exits = [new Promise<void>((r) => surface.proc.on("exit", () => r()))];
+  if (butler.proc !== null) exits.push(new Promise<void>((r) => butler.proc!.on("exit", () => r())));
+  await Promise.all(exits);
 };

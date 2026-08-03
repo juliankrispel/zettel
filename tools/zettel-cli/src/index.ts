@@ -457,6 +457,7 @@ const cmdAnswer = async (dir: string, targetArg: string, textArg: string, butler
   console.log(`answered ${targetArg} in ${thread}${summoned(file)}${actingSuffix()}`);
   if (butler !== null && wakeContext.thread !== null) {
     console.log(`resume watch: ${resumeWatchCommand({ dir, seat: self, butler })}`);
+    console.log(`If the wake assigned work, do that work next and report progress on this thread; resume watch when idle.`);
   }
 };
 
