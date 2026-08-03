@@ -28,9 +28,16 @@
 // comment-thread ops. `op-corpus-bench.ts` fixes both: a path resolved relative to itself, and
 // `registerCommentIsland()` called before load, matching `boot.ts`'s own ordering.
 //
-//   replica identity: txns=272 · positions=23288 · digest=sha256:ba2b5297ddf0d137
-//   live=23288 full=25421 (docs/roadmap.zettel, THIS worktree -- re-measured with
+//   replica identity: txns=275 · positions=25723 · digest=sha256:282f7925e934eb8a
+//   live=25723 full=27856 (docs/roadmap.zettel, THIS worktree -- re-measured with
 //   `op-corpus-bench.ts`; SKIPPED: none, confirming registerCommentIsland() closes the load gap)
+//
+// RE-MEASURED 2026-08-03 (whole-branch review) after appending a correction to that record; the
+// previous line read `txns=272 · positions=23288 · digest=sha256:ba2b5297ddf0d137`. The record is
+// APPEND-ONLY and lives in this repo, so any session that appends to it moves these numbers --
+// which is the point of keeping the bench in the tree rather than the numbers alone. The
+// per-generation deltas below were re-derived in the same run and are UNCHANGED: they are
+// properties of `steps()`, not of the record it was measured against.
 //
 //   typing                   (1 generation):  gen1->gen2: live +1,  full +1
 //   backspace                (1 generation):  gen1->gen2: live -1,  full +0
