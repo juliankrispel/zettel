@@ -158,8 +158,45 @@ roadmap, ranked by the audit table: `editor.ts`'s decorations walk (O(record) pe
 `input-rule-ops.ts`'s `blockSpanAt` (per Space/Enter) second, then `attribution.ts` and the
 `mount.ts` record-wide helpers. None of that construction is absorbed here.
 
-Instrumentation applies where a fast path exists — and that set **includes `packages/editor`**, which
-this spec originally failed to scope.
+Instrumentation applies where a fast path exists.
+
+**AMENDED 2026-08-03, after the survey this sentence asked for.** This paragraph used to end "…and
+that set **includes `packages/editor`**, which this spec originally failed to scope." That was
+Julian's Task 4 ruling 2, made before anyone had walked the package. It is recorded rather than
+deleted, per this branch's own rule — *refutations are content; deletions are lies of omission* —
+because a spec that silently loses its wrong scope teaches nobody why the right one is right.
+
+What the surveys found, with receipts in the ledger
+(`.superpowers/sdd/2026-08-03-keypress-fallback-observability/progress.md`, "Tasks 9-10 scope
+rulings" and "Scout findings"):
+
+- **`packages/editor` — EXCLUDED.** A full file-by-file survey of `packages/editor/src`, plus a
+  memo/cache/dirty/incremental grep, found exactly ONE fast-path/fallback split: the per-block
+  tokenize memo at `editor.ts:313`. Its miss branch is O(block) and fires BY DESIGN once per edited
+  block, so a zero-hit negative gate over the corpus could only ever fail — the same "reports
+  always" defect this section excludes rows 2/3/5 for. It is already bounded by a call-count gate
+  (`decoration.test.ts` on `retokenized()`). It becomes a roadmap row, not a sink site.
+- **`packages/model/src/array-store.ts` — EXCLUDED.** Audit row 12's own words: *"this is a
+  cost-class row, not a fallback row."* No guard, no miss branch, `applySplice` rebuilds
+  unconditionally. Remedied comment-only, with the cost-class declaration it was owed as a header.
+  (This one is also a precedence ruling: a kickoff briefing listed it among the gated rows, lifted
+  from a status summary that disagreed with the table it summarised. **The audit table governs over
+  a briefing's recollection of it.**)
+- **`editor-core/store.ts` — EXCLUDED.** `docMemo` has no incremental counterpart; it memoizes ONE
+  implementation and is invalidated by every mutation, so no sequence of ≥1 mutating corpus op
+  yields zero misses.
+- **`attribution.ts` — EXCLUDED.** Same shape, keyed on `files.length` alone, missing by design on
+  every arriving txn. (That key is a separate latent correctness bug — two file sets of equal
+  length are treated as cache-equivalent — recorded for its own slice.)
+- **`marginalia.ts` — EXCLUDED.** Not a fallback row at all: `groupSignature` is computed BEFORE and
+  regardless of the cache check, and the miss branch is DOM-node churn, not recompute-from-scratch.
+  Instrumenting it would dilute the signal by counting a cheap, correctly-designed identity cache.
+
+**The final sweep set is `tools/newsprint/web/threads.ts`, `packages/projection/src/projector.ts`
+and `packages/model/src/sumtree.ts`** — audit rows 1, 10 and 11. Every exclusion above is by this
+section's own rule, not by convenience, and each was found by walking the code rather than by
+reading the ranked table twice. Note this excludes all three cache-bearing rows the Tasks 9-10
+kickoff named, which is why it is written down here rather than left in a task report.
 
 **Coordination — do not build a second two-seat fixture.** The ADR 023 branch
 (`agent/editor-derives-from-store`) is building the minimum two-seat concurrency fixture under its
