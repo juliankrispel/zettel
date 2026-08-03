@@ -3,7 +3,9 @@
 // recompute-from-scratch fallback behind each; this file is the pair of gates that keeps them
 // honest, in the shape `tools/newsprint/web/thread-cache.test.ts` established:
 //
-//   - ONE negative gate: no shared-corpus shape may reach ANY of them, generation by generation.
+//   - ONE negative gate: no shared-corpus shape may reach ANY of them, generation by generation,
+//     on a record whose receiving leaf has ROOM. That qualifier is load-bearing and measured, not
+//     hedging — see the leaf-split PIN below, which is the same claim's known counterexample.
 //   - ONE positive control PER REASON: a constructed input that forces exactly that fallback and
 //     insists the sink heard it. Without these the negative gate proves nothing — zero reported
 //     and zero occurred are indistinguishable from its side, so deleting a `fallbackSink(...)`
@@ -19,19 +21,63 @@
 // 1 to n recomputes never enters a fallback at all.
 import { expect, test } from "vitest";
 import {
-  apply, doc, fallbackCollector, indent, marker, pid, spliceAt, sumTree, text, tx,
-  type Chunk, type Doc, type Fallback,
+  apply, fallbackCollector, indent, marker, pid, spliceAt, sumTree, text, tx,
+  type Chunk, type Doc, type Fallback, type Run,
 } from "@zettel/model";
 import { projector, debugSetFallbackSinkForTest } from "@zettel/projection";
+import { buildAgedRecord } from "./aged-record.js";
 import { OP_CORPUS } from "./op-corpus.js";
 
 const meta = { origin: "t", agent: "a" } as const;
 
-// A one-block prose doc, comfortably inside LEAF_TARGET (64 full positions) so no corpus member's
-// insert can split a leaf — a split is a REAL fallback (`new-chunk-id`, controlled below) and
-// letting the fixture provoke one would make the negative gate fail for the harness's reasons
-// rather than the member's.
-const proseDoc = (): Doc => doc(marker(pid("b", 0), "paragraph"), text(pid("b", 1), "x".repeat(40)));
+// ── Fixtures, and the leaf arithmetic that decides what they can prove ─────────
+//
+// Review round 1, FINDING 1: the first version of this file ran the whole negative gate on
+// `doc(marker, text("x".repeat(40)))` — an ARRAY store (see fixtures.ts: `doc()` is
+// `arrayStore(runs)`), which has exactly one chunk and cannot split at any length. The gate's
+// headline claim ("no corpus shape reaches ANY fallback") was therefore one its fixture
+// structurally could not fail for the two chunk-set reasons, and it reported a clean sweep that
+// was an artifact of the fixture rather than a fact about the layer.
+//
+// What the sumTree actually does (LEAF_TARGET = 64 full positions, sumtree.ts:34): an insert of
+// `k` positions into a leaf already holding `occ` SPLITS it when `occ + k > 64`. Measured, at
+// `paste`'s k=11: a single block of 52 text positions (53 with its marker) stays whole, 53 (54)
+// splits. So a fixture proves "no corpus shape reaches a fallback" only for records whose
+// RECEIVING LEAF has headroom — which every fixture below states in its own arithmetic instead of
+// leaving it to luck.
+const blockRuns = (blocks: number, textLen: number): Run[] => {
+  const runs: Run[] = [];
+  for (let i = 0; i < blocks; i++) {
+    const base = i * (textLen + 1);
+    runs.push(marker(pid("b", base), "paragraph"));
+    runs.push(text(pid("b", base + 1), "x".repeat(textLen)));
+  }
+  return runs;
+};
+
+// One block, SEVERAL text runs — the shape a block typed into a few times has. Multi-run, because
+// FINDING 1's fixture was a single run and a single run is exactly the shape that cannot expose a
+// run-boundary effect. 4 × 8 + marker = 33 positions ⇒ 31 free in its one leaf, more than any
+// corpus member inserts.
+const proseOneChunk = (): Doc => {
+  const runs: Run[] = [marker(pid("b", 0), "paragraph")];
+  for (let i = 0; i < 4; i++) runs.push(text(pid("b", 1 + i * 8), "x".repeat(8)));
+  return { store: sumTree(runs), markOps: [] };
+};
+
+// FOUR blocks over FOUR chunks — 41 positions each (marker + 40), so 23 free per leaf and one
+// block per leaf. This is the multi-chunk coverage FINDING 1 asked for: the corpus edits land in
+// chunk 0 of a doc that genuinely has chunks 1-3 behind it.
+const proseMultiChunk = (): Doc => ({ store: sumTree(blockRuns(4, 40)), markOps: [] });
+
+const HEADROOM_FIXTURES = [
+  { name: "one block, four text runs, one chunk (31 free positions)", make: proseOneChunk },
+  { name: "four blocks, four chunks (23 free positions each)", make: proseMultiChunk },
+] as const;
+
+// The fixture the positive controls prime with. Same as `proseOneChunk` — a control forces its own
+// fallback deliberately, so all it needs from the fixture is that nothing ELSE fires.
+const proseDoc = proseOneChunk;
 
 const reasonsOf = (all: readonly Fallback[]): string[] => all.map((f) => f.reason);
 
@@ -52,26 +98,109 @@ const collectFallbacks = (body: () => void): Fallback[] => {
 
 // ── NEGATIVE GATE ──────────────────────────────────────────────────────────────
 
+// Covers every fixture in HEADROOM_FIXTURES, i.e. records whose receiving leaf can absorb the
+// insert. The leaf-FULL case is the pin immediately below; between them the two tests state the
+// whole truth about this corpus rather than the half of it a single fixture happened to show.
+//
 // Drives `member.steps(d)` — EVERY intermediate document, in order — not just the final one,
 // because that is what a real editor session does: `project()` runs once per committed doc
 // version, never once per multi-transaction edit. Jumping straight to the end of a multi-step
 // member would advance the store more than one step and trip the foreign-lineage guard, which is
 // a different question (the external-apply batch gap, audit row 6) with its own pin below.
 test("no op-corpus shape sends the projector to a fallback, generation by generation", () => {
-  for (const member of OP_CORPUS) {
-    if (member.pending !== undefined) continue; // declared, not yet runnable — see op-corpus.ts
-    const p = projector();
-    const d = proseDoc();
-    p.project(d); // prime, as a real session has — sink not yet installed
-    const reported = collectFallbacks(() => {
-      for (const generation of member.steps(d)) p.project(generation);
-    });
-    expect(
-      reasonsOf(reported),
-      `corpus shape "${member.name}" reached a projector fallback`,
-    ).toEqual([]);
+  for (const fixture of HEADROOM_FIXTURES) {
+    for (const member of OP_CORPUS) {
+      if (member.pending !== undefined) continue; // declared, not yet runnable — see op-corpus.ts
+      const p = projector();
+      const d = fixture.make();
+      p.project(d); // prime, as a real session has — sink not yet installed
+      const reported = collectFallbacks(() => {
+        for (const generation of member.steps(d)) p.project(generation);
+      });
+      expect(
+        reasonsOf(reported),
+        `corpus shape "${member.name}" reached a projector fallback on ${fixture.name}`,
+      ).toEqual([]);
+    }
   }
 });
+
+// PIN — THE LEAF-SPLIT GAP, and its obituary is written into its own name.
+//
+// Review round 1, FINDING 1, measured rather than argued: the gate above is true only while the
+// receiving leaf has room. On `buildAgedRecord` — this repo's own realistic prose fixture, whose
+// blocks are sized to fill a leaf EXACTLY (aged-record.ts: marker + 63 = 64 = LEAF_TARGET, "the
+// actual shape of thesis.zettel") — every INSERTION-shaped corpus member splits a leaf and takes
+// the O(chunks + blocks) structural fallback. Four of six members, at every record size swept:
+//
+//   typing · paste · multi-range · contiguous-double-insert  ⇒ new-chunk-id
+//   backspace · undo-revive                                  ⇒ clean
+//
+// The clean two are not a coincidence and not a fix: a delete tombstones IN PLACE and a revive
+// brings a tombstone back, so neither grows the leaf's FULL length and neither can split it. The
+// projector's pass-3 fast path is simply not closed under insertion — the one edit shape a text
+// editor performs most.
+//
+// Measured cost of the fallback (median of 9, `buildAgedRecord`, this worktree): a one-character
+// insert costs 10.3 ms at n=8,000 blocks against 4.1 ms for the backspace that stays on the fast
+// path, 0.63 ms vs 0.44 ms at n=800, 0.12 ms vs 0.07 ms at n=80. Counters at every size:
+// `lastStructureDirty() true, recomputes 2, blockRecomputes 2` against `false, 1, 1`.
+//
+// Note also what this says about the neighbouring gate: `keypress-scaling.test.ts` sweeps
+// `buildAgedRecord` and asserts `lastStructureDirty()` is false at every size — using BACKSPACE,
+// which is precisely the shape that cannot split a leaf. Typing one character into the same
+// fixture fails that same assertion.
+//
+// A second surface of the same gap, for whoever fixes it: when the split moves a MARKER across the
+// new boundary the reason is `chunk-shape-changed` instead (measured on 4 blocks of 30 chars, two
+// blocks per leaf). Same cause, different tag.
+//
+// If this goes green, the fast path learned leaf splits: update this gate, audit row 10, and the
+// docs/roadmap.zettel line recording the debt. Do not delete the assertion.
+test(
+  "PIN: every insertion-shaped corpus member splits a leaf on a leaf-aligned record and reports " +
+  "new-chunk-id — the pass-3 fast path is not closed under insertion. If this goes green, the " +
+  "fast path learned leaf splits: update this gate, audit row 10, and the roadmap line.",
+  () => {
+    const EXPECTED: Record<string, readonly string[]> = {
+      typing: ["new-chunk-id"],
+      backspace: [],
+      "undo-revive": [],
+      paste: ["new-chunk-id"],
+      "multi-range": ["new-chunk-id"],
+      "contiguous-double-insert": ["new-chunk-id"],
+    };
+    // `typing` is the load-bearing member: one character is the cheapest edit a keypress can be,
+    // so it is the first thing that must go green if the fast path ever learns splits. The others
+    // are coverage — they would still fall back for insert-size reasons on a fixture where typing
+    // did not.
+    expect(EXPECTED["typing"], "this pin's load-bearing member is missing or renamed").toEqual(["new-chunk-id"]);
+
+    for (const member of OP_CORPUS) {
+      if (member.pending !== undefined) continue;
+      const expected = EXPECTED[member.name];
+      expect(expected, `corpus member "${member.name}" is not accounted for in this pin — a new member needs a measured entry, not a default`).toBeDefined();
+      const p = projector();
+      const d = buildAgedRecord(8);
+      p.project(d);
+      // Read `lastStructureDirty()` after EVERY generation, not once at the end: a multi-step
+      // member can split a leaf on its first transaction and stay on the fast path for its
+      // second, and a check that only looked at the final pass would read `false` and call the
+      // reported fallback a lie. (It did, for `contiguous-double-insert`, before this loop.)
+      const structural: boolean[] = [];
+      const reported = collectFallbacks(() => {
+        for (const generation of member.steps(d)) { p.project(generation); structural.push(p.lastStructureDirty()); }
+      });
+      expect(reasonsOf(reported), `"${member.name}" on a leaf-aligned record`).toEqual(expected);
+      // Not just the string: as many generations really took the structural path as reported a
+      // pass-3 reason. Equality, not `some` — an extra silent structural pass is a defect too.
+      expect(
+        structural.filter(Boolean).length,
+        `"${member.name}": structural passes must match reported pass-3 fallbacks`,
+      ).toBe(expected!.length);
+    }
+  },
+);
 
 // ── POSITIVE CONTROLS, one per reason ──────────────────────────────────────────
 
@@ -95,7 +224,7 @@ test("cold start: the first project reports through the sink", () => {
 test("foreign lineage: an unrelated doc through the same projector reports foreign-lineage", () => {
   const p = projector();
   p.project(proseDoc());
-  const unrelated = doc(marker(pid("other", 0), "paragraph"), text(pid("other", 1), "different record"));
+  const unrelated: Doc = { store: sumTree([marker(pid("other", 0), "paragraph"), text(pid("other", 1), "different record")]), markOps: [] };
   const reported = collectFallbacks(() => { p.project(unrelated); });
   // Pass 1 reports that the delta was unusable; pass 3 reports WHY the caches were empty. The
   // second is what distinguishes this from a plain cold start, which is the whole point of the
