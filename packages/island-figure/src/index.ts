@@ -105,7 +105,7 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   // select a ce=false descendant when it is clicked, so Delete/Backspace otherwise has no
   // model range to act on. Selecting the shell gives mount the figure's one-position range;
   // the editable caption deliberately sits outside this handler.
-  media.addEventListener("click", () => {
+  const selectFigure = (): void => {
     figure.focus({ preventScroll: true });
     const selection = window.getSelection();
     if (selection === null) return;
@@ -113,7 +113,15 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
     range.selectNode(figure);
     selection.removeAllRanges();
     selection.addRange(range);
+  };
+  media.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    // Own selection before the browser's contenteditable hit-testing can restore the old
+    // text caret on mouseup/click. The click listener remains as the keyboard/synthetic path.
+    event.preventDefault();
+    selectFigure();
   });
+  media.addEventListener("click", selectFigure);
 
   const caption = document.createElement("figcaption");
   caption.setAttribute("contenteditable", "true");

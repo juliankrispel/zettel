@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import { doc, marker, text, inlineObject, pid, applyOp, addMark } from "@zettel/model";
+import { doc, marker, text, inlineObject, island, pid, applyOp, addMark } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { render } from "./render.js";
 import { domPointToOffset, offsetToDomPoint } from "./selection.js";
+import { registerFigureIsland } from "@zettel/island-figure";
+
+registerFigureIsland();
 
 // Fixture A: two sibling leaf blocks, each with a single text run.
 // Ids are spaced out (agent "a", gaps of >=20) so no text run's counter range
@@ -62,6 +65,21 @@ test("caret at the end of a block's text round-trips to the end of that block's 
   const point = offsetToDomPoint(d, map, offset);
   expect(point.node).toBe(block1Text);
   expect(point.offset).toBe(3);
+});
+
+test("the offset after an opaque figure maps to the parent block boundary, not inside the figure", () => {
+  const d = doc(
+    marker(pid("fig", 0), "paragraph"),
+    island(pid("fig", 1), "figure", { asset: `assets/${"a".repeat(64)}.png`, alt: "Map" }, {}),
+  );
+  const { root, map } = render(d, project(d));
+  const paragraph = root.querySelector("p")!;
+  const figure = root.querySelector("figure")!;
+
+  const point = offsetToDomPoint(d, map, 2);
+  expect(point).toEqual({ node: paragraph, offset: 1 });
+  expect(point.node).not.toBe(figure);
+  expect(domPointToOffset(d, map, point.node, point.offset)).toBe(2);
 });
 
 test("caret addressed to the block element itself (not a text node) resolves via child-index accounting", () => {

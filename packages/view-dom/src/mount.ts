@@ -2220,6 +2220,15 @@ export const mount = (
           return;
         }
       }
+      if (key === "arrowdown" && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && selectedAtomicIsland() !== null) {
+        // A focused ce=false island has no native caret for macOS's document-end gesture to
+        // move. Hand the gesture back to the owning editing host, then write the real model
+        // end. offsetToDomPoint maps an ending island to its parent block boundary.
+        e.preventDefault();
+        hostEl.focus({ preventScroll: true });
+        writeCaret(positionCount(ctx.getDoc()));
+        return;
+      }
       if (key === "arrowleft" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
         const r = resolveRange();
         if (r !== null && r.lo === r.hi) {

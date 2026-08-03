@@ -117,6 +117,31 @@ test.each(["Backspace", "Delete"])("clicking uploaded figure media selects it vi
   expect(handle.escapes()).toBe(0);
 });
 
+test("pointerdown owns the figure selection and Cmd+Down places a caret after a final figure", () => {
+  handle = mount(root, uploadedFigureDoc());
+  const figure = root.querySelector<HTMLElement>("figure")!;
+  const media = root.querySelector<HTMLElement>(".fig-media")!;
+  const pointerdown = new MouseEvent("pointerdown", { button: 0, cancelable: true, bubbles: true });
+
+  media.dispatchEvent(pointerdown);
+  expect(pointerdown.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(figure);
+  expect(handle.selectionOffsets()).toEqual({ from: 1, to: 2 });
+
+  figure.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "ArrowDown",
+    metaKey: true,
+    cancelable: true,
+    bubbles: true,
+  }));
+
+  expect(handle.selectionOffsets()).toEqual({ from: 2, to: 2 });
+  const selection = window.getSelection()!;
+  const range = selection.getRangeAt(0);
+  expect(range.startContainer).toBe(root.querySelector("p"));
+  expect(range.startOffset).toBe(1);
+});
+
 test("a non-registered island type still renders the ￼ placeholder (no <figure>)", () => {
   const d = doc(marker(pid("p", 0), "paragraph"), island(pid("z", 0), "mystery", {}, {}));
   const { root: out } = render(d, project(d));
