@@ -610,6 +610,49 @@ header#masthead .ui-tooltip {
   max-width: 100%;
   height: auto;
 }
+
+#image-uploads[hidden] { display: none; }
+.image-upload-placeholder {
+  position: relative;
+  overflow: hidden;
+  max-width: 52rem;
+  min-height: 8rem;
+  margin: 1.5rem 0;
+  border: 1px solid rgba(122, 74, 31, 0.18);
+  background: rgba(255, 253, 248, 0.45);
+}
+.image-upload-placeholder::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 25%, rgba(255, 253, 248, 0.52) 45%, transparent 65%);
+  transform: translateX(-100%);
+  animation: image-upload-shimmer 1.35s ease-in-out infinite;
+}
+.image-upload-placeholder img {
+  display: block;
+  width: 100%;
+  max-height: 28rem;
+  object-fit: contain;
+  opacity: 0.42;
+  filter: saturate(0.65);
+}
+.image-upload-placeholder figcaption {
+  position: absolute;
+  left: 0.7rem;
+  bottom: 0.55rem;
+  z-index: 1;
+  padding: 0.2rem 0.4rem;
+  background: rgba(255, 253, 248, 0.86);
+  color: #6f665b;
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.62rem;
+}
+.image-upload-placeholder figcaption strong { font-weight: 600; }
+@keyframes image-upload-shimmer { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .image-upload-placeholder::after { animation: none; }
+}
 /* While writes are failing the page itself stops looking normal. The banner alone can be
    scrolled past; a page that has visibly changed state cannot be mistaken for a working one. */
 body[data-writes="failing"] { background: #e7ded0; }

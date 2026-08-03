@@ -46,6 +46,8 @@ describe("browser image ingestion", () => {
   test("pasting multiple image files uploads and inserts them in clipboard order", async () => {
     const host = document.createElement("div");
     const inserted: string[] = [];
+    const pending: string[] = [];
+    const settled: string[] = [];
     let finish!: () => void;
     const done = new Promise<void>((resolve) => { finish = resolve; });
     const fetchMock = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
@@ -57,9 +59,13 @@ describe("browser image ingestion", () => {
       host,
       butler: "http://butler.test",
       fetch: fetchMock,
+      onPending: (image) => pending.push(`${image.id}:${image.alt}`),
+      onSettled: (id) => {
+        settled.push(id);
+        if (settled.length === 2) finish();
+      },
       onInsert: (image, alt) => {
         inserted.push(`${alt}:${image.path}`);
-        if (inserted.length === 2) finish();
       },
       onError: (error) => { throw error; },
     });
@@ -70,7 +76,9 @@ describe("browser image ingestion", () => {
     host.dispatchEvent(event);
     await done;
     expect(event.defaultPrevented).toBe(true);
+    expect(pending).toEqual(["image-upload-1:first", "image-upload-2:second"]);
     expect(inserted).toEqual([`first:assets/${hash}.png`, `second:assets/${hash}.jpg`]);
+    expect(settled).toEqual(["image-upload-1", "image-upload-2"]);
   });
 
   test("pasted HTML keeps ordinary text handling and ingests each embedded image", async () => {

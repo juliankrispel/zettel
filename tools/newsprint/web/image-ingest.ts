@@ -11,10 +11,18 @@ export interface StoredImage {
   readonly bytes: number;
 }
 
+export interface PendingImage {
+  readonly id: string;
+  readonly alt: string;
+  readonly previewSrc?: string;
+}
+
 export interface ImageIngestOptions {
   readonly host: HTMLElement;
   readonly butler: string;
   readonly fetch?: typeof globalThis.fetch;
+  onPending?(image: PendingImage): void;
+  onSettled?(id: string): void;
   onInsert(image: StoredImage, alt: string): void | Promise<void>;
   onError(error: Error): void;
 }
@@ -71,19 +79,39 @@ export const installImageIngest = (options: ImageIngestOptions): { destroy(): vo
   const { host } = options;
   const fetchImpl = options.fetch ?? globalThis.fetch;
   let queue = Promise.resolve();
+  let nextPendingId = 0;
 
   const report = (reason: unknown): void =>
     options.onError(reason instanceof Error ? reason : new Error(String(reason)));
 
+  interface QueuedImage { readonly id: string; readonly blob: Blob; readonly alt: string; readonly previewSrc?: string }
+
+  const pendingBlob = (blob: Blob, alt: string): QueuedImage => {
+    const id = `image-upload-${++nextPendingId}`;
+    const previewSrc = typeof URL.createObjectURL === "function" ? URL.createObjectURL(blob) : undefined;
+    const image = { id, blob, alt, ...(previewSrc === undefined ? {} : { previewSrc }) };
+    options.onPending?.(image);
+    return image;
+  };
+
+  const settle = (image: { readonly id: string; readonly previewSrc?: string }): void => {
+    options.onSettled?.(image.id);
+    if (image.previewSrc?.startsWith("blob:") && typeof URL.revokeObjectURL === "function")
+      URL.revokeObjectURL(image.previewSrc);
+  };
+
   const enqueueBlobs = (images: readonly { blob: Blob; alt: string }[]): void => {
+    const queued = images.map((image) => pendingBlob(image.blob, image.alt));
     queue = queue.then(async () => {
       const errors: unknown[] = [];
-      for (const image of images) {
+      for (const image of queued) {
         try {
           const stored = await uploadImage(options.butler, image.blob, fetchImpl);
           await options.onInsert(stored, image.alt);
         } catch (error) {
           errors.push(error);
+        } finally {
+          settle(image);
         }
       }
       // Report after the whole gesture: a later successful optimistic write calls the surface's
@@ -93,9 +121,15 @@ export const installImageIngest = (options: ImageIngestOptions): { destroy(): vo
   };
 
   const enqueueHtml = (sources: readonly HtmlImageSource[]): void => {
+    const queued = sources.map((source) => {
+      const id = `image-upload-${++nextPendingId}`;
+      const image = { ...source, id, previewSrc: source.src };
+      options.onPending?.(image);
+      return image;
+    });
     queue = queue.then(async () => {
       const errors: unknown[] = [];
-      for (const source of sources) {
+      for (const source of queued) {
         try {
           const response = await fetchImpl(source.src);
           if (!response.ok) throw new Error(`could not read pasted image (${response.status})`);
@@ -104,6 +138,8 @@ export const installImageIngest = (options: ImageIngestOptions): { destroy(): vo
           await options.onInsert(stored, source.alt);
         } catch (error) {
           errors.push(error);
+        } finally {
+          settle(source);
         }
       }
       for (const error of errors) report(error);

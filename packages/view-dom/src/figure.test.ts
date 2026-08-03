@@ -61,6 +61,18 @@ test("a figure renders <figure ce=false> with .fig-media (ce=false, media text) 
   expect(cap.textContent).toContain("CAP");
 });
 
+test("a content-addressed figure renders its record asset as an image", () => {
+  const asset = `assets/${"a".repeat(64)}.png`;
+  const stored = { ...figureIsland(FIG, mediaDoc(), captionDoc()), props: { asset, alt: "Architecture map" } };
+  const d = doc(marker(pid("p", 0), "paragraph"), stored);
+  const { root: out } = render(d, project(d));
+  const image = out.querySelector<HTMLImageElement>(".fig-media img")!;
+  expect(image).toBeTruthy();
+  expect(image.getAttribute("src")).toBe(`/${asset}`);
+  expect(image.alt).toBe("Architecture map");
+  expect(image.loading).toBe("lazy");
+});
+
 test("a non-registered island type still renders the ￼ placeholder (no <figure>)", () => {
   const d = doc(marker(pid("p", 0), "paragraph"), island(pid("z", 0), "mystery", {}, {}));
   const { root: out } = render(d, project(d));

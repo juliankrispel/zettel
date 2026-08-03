@@ -37,6 +37,10 @@
            unreportable. An editable surface is now a PROMISE THE JAVASCRIPT MAKES, and it can
            only make it once it can keep it. -->
       <div id="editor"></div>
+      <!-- Upload state is view-local and must never enter the collaborative editor DOM. Images
+           are appended to the record, so their temporary placeholders sit immediately after
+           the editor at the same visual destination until the durable figure appears. -->
+      <div id="image-uploads" aria-live="polite" hidden></div>
     </div>
     <!-- The rail: indicators for open threads, and the group line for the rest. Outside
          #editor by construction -- anything inside the mount host belongs to the model. -->

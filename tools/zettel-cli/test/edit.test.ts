@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -104,6 +104,8 @@ test(
         env: seat("julian"),
         stdio: "pipe",
       });
+      mkdirSync(join(dir, "assets"));
+      writeFileSync(join(dir, "assets", "probe.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
 
       child = spawn(
         "node",
@@ -124,6 +126,12 @@ test(
       // overall 30s test timeout to catch a genuine hang.
       const bound = await waitUntil(async () => (await isListening(BPORT)) && (await isListening(SPORT)), 20_000);
       assert.strictEqual(bound, true, "butler + surface should both bind within 20s");
+
+      // Regression: source-mode serve.mjs used to ignore ZETTEL_ASSET_DIR. Upload succeeded,
+      // the figure rendered an <img>, and that image's request landed here as a 404.
+      const asset = await fetch(`http://127.0.0.1:${SPORT}/assets/probe.png`);
+      assert.equal(asset.status, 200, "the source-mode surface must serve this record's uploaded assets");
+      assert.match(asset.headers.get("content-type") ?? "", /image\/png/);
 
       child.kill("SIGINT");
 

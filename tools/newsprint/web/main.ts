@@ -22,6 +22,7 @@ import { selectorFor } from "./thread-class.ts";
 import { renderCommentControls } from "./comment-controls.tsx";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
 import { installImageIngest } from "./image-ingest.ts";
+import { createImageUploadPresenter } from "./image-upload-ui.ts";
 import { parseRemoteSelections, remoteSelectionDecorations, type RemoteSelection } from "./selection-presence.ts";
 import { createReliablePoster, type ReliablePoster, type WireFile } from "../../collab-proto/web/reliable-post.ts";
 import {
@@ -777,9 +778,12 @@ const load = async (): Promise<void> => {
   // pins. `client`/`editor` are captured non-null here for the same reason `scheduler` above is.
   writer = createWriter({ client: client!, editor, scheduler, post, mentionableSeats });
 
+  const imageUploads = createImageUploadPresenter($("image-uploads"));
   installImageIngest({
     host: $("editor"),
     butler: BUTLER,
+    onPending: imageUploads.pending,
+    onSettled: imageUploads.settled,
     onInsert: (image, alt) => writer!.image(image.path, alt),
     onError: (error) => error instanceof MintRefusedError ? reportRefusal() : reportImageFailure(error),
   });
