@@ -165,6 +165,35 @@ const pureEditFromPrevious = (d: Doc, previous: ThreadCacheEntry): PureEdit | nu
     return { at, removed: -liveDelta, text: "" };
   }
 
+  // REVIVE (undoing a deletion): atoms come back to life IN PLACE, so full length is untouched
+  // while live GROWS -- the exact mirror of the deletion signature above, and a third shape
+  // matching neither branch before it. Undo was taking the full O(record) read for the same
+  // structural reason backspace used to: not because reviving is hard, but because this path is
+  // a whitelist of edit shapes and nobody had written this one down.
+  //
+  // To the classification a revive IS an insertion -- text reappears over a contiguous live
+  // range -- so it returns the insertion shape (`removed: 0`) and `translateClassification`
+  // needs no new case.
+  if (liveDelta > 0 && fullDelta === 0) {
+    const revived: { offset: number; text: string }[] = [];
+    for (const chunkId of d.store.changedChunks()) {
+      const chunk = d.store.chunk(chunkId);
+      if (!chunk) return null;
+      for (const run of chunk.runs) {
+        // `forEachAtom`, not `forEachLiveAtom`: the run can still be tombstoned as a whole while
+        // these atoms are live again, and the live walker skips a dead run outright.
+        forEachAtom(run, (id, text) => {
+          if (d.store.isDeleted(id) || !previous.store.isDeleted(id)) return; // dead then, live now
+          const offset = d.store.offsetOf(id); // live NOW, so the new doc's offsets are the truth
+          if (offset !== null) revived.push({ offset, text });
+        });
+      }
+    }
+    const at = contiguousStart(revived.map((e) => e.offset), liveDelta);
+    if (at === null) return null;
+    return { at, removed: 0, text: revived.sort((a, b) => a.offset - b.offset).map((e) => e.text).join("") };
+  }
+
   return null;
 };
 

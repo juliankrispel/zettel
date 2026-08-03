@@ -217,3 +217,69 @@ test("mark transaction invalidates thread views once across project plus rail pa
     railEl.remove();
   }
 });
+
+// UNDO of a deletion is a REVIVE: atoms come back to life in place, so live length grows while
+// full length never moved. That is a third edit shape, matching neither the insertion signature
+// (live and full grow together) nor the deletion one (live drops, full still). It fell through
+// to a full O(record) read for the same structural reason backspace used to -- measured at
+// ~700ms per undo on the roadmap record, against ~0ms for the delete that preceded it.
+test("undoing a deletion reuses thread views: project plus rail paint read zero threads", () => {
+  let reads = 0;
+  resetReader = debugSetThreadReaderForTest((d, opts) => {
+    reads++;
+    return readThreads(d, opts);
+  });
+  const { editor, editorHost, railEl } = mountThreaded(25);
+  try {
+    const at = 1 + PROSE.length;
+    editor.dispatch(
+      spliceAt(editor.doc, at - 1, 1, undefined, undefined, undefined, pid("backspace", 0)),
+      { select: { lo: at - 1, hi: at - 1 } },
+    );
+    expect(reads).toBeGreaterThan(0); // warmup: the delete itself built/translated the cache
+    reads = 0;
+
+    editor.undo();
+
+    expect(reads, "an undo must not re-read the whole record").toBe(0);
+  } finally {
+    editor.destroy();
+    editorHost.remove();
+    railEl.remove();
+  }
+});
+
+// Skipping the read is worthless if the answer is wrong. Reviving must restore exactly the
+// views a full read gives -- same anchor range, same anchorText -- or the fast path is just a
+// faster way to be stale.
+test("undoing a deletion inside an anchor restores the same views a full read gives", () => {
+  const { doc: d } = spanningRecord(1, 8);
+  const { editor, editorHost, railEl } = mountDoc(d);
+  try {
+    const before = classify(editor.doc).open[0]!.thread;
+    expect(before.anchor).toEqual({ from: 1, to: 8 });
+
+    editor.dispatch( // strictly inside: [4,5) within [1,8)
+      spliceAt(editor.doc, 4, 1, undefined, undefined, undefined, pid("backspace", 0)),
+      { select: { lo: 4, hi: 4 } },
+    );
+    expect(classify(editor.doc).open[0]!.thread.anchor).toEqual({ from: 1, to: 7 });
+
+    editor.undo();
+
+    const viaCache = classify(editor.doc);
+    debugResetThreadCacheForTest();
+    const viaFullRead = classify(editor.doc);
+
+    expect(viaCache.counts).toEqual(viaFullRead.counts);
+    expect(viaCache.open.map((v) => [v.thread.handle, v.thread.anchor, v.thread.anchorText]))
+      .toEqual(viaFullRead.open.map((v) => [v.thread.handle, v.thread.anchor, v.thread.anchorText]));
+    // ...and the undo genuinely put the text back, not merely agreed about a wrong answer.
+    expect(viaCache.open[0]!.thread.anchor).toEqual(before.anchor);
+    expect(viaCache.open[0]!.thread.anchorText).toBe(before.anchorText);
+  } finally {
+    editor.destroy();
+    editorHost.remove();
+    railEl.remove();
+  }
+});
