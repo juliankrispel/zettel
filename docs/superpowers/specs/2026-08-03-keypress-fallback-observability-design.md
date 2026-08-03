@@ -118,11 +118,40 @@ the corpus double as the regression suite. Every future incident grows it by one
 multi-range, and the two-seat concurrency fixture. Per ADR 022's enforcement clause these spy on
 call counts, never wall time, so a bound cannot hide behind a fast machine.
 
+**Every layer also gets a positive control, because a zero-hits gate cannot police itself.** Zero
+reported and zero occurred are indistinguishable from the negative gate's side — so deleting a
+layer's reporting call turns every gate green, which is the exact silence this design exists to
+eliminate, reappearing one level up in the gates themselves. The canary closes it: for each audited
+layer, one test deliberately **forces** that layer's fallback with a known fallback-shaped input —
+constructed at whatever level makes it reachable, including unit-level through an internal API when
+no realistic op can reach it today — and asserts the sink received `{ layer, reason }` with count ≥ 1.
+
+Negative gate plus positive control closes both directions: **the fallback cannot fire silently, and
+the reporting cannot vanish silently.**
+
+**Corollary — an unconstructible canary means dead code.** If no input at any level reaches a
+layer's fallback, that fallback is not a safety net, it is unreachable code. It gets **deleted**, not
+instrumented. An unreachable fallback wearing a sink is ceremony, and ceremony is what this design is
+trying to stop shipping.
+
 **Coordination — do not build a second two-seat fixture.** The ADR 023 branch
 (`agent/editor-derives-from-store`) is building the minimum two-seat concurrency fixture under its
 own mandate right now. Gate definitions reference **theirs** by name. If this work reaches the gates
 before their fixture lands, the gates cite it as a *pending corpus member* rather than inventing a
 stand-in. Two branches, one fixture seam, landed once.
+
+## Cross-branch coordination
+
+This spec and `agent/editor-derives-from-store` both touch the ADR 021 / 022 / 023 doctrine cluster
+from different branches. Two obligations follow, and both are named in *both* plans so neither can
+fall between two sessions:
+
+1. **Whichever lands second owns reconciling the cross-references.** Not "we'll notice" — an owner,
+   determined by merge order, with the reconciliation as a task in that branch's plan.
+2. **Unlanded docs are cited, never linked** — a link that does not resolve on `main` is a broken
+   promise in a document whose whole job is to be trusted. The corollary is an obligation, not a
+   preference: when `agent/editor-derives-from-store` merges, a task upgrades this spec's ADR 023
+   citation to a real link, so the breadcrumb does not fossilize as a permanent "see also, not here".
 
 ## The ADR 022 amendment
 
@@ -141,6 +170,7 @@ Compliance markers that predict bugs are the cheapest static analysis there is.
 - **Optimising layers the audit does not rank as exposed.** The table decides, not intuition.
 - **Fixing anything found during the audit day** beyond workstream 1. It goes in the table.
 - **Building a two-seat concurrency fixture.** ADR 023 owns it.
+- **Instrumenting an unreachable fallback.** It gets deleted instead; see the canary corollary.
 
 ## Success criteria
 
@@ -148,8 +178,12 @@ Compliance markers that predict bugs are the cheapest static analysis there is.
 2. The table exists, is ranked by exposure, and has been read before any plan is written.
 3. Every audited layer with a recompute-from-scratch path reports through the `FallbackSink`.
 4. A tier-1 gate fails red — naming the layer and the shape — when any corpus member reaches a
-   fallback. Removing the reporting call must also fail the gate, so the gate cannot pass by silence.
-5. ADR 022 carries the amendment.
+   fallback.
+5. **Every audited layer has a positive control** that forces its own fallback and asserts the sink
+   saw it. Deleting a layer's reporting call must turn its canary red, so no layer can pass by
+   silence. Any layer whose canary cannot be constructed has its fallback deleted as dead code
+   rather than instrumented.
+6. ADR 022 carries the amendment.
 
 The measure of success is not that today's two shapes are fast. It is that the *next* unlisted
 shape is found by a red test naming the layer, rather than by a human noticing a freeze and opening
