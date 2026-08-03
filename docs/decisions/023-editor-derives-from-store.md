@@ -106,6 +106,45 @@ live integration - which is why nothing on the live path calls it, and why the e
    its equivalence gate - and that decision goes back to the owner with the measurements attached.
    This ADR is not a commitment to A at any cost.
 
+## Amendment (2026-08-03): what "derives" means against a batching scheduler
+
+The consequence list below was written assuming local edits round-trip through the Store
+synchronously. They do not. `tools/newsprint/web/main.ts` wires `editor.onCommit` into a commit
+scheduler that idle-batches keystrokes and **never flushes while composing**, so between a keystroke
+and its flush the Store does not hold what the user just typed. Rendering `client.doc` at that moment
+would discard their typing — found by review before it shipped, not after.
+
+**"Derives" means the editor renders the Store at flush-safe boundaries.** Between boundaries the DOM
+may be ahead of the Store by the user's own unflushed keystrokes, and behind it by peer transactions
+pending render — both gaps bounded by the boundary rule: peer arrival expedites the flush when
+composition permits, and composition end is always a boundary. The Store and allocator learn of every
+transaction at arrival, unconditionally; only rendering waits. The original consequence list assumed
+synchronous local round-trip and was wrong about the shipped scheduler — this amendment supersedes it.
+
+Two structural rules follow, and they are what make the boundary rule safe rather than merely quiet:
+
+1. **Learning is decoupled from rendering.** A peer transaction is applied to the Store and
+   clock-observed (`alloc.observe`) immediately on arrival, always, regardless of editor state. Clock
+   correctness must never wait for paint. This also closes the channel `tools/newsprint/web/writes.ts`
+   deliberately used — routing Client-minted same-agent ids through `applyExternal` purely to advance
+   the editor's allocator.
+2. **Peer arrival advances the boundary.** Pure "render only when clean" starves: a fast typist keeps
+   the scheduler dirty and never sees peer ink, which is unacceptable in exactly the co-typing scene
+   this exists for. So a peer transaction arriving while dirty *requests an expedited flush* —
+   immediately when not composing, at `compositionend` otherwise — and only then renders. Data loss
+   becomes unconstructible, because `setDoc` is only ever called after the flush that folds pending
+   local edits in. The stall is bounded at "end of the current burst or composition", never "whenever
+   the typist rests". The deferral machinery is the EXISTING composition gate extended to hold "peer
+   render pending"; do not build a sibling gate.
+
+**Priced honestly:** expedited flushes mean smaller, more frequent transactions during active
+co-typing sessions specifically. That is a record-granularity cost, not a correctness cost; undo is
+unaffected (units come from dispatch); and it occurs only when a second hand is present. Accepted.
+
+Rejected alongside: flushing before every render (cannot work mid-composition, and defeats batching
+everywhere instead of only under concurrency), and keeping a local fold on top of the Store doc (a
+second fold on the hot path is the disease this ADR cures).
+
 ## Consequences
 
 - The editor no longer owns a doc. `MountHandle`/`Editor` keep History, decorations, selection

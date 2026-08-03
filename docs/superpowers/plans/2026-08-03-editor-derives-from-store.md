@@ -824,55 +824,291 @@ shipped without)."
 
 ---
 
-### Task 8: newsprint stops integrating
+### Task 8: newsprint renders the Store at flush-safe boundaries
+
+Re-specced after Task 7's review found that the original Task 8 (`editor.setDoc(client.doc)` on every peer transaction) would **discard un-posted keystrokes**: local edits reach the Client only through the idle-batching commit scheduler, which never flushes while composing. See ADR 023's Amendment (2026-08-03) — it governs this task.
+
+The rule: **the Store and allocator learn at arrival, unconditionally; only rendering waits for a flush-safe boundary. A peer arrival while dirty expedites that boundary.**
 
 **Files:**
-- Modify: `tools/newsprint/web/main.ts`
+- Modify: `packages/view-dom/src/mount.ts` (add `observeIds`; extend the existing composition gate to hold a pending peer render)
+- Modify: `packages/editor/src/editor.ts` (surface `observeIds`)
+- Modify: `tools/newsprint/web/main.ts` (`refresh()` — arrival vs render split; expedited flush)
+- Modify: `tools/newsprint/web/commit-scheduler.ts` (expose whether a burst is pending, and an expedite entry point)
+- Modify: `tools/newsprint/web/writes.ts` (the one write door stops calling `applyExternal`)
+- Test: `packages/view-dom/src/mount.observeids.test.ts`
+- Test: `tools/newsprint/web/boundary-render.test.ts`
 
 **Interfaces:**
-- Consumes: `Editor.setDoc` (Task 7), `Client.doc` (existing getter), suffix replay (Tasks 1-3).
+- Consumes: `Editor.setDoc` (Task 7), `Client.doc` / `Client.integrate` (existing), `twoSeatInterleaving` (Task 4).
+- Produces:
+  - `MountHandle.observeIds(txn: Transaction | readonly Transaction[]): void` — advance the id clock past every id these transactions carry, WITHOUT applying, rendering, or notifying. Exactly the `alloc.observe` half of `applyExternal`, split out so clock correctness never waits for paint.
+  - `Editor.observeIds(txn: Transaction | readonly Transaction[]): void` — passthrough.
+  - `CommitScheduler.pending(): number` already exists as a test hook; expose it in the type if it is not public.
 
-- [ ] **Step 1: Change the refresh path**
+- [ ] **Step 1: Write the four failing gates**
 
-In `tools/newsprint/web/main.ts`, in `refresh()`, replace the per-file integration loop:
+All four are red-first. Gates 1, 2 and 4 must fail against the ORIGINAL Task 8 shape (`setDoc(client.doc)` with no boundary rule) — that is what makes them gates rather than descriptions.
+
+Create `packages/view-dom/src/mount.observeids.test.ts`:
 
 ```ts
-    fresh.sort(compareOrder);
-    for (const f of fresh) editor.applyExternal(txnOf(txnFromJson(f.json)));
+// @vitest-environment jsdom
+// ADR 023 amendment, refinement 1: the id clock learns at ARRIVAL, never at paint. `observeIds`
+// is the `alloc.observe` half of applyExternal, split out — because a render deferred to a
+// flush-safe boundary must not defer clock correctness with it. tools/newsprint/web/writes.ts
+// used to route Client-minted same-agent ids through applyExternal for exactly this effect.
+import { test, expect, beforeEach, afterEach } from "vitest";
+import { doc, marker, text, pid, tx, spliceAt, createAllocator, type Doc } from "@zettel/model";
+import { mount, type MountHandle } from "./mount.js";
+
+const base: Doc = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "abc"));
+
+let root: HTMLElement;
+let handle: MountHandle | undefined;
+beforeEach(() => { root = document.createElement("div"); document.body.appendChild(root); });
+afterEach(() => { handle?.destroy(); handle = undefined; root.remove(); });
+
+test("observeIds advances the id clock past same-agent ids without rendering or notifying", () => {
+  const alloc = createAllocator("local");
+  handle = mount(root, base, { agent: "local", alloc });
+  let changes = 0, commits = 0;
+  handle.subscribe(() => { changes++; });
+  handle.onCommit(() => { commits++; });
+  const domBefore = root.innerHTML;
+
+  // A transaction minted elsewhere under OUR OWN agent (the two-allocators-one-seat case).
+  const foreign = tx({ origin: "client", agent: "local" }, spliceAt(base, 1, 0, [text(pid("local", 500), "Z")]));
+  handle.observeIds(foreign);
+
+  expect(root.innerHTML, "observeIds must not render").toBe(domBefore);
+  expect(changes, "observeIds must not notify").toBe(0);
+  expect(commits, "observeIds must never echo").toBe(0);
+  // The next locally-minted id must strictly outrank the observed one.
+  expect(alloc.alloc(1)[0]!.counter).toBeGreaterThan(500);
+});
 ```
 
-with a single transition from the one materializer:
+Create `tools/newsprint/web/boundary-render.test.ts` with the three surface gates. This file drives the boundary logic directly (it must be importable — put the boundary decision in a small exported helper rather than inline in `load()`, since `main.ts` itself cannot be imported by a test):
 
 ```ts
-    // ADR 023: the Client's Store is the ONLY materializer. This surface used to fold each peer
-    // file into a doc of its own, in ARRIVAL order -- which is exactly the rule the Store exists
-    // to avoid, and it diverged at a coincident anchor (two seats typing in one word saw
-    // different text, and a reload changed it). We now show what the Store derived. The sort
-    // above is gone with the loop: ordering is the Store's decision, not this file's.
-    editor.setDoc(client.doc);
+// ADR 023 amendment: the four scenarios the Task 7 review uncovered. Gates 1, 2 and 4 are red
+// against the original "setDoc(client.doc) on arrival" shape — that is the point of them.
+import { test, expect } from "vitest";
+import { createPeerRenderBoundary } from "./boundary-render.ts";
+
+// A fake scheduler + editor pair, so the boundary rule is tested without a live DOM surface.
+const harness = () => {
+  const calls: string[] = [];
+  let dirty = 0, composing = false;
+  const boundary = createPeerRenderBoundary({
+    pendingLocalEdits: () => dirty,
+    composing: () => composing,
+    flush: () => { calls.push("flush"); dirty = 0; },
+    render: () => { calls.push("render"); },
+  });
+  return {
+    calls,
+    type: () => { dirty++; },
+    startComposing: () => { composing = true; },
+    endComposing: () => { composing = false; boundary.compositionEnded(); },
+    peerArrived: () => boundary.peerArrived(),
+  };
+};
+
+// GATE 1 — the data-loss case. Unflushed keystrokes, a peer txn arrives, a render happens.
+// Every typed character must survive, which means the flush MUST precede the render.
+test("a peer arriving with unflushed local edits flushes BEFORE rendering", () => {
+  const h = harness();
+  h.type(); h.type();
+  h.peerArrived();
+  expect(h.calls, "render before flush would discard the user's typing").toEqual(["flush", "render"]);
+});
+
+// GATE 2 — IME. A peer arriving mid-composition must not interrupt it; the render lands after
+// compositionend, and only after the flush that folds the composed run in.
+test("a peer arriving mid-composition defers to compositionend, flush first", () => {
+  const h = harness();
+  h.startComposing();
+  h.type();
+  h.peerArrived();
+  expect(h.calls, "composition must not be interrupted").toEqual([]);
+  h.endComposing();
+  expect(h.calls).toEqual(["flush", "render"]);
+});
+
+// GATE 4 — the starvation bound, asserted by COUNT not time. Under continuous typing, peer ink
+// must render within one expedited-flush boundary, not "whenever the typist rests".
+test("continuous typing cannot starve peer ink beyond one boundary", () => {
+  const h = harness();
+  for (let i = 0; i < 50; i++) {
+    h.type();
+    if (i === 10) h.peerArrived();
+  }
+  const firstRender = h.calls.indexOf("render");
+  expect(firstRender, "peer ink never rendered under continuous typing").toBeGreaterThanOrEqual(0);
+  expect(h.calls.slice(0, firstRender + 1).filter((c) => c === "flush").length,
+    "peer ink must render within ONE expedited flush").toBe(1);
+});
+
+// A clean arrival needs no flush — batching is only paid under actual concurrency.
+test("a peer arriving with nothing pending renders without forcing a flush", () => {
+  const h = harness();
+  h.peerArrived();
+  expect(h.calls).toEqual(["render"]);
+});
 ```
 
-Delete the now-unused `compareOrder` sort at this call site. Keep the `compareOrder` helper itself - `seedAttentionFromRecord` still uses it for the attention feed's canonical backfill order.
+- [ ] **Step 2: Run the gates to verify they fail**
 
-- [ ] **Step 2: Verify the whole newsprint suite**
+Run: `cd /Users/juliankrispel/projects/zettel/.worktrees/live-co-typing; CI=true pnpm -w exec vitest run packages/view-dom/src/mount.observeids.test.ts tools/newsprint/web/boundary-render.test.ts`
+Expected: FAIL — `handle.observeIds is not a function`, and `./boundary-render.ts` does not resolve.
 
-Run: `CI=true pnpm -w exec vitest run tools/newsprint/web`
-Expected: PASS.
+- [ ] **Step 3: Implement `observeIds`**
 
-Run: `CI=true pnpm -w typecheck`
-Expected: clean. If `txnOf`/`txnFromJson` are now unused in `main.ts`, remove them from the import - typecheck will say so.
+In `packages/view-dom/src/mount.ts`, `applyExternal` already advances the clock via the loop's `idsInOp` walk. Split that half out and expose it. Add to the `MountHandle` interface:
 
-Run: `pnpm --dir tools/newsprint build`
-Expected: bundle builds.
+```ts
+  // ADR 023 amendment, refinement 1: advance the id clock past every id these transactions
+  // carry, WITHOUT applying, rendering, or notifying. Rendering may be deferred to a
+  // flush-safe boundary; clock correctness may not be deferred with it.
+  observeIds(txn: Transaction | readonly Transaction[]): void;
+```
 
-- [ ] **Step 3: Commit**
+Implement it beside `setDoc`, reusing the same id-walk `applyExternal` uses (do not duplicate the walk — extract it if it is currently inline). Add the matching passthrough and interface line in `packages/editor/src/editor.ts`.
+
+- [ ] **Step 4: Implement the boundary rule**
+
+Create `tools/newsprint/web/boundary-render.ts`:
+
+```ts
+// ADR 023 amendment, refinement 2. The boundary rule, extracted so it is testable: main.ts
+// cannot be imported by a test (fetch/EventSource/location.search run at module top level),
+// and this decision is too load-bearing to live only where no test can reach it.
+//
+// The rule: a peer transaction has already been folded into the Store by the caller. What
+// this decides is WHEN the screen may show it. Rendering is only safe once pending local
+// keystrokes have been folded in too — otherwise the render overwrites the user's typing with
+// a Store that does not contain it yet. So: flush first when dirty, then render. While
+// composing, both wait for compositionend, which is always a boundary.
+export interface PeerRenderBoundaryOptions {
+  readonly pendingLocalEdits: () => number;
+  readonly composing: () => boolean;
+  readonly flush: () => void;
+  readonly render: () => void;
+}
+
+export interface PeerRenderBoundary {
+  // A peer transaction has landed in the Store. Render it now if that is safe, otherwise
+  // remember that a render is owed and take the next boundary.
+  peerArrived(): void;
+  // compositionend — always a boundary. Drains an owed render.
+  compositionEnded(): void;
+  // Test hook: is a peer render currently owed?
+  pending(): boolean;
+}
+
+export const createPeerRenderBoundary = (opts: PeerRenderBoundaryOptions): PeerRenderBoundary => {
+  let owed = false;
+
+  const drain = (): void => {
+    if (!owed) return;
+    // Expedite: fold the user's pending keystrokes in FIRST, so the Store we are about to
+    // render already contains them. This is what makes data loss unconstructible rather than
+    // merely unlikely.
+    if (opts.pendingLocalEdits() > 0) opts.flush();
+    owed = false;
+    opts.render();
+  };
+
+  return {
+    peerArrived: () => { owed = true; if (!opts.composing()) drain(); },
+    compositionEnded: () => drain(),
+    pending: () => owed,
+  };
+};
+```
+
+- [ ] **Step 5: Wire it in `main.ts`**
+
+In `refresh()`, split arrival from render. The Store and the clock learn immediately and unconditionally; the screen waits for the boundary:
+
+```ts
+    // ADR 023 amendment: ARRIVAL is unconditional -- the Store folds the peer's work and the
+    // editor's allocator observes its ids right now, whatever the editor is doing. Only the
+    // RENDER waits for a flush-safe boundary (peerArrived below), because rendering a Store
+    // that does not yet hold the user's unflushed keystrokes would discard them.
+    client.integrate(fresh);
+    const arriving = fresh.map((f) => txnOf(txnFromJson(f.json)));
+    editor.observeIds(arriving);
+    for (const agent of agentsFromFiles(fresh)) seatsInRecord.add(agent);
+    recomputeMentionSeats();
+    peerBoundary.peerArrived();
+```
+
+Create the boundary alongside the scheduler in `load()`:
+
+```ts
+  const peerBoundary = createPeerRenderBoundary({
+    pendingLocalEdits: () => scheduler.pending(),
+    composing: () => composing,
+    flush: () => scheduler.flush(),
+    render: () => { editor!.setDoc(client!.doc); },
+  });
+```
+
+and drain it at composition end, next to the existing `setComposing(false)` call:
+
+```ts
+  $("editor").addEventListener("compositionend", () => {
+    composing = false;
+    scheduler.setComposing(false);   // flushes the composed run
+    peerBoundary.compositionEnded(); // then any peer render owed while composing
+  });
+```
+
+Delete the old `fresh.sort(compareOrder); for (const f of fresh) editor.applyExternal(...)` loop. Keep the `compareOrder` helper — `seedAttentionFromRecord` still uses it.
+
+- [ ] **Step 6: Close the write door's channel**
+
+`tools/newsprint/web/writes.ts` currently calls `editor.applyExternal(txn)` for Client-minted transactions, partly to advance the editor's allocator. The write door already flushes the scheduler first, so the Store is current there and an immediate render is safe. Replace that call with:
+
+```ts
+  editor.observeIds(txn);
+  editor.setDoc(client.doc);
+```
+
+- [ ] **Step 7: Run everything**
+
+Run: `CI=true pnpm -w exec vitest run packages/view-dom packages/editor packages/editor-core tools/newsprint/web`
+Expected: PASS, including all four new gates.
+
+Run: `CI=true pnpm -w typecheck` — clean. Run `pnpm --dir tools/newsprint build` — bundle builds.
+
+- [ ] **Step 8: Prove gates 1, 2 and 4 discriminate**
+
+Temporarily change `drain()` in `boundary-render.ts` to render WITHOUT the flush (delete the `if (opts.pendingLocalEdits() > 0) opts.flush();` line) — this is the original Task 8 shape. Confirm gates 1 and 2 go red. Then temporarily make `peerArrived` a no-op when dirty (pure "render only when clean", no expedite) and confirm gate 4 goes red. Revert both; confirm `git diff` is clean and all gates pass. Record the failure output in the report.
+
+- [ ] **Step 9: Commit**
 
 ```bash
-git add tools/newsprint/web/main.ts
-git commit -m "newsprint: show the Store's document instead of folding peers
+git add -A
+git commit -m "newsprint: render the Store at flush-safe boundaries
 
-refresh() no longer integrates peer transactions into a second doc in arrival
-order. One record, one materializer (ADR 023)."
+The editor stops folding peer transactions. But rendering client.doc on arrival
+would have discarded un-posted keystrokes -- local edits reach the Client only
+through the idle-batching commit scheduler, which never flushes while composing.
+
+So arrival and render are split. The Store folds the peer's work and the
+editor's allocator observes its ids immediately and unconditionally (observeIds
+-- clock correctness never waits for paint, and this also closes the channel
+writes.ts used applyExternal for). Only the render waits for a flush-safe
+boundary, and a peer arriving while dirty expedites that boundary: flush first,
+then render, so setDoc is only ever handed a Store that already contains the
+user's pending keystrokes. Composition end is always a boundary.
+
+Four red-first gates: the data-loss case, the IME case, allocator continuity,
+and the starvation bound asserted by count rather than time. ADR 023 amended."
 ```
 
 ---
