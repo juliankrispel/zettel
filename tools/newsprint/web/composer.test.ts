@@ -71,6 +71,15 @@ test("after Send the caret is still in the composer and the field is empty", () 
   expect(document.activeElement, "the next reply costs a word, not a click").toBe(input);
 });
 
+test("Send exposes its Cmd/Ctrl+Enter shortcut", () => {
+  const { c } = mounted();
+  const send = c.el.querySelector<HTMLButtonElement>(".composer-send")!;
+
+  expect(send.textContent).toBe("Send \u2318\u21b5");
+  expect(send.getAttribute("aria-label")).toBe("Send reply (Cmd or Ctrl+Enter)");
+  expect(send.title).toBe("Send reply (Cmd or Ctrl+Enter)");
+});
+
 test("a refused send keeps the draft for button and Cmd/Ctrl+Enter retry", () => {
   const c = createComposer({ onSend: () => false });
   document.body.append(c.el);

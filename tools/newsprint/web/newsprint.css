@@ -757,7 +757,9 @@ body[data-comments-sidebar="hidden"] #rail {
 #pane[hidden], #pane-scrim[hidden] { display: none; }
 #pane-scrim {
   position: fixed;
-  inset: 0;
+  /* The masthead is persistent navigation, not drawer content: neither the backdrop nor
+     the drawer may cover it. main.ts keeps this custom property in sync if it wraps. */
+  inset: var(--masthead-height, 3.25rem) 0 0;
   z-index: 20;
   background: rgba(26, 23, 18, 0.18);
   opacity: 0;
@@ -770,12 +772,13 @@ body[data-comments-sidebar="hidden"] #rail {
 }
 #pane {
   position: fixed;
-  top: 0;
+  top: var(--masthead-height, 3.25rem);
   right: 0;
   bottom: 0;
   z-index: 21;
   box-sizing: border-box;
   width: var(--pane-width, min(26rem, 92vw));
+  max-width: 100vw;
   overflow-y: auto;
   padding: 4vh 2rem 4vh 2rem;
   background: #f7f3e9;

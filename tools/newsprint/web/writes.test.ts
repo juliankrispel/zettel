@@ -292,3 +292,24 @@ test("writer.reply computes the mentionable set at send time and mints real ment
   expect(mentionedSeats(JSON.parse(posted.at(-1)!.json))).toEqual(["cc/never-written"]);
   editor.destroy();
 });
+
+test("writer.reply shows the new reply locally before the wire post settles", () => {
+  const client = seedRecord("Zettel is different.");
+  const editor = mountSeeded(client);
+  let posted = 0;
+  const writer = createWriter({
+    client, editor,
+    // Production posting is asynchronous. This deliberately does not acknowledge anything:
+    // the local editor must still receive the reply during this synchronous write call.
+    post: () => { posted++; },
+    scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+  });
+
+  const handle = writer.comment(1, 7);
+  writer.reply(handle, "visible immediately");
+
+  expect(posted).toBe(2);
+  expect(readThreads(editor.doc).find((thread) => thread.handle === handle)?.replies)
+    .toMatchObject([{ text: "visible immediately" }]);
+  editor.destroy();
+});
