@@ -53,7 +53,12 @@ header#masthead {
 }
 .masthead-inner {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  /* THREE children -- #record-tools, #attention, #comment-controls -- so three tracks. This
+     was two tracks while the masthead had two children, and adding the attention bell without
+     widening the template silently wrapped #comment-controls onto an implicit second row.
+     jsdom does no layout, so the entire test suite is blind to this class of mistake: if you
+     add a fourth child here, add a fourth track and then look at the actual page. */
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 0.7rem;
   box-sizing: border-box;

@@ -96,6 +96,41 @@ const arrivals = createArrivalLog();
 let attentionOpen = false;
 let attentionWatermark = -1;
 
+/**
+ * Seed the feed from the record itself, so a freshly opened tab shows the history it is sitting
+ * on instead of an empty panel until somebody happens to type. The proposal's wording is "the
+ * record PLUS the event stream", and wiring only the stream is what made the bell look broken.
+ *
+ * Two honest compromises live here, both deliberate:
+ *
+ * (1) These transactions have no arrival order for THIS reader — nobody recorded when this tab
+ *     would have seen them, and it did not exist yet. They are seeded in the SAME canonical
+ *     order the Store replays by (`compareOrder`: seq, agent, first counter), which is the one
+ *     order every replica agrees on. It is explicitly NOT claimed-time order — pin (1) holds
+ *     for backfill exactly as it holds live.
+ * (2) They are seeded as plain `txn` arrivals with no mention flags. The butler computes
+ *     recipients server-side and does not do so retroactively, and re-deriving that here would
+ *     mean parsing mention marks in a second place. Since the backfill lands BELOW the
+ *     watermark (see below) it cannot affect the badge, so the missing flag costs a highlight
+ *     on already-read history and nothing else.
+ *
+ * The watermark is then set past the whole backfill: a tab that has just opened should not
+ * claim 200 unread items the reader never had a chance to miss. History starts read; only what
+ * arrives while this tab is watching can make the bell ring.
+ */
+const seedAttentionFromRecord = (files: readonly { readonly name: string; readonly json: string }[]): void => {
+  for (const f of [...files].sort(compareOrder)) {
+    const env = txnFromJson(f.json);
+    arrivals.offer({
+      kind: "txn",
+      file: f.name,
+      seat: env.agent,
+      ...(env.meta.time === undefined ? {} : { claimedTime: env.meta.time }),
+    });
+  }
+  attentionWatermark = arrivals.events().length - 1;
+};
+
 const paintAttention = (): void => {
   const host = document.getElementById("attention");
   if (host === null) return;
@@ -256,7 +291,10 @@ const composer = createComposer({
   mentionableSeats: () => cachedMentionable,
   onSend: (handle, text) => {
     try {
-      writer?.reply(handle, text);
+      // Optional chaining here used to turn a pre-ready writer into a silent successful send:
+      // the composer cleared its local draft even though no transaction was minted.
+      if (writer === null) return false;
+      writer.reply(handle, text);
     } catch (err) {
       if (!(err instanceof MintRefusedError)) throw err;
       reportRefusal();
@@ -554,7 +592,9 @@ const load = async (): Promise<void> => {
   const files = asFiles(body.txns);
   client = new Client(AGENT, JSON.stringify(body.base), files, skips.sink);
   for (const agent of agentsFromFiles(files)) seatsInRecord.add(agent);
+  seedAttentionFromRecord(files);
   recomputeMentionSeats();
+  paintAttention();
 
   // The composer's `el` (id `pane-composer`) is appended INSIDE `#pane` as a static sibling
   // BEFORE `mountConversation` below ever runs its first `paint()` -- that first `paint()` is
