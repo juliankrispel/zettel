@@ -271,6 +271,9 @@ importers:
       '@zettel/island-comment':
         specifier: workspace:*
         version: link:../../packages/island-comment
+      '@zettel/island-figure':
+        specifier: workspace:*
+        version: link:../../packages/island-figure
       '@zettel/marginalia':
         specifier: workspace:*
         version: link:../../packages/marginalia
@@ -298,6 +301,9 @@ importers:
       '@zettel/island-comment':
         specifier: workspace:*
         version: link:../../packages/island-comment
+      '@zettel/island-figure':
+        specifier: workspace:*
+        version: link:../../packages/island-figure
       '@zettel/island-gloss':
         specifier: workspace:*
         version: link:../../packages/island-gloss

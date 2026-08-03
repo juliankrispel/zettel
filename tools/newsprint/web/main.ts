@@ -1,5 +1,5 @@
 import { runLength, type Allocator, type Doc } from "@zettel/model";
-import { type Editor } from "@zettel/editor";
+import { blockKeyAt, boundaryAfterBlock, type Editor } from "@zettel/editor";
 import { seatsFromEnvelopes } from "@zettel/marginalia";
 import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts";
 import { handleVocabularyKeydown } from "./input-rules-wiring.ts";
@@ -23,6 +23,8 @@ import { classifyTxnActivity } from "./activity.ts";
 import { selectorFor } from "./thread-class.ts";
 import { renderCommentControls } from "./comment-controls.tsx";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
+import { installImageIngest } from "./image-ingest.ts";
+import { createImageUploadPresenter } from "./image-upload-ui.ts";
 import { parseRemoteSelections, remoteSelectionDecorations, type RemoteSelection } from "./selection-presence.ts";
 import { createReliablePoster, type ReliablePoster, type WireFile } from "../../collab-proto/web/reliable-post.ts";
 import {
@@ -524,6 +526,15 @@ const reportRefusal = (): void => {
   el.hidden = false;
 };
 
+const reportImageFailure = (error: Error): void => {
+  const el = $("alarm");
+  el.innerHTML = "";
+  const label = document.createElement("strong");
+  label.textContent = "image not added";
+  el.append(label, document.createTextNode(` — ${error.message}.`));
+  el.hidden = false;
+};
+
 const post = (file: WireFile): void => {
   if (!poster) throw new Error("newsprint: writer is not ready");
   poster.post(file);
@@ -803,6 +814,30 @@ const load = async (): Promise<void> => {
   // and hands the render to `liveSync.boundary` -- closing both the two-allocators-one-seat
   // gate AND (Finding 1) the composition gate a direct `setDoc` used to skip entirely.
   writer = createWriter({ client: client!, editor, scheduler, boundary: liveSync.boundary, post, mentionableSeats });
+
+  const imageUploads = createImageUploadPresenter($("image-uploads"));
+  installImageIngest({
+    host: $("editor"),
+    butler: BUTLER,
+    getInsertionAnchor: (event) => {
+      const target = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-z]") : null;
+      const targetKey = target?.dataset["z"];
+      if (targetKey !== undefined && editor !== null && boundaryAfterBlock(editor.doc, targetKey) !== null) return targetKey;
+      const range = editor?.selectionOffsets() ?? null;
+      return range === null || editor === null ? undefined : blockKeyAt(editor.doc, Math.max(range.from, range.to)) ?? undefined;
+    },
+    onPending: imageUploads.pending,
+    onSettled: imageUploads.settled,
+    onInsert: (image, alt, afterBlock) => {
+      const insertedBlock = writer!.image(image.path, alt, afterBlock);
+      requestAnimationFrame(() => {
+        $("editor").querySelector<HTMLElement>(`[data-z="${CSS.escape(insertedBlock)}"]`)
+          ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      });
+      return insertedBlock;
+    },
+    onError: (error) => error instanceof MintRefusedError ? reportRefusal() : reportImageFailure(error),
+  });
 
   // Selection tools: one floating toolbar outside the editor's owned DOM. Formatting actions
   // call the editor API directly; comments still enter through Task 8's one write door and open

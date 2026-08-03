@@ -26,7 +26,9 @@
 // module main.ts now imports, so the guarantee holds for a test file importing this module
 // too, not only for the shipped page.
 import { registerCommentIsland } from "@zettel/island-comment";
+import { registerFigureIsland } from "@zettel/island-figure";
 registerCommentIsland();
+registerFigureIsland();
 
 import { createEditor, type Editor } from "@zettel/editor";
 import { isBodyBlock } from "@zettel/marginalia";

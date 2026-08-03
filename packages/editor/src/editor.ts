@@ -1,4 +1,4 @@
-import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, pidCompare, resolveAnchor, retiredSet, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink } from "@zettel/model";
+import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, pidCompare, resolveAnchor, retiredSet, positionCount, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink } from "@zettel/model";
 import { mount, type MountHandle, type CommitOrigin } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { registerTableIsland } from "@zettel/island-table";
@@ -226,6 +226,24 @@ export const walkBlocks = (doc: Doc): BlockSpan[] => {
     ...block,
     type: types.get(markerOffset) ?? markerType,
   }));
+};
+
+/** Stable marker identity for the block containing a model offset. */
+export const blockKeyAt = (doc: Doc, offset: number): string | null => {
+  let found: BlockSpan | null = null;
+  for (const block of walkBlocks(doc)) {
+    if (block.contentStart > offset) break;
+    found = block;
+  }
+  return found?.key ?? null;
+};
+
+/** Current insertion boundary immediately after a stable block marker. */
+export const boundaryAfterBlock = (doc: Doc, key: string): number | null => {
+  const blocks = walkBlocks(doc);
+  const index = blocks.findIndex((block) => block.key === key);
+  if (index < 0) return null;
+  return index + 1 < blocks.length ? blocks[index + 1]!.contentStart - 1 : positionCount(doc);
 };
 
 // Create an editor. `opts.agent` defaults to a fresh opaque id (so two editors,

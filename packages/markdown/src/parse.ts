@@ -210,6 +210,10 @@ const LIST_RE = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const HEADING_RE = /^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/;
 const FENCE_RE = /^```(.*)$/;
 const QUOTE_RE = /^>\s?(.*)$/;
+// Deliberately block-only for the first image slice. Inline images would make a text cursor
+// carry a replaced element through every editing and selection seam; a standalone image is an
+// opaque figure island instead.
+const IMAGE_RE = /^!\[([^\]]*)\]\((assets\/[a-f0-9]{64}\.(?:png|jpg|gif|webp))\)$/;
 
 // FIX ROUND 2 (review amendment): the parser's line-start dispatch table, exported as DATA
 // instead of living only in the shape of the `if`s below. Each `test` calls the SAME regex
@@ -234,6 +238,7 @@ export interface BlockStartConstruct {
 }
 
 export const BLOCK_START_CONSTRUCTS: readonly BlockStartConstruct[] = [
+  { name: "image", test: (line) => IMAGE_RE.test(line), probe: `![alt](assets/${"a".repeat(64)}.png)` },
   { name: "fence", test: (line) => FENCE_RE.test(line), probe: "```ts" },
   { name: "heading", test: (line) => HEADING_RE.test(line), probe: "# heading" },
   { name: "blockquote", test: (line) => QUOTE_RE.test(line), probe: "> quote" },
@@ -301,6 +306,13 @@ export const parseMarkdown = (src: string): Block[] => {
   while (i < lines.length) {
     const line = lines[i]!;
     if (line.trim() === "") { i++; continue; }
+
+    const image = IMAGE_RE.exec(line);
+    if (image) {
+      blocks.push({ kind: "image", alt: image[1]!, src: image[2]! });
+      i++;
+      continue;
+    }
 
     const fence = FENCE_RE.exec(line);
     if (fence) {

@@ -175,8 +175,8 @@ const arbInline: fc.Arbitrary<Inline> = fc
 // so a construct the parser gains is a construct this generator gains too, automatically.
 const arbHazardText: fc.Arbitrary<string> = fc.constantFrom(...BLOCK_START_CONSTRUCTS).chain((c) =>
   fc.oneof(
-    fc.constant(c.probe),
-    arbLeaf(PROSE_CHARS, 1, 5).map((suffix) => `${c.probe} ${suffix}`),
+    { weight: 4, arbitrary: fc.constant(c.probe) },
+    { weight: 1, arbitrary: arbLeaf(PROSE_CHARS, 1, 5).map((suffix) => `${c.probe} ${suffix}`) },
   ),
 );
 const arbHazardParagraph: fc.Arbitrary<Block> = arbHazardText.map((text) => ({
@@ -223,6 +223,14 @@ const arbBlock: fc.Arbitrary<Block> = fc.oneof(
   { weight: 5, arbitrary: fc.record({ kind: fc.constant("blockquote" as const), inline: arbInline }) },
   { weight: 5, arbitrary: fc.record({ kind: fc.constant("code" as const), lang: fc.constantFrom(undefined, "ts"), text: arbLeaf(CODE_BLOCK_CHARS, 1, 20) }) },
   {
+    weight: 2,
+    arbitrary: fc.record({
+      kind: fc.constant("image" as const),
+      alt: arbLeaf(PROSE_CHARS.filter((c) => c !== "]"), 0, 20),
+      src: fc.constant(`assets/${"a".repeat(64)}.png`),
+    }),
+  },
+  {
     weight: 5,
     arbitrary: fc.record({
       kind: fc.constant("list" as const),
@@ -234,7 +242,7 @@ const arbBlock: fc.Arbitrary<Block> = fc.oneof(
 
 test("GENERATOR FIXTURE CHECK: 200 samples cover every block kind in the vocabulary", () => {
   const seen = new Set(fc.sample(arbBlock, 200).map((b) => b.kind));
-  expect([...seen].sort()).toEqual(["blockquote", "code", "heading", "list", "paragraph"]);
+  expect([...seen].sort()).toEqual(["blockquote", "code", "heading", "image", "list", "paragraph"]);
 });
 
 // PIN 3: every property generator carries a coverage self-assertion — not just "every block
@@ -245,7 +253,7 @@ test("GENERATOR FIXTURE CHECK: 200 samples cover every block kind in the vocabul
 const SPECIAL_CHARS = new Set(["*", "_", "`", "[", "]", "(", ")", "#", ">", "-", "+", "."]);
 const allInlinesIn = (blocks: readonly Block[]): Inline[] =>
   blocks.flatMap((b) =>
-    b.kind === "list" ? b.items.map((it) => it.inline) : b.kind === "code" ? [] : [b.inline],
+    b.kind === "list" ? b.items.map((it) => it.inline) : b.kind === "code" || b.kind === "image" ? [] : [b.inline],
   );
 
 // The coverage self-assertions below are SEEDED, and that is not a detail. `fc.sample(arb, 500)`

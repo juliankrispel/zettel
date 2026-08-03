@@ -657,6 +657,22 @@ export const mount = (
       return s && s.rangeCount > 0 ? s.getRangeAt(0).startContainer : null;
     };
 
+    // The exact DOM shape produced by an atomic island click: selectNode(islandEl) creates
+    // a one-child range in the containing block. This is intentionally stricter than merely
+    // asking for a one-position model range (a selected character is also one position).
+    const selectedAtomicIsland = (): HTMLElement | null => {
+      const selection = window.getSelection();
+      if (selection === null || selection.rangeCount !== 1) return null;
+      const range = selection.getRangeAt(0);
+      if (
+        range.collapsed ||
+        range.startContainer !== range.endContainer ||
+        range.endOffset !== range.startOffset + 1
+      ) return null;
+      const node = range.startContainer.childNodes[range.startOffset];
+      return node instanceof HTMLElement && node.hasAttribute("data-z-island") ? node : null;
+    };
+
     // ROUTING (Task 6, carry-in 3): a cell `<td>` host is ce=true INSIDE the
     // ce=false table shell, itself under rootEl -- so a beforeinput/keydown fired
     // at a cell BUBBLES to rootEl and reaches the ROOT binding's listener too.
@@ -1184,6 +1200,24 @@ export const mount = (
       return true;
     };
 
+    // A focused ce=false island does not reliably produce beforeinput after a Delete or
+    // Backspace keydown. Commit its already-resolved atomic selection directly while keeping
+    // ordinary text selections on the browser's authoritative beforeinput path.
+    const commitAtomicDelete = (lo: number, hi: number): boolean => {
+      const doc = ctx.getDoc();
+      const group = `group-${groupSeq++}`;
+      const plan = planEdit(doc, alloc, { kind: "delete", lo, hi }, group);
+      if (!plan) return false;
+      ctx.commit(plan.txn, "edit");
+      syncDom();
+      const caret = Math.max(0, Math.min(plan.caretAfter, positionCount(ctx.getDoc())));
+      writeCaret(caret);
+      pushUndo({ group, selBefore: { lo, hi }, selAfter: { lo: caret, hi: caret } });
+      redoStack = [];
+      resetBurst();
+      return true;
+    };
+
     // The no-selection fallback, split by what the caller is about to do with it (ADR 021).
     //
     // A CARET may be clamped: it is ephemeral UI state that self-corrects on the next keystroke,
@@ -1251,7 +1285,11 @@ export const mount = (
       const ops: Op[] = Array.isArray(op) ? [...op] : [op];
       if (ops.length === 0) return;
       const doc = ctx.getDoc();
-      const before = resolveRange() ?? caretFallback(doc);
+      // A genuinely empty nested slot is projected with an implicit paragraph purely so it
+      // has a visible host. Its synthetic marker is intentionally absent from the Doc, so
+      // neither selection resolution nor caretFallback can address it. A seed dispatch is
+      // the one valid operation in that state; its pre-selection is the empty range [0,0).
+      const before = positionCount(doc) === 0 ? { lo: 0, hi: 0 } : resolveRange() ?? caretFallback(doc);
       const group = `group-${groupSeq++}`;
       const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
       const txn = tx(meta, ...ops);
@@ -2196,6 +2234,25 @@ export const mount = (
       // unless the selection is ours -- the owning binding handles it.
       if (isForeign(selAnchor())) return;
       const key = e.key.toLowerCase();
+      if ((key === "backspace" || key === "delete") && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const islandEl = selectedAtomicIsland();
+        const range = islandEl === null ? null : resolveRange();
+        if (range !== null && range.lo < range.hi) {
+          e.preventDefault();
+          markHandled();
+          loop.runExclusive(() => commitAtomicDelete(range.lo, range.hi));
+          return;
+        }
+      }
+      if (key === "arrowdown" && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && selectedAtomicIsland() !== null) {
+        // A focused ce=false island has no native caret for macOS's document-end gesture to
+        // move. Hand the gesture back to the owning editing host, then write the real model
+        // end. offsetToDomPoint maps an ending island to its parent block boundary.
+        e.preventDefault();
+        hostEl.focus({ preventScroll: true });
+        writeCaret(positionCount(ctx.getDoc()));
+        return;
+      }
       if (key === "arrowleft" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
         const r = resolveRange();
         if (r !== null && r.lo === r.hi) {
@@ -2838,7 +2895,7 @@ export const mount = (
   // the host's slot Path (`pathKey` below). Mount-owned; each entry is a SECOND
   // createBinding instance whose doc-view is one slot's doc and whose commit
   // path-prefixes onto the outer doc.
-  type CellEntry = { binding: ReturnType<typeof createBinding> };
+  type CellEntry = { binding: ReturnType<typeof createBinding>; cleanup?: () => void };
   const cellBindings = new Map<string, CellEntry>();
 
   // A stable string key for a slot Path. For a single-step cell path [{islandId, slotId}]
@@ -2890,7 +2947,28 @@ export const mount = (
         refreshCellLayer();
       },
     });
-    return { binding };
+    // Compatibility for islands written before an editable slot was persisted. Projection
+    // can paint an implicit empty paragraph, but that paragraph has no model marker, so a DOM
+    // range inside it cannot resolve. Materialise the slot on first interaction; subsequent
+    // typing then follows the ordinary nested-host path. This is generic for any genuinely
+    // empty editable island slot and stays lazy: merely opening a record writes nothing.
+    const ensureEditableSlot = (): void => {
+      const current = docAtPath(loop.getDoc(), prefix);
+      if (positionCount(current) !== 0) return;
+      binding.dispatch(
+        spliceAt(current, 0, 0, [marker(alloc.alloc(1)[0]!, "paragraph")]),
+        { select: { lo: 1, hi: 1 } },
+      );
+    };
+    host.addEventListener("pointerdown", ensureEditableSlot);
+    host.addEventListener("focusin", ensureEditableSlot);
+    return {
+      binding,
+      cleanup: () => {
+        host.removeEventListener("pointerdown", ensureEditableSlot);
+        host.removeEventListener("focusin", ensureEditableSlot);
+      },
+    };
   };
 
   // Every live nested editing host across all islands, learned ONLY from the islands'
@@ -2937,6 +3015,7 @@ export const mount = (
       // through to create a fresh one on the new host, same as first appearance.
       if (existing !== undefined && existing.binding.host !== host) {
         cellHostEls.delete(existing.binding.host);
+        existing.cleanup?.();
         existing.binding.destroy();
         cellBindings.delete(key);
       }
@@ -2948,6 +3027,7 @@ export const mount = (
     for (const [key, entry] of [...cellBindings]) {
       if (!wanted.has(key) || !rootEl.contains(entry.binding.host)) {
         cellHostEls.delete(entry.binding.host);
+        entry.cleanup?.();
         entry.binding.destroy();
         cellBindings.delete(key);
       }
@@ -3134,7 +3214,10 @@ export const mount = (
     },
     destroy: () => {
       observer.disconnect();
-      for (const entry of cellBindings.values()) entry.binding.destroy();
+      for (const entry of cellBindings.values()) {
+        entry.cleanup?.();
+        entry.binding.destroy();
+      }
       cellBindings.clear();
       rootBinding.destroy();
       listeners.clear();

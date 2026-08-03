@@ -21,6 +21,10 @@ const FIG = pid("f", 0);
 const mediaDoc = () => doc(marker(pid("mm", 0), "paragraph"), text(pid("mx", 0), "IMG"));
 const captionDoc = () => doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "CAP"));
 const figureDoc = () => doc(marker(pid("p", 0), "paragraph"), figureIsland(FIG, mediaDoc(), captionDoc()));
+const uploadedFigureDoc = () => doc(
+  marker(pid("p", 0), "paragraph"),
+  island(FIG, "figure", { asset: `assets/${"a".repeat(64)}.png`, alt: "Architecture map" }, {}),
+);
 
 const FIG_ZID = `${FIG.agent}:${FIG.counter}`; // "f:0"
 
@@ -59,6 +63,83 @@ test("a figure renders <figure ce=false> with .fig-media (ce=false, media text) 
   expect(cap.getAttribute("contenteditable")).toBe("true");
   expect(cap.getAttribute("data-z-slot")).toBe(`${FIG_ZID}|caption`);
   expect(cap.textContent).toContain("CAP");
+});
+
+test("a content-addressed figure renders its record asset as an image", () => {
+  const asset = `assets/${"a".repeat(64)}.png`;
+  const stored = { ...figureIsland(FIG, mediaDoc(), captionDoc()), props: { asset, alt: "Architecture map" } };
+  const d = doc(marker(pid("p", 0), "paragraph"), stored);
+  const { root: out } = render(d, project(d));
+  const image = out.querySelector<HTMLImageElement>(".fig-media img")!;
+  expect(image).toBeTruthy();
+  expect(image.getAttribute("src")).toBe(`/${asset}`);
+  expect(image.alt).toBe("Architecture map");
+  expect(image.loading).toBe("lazy");
+});
+
+test("an uploaded figure with no persisted caption slot exposes an empty editable caption", () => {
+  handle = mount(root, uploadedFigureDoc());
+  let cap = root.querySelector<HTMLElement>(`figcaption[data-z-slot="${FIG_ZID}|caption"]`)!;
+  cap.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
+  cap = root.querySelector<HTMLElement>(`figcaption[data-z-slot="${FIG_ZID}|caption"]`)!;
+  const paragraph = cap.querySelector("p")!;
+
+  const range = document.createRange();
+  range.setStart(paragraph, 0);
+  range.collapse(true);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  cap.dispatchEvent(new InputEvent("beforeinput", {
+    inputType: "insertText",
+    data: "A useful caption",
+    cancelable: true,
+    bubbles: true,
+  }));
+
+  expect(materialize(docAtPath(handle.getDoc(), [{ islandId: FIG, slotId: "caption" }]))).toContain("A useful caption");
+  expect(root.querySelector("figcaption")?.textContent).toContain("A useful caption");
+  expect(handle.escapes()).toBe(0);
+});
+
+test.each(["Backspace", "Delete"])("clicking uploaded figure media selects it visibly and %s removes it", (key) => {
+  handle = mount(root, uploadedFigureDoc());
+  const figure = root.querySelector<HTMLElement>("figure")!;
+  root.querySelector<HTMLElement>(".fig-media")!.click();
+
+  expect(handle.selectionOffsets()).toEqual({ from: 1, to: 2 });
+  expect(document.activeElement).toBe(figure);
+  expect(figure.tabIndex).toBe(0);
+  figure.dispatchEvent(new KeyboardEvent("keydown", { key, cancelable: true, bubbles: true }));
+
+  expect(root.querySelector("figure")).toBeNull();
+  expect(positionCount(handle.getDoc())).toBe(1);
+  expect(handle.escapes()).toBe(0);
+});
+
+test("pointerdown owns the figure selection and Cmd+Down places a caret after a final figure", () => {
+  handle = mount(root, uploadedFigureDoc());
+  const figure = root.querySelector<HTMLElement>("figure")!;
+  const media = root.querySelector<HTMLElement>(".fig-media")!;
+  const pointerdown = new MouseEvent("pointerdown", { button: 0, cancelable: true, bubbles: true });
+
+  media.dispatchEvent(pointerdown);
+  expect(pointerdown.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(figure);
+  expect(handle.selectionOffsets()).toEqual({ from: 1, to: 2 });
+
+  figure.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "ArrowDown",
+    metaKey: true,
+    cancelable: true,
+    bubbles: true,
+  }));
+
+  expect(handle.selectionOffsets()).toEqual({ from: 2, to: 2 });
+  const selection = window.getSelection()!;
+  const range = selection.getRangeAt(0);
+  expect(range.startContainer).toBe(root.querySelector("p"));
+  expect(range.startOffset).toBe(1);
 });
 
 test("a non-registered island type still renders the ￼ placeholder (no <figure>)", () => {

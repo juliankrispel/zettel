@@ -14,6 +14,7 @@ export type Block =
   | { readonly kind: "paragraph"; readonly inline: Inline }
   | { readonly kind: "blockquote"; readonly inline: Inline }
   | { readonly kind: "code"; readonly lang: string | undefined; readonly text: string }
+  | { readonly kind: "image"; readonly alt: string; readonly src: string }
   | { readonly kind: "list"; readonly ordered: boolean; readonly items: readonly ListItem[] };
 
 export interface ListItem {

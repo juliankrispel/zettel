@@ -39,6 +39,7 @@
 //      like a peer arrival would, instead of reconciling the DOM out from under a live IME
 //      session.
 import type { Editor } from "@zettel/editor";
+import { boundaryAfterBlock } from "@zettel/editor";
 import type { Client } from "../../collab-proto/src/client-core.ts";
 import type { CommitScheduler } from "./commit-scheduler.ts";
 import type { PeerRenderBoundary } from "./boundary-render.ts";
@@ -70,6 +71,7 @@ export interface Writer {
   reply(handle: string, text: string): void;
   resolve(handle: string): void;
   reopen(handle: string): void;
+  image(src: string, alt: string, afterBlock?: string): string;
 }
 
 export const createWriter = (deps: WriteDeps): Writer => {
@@ -139,6 +141,13 @@ export const createWriter = (deps: WriteDeps): Writer => {
       ensureFlushed();
       const file = client.reopen(handle);
       postAndApply(file);
+    },
+    image(src, alt, afterBlock) {
+      ensureFlushed();
+      const at = afterBlock === undefined ? undefined : boundaryAfterBlock(client.doc, afterBlock) ?? undefined;
+      const inserted = client.insertImage(src, alt, at);
+      postAndApply(inserted.file);
+      return inserted.block;
     },
   };
 };

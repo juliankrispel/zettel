@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // tools/newsprint/web/writes.test.ts
 import { test, expect } from "vitest";
-import { doc, marker, pid, serialize, materialize, type Doc, type Allocator } from "@zettel/model";
-import { createEditor } from "@zettel/editor";
+import { doc, marker, pid, serialize, materialize, positionCount, type Doc, type Allocator, type IslandRun } from "@zettel/model";
+import { createEditor, walkBlocks } from "@zettel/editor";
 import { isBodyBlock, mentionedSeats, readThreads } from "@zettel/marginalia";
 // Needed only by the reopen gate below, which reads a thread's `resolved` state back through
 // `readThreads` -- without this, `applyOp` (packages/model/src/ops.ts) silently drops the
@@ -439,6 +439,59 @@ test("a mid-IME Resolve click does not interrupt composition -- the render defer
   // Bytes identical to the Store afterwards.
   expect(materialize(editor.doc)).toBe(materialize(client.doc));
   expect(readThreads(editor.doc).find((t) => t.handle === handle)?.resolved, "the deferred render finally lands").toBe(true);
+  editor.destroy();
+});
 
+test("writer.reply shows the new reply locally before the wire post settles", () => {
+  const client = seedRecord("Zettel is different.");
+  const editor = mountSeeded(client);
+  let posted = 0;
+  const writer = createWriter({
+    client, editor,
+    // Production posting is asynchronous. This deliberately does not acknowledge anything:
+    // the local editor must still receive the reply during this synchronous write call.
+    post: () => { posted++; },
+    scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+    boundary: immediateBoundary(editor, client),
+  });
+
+  const handle = writer.comment(1, 7);
+  writer.reply(handle, "visible immediately");
+
+  expect(posted).toBe(2);
+  expect(readThreads(editor.doc).find((thread) => thread.handle === handle)?.replies)
+    .toMatchObject([{ text: "visible immediately" }]);
+  editor.destroy();
+});
+
+test("writer.image inserts after the active block and preserves multi-image order", () => {
+  const client = seedRecord("First block.");
+  client.append("Second block.");
+  const editor = mountSeeded(client);
+  const writer = createWriter({
+    client, editor, post: () => {},
+    scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+    boundary: immediateBoundary(editor, client),
+  });
+  const firstBlock = walkBlocks(client.doc).find((block) => block.text === "First block.")!;
+
+  const firstImage = writer.image(`assets/${"a".repeat(64)}.png`, "First image", firstBlock.key);
+  const secondImage = writer.image(`assets/${"b".repeat(64)}.png`, "Second image", firstImage);
+
+  const blocks = walkBlocks(client.doc);
+  const firstIndex = blocks.findIndex((block) => block.key === firstBlock.key);
+  expect(blocks.slice(firstIndex, firstIndex + 4).map((block) => ({ key: block.key, text: block.text })))
+    .toEqual([
+      { key: firstBlock.key, text: "First block." },
+      { key: firstImage, text: "" },
+      { key: secondImage, text: "" },
+      expect.objectContaining({ text: "Second block." }),
+    ]);
+  const figures = [...client.doc.store.runs()].filter(
+    (run): run is IslandRun => run.kind === "island" && run.islandType === "figure",
+  );
+  expect(figures).toHaveLength(2);
+  expect(figures.every((figure) => positionCount(figure.slots.caption!) === 1)).toBe(true);
+  expect(editor.doc).toBeTruthy(); // both optimistic applyExternal calls completed synchronously
   editor.destroy();
 });

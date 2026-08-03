@@ -181,7 +181,11 @@ export const createComposer = (opts: {
   const send = document.createElement("button");
   send.type = "button";
   send.className = "composer-send";
-  send.textContent = "Send";
+  // Keep the shortcut visible at the point of action. Cmd is the conventional display
+  // on this surface; the handler below also accepts Ctrl for non-macOS keyboards.
+  send.textContent = "Send \u2318\u21b5";
+  send.setAttribute("aria-label", "Send reply (Cmd or Ctrl+Enter)");
+  send.title = "Send reply (Cmd or Ctrl+Enter)";
 
   const preview = document.createElement("div");
   preview.className = "composer-mentions";

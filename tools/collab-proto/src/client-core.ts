@@ -1,5 +1,5 @@
 import {
-  spliceAt, text, marker, tx, apply, addMark, retireMark, materialize, positionCount, deserialize, resolveAnchor, retiredSet, isLiveClaim,
+  doc as makeDoc, spliceAt, text, marker, island, tx, apply, addMark, retireMark, materialize, positionCount, deserialize, resolveAnchor, retiredSet, isLiveClaim, serializePositionId,
   type Doc, type Transaction, type Allocator, type Op, type Run, type SkipSink, type PositionId,
 } from "@zettel/model";
 import { createStore, type Store, type ExternalEntry } from "@zettel/editor-core";
@@ -19,7 +19,7 @@ import { parseInline, parse as parseMarkdown, type Block as MdBlock } from "@zet
 // allocating ids. In an append-only record a half-written refusal is not a failed write, it is
 // a permanent one.
 const APPEND_ALLOWED_MARKS = new Set(["bold", "italic", "link", "code"]);
-const APPEND_ALLOWED_BLOCKS = new Set(["paragraph", "heading", "blockquote", "code", "list"]);
+const APPEND_ALLOWED_BLOCKS = new Set(["paragraph", "heading", "blockquote", "code", "image", "list"]);
 
 // A GFM table is refused BEFORE parsing, on the raw text, and that is not squeamishness about
 // where validation lives: the parser has no table construct, so `| a | b |` reaches
@@ -69,7 +69,7 @@ const validateForAppend = (blocks: readonly MdBlock[], depth = 0): void => {
       for (const item of b.items) { validateInline(item.inline); validateForAppend(item.children, depth + 1); }
       continue;
     }
-    if (b.kind !== "code") validateInline(b.inline); // a fence is literal: it carries no spans
+    if (b.kind !== "code" && b.kind !== "image") validateInline(b.inline); // fences and images carry no inline spans
   }
 };
 
@@ -145,6 +145,16 @@ const buildAppendOps = (
       case "code":
         emit("code", { text: b.text, spans: [] }, b.lang === undefined ? {} : { lang: b.lang }, parent);
         return;
+      case "image": {
+        // A record holds a compact, durable reference; the bytes live beside it under assets/.
+        // The surrounding paragraph gives the opaque figure one block position in the editor.
+        emit("paragraph", { text: "", spans: [] }, {}, parent);
+        const figureId = alloc.alloc(1)[0]!;
+        const caption = makeDoc(marker(alloc.alloc(1)[0]!, "paragraph"));
+        content.push(island(figureId, "figure", { asset: b.src, alt: b.alt }, { caption }));
+        off += 1;
+        return;
+      }
       case "list": {
         const listId = emit(b.ordered ? "ordered-list" : "list", { text: "", spans: [] }, {}, parent);
         for (const item of b.items) {
@@ -175,6 +185,7 @@ const markerTypeFor = (b: MdBlock): string | null => {
     case "paragraph": return "paragraph";
     case "blockquote": return "blockquote";
     case "code": return "code";
+    case "image": return null;
     case "list": return null;
   }
 };
@@ -202,6 +213,11 @@ const parseMarkdownToParas = (md: string): InlinePara[] =>
       const i = parseInline(p);
       return { text: i.text, spans: i.spans.map((s) => ({ type: s.type, from: s.from, to: s.to, value: s.value })) };
     });
+
+const imageMarkdown = (src: string, alt: string): string => {
+  if (!/^assets\/[a-f0-9]{64}\.(png|jpg|gif|webp)$/.test(src)) throw new Error("image: invalid asset path");
+  return `![${alt.replace(/[\]\r\n]/g, " ").trim()}](${src})`;
+};
 
 // The headless collaborative client — now a WIRE ADAPTER over the shared editor core (ADR 017's
 // scheduled headless-core slice). The doc/commit/history loop this class used to carry beside the
@@ -467,6 +483,32 @@ export class Client {
       txn: tx({ origin: "append", agent: this.agent }, ...buildAppendOps(doc, this.agent, alloc, blocks)),
       extra: null,
     }), time).file;
+  }
+
+  appendImage(src: string, alt: string, time?: number): TxnFile {
+    return this.append(imageMarkdown(src, alt), time);
+  }
+
+  insertImage(src: string, alt: string, at?: number, time?: number): { file: TxnFile; block: string } {
+    const blocks = parseMarkdown(imageMarkdown(src, alt));
+    const imageBlock = blocks[0];
+    if (blocks.length !== 1 || imageBlock?.kind !== "image") throw new Error("image: could not parse image block");
+    const { file, extra } = this.commit((doc, alloc) => {
+      const blockId = alloc.alloc(1)[0]!;
+      const figureId = alloc.alloc(1)[0]!;
+      const caption = makeDoc(marker(alloc.alloc(1)[0]!, "paragraph"));
+      return {
+        txn: tx(
+          { origin: "append", agent: this.agent },
+          spliceAt(doc, at ?? positionCount(doc), 0, [
+            marker(blockId, "paragraph"),
+            island(figureId, "figure", { asset: imageBlock.src, alt: imageBlock.alt }, { caption }),
+          ]),
+        ),
+        extra: serializePositionId(blockId),
+      };
+    }, time);
+    return { file, block: extra };
   }
 
   // General escape hatch: build any Transaction against the current doc with a fresh allocator
