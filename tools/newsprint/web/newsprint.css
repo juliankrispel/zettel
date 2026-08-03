@@ -410,9 +410,11 @@ header#masthead .ui-tooltip {
 #editor li.z-task-list-item > .z-task-checkbox {
   appearance: none;
   box-sizing: border-box;
-  width: 0.82em;
-  height: 0.82em;
-  margin: 0 0.43em 0 -1.35em;
+  /* Form controls keep a browser-sized font unless told otherwise; rems keep this
+     marker at the same intentional scale as the surrounding editorial type. */
+  width: 1.18rem;
+  height: 1.18rem;
+  margin: 0 0.28rem 0 -0.82rem;
   border: 1px solid rgba(122, 74, 31, 0.55);
   border-radius: 2px;
   background: rgba(255, 253, 248, 0.52);
@@ -426,7 +428,7 @@ header#masthead .ui-tooltip {
 }
 #editor li.z-task-list-item > .z-task-checkbox:checked {
   border-color: #7a4a1f;
-  background: #7a4a1f url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='m2.1 6.1 2.25 2.25L9.9 2.9' fill='none' stroke='%23fffdf8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 0.72em 0.72em no-repeat;
+  background: #7a4a1f url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='m2.1 6.1 2.25 2.25L9.9 2.9' fill='none' stroke='%23fffdf8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 0.94rem 0.94rem no-repeat;
 }
 #editor li.z-task-list-item > .z-task-checkbox:focus-visible {
   outline: 2px solid rgba(122, 74, 31, 0.42);
