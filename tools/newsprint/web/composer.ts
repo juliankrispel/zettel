@@ -10,23 +10,24 @@
 // shape that keeps the draft alive through a repaint, because the draft is never copied
 // anywhere a repaint could fail to carry it forward.
 //
-// So: `createComposer` builds the textarea + send button EXACTLY ONCE, at construction, and
-// returns the same `el`/`textarea` for the component's whole lifetime. `setThread` never calls
-// `replaceChildren` (or any other DOM-recreating call) on `el` -- it only ever swaps
-// `textarea.value`, saving the outgoing thread's live value into a `Map<string, string>` keyed
-// by handle first. The draft lives in the DOM node and NOWHERE else: there is no shadow copy
-// kept in sync on every keystroke, so there is nothing for a caller to read except by way of
-// this same node. "Only Send enters the record" is the whole contract -- `onSend` fires once,
-// with the trimmed text, and no keystroke of a draft is ever written anywhere before that.
+// So: `createComposer` builds the editor host + send button EXACTLY ONCE, at construction, and
+// returns the same `el`/host for the component's whole lifetime. `setThread` never rebuilds the
+// composer shell for same-thread repaints. When the active thread actually changes, the current
+// draft editor's Doc is saved in a per-thread map and a private draft editor is mounted over the
+// new thread's saved Doc. "Only Send enters the record" is still the contract: the draft editor
+// is local-only until Send serializes its Doc to markdown and calls `onSend`.
 //
 // `pane.ts` (Task 6) is this module's counterpart and its beneficiary: `renderPane` writes only
 // into its own `#pane-body` child and never touches a sibling `#pane-composer` -- see that
 // file's own doc comment. `createComposer` sets `el.id = "pane-composer"` so main.ts's static
 // sibling (mounted once, beside `#pane-body`) is this exact element.
 import { agentColor } from "@zettel/marginalia";
+import { createEditor, type Editor } from "@zettel/editor";
+import { fromDoc, serialize } from "@zettel/markdown";
+import type { Doc } from "@zettel/model";
 import { Bold, Code, Italic, Link } from "lucide-preact";
 import { h, render } from "preact";
-import { attachMentionMenu, type MentionableSeat, type MentionMenu } from "./mention-menu.ts";
+import { initialOf, menuPlacement, type MentionableSeat } from "./mention-menu.ts";
 import { Button } from "./ui.tsx";
 
 export interface Composer {
@@ -35,6 +36,7 @@ export interface Composer {
   draftOf(handle: string): string;
   refreshMentions(): void;
   focus(): void;
+  insertText(text: string): void;
 }
 
 export interface MentionToken {
@@ -43,6 +45,94 @@ export interface MentionToken {
 }
 
 type FormatCommand = "bold" | "italic" | "code" | "link";
+
+interface DraftState {
+  editor: Editor;
+  destroy: () => void;
+}
+
+const markdownOf = (doc: Doc): string => serialize(fromDoc(doc)).trimEnd();
+
+const createDraft = (host: HTMLElement, onChange: () => void, doc?: Doc): DraftState => {
+  host.replaceChildren();
+  const editor = createEditor({
+    ...(doc === undefined ? {} : { doc }),
+    registerBuiltinIslands: false,
+    promptFor: (current) => current ?? "https://",
+  }).mount(host);
+  const refreshSoon = (): void => { queueMicrotask(onChange); };
+  host.addEventListener("beforeinput", refreshSoon);
+  host.addEventListener("keydown", refreshSoon);
+  return {
+    editor,
+    destroy: () => {
+      host.removeEventListener("beforeinput", refreshSoon);
+      host.removeEventListener("keydown", refreshSoon);
+      editor.destroy();
+    },
+  };
+};
+
+const textOffsetOfSelection = (host: HTMLElement): number | null => {
+  const sel = host.ownerDocument.defaultView?.getSelection();
+  if (!sel || sel.rangeCount === 0) return null;
+  const range = sel.getRangeAt(0);
+  if (!host.contains(range.startContainer)) return null;
+  const before = range.cloneRange();
+  before.selectNodeContents(host);
+  before.setEnd(range.startContainer, range.startOffset);
+  return before.toString().length;
+};
+
+const selectTextOffsets = (host: HTMLElement, from: number, to: number): boolean => {
+  const doc = host.ownerDocument;
+  const walker = doc.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+  let offset = 0;
+  let start: { node: Text; offset: number } | null = null;
+  let end: { node: Text; offset: number } | null = null;
+  for (let n = walker.nextNode(); n !== null; n = walker.nextNode()) {
+    const textNode = n as Text;
+    const next = offset + textNode.data.length;
+    if (start === null && from >= offset && from <= next) start = { node: textNode, offset: from - offset };
+    if (to >= offset && to <= next) { end = { node: textNode, offset: to - offset }; break; }
+    offset = next;
+  }
+  if (start === null || end === null) return false;
+  const range = doc.createRange();
+  range.setStart(start.node, start.offset);
+  range.setEnd(end.node, end.offset);
+  const sel = doc.defaultView?.getSelection();
+  if (!sel) return false;
+  sel.removeAllRanges();
+  sel.addRange(range);
+  return true;
+};
+
+const activeEditorQuery = (host: HTMLElement): { at: number; query: string; caret: number } | null => {
+  const caret = textOffsetOfSelection(host);
+  if (caret === null) return null;
+  const head = (host.textContent ?? "").slice(0, caret);
+  const at = head.lastIndexOf("@");
+  if (at < 0) return null;
+  const query = head.slice(at + 1);
+  if (/\s/.test(query)) return null;
+  const prev = at === 0 ? undefined : head[at - 1];
+  if (prev !== undefined && /[\p{L}\p{N}]/u.test(prev)) return null;
+  return { at, query, caret };
+};
+
+const seatTail = (seat: string): string => seat.split("/").at(-1) ?? seat;
+
+const rankMatch = (seat: string, query: string): number | null => {
+  if (query === "") return 0;
+  const needle = query.toLowerCase();
+  const full = seat.toLowerCase();
+  const tail = seatTail(seat).toLowerCase();
+  if (full.startsWith(needle)) return 0;
+  if (tail.startsWith(needle)) return 1;
+  if (full.includes(needle)) return 2;
+  return null;
+};
 
 export const mentionTokens = (text: string, seats: readonly string[]): readonly MentionToken[] => {
   const known = [...seats].sort((a, b) => b.length - a.length);
@@ -76,13 +166,13 @@ export const createComposer = (opts: {
   el.id = "pane-composer";
   el.className = "composer";
 
-  // Built ONCE, here, and never again -- this is the whole gate. Nothing downstream of this
-  // point ever calls `el.replaceChildren(...)`, `el.append(...)` a second time, or otherwise
-  // creates a new textarea/button; every later interaction mutates THESE two nodes in place.
-  const textarea = document.createElement("textarea");
-  textarea.className = "composer-input";
-  textarea.rows = 3;
-  textarea.setAttribute("aria-label", "reply");
+  // Built ONCE, here, and never again -- this is the whole shell gate. Nothing downstream of
+  // this point ever calls `el.replaceChildren(...)`, `el.append(...)` a second time, or creates
+  // a second tools/host/send set. The draft editor mounted inside `editorHost` is allowed to
+  // change only when the active thread changes or a sent draft is cleared.
+  const editorHost = document.createElement("div");
+  editorHost.className = "composer-input";
+  editorHost.setAttribute("aria-label", "reply");
 
   const tools = document.createElement("div");
   tools.className = "composer-tools";
@@ -96,21 +186,23 @@ export const createComposer = (opts: {
   preview.className = "composer-mentions";
   preview.hidden = true;
 
-  el.append(tools, textarea, preview, send);
-  const menu: MentionMenu | null = opts.seats ? attachMentionMenu(textarea, el, opts.seats) : null;
+  el.append(tools, editorHost, preview, send);
 
-  // Per-thread drafts, keyed by handle. `current` is the thread the textarea's live value
+  // Per-thread drafts, keyed by handle. `current` is the thread the draft editor's live Doc
   // currently belongs to (or `null` before the first `setThread` call) -- NOT necessarily the
-  // last key written to `drafts`, since the textarea's value can have changed by keystrokes
+  // last key written to `drafts`, since the editor Doc can have changed by keystrokes
   // since the last `setThread` call without this map hearing about it. That is deliberate: no
   // keystroke is copied into `drafts` until the moment a `setThread` call is about to move the
-  // textarea to a different thread (or `focus()`/`draftOf` need a value for a thread that is
-  // NOT the live one) and needs somewhere honest to put the outgoing text.
-  const drafts = new Map<string, string>();
+  // editor to a different thread and needs somewhere honest to put the outgoing draft.
+  const drafts = new Map<string, Doc>();
   let current: string | null = null;
+  let draft: DraftState = createDraft(editorHost, () => refreshMentions());
+  let menuEl: HTMLElement | null = null;
+  let menuMatches: readonly MentionableSeat[] = [];
+  let menuActive = 0;
 
   const refreshMentions = (): void => {
-    const tokens = mentionTokens(textarea.value, opts.mentionableSeats?.() ?? []);
+    const tokens = mentionTokens(markdownOf(draft.editor.doc), opts.mentionableSeats?.() ?? []);
     preview.textContent = "";
     preview.hidden = tokens.length === 0;
     for (const t of tokens) {
@@ -122,64 +214,131 @@ export const createComposer = (opts: {
     }
   };
 
-  const replaceSelection = (
-    nextValue: string,
-    nextSelection: { start: number; end: number },
-  ): void => {
-    textarea.value = nextValue;
-    textarea.focus();
-    textarea.setSelectionRange(nextSelection.start, nextSelection.end);
-    refreshMentions();
+  const closeMenu = (): void => {
+    menuEl?.remove();
+    menuEl = null;
+    menuMatches = [];
+    menuActive = 0;
   };
 
-  const surroundSelection = (prefix: string, suffix: string, placeholder: string): void => {
-    const start = textarea.selectionStart ?? textarea.value.length;
-    const end = textarea.selectionEnd ?? start;
-    const selected = textarea.value.slice(start, end);
-    const inner = selected === "" ? placeholder : selected;
-    replaceSelection(
-      `${textarea.value.slice(0, start)}${prefix}${inner}${suffix}${textarea.value.slice(end)}`,
-      { start: start + prefix.length, end: start + prefix.length + inner.length },
-    );
+  const pickMention = (seat: string): void => {
+    const q = activeEditorQuery(editorHost);
+    if (!q) { closeMenu(); return; }
+    if (!selectTextOffsets(editorHost, q.at, q.caret)) { closeMenu(); return; }
+    draft.editor.type(`@${seat} `);
+    refreshMentions();
+    closeMenu();
+    editorHost.focus();
+  };
+
+  const paintMenu = (): void => {
+    if (!menuEl) {
+      menuEl = editorHost.ownerDocument.createElement("div");
+      menuEl.className = "mention-menu";
+      menuEl.setAttribute("role", "listbox");
+      menuEl.setAttribute("aria-label", "mention seats");
+      el.appendChild(menuEl);
+    }
+    menuEl.textContent = "";
+    menuMatches.forEach((s, i) => {
+      const b = editorHost.ownerDocument.createElement("button");
+      b.type = "button";
+      b.className = [i === menuActive ? "active" : "", "present"].filter(Boolean).join(" ");
+      b.setAttribute("role", "option");
+      b.setAttribute("aria-selected", String(i === menuActive));
+      const mono = editorHost.ownerDocument.createElement("span");
+      mono.className = "monogram";
+      mono.textContent = initialOf(s.seat);
+      mono.style.color = agentColor(s.seat);
+      const name = editorHost.ownerDocument.createElement("span");
+      name.className = "name";
+      name.textContent = s.seat;
+      b.append(mono, name);
+      b.setAttribute("aria-label", `${s.seat} - here now`);
+      b.onmousedown = (event) => { event.preventDefault(); };
+      b.onclick = () => pickMention(s.seat);
+      menuEl!.appendChild(b);
+    });
+    const fieldRect = editorHost.getBoundingClientRect();
+    const menuHeight = menuEl.getBoundingClientRect().height;
+    const viewportHeight = editorHost.ownerDocument.defaultView?.innerHeight ?? 0;
+    const place = menuPlacement(fieldRect.top, fieldRect.bottom, menuHeight, viewportHeight);
+    menuEl.classList.toggle("below", place === "below");
+    const available = place === "above"
+      ? fieldRect.top - 4
+      : viewportHeight - fieldRect.bottom - 4;
+    menuEl.style.maxHeight = `${Math.max(0, Math.min(viewportHeight * 0.4, available))}px`;
+  };
+
+  const refreshMenu = (): void => {
+    const q = activeEditorQuery(editorHost);
+    if (!q || !opts.seats) { closeMenu(); return; }
+    menuMatches = opts.seats()
+      .map((s) => ({ seat: s, rank: rankMatch(s.seat, q.query) }))
+      .filter((s): s is { seat: MentionableSeat; rank: number } => s.rank !== null)
+      .sort((a, b) => a.rank - b.rank || a.seat.seat.localeCompare(b.seat.seat))
+      .map((s) => s.seat);
+    if (menuMatches.length === 0) { closeMenu(); return; }
+    if (menuActive >= menuMatches.length) menuActive = 0;
+    paintMenu();
+  };
+
+  const handleMenuKey = (e: KeyboardEvent): boolean => {
+    if (!menuEl || menuMatches.length === 0) return false;
+    if (e.key === "Escape") { e.preventDefault(); closeMenu(); return true; }
+    if (e.key === "ArrowDown") { e.preventDefault(); menuActive = (menuActive + 1) % menuMatches.length; paintMenu(); return true; }
+    if (e.key === "ArrowUp") { e.preventDefault(); menuActive = (menuActive - 1 + menuMatches.length) % menuMatches.length; paintMenu(); return true; }
+    if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pickMention(menuMatches[menuActive]!.seat); return true; }
+    return false;
   };
 
   const applyFormat = (command: FormatCommand): void => {
     if (command === "bold") {
-      surroundSelection("**", "**", "bold");
+      draft.editor.bold();
+      refreshMentions();
+      editorHost.focus();
       return;
     }
     if (command === "italic") {
-      surroundSelection("*", "*", "italic");
+      draft.editor.italic();
+      refreshMentions();
+      editorHost.focus();
       return;
     }
     if (command === "code") {
-      surroundSelection("`", "`", "code");
+      draft.editor.code();
+      refreshMentions();
+      editorHost.focus();
       return;
     }
+    draft.editor.link("https://");
+    refreshMentions();
+    editorHost.focus();
+  };
 
-    const start = textarea.selectionStart ?? textarea.value.length;
-    const end = textarea.selectionEnd ?? start;
-    const selected = textarea.value.slice(start, end);
-    const label = selected === "" ? "link" : selected;
-    const href = "https://";
-    const next = `${textarea.value.slice(0, start)}[${label}](${href})${textarea.value.slice(end)}`;
-    const hrefStart = start + label.length + 3;
-    replaceSelection(next, { start: hrefStart, end: hrefStart + href.length });
+  const saveCurrent = (): void => {
+    if (current !== null) drafts.set(current, draft.editor.doc);
+  };
+
+  const replaceDraft = (doc?: Doc): void => {
+    closeMenu();
+    draft.destroy();
+    draft = createDraft(editorHost, () => refreshMentions(), doc);
+    refreshMentions();
   };
 
   const doSend = (): void => {
     if (current === null) return;
-    const text = textarea.value.trim();
+    const text = markdownOf(draft.editor.doc).trim();
     if (text === "") return; // an empty (or whitespace-only) draft sends nothing
     opts.onSend(current, text);
-    textarea.value = "";
-    drafts.set(current, "");
+    drafts.delete(current);
+    replaceDraft();
     refreshMentions();
-    textarea.focus();
+    editorHost.focus();
   };
 
   send.addEventListener("click", () => doSend());
-  textarea.addEventListener("input", refreshMentions);
 
   const iconProps = { size: 16, strokeWidth: 1.9, "aria-hidden": "true" } as const;
   const tool = (label: string, command: FormatCommand, icon: typeof Bold) =>
@@ -197,13 +356,17 @@ export const createComposer = (opts: {
     tool("Link", "link", Link),
   ), tools);
 
-  // Enter sends; Shift+Enter makes a newline (the textarea's own default, left alone).
-  textarea.addEventListener("keydown", (e) => {
-    if (menu?.handleKey(e)) return;
-    if (e.key !== "Enter" || e.shiftKey) return;
+  // Enter belongs to the mounted editor now. Cmd/Ctrl+Enter keeps a keyboard send path without
+  // stealing paragraph creation from the draft.
+  editorHost.addEventListener("keydown", (e) => {
+    if (handleMenuKey(e)) return;
+    if (e.key !== "Enter" || (!e.metaKey && !e.ctrlKey)) return;
     e.preventDefault();
     doSend();
   });
+  editorHost.addEventListener("keyup", () => refreshMenu());
+  editorHost.addEventListener("pointerup", () => refreshMenu());
+  editorHost.addEventListener("blur", () => closeMenu());
 
   return {
     el,
@@ -211,46 +374,35 @@ export const createComposer = (opts: {
     setThread(handle) {
       // A repaint with the SAME thread (main.ts's `paintPane` on every doc change while the
       // Study pane stays open) must do NOTHING -- not even refresh mentions. Mention inputs
-      // (roster, record authors, which thread is open) did not change; touching the textarea
+      // (roster, record authors, which thread is open) did not change; touching the draft editor
       // or calling `mentionableSeats()` would be wasted work on the keypress paint path.
       if (handle === current) return;
 
-      // Save the OUTGOING thread's draft as the textarea's CURRENT value (not whatever was
-      // last saved for it) -- a keystroke typed since the previous `setThread` call must not be
-      // lost when the reader switches threads.
-      if (current !== null) drafts.set(current, textarea.value);
+      // Save the OUTGOING thread's draft as the editor's CURRENT doc -- a keystroke typed since
+      // the previous `setThread` call must not be lost when the reader switches threads.
+      saveCurrent();
       current = handle;
 
-      // Caret state is read BEFORE the value is overwritten below, and restored only when the
-      // node already held focus -- a repaint that finds the composer unfocused has no caret to
-      // preserve, and forcing one in would itself be a small version of the bug this guards
-      // against (stealing focus nobody asked for).
-      const hadFocus = document.activeElement === textarea;
-      const start = textarea.selectionStart ?? 0;
-      const end = textarea.selectionEnd ?? 0;
-
-      textarea.value = handle === null ? "" : (drafts.get(handle) ?? "");
-      refreshMentions();
-      menu?.refresh();
-
-      if (hadFocus) {
-        textarea.focus();
-        const max = textarea.value.length;
-        textarea.setSelectionRange(Math.min(start, max), Math.min(end, max));
-      }
+      replaceDraft(handle === null ? undefined : drafts.get(handle));
     },
 
     draftOf(handle) {
-      return handle === current ? textarea.value : (drafts.get(handle) ?? "");
+      const saved = drafts.get(handle);
+      return handle === current ? markdownOf(draft.editor.doc) : (saved === undefined ? "" : markdownOf(saved));
     },
 
     refreshMentions() {
       refreshMentions();
-      menu?.refresh();
+      refreshMenu();
     },
 
     focus() {
-      textarea.focus();
+      editorHost.focus();
+    },
+
+    insertText(text) {
+      draft.editor.type(text);
+      refreshMentions();
     },
   };
 };

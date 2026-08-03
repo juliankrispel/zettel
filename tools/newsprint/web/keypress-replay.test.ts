@@ -151,7 +151,7 @@ test("the paint seam replays zero history ops when the open thread is unchanged,
     repaint();
 
     expect(getReplayOpsDuringPaint(), "paintPane must not replay the txn log when the thread is unchanged").toBe(0);
-    expect(composer.el.querySelector("textarea")?.value ?? "", "composer draft untouched by a body repaint").toBe("");
+    expect(composer.draftOf(handle), "composer draft untouched by a body repaint").toBe("");
   } finally {
     ed.destroy();
     editorHost.remove();

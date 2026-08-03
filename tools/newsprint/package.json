@@ -12,6 +12,7 @@
   "dependencies": {
     "@zettel/editor": "workspace:*",
     "@zettel/island-comment": "workspace:*",
+    "@zettel/markdown": "workspace:*",
     "@zettel/marginalia": "workspace:*",
     "@zettel/model": "workspace:*",
     "@zettel/projection": "workspace:*",

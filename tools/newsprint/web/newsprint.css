@@ -874,6 +874,10 @@ body.is-resizing-pane {
   outline: none;
 }
 .composer-input {
+  box-sizing: border-box;
+  min-height: 4.8rem;
+  max-height: 15rem;
+  overflow-y: auto;
   font-family: inherit;
   font-size: 0.94rem;
   line-height: 1.5;
@@ -882,7 +886,22 @@ body.is-resizing-pane {
   border: 1px solid rgba(122, 74, 31, 0.25);
   border-radius: 2px;
   padding: 0.5rem;
-  resize: vertical;
+  outline: none;
+}
+.composer-input:focus {
+  border-color: rgba(122, 74, 31, 0.42);
+  box-shadow: 0 0 0 2px rgba(122, 74, 31, 0.08);
+}
+.composer-input p,
+.composer-input blockquote,
+.composer-input pre,
+.composer-input ul,
+.composer-input ol {
+  margin-top: 0;
+  margin-bottom: 0.45rem;
+}
+.composer-input > :last-child {
+  margin-bottom: 0;
 }
 .composer-mentions {
   display: flex;
