@@ -735,15 +735,40 @@ The negative gate alone cannot detect a deleted reporting call — zero reported
 indistinguishable from its side, which is the same silence this ADR exists to prevent, reappearing
 one level up in the gates themselves.
 
-**Corollary.** If a layer's positive control cannot be constructed — no input at any level reaches
-the fallback — that fallback is dead code and is **deleted, not instrumented**. An unreachable
+**Corollary — accidental unreachability only.** If no input at any level reaches a fallback and
+nobody meant it that way, it is dead code and is **deleted, not instrumented**. An unreachable
 fallback wearing a sink is ceremony.
 
-**Why the naming requirement earned this.** In its first field test, the header-comment requirement's
-*absence* predicted both defect sites: `threads.ts` named no clients and held both 2026-08-03
-regressions, while `sumtree.ts`, `projector.ts` and `mount.ts` named theirs and held none.
-Compliance markers that predict bugs are the cheapest static analysis there is — which is the
-argument for making this one enforceable rather than advisory.
+Deliberately pre-built machinery is the exception, with house precedent that has already paid off
+(`reconcileOverLive` sat unreachable for weeks and became the selective-undo reconciler). Such a path
+must (1) declare itself as deliberate — an existing self-description counts — (2) take the sink
+anyway, and (3) carry a positive control at whatever level can construct one, unit-level included.
+No control at any level means it is speculation, not future-proofing, and it goes. **Future-proofing
+must be observable too.**
+
+**Instrumentation applies only where a fast path EXISTS.** A layer that is unconditionally O(record)
+has nothing to fall back from; a sink there reports "always", which is a fact rather than an alarm,
+and a zero-hit gate on it could only ever fail. Those layers are build-a-fast-path roadmap rows.
+
+### Rationale: a comment is unfalsifiable, a counter is not
+
+An earlier draft argued the header-comment requirement had proved itself — that its absence predicted
+both 2026-08-03 defect sites. **The audit refuted that**, verified against commit dates:
+`sumtree.ts`'s doctrine line and ADR 022 entered in the same commit (`473d18c`); `main.ts`'s and
+`editor-core/store.ts`'s came in `490fb9c`, the mention-refresh fix; of three layers called
+compliant exactly one is, the other two having matched a grep on 2026-07-20 and 2026-07-21 comments
+about unrelated things; and both defects were one file counted twice.
+
+What survived is a better marker: **every layer with a call-count gate has a bounded, tested fast
+path; every layer without one carries record-wide work nobody has measured.** A header comment
+asserts something no test can contradict. A counter through a sink can be contradicted by a red
+test. That is the argument for this amendment.
+
+**Required validation for any discrimination claim.** A claim that a test discriminates must be
+demonstrated, not asserted: invert the rule under test and report which tests go red. This standard
+caught a 500-run property test that would have passed under a wrong winner rule, and then caught its
+replacement, which still could not fail. A test that appears to pin a rule and structurally cannot is
+worse than none, because it invites future readers to trust it.
 ```
 
 - [ ] **Step 2: Verify links resolve**
