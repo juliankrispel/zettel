@@ -807,8 +807,10 @@ deleted reporting call -- zero reported and zero occurred look identical from it
 side. Corollary: a fallback whose positive control cannot be constructed is dead
 code and gets deleted rather than instrumented.
 
-Rationale from the first field test of the naming requirement: its absence
-predicted both of 2026-08-03's defect sites."
+Rationale, corrected: an earlier draft claimed the naming requirement's absence
+predicted both defect sites. The audit refuted that against commit dates. What
+survives is the call-count-gate correlation -- a comment asserts what no test can
+contradict; a counter can be contradicted by a red test."
 ```
 
 ### Task 9: Instrument and gate one layer — the per-row template
