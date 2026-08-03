@@ -651,6 +651,22 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
   width: 14rem;
   transition: opacity 180ms ease, transform 180ms ease;
 }
+/* Below the desktop measure there is no right-hand margin to spend. The left
+   gutter still exists on tablet widths, so move the compact thread index there
+   rather than laying it over the prose it annotates. */
+@media (max-width: 900px) {
+  #rail {
+    left: clamp(0.75rem, 2vw, 1.25rem);
+    right: auto;
+    width: 6rem;
+  }
+  .rail-card {
+    gap: 0.08rem;
+    padding: 0.32rem 0.38rem;
+  }
+  .rail-kind { font-size: 0.62rem; }
+  .rail-meta { font-size: 0.52rem; }
+}
 body[data-comments-sidebar="hidden"] #rail {
   opacity: 0;
   pointer-events: none;
