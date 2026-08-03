@@ -221,12 +221,12 @@ header#masthead .ui-tooltip {
   box-sizing: border-box;
   width: max-content;
   max-width: min(22rem, calc(100vw - 2rem));
-  padding: 0.28rem 0.42rem;
-  border: 1px solid rgba(122, 74, 31, 0.22);
+  padding: 0.3rem 0.45rem;
+  border: 1px solid rgba(122, 74, 31, 0.2);
   border-radius: 3px;
-  background: rgba(26, 23, 18, 0.94);
-  color: #fffdf8;
-  box-shadow: 0 0.35rem 1rem rgba(26, 23, 18, 0.16);
+  background: rgba(255, 253, 248, 0.97);
+  color: #4a4137;
+  box-shadow: 0 0.3rem 0.9rem rgba(26, 23, 18, 0.1);
   font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
   font-size: 0.58rem;
   line-height: 1.35;
@@ -241,8 +241,7 @@ header#masthead .ui-tooltip {
 .ui-tooltip::before {
   content: attr(data-label);
 }
-.ui-tooltip-root:hover .ui-tooltip,
-.ui-tooltip-root:focus-within .ui-tooltip {
+.ui-tooltip-root.is-visible .ui-tooltip {
   opacity: 1;
   transform: translate(-50%, 0);
 }
@@ -297,7 +296,7 @@ header#masthead .ui-tooltip {
   max-width: 52ch;
   line-height: 1.8;
 }
-#editor p + p { text-indent: 1.5em; }
+#editor p + p { margin-top: 0.72rem; }
 
 .floating-toolbar-shell {
   z-index: 40;

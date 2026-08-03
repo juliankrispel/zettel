@@ -1,6 +1,6 @@
 /** @jsxImportSource preact */
 import { type ComponentChildren, type JSX } from "preact";
-import { useMemo } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 
 let nextTooltipId = 0;
 
@@ -16,8 +16,37 @@ export interface TooltipProps {
 
 export const Tooltip = ({ label, children }: TooltipProps) => {
   const id = useTooltipId();
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof document === "undefined") return;
+
+    const hide = (): void => setVisible(false);
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") hide();
+    };
+
+    window.addEventListener("blur", hide);
+    window.addEventListener("pagehide", hide);
+    document.addEventListener("visibilitychange", hide);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("blur", hide);
+      window.removeEventListener("pagehide", hide);
+      document.removeEventListener("visibilitychange", hide);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
+
   return (
-    <span className="ui-tooltip-root">
+    <span
+      className={`ui-tooltip-root${visible ? " is-visible" : ""}`}
+      onPointerEnter={() => setVisible(true)}
+      onPointerLeave={() => setVisible(false)}
+      onFocusIn={() => setVisible(true)}
+      onFocusOut={() => setVisible(false)}
+      onClick={() => setVisible(false)}
+    >
       {children({ "aria-describedby": id })}
       <span id={id} role="tooltip" className="ui-tooltip" aria-label={label} data-label={label} />
     </span>
