@@ -38,3 +38,24 @@ test("an in-order arrival costs ONE apply, whatever the log already holds", () =
 
   expect(store.debugApplyCount() - before, "in-order arrival must not re-derive from base").toBe(1);
 });
+
+test("an out-of-order arrival replays from a checkpoint, not from base", () => {
+  const store = createStore(base, { agent: "a" });
+  for (let i = 0; i < 200; i++) {
+    store.applyExternal([
+      { txn: insertAt("b", i, store.getDoc(), 1, "x"), order: { seq: i + 10, agent: "b", counter: i }, consumed: i },
+    ]);
+  }
+  store.getDoc();
+  const before = store.debugApplyCount();
+
+  // A straggler whose seq places it near the END of a 200-entry log (a realistic concurrency
+  // window -- seconds, not the whole record).
+  store.applyExternal([
+    { txn: insertAt("c", 0, base, 1, "S"), order: { seq: 205, agent: "c", counter: 0 }, consumed: 0 },
+  ]);
+  store.getDoc();
+
+  const cost = store.debugApplyCount() - before;
+  expect(cost, `replayed ${cost} txns; must be bounded by the window, not the 200-entry log`).toBeLessThanOrEqual(70);
+});

@@ -244,11 +244,19 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
   // send-time anchoring against the Client's convergent doc, digest checks).
   let docMemo: Doc | null = null;
   let memoCount = 0;
+  // Checkpoints let an out-of-order arrival re-derive from the nearest snapshot AT OR BEFORE its
+  // insertion index instead of from base. Stride is a space/time trade: one retained Doc per 64
+  // log entries (Docs share structure, so a checkpoint is a pointer, not a copy). Worst case for
+  // an arrival at index i is (i mod STRIDE) + (log.length - i) applies -- bounded by the
+  // concurrency gap plus the stride, never by record size.
+  const CHECKPOINT_STRIDE = 64;
+  const checkpoints: { count: number; doc: Doc }[] = [];
   const getDoc = (): Doc => {
     if (docMemo === null) { docMemo = base; memoCount = 0; }
     for (let i = memoCount; i < log.length; i++) {
       applyCount++;
       docMemo = apply(docMemo, log[i]!.txn, opts.onSkip);
+      if ((i + 1) % CHECKPOINT_STRIDE === 0) checkpoints.push({ count: i + 1, doc: docMemo });
     }
     memoCount = log.length;
     return docMemo;
@@ -257,7 +265,11 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
   // survives. `invalidateAll` is the base-reset, kept for mutations that cannot name an index.
   const invalidateFrom = (fromIndex: number) => {
     if (fromIndex >= memoCount) return; // memo is still a valid prefix; nothing to drop
-    docMemo = null; memoCount = 0; // Task 3 replaces this with checkpoint replay
+    // Drop every checkpoint at or after the disturbance, then restart from the newest survivor.
+    while (checkpoints.length > 0 && checkpoints[checkpoints.length - 1]!.count > fromIndex) checkpoints.pop();
+    const cp = checkpoints[checkpoints.length - 1];
+    docMemo = cp ? cp.doc : base;
+    memoCount = cp ? cp.count : 0;
   };
 
   const commitListeners = new Set<CommitListener>();
