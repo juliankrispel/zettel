@@ -84,6 +84,7 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   const islandZid = ctx.zid(node.id);
   figure.setAttribute("data-z-island", islandZid);
   figure.setAttribute("contenteditable", "false");
+  figure.tabIndex = 0;
 
   const media = document.createElement("div");
   media.className = "fig-media";
@@ -105,7 +106,7 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   // model range to act on. Selecting the shell gives mount the figure's one-position range;
   // the editable caption deliberately sits outside this handler.
   media.addEventListener("click", () => {
-    figure.closest<HTMLElement>("[contenteditable=true]")?.focus({ preventScroll: true });
+    figure.focus({ preventScroll: true });
     const selection = window.getSelection();
     if (selection === null) return;
     const range = document.createRange();

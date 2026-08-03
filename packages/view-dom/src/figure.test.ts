@@ -102,16 +102,15 @@ test("an uploaded figure with no persisted caption slot exposes an empty editabl
   expect(handle.escapes()).toBe(0);
 });
 
-test("clicking uploaded figure media selects the atomic island so Delete removes it", () => {
+test.each(["Backspace", "Delete"])("clicking uploaded figure media selects it visibly and %s removes it", (key) => {
   handle = mount(root, uploadedFigureDoc());
+  const figure = root.querySelector<HTMLElement>("figure")!;
   root.querySelector<HTMLElement>(".fig-media")!.click();
 
   expect(handle.selectionOffsets()).toEqual({ from: 1, to: 2 });
-  root.dispatchEvent(new InputEvent("beforeinput", {
-    inputType: "deleteContentForward",
-    cancelable: true,
-    bubbles: true,
-  }));
+  expect(document.activeElement).toBe(figure);
+  expect(figure.tabIndex).toBe(0);
+  figure.dispatchEvent(new KeyboardEvent("keydown", { key, cancelable: true, bubbles: true }));
 
   expect(root.querySelector("figure")).toBeNull();
   expect(positionCount(handle.getDoc())).toBe(1);

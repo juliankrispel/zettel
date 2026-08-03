@@ -633,6 +633,22 @@ export const mount = (
       return s && s.rangeCount > 0 ? s.getRangeAt(0).startContainer : null;
     };
 
+    // The exact DOM shape produced by an atomic island click: selectNode(islandEl) creates
+    // a one-child range in the containing block. This is intentionally stricter than merely
+    // asking for a one-position model range (a selected character is also one position).
+    const selectedAtomicIsland = (): HTMLElement | null => {
+      const selection = window.getSelection();
+      if (selection === null || selection.rangeCount !== 1) return null;
+      const range = selection.getRangeAt(0);
+      if (
+        range.collapsed ||
+        range.startContainer !== range.endContainer ||
+        range.endOffset !== range.startOffset + 1
+      ) return null;
+      const node = range.startContainer.childNodes[range.startOffset];
+      return node instanceof HTMLElement && node.hasAttribute("data-z-island") ? node : null;
+    };
+
     // ROUTING (Task 6, carry-in 3): a cell `<td>` host is ce=true INSIDE the
     // ce=false table shell, itself under rootEl -- so a beforeinput/keydown fired
     // at a cell BUBBLES to rootEl and reaches the ROOT binding's listener too.
@@ -1155,6 +1171,24 @@ export const mount = (
       const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
       writeSelection(selAfter);
       pushUndo({ group, selBefore: { lo, hi }, selAfter });
+      redoStack = [];
+      resetBurst();
+      return true;
+    };
+
+    // A focused ce=false island does not reliably produce beforeinput after a Delete or
+    // Backspace keydown. Commit its already-resolved atomic selection directly while keeping
+    // ordinary text selections on the browser's authoritative beforeinput path.
+    const commitAtomicDelete = (lo: number, hi: number): boolean => {
+      const doc = ctx.getDoc();
+      const group = `group-${groupSeq++}`;
+      const plan = planEdit(doc, alloc, { kind: "delete", lo, hi }, group);
+      if (!plan) return false;
+      ctx.commit(plan.txn, "edit");
+      syncDom();
+      const caret = Math.max(0, Math.min(plan.caretAfter, positionCount(ctx.getDoc())));
+      writeCaret(caret);
+      pushUndo({ group, selBefore: { lo, hi }, selAfter: { lo: caret, hi: caret } });
       redoStack = [];
       resetBurst();
       return true;
@@ -2176,6 +2210,16 @@ export const mount = (
       // unless the selection is ours -- the owning binding handles it.
       if (isForeign(selAnchor())) return;
       const key = e.key.toLowerCase();
+      if ((key === "backspace" || key === "delete") && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const islandEl = selectedAtomicIsland();
+        const range = islandEl === null ? null : resolveRange();
+        if (range !== null && range.lo < range.hi) {
+          e.preventDefault();
+          markHandled();
+          loop.runExclusive(() => commitAtomicDelete(range.lo, range.hi));
+          return;
+        }
+      }
       if (key === "arrowleft" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
         const r = resolveRange();
         if (r !== null && r.lo === r.hi) {
