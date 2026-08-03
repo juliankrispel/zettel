@@ -65,6 +65,10 @@ export interface Editor {
   // `onCommit`, and preserves the local caret. See mount.ts's setDoc doc comment for the full
   // contract.
   setDoc(doc: Doc): void;
+  // ADR 023 amendment, refinement 1: re-exposes MountHandle.observeIds -- advance the id
+  // clock past every id `txn` carries, WITHOUT applying, rendering, or notifying. See
+  // mount.ts's observeIds doc comment for the full contract.
+  observeIds(txn: Transaction | readonly Transaction[]): void;
   subscribe(listener: () => void): () => void;
   // Re-render the current Doc and decoration providers without producing a transaction.
   refresh(): void;
@@ -400,6 +404,7 @@ export const createEditor = (opts?: {
     onCommit(listener) { return need().onCommit(listener); },
     applyExternal(txn) { need().applyExternal(txn); },
     setDoc(next) { need().setDoc(next); },
+    observeIds(txn) { need().observeIds(txn); },
     subscribe(listener) { return need().subscribe(listener); },
     refresh() { need().refresh(); },
     selectionOffsets() { return need().selectionOffsets(); },

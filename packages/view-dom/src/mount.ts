@@ -165,6 +165,10 @@ export interface MountHandle {
   // surface's job is to display its transitions, not to fold transactions of its own. Adds no
   // History entry, fires `subscribe` but never `onCommit`, and preserves the local caret.
   setDoc(doc: Doc): void;
+  // ADR 023 amendment, refinement 1: advance the id clock past every id these transactions
+  // carry, WITHOUT applying, rendering, or notifying. Rendering may be deferred to a
+  // flush-safe boundary; clock correctness may not be deferred with it.
+  observeIds(txn: Transaction | readonly Transaction[]): void;
   activeMarks(): { bold?: boolean; italic?: boolean; code?: boolean; link?: string; blockType?: string };
   // Presentation refresh outside the transaction path: recomputes projection/decorations and
   // reconciles the DOM without changing Doc, History, allocator, or onCommit stream.
@@ -3086,6 +3090,11 @@ export const mount = (
       }
       notify();
     }),
+    // ADR 023 amendment, refinement 1: the `alloc.observe` half of `applyExternal`, with no
+    // `apply()`, no render, no notify beside it -- `loop.observeIds` (txn-loop.ts) IS that
+    // half, split out. No `runExclusive` wrap: this never touches `doc`, never calls a hook,
+    // so it cannot re-enter anything a listener could observe.
+    observeIds: (txn) => loop.observeIds(txn),
     // Root-delegated: resolves against the ROOT binding's doc-view + offset map. A selection
     // inside a table cell is foreign to the root binding, so this returns null for it (the
     // Minor nested-host limitation -- see the interface doc comment).

@@ -7,6 +7,7 @@ import { Client } from "../../collab-proto/src/client-core.ts";
 import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
 import { txnFromJson, txnOf, rangeStart } from "../../collab-proto/src/txn-io.ts";
 import { createCommitScheduler } from "./commit-scheduler.ts";
+import { createPeerRenderBoundary, type PeerRenderBoundary } from "./boundary-render.ts";
 import { mountConversation, skipCollector } from "./boot.ts";
 import { classify, type ThreadView } from "./threads.ts";
 import { renderPane } from "./pane.ts";
@@ -77,6 +78,11 @@ let editor: Editor | null = null;
 let writer: Writer | null = null;
 let poster: ReliablePoster | null = null;
 let flushLocalEdits: (() => void) | null = null;
+// ADR 023 amendment: the peer-render boundary rule (boundary-render.ts). Created in `load()`
+// alongside the commit scheduler it wraps; `refresh()` (module scope, called from `connect()`
+// only after `load()` has fully resolved) reaches it through this variable rather than a
+// closure, same discipline `editor`/`client` already follow.
+let peerBoundary: PeerRenderBoundary | null = null;
 let attributionPainter: AttributionPainter | null = null;
 const attributionIndexFor = createAttributionIndexCache();
 let rosterSeats: readonly string[] = [];
@@ -523,7 +529,7 @@ const post = (file: WireFile): void => {
 };
 
 const refresh = async (): Promise<void> => {
-  if (!client || !editor) return;
+  if (!client || !editor || !peerBoundary) return;
   // A read failure is NOT an alarm on its own -- the writer's own words are safe, and the
   // banner must mean exactly one thing ("the record does not have what you typed") or it will
   // be learned as background noise. It must still not become an unhandled rejection, so the
@@ -537,11 +543,16 @@ const refresh = async (): Promise<void> => {
   const known = new Set(client.files().map((f) => f.name));
   const fresh = asFiles(body.txns).filter((f) => !known.has(f.name));
   if (fresh.length === 0) return;
-  client.integrate(fresh); // fold every remote txn into the full doc first (caller-sync contract)
+  // ADR 023 amendment: ARRIVAL is unconditional -- the Store folds the peer's work and the
+  // editor's allocator observes its ids right now, whatever the editor is doing. Only the
+  // RENDER waits for a flush-safe boundary (peerArrived below), because rendering a Store
+  // that does not yet hold the user's unflushed keystrokes would discard them.
+  client.integrate(fresh);
+  const arriving = fresh.map((f) => txnOf(txnFromJson(f.json)));
+  editor.observeIds(arriving);
   for (const agent of agentsFromFiles(fresh)) seatsInRecord.add(agent);
   recomputeMentionSeats();
-  fresh.sort(compareOrder);
-  for (const f of fresh) editor.applyExternal(txnOf(txnFromJson(f.json)));
+  peerBoundary.peerArrived();
 };
 
 // `?as=` is how this tab appears in the butler's presence roster.
@@ -796,8 +807,26 @@ const load = async (): Promise<void> => {
   // a half-formed IME character (matchInputRule's third condition), and the rules run in
   // this file rather than inside mount, so they need their own view of the flag.
   let composing = false;
+
+  // ADR 023 amendment: the boundary rule (boundary-render.ts) -- a peer transaction has
+  // already been folded into the Store by `refresh()`'s unconditional arrival; this decides
+  // WHEN it is safe to paint. `render` is `editor.setDoc(client.doc)`: by the time it runs,
+  // `flush` (if it ran) has already folded this seat's own pending keystrokes into the
+  // Client's doc, so the Store `setDoc` hands the editor always already contains them.
+  const boundary = createPeerRenderBoundary({
+    pendingLocalEdits: () => scheduler.pendingCount(),
+    composing: () => composing,
+    flush: () => scheduler.flush(),
+    render: () => { editor!.setDoc(client!.doc); },
+  });
+  peerBoundary = boundary;
+
   $("editor").addEventListener("compositionstart", () => { composing = true; scheduler.setComposing(true); });
-  $("editor").addEventListener("compositionend", () => { composing = false; scheduler.setComposing(false); });
+  $("editor").addEventListener("compositionend", () => {
+    composing = false;
+    scheduler.setComposing(false); // flushes the composed run
+    boundary.compositionEnded();   // then any peer render owed while composing
+  });
 
   // blur does not bubble -- capture on `document` catches it on its way down to whatever
   // element actually lost focus, same pattern the amendment calls for.

@@ -72,12 +72,17 @@ export const createWriter = (deps: WriteDeps): Writer => {
     }
   };
 
-  // Step 4 + 5, factored once: post to the wire, then feed the SAME transaction to the editor's
-  // own applyExternal so its allocator observes every id the Client just minted. Order matches
-  // the task brief exactly (post, then applyExternal).
+  // Step 4 + 5, factored once: post to the wire, then feed the SAME transaction's ids to the
+  // editor's allocator (observeIds -- ADR 023 amendment) and show the Client's own doc, which
+  // already contains this write. Order matches the task brief exactly (post, then observe,
+  // then render). Not `applyExternal`: the write door already flushed the scheduler
+  // (`ensureFlushed`, above), so the Client's doc IS current here -- an immediate `setDoc` is
+  // safe without going through the peer-render boundary's flush-first machinery, which exists
+  // for arrivals racing an in-flight local burst, not for this seat's own just-flushed write.
   const postAndApply = (file: { name: string; json: string }): void => {
     post(file);
-    editor.applyExternal(txnOf(txnFromJson(file.json)));
+    editor.observeIds(txnOf(txnFromJson(file.json)));
+    editor.setDoc(client.doc);
   };
 
   return {

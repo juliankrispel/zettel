@@ -126,6 +126,14 @@ export interface TxnLoop {
   // (no History, no pendingCommits) and NOT `applyExternal` (nothing to integrate -- the
   // ordering decision already happened upstream, which is the entire point).
   setDoc(next: Doc): void;
+  // ADR 023 amendment, refinement 1: advance the allocator's clock past every id `txn`
+  // carries -- exactly the `alloc.observe` half of `applyExternal`, WITHOUT applying any op,
+  // rendering, or notifying. The Store is the only materializer (setDoc is how its doc
+  // reaches the screen); what this closes is the id-clock side of that split, so a peer's
+  // (or this seat's OWN second allocator's -- the two-allocators-one-seat case) ids are
+  // observed the instant they arrive, never deferred to whenever a render happens to be
+  // safe to paint.
+  observeIds(txn: Transaction | readonly Transaction[]): void;
 }
 
 // Pin 1 support (ADR 017, clock-advance): every PositionId an `Op` directly carries -- a
@@ -196,6 +204,21 @@ const idsInOp = (doc: Doc, op: Op): PositionId[] => {
   }
   if (op.path) for (const step of op.path) ids.push(step.islandId);
   return ids;
+};
+
+// The `alloc.observe` half of `applyExternal`'s per-txn loop, split out (ADR 023 amendment,
+// refinement 1) so `observeIds` (below) can drive it without the `apply()` half beside it.
+// `atDoc` is the doc `idsInOp`'s `op:"island"` branch resolves the target island's type
+// against -- `applyExternal` hands it the POST-apply doc (the island just got materialized,
+// possibly by this very op); `observeIds` (nothing is applied here) hands it whatever `doc`
+// currently is. Not a behavioral gap for the ordinary case: a splice/mark op's ids (the
+// overwhelming majority of what a live typing session integrates) never touch `atDoc` at
+// all -- only an `op:"island"` CHANGE needs it, to enumerate ids nested in an opaque payload
+// (idsInChange), and even there `alloc.observe` is liberal-safe to under-report (a fresher
+// walk over the same op, once it actually applies through the Store's own materializer,
+// observes it then).
+const observeOpIds = (atDoc: Doc, alloc: Allocator, t: Transaction): void => {
+  for (const op of t.ops) for (const id of idsInOp(atDoc, op)) alloc.observe(id);
 };
 
 export const createTxnLoop = (
@@ -350,7 +373,7 @@ export const createTxnLoop = (
       // already reassigned above) so its island-change branch can resolve the target
       // island's type via `islandTypeAt` -- the island is still present (tombstones
       // retained) even if this same op just deleted it.
-      for (const op of t.ops) for (const id of idsInOp(doc, op)) alloc.observe(id);
+      observeOpIds(doc, alloc, t);
     }
     // CONTAINMENT (ADR 021, row 29). These two hooks are PRESENTATION: they repaint and they move
     // a caret. A throw in either used to propagate out of applyExternal and skip the caller's
@@ -382,6 +405,14 @@ export const createTxnLoop = (
   // ordering decision already happened upstream, which is the entire point).
   const setDoc = (next: Doc): void => { doc = next; };
 
+  // ADR 023 amendment, refinement 1 -- see the TxnLoop.observeIds doc comment above for the
+  // full contract. Walks against whatever `doc` currently is (this loop var, read fresh per
+  // call -- never a stale capture), since nothing here gets applied.
+  const observeIds = (txn: Transaction | readonly Transaction[]): void => {
+    const txns = Array.isArray(txn) ? txn : [txn as Transaction];
+    for (const t of txns) observeOpIds(doc, alloc, t);
+  };
+
   return {
     getDoc: () => doc,
     getHistory: () => history,
@@ -393,5 +424,6 @@ export const createTxnLoop = (
     runExclusive,
     applyExternal,
     setDoc,
+    observeIds,
   };
 };
