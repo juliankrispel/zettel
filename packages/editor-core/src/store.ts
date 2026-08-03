@@ -239,8 +239,12 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
   // log. When an entry lands at index >= memoCount the memo is still a valid prefix -- so the doc
   // is derived by applying only the entries after it, never from base.
   //
-  // The live editor reads this on every keystroke and every peer transaction -- this is the whole
-  // point of ADR 023's condition 1. That is sound, not merely tolerated, because of the suffix
+  // The live editor reads this at every FLUSH-SAFE BOUNDARY -- a peer transaction arriving, or
+  // this seat's own write door minting -- which is the whole point of ADR 023's condition 1.
+  // (This comment used to say "on every keystroke", which the ADR's own amendment had already
+  // made false: no keypress path calls `getDoc()`. The error was in the harmless direction, but
+  // the fast path below is still load-bearing -- co-typing means frequent boundary reads.)
+  // That is sound, not merely tolerated, because of the suffix
   // fast path: an in-order arrival (the overwhelming common case) costs one `apply` call; an
   // out-of-order arrival replays from the nearest checkpoint at or before its insertion index
   // (see below), never from base. Gated by `packages/fuzz/src/store-scaling.test.ts`, which bounds
@@ -250,8 +254,10 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
   let memoCount = 0;
   // Checkpoints let an out-of-order arrival re-derive from the nearest snapshot AT OR BEFORE its
   // insertion index instead of from base. Stride is a space/time trade: one retained Doc per 64
-  // log entries (Docs share structure, so a checkpoint is a pointer, not a copy). Worst case for
-  // an arrival at index i is (i mod STRIDE) + (log.length - i) applies -- bounded by the
+  // log entries. Docs share structure, so a checkpoint costs a root pointer plus whatever nodes
+  // that revision does not share with its neighbours -- NOT a full copy, but not free either:
+  // retention grows as one `Doc` per 64 entries, the same order as the log it indexes. Worst
+  // case for an arrival at index i is (i mod STRIDE) + (log.length - i) applies -- bounded by the
   // concurrency gap plus the stride, never by record size.
   const CHECKPOINT_STRIDE = 64;
   const checkpoints: { count: number; doc: Doc }[] = [];
@@ -266,7 +272,16 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     return docMemo;
   };
   // Invalidate only back to `fromIndex`: everything before it is untouched, so the memo prefix
-  // survives. `invalidateAll` is the base-reset, kept for mutations that cannot name an index.
+  // survives. (An earlier version of this comment referred readers to an `invalidateAll` that
+  // exists nowhere in the repo -- there is no separate base-reset entry point; passing
+  // `fromIndex` 0 IS the base reset, and every mutation here can name an index.)
+  //
+  // PRECONDITION for a re-entrant caller: between the `log.splice` that disturbs the log and the
+  // call to this function, the checkpoint list is transiently inconsistent with `log`, and
+  // nothing may re-enter the Store until that gap closes. Today nothing can -- the only `onSkip`
+  // sink on the live surface is newsprint's `skipCollector` (an array push and a `console.warn`,
+  // boot.ts) -- but a future sink that calls back into `applyExternal` from inside a replay could
+  // strand a stale checkpoint. If you write such a sink, defer its re-entry.
   const invalidateFrom = (fromIndex: number) => {
     if (fromIndex >= memoCount) return; // memo is still a valid prefix; nothing to drop
     // Drop every checkpoint at or after the disturbance, then restart from the newest survivor.

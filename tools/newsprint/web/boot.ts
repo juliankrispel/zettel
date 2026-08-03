@@ -48,17 +48,18 @@ import { tokenizeCode } from "./code-highlighting.ts";
 //
 // V1 still only warns. What is load-bearing is that the aggregate EXISTS and is askable.
 //
-// COUNTS EVENTS, NOT OPS (ADR 021 §6(d), disclosed there in full). Two independent causes inflate
-// `count()`/`summary()` above the number of distinct capability gaps: (1) `@zettel/editor-core`'s
-// `Store.getDoc()` is a memoized FULL REPLAY -- every mutation invalidates it, and the next read
-// re-derives the whole doc from `base`, re-emitting every skip the log has EVER produced, not just
-// the newest one; (2) this module's own caller (`main.ts`) deliberately folds every fresh peer
-// transaction through BOTH of this surface's integration paths (`client.integrate`, which drives
-// the Store above, and `editor.applyExternal`) into this SAME collector, so one op is also counted
-// once per path. Neither corrupts the document; both mean this collector's numbers grow with
-// editing/reading activity, not with new capability gaps. Not fixed here (a follow-up's shape:
-// dedup the sink on transaction identity + op index, or bucket by replay and report only the
-// latest).
+// COUNTS EVENTS, NOT OPS (ADR 021 §6(d), disclosed there in full). `count()`/`summary()` can read
+// above the number of distinct capability gaps because `@zettel/editor-core`'s `Store.getDoc()`
+// re-derives from a memo prefix -- an out-of-order arrival replays a suffix and re-emits every
+// skip that suffix produced, not just the newest one. Does not corrupt the document; does mean
+// this collector's numbers grow with editing activity, not only with new capability gaps. Not
+// fixed here (a follow-up's shape: dedup the sink on transaction identity + op index, or bucket
+// by replay and report only the latest).
+//
+// The SECOND cause this comment used to name -- double counting, because main.ts folded every
+// peer transaction through two integration paths (`client.integrate` AND
+// `editor.applyExternal`) -- is GONE (ADR 023). Newsprint has ONE integration path now: the
+// Store. Every op-skip this collector sees comes from the one authoritative materializer.
 export interface SkipCollector {
   readonly sink: SkipSink;
   count(): number;
@@ -98,8 +99,8 @@ export const skipCollector = (): SkipCollector => {
 // tests) mounts: an @zettel/editor over `opts.doc` with the comment region hidden
 // (`showBlock: isBodyBlock`) but its anchored threads painted (`decorations: decorationsFor`
 // -- Task 3's seam), plus a rail that paints on mount and repaints on every subsequent doc
-// change (`editor.subscribe`, which fires after local edits AND after `applyExternal`, i.e.
-// a peer's txn arriving -- see @zettel/editor-core's Store.applyExternal).
+// change (`editor.subscribe`, which fires after local edits AND after `setDoc` -- the Store's
+// materialization of a peer's txn reaching the screen; ADR 023).
 export const mountConversation = (opts: {
   readonly agent: string;
   readonly doc: Doc;
@@ -107,13 +108,12 @@ export const mountConversation = (opts: {
   readonly editorHost: HTMLElement;
   readonly railEl: HTMLElement;
   // Forwarded to `createEditor`'s own `onSkip` (Task 5b), which threads it to view-dom
-  // `mount`'s `onSkip` -> `createTxnLoop`'s `onSkip` -- covering BOTH this editor's local
-  // edits and every peer transaction folded in through `editor.applyExternal` (main.ts's SSE
-  // handler). Supplement to Task 6: main.ts's `Client` construction is the OTHER integration
-  // path (a separate replay engine, Task 3's Store) -- both must be given the SAME collector's
-  // sink, or one path reports a peer's undecodable op while the other stays silent for the
-  // identical op, which is worse than uniform silence (an instrumented-looking surface that
-  // still misses half its own traffic).
+  // `mount`'s `onSkip` -> `createTxnLoop`'s `onSkip` -- covering this editor's LOCAL edits and
+  // its presentation hooks. Peer transactions are NOT reported here any more: since ADR 023
+  // this surface has one integration path, and `main.ts`'s `Client` (Task 3's Store, given the
+  // SAME collector's sink) is where every peer op-skip is reported from. Both sinks still point
+  // at one collector, so the surface has a single answer to "what could I not do?" rather than
+  // two half-instrumented ones.
   readonly onSkip?: SkipSink;
   readonly extraDecorations?: (doc: Doc) => readonly Decoration[];
   readonly onOpen?: (handle: string) => void;
