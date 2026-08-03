@@ -28,6 +28,7 @@
 //      `idsUnder` gate exists to catch (see Step 5 of the task brief: deleting this call is the
 //      mutation that must turn that gate red).
 import type { Editor } from "@zettel/editor";
+import { boundaryAfterBlock } from "@zettel/editor";
 import type { Client } from "../../collab-proto/src/client-core.ts";
 import type { CommitScheduler } from "./commit-scheduler.ts";
 import { txnFromJson, txnOf } from "../../collab-proto/src/txn-io.ts";
@@ -53,7 +54,7 @@ export interface Writer {
   reply(handle: string, text: string): void;
   resolve(handle: string): void;
   reopen(handle: string): void;
-  image(src: string, alt: string): void;
+  image(src: string, alt: string, afterBlock?: string): string;
 }
 
 export const createWriter = (deps: WriteDeps): Writer => {
@@ -103,10 +104,12 @@ export const createWriter = (deps: WriteDeps): Writer => {
       const file = client.reopen(handle);
       postAndApply(file);
     },
-    image(src, alt) {
+    image(src, alt, afterBlock) {
       ensureFlushed();
-      const file = client.appendImage(src, alt);
-      postAndApply(file);
+      const at = afterBlock === undefined ? undefined : boundaryAfterBlock(client.doc, afterBlock) ?? undefined;
+      const inserted = client.insertImage(src, alt, at);
+      postAndApply(inserted.file);
+      return inserted.block;
     },
   };
 };

@@ -1,5 +1,5 @@
 import { runLength, type Allocator, type Doc } from "@zettel/model";
-import { type Editor } from "@zettel/editor";
+import { blockKeyAt, boundaryAfterBlock, type Editor } from "@zettel/editor";
 import { seatsFromEnvelopes } from "@zettel/marginalia";
 import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts";
 import { handleVocabularyKeydown } from "./input-rules-wiring.ts";
@@ -782,9 +782,23 @@ const load = async (): Promise<void> => {
   installImageIngest({
     host: $("editor"),
     butler: BUTLER,
+    getInsertionAnchor: (event) => {
+      const target = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-z]") : null;
+      const targetKey = target?.dataset["z"];
+      if (targetKey !== undefined && editor !== null && boundaryAfterBlock(editor.doc, targetKey) !== null) return targetKey;
+      const range = editor?.selectionOffsets() ?? null;
+      return range === null || editor === null ? undefined : blockKeyAt(editor.doc, Math.max(range.from, range.to)) ?? undefined;
+    },
     onPending: imageUploads.pending,
     onSettled: imageUploads.settled,
-    onInsert: (image, alt) => writer!.image(image.path, alt),
+    onInsert: (image, alt, afterBlock) => {
+      const insertedBlock = writer!.image(image.path, alt, afterBlock);
+      requestAnimationFrame(() => {
+        $("editor").querySelector<HTMLElement>(`[data-z="${CSS.escape(insertedBlock)}"]`)
+          ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      });
+      return insertedBlock;
+    },
     onError: (error) => error instanceof MintRefusedError ? reportRefusal() : reportImageFailure(error),
   });
 

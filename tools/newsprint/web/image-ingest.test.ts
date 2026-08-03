@@ -46,6 +46,7 @@ describe("browser image ingestion", () => {
   test("pasting multiple image files uploads and inserts them in clipboard order", async () => {
     const host = document.createElement("div");
     const inserted: string[] = [];
+    const anchors: Array<string | undefined> = [];
     const pending: string[] = [];
     const settled: string[] = [];
     let finish!: () => void;
@@ -59,13 +60,16 @@ describe("browser image ingestion", () => {
       host,
       butler: "http://butler.test",
       fetch: fetchMock,
+      getInsertionAnchor: () => "original-block",
       onPending: (image) => pending.push(`${image.id}:${image.alt}`),
       onSettled: (id) => {
         settled.push(id);
         if (settled.length === 2) finish();
       },
-      onInsert: (image, alt) => {
+      onInsert: (image, alt, afterBlock) => {
+        anchors.push(afterBlock);
         inserted.push(`${alt}:${image.path}`);
+        return `inserted-${inserted.length}`;
       },
       onError: (error) => { throw error; },
     });
@@ -78,6 +82,7 @@ describe("browser image ingestion", () => {
     expect(event.defaultPrevented).toBe(true);
     expect(pending).toEqual(["image-upload-1:first", "image-upload-2:second"]);
     expect(inserted).toEqual([`first:assets/${hash}.png`, `second:assets/${hash}.jpg`]);
+    expect(anchors).toEqual(["original-block", "inserted-1"]);
     expect(settled).toEqual(["image-upload-1", "image-upload-2"]);
   });
 

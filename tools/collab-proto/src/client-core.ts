@@ -1,5 +1,5 @@
 import {
-  spliceAt, text, marker, island, tx, apply, addMark, retireMark, materialize, positionCount, deserialize, resolveAnchor, retiredSet, isLiveClaim,
+  spliceAt, text, marker, island, tx, apply, addMark, retireMark, materialize, positionCount, deserialize, resolveAnchor, retiredSet, isLiveClaim, serializePositionId,
   type Doc, type Transaction, type Allocator, type Op, type Run, type SkipSink, type PositionId,
 } from "@zettel/model";
 import { createStore, type Store, type ExternalEntry } from "@zettel/editor-core";
@@ -485,6 +485,27 @@ export class Client {
 
   appendImage(src: string, alt: string, time?: number): TxnFile {
     return this.append(imageMarkdown(src, alt), time);
+  }
+
+  insertImage(src: string, alt: string, at?: number, time?: number): { file: TxnFile; block: string } {
+    const blocks = parseMarkdown(imageMarkdown(src, alt));
+    const imageBlock = blocks[0];
+    if (blocks.length !== 1 || imageBlock?.kind !== "image") throw new Error("image: could not parse image block");
+    const { file, extra } = this.commit((doc, alloc) => {
+      const blockId = alloc.alloc(1)[0]!;
+      const figureId = alloc.alloc(1)[0]!;
+      return {
+        txn: tx(
+          { origin: "append", agent: this.agent },
+          spliceAt(doc, at ?? positionCount(doc), 0, [
+            marker(blockId, "paragraph"),
+            island(figureId, "figure", { asset: imageBlock.src, alt: imageBlock.alt }, {}),
+          ]),
+        ),
+        extra: serializePositionId(blockId),
+      };
+    }, time);
+    return { file, block: extra };
   }
 
   // General escape hatch: build any Transaction against the current doc with a fresh allocator

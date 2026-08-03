@@ -21,9 +21,10 @@ export interface ImageIngestOptions {
   readonly host: HTMLElement;
   readonly butler: string;
   readonly fetch?: typeof globalThis.fetch;
+  getInsertionAnchor?(event: ClipboardEvent | DragEvent): string | undefined;
   onPending?(image: PendingImage): void;
   onSettled?(id: string): void;
-  onInsert(image: StoredImage, alt: string): void | Promise<void>;
+  onInsert(image: StoredImage, alt: string, afterBlock?: string): string | void | Promise<string | void>;
   onError(error: Error): void;
 }
 
@@ -100,14 +101,17 @@ export const installImageIngest = (options: ImageIngestOptions): { destroy(): vo
       URL.revokeObjectURL(image.previewSrc);
   };
 
-  const enqueueBlobs = (images: readonly { blob: Blob; alt: string }[]): void => {
+  const enqueueBlobs = (images: readonly { blob: Blob; alt: string }[], event: ClipboardEvent | DragEvent): void => {
     const queued = images.map((image) => pendingBlob(image.blob, image.alt));
+    const initialAnchor = options.getInsertionAnchor?.(event);
     queue = queue.then(async () => {
       const errors: unknown[] = [];
+      let insertionAnchor = initialAnchor;
       for (const image of queued) {
         try {
           const stored = await uploadImage(options.butler, image.blob, fetchImpl);
-          await options.onInsert(stored, image.alt);
+          const insertedBlock = await options.onInsert(stored, image.alt, insertionAnchor);
+          if (typeof insertedBlock === "string") insertionAnchor = insertedBlock;
         } catch (error) {
           errors.push(error);
         } finally {
@@ -120,22 +124,25 @@ export const installImageIngest = (options: ImageIngestOptions): { destroy(): vo
     });
   };
 
-  const enqueueHtml = (sources: readonly HtmlImageSource[]): void => {
+  const enqueueHtml = (sources: readonly HtmlImageSource[], event: ClipboardEvent): void => {
     const queued = sources.map((source) => {
       const id = `image-upload-${++nextPendingId}`;
       const image = { ...source, id, previewSrc: source.src };
       options.onPending?.(image);
       return image;
     });
+    const initialAnchor = options.getInsertionAnchor?.(event);
     queue = queue.then(async () => {
       const errors: unknown[] = [];
+      let insertionAnchor = initialAnchor;
       for (const source of queued) {
         try {
           const response = await fetchImpl(source.src);
           if (!response.ok) throw new Error(`could not read pasted image (${response.status})`);
           const blob = await response.blob();
           const stored = await uploadImage(options.butler, blob, fetchImpl);
-          await options.onInsert(stored, source.alt);
+          const insertedBlock = await options.onInsert(stored, source.alt, insertionAnchor);
+          if (typeof insertedBlock === "string") insertionAnchor = insertedBlock;
         } catch (error) {
           errors.push(error);
         } finally {
@@ -160,20 +167,20 @@ export const installImageIngest = (options: ImageIngestOptions): { destroy(): vo
     host.classList.remove("is-image-dragover");
     if (files.length === 0) return;
     event.preventDefault();
-    enqueueBlobs(files.map((file) => ({ blob: file, alt: file.name.replace(/\.[^.]+$/, "") })));
+    enqueueBlobs(files.map((file) => ({ blob: file, alt: file.name.replace(/\.[^.]+$/, "") })), event);
   };
   const onPaste = (event: ClipboardEvent): void => {
     const transfer = event.clipboardData;
     const files = imageFilesFromTransfer(transfer);
     if (files.length > 0) {
       if ((transfer?.getData("text/plain") ?? "") === "") event.preventDefault();
-      enqueueBlobs(files.map((file) => ({ blob: file, alt: file.name.replace(/\.[^.]+$/, "") })));
+      enqueueBlobs(files.map((file) => ({ blob: file, alt: file.name.replace(/\.[^.]+$/, "") })), event);
       return;
     }
     const sources = imageSourcesFromHtml(transfer?.getData("text/html") ?? "");
     if (sources.length === 0) return;
     if ((transfer?.getData("text/plain") ?? "") === "") event.preventDefault();
-    enqueueHtml(sources);
+    enqueueHtml(sources, event);
   };
 
   host.addEventListener("dragover", onDragOver);

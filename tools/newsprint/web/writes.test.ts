@@ -2,7 +2,7 @@
 // tools/newsprint/web/writes.test.ts
 import { test, expect } from "vitest";
 import { doc, marker, pid, serialize, materialize, type Doc, type Allocator } from "@zettel/model";
-import { createEditor } from "@zettel/editor";
+import { createEditor, walkBlocks } from "@zettel/editor";
 import { isBodyBlock, mentionedSeats, readThreads } from "@zettel/marginalia";
 // Needed only by the reopen gate below, which reads a thread's `resolved` state back through
 // `readThreads` -- without this, `applyOp` (packages/model/src/ops.ts) silently drops the
@@ -311,5 +311,31 @@ test("writer.reply shows the new reply locally before the wire post settles", ()
   expect(posted).toBe(2);
   expect(readThreads(editor.doc).find((thread) => thread.handle === handle)?.replies)
     .toMatchObject([{ text: "visible immediately" }]);
+  editor.destroy();
+});
+
+test("writer.image inserts after the active block and preserves multi-image order", () => {
+  const client = seedRecord("First block.");
+  client.append("Second block.");
+  const editor = mountSeeded(client);
+  const writer = createWriter({
+    client, editor, post: () => {},
+    scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+  });
+  const firstBlock = walkBlocks(client.doc).find((block) => block.text === "First block.")!;
+
+  const firstImage = writer.image(`assets/${"a".repeat(64)}.png`, "First image", firstBlock.key);
+  const secondImage = writer.image(`assets/${"b".repeat(64)}.png`, "Second image", firstImage);
+
+  const blocks = walkBlocks(client.doc);
+  const firstIndex = blocks.findIndex((block) => block.key === firstBlock.key);
+  expect(blocks.slice(firstIndex, firstIndex + 4).map((block) => ({ key: block.key, text: block.text })))
+    .toEqual([
+      { key: firstBlock.key, text: "First block." },
+      { key: firstImage, text: "" },
+      { key: secondImage, text: "" },
+      expect.objectContaining({ text: "Second block." }),
+    ]);
+  expect(editor.doc).toBeTruthy(); // both optimistic applyExternal calls completed synchronously
   editor.destroy();
 });

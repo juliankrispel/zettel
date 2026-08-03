@@ -611,13 +611,22 @@ header#masthead .ui-tooltip {
   height: auto;
 }
 
+#image-uploads {
+  position: fixed;
+  right: max(1rem, 2vw);
+  bottom: max(1rem, 2vw);
+  z-index: 35;
+  display: grid;
+  width: min(22rem, calc(100vw - 2rem));
+  gap: 0.5rem;
+  pointer-events: none;
+}
 #image-uploads[hidden] { display: none; }
 .image-upload-placeholder {
   position: relative;
   overflow: hidden;
-  max-width: 52rem;
-  min-height: 8rem;
-  margin: 1.5rem 0;
+  min-height: 6rem;
+  margin: 0;
   border: 1px solid rgba(122, 74, 31, 0.18);
   background: rgba(255, 253, 248, 0.45);
 }
