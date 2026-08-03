@@ -91,8 +91,8 @@ test("a real selection shows the toolbar and a collapsed selection hides it", ()
   mouseup();
 
   expect(toolbar()?.classList.contains("is-open")).toBe(true);
-  expect(toolbar()?.parentElement?.style.left).toBe("80px");
-  expect(toolbar()?.parentElement?.style.top).toBe("50px");
+  expect(toolbar()?.parentElement?.style.left).toBe("100px");
+  expect(toolbar()?.parentElement?.style.top).toBe("56px");
 
   setModelSelection({ from: 5, to: 5 });
   window.getSelection()?.collapse(host.firstChild, 0);

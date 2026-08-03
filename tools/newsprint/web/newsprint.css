@@ -310,10 +310,10 @@ header#masthead .ui-tooltip {
 .floating-toolbar {
   display: flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: 3px;
   box-sizing: border-box;
   max-width: calc(100vw - 1rem);
-  padding: 0.25rem;
+  padding: 3px;
   border: 1px solid rgba(122, 74, 31, 0.24);
   border-radius: 5px;
   background: rgba(255, 253, 248, 0.96);
@@ -342,14 +342,14 @@ header#masthead .ui-tooltip {
 .floating-link-form {
   display: flex;
   align-items: center;
-  gap: 0.18rem;
+  gap: 1px;
 }
 .floating-toolbar-btn {
   display: inline-grid;
   place-items: center;
   box-sizing: border-box;
-  width: 1.7rem;
-  height: 1.7rem;
+  width: 28px;
+  height: 28px;
   border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
@@ -366,20 +366,20 @@ header#masthead .ui-tooltip {
 }
 .floating-toolbar-separator {
   width: 1px;
-  height: 1.25rem;
-  margin: 0 0.1rem;
+  height: 18px;
+  margin: 0 2px;
   background: rgba(122, 74, 31, 0.18);
 }
 .floating-link-form {
   min-width: min(20rem, calc(100vw - 2rem));
-  padding-left: 0.25rem;
+  padding-left: 3px;
   border-left: 1px solid rgba(122, 74, 31, 0.18);
 }
 .floating-link-input {
   box-sizing: border-box;
   flex: 1 1 10rem;
   min-width: 7rem;
-  height: 1.7rem;
+  height: 28px;
   border: 1px solid rgba(122, 74, 31, 0.2);
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.62);

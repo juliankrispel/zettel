@@ -53,8 +53,8 @@ interface ToolbarState {
 
 const GAP = 8;
 const VIEWPORT_MARGIN = 8;
-const FALLBACK_WIDTH = 320;
-const FALLBACK_HEIGHT = 42;
+const FALLBACK_WIDTH = 280;
+const FALLBACK_HEIGHT = 36;
 
 const closedState = (): ToolbarState => ({
   open: false,
@@ -138,7 +138,7 @@ interface ToolbarProps extends ToolbarState {
   onRemoveLink(): void;
 }
 
-const iconProps = { size: 17, strokeWidth: 1.9, "aria-hidden": "true" } as const;
+const iconProps = { size: 16, strokeWidth: 1.9, "aria-hidden": "true" } as const;
 
 const FloatingToolbar = (props: ToolbarProps) => {
   const inputRef = useRef<HTMLInputElement>(null);
