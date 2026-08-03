@@ -28,6 +28,13 @@ const selectComposerText = (input: HTMLElement, from: number, to: number): void 
   sel.addRange(range);
 };
 
+test("composer mounts a Zettel editor rather than a textarea", () => {
+  const { c, input } = mounted();
+
+  expect(c.el.querySelector("textarea")).toBeNull();
+  expect(input.getAttribute("contenteditable")).toBe("true");
+});
+
 // THE ONE THAT MATTERS. A remote txn arriving mid-compose triggers a full repaint of the
 // surface; the composer subtree must be untouched by it, because the draft lives in that node
 // and nowhere else. Shape (a) -- refocus after rebuild -- would not have saved the text.
@@ -62,6 +69,20 @@ test("after Send the caret is still in the composer and the field is empty", () 
   expect(sent).toEqual([{ handle: "149.anVsaWFu", text: "a reply" }]);
   expect(c.draftOf("149.anVsaWFu")).toBe("");
   expect(document.activeElement, "the next reply costs a word, not a click").toBe(input);
+});
+
+test("a refused send keeps the draft for button and Cmd/Ctrl+Enter retry", () => {
+  const c = createComposer({ onSend: () => false });
+  document.body.append(c.el);
+  c.setThread("149.anVsaWFu");
+  c.insertText("keep this reply");
+
+  (c.el.querySelector(".composer-send") as HTMLButtonElement).click();
+  expect(c.draftOf("149.anVsaWFu")).toBe("keep this reply");
+
+  c.el.querySelector<HTMLElement>(".composer-input")!
+    .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
+  expect(c.draftOf("149.anVsaWFu")).toBe("keep this reply");
 });
 
 test("drafts are per-thread and survive switching away and back", () => {
