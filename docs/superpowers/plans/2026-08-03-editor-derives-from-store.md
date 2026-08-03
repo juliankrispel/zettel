@@ -1,0 +1,966 @@
+# The editor derives from the Store - Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Make the editor consume the Store's canonical materialization instead of folding peer transactions into a doc of its own, so the editor-diverges-from-record class becomes unconstructible.
+
+**Architecture:** The Store gains a suffix-replay fast path (in-order arrivals apply incrementally; out-of-order arrivals replay from the nearest checkpoint at or before their insertion point). The editor then stops owning a doc and consumes doc transitions through a new `setDoc` seam that preserves the local caret. Both characterization tests of the old divergence are deleted.
+
+**Tech Stack:** TypeScript, pnpm workspaces, vitest (workspace root), `node --import tsx --test` (tools/butler, tools/collab-proto), jsdom for view-dom.
+
+## Global Constraints
+
+- **Suffix replay is a shipping gate.** It lands in this same change or the change does not land. Moving the editor onto an O(log-size) read would create an ADR 022 violation as the fix for an ADR-022-family bug. Tasks 1-3 must be complete and green before Task 7 begins.
+- **No code outside the Store may place a run. A second materializer is a regression, not an option.** (ADR 023.)
+- **Call-count gates, never wall time** (ADR 022 enforcement): spy on counters exposed by the object under test, following `projector()`'s `recomputes()` / `blockRecomputes()` idiom in `packages/fuzz/src/keypress-scaling.test.ts`.
+- **`cd X && cmd` silently runs nothing in this repo's shell** - the nvm `cd` wrapper exits 1 without a `.nvmrc`, short-circuiting the `&&`. Use `;` or `git -C`.
+- Workspace test command: `CI=true pnpm -w exec vitest run <path>`. The root vitest `include` is `packages/*/src/**/*.test.ts, tools/newsprint/web/**/*.test.ts, scripts/**/*.test.ts` - `tools/collab-proto` and `tools/butler` tests run via `node --import tsx --test test/*.test.ts` from their own package dir.
+- Never push to any remote. Merging to local main is normal; pushing is Julian-gated.
+
+## File Structure
+
+| File | Responsibility |
+|---|---|
+| `packages/editor-core/src/store.ts` | Modify. Sorted log, memo bookkeeping, checkpoints, suffix replay, `debugApplyCount()`. |
+| `packages/editor-core/src/store.suffix-replay.test.ts` | Create. Call-count gates for in-order and out-of-order arrival. |
+| `packages/fuzz/src/concurrency-fixture.ts` | Create. Two-seat scripted interleavings; the fixture the Duel slice will extend. |
+| `packages/fuzz/src/order-free.test.ts` | Create. Shuffled-order materialization property. |
+| `packages/fuzz/src/store-scaling.test.ts` | Create. Suffix replay call counts across record sizes, on the aged record. |
+| `packages/view-dom/src/mount.ts` | Modify. Add `setDoc`; retire `applyExternal` from the live path. |
+| `packages/editor/src/editor.ts` | Modify. Surface `setDoc` on the facade. |
+| `packages/view-dom/src/mount.setdoc.test.ts` | Create. Transition-in contract: no History, no `onCommit`, caret preserved. |
+| `tools/newsprint/web/main.ts` | Modify. `refresh()` stops calling `editor.applyExternal`. |
+| `packages/view-dom/src/mount.sibling-order.test.ts` | **Delete** at Task 9. |
+| `tools/collab-proto/test/sibling-order-live.test.ts` | **Delete** at Task 9. |
+
+---
+
+### Task 1: Store keeps its log sorted, and can be asked how much work it did
+
+Pure refactor plus instrumentation. No behaviour change - it exists so Tasks 2 and 3 have somewhere to stand and something to measure.
+
+**Files:**
+- Modify: `packages/editor-core/src/store.ts`
+- Test: `packages/editor-core/src/store.suffix-replay.test.ts`
+
+**Interfaces:**
+- Consumes: nothing.
+- Produces: `Store.debugApplyCount(): number` - total `apply()` calls made by doc derivation since construction. Used by every gate in Tasks 2, 3 and 8.
+
+- [ ] **Step 1: Write the failing test**
+
+Create `packages/editor-core/src/store.suffix-replay.test.ts`:
+
+```ts
+import { expect, test } from "vitest";
+import { doc, marker, text, pid, tx, spliceAt, positionCount, type Doc } from "@zettel/model";
+import { createStore } from "./store.js";
+
+const base: Doc = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hello"));
+
+const insertAt = (agent: string, counter: number, d: Doc, at: number, s: string) =>
+  tx({ origin: agent, agent }, spliceAt(d, at, 0, [text(pid(agent, counter), s)]));
+
+test("debugApplyCount reports the apply() calls doc derivation actually made", () => {
+  const store = createStore(base, { agent: "a" });
+  expect(store.debugApplyCount(), "no derivation has happened yet").toBe(0);
+  store.getDoc();
+  expect(store.debugApplyCount(), "empty log derives with zero applies").toBe(0);
+
+  store.applyExternal([
+    { txn: insertAt("b", 0, base, 1, "X"), order: { seq: 1, agent: "b", counter: 0 }, consumed: 0 },
+  ]);
+  store.getDoc();
+  expect(store.debugApplyCount(), "one logged txn == one apply").toBe(1);
+});
+```
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `CI=true pnpm -w exec vitest run packages/editor-core/src/store.suffix-replay.test.ts`
+Expected: FAIL - `store.debugApplyCount is not a function`.
+
+- [ ] **Step 3: Add the counter and keep the log sorted on insert**
+
+In `packages/editor-core/src/store.ts`, add to the `Store` interface (next to `subscribe`):
+
+```ts
+  // Total `apply()` calls doc derivation has made since construction. Exists for ADR 022
+  // call-count gates (spy on calls, never wall time) -- the same role `projector()`'s
+  // `recomputes()` plays for projection. Not part of the convergence contract.
+  debugApplyCount(): number;
+```
+
+Replace the `log`/`getDoc`/`invalidate` block with a sorted-insert log plus the counter:
+
+```ts
+  // The log is kept SORTED by `compareOrder` at insert time rather than sorted on every read.
+  // Two reasons: an in-order arrival (the overwhelmingly common case) is then a push, and an
+  // out-of-order one has a known insertion INDEX -- which is what Task 3's suffix replay needs
+  // to avoid re-deriving from base. `insertSorted` returns that index.
+  const log: LogEntry[] = [];
+  let applyCount = 0;
+
+  // Rightmost position such that every entry before it is <= `order`. Linear from the END, so an
+  // in-order append is O(1) and an out-of-order one costs only the distance it travels back --
+  // the concurrency window, not the record.
+  const insertSorted = (entry: LogEntry): number => {
+    let i = log.length;
+    while (i > 0 && compareOrder(log[i - 1]!.order, entry.order) > 0) i--;
+    log.splice(i, 0, entry);
+    return i;
+  };
+
+  let docMemo: Doc | null = null;
+  const getDoc = (): Doc => {
+    if (docMemo === null) {
+      docMemo = log.reduce((d, e) => { applyCount++; return apply(d, e.txn, opts.onSkip); }, base);
+    }
+    return docMemo;
+  };
+  const invalidate = () => { docMemo = null; };
+```
+
+Replace every `log.push({ ... })` with `insertSorted({ ... })` - there are three sites: `commit`, `undoRedo`, and the loop in `applyExternal`.
+
+Add `debugApplyCount: () => applyCount,` to the returned object.
+
+- [ ] **Step 4: Run the test and the full editor-core + collab-proto suites**
+
+Run: `CI=true pnpm -w exec vitest run packages/editor-core packages/fuzz packages/model`
+Expected: PASS.
+
+Run: `cd /Users/juliankrispel/projects/zettel/.worktrees/live-co-typing/tools/collab-proto; node --import tsx --test test/*.test.ts`
+Expected: 111/111 pass - the store-oracle differential is the real proof this refactor changed nothing.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add packages/editor-core/src/store.ts packages/editor-core/src/store.suffix-replay.test.ts
+git commit -m "store: keep the replay log sorted at insert, and count applies
+
+Pure refactor plus instrumentation, ahead of suffix replay. Sorting at insert
+rather than on read gives an out-of-order arrival a known insertion index, which
+is what replaying from a checkpoint needs. debugApplyCount exists for ADR 022
+call-count gates. store-oracle differential unchanged."
+```
+
+---
+
+### Task 2: In-order arrivals apply incrementally
+
+**Files:**
+- Modify: `packages/editor-core/src/store.ts`
+- Test: `packages/editor-core/src/store.suffix-replay.test.ts`
+
+**Interfaces:**
+- Consumes: `insertSorted` (index), `applyCount`, `docMemo` from Task 1.
+- Produces: no new API. Behaviour: a transaction sorting at or after every logged entry costs exactly one `apply`.
+
+- [ ] **Step 1: Write the failing test**
+
+Append to `packages/editor-core/src/store.suffix-replay.test.ts`:
+
+```ts
+test("an in-order arrival costs ONE apply, whatever the log already holds", () => {
+  const store = createStore(base, { agent: "a" });
+  // Twenty prior transactions, all in order.
+  for (let i = 0; i < 20; i++) {
+    store.applyExternal([
+      { txn: insertAt("b", i, store.getDoc(), 1, "x"), order: { seq: i + 1, agent: "b", counter: i }, consumed: i },
+    ]);
+  }
+  store.getDoc(); // derive once, so the memo is warm
+  const before = store.debugApplyCount();
+
+  store.applyExternal([
+    { txn: insertAt("b", 99, store.getDoc(), 1, "Z"), order: { seq: 100, agent: "b", counter: 99 }, consumed: 99 },
+  ]);
+  store.getDoc();
+
+  expect(store.debugApplyCount() - before, "in-order arrival must not re-derive from base").toBe(1);
+});
+```
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `CI=true pnpm -w exec vitest run packages/editor-core/src/store.suffix-replay.test.ts -t "in-order arrival"`
+Expected: FAIL - received 21 (a full re-derivation), expected 1.
+
+- [ ] **Step 3: Implement the append fast path**
+
+In `store.ts`, replace `invalidate` with an index-aware version and track how much of the log the memo covers:
+
+```ts
+  // `docMemo` is the doc after the FIRST `memoCount` entries of the (sorted) log. When an entry
+  // lands at index >= memoCount the memo is still a valid prefix -- so the doc is derived by
+  // applying only the entries after it, never from base. This is the whole point of ADR 023's
+  // condition 1: the editor reads this on every peer keystroke.
+  let docMemo: Doc | null = null;
+  let memoCount = 0;
+
+  const getDoc = (): Doc => {
+    if (docMemo === null) { docMemo = base; memoCount = 0; }
+    for (let i = memoCount; i < log.length; i++) {
+      applyCount++;
+      docMemo = apply(docMemo, log[i]!.txn, opts.onSkip);
+    }
+    memoCount = log.length;
+    return docMemo;
+  };
+
+  // Invalidate only back to `fromIndex`: everything before it is untouched, so the memo prefix
+  // survives. `invalidateAll()` is the base-reset, kept for mutations that cannot name an index.
+  const invalidateFrom = (fromIndex: number) => {
+    if (fromIndex >= memoCount) return;   // memo is still a valid prefix; nothing to drop
+    docMemo = null; memoCount = 0;        // Task 3 replaces this with checkpoint replay
+  };
+```
+
+At the three insertion sites, pass the returned index to `invalidateFrom`:
+
+```ts
+    const at = insertSorted({ txn: ctxn, order: { seq, agent, counter: from } });
+    nextCounter = from + used;
+    invalidateFrom(at);
+```
+
+and in `applyExternal`:
+
+```ts
+    let lowest = log.length;
+    for (const e of entries) {
+      const at = insertSorted({ txn: canon(e.txn), order: e.order });
+      if (at < lowest) lowest = at;
+      if (e.order.agent === agent) nextCounter = Math.max(nextCounter, e.consumed + 1);
+    }
+    invalidateFrom(lowest);
+```
+
+- [ ] **Step 4: Run the tests**
+
+Run: `CI=true pnpm -w exec vitest run packages/editor-core packages/fuzz packages/model`
+Expected: PASS.
+
+Run: `cd /Users/juliankrispel/projects/zettel/.worktrees/live-co-typing/tools/collab-proto; node --import tsx --test test/*.test.ts`
+Expected: 111/111.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add packages/editor-core/src/store.ts packages/editor-core/src/store.suffix-replay.test.ts
+git commit -m "store: an in-order arrival costs one apply, not a re-derivation
+
+The memo is now a known PREFIX of the sorted log, so an entry landing at or
+after it extends the memo instead of dropping it. Pinned by call count, not
+wall time (ADR 022)."
+```
+
+---
+
+### Task 3: Out-of-order arrivals replay from a checkpoint, not from base
+
+**Files:**
+- Modify: `packages/editor-core/src/store.ts`
+- Test: `packages/editor-core/src/store.suffix-replay.test.ts`
+
+**Interfaces:**
+- Consumes: Task 2's `memoCount` / `invalidateFrom`.
+- Produces: no new API. Behaviour: an out-of-order arrival costs at most `CHECKPOINT_STRIDE + (log.length - insertionIndex)` applies.
+
+- [ ] **Step 1: Write the failing test**
+
+Append to `store.suffix-replay.test.ts`:
+
+```ts
+test("an out-of-order arrival replays from a checkpoint, not from base", () => {
+  const store = createStore(base, { agent: "a" });
+  for (let i = 0; i < 200; i++) {
+    store.applyExternal([
+      { txn: insertAt("b", i, store.getDoc(), 1, "x"), order: { seq: i + 10, agent: "b", counter: i }, consumed: i },
+    ]);
+  }
+  store.getDoc();
+  const before = store.debugApplyCount();
+
+  // A straggler whose seq places it near the END of a 200-entry log (a realistic concurrency
+  // window -- seconds, not the whole record).
+  store.applyExternal([
+    { txn: insertAt("c", 0, base, 1, "S"), order: { seq: 205, agent: "c", counter: 0 }, consumed: 0 },
+  ]);
+  store.getDoc();
+
+  const cost = store.debugApplyCount() - before;
+  expect(cost, `replayed ${cost} txns; must be bounded by the window, not the 200-entry log`).toBeLessThanOrEqual(70);
+});
+```
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `CI=true pnpm -w exec vitest run packages/editor-core/src/store.suffix-replay.test.ts -t "out-of-order"`
+Expected: FAIL - received 201 (full re-derivation from base).
+
+- [ ] **Step 3: Implement checkpoints**
+
+In `store.ts`, add above `getDoc`:
+
+```ts
+  // Checkpoints let an out-of-order arrival re-derive from the nearest snapshot AT OR BEFORE its
+  // insertion index instead of from base. Stride is a space/time trade: one retained Doc per 64
+  // log entries (Docs share structure, so a checkpoint is a pointer, not a copy). Worst case for
+  // an arrival at index i is (i mod STRIDE) + (log.length - i) applies -- bounded by the
+  // concurrency window plus the stride, never by record size.
+  const CHECKPOINT_STRIDE = 64;
+  const checkpoints: { count: number; doc: Doc }[] = [];
+```
+
+Rewrite `getDoc` and `invalidateFrom`:
+
+```ts
+  const getDoc = (): Doc => {
+    if (docMemo === null) { docMemo = base; memoCount = 0; }
+    for (let i = memoCount; i < log.length; i++) {
+      applyCount++;
+      docMemo = apply(docMemo, log[i]!.txn, opts.onSkip);
+      if ((i + 1) % CHECKPOINT_STRIDE === 0) checkpoints.push({ count: i + 1, doc: docMemo });
+    }
+    memoCount = log.length;
+    return docMemo;
+  };
+
+  const invalidateFrom = (fromIndex: number) => {
+    if (fromIndex >= memoCount) return;
+    // Drop every checkpoint at or after the disturbance, then restart from the newest survivor.
+    while (checkpoints.length > 0 && checkpoints[checkpoints.length - 1]!.count > fromIndex) checkpoints.pop();
+    const cp = checkpoints[checkpoints.length - 1];
+    docMemo = cp ? cp.doc : base;
+    memoCount = cp ? cp.count : 0;
+  };
+```
+
+- [ ] **Step 4: Run the tests**
+
+Run: `CI=true pnpm -w exec vitest run packages/editor-core packages/fuzz packages/model`
+Expected: PASS.
+
+Run: `cd /Users/juliankrispel/projects/zettel/.worktrees/live-co-typing/tools/collab-proto; node --import tsx --test test/*.test.ts`
+Expected: 111/111. The store-oracle differential is the gate that proves checkpoints did not change a single byte.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add packages/editor-core/src/store.ts packages/editor-core/src/store.suffix-replay.test.ts
+git commit -m "store: out-of-order arrivals replay from a checkpoint
+
+One retained Doc per 64 log entries (structural sharing makes a checkpoint a
+pointer). A straggler re-derives from the nearest snapshot at or before its
+insertion index, so cost is bounded by the concurrency window plus the stride,
+never by record size. Condition 1 of ADR 023."
+```
+
+---
+
+### Task 4: The two-seat concurrency fixture
+
+The fixture the Duel slice will extend rather than replace (ADR 023 spec, Sequencing).
+
+**Files:**
+- Create: `packages/fuzz/src/concurrency-fixture.ts`
+- Test: `packages/fuzz/src/concurrency-fixture.test.ts`
+
+**Prerequisite - `packages/fuzz` cannot import the Store yet.** Its dependencies are `@zettel/model`, `@zettel/projection`, `fast-check` only, so Tasks 5 and 6 would fail with `ERR_MODULE_NOT_FOUND`. Do this first, as Step 0 below.
+
+**Interfaces:**
+- Produces:
+  - `type Arrival = { txn: Transaction; order: OrderKey; consumed: number }`
+  - `twoSeatInterleaving(opts: { steps: number; coincident: boolean; seed: number }): { base: Doc; arrivals: Arrival[] }` - two seats (`"seat-a"`, `"seat-b"`) editing from the same base. `coincident: true` biases both seats onto the SAME offset (the divergence-producing shape); `false` spreads them apart.
+  - `shuffleArrivals(arrivals: readonly Arrival[], seed: number): Arrival[]` - a delivery permutation. Per-seat order is preserved (a causal delivery), cross-seat order is free.
+
+- [ ] **Step 0: Give `packages/fuzz` the Store dependency**
+
+Add to `dependencies` in `packages/fuzz/package.json`:
+
+```json
+    "@zettel/editor-core": "workspace:*",
+```
+
+**Do NOT run `pnpm install` from the worktree.** This repo's worktrees carry their own per-package `node_modules`, and installing from one is a known way to corrupt the primary checkout's links. Instead mirror the symlink additively:
+
+```bash
+ln -s ../../editor-core /Users/juliankrispel/projects/zettel/.worktrees/live-co-typing/packages/fuzz/node_modules/@zettel/editor-core
+```
+
+Verify before writing any test that depends on it:
+
+```bash
+cd /Users/juliankrispel/projects/zettel/.worktrees/live-co-typing; CI=true pnpm -w exec vitest run packages/fuzz/src/delivery-order.test.ts
+```
+
+Expected: PASS (an existing fuzz test still resolves). If it now fails with `ERR_MODULE_NOT_FOUND`, the symlink is wrong - fix it before continuing rather than proceeding into Task 5, where the same error will look like a bug in new code.
+
+- [ ] **Step 1: Write the failing test**
+
+Create `packages/fuzz/src/concurrency-fixture.test.ts`:
+
+```ts
+import { expect, test } from "vitest";
+import { twoSeatInterleaving, shuffleArrivals } from "./concurrency-fixture.js";
+
+test("the fixture produces two seats' transactions from one base", () => {
+  const { base, arrivals } = twoSeatInterleaving({ steps: 10, coincident: true, seed: 1 });
+  expect(base).toBeDefined();
+  expect(arrivals).toHaveLength(10);
+  expect(new Set(arrivals.map((a) => a.order.agent))).toEqual(new Set(["seat-a", "seat-b"]));
+});
+
+test("shuffleArrivals preserves each seat's own order (a causal delivery)", () => {
+  const { arrivals } = twoSeatInterleaving({ steps: 20, coincident: true, seed: 2 });
+  const seatOrder = (xs: readonly { order: { agent: string; counter: number } }[], seat: string) =>
+    xs.filter((x) => x.order.agent === seat).map((x) => x.order.counter);
+  for (let seed = 0; seed < 5; seed++) {
+    const shuffled = shuffleArrivals(arrivals, seed);
+    expect(shuffled).toHaveLength(arrivals.length);
+    for (const seat of ["seat-a", "seat-b"])
+      expect(seatOrder(shuffled, seat), `seed ${seed} broke ${seat}'s causal order`)
+        .toEqual(seatOrder(arrivals, seat));
+  }
+});
+```
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `CI=true pnpm -w exec vitest run packages/fuzz/src/concurrency-fixture.test.ts`
+Expected: FAIL - cannot resolve `./concurrency-fixture.js`.
+
+- [ ] **Step 3: Implement the fixture**
+
+Create `packages/fuzz/src/concurrency-fixture.ts`:
+
+```ts
+// The two-seat concurrency fixture. Built for ADR 023's condition-1 gates, and deliberately
+// general enough that the Duel slice EXTENDS it rather than birthing its own: Duel's gates stop
+// needing equivalence machinery once the editor derives from the Store, so what it needs from
+// here is scripted interleavings, not a second harness.
+import { apply, doc, marker, pid, spliceAt, text, tx, type Doc, type Transaction } from "@zettel/model";
+
+export interface OrderKey { readonly seq: number; readonly agent: string; readonly counter: number }
+export interface Arrival { readonly txn: Transaction; readonly order: OrderKey; readonly consumed: number }
+
+// mulberry32, same deterministic PRNG the store-oracle differential uses -- any failure
+// reproduces from its seed, and no Math.random ever enters a gate.
+const rng = (seed: number) => () => {
+  seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+
+const SEATS = ["seat-a", "seat-b"] as const;
+const CHARS = "abcXYZ.";
+
+export const fixtureBase = (): Doc =>
+  doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "the quick brown fox"));
+
+export const twoSeatInterleaving = (
+  opts: { steps: number; coincident: boolean; seed: number },
+): { base: Doc; arrivals: Arrival[] } => {
+  const rand = rng(opts.seed);
+  const base = fixtureBase();
+  const arrivals: Arrival[] = [];
+  // Each seat edits against ITS OWN view (base plus only its own prior edits) -- that is what
+  // makes these genuinely concurrent rather than sequential.
+  const seatDoc: Record<string, Doc> = { "seat-a": base, "seat-b": base };
+  const counter: Record<string, number> = { "seat-a": 0, "seat-b": 0 };
+
+  for (let i = 0; i < opts.steps; i++) {
+    const seat = SEATS[Math.floor(rand() * SEATS.length)]!;
+    // coincident: both seats aim at the SAME offset -- the shape that produced "heBAllo" vs
+    // "heABllo". Otherwise spread them, which must stay order-free either way.
+    const at = opts.coincident ? 3 : 1 + Math.floor(rand() * 8);
+    const c = counter[seat]!;
+    const t = tx(
+      { origin: seat, agent: seat },
+      spliceAt(seatDoc[seat]!, at, 0, [text(pid(seat, c), CHARS[Math.floor(rand() * CHARS.length)]!)]),
+    );
+    seatDoc[seat] = apply(seatDoc[seat]!, t);
+    counter[seat] = c + 1;
+    arrivals.push({ txn: t, order: { seq: i + 1, agent: seat, counter: c }, consumed: c });
+  }
+  return { base, arrivals };
+};
+
+// A causal delivery permutation: each seat's own transactions keep their relative order,
+// cross-seat interleaving is free. Merges the two per-seat queues by coin flip.
+export const shuffleArrivals = (arrivals: readonly Arrival[], seed: number): Arrival[] => {
+  const rand = rng(seed);
+  const queues = new Map<string, Arrival[]>();
+  for (const a of arrivals) {
+    const q = queues.get(a.order.agent) ?? [];
+    q.push(a);
+    queues.set(a.order.agent, q);
+  }
+  const out: Arrival[] = [];
+  while (out.length < arrivals.length) {
+    const live = [...queues.values()].filter((q) => q.length > 0);
+    out.push(live[Math.floor(rand() * live.length)]!.shift()!);
+  }
+  return out;
+};
+```
+
+- [ ] **Step 4: Run the test**
+
+Run: `CI=true pnpm -w exec vitest run packages/fuzz/src/concurrency-fixture.test.ts`
+Expected: PASS (2 tests).
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add packages/fuzz/src/concurrency-fixture.ts packages/fuzz/src/concurrency-fixture.test.ts
+git commit -m "fuzz: the two-seat concurrency fixture
+
+Scripted interleavings from one base, each seat editing its own view so the
+transactions are genuinely concurrent; coincident mode aims both seats at one
+offset (the divergence-producing shape). shuffleArrivals gives causal delivery
+permutations. Built so the Duel slice extends this rather than birthing its own."
+```
+
+---
+
+### Task 5: The order-free materialization property
+
+The test that would have caught the original finding.
+
+**Files:**
+- Create: `packages/fuzz/src/order-free.test.ts`
+
+**Interfaces:**
+- Consumes: `twoSeatInterleaving`, `shuffleArrivals` from Task 4; `createStore` from `@zettel/editor-core`.
+
+- [ ] **Step 1: Write the test**
+
+Create `packages/fuzz/src/order-free.test.ts`:
+
+```ts
+// ADR 023, gate 1. The same op set delivered in N different causal orders must materialize
+// byte-identically. This is the property whose absence let the editor's arrival-order fold
+// diverge from the record for as long as nobody looked.
+import { expect, test } from "vitest";
+import { materialize } from "@zettel/model";
+import { createStore } from "@zettel/editor-core";
+import { twoSeatInterleaving, shuffleArrivals } from "./concurrency-fixture.js";
+
+const materializeUnder = (base: Parameters<typeof createStore>[0], arrivals: ReturnType<typeof shuffleArrivals>) => {
+  const store = createStore(base, { agent: "reader" });
+  // One entry at a time, exactly as the wire delivers them.
+  for (const a of arrivals) store.applyExternal([a]);
+  return materialize(store.getDoc());
+};
+
+for (const coincident of [true, false]) {
+  test(`Store materialization is order-free across causal deliveries (coincident=${coincident})`, () => {
+    for (let seed = 0; seed < 8; seed++) {
+      const { base, arrivals } = twoSeatInterleaving({ steps: 24, coincident, seed });
+      const readings = new Set<string>();
+      for (let d = 0; d < 12; d++) readings.add(materializeUnder(base, shuffleArrivals(arrivals, d)));
+      expect(
+        [...readings],
+        `seed ${seed} coincident=${coincident}: ${readings.size} distinct readings across 12 causal deliveries`,
+      ).toHaveLength(1);
+    }
+  });
+}
+```
+
+- [ ] **Step 2: Run it and confirm it passes**
+
+Run: `CI=true pnpm -w exec vitest run packages/fuzz/src/order-free.test.ts`
+Expected: PASS. The Store is already canonical, so this is green on arrival - it is a *guard*, not a red-first fix. To prove the gate can fail, temporarily change `compareOrder` in `store.ts` to `return 0` and re-run.
+
+- [ ] **Step 3: Prove the gate fails for the right reason**
+
+Edit `packages/editor-core/src/store.ts`, make `compareOrder` return `0` unconditionally.
+Run: `CI=true pnpm -w exec vitest run packages/fuzz/src/order-free.test.ts`
+Expected: FAIL with more than one distinct reading in the `coincident=true` case.
+**Revert the change** (`git checkout packages/editor-core/src/store.ts`) and re-run to confirm green.
+
+- [ ] **Step 4: Commit**
+
+```bash
+git add packages/fuzz/src/order-free.test.ts
+git commit -m "fuzz: pin order-free materialization across causal deliveries
+
+Gate 1 of ADR 023 -- the test that would have caught the editor's arrival-order
+divergence years ago. Verified it can fail: neutering compareOrder produces
+multiple distinct readings in the coincident case."
+```
+
+---
+
+### Task 6: Suffix-replay scaling gate on the aged record
+
+**Files:**
+- Create: `packages/fuzz/src/store-scaling.test.ts`
+
+**Interfaces:**
+- Consumes: `Store.debugApplyCount()` (Task 1), `buildAgedRecord` from `./aged-record.js`.
+
+- [ ] **Step 1: Write the test**
+
+Create `packages/fuzz/src/store-scaling.test.ts`:
+
+```ts
+// Tier-2 scaling for ADR 023's condition 1, in the shape ADR 022's enforcement section requires:
+// spy on call counts, sweep sizes, never wall time. A bound proven at one small fixture is one
+// point on a curve nobody swept.
+import { expect, test } from "vitest";
+import { pid, text, tx, spliceAt } from "@zettel/model";
+import { createStore } from "@zettel/editor-core";
+import { buildAgedRecord } from "./aged-record.js";
+
+const SIZES = [8, 80, 800] as const;
+
+test("an in-order peer transaction costs ONE apply at every record size", () => {
+  for (const n of SIZES) {
+    const base = buildAgedRecord(n);
+    const store = createStore(base, { agent: "local" });
+    store.getDoc();
+    const before = store.debugApplyCount();
+
+    const t = tx({ origin: "peer", agent: "peer" }, spliceAt(store.getDoc(), 1, 0, [text(pid("peer", 0), "Z")]));
+    store.applyExternal([{ txn: t, order: { seq: 1, agent: "peer", counter: 0 }, consumed: 0 }]);
+    store.getDoc();
+
+    expect(store.debugApplyCount() - before, `n=${n}: an in-order arrival must not re-derive`).toBe(1);
+  }
+});
+
+test("an out-of-order peer transaction costs the window, not the record", () => {
+  for (const n of SIZES) {
+    const base = buildAgedRecord(n);
+    const store = createStore(base, { agent: "local" });
+    // 100 in-order peer transactions.
+    for (let i = 0; i < 100; i++) {
+      const t = tx({ origin: "peer", agent: "peer" }, spliceAt(store.getDoc(), 1, 0, [text(pid("peer", i), "x")]));
+      store.applyExternal([{ txn: t, order: { seq: i + 10, agent: "peer", counter: i }, consumed: i }]);
+    }
+    store.getDoc();
+    const before = store.debugApplyCount();
+
+    const s = tx({ origin: "late", agent: "late" }, spliceAt(base, 1, 0, [text(pid("late", 0), "S")]));
+    store.applyExternal([{ txn: s, order: { seq: 105, agent: "late", counter: 0 }, consumed: 0 }]);
+    store.getDoc();
+
+    const cost = store.debugApplyCount() - before;
+    expect(cost, `n=${n}: replayed ${cost}; must be window-bounded, not record-bounded`).toBeLessThanOrEqual(70);
+  }
+});
+```
+
+- [ ] **Step 2: Run it**
+
+Run: `CI=true pnpm -w exec vitest run packages/fuzz/src/store-scaling.test.ts`
+Expected: PASS at all three sizes. The constant cost across `n` is the evidence: if either bound scaled with `n`, the second assertion would fail at 800 while passing at 8.
+
+- [ ] **Step 3: Commit**
+
+```bash
+git add packages/fuzz/src/store-scaling.test.ts
+git commit -m "fuzz: tier-2 scaling gate for suffix replay
+
+Sweeps record size and pins apply counts for in-order and out-of-order peer
+arrivals. Call counts, not wall time (ADR 022) -- a regression cannot hide
+behind a fast machine."
+```
+
+---
+
+### Task 7: The `setDoc` transition seam on the mount
+
+**Files:**
+- Modify: `packages/view-dom/src/mount.ts`
+- Modify: `packages/editor/src/editor.ts`
+- Test: `packages/view-dom/src/mount.setdoc.test.ts`
+
+**Interfaces:**
+- Produces: `MountHandle.setDoc(doc: Doc): void` and `Editor.setDoc(doc: Doc): void` - replace the displayed document with an already-integrated one. Adds NO History entry, does NOT fire `onCommit`, DOES fire `subscribe`, and preserves the local caret through the anchor snapshot/restore pair.
+
+- [ ] **Step 1: Write the failing test**
+
+Create `packages/view-dom/src/mount.setdoc.test.ts`:
+
+```ts
+// @vitest-environment jsdom
+// ADR 023: the editor stops integrating and starts being SHOWN a document. `setDoc` inherits
+// every clause of the old applyExternal contract -- no History, no onCommit echo, a repaint
+// ping, and a surviving caret. The caret clause is not theoretical: refresh() shipped without
+// it and a peer moving their cursor dropped the local caret to block start.
+import { test, expect, beforeEach, afterEach } from "vitest";
+import { doc, marker, text, pid, tx, spliceAt, apply, materialize, type Doc } from "@zettel/model";
+import { mount, type MountHandle } from "./mount.js";
+
+const base: Doc = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "abcdefgh"));
+
+let root: HTMLElement;
+let handle: MountHandle | undefined;
+beforeEach(() => { root = document.createElement("div"); document.body.appendChild(root); });
+afterEach(() => { handle?.destroy(); handle = undefined; root.remove(); });
+
+const selectAt = (el: Element, charOffset: number): void => {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const node = walker.nextNode() as Text;
+  const range = document.createRange();
+  range.setStart(node, charOffset);
+  range.setEnd(node, charOffset);
+  const sel = window.getSelection()!;
+  sel.removeAllRanges();
+  sel.addRange(range);
+};
+
+test("setDoc shows the new document, pings subscribers, and echoes nothing", () => {
+  handle = mount(root, base, { agent: "local" });
+  let commits = 0, changes = 0;
+  handle.onCommit(() => { commits++; });
+  handle.subscribe(() => { changes++; });
+
+  const next = apply(base, tx({ origin: "peer", agent: "peer" }, spliceAt(base, 2, 0, [text(pid("peer", 0), "XY")])));
+  handle.setDoc(next);
+
+  expect(materialize(handle.getDoc())).toBe(materialize(next));
+  expect(commits, "a shown document must never echo onto the wire").toBe(0);
+  expect(changes, "the UI must be told to repaint").toBe(1);
+});
+
+test("setDoc preserves the local caret across the swap", () => {
+  handle = mount(root, base, { agent: "local" });
+  selectAt(root.querySelector("p")!, 4); // model offset 5
+  const next = apply(base, tx({ origin: "peer", agent: "peer" }, spliceAt(base, 2, 0, [text(pid("peer", 0), "XY")])));
+
+  handle.setDoc(next);
+
+  const sel = window.getSelection()!;
+  expect(sel.rangeCount, "the local selection must survive").toBe(1);
+  expect(handle.debugResolveDomPoint(sel.anchorNode!, sel.anchorOffset)).toBe(7);
+});
+
+test("setDoc adds no undo unit", () => {
+  handle = mount(root, base, { agent: "local" });
+  const next = apply(base, tx({ origin: "peer", agent: "peer" }, spliceAt(base, 2, 0, [text(pid("peer", 0), "XY")])));
+  handle.setDoc(next);
+  const after = handle.getDoc();
+  handle.undo();
+  expect(materialize(handle.getDoc()), "a peer's edit is never in your undo stack").toBe(materialize(after));
+});
+```
+
+- [ ] **Step 2: Run test to verify it fails**
+
+Run: `CI=true pnpm -w exec vitest run packages/view-dom/src/mount.setdoc.test.ts`
+Expected: FAIL - `handle.setDoc is not a function`.
+
+- [ ] **Step 3: Implement `setDoc`**
+
+In `packages/view-dom/src/mount.ts`, add to the `MountHandle` interface next to `applyExternal`:
+
+```ts
+  // ADR 023: show an ALREADY-INTEGRATED document. The Store is the only materializer; this
+  // surface's job is to display its transitions, not to fold transactions of its own. Adds no
+  // History entry, fires `subscribe` but never `onCommit`, and preserves the local caret.
+  setDoc(doc: Doc): void;
+```
+
+Add to the returned object, beside `refresh`:
+
+```ts
+    setDoc: (next) => loop.runExclusive(() => {
+      const snap = rootBinding.debugSnapshotCaretAsAnchor();
+      loop.setDoc(next);
+      rootBinding.update();
+      refreshCellLayer();
+      if (snap !== null) {
+        try {
+          rootBinding.debugRestoreCaretFromAnchor(snap, next);
+        } catch (e) {
+          opts?.onSkip?.({ code: "hook-threw", detail: `setDoc restoreCaret: ${e instanceof Error ? e.message : String(e)}` });
+        }
+      }
+      notify();
+    }),
+```
+
+In `packages/editor-core/src/txn-loop.ts`, add a `setDoc` to the loop that swaps the doc and advances the id clock, without touching History or the commit stream:
+
+```ts
+  // ADR 023: replace the doc with one the Store already derived. Deliberately NOT `commit`
+  // (no History, no pendingCommits) and NOT `applyExternal` (nothing to integrate -- the
+  // ordering decision already happened upstream, which is the entire point).
+  const setDoc = (next: Doc): void => { doc = next; };
+```
+
+Export it on the loop's returned object, and add the passthrough in `packages/editor/src/editor.ts`:
+
+```ts
+    setDoc(next) { need().setDoc(next); },
+```
+
+with the matching `setDoc(doc: Doc): void;` line on the `Editor` interface, documented as above.
+
+- [ ] **Step 4: Run the tests**
+
+Run: `CI=true pnpm -w exec vitest run packages/view-dom packages/editor packages/editor-core`
+Expected: PASS, including the three new ones.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add packages/view-dom/src/mount.ts packages/editor/src/editor.ts packages/editor-core/src/txn-loop.ts packages/view-dom/src/mount.setdoc.test.ts
+git commit -m "editor: add setDoc, the transition-in seam
+
+The mount can now be SHOWN an already-integrated document instead of folding a
+transaction itself. Inherits every applyExternal clause -- no History, no
+onCommit echo, a repaint ping, and a caret that survives (the clause refresh()
+shipped without)."
+```
+
+---
+
+### Task 8: newsprint stops integrating
+
+**Files:**
+- Modify: `tools/newsprint/web/main.ts`
+
+**Interfaces:**
+- Consumes: `Editor.setDoc` (Task 7), `Client.doc` (existing getter), suffix replay (Tasks 1-3).
+
+- [ ] **Step 1: Change the refresh path**
+
+In `tools/newsprint/web/main.ts`, in `refresh()`, replace the per-file integration loop:
+
+```ts
+    fresh.sort(compareOrder);
+    for (const f of fresh) editor.applyExternal(txnOf(txnFromJson(f.json)));
+```
+
+with a single transition from the one materializer:
+
+```ts
+    // ADR 023: the Client's Store is the ONLY materializer. This surface used to fold each peer
+    // file into a doc of its own, in ARRIVAL order -- which is exactly the rule the Store exists
+    // to avoid, and it diverged at a coincident anchor (two seats typing in one word saw
+    // different text, and a reload changed it). We now show what the Store derived. The sort
+    // above is gone with the loop: ordering is the Store's decision, not this file's.
+    editor.setDoc(client.doc);
+```
+
+Delete the now-unused `compareOrder` sort at this call site. Keep the `compareOrder` helper itself - `seedAttentionFromRecord` still uses it for the attention feed's canonical backfill order.
+
+- [ ] **Step 2: Verify the whole newsprint suite**
+
+Run: `CI=true pnpm -w exec vitest run tools/newsprint/web`
+Expected: PASS.
+
+Run: `CI=true pnpm -w typecheck`
+Expected: clean. If `txnOf`/`txnFromJson` are now unused in `main.ts`, remove them from the import - typecheck will say so.
+
+Run: `pnpm --dir tools/newsprint build`
+Expected: bundle builds.
+
+- [ ] **Step 3: Commit**
+
+```bash
+git add tools/newsprint/web/main.ts
+git commit -m "newsprint: show the Store's document instead of folding peers
+
+refresh() no longer integrates peer transactions into a second doc in arrival
+order. One record, one materializer (ADR 023)."
+```
+
+---
+
+### Task 9: Delete the characterization tests and correct the stale invariants
+
+**If either characterization test can be made to pass by adjusting it, the work isn't done.**
+
+**Files:**
+- Delete: `packages/view-dom/src/mount.sibling-order.test.ts`
+- Delete: `tools/collab-proto/test/sibling-order-live.test.ts`
+- Modify: `packages/editor-core/src/store.ts` (the `docMemo` invariant comment)
+- Modify: `packages/model/src/rebase.ts` (what rebase is for)
+
+- [ ] **Step 1: Confirm the divergence is now unconstructible**
+
+Run: `CI=true pnpm -w exec vitest run packages/view-dom/src/mount.sibling-order.test.ts`
+Expected: the row asserting the two replicas differ now FAILS, because there is no second fold to disagree. That failure is the proof the work landed. Do not adjust the test.
+
+- [ ] **Step 2: Delete both characterization tests**
+
+```bash
+git rm packages/view-dom/src/mount.sibling-order.test.ts
+git rm tools/collab-proto/test/sibling-order-live.test.ts
+```
+
+- [ ] **Step 3: Correct the stale invariant comment in the Store**
+
+In `packages/editor-core/src/store.ts`, the `docMemo` comment currently reads "callers on a keypress/paint path must NOT read this ... this replay is O(history) and belongs on cold paths only". ADR 023 overturns exactly that. Replace it with:
+
+```ts
+  // Memoized derivation, maintained as a PREFIX of the sorted log (see getDoc). The live editor
+  // reads this on every keystroke and every peer transaction -- that is ADR 023, and it is only
+  // sound because of the suffix fast path: an in-order arrival costs one apply, an out-of-order
+  // one replays from the nearest checkpoint. The older invariant here said the opposite ("cold
+  // paths only"); it was written when the mount kept a doc of its own, which is the arrangement
+  // ADR 023 removes. Gates: packages/fuzz/src/store-scaling.test.ts.
+```
+
+- [ ] **Step 4: Record what `rebase` is for, at its definition**
+
+At the top of `packages/model/src/rebase.ts`, above `export const rebase`:
+
+```ts
+// WHAT THIS IS FOR, since it is easy to mistake for live-integration machinery and one session
+// already did: `rebase` IS a sibling-order rule -- regressions/001-coincident-insert-tiebreak
+// pins two agents inserting at the same anchor converging under it. But its only production
+// caller is `reconcileOverLive` in history.ts, whose own comment records that the branch never
+// fires today: it is pre-built machinery for the DEFERRED selective (non-contiguous) undo case.
+// So this is the selective-undo reconciler, NOT the live path's ordering rule -- the live path
+// has no rule of its own by design, because the Store is the only materializer (ADR 023).
+```
+
+- [ ] **Step 5: Full verification**
+
+Run: `CI=true pnpm -w exec vitest run`
+Expected: all green, with both characterization files gone.
+
+Run: `cd /Users/juliankrispel/projects/zettel/.worktrees/live-co-typing/tools/collab-proto; node --import tsx --test test/*.test.ts`
+Expected: green (110 now - the deleted file's 3 tests are gone).
+
+Run: `cd /Users/juliankrispel/projects/zettel/.worktrees/live-co-typing/tools/butler; node --import tsx --test test/*.test.ts`
+Expected: green.
+
+Run: `CI=true pnpm -w typecheck` and `pnpm --dir tools/newsprint build`
+Expected: clean.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add -A
+git commit -m "Delete the sibling-order characterization tests; correct two stale invariants
+
+The divergence they described is now unconstructible -- there is no second
+materializer to disagree with the record -- so they are deleted rather than
+adjusted, per ADR 023.
+
+Also corrects the Store's docMemo comment, which forbade exactly the read ADR
+023 requires, and records at rebase's definition that it is the selective-undo
+reconciler and not the live path's ordering rule."
+```
+
+---
+
+## Self-Review
+
+**Spec coverage.** Architecture (Store as sole materializer) → Tasks 7-8. Suffix replay, both arrival shapes → Tasks 1-3, gated by 6. Editor-as-view including the inherited caret clause → Task 7. Local edits routed through the Store → already the case via `Client.commit`; the fast path in Task 2 is what makes reading the result per keystroke affordable, and Task 6's first assertion pins it. Gate 1 order-free differential → Task 5. Gate 2 call counts → Tasks 2, 3, 6. Gate 4 deletions → Task 9. Concurrency fixture, named and extensible → Task 4. `rebase` comment → Task 9. Forbidden-pattern doctrine → Global Constraints.
+
+**Not covered here, by design:** the roadmap record correction (Julian owns it; wording is in the spec), the revert-got-cheaper note (record grooming), and contiguity gate re-runs (Task 9 Step 5 runs the full suite, which includes them; if a dedicated contiguity harness is added later it inherits `concurrency-fixture`).
+
+**Type consistency.** `Arrival`/`OrderKey` in Task 4 match `ExternalEntry`'s shape (`{ txn, order: { seq, agent, counter }, consumed }`) used in Tasks 1-3 and 6. `debugApplyCount()` is defined in Task 1 and used in 2, 3, 6. `setDoc(doc: Doc): void` is defined in Task 7 and consumed in Task 8 with the same signature.
