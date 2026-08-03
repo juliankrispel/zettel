@@ -103,6 +103,13 @@ live integration - which is why nothing on the live path calls it, and why the e
    spy-based op counts per ADR 022, over in-order and out-of-order arrivals. `changedChunks` exists
    precisely so views consume transitions incrementally; this asks the pipeline to do what it was
    designed for, one layer earlier.
+
+   *Corrected 2026-08-03 (final whole-branch review).* That last sentence describes an intent this
+   decision did not deliver. Nothing on the implementing branch consumes `changedChunks` at any
+   layer, and on one scene the render path stopped being ABLE to — see "Priced honestly, part two"
+   below, which measures it. The Store-side half of condition 1 (suffix replay, bounded apply
+   counts) IS delivered and gated (`packages/fuzz/src/store-scaling.test.ts`); the view-side half
+   is a named, measured debt with a gate of its own.
 2. **Pre-committed fallback, with numbers.** If the harness shows suffix replay cannot hold the
    keypress budget at realistic concurrency, B returns to the table with its basis-frontier seam and
    its equivalence gate - and that decision goes back to the owner with the measurements attached.
@@ -153,6 +160,51 @@ unaffected (units come from dispatch); and it occurs only when a second hand is 
 Rejected alongside: flushing before every render (cannot work mid-composition, and defeats batching
 everywhere instead of only under concurrency), and keeping a local fold on top of the Store doc (a
 second fold on the hot path is the disease this ADR cures).
+
+## Priced honestly, part two (2026-08-03): the render cost of a peer arrival mid-burst
+
+The expedited-flush pricing above is accurate and was measured. A SECOND cost lands on the same
+scene, was not noticed until the final whole-branch review, and is larger. Recording it here
+because "shipping it unmeasured and unnamed" is the thing this branch's own war-story standard
+forbids.
+
+**The mechanism.** `packages/projection/src/projector.ts` trusts `changedChunks()` only for a
+lineage-verified TRUE SUCCESSOR of the store it last projected; anything else takes
+`resetIncrementalState()` and an O(chunks) rebuild. That guard is correct — it is what stopped a
+foreign doc from being served through a stale cache. But the mount still folds local keystrokes
+into a doc of its own between flush boundaries (which the amendment above explicitly permits), so
+the moment the user has typed since the last render, the mount's doc and the Store's doc are on
+different object chains. `setDoc(client.doc)` then hands the projector a non-successor.
+
+**Measured**, real `createStore` + real `mount`, `MountHandle.touched()` per pass, one one-block
+peer edit, swept over 8 / 40 / 200 blocks:
+
+| path | blocks reconciled |
+|---|---|
+| cold mount | n |
+| `setDoc`, **idle reader** (nothing typed since the last render) | **1** |
+| `setDoc`, **active typist** (one local keystroke folded in place) | **n** |
+| the next local keystroke after that `setDoc` | 1 (recovers — a true successor again) |
+
+So during active co-typing this is roughly one full reproject+reconcile per peer flush (~2/s per
+peer), where the pre-branch `applyExternal` path reconciled 1. The idle-reader case, which is most
+reading, is unaffected.
+
+**Not a correctness bug** — `incremental-gate.test.ts` gate 5 already pins that the fallback path
+produces a correct tree. It is cost, and it is on the exact scene this decision exists for.
+
+**Status: named debt, gated at its real value.** `packages/view-dom/src/setdoc-scaling.test.ts`
+pins all four rows above. The active-typist row asserts `n`, not the number we want — the same
+move `packages/fuzz/src/keypress-scaling.test.ts`'s "KNOWN GAP" test makes, so a change that makes
+it worse goes red and a fix that closes it has a target to flip. **When that row goes red because
+the number got SMALLER, the debt was paid: tighten the assertion and strike this section — never
+widen it.**
+
+Closing it properly means keeping the editor's doc ON the Store's lineage, i.e. not folding
+locally at all, which requires local keystrokes to reach the Store synchronously while only the
+WIRE stays batched. That is an amendment to this decision, not a fix — it is the same question the
+amendment above answered the other way, and it should be re-opened with these numbers attached
+rather than folded into a review pass.
 
 ## Consequences
 
