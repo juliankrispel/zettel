@@ -29,6 +29,9 @@ describe("record tools", () => {
     expect(commands[0]?.copyText).toContain("Use the zettel CLI only");
     expect(commands[0]?.copyText).toContain("answer --butler 'http://127.0.0.1:4321' '/tmp/my rec.zettel' WAKE-FILE");
     expect(commands[0]?.copyText).toContain("Use the file field from the wake JSON as WAKE-FILE");
+    expect(commands[0]?.copyText).toContain("A wake is the start of a turn");
+    expect(commands[0]?.copyText).toContain("report progress and completion back on the same thread");
+    expect(commands[0]?.copyText).toContain("resume watch only when idle");
     expect(commands[0]?.copyText).not.toMatch(/cc\/codex|advisor\/claude|claude/i);
   });
 

@@ -2,6 +2,7 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { createButler } from "./server.ts";
+import { claimButlerLock } from "./lock.ts";
 
 // CLI: `butler <docDir> [port]`. docDir must contain (or will grow) `base.json`
 // and a `txns/` directory. Fails loud on a missing directory — no silent default.
@@ -24,6 +25,23 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) {
   process.exit(1);
 }
 
+// THE SINGLE-INSTANCE GUARD. A same-port collision was already caught below by the OS
+// (EADDRINUSE) — the incident this guards against is the one the OS cannot see: two butlers on
+// the SAME docDir, each on its own free port, both quietly relaying writes. A lock/pid file is
+// claimed BEFORE the socket binds, so this refusal fires even when the requested port is free.
+const claim = claimButlerLock(docDir, port);
+if (!claim.ok) {
+  const { pid, port: existingPort, startedAt } = claim.existing;
+  console.error(
+    `butler: another butler is already serving ${docDir}\n` +
+    `  pid ${pid}, port ${existingPort}, started ${new Date(startedAt).toISOString()}\n` +
+    "Refusing to start a second one — two butlers on one record can each relay writes the " +
+    "other never sees. Stop that process, or just run 'zettel edit' again: it reuses a live " +
+    "butler instead of starting a second one.",
+  );
+  process.exit(1);
+}
+
 const server = createButler(docDir);
 
 // A bind failure is the ONE startup error that must not arrive as a Node stack trace: it is the
@@ -32,6 +50,7 @@ const server = createButler(docDir);
 // loop, and the parent that spawned us sees an ERR_SERVER_ALREADY_LISTEN wall instead of a
 // sentence.
 server.on("error", (err: NodeJS.ErrnoException) => {
+  claim.release();
   console.error(
     err.code === "EADDRINUSE"
       ? `butler: port ${port} is already in use — nothing is serving ${docDir}`
@@ -39,6 +58,16 @@ server.on("error", (err: NodeJS.ErrnoException) => {
   );
   process.exit(1);
 });
+
+// The lock must not outlive this process: SIGINT/SIGTERM are the ordinary shutdown paths
+// (`zettel edit` propagates its own Ctrl+C into this child — see tools/zettel-cli/src/edit.ts),
+// and 'exit' is the safety net for anything else that reaches process.exit. A lock that never
+// gets released this way is still fine — the pid check above reclaims it the moment this
+// process is actually gone — but releasing here means the NEXT butler doesn't have to wait to
+// discover that.
+process.on("exit", () => claim.release());
+process.on("SIGINT", () => process.exit(0));
+process.on("SIGTERM", () => process.exit(0));
 
 // HOST 127.0.0.1, EXPLICITLY, and it is not a detail. The line below advertises
 // `http://127.0.0.1:<port>`; binding the wildcard instead advertises an address this process
@@ -60,6 +89,9 @@ server.listen(port, "127.0.0.1", () => {
   // request back prints "http://127.0.0.1:0", which is useless to a human and unparseable by
   // the tarball gate that reads this line to find the server.
   const bound = (server.address() as import("node:net").AddressInfo).port;
+  // `port` requested 0 ("any free port") is a lie once bound; the lock must name the port a
+  // reuser (`zettel edit`) can actually connect to, not the request that produced it.
+  claim.updatePort(bound);
   console.log(`butler serving ${docDir} on http://127.0.0.1:${bound}`);
   console.log("  GET /doc · GET /txns?since=<name> · POST /txn?name=<agent>.<range>.json · GET /events");
 });

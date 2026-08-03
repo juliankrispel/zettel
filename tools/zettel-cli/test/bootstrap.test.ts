@@ -38,6 +38,9 @@ test("bootstrap --repo writes the shared zettel agent instructions into AGENTS.m
   assert.match(agents, /Reuse an existing seat only when explicitly resuming that same session/);
   assert.match(agents, /refuses a second connection that claims the same seat/);
   assert.match(agents, /zettel --agent agent\/session-7f3a watch <dir> --butler <url> --next --json/);
+  assert.match(agents, /Treat a wake as the start of a turn/);
+  assert.match(agents, /Always report progress, blockers, and completion back on the same wake thread/);
+  assert.match(agents, /Resume watch only while idle or waiting on a human/);
   assert.match(agents, /Do not run `zettel edit`/);
 
   const again = run(["bootstrap", "--repo"], repo);
