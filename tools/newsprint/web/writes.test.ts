@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // tools/newsprint/web/writes.test.ts
 import { test, expect } from "vitest";
-import { doc, marker, pid, serialize, materialize, type Doc, type Allocator } from "@zettel/model";
+import { doc, marker, pid, serialize, materialize, positionCount, type Doc, type Allocator, type IslandRun } from "@zettel/model";
 import { createEditor, walkBlocks } from "@zettel/editor";
 import { isBodyBlock, mentionedSeats, readThreads } from "@zettel/marginalia";
 // Needed only by the reopen gate below, which reads a thread's `resolved` state back through
@@ -336,6 +336,11 @@ test("writer.image inserts after the active block and preserves multi-image orde
       { key: secondImage, text: "" },
       expect.objectContaining({ text: "Second block." }),
     ]);
+  const figures = [...client.doc.store.runs()].filter(
+    (run): run is IslandRun => run.kind === "island" && run.islandType === "figure",
+  );
+  expect(figures).toHaveLength(2);
+  expect(figures.every((figure) => positionCount(figure.slots.caption!) === 1)).toBe(true);
   expect(editor.doc).toBeTruthy(); // both optimistic applyExternal calls completed synchronously
   editor.destroy();
 });

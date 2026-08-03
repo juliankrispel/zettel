@@ -1,5 +1,5 @@
 import {
-  spliceAt, text, marker, island, tx, apply, addMark, retireMark, materialize, positionCount, deserialize, resolveAnchor, retiredSet, isLiveClaim, serializePositionId,
+  doc as makeDoc, spliceAt, text, marker, island, tx, apply, addMark, retireMark, materialize, positionCount, deserialize, resolveAnchor, retiredSet, isLiveClaim, serializePositionId,
   type Doc, type Transaction, type Allocator, type Op, type Run, type SkipSink, type PositionId,
 } from "@zettel/model";
 import { createStore, type Store, type ExternalEntry } from "@zettel/editor-core";
@@ -149,7 +149,9 @@ const buildAppendOps = (
         // A record holds a compact, durable reference; the bytes live beside it under assets/.
         // The surrounding paragraph gives the opaque figure one block position in the editor.
         emit("paragraph", { text: "", spans: [] }, {}, parent);
-        content.push(island(alloc.alloc(1)[0]!, "figure", { asset: b.src, alt: b.alt }, {}));
+        const figureId = alloc.alloc(1)[0]!;
+        const caption = makeDoc(marker(alloc.alloc(1)[0]!, "paragraph"));
+        content.push(island(figureId, "figure", { asset: b.src, alt: b.alt }, { caption }));
         off += 1;
         return;
       }
@@ -494,12 +496,13 @@ export class Client {
     const { file, extra } = this.commit((doc, alloc) => {
       const blockId = alloc.alloc(1)[0]!;
       const figureId = alloc.alloc(1)[0]!;
+      const caption = makeDoc(marker(alloc.alloc(1)[0]!, "paragraph"));
       return {
         txn: tx(
           { origin: "append", agent: this.agent },
           spliceAt(doc, at ?? positionCount(doc), 0, [
             marker(blockId, "paragraph"),
-            island(figureId, "figure", { asset: imageBlock.src, alt: imageBlock.alt }, {}),
+            island(figureId, "figure", { asset: imageBlock.src, alt: imageBlock.alt }, { caption }),
           ]),
         ),
         extra: serializePositionId(blockId),

@@ -605,10 +605,39 @@ header#masthead .ui-tooltip {
 }
 
 #editor figure { margin: 1.5rem 0; }
+#editor .fig-media { cursor: default; }
 #editor .fig-media img {
   display: block;
   max-width: 100%;
   height: auto;
+}
+#editor figure figcaption {
+  position: relative;
+  min-height: 1.5rem;
+  margin-top: 0.35rem;
+  color: #6f665b;
+  cursor: text;
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+#editor figure figcaption > p {
+  min-height: 1.05rem;
+  margin: 0;
+  font: inherit;
+  line-height: inherit;
+}
+#editor figure figcaption:has(> p:only-child > br:only-child)::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  top: 0;
+  left: 0;
+  color: rgba(111, 102, 91, 0.62);
+  pointer-events: none;
+}
+#editor figure figcaption:focus-within {
+  outline: 1px solid rgba(122, 74, 31, 0.22);
+  outline-offset: 0.2rem;
 }
 
 #image-uploads {

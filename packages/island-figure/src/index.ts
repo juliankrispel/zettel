@@ -100,9 +100,24 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   }
   figure.appendChild(media);
 
+  // The media is the figure's atomic selection target. Native contenteditable does not
+  // select a ce=false descendant when it is clicked, so Delete/Backspace otherwise has no
+  // model range to act on. Selecting the shell gives mount the figure's one-position range;
+  // the editable caption deliberately sits outside this handler.
+  media.addEventListener("click", () => {
+    figure.closest<HTMLElement>("[contenteditable=true]")?.focus({ preventScroll: true });
+    const selection = window.getSelection();
+    if (selection === null) return;
+    const range = document.createRange();
+    range.selectNode(figure);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+
   const caption = document.createElement("figcaption");
   caption.setAttribute("contenteditable", "true");
   caption.setAttribute("data-z-slot", `${islandZid}|${CAPTION}`);
+  caption.setAttribute("data-placeholder", "Add caption");
   renderSlot(caption, node.slots[CAPTION], ctx);
   figure.appendChild(caption);
 

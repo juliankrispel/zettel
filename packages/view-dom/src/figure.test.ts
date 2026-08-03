@@ -21,6 +21,10 @@ const FIG = pid("f", 0);
 const mediaDoc = () => doc(marker(pid("mm", 0), "paragraph"), text(pid("mx", 0), "IMG"));
 const captionDoc = () => doc(marker(pid("cm", 0), "paragraph"), text(pid("cx", 0), "CAP"));
 const figureDoc = () => doc(marker(pid("p", 0), "paragraph"), figureIsland(FIG, mediaDoc(), captionDoc()));
+const uploadedFigureDoc = () => doc(
+  marker(pid("p", 0), "paragraph"),
+  island(FIG, "figure", { asset: `assets/${"a".repeat(64)}.png`, alt: "Architecture map" }, {}),
+);
 
 const FIG_ZID = `${FIG.agent}:${FIG.counter}`; // "f:0"
 
@@ -71,6 +75,47 @@ test("a content-addressed figure renders its record asset as an image", () => {
   expect(image.getAttribute("src")).toBe(`/${asset}`);
   expect(image.alt).toBe("Architecture map");
   expect(image.loading).toBe("lazy");
+});
+
+test("an uploaded figure with no persisted caption slot exposes an empty editable caption", () => {
+  handle = mount(root, uploadedFigureDoc());
+  let cap = root.querySelector<HTMLElement>(`figcaption[data-z-slot="${FIG_ZID}|caption"]`)!;
+  cap.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }));
+  cap = root.querySelector<HTMLElement>(`figcaption[data-z-slot="${FIG_ZID}|caption"]`)!;
+  const paragraph = cap.querySelector("p")!;
+
+  const range = document.createRange();
+  range.setStart(paragraph, 0);
+  range.collapse(true);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  cap.dispatchEvent(new InputEvent("beforeinput", {
+    inputType: "insertText",
+    data: "A useful caption",
+    cancelable: true,
+    bubbles: true,
+  }));
+
+  expect(materialize(docAtPath(handle.getDoc(), [{ islandId: FIG, slotId: "caption" }]))).toContain("A useful caption");
+  expect(root.querySelector("figcaption")?.textContent).toContain("A useful caption");
+  expect(handle.escapes()).toBe(0);
+});
+
+test("clicking uploaded figure media selects the atomic island so Delete removes it", () => {
+  handle = mount(root, uploadedFigureDoc());
+  root.querySelector<HTMLElement>(".fig-media")!.click();
+
+  expect(handle.selectionOffsets()).toEqual({ from: 1, to: 2 });
+  root.dispatchEvent(new InputEvent("beforeinput", {
+    inputType: "deleteContentForward",
+    cancelable: true,
+    bubbles: true,
+  }));
+
+  expect(root.querySelector("figure")).toBeNull();
+  expect(positionCount(handle.getDoc())).toBe(1);
+  expect(handle.escapes()).toBe(0);
 });
 
 test("a non-registered island type still renders the ￼ placeholder (no <figure>)", () => {
