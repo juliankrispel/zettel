@@ -1,6 +1,6 @@
 import {
   resolveAnchor, pidEquals,
-  type ChunkId, type Doc, type PositionId, type Run,
+  type ChunkId, type Doc, type FallbackSink, type PositionId, type Run,
 } from "@zettel/model";
 import type { BlockNode, InlineNode, IslandNode, ProjTree } from "./tree.js";
 import {
@@ -45,6 +45,52 @@ export const resetProjPhases = (): void => {
 export const projPhaseTimings = (): ProjPhaseTimings => ({ ...phaseAcc });
 const _t = (): number => (phasesOn ? performance.now() : 0);
 const _acc = (k: keyof ProjPhaseTimings, t0: number): void => { if (phasesOn) phaseAcc[k] += performance.now() - t0; };
+
+// ── The recompute-from-scratch paths, and how they announce themselves ─────────
+//
+// ADR 022 as amended (docs/decisions/022-keypress-derived-state-locality.md): a layer with a
+// recompute-from-scratch path must not only NAME the known clients of that path, it must COUNT
+// its invocations through a sink a test can observe. The audit
+// (docs/superpowers/audits/2026-08-03-keypress-fallback-audit.md, row 10) recorded this layer as
+// "Partial — no header": each fallback SITE described its own clients, but nothing collected
+// them. This is that collection, and every entry below is the `reason` string the sink emits, so
+// the list cannot drift from the code without a gate noticing.
+//
+// | reason                 | site   | what it costs         | known clients |
+// | ---------------------- | ------ | --------------------- | ------------- |
+// | `unverified-successor` | pass 1 | O(chunks)             | any pass that cannot trust `changedChunks()`'s single-step delta — today exactly the two below, which is why it never appears alone |
+// | `cold-start`           | pass 3 | O(chunks) + O(blocks) | the first `project()` on a fresh projector |
+// | `foreign-lineage`      | pass 3 | O(chunks) + O(blocks) | a branch / cross-document doc; ALSO any store advanced more than ONE step since the last project — a multi-op transaction or an `applyExternal` batch (audit note 2) |
+// | `new-chunk-id`         | pass 3 | O(chunks) + O(blocks) | a leaf split (an insert pushing a leaf past LEAF_TARGET — typing into a full leaf, or a paste) |
+// | `chunk-shape-changed`  | pass 3 | O(chunks) + O(blocks) | a block boundary moved inside a dirty chunk: Enter / marker insert, marker delete, or text inserted before a chunk's opening marker |
+// | `chunk-id-removed`     | pass 3 | O(chunks) + O(blocks) | NONE today, deliberately: the current sumTree never MERGES leaves. Kept as declared future-proofing for a merging store — see the note at its site, and the unit-level positive control that reaches it through a chunk-omitting store double |
+// | `block-removed`        | pass 4 | O(blocks)             | a marker tombstoned, so a block key present last pass is gone — an ORPHAN risk (ADR 005) whose blast radius this cache cannot bound |
+// | `cycle-formed`         | pass 4 | O(blocks)             | an indent making a block its own ancestor |
+// | `cycle-broken`         | pass 4 | O(blocks)             | an indent re-opening a cycle that stood on a previous pass |
+//
+// ONE report per FALLBACK TAKEN — not per pass, and not per cause. The three passes hold three
+// independent fast paths, so a pass that misses two of them reports twice and has paid twice: a
+// cold start is `unverified-successor` (pass 1's delta was unusable) AND `cold-start` (pass 3 had
+// no block caches); deleting a marker is `chunk-shape-changed` (pass 3's boundary moved) AND
+// `block-removed` (pass 4 lost a block key).
+//
+// Collapsing a co-occurring pair into one report was tried and REVERTED: pass 1's report looked
+// redundant because it cannot fire today without pass 3 also falling back, but that coupling is a
+// property of the current guards, not of the design. Breaking the successor check — the exact
+// relaxation audit note 2 contemplates for batches — put every keystroke through pass 1's
+// O(chunks) scan with pass 3 still on its fast path, and the collapsed version reported nothing
+// at all. A report that exists only while another fallback happens to co-occur is not observation.
+//
+// Injected module-level (not per projector instance) so a gate can observe every projector in the
+// process with one call, mirroring `debugSetThreadReaderForTest`/`debugSetFallbackSinkForTest` in
+// tools/newsprint/web/threads.ts.
+let fallbackSink: FallbackSink = () => {};
+
+export const debugSetFallbackSinkForTest = (sink: FallbackSink): (() => void) => {
+  const previous = fallbackSink;
+  fallbackSink = sink;
+  return () => { fallbackSink = previous; };
+};
 
 export interface Projector {
   // `decorations` (Task 2 — paint slice): an OPTIONAL per-offset `class` overlay
@@ -701,9 +747,17 @@ export const projector = (): Projector => {
     // so every chunk is dirty and the whole doc is rebuilt correctly). This is what epoch
     // arithmetic could not detect: a same-epoch foreign store passed the fast path and served a
     // stale (indeed corrupted) tree.
+    //
+    // `resetReason` TAGS this branch as the cause of the cold caches the rest of the pass runs
+    // against, at the site that knows it. Pass 3 cannot tell its two triggers apart from the
+    // inside — a first-ever call and a post-reset pass both arrive with `lastLineage === undefined`
+    // and empty caches — so deriving the reason down there would mean re-computing a fact this
+    // branch already knew and threw away. Consumed by `structureDirtyReason` below.
+    let resetReason: string | null = null;
     if (lastLineage !== undefined && lineage !== lastLineage && doc.store.prevLineage !== lastLineage) {
       resetIncrementalState();
       lastLineage = undefined; // treat the remainder of this pass as a cold start
+      resetReason = "foreign-lineage";
     }
     let spliceDirty: Set<ChunkId>;
     if (lastLineage !== undefined && lineage === lastLineage) {
@@ -726,6 +780,19 @@ export const projector = (): Projector => {
       // chunk as `!cached` ⇒ all dirty ⇒ full rebuild. (A foreign doc with a POPULATED cache never
       // reaches here — the guard resets first. This is the case epoch arithmetic wrongly skipped via
       // `=== lastEpoch`, silently serving a corrupted tree; identity + reset make it correct.)
+      //
+      // This branch reports for ITSELF, and names its own fact: the store handed to us is not a
+      // verified single-step successor, so `changedChunks()`'s delta cannot be trusted and every
+      // chunk's version is scanned instead. WHY it is unverified is pass 3's report to make
+      // (`cold-start` / `foreign-lineage`), which is why this reason does not try to say.
+      //
+      // An earlier draft folded this into pass 3's single report, on the argument that this branch
+      // cannot be reached without pass 3 also falling back (both need empty caches). That is true
+      // of today's code and it made the gate blind: breaking the successor check above — the exact
+      // relaxation audit note 2 contemplates for batches — sent every keystroke through this
+      // O(chunks) scan with warm caches, and the negative gate stayed green because pass 3 was
+      // still happily on its fast path. Two fast paths, two fallbacks, two reports.
+      fallbackSink({ layer: "projector", reason: "unverified-successor" });
       spliceDirty = new Set<ChunkId>();
       for (const c of chunks) {
         const cached = cache.get(c.id);
@@ -778,12 +845,27 @@ export const projector = (): Projector => {
     const t0Pass2 = _t();
     const nextCache = new Map<ChunkId, CacheEntry>();
     let recomputeCount = 0;
-    // `structureDirty` (Task 4 — pass-3 valve): true iff the block SEQUENCE could
+    // `structureDirtyReason` (Task 4 — pass-3 valve): non-null iff the block SEQUENCE could
     // have changed this pass — a dirty chunk's boundary shape changed, the chunk-id
     // set changed (leaf split/merge), or a cold start with no caches yet. When it
-    // stays false the sequence + all four caches are provably still valid and the
+    // stays null the sequence + all four caches are provably still valid and the
     // fast path patches only dirty blocks; otherwise the fallback rebuilds them.
-    let structureDirty = false;
+    //
+    // It is a REASON, not a boolean, because the single `structureDirty ? runFallback() : ...`
+    // call site below is fed by five distinct causes and the sink has to name which one fired.
+    // Deriving that at the call site would mean re-deriving facts these assignment sites already
+    // hold, so each one tags itself and the gate merely reports the tag. FIRST cause wins: the
+    // pass is structural once, and a later cause changes nothing about what it costs.
+    //
+    // The cold start is tagged HERE, at the declaration, rather than after the loop where it used
+    // to sit: `blockIndexByKey` is last pass's state and no line between here and there writes it,
+    // so the check is equivalent — but evaluating it first is what makes a cold start report as
+    // `cold-start` instead of as `new-chunk-id`, which every chunk trivially satisfies when the
+    // chunk cache is empty too. `resetReason` (pass 1) takes precedence over the bare
+    // `cold-start`: after the foreign-lineage guard the caches ARE empty, but "foreign lineage"
+    // is why, and the emptiness is its symptom.
+    let structureDirtyReason: string | null = resetReason ?? (blockIndexByKey.size === 0 ? "cold-start" : null);
+    const markStructureDirty = (reason: string): void => { structureDirtyReason ??= reason; };
     for (const c of chunks) {
       const isDirty = dirty.has(c.id);
       if (isDirty) {
@@ -794,7 +876,8 @@ export const projector = (): Projector => {
         // by `nextCache` below). A missing old entry means a brand-new chunk id — a
         // structural change by itself.
         const oldShape = cache.get(c.id)?.shape;
-        if (!oldShape || !shapeEqual(oldShape, shape)) structureDirty = true;
+        if (!oldShape) markStructureDirty("new-chunk-id"); // a brand-new chunk id: a leaf split
+        else if (!shapeEqual(oldShape, shape)) markStructureDirty("chunk-shape-changed");
         nextCache.set(c.id, { version: c.version, items, segments, shape });
         recomputeCount++;
       } else {
@@ -814,10 +897,15 @@ export const projector = (): Projector => {
     // This arm only bites for a hypothetical MERGING store; it rides the fuzz corpus
     // rather than an isolated regression. To be replaced by the store's changedSince/
     // Piece D in the pass-1 cascade step — the honest reason it's O(chunks), not fossil.
+    //
+    // ADR 022's dead-code corollary is scoped to ACCIDENTAL unreachability, so this arm is KEPT,
+    // not deleted: it declares itself as deliberate future-proofing (above), it takes the sink
+    // anyway, and it carries a positive control — unit-level, through a chunk-omitting store
+    // double, which is the level at which one can be constructed. Being deliberate does not buy
+    // silence.
     const currentChunkIds = new Set(chunks.map((c) => c.id));
-    if (!structureDirty) for (const id of prevChunkIds) if (!currentChunkIds.has(id)) { structureDirty = true; break; }
+    if (structureDirtyReason === null) for (const id of prevChunkIds) if (!currentChunkIds.has(id)) { markStructureDirty("chunk-id-removed"); break; }
     prevChunkIds = currentChunkIds;
-    if (blockIndexByKey.size === 0) structureDirty = true; // cold start: no caches yet ⇒ fallback builds them
 
     // Pass 3 (Mechanism 3 — block-incremental assembly): walk chunks in doc order,
     // using each chunk's cheap `segments` decomposition (never its raw item content
@@ -968,6 +1056,10 @@ export const projector = (): Projector => {
       return assembled;
     };
 
+    // One report, carrying the tag its assignment site attached — never a reason re-derived here
+    // from state the causes already knew (see `structureDirtyReason`'s declaration).
+    const structureDirty = structureDirtyReason !== null;
+    if (structureDirtyReason !== null) fallbackSink({ layer: "projector", reason: structureDirtyReason });
     const assembled = structureDirty ? runFallback() : runFastPath();
     lastStructureDirty = structureDirty;
     _acc("pass3_blocks", t0Pass3);
@@ -1027,6 +1119,7 @@ export const projector = (): Projector => {
       tree = buildForestIncremental(assembled, correctedParentCache, structureChanged, dirtyBlockKeys, blockIndexByKey);
       forestRecomputeCount = 0;
     } else if (removed) {
+      fallbackSink({ layer: "projector", reason: "block-removed" });
       const full = fullRecompute(assembled, byId);
       // parentStructureChanged = true (a block was removed / parents moved) ⇒
       // structureChanged is necessarily true ⇒ the full route-A structural path runs.
@@ -1062,6 +1155,10 @@ export const projector = (): Projector => {
       // is never revisited by the local patch below and would keep its stale
       // cached corrected-parent forever.
       if (cycleDetected || (hadCycle && anyParentChanged)) {
+        // `cycleDetected` is the flag the loop above SET while resolving; reading it here is
+        // reading the gate's own disjunct, not re-deriving a discarded fact — the two arms of
+        // the `||` are exactly the two clients, so they get exactly two reasons.
+        fallbackSink({ layer: "projector", reason: cycleDetected ? "cycle-formed" : "cycle-broken" });
         // Per ADR 005 + design spec Finding 3: a cycle's root-promotion (or its
         // reversal) ripples to EVERY block whose ancestor chain passes through the
         // cyclic pair, however far from the predicted set that block sits (walking
