@@ -114,6 +114,17 @@ not land. A fix for an ADR-022-family bug that introduces an ADR-022 violation i
 - **`rebase` wants a comment at its definition** recording that its live role is selective undo, so
   the next session does not rediscover it as "the rule nobody calls" and re-litigate this. Part of
   the implementation work, not a doc chore.
+- **Roadmap row, for the groom:** *"synchronous local writes / reconcile-axis — deferred render
+  accumulations and multi-entry integrates currently re-reconcile O(blocks); pinned by
+  `packages/view-dom/src/setdoc-scaling.test.ts`; the real fix reopens the ADR 023 boundary
+  amendment as its own slice."* The pins tighten when local keystrokes reach the Store
+  synchronously — going red is the tripwire firing correctly.
+- **Parking-lot row, born from the Critical this branch's final review caught:** *"record fsck —
+  duplicate `PositionId` detection in `zettel stat` or a `check` verb."* A seam bug wrote a duplicate
+  id into an append-only record and only a top-tier review caught it. A cheap integrity tripwire over
+  the one invariant the whole model stands on should exist independent of any editor's correctness:
+  the record survived this because the review existed, and the next one should be caught by the
+  record's own tooling.
 - **Roadmap row, for the groom:** *"homepage surface + seam-demo: migrate-or-retire; resolution
   expected via Revision 4 retirement; pinned by `packages/view-dom/src/mount.sibling-order.test.ts`
   and `tools/collab-proto/test/sibling-order-live.test.ts`."* Debt belongs where debts live, not only
