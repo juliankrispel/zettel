@@ -155,6 +155,35 @@ const readFramesFor = async (
   return frames;
 };
 
+const readRawFramesFor = async (
+  url: string,
+  ms = 120,
+): Promise<string[]> => {
+  const ctrl = new AbortController();
+  const res = await fetch(url, { signal: ctrl.signal });
+  assert.equal(res.status, 200);
+  const frames: string[] = [];
+  const reader = res.body!.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const parts = buf.split("\n\n");
+      buf = parts.pop() ?? "";
+      frames.push(...parts);
+    }
+  } catch {
+    /* expected when the deadline aborts the stream */
+  } finally {
+    clearTimeout(timer);
+  }
+  return frames;
+};
+
 const readFirstFrame = async (url: string): Promise<{ event: string; data: unknown }> => {
   const frames = await readFramesFor(url, 100);
   assert.ok(frames[0], "expected a first SSE event frame");
@@ -209,6 +238,17 @@ test("GET /doc returns 404 when base.json is missing", async (t) => {
   await startWith({}, /* writeBase */ false);
   const res = await fetch(`${base}/doc`);
   assert.equal(res.status, 404);
+});
+
+test("GET /events sends idle heartbeats so long-lived SSE clients stay present", async (t) => {
+  t.after(cleanup);
+  await startWith({}, true, { eventHeartbeatMs: 20 });
+  const frames = await readRawFramesFor(`${base}/events?as=cc/probe&doc=${encodeURIComponent(docDir)}`, 90);
+  assert.ok(frames.some((f) => f === ": heartbeat"), `expected at least one heartbeat frame, got:\n${frames.join("\n---\n")}`);
+  assert.ok(
+    frames.some((f) => f.startsWith("event: presence")),
+    "the heartbeat must supplement the normal presence frames, not replace them",
+  );
 });
 
 test("POST /txn appends a new file with verbatim bytes", async (t) => {

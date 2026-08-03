@@ -153,14 +153,21 @@ interface ButlerOptions {
   readonly eventSweepMs?: number;
   readonly eventWatch?: boolean;
   readonly eventRetentionLimit?: number;
+  readonly eventHeartbeatMs?: number;
 }
 
 const DEFAULT_EVENT_RETENTION_LIMIT = 1024;
+const DEFAULT_EVENT_HEARTBEAT_MS = 15_000;
 
 const eventRetentionLimitOf = (opts: ButlerOptions): number =>
   Number.isInteger(opts.eventRetentionLimit) && (opts.eventRetentionLimit ?? 0) > 0
     ? opts.eventRetentionLimit as number
     : DEFAULT_EVENT_RETENTION_LIMIT;
+
+const eventHeartbeatMsOf = (opts: ButlerOptions): number =>
+  Number.isInteger(opts.eventHeartbeatMs) && (opts.eventHeartbeatMs ?? 0) > 0
+    ? opts.eventHeartbeatMs as number
+    : DEFAULT_EVENT_HEARTBEAT_MS;
 
 const parseTxn = (txnsDir: string, name: string): unknown | null => {
   try {
@@ -200,9 +207,12 @@ const handleEvents = (
   seats: Map<ServerResponse, string>,
   since: Map<string, number>,
   eventLog: readonly ButlerReplayEvent[],
+  heartbeatMs: number,
   broadcastPresence: (only?: ServerResponse) => void,
   broadcastWorking: (only?: ServerResponse) => void,
 ): void => {
+  req.socket.setTimeout(0);
+  res.socket?.setTimeout(0);
   res.writeHead(200, {
     "content-type": "text/event-stream",
     "cache-control": "no-cache",
@@ -219,8 +229,16 @@ const handleEvents = (
   if (sinceSeq !== null) {
     for (const e of eventLog) if (e.seq > sinceSeq) res.write(eventFrame(e));
   }
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(": heartbeat\n\n");
+    } catch {
+      /* socket already gone; req.on("close") will clean up shortly */
+    }
+  }, heartbeatMs);
   req.on("close", () => {
     const agent = seats.get(res);
+    clearInterval(heartbeat);
     clients.delete(res);
     seats.delete(res);
     // Drop the `since` stamp only when the LAST connection for that agent goes away, so the
@@ -243,6 +261,7 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
   const since = new Map<string, number>();
   const eventLog: ButlerReplayEvent[] = [];
   const eventRetentionLimit = eventRetentionLimitOf(opts);
+  const eventHeartbeatMs = eventHeartbeatMsOf(opts);
   const working = new Map<string, WorkingClaim>();
   const seenEvents = new Set<string>();
   const epoch = randomUUID();
@@ -462,6 +481,7 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
         seats,
         since,
         eventLog,
+        eventHeartbeatMs,
         broadcastPresence,
         broadcastWorking,
       );
