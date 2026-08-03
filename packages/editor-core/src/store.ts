@@ -237,11 +237,15 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
 
   // Memoized replay doc. `docMemo` is the doc after the FIRST `memoCount` entries of the (sorted)
   // log. When an entry lands at index >= memoCount the memo is still a valid prefix -- so the doc
-  // is derived by applying only the entries after it, never from base. This is the whole point of
-  // ADR 023's condition 1: the editor reads this on every peer keystroke.
-  // INVARIANT: callers on a keypress/paint path must NOT read this — the live editor's txn-loop
-  // doc is O(1) per edit; this replay is O(gap) and belongs on cold paths only (CLI load,
-  // send-time anchoring against the Client's convergent doc, digest checks).
+  // is derived by applying only the entries after it, never from base.
+  //
+  // The live editor reads this on every keystroke and every peer transaction -- this is the whole
+  // point of ADR 023's condition 1. That is sound, not merely tolerated, because of the suffix
+  // fast path: an in-order arrival (the overwhelming common case) costs one `apply` call; an
+  // out-of-order arrival replays from the nearest checkpoint at or before its insertion index
+  // (see below), never from base. Gated by `packages/fuzz/src/store-scaling.test.ts`, which bounds
+  // apply-call counts per ADR 022 across both arrival patterns -- that gate, not this comment, is
+  // the source of truth for whether the keypress budget still holds.
   let docMemo: Doc | null = null;
   let memoCount = 0;
   // Checkpoints let an out-of-order arrival re-derive from the nearest snapshot AT OR BEFORE its

@@ -1,16 +1,16 @@
 // @vitest-environment jsdom
-// THE SIBLING-ORDER STRESS, at the real editor (roadmap D, "the first live stress
-// experiment for the sibling-order rule"). The companion rows in
-// tools/collab-proto/test/sibling-order-live.test.ts drive a MIRROR of the editor's fold;
-// this file drives the actual `MountHandle.applyExternal` on two real mounts, so the
-// finding cannot be an artefact of the mirror.
+// A PIN ON A NAMED DEBT, not a defect report (ADR 023, Consequences — Scope).
 //
-// The shape is ordinary co-typing: two seats type one character each at the SAME offset,
-// both against the same doc, neither having seen the other. Replica A applied its own edit
-// optimistically at commit time and folds B's when it arrives; replica B is the mirror
-// image. `applyExternal` is `doc = apply(doc, t)` in the order handed to it -- so the two
-// replicas fold [own, peer] and [peer, own], and the model is explicitly NOT order-free to
-// byte identity across those two.
+// `MountHandle.applyExternal` folds peer transactions in ARRIVAL order, so two replicas holding
+// the same transactions can materialize differently at a coincident anchor. newsprint no longer
+// reaches this path — it derives from the Store (ADR 023). Three surfaces still do:
+// tools/homepage/web/main.ts, tools/homepage/web/region-editors.ts, and
+// tools/collab-proto/web/seam-demo.ts.
+//
+// So this file guards the residue. It is expected to PASS for as long as those surfaces exist.
+// EXPECTED RESOLUTION: homepage retires at Revision 4. When someone migrates or removes these
+// callers, this file goes red — that is the tripwire firing correctly, and the right response is
+// to DELETE this file, never to adjust an assertion to keep it green.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, tx, spliceAt, materialize, type Doc, type Transaction } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
@@ -39,7 +39,7 @@ afterEach(() => {
 const insertAt = (agent: string, ch: string): Transaction =>
   tx({ origin: agent, agent }, spliceAt(base, AT, 0, [text(pid(agent, 0), ch)]));
 
-test("sibling order at the real editor: two seats typing at the same offset leave the two screens showing different text", () => {
+test("unmigrated surfaces: applyExternal's arrival-order fold still leaves two screens showing different text", () => {
   const ta = insertAt("a", "A");
   const tb = insertAt("b", "B");
 
