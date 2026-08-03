@@ -19,12 +19,9 @@ import { renderCommentControls } from "./comment-controls.tsx";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
 import { createReliablePoster, type ReliablePoster, type WireFile } from "../../collab-proto/web/reliable-post.ts";
 import {
-  applyBlockCaptions,
-  blockCaptions,
+  createAttributionPainter,
   createAttributionIndexCache,
-  mastheadAttribution,
-  renderMastheadAttribution,
-  syncHoverCaption,
+  type AttributionPainter,
   timestampedCommitLocal,
 } from "./attribution.ts";
 
@@ -74,6 +71,7 @@ let editor: Editor | null = null;
 let writer: Writer | null = null;
 let poster: ReliablePoster | null = null;
 let flushLocalEdits: (() => void) | null = null;
+let attributionPainter: AttributionPainter | null = null;
 const attributionIndexFor = createAttributionIndexCache();
 let rosterSeats: readonly string[] = [];
 let rosterPresence: readonly PresenceSeat[] = [];
@@ -253,20 +251,22 @@ const paintPane = (): void => {
 };
 
 const paintAttribution = (): void => {
-  if (!client || !editor) return;
-  const index = attributionIndexFor(client.files());
-  renderMastheadAttribution($("masthead-attribution"), mastheadAttribution(editor.doc, index));
-  applyBlockCaptions($("editor"), blockCaptions(editor.doc, index));
-  syncHoverCaption($("editor"));
+  attributionPainter?.paintNow();
+};
+
+const scheduleAttribution = (): void => {
+  attributionPainter?.schedule();
 };
 
 // INVARIANT: nothing in this repaint seam may be O(history). The editor's live doc
 // (`editor.doc`, txn-loop's in-place mutation) is the only doc a keypress reads; `client.doc`
 // is a Store replay (base + every txn, memo invalidated on every edit) and belongs on cold
-// paths only — send-time mention minting uses the envelope index above, not a replay.
+// paths only — send-time mention minting uses the envelope index above, not a replay. Full
+// attribution repaint is also off this synchronous input seam: it walks the live record, so it
+// is scheduled and coalesced after reconciliation rather than charged to the keypress task.
 const paintSurface = (): void => {
   paintPane();
-  paintAttribution();
+  scheduleAttribution();
   paintCommentControls();
 };
 
@@ -488,6 +488,12 @@ const load = async (): Promise<void> => {
     // INSIDE `mountConversation`, before this very `editor = ...` assignment completes).
     onRepaint: paintSurface,
   });
+  attributionPainter = createAttributionPainter({
+    editorEl: $("editor"),
+    mastheadEl: $("masthead-attribution"),
+    doc: () => editor!.doc,
+    index: () => attributionIndexFor(client!.files()),
+  });
   paintAttribution();
   paintCommentControls();
 
@@ -498,7 +504,7 @@ const load = async (): Promise<void> => {
   const scheduler = createCommitScheduler({
     commitLocal: timestampedCommitLocal((txn, time) => {
       const file = client!.commitLocal(txn, time);
-      queueMicrotask(paintAttribution);
+      scheduleAttribution();
       return file;
     }),
     post,
@@ -550,7 +556,7 @@ const load = async (): Promise<void> => {
   // blur does not bubble -- capture on `document` catches it on its way down to whatever
   // element actually lost focus, same pattern the amendment calls for.
   document.addEventListener("blur", () => scheduler.flush(), { capture: true });
-  document.addEventListener("selectionchange", () => paintAttribution());
+  document.addEventListener("selectionchange", () => attributionPainter?.selectionChanged());
 
   // THE SURFACE IS NOW LIVE, and only now does the page stop saying it is loading.
   //
