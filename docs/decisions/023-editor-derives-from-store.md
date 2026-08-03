@@ -169,36 +169,68 @@ because "shipping it unmeasured and unnamed" is the thing this branch's own war-
 forbids.
 
 **The mechanism.** `packages/projection/src/projector.ts` trusts `changedChunks()` only for a
-lineage-verified TRUE SUCCESSOR of the store it last projected; anything else takes
-`resetIncrementalState()` and an O(chunks) rebuild. That guard is correct — it is what stopped a
-foreign doc from being served through a stale cache. But the mount still folds local keystrokes
-into a doc of its own between flush boundaries (which the amendment above explicitly permits), so
-the moment the user has typed since the last render, the mount's doc and the Store's doc are on
-different object chains. `setDoc(client.doc)` then hands the projector a non-successor.
+lineage-verified TRUE SUCCESSOR of the store it last projected — one whose `prevLineage` is
+IDENTICAL to the store the mount last rendered. Anything else takes `resetIncrementalState()` and
+an O(chunks) rebuild. That guard is correct — it is what stopped a foreign doc from being served
+through a stale cache. The active-typist path breaks it the way this section originally described:
+the mount still folds local keystrokes into a doc of its own between flush boundaries (which the
+amendment above explicitly permits), so the moment the user has typed since the last render, the
+mount's doc and the Store's doc are on different object chains. `setDoc(client.doc)` then hands the
+projector a non-successor.
 
-**Measured**, real `createStore` + real `mount`, `MountHandle.touched()` per pass, one one-block
-peer edit, swept over 8 / 40 / 200 blocks:
+*Corrected 2026-08-03 (owner-authorised correction, post-merge review).* This section originally
+stopped at the active-typist path and closed with "the idle-reader case, which is most reading, is
+unaffected." That claim was measured against exactly one arrival shape — a single in-order peer
+transaction, the only shape the original gate drove — and is FALSE outside it. The identical
+mechanism fires for an idle reader too, whenever more than one internal `apply()` step lands inside
+the Store's replay between two renders, because `prevLineage` records only the immediately
+preceding step, not the store the mount last saw several steps back:
+
+- **a single `store.applyExternal` call carrying more than one peer entry.** `refresh()` folds an
+  entire `fresh` batch into one `client.integrate` call — ordinary newsprint behaviour whenever the
+  butler has more than one new file at poll time, not a rare race. Each entry costs its own
+  internal `apply()`; the resulting store's `prevLineage` points at the intermediate store after
+  the first entry, not at what the mount last rendered, so the guard resets and rebuilds every
+  block.
+- **an out-of-order arrival** — a peer entry whose seq is lower than one already integrated.
+  `applyExternal`'s `invalidateFrom` rolls the memo back to the nearest checkpoint at or before the
+  new entry's insertion index and replays forward through it, which is again more than one `apply()`
+  step when anything was integrated after that point. A render deferred by an open composition
+  (the amendment's own boundary rule) accumulates exactly this shape into a single later `setDoc`.
+
+The existing gate drove only one in-order arrival, so it was structurally blind to both — the same
+defect shape this section exists to disclose. A section written to price a debt honestly had
+understated it.
+
+**Measured**, real `createStore` + real `mount`, `MountHandle.touched()` per pass, swept over
+8 / 40 / 200 blocks:
 
 | path | blocks reconciled |
 |---|---|
 | cold mount | n |
-| `setDoc`, **idle reader** (nothing typed since the last render) | **1** |
+| `setDoc`, **idle reader, single in-order arrival** (nothing typed since the last render; the one shape the original gate exercised) | **1** |
+| `setDoc`, **idle reader, two-entry integrate** (one `applyExternal` call carrying two peer entries, n=8/40/200) | **n** |
+| `setDoc`, **idle reader, out-of-order arrival** (a peer entry with a lower seq than one already integrated, n=8/40/200) | **n** |
 | `setDoc`, **active typist** (one local keystroke folded in place) | **n** |
-| the next local keystroke after that `setDoc` | 1 (recovers — a true successor again) |
+| the next local keystroke after any of the above `setDoc`s | 1 (recovers — a true successor again) |
 
 So during active co-typing this is roughly one full reproject+reconcile per peer flush (~2/s per
-peer), where the pre-branch `applyExternal` path reconciled 1. The idle-reader case, which is most
-reading, is unaffected.
+peer), where the pre-branch `applyExternal` path reconciled 1. **Corrected: the idle-reader case is
+unaffected only for a single in-order arrival — the case the original gate happened to exercise,
+not the general case.** A two-entry integrate or an out-of-order arrival costs an idle reader the
+full record too, and both are ordinary consequences of the batching scheduler this ADR's amendment
+already describes, not exotic inputs.
 
 **Not a correctness bug** — `incremental-gate.test.ts` gate 5 already pins that the fallback path
 produces a correct tree. It is cost, and it is on the exact scene this decision exists for.
 
 **Status: named debt, gated at its real value.** `packages/view-dom/src/setdoc-scaling.test.ts`
-pins all four rows above. The active-typist row asserts `n`, not the number we want — the same
-move `packages/fuzz/src/keypress-scaling.test.ts`'s "KNOWN GAP" test makes, so a change that makes
-it worse goes red and a fix that closes it has a target to flip. **When that row goes red because
-the number got SMALLER, the debt was paid: tighten the assertion and strike this section — never
-widen it.**
+pins all six rows above. The active-typist, two-entry-integrate, and out-of-order rows all assert
+`n`, not the number we want — the same move `packages/fuzz/src/keypress-scaling.test.ts`'s "KNOWN
+GAP" test makes, so a change that makes any of them worse goes red and a fix that closes one has a
+target to flip. **When a row goes red because its number got SMALLER, that piece of the debt was
+paid: tighten that row's assertion. Strike this section only once every row above reads 1 — never
+widen a row to keep it green.**
 
 Closing it properly means keeping the editor's doc ON the Store's lineage, i.e. not folding
 locally at all, which requires local keystrokes to reach the Store synchronously while only the

@@ -12,35 +12,63 @@
 // on the same aged-record sweep, per ADR 022's enforcement rule (call counts, never wall time).
 //
 // WHAT IT MEASURES. `MountHandle.touched()` is the reconciler's own per-block counter: how many
-// block hosts `rootBinding.update()` re-entered on the last pass. Three scenes, all real
-// (`createStore` from @zettel/editor-core, the real `mount`, a real one-block peer edit):
+// block hosts `rootBinding.update()` re-entered on the last pass. Scenes, all real (`createStore`
+// from @zettel/editor-core, the real `mount`, real one-block peer edits):
 //
-//   idle reader   -- nothing typed since the last render. The Store's new doc is a TRUE
-//                    lineage successor of the one the mount last projected, the projector
-//                    trusts `changedChunks()`, and the cost is O(changed).
-//   active typist -- ONE local keystroke folded into the mount's own doc since the last render
-//                    (which is what mount.commit does, and what ADR 023's amendment permits
-//                    between flush boundaries). The mount's doc and the Store's doc are now on
-//                    DIFFERENT object chains, so `setDoc(store.getDoc())` hands the projector a
-//                    non-successor: `projector.ts`'s foreign-lineage guard runs
-//                    `resetIncrementalState()` and rebuilds every chunk. O(record).
-//   recovery      -- the NEXT local keystroke is a true successor of the setDoc'd doc, so the
-//                    fast path returns immediately. The cost is a spike per peer arrival during
-//                    active co-typing, not a permanent loss of incrementality.
+//   idle reader,        -- nothing typed since the last render, ONE peer transaction, arriving
+//   in-order arrival       after everything already integrated. The Store's new doc is a TRUE
+//                          lineage successor of the one the mount last projected, the projector
+//                          trusts `changedChunks()`, and the cost is O(changed). THE ONLY SHAPE
+//                          THE ORIGINAL VERSION OF THIS FILE DROVE.
+//   active typist       -- ONE local keystroke folded into the mount's own doc since the last
+//                          render (which is what mount.commit does, and what ADR 023's amendment
+//                          permits between flush boundaries). The mount's doc and the Store's doc
+//                          are now on DIFFERENT object chains, so `setDoc(store.getDoc())` hands
+//                          the projector a non-successor: `projector.ts`'s foreign-lineage guard
+//                          runs `resetIncrementalState()` and rebuilds every chunk. O(record).
+//   recovery             -- the NEXT local keystroke is a true successor of the setDoc'd doc, so
+//                          the fast path returns immediately. The cost is a spike per peer arrival
+//                          during active co-typing, not a permanent loss of incrementality.
 //
-// DISCLOSED, MEASURED DEBT -- NOT A BOUND THIS BRANCH MEETS. The active-typist row is asserted
-// at its ACTUAL value (O(blocks)), not at the value we want. That is deliberate, and it is the
-// same move `keypress-scaling.test.ts`'s "KNOWN GAP" test makes: pin the real number so a future
-// regression that makes it WORSE goes red, and so a future fix that closes it has a red/green
-// target to flip rather than an unexamined assumption. The debt is priced in ADR 023
-// (docs/decisions/023-editor-derives-from-store.md, "Priced honestly, part two"), whose condition
-// 1 names `changedChunks` as the mechanism views were supposed to consume -- and which nothing on
-// this branch consumes. Closing it means keeping the editor's doc ON the Store's lineage (i.e.
-// not folding locally at all), which is an ADR-sized change, not a fix-pass one.
+// PINS ON A NAMED DEBT (added in the owner-authorised correction, 2026-08-03), not merely more
+// coverage -- same pattern as `mount.sibling-order.test.ts`'s header: these two rows exist because
+// the "idle reader is unaffected" sentence this file's own gate was cited for turned out to be true
+// of ONLY the single in-order arrival above, and false of two other IDLE-READER shapes that hit the
+// identical mechanism (the Store's `prevLineage` records just the immediately preceding `apply()`
+// step, not the store the mount rendered several steps back):
 //
-// WHEN THE ACTIVE-TYPIST ASSERTION GOES RED BECAUSE THE NUMBER GOT SMALLER: that is the debt
-// being paid. Change the assertion to the new bound and strike the ADR's pricing paragraph --
-// do not widen it.
+//   two-entry integrate  -- ONE `store.applyExternal` call carrying TWO peer entries. `refresh()`
+//                          folds a whole `fresh` batch into one `client.integrate` call, so this is
+//                          ordinary newsprint behaviour whenever the butler has more than one new
+//                          file at poll time -- not a rare race. Each entry costs its own internal
+//                          `apply()`, so the resulting store's `prevLineage` points at the
+//                          intermediate store after the first entry, not at what the mount last
+//                          rendered. Same guard, same O(record) rebuild, with NOBODY typing.
+//   out-of-order arrival -- a peer entry whose seq is LOWER than one already integrated.
+//                          `applyExternal`'s `invalidateFrom` rolls the memo back to the nearest
+//                          checkpoint at or before the new entry's insertion index and replays
+//                          forward through it -- again more than one `apply()` step between the
+//                          renders the mount saw. A render deferred by an open composition
+//                          (the amendment's own boundary rule) can accumulate exactly this shape
+//                          into a single later `setDoc`.
+//
+// DISCLOSED, MEASURED DEBT -- NOT A BOUND THIS BRANCH MEETS. The active-typist, two-entry-integrate,
+// and out-of-order rows are all asserted at their ACTUAL value (O(blocks)), not at the value we
+// want. That is deliberate, and it is the same move `keypress-scaling.test.ts`'s "KNOWN GAP" test
+// makes: pin the real number so a future regression that makes it WORSE goes red, and so a future
+// fix that closes it has a red/green target to flip rather than an unexamined assumption. The debt
+// is priced in ADR 023 (docs/decisions/023-editor-derives-from-store.md, "Priced honestly, part
+// two"), whose condition 1 names `changedChunks` as the mechanism views were supposed to consume --
+// and which nothing on this branch consumes. Closing it means keeping the editor's doc ON the
+// Store's lineage (i.e. not folding locally at all), which is an ADR-sized change, not a fix-pass
+// one.
+//
+// UPDATE CONDITION, STATED EXPLICITLY: when local keystrokes reach the Store synchronously (the
+// amendment ADR 023's "Priced honestly, part two" names as the real fix -- only the WIRE stays
+// batched), these bounds tighten toward 1. WHEN ANY OF THESE ASSERTIONS GOES RED BECAUSE THE NUMBER
+// GOT SMALLER: that is the debt being paid, and it is the tripwire firing correctly. The right
+// response is to TIGHTEN that assertion to the new bound (and strike the matching row from the
+// ADR's table once every row reads 1) -- never to widen an assertion back to keep this file green.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { pid, text, marker, sumTree, tx, spliceAt, apply, type Doc, type Transaction } from "@zettel/model";
 import { createStore } from "@zettel/editor-core";
@@ -108,6 +136,41 @@ const scene = (n: number) => {
       h.setDoc(store.getDoc());
       return h.touched();
     },
+    // ONE `applyExternal` call, TWO peer entries -- exactly what `refresh()`'s `client.integrate`
+    // does with a `fresh` batch of more than one file. Both transactions are built against the
+    // SAME current doc (two peers editing concurrently, each unaware of the other), so this is not
+    // a contrived double-edit -- it's what "the butler had two new files at poll time" looks like.
+    peerArrivesTwoEntry(blockIndexA: number, blockIndexB: number): number {
+      const before = store.getDoc();
+      const tA = peerEditAt(before, blockIndexA);
+      const cA = peerCounter;
+      const tB = peerEditAt(before, blockIndexB);
+      const cB = peerCounter;
+      store.applyExternal([
+        { txn: tA, order: { seq: seq++, agent: "peerA", counter: cA }, consumed: cA },
+        { txn: tB, order: { seq: seq++, agent: "peerB", counter: cB }, consumed: cB },
+      ]);
+      h.setDoc(store.getDoc());
+      return h.touched();
+    },
+    // An in-order arrival, RENDERED, then a second entry stamped with a seq LOWER than the first
+    // -- causally earlier, arriving late. `applyExternal`'s `invalidateFrom` rolls the memo back
+    // past the first entry and replays forward through both, so `getDoc()` costs more than one
+    // internal `apply()` between this render and the last one the mount saw, same as the two-entry
+    // case above. Returns the touched() count of the SECOND (out-of-order) render only.
+    peerArrivesOutOfOrder(blockIndexFirst: number, blockIndexLate: number): number {
+      const before = store.getDoc();
+      const tFirst = peerEditAt(before, blockIndexFirst);
+      const cFirst = peerCounter;
+      store.applyExternal([{ txn: tFirst, order: { seq: seq++, agent: "peerA", counter: cFirst }, consumed: cFirst }]);
+      h.setDoc(store.getDoc());
+
+      const tLate = peerEditAt(before, blockIndexLate);
+      const cLate = peerCounter;
+      store.applyExternal([{ txn: tLate, order: { seq: 1, agent: "peerLate", counter: cLate }, consumed: cLate }]);
+      h.setDoc(store.getDoc());
+      return h.touched();
+    },
     typeLocally(): number {
       h.insertText("k");
       return h.touched();
@@ -164,6 +227,79 @@ test("MEASURED DEBT: a peer arrival while the user is typing reconciles the WHOL
 
     // ...and it recovers: the next local keystroke IS a true successor of the setDoc'd doc.
     expect(s.typeLocally(), `n=${n}: the next local keystroke is back on the fast path`).toBe(1);
+
+    handle?.destroy();
+    handle = undefined;
+    root.innerHTML = "";
+  }
+});
+
+// PIN ON A NAMED DEBT (ADR 023, "Priced honestly, part two" -- the 2026-08-03 owner-authorised
+// correction). NOT the active-typist debt above: nobody types in this scene. The idle-reader row
+// at the top of this file asserts 1 for a SINGLE in-order arrival -- the only shape it drove. This
+// row is the same idle reader, but the batching scheduler handed the Store TWO peer entries in one
+// `applyExternal` call (`refresh()`'s `client.integrate` over a `fresh` batch of more than one
+// file -- ordinary, not exotic). Each entry costs its own internal `apply()`, so the resulting
+// store's `prevLineage` names the intermediate store after the first entry, not the store the
+// mount last rendered; `projector.ts`'s foreign-lineage guard cannot see that as a true successor
+// and rebuilds every chunk.
+//
+// UPDATE CONDITION: this bound tightens to 1 only once local keystrokes reach the Store
+// synchronously (see the file header) -- an unrelated change from what causes THIS row, since
+// nobody is typing here. If a future fix instead makes multi-entry integrates lineage-transparent
+// (e.g. deriving through each intermediate step, or `applyExternal` fast-pathing when every entry
+// is in-order), that is what would tighten this specific row -- and when it does, tighten the
+// assertion below; never widen it back to keep this file green.
+test("MEASURED DEBT: a two-entry applyExternal integrate reconciles the WHOLE record for an idle reader (ADR 023)", () => {
+  for (const n of SIZES) {
+    const s = scene(n);
+    expect(s.mountCost, `n=${n}: fixture check -- the cold mount really does reconcile every block`).toBe(n);
+
+    const cost = s.peerArrivesTwoEntry(n >> 2, n >> 1);
+    expect(
+      cost,
+      `n=${n}: THE DEBT. A single applyExternal call carrying two peer entries costs the Store two ` +
+        `internal apply() steps, so the resulting store's prevLineage names the intermediate store, ` +
+        `not what the mount last rendered -- projector.ts's foreign-lineage guard cannot verify a ` +
+        `true successor and rebuilds every chunk, even though nobody typed. Pinned at its real ` +
+        `value; if this went DOWN, the debt was paid -- tighten this number, do not widen it.`,
+    ).toBe(n);
+
+    handle?.destroy();
+    handle = undefined;
+    root.innerHTML = "";
+  }
+});
+
+// PIN ON A NAMED DEBT (ADR 023, "Priced honestly, part two" -- the 2026-08-03 owner-authorised
+// correction). Same family as the two-entry row above -- an idle reader, no typing -- but reached
+// by a different door: TWO separate `applyExternal` calls, the second stamped with a seq LOWER
+// than the first's (a peer transaction arriving out of causal order, which a render deferred by an
+// open composition can accumulate into a single later `setDoc` just as easily as it can accumulate
+// a same-order batch). `invalidateFrom` rolls the memo back past the first entry and replays
+// forward through both, so `getDoc()` again costs more than one internal `apply()` between this
+// render and the last one the mount saw -- same guard, same O(record) rebuild.
+//
+// UPDATE CONDITION: identical to the two-entry row's -- this tightens to 1 only when the render
+// path stops needing more-than-one-step replay to catch up (synchronous local keystrokes are the
+// named fix for the ACTIVE-TYPIST debt, not this one; a fix here would have to make out-of-order
+// replay lineage-transparent). When this assertion goes red because the number got smaller, that
+// is the debt being paid -- tighten it; never widen it back to keep this file green.
+test("MEASURED DEBT: an out-of-order peer arrival reconciles the WHOLE record for an idle reader (ADR 023)", () => {
+  for (const n of SIZES) {
+    const s = scene(n);
+    expect(s.mountCost, `n=${n}: fixture check -- the cold mount really does reconcile every block`).toBe(n);
+
+    const cost = s.peerArrivesOutOfOrder(n >> 2, n >> 1);
+    expect(
+      cost,
+      `n=${n}: THE DEBT. A peer entry arriving with a seq lower than one already integrated forces ` +
+        `the Store to replay from before that entry through to the end -- more than one internal ` +
+        `apply() step -- so the resulting store's prevLineage again names an intermediate store, ` +
+        `not what the mount last rendered, and projector.ts's foreign-lineage guard rebuilds every ` +
+        `chunk. Pinned at its real value; if this went DOWN, the debt was paid -- tighten this ` +
+        `number, do not widen it.`,
+    ).toBe(n);
 
     handle?.destroy();
     handle = undefined;
