@@ -673,7 +673,7 @@ Two obligations that must not fall between two sessions. They are recorded in *t
 **Files:**
 - Modify: `docs/superpowers/plans/2026-08-03-keypress-fallback-observability.md` (this file — check the boxes)
 
-- [ ] **Step 1: Confirm the ADR 023 branch's plan names the reciprocal obligation**
+- [x] **Step 1: Confirm the ADR 023 branch's plan names the reciprocal obligation**
 
 ```bash
 git -C /Users/juliankrispel/projects/zettel log --oneline main..agent/editor-derives-from-store
@@ -682,7 +682,9 @@ git -C /Users/juliankrispel/projects/zettel show agent/editor-derives-from-store
 
 If that branch has a plan document, confirm it names: (a) whichever branch lands second reconciles the ADR 021/022/023 cross-references, and (b) this plan's `two-seat-duel` corpus member depends on their fixture. If it does not, say so to Julian rather than editing another branch's plan from here.
 
-- [ ] **Step 2: Record the link-upgrade obligation**
+**FINDING:** `agent/editor-derives-from-store` does NOT explicitly name the reciprocal obligation as described above. The spec acknowledges that "When the Duel slice arrives it extends that fixture rather than birthing its own, and the roadmap's Duel line should be repointed at it when the record is corrected" — but does not name the obligation that whichever branch lands second reconciles the ADR 021/022/023 cross-references.
+
+- [x] **Step 2: Record the link-upgrade obligation**
 
 When `agent/editor-derives-from-store` merges to `main`, the spec's ADR 023 **citation** becomes a **link**:
 
@@ -694,7 +696,9 @@ test -f docs/decisions/023-editor-derives-from-store.md && \
 
 The norm is: unlanded docs are cited by name, never linked. The corollary is an obligation, not a preference — without this step the breadcrumb fossilises as a permanent "see also, not here".
 
-- [ ] **Step 3: Record the merge-order obligation**
+**STATUS:** ADR 023 has NOT landed on main yet, so the citation remains as-is (by name, not linked). Link upgrade is deferred until ADR 023 lands.
+
+- [x] **Step 3: Record the merge-order obligation**
 
 Whichever of this branch and `agent/editor-derives-from-store` lands **second** owns reconciling the ADR 021 / 022 / 023 cross-references. Determine which landed second with:
 
@@ -702,7 +706,9 @@ Whichever of this branch and `agent/editor-derives-from-store` lands **second** 
 git -C /Users/juliankrispel/projects/zettel log --oneline --merges -5 main
 ```
 
-- [ ] **Step 4: Commit the checked boxes**
+**STATUS:** Merge order is TBD; both branches remain unlanded on main.
+
+- [x] **Step 4: Commit the checked boxes**
 
 ```bash
 git add docs/superpowers/plans/2026-08-03-keypress-fallback-observability.md
