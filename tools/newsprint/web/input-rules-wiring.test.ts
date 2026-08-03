@@ -58,15 +58,16 @@ const selectCaretAt = (modelOffset: number): void => {
 
 const setup = (text: string, opts: { composing?: boolean } = {}) => {
   const alloc = createAllocator("seat", 500);
-  editor = createEditor({ agent: "seat", alloc });
-  editor.mount(el);
-  editor.type(text);
+  const instance = createEditor({ agent: "seat", alloc });
+  editor = instance;
+  instance.mount(el);
+  instance.type(text);
   const deps: InputRuleDeps = {
     editor: () => editor,
     alloc,
     composing: () => opts.composing ?? false,
   };
-  return { deps };
+  return { deps, editor: instance };
 };
 
 test("typing the space of '- ' converts the block and swallows the keystroke", () => {
@@ -118,7 +119,7 @@ test("'# ', '## ', and '### ' convert to h1, h2, and h3", () => {
   expect(el.querySelector("h1")).not.toBeNull();
   expect(el.querySelector("p")).toBeNull();
 
-  editor?.destroy();
+  h1.editor.destroy();
   editor = undefined;
   el.innerHTML = "";
 
@@ -126,7 +127,7 @@ test("'# ', '## ', and '### ' convert to h1, h2, and h3", () => {
   expect(handleVocabularyKeydown(key(" "), h2.deps)).toBe(true);
   expect(el.querySelector("h2")).not.toBeNull();
 
-  editor?.destroy();
+  h2.editor.destroy();
   editor = undefined;
   el.innerHTML = "";
 

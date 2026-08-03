@@ -9,7 +9,11 @@ beforeEach(() => {
 
 const mounted = () => {
   const sent: { handle: string; text: string }[] = [];
-  const c = createComposer({ onSend: (handle, text) => sent.push({ handle, text }) });
+  const c = createComposer({
+    onSend: (handle, text) => {
+      sent.push({ handle, text });
+    },
+  });
   document.body.append(c.el);
   c.setThread("149.anVsaWFu");
   return { c, sent, input: c.el.querySelector<HTMLElement>(".composer-input")! };
@@ -155,7 +159,9 @@ test("the @ menu consumes Enter instead of sending the draft", () => {
   const c = createComposer({
     seats: () => [{ seat: "codex", present: true }],
     mentionableSeats: () => ["codex"],
-    onSend: (handle, text) => sent.push({ handle, text }),
+    onSend: (handle, text) => {
+      sent.push({ handle, text });
+    },
   });
   document.body.append(c.el);
   c.setThread("149.anVsaWFu");

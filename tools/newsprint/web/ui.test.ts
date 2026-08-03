@@ -14,8 +14,10 @@ test("tooltip hides when focus leaves the window", async () => {
   document.body.append(host);
 
   render(
-    h(Tooltip, { label: "Invite agent" }, (props) =>
-      h("button", { ...props, type: "button" }, "Invite")),
+    h(Tooltip, {
+      label: "Invite agent",
+      children: (props) => h("button", { ...props, type: "button" }, "Invite"),
+    }),
     host,
   );
 
