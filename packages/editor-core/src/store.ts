@@ -235,18 +235,30 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
   // allocator-agent-match assertion, so no separate history allocator is kept here.
   let history: History = emptyHistory(agent);
 
-  // Memoized replay doc: null means "dirty, recompute on next getDoc". Every mutation nulls it.
+  // Memoized replay doc. `docMemo` is the doc after the FIRST `memoCount` entries of the (sorted)
+  // log. When an entry lands at index >= memoCount the memo is still a valid prefix -- so the doc
+  // is derived by applying only the entries after it, never from base. This is the whole point of
+  // ADR 023's condition 1: the editor reads this on every peer keystroke.
   // INVARIANT: callers on a keypress/paint path must NOT read this — the live editor's txn-loop
-  // doc is O(1) per edit; this replay is O(history) and belongs on cold paths only (CLI load,
+  // doc is O(1) per edit; this replay is O(gap) and belongs on cold paths only (CLI load,
   // send-time anchoring against the Client's convergent doc, digest checks).
   let docMemo: Doc | null = null;
+  let memoCount = 0;
   const getDoc = (): Doc => {
-    if (docMemo === null) {
-      docMemo = log.reduce((d, e) => { applyCount++; return apply(d, e.txn, opts.onSkip); }, base);
+    if (docMemo === null) { docMemo = base; memoCount = 0; }
+    for (let i = memoCount; i < log.length; i++) {
+      applyCount++;
+      docMemo = apply(docMemo, log[i]!.txn, opts.onSkip);
     }
+    memoCount = log.length;
     return docMemo;
   };
-  const invalidate = () => { docMemo = null; };
+  // Invalidate only back to `fromIndex`: everything before it is untouched, so the memo prefix
+  // survives. `invalidateAll` is the base-reset, kept for mutations that cannot name an index.
+  const invalidateFrom = (fromIndex: number) => {
+    if (fromIndex >= memoCount) return; // memo is still a valid prefix; nothing to drop
+    docMemo = null; memoCount = 0; // Task 3 replaces this with checkpoint replay
+  };
 
   const commitListeners = new Set<CommitListener>();
   const changeListeners = new Set<() => void>();
@@ -288,9 +300,9 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     // History keeps the RAW in-memory txn (invert anchors on ids); the DOC log keeps the CANON form.
     history = historyCommit(history, txn, before);
     const ctxn = canon(txn);
-    insertSorted({ txn: ctxn, order: { seq, agent, counter: from } });
+    const at = insertSorted({ txn: ctxn, order: { seq, agent, counter: from } });
     nextCounter = from + used;
-    invalidate();
+    invalidateFrom(at);
     fireCommit(ctxn, "edit");
     fireChange();
     return { txn: ctxn, from, used, extra };
@@ -324,9 +336,9 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     // 0-id inverse burns its `from` and cannot collide with the next local commit's id range/filename.
     const used = alloc.used();
     const ctxn = canon(txn);
-    insertSorted({ txn: ctxn, order: { seq, agent, counter: from } });
+    const at = insertSorted({ txn: ctxn, order: { seq, agent, counter: from } });
     nextCounter = from + Math.max(used, 1);
-    invalidate();
+    invalidateFrom(at);
     fireCommit(ctxn, kind);
     fireChange();
     return { txn: ctxn, from, used };
@@ -347,11 +359,13 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     // the counting allocator's own `from + used - 1`, the authoritative ledger the doc walk could not
     // reconstruct (the reload double-sell that closed here). Other agents' counters live in a
     // disjoint space and never threaten ours, so only same-agent entries advance the clock.
+    let lowest = log.length;
     for (const e of entries) {
-      insertSorted({ txn: canon(e.txn), order: e.order });
+      const at = insertSorted({ txn: canon(e.txn), order: e.order });
+      if (at < lowest) lowest = at;
       if (e.order.agent === agent) nextCounter = Math.max(nextCounter, e.consumed + 1);
     }
-    invalidate();
+    invalidateFrom(lowest);
     // No History entry (a peer's edit is never in your undo stack) and no onCommit (no echo) -- just
     // the repaint ping.
     fireChange();

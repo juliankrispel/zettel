@@ -19,3 +19,22 @@ test("debugApplyCount reports the apply() calls doc derivation actually made", (
   store.getDoc();
   expect(store.debugApplyCount(), "one logged txn == one apply").toBe(1);
 });
+
+test("an in-order arrival costs ONE apply, whatever the log already holds", () => {
+  const store = createStore(base, { agent: "a" });
+  // Twenty prior transactions, all in order.
+  for (let i = 0; i < 20; i++) {
+    store.applyExternal([
+      { txn: insertAt("b", i, store.getDoc(), 1, "x"), order: { seq: i + 1, agent: "b", counter: i }, consumed: i },
+    ]);
+  }
+  store.getDoc(); // derive once, so the memo is warm
+  const before = store.debugApplyCount();
+
+  store.applyExternal([
+    { txn: insertAt("b", 99, store.getDoc(), 1, "Z"), order: { seq: 100, agent: "b", counter: 99 }, consumed: 99 },
+  ]);
+  store.getDoc();
+
+  expect(store.debugApplyCount() - before, "in-order arrival must not re-derive from base").toBe(1);
+});
