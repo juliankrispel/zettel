@@ -1,0 +1,156 @@
+# Keypress fallback observability — design
+
+- **Status:** Approved 2026-08-03
+- **Relates to:** [ADR 022](../../decisions/022-keypress-derived-state-locality.md) (the constraint
+  this serves, and the document this work amends);
+  [ADR 021](../../decisions/021-silence-at-a-boundary.md), whose ruling this work extends from
+  omissions to fallbacks — *writes refuse loudly, readers skip visibly, nothing ever goes silently*;
+  **ADR 023 — The editor derives from the Store**, accepted 2026-08-03 but **not yet on `main`**
+  (branch `agent/editor-derives-from-store`), which shares this work's call-count gate doctrine and
+  owns the two-seat concurrency fixture. Deliberately not linked: the path does not resolve until
+  that branch lands.
+
+## The problem
+
+A derived layer on the keypress path keeps a fast path for the edit shapes it recognises and a
+recompute-from-scratch fallback for everything else. The fast path is therefore a **whitelist**, and
+every shape nobody wrote down costs a full O(record) read.
+
+This is not a hypothesis. In one afternoon, on `tools/newsprint/web/threads.ts`, the same structural
+defect surfaced twice on the 247-transaction roadmap record:
+
+| edit shape | signature | before | after |
+| --- | --- | --- | --- |
+| typing | `liveDelta > 0 && liveDelta === fullDelta` | 0.0 ms | 0.0 ms |
+| backspace | `liveDelta < 0 && fullDelta === 0` | **~1299 ms** | 0.1 ms |
+| undo of a delete (revive) | `liveDelta > 0 && fullDelta === 0` | **~700 ms** | 0.0 ms |
+
+Neither was a slow helper. Both were shapes absent from the whitelist, each found by a human
+noticing a freeze and opening a profiler. ADR 022 anticipated exactly this:
+
+> Any derived layer that still has a recompute-from-scratch path must name the known clients of that
+> path in a header comment. "No realistic op reaches here" is not an acceptable invariant; it is only
+> a claim waiting for undo, collaboration, or a UI pass to disprove it.
+
+Undo disproved it. And the ADR's own Context already lists three prior instances of the same shape —
+`mentionableSeats`, `decorationsFor`, and `sumtree` sending *undo-shaped revive splices* through a
+rebuild-everything fallback. That last one is the identical revive shape, one layer down. Five
+instances across three layers — `main.ts`, `threads.ts`, `sumtree.ts` — makes this a recurring
+structural pattern, not a bug.
+
+Two problems follow, and they need different fixes:
+
+1. **The fallback is ruinous when hit.** `blockMarks` (`packages/marginalia/src/comments.ts`)
+   resolves marks *per live offset* — roughly 20k `attributesAt` calls per `classify` on the roadmap
+   record, dominated by `resolveAnchor` and the id-hamt.
+2. **A fallback being hit is invisible.** Nothing reports it. The only detector is a human noticing
+   the UI freeze, which is how both of today's defects were found.
+
+Enumerating every future edit shape is a losing game — paste, redo, multi-range edits and vocabulary
+not yet invented are unbounded, which is the ADR's own lesson. So the goal is **not** to make an
+unlisted shape impossible. It is to make one **impossible to ship silently**.
+
+## Workstreams
+
+Three, in this order. Only workstream 3 depends on the audit.
+
+### 1. Make the fallback cheap — `blockMarks`
+
+Independent of everything below and does not wait for the audit: a 700 ms cliff on a live path does
+not need the audit's permission to be worth milliseconds. Resolve marks per *run* rather than per
+*offset*. The existing per-offset comment explains that the choice deliberately mirrors how
+`attributesAt` resolves against anchors, so the equivalence must be demonstrated, not assumed.
+
+Narrowness is the virtue here. This turns every future unlisted shape from a freeze into a shrug,
+which is what buys the time to fix the shape properly.
+
+### 2. The audit — one day, one table
+
+**Read-only, except for workstream 1.** Anything else that looks fixable goes in the table, not into
+a commit. The table's integrity as a planning input depends on it describing the world, not the
+world mid-change.
+
+**Boundary.** Reachable from `dispatch` / `onInput` / `doUndo` through to paint, including the
+decoration and marginalia providers; bench harnesses and test-only code are out. **The
+external-apply path (SSE transaction arrival) is a first-class entry point**: a remote transaction
+is a keypress from elsewhere, today's editor-divergence defect lived on exactly that path, and until
+ADR 023's derive-from-Store work lands it is a distinct route to paint with its own fallback
+opportunities. After 023 lands it collapses into the same row — and that collapse is itself worth a
+line in the table.
+
+**One row per derived layer, four columns:**
+
+| column | question |
+| --- | --- |
+| fast-path coverage | which edit shapes does the incremental path recognise? |
+| fallback cost class | what does a fallback cost — O(1), O(change), O(record)? |
+| names its clients | does a header comment name the known clients of the fallback, per ADR 022? |
+| gate present | is there a call-count gate proving the fallback is not hit? |
+
+**Exposure ranking:** reachable × fallback cost class × ungated. One informal tiebreak: prior-incident
+sites float to the top regardless of formula. `threads.ts` is the first row by any weighting.
+
+**Candidate rows** from the preliminary survey (the audit confirms and extends this): `threads.ts`,
+`sumtree.ts`, `projector.ts`, `mount.ts`, `store.ts`, `array-store.ts`, `island-comment/index.ts`,
+`attribution.ts`, `marginalia/comments.ts`.
+
+**Deliverable: the table, and nothing after it.** No implementation plan is written until Julian has
+read it. Workstream 3 is scoped *by* the table and therefore cannot be scoped before it.
+
+### 3. Enforcement — make a fallback observable
+
+**A `FallbackSink`**, in the same shape as the existing `SkipSink` / `skipCollector`, so this is a
+familiar seam rather than a new concept. Every recompute-from-scratch path reports `{ layer, reason }`
+through it. Reporting is the whole mechanism: **the fallback firing IS the event**. Instrument it
+once; gate it everywhere the audit found one.
+
+This is ADR 021's ruling applied to a second kind of quiet event. That ADR settled that a reader's
+omission must be "a counted, surfaced skip, never a quiet one"; a fallback is the same category of
+silence — the system doing something expensive and unintended without saying so — and deserves the
+same treatment rather than a new one.
+
+**A shared op corpus in `packages/fuzz`**, alongside the existing arbitraries, so gates share one
+corpus instead of each inventing its own. The corpus includes this week's found shapes as **named
+members** — `undo-revive`, the mention-refresh shape, the `blockMarks` classify shape — which makes
+the corpus double as the regression suite. Every future incident grows it by one named entry.
+
+**Tier-1 gates** asserting **zero** fallback hits across that corpus: typing, undo, paste,
+multi-range, and the two-seat concurrency fixture. Per ADR 022's enforcement clause these spy on
+call counts, never wall time, so a bound cannot hide behind a fast machine.
+
+**Coordination — do not build a second two-seat fixture.** The ADR 023 branch
+(`agent/editor-derives-from-store`) is building the minimum two-seat concurrency fixture under its
+own mandate right now. Gate definitions reference **theirs** by name. If this work reaches the gates
+before their fixture lands, the gates cite it as a *pending corpus member* rather than inventing a
+stand-in. Two branches, one fixture seam, landed once.
+
+## The ADR 022 amendment
+
+A recompute-from-scratch path must not only *name* its known clients — it must **count its
+invocations through a sink a test can observe**. That promotes "no realistic op reaches here" from a
+comment we hope stays true to an assertion that goes red when it stops.
+
+The amendment's rationale carries the survey finding: the header-comment requirement is not
+bookkeeping. In its first field test its absence predicted both defect sites — `threads.ts` names no
+clients and held both bugs, while `sumtree.ts`, `projector.ts` and `mount.ts` do name theirs.
+Compliance markers that predict bugs are the cheapest static analysis there is.
+
+## Non-goals
+
+- **Enumerating every edit shape.** Explicitly rejected above; unbounded, and the ADR's own lesson.
+- **Optimising layers the audit does not rank as exposed.** The table decides, not intuition.
+- **Fixing anything found during the audit day** beyond workstream 1. It goes in the table.
+- **Building a two-seat concurrency fixture.** ADR 023 owns it.
+
+## Success criteria
+
+1. A fallback classify costs milliseconds, not ~700 ms.
+2. The table exists, is ranked by exposure, and has been read before any plan is written.
+3. Every audited layer with a recompute-from-scratch path reports through the `FallbackSink`.
+4. A tier-1 gate fails red — naming the layer and the shape — when any corpus member reaches a
+   fallback. Removing the reporting call must also fail the gate, so the gate cannot pass by silence.
+5. ADR 022 carries the amendment.
+
+The measure of success is not that today's two shapes are fast. It is that the *next* unlisted
+shape is found by a red test naming the layer, rather than by a human noticing a freeze and opening
+a profiler.
