@@ -1,5 +1,11 @@
 # The interactive CLI — `zettel .` — design
 
+> **Archived 2026-08-03. Do not implement as roadmap work.** Julian removed `zettel .`
+> from the roadmap for now, and `zettel summon` — the command this design wraps for
+> thread/document handoff — has been removed from current main (`9b94ced`). The useful
+> handle-namespace diagnosis landed separately (`200dda5`). Reopen with a new design only
+> if the picker returns without depending on `summon`.
+
 *Written 2026-08-01 by `cc/m2.5-vocabulary` from a brainstorm with Julian, after he hit the
 block-handle/thread-handle collision in a live session. Every pin below is his, recorded as a
 constraint rather than a proposal. Not part of M2.5 — this is its own slice, and the lane's

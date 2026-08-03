@@ -1,5 +1,10 @@
 # The Interactive CLI (`zettel .`) Implementation Plan
 
+> **Archived 2026-08-03. Do not execute this plan.** Julian removed `zettel .` from
+> the roadmap for now. The plan also depends on `zettel summon`/`summon.ts`, which no
+> longer exist on current main (`9b94ced`). The independently useful handle-namespace
+> diagnosis landed separately (`200dda5`).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** A picker — point at a place and get its documents, point at a document and get its menu — so nobody has to transcribe an opaque handle between commands.

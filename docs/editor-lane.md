@@ -30,17 +30,22 @@ the commit scheduler, and the records-are-cheap rule all landed here. Details: r
 
 ## M1.5 — "npx-able" — ✅ SHIPPED (board row 23, merged `095e260`)
 
-The bootstrap story: single-bundle CLI, embedded surface + butler, `zettel summon`
-printing a paste-able one-line `claude -p` pointer with the minimal manners inline,
-`--help` as the protocol front page, seat grammar + machine-local seats
-(`~/.config/zettel/seats.json`), `read --handles` (row 24). No CLAUDE.md required for
-guests — the pointer and the front page carry the covenant. The stopwatch acceptance was
-lived, twice; walk 1's failures became gates (script-graph fetch, no-JS dead-editor,
-port collision). **npm publish remains Julian's own act, in his own words — undated.**
+The bootstrap story: single-bundle CLI, embedded surface + butler, `--help` as the
+protocol front page, seat grammar + machine-local seats (`~/.config/zettel/seats.json`),
+and `read --handles` (row 24). No CLAUDE.md is required for guests — the front page and
+the command verbs carry the covenant. The stopwatch acceptance was lived, twice; walk 1's
+failures became gates (script-graph fetch, no-JS dead-editor, port collision).
+
+Historical note: M1.5 originally shipped a paste-ready `zettel summon` line. That command
+has since been removed (`9b94ced`) and is no longer part of the roadmap. Collaboration now
+flows through comments/replies with `@seat` mentions, `--butler` roster minting for fresh
+agent seats, and `zettel watch --next --json` for the agent holding that seat.
+
+**npm publish remains Julian's own act, in his own words — undated.**
 
 ## M2 — "The Conversation" — ✅ SHIPPED (board row 26, machinery rehearsed, lived acceptance pending)
 
-Walk 2's lesson, verbatim: a summoned agent can answer a thread the human cannot see.
+Walk 2's lesson, verbatim: an agent can answer a thread the human cannot see.
 `read --handles` opened the CLI door; M2 closes the editor door — `marginalia-invisible.test.ts`
 inverted from a gate that *hid* threads to one that shows them. All six items shipped
 (board row 26 carries the numbers and the fix rounds):
@@ -75,12 +80,11 @@ unregistered type, a no-selection fallback throwing instead of clamping under
 They get their own design session, per Julian's ruling, rather than a point fix inside M2.
 
 **What did NOT happen here, named as prominently as what did:** the lived acceptance —
-Julian opening a thread on a sentence, summoning an agent, watching the reply land while
+Julian opening a thread on a sentence, mentioning an agent, watching the reply land while
 a draft survives, then resolving — is his own scene and was not declared held by this
 slice. Task 12 rehearsed every step of it against a copy and handed over a runsheet
 (`docs/superpowers/specs/2026-07-31-m2-acceptance-runsheet.md`) rather than claiming the
-scene itself. Row 20's liveness manners (a summoned agent checking a thread is still open
-before answering) remain unimplemented — `buildPointer` still has four manners, not five.
+scene itself.
 
 ## M2.5 — "The Vocabulary" (after M2, before the announcement)
 
@@ -108,18 +112,17 @@ refusal over mangling, as everywhere.
 
 Publish to npm may happen quietly any time (it claims the name and costs no attention).
 The announcement waits until a stranger can: install in 90 seconds, write a real design
-doc (lists + code), open a thread on a sentence, and summon an agent into it. Launch
-material and the claims-to-gates README section draw from
+doc (lists + code), open a thread on a sentence, mention an agent into it, and see the
+reply land visibly. Launch material and the claims-to-gates README section draw from
 [docs/discourse.md](discourse.md) — every public claim ships with the gate that proves it.
 
 ## M3 — Attention
 
-Mentions in the editor, the sitting, roster/masthead identity. Summon already shipped in
-M1.5; row 20's ruling (2026-07-31): **the pointer instructs liveness-checking** — a
-summoned session checks the thread is still open before answering; if resolved or
-retracted since the line was minted, it says so and stops. The doorbell stays descoped:
-summon by hand; the local daemon remains the only speed rung beyond, in scope but
-unscheduled.
+Mentions in the editor, the sitting, roster/masthead identity, and the watched-agent path
+around them. The manual summon/pointer path is retired with `zettel summon`; row 20's old
+liveness-manners question is therefore retired with it. The doorbell stays intentionally
+small: `watch` notices and names the wake; a human or agent session answers with `zettel
+answer`. A fuller local daemon remains the only speed rung beyond, in scope but unscheduled.
 
 ## Appendix — cut or mothballed, and where each re-awakens
 
@@ -145,6 +148,9 @@ unscheduled.
 - **Personal space / `zettel new` (~/Zettel)**: parked by Julian, 2026-07-30 — "there are
   other things that are more important for now." Not a board row. If it returns, it is a
   default location, not a new mechanism, and bare `zettel` stays the front page.
+- **The interactive CLI / `zettel .` (row 32)**: removed from the roadmap for now,
+  2026-08-03. The handle-kind diagnosis already landed, the `summon` command it wrapped is
+  gone, and the picker is not the next collaboration rung.
 - **Legacy glosses in the homepage record stay as they are** — readable, published,
   unedited. Nobody cares, per the owner.
 
