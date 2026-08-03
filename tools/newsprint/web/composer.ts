@@ -24,7 +24,10 @@
 // file's own doc comment. `createComposer` sets `el.id = "pane-composer"` so main.ts's static
 // sibling (mounted once, beside `#pane-body`) is this exact element.
 import { agentColor } from "@zettel/marginalia";
+import { Bold, Code, Italic, Link } from "lucide-preact";
+import { h, render } from "preact";
 import { attachMentionMenu, type MentionableSeat, type MentionMenu } from "./mention-menu.ts";
+import { Button } from "./ui.tsx";
 
 export interface Composer {
   readonly el: HTMLElement;
@@ -38,6 +41,8 @@ export interface MentionToken {
   readonly token: string;
   readonly seat: string | null;
 }
+
+type FormatCommand = "bold" | "italic" | "code" | "link";
 
 export const mentionTokens = (text: string, seats: readonly string[]): readonly MentionToken[] => {
   const known = [...seats].sort((a, b) => b.length - a.length);
@@ -79,6 +84,9 @@ export const createComposer = (opts: {
   textarea.rows = 3;
   textarea.setAttribute("aria-label", "reply");
 
+  const tools = document.createElement("div");
+  tools.className = "composer-tools";
+
   const send = document.createElement("button");
   send.type = "button";
   send.className = "composer-send";
@@ -88,7 +96,7 @@ export const createComposer = (opts: {
   preview.className = "composer-mentions";
   preview.hidden = true;
 
-  el.append(textarea, preview, send);
+  el.append(tools, textarea, preview, send);
   const menu: MentionMenu | null = opts.seats ? attachMentionMenu(textarea, el, opts.seats) : null;
 
   // Per-thread drafts, keyed by handle. `current` is the thread the textarea's live value
@@ -114,6 +122,51 @@ export const createComposer = (opts: {
     }
   };
 
+  const replaceSelection = (
+    nextValue: string,
+    nextSelection: { start: number; end: number },
+  ): void => {
+    textarea.value = nextValue;
+    textarea.focus();
+    textarea.setSelectionRange(nextSelection.start, nextSelection.end);
+    refreshMentions();
+  };
+
+  const surroundSelection = (prefix: string, suffix: string, placeholder: string): void => {
+    const start = textarea.selectionStart ?? textarea.value.length;
+    const end = textarea.selectionEnd ?? start;
+    const selected = textarea.value.slice(start, end);
+    const inner = selected === "" ? placeholder : selected;
+    replaceSelection(
+      `${textarea.value.slice(0, start)}${prefix}${inner}${suffix}${textarea.value.slice(end)}`,
+      { start: start + prefix.length, end: start + prefix.length + inner.length },
+    );
+  };
+
+  const applyFormat = (command: FormatCommand): void => {
+    if (command === "bold") {
+      surroundSelection("**", "**", "bold");
+      return;
+    }
+    if (command === "italic") {
+      surroundSelection("*", "*", "italic");
+      return;
+    }
+    if (command === "code") {
+      surroundSelection("`", "`", "code");
+      return;
+    }
+
+    const start = textarea.selectionStart ?? textarea.value.length;
+    const end = textarea.selectionEnd ?? start;
+    const selected = textarea.value.slice(start, end);
+    const label = selected === "" ? "link" : selected;
+    const href = "https://";
+    const next = `${textarea.value.slice(0, start)}[${label}](${href})${textarea.value.slice(end)}`;
+    const hrefStart = start + label.length + 3;
+    replaceSelection(next, { start: hrefStart, end: hrefStart + href.length });
+  };
+
   const doSend = (): void => {
     if (current === null) return;
     const text = textarea.value.trim();
@@ -127,6 +180,22 @@ export const createComposer = (opts: {
 
   send.addEventListener("click", () => doSend());
   textarea.addEventListener("input", refreshMentions);
+
+  const iconProps = { size: 16, strokeWidth: 1.9, "aria-hidden": "true" } as const;
+  const tool = (label: string, command: FormatCommand, icon: typeof Bold) =>
+    h(Button, {
+      className: "composer-tool",
+      "aria-label": label,
+      tooltip: label,
+      onMouseDown: (event: MouseEvent) => event.preventDefault(),
+      onClick: () => applyFormat(command),
+    }, h(icon, iconProps));
+  render(h("div", { role: "toolbar", "aria-label": "Reply formatting", className: "composer-tool-row" },
+    tool("Bold", "bold", Bold),
+    tool("Italic", "italic", Italic),
+    tool("Inline code", "code", Code),
+    tool("Link", "link", Link),
+  ), tools);
 
   // Enter sends; Shift+Enter makes a newline (the textarea's own default, left alone).
   textarea.addEventListener("keydown", (e) => {

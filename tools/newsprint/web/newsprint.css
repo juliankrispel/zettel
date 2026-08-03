@@ -843,6 +843,36 @@ body.is-resizing-pane {
   padding-top: 0.8rem;
   border-top: 1px solid rgba(122, 74, 31, 0.15);
 }
+.composer-tools {
+  display: flex;
+  align-items: center;
+  min-height: 1.7rem;
+}
+.composer-tool-row {
+  display: flex;
+  align-items: center;
+  gap: 0.18rem;
+}
+.composer-tool {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 1.7rem;
+  height: 1.7rem;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #4a4137;
+  padding: 0;
+  cursor: pointer;
+}
+.composer-tool:hover,
+.composer-tool:focus-visible {
+  border-color: rgba(122, 74, 31, 0.24);
+  background: rgba(122, 74, 31, 0.08);
+  color: #1a1712;
+  outline: none;
+}
 .composer-input {
   font-family: inherit;
   font-size: 0.94rem;

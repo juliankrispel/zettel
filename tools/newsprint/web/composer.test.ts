@@ -58,6 +58,32 @@ test("drafts are per-thread and survive switching away and back", () => {
   expect(ta.value).toBe("draft for A");
 });
 
+test("formatting buttons wrap the selected draft text without replacing the textarea", () => {
+  const { c, ta } = mounted();
+  const sameTextarea = c.el.querySelector("textarea");
+  ta.value = "make this strong";
+  ta.setSelectionRange(5, 9);
+
+  c.el.querySelector<HTMLButtonElement>("[aria-label='Bold']")?.click();
+
+  expect(c.el.querySelector("textarea")).toBe(sameTextarea);
+  expect(ta.value).toBe("make **this** strong");
+  expect(ta.selectionStart).toBe(7);
+  expect(ta.selectionEnd).toBe(11);
+  expect(document.activeElement).toBe(ta);
+});
+
+test("the link button wraps selected text and selects the href placeholder", () => {
+  const { c, ta } = mounted();
+  ta.value = "open docs";
+  ta.setSelectionRange(5, 9);
+
+  c.el.querySelector<HTMLButtonElement>("[aria-label='Link']")?.click();
+
+  expect(ta.value).toBe("open [docs](https://)");
+  expect(ta.value.slice(ta.selectionStart, ta.selectionEnd)).toBe("https://");
+});
+
 test("Enter sends, Shift+Enter makes a newline", () => {
   const { c, sent, ta } = mounted();
   ta.value = "one";
