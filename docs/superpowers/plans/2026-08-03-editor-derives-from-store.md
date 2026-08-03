@@ -1113,82 +1113,160 @@ and the starvation bound asserted by count rather than time. ADR 023 amended."
 
 ---
 
-### Task 9: Delete the characterization tests and correct the stale invariants
+### Task 9: Re-purpose the pins, and correct the stale invariants
 
-**If either characterization test can be made to pass by adjusting it, the work isn't done.**
+**Re-specced after this task reported BLOCKED.** The original said to DELETE two characterization tests because the divergence they describe would be unconstructible. It isn't — not everywhere. Task 8 migrated `tools/newsprint` only; `tools/homepage/web/main.ts`, `tools/homepage/web/region-editors.ts` and `tools/collab-proto/web/seam-demo.ts` still fold peer transactions in arrival order through `MountHandle.applyExternal`. The tests still pass, unmodified, because they are still telling the truth about those surfaces.
+
+ADR 023 has been rescoped accordingly. **Both tests are KEPT.** Their job changes: they stop being characterization of a defect and become pins on a named debt with a named expiry — homepage retires at Revision 4, and the day someone migrates it these pins go red, which is the intended tripwire rather than a regression.
 
 **Files:**
-- Delete: `packages/view-dom/src/mount.sibling-order.test.ts`
-- Delete: `tools/collab-proto/test/sibling-order-live.test.ts`
+- Modify: `packages/view-dom/src/mount.sibling-order.test.ts` (re-purpose its header and test names)
+- Modify: `tools/collab-proto/test/sibling-order-live.test.ts` (same)
 - Modify: `packages/editor-core/src/store.ts` (the `docMemo` invariant comment)
-- Modify: `packages/model/src/rebase.ts` (what rebase is for)
+- Modify: `packages/model/src/rebase.ts` (what `rebase` is actually for)
 
-- [ ] **Step 1: Confirm the divergence is now unconstructible**
+- [ ] **Step 1: Confirm the pins still hold, and record why**
 
-Run: `CI=true pnpm -w exec vitest run packages/view-dom/src/mount.sibling-order.test.ts`
-Expected: the row asserting the two replicas differ now FAILS, because there is no second fold to disagree. That failure is the proof the work landed. Do not adjust the test.
+Run both files and confirm they pass:
 
-- [ ] **Step 2: Delete both characterization tests**
-
-```bash
-git rm packages/view-dom/src/mount.sibling-order.test.ts
-git rm tools/collab-proto/test/sibling-order-live.test.ts
+```
+cd /Users/juliankrispel/projects/zettel/.worktrees/live-co-typing; CI=true pnpm -w exec vitest run packages/view-dom/src/mount.sibling-order.test.ts
+cd /Users/juliankrispel/projects/zettel/.worktrees/live-co-typing/tools/collab-proto; node --import tsx --test test/sibling-order-live.test.ts
 ```
 
-- [ ] **Step 3: Correct the stale invariant comment in the Store**
+Both must PASS. If either fails, something migrated `MountHandle.applyExternal` out from under this plan — stop and report BLOCKED rather than editing.
 
-In `packages/editor-core/src/store.ts`, the `docMemo` comment currently reads "callers on a keypress/paint path must NOT read this ... this replay is O(history) and belongs on cold paths only". ADR 023 overturns exactly that. Replace it with:
+- [ ] **Step 2: Re-purpose both files' framing**
+
+Do NOT change a single assertion or any test logic. Change only the header comment and the test names, so the files describe what they now guard. Every existing assertion stays exactly as it is — the behaviour is unchanged, only its meaning in the codebase has.
+
+In `packages/view-dom/src/mount.sibling-order.test.ts`, replace the header comment with:
 
 ```ts
-  // Memoized derivation, maintained as a PREFIX of the sorted log (see getDoc). The live editor
-  // reads this on every keystroke and every peer transaction -- that is ADR 023, and it is only
-  // sound because of the suffix fast path: an in-order arrival costs one apply, an out-of-order
-  // one replays from the nearest checkpoint. The older invariant here said the opposite ("cold
-  // paths only"); it was written when the mount kept a doc of its own, which is the arrangement
-  // ADR 023 removes. Gates: packages/fuzz/src/store-scaling.test.ts.
+// @vitest-environment jsdom
+// A PIN ON A NAMED DEBT, not a defect report (ADR 023, Consequences — Scope).
+//
+// `MountHandle.applyExternal` folds peer transactions in ARRIVAL order, so two replicas holding
+// the same transactions can materialize differently at a coincident anchor. newsprint no longer
+// reaches this path — it derives from the Store (ADR 023). Three surfaces still do:
+// tools/homepage/web/main.ts, tools/homepage/web/region-editors.ts, and
+// tools/collab-proto/web/seam-demo.ts.
+//
+// So this file guards the residue. It is expected to PASS for as long as those surfaces exist.
+// EXPECTED RESOLUTION: homepage retires at Revision 4. When someone migrates or removes these
+// callers, this file goes red — that is the tripwire firing correctly, and the right response is
+// to DELETE this file, never to adjust an assertion to keep it green.
 ```
+
+Rename its two tests so the names carry the same meaning:
+- `"sibling order at the real editor: two seats typing at the same offset leave the two screens showing different text"` → `"unmigrated surfaces: applyExternal's arrival-order fold still leaves two screens showing different text"`
+- `"sibling order is anchor-local: concurrent inserts at DIFFERENT offsets are order-free"` → keep as-is; it is a control row and its meaning has not changed.
+
+In `tools/collab-proto/test/sibling-order-live.test.ts`, replace its header comment with the same framing in its own terms — it drives the wire level (Store leg converging, editor leg diverging, screen-vs-reload drift) rather than two mounts. State plainly that row 1 (the Store leg) is what newsprint now uses, and rows 2 and 3 are what the unmigrated surfaces still do. Name the same expiry.
+
+- [ ] **Step 3: Correct the `docMemo` invariant comment**
+
+`packages/editor-core/src/store.ts`'s `docMemo` comment has been rewritten during Tasks 2 and 3, so read what is there NOW rather than assuming. The requirement is that it must no longer forbid the keypress-path read this design depends on — the old text said this replay "belongs on cold paths only", which was written when the mount kept a doc of its own. It must now say that the live editor reads it on every keystroke and peer transaction, that this is sound only because of the suffix fast path (in-order arrival costs one apply; out-of-order replays from the nearest checkpoint), and it must point at `packages/fuzz/src/store-scaling.test.ts` as the gate.
+
+Reminder: `packages/editor-core` source text (comments included) is grepped by `txn-loop.purity.test.ts` for whole-word `document`, `window`, `HTMLElement`, `Node`, `Selection`, `Range`, `Element`, `getSelection`. Avoid all of them.
 
 - [ ] **Step 4: Record what `rebase` is for, at its definition**
 
-At the top of `packages/model/src/rebase.ts`, above `export const rebase`:
+At the top of `packages/model/src/rebase.ts`, above `export const rebase`, add a comment recording that this IS a sibling-order rule (pinned by `packages/fuzz/src/regressions/001-coincident-insert-tiebreak.test.ts`, where two agents inserting at the same anchor converge under it), but that its only production caller is `reconcileOverLive` in `packages/model/src/history.ts`, whose own comment records that the branch never fires today — it is pre-built machinery for the deferred *selective* (non-contiguous) undo case. So this is the selective-undo reconciler, not the live path's ordering rule.
 
-```ts
-// WHAT THIS IS FOR, since it is easy to mistake for live-integration machinery and one session
-// already did: `rebase` IS a sibling-order rule -- regressions/001-coincident-insert-tiebreak
-// pins two agents inserting at the same anchor converging under it. But its only production
-// caller is `reconcileOverLive` in history.ts, whose own comment records that the branch never
-// fires today: it is pre-built machinery for the DEFERRED selective (non-contiguous) undo case.
-// So this is the selective-undo reconciler, NOT the live path's ordering rule -- the live path
-// has no rule of its own by design, because the Store is the only materializer (ADR 023).
-```
+Read both `rebase.ts` and `history.ts`'s `reconcileOverLive` first so what you write is accurate rather than a paraphrase of this brief. `packages/model` is NOT scanned by the purity gate.
 
 - [ ] **Step 5: Full verification**
 
-Run: `CI=true pnpm -w exec vitest run`
-Expected: all green, with both characterization files gone.
+```
+cd /Users/juliankrispel/projects/zettel/.worktrees/live-co-typing; CI=true pnpm -w exec vitest run
+cd /Users/juliankrispel/projects/zettel/.worktrees/live-co-typing/tools/collab-proto; node --import tsx --test test/*.test.ts
+cd /Users/juliankrispel/projects/zettel/.worktrees/live-co-typing/tools/butler; node --import tsx --test test/*.test.ts
+cd /Users/juliankrispel/projects/zettel/.worktrees/live-co-typing; CI=true pnpm -w typecheck
+cd /Users/juliankrispel/projects/zettel/.worktrees/live-co-typing; pnpm --dir tools/newsprint build
+```
 
-Run: `cd /Users/juliankrispel/projects/zettel/.worktrees/live-co-typing/tools/collab-proto; node --import tsx --test test/*.test.ts`
-Expected: green (110 now - the deleted file's 3 tests are gone).
-
-Run: `cd /Users/juliankrispel/projects/zettel/.worktrees/live-co-typing/tools/butler; node --import tsx --test test/*.test.ts`
-Expected: green.
-
-Run: `CI=true pnpm -w typecheck` and `pnpm --dir tools/newsprint build`
-Expected: clean.
+All green. Test COUNTS must be unchanged from before this task — you renamed tests, you did not remove or add any.
 
 - [ ] **Step 6: Commit**
 
 ```bash
 git add -A
-git commit -m "Delete the sibling-order characterization tests; correct two stale invariants
+git commit -m "Re-purpose the sibling-order pins; correct two stale invariants
 
-The divergence they described is now unconstructible -- there is no second
-materializer to disagree with the record -- so they are deleted rather than
-adjusted, per ADR 023.
+The divergence is not unconstructible everywhere -- only on surfaces that derive
+from the Store, which today is newsprint alone. homepage and seam-demo still
+fold peers in arrival order, so these two files still tell the truth and are
+kept, re-framed as pins on a named debt expiring when homepage retires at
+Revision 4. If they ever go red, the debt was paid: delete them, never adjust
+an assertion to keep them green.
 
-Also corrects the Store's docMemo comment, which forbade exactly the read ADR
-023 requires, and records at rebase's definition that it is the selective-undo
-reconciler and not the live path's ordering rule."
+Also corrects the Store's docMemo comment, which forbade exactly the keypress-
+path read this design requires (it was written when the mount kept its own
+doc), and records at rebase's definition that it is the selective-undo
+reconciler rather than the live path's ordering rule."
+```
+
+---
+
+### Task 10: Make `typecheck` able to see the directory this branch migrated
+
+This branch reported "typecheck clean" at the end of every task. For `tools/newsprint` — the directory it actually migrated — that claim carried no information: the root `tsconfig.json`'s project references cover `packages/*` only, so the typechecker never looked. A real type error there reached an implementer as a runtime `TypeError` under vitest instead of a compile failure.
+
+Bounded deliberately: fix `tools/newsprint` and nothing else. Every other `tools/*` directory is equally unseen; that goes to the roadmap groom as its own row and must NOT be chased here.
+
+**Files:**
+- Modify: root `tsconfig.json`
+- Modify: whichever `tools/newsprint/web/*.test.ts` files carry the four pre-existing errors
+
+- [ ] **Step 1: See the errors**
+
+```
+cd /Users/juliankrispel/projects/zettel/.worktrees/live-co-typing; npx tsc -p tools/newsprint/tsconfig.json --noEmit
+```
+
+Expected: four errors, in `attention-panel.test.ts`, `composer.test.ts`, `input-rules-wiring.test.ts`, and `ui.test.ts`. Record the verbatim output in your report — it is the evidence for what was invisible.
+
+- [ ] **Step 2: Add the reference**
+
+Add `tools/newsprint` to the root `tsconfig.json`'s `references` array, following the exact shape the existing `packages/*` entries use.
+
+- [ ] **Step 3: Confirm the hole is closed, red-first**
+
+```
+cd /Users/juliankrispel/projects/zettel/.worktrees/live-co-typing; CI=true pnpm -w typecheck
+```
+
+Expected: it now FAILS, reporting those four errors. That failure is the proof the reference works — before this step the same command was silent about them.
+
+- [ ] **Step 4: Fix the four errors**
+
+Fix them properly. Do not suppress with `@ts-expect-error`, `any`, or by loosening the tsconfig — the point of this task is that these were real and unseen. If any one of them is not a genuine error but a config artifact, say so explicitly in your report rather than papering over it.
+
+- [ ] **Step 5: Verify**
+
+```
+cd /Users/juliankrispel/projects/zettel/.worktrees/live-co-typing; CI=true pnpm -w typecheck
+cd /Users/juliankrispel/projects/zettel/.worktrees/live-co-typing; CI=true pnpm -w exec vitest run
+cd /Users/juliankrispel/projects/zettel/.worktrees/live-co-typing; pnpm --dir tools/newsprint build
+```
+
+All green, and typecheck now genuinely covers `tools/newsprint`.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add -A
+git commit -m "typecheck: actually look at tools/newsprint
+
+The root tsconfig referenced packages/* only, so every 'typecheck clean' claim
+this branch made was silent about the exact directory it migrated -- a real type
+error surfaced as a runtime TypeError under vitest instead. Adds the reference
+and fixes the four pre-existing errors it exposed.
+
+Scoped deliberately to the directory this branch touched; every other tools/*
+is equally unseen and goes to the roadmap as its own row. See docs/war-stories.md,
+'typecheck clean was indistinguishable from typecheck never ran'."
 ```
 
 ---

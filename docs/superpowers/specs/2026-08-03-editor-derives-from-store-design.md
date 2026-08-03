@@ -114,6 +114,13 @@ not land. A fix for an ADR-022-family bug that introduces an ADR-022 violation i
 - **`rebase` wants a comment at its definition** recording that its live role is selective undo, so
   the next session does not rediscover it as "the rule nobody calls" and re-litigate this. Part of
   the implementation work, not a doc chore.
+- **Roadmap row, for the groom:** *"homepage surface + seam-demo: migrate-or-retire; resolution
+  expected via Revision 4 retirement; pinned by `packages/view-dom/src/mount.sibling-order.test.ts`
+  and `tools/collab-proto/test/sibling-order-live.test.ts`."* Debt belongs where debts live, not only
+  inside an ADR.
+- **Second roadmap row, for the groom:** every `tools/*` directory other than `newsprint` is still
+  outside the root typecheck's project references, so `pnpm -w typecheck` is silent about all of
+  them. This branch fixed only the directory it migrated; the general hole is its own row.
 - **The roadmap's sibling-order line needs correcting, not updating** - it reads as though the rule
   were unwritten. Julian owns the correction. Suggested wording: *"the sibling rule existed all
   along - rebase, the selective-undo reconciler - and the gap was that the live path called neither
