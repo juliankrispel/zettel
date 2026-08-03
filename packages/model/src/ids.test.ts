@@ -1,5 +1,36 @@
 import { expect, test } from "vitest";
-import { pid, pidEquals, pidCompare, createAllocator } from "./ids.js";
+import { pid, pidEquals, pidCompare, createAllocator, serializePositionId, parsePositionId } from "./ids.js";
+
+// Counts `new TextEncoder()` while `body` runs. serializePositionId's base64url
+// encoder is the only construction site in this module, so the count IS the
+// number of un-memoized encodes.
+const countingEncoders = (body: () => void): number => {
+  const real = globalThis.TextEncoder;
+  let built = 0;
+  globalThis.TextEncoder = class extends real { constructor() { super(); built++; } };
+  try { body(); } finally { globalThis.TextEncoder = real; }
+  return built;
+};
+
+// KEYPRESS ADR gate. blockMarks resolves marks per LIVE OFFSET, so a single
+// classify() on the roadmap record serializes ~20k position ids across a
+// handful of agents. Encoding the agent once per call made toBase64Url 53% of
+// a 1.9s keydown. The agent->token map is pure and its key space is the record's
+// agent set (5 on that record), so one encode per DISTINCT agent is the bar.
+test("serializePositionId encodes each distinct agent once, however many ids carry it", () => {
+  const agent = "gate/encode-once";
+  const built = countingEncoders(() => {
+    for (let i = 0; i < 100; i++) serializePositionId(pid(agent, i));
+  });
+  expect(built).toBe(1);
+});
+
+test("memoizing the agent encode keeps distinct agents distinct and round-tripping", () => {
+  const agents = ["gate/a", "gate/b", "gate/ünïcode", "gate/a"]; // repeat proves a cache hit returns the same token
+  const tokens = agents.map((a, i) => serializePositionId(pid(a, i)));
+  expect(new Set(tokens.map((t) => t.split(".")[1])).size).toBe(3); // 4 ids, 3 distinct agents
+  for (const [i, token] of tokens.entries()) expect(parsePositionId(token)).toEqual(pid(agents[i]!, i));
+});
 
 test("pidEquals compares agent and counter", () => {
   expect(pidEquals(pid("a", 1), pid("a", 1))).toBe(true);

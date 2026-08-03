@@ -47,14 +47,25 @@ declare function atob(data: string): string;
 // string-equality === id equality (tokens are map keys: backlink indexes,
 // anchor caches). Digit-start identifies this format; non-digit-start tokens
 // are reserved for future formats (version dispatch, no prefix today).
+// Memoized because serializePositionId is on the keypress path: resolving marks
+// over a large record serializes tens of thousands of ids drawn from a handful of
+// agents (see ids.test.ts). Keys are agent strings the caller's document already
+// holds -- every PositionId carries one -- so the map is bounded by data already
+// resident, never by call count. Only the encode is cached: serializePositionId's
+// validation still runs per call, so rejection behaviour is unchanged.
+const base64UrlCache = new Map<string, string>();
 const toBase64Url = (s: string): string => {
+  const hit = base64UrlCache.get(s);
+  if (hit !== undefined) return hit;
   const bytes = new TextEncoder().encode(s);
   let bin = "";
   const CHUNK = 0x8000; // chunk fromCharCode to avoid arg-count limits on large agents
   for (let i = 0; i < bytes.length; i += CHUNK) {
     bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
   }
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const token = btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  base64UrlCache.set(s, token);
+  return token;
 };
 const fromBase64Url = (t: string): string => {
   const b64 = t.replace(/-/g, "+").replace(/_/g, "/");
