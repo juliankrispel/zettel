@@ -36,9 +36,12 @@ interface ThreadCacheEntry {
   readonly classification: ThreadClassification;
 }
 
-interface PureInsertion {
+// One keystroke's worth of edit, expressed in the PREVIOUS doc's live-offset space
+// (`at` names the same offset in both docs: the start of the inserted text, or the
+// gap the removed atoms left behind). Exactly one of `text`/`removed` is non-empty.
+interface PureEdit {
   readonly at: number;
-  readonly length: number;
+  readonly removed: number;
   readonly text: string;
 }
 
@@ -77,17 +80,24 @@ const atomText = (run: Run, index: number): string => {
   return "\ufffc";
 };
 
-const forEachLiveAtom = (
+const forEachAtom = (
   run: Run,
   visit: (id: PositionId, text: string) => void,
 ): void => {
-  if (run.deleted) return;
   if (run.kind === "text") {
     for (let i = 0; i < run.text.length; i++)
       visit({ agent: run.startId.agent, counter: run.startId.counter + i }, atomText(run, i));
     return;
   }
   visit(run.id, atomText(run, 0));
+};
+
+const forEachLiveAtom = (
+  run: Run,
+  visit: (id: PositionId, text: string) => void,
+): void => {
+  if (run.deleted) return; // a deletion tombstones the RUN, so its atoms must still be walked -- see forEachAtom
+  forEachAtom(run, visit);
 };
 
 const liveAnchorMarksByHandle = (d: Doc): ReadonlyMap<string, MarkOp> => {
@@ -99,48 +109,95 @@ const liveAnchorMarksByHandle = (d: Doc): ReadonlyMap<string, MarkOp> => {
   return marks;
 };
 
-const pureInsertionFromPrevious = (d: Doc, previous: ThreadCacheEntry): PureInsertion | null => {
+// Offsets must be a contiguous ascending run; returns its start, or null.
+const contiguousStart = (offsets: number[], expectedCount: number): number | null => {
+  if (offsets.length !== expectedCount || expectedCount === 0) return null;
+  offsets.sort((a, b) => a - b);
+  const at = offsets[0]!;
+  for (let i = 0; i < offsets.length; i++) if (offsets[i] !== at + i) return null;
+  return at;
+};
+
+const pureEditFromPrevious = (d: Doc, previous: ThreadCacheEntry): PureEdit | null => {
   if (d.store.prevLineage !== previous.lineage || d.markOps !== previous.markOps) return null;
   const liveDelta = d.store.liveLength() - previous.liveLength;
   const fullDelta = d.store.fullLength() - previous.fullLength;
-  if (liveDelta <= 0 || liveDelta !== fullDelta) return null;
 
-  const inserted: { offset: number; text: string }[] = [];
-  for (const chunkId of d.store.changedChunks()) {
-    const chunk = d.store.chunk(chunkId);
-    if (!chunk) return null;
-    for (const run of chunk.runs) {
-      forEachLiveAtom(run, (id, text) => {
-        if (previous.store.offsetOf(id) !== null) return;
-        const offset = d.store.offsetOf(id);
-        if (offset !== null) inserted.push({ offset, text });
-      });
+  // INSERTION: new atoms appear, so live and full both grow by the same count.
+  if (liveDelta > 0 && liveDelta === fullDelta) {
+    const inserted: { offset: number; text: string }[] = [];
+    for (const chunkId of d.store.changedChunks()) {
+      const chunk = d.store.chunk(chunkId);
+      if (!chunk) return null;
+      for (const run of chunk.runs) {
+        forEachLiveAtom(run, (id, text) => {
+          if (previous.store.offsetOf(id) !== null) return;
+          const offset = d.store.offsetOf(id);
+          if (offset !== null) inserted.push({ offset, text });
+        });
+      }
     }
+    const at = contiguousStart(inserted.map((e) => e.offset), liveDelta);
+    if (at === null) return null;
+    return { at, removed: 0, text: inserted.sort((a, b) => a.offset - b.offset).map((e) => e.text).join("") };
   }
 
-  if (inserted.length !== liveDelta) return null;
-  inserted.sort((a, b) => a.offset - b.offset);
-  const at = inserted[0]?.offset;
-  if (at === undefined) return null;
-  for (let i = 0; i < inserted.length; i++) {
-    if (inserted[i]!.offset !== at + i) return null;
+  // DELETION: atoms tombstone IN PLACE, so full length is untouched while live drops.
+  // (The old `liveDelta === fullDelta` guard is an insertion signature and excluded
+  // every backspace by construction, sending each one through a full O(record) read.)
+  if (liveDelta < 0 && fullDelta === 0) {
+    const removedOffsets: number[] = [];
+    for (const chunkId of d.store.changedChunks()) {
+      const chunk = d.store.chunk(chunkId);
+      if (!chunk) return null;
+      for (const run of chunk.runs) {
+        forEachAtom(run, (id) => {
+          // Liveness is `isDeleted`, NOT `offsetOf(...) === null`: offsetOf answers with a
+          // dead id's COLLAPSE POINT, so it is never null for an atom that exists.
+          if (!d.store.isDeleted(id) || previous.store.isDeleted(id)) return;
+          const before = previous.store.offsetOf(id); // live then, dead now
+          if (before !== null) removedOffsets.push(before);
+        });
+      }
+    }
+    const at = contiguousStart(removedOffsets, -liveDelta);
+    if (at === null) return null;
+    return { at, removed: -liveDelta, text: "" };
   }
-  return { at, length: inserted.length, text: inserted.map((entry) => entry.text).join("") };
+
+  return null;
 };
 
+// Returns the thread's new anchorText, or null meaning "cannot patch this one" -- the
+// caller must then fall back to a full read rather than publish a stale string.
+// `oldText` is the previous anchor's live-offset slice, so its length is oldLength.
 const patchAnchorText = (
   oldAnchor: Thread["anchor"],
   nextAnchor: Thread["anchor"],
   oldText: string,
-  insertion: PureInsertion,
-): string => {
+  edit: PureEdit,
+): string | null => {
   if (!oldAnchor || !nextAnchor) return oldText;
   const oldLength = oldAnchor.to - oldAnchor.from;
   const nextLength = nextAnchor.to - nextAnchor.from;
-  if (nextLength !== oldLength + insertion.length) return oldText;
-  if (insertion.at < oldAnchor.from || insertion.at > oldAnchor.to) return oldText;
-  const textOffset = Math.max(0, Math.min(oldText.length, insertion.at - oldAnchor.from));
-  return `${oldText.slice(0, textOffset)}${insertion.text}${oldText.slice(textOffset)}`;
+
+  if (edit.removed === 0) {
+    if (nextLength !== oldLength + edit.text.length) return oldText; // insertion landed outside
+    if (edit.at < oldAnchor.from || edit.at > oldAnchor.to) return oldText;
+    const textOffset = Math.max(0, Math.min(oldText.length, edit.at - oldAnchor.from));
+    return `${oldText.slice(0, textOffset)}${edit.text}${oldText.slice(textOffset)}`;
+  }
+
+  // Deletion: intersect [at, at+removed) with the anchor, both in the PREVIOUS space.
+  const cutFrom = Math.max(oldAnchor.from, edit.at);
+  const cutTo = Math.min(oldAnchor.to, edit.at + edit.removed);
+  const overlap = Math.max(0, cutTo - cutFrom);
+  // The resolved anchor must have shrunk by exactly the overlap. If it did not, the
+  // edit is not the one this arithmetic models -- bail to the full read.
+  if (nextLength !== oldLength - overlap) return null;
+  if (overlap === 0) return oldText;
+  const patched = `${oldText.slice(0, cutFrom - oldAnchor.from)}${oldText.slice(cutTo - oldAnchor.from)}`;
+  return patched.length === nextLength ? patched : null;
 };
 
 const classifyViews = (views: readonly ThreadView[]): ThreadClassification => {
@@ -161,19 +218,17 @@ const classifyViews = (views: readonly ThreadView[]): ThreadClassification => {
 const translateClassification = (
   d: Doc,
   previous: ThreadCacheEntry,
-  insertion: PureInsertion,
-): ThreadClassification => {
-  const views = [...previous.classification.open, ...previous.classification.group].map((view) => {
+  edit: PureEdit,
+): ThreadClassification | null => {
+  const views: ThreadView[] = [];
+  for (const view of [...previous.classification.open, ...previous.classification.group]) {
     const mark = previous.anchorMarksByHandle.get(view.thread.handle);
-    if (!mark || view.thread.deleted) return view;
+    if (!mark || view.thread.deleted) { views.push(view); continue; }
     const anchor = { from: resolveAnchor(d, mark.start), to: resolveAnchor(d, mark.end) };
-    const thread: Thread = {
-      ...view.thread,
-      anchor,
-      anchorText: patchAnchorText(view.thread.anchor, anchor, view.thread.anchorText, insertion),
-    };
-    return viewOf(thread);
-  });
+    const anchorText = patchAnchorText(view.thread.anchor, anchor, view.thread.anchorText, edit);
+    if (anchorText === null) return null; // unpatchable thread -- the whole translation is off
+    views.push(viewOf({ ...view.thread, anchor, anchorText }));
+  }
   return classifyViews(views);
 };
 
@@ -223,9 +278,12 @@ export const classify = (d: Doc): ThreadClassification => {
     return cached.classification;
   }
 
-  const insertion = previousThreadEntry ? pureInsertionFromPrevious(d, previousThreadEntry) : null;
-  if (previousThreadEntry && insertion)
-    return remember(d, translateClassification(d, previousThreadEntry, insertion), previousThreadEntry.anchorMarksByHandle);
+  const edit = previousThreadEntry ? pureEditFromPrevious(d, previousThreadEntry) : null;
+  const translated = previousThreadEntry && edit
+    ? translateClassification(d, previousThreadEntry, edit)
+    : null;
+  if (previousThreadEntry && translated)
+    return remember(d, translated, previousThreadEntry.anchorMarksByHandle);
 
   // `readThreads` already hides retracted threads by default; that default is the policy.
   return remember(d, classifyViews(threadReader(d).map(viewOf)));
