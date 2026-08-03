@@ -66,9 +66,11 @@ export interface Editor {
   // contract.
   setDoc(doc: Doc): void;
   // ADR 023 amendment, refinement 1: re-exposes MountHandle.observeIds -- advance the id
-  // clock past every id `txn` carries, WITHOUT applying, rendering, or notifying. See
-  // mount.ts's observeIds doc comment for the full contract.
-  observeIds(txn: Transaction | readonly Transaction[]): void;
+  // clock past every id `txn` carries, WITHOUT applying, rendering, or notifying.
+  // `opts.resolveAgainst` (final whole-branch review, C1) names the doc an `op:"island"`
+  // change resolves its island's type against; any caller that defers rendering MUST pass the
+  // Store's own doc. See mount.ts's observeIds doc comment for the full contract.
+  observeIds(txn: Transaction | readonly Transaction[], opts?: { readonly resolveAgainst?: Doc }): void;
   // ADR 023 amendment (clarified 2026-08-03): re-exposes MountHandle.isComposing -- the ONE
   // authority on "is a composition open right now", reaching mount's own composition gate.
   // No consumer of this editor may keep its own tracker of composition state; this is the
@@ -410,7 +412,7 @@ export const createEditor = (opts?: {
     onCommit(listener) { return need().onCommit(listener); },
     applyExternal(txn) { need().applyExternal(txn); },
     setDoc(next) { need().setDoc(next); },
-    observeIds(txn) { need().observeIds(txn); },
+    observeIds(txn, opts) { need().observeIds(txn, opts); },
     isComposing() { return need().isComposing(); },
     subscribe(listener) { return need().subscribe(listener); },
     refresh() { need().refresh(); },

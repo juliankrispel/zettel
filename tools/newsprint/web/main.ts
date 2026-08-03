@@ -544,13 +544,28 @@ const refresh = async (): Promise<void> => {
   const known = new Set(client.files().map((f) => f.name));
   const fresh = asFiles(body.txns).filter((f) => !known.has(f.name));
   if (fresh.length === 0) return;
+  // CAUSAL ORDER FIRST (final whole-branch review, I3). The butler serves `/txns` in
+  // FILENAME-LEXICOGRAPHIC order (`readdirSync(...).sort()`, tools/butler/src/server.ts), where
+  // `julian.10-12.json` precedes `julian.5-7.json`. The `fresh.sort(compareOrder)` that used to
+  // stand here was deleted along with the `applyExternal` loop it was written for, but the batch
+  // is still consumed in array order downstream -- `seedAttentionFromRecord`'s sibling, the
+  // arrival feed, and (before C1's fix) `observeIds`' progressive probe. Sorting costs one
+  // envelope decode per arriving file and removes a whole class of order-sensitivity from
+  // everything below, rather than requiring each consumer to prove it does not care.
+  fresh.sort(compareOrder);
   // ADR 023 amendment: ARRIVAL is unconditional -- the Store folds the peer's work and the
   // editor's allocator observes its ids right now, whatever the editor is doing. Only the
   // RENDER waits for a flush-safe boundary (peerArrived below), because rendering a Store
   // that does not yet hold the user's unflushed keystrokes would discard them.
   client.integrate(fresh);
   const arriving = fresh.map((f) => txnOf(txnFromJson(f.json)));
-  editor.observeIds(arriving);
+  // `resolveAgainst: client.doc` (C1): `client.integrate` ran on the line above, so the Store's
+  // doc already contains every one of these transactions. Resolving island types against IT --
+  // rather than against the editor's doc, which ADR 023's boundary rule deliberately leaves
+  // stale while a composition is open -- is what makes this clock walk independent of render
+  // state. Without it a same-agent island-change id can be missed permanently; `setDoc` never
+  // re-walks. See packages/editor-core/src/txn-loop.ts's `observeIds`.
+  editor.observeIds(arriving, { resolveAgainst: client.doc });
   for (const agent of agentsFromFiles(fresh)) seatsInRecord.add(agent);
   recomputeMentionSeats();
   peerBoundary.peerArrived();
@@ -665,15 +680,15 @@ const seatAllocator = (agent: string, names: readonly string[]): Allocator => {
   };
 };
 
-// ADR 021 Task 6: one collector for the page's lifetime, fed by BOTH of this surface's
-// integration paths -- `Client`/`Store`'s replay (`client = new Client(..., skips.sink)`,
-// below) AND the live editor's own replay of every peer transaction folded in through
-// `editor.applyExternal` (`mountConversation`'s `onSkip`, below, threaded to
-// `createEditor` -> view-dom `mount` -> `createTxnLoop` -> `apply`). Wiring only one of
-// the two would report a peer's undecodable op on one path and stay silent on the other
-// for the SAME op -- worse than uniform silence, because the surface would then look
-// instrumented. V1 still only console.warns (`skipCollector`'s own doc comment,
-// boot.ts); this is the single place a later pane can ask "what could I not do?".
+// ADR 021 Task 6: one collector for the page's lifetime. Since ADR 023 this surface has ONE
+// integration path -- `Client`/`Store`'s replay (`client = new Client(..., skips.sink)`, below)
+// -- and that is where every peer op-skip is reported from; the editor no longer folds peer
+// transactions of its own. `mountConversation`'s `onSkip` (threaded to `createEditor` ->
+// view-dom `mount` -> `createTxnLoop`) still points at this SAME collector, but it now covers
+// only this editor's LOCAL edits and its presentation hooks. One collector, so the surface has a
+// single answer rather than two half-instrumented ones. V1 still only console.warns
+// (`skipCollector`'s own doc comment, boot.ts); this is the single place a later pane can ask
+// "what could I not do?".
 const skips = skipCollector();
 
 const load = async (): Promise<void> => {

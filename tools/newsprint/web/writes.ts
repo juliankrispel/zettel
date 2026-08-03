@@ -101,9 +101,20 @@ export const createWriter = (deps: WriteDeps): Writer => {
   // boundary's own flush-if-dirty step is a no-op here in the ordinary case -- what the
   // boundary actually buys THIS call site is the composing() check `setDoc` itself never
   // performed.
+  //
+  // `resolveAgainst: client.doc` (final whole-branch review, C1) is load-bearing, not a
+  // micro-optimisation. Every verb above mints THROUGH the Client, so the Store already holds
+  // this transaction; the EDITOR's doc, by contrast, is stale by construction on exactly the
+  // path step 6 exists for -- a composition is open, the render is owed, and the thread island
+  // a `resolve`/`reopen` targets is therefore absent from the editor's doc. Resolving the
+  // island's type against a doc that lacks it silently drops the change's own freshly-minted
+  // id, and nothing ever re-walks it (`setDoc` is a bare doc-replace), so the editor's next
+  // local mint reuses a counter the record already spent. Naming the Store's doc makes the
+  // clock walk independent of render state, which is the whole point of "learning is decoupled
+  // from rendering".
   const postAndApply = (file: { name: string; json: string }): void => {
     post(file);
-    editor.observeIds(txnOf(txnFromJson(file.json)));
+    editor.observeIds(txnOf(txnFromJson(file.json)), { resolveAgainst: client.doc });
     deps.boundary.writeArrived();
   };
 

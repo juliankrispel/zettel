@@ -294,6 +294,65 @@ test("writer.reopen flushes, mints through the write door, posts, applies extern
   editor.destroy();
 });
 
+// FINAL WHOLE-BRANCH REVIEW, C1 -- the permanent id-clock miss. Two individually-correct Task 8
+// fixes compose into a record-corrupting regression: fix 1 keeps the editor's doc STALE while a
+// composition is open (the render defers), and fix 2 resolves an `op:"island"` change's target
+// island type against the editor's own doc. A stale doc does not contain the thread island, so
+// `islandTypeAt` returns undefined, `idsInChange` never runs, and the resolve's freshly-minted
+// `c.id` is never observed. `setDoc` is a bare doc-replace and never re-walks, so the miss is
+// PERMANENT: the editor's next local mint comes back at a counter the record already spent.
+//
+// The invariant this pins: an arriving transaction's ids are observed exactly once, AT ARRIVAL,
+// regardless of composition state or render deferral. Measured red before the fix (the editor's
+// next mint was 3 while the record already held `julian.3.json`); the no-composition control
+// below is the fixture check that the sequence really does spend a counter inside an island
+// payload, so a green here cannot be vacuous.
+const mintDuringComposition = (open: boolean): { editorNextMint: number; spentByRecord: number } => {
+  const client = seedRecord("Zettel is different.");
+  const root = document.createElement("div");
+  document.body.append(root);
+  const alloc = seatAllocator("julian", client.files().map((f) => f.name));
+  const editor = createEditor({ agent: "julian", doc: client.doc, showBlock: isBodyBlock, alloc }).mount(root);
+  const boundary = createPeerRenderBoundary({
+    pendingLocalEdits: () => 0,
+    composing: () => editor.isComposing(), // the real gate, exactly as live-sync.ts wires it
+    flush: () => {},
+    render: () => { editor.setDoc(client.doc); },
+  });
+  const writer = createWriter({
+    client, editor, post: () => {},
+    scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+    boundary,
+  });
+
+  if (open) root.dispatchEvent(new Event("compositionstart"));
+  const handle = writer.comment(1, 7);
+  writer.resolve(handle); // an `op:"island"` CHANGE -- its `c.id` lives inside the island payload
+
+  // `nextCounterFor` reads the ledger's own filename range tokens (`julian.3.json`), which is
+  // the only witness to a counter spent INSIDE an island payload -- a doc walk cannot see it.
+  const spentByRecord = nextCounterFor(client.files().map((f) => f.name), "julian");
+  const editorNextMint = alloc.alloc(1)[0]!.counter;
+  editor.destroy();
+  root.remove();
+  return { editorNextMint, spentByRecord };
+};
+
+test("an island change minted mid-composition still advances the editor's id clock (C1)", () => {
+  const control = mintDuringComposition(false);
+  expect(
+    control.editorNextMint,
+    "fixture check: with no composition the editor's clock already keeps up -- if this fails the sequence spends nothing and the gate below is vacuous",
+  ).toBeGreaterThanOrEqual(control.spentByRecord);
+  expect(control.spentByRecord, "fixture check: the record really spent counters inside an island payload").toBeGreaterThan(0);
+
+  const composing = mintDuringComposition(true);
+  expect(
+    composing.editorNextMint,
+    `the editor's next mint is ${composing.editorNextMint}, a counter the record already spent (next free is ${composing.spentByRecord}) -- an id the record holds was never observed, and setDoc never re-walks`,
+  ).toBeGreaterThanOrEqual(composing.spentByRecord);
+});
+
 test("writer.reply computes the mentionable set at send time and mints real mention objects", () => {
   const client = seedRecord("Zettel is different.");
   const editor = mountSeeded(client);
