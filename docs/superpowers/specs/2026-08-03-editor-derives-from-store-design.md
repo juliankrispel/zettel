@@ -86,23 +86,38 @@ unconstructible rather than merely tested-against.
    contiguity depends on.
 4. **Deletions, not adjustments.** `packages/view-dom/src/mount.sibling-order.test.ts` and
    `tools/collab-proto/test/sibling-order-live.test.ts` are characterization tests of the current
-   divergence and say so in their own comments. When this lands they are deleted. If either one can
-   be made to pass by adjusting it, the work is not done.
+   divergence and say so in their own comments. When this lands they are deleted.
+   **If either characterization test can be made to pass by adjusting it, the work isn't done.**
 
-## Open dependencies - to settle before planning
+## Sequencing - settled
 
-- **The "Duel" harness does not exist.** It appears exactly once in the roadmap record, as a
-  *planned* slice ("only if the Duel slice has landed and its walk has passed"), and there is no
-  code, fixture, or bench by that name. Gate 2 needs a realistic-concurrency fixture; either the
-  Duel slice lands first, or this work builds the minimum fixture it needs and says so. This is a
-  sequencing question for the owner, not something to assume.
-- **`rebase` wants a comment at its definition** recording that its live role is selective undo
-  (ADR 023 has the finding; `packages/model/src/rebase.ts` should carry a pointer, so the next
-  session does not rediscover it as "the rule nobody calls" and re-litigate this).
-- **The roadmap's sibling-order language needs correcting, not just updating.** The line reads as
-  though the rule were unwritten. It is written - in `rebase`, for selective undo - and the real gap
-  was that the live path called neither it nor canonical replay. The correction is a record edit and
-  belongs to whoever holds a seat.
+**The concurrency fixture is built here; Duel inherits it.** Duel does not gate this work, and the
+dependency runs the other way: editor-derives-from-Store makes the Duel slice *cheaper*, because its
+gates stop needing any equivalence machinery - there is nothing left to be equivalent to. Blocking
+this on Duel would be sequencing backwards.
+
+So this work builds the minimum two-seat concurrency fixture it needs - scripted interleavings,
+in-order and out-of-order arrivals, enough to drive the call-count gates and the shuffle-order
+materialization property - under a name of its own (`concurrency-fixture` or similar). When the Duel
+slice arrives it **extends that fixture** rather than birthing its own, and the roadmap's Duel line
+should be repointed at it when the record is corrected.
+
+**Suffix replay is a shipping gate, not a follow-up.** It lands in the same change or the change does
+not land. A fix for an ADR-022-family bug that introduces an ADR-022 violation is not a fix.
+
+## Carried notes - for whoever grooms the record next
+
+- **The revert feature just got cheaper.** `reconcileOverLive` being pre-built selective-undo
+  machinery means the memoir's revert row (post-launch, doctrine already banked: revert is an
+  attributed counter-write, never history rewriting) has part of its model half already existing.
+  Worth noting wherever the revert row lives.
+- **`rebase` wants a comment at its definition** recording that its live role is selective undo, so
+  the next session does not rediscover it as "the rule nobody calls" and re-litigate this. Part of
+  the implementation work, not a doc chore.
+- **The roadmap's sibling-order line needs correcting, not updating** - it reads as though the rule
+  were unwritten. Julian owns the correction. Suggested wording: *"the sibling rule existed all
+  along - rebase, the selective-undo reconciler - and the gap was that the live path called neither
+  it nor canonical replay. Closed by ADR 023: the editor derives from the Store."*
 
 ## Non-goals
 

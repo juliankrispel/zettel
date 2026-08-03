@@ -15,6 +15,12 @@ retired from the live collaboration surface.
 
 One record, one materializer. Every view consumes transitions from it.
 
+**The forbidden pattern, so the collapse cannot quietly un-collapse: no code outside the Store may
+place a run. A second materializer is a regression, not an option.** This is the sentence to point
+at when someone reaches for a convenient direct mutation in `applyExternal`'s successor - the
+divergence this ADR removes was not introduced maliciously, it was introduced by a reasonable-looking
+integration path growing its own copy of the doc.
+
 ## Context - the finding this ADR exists for
 
 Two seats typing one character each at the same offset in `hello` left one screen showing
