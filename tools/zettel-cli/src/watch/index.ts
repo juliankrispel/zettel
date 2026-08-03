@@ -191,6 +191,11 @@ const connectButlerEvents = (
         }
       } catch (err) {
         if (!ac.signal.aborted) {
+          if ((err as { status?: number }).status === 423) {
+            log(`seat claim refused at ${butler}: ${(err as Error).message}`);
+            ac.abort();
+            return;
+          }
           log(`events unavailable at ${butler}: ${(err as Error).message}`);
           if ((err as { status?: number }).status === 409) {
             cursor = 0;

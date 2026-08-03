@@ -565,34 +565,30 @@ test("presence: closing a connection drops its seat", async () => {
   cleanup();
 });
 
-test("presence: one agent on two connections is ONE seat, and survives closing one", async () => {
+test("presence: a live seat cannot be claimed by a second connection", async () => {
   await startWith({});
   const watcher = await openEvents("julian");
-  const tab2 = await openEvents("julian");
   await settle();
+  const res = await fetch(`${base}/events?as=julian&doc=${encodeURIComponent(docDir)}`);
+  assert.equal(res.status, 423);
+  assert.equal((await res.json() as { error: string }).error, 'seat "julian" is already claimed by a live connection');
   const seats = watcher.presence.at(-1) as { agent: string }[];
-  assert.equal(seats.length, 1, "one seat, not one socket");
-  tab2.close();
-  await settle();
-  const after = watcher.presence.at(-1) as { agent: string }[];
-  assert.deepEqual(after.map((s) => s.agent), ["julian"], "the seat survives one tab closing");
+  assert.deepEqual(seats.map((s) => s.agent), ["julian"]);
   watcher.close();
   cleanup();
 });
 
-test("presence: a second connection for an agent already in the roster still gets its own snapshot", async () => {
+test("presence: a seat can be claimed again after its connection closes", async () => {
   await startWith({});
   const first = await openEvents("julian");
+  await settle();
+  first.close();
   await settle();
   const second = await openEvents("julian");
   await settle();
   const seen = second.presence.at(-1) as { agent: string }[];
-  assert.deepEqual(
-    seen.map((s) => s.agent),
-    ["julian"],
-    "a second connection under an already-seated agent must not be left blind",
-  );
-  first.close(); second.close();
+  assert.deepEqual(seen.map((s) => s.agent), ["julian"]);
+  second.close();
   cleanup();
 });
 

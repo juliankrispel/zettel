@@ -206,6 +206,31 @@ test("with --butler, a stale event cursor reports the butler's refusal text", as
   assert.match(line, /reconnect without since/);
 });
 
+test("with --butler, a duplicate seat claim is terminal instead of retried", async () => {
+  const real = globalThis.fetch;
+  restoreFetch = () => { globalThis.fetch = real; };
+  let eventCalls = 0;
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+    if (href.includes("/events")) {
+      eventCalls += 1;
+      return new Response(
+        JSON.stringify({ error: `seat ${JSON.stringify(SELF)} is already claimed by a live connection` }),
+        { status: 423, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+  const lines: string[] = [];
+  w = runWatch(dir, SELF, { butler: "http://butler.test", debounceMs: 10, log: (l) => lines.push(l) });
+
+  await until(() => lines.some((l) => l.includes("seat claim refused")));
+  await new Promise((r) => setTimeout(r, 1100));
+
+  assert.equal(eventCalls, 1);
+  assert.match(lines.find((l) => l.includes("seat claim refused"))!, /already claimed/);
+});
+
 test("a 409 events-floor rejection drops the cursor instead of looping", async () => {
   const lines: string[] = [];
   const eventUrls: string[] = [];

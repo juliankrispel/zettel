@@ -211,6 +211,10 @@ const handleEvents = (
   broadcastPresence: (only?: ServerResponse) => void,
   broadcastWorking: (only?: ServerResponse) => void,
 ): void => {
+  const claimsSeat = as !== null && as !== "" && sameDoc(servedDocDir, doc);
+  if (claimsSeat && [...seats.values()].includes(as)) {
+    return sendError(res, 423, `seat ${JSON.stringify(as)} is already claimed by a live connection`);
+  }
   req.socket.setTimeout(0);
   res.socket?.setTimeout(0);
   res.writeHead(200, {
@@ -222,7 +226,7 @@ const handleEvents = (
   res.write(eventFrame({ event: "hello", seq: headSeq, epoch }));
   res.write(": connected\n\n"); // a comment frame flushes headers immediately
   clients.add(res);
-  if (as !== null && as !== "" && sameDoc(servedDocDir, doc)) {
+  if (claimsSeat) {
     seats.set(res, as);
     if (!since.has(as)) since.set(as, Date.now());
   }
@@ -241,13 +245,11 @@ const handleEvents = (
     clearInterval(heartbeat);
     clients.delete(res);
     seats.delete(res);
-    // Drop the `since` stamp only when the LAST connection for that agent goes away, so the
-    // seat survives closing one of two tabs.
-    if (agent !== undefined && ![...seats.values()].includes(agent)) since.delete(agent);
+    if (agent !== undefined) since.delete(agent);
     broadcastPresence();
   });
   // Every new connection gets a snapshot, named or not — a second tab under an agent already
-  // in the roster changes nothing, so the change gate below would otherwise leave it blind.
+  // in the roster is refused above, but anonymous and wrong-doc observers still need a view.
   broadcastPresence(res);
   broadcastWorking(res);
   if (as !== null && as !== "") broadcastPresence();

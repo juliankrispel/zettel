@@ -33,8 +33,11 @@ test("bootstrap --repo writes the shared zettel agent instructions into AGENTS.m
   const agents = readFileSync(join(repo, "AGENTS.md"), "utf8");
   assert.match(agents, /Working With Zettel Documents/);
   assert.match(agents, /zettel read <dir> --comments/);
-  assert.match(agents, /identifies this agent\/session, not the human collaborator/);
-  assert.match(agents, /zettel --agent cc\/codex watch <dir> --butler <url> --next --json/);
+  assert.match(agents, /identifies this exact agent session, not the human collaborator/);
+  assert.match(agents, /agent\/session-7f3a/);
+  assert.match(agents, /Reuse an existing seat only when explicitly resuming that same session/);
+  assert.match(agents, /refuses a second connection that claims the same seat/);
+  assert.match(agents, /zettel --agent agent\/session-7f3a watch <dir> --butler <url> --next --json/);
   assert.match(agents, /Do not run `zettel edit`/);
 
   const again = run(["bootstrap", "--repo"], repo);

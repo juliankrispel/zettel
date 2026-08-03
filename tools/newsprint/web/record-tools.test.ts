@@ -23,7 +23,9 @@ describe("record tools", () => {
     expect(commands[0]?.command)
       .toBe("zettel --agent AGENT-SEAT watch '/tmp/my rec.zettel' --butler 'http://127.0.0.1:4321' --next --json");
     expect(commands[0]?.tooltip).toContain("agent watcher");
-    expect(commands[0]?.copyText).toContain("Choose an agent seat for this session, replace AGENT-SEAT with it");
+    expect(commands[0]?.copyText).toContain("Choose the assigned seat for this exact session");
+    expect(commands[0]?.copyText).toContain("agent/session-7f3a");
+    expect(commands[0]?.copyText).toContain("Reuse an existing seat only when explicitly resuming that same session");
     expect(commands[0]?.copyText).toContain("Use the zettel CLI only");
     expect(commands[0]?.copyText).toContain("answer --butler 'http://127.0.0.1:4321' '/tmp/my rec.zettel' WAKE-FILE");
     expect(commands[0]?.copyText).toContain("Use the file field from the wake JSON as WAKE-FILE");

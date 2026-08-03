@@ -42,7 +42,8 @@ export const recordCommands = (opts: RecordToolsOptions): readonly RecordCommand
   const tooltip = "Copy a terminal-ready brief for starting an agent watcher on this record.";
   const brief = [
     `Invite a Zettel agent session into ${qdir}.`,
-    `Choose an agent seat for this session, replace ${agentSeat} with it, and wait for the next mention: ${watch}`,
+    `Choose the assigned seat for this exact session, or mint a fresh one under the agent's namespace such as agent/session-7f3a. Replace ${agentSeat} with that seat and wait for the next mention: ${watch}`,
+    `Reuse an existing seat only when explicitly resuming that same session; a live seat cannot be claimed twice.`,
     `Use the zettel CLI only. Do not edit, move, or delete files under ${qdir} directly.`,
     `When woken, read with ${cli} read ${qdir} --comments and answer with ${cli} --agent ${agentSeat} answer --butler ${qbutler} ${qdir} WAKE-FILE 'your reply'. Use the file field from the wake JSON as WAKE-FILE; do not guess a thread handle.`,
   ].join("\n");
