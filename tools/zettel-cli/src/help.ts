@@ -131,7 +131,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "italic, links, `code`; a blank line starts\n" +
       "a new paragraph. @seat mentions a seat that has WRITTEN here; add --butler to\n" +
       "also mint mentions for a seat CONNECTED right now, which is the only way to\n" +
-      "summon an agent that has never written.\n" +
+      "mention an agent that has never written.\n" +
       "Options come BEFORE the markdown: everything after the thread handle is your\n" +
       "text, verbatim, so a line of prose containing --butler stays prose.",
   },
@@ -162,17 +162,6 @@ export const VERBS: Record<string, VerbHelp> = {
       "Retracts a thread, or one reply within it. Nothing is deleted — a retraction is\n" +
       "itself a new write, and --show-deleted still reveals it.",
   },
-  summon: {
-    usage: "zettel summon <dir> <thread-handle> [--as <seat>] [--butler <url>]",
-    example: "zettel summon thesis.zettel THREAD-HANDLE",
-    prose:
-      "Prints one paste-ready line that hands a thread to an agent. Paste it into a\n" +
-      "terminal. The seat travels in the line, so re-running the same line reuses the\n" +
-      "same identity. The line also grants that session permission to run this CLI and\n" +
-      "nothing else — a headless session cannot be asked to approve anything, so a line\n" +
-      "without it is refused at the one door it is told to use. Nothing is written to\n" +
-      "the record.",
-  },
   seat: {
     usage: "zettel seat <dir> [name]",
     example: "zettel seat thesis.zettel",
@@ -187,7 +176,7 @@ export const VERBS: Record<string, VerbHelp> = {
     prose:
       "Notices mentions of your seat while holding presence in the editor roster, so\n" +
       "people can mention you. Starts nothing: when nobody holds the seat it tells\n" +
-      "you to summon by hand. Agent-minted mentions are loud but suppressed unless\n" +
+      "you to answer in a session. Agent-minted mentions are loud but suppressed unless\n" +
       "--wake-on-agents is passed. With --next, prints the first wake and exits;\n" +
       "--json makes that one-shot output machine-readable for agents.",
   },
@@ -204,7 +193,7 @@ QUICK START
   zettel init <dir>                    create an empty record
   zettel bootstrap                     teach agents how to collaborate through the CLI
   zettel edit <dir>                    open the editor in your browser
-  zettel summon <dir> <thread-handle>  hand a thread to an agent
+  zettel watch <dir> --butler <url>    hold an agent session's mention doorbell
 
 VERBS
 ${Object.entries(VERBS)

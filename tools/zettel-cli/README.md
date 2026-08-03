@@ -8,16 +8,15 @@ npx zettel append thesis.zettel "The argument begins **here**."
 npx zettel read thesis.zettel --handles
 npx zettel comment thesis.zettel BLOCK-HANDLE "Is this the strongest form?"
 npx zettel edit thesis.zettel
-npx zettel summon thesis.zettel THREAD-HANDLE
+npx zettel watch thesis.zettel --butler http://127.0.0.1:4321 --next --json
 ```
 
 `init` creates a record and asks your name once. `append` writes into it.
 `read --handles` prints the block handle `comment` needs — a block with no text
 is shown as `(empty)` instead, because `comment` refuses one. `comment` opens a
-thread. `edit` opens the editor in your browser; the editor is TEXT ONLY in this
-milestone, so threads are opened and answered from the CLI. `summon` prints one
-paste-ready line that hands a thread to an agent — `THREAD-HANDLE` is a
-placeholder; `zettel read <dir> --comments` prints the real ones.
+thread. `edit` opens the editor in your browser. The editor's Invite agent
+button copies the live-session watch command; agents answer with `zettel answer`
+using the wake file printed by `watch --next --json`.
 
 The record is append-only: every write is one new file under `txns/`. Nothing
 is ever edited or deleted — corrections are new writes. That is what lets a

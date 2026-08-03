@@ -250,9 +250,8 @@ test("the front page explains every placeholder its examples use", () => {
   }
 });
 
-// QUICK START is a second, shorter statement of four usage lines, and a second statement is a
-// second thing to forget. Measured: it showed `zettel summon <thread>` — no <dir> — while the
-// verb has required one since it shipped.
+// QUICK START is a second, shorter statement of usage lines, and a second statement is a second
+// thing to forget.
 test("every QUICK START line agrees with that verb's own usage line", () => {
   const block = FRONT_PAGE.split(/\n\s*\n/).find((p) => p.startsWith("QUICK START"));
   assert.ok(block, "the front page must have a QUICK START block");

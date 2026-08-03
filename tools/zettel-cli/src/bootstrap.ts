@@ -172,7 +172,7 @@ export const promptBootstrapTargets = async (io?: BootstrapPromptIo): Promise<Bo
 };
 
 export const bootstrapWarning = (verb: string, dir: string | undefined): string | null => {
-  const warnedVerbs = new Set(["init", "read", "append", "comment", "reply", "resolve", "react", "retract", "summon", "watch", "edit", "seat"]);
+  const warnedVerbs = new Set(["init", "read", "append", "comment", "reply", "resolve", "react", "retract", "watch", "edit", "seat"]);
   if (!warnedVerbs.has(verb)) return null;
   const root = findRepoRoot(dir ?? process.cwd()) ?? findRepoRoot(process.cwd());
   if (root === null || hasZettelAgentInstructions(root)) return null;

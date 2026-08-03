@@ -76,7 +76,7 @@ export type Route =
 // exactly why the v1 `event: mention` frame exists.
 //
 // The unheld branch's wording is a gate for the mirror-image reason: it must say what a human has
-// to DO. "summon by hand" is the whole instruction, and the file list is what they need to do it.
+// to DO. "answer in a session" is the whole instruction, and the file list is what they need.
 //
 // THE PARENTHETICAL IS LOAD-BEARING. Three states route here and they are not the same fact: the
 // butler said nobody is connected, or the butler could not be asked at all, or other seats are
@@ -101,6 +101,6 @@ export const routeWake = (self: string, roster: RosterRead, wakes: readonly Wake
   }
   return {
     kind: "unheld",
-    line: `no holder for ${self} — summon by hand (${whyUnheld(roster)}) [${files}]`,
+    line: `no holder for ${self} - answer in a session (${whyUnheld(roster)}) [${files}]`,
   };
 };

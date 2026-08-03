@@ -261,11 +261,6 @@ test("options still work where options are legal", () => {
     assert.match(cli(["--agent", SEAT, "answer", rec, wakeFile!, "answer accepts wake files too"], h), /answered /);
     assert.match(cli(["read", rec, "--comments"], h), /answer accepts wake files too/);
 
-    // summon takes no free text, so --as stays an option wherever it sits.
-    const summoned = cli(["--agent", SEAT, "summon", rec, thread!, "--as", "cc/named-guest"], h);
-    assert.match(summoned, /^ZETTEL_AGENT=cc\/named-guest /);
-    assert.doesNotMatch(summoned, /--as/, "the --as option must not survive into the pointer as data");
-
     // react's --off, trailing.
     assert.match(cli(["--agent", SEAT, "react", rec, thread!, thread!, "👍"], h), /^reacted 👍/m);
     assert.match(cli(["--agent", SEAT, "react", rec, thread!, thread!, "👍", "--off"], h), /^unreacted 👍/m);

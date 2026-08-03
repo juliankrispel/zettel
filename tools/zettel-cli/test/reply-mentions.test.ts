@@ -10,11 +10,11 @@ import { fileURLToPath } from "node:url";
 import { doc, marker, text, pid, serialize, serializePositionId } from "@zettel/model";
 import { mentionedSeats } from "@zettel/marginalia";
 
-// Board row 19: a brand-new agent seat cannot be summoned from the CLI.
+// Board row 19: a brand-new agent seat could not be mentioned from the CLI.
 //
 // `zettel reply` mints mention objects only for seats in `seatsInDoc` — who has WRITTEN here — so
-// the first thing anyone does with a fresh watcher (spawn it, then summon it) is the one thing
-// that could not work. The browser never hits this because its mentionable set is roster ∪
+// the first mention for a fresh watcher was the one thing that could not work. The browser never
+// hits this because its mentionable set is roster ∪
 // seatsInDoc (row 18); the CLI had no roster access. `--butler <url>` gives it one.
 //
 // The assertion is always on the RECORD, never on the console: a mention is a mention because a
@@ -127,7 +127,7 @@ test("--butler does not displace the record half: a seat that HAS written still 
 
 test("comment's inline first reply mints from the roster too — the actual first-use path", async () => {
   const dir = seed();
-  // Opening a thread AND summoning in one command is what someone does first with a fresh
+  // Opening a thread AND mentioning an agent in one command is what someone does first with a fresh
   // watcher; it goes through the same reply path and must not be a second, weaker door.
   await runAs(["comment", "--butler", ROSTER_URL, dir, serializePositionId(PARA), `@${NEWCOMER} take a look`]);
   assert.deepEqual(seatsSummoned(dir), [NEWCOMER]);

@@ -11,9 +11,9 @@ import { fileURLToPath } from "node:url";
 //
 // Half one — what may be STORED. Only a choice about the RECORD: the init prompt's answer, or an
 // explicit `--agent`. A worktree derivation is a session's claim about itself. So is
-// ZETTEL_AGENT, and that one is worse: it is the variable `zettel summon` prints, so it is
-// precisely how tooling hands a one-shot session its identity. A summoned agent running `init`
-// would otherwise write `cc/<adjective-animal>` in as the record's permanent default.
+// ZETTEL_AGENT, and that one is worse: it is precisely how tooling hands a session its identity.
+// An agent session running `init` would otherwise write its session name in as the record's
+// permanent default.
 //
 // Half two — WHERE it is stored. Not in the record. A seat inside the record directory travelled
 // by every transport: git carried it until a .gitignore was added, then `cp -r` and `tar` carried
@@ -91,15 +91,15 @@ test("an explicit --agent is a choice about the record, and IS stored — outsid
   }
 });
 
-// The summon hop, made concrete: this is exactly the environment `zettel summon` hands a
-// spawned session, and the seat in it was invented by a random name generator.
+// The session-environment hop, made concrete: this is exactly how tooling hands an agent session
+// its identity.
 test("a ZETTEL_AGENT seat is a claim about the session, and is NOT stored", () => {
   const h = home();
   const rec = join(h, "r.zettel");
   try {
     const out = cli(["init", rec], h, { ZETTEL_AGENT: "cc/amber-otter" });
 
-    assert.equal(storedSeatFor(h, rec), null, "a summoned session's env seat must not become the record's default");
+    assert.equal(storedSeatFor(h, rec), null, "a session env seat must not become the record's default");
     assert.doesNotMatch(out, /seat stored : .*seats\.json/);
 
     // PIN A: attribution is untouched. That session really did perform the birth, so the birth

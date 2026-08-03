@@ -208,21 +208,6 @@ test("`zettel seat <dir> <name>` refuses before storing, so nothing has to be un
   }
 });
 
-test("`zettel summon --as` refuses a name it would otherwise hand to a future session", () => {
-  const d = fixture();
-  try {
-    const rec = join(d, "r.zettel");
-    assert.equal(cli(["init", rec, "--agent", "julian"], d).status, 0);
-    // The name is refused BEFORE the document is loaded, so the test needs no live thread —
-    // an unusable seat is the caller's own error and wants no record to diagnose.
-    const r = cli(["summon", rec, "t1", "--as", "Quiet Otter"], d);
-    assert.notEqual(r.status, 0, r.both);
-    assert.match(r.stderr, /--as/, r.both);
-    assert.match(r.stderr, /quiet-otter/, r.both);
-  } finally {
-    rmSync(d, { recursive: true, force: true });
-  }
-});
 
 // ---- GATE 5: a legacy-seat record still loads, renders, and attributes -----
 

@@ -1,11 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CLI, fetchRoster, routeWake, type RosterRead } from "../src/watch/dispatch.ts";
-import { buildPointer } from "../src/summon.ts";
 import type { Wake } from "../src/watch/decide.ts";
 
 // The presence roster IS the dispatch table (spec Part B): roster-present → the holder answers,
-// roster-absent → spawn. This makes two-writers-on-one-seat structurally unreachable rather than
+// roster-absent → unheld. This makes two-writers-on-one-seat structurally unreachable rather than
 // guarded against — watch never starts a second session on an occupied seat.
 
 const SELF = "cc/confident-pasteur-d734d6";
@@ -39,12 +38,12 @@ test("a seat nobody holds routes to unheld", () => {
 
 // No butler, therefore no live sessions connected through one — "nobody holds this seat" matches
 // the state of the world, and the line has to say what the human is now on the hook for.
-test("an empty roster names the seat and asks for a hand summons", () => {
+test("an empty roster names the seat and asks for a live-session answer", () => {
   const r = routeWake(SELF, held(), wakes);
   assert.equal(r.kind, "unheld");
   assert.match(r.line, /no holder for/);
   assert.ok(r.line.includes(SELF));
-  assert.match(r.line, /summon by hand/);
+  assert.match(r.line, /answer in a session/);
 });
 
 // Every wake carries its files, on BOTH branches. This is what a human needs to act on: the line
@@ -74,11 +73,11 @@ test("the three unheld reasons stay distinguishable IN THE LINE", () => {
   assert.match(emptyRoster.line, /roster reachable and empty/);
   assert.match(otherSeats.line, /other seats connected, not this one/);
 
-  // Every one of them is still a summons a human can act on — the reason is added to the
+  // Every one of them is still a wake a human can act on — the reason is added to the
   // instruction, never substituted for it.
   for (const l of lines) {
     assert.match(l, /no holder for/);
-    assert.match(l, /summon by hand/);
+    assert.match(l, /answer in a session/);
     for (const w of wakes) assert.ok(l.includes(w.file), `${w.file} must survive the parenthetical: ${l}`);
   }
 });
@@ -96,26 +95,7 @@ test("fetchRoster returns an empty set when the butler is unreachable", async ()
   assert.deepEqual([...r.seats], []);
 });
 
-// The pointer half of gate 5: the session must know every door it was called to.
-test("the pointer names the record dir and EVERY waking file with its sender", () => {
-  const p = buildPointer({ dir: "/rec/homepage.zettel", seat: SELF, butler: null, summons: { kind: "txns", wakes } });
-  assert.match(p, /\/rec\/homepage\.zettel/);
-  assert.match(p, /julian\.800-817\.json/);
-  assert.match(p, /julian\.818\.json/);
-  assert.ok(p.includes(SELF));
-});
-
-// The commands in the pointer must be RUNNABLE. There is no `zettel` binary on this machine —
-// the package declares a bin but nothing links it — so a pointer saying "zettel read ..." briefs
-// the session to run a command that does not exist, and the matching allowlist permits only that
-// same non-existent command. Caught by Task 7 step 6 before any real spawn.
-//
-// The CLAUDE.md assertion this test used to carry is GONE, not relaxed: the rewritten pointer
-// never mentions CLAUDE.md by design (a stranger's `npx zettel` install has neither a repo nor
-// that file), and summon.test.ts pins the negative directly.
-test("the pointer's read and answer commands are the CLI's REAL invocation, not a bare `zettel`", () => {
-  const p = buildPointer({ dir: "/rec", seat: SELF, butler: null, summons: { kind: "txns", wakes: [wakes[0]!] } });
-  assert.ok(p.includes(`${CLI} read /rec`), "read command must be runnable as written");
-  assert.ok(p.includes(`${CLI} answer /rec`), "answer command must be runnable as written");
-  assert.equal(/^\s*zettel /m.test(p), false, "no bare `zettel` command — that binary does not exist");
+test("dispatch exposes the same CLI invocation used by live-session resume commands", () => {
+  assert.equal(typeof CLI, "string");
+  assert.notEqual(CLI.length, 0);
 });

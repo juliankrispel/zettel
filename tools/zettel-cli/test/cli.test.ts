@@ -89,13 +89,12 @@ test("thread verbs diagnose a block handle as the other namespace, not as missin
     ["resolve", ["resolve", dir, block]],
     ["retract", ["retract", dir, block]],
     ["react", ["react", dir, block, thread, "👍"]],
-    ["summon", ["summon", dir, block]],
   ];
 
   for (const [verb, args] of cases) {
     const r = captureAs(args);
     assert.notEqual(r.status, 0, `${verb} must refuse a block handle`);
-    assert.match(r.stderr, new RegExp(`${verb === "summon" ? "summon: " : ""}no thread ${block}.*names a BLOCK`, "s"), r.stderr);
+    assert.match(r.stderr, new RegExp(`no thread ${block}.*names a BLOCK`, "s"), r.stderr);
     assert.match(r.stderr, /threads are printed by 'zettel read .* --comments'/s, r.stderr);
   }
 });

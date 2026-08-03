@@ -4,7 +4,6 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runWatch, type Watcher } from "../src/watch/index.ts";
-import { buildPointer } from "../src/summon.ts";
 
 // The whole loop, wired: notice -> decide -> debounce -> route. There is no spawn step any more
 // (2026-07-28 descope), so the observable is the LOG LINE rather than an injected spawn callback —
@@ -97,8 +96,8 @@ test("a mention arriving after start is reported, naming the file and the seat",
   await until(() => lines.some((l) => l.includes("julian.5.json")));
   const line = lines.find((l) => l.includes("julian.5.json"))!;
   assert.match(line, /no holder for/);
-  assert.ok(line.includes(SELF), "the operator must be told WHICH seat to summon");
-  assert.match(line, /summon by hand/, "and what to do about it — this verb starts nothing");
+  assert.ok(line.includes(SELF), "the operator must be told WHICH seat needs attention");
+  assert.match(line, /answer in a session/, "and what to do about it — this verb starts nothing");
 });
 
 // The gate that matters most, end to end: the doorbell answers what ARRIVES, never the archive.
@@ -496,10 +495,9 @@ test("a directory with base.json but no txns/ is also fatal", () => {
 // that no process started THIS TIME, on THIS branch, with THIS roster. Reading the module for the
 // child-process import proves it for every input at once — and it is the assertion that would go
 // red the moment someone reintroduces a spawn, which is exactly the direction the risk runs.
-// Comments are stripped before scanning, and that is not a detail: the first draft of this gate
-// failed against the descope comment in watch/index.ts, which NAMES `--allowedTools` in order to
-// explain why it is gone. A guard that cannot tell an explanation from a call would force the
-// module to stop describing its own history to stay green — so it reads code only.
+// Comments are stripped before scanning, and that is not a detail: a guard that cannot tell an
+// explanation from a call would force the module to stop describing its own history to stay green,
+// so it reads code only.
 const codeOf = (rel: string): string =>
   readFileSync(new URL(rel, import.meta.url), "utf8")
     .split("\n")
@@ -511,20 +509,4 @@ test("the watch verb cannot start a process — no child-process import survives
   assert.equal(/child_process/.test(src), false, "a spawn is back in the doorbell; the RCE surface this ruling deleted has returned");
   assert.equal(/allowedTools/.test(src), false, "the tool allowlist was measured not to confine and must not come back as reassurance");
   assert.equal(/child_process/.test(codeOf("../src/watch/dispatch.ts")), false);
-});
-
-// buildPointer now lives in src/summon.ts (the summon affordance, task 5) as the one source of
-// truth for the briefing, shared between `zettel summon` and watch's txns-shaped call here. Pinned
-// in this file too so the wiring stays proven from watch's side, not just summon's.
-test("the briefing survives its spawner — buildPointer still names the record, the seat and every file", () => {
-  const pointer = buildPointer({
-    dir: "/some/record", seat: SELF, butler: null,
-    summons: { kind: "txns", wakes: [
-      { file: "julian.5.json", from: "julian" },
-      { file: "julian.6.json", from: "julian" },
-    ] },
-  });
-  assert.ok(pointer.includes("/some/record"));
-  assert.ok(pointer.includes(SELF));
-  assert.ok(pointer.includes("julian.5.json") && pointer.includes("julian.6.json"));
 });

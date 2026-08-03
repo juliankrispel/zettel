@@ -219,7 +219,7 @@ export const parseArgv = (
  * whoever added it remembered to extend a hand-written array of names.
  */
 export const CLI_OPTIONS: OptionSpec = {
-  value: ["agent", "butler", "port", "butler-port", "as"],
+  value: ["agent", "butler", "port", "butler-port"],
   boolean: [
     "help", "authors", "handles", "comments", "show-deleted", "markdown", "off", "no-browser",
     "repo", "claude", "user", "check", "wake-on-agents", "next", "json",
@@ -229,8 +229,8 @@ export const CLI_OPTIONS: OptionSpec = {
 /**
  * Where each free-TEXT verb's prose begins, counted in positionals (the verb itself is the
  * first). A verb absent from this map takes no free text, so options stay legal through its
- * whole argument list -- which is why `read <dir> --comments`, `react ... --off`,
- * `edit ... --no-browser` and `summon ... --as <seat>` keep working unchanged.
+ * whole argument list -- which is why `read <dir> --comments`, `react ... --off`, and
+ * `edit ... --no-browser` keep working unchanged.
  */
 export const TEXT_AFTER: Readonly<Record<string, number>> = {
   append: 2,  // verb, dir

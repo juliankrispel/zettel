@@ -49,19 +49,17 @@ export const newsprintStaticDir = (): string =>
 export const spawnArgsFor = (entry: string): string[] =>
   BUNDLED ? [entry] : ["--import", tsxLoader(), entry];
 
-// How this CLI is invoked BY NAME, for text we hand to a human or a spawned session.
+// How this CLI is invoked BY NAME, for text we hand to a human or a live session.
 //
 // `npx zettel` in bundle mode, and the `npx` is load-bearing.
 //
 // This used to say bare `zettel`, on the reasoning that "in a tarball `zettel` is a real binary
 // on PATH". It is not. An install -- local tarball or `npx zettel`, the install method this
 // milestone is named for -- puts the binary at ./node_modules/.bin/zettel, which npm adds to
-// PATH only INSIDE its own shells (`npx`, `npm run`). A summon line is pasted into a SECOND,
-// PLAIN terminal, which is exactly the shell that does not have it: measured, the summoned
-// session got `zettel: command not found` from the one line whose whole job is telling it how
-// to answer. `npx` resolves the same local install from any shell, and is the dialect the rest
-// of the product already speaks -- the runsheet, the README and the front page all say
-// `npx zettel`; the pointer was the only voice assuming a different install mode.
+// PATH only INSIDE its own shells (`npx`, `npm run`). A briefing command can run from a plain
+// terminal, which is exactly the shell that does not have it. `npx` resolves the same local
+// install from any shell, and is the dialect the rest of the product already speaks -- the
+// runsheet, the README and the front page all say `npx zettel`.
 //
 // An absolute path to dist/zettel.js is REJECTED, not overlooked: this milestone's walk was
 // largely about absolute paths not surviving into `dist`, and emitting one inside a copyable

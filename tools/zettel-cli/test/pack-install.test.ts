@@ -1,10 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, existsSync, readdirSync, readFileSync, symlinkSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, rmSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { shellWords } from "./shell-words.ts";
 
 // THE gate that proves the bundle is real. It must run from a directory containing no repo
 // checkout, no tsx, and no workspace node_modules -- anything reachable from the repo would let
@@ -180,7 +179,7 @@ test("the packed tarball installs into a bare directory and works end to end", a
   const handle = handleRows[0]![1]!;
   assert.equal(handleRows[0]![2], "hello from the tarball", "the handle must sit beside the block it names");
 
-  // 9. comment then summon: exactly ONE line on stdout, and it survives a real shell.
+  // 9. comment opens a thread that is readable from the tarball.
   const commented = run("node", [bin, "--agent", SEAT, "comment", rec, handle, "is this right?"], tmp);
   const thread = commented.match(/thread (\S+)/)?.[1];
   assert.ok(thread, `could not find a thread handle in: ${commented}`);
@@ -192,99 +191,6 @@ test("the packed tarball installs into a bare directory and works end to end", a
     threadsOut.includes(thread!) && threadsOut.includes("is this right?"),
     `the thread opened from a --handles handle is not in 'read --comments':\n${threadsOut}`,
   );
-  // Summoned with a RELATIVE dir, standing in the record's parent — the way a human types it.
-  // What the pointer then carries is the whole point of the cwd choice below.
-  const summoned = run("node", [bin, "summon", "rec", thread!, "--agent", SEAT], tmp);
-  const lines = summoned.trim().split("\n");
-  assert.equal(lines.length, 1, `summon must print exactly one line, got ${lines.length}:\n${summoned}`);
-  assert.match(lines[0]!, /^ZETTEL_AGENT=\S+ claude -p '.*' --allowedTools '\S.*'$/);
-  assert.doesNotMatch(lines[0]!, /CLAUDE\.md/);
-
-  // THE GRANT, in the form a stranger actually receives it. `claude -p` is non-interactive: it has
-  // no terminal on which to approve a tool call and denies by default, so the summoned session on
-  // the lived walk was refused every `npx zettel` invocation — read and reply both — with "This
-  // command requires approval". The tarball is the only place this can be asserted with `npx` in
-  // it: from source the invocation is a local `node --import tsx …` path.
-  //
-  // `npx` is in the pattern LITERALLY because Claude Code does not strip it the way it strips
-  // timeout/nice/env — a rule for the bare command would match nothing this session runs — and the
-  // pattern anchors past the runner because npx executes its argument as a command.
-  assert.ok(
-    lines[0]!.endsWith(`--allowedTools 'Bash(npx zettel:*)'`),
-    `an installed zettel must grant the pasted line the one command it tells the session to run:\n${lines[0]}`,
-  );
-  assert.doesNotMatch(lines[0]!, /dangerously-skip-permissions|bypassPermissions/);
-  assert.doesNotMatch(lines[0]!, /THREAD-HANDLE/, "the handle is known at emit time; nothing may ask a stranger to substitute it");
-
-  // 9b. THE POINTER'S COMMANDS, RUN AS A STRANGER RUNS THEM.
-  //
-  // A summon line is pasted into a SECOND TERMINAL — not into the `npx`/`npm run` shell that
-  // produced it — and that terminal has whatever PATH the machine gives it. The pointer used to
-  // emit a bare `zettel reply …` in bundle mode, on the reasoning that a tarball puts `zettel`
-  // on PATH. It does not: it puts it at ./node_modules/.bin/zettel, which is on PATH only
-  // INSIDE npm's own shells. A summoned agent got `command not found` from the one line whose
-  // entire job is telling it how to answer.
-  //
-  // The environment below is scrubbed to a stranger's: a bin directory holding symlinks to
-  // node/npm/npx and NOTHING ELSE, plus the system directories. No `zettel` is put on PATH by
-  // this harness — which is the whole point, because a harness that supplies the missing
-  // condition tests the harness. The self-check two lines down proves that absence rather than
-  // assuming it; on a machine with a global `zettel` installed it fails LOUDLY instead of going
-  // green for a reason unrelated to the product.
-  const strangerBin = join(tmp, "stranger-bin");
-  mkdirSync(strangerBin, { recursive: true });
-  for (const b of ["node", "npm", "npx"]) symlinkSync(join(dirname(process.execPath), b), join(strangerBin, b));
-  const strangerEnv: NodeJS.ProcessEnv = {
-    PATH: `${strangerBin}:/usr/bin:/bin`,
-    HOME: join(tmp, "home"),
-    TMPDIR: tmp,
-    XDG_CONFIG_HOME: join(tmp, "xdg"),
-    ZETTEL_AGENT: lines[0]!.slice("ZETTEL_AGENT=".length).split(" ")[0]!,
-    // npx must never reach the registry from this suite. With the package installed locally it
-    // resolves ./node_modules/.bin and asks nobody; `offline` makes that a guarantee rather than
-    // an expectation — if resolution ever fell through to a download, this fails instead of
-    // fetching.
-    npm_config_cache: join(tmp, "npm-cache"),
-    npm_config_offline: "true",
-    npm_config_update_notifier: "false",
-  };
-  // AND FROM A CWD THAT IS NOT THE RECORD'S PARENT. The line was emitted from `tmp` (where
-  // `rec` resolves); it is pasted into a second terminal standing somewhere else entirely. A
-  // harness that runs it from the record's parent supplies the missing condition, which is the
-  // same assistance the scrubbed PATH above exists to remove.
-  //
-  // A SUBDIRECTORY OF THE INSTALL, deliberately, and the constraint is npx's and not ours: `npm
-  // exec` resolves a local bin by walking UP from cwd, so the pasted line already requires a
-  // terminal somewhere inside the project that installed zettel. That is the real shape of the
-  // paste. What must NOT additionally be required is the one exact directory the summon was run
-  // from — which is what a relative record path in the pointer demands.
-  const foreignCwd = join(install, "notes", "drafts");
-  mkdirSync(foreignCwd, { recursive: true });
-  const inStrangerShell = (line: string): { status: number | null; stdout: string; stderr: string } =>
-    spawnSync("/bin/sh", ["-c", line], { cwd: foreignCwd, encoding: "utf8", env: strangerEnv });
-
-  assert.notEqual(
-    inStrangerShell("command -v zettel").status, 0,
-    "this harness put a `zettel` on PATH — it is supplying the condition the product must supply, so it cannot gate the pointer",
-  );
-
-  const pointer = shellWords(lines[0]!)[3]!;
-  const commands = [...pointer.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
-  assert.ok(commands.length >= 2, `the pointer must show its commands in backticks:\n${pointer}`);
-  // Pasted VERBATIM — no substitution, because there is nothing left to substitute: the answer
-  // command carries the thread this summon was for. (It used to carry `THREAD-HANDLE`, and this
-  // harness swapped it in, which meant the gate proved a line no stranger could paste as printed.)
-  assert.ok(commands.some((c) => c.includes(` answer `) && c.includes(thread!)), `the pointer's answer command must name thread ${thread}:\n${pointer}`);
-  for (const cmd of commands) {
-    const r = inStrangerShell(cmd);
-    assert.equal(
-      r.status, 0,
-      `a summoned agent pasting this into a plain terminal gets nothing:\n  ${cmd}\n  exit ${r.status}\n${r.stdout}${r.stderr}`,
-    );
-  }
-  // Exit 0 is not proof a write landed — `answer` is one of the commands, so the record must now
-  // hold what it was told to say.
-  assert.match(run("node", [bin, "read", rec, "--comments"], tmp), /your reply/);
 });
 
 // `findBlockHandle` used to live here: ~55 lines that opened the record's txn files, dug the

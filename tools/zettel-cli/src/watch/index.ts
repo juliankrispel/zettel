@@ -13,10 +13,10 @@ import { isMintableSeat } from "../../../collab-proto/src/seat-grammar.ts";
 //
 // The reasoning, recorded because a later reader will otherwise try to add it back: a spawn turns a
 // mention into remote code execution — anyone who can write a txn into the directory, including a
-// `git pull`, could trigger it — and every mechanism tried for containing that was either measured
-// not to bite (`--allowedTools`) or bought the containment at a price that kept growing (the
-// seatbelt profile ended up needing the keychain to let a session authenticate at all). Deleting
-// the surface is the only version of this with nothing left to verify. Scope ruling:
+// `git pull`, could trigger it — and every mechanism tried for containing that either failed to
+// contain or bought the containment at a price that kept growing (the seatbelt profile ended up
+// needing the keychain to let a session authenticate at all). Deleting the surface is the only
+// version of this with nothing left to verify. Scope ruling:
 // `docs/agent-presence.md` § 8.
 export interface WatchOpts {
   readonly butler?: string | null;
@@ -63,20 +63,20 @@ type ButlerEvent = ButlerHelloEvent | ButlerTxnEvent | ButlerMentionEvent;
 const eventPayload = (event: string, data: string): ButlerEvent | null => {
   if (event !== "hello" && event !== "txn" && event !== "mention") return null;
   try {
-    const payload = JSON.parse(data) as Partial<ButlerEvent>;
+    const payload = JSON.parse(data) as Record<string, unknown>;
     if (payload.event !== event) return null;
     if (typeof payload.seq !== "number" || !Number.isInteger(payload.seq)) return null;
     if (event === "hello") {
-      if (typeof (payload as Partial<ButlerHelloEvent>).epoch !== "string") return null;
-      return payload as ButlerHelloEvent;
+      if (typeof payload.epoch !== "string") return null;
+      return { event, seq: payload.seq, epoch: payload.epoch };
     }
     if (typeof payload.file !== "string") return null;
     if (payload.mintingSeat !== null && typeof payload.mintingSeat !== "string") return null;
     if (event === "mention") {
-      if (typeof (payload as Partial<ButlerMentionEvent>).to !== "string") return null;
-      return payload as ButlerMentionEvent;
+      if (typeof payload.to !== "string") return null;
+      return { event, seq: payload.seq, file: payload.file, to: payload.to, mintingSeat: payload.mintingSeat };
     }
-    return payload as ButlerTxnEvent;
+    return { event, seq: payload.seq, file: payload.file, mintingSeat: payload.mintingSeat };
   } catch {
     return null;
   }

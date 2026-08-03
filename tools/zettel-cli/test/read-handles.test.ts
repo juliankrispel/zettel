@@ -11,8 +11,8 @@ import { serializePositionId } from "@zettel/model";
 // from the CLI, and until this slice no verb printed a block handle — so the argument it requires
 // could not be obtained from the product at all. The front page told the reader to "open threads
 // in the editor"; the shipped editor (tools/newsprint) has no comment surface, so that instruction
-// named a door that does not exist. The milestone's own acceptance walk — init, edit, summon one
-// agent to a thread, converge — was therefore unreachable without hand-decoding txn JSON.
+// named a door that does not exist. The milestone's own acceptance walk — init, edit, mention one
+// agent in a thread, converge — was therefore unreachable without hand-decoding txn JSON.
 //
 // What is gated here is not the SHAPE of the output. A shape assertion ("lines start with
 // \d+\.[A-Za-z0-9_-]+") passes for a handle that is well-formed and wrong, which is exactly the

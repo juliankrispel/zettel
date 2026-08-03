@@ -22,13 +22,13 @@ import { readDir, writeTxn } from "./doc-io.ts";
 import { cmdInit } from "./init.ts";
 import { cmdAppend } from "./append.ts";
 import { cmdEdit } from "./edit.ts";
+import { cliInvocation } from "./paths.ts";
 import { bootstrapCheck, bootstrapWarning, cmdBootstrap, promptBootstrapTargets } from "./bootstrap.ts";
 import {
   resolveSeat, promptForSeat, writeStoredSeat, cmdSeat, describeSource, seatsPath,
   assertMintableSeat,
   type SeatRead, type SeatSource,
 } from "./seat.ts";
-import { cmdSummon, resumeWatchCommand } from "./summon.ts";
 import { renderHelp, VERBS } from "./help.ts";
 
 // The advisor's headless CLI (model + projection only — no DOM, no editor). Consumer-zero
@@ -349,8 +349,8 @@ const cmdRead = (dir: string, flags: ReadonlySet<string>): void => {
 // `mentionableSeats` exactly (row 18): who has WRITTEN here, unioned with who is CONNECTED right
 // now. Without a butler the CLI holds no connection and can only see the record half, which is
 // precisely the row-19 gap: `zettel reply @cc/fresh-watcher` stayed literal text because the seat
-// had never written, so the first thing anyone does with a new watcher — spawn it, then summon it
-// — was the one thing that could not work. The browser never hit this; presence covered it there.
+// had never written, so the first mention to a new watcher was the one thing that could not work.
+// The browser never hit this; presence covered it there.
 //
 // This WIDENS what a mention can address: a roster-minted mention names a seat the record has
 // never seen. That is correct rather than incidental — presence is exactly what makes a newcomer
@@ -380,6 +380,11 @@ const summoned = (file: { json: string }): string => {
   return seats.length > 0 ? ` · summoned ${seats.join(", ")}` : "";
 };
 
+const shellQuote = (s: string): string => `'${s.split("'").join(`'"'"'`)}'`;
+
+const resumeWatchCommand = (opts: { dir: string; seat: string; butler: string }): string =>
+  `${cliInvocation()} --agent ${shellQuote(opts.seat)} watch ${shellQuote(opts.dir)} --butler ${shellQuote(opts.butler)} --next --json`;
+
 const cmdComment = async (dir: string, handle: string, textArg: string, butler: string | null): Promise<void> => {
   const c = clientFor(dir, requireAgent(dir));
   if (threadHandleExists(c.doc, handle) && !blockHandleExists(c.doc, handle)) throw threadAsBlockError(dir, handle);
@@ -389,7 +394,7 @@ const cmdComment = async (dir: string, handle: string, textArg: string, butler: 
   if (!commentable(range)) throw new Error("zettel: cannot comment an empty block");
   const { file, handle: thread } = c.comment(range.from, range.to, Date.now());
   writeTxn(dir, file);
-  // Opening a thread and summoning in one command is the real first-use path for a fresh
+  // Opening a thread and mentioning an agent in one command is the real first-use path for a fresh
   // watcher, so it goes through the same minting set rather than being a second, weaker door.
   let note = "";
   if (textArg) {
@@ -525,12 +530,11 @@ const PARSED = parseArgv(process.argv.slice(2), CLI_OPTIONS, TEXT_AFTER);
 // print. resolveSeat performs env + derivation itself, and reports the source with the seat.
 const ARGV_AGENT = PARSED.options["agent"] ?? null;
 // `--butler <url>`, read by `reply`/`comment` (the minting set) and `watch` (the dispatch
-// roster); `--port`/`--butler-port` are `edit`'s; `--as <seat>` is `summon`'s. All of them come
-// out of the one parse, so a second option cannot invent a second convention.
+// roster); `--port`/`--butler-port` are `edit`'s. All of them come out of the one parse, so a
+// second option cannot invent a second convention.
 const BUTLER = PARSED.options["butler"] ?? null;
 const PORT = PARSED.options["port"] ?? null;
 const BUTLER_PORT = PARSED.options["butler-port"] ?? null;
-const AS = PARSED.options["as"] ?? null;
 const argv = PARSED.positionals;
 
 // The seat the current command actually acted as, recorded by requireAgent so the verbs can
@@ -576,10 +580,9 @@ const actingSuffix = (): string => (ACTING ? ` as ${ACTING.seat}` : "");
 // answer, or an explicit `--agent`. Never a claim that was about the SESSION.
 //
 // A worktree derivation is obviously a session's claim about itself. `ZETTEL_AGENT` is less
-// obviously one, and is the more dangerous of the two: it is the very variable `zettel summon`
-// prints, so by construction it is how tooling hands a one-shot session its identity. If a
-// summoned agent runs `init`, storing the env value would write `cc/<adjective-animal>` in as
-// the record's permanent default — the same inherited-name poisoning, with one more hop in it.
+// obviously one, and is the more dangerous of the two: it is how tooling hands a session its
+// identity. If an agent session runs `init`, storing the env value would write that session name
+// in as the record's permanent default — the same inherited-name poisoning, with one more hop in it.
 //
 // The test is the SOURCE, taken from resolveSeat, which already knows. Do not re-derive "did a
 // human choose this" from the shape of the string: a name is not self-describing, and a
@@ -763,11 +766,6 @@ const main = async (): Promise<void> => {
     // Deliberately does NOT return or exit: the feed holds the process open. This is the CLI's
     // only long-running verb, and the reason its errors are guarded inside runWatch rather than
     // here — this catch cannot see anything a watcher callback throws.
-  }
-  else if (verb === "summon") {
-    warnIfUnbootstrapped(verb, dir);
-    if (!rest[0]) usage();
-    else await cmdSummon(dir, rest[0], { as: AS, butler: BUTLER });
   }
   else if (verb === "seat") {
     warnIfUnbootstrapped(verb, dir);
