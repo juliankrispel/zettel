@@ -161,6 +161,10 @@ export interface MountHandle {
   // allocator only ever mints under its own agent; cross-agent LWW is agent-name-ordered,
   // not counter-ordered, so a different agent's counter never needs advancing here).
   applyExternal(txn: Transaction | readonly Transaction[]): void;
+  // ADR 023: show an ALREADY-INTEGRATED document. The Store is the only materializer; this
+  // surface's job is to display its transitions, not to fold transactions of its own. Adds no
+  // History entry, fires `subscribe` but never `onCommit`, and preserves the local caret.
+  setDoc(doc: Doc): void;
   activeMarks(): { bold?: boolean; italic?: boolean; code?: boolean; link?: string; blockType?: string };
   // Presentation refresh outside the transaction path: recomputes projection/decorations and
   // reconciles the DOM without changing Doc, History, allocator, or onCommit stream.
@@ -3064,6 +3068,20 @@ export const mount = (
             code: "hook-threw",
             detail: `refresh restoreCaret: ${e instanceof Error ? e.message : String(e)}`,
           });
+        }
+      }
+      notify();
+    }),
+    setDoc: (next) => loop.runExclusive(() => {
+      const snap = rootBinding.debugSnapshotCaretAsAnchor();
+      loop.setDoc(next);
+      rootBinding.update();
+      refreshCellLayer();
+      if (snap !== null) {
+        try {
+          rootBinding.debugRestoreCaretFromAnchor(snap, next);
+        } catch (e) {
+          opts?.onSkip?.({ code: "hook-threw", detail: `setDoc restoreCaret: ${e instanceof Error ? e.message : String(e)}` });
         }
       }
       notify();

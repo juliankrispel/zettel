@@ -60,6 +60,11 @@ export interface Editor {
   // undo unit) and does NOT fire onCommit (no echo). See mount.ts's
   // applyExternal doc comment for the full contract.
   applyExternal(txn: Transaction | readonly Transaction[]): void;
+  // ADR 023: re-exposes MountHandle.setDoc -- show an ALREADY-INTEGRATED document instead of
+  // folding a transaction of its own. Adds no History entry, fires `subscribe` but never
+  // `onCommit`, and preserves the local caret. See mount.ts's setDoc doc comment for the full
+  // contract.
+  setDoc(doc: Doc): void;
   subscribe(listener: () => void): () => void;
   // Re-render the current Doc and decoration providers without producing a transaction.
   refresh(): void;
@@ -394,6 +399,7 @@ export const createEditor = (opts?: {
     dispatch(op, opts) { need().dispatch(op, opts); },
     onCommit(listener) { return need().onCommit(listener); },
     applyExternal(txn) { need().applyExternal(txn); },
+    setDoc(next) { need().setDoc(next); },
     subscribe(listener) { return need().subscribe(listener); },
     refresh() { need().refresh(); },
     selectionOffsets() { return need().selectionOffsets(); },

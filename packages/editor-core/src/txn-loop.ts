@@ -122,6 +122,10 @@ export interface TxnLoop {
   // change ping) on whether anything actually happened, without re-deriving the
   // array-normalize-and-empty-check this function already does internally.
   applyExternal(txn: Transaction | readonly Transaction[], hooks: ApplyExternalHooks): boolean;
+  // ADR 023: replace the doc with one the Store already derived. Deliberately NOT `commit`
+  // (no History, no pendingCommits) and NOT `applyExternal` (nothing to integrate -- the
+  // ordering decision already happened upstream, which is the entire point).
+  setDoc(next: Doc): void;
 }
 
 // Pin 1 support (ADR 017, clock-advance): every PositionId an `Op` directly carries -- a
@@ -373,6 +377,11 @@ export const createTxnLoop = (
     return true;
   };
 
+  // ADR 023: replace the doc with one the Store already derived. Deliberately NOT `commit`
+  // (no History, no pendingCommits) and NOT `applyExternal` (nothing to integrate -- the
+  // ordering decision already happened upstream, which is the entire point).
+  const setDoc = (next: Doc): void => { doc = next; };
+
   return {
     getDoc: () => doc,
     getHistory: () => history,
@@ -383,5 +392,6 @@ export const createTxnLoop = (
     drainCommits,
     runExclusive,
     applyExternal,
+    setDoc,
   };
 };
