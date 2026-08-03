@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test } from "vitest";
-import { addMark, doc, fallbackCollector, marker, pid, serialize, spliceAt, text } from "@zettel/model";
+import { addMark, apply, doc, fallbackCollector, marker, pid, serialize, spliceAt, text, tx, type Fallback } from "@zettel/model";
 import { readThreads } from "@zettel/marginalia";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { mountConversation } from "./boot.ts";
@@ -50,6 +50,30 @@ const mountThreaded = (n: number) => {
   document.body.append(editorHost, railEl);
   const editor = mountConversation({ agent: "julian", doc: d, editorHost, railEl });
   return { editor, editorHost, railEl };
+};
+
+const meta = { origin: "t", agent: "a" } as const;
+
+// The two helpers the sibling gates (`packages/fuzz/projector-fallback.test.ts`,
+// `packages/fuzz/sumtree-fallback.test.ts`) established, adopted here 2026-08-03 by the
+// whole-branch review. Before that this file asserted a COUNT — `byLayer().get("threads") ?? 0`
+// — which prints a number on failure instead of a shape, and which cannot tell a `cold-start`
+// from the `unlisted-shape` that is this layer's whole defect class. Exact reason LISTS are what
+// make a re-tagged, swapped or renamed reason go red rather than pass by arithmetic.
+const reasonsOf = (all: readonly Fallback[]): string[] => all.map((f) => f.reason);
+
+// Run `body` with the sink installed and return everything it reported. Priming happens OUTSIDE:
+// `classify(d)` on a brand-new doc is necessarily a cache miss, i.e. the legitimate `cold-start`
+// reason, and wrapping the prime would smear it across every assertion below.
+const collectFallbacks = (body: () => void): Fallback[] => {
+  const c = fallbackCollector();
+  const restore = debugSetFallbackSinkForTest(c.sink);
+  try {
+    body();
+  } finally {
+    restore();
+  }
+  return [...c.all()];
 };
 
 let resetReader: (() => void) | null = null;
@@ -313,41 +337,128 @@ test("no op-corpus shape sends threads to a full read, generation by generation"
     if (member.pending !== undefined) continue; // declared, not yet runnable -- see op-corpus.ts
     const { doc: d } = threadedRecord(4);
     classify(d);                    // prime, as a real session has -- sink not yet installed
-    const c = fallbackCollector();
-    const restore = debugSetFallbackSinkForTest(c.sink);
     try {
-      for (const generation of member.steps(d)) classify(generation);
-      expect(c.byLayer().get("threads") ?? 0, `corpus shape "${member.name}" reached the threads fallback`).toBe(0);
+      const reported = collectFallbacks(() => { for (const generation of member.steps(d)) classify(generation); });
+      // The exact reason LIST, not a count: on failure this names the shape that fell through
+      // ("unlisted-shape", "foreign-lineage", ...) rather than printing `1`, which is what spec
+      // criterion 4 asks for and what the two sibling gates already do.
+      expect(
+        reasonsOf(reported),
+        `corpus shape "${member.name}" reached the threads fallback`,
+      ).toEqual([]);
     } finally {
-      restore();
       debugResetThreadCacheForTest();
     }
   }
 });
 
-// POSITIVE CONTROL: the gate above cannot tell "nothing happened" from "nothing was reported", so
-// deleting the reporting call would turn it green. This forces the fallback and insists it is
-// heard. A mark-log change is the documented fallback cause and needs no internal API to reach --
-// `withNewMark` is a second `c.comment(...)` call on the SAME client that built `d`, so the
-// resulting doc is a genuine successor (its `store.prevLineage` is `d`'s lineage) with a different
-// `markOps` identity, which `pureEditFromPrevious` (:122) rejects on sight.
-test("a forced threads fallback reports through the sink", () => {
-  const c = fallbackCollector();
-  const restore = debugSetFallbackSinkForTest(c.sink);
-  try {
-    const { doc: d, handles, client } = threadedRecord(4);
-    classify(d);
-    client.comment(1, 2, 1_785_000_099_999);
-    const withNewMark = client.doc;
-    classify(withNewMark);
-    expect(c.count(), "a forced fallback must be reported, or the negative gate proves nothing").toBeGreaterThanOrEqual(1);
-    expect(c.byLayer().get("threads")).toBeGreaterThanOrEqual(1);
-    expect(c.all()[0]!.reason, "the report must name why the fast path declined").toMatch(/\S/);
-    void handles;
-  } finally {
-    restore();
-    debugResetThreadCacheForTest();
-  }
+// ── POSITIVE CONTROLS, one per reason ──────────────────────────────────────────
+//
+// The gate above cannot tell "nothing happened" from "nothing was reported", so deleting the
+// reporting call would turn it green. These force each fallback and insist it is heard BY NAME.
+//
+// Why one per reason and not one in total (whole-branch review, 2026-08-03): until this commit the
+// single control asserted `reason` with `.toMatch(/\S/)` — an assertion whose own message read
+// "the report must name why the fast path declined" while its predicate accepted any non-empty
+// string. Measured: swapping the reason ternary's arms left 462 tests passing and 0 failing, and
+// replacing the whole expression with the constant `"z"` left 389 passing and 0 failing. The
+// vocabulary was documentation, not a contract. It is a contract now.
+
+// LAYER PINNED HERE, not just the reason. `layer: "threads"` is asserted nowhere else in this
+// file; the whole-object `toEqual` makes a mis-tagged layer (which would route a real alarm to the
+// wrong owner, and silently empty every `byLayer("threads")` query) go red.
+test("cold start: the first classify of a session reports cold-start, on the threads layer", () => {
+  const { doc: d } = threadedRecord(4);
+  const reported = collectFallbacks(() => { classify(d); });
+  expect(reported).toEqual([{ layer: "threads", reason: "cold-start" }]);
+});
+
+// A mark-only transaction through the editor's own txn loop: `apply` leaves the store ALONE for a
+// pure mark op, so `d.store` is reused by identity and only `markOps` moves. That is the shape a
+// bold, a resolve or an anchor retraction has in the live editor.
+//
+// This control and the `foreign-lineage` one below are a PAIR, and each is the other's
+// counterexample: a mark-only txn reuses the store (so its `prevLineage` is the store's own
+// predecessor, never the cached entry's lineage), while a replayed doc differs in BOTH markOps and
+// lineage. No single-clause ordering satisfies both -- reorder `pureEditFromPrevious`'s guard
+// either way and one of these two goes red naming the swap.
+test("a mark-only transaction reports mark-log-changed, not foreign-lineage", () => {
+  const { doc: d } = threadedRecord(4);
+  classify(d); // prime, sink not yet installed
+  const reported = collectFallbacks(() => {
+    const marked = apply(d, tx(meta, addMark(d, 1, 2, "bold", pid("mark", 0), true)));
+    expect(marked.store, "fixture check: a pure mark op reuses the store by identity").toBe(d.store);
+    expect(marked.markOps, "fixture check: ...and moves the mark log").not.toBe(d.markOps);
+    classify(marked);
+  });
+  expect(reasonsOf(reported)).toEqual(["mark-log-changed"]);
+});
+
+// A doc the Client REPLAYED. `Client.comment` does not hand back a successor of the doc you were
+// holding: `editor-core/store.ts` rebuilds `getDoc()` by replaying the whole log onto `base`, so
+// the store that comes back shares no lineage with the cached entry at all.
+//
+// WHY THIS TEST EXISTS IN THIS FORM (whole-branch review, 2026-08-03). This is the SAME input the
+// file's only pre-split positive control used, under a comment asserting the opposite -- "the
+// resulting doc is a genuine successor (its `store.prevLineage` is `d`'s lineage) ... which
+// `pureEditFromPrevious` rejects on sight [as a mark change]". Measured here: `sameStore false,
+// singleStep false`. The old control was exercising the LINEAGE arm while claiming the MARK arm,
+// and the fused `unlisted-shape-or-mark-change` string plus a `/\S/` predicate is exactly what let
+// a wrong claim about which cause was under test survive. Both halves are now separately pinned.
+test("a doc replayed by the Client reports foreign-lineage", () => {
+  const { doc: d, client } = threadedRecord(4);
+  classify(d); // prime, sink not yet installed
+  client.comment(1, 2, 1_785_000_099_999);
+  const replayed = client.doc;
+  expect(replayed.store.lineage, "fixture check: not the same store").not.toBe(d.store.lineage);
+  expect(replayed.store.prevLineage, "fixture check: nor a single-step successor of it").not.toBe(d.store.lineage);
+  const reported = collectFallbacks(() => { classify(replayed); });
+  expect(reasonsOf(reported)).toEqual(["foreign-lineage"]);
+});
+
+// THE DEFECT-CLASS CONTROL. A single-step successor -- same markOps, `prevLineage` exactly the
+// cached entry -- whose arithmetic matches none of the three whitelisted shapes: one splice that
+// DELETES and INSERTS at once (live -1, full +2), which is what a replace-selection produces when
+// the editor emits it as one op rather than the corpus's two transactions. Nothing about the
+// lineage or the mark log is wrong here; the whitelist simply does not list this shape. That is
+// the state every prior incident on this layer was in, and before the split it reported under the
+// same string as a mark change.
+test("a delete-and-insert in one splice reports unlisted-shape", () => {
+  const { doc: d } = threadedRecord(4);
+  classify(d); // prime, sink not yet installed
+  const reported = collectFallbacks(() => {
+    const replaced = apply(d, tx(meta, spliceAt(d, 10, 3, [text(pid("ins", 0), "zz")], undefined, undefined, pid("del", 0))));
+    expect(replaced.markOps, "fixture check: the mark log is untouched, so this cannot be mark-log-changed").toBe(d.markOps);
+    expect(replaced.store.prevLineage, "fixture check: a single-step successor, so this cannot be foreign-lineage").toBe(d.store.lineage);
+    classify(replaced);
+  });
+  expect(reasonsOf(reported)).toEqual(["unlisted-shape"]);
+});
+
+// `unpatchable-anchor` -- the arm where the WHITELIST is right and the patch arithmetic is not.
+// Reached through `debugSetThreadReaderForTest`, the house-approved test seam this file already
+// uses above, because no realistic input reaches it: measured by brute force over 3,200
+// single-range deletions (7 anchor layouts x every offset 0..58 x 6 widths, on this record) --
+// every one stayed on the fast path, so `patchAnchorText`'s `null` returns are never taken by a
+// well-formed edit. ADR 022's exception allows a control "at whatever level can construct one";
+// this is that level, and the reader double lies about exactly one thing (anchorText length) so
+// the arm under test is the only thing it can trip.
+//
+// What it protects: the arm exists so a thread whose text cannot be patched forces a full read
+// instead of publishing a stale anchorText. Without a control, deleting the `return null` at
+// `translateClassification`'s unpatchable branch would ship stale strings silently.
+test("a thread whose anchor text cannot be patched reports unpatchable-anchor", () => {
+  const { doc: d } = spanningRecord(1, 8);
+  // Truncate every anchorText to one character: the anchor RANGE stays honest, so the deletion
+  // branch's `nextLength === oldLength - overlap` check still passes and the failure lands on
+  // `patched.length === nextLength` -- the unpatchable arm, and no other.
+  resetReader = debugSetThreadReaderForTest((dd, opts) =>
+    readThreads(dd, opts).map((t) => ({ ...t, anchorText: t.anchorText.slice(0, 1) })));
+  classify(d); // prime under the lying reader, sink not yet installed
+  const reported = collectFallbacks(() => {
+    classify(apply(d, tx(meta, spliceAt(d, 4, 1, undefined, undefined, undefined, pid("del", 0))))); // strictly inside [1,8)
+  });
+  expect(reasonsOf(reported)).toEqual(["unpatchable-anchor"]);
 });
 
 // PIN -- a second positive control, and its obituary is written into its own name. This drives
@@ -360,25 +471,31 @@ test("a forced threads fallback reports through the sink", () => {
 // that advances more than one committed generation between `classify` calls.
 //
 // Finding 1 (Task 9 review round 1) caught the first version of this comment overclaiming: it is
-// NOT true that `pureEditFromPrevious`'s lineage guard (:133) "rejects this on sight" for every
+// NOT true that `pureEditFromPrevious`'s lineage guard "rejects this on sight" for every
 // multi-step member. `undo-revive` and `multi-range`'s NET deltas (see `op-corpus.ts`'s header
 // and their own comments) satisfy none of the three arithmetic branches' entry conditions either
-// -- their fallback would keep firing even if :133 were relaxed to walk a multi-generation
-// lineage chain, so they do not discriminate this guard; they are coverage, not the tripwire.
-// `contiguous-double-insert` is different: its net delta (live +2, full +2) DOES satisfy the
-// insertion branch, so :133 is the ONLY thing standing between it and the fast path. It is the
-// load-bearing member for this pin -- the loop below still runs every multi-step member as
-// coverage, but the dedicated assertion naming `discriminating` below is what makes this test an
-// actual tripwire rather than a permanently-true claim.
+// -- their fallback would keep firing even if the guard were relaxed to walk a multi-generation
+// lineage chain. `contiguous-double-insert` is different: its net delta (live +2, full +2) DOES
+// satisfy the insertion branch, so the lineage guard is the ONLY thing standing between it and
+// the fast path. It is the load-bearing member: it is the one whose fallback DISAPPEARS when the
+// gap closes.
 //
-// If the load-bearing member's own assertion ever goes red BY GOING GREEN -- the sink stops
-// firing for its batch jump -- that means the fast path learned to span multiple generations.
-// That is progress, not a regression: update this gate to assert zero for that member, update the
-// audit row, and update the `docs/roadmap.zettel` line Task 9 added for this exact gap.
+// WHAT THE REASON SPLIT ADDED (2026-08-03, whole-branch review). This pin used to assert a count,
+// so the other two members really were non-discriminating -- their count stays 1 either way. Now
+// it asserts the exact reason, and `foreign-lineage` is a distinct string from `unlisted-shape`:
+// relax the lineage guard and ALL THREE go red, the load-bearing one because its list empties and
+// the other two because their reason changes to the shape their arithmetic actually fails on.
+// They are still coverage rather than the tripwire -- only the load-bearing member's list goes to
+// `[]` -- but they are no longer permanently-true.
+//
+// If the load-bearing member's assertion ever goes red BY GOING GREEN -- the sink stops firing for
+// its batch jump -- that means the fast path learned to span multiple generations. That is
+// progress, not a regression: update this gate to assert `[]` for that member, update the audit
+// row, and update the `docs/roadmap.zettel` line Task 9 added for this exact gap.
 test(
   "PIN: skipping straight to the final generation of contiguous-double-insert still trips the " +
-  "fallback -- the external-apply batch gap (audit row 6). If this ever goes green, the fast " +
-  "path learned batches: update this gate, the audit row, and the docs/roadmap.zettel line.",
+  "fallback with foreign-lineage -- the external-apply batch gap (audit row 6). If this ever goes " +
+  "green, the fast path learned batches: update this gate, the audit row, and the docs/roadmap.zettel line.",
   () => {
     const { doc: probe } = threadedRecord(4);
     const multiStepMembers = OP_CORPUS.filter((m) => m.pending === undefined && m.steps(probe).length > 1);
@@ -389,18 +506,14 @@ test(
     for (const member of multiStepMembers) {
       const { doc: d } = threadedRecord(4);
       classify(d); // prime, sink not yet installed
-      const c = fallbackCollector();
-      const restore = debugSetFallbackSinkForTest(c.sink);
       try {
-        classify(member.apply(d)); // the batch jump: skips every intermediate generation on purpose
+        // the batch jump: skips every intermediate generation on purpose
+        const reported = collectFallbacks(() => { classify(member.apply(d)); });
         const message = member === discriminating
-          ? `"${member.name}" is this pin's load-bearing member -- if this stops firing, the fast path learned batches; update this gate, the audit row, and the roadmap line`
-          : `"${member.name}" (coverage only -- its net delta does not discriminate the :133 guard, see op-corpus.ts)`;
-        expect(c.count(), message).toBeGreaterThanOrEqual(1);
-        expect(c.byLayer().get("threads"), message).toBeGreaterThanOrEqual(1);
-        expect(c.all()[0]!.reason, `"${member.name}" must name why the fast path declined`).toMatch(/\S/);
+          ? `"${member.name}" is this pin's load-bearing member -- if this stops reporting foreign-lineage, the fast path learned batches; update this gate, the audit row, and the roadmap line`
+          : `"${member.name}" (coverage -- its net delta matches no whitelisted shape either, so closing the lineage gap would turn this into "unlisted-shape" rather than into []; see op-corpus.ts)`;
+        expect(reasonsOf(reported), message).toEqual(["foreign-lineage"]);
       } finally {
-        restore();
         debugResetThreadCacheForTest();
       }
     }
