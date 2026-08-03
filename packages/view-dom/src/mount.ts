@@ -1,4 +1,4 @@
-import { apply, positionCount, attributesAt, addMark, tx, blockTypeAt, parentAt, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink } from "@zettel/model";
+import { apply, positionCount, attributesAt, addMark, tx, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, type Doc, type MarkerRun, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink } from "@zettel/model";
 import { project, projector, type Decoration, type ProjTree } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset } from "./selection.js";
@@ -55,6 +55,39 @@ export type ToggleMark = "bold" | "italic" | "code";
 // typed characters. Keyed by ToggleMark so a new toggle cannot be added to one and
 // forgotten in the other.
 type PendingMarks = Partial<Record<ToggleMark, true>>;
+
+export interface BlockInfo {
+  readonly markerId: PositionId;
+  readonly off: number;
+  readonly type: string;
+  readonly parent: PositionId | "root";
+}
+
+// The input loop needs a block's effective type and parent at once. Folding
+// marks separately through blockTypeAt() and parentAt() charged every normal
+// keypress two full attributesAt() scans. Keep the generic point query, but
+// read its winner set once here. Known caller: the binding-local blockInfo.
+export const blockInfoForMarker = (
+  doc: Doc,
+  markerId: PositionId,
+  readAttrs: typeof attributesAt = attributesAt,
+): BlockInfo | null => {
+  const off = offsetOf(doc, markerId);
+  if (off === null) return null;
+  const run = [...doc.store.runs()].find((r): r is MarkerRun =>
+    r.kind === "marker" && !r.deleted && r.id.agent === markerId.agent && r.id.counter === markerId.counter,
+  );
+  const attrs = readAttrs(doc, off);
+  const markedType = attrs["blockType"];
+  const type = typeof markedType === "string" ? markedType : run?.markerType ?? "paragraph";
+  const markedParent = attrs["parent"];
+  const parent: PositionId | "root" = markedParent === "root"
+    ? "root"
+    : markedParent && typeof markedParent === "object" && "agent" in markedParent
+      ? markedParent as PositionId
+      : run?.parent ?? "root";
+  return { markerId, off, type, parent };
+};
 
 export interface MountHandle {
   getDoc(): Doc;
@@ -675,22 +708,15 @@ export const mount = (
     // outdent batch (indentOne/outdentOne below) passes an evolving PROBE doc
     // instead, so every lookup this function makes must go through the SAME
     // `doc` param -- never re-derive via ctx.getDoc() internally.
-    const infoForMarker = (markerId: PositionId, doc: Doc = ctx.getDoc()): { markerId: PositionId; off: number; type: string; parent: PositionId | "root" } | null => {
-      const off = offsetOf(doc, markerId);
-      if (off === null) return null;
-      const run = [...doc.store.runs()].find((r) => r.kind === "marker" && !r.deleted && r.id.agent === markerId.agent && r.id.counter === markerId.counter) as { markerType: string; parent?: PositionId } | undefined;
-      const type = blockTypeAt(doc, off) ?? run?.markerType ?? "paragraph";
-      const pMark = parentAt(doc, off); // "root" | PositionId | undefined (the MARK)
-      const parent: PositionId | "root" = pMark !== undefined ? pMark : (run?.parent ?? "root");
-      return { markerId, off, type, parent };
-    };
+    const infoForMarker = (markerId: PositionId, doc: Doc = ctx.getDoc()): BlockInfo | null =>
+      blockInfoForMarker(doc, markerId);
 
     // The block owning `caretOffset`: its marker id/offset, effective blockType,
     // and effective parent -- the nearest PRECEDING marker (doc.store.blockAt's
     // strictly-preceding contract), read via infoForMarker above. Returns null
     // when the caret has no preceding block marker at all (nothing precedes it
     // in the doc).
-    const blockInfo = (caretOffset: number): { markerId: PositionId; off: number; type: string; parent: PositionId | "root" } | null => {
+    const blockInfo = (caretOffset: number): BlockInfo | null => {
       const doc = ctx.getDoc();
       const markerId = doc.store.blockAt(caretOffset);
       if (markerId === null) return null;
@@ -796,12 +822,33 @@ export const mount = (
     // by setPendingToggle, reset only by clearPending) is the correct "is
     // anything armed at all" signal in every case, independent of whether
     // pendingMarks itself currently holds a record or null.
+    let normalizingTaskBoundary = false;
     const onSelectionChange = (): void => {
       // selectionchange is document-level: every binding's listener fires for a
       // caret move anywhere. Only the binding that OWNS the current selection
       // should act on it (route to its own pending-format bookkeeping); a caret
       // that moved into another host is not this binding's concern.
       if (isForeign(selAnchor())) return;
+      // A task checkbox is synthetic DOM before the item's text. Chromium can
+      // expose `(li, 0)` as an extra keyboard stop; turn it into text-start.
+      const s = window.getSelection();
+      const anchor = s?.anchorNode;
+      if (
+        !normalizingTaskBoundary &&
+        s?.isCollapsed === true &&
+        anchor instanceof HTMLElement &&
+        anchor.tagName === "LI" &&
+        s.anchorOffset === 0 &&
+        Array.from(anchor.children).some(
+          (child) => child.tagName === "INPUT" && child.getAttribute("data-z-task-checkbox") === "true",
+        )
+      ) {
+        const offset = domPointToOffset(ctx.getDoc(), map, anchor, 0);
+        normalizingTaskBoundary = true;
+        writeCaret(offset);
+        normalizingTaskBoundary = false;
+        return;
+      }
       if (pendingCaret === -1) return;
       if (currentCaret() !== pendingExpectedCaret) clearPending();
     };
@@ -2122,6 +2169,20 @@ export const mount = (
       // unless the selection is ours -- the owning binding handles it.
       if (isForeign(selAnchor())) return;
       const key = e.key.toLowerCase();
+      if (key === "arrowleft" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+        const r = resolveRange();
+        if (r !== null && r.lo === r.hi) {
+          const bi = blockInfo(r.lo);
+          if (bi?.type === "list-item" && r.lo === bi.off + 1) {
+            const previous = nearestRenderedOffset(ctx.getDoc(), map, r.lo - 1);
+            if (previous !== null && previous !== r.lo) {
+              e.preventDefault();
+              writeCaret(previous);
+              return;
+            }
+          }
+        }
+      }
       if (key === "tab" && !e.metaKey && !e.ctrlKey && !e.altKey) {
         // Only a PLAIN Tab/Shift+Tab is captured here -- Ctrl/Cmd/Alt+Tab are
         // OS/browser gestures (tab-switching, app-switching) that must fall

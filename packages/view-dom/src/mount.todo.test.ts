@@ -48,6 +48,28 @@ test("clicking a task-list checkbox commits checked state as a marker mark", () 
   expect(root.querySelector<HTMLInputElement>('input[type="checkbox"][data-z-task-checkbox="true"]')!.checked).toBe(true);
 });
 
+test("a synthetic caret stop before a task checkbox normalizes to its text", () => {
+  const itemId = pid("a", 1);
+  let d = doc(
+    marker(pid("a", 0), "list"),
+    marker(itemId, "list-item", {}, pid("a", 0)),
+    text(pid("a", 2), "open"),
+  );
+  d = applyOp(d, addMark(d, 1, 2, "checked", pid("m", 1), false));
+  handle = mount(root, d);
+  const item = root.querySelector("li")!;
+  const range = document.createRange();
+  range.setStart(item, 0);
+  range.collapse(true);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  document.dispatchEvent(new Event("selectionchange"));
+
+  expect(selection.anchorNode).toBe(item.querySelector("input")!.nextSibling);
+  expect(selection.anchorOffset).toBe(0);
+});
+
 test("todoList() turns the current paragraph into an unchecked task-list item", () => {
   const itemId = pid("a", 0);
   handle = mount(root, doc(marker(itemId, "paragraph"), text(pid("a", 1), "open")));
