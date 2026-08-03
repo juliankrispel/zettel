@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { doc, marker, materialize, pid, text } from "@zettel/model";
-import { OP_CORPUS } from "./op-corpus.js";
+import { OP_CORPUS, type RawMember } from "./op-corpus.js";
 
 const fixture = () => doc(marker(pid("t", 0), "paragraph"), text(pid("t", 1), "Zettel is a rich text editing framework."));
 
@@ -58,7 +58,7 @@ test("apply is always the last step, for every non-pending member", () => {
 // The whole point of `steps` existing separately from a single `apply` transaction is that some
 // members are genuinely multi-generation. Pin which ones, so a gate that depends on that count
 // (the negative gate's per-generation walk, and the batch pin) has a documented reason to exist.
-test("undo-revive and multi-range are two-generation members; typing/backspace/paste are one", () => {
+test("undo-revive, multi-range, and contiguous-double-insert are two-generation members; typing/backspace/paste are one", () => {
   const stepCount = (name: string): number => {
     const member = OP_CORPUS.find((m) => m.name === name);
     if (!member) throw new Error(`no corpus member named "${name}"`);
@@ -69,4 +69,43 @@ test("undo-revive and multi-range are two-generation members; typing/backspace/p
   expect(stepCount("paste")).toBe(1);
   expect(stepCount("undo-revive")).toBe(2);
   expect(stepCount("multi-range")).toBe(2);
+  expect(stepCount("contiguous-double-insert")).toBe(2);
+});
+
+// Finding 1 (Task 9 review round 1): a batch pin can only discriminate the guard it claims to
+// pin if the member driving it has a NET delta that lands on a whitelisted arithmetic shape.
+// `undo-revive` (net live 0, full 0) and `multi-range` (net live -1, full +2) do not -- their
+// fallback would keep firing even if the lineage guard were relaxed, because the arithmetic
+// itself never matches. Pin that fact here, on the corpus's own numbers, not on prose: it is
+// what makes `contiguous-double-insert` the only member fit to drive the batch pin.
+test("only contiguous-double-insert's NET delta lands on a whitelisted arithmetic shape", () => {
+  const netDelta = (name: string): { live: number; full: number } => {
+    const member = OP_CORPUS.find((m) => m.name === name);
+    if (!member) throw new Error(`no corpus member named "${name}"`);
+    const d = fixture();
+    const final = member.apply(d);
+    return { live: final.store.liveLength() - d.store.liveLength(), full: final.store.fullLength() - d.store.fullLength() };
+  };
+  // Neither whitelisted-insertion (`live > 0 && live === full`) nor whitelisted-deletion
+  // (`live < 0 && full === 0`) nor whitelisted-revive (`live > 0 && full === 0`).
+  const isWhitelistedShape = ({ live, full }: { live: number; full: number }): boolean =>
+    (live > 0 && live === full) || (live < 0 && full === 0) || (live > 0 && full === 0);
+
+  expect(isWhitelistedShape(netDelta("undo-revive")), "undo-revive's net delta must stay non-discriminating, or the corpus comment is stale").toBe(false);
+  expect(isWhitelistedShape(netDelta("multi-range")), "multi-range's net delta must stay non-discriminating, or the corpus comment is stale").toBe(false);
+  expect(isWhitelistedShape(netDelta("contiguous-double-insert")), "contiguous-double-insert must land on the insertion shape, or it cannot drive the batch pin").toBe(true);
+});
+
+// Finding 3 (Task 9 review round 1): `RawMember` must have no `apply` field, so a hand-rolled
+// member cannot declare its own `apply` beside `steps` -- the exact "two claims about one edit"
+// pattern this corpus exists to prevent. This is a COMPILE-TIME guarantee: `tsc -b` (this repo's
+// `pnpm -w typecheck`) fails on this line with "Unused '@ts-expect-error' directive" if
+// `RawMember` ever grows an `apply` field and the excess-property check stops firing. `vitest`'s
+// own transform strips types without checking them, so this guarantee is enforced by typecheck,
+// not by this test running -- the test exists to make that guarantee legible and named, not to
+// be the thing that catches a violation at runtime.
+test("Finding 3: a hand-rolled apply cannot be added beside steps (enforced by tsc -b, not this test's runtime)", () => {
+  // @ts-expect-error RawMember has no `apply` field -- see the comment above.
+  const hostile: RawMember = { name: "hostile", steps: (d) => [d], apply: (d) => d };
+  void hostile;
 });

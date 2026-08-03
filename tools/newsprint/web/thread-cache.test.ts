@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test } from "vitest";
-import { addMark, doc, marker, pid, serialize, spliceAt, text } from "@zettel/model";
+import { addMark, doc, fallbackCollector, marker, pid, serialize, spliceAt, text } from "@zettel/model";
 import { readThreads } from "@zettel/marginalia";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { mountConversation } from "./boot.ts";
-import { fallbackCollector } from "@zettel/model";
 import { OP_CORPUS } from "../../../packages/fuzz/src/op-corpus.js";
 import {
   classify,
@@ -355,26 +354,37 @@ test("a forced threads fallback reports through the sink", () => {
 // the multi-generation jump ON PURPOSE: prime, then classify ONLY THE FINAL generation a
 // multi-step member produces, skipping every intermediate one -- the shape an external-apply
 // batch produces, where N committed versions can arrive between paints and only the last one is
-// ever classified. `pureEditFromPrevious`'s lineage guard (:133) rejects this on sight regardless
-// of whether each individual generation is itself whitelisted -- and Experiment A (Task 9's
-// report) proved both `undo-revive` and `multi-range` ARE whitelisted, generation by generation;
-// see the negative gate above. This pins the gap named in
+// ever classified. This pins the gap named in
 // `docs/superpowers/audits/2026-08-03-keypress-fallback-audit.md`, row 6 ("EXTERNAL-APPLY") and
 // its "external-apply row, and when it collapses" note: `threads.ts` has no fast path for a doc
 // that advances more than one committed generation between `classify` calls.
 //
-// If this test ever goes red BY GOING GREEN -- the sink stops firing for the batch jump -- that
-// means the fast path learned to span multiple generations. That is progress, not a regression:
-// update this gate to assert zero (like the negative gate above), update the audit row, and
-// update the `docs/roadmap.zettel` line Task 9 added for this exact gap.
+// Finding 1 (Task 9 review round 1) caught the first version of this comment overclaiming: it is
+// NOT true that `pureEditFromPrevious`'s lineage guard (:133) "rejects this on sight" for every
+// multi-step member. `undo-revive` and `multi-range`'s NET deltas (see `op-corpus.ts`'s header
+// and their own comments) satisfy none of the three arithmetic branches' entry conditions either
+// -- their fallback would keep firing even if :133 were relaxed to walk a multi-generation
+// lineage chain, so they do not discriminate this guard; they are coverage, not the tripwire.
+// `contiguous-double-insert` is different: its net delta (live +2, full +2) DOES satisfy the
+// insertion branch, so :133 is the ONLY thing standing between it and the fast path. It is the
+// load-bearing member for this pin -- the loop below still runs every multi-step member as
+// coverage, but the dedicated assertion naming `discriminating` below is what makes this test an
+// actual tripwire rather than a permanently-true claim.
+//
+// If the load-bearing member's own assertion ever goes red BY GOING GREEN -- the sink stops
+// firing for its batch jump -- that means the fast path learned to span multiple generations.
+// That is progress, not a regression: update this gate to assert zero for that member, update the
+// audit row, and update the `docs/roadmap.zettel` line Task 9 added for this exact gap.
 test(
-  "PIN: skipping straight to the final generation of a multi-step edit still trips the fallback " +
-  "-- the external-apply batch gap (audit row 6). If this ever goes green, the fast path learned " +
-  "batches: update this gate, the audit row, and the docs/roadmap.zettel line.",
+  "PIN: skipping straight to the final generation of contiguous-double-insert still trips the " +
+  "fallback -- the external-apply batch gap (audit row 6). If this ever goes green, the fast " +
+  "path learned batches: update this gate, the audit row, and the docs/roadmap.zettel line.",
   () => {
     const { doc: probe } = threadedRecord(4);
     const multiStepMembers = OP_CORPUS.filter((m) => m.pending === undefined && m.steps(probe).length > 1);
     expect(multiStepMembers.length, "this pin has nothing to pin if no multi-step corpus member exists").toBeGreaterThan(0);
+    const discriminating = multiStepMembers.find((m) => m.name === "contiguous-double-insert");
+    expect(discriminating, "this pin's load-bearing member is missing or renamed -- see op-corpus.ts's comment on contiguous-double-insert").toBeDefined();
 
     for (const member of multiStepMembers) {
       const { doc: d } = threadedRecord(4);
@@ -383,8 +393,11 @@ test(
       const restore = debugSetFallbackSinkForTest(c.sink);
       try {
         classify(member.apply(d)); // the batch jump: skips every intermediate generation on purpose
-        expect(c.count(), `"${member.name}" must still report a fallback for the batch jump, or this pin is stale`).toBeGreaterThanOrEqual(1);
-        expect(c.byLayer().get("threads"), `"${member.name}"`).toBeGreaterThanOrEqual(1);
+        const message = member === discriminating
+          ? `"${member.name}" is this pin's load-bearing member -- if this stops firing, the fast path learned batches; update this gate, the audit row, and the roadmap line`
+          : `"${member.name}" (coverage only -- its net delta does not discriminate the :133 guard, see op-corpus.ts)`;
+        expect(c.count(), message).toBeGreaterThanOrEqual(1);
+        expect(c.byLayer().get("threads"), message).toBeGreaterThanOrEqual(1);
         expect(c.all()[0]!.reason, `"${member.name}" must name why the fast path declined`).toMatch(/\S/);
       } finally {
         restore();

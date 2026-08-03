@@ -12,19 +12,48 @@
 // (`steps` has more than one entry) ships with EVERY generation's delta measured this way, not
 // just the final one -- a gate that classifies generation-by-generation exercises every one of
 // them, and an unmeasured intermediate generation is exactly as unshipped as an unmeasured final
-// one. (2026-08-03, Task 9 follow-up: `undo-revive` and `multi-range`, measured against
-// `docs/roadmap.zettel`, 333 txns / live=24000 / full=30737 --
-//   undo-revive gen1->gen2 (delete): live -1, full 0
-//   undo-revive gen2->gen3 (revive): live +1, full 0
-//   multi-range gen1->gen2 (cut):    live -3, full 0
-//   multi-range gen2->gen3 (insert): live +2, full +2
-// -- each generation lands on exactly one of `threads.ts`'s three whitelisted arithmetic shapes.)
+// one.
+//
+// Re-derive these with `tools/newsprint/web/op-corpus-bench.ts` -- it is KEPT in the tree (unlike
+// a one-shot bench script) specifically so a future change to `steps()` can be re-measured rather
+// than trusted on the strength of this comment. It reads `OP_CORPUS` directly, so the numbers
+// below can never silently drift from what ships.
+//
+// Per this repo's standing rule, a claim about record state is quoted with a REPLICA IDENTITY
+// (txn count + digest), not just lengths -- a session once published wrong facts from a stale
+// replica. 2026-08-03, Task 9 follow-up, re-measured after Finding 2 caught the first version of
+// this comment quoting a DIFFERENT record: a hardcoded absolute path to the primary checkout
+// (333 txns) rather than the worktree actually being worked in (272 txns) -- the load path
+// itself was also wrong, a bare `loadDoc` with no island registration silently skipped
+// comment-thread ops. `op-corpus-bench.ts` fixes both: a path resolved relative to itself, and
+// `registerCommentIsland()` called before load, matching `boot.ts`'s own ordering.
+//
+//   replica identity: txns=272 · positions=23288 · digest=sha256:ba2b5297ddf0d137
+//   live=23288 full=25421 (docs/roadmap.zettel, THIS worktree -- re-measured with
+//   `op-corpus-bench.ts`; SKIPPED: none, confirming registerCommentIsland() closes the load gap)
+//
+//   typing                   (1 generation):  gen1->gen2: live +1,  full +1
+//   backspace                (1 generation):  gen1->gen2: live -1,  full +0
+//   undo-revive               (2 generations): gen1->gen2 (delete): live -1, full 0 | gen2->gen3 (revive): live +1, full 0
+//   paste                    (1 generation):  gen1->gen2: live +11, full +11
+//   multi-range               (2 generations): gen1->gen2 (cut):    live -3, full 0 | gen2->gen3 (insert): live +2, full +2
+//   contiguous-double-insert  (2 generations): gen1->gen2 (insert a): live +1, full +1 | gen2->gen3 (insert b): live +1, full +1
+//
+// Each generation lands on exactly one of `threads.ts`'s three whitelisted arithmetic shapes
+// (deletion, revive, or insertion respectively) -- confirming, independently of the sink, that a
+// gate classifying generation by generation SHOULD see zero fallbacks for every member above.
 //
 // `apply` is DERIVED from `steps`, never authored beside it (2026-08-03, Task 9 follow-up). A
 // member that wrote both independently would be two claims about one edit -- the exact
 // "structurally cannot drift, except it can" pattern this whole workstream exists to catch.
-// Authors declare `steps` only; `member()` below computes `apply` as `steps(d)`'s last entry, so
-// the two views cannot disagree by construction.
+// Authors declare `steps` only, in `RAW_CORPUS` below, whose element type (`RawMember`) has no
+// `apply` field at all -- a hand-rolled `{ ..., apply: (d) => d }` literal there is a TypeScript
+// excess-property error, not a lint suggestion one can ignore. `OP_CORPUS` is `RAW_CORPUS.map
+// (member)`; there is no other site in this file where `apply` can be written (2026-08-03,
+// Finding 3: the previous shape -- `OP_CORPUS: readonly CorpusMember[] = [member({...}), ...]`
+// -- type-checked a bare hand-rolled `CorpusMember` literal dropped into that same array with no
+// error, because the array's own element type still admitted `apply`. Typing the authored array
+// as `RawMember[]` closes that gap structurally.)
 
 import { apply, positionIdAt, revive, spliceAt, text as textRun, tx, type Doc } from "@zettel/model";
 
@@ -51,7 +80,11 @@ export interface CorpusMember {
   readonly pending?: string;
 }
 
-interface RawMember {
+// The type authors actually write against. NO `apply` field -- see the header's Finding 3 note.
+// Exported ONLY so `op-corpus.test.ts` can pin the exclusion with a `@ts-expect-error` that
+// `tsc -b` verifies on every typecheck run -- not for corpus members to be authored outside this
+// file.
+export interface RawMember {
   readonly name: string;
   readonly steps: (d: Doc) => readonly Doc[];
   readonly pending?: string;
@@ -69,16 +102,18 @@ const member = (raw: RawMember): CorpusMember => ({
   ...(raw.pending !== undefined ? { pending: raw.pending } : {}),
 });
 
-export const OP_CORPUS: readonly CorpusMember[] = [
-  member({
+// Authors edit THIS array, typed `RawMember[]` -- see the header's Finding 3 note for why that
+// typing is load-bearing, not decorative.
+const RAW_CORPUS: readonly RawMember[] = [
+  {
     name: "typing",
     steps: (d) => [apply(d, tx(meta, spliceAt(d, 1, 0, [textRun(id(1), "x")])))],
-  }),
-  member({
+  },
+  {
     name: "backspace",
     steps: (d) => [apply(d, tx(meta, spliceAt(d, 1, 1, undefined, undefined, undefined, id(2))))],
-  }),
-  member({
+  },
+  {
     // 2026-08-03: undo of a delete is a REVIVE (live grows, full unchanged). It matched neither
     // whitelisted shape and cost ~700ms per undo on the roadmap record.
     //
@@ -86,6 +121,14 @@ export const OP_CORPUS: readonly CorpusMember[] = [
     // revive (live +1, full 0) -- see the header for the measured numbers. A gate that classifies
     // only the endpoints skips a generation a real editor session never skips, and sees a
     // lineage-chain break that has nothing to do with either shape's own arithmetic.
+    //
+    // NOTE (2026-08-03, Finding 1): this member's NET delta (delete + revive cancel: live 0, full
+    // 0) satisfies none of `pureEditFromPrevious`'s three arithmetic branches' entry conditions.
+    // So it does NOT discriminate the batch-skip pin below -- relaxing the lineage guard would
+    // not flip this member's fallback off, because the arithmetic falls through independently of
+    // that guard. It stays in the corpus as coverage (a real shape that must never regress on the
+    // per-generation gate), but `contiguous-double-insert` is the member that actually pins the
+    // batch gap.
     name: "undo-revive",
     steps: (d) => {
       const target = [positionIdAt(d, 1)];
@@ -93,23 +136,47 @@ export const OP_CORPUS: readonly CorpusMember[] = [
       const revived = apply(deleted, tx(meta, revive(deleted, target, id(4))));
       return [deleted, revived];
     },
-  }),
-  member({
+  },
+  {
     name: "paste",
     steps: (d) => [apply(d, tx(meta, spliceAt(d, 1, 0, [textRun(id(5), "pasted text")])))],
-  }),
-  member({
+  },
+  {
     // Delete then insert in one document version -- the shape a replace-selection produces. TWO
     // generations: gen1->gen2 is the cut (live -3, full 0), gen2->gen3 is the insert (live +2,
     // full +2) -- see the header for the measured numbers.
+    //
+    // NOTE (2026-08-03, Finding 1): this member's NET delta (live -1, full +2) also satisfies
+    // none of the three arithmetic branches' entry conditions -- same non-discrimination as
+    // `undo-revive`, same reason, see its note above.
     name: "multi-range",
     steps: (d) => {
       const cut = apply(d, tx(meta, spliceAt(d, 1, 3, undefined, undefined, undefined, id(6))));
       const inserted = apply(cut, tx(meta, spliceAt(cut, 1, 0, [textRun(id(7), "zz")])));
       return [cut, inserted];
     },
-  }),
-  member({
+  },
+  {
+    // 2026-08-03, Finding 1: TWO SEPARATE single-char insertions, landing CONTIGUOUS in the final
+    // doc. Unlike `undo-revive`/`multi-range` above, this member's NET delta (live +2, full +2)
+    // DOES satisfy the insertion branch's entry condition (`liveDelta > 0 && liveDelta ===
+    // fullDelta`, threads.ts's insertion guard) -- and `contiguousStart` finds both new atoms at
+    // adjacent offsets in the final doc regardless of which generation the sink last saw, because
+    // `changedChunks()`'s single leaf ends up holding both atoms' runs (verified: this only holds
+    // because the fixture is small enough to be one leaf; see the batch pin test for the
+    // reachability note). That makes THIS the member whose batch-skip fallback is caused
+    // EXCLUSIVELY by `pureEditFromPrevious`'s :133 lineage/markOps guard -- nothing else stands
+    // between it and the fast path. It is therefore the one member in this corpus that can
+    // actually falsify the batch pin: relax :133 to walk a multi-generation lineage chain, and
+    // this member's fallback should stop firing while `undo-revive`/`multi-range`'s would not.
+    name: "contiguous-double-insert",
+    steps: (d) => {
+      const first = apply(d, tx(meta, spliceAt(d, 1, 0, [textRun(id(8), "a")])));
+      const second = apply(first, tx(meta, spliceAt(first, 2, 0, [textRun(id(9), "b")])));
+      return [first, second];
+    },
+  },
+  {
     // The two-seat concurrency fixture is owned by ADR 023 (branch
     // `agent/editor-derives-from-store`). Declared here so the gap is visible; DO NOT build a
     // second one. When that branch lands, replace `pending` with real `steps` that call THEIR
@@ -117,5 +184,7 @@ export const OP_CORPUS: readonly CorpusMember[] = [
     name: "two-seat-duel",
     steps: (d) => [d],
     pending: "ADR 023's two-seat concurrency fixture (branch agent/editor-derives-from-store)",
-  }),
+  },
 ];
+
+export const OP_CORPUS: readonly CorpusMember[] = RAW_CORPUS.map(member);
