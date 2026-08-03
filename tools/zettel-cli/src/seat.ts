@@ -17,7 +17,7 @@ import { isMintableSeat, normalizeSeat, seatRefusal, SEAT_GRAMMAR } from "../../
 // So the refusal survives everywhere it was load-bearing (see resolveSeat's null return and
 // the non-TTY throw in promptForSeat), and yields only where a human is demonstrably present.
 
-export type SeatSource = "flag" | "env" | "worktree" | "config" | "prompt";
+export type SeatSource = "flag" | "env" | "worktree" | "config" | "global" | "prompt";
 export interface SeatRead {
   readonly seat: string;
   readonly source: SeatSource;
@@ -53,6 +53,7 @@ const nonBlank = (s: unknown): string | null =>
 // self-contained, not less.
 
 const SEATS_FILE = "seats.json";
+const IDENTITY_FILE = "identity.json";
 
 /**
  * `$XDG_CONFIG_HOME/zettel` when set, else `~/.config/zettel`.
@@ -70,6 +71,9 @@ export interface SeatStoreOpts { readonly configDir?: string | null }
 export const seatsPath = (opts?: SeatStoreOpts): string =>
   join(opts?.configDir ?? defaultConfigDir(), SEATS_FILE);
 
+export const identityPath = (opts?: SeatStoreOpts): string =>
+  join(opts?.configDir ?? defaultConfigDir(), IDENTITY_FILE);
+
 /** `~/.config/zettel/seats.json` rather than the absolute path, when it is under $HOME. */
 const displayPath = (p: string): string => {
   const h = homedir();
@@ -77,6 +81,8 @@ const displayPath = (p: string): string => {
 };
 
 interface SeatEntry { readonly seat: string; readonly chosen: string }
+
+export const isHumanSeat = (seat: string): boolean => !seat.includes("/");
 
 /**
  * The key is the record directory's REALPATH.
@@ -144,6 +150,27 @@ export const writeStoredSeat = (dir: string, seat: string, opts?: SeatStoreOpts)
   writeFileSync(p, `${JSON.stringify(store, null, 2)}\n`, { mode: 0o600 });
 };
 
+export const readGlobalSeat = (opts?: SeatStoreOpts): SeatEntry | null => {
+  const p = identityPath(opts);
+  if (!existsSync(p)) return null;
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(p, "utf8"));
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const seat = nonBlank((parsed as Partial<SeatEntry>).seat);
+    if (seat === null || !isHumanSeat(seat)) return null;
+    return { seat, chosen: nonBlank((parsed as Partial<SeatEntry>).chosen) ?? "" };
+  } catch {
+    return null;
+  }
+};
+
+export const writeGlobalSeat = (seat: string, opts?: SeatStoreOpts): void => {
+  if (!isHumanSeat(seat)) throw new Error(`zettel identity: ${JSON.stringify(seat)} names an agent/session seat, not a human default`);
+  const p = identityPath(opts);
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, `${JSON.stringify({ seat, chosen: today() } satisfies SeatEntry, null, 2)}\n`, { mode: 0o600 });
+};
+
 export const describeSource = (read: SeatRead, opts?: SeatStoreOpts): string => {
   switch (read.source) {
     case "flag": return "from --agent";
@@ -152,12 +179,14 @@ export const describeSource = (read: SeatRead, opts?: SeatStoreOpts): string => 
     // Concrete, because "whose seat is this?" has to be answerable at last. A bare "stored"
     // leaves a person no file to open and no date to reason about.
     case "config": return `from ${displayPath(seatsPath(opts))}${read.chosen ? ` (chosen ${read.chosen})` : ""}`;
+    case "global": return `from ${displayPath(identityPath(opts))}${read.chosen ? ` (chosen ${read.chosen})` : ""}`;
     case "prompt": return "chosen at init";
   }
 };
 
 /**
- * The resolution chain: --agent -> ZETTEL_AGENT -> worktree -> stored seat -> null.
+ * The resolution chain: --agent -> ZETTEL_AGENT -> worktree -> stored seat -> global human
+ * identity (only when explicitly allowed) -> null.
  *
  * `deriveAgent` sits ABOVE the stored seat deliberately, and its position is UNCHANGED by the
  * move out of the record directory. A worktree identity is a SESSION's claim about itself; a
@@ -176,7 +205,7 @@ export const describeSource = (read: SeatRead, opts?: SeatStoreOpts): string => 
 export const resolveSeat = (
   dir: string | null,
   fromArgv: string | null,
-  opts?: { env?: string | null; derived?: string | null; configDir?: string | null },
+  opts?: { env?: string | null; derived?: string | null; configDir?: string | null; allowGlobal?: boolean },
 ): SeatRead | null => {
   const flag = nonBlank(fromArgv);
   if (flag) return { seat: flag, source: "flag" };
@@ -186,7 +215,11 @@ export const resolveSeat = (
   if (derived) return { seat: derived, source: "worktree" };
   if (dir !== null) {
     const stored = readStoredSeat(dir, opts);
-    if (stored) return { seat: stored.seat, source: "config", chosen: stored.chosen };
+    if (stored && isHumanSeat(stored.seat)) return { seat: stored.seat, source: "config", chosen: stored.chosen };
+  }
+  if (opts?.allowGlobal === true) {
+    const global = readGlobalSeat(opts);
+    if (global) return { seat: global.seat, source: "global", chosen: global.chosen };
   }
   return null;
 };
@@ -213,6 +246,7 @@ const doorOf = (read: SeatRead, opts?: SeatStoreOpts): string => {
     case "env": return "ZETTEL_AGENT";
     case "worktree": return "derived from the git worktree name";
     case "config": return displayPath(seatsPath(opts));
+    case "global": return displayPath(identityPath(opts));
     case "prompt": return "chosen at the prompt";
   }
 };
@@ -321,7 +355,7 @@ export const negotiateSeat = async (io: PromptIo, fallback: string | null): Prom
 };
 
 /**
- * `zettel seat <dir> [name]` — show or change the name you write as.
+ * `zettel seat <dir> [name]` — show or change the override for one record.
  *
  * Printing the SOURCE alongside the name is the point, not decoration: a bare name leaves
  * "why am I writing as THAT?" unanswerable without reading the spec, and in an append-only
@@ -336,7 +370,7 @@ export const cmdSeat = (
   fromArgv: string | null,
   opts?: { env?: string | null; derived?: string | null; configDir?: string | null },
 ): void => {
-  const before = resolveSeat(dir, fromArgv, opts);
+  const before = resolveSeat(dir, fromArgv, { ...opts, allowGlobal: true });
 
   if (next === undefined) {
     if (before === null) {
@@ -348,7 +382,7 @@ export const cmdSeat = (
     return;
   }
 
-  // The STORING door. `zettel seat <dir> <name>` is a command line, not a conversation, so it
+  // The record override door. `zettel seat <dir> <name>` is a command line, not a conversation, so it
   // refuses rather than normalizes — and it refuses BEFORE writing, so a rejected name never
   // becomes the record's remembered default and never has to be un-stored.
   if (!isMintableSeat(next)) throw new Error(seatRefusal(next, `zettel seat ${dir}`));
@@ -365,4 +399,25 @@ export const cmdSeat = (
       `which takes priority over the stored seat.`,
     );
   }
+};
+
+export const cmdGlobalSeat = (
+  next: string | undefined,
+  opts?: { configDir?: string | null },
+): void => {
+  const before = readGlobalSeat(opts);
+
+  if (next === undefined) {
+    if (before === null) {
+      console.log("no global seat set");
+      console.error("zettel: set one with 'zettel seat --global <name>'.");
+      return;
+    }
+    console.log(`${before.seat}  (${describeSource({ seat: before.seat, source: "global", chosen: before.chosen }, opts)})`);
+    return;
+  }
+
+  if (!isMintableSeat(next)) throw new Error(seatRefusal(next, "zettel seat --global"));
+  writeGlobalSeat(next, opts);
+  console.log(`global seat is now ${next}${before && before.seat !== next ? `  (was ${before.seat})` : ""}`);
 };

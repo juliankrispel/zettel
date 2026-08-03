@@ -25,8 +25,8 @@ import { cmdEdit } from "./edit.ts";
 import { cliInvocation } from "./paths.ts";
 import { bootstrapCheck, bootstrapWarning, cmdBootstrap, promptBootstrapTargets } from "./bootstrap.ts";
 import {
-  resolveSeat, promptForSeat, writeStoredSeat, cmdSeat, describeSource, seatsPath,
-  assertMintableSeat,
+  resolveSeat, promptForSeat, writeGlobalSeat, cmdSeat, cmdGlobalSeat, describeSource, identityPath,
+  assertMintableSeat, isHumanSeat,
   type SeatRead, type SeatSource,
 } from "./seat.ts";
 import { renderHelp, VERBS } from "./help.ts";
@@ -550,11 +550,11 @@ let ACTING: SeatRead | null = null;
 // this before it can construct a Client) means a new write verb inherits the refusal for
 // free; there is nothing to remember to add it to.
 const requireAgent = (dir: string | null): string => {
-  const read = resolveSeat(dir, ARGV_AGENT);
+  const read = resolveSeat(dir, ARGV_AGENT, { allowGlobal: process.stdin.isTTY });
   if (read === null) {
     throw new Error(
       "no agent identity for a write. Pass --agent <name>, set ZETTEL_AGENT, or run " +
-      "'zettel seat <dir> <name>' to store one for this record.",
+      "'zettel seat --global <name>' from a terminal to store your human default.",
     );
   }
   // The SAME accessor that makes an identity mandatory makes it WELL-FORMED, for the same
@@ -572,12 +572,12 @@ const requireAgent = (dir: string | null): string => {
 // notice is wrong, and in an append-only record noticing late is noticing too late.
 const actingSuffix = (): string => (ACTING ? ` as ${ACTING.seat}` : "");
 
-// PERSIST ONLY A SEAT A HUMAN CHOSE ABOUT THE RECORD.
+// PERSIST ONLY A HUMAN SEAT A HUMAN CHOSE.
 //
 // This falls out of the row-14 house rule — a wrong identity is worse than no identity, and
-// blank is absent, never a name. `.seat` is a DEFAULT THAT OUTLIVES THE SESSION THAT WROTE IT,
-// so the only things allowed into it are choices that were about the RECORD: the init prompt's
-// answer, or an explicit `--agent`. Never a claim that was about the SESSION.
+// blank is absent, never a name. A default outlives the session that wrote it, so the only
+// things allowed into it are human choices: the init prompt's answer, an explicit human
+// `--agent`, or an already-stored global identity. Never a claim that was about the SESSION.
 //
 // A worktree derivation is obviously a session's claim about itself. `ZETTEL_AGENT` is less
 // obviously one, and is the more dangerous of the two: it is how tooling hands a session its
@@ -587,21 +587,21 @@ const actingSuffix = (): string => (ACTING ? ` as ${ACTING.seat}` : "");
 // The test is the SOURCE, taken from resolveSeat, which already knows. Do not re-derive "did a
 // human choose this" from the shape of the string: a name is not self-describing, and a
 // heuristic over spellings is how `cc/`-prefixed derivations got mistaken for decisions before.
-const CHOSEN_ABOUT_THE_RECORD: readonly SeatSource[] = ["prompt", "flag"];
+const GLOBAL_HUMAN_SOURCES: readonly SeatSource[] = ["prompt", "flag", "global"];
 
 const persistSeat = (dir: string, read: SeatRead): void => {
-  if (!CHOSEN_ABOUT_THE_RECORD.includes(read.source)) {
+  if (!GLOBAL_HUMAN_SOURCES.includes(read.source) || !isHumanSeat(read.seat)) {
     // Not an error — the record is born and correctly attributed. It simply has no default, and
     // saying so is the point: silence here reads as "stored", and the next person would only
     // find out when a write refused.
     console.log(`  seat stored : no — ${describeSource(read)}, which is this session's claim about itself, not a choice about this record`);
-    console.error(`zettel: set this record's default with 'zettel seat ${dir} <name>' (writes here refuse until then).`);
+    console.error("zettel: set your human default with 'zettel seat --global <name>' (agent/session seats are never remembered).");
     return;
   }
-  // Stored in per-user config keyed by the record's realpath — OUTSIDE the record, so it cannot
-  // travel by git, by `cp -r`, by tar, or by any transport yet invented. See seat.ts.
-  writeStoredSeat(dir, read.seat);
-  console.log(`  seat stored : ${seatsPath()}  (per-user config — never inside the record, so it cannot travel with it)`);
+  // Stored in per-user config OUTSIDE the record, so it cannot travel by git, by `cp -r`, by tar,
+  // or by any transport yet invented. See seat.ts.
+  writeGlobalSeat(read.seat);
+  console.log(`  seat stored : ${identityPath()}  (global human default — never inside the record, so it cannot travel with it)`);
 };
 
 // `positionals` already has every option removed AND stops being option-scanned at the free-text
@@ -626,7 +626,7 @@ if (flags.has("help") || !verb) {
 
 // ONE source for the text (help.ts), two triggers: --help above prints it to stdout, a usage
 // error prints the same page to stderr.
-const usage = () => {
+const usage = (): never => {
   console.error(renderHelp(verb));
   process.exit(1);
 };
@@ -691,6 +691,53 @@ const main = async (): Promise<void> => {
       console.log(`${r.action} ${r.path}${r.note ? ` — ${r.note}` : ""}`);
     }
   }
+  else if (verb === "seat") {
+    if (flags.has("global")) {
+      if (rest.length > 0) {
+        throw new Error(
+          `zettel seat --global: a seat name is a single argument, and ${1 + rest.length} were given ` +
+          `(${[dir, ...rest].filter((x): x is string => x !== undefined).join(" ")}). Nothing was stored.`,
+        );
+      }
+      cmdGlobalSeat(dir);
+      return;
+    }
+    const recordDir: string = dir ?? usage();
+    warnIfUnbootstrapped(verb, recordDir);
+    // REFUSE the extra tokens; do not join them. `zettel seat <dir> Julian Krispel` used to store
+    // `Julian`, drop `Krispel`, and exit 0 — and a silently truncated identity is not a cosmetic
+    // loss here: the stored seat then signs every future transaction in an append-only record,
+    // where attribution can be annotated but never corrected.
+    //
+    // Refusal rather than "take the whole tail as the name", for two reasons:
+    //   * `seat` is not a free-text verb (TEXT_AFTER in args.ts names exactly append/comment/reply,
+    //     and the front page's Arguments paragraph is gated against that list). Making its last
+    //     argument free text would change the parser's shape — options would stop being legal
+    //     after the name — to fix an arity check.
+    //   * The joined name would carry a space, and a seat travels in txn FILENAMES. A space is
+    //     outside the seat grammar (collab-proto/src/seat-grammar.ts — one or two lowercase
+    //     segments, joined by at most one `/`), which `writeTxn` and the butler's POST path both
+    //     enforce from that one definition. So `Julian Krispel` is now refused at the door with a
+    //     suggestion rather than written locally and then rejected by the record server with a
+    //     400 — which is what used to happen, measured. Accepting a name the transport cannot
+    //     carry is the same class of defect as truncating one, with a longer fuse.
+    //
+    //     (This bullet used to quote the butler's own `TXN_NAME` regex. That regex no longer
+    //     exists — the butler imports the grammar instead of restating it — and prose that
+    //     outlives the code it describes has now bitten this branch four separate times. If you
+    //     are about to paste a pattern into a comment: name the module that owns it instead.)
+    // help.ts documents exactly one optional name slot for record-scoped seats, so this is the
+    // behaviour the help text already claims.
+    if (rest.length > 1) {
+      throw new Error(
+        `zettel seat: a seat name is a single argument, and ${rest.length} were given ` +
+        `(${rest.join(" ")}). Nothing was stored. Use one token — 'zettel seat ${recordDir} ${rest[0]}' ` +
+        `or 'zettel seat ${recordDir} ${rest.join("-").toLowerCase()}' — because the name is written ` +
+        `into every txn filename, and everything you write is attributed to it permanently.`,
+      );
+    }
+    cmdSeat(recordDir, rest[0], ARGV_AGENT);
+  }
   else if (!dir) usage();
   else if (verb === "read") {
     warnIfUnbootstrapped(verb, dir);
@@ -711,7 +758,7 @@ const main = async (): Promise<void> => {
     //
     // `resolveSeat(null, ...)` is passed null for the dir DELIBERATELY: the record does not
     // exist yet, so there is no .seat to consult.
-    const resolved = resolveSeat(null, ARGV_AGENT);
+    const resolved = resolveSeat(null, ARGV_AGENT, { allowGlobal: process.stdin.isTTY });
     const read: SeatRead = resolved ?? {
       seat: await promptForSeat(dir), // throws (does not hang) when stdin is not a TTY
       source: "prompt",
@@ -766,42 +813,6 @@ const main = async (): Promise<void> => {
     // Deliberately does NOT return or exit: the feed holds the process open. This is the CLI's
     // only long-running verb, and the reason its errors are guarded inside runWatch rather than
     // here — this catch cannot see anything a watcher callback throws.
-  }
-  else if (verb === "seat") {
-    warnIfUnbootstrapped(verb, dir);
-    // REFUSE the extra tokens; do not join them. `zettel seat <dir> Julian Krispel` used to store
-    // `Julian`, drop `Krispel`, and exit 0 — and a silently truncated identity is not a cosmetic
-    // loss here: the stored seat then signs every future transaction in an append-only record,
-    // where attribution can be annotated but never corrected.
-    //
-    // Refusal rather than "take the whole tail as the name", for two reasons:
-    //   * `seat` is not a free-text verb (TEXT_AFTER in args.ts names exactly append/comment/reply,
-    //     and the front page's Arguments paragraph is gated against that list). Making its last
-    //     argument free text would change the parser's shape — options would stop being legal
-    //     after the name — to fix an arity check.
-    //   * The joined name would carry a space, and a seat travels in txn FILENAMES. A space is
-    //     outside the seat grammar (collab-proto/src/seat-grammar.ts — one or two lowercase
-    //     segments, joined by at most one `/`), which `writeTxn` and the butler's POST path both
-    //     enforce from that one definition. So `Julian Krispel` is now refused at the door with a
-    //     suggestion rather than written locally and then rejected by the record server with a
-    //     400 — which is what used to happen, measured. Accepting a name the transport cannot
-    //     carry is the same class of defect as truncating one, with a longer fuse.
-    //
-    //     (This bullet used to quote the butler's own `TXN_NAME` regex. That regex no longer
-    //     exists — the butler imports the grammar instead of restating it — and prose that
-    //     outlives the code it describes has now bitten this branch four separate times. If you
-    //     are about to paste a pattern into a comment: name the module that owns it instead.)
-    // help.ts documents `zettel seat <dir> [name]` — one name slot — so this is the behaviour the
-    // help text already claims.
-    if (rest.length > 1) {
-      throw new Error(
-        `zettel seat: a seat name is a single argument, and ${rest.length} were given ` +
-        `(${rest.join(" ")}). Nothing was stored. Use one token — 'zettel seat ${dir} ${rest[0]}' ` +
-        `or 'zettel seat ${dir} ${rest.join("-").toLowerCase()}' — because the name is written ` +
-        `into every txn filename, and everything you write is attributed to it permanently.`,
-      );
-    }
-    cmdSeat(dir, rest[0], ARGV_AGENT);
   }
   else usage();
 };

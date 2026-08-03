@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  resolveSeat, readStoredSeat, writeStoredSeat, seatsPath, describeSource,
+  resolveSeat, readStoredSeat, writeStoredSeat, seatsPath, readGlobalSeat, writeGlobalSeat, identityPath, describeSource,
   type SeatRead, type SeatSource,
 } from "../src/seat.ts";
 
@@ -27,6 +27,16 @@ test("writeStoredSeat then readStoredSeat round-trips the seat and a chosen date
   assert.equal(got?.seat, "julian");
   assert.match(got?.chosen ?? "", /^\d{4}-\d{2}-\d{2}$/, "a chosen date makes 'whose seat is this?' answerable");
   rmSync(d, { recursive: true, force: true });
+  rmSync(c.configDir, { recursive: true, force: true });
+});
+
+test("writeGlobalSeat then readGlobalSeat round-trips the human default and a chosen date", () => {
+  const c = cfg();
+  writeGlobalSeat("julian", c);
+  const got = readGlobalSeat(c);
+  assert.equal(got?.seat, "julian");
+  assert.match(got?.chosen ?? "", /^\d{4}-\d{2}-\d{2}$/, "a chosen date makes 'whose seat is this?' answerable");
+  assert.deepEqual(readdirSync(c.configDir), ["identity.json"]);
   rmSync(c.configDir, { recursive: true, force: true });
 });
 
@@ -71,6 +81,13 @@ test("a corrupt config degrades to no stored seat instead of throwing", () => {
   assert.equal(readStoredSeat(d, c), null);
   assert.equal(resolveSeat(d, null, { ...c, env: null, derived: null }), null);
   rmSync(d, { recursive: true, force: true });
+  rmSync(c.configDir, { recursive: true, force: true });
+});
+
+test("a corrupt global identity degrades to no global seat instead of throwing", () => {
+  const c = cfg();
+  writeFileSync(identityPath(c), "{ this is not json");
+  assert.equal(readGlobalSeat(c), null);
   rmSync(c.configDir, { recursive: true, force: true });
 });
 
@@ -150,6 +167,30 @@ test("with no worktree, the stored seat is used", () => {
   rmSync(c.configDir, { recursive: true, force: true });
 });
 
+test("with no record override, the global human seat is used only when allowed", () => {
+  const d = tmp();
+  const c = cfg();
+  writeGlobalSeat("julian", c);
+  assert.equal(resolveSeat(d, null, { ...c, env: null, derived: null })?.seat, undefined);
+  const r = resolveSeat(d, null, { ...c, env: null, derived: null, allowGlobal: true });
+  assert.equal(r?.seat, "julian");
+  assert.equal(r?.source, "global");
+  rmSync(d, { recursive: true, force: true });
+  rmSync(c.configDir, { recursive: true, force: true });
+});
+
+test("a stored agent-shaped seat is not a default identity", () => {
+  const d = tmp();
+  const c = cfg();
+  writeStoredSeat(d, "cc/codex", c);
+  writeGlobalSeat("julian", c);
+  const r = resolveSeat(d, null, { ...c, env: null, derived: null, allowGlobal: true });
+  assert.equal(r?.seat, "julian", "stale agent/session defaults must not shadow the human identity");
+  assert.equal(r?.source, "global");
+  rmSync(d, { recursive: true, force: true });
+  rmSync(c.configDir, { recursive: true, force: true });
+});
+
 test("--agent outranks everything; env outranks worktree", () => {
   const d = tmp();
   const c = cfg();
@@ -191,7 +232,7 @@ test("a hand-planted <dir>/.seat is never consulted", () => {
 // the returned structure. A pin on the enum would pass while every printed line said the same
 // thing -- which is precisely the defect that shipped in routeWake's first draft.
 test("every seat source describes itself differently in the printed line", () => {
-  const sources: SeatSource[] = ["flag", "env", "worktree", "config", "prompt"];
+  const sources: SeatSource[] = ["flag", "env", "worktree", "config", "global", "prompt"];
   const lines = sources.map((source) => describeSource({ seat: "x", source } satisfies SeatRead));
   assert.equal(new Set(lines).size, sources.length, `sources must not share a description: ${lines.join(" | ")}`);
   for (const l of lines) assert.ok(l.length > 0);
@@ -203,5 +244,13 @@ test("the stored source names the config file and the date it was chosen", () =>
   const line = describeSource({ seat: "julian", source: "config", chosen: "2026-07-30" }, c);
   assert.match(line, /seats\.json/, `must name the file, got: ${line}`);
   assert.match(line, /chosen 2026-07-30/, `must name the date, got: ${line}`);
+  rmSync(c.configDir, { recursive: true, force: true });
+});
+
+test("the global source names the identity file and the date it was chosen", () => {
+  const c = cfg();
+  const line = describeSource({ seat: "julian", source: "global", chosen: "2026-08-03" }, c);
+  assert.match(line, /identity\.json/, `must name the file, got: ${line}`);
+  assert.match(line, /chosen 2026-08-03/, `must name the date, got: ${line}`);
   rmSync(c.configDir, { recursive: true, force: true });
 });

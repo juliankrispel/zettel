@@ -76,6 +76,7 @@ test("every write verb inherits the refusal, not just init", () => {
   try {
     const rec = join(d, "r.zettel");
     assert.equal(cli(["init", rec, "--agent", "julian"], d).status, 0);
+    assert.equal(cli(["seat", rec, "julian"], d).status, 0);
     const before = treeOf(rec);
     // `--agent` goes BEFORE the verb: append/comment/reply are free-TEXT verbs, so a trailing
     // `--agent` is content by design (args.ts's TEXT_AFTER), not an option.
@@ -103,6 +104,7 @@ test("watch requires a butler URL so the watched seat is mentionable", () => {
   try {
     const rec = join(d, "r.zettel");
     assert.equal(cli(["init", rec, "--agent", "julian"], d).status, 0);
+    assert.equal(cli(["seat", rec, "julian"], d).status, 0);
     const before = treeOf(rec);
 
     const r = cli(["--agent", "cc/codex", "watch", rec], d);
@@ -174,6 +176,7 @@ test("a hand-edited bad seats.json entry refuses rather than mints", () => {
   try {
     const rec = join(d, "r.zettel");
     assert.equal(cli(["init", rec, "--agent", "julian"], d).status, 0);
+    assert.equal(cli(["seat", rec, "julian"], d).status, 0);
     const before = treeOf(rec);
 
     // The fourth door: nobody typed this today. A person edited the file months ago, or a
@@ -198,6 +201,7 @@ test("`zettel seat <dir> <name>` refuses before storing, so nothing has to be un
   try {
     const rec = join(d, "r.zettel");
     assert.equal(cli(["init", rec, "--agent", "julian"], d).status, 0);
+    assert.equal(cli(["seat", rec, "julian"], d).status, 0);
     const r = cli(["seat", rec, "Julian_Krispel"], d);
     assert.notEqual(r.status, 0, r.both);
     assert.match(r.stderr, /julian-krispel/, r.both);
@@ -221,7 +225,7 @@ const LEGACY_SEAT = "Legacy_Agent/Session_1";
 const legacyRecord = (d: string): string => {
   const rec = join(d, "legacy.zettel");
   assert.equal(cli(["init", rec, "--agent", "julian"], d).status, 0);
-  assert.equal(cli(["append", rec, "a line from before the grammar"], d).status, 0);
+  assert.equal(cli(["--agent", "julian", "append", rec, "a line from before the grammar"], d).status, 0);
   const txns = join(rec, "txns");
   mkdirSync(join(txns, "Legacy_Agent"), { recursive: true });
   for (const f of readdirSync(txns).filter((f2) => f2.endsWith(".json"))) {
@@ -341,8 +345,8 @@ test("a stranger types 'Julian Krispel' at the real prompt and gets a working re
     const files = treeOf(join(rec, "txns"));
     assert.deepEqual(files, ["julian-krispel.0.json"], files.join(","));
     assert.match(cli(["read", rec, "--authors"], d).stdout, /julian-krispel/);
-    // ...and the confirmed name was stored, so the next verb needs no flag.
-    assert.equal(cli(["append", rec, "a line"], d).stdout.includes("as julian-krispel"), true);
+    const identity = JSON.parse(readFileSync(join(d, "xdg", "zettel", "identity.json"), "utf8")) as { seat?: string };
+    assert.equal(identity.seat, "julian-krispel", "the confirmed human name becomes the global default");
   } finally {
     rmSync(d, { recursive: true, force: true });
   }

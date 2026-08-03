@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cmdSeat, writeStoredSeat, readStoredSeat } from "../src/seat.ts";
+import { cmdSeat, cmdGlobalSeat, writeStoredSeat, readStoredSeat, readGlobalSeat } from "../src/seat.ts";
 
 const tmp = () => {
   const d = `/tmp/zettel-seatverb-test-${Math.random().toString(36).slice(2)}`;
@@ -62,6 +62,25 @@ test("writing a first seat where none existed does not claim a previous one", ()
   rmSync(c.configDir, { recursive: true, force: true });
 });
 
+test("global seat can be shown and changed without a record path", () => {
+  const c = cfg();
+  const first = capture(() => cmdGlobalSeat("julian", c));
+  assert.equal(readGlobalSeat(c)?.seat, "julian");
+  assert.match(first.out, /global seat is now julian/);
+
+  const shown = capture(() => cmdGlobalSeat(undefined, c));
+  assert.match(shown.out, /julian/);
+  assert.match(shown.out, /identity\.json/, `must name the source, got: ${shown.out}`);
+  rmSync(c.configDir, { recursive: true, force: true });
+});
+
+test("global seat refuses an agent-shaped session name", () => {
+  const c = cfg();
+  assert.throws(() => cmdGlobalSeat("cc/codex", c), /agent\/session seat/);
+  assert.equal(readGlobalSeat(c), null);
+  rmSync(c.configDir, { recursive: true, force: true });
+});
+
 // Storing a seat while a higher-priority source wins would otherwise look like a no-op: the
 // config changes, the next command ignores it, and nothing said so.
 test("writing under a shadowing override warns on stderr, and still writes", () => {
@@ -105,14 +124,26 @@ const cli = (args: string[], cwd: string, env: NodeJS.ProcessEnv = {}): string =
     stdio: ["ignore", "pipe", "pipe"],
   });
 
-test("a record with a stored seat lets init'd verbs write without --agent or env", () => {
+test("init with a human --agent stores the global identity, not a record override", () => {
   const d = tmp();
   const rec = `${d}/r.zettel`;
-  // `init --agent` is a choice about the record, so it stores — this is the prompt's path too.
+  // `init --agent julian` is a human default, so it stores globally rather than keying the
+  // identity to this one record path.
   const init = cli(["init", rec, "--agent", "julian"], d);
-  assert.match(init, /seat stored : .*seats\.json/, `init must store a chosen seat, got: ${init}`);
-  const out = cli(["append", rec, "a line from the stored seat"], d);
-  assert.match(out, /as julian/, `append must echo its seat, got: ${out}`);
+  assert.match(init, /seat stored : .*identity\.json/, `init must store a human default, got: ${init}`);
+  assert.equal(readGlobalSeat({ configDir: join(d, "xdg", "zettel") })?.seat, "julian");
+  assert.equal(readStoredSeat(rec, { configDir: join(d, "xdg", "zettel") }), null);
+  rmSync(d, { recursive: true, force: true });
+});
+
+test("zettel seat --global works through the CLI", () => {
+  const d = tmp();
+  const out = cli(["seat", "--global", "julian-krispel"], d);
+  assert.match(out, /global seat is now julian-krispel/, out);
+  assert.equal(readGlobalSeat({ configDir: join(d, "xdg", "zettel") })?.seat, "julian-krispel");
+  const shown = cli(["seat", "--global"], d);
+  assert.match(shown, /julian-krispel/);
+  assert.match(shown, /identity\.json/);
   rmSync(d, { recursive: true, force: true });
 });
 

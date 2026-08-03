@@ -43,9 +43,9 @@ export const VERBS: Record<string, VerbHelp> = {
     example: "zettel init thesis.zettel",
     prose:
       "Creates an empty record: a base plus one birth transaction under your seat.\n" +
-      "If no seat is set yet, this asks for your name once and remembers it. A name\n" +
-      "from ZETTEL_AGENT or your worktree signs the record but is NOT remembered —\n" +
-      "only a name you chose about this record becomes its default.\n" +
+      "If no seat is set yet, this asks for your name once and remembers it as your\n" +
+      "global human default. A name from ZETTEL_AGENT, a worktree, or an agent-shaped\n" +
+      "--agent signs the record but is NOT remembered.\n" +
       "If a record ever misbehaves, KEEP the directory — records are cheap, and a\n" +
       "deleted misbehaving one is a diagnosis you can never re-run.",
   },
@@ -163,12 +163,15 @@ export const VERBS: Record<string, VerbHelp> = {
       "itself a new write, and --show-deleted still reveals it.",
   },
   seat: {
-    usage: "zettel seat <dir> [name]",
-    example: "zettel seat thesis.zettel",
+    usage: "zettel seat [--global] <dir-or-name> [name]",
+    example: "zettel seat --global julian-krispel",
     prose:
-      "Shows the name you write as, and where it came from. With a name, changes it.\n" +
-      "Stored in your own config (~/.config/zettel/seats.json), keyed by the record's\n" +
-      "path — never inside the record itself, so it cannot travel with a copy of it.",
+      "Shows or changes identity defaults.\n" +
+      "--global shows or sets your human default in ~/.config/zettel/identity.json;\n" +
+      "this is what plain human commands such as 'zettel edit <dir>' use from a\n" +
+      "terminal. Without --global, shows or changes the override for one record in\n" +
+      "~/.config/zettel/seats.json. Agent/session seats belong in --agent or\n" +
+      "ZETTEL_AGENT, not in defaults.",
   },
   watch: {
     usage: "zettel watch <dir> --butler <url> [--next] [--json] [--wake-on-agents]",
@@ -203,9 +206,9 @@ ${Object.entries(VERBS)
 Details:  zettel <verb> --help
 
 Identity: everything you write is attributed to your seat. 'zettel init' asks
-          for it once, if nothing else names you, and remembers that answer;
-          'zettel seat <dir>' shows or changes it. Override per-command with
-          --agent <name> or ZETTEL_AGENT.
+          for it once, if nothing else names you, and remembers that answer as
+          your global human default. 'zettel seat --global <name>' shows or
+          changes it. Override per-command with --agent <name> or ZETTEL_AGENT.
           There is no shared default seat — writes refuse without one.
 
 Arguments: options are read up to the point a verb's own free text begins —
@@ -248,6 +251,6 @@ export const renderHelp = (verb?: string): string => {
     `  ${v.example}`,
     ``,
     `Identity: --agent <name>, then ZETTEL_AGENT, then your git worktree name, then`,
-    `          the seat stored for this record in ~/.config/zettel/seats.json.`,
+    `          any record override, then your global human default when a terminal is present.`,
   ].join("\n");
 };

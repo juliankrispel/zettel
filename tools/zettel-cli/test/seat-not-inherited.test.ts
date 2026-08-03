@@ -68,18 +68,24 @@ const storedSeatFor = (configHome: string, rec: string): string | null => {
   return storedSeats(configHome)[key]?.seat ?? null;
 };
 
+const globalSeatFor = (configHome: string): string | null => {
+  const p = join(configHome, "xdg", "zettel", "identity.json");
+  return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as { seat?: string }).seat ?? null : null;
+};
+
 const txnCount = (rec: string): number =>
   (readdirSync(join(rec, "txns"), { recursive: true }) as string[]).filter((f) => String(f).endsWith(".json")).length;
 
 // ---- which sources may be persisted ----------------------------------------
 
-test("an explicit --agent is a choice about the record, and IS stored — outside the record", () => {
+test("an explicit human --agent is stored as the global identity — outside the record", () => {
   const h = home();
   const rec = join(h, "r.zettel");
   try {
     const out = cli(["init", rec, "--agent", "julian"], h);
-    assert.match(out, /seat stored : .*seats\.json/, `must store in per-user config, got: ${out}`);
-    assert.equal(storedSeatFor(h, rec), "julian");
+    assert.match(out, /seat stored : .*identity\.json/, `must store a global human identity, got: ${out}`);
+    assert.equal(globalSeatFor(h), "julian");
+    assert.equal(storedSeatFor(h, rec), null);
 
     // The record directory carries the record and nothing else. This is the whole move.
     assert.deepEqual(
@@ -100,7 +106,8 @@ test("a ZETTEL_AGENT seat is a claim about the session, and is NOT stored", () =
     const out = cli(["init", rec], h, { ZETTEL_AGENT: "cc/amber-otter" });
 
     assert.equal(storedSeatFor(h, rec), null, "a session env seat must not become the record's default");
-    assert.doesNotMatch(out, /seat stored : .*seats\.json/);
+    assert.equal(globalSeatFor(h), null, "a session env seat must not become the global human default");
+    assert.doesNotMatch(out, /seat stored : .*identity\.json/);
 
     // PIN A: attribution is untouched. That session really did perform the birth, so the birth
     // transaction is still signed by it. Persisting and attributing are different acts.
@@ -129,6 +136,7 @@ test("a worktree-derived seat is a claim about the session, and is NOT stored", 
 
     assert.match(out, /seat\s+: cc\/my-session/, `the fixture must actually derive a seat, got: ${out}`);
     assert.equal(storedSeatFor(wt, rec), null, "a derived name must not become the record's default");
+    assert.equal(globalSeatFor(wt), null, "a derived name must not become the global human default");
     assert.equal(txnCount(rec), 1, "the birth txn must still exist");
   } finally {
     rmSync(h, { recursive: true, force: true });
@@ -173,7 +181,7 @@ test("a MOVED record forgets its seat and refuses rather than guessing", () => {
   try {
     cli(["init", rec, "--agent", "julian"], h);
     cli(["--agent", "julian", "append", rec, "the argument begins here"], h);
-    assert.match(cli(["append", rec, "second line"], h), /as julian/, "the stored seat must work in place");
+    assert.equal(globalSeatFor(h), "julian", "the fixture must have a human global default");
 
     const moved = join(h, "elsewhere.zettel");
     renameSync(rec, moved);
@@ -201,7 +209,7 @@ test("a cloned record does not carry its origin's seat: a write with no identity
     const rec = join(origin, "r.zettel");
     cli(["init", rec, "--agent", "julian"], h);
     cli(["--agent", "julian", "append", rec, "the argument begins here"], h);
-    assert.equal(storedSeatFor(h, rec), "julian", "the fixture must have a seat that COULD leak");
+    assert.equal(globalSeatFor(h), "julian", "the fixture must have a human identity that stays local");
 
     git(["add", "-A"], origin);
     git(["commit", "-q", "-m", "share the record"], origin);
@@ -213,8 +221,8 @@ test("a cloned record does not carry its origin's seat: a write with no identity
     assert.ok(txnCount(cloned) >= 1, "the transactions must have travelled");
 
     // THE GATE, asserted as BEHAVIOUR first: a regression fails at "the colleague wrote as
-    // Julian" rather than at a filesystem detail that only implies it. The SAME machine config
-    // is used, so only the PATH differs — which is the whole reason the clone gets nothing.
+    // Julian" rather than at a filesystem detail that only implies it. The command is non-TTY,
+    // so even the same machine's global human identity is not silently borrowed by automation.
     const err = cliFails(["append", cloned, "a line from the colleague"], clone, {
       XDG_CONFIG_HOME: join(h, "xdg"),
     });

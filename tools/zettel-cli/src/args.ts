@@ -222,7 +222,7 @@ export const CLI_OPTIONS: OptionSpec = {
   value: ["agent", "butler", "port", "butler-port"],
   boolean: [
     "help", "authors", "handles", "comments", "show-deleted", "markdown", "off", "no-browser",
-    "repo", "claude", "user", "check", "wake-on-agents", "next", "json",
+    "repo", "claude", "user", "check", "wake-on-agents", "next", "json", "global",
   ],
 };
 
