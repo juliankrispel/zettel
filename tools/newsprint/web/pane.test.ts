@@ -120,6 +120,23 @@ test("a minted mention renders as a mention chip while an unminted @token stays 
   expect(el.textContent).toContain("@not-mintable should stay plain");
 });
 
+test("rich reply markdown renders as typography in the pane", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const c = new Client("julian", base);
+  const { handle } = c.comment(1, 7, 1_785_000_000_000);
+  c.reply(handle, "**bold** then *italic*, `code`, and [link](https://example.com)", 1_785_000_000_001);
+  const view = classify(c.doc).open.find((v) => v.thread.handle === handle)!;
+  const el = paneEl();
+  renderPane({ view, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
+
+  expect(el.querySelector(".turn-body strong")?.textContent).toBe("bold");
+  expect(el.querySelector(".turn-body em")?.textContent).toBe("italic");
+  expect(el.querySelector(".turn-body code")?.textContent).toBe("code");
+  const link = el.querySelector<HTMLAnchorElement>(".turn-body a")!;
+  expect(link.textContent).toBe("link");
+  expect(link.getAttribute("href")).toBe("https://example.com");
+});
+
 test("a working agent claim is shown as ephemeral pane status", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
