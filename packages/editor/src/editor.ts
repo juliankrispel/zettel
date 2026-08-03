@@ -69,6 +69,12 @@ export interface Editor {
   // clock past every id `txn` carries, WITHOUT applying, rendering, or notifying. See
   // mount.ts's observeIds doc comment for the full contract.
   observeIds(txn: Transaction | readonly Transaction[]): void;
+  // ADR 023 amendment (clarified 2026-08-03): re-exposes MountHandle.isComposing -- the ONE
+  // authority on "is a composition open right now", reaching mount's own composition gate.
+  // No consumer of this editor may keep its own tracker of composition state; this is the
+  // read side, and mount's own private compositionstart/compositionend listeners are the
+  // only write side. See mount.ts's isComposing doc comment for the full contract.
+  isComposing(): boolean;
   subscribe(listener: () => void): () => void;
   // Re-render the current Doc and decoration providers without producing a transaction.
   refresh(): void;
@@ -405,6 +411,7 @@ export const createEditor = (opts?: {
     applyExternal(txn) { need().applyExternal(txn); },
     setDoc(next) { need().setDoc(next); },
     observeIds(txn) { need().observeIds(txn); },
+    isComposing() { return need().isComposing(); },
     subscribe(listener) { return need().subscribe(listener); },
     refresh() { need().refresh(); },
     selectionOffsets() { return need().selectionOffsets(); },

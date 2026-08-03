@@ -7,6 +7,7 @@ import { isBodyBlock, readThreads } from "@zettel/marginalia";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
 import { createWriter } from "./writes.ts";
+import { createPeerRenderBoundary } from "./boundary-render.ts";
 import { attachFloatingToolbar, FLOATING_TOOLBAR_CLASS, placeToolbar } from "./floating-toolbar.tsx";
 
 const TOOLBAR = `.${FLOATING_TOOLBAR_CLASS}`;
@@ -255,6 +256,15 @@ test("a real DOM selection's toolbar comment anchors a thread to exactly the sel
   const writer = createWriter({
     client, editor, post: () => {},
     scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+    // Task 8 fix round 1, Finding 1: writes.ts's render now goes through the shared boundary
+    // instead of calling `editor.setDoc` directly -- this test isn't about the boundary's own
+    // policy, so a plain "render immediately" one, same shape as writes.test.ts's own.
+    boundary: createPeerRenderBoundary({
+      pendingLocalEdits: () => 0,
+      composing: () => false,
+      flush: () => {},
+      render: () => { editor.setDoc(client.doc); },
+    }),
   });
 
   const selected = "is different";

@@ -406,11 +406,41 @@ export const createTxnLoop = (
   const setDoc = (next: Doc): void => { doc = next; };
 
   // ADR 023 amendment, refinement 1 -- see the TxnLoop.observeIds doc comment above for the
-  // full contract. Walks against whatever `doc` currently is (this loop var, read fresh per
-  // call -- never a stale capture), since nothing here gets applied.
+  // full contract.
+  //
+  // Task 8 fix round 1, Finding 2: an EARLIER version of this walked every txn against the
+  // SAME static `doc` (this loop's real, un-mutated doc). That drops ids for an `op:"island"`
+  // CHANGE whose target island was itself only just CREATED -- by an earlier op in the SAME
+  // transaction, or by an earlier transaction in the SAME batch (a client catching up on a
+  // burst of arrivals after reconnect: `refresh()` in main.ts calls `observeIds` once with the
+  // WHOLE arriving array). `islandTypeAt` cannot resolve a type for an island that, from the
+  // walk's point of view, does not exist yet -- so `idsInChange` never runs, and the change's
+  // own freshly-minted id (island-comment's `setResolved`/`react` `c.id`) is never observed.
+  // Unlike the Store's own allocator (which self-heals on its NEXT full replay), this editor's
+  // `seatAllocator` never re-walks anything after the fact -- `setDoc` (ADR 023) is a bare
+  // doc-replace, not an id-observing integration -- so a miss here is PERMANENT, not merely
+  // delayed: this editor's own next same-agent mint can come back at or under a counter the
+  // Store already committed, which is exactly the same-agent LWW-dominance hazard `applyExternal`
+  // (below) exists to prevent for a peer's transaction.
+  //
+  // Fix: walk progressively, exactly like `applyExternal`'s per-txn loop does, but into a
+  // THROWAWAY `probe` local -- never assigned back to this loop's real `doc`, never rendered,
+  // never handed to a hook. Applying here is not a second materializer (the global constraint
+  // this ADR exists to enforce): the result is used for nothing but resolving which island an
+  // `op:"island"` change targets, then discarded on the next loop iteration or when this
+  // function returns. `probe` starts from the CURRENT real doc (so an island that already
+  // exists resolves exactly as before) and folds each txn onto itself in order, so a later
+  // txn's change against an island an earlier txn in this SAME call just created now resolves
+  // correctly. No `onSkip`: a throwaway walk that will never render is not a materialization
+  // path a skip needs reporting against (same precedent as `commit`'s own bare `apply(doc, txn)`
+  // call, above, which also passes no sink).
   const observeIds = (txn: Transaction | readonly Transaction[]): void => {
     const txns = Array.isArray(txn) ? txn : [txn as Transaction];
-    for (const t of txns) observeOpIds(doc, alloc, t);
+    let probe = doc;
+    for (const t of txns) {
+      probe = apply(probe, t);
+      observeOpIds(probe, alloc, t);
+    }
   };
 
   return {

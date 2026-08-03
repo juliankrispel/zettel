@@ -7,7 +7,8 @@ import { Client } from "../../collab-proto/src/client-core.ts";
 import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
 import { txnFromJson, txnOf, rangeStart } from "../../collab-proto/src/txn-io.ts";
 import { createCommitScheduler } from "./commit-scheduler.ts";
-import { createPeerRenderBoundary, type PeerRenderBoundary } from "./boundary-render.ts";
+import { type PeerRenderBoundary } from "./boundary-render.ts";
+import { createLiveSync } from "./live-sync.ts";
 import { mountConversation, skipCollector } from "./boot.ts";
 import { classify, type ThreadView } from "./threads.ts";
 import { renderPane } from "./pane.ts";
@@ -770,13 +771,23 @@ const load = async (): Promise<void> => {
   flushLocalEdits = () => scheduler.flush();
   editor.onCommit((txn, meta) => scheduler.onCommit(txn, meta));
 
+  // ADR 023 amendment: the scheduler+boundary assembly (live-sync.ts), extracted so Finding 3
+  // (Task 8 fix round 1) can be covered by a test -- this file's own `load()` cannot be
+  // imported by one. `liveSync.boundary` is the ONE peer-render boundary instance: `refresh()`
+  // (module scope, below) hands it every peer arrival, and `writer` (next) hands it every
+  // write-door mint (Finding 1) -- sharing the instance is what coalesces the two into one
+  // owed render when they race the same open composition. `client`/`editor` are captured
+  // non-null here for the same reason `scheduler` above is.
+  const liveSync = createLiveSync({ editor, client: client!, scheduler });
+  peerBoundary = liveSync.boundary;
+
   // Task 8: the one write door. Every verb flushes the scheduler first (so the Client's own
   // doc, which the write anchors against, never lags a burst the editor already committed),
-  // refuses to mint while pending work survives that flush (an IME composition, per
-  // writes.ts's own doc comment), then folds the Client's freshly-minted txn back into THIS
-  // `editor` via `applyExternal` -- closing the two-allocators-one-seat gate `writes.test.ts`
-  // pins. `client`/`editor` are captured non-null here for the same reason `scheduler` above is.
-  writer = createWriter({ client: client!, editor, scheduler, post, mentionableSeats });
+  // refuses to mint while pending work survives that flush (writes.ts's own `ensureFlushed`),
+  // then feeds the Client's freshly-minted txn's ids to THIS editor's allocator (`observeIds`)
+  // and hands the render to `liveSync.boundary` -- closing both the two-allocators-one-seat
+  // gate AND (Finding 1) the composition gate a direct `setDoc` used to skip entirely.
+  writer = createWriter({ client: client!, editor, scheduler, boundary: liveSync.boundary, post, mentionableSeats });
 
   // Selection tools: one floating toolbar outside the editor's owned DOM. Formatting actions
   // call the editor API directly; comments still enter through Task 8's one write door and open
@@ -796,36 +807,23 @@ const load = async (): Promise<void> => {
     },
   });
 
-  // Composition safety (gate 4): tracked independently of mount's own internal composition
-  // gate, which the public Editor surface doesn't expose. compositionstart/compositionend
-  // BUBBLE (unlike blur), so listening on the same host element mount() just wired its own
-  // (non-exposed) composition listeners to is enough. Registered AFTER `.mount()` above, so
-  // for the SAME element + SAME event, the DOM fires same-element listeners in registration
-  // order: mount's own compositionend handler (which commits the composed run, landing it in
-  // the scheduler's pending queue via onCommit) always runs before this one.
-  // The same two events also gate the input rules: a markdown trigger must not fire under
-  // a half-formed IME character (matchInputRule's third condition), and the rules run in
-  // this file rather than inside mount, so they need their own view of the flag.
-  let composing = false;
-
-  // ADR 023 amendment: the boundary rule (boundary-render.ts) -- a peer transaction has
-  // already been folded into the Store by `refresh()`'s unconditional arrival; this decides
-  // WHEN it is safe to paint. `render` is `editor.setDoc(client.doc)`: by the time it runs,
-  // `flush` (if it ran) has already folded this seat's own pending keystrokes into the
-  // Client's doc, so the Store `setDoc` hands the editor always already contains them.
-  const boundary = createPeerRenderBoundary({
-    pendingLocalEdits: () => scheduler.pendingCount(),
-    composing: () => composing,
-    flush: () => scheduler.flush(),
-    render: () => { editor!.setDoc(client!.doc); },
-  });
-  peerBoundary = boundary;
-
-  $("editor").addEventListener("compositionstart", () => { composing = true; scheduler.setComposing(true); });
+  // Composition safety (gate 4): compositionstart/compositionend BUBBLE (unlike blur), so
+  // listening on the same host element mount() just wired its own (private) composition gate
+  // to is enough to notify the scheduler and drain the boundary. Registered AFTER `.mount()`
+  // above, so for the SAME element + SAME event, the DOM fires same-element listeners in
+  // registration order: mount's own compositionend handler (which commits the composed run,
+  // landing it in the scheduler's pending queue via onCommit) always runs before this one.
+  //
+  // ADR 023 amendment (clarified 2026-08-03): composition state is readable in many places and
+  // writable in exactly one -- mount's own private compositionstart/compositionend listeners,
+  // reached from here (and from `boundary-render.ts`, and from the input-rules wiring below)
+  // ONLY through `editor.isComposing()`. This file used to keep its own local boolean flag
+  // duplicating mount's tracking; that flag is deleted, not bridged (see
+  // composing-authority.test.ts, the grep-gate that pins this).
+  $("editor").addEventListener("compositionstart", () => { scheduler.setComposing(true); });
   $("editor").addEventListener("compositionend", () => {
-    composing = false;
     scheduler.setComposing(false); // flushes the composed run
-    boundary.compositionEnded();   // then any peer render owed while composing
+    liveSync.compositionEnded();   // then any peer/write render owed while composing
   });
 
   // blur does not bubble -- capture on `document` catches it on its way down to whatever
@@ -870,7 +868,10 @@ const load = async (): Promise<void> => {
     handleVocabularyKeydown(e, {
       editor: () => current,
       alloc,
-      composing: () => composing,
+      // The one authority (mount's composition gate), reached through Editor.isComposing --
+      // see the composition-safety comment above `liveSync`'s compositionstart/compositionend
+      // listeners for why this file keeps no `composing` boolean of its own.
+      composing: () => current.isComposing(),
     });
   });
 };

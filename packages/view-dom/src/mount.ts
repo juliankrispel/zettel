@@ -169,6 +169,15 @@ export interface MountHandle {
   // carry, WITHOUT applying, rendering, or notifying. Rendering may be deferred to a
   // flush-safe boundary; clock correctness may not be deferred with it.
   observeIds(txn: Transaction | readonly Transaction[]): void;
+  // ADR 023 amendment (clarified 2026-08-03): the ONE authority on "is a composition open
+  // right now" -- reads the SAME composition gate (composition.ts) `applyExternal` already
+  // buffers behind, promoted from the TEST/DEBUG-ONLY `compositionState` below to a real,
+  // production-facing query. Composition state is readable in many places (this is one of
+  // them) and writable in exactly one -- this gate's own compositionstart/compositionend
+  // listeners, private to mount.ts. A consumer that needs to know whether it is safe to
+  // reconcile the DOM right now (tools/newsprint/web's boundary-render.ts, via
+  // Editor.isComposing) reads THIS, never a tracker of its own.
+  isComposing(): boolean;
   activeMarks(): { bold?: boolean; italic?: boolean; code?: boolean; link?: string; blockType?: string };
   // Presentation refresh outside the transaction path: recomputes projection/decorations and
   // reconciles the DOM without changing Doc, History, allocator, or onCommit stream.
@@ -3095,6 +3104,10 @@ export const mount = (
     // half, split out. No `runExclusive` wrap: this never touches `doc`, never calls a hook,
     // so it cannot re-enter anything a listener could observe.
     observeIds: (txn) => loop.observeIds(txn),
+    // ADR 023 amendment (clarified 2026-08-03): the production `isComposing` query -- see the
+    // interface doc comment. Same underlying read as `compositionState.composing()` below,
+    // which stays TEST/DEBUG ONLY (it also exposes `drained()`, which this does not).
+    isComposing: () => gate.composing(),
     // Root-delegated: resolves against the ROOT binding's doc-view + offset map. A selection
     // inside a table cell is foreign to the root binding, so this returns null for it (the
     // Minor nested-host limitation -- see the interface doc comment).
