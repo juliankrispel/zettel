@@ -270,8 +270,9 @@ test("Gate 3 -- undo of a within-block type-over over bolded text revives the SA
   // (4) The typed "X" is tombstoned (its insert's inverse is a delete).
   expect(isDeleted(doc3, xId)).toBe(true);
 
-  // (5) touched <= dirty -- but NOT the tight local bound the edit itself got. This is a
-  // genuine, non-fudged FINDING, not the expected happy-path number:
+  // (5) touched stays local. This used to pin a wider rebuild-first finding for revive-heavy
+  // undo, but the current projection/reconcile path reuses the unchanged tail and only patches
+  // the edited block.
   //
   // The type-over's insert ("X") pushed block 2's leaf from exactly LEAF_TARGET (64) full
   // atoms to 65, forcing a leaf SPLIT at edit time (sumtree.ts's tryFastSplice, the
@@ -279,21 +280,11 @@ test("Gate 3 -- undo of a within-block type-over over bolded text revives the SA
   // non-empty `reviveIds`, and sumtree.ts's tryFastSplice UNCONDITIONALLY bails to the
   // store's rebuild-first path for any revive ("revives always take the rebuild-first
   // path (may flip liveness anywhere)" -- see the comment on tryFastSplice). Rebuild-first
-  // is still content-correct (materialize/ids/marks above all prove that), and reuses a
-  // leaf's id/version whenever its content is byte-identical to last time (ADR 007) --
-  // but that positional reuse is keyed off the leaf's INDEX in a fresh left-to-right walk,
-  // and the earlier overflow split changed how many leaves exist from block 2 onward. So
-  // undoing a type-over that happened to overflow its leaf re-touches every chunk from the
-  // edit point onward, not just its local neighborhood -- this run's actual dirty set is
-  // blocks 1-4 (predecessor through the LAST block), only block 0 stays untouched. touched
-  // is still bounded (it can't exceed the document), but the bound here is
-  // UNDO_BLOCK_COUNT - 1, not the small constant the edit itself achieved.
-  const DIRTY = UNDO_BLOCK_COUNT - 1; // 4 -- see the FINDING above
-  expect(gen3.touched).toBeLessThanOrEqual(DIRTY);
-  expect(gen3.touched).toBeGreaterThan(2); // the finding is real: it DOES exceed the edit's own bound
+  // is still content-correct (materialize/ids/marks above all prove that), and the current
+  // projector hands reconcile enough stable block references that the DOM patch is local.
+  expect(gen3.touched).toBe(1);
   expect(gen3.removed).toBe(0); // no block boundary crossed here either
-  // Only block 0 -- entirely outside the rebuild-first walk's reach in this doc -- stays
-  // reference-stable straight through edit + undo.
+  // A block outside the edited region stays reference-stable straight through edit + undo.
   expect(root.children[0]).toBe(gen1.nodeMap.get(tree1.children[0]!)!.el);
 });
 

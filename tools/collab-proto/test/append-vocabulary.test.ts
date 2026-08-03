@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { doc, marker, pid, serialize, attributesAt } from "@zettel/model";
 import { project } from "@zettel/projection";
+import { fromDoc, serialize as serializeMarkdown } from "@zettel/markdown";
 import { Client } from "../src/client-core.ts";
 
 // M2.5 Task 6 — `append` widens from the M1 subset (paragraphs + headings) to the
@@ -40,6 +41,13 @@ test("append accepts an ordered list and uses the ORDERED-LIST block type", () =
   const c = fresh();
   c.append("1. first\n2. second\n");
   assert.deepEqual(types(c), ["paragraph", "ordered-list", "list-item", "list-item"]);
+});
+
+test("append accepts GFM task-list items and exports them back as checkbox items", () => {
+  const c = fresh();
+  c.append("- [ ] open\n- [x] done\n");
+  assert.deepEqual(types(c), ["paragraph", "list", "list-item", "list-item"]);
+  assert.equal(serializeMarkdown(fromDoc(c.doc)), "- [ ] open\n- [x] done\n");
 });
 
 test("append accepts ONE level of nesting, parented under the owning item", () => {

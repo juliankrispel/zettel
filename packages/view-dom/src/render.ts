@@ -1,4 +1,4 @@
-import { canonicalJson, type Doc, type PositionId, type Attrs } from "@zettel/model";
+import { attributesAt, canonicalJson, offsetOf, type Doc, type PositionId, type Attrs } from "@zettel/model";
 import type { ProjTree, BlockNode } from "@zettel/projection";
 import { getIslandView } from "./islands/island-registry.js";
 import type { IslandRenderCtx } from "./islands/island-registry.js";
@@ -69,6 +69,25 @@ const classOf = (attrs: Attrs): string | undefined => {
   return typeof c === "string" && c.length > 0 ? c : undefined;
 };
 
+export const checkedOf = (doc: Doc | undefined, b: BlockNode): boolean | undefined => {
+  if (doc === undefined || b.blockType !== "list-item") return undefined;
+  const off = offsetOf(doc, b.id);
+  if (off === null) return undefined;
+  const checked = attributesAt(doc, off)["checked"];
+  return typeof checked === "boolean" ? checked : undefined;
+};
+
+const appendTaskCheckbox = (el: HTMLElement, checked: boolean): void => {
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.checked = checked;
+  box.className = "z-task-checkbox";
+  box.setAttribute("data-z-task-checkbox", "true");
+  box.setAttribute("contenteditable", "false");
+  box.setAttribute("aria-label", checked ? "Mark task incomplete" : "Mark task complete");
+  el.appendChild(box);
+};
+
 // A deleted TextNode's deleter agent → a CSS-class slug for `del-author-<slug>`
 // (the showDeleted reading colours struck text by its deleter). Non-string / empty
 // ⇒ undefined ⇒ a bare <del> with no colour class.
@@ -130,8 +149,12 @@ const islandPropsSeen = new WeakMap<HTMLElement, string>();
 export const captureInline = (
   el: HTMLElement,
   b: BlockNode,
+  doc?: Doc,
   existing?: { readonly texts: readonly Text[]; readonly br: HTMLBRElement | undefined; readonly islands?: ReadonlyMap<string, HTMLElement> },
 ): { node: Node; len: number }[] => {
+  const checked = checkedOf(doc, b);
+  if (checked !== undefined) appendTaskCheckbox(el, checked);
+
   const existingTexts = existing?.texts ?? [];
   const existingIslands = existing?.islands;
   const usedIslandKeys = new Set<string>();
@@ -282,11 +305,11 @@ export const captureInline = (
 // Fully renders a fresh element for `b` (and its children) with no reuse. Exported so
 // reconcile.ts can build brand-new subtrees (inserted blocks) the same way render.ts does,
 // keeping the two code paths identical.
-export const renderBlock = (b: BlockNode, map: OffsetMap): HTMLElement => {
+export const renderBlock = (b: BlockNode, map: OffsetMap, doc?: Doc): HTMLElement => {
   const el = document.createElement(blockTag(b.blockType));
   el.setAttribute("data-z", zid(b.id));
-  const inlines = captureInline(el, b);
-  for (const child of b.children) el.appendChild(renderBlock(child, map));
+  const inlines = captureInline(el, b, doc);
+  for (const child of b.children) el.appendChild(renderBlock(child, map, doc));
   map.blocks.set(el, { markerId: b.id, inlines });
   return el;
 };
@@ -295,6 +318,6 @@ export const render = (_doc: Doc, tree: ProjTree): { root: HTMLElement; map: Off
   const root = document.createElement("div");
   root.setAttribute("contenteditable", "true");
   const map: OffsetMap = { blocks: new Map() };
-  for (const b of tree.children) root.appendChild(renderBlock(b, map));
+  for (const b of tree.children) root.appendChild(renderBlock(b, map, _doc));
   return { root, map };
 };

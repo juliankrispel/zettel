@@ -233,7 +233,8 @@ const listLines = (items: readonly ListItem[], ordered: boolean, depth: number, 
     // Renumbering is a READING (spec § 6, Julian's note): the source's own numbers are not
     // carried, so the serializer never has to hold source-number trivia.
     const bullet = ordered ? `${i + 1}. ` : "- ";
-    out.push(`${"  ".repeat(depth)}${bullet}${inlineText(item.inline)}`);
+    const task = item.checked === undefined ? "" : item.checked ? "[x] " : "[ ] ";
+    out.push(`${"  ".repeat(depth)}${bullet}${task}${inlineText(item.inline)}`);
     for (const child of item.children) {
       if (child.kind !== "list") throw new Error(`unsupported block inside a list item: ${child.kind}`);
       listLines(child.items, child.ordered, depth + 1, out);

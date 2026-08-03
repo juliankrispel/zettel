@@ -57,6 +57,18 @@ test("an ordered list exports as an ordered list, renumbered from 1", () => {
   expect(collect(d).md).toBe("1. first\n2. second\n");
 });
 
+test("task-list checked state exports from marks on list-item markers", () => {
+  const listId = pid("a", 20);
+  let d = doc(
+    marker(listId, "list"),
+    marker(pid("a", 21), "list-item", {}, listId), text(pid("a", 22), "open"),
+    marker(pid("a", 30), "list-item", {}, listId), text(pid("a", 31), "done"),
+  );
+  d = applyOp(d, addMark(d, 1, 2, "checked", pid("m", 1), false));
+  d = applyOp(d, addMark(d, 6, 7, "checked", pid("m", 2), true));
+  expect(collect(d).md).toBe("- [ ] open\n- [x] done\n");
+});
+
 test("marks fold back into spans: bold, italic, code and a link", () => {
   let d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abcd"));
   d = applyOp(d, addMark(d, 1, 2, "bold", pid("m", 1), true));

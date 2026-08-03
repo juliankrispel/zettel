@@ -113,6 +113,9 @@ const buildAppendOps = (doc: Doc, agent: string, alloc: Allocator, blocks: reado
     if (typeof attrs["lang"] === "string") {
       markSpecs.push({ from: markerOffset, to: markerOffset + 1, type: "lang", value: attrs["lang"] });
     }
+    if (typeof attrs["checked"] === "boolean") {
+      markSpecs.push({ from: markerOffset, to: markerOffset + 1, type: "checked", value: attrs["checked"] });
+    }
     return id;
   };
 
@@ -127,7 +130,8 @@ const buildAppendOps = (doc: Doc, agent: string, alloc: Allocator, blocks: reado
       case "list": {
         const listId = emit(b.ordered ? "ordered-list" : "list", { text: "", spans: [] }, {}, parent);
         for (const item of b.items) {
-          const itemId = emit("list-item", item.inline, {}, listId);
+          const attrs = item.checked === undefined ? {} : { checked: item.checked };
+          const itemId = emit("list-item", item.inline, attrs, listId);
           for (const child of item.children) emitBlock(child, itemId);
         }
         return;

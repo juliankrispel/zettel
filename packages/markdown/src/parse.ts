@@ -251,8 +251,15 @@ const startsNewBlock = (line: string): boolean => BLOCK_START_CONSTRUCTS.some((c
 interface ListLine {
   readonly indent: number;
   readonly ordered: boolean;
+  readonly checked?: boolean;
   readonly content: string;
 }
+
+const taskItemOf = (content: string): { checked?: boolean; content: string } => {
+  const m = /^\[([ xX])\](?:\s+(.*))?$/.exec(content);
+  if (!m) return { content };
+  return { checked: m[1]!.toLowerCase() === "x", content: m[2] ?? "" };
+};
 
 // Build a nested list Block from a run of list-item lines, nesting by indent.
 const buildList = (lines: readonly ListLine[]): Block => {
@@ -271,7 +278,8 @@ const buildList = (lines: readonly ListLine[]): Block => {
       stack.push(nested);
       top = nested;
     }
-    const item = { inline: parseInline(line.content), children: [] as Block[] };
+    const checked = line.checked === undefined ? {} : { checked: line.checked };
+    const item = { ...checked, inline: parseInline(line.content), children: [] as Block[] };
     top.list.items.push(item);
     top.last = item;
   }
@@ -317,7 +325,8 @@ export const parseMarkdown = (src: string): Block[] => {
       while (i < lines.length) {
         const m = LIST_RE.exec(lines[i]!);
         if (!m) break;
-        listLines.push({ indent: m[1]!.length, ordered: /\d/.test(m[2]!), content: m[3]! });
+        const item = taskItemOf(m[3]!);
+        listLines.push({ indent: m[1]!.length, ordered: /\d/.test(m[2]!), ...item });
         i++;
       }
       blocks.push(buildList(listLines));

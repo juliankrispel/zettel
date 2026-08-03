@@ -34,6 +34,23 @@ test("an ordered-list block mounts as <ol>, not the <p> fallback", () => {
   }
 });
 
+test("a checked list item renders a checkbox before its text", () => {
+  let d = doc(
+    marker(pid("a", 0), "list"),
+    marker(pid("a", 1), "list-item", {}, pid("a", 0)),
+    text(pid("a", 2), "done"),
+  );
+  d = applyOp(d, addMark(d, 1, 2, "checked", pid("m", 1), true));
+  const { root, map } = render(d, project(d));
+  const li = root.querySelector("li")!;
+  const box = li.querySelector<HTMLInputElement>('input[type="checkbox"][data-z-task-checkbox="true"]')!;
+  expect(box).not.toBeNull();
+  expect(box.checked).toBe(true);
+  expect(li.textContent).toBe("done");
+  expect(map.blocks.get(li)!.inlines).toHaveLength(1);
+  expect(map.blocks.get(li)!.inlines[0]!.len).toBe(4);
+});
+
 test("a code block mounts as <pre> and keeps its interior newlines (shape A)", () => {
   // Task 0 answered shape A: a text run may hold "\n", so a fence is ONE block whose
   // body carries its own newlines — not a container of per-line children.

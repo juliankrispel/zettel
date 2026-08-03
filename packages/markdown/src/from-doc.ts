@@ -78,15 +78,26 @@ const langOf = (doc: Doc, b: BlockNode): string | undefined => {
   return typeof lang === "string" && lang.length > 0 ? lang : undefined;
 };
 
+const checkedOf = (doc: Doc, b: BlockNode): boolean | undefined => {
+  const off = offsetOf(doc, b.id);
+  if (off === null) return undefined;
+  const checked = attributesAt(doc, off)["checked"];
+  return typeof checked === "boolean" ? checked : undefined;
+};
+
 const listOf = (doc: Doc, b: BlockNode, onSkip?: SkipSink): Block => ({
   kind: "list",
   ordered: b.blockType === "ordered-list",
-  items: b.children.map((item): ListItem => ({
-    inline: inlineOf(item, onSkip),
-    // One level of nesting is the slice's scope; a deeper list simply walks again, and a
-    // non-list child of an item (a fence inside a step) exports in place.
-    children: blocksOf(doc, item.children, onSkip),
-  })),
+  items: b.children.map((item): ListItem => {
+    const checked = checkedOf(doc, item);
+    return {
+      ...(checked === undefined ? {} : { checked }),
+      inline: inlineOf(item, onSkip),
+      // One level of nesting is the slice's scope; a deeper list simply walks again, and a
+      // non-list child of an item (a fence inside a step) exports in place.
+      children: blocksOf(doc, item.children, onSkip),
+    };
+  }),
 });
 
 const blocksOf = (doc: Doc, nodes: readonly BlockNode[], onSkip?: SkipSink): Block[] => {

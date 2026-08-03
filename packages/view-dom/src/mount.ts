@@ -479,7 +479,10 @@ export const mount = (
     // is always exactly THIS generation's map. Each reconcile call below is handed the current
     // `nodeMap` as `prev` and its return immediately REPLACES this binding -- the old generation's
     // reference is dropped right here, never retained alongside the new one.
-    let gen = reconcile(hostEl, ctx.project(ctx.getDoc()), undefined);
+    let gen = (() => {
+      const doc = ctx.getDoc();
+      return reconcile(hostEl, ctx.project(doc), undefined, doc);
+    })();
     let map: OffsetMap = gen.offsetMap;
     let nodeMap: NodeMap = gen.nodeMap;
     let lastTouched = gen.touched;
@@ -958,7 +961,8 @@ export const mount = (
     // takeRecords, exactly as the root path does) is what keeps them from being
     // miscounted as escapes with two (or more) bindings live.
     const reconcileHost = (): void => {
-      gen = reconcile(hostEl, ctx.project(ctx.getDoc()), nodeMap); // `nodeMap` here is still the PREVIOUS generation
+      const doc = ctx.getDoc();
+      gen = reconcile(hostEl, ctx.project(doc), nodeMap, doc); // `nodeMap` here is still the PREVIOUS generation
       map = gen.offsetMap;
       nodeMap = gen.nodeMap; // replace, not merge -- the old generation's map is now unreachable
       lastTouched = gen.touched;
@@ -1195,6 +1199,20 @@ export const mount = (
       pushUndo({ group, selBefore: before, selAfter });
       redoStack = [];
       resetBurst();
+    };
+
+    const toggleTaskCheckbox = (box: HTMLInputElement): void => {
+      const blockEl = box.closest("[data-z]");
+      if (!(blockEl instanceof HTMLElement) || !hostEl.contains(blockEl)) return;
+      const entry = map.blocks.get(blockEl);
+      if (entry === undefined) return;
+      const doc = ctx.getDoc();
+      const off = offsetOf(doc, entry.markerId);
+      if (off === null) return;
+      const current = attributesAt(doc, off)["checked"];
+      if (typeof current !== "boolean") return;
+      const before = resolveRange() ?? caretFallback(doc);
+      dispatch(addMark(doc, off, off + 1, "checked", alloc.alloc(1)[0]!, !current), { select: before });
     };
 
     // The caret's current bold/italic marks, projected from attributesAt (which
@@ -2504,10 +2522,19 @@ export const mount = (
       });
     };
 
+    const onClick = (e: MouseEvent): void => {
+      const target = e.target;
+      if (!(target instanceof HTMLInputElement) || target.getAttribute("data-z-task-checkbox") !== "true") return;
+      e.preventDefault();
+      if (isForeign(target)) return;
+      loop.runExclusive(() => toggleTaskCheckbox(target));
+    };
+
     hostEl.addEventListener("beforeinput", onInput as EventListener);
     // capture:true isn't needed -- hostEl IS the target for a Cmd+Z pressed
     // while focus is inside it (keydown bubbles), same as beforeinput above.
     hostEl.addEventListener("keydown", onKeyDown);
+    hostEl.addEventListener("click", onClick);
     // IME composition, root AND cell hosts alike: the gate is ONE mount-wide instance
     // (constructed below, after this factory function -- see `gate`'s own forward-decl
     // comment), so composing in any host toggles the SAME buffer/apply-now decision every
@@ -2577,6 +2604,7 @@ export const mount = (
       destroy: (): void => {
         hostEl.removeEventListener("beforeinput", onInput as EventListener);
         hostEl.removeEventListener("keydown", onKeyDown);
+        hostEl.removeEventListener("click", onClick);
         hostEl.removeEventListener("compositionstart", onCompositionStart);
         hostEl.removeEventListener("compositionend", onCompositionEnd);
         document.removeEventListener("selectionchange", onSelectionChange);

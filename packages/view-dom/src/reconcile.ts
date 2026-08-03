@@ -1,5 +1,6 @@
 import type { ProjTree, BlockNode } from "@zettel/projection";
-import { blockTag, captureInline, renderBlock, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
+import type { Doc } from "@zettel/model";
+import { blockTag, captureInline, checkedOf, renderBlock, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
 
 // Two-generation node map: BlockNode (the projector's own object identity) -> the element +
 // offset entry it produced. `reconcile` builds a FRESH one every call and hands it back; the
@@ -72,6 +73,27 @@ const partitionChildren = (el: HTMLElement): { blockChildren: Map<string, HTMLEl
   return { blockChildren, textNodes, br, staleInlineNodes, islands };
 };
 
+const directTaskCheckbox = (el: HTMLElement): HTMLInputElement | undefined => {
+  for (const child of Array.from(el.childNodes)) {
+    if (
+      child.nodeType === Node.ELEMENT_NODE &&
+      (child as Element).tagName === "INPUT" &&
+      (child as Element).getAttribute("data-z-task-checkbox") === "true"
+    ) return child as HTMLInputElement;
+  }
+  return undefined;
+};
+
+const refreshTaskCheckbox = (el: HTMLElement, b: BlockNode, doc: Doc | undefined): boolean => {
+  const checked = checkedOf(doc, b);
+  const box = directTaskCheckbox(el);
+  if (checked === undefined) return box === undefined;
+  if (box === undefined) return false;
+  box.checked = checked;
+  box.setAttribute("aria-label", checked ? "Mark task incomplete" : "Mark task complete");
+  return true;
+};
+
 // Patches `el` in place so its inline text/placeholder content and caret filler match `b`,
 // reusing existing text nodes positionally and updating `.data` only where it differs. Then
 // recurses into `b.children` via reconcileChildren, matched against `existingBlockChildren`
@@ -90,6 +112,7 @@ const reconcileBlockInto = (
   prev: NodeMap | undefined,
   nodeMap: NodeMap,
   counters: { touched: number; removed: number },
+  doc?: Doc,
 ): void => {
   const { blockChildren: ownBlockChildren, textNodes, br, staleInlineNodes, islands } = partitionChildren(el);
   const blockChildren = existingBlockChildren ?? ownBlockChildren;
@@ -118,7 +141,7 @@ const reconcileBlockInto = (
   // blocks — see renderBlock and the cursor comment in reconcileChildren below).
   // `firstBlockChildEl`, captured before the call, is where they actually belong.
   const firstBlockChildEl = Array.from(ownBlockChildren.values())[0];
-  const inlines = captureInline(el, b, { texts: textNodes, br, islands });
+  const inlines = captureInline(el, b, doc, { texts: textNodes, br, islands });
   if (firstBlockChildEl) {
     // Move every non-block-child node captureInline just appended back in front of the block
     // children, preserving their relative order — `insertBefore(node, firstBlockChildEl)` for
@@ -137,7 +160,7 @@ const reconcileBlockInto = (
   // Recurse into children BEFORE recording this block's own map entry: map.blocks must
   // iterate in post-order (children before their parent) — see the note on captureInline
   // in render.ts and findBlock in selection.ts, which relies on that order.
-  reconcileChildren(el, b.children, blockChildren, map, prev, nodeMap, counters);
+  reconcileChildren(el, b.children, blockChildren, map, prev, nodeMap, counters, doc);
   map.blocks.set(el, { markerId: b.id, inlines });
 };
 
@@ -170,6 +193,7 @@ const reconcileChildren = (
   prev: NodeMap | undefined,
   nodeMap: NodeMap,
   counters: { touched: number; removed: number },
+  doc?: Doc,
 ): void => {
   // Remove stale (no-longer-projected) keyed elements FIRST, before placement, so the
   // cursor walk below only ever encounters block-children that are actually going to
@@ -197,7 +221,7 @@ const reconcileChildren = (
 
     const cached = prev?.get(b);
     let el: HTMLElement;
-    if (cached && b.children.length === 0) {
+    if (cached && b.children.length === 0 && refreshTaskCheckbox(cached.el, b, doc)) {
       // FAST PATH: a reference-skipped LEAF block (no descendants to lose) -- reuse the exact
       // element + offset entry from last generation verbatim, and carry the cache entry forward
       // into the NEW generation's nodeMap so a later reconcile can still hit it as long as the
@@ -224,14 +248,14 @@ const reconcileChildren = (
       // even though nothing in its own content actually changed; see the report for the
       // resulting touched()-count trade-off).
       el = cached.el;
-      reconcileBlockInto(el, b, map, undefined, prev, nodeMap, counters);
+      reconcileBlockInto(el, b, map, undefined, prev, nodeMap, counters, doc);
       nodeMap.set(b, { el, entry: map.blocks.get(el)! });
       counters.touched++;
     } else {
       const existing = existingByKey.get(key);
       if (existing && existing.tagName.toLowerCase() === blockTag(b.blockType)) {
         el = existing;
-        reconcileBlockInto(el, b, map, undefined, prev, nodeMap, counters);
+        reconcileBlockInto(el, b, map, undefined, prev, nodeMap, counters, doc);
       } else if (existing) {
         // Matched id, but blockType (hence tag) changed: a tag change requires a new element
         // (the DOM has no way to change an element's tagName in place), so the block's OWN
@@ -250,13 +274,13 @@ const reconcileChildren = (
         // to an already-detached node would throw.
         if (existing === cursor) cursor = existing.nextSibling;
         existing.remove();
-        reconcileBlockInto(el, b, map, oldChildren, prev, nodeMap, counters);
+        reconcileBlockInto(el, b, map, oldChildren, prev, nodeMap, counters, doc);
       } else {
         // No existing element for this id at all: nothing to reuse. Its descendants (if any)
         // aren't individually recorded into nodeMap here — a freshly-inserted subtree's
         // children only become reference-skip candidates once the projector's cache has had a
         // chance to hand back stable BlockNode objects for them on some later call.
-        el = renderBlock(b, map);
+        el = renderBlock(b, map, doc);
       }
       // CHANGED / NEW: record the freshly-built entry and count the touch. map.blocks.get(el)
       // is guaranteed set by this point — every branch above sets it (reconcileBlockInto sets it
@@ -287,11 +311,12 @@ export const reconcile = (
   root: HTMLElement,
   tree: ProjTree,
   prev?: NodeMap,
+  doc?: Doc,
 ): { offsetMap: OffsetMap; nodeMap: NodeMap; touched: number; removed: number } => {
   const map: OffsetMap = { blocks: new Map() };
   const nodeMap: NodeMap = new Map();
   const counters = { touched: 0, removed: 0 };
   const { blockChildren } = partitionChildren(root);
-  reconcileChildren(root, tree.children, blockChildren, map, prev, nodeMap, counters);
+  reconcileChildren(root, tree.children, blockChildren, map, prev, nodeMap, counters, doc);
   return { offsetMap: map, nodeMap, touched: counters.touched, removed: counters.removed };
 };

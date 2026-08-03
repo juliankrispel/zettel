@@ -17,6 +17,7 @@ export type Block =
   | { readonly kind: "list"; readonly ordered: boolean; readonly items: readonly ListItem[] };
 
 export interface ListItem {
+  readonly checked?: boolean; // GFM task-list item when present
   readonly inline: Inline; // the item's own one-line content
   readonly children: readonly Block[]; // nested lists
 }

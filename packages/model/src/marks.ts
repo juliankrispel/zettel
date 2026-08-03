@@ -69,6 +69,7 @@ export const markConfig: Readonly<Record<string, MarkTypeConfig>> = {
   code: { startBias: "before", endBias: "after" },
   blockType: { startBias: "before", endBias: "after" },
   parent: { startBias: "before", endBias: "after" },
+  checked: { startBias: "before", endBias: "after" },
 };
 export const configFor = (type: string): MarkTypeConfig => markConfig[type] ?? DEFAULT_MARK_CONFIG;
 

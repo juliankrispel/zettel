@@ -28,6 +28,20 @@ test("parseMarkdown: a fenced code block is captured verbatim with its language"
   expect(block).toEqual({ kind: "code", lang: "js", text: "let a = 1;\nlet b = 2;" });
 });
 
+test("parseMarkdown: GFM task-list markers become list item checked state, not literal text", () => {
+  const [block] = parseMarkdown("- [ ] open\n- [x] done\n- [X] also done\n- [ ]");
+  expect(block).toEqual({
+    kind: "list",
+    ordered: false,
+    items: [
+      { checked: false, inline: { text: "open", spans: [] }, children: [] },
+      { checked: true, inline: { text: "done", spans: [] }, children: [] },
+      { checked: true, inline: { text: "also done", spans: [] }, children: [] },
+      { checked: false, inline: { text: "", spans: [] }, children: [] },
+    ],
+  });
+});
+
 // FIX ROUND 1, Important 6: canonical span order. "**_a_**" is a REAL nesting (bold, parsed
 // first, recursively parses "_a_" and finds italic inside) — the outer span must come first in
 // the array so serialize's opens-loop (array order) emits it as the outer delimiter. Before this
