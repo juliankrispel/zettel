@@ -4,7 +4,15 @@ import { addMark, doc, marker, pid, serialize, spliceAt, text } from "@zettel/mo
 import { readThreads } from "@zettel/marginalia";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { mountConversation } from "./boot.ts";
-import { classify, decorationsFor, debugResetThreadCacheForTest, debugSetThreadReaderForTest } from "./threads.ts";
+import { fallbackCollector } from "@zettel/model";
+import { OP_CORPUS } from "../../../packages/fuzz/src/op-corpus.js";
+import {
+  classify,
+  debugResetThreadCacheForTest,
+  debugSetFallbackSinkForTest,
+  debugSetThreadReaderForTest,
+  decorationsFor,
+} from "./threads.ts";
 
 const PROSE = "Zettel is a rich text editing framework that is different.";
 
@@ -15,7 +23,7 @@ const threadedRecord = (n: number) => {
   for (let i = 0; i < n; i++) {
     handles.push(c.comment(1 + i, 2 + i, 1_785_000_000_000 + i).handle);
   }
-  return { doc: c.doc, handles };
+  return { doc: c.doc, handles, client: c };
 };
 
 // One thread over an explicit [from, to) so a deletion can land strictly inside it
@@ -283,3 +291,105 @@ test("undoing a deletion inside an anchor restores the same views a full read gi
     railEl.remove();
   }
 });
+
+// NEGATIVE GATE: no corpus shape may reach the fallback, GENERATION BY GENERATION.
+//
+// The sink is installed AFTER priming, not around it: `classify(d)` on a brand-new doc is
+// necessarily a cache miss, which is the "cold-start" reason `classify` itself names as
+// legitimate (threads.ts, next to the `fallbackSink` call). Wrapping the prime call in the sink
+// too would report that legitimate cold start on every iteration, failing this gate on member 1
+// regardless of which shape is under test -- the sink would be observing the harness, not the
+// member.
+//
+// This drives `member.steps(d)` -- EVERY intermediate document the member produces, in order --
+// not just the final one, because that is what a real editor session does: `classify` runs once
+// per committed doc version, never once per multi-transaction edit. A member built from two
+// transactions (`undo-revive`: delete then revive; `multi-range`: cut then insert) is two
+// generations, and skipping the first is a different question (external-apply arriving in a
+// batch) with its own pinned gate below -- conflating the two made this gate fail on
+// `undo-revive` with a lineage-chain break that had nothing to do with either shape's own
+// arithmetic (see Task 9's report).
+test("no op-corpus shape sends threads to a full read, generation by generation", () => {
+  for (const member of OP_CORPUS) {
+    if (member.pending !== undefined) continue; // declared, not yet runnable -- see op-corpus.ts
+    const { doc: d } = threadedRecord(4);
+    classify(d);                    // prime, as a real session has -- sink not yet installed
+    const c = fallbackCollector();
+    const restore = debugSetFallbackSinkForTest(c.sink);
+    try {
+      for (const generation of member.steps(d)) classify(generation);
+      expect(c.byLayer().get("threads") ?? 0, `corpus shape "${member.name}" reached the threads fallback`).toBe(0);
+    } finally {
+      restore();
+      debugResetThreadCacheForTest();
+    }
+  }
+});
+
+// POSITIVE CONTROL: the gate above cannot tell "nothing happened" from "nothing was reported", so
+// deleting the reporting call would turn it green. This forces the fallback and insists it is
+// heard. A mark-log change is the documented fallback cause and needs no internal API to reach --
+// `withNewMark` is a second `c.comment(...)` call on the SAME client that built `d`, so the
+// resulting doc is a genuine successor (its `store.prevLineage` is `d`'s lineage) with a different
+// `markOps` identity, which `pureEditFromPrevious` (:122) rejects on sight.
+test("a forced threads fallback reports through the sink", () => {
+  const c = fallbackCollector();
+  const restore = debugSetFallbackSinkForTest(c.sink);
+  try {
+    const { doc: d, handles, client } = threadedRecord(4);
+    classify(d);
+    client.comment(1, 2, 1_785_000_099_999);
+    const withNewMark = client.doc;
+    classify(withNewMark);
+    expect(c.count(), "a forced fallback must be reported, or the negative gate proves nothing").toBeGreaterThanOrEqual(1);
+    expect(c.byLayer().get("threads")).toBeGreaterThanOrEqual(1);
+    expect(c.all()[0]!.reason, "the report must name why the fast path declined").toMatch(/\S/);
+    void handles;
+  } finally {
+    restore();
+    debugResetThreadCacheForTest();
+  }
+});
+
+// PIN -- a second positive control, and its obituary is written into its own name. This drives
+// the multi-generation jump ON PURPOSE: prime, then classify ONLY THE FINAL generation a
+// multi-step member produces, skipping every intermediate one -- the shape an external-apply
+// batch produces, where N committed versions can arrive between paints and only the last one is
+// ever classified. `pureEditFromPrevious`'s lineage guard (:133) rejects this on sight regardless
+// of whether each individual generation is itself whitelisted -- and Experiment A (Task 9's
+// report) proved both `undo-revive` and `multi-range` ARE whitelisted, generation by generation;
+// see the negative gate above. This pins the gap named in
+// `docs/superpowers/audits/2026-08-03-keypress-fallback-audit.md`, row 6 ("EXTERNAL-APPLY") and
+// its "external-apply row, and when it collapses" note: `threads.ts` has no fast path for a doc
+// that advances more than one committed generation between `classify` calls.
+//
+// If this test ever goes red BY GOING GREEN -- the sink stops firing for the batch jump -- that
+// means the fast path learned to span multiple generations. That is progress, not a regression:
+// update this gate to assert zero (like the negative gate above), update the audit row, and
+// update the `docs/roadmap.zettel` line Task 9 added for this exact gap.
+test(
+  "PIN: skipping straight to the final generation of a multi-step edit still trips the fallback " +
+  "-- the external-apply batch gap (audit row 6). If this ever goes green, the fast path learned " +
+  "batches: update this gate, the audit row, and the docs/roadmap.zettel line.",
+  () => {
+    const { doc: probe } = threadedRecord(4);
+    const multiStepMembers = OP_CORPUS.filter((m) => m.pending === undefined && m.steps(probe).length > 1);
+    expect(multiStepMembers.length, "this pin has nothing to pin if no multi-step corpus member exists").toBeGreaterThan(0);
+
+    for (const member of multiStepMembers) {
+      const { doc: d } = threadedRecord(4);
+      classify(d); // prime, sink not yet installed
+      const c = fallbackCollector();
+      const restore = debugSetFallbackSinkForTest(c.sink);
+      try {
+        classify(member.apply(d)); // the batch jump: skips every intermediate generation on purpose
+        expect(c.count(), `"${member.name}" must still report a fallback for the batch jump, or this pin is stale`).toBeGreaterThanOrEqual(1);
+        expect(c.byLayer().get("threads"), `"${member.name}"`).toBeGreaterThanOrEqual(1);
+        expect(c.all()[0]!.reason, `"${member.name}" must name why the fast path declined`).toMatch(/\S/);
+      } finally {
+        restore();
+        debugResetThreadCacheForTest();
+      }
+    }
+  },
+);

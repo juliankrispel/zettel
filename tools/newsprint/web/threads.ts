@@ -1,4 +1,4 @@
-import { isLiveClaim, pidEquals, resolveAnchor, retiredSet, type Doc, type MarkOp, type PositionId, type Run } from "@zettel/model";
+import { isLiveClaim, pidEquals, resolveAnchor, retiredSet, type Doc, type FallbackSink, type MarkOp, type PositionId, type Run } from "@zettel/model";
 import type { Decoration } from "@zettel/projection";
 import { COMMENT_MARK, readThreads, type Thread } from "@zettel/marginalia";
 import { classFor } from "./thread-class.ts";
@@ -64,6 +64,17 @@ export const debugSetThreadReaderForTest = (reader: ThreadReader): (() => void) 
     threadReader = previous;
     debugResetThreadCacheForTest();
   };
+};
+
+// ADR 022 as amended: this layer has a recompute-from-scratch path, so it must COUNT its
+// invocations through an observable sink, not merely name its clients above. Module-level and
+// injectable, matching `debugSetThreadReaderForTest` next to it.
+let fallbackSink: FallbackSink = () => {};
+
+export const debugSetFallbackSinkForTest = (sink: FallbackSink): (() => void) => {
+  const previous = fallbackSink;
+  fallbackSink = sink;
+  return () => { fallbackSink = previous; };
 };
 
 const viewOf = (t: Thread): ThreadView => {
@@ -313,6 +324,14 @@ export const classify = (d: Doc): ThreadClassification => {
     : null;
   if (previousThreadEntry && translated)
     return remember(d, translated, previousThreadEntry.anchorMarksByHandle);
+
+  // The fallback announces itself. `reason` distinguishes the causes a gate would want to tell
+  // apart: no previous entry at all (a cold start, legitimate) versus a previous entry the edit
+  // shape did not match (an unlisted shape, the defect class).
+  fallbackSink({
+    layer: "threads",
+    reason: previousThreadEntry === null ? "cold-start" : "unlisted-shape-or-mark-change",
+  });
 
   // `readThreads` already hides retracted threads by default; that default is the policy.
   return remember(d, classifyViews(threadReader(d).map(viewOf)));
