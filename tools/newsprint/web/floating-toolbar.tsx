@@ -128,6 +128,7 @@ const IconButton = ({ label, children, onClick }: IconButtonProps) => (
 
 interface ToolbarProps extends ToolbarState {
   onFormat(type: "paragraph" | "heading" | "heading-2" | "heading-3" | "code"): void;
+  onTodoList(): void;
   onInlineCode(): void;
   onComment(): void;
   onOpenLink(): void;
@@ -159,6 +160,7 @@ const FloatingToolbar = (props: ToolbarProps) => {
         <IconButton label="Heading 2" onClick={() => props.onFormat("heading-2")}><Heading2 {...iconProps} /></IconButton>
         <IconButton label="Heading 3" onClick={() => props.onFormat("heading-3")}><Heading3 {...iconProps} /></IconButton>
         <IconButton label="Code block" onClick={() => props.onFormat("code")}><SquareCode {...iconProps} /></IconButton>
+        <IconButton label="Todo list" onClick={props.onTodoList}><Check {...iconProps} /></IconButton>
         <IconButton label="Inline code" onClick={props.onInlineCode}><Code {...iconProps} /></IconButton>
         <span className="floating-toolbar-separator" aria-hidden="true" />
         <IconButton label="Edit link" onClick={props.onOpenLink}><Link {...iconProps} /></IconButton>
@@ -227,6 +229,11 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
         onFormat={(type) => {
           restoreSelection();
           opts.editor()?.setBlockType(type);
+          scheduleRefresh();
+        }}
+        onTodoList={() => {
+          restoreSelection();
+          opts.editor()?.todoList();
           scheduleRefresh();
         }}
         onInlineCode={() => {

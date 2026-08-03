@@ -3,6 +3,15 @@ import { test, expect } from "vitest";
 import { createEditor } from "@zettel/editor";
 import { doc, marker, pid, text, materialize } from "@zettel/model";
 
+const selectTextRange = (from: Text, fromOffset: number, to: Text, toOffset: number): void => {
+  const range = document.createRange();
+  range.setStart(from, fromOffset);
+  range.setEnd(to, toOffset);
+  const sel = window.getSelection()!;
+  sel.removeAllRanges();
+  sel.addRange(range);
+};
+
 test("G-D1: newsprint mounts an empty init'd doc as one <p>", () => {
   const empty = doc(marker(pid("julian", 0), "paragraph"));
   const root = document.createElement("div");
@@ -100,6 +109,53 @@ test("G-C4: paragraph -> heading -> paragraph round-trip restores the doc bit-id
     const after = materialize(ed.doc);
     expect(after).toBe(before);
     expect(ed.doc.store.blockAt(1)).toEqual(markerIdBefore);
+  } finally {
+    ed.destroy();
+    root.remove();
+  }
+});
+
+test("setBlockType applies to every block touched by a selection", () => {
+  const seed = doc(
+    marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "one"),
+    marker(pid("julian", 10), "paragraph"), text(pid("julian", 11), "two"),
+  );
+  const root = document.createElement("div");
+  document.body.appendChild(root);
+  const ed = createEditor({ agent: "test", doc: seed }).mount(root);
+  try {
+    const paragraphs = root.querySelectorAll("p");
+    selectTextRange(paragraphs[0]!.firstChild as Text, 0, paragraphs[1]!.firstChild as Text, 3);
+
+    ed.setBlockType("heading-2");
+
+    expect(root.querySelectorAll("h2")).toHaveLength(2);
+    expect(root.querySelectorAll("p")).toHaveLength(0);
+  } finally {
+    ed.destroy();
+    root.remove();
+  }
+});
+
+test("setBlockType('paragraph') can convert a selected list back into paragraphs", () => {
+  const list = pid("julian", 0);
+  const seed = doc(
+    marker(list, "list"),
+    marker(pid("julian", 1), "list-item", {}, list), text(pid("julian", 2), "one"),
+    marker(pid("julian", 10), "list-item", {}, list), text(pid("julian", 11), "two"),
+  );
+  const root = document.createElement("div");
+  document.body.appendChild(root);
+  const ed = createEditor({ agent: "test", doc: seed }).mount(root);
+  try {
+    const items = root.querySelectorAll("li");
+    selectTextRange(items[0]!.firstChild as Text, 0, items[1]!.firstChild as Text, 3);
+
+    ed.setBlockType("paragraph");
+
+    expect(root.querySelectorAll("p")).toHaveLength(2);
+    expect(root.querySelectorAll("li")).toHaveLength(0);
+    expect(root.querySelector("ul")).toBeNull();
   } finally {
     ed.destroy();
     root.remove();

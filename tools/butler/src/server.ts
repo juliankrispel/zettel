@@ -183,6 +183,27 @@ const mintingSeatOf = (txn: unknown): string | null => {
   return typeof agent === "string" ? agent : null;
 };
 
+// A reply lives in a comment thread island's `body` slot. The butler never needs to
+// materialize that island: the transaction path already names its permanent id. Keep
+// this key internal rather than serializing it as a user-facing thread handle.
+const threadKeysOf = (txn: unknown): readonly string[] => {
+  const out = new Set<string>();
+  const ops = (txn as { ops?: unknown } | null)?.ops;
+  if (!Array.isArray(ops)) return [];
+  for (const op of ops) {
+    const path = (op as { path?: unknown } | null)?.path;
+    if (!Array.isArray(path)) continue;
+    for (const step of path) {
+      const islandId = (step as { islandId?: { agent?: unknown; counter?: unknown } } | null)?.islandId;
+      if (typeof islandId?.agent === "string" && typeof islandId.counter === "number") {
+        out.add(`${islandId.agent}\0${islandId.counter}`);
+        break;
+      }
+    }
+  }
+  return [...out];
+};
+
 const eventFrame = (e: ButlerEvent): string => `event: ${e.event}\ndata: ${JSON.stringify(e)}\n\n`;
 
 const sameDoc = (servedDocDir: string, claimedDocDir: string | null): boolean => {
@@ -271,6 +292,10 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
   const eventHeartbeatMs = eventHeartbeatMsOf(opts);
   const working = new Map<string, WorkingClaim>();
   const selections = new Map<string, SelectionClaim>();
+  // A direct mention hands its recipient the thread's permanent address. From then on,
+  // replies in that thread are notifications too. This is derived, ephemeral routing
+  // state: the record remains the source of truth and a restart rebuilds it below.
+  const threadSubscribers = new Map<string, Set<string>>();
   const seenEvents = new Set<string>();
   const epoch = randomUUID();
   let nextEventSeq = 1;
@@ -303,6 +328,15 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
     stopCondition: "Post one reply, then stop.",
   });
 
+  const subscribe = (txn: unknown, seatsToSubscribe: readonly string[]): void => {
+    const threads = threadKeysOf(txn);
+    for (const thread of threads) {
+      const subscribers = threadSubscribers.get(thread) ?? new Set<string>();
+      threadSubscribers.set(thread, subscribers);
+      for (const seat of seatsToSubscribe) subscribers.add(seat);
+    }
+  };
+
   const offerTxn = (name: string): void => {
     if (!name.endsWith(".json") || seenEvents.has(name)) return;
     if (!existsSync(join(txnsDir, name))) return; // ignore deletes/renames-away
@@ -310,13 +344,24 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
     const txn = parseTxn(txnsDir, name);
     const mintingSeat = mintingSeatOf(txn);
     publish({ event: "txn", file: name, mintingSeat });
-    for (const to of mentionedSeats(txn)) {
+    const directMentions = mentionedSeats(txn);
+    const recipients = new Set(directMentions);
+    for (const thread of threadKeysOf(txn))
+      for (const seat of threadSubscribers.get(thread) ?? []) recipients.add(seat);
+    // Subscribe after collecting recipients so a direct mention emits exactly one frame,
+    // even though it becomes a subscriber for every later reply in this transaction's thread.
+    subscribe(txn, directMentions);
+    for (const to of recipients) {
       publish({ event: "mention", file: name, to, mintingSeat, pointer: pointerFor(name, mintingSeat, to) });
     }
   };
 
   mkdirSync(txnsDir, { recursive: true });
-  for (const name of listTxnFiles(txnsDir)) seenEvents.add(name);
+  for (const name of listTxnFiles(txnsDir)) {
+    seenEvents.add(name);
+    const txn = parseTxn(txnsDir, name);
+    subscribe(txn, mentionedSeats(txn));
+  }
   let eventWatcher: FSWatcher | undefined;
   let eventTimer: ReturnType<typeof setInterval> | undefined;
   const sweepEvents = (): void => {

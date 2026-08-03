@@ -85,6 +85,27 @@ test("'1. ' converts to an ordered list", () => {
   expect(el.querySelector("ul")).toBeNull();
 });
 
+test("'[ ] ' converts to an unchecked task list item", () => {
+  const { deps } = setup("[ ]");
+  expect(handleVocabularyKeydown(key(" "), deps)).toBe(true);
+  const box = el.querySelector<HTMLInputElement>('input[type="checkbox"][data-z-task-checkbox="true"]');
+  expect(box).not.toBeNull();
+  expect(box!.checked).toBe(false);
+  expect(el.querySelector("ul > li")).not.toBeNull();
+  expect(el.textContent).toBe("");
+});
+
+test("'[x] ' at the start of a bullet item converts it to a checked task item", () => {
+  const { deps } = setup("-");
+  expect(handleVocabularyKeydown(key(" "), deps)).toBe(true);
+  editor!.type("[x]");
+  expect(handleVocabularyKeydown(key(" "), deps)).toBe(true);
+  const box = el.querySelector<HTMLInputElement>('input[type="checkbox"][data-z-task-checkbox="true"]');
+  expect(box).not.toBeNull();
+  expect(box!.checked).toBe(true);
+  expect(el.textContent).toBe("");
+});
+
 test("'> ' converts to a blockquote", () => {
   const { deps } = setup(">");
   expect(handleVocabularyKeydown(key(" "), deps)).toBe(true);

@@ -1,4 +1,4 @@
-import { authorship, runLength, type AgentId, type Doc, type PositionId, type Run, type Transaction } from "@zettel/model";
+import { runLength, type AgentId, type Doc, type PositionId, type Run, type Transaction } from "@zettel/model";
 import { agentColor } from "@zettel/marginalia";
 import { txnFromJson } from "../../collab-proto/src/txn-io.ts";
 import { initialOf } from "./mention-menu.ts";
@@ -30,6 +30,12 @@ export interface BlockCaption {
   readonly seat: AgentId;
   readonly others: number;
   readonly time?: number;
+}
+
+export interface AttributionPainter {
+  readonly paintNow: () => void;
+  readonly schedule: () => void;
+  readonly selectionChanged: () => void;
 }
 
 export const idKey = (id: PositionId): string => `${id.agent}:${id.counter}`;
@@ -97,56 +103,48 @@ export const mastheadAttribution = (doc: Doc, index: AttributionIndex): Masthead
   return index.newestRecordTime === undefined ? { seats } : { seats, revisedTime: index.newestRecordTime };
 };
 
-const positionIdInRun = (run: Run, index: number): PositionId =>
-  run.kind === "text" ? { agent: run.startId.agent, counter: run.startId.counter + index } : run.id;
-
-interface BlockRange {
+interface PendingBlockCaption {
   readonly id: PositionId;
-  readonly from: number;
-  readonly to: number;
+  readonly counts: Map<AgentId, number>;
+  length: number;
+  time?: number;
 }
-
-const blockRanges = (doc: Doc): readonly BlockRange[] => {
-  const out: BlockRange[] = [];
-  let open: { id: PositionId; from: number } | undefined;
-  let offset = 0;
-  for (const run of doc.store.runs()) {
-    if (run.deleted === true) continue;
-    const len = runLength(run);
-    if (run.kind === "marker") {
-      if (open !== undefined) out.push({ ...open, to: offset });
-      open = { id: run.id, from: offset + 1 };
-      offset += len;
-      continue;
-    }
-    offset += len;
-  }
-  if (open !== undefined) out.push({ ...open, to: offset });
-  return out;
-};
 
 export const blockCaptions = (doc: Doc, index: AttributionIndex): readonly BlockCaption[] => {
   const out: BlockCaption[] = [];
-  for (const block of blockRanges(doc)) {
-    if (block.from >= block.to) continue;
-    const segments = authorship(doc, block.from, block.to);
-    if (segments.length === 0) continue;
-    const counts = new Map<AgentId, number>();
-    for (const segment of segments) {
-      counts.set(segment.agent, (counts.get(segment.agent) ?? 0) + segment.to - segment.from);
-    }
-    const ranked = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  let current: PendingBlockCaption | undefined;
+  const flush = (): void => {
+    if (current === undefined || current.length === 0) return;
+    const ranked = [...current.counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
     const [seat] = ranked[0]!;
-    let time: number | undefined;
-    for (let off = block.from; off < block.to; off++) {
-      const id = doc.store.positionIdAt(off);
-      const claim = index.byId.get(idKey(id));
-      if (claim?.time !== undefined && (time === undefined || claim.time > time)) time = claim.time;
+    out.push(current.time === undefined
+      ? { blockId: idKey(current.id), seat, others: ranked.length - 1 }
+      : { blockId: idKey(current.id), seat, others: ranked.length - 1, time: current.time });
+  };
+
+  for (const run of doc.store.runs()) {
+    if (run.deleted === true) continue;
+    if (run.kind === "marker") {
+      flush();
+      current = { id: run.id, counts: new Map(), length: 0 };
+      continue;
     }
-    out.push(time === undefined
-      ? { blockId: idKey(block.id), seat, others: ranked.length - 1 }
-      : { blockId: idKey(block.id), seat, others: ranked.length - 1, time });
+    if (current === undefined) continue;
+    const len = runLength(run);
+    const seat = authorOfRun(run);
+    current.length += len;
+    current.counts.set(seat, (current.counts.get(seat) ?? 0) + len);
+    if (run.kind === "text") {
+      for (let i = 0; i < run.text.length; i++) {
+        const claim = index.byId.get(`${run.startId.agent}:${run.startId.counter + i}`);
+        if (claim?.time !== undefined && (current.time === undefined || claim.time > current.time)) current.time = claim.time;
+      }
+    } else {
+      const claim = index.byId.get(idKey(run.id));
+      if (claim?.time !== undefined && (current.time === undefined || claim.time > current.time)) current.time = claim.time;
+    }
   }
+  flush();
   return out;
 };
 
@@ -243,6 +241,38 @@ export const syncHoverCaption = (editorEl: HTMLElement): void => {
 
 export const syncCaretCaption = (editorEl: HTMLElement): void => {
   for (const el of editorEl.querySelectorAll<HTMLElement>(".zattrib-caret")) el.classList.remove("zattrib-caret");
+};
+
+export const createAttributionPainter = (opts: {
+  readonly editorEl: HTMLElement;
+  readonly mastheadEl: HTMLElement;
+  readonly doc: () => Doc;
+  readonly index: () => AttributionIndex;
+  readonly defer?: (fn: () => void) => void;
+}): AttributionPainter => {
+  const defer = opts.defer ?? ((fn) => { setTimeout(fn, 0); });
+  let pending = false;
+  let hoverInstalled = false;
+  const paintNow = (): void => {
+    pending = false;
+    const d = opts.doc();
+    const index = opts.index();
+    renderMastheadAttribution(opts.mastheadEl, mastheadAttribution(d, index));
+    applyBlockCaptions(opts.editorEl, blockCaptions(d, index));
+    if (!hoverInstalled) {
+      syncHoverCaption(opts.editorEl);
+      hoverInstalled = true;
+    }
+  };
+  return {
+    paintNow,
+    schedule: () => {
+      if (pending) return;
+      pending = true;
+      defer(paintNow);
+    },
+    selectionChanged: () => syncCaretCaption(opts.editorEl),
+  };
 };
 
 export const timestampedCommitLocal = <T>(

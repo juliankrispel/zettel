@@ -30,7 +30,7 @@ export const blockSpanAt = (doc: Doc, offset: number): BlockSpan | null => {
 // container above it, not a different item type (see CONTAINMENT in
 // packages/projection/src/corrections.ts). So the rule's `ordered-list-item` name maps
 // here to a container choice, and nowhere else.
-const containerFor = (blockType: "list-item" | "ordered-list-item"): string =>
+const containerFor = (blockType: "list-item" | "ordered-list-item" | "task-list-item"): string =>
   blockType === "ordered-list-item" ? "ordered-list" : "list";
 
 /**
@@ -114,9 +114,15 @@ export const inputRuleOps = (
   // merge decision that depends on what sits above, and getting it wrong silently
   // welds two lists together. Adjacent-list merging belongs with the gesture that can
   // see the neighbourhood — named in the task report as deliberately not done here.
+  const checked = rule.blockType === "task-list-item" ? rule.checked ?? false : undefined;
+  if (span.type === "list-item" && rule.blockType === "task-list-item") {
+    if (checked !== undefined) ops.push(addMark(doc, markerOffset, markerOffset + 1, "checked", alloc.alloc(1)[0]!, checked));
+    return { ops, select: caretAt(0) };
+  }
   const listId = alloc.alloc(1)[0]!;
   ops.push(spliceAt(doc, markerOffset, 0, [marker(listId, containerFor(rule.blockType))]));
   ops.push(turnInto(doc, markerId, "list-item", alloc.alloc(1)[0]!));
   ops.push(indent(doc, markerId, listId, alloc.alloc(1)[0]!));
+  if (checked !== undefined) ops.push(addMark(doc, markerOffset, markerOffset + 1, "checked", alloc.alloc(1)[0]!, checked));
   return { ops, select: caretAt(1) }; // +1 for the container marker inserted before
 };
