@@ -1,5 +1,5 @@
 import type { Block, Inline, ListItem, Span } from "./blocks.ts";
-import { parseInline, BLOCK_START_CONSTRUCTS } from "./parse.ts";
+import { parseInline, BLOCK_START_CONSTRUCTS, TASK_ITEM_RE } from "./parse.ts";
 import { canonicalizeSpans, compareSpans } from "./span-order.ts";
 
 // The canonical spellings this project's export path commits to (spec § 6). Chosen once, here,
@@ -228,13 +228,32 @@ const escapeHeadingTrailingHash = (line: string): string => {
   return m ? `${m[1]}${m[2]}\\${m[3]}${m[4]}` : line;
 };
 
+// A list item's content is captured opaquely by LIST_RE (so, unlike a paragraph, it is immune to
+// the block-start dangers escapeBlockStart handles) — but parse.ts then runs ONE further reading
+// over it that no other block kind gets: `taskItemOf`, the GFM task marker. An item carrying no
+// `checked` state whose content merely begins "[ ] "/"[x] " is therefore indistinguishable from a
+// real task item, and reparses as one with the prefix eaten (found by G-2 at a random seed).
+//
+// Escaping the leading bracket is enough, and is the analogue of escapeBlockStart's `\` prefix:
+// `taskItemOf` runs against the RAW line content, before any inline parsing, so a leading
+// backslash defeats the marker match, and parse.ts's inline escape branch then turns `\[` back
+// into the literal `[` the text actually had.
+//
+// This is a WRITE-side-only danger and is deliberately not folded into inlineText's reparse
+// self-check: that check asks `parseInline`, which never sees a task marker at all (it is read at
+// the block level). Only an item with NO checked state can be corrupted — a real task item has
+// already spent its marker by the time `taskItemOf` reads the rest, so its content, marker-shaped
+// or not, needs no armour (Pin 1: contextual, not maximal).
+const escapeTaskMarker = (line: string): string => (TASK_ITEM_RE.test(line) ? `\\${line}` : line);
+
 const listLines = (items: readonly ListItem[], ordered: boolean, depth: number, out: string[]): void => {
   items.forEach((item, i) => {
     // Renumbering is a READING (spec § 6, Julian's note): the source's own numbers are not
     // carried, so the serializer never has to hold source-number trivia.
     const bullet = ordered ? `${i + 1}. ` : "- ";
     const task = item.checked === undefined ? "" : item.checked ? "[x] " : "[ ] ";
-    out.push(`${"  ".repeat(depth)}${bullet}${task}${inlineText(item.inline)}`);
+    const content = inlineText(item.inline);
+    out.push(`${"  ".repeat(depth)}${bullet}${task}${item.checked === undefined ? escapeTaskMarker(content) : content}`);
     for (const child of item.children) {
       if (child.kind !== "list") throw new Error(`unsupported block inside a list item: ${child.kind}`);
       listLines(child.items, child.ordered, depth + 1, out);

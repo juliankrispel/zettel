@@ -86,6 +86,44 @@ describe("pin 2: coalesce by burst, and do not grow a summarizer", () => {
     expect(model.entries.every((e) => !e.expandable)).toBe(true);
   });
 
+  // Straight from the live record: exactly one transaction in docs/roadmap.zettel claims
+  // `"time": 0`. That is not somebody asserting they wrote in 1970, it is a default value that
+  // got serialized. Folded next to a real claim it rendered "cc/codex · 6 revisions ·
+  // 29762268m" — a 56-year burst. Claimed times are unverified, so the model must treat a
+  // non-positive one as an absence rather than as data.
+  test("an epoch claim is treated as unclaimed, not as a 56-year span", () => {
+    const now = 1_785_000_000_000;
+    const model = feed([txn("a.1.json", "cc/codex", 0), txn("a.2.json", "cc/codex", now)]);
+
+    expect(model.entries[0]?.count).toBe(2);
+    expect(model.entries[0]?.claimedFirst).toBe(now); // the 0 never became the burst's start
+    expect(claimedSpanLabel(model.entries[0]!)).toBeNull();
+    expect(entrySummary(model.entries[0]!)).toBe("cc/codex · 2 revisions");
+  });
+
+  test("a lone epoch claim leaves the entry unclaimed rather than dated to 1970", () => {
+    const model = feed([txn("a.1.json", "julian", 0)]);
+    expect(model.entries[0]?.claimedFirst).toBeUndefined();
+    expect(model.entries[0]?.claimedLast).toBeUndefined();
+  });
+
+  test("negative and non-finite claims are refused too", () => {
+    expect(feed([txn("a.1.json", "julian", -5)]).entries[0]?.claimedFirst).toBeUndefined();
+    expect(feed([txn("a.1.json", "julian", Number.NaN)]).entries[0]?.claimedFirst).toBeUndefined();
+  });
+
+  // Bursts are folded without consulting the clock (pin 1), so one seat writing twice days
+  // apart with nobody else between is legitimately one entry. The label must be able to say
+  // that in a unit a human reads, instead of a five-digit minute count.
+  test("a long but legitimate span reads in days and hours, not thousands of minutes", () => {
+    const base = 1_785_000_000_000;
+    const days = feed([txn("a.1.json", "julian", base), txn("a.2.json", "julian", base + 6 * 86_400_000)]);
+    expect(claimedSpanLabel(days.entries[0]!)).toBe("6d");
+
+    const hours = feed([txn("b.1.json", "julian", base), txn("b.2.json", "julian", base + 3 * 3_600_000)]);
+    expect(claimedSpanLabel(hours.entries[0]!)).toBe("3h");
+  });
+
   test("a burst under a second claims no span rather than a fake one", () => {
     const model = feed([txn("a.1.json", "julian", 1_000), txn("a.2.json", "julian", 1_400)]);
     expect(claimedSpanLabel(model.entries[0]!)).toBeNull();
@@ -168,6 +206,37 @@ describe("pin 3: unread is reader-local state, computed and never written", () =
   });
 });
 
+describe("backfill from the record", () => {
+  // main.ts seeds the log from the record so a fresh tab is not staring at an empty panel while
+  // sitting on hundreds of transactions -- the proposal says "the record PLUS the event
+  // stream", and wiring only the stream is what made the bell look like nothing had shipped.
+  // The seeding call lives in main.ts, which no test can import (fetch/EventSource run at
+  // module top level), so these pin its two load-bearing properties at the seam it uses.
+  test("seeded history lands below the watermark, so a fresh tab does not claim hundreds unread", () => {
+    const history = Array.from({ length: 200 }, (_, i) => txn(`julian.${i}.json`, "julian"));
+    const log = createArrivalLog();
+    for (const h of history) log.offer(h);
+    const watermark = log.events().length - 1; // exactly what seedAttentionFromRecord sets
+
+    expect(feed(log.events(), null, watermark).unreadCount).toBe(0);
+
+    // ...and something arriving afterwards is the only thing that can ring the bell.
+    log.offer(txn("cc-codex.1.json", "cc/codex"));
+    const after = feed(log.events(), null, watermark);
+    expect(after.unreadCount).toBe(1);
+    expect(after.entries[0]?.seat).toBe("cc/codex");
+  });
+
+  test("a live arrival for an already-seeded file does not duplicate its row", () => {
+    // The SSE stream re-announces transactions the initial GET /doc already returned, so file
+    // identity has to absorb that or every boot double-counts the tail of the record.
+    const log = createArrivalLog();
+    log.offer(txn("julian.1.json", "julian"));
+    expect(log.offer(txn("julian.1.json", "julian"))).toBe(false);
+    expect(feed(log.events()).entries).toHaveLength(1);
+  });
+});
+
 describe("the arrival log survives a butler restart", () => {
   // The butler's `seenEvents` guard is per-process. Restart it against a populated txns/ and it
   // republishes the whole directory down an open EventSource. Without receiver-side identity
@@ -215,5 +284,43 @@ describe("the arrival log survives a butler restart", () => {
     expect(log.offer({ kind: "mention", file: "codex.1.json", seat: "cc/codex", to: "agent/session-6de777" }))
       .toBe(false);
     expect(log.events()).toHaveLength(1);
+  });
+});
+
+describe("kinds never fold into each other", () => {
+  const ev = (file: string, seat: string, activity: ArrivalEvent["activity"], thread?: string): ArrivalEvent =>
+    thread === undefined ? { kind: "txn", file, seat, activity } : { kind: "txn", file, seat, activity, thread };
+
+  // The complaint that produced this: a record full of conversation read as "N revisions",
+  // because comments were folded into the neighbouring run of body edits by the same seat.
+  test("one seat's comments do not disappear into their own run of revisions", () => {
+    const model = feed([
+      ev("j.1.json", "julian", "revision"),
+      ev("j.2.json", "julian", "revision"),
+      ev("j.3.json", "julian", "comment", "3385.anVsaWFu"),
+      ev("j.4.json", "julian", "revision"),
+    ]);
+
+    expect(model.entries.map((e) => [e.activity, e.count])).toEqual([
+      ["revision", 1],
+      ["comment", 1],
+      ["revision", 2],
+    ]);
+    expect(entrySummary(model.entries[1]!)).toBe("julian · 1 comment");
+  });
+
+  test("consecutive replies by one seat still coalesce, and keep the first thread as target", () => {
+    const model = feed([
+      ev("j.1.json", "julian", "reply", "3385.anVsaWFu"),
+      ev("j.2.json", "julian", "reply", "9999.anVsaWFu"),
+    ]);
+    expect(model.entries).toHaveLength(1);
+    expect(entrySummary(model.entries[0]!)).toBe("julian · 2 replies");
+    // The FIRST target, so the destination cannot move under a reader as the burst grows.
+    expect(model.entries[0]?.thread).toBe("3385.anVsaWFu");
+  });
+
+  test("an event with no stated activity is read as a revision", () => {
+    expect(feed([txn("a.1.json", "julian")]).entries[0]?.activity).toBe("revision");
   });
 });

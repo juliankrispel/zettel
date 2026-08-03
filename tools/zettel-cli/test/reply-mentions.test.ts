@@ -87,9 +87,13 @@ let ROSTER_URL = "";
 
 before(async () => {
   server = createServer((req, res) => {
-    if (req.url === "/roster") {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify([{ agent: NEWCOMER }, { agent: "julian" }]));
+    if (req.url === "/roster" || req.url === "/roster?slow") {
+      const reply = () => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify([{ agent: NEWCOMER }, { agent: "julian" }]));
+      };
+      if (req.url === "/roster?slow") setTimeout(reply, 1_000);
+      else reply();
       return;
     }
     res.writeHead(404).end();
@@ -133,6 +137,17 @@ test("comment's inline first reply mints from the roster too — the actual firs
   assert.deepEqual(seatsSummoned(dir), [NEWCOMER]);
 });
 
+test("a slow roster does not hold up a reply", async () => {
+  const dir = seed();
+  const started = Date.now();
+  const r = await run(["--agent", "advisor/cli", "--butler", `${ROSTER_URL}?slow`, "reply", dir, await openThread(dir), `@${NEWCOMER} please look`]);
+
+  assert.ok(Date.now() - started < 750, "the 1 s roster response must not delay publishing");
+  assert.match(r.stdout, /replied to/);
+  assert.match(r.stderr, /roster unavailable within 100ms/);
+  assert.deepEqual(seatsSummoned(dir), [], "a roster that missed the send budget cannot mint a fresh-seat mention");
+});
+
 // ---- the trap: an option VALUE is not a positional --------------------------
 
 test("the --butler url never leaks into the reply text", async () => {
@@ -157,7 +172,7 @@ test("an unreachable butler warns on stderr and still writes the reply", async (
   // Port 1 is not listening; fetchRoster's own catch turns that into an unreachable roster.
   const r = await run(["--agent", "advisor/cli", "--butler", "http://127.0.0.1:1", "reply", dir, thread, `@${NEWCOMER} hi`]);
   assert.match(r.stdout, /replied to/, "a dead butler costs a mention, not the reply");
-  assert.match(r.stderr, /roster unreachable/, "silent degradation is the failure mode this row was found in");
+  assert.match(r.stderr, /roster unavailable within 100ms/, "silent degradation is the failure mode this row was found in");
   assert.deepEqual(seatsSummoned(dir), [], "an unreachable roster degrades to the record half — it does not invent seats");
 });
 

@@ -18,9 +18,9 @@
 import { agentColor } from "@zettel/marginalia";
 import { render } from "preact";
 import { formatClaimedTime } from "./attribution.ts";
-import { entrySummary, type AttentionModel, type FeedEntry } from "./attention.ts";
+import { entryHasTarget, entrySummary, type AttentionModel, type FeedEntry } from "./attention.ts";
 import { initialOf } from "./mention-menu.ts";
-import { Button, Tooltip } from "./ui.tsx";
+import { Button } from "./ui.tsx";
 
 export interface AttentionPanelState {
   readonly model: AttentionModel;
@@ -41,6 +41,10 @@ export interface AttentionPanelState {
 
 export interface AttentionPanelHandlers {
   readonly onToggle: () => void;
+  /** Dismiss without toggling -- outside click, Escape. Separate so it stays idempotent. */
+  readonly onDismiss: () => void;
+  /** Take the reader to whatever this entry is about. */
+  readonly onSelect: (entry: FeedEntry) => void;
 }
 
 /** Seats that wrote here but are not connected now. Never merged with `present`. */
@@ -62,56 +66,104 @@ export const bellLabel = (model: AttentionModel): string => {
   return `attention: ${activity}, including ${m}`;
 };
 
-const SeatChip = ({ seat, title }: { readonly seat: string; readonly title: string }) => {
+// A bare initial in a circle. Inside the popover it is paired with the seat's full name in
+// text; the hover-only form is for the cramped masthead, not for here.
+const SeatChip = ({ seat }: { readonly seat: string }) => {
   const color = agentColor(seat);
   return (
-    <span className="attention-seat" style={{ borderColor: color, color }}>
-      <Tooltip label={title}>{(p) => <span {...p}>{initialOf(seat)}</span>}</Tooltip>
+    <span className="attention-seat" style={{ borderColor: color, color }} aria-hidden="true">
+      {initialOf(seat)}
     </span>
   );
 };
+
+/**
+ * A roster row: avatar, full seat name, and its status as TEXT.
+ *
+ * These were initial-only circles with the seat name in a hover tooltip, and the tooltip was
+ * clipped -- the popover scrolls, and a scroll container cannot show an absolutely positioned
+ * child that escapes its box. The fix is not to fight the clipping with fixed positioning and
+ * JS measurement; it is to notice that a 21rem popover has room to simply SAY the name. That
+ * removes the whole class of bug rather than relocating it, and it is better anyway: reading
+ * the roster no longer requires hovering eight circles one at a time.
+ */
+const SeatRow = ({ seat, status }: { readonly seat: string; readonly status: string }) => (
+  <li className="attention-seat-row">
+    <SeatChip seat={seat} />
+    <span className="attention-seat-name">{seat}</span>
+    <span className="attention-seat-status">{status}</span>
+  </li>
+);
 
 const Roster = ({ present, known }: { readonly present: readonly string[]; readonly known: readonly string[] }) => {
   const dormant = dormantSeats(present, known);
   return (
     <div className="attention-roster">
-      <div className="attention-roster-group">
-        <h3 className="attention-heading">Present now</h3>
-        {present.length === 0
-          ? <span className="attention-empty">nobody is connected</span>
-          : present.map((s) => <SeatChip key={s} seat={s} title={`${s} · connected now`} />)}
-      </div>
+      <h3 className="attention-heading">Present now</h3>
+      {present.length === 0
+        ? <p className="attention-empty">nobody is connected</p>
+        : (
+          <ul className="attention-seat-list">
+            {present.map((s) => <SeatRow key={s} seat={s} status="connected" />)}
+          </ul>
+        )}
       {dormant.length > 0 && (
-        <div className="attention-roster-group attention-roster-dormant">
+        <>
           <h3 className="attention-heading">Wrote here before</h3>
-          {dormant.map((s) => <SeatChip key={s} seat={s} title={`${s} · not connected`} />)}
-        </div>
+          <ul className="attention-seat-list attention-roster-dormant">
+            {dormant.map((s) => <SeatRow key={s} seat={s} status="not connected" />)}
+          </ul>
+        </>
       )}
     </div>
   );
 };
 
-const Entry = ({ entry, unread, now }: {
+const Entry = ({ entry, unread, now, onSelect }: {
   readonly entry: FeedEntry;
   readonly unread: boolean;
   readonly now?: number;
+  readonly onSelect: (entry: FeedEntry) => void;
 }) => {
   // The claimed time is rendered as a LABEL and never as the ordering. `formatClaimedTime`
-  // already says "time unclaimed" when a writer claimed none, which is the honest string.
+  // already says "time unclaimed" when a writer claimed none, which is the honest string. The
+  // exact ISO stamp rides on a native `title`: inside a scrolling popover a styled tooltip
+  // gets clipped by the scroll box, and a native one is drawn by the browser outside the
+  // document flow, so it cannot be.
   const claimed = formatClaimedTime(entry.claimedLast, now);
+  const targeted = entryHasTarget(entry);
+  const body = (
+    <>
+      <SeatChip seat={entry.seat} />
+      <span className="attention-entry-body">
+        <span className="attention-entry-summary">{entrySummary(entry)}</span>
+        {entry.mentionsYou && <span className="attention-entry-badge">mentions you</span>}
+        <span className="attention-entry-claimed" title={`claimed by the writer: ${claimed.exact}`}>
+          {claimed.text}
+        </span>
+      </span>
+    </>
+  );
   return (
     <li
       className={`attention-entry${unread ? " attention-entry-unread" : ""}${entry.mentionsYou ? " attention-entry-mention" : ""}`}
       data-file={entry.id}
+      data-activity={entry.activity}
     >
-      <SeatChip seat={entry.seat} title={entry.seat} />
-      <span className="attention-entry-body">
-        <span className="attention-entry-summary">{entrySummary(entry)}</span>
-        {entry.mentionsYou && <span className="attention-entry-badge">mentions you</span>}
-        <Tooltip label={`claimed by the writer: ${claimed.exact}`}>
-          {(p) => <span {...p} className="attention-entry-claimed">{claimed.text}</span>}
-        </Tooltip>
-      </span>
+      {/* An entry with nowhere to go is NOT a button. A control that looks clickable and does
+          nothing teaches the reader that the panel is broken; a plain row teaches nothing. */}
+      {targeted
+        ? (
+          <button
+            type="button"
+            className="attention-entry-go"
+            onClick={() => onSelect(entry)}
+            title={entry.thread === undefined ? "go to this change" : "open this thread"}
+          >
+            {body}
+          </button>
+        )
+        : <span className="attention-entry-go attention-entry-inert">{body}</span>}
     </li>
   );
 };
@@ -147,7 +199,13 @@ const Panel = ({ state, handlers, now }: {
             : (
               <ol className="attention-feed">
                 {model.entries.map((e) => (
-                  <Entry key={e.id} entry={e} unread={e.lastArrival > state.watermark} now={now} />
+                  <Entry
+                    key={e.id}
+                    entry={e}
+                    unread={e.lastArrival > state.watermark}
+                    now={now}
+                    onSelect={handlers.onSelect}
+                  />
                 ))}
               </ol>
             )}
@@ -158,6 +216,40 @@ const Panel = ({ state, handlers, now }: {
   );
 };
 
+// Document-level dismissal is installed only while the popover is actually open, and torn down
+// the moment it closes -- a panel that is shut has no business listening to the whole document.
+// Keyed by host so repeated renders replace the listener rather than stacking one per repaint;
+// same discipline as attribution.ts's `hoverCleanup`.
+const dismissCleanup = new WeakMap<HTMLElement, () => void>();
+
+const syncDismissListeners = (host: HTMLElement, open: boolean, onDismiss: () => void): void => {
+  dismissCleanup.get(host)?.();
+  dismissCleanup.delete(host);
+  if (!open) return;
+
+  const doc = host.ownerDocument;
+  // `pointerdown`, not `click`: dismissing on the press matches every other menu on the
+  // platform, and it fires before a click on the underlying page is delivered, so the first
+  // click outside dismisses AND does its normal job instead of being swallowed.
+  const onPointerDown = (event: Event): void => {
+    const target = event.target;
+    // Clicks anywhere in the attention host -- including the bell -- are handled by their own
+    // controls. Dismissing here too would fight the bell's toggle and it would never open.
+    if (target instanceof Node && host.contains(target)) return;
+    onDismiss();
+  };
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === "Escape") onDismiss();
+  };
+
+  doc.addEventListener("pointerdown", onPointerDown, true);
+  doc.addEventListener("keydown", onKeyDown);
+  dismissCleanup.set(host, () => {
+    doc.removeEventListener("pointerdown", onPointerDown, true);
+    doc.removeEventListener("keydown", onKeyDown);
+  });
+};
+
 export const renderAttentionPanel = (
   host: HTMLElement,
   state: AttentionPanelState,
@@ -165,4 +257,5 @@ export const renderAttentionPanel = (
   now?: number,
 ): void => {
   render(<Panel state={state} handlers={handlers} now={now} />, host);
+  syncDismissListeners(host, state.open, handlers.onDismiss);
 };

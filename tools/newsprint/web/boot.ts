@@ -117,6 +117,13 @@ export const mountConversation = (opts: {
   readonly onSkip?: SkipSink;
   readonly extraDecorations?: (doc: Doc) => readonly Decoration[];
   readonly onOpen?: (handle: string) => void;
+  // Hands the caller the SAME `openThread` a rail card uses, so a surface outside this mount
+  // (the attention panel) opens a thread by the one path instead of growing a second one.
+  // It exists because `activeHandle` lives inside this closure: a caller that sets only its
+  // OWN idea of the open thread gets the Study pane but not the active-anchor decoration --
+  // a half-opened thread, which reads as a bug. Registration, rather than a changed return
+  // type, keeps `mountConversation`'s contract (it returns an `Editor`) intact.
+  readonly registerOpenThread?: (open: (handle: string) => void) => void;
   // THE ONE REPAINT SEAM for anything else this surface needs redrawn when the doc changes --
   // Task 6's Study pane, today; whatever Task 7's composer needs repainted around it,
   // tomorrow. `paint()` below is already the surface's single "the doc changed, redraw"
@@ -155,6 +162,7 @@ export const mountConversation = (opts: {
     activeHandle = handle;
     paint();
   };
+  opts.registerOpenThread?.(openThread);
   const paint = (): void => {
     renderMarginalia({
       doc: editor.doc,

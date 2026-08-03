@@ -1,7 +1,7 @@
 import { test, expect } from "vitest";
 import fc from "fast-check";
 import { execFileSync } from "node:child_process";
-import { parseMarkdown as parse, BLOCK_START_CONSTRUCTS } from "./parse.ts";
+import { parseMarkdown as parse, BLOCK_START_CONSTRUCTS, TASK_ITEM_RE } from "./parse.ts";
 import { serialize, canonicalizeSpans } from "./serialize.ts";
 import type { Block, Inline, Span } from "./blocks.ts";
 
@@ -184,6 +184,38 @@ const arbHazardParagraph: fc.Arbitrary<Block> = arbHazardText.map((text) => ({
   inline: { text, spans: [] as Span[] },
 }));
 
+// FIX ROUND 3: the list generator built `{ inline, children }` and nothing else — so `checked`,
+// a field that has been in the `ListItem` vocabulary since parse.ts learned GFM task markers, was
+// NEVER generated, and G-2 had no opinion whatsoever about task items. The escape gap this round
+// fixes (a marker-shaped literal item corrupting into a real task item) was reachable only by
+// arbInline happening to draw "[", " ", "]", " " in that exact order out of PROSE_CHARS — which
+// is why it surfaced as a ~2.5%-of-runs random red rather than as a stable failure. Same lesson
+// as the two coverage self-assertions above, one vocabulary field further in: a generator that
+// cannot construct the field cannot certify it.
+const arbTaskState: fc.Arbitrary<{ checked?: boolean }> = fc.oneof(
+  { weight: 3, arbitrary: fc.constant({}) },
+  { weight: 1, arbitrary: fc.constant({ checked: true }) },
+  { weight: 1, arbitrary: fc.constant({ checked: false }) },
+);
+
+// The list-item counterpart of arbHazardText: content that is marker-SHAPED but literal. Derived
+// from TASK_ITEM_RE's own accepted spellings (including the uppercase "[X]" the regex takes and a
+// bare marker with no trailing content), for the same reason arbHazardText derives from
+// BLOCK_START_CONSTRUCTS rather than a hand-written list of dangers to remember.
+const arbTaskHazardText: fc.Arbitrary<string> = fc.constantFrom("[ ]", "[x]", "[X]").chain((marker) =>
+  fc.oneof(fc.constant(marker), arbLeaf(PROSE_CHARS, 1, 5).map((suffix) => `${marker} ${suffix}`)),
+);
+
+const arbListItem = fc
+  .tuple(
+    arbTaskState,
+    fc.oneof(
+      { weight: 5, arbitrary: arbInline },
+      { weight: 2, arbitrary: arbTaskHazardText.map((text) => ({ text, spans: [] as Span[] })) },
+    ),
+  )
+  .map(([state, inline]) => ({ ...state, inline, children: [] as Block[] }));
+
 const arbBlock: fc.Arbitrary<Block> = fc.oneof(
   { weight: 5, arbitrary: fc.record({ kind: fc.constant("paragraph" as const), inline: arbInline }) },
   { weight: 2, arbitrary: arbHazardParagraph },
@@ -195,7 +227,7 @@ const arbBlock: fc.Arbitrary<Block> = fc.oneof(
     arbitrary: fc.record({
       kind: fc.constant("list" as const),
       ordered: fc.boolean(),
-      items: fc.array(fc.record({ inline: arbInline, children: fc.constant([]) }), { minLength: 1, maxLength: 3 }),
+      items: fc.array(arbListItem, { minLength: 1, maxLength: 3 }),
     }),
   },
 );
@@ -267,6 +299,23 @@ test("GENERATOR COVERAGE SELF-ASSERTION: every BLOCK_START_CONSTRUCTS entry is g
     const hit = paragraphTexts.some((t) => c.test(t));
     expect(hit, `${c.name} (probe ${JSON.stringify(c.probe)}) should appear as literal paragraph-start text somewhere in 500 samples`).toBe(true);
   }
+});
+
+// FIX ROUND 3: the third sweep, same rule as the two above — the territory here is the ListItem
+// vocabulary's `checked` field and the marker-shaped-literal hazard that field's READING creates.
+// Seeded for the reason COVERAGE_SEED exists at all (see its comment): an unseeded coverage
+// question is a different experiment every run, which is precisely the failure mode that made the
+// underlying escape bug show up as an unattributable random red in the first place.
+test("GENERATOR COVERAGE SELF-ASSERTION: 500 samples build real task items in both states AND marker-shaped literal list content", () => {
+  const samples = fc.sample(arbBlock, { numRuns: 500, seed: COVERAGE_SEED });
+  const items = samples.flatMap((b) => (b.kind === "list" ? b.items : []));
+
+  expect(items.some((it) => it.checked === true), "a checked task item must appear").toBe(true);
+  expect(items.some((it) => it.checked === false), "an unchecked task item must appear").toBe(true);
+  expect(
+    items.some((it) => it.checked === undefined && TASK_ITEM_RE.test(it.inline.text)),
+    "at least one item must carry NO checked state while its literal text is marker-shaped — the exact shape escapeTaskMarker exists for, and the shape G-2 could previously only reach by accident",
+  ).toBe(true);
 });
 
 test("G-2: parse(serialize(b)) is b, for every block in the vocabulary", () => {

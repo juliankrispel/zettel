@@ -218,3 +218,59 @@ test("FIX ROUND 2: serialize REFUSES a paragraph starting with a code span whose
   ];
   expect(() => serialize(blocks)).toThrow(/fence|backtick/i);
 });
+
+// ---- FIX ROUND 3 (found by G-2 at a random seed) ---------------------------
+
+// The same corruption class as escapeBlockStart's paragraphs, one level down: a list item's
+// CONTENT is captured opaquely by LIST_RE, so it is safe from block dispatch — but parse.ts runs
+// one further, list-item-specific reading over it (`taskItemOf`, GFM task markers) that nothing
+// on the write side was watching for. An item with no `checked` state whose text merely BEGINS
+// "[ ] " / "[x] " serialized bare, and came back a task item with that prefix eaten:
+//   { inline: { text: "[ ] aa" } }  ->  "- [ ] aa\n"  ->  { checked: false, inline: { text: "aa" } }
+// This is invisible to inlineText's reparse self-check, which only ever asks the INLINE parser
+// (parseInline) whether a draft survives — the task marker is read at the BLOCK level, before
+// inline parsing ever starts, exactly as a paragraph's block-start danger is.
+test("FIX ROUND 3: a list item whose content merely LOOKS like a GFM task marker round-trips as plain content, not a task item", () => {
+  const cases: readonly string[] = ["[ ] aa", "[x] done", "[X] done", "[ ]", "[x]", "[ ]\tafter a tab"];
+  for (const text of cases) {
+    const blocks: import("./blocks.ts").Block[] = [
+      { kind: "list", ordered: false, items: [{ inline: { text, spans: [] }, children: [] }] },
+    ];
+    const md = serialize(blocks);
+    expect(parse(md), `escaping ${JSON.stringify(text)} -> ${JSON.stringify(md)}`).toEqual(blocks);
+  }
+});
+
+// The counterexample verbatim, as G-2 shrank it (seed 311327256): the marker-shaped prefix is
+// literal text, and a real bold span sits over content AFTER it — so the fix cannot just be
+// "refuse items starting with a bracket", it has to preserve the spans across the escape.
+test("FIX ROUND 3: the G-2 counterexample — marker-shaped literal prefix carrying a real span after it", () => {
+  const blocks: import("./blocks.ts").Block[] = [
+    {
+      kind: "list",
+      ordered: false,
+      items: [{ inline: { text: "[ ] aa", spans: [{ type: "bold", from: 5, to: 6 }] }, children: [] }],
+    },
+  ];
+  expect(parse(serialize(blocks))).toEqual(blocks);
+});
+
+// The other side of the dial (Pin 1: contextual, not maximal). A REAL task item already spends
+// the marker, so `taskItemOf` is done by the time its content is read — content that looks like a
+// second marker needs no armour, and a leading LINK is not marker-shaped at all (`](` can never
+// match the whitespace `taskItemOf` requires after the bracket). Neither may gain a backslash.
+test("FIX ROUND 3: a real task item, and a leading link, are NOT escaped — contextual, not maximal", () => {
+  const blocks: import("./blocks.ts").Block[] = [
+    {
+      kind: "list",
+      ordered: false,
+      items: [
+        { checked: false, inline: { text: "open", spans: [] }, children: [] },
+        { checked: true, inline: { text: "[ ] not a marker", spans: [] }, children: [] },
+        { inline: { text: "x later", spans: [{ type: "link", from: 0, to: 1, value: "u" }] }, children: [] },
+      ],
+    },
+  ];
+  expect(serialize(blocks)).toBe("- [ ] open\n- [x] [ ] not a marker\n- [x](u) later\n");
+  expect(parse(serialize(blocks))).toEqual(blocks);
+});

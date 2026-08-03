@@ -158,7 +158,8 @@ export const mentionTokens = (text: string, seats: readonly string[]): readonly 
 };
 
 export const createComposer = (opts: {
-  onSend(handle: string, text: string): void;
+  /** Return false when the write door is unavailable; the draft must remain editable. */
+  onSend(handle: string, text: string): void | false;
   seats?: () => readonly MentionableSeat[];
   mentionableSeats?: () => readonly string[];
 }): Composer => {
@@ -331,7 +332,7 @@ export const createComposer = (opts: {
     if (current === null) return;
     const text = markdownOf(draft.editor.doc).trim();
     if (text === "") return; // an empty (or whitespace-only) draft sends nothing
-    opts.onSend(current, text);
+    if (opts.onSend(current, text) === false) return;
     drafts.delete(current);
     replaceDraft();
     refreshMentions();

@@ -255,8 +255,15 @@ interface ListLine {
   readonly content: string;
 }
 
+// EXPORTED for the same reason BLOCK_START_CONSTRUCTS is (see its comment): serialize.ts has to
+// know when a list item's rendered content would be re-read as a task marker, and a hand-written
+// copy of this regex over there is exactly the drift that let a leading "```" go unescaped for a
+// whole fix round. One regex, one reading — a change to what counts as a marker cannot now be
+// made on the read side alone.
+export const TASK_ITEM_RE = /^\[([ xX])\](?:\s+(.*))?$/;
+
 const taskItemOf = (content: string): { checked?: boolean; content: string } => {
-  const m = /^\[([ xX])\](?:\s+(.*))?$/.exec(content);
+  const m = TASK_ITEM_RE.exec(content);
   if (!m) return { content };
   return { checked: m[1]!.toLowerCase() === "x", content: m[2] ?? "" };
 };
