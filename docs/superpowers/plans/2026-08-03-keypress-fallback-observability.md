@@ -769,6 +769,15 @@ demonstrated, not asserted: invert the rule under test and report which tests go
 caught a 500-run property test that would have passed under a wrong winner rule, and then caught its
 replacement, which still could not fail. A test that appears to pin a rule and structurally cannot is
 worse than none, because it invites future readers to trust it.
+
+**Severity rubric for reviewers facing this call.** *A weak test is a minor; a test that advertises a
+guarantee it structurally cannot deliver is not.* The first costs coverage. The second costs trust,
+because a future reader takes it as proof and stops looking. When a reviewer must choose a severity
+for an under-powered test, that is the line.
+
+**Corpus admission standard.** A member of the shared op corpus ships with its observed delta —
+live/full length before and after, measured against a real doc — or it does not ship. A member is
+what it does, not what it is named; every gate built on the corpus inherits any gap between the two.
 ```
 
 - [ ] **Step 2: Verify links resolve**
