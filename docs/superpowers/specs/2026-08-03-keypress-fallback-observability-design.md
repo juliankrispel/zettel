@@ -5,10 +5,15 @@
   this serves, and the document this work amends);
   [ADR 021](../../decisions/021-silence-at-a-boundary.md), whose ruling this work extends from
   omissions to fallbacks — *writes refuse loudly, readers skip visibly, nothing ever goes silently*;
-  **ADR 023 — The editor derives from the Store**, accepted 2026-08-03 but **not yet on `main`**
-  (branch `agent/editor-derives-from-store`), which shares this work's call-count gate doctrine and
-  owns the two-seat concurrency fixture. Deliberately not linked: the path does not resolve until
-  that branch lands.
+  [ADR 023](../../decisions/023-editor-derives-from-store.md) — *The editor derives from the Store*,
+  which shares this work's call-count gate doctrine and owns the two-seat concurrency fixture.
+  **Link upgraded 2026-08-04**, discharging the merge-order obligation below: `agent/editor-derives-from-store`
+  landed on `main` first, so this branch — landing second — owns the reconciliation. This citation
+  read "accepted 2026-08-03 but **not yet on `main`** ... deliberately not linked: the path does not
+  resolve until that branch lands." It resolves now. What the breadcrumb was for is recorded rather
+  than deleted: an unlanded document is CITED, never linked, so a reader meets a name they can search
+  instead of a 404 — and the citation carries its own upgrade instruction so it cannot fossilize as a
+  permanent "see also, not here".
 
 ## The problem
 
@@ -129,16 +134,86 @@ no realistic op can reach it today — and asserts the sink received `{ layer, r
 Negative gate plus positive control closes both directions: **the fallback cannot fire silently, and
 the reporting cannot vanish silently.**
 
-**Corollary — an unconstructible canary means dead code.** If no input at any level reaches a
-layer's fallback, that fallback is not a safety net, it is unreachable code. It gets **deleted**, not
-instrumented. An unreachable fallback wearing a sink is ceremony, and ceremony is what this design is
-trying to stop shipping.
+**Corollary — an unconstructible canary means dead code, but only for ACCIDENTAL unreachability.**
+If no input at any level reaches a layer's fallback and nobody meant it that way, it is not a safety
+net, it is unreachable code: **deleted**, not instrumented. An unreachable fallback wearing a sink is
+ceremony, and ceremony is what this design is trying to stop shipping.
+
+Deliberately pre-built machinery is the exception, and it has house precedent that has already paid
+off — `reconcileOverLive` sat unreachable for weeks and turned out to be the selective-undo
+reconciler. Three conditions apply to such a path, and they are not lenient:
+
+1. **It declares itself** as deliberate future-proofing. An existing self-description counts;
+   `projector.ts`'s "near-unreachable today" note is exactly this.
+2. **It gets the sink anyway.** Being deliberate does not buy silence.
+3. **It gets a positive control at whatever level can construct one** — unit-level through an
+   internal API is fine.
+
+If no control can be constructed at any level, it is not future-proofing, it is speculation, and it
+goes. **Future-proofing must be observable too.**
+
+### Scope split: instrumentation is for layers that HAVE a fast path
+
+The audit found layers that are *unconditionally* O(record) — one path, no fast path, nothing to
+fall back from. A sink there reports "always", which is a fact rather than an alarm, and gating it at
+zero would be a test that can only fail.
+
+Those layers are **out of this work's scope** and become named build-a-fast-path rows on the
+roadmap, ranked by the audit table: `editor.ts`'s decorations walk (O(record) per keypress) first,
+`input-rule-ops.ts`'s `blockSpanAt` (per Space/Enter) second, then `attribution.ts` and the
+`mount.ts` record-wide helpers. None of that construction is absorbed here.
+
+Instrumentation applies where a fast path exists.
+
+**AMENDED 2026-08-03, after the survey this sentence asked for.** This paragraph used to end "…and
+that set **includes `packages/editor`**, which this spec originally failed to scope." That was
+Julian's Task 4 ruling 2, made before anyone had walked the package. It is recorded rather than
+deleted, per this branch's own rule — *refutations are content; deletions are lies of omission* —
+because a spec that silently loses its wrong scope teaches nobody why the right one is right.
+
+What the surveys found, with receipts in the ledger
+(`.superpowers/sdd/2026-08-03-keypress-fallback-observability/progress.md`, "Tasks 9-10 scope
+rulings" and "Scout findings"):
+
+- **`packages/editor` — EXCLUDED.** A full file-by-file survey of `packages/editor/src`, plus a
+  memo/cache/dirty/incremental grep, found exactly ONE fast-path/fallback split: the per-block
+  tokenize memo at `editor.ts:313`. Its miss branch is O(block) and fires BY DESIGN once per edited
+  block, so a zero-hit negative gate over the corpus could only ever fail — the same "reports
+  always" defect this section excludes rows 2/3/5 for. It is already bounded by a call-count gate
+  (`decoration.test.ts` on `retokenized()`). It becomes a roadmap row, not a sink site.
+- **`packages/model/src/array-store.ts` — EXCLUDED.** Audit row 12's own words: *"this is a
+  cost-class row, not a fallback row."* No guard, no miss branch, `applySplice` rebuilds
+  unconditionally. Remedied comment-only, with the cost-class declaration it was owed as a header.
+  (This one is also a precedence ruling: a kickoff briefing listed it among the gated rows, lifted
+  from a status summary that disagreed with the table it summarised. **The audit table governs over
+  a briefing's recollection of it.**)
+- **`editor-core/store.ts` — EXCLUDED.** `docMemo` has no incremental counterpart; it memoizes ONE
+  implementation and is invalidated by every mutation, so no sequence of ≥1 mutating corpus op
+  yields zero misses.
+- **`attribution.ts` — EXCLUDED.** Same shape, keyed on `files.length` alone, missing by design on
+  every arriving txn. (That key is a separate latent correctness bug — two file sets of equal
+  length are treated as cache-equivalent — recorded for its own slice.)
+- **`marginalia.ts` — EXCLUDED.** Not a fallback row at all: `groupSignature` is computed BEFORE and
+  regardless of the cache check, and the miss branch is DOM-node churn, not recompute-from-scratch.
+  Instrumenting it would dilute the signal by counting a cheap, correctly-designed identity cache.
+
+**The final sweep set is `tools/newsprint/web/threads.ts`, `packages/projection/src/projector.ts`
+and `packages/model/src/sumtree.ts`** — audit rows 1, 10 and 11. Every exclusion above is by this
+section's own rule, not by convenience, and each was found by walking the code rather than by
+reading the ranked table twice. Note this excludes all three cache-bearing rows the Tasks 9-10
+kickoff named, which is why it is written down here rather than left in a task report.
 
 **Coordination — do not build a second two-seat fixture.** The ADR 023 branch
 (`agent/editor-derives-from-store`) is building the minimum two-seat concurrency fixture under its
 own mandate right now. Gate definitions reference **theirs** by name. If this work reaches the gates
 before their fixture lands, the gates cite it as a *pending corpus member* rather than inventing a
 stand-in. Two branches, one fixture seam, landed once.
+
+*Discharged 2026-08-04.* Their fixture landed as `packages/fuzz/src/concurrency-fixture.ts`
+(`fixtureBase`, `twoSeatInterleaving`, `shuffleArrivals`). This branch's `two-seat-duel` corpus
+member was `pending` exactly as the paragraph above prescribes; it now calls that fixture by name.
+**No second fixture was built, and the seam held** — the pending member is what made the gap a
+visible declaration rather than a silent absence, which is the whole reason it was written that way.
 
 ## Cross-branch coordination
 
@@ -153,16 +228,65 @@ fall between two sessions:
    preference: when `agent/editor-derives-from-store` merges, a task upgrades this spec's ADR 023
    citation to a real link, so the breadcrumb does not fossilize as a permanent "see also, not here".
 
+**Both obligations DISCHARGED 2026-08-04, by this branch, which landed second.**
+`agent/editor-derives-from-store` merged to `main` first; `main` merged into this branch at
+`37c8d2c`. What was reconciled, with the receipts in each document:
+
+- This spec's ADR 023 citation (above) and the audit's (row 6's collapse note) are real links.
+- ADR 022 gained ADR 023 in its *Relates to*, which was one-directional before — 023 cited 022,
+  never the reverse. And ADR 022's surviving marker ("every layer with a call-count gate has a
+  bounded, tested fast path") gained the qualifier this branch's own whole-branch review proved it
+  needs, with ADR 023's "Priced honestly, part two" as its **second, independently discovered**
+  witness. That is the reconciliation that mattered: not a link, a claim.
+- **The substantive tension, added on review:** ADR 022's Decision is absolute ("nothing downstream
+  of a keypress may be O(record)") and ADR 023 knowingly ships an O(record) `setDoc` reconcile on
+  that path, accepted and pinned as debt. The first reconciliation pass recorded the methodological
+  agreement and was silent on the substantive disagreement — precisely the direction the
+  merge-order rule exists to cover. ADR 022 now records that its absolute rule has an established
+  exception form (its own `KNOWN GAP` exemplar practises one) that the rule text has never
+  described, and that writing it down is an amendment 022 still owes.
+- **Audit row 6's collapse was adjudicated and found NOT yet due** — see the row's own note. Half of
+  it closed (the per-file `applyExternal` loop is gone); the half the collapse is predicated on did
+  not, because the mount still folds local keystrokes into a doc of its own between flush boundaries.
+- Audit row 13 quoted `editor-core/src/store.ts` code that `main` has since replaced, and was
+  restated. **The merge-order rule bought exactly what it was written to buy** — this row was stale
+  in the direction nobody was watching, and it surfaced only because someone was made to own a
+  reconciliation pass rather than trusted to notice.
+
 ## The ADR 022 amendment
 
 A recompute-from-scratch path must not only *name* its known clients — it must **count its
 invocations through a sink a test can observe**. That promotes "no realistic op reaches here" from a
 comment we hope stays true to an assertion that goes red when it stops.
 
-The amendment's rationale carries the survey finding: the header-comment requirement is not
-bookkeeping. In its first field test its absence predicted both defect sites — `threads.ts` names no
-clients and held both bugs, while `sumtree.ts`, `projector.ts` and `mount.ts` do name theirs.
-Compliance markers that predict bugs are the cheapest static analysis there is.
+### Rationale: a comment is unfalsifiable, a counter is not
+
+An earlier draft of this spec argued that the header-comment requirement had proved itself — that in
+its first field test its *absence* predicted both defect sites. **The audit refuted that, and the
+refutation was independently verified against commit dates.** It is recorded here rather than
+quietly deleted, because the correction is what produced the real argument:
+
+- `sumtree.ts`'s doctrine line and ADR 022 itself entered the tree in the **same commit**
+  (`473d18c`), whose subject is the sumtree fix that ADR 022's own Context cites. The marker is a
+  post-incident scar, not a prediction. The same holds for `main.ts`'s and `editor-core/store.ts`'s
+  markers, both added in `490fb9c` — the mention-refresh fix.
+- Of the three layers the draft called compliant, exactly **one** is. `projector.ts` matched the
+  survey's grep on an unreachability note written 2026-07-20; `mount.ts` matched on a comment about
+  `selectionchange` caret timing written 2026-07-21. Neither concerns fallback clients.
+- Both regressions were in one file, so the non-compliant side is a sample of one, counted twice.
+
+What survived the audit is a different marker, and a better one: **every layer with a call-count
+gate has a bounded, tested fast path; every layer without one carries record-wide work nobody has
+measured.** That correlation is checkable today and stays checkable, which is precisely the property
+a comment lacks. A header comment asserts something about a path no test can contradict. A counter
+through a sink can be contradicted — by a red test — which is the whole argument for this amendment.
+
+**The validation standard this work converged on, and which the amendment requires.** A claim that a
+test discriminates must be demonstrated, not asserted: invert the rule under test and report which
+tests go red. Applied here it caught a 500-run property test that would have passed identically
+under a wrong winner rule, and then caught a replacement example test that still could not fail. A
+test that appears to pin a rule and structurally cannot is worse than no test, because it invites
+future readers to trust it.
 
 ## Non-goals
 

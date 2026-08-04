@@ -1,6 +1,7 @@
 import {
   marker, text, inlineObject, spliceAt, tx, arrayStore, positionCount, serializePositionId, parsePositionId,
   anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark, attributesAt, retiredSet, isLiveClaim, retireMark,
+  pidCompare,
   type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp, type MarkChange,
 } from "@zettel/model";
 import { commentThreadIsland, setResolved, react, summarizeReactions } from "@zettel/island-comment";
@@ -355,7 +356,16 @@ const bodyDocOf = (doc: Doc, threadId: PositionId): Doc => {
 // `attributesAt` per offset (per-offset, not per-run — mirrors how attributesAt itself resolves
 // mark ops against anchors). Runs of identical attribute sets merge into one span; `from`/`to`
 // come back BLOCK-LOCAL (shifted by `start`).
-const blockMarks = (body: Doc, start: number, end: number): ReplyMarkSpan[] => {
+//
+// ORACLE — sole caller is the differential gate; deleting it unproves the equivalence claim;
+// same pattern as arrayStore/sumtree. It is the one thing in the repo that still calls
+// `attributesAt` per offset, on purpose, so block-marks-equivalence.test.ts has something
+// independent to compare `blockMarks` against.
+//
+// FROZEN. Any future change to this function needs its own justification note in the commit —
+// an oracle "fixed" in the same change as the fast path it's meant to check proves nothing but
+// that the two agree with each other, not that either is correct.
+const blockMarksPerOffset = (body: Doc, start: number, end: number): ReplyMarkSpan[] => {
   const spans: ReplyMarkSpan[] = [];
   const open = new Map<string, { from: number; value?: string | undefined }>(); // exactOptionalPropertyTypes: allow explicit `undefined` writes below
   for (let o = start; o < end; o++) {
@@ -373,6 +383,68 @@ const blockMarks = (body: Doc, start: number, end: number): ReplyMarkSpan[] => {
   for (const [type, s] of open) spans.push({ type, from: s.from - start, to: end - start, value: s.value });
   return spans.sort((a, b) => a.from - b.from || (a.type < b.type ? -1 : 1));
 };
+
+// One live mark op with its anchors already resolved. Resolving is the expensive half of
+// `attributesAt` -- `resolveAnchor` walks the id-hamt -- and a mark's resolved range cannot move
+// while we sweep a single block, so it is hoisted out of the offset loop. Measured cause: with the
+// resolution inside the loop, `resolveAnchor` was 76.5% of a 711ms undo on the roadmap record.
+interface ResolvedMark {
+  readonly type: string;
+  readonly id: PositionId;
+  readonly action: MarkOp["action"];
+  readonly value: string | undefined;
+  readonly from: number;
+  readonly to: number;
+}
+
+const resolveLiveMarks = (body: Doc): ResolvedMark[] => {
+  const retired = retiredSet(body.markOps);
+  const out: ResolvedMark[] = [];
+  for (const op of body.markOps) {
+    if (!isLiveClaim(op, retired)) continue; // ADR 019: retired by name, or a retirement itself
+    const from = resolveAnchor(body, op.start);
+    const to = resolveAnchor(body, op.end);
+    if (to <= from) continue; // empty range covers no offset; skipping it changes no answer
+    out.push({ type: op.type, id: op.id, action: op.action, value: typeof op.value === "string" ? op.value : undefined, from, to });
+  }
+  return out;
+};
+
+// The same span-coalescing sweep as before, reading pre-resolved ranges instead of calling
+// `attributesAt` per offset. The winner rule is unchanged and deliberately spelled out rather than
+// delegated: highest `pidCompare` per type wins, and only an `add` publishes an attribute.
+const blockMarks = (body: Doc, start: number, end: number): ReplyMarkSpan[] => {
+  const marks = resolveLiveMarks(body);
+  const spans: ReplyMarkSpan[] = [];
+  const open = new Map<string, { from: number; value?: string | undefined }>();
+  const winner = new Map<string, ResolvedMark>();
+
+  for (let o = start; o < end; o++) {
+    winner.clear();
+    for (const m of marks) {
+      if (o < m.from || o >= m.to) continue;
+      const cur = winner.get(m.type);
+      if (cur === undefined || pidCompare(m.id, cur.id) > 0) winner.set(m.type, m);
+    }
+    for (const [type, s] of [...open]) {                       // close spans no longer present
+      const w = winner.get(type);
+      if (w === undefined || w.action !== "add") {
+        spans.push({ type, from: s.from - start, to: o - start, value: s.value });
+        open.delete(type);
+      }
+    }
+    for (const [type, w] of winner) {                          // open new spans
+      if (w.action !== "add") continue;
+      if (!open.has(type)) open.set(type, { from: o, value: w.value });
+    }
+  }
+  for (const [type, s] of open) spans.push({ type, from: s.from - start, to: end - start, value: s.value });
+  return spans.sort((a, b) => a.from - b.from || (a.type < b.type ? -1 : 1));
+};
+
+// Test-only seam: the equivalence gate needs both implementations side by side. Exported under a
+// `__debug` name so it reads as a test affordance at every call site, never as public API.
+export const __debugBlockMarks = { perRun: blockMarks, perOffset: blockMarksPerOffset };
 
 // Groups a run of blocks — one "reply" (boundary) marker followed by zero or more "paragraph"
 // (continuation) markers — into a single Reply. `Reply.handle` is the "reply" marker's id (the

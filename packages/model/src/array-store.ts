@@ -1,3 +1,21 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// arrayStore — COST CLASS: O(n) per read; `applySplice` rebuilds unconditionally.
+//
+// BY DESIGN, and not a gap. This is the ORACLE backend the differential harness proves `sumTree`
+// against (packages/fuzz/src/differential.test.ts and its neighbours): its simplicity IS its
+// correctness argument, and any incrementalization here would have to be verified against
+// something, which is precisely the job it exists to do for someone else. Callers inherit the
+// linear cost; PRODUCTION USES `sumTree` (`editor.ts:116` seeds it, `serialize.ts:53` deserializes
+// into it), with `arrayStore` backing bounded island slot docs.
+//
+// It therefore has NO fast path, hence no fallback site, hence no `FallbackSink` and no
+// zero-fallback gate — ADR 022's amended instrumentation clause is explicitly scoped to layers
+// that HAVE a fast path ("a layer that is unconditionally O(record) ... gets no sink and no gate";
+// a sink here would report "always", which is a fact and not an alarm). This layer was formally
+// excluded from the 2026-08-03 fallback-observability sweep for that reason. Header stated so a
+// future auditor meets the fact here instead of re-deriving it — see row 12 of
+// docs/superpowers/audits/2026-08-03-keypress-fallback-audit.md.
+// ─────────────────────────────────────────────────────────────────────────────
 import { pid, pidEquals, type PositionId } from "./ids.js";
 import { runLength, liveLength as runLiveLength, type Run, type TextRun } from "./runs.js";
 import { spliceRuns } from "./ops.js";

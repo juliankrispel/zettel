@@ -1,4 +1,4 @@
-import { isLiveClaim, pidEquals, resolveAnchor, retiredSet, type Doc, type MarkOp, type PositionId, type Run } from "@zettel/model";
+import { isLiveClaim, pidEquals, resolveAnchor, retiredSet, type Doc, type FallbackSink, type MarkOp, type PositionId, type Run } from "@zettel/model";
 import type { Decoration } from "@zettel/projection";
 import { COMMENT_MARK, readThreads, type Thread } from "@zettel/marginalia";
 import { classFor } from "./thread-class.ts";
@@ -45,6 +45,17 @@ interface PureEdit {
   readonly text: string;
 }
 
+// A decline carries the reason WITH it, tagged at the branch that decided it. `sumtree.ts` took
+// the same shape (`FastEdit | Declined`) for the same reason: a bare `null` discards which branch
+// declined, and re-deriving it at the call site is a second implementation of the guard that can
+// disagree with the first.
+interface Declined {
+  readonly declined: ThreadFallbackReason;
+}
+
+const declined = (reason: ThreadFallbackReason): Declined => ({ declined: reason });
+const isDeclined = (r: PureEdit | Declined): r is Declined => "declined" in r;
+
 const maxThreadCacheEntries = 64;
 const threadCache = new Map<symbol, ThreadCacheEntry[]>();
 const threadCacheOrder: ThreadCacheEntry[] = [];
@@ -64,6 +75,54 @@ export const debugSetThreadReaderForTest = (reader: ThreadReader): (() => void) 
     threadReader = previous;
     debugResetThreadCacheForTest();
   };
+};
+
+// ADR 022 as amended: this layer has a recompute-from-scratch path, so it must COUNT its
+// invocations through an observable sink, not merely name its clients above. Module-level and
+// injectable, matching `debugSetThreadReaderForTest` next to it.
+//
+// THE REASON VOCABULARY, and why it is five strings rather than one ternary. Until 2026-08-03 this
+// layer reported `cold-start` or `unlisted-shape-or-mark-change`; the whole-branch review proved
+// the pair unpinned (swapping the ternary's arms, and then replacing the whole expression with the
+// constant `"z"`, left the entire suite green) and the second string FUSED causes whose triage
+// answers differ. Each reason below is tagged AT THE BRANCH THAT DECIDES IT — never re-derived at
+// the call site, the rule `projector.ts` and `sumtree.ts` already follow — and each is pinned by a
+// positive control asserting the exact reason list in `thread-cache.test.ts`.
+//
+//   reason               client, and what a triager does about it
+//   ───────────────────  ───────────────────────────────────────────────────────────────────────
+//   cold-start           No previous entry at all: the first classify of a session, or the first
+//                        after `debugResetThreadCacheForTest`. LEGITIMATE — nothing to do.
+//   mark-log-changed     `d.markOps` is a different array: a comment, a resolve, a bold. The
+//                        anchor marks themselves moved, so no cached classification describes the
+//                        new doc. Expected once per mark txn; a BURST of these is the alarm.
+//   foreign-lineage      The store did not advance exactly one step from the cached entry: an
+//                        unrelated doc, or a batch/multi-op arrival (audit row 6, note 2). This is
+//                        the known gap the batch PIN in `thread-cache.test.ts` holds open.
+//   unlisted-shape       A single-step successor whose arithmetic matched none of the three
+//                        whitelisted shapes, or matched one and found the atoms scattered. THE
+//                        DEFECT CLASS: every prior incident on this layer arrived as this reason.
+//   unpatchable-anchor   The edit WAS recognised, but `translateClassification` could not patch
+//                        some thread's anchor text and refused to publish a stale string. Also a
+//                        defect-class reason, and a different one — the whitelist is right and the
+//                        patch arithmetic is wrong.
+//
+// `unlisted-shape` and `foreign-lineage` were one string before the split. They are separated
+// because a triager dismisses the second (known, pinned, tracked on the roadmap) and must NOT
+// dismiss the first.
+export type ThreadFallbackReason =
+  | "cold-start"
+  | "mark-log-changed"
+  | "foreign-lineage"
+  | "unlisted-shape"
+  | "unpatchable-anchor";
+
+let fallbackSink: FallbackSink = () => {};
+
+export const debugSetFallbackSinkForTest = (sink: FallbackSink): (() => void) => {
+  const previous = fallbackSink;
+  fallbackSink = sink;
+  return () => { fallbackSink = previous; };
 };
 
 const viewOf = (t: Thread): ThreadView => {
@@ -118,8 +177,24 @@ const contiguousStart = (offsets: number[], expectedCount: number): number | nul
   return at;
 };
 
-const pureEditFromPrevious = (d: Doc, previous: ThreadCacheEntry): PureEdit | null => {
-  if (d.store.prevLineage !== previous.lineage || d.markOps !== previous.markOps) return null;
+const pureEditFromPrevious = (d: Doc, previous: ThreadCacheEntry): PureEdit | Declined => {
+  // ONE `||` guard became three ordered clauses, and the order is load-bearing rather than
+  // stylistic: a mark-only transaction REUSES the store, so its `prevLineage` is that store's own
+  // predecessor and never `previous.lineage`. Testing lineage first would report `foreign-lineage`
+  // for a bold and send a triager after the batch gap; testing markOps first would report
+  // `mark-log-changed` for an unrelated document, whose mark log also differs. Neither clause
+  // alone separates them; the store-identity test does.
+  //
+  // SAME STORE OBJECT ⇒ the mark log, and only the mark log, moved. A doc matching on `markOps`
+  // too would have been served by `cacheEntryFor` above and never reached here — and
+  // `previousThreadEntry` is always the most recently remembered entry, which is the last thing
+  // the LRU evicts, so "cached entry gone but store identical" is not a state this can be in.
+  if (d.store.lineage === previous.lineage) return declined("mark-log-changed");
+  // The store moved, but not by exactly one step from the entry we hold: an unrelated document, or
+  // a batch / multi-op arrival (audit row 6, note 2).
+  if (d.store.prevLineage !== previous.lineage) return declined("foreign-lineage");
+  // One step forward AND the mark log moved with it: a transaction carrying a splice and a mark.
+  if (d.markOps !== previous.markOps) return declined("mark-log-changed");
   const liveDelta = d.store.liveLength() - previous.liveLength;
   const fullDelta = d.store.fullLength() - previous.fullLength;
 
@@ -128,7 +203,7 @@ const pureEditFromPrevious = (d: Doc, previous: ThreadCacheEntry): PureEdit | nu
     const inserted: { offset: number; text: string }[] = [];
     for (const chunkId of d.store.changedChunks()) {
       const chunk = d.store.chunk(chunkId);
-      if (!chunk) return null;
+      if (!chunk) return declined("unlisted-shape");
       for (const run of chunk.runs) {
         forEachLiveAtom(run, (id, text) => {
           if (previous.store.offsetOf(id) !== null) return;
@@ -138,7 +213,7 @@ const pureEditFromPrevious = (d: Doc, previous: ThreadCacheEntry): PureEdit | nu
       }
     }
     const at = contiguousStart(inserted.map((e) => e.offset), liveDelta);
-    if (at === null) return null;
+    if (at === null) return declined("unlisted-shape"); // right arithmetic, scattered atoms
     return { at, removed: 0, text: inserted.sort((a, b) => a.offset - b.offset).map((e) => e.text).join("") };
   }
 
@@ -149,7 +224,7 @@ const pureEditFromPrevious = (d: Doc, previous: ThreadCacheEntry): PureEdit | nu
     const removedOffsets: number[] = [];
     for (const chunkId of d.store.changedChunks()) {
       const chunk = d.store.chunk(chunkId);
-      if (!chunk) return null;
+      if (!chunk) return declined("unlisted-shape");
       for (const run of chunk.runs) {
         forEachAtom(run, (id) => {
           // Liveness is `isDeleted`, NOT `offsetOf(...) === null`: offsetOf answers with a
@@ -161,7 +236,7 @@ const pureEditFromPrevious = (d: Doc, previous: ThreadCacheEntry): PureEdit | nu
       }
     }
     const at = contiguousStart(removedOffsets, -liveDelta);
-    if (at === null) return null;
+    if (at === null) return declined("unlisted-shape"); // right arithmetic, scattered atoms
     return { at, removed: -liveDelta, text: "" };
   }
 
@@ -178,7 +253,7 @@ const pureEditFromPrevious = (d: Doc, previous: ThreadCacheEntry): PureEdit | nu
     const revived: { offset: number; text: string }[] = [];
     for (const chunkId of d.store.changedChunks()) {
       const chunk = d.store.chunk(chunkId);
-      if (!chunk) return null;
+      if (!chunk) return declined("unlisted-shape");
       for (const run of chunk.runs) {
         // `forEachAtom`, not `forEachLiveAtom`: the run can still be tombstoned as a whole while
         // these atoms are live again, and the live walker skips a dead run outright.
@@ -190,11 +265,15 @@ const pureEditFromPrevious = (d: Doc, previous: ThreadCacheEntry): PureEdit | nu
       }
     }
     const at = contiguousStart(revived.map((e) => e.offset), liveDelta);
-    if (at === null) return null;
+    if (at === null) return declined("unlisted-shape"); // right arithmetic, scattered atoms
     return { at, removed: 0, text: revived.sort((a, b) => a.offset - b.offset).map((e) => e.text).join("") };
   }
 
-  return null;
+  // A single-step successor whose deltas matched none of the three whitelisted shapes: a splice
+  // that deletes AND inserts in one op, a mark+splice txn, whatever the next unlisted shape turns
+  // out to be. This is the terminal arm, and it is the defect class every incident on this layer
+  // has arrived through.
+  return declined("unlisted-shape");
 };
 
 // Returns the thread's new anchorText, or null meaning "cannot patch this one" -- the
@@ -307,15 +386,23 @@ export const classify = (d: Doc): ThreadClassification => {
     return cached.classification;
   }
 
-  const edit = previousThreadEntry ? pureEditFromPrevious(d, previousThreadEntry) : null;
-  const translated = previousThreadEntry && edit
-    ? translateClassification(d, previousThreadEntry, edit)
-    : null;
-  if (previousThreadEntry && translated)
-    return remember(d, translated, previousThreadEntry.anchorMarksByHandle);
+  // The fallback announces itself, and every `reason` below is READ OFF the branch that decided
+  // it rather than reconstructed here — see the reason table beside `fallbackSink`. `readThreads`
+  // already hides retracted threads by default; that default is the policy.
+  const fullRead = (reason: ThreadFallbackReason): ThreadClassification => {
+    fallbackSink({ layer: "threads", reason });
+    return remember(d, classifyViews(threadReader(d).map(viewOf)));
+  };
 
-  // `readThreads` already hides retracted threads by default; that default is the policy.
-  return remember(d, classifyViews(threadReader(d).map(viewOf)));
+  const previous = previousThreadEntry;
+  if (previous === null) return fullRead("cold-start");
+
+  const edit = pureEditFromPrevious(d, previous);
+  if (isDeclined(edit)) return fullRead(edit.declined);
+
+  const translated = translateClassification(d, previous, edit);
+  if (translated) return remember(d, translated, previous.anchorMarksByHandle);
+  return fullRead("unpatchable-anchor");
 };
 
 // "3 resolved · 1 orphaned" -- the published word (docs/discourse.md:220), never "detached".

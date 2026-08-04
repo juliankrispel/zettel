@@ -3,6 +3,7 @@ import { runLength, liveLength as runLiveLength, type Run, type TextRun } from "
 import { spliceRuns, type InsertRef } from "./ops.js";
 import type { RunStore, Chunk, ChunkId } from "./store.js";
 import { idMapFromEntries, type IdMap } from "./id-hamt.js";
+import type { FallbackSink } from "./fallback.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SumTree — a persistent (immutable, structurally-frozen) B+tree of run chunks.
@@ -28,6 +29,11 @@ import { idMapFromEntries, type IdMap } from "./id-hamt.js";
 // spliceRuns). Doctrine: any rebuild-first shape must name its known clients here
 // or at the fallback site; undo/redo revive is a real client, not "unrealistic."
 // No classes — factory functions + frozen plain-data nodes.
+//
+// ADR 022 as amended (2026-08-03): naming those clients is necessary and not sufficient — the
+// fallback also COUNTS itself through a FallbackSink. See "The rebuild-first fallback, and how it
+// announces itself" below for the reason vocabulary and the client table it replaces this
+// paragraph's prose with.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const FANOUT = 32; // internal-node child count
@@ -469,13 +475,83 @@ const splitBalanced = (runs: readonly Run[], target: number): Run[][] => {
   return pieces;
 };
 
+// ── The rebuild-first fallback, and how it announces itself ─────────────────
+//
+// ADR 022 as amended (docs/decisions/022-keypress-derived-state-locality.md): a layer with a
+// recompute-from-scratch path must not only NAME the known clients of that path, it must COUNT its
+// invocations through a sink a test can observe. The audit
+// (docs/superpowers/audits/2026-08-03-keypress-fallback-audit.md, row 11) scored this layer's
+// NAMING as the reference case; this is the counter that makes the naming falsifiable.
+//
+// ONE fallback site (`applySplice`'s rebuild-first path), so ONE report per applySplice — never
+// two. Unlike `projector.ts`, whose three passes hold three INDEPENDENT fast paths and therefore
+// pay up to three separate costs per project(), the two fast paths here are ALTERNATIVES guarding
+// a single O(record) body: `tryFastSplice ?? tryFastRangeDelete`. Reporting twice would claim two
+// costs where one was paid.
+//
+// But one report must still carry BOTH declines, because the fallback is only reached when both
+// fast paths decline and the pair is what identifies the shape. So `reason` is the composite
+// `<single-leaf decline>+<range decline>`, POSITIONAL — the left tag is always `tryFastSplice`'s
+// and the right always `tryFastRangeDelete`'s, which is what disambiguates the two tags that
+// appear in both vocabularies (`unknown-id`, `unresolvable-after`).
+//
+// Every tag below is assigned AT ITS BRANCH, never re-derived at the fallback site. Both functions
+// used to return a bare `null`, which threw away the one fact the fallback needed; re-running the
+// shape checks in `applySplice` to recover it would be two claims about one event, and the branch
+// and the re-derivation would be free to drift. (This is the same discipline `projector.ts`'s
+// `structureDirtyReason` follows, and for the same reason.)
+//
+// | reason (single+range)                     | known clients |
+// | ----------------------------------------- | ------------- |
+// | `unresolvable-after+no-liveness-range`     | a pure insert whose `after` id is not in this store. NOT a rebase artifact — `ops.ts:138-140` calls this "Unreachable for well-formed ops, since tombstones guarantee any id that was ever present is still present", so its standing is the same as `unknown-id` below: cross-document, truncated or corrupted input. **On this input `spliceRuns` silently DROPS the inserted content** (it emits content only at doc-start or beside a matching atom, ops.ts:135-141); `arrayStore` does the same, so the drop is the model's semantics and not the fallback's. Pinned by the two controls in sumtree-fallback.test.ts, which assert the resulting document against the arrayStore oracle, not only the reason |
+// | `unresolvable-after+unresolvable-after`    | the same, carrying a liveness range as well (delete-and-insert in one op). Half-applies: the delete lands, the insert is dropped |
+// | `unknown-id+unknown-id`                    | a delete/revive naming a position this store has never seen — corrupted or cross-document input |
+// | `multi-leaf-span+scattered-revive`         | a revive whose ids resolve to a NON-CONTIGUOUS leaf set. Undo of a contiguous delete does NOT reach here (that is the bounded window `tryFastRangeDelete` fast-paths); a selective/partial undo, or a revive assembled from several old deletes, does |
+// | `multi-leaf-span+after-unattributable`     | a delete in one leaf with the insert landing after an id in a leaf that is neither the range nor its immediate neighbours — a single op whose delete and insert are far apart |
+// | `multi-leaf-span+doc-start-outside-range`  | the same shape with `after = "doc-start"`: an insert at absolute position 0 combined with a delete range that does not start in leaf 0 |
+// | `degenerate-empty-leaf+no-liveness-range`  | the FIRST insert into an EMPTY document. `chunkRuns` emits one zero-run leaf for an empty run list (:138), and that is the only way a zero-run leaf can exist — `spliceRuns` tombstones in place and never removes an atom, so no edit can empty a populated leaf. Cheap here by construction (the "whole record" being rebuilt is nothing), but real: a brand-new record's first keystroke takes it |
+// | `empty-edit+no-liveness-range`             | a splice with no ids and no content — a genuine no-op, which currently pays a full rebuild to produce an identical tree. No op generator in this repo emits one (`spliceAt` always carries ids or content); recorded because it is reachable through the public `RunStore.applySplice`, not because anything calls it |
+//
+// TWO tags below have NO client and are kept as defensive guards, declared rather than assumed
+// away: `degenerate-range-leaf` (:853) and `degenerate-neighbour-leaf` (:858). Both require a
+// zero-run leaf that has NEIGHBOURS or that OWNS a position id, and by the `chunkRuns` argument
+// above a zero-run leaf only ever exists alone, in an empty document, holding no ids. ADR 022's
+// dead-code corollary does not reach them: it retires a FALLBACK no input can reach, and this
+// layer's fallback is reached by eight distinct shapes above. These are branches INSIDE a fast
+// path whose job is to hand a shape it cannot attribute to a slower path that can — the safety
+// margin, not the fallback.
+//
+// Injected module-level (not per store), so a gate can observe every store in the process with one
+// call — the same shape as `debugSetFallbackSinkForTest` in `packages/projection/src/projector.ts`
+// and `tools/newsprint/web/threads.ts`, and as `debugBuildTreeCount` right here in this file.
+// It does NOT replace `debugBuildTreeCount`: that counts `buildTree` CALLS, which include
+// legitimate cold construction (`sumTree()` itself), so it cannot tell an unwanted fallback from a
+// document being born; this counts the DISPATCH DECISION and names the shape that caused it.
+let fallbackSink: FallbackSink = () => {};
+
+export const debugSetFallbackSinkForTest = (sink: FallbackSink): (() => void) => {
+  const previous = fallbackSink;
+  fallbackSink = sink;
+  return () => { fallbackSink = previous; };
+};
+
+// A fast path that declined, and WHY. Both `tryFastSplice` and `tryFastRangeDelete` used to answer
+// a bare `null`; the tag is the fact `applySplice` needs and `null` discarded.
+interface Declined {
+  readonly declined: string;
+}
+type FastEdit = { readonly built: Built; readonly changed: readonly ChunkId[] };
+const decline = (tag: string): Declined => ({ declined: tag });
+const isDeclined = <T extends object>(r: T | Declined): r is Declined => "declined" in r;
+
 // Which single leaf does this edit touch? `after` only matters when inserting
 // (content non-empty) — a pure delete's `after` is always "doc-start" (ops.ts
 // omits `insert` entirely when there's no content to place), so it must NOT be used
 // to locate a delete-only edit's leaf, or a delete elsewhere in the doc would be
-// silently mis-targeted at leaf 0. Returns null (→ tryFastRangeDelete, or
-// rebuild-first if that also declines) if the edit spans more than one leaf,
-// references an unknown id, or touches nothing at all.
+// silently mis-targeted at leaf 0. Declines (→ tryFastRangeDelete, or rebuild-first
+// if that also declines) if the edit spans more than one leaf, references an unknown
+// id, or touches nothing at all — each with its own tag, so the fallback can say
+// which of the three it was without re-deriving it.
 const resolveTargetLeaf = (
   idIndex: IdMap<Leaf>,
   leaves: readonly Leaf[],
@@ -483,19 +559,19 @@ const resolveTargetLeaf = (
   reviveIds: readonly PositionId[],
   after: InsertRef,
   hasContent: boolean,
-): Leaf | null => {
+): Leaf | Declined => {
   let target: Leaf | undefined;
   if (hasContent) {
     target = after === "doc-start" ? leaves[0] : idIndex.get(idKey(after));
-    if (!target) return null;
+    if (!target) return decline("unresolvable-after");
   }
   for (const id of [...deleteIds, ...reviveIds]) {
     const leaf = idIndex.get(idKey(id));
-    if (!leaf) return null;
+    if (!leaf) return decline("unknown-id");
     if (target === undefined) target = leaf;
-    else if (leaf !== target) return null; // multi-leaf span
+    else if (leaf !== target) return decline("multi-leaf-span");
   }
-  return target ?? null;
+  return target ?? decline("empty-edit"); // no ids and no content: nothing to locate
 };
 
 // Rebuild only the nodes on the path(s) to the leaves in `replacements` (keyed by
@@ -564,7 +640,8 @@ const rebuildAndSplit = (
 // split), and rebuild only their ancestor nodes (splitting those too on FANOUT
 // overflow — see rebuildAndSplit). Returns null (→ rebuild-first fallback) only for
 // what isn't a clean single-leaf edit at all: multi-leaf spans, unknown ids, and
-// degenerate (empty) neighbor leaves.
+// degenerate (empty) neighbor leaves. Every decline carries its own TAG rather than a
+// bare null -- see "The rebuild-first fallback, and how it announces itself" above.
 const tryFastSplice = (
   built: Built,
   deleteIds: readonly PositionId[],
@@ -572,17 +649,17 @@ const tryFastSplice = (
   livenessId: PositionId | undefined,
   after: InsertRef,
   content: readonly Run[],
-): { built: Built; changed: readonly ChunkId[] } | null => {
+): FastEdit | Declined => {
   const { root, leaves, idIndex, leafIndex, leafFullStart, nextCounter } = built;
   const hasContent = content.length > 0;
   const target = resolveTargetLeaf(idIndex, leaves, deleteIds, reviveIds, after, hasContent);
-  if (!target) return null;
+  if (isDeclined(target)) return target;
 
   const idx = leafIndex.get(target.id)!;
   const prevLeaf = idx > 0 ? leaves[idx - 1] : undefined;
   const nextLeaf = idx < leaves.length - 1 ? leaves[idx + 1] : undefined;
   if (target.runs.length === 0 || (prevLeaf && prevLeaf.runs.length === 0) || (nextLeaf && nextLeaf.runs.length === 0)) {
-    return null; // degenerate empty leaf — let rebuild-first sort it out
+    return decline("degenerate-empty-leaf"); // let rebuild-first sort it out
   }
 
   // Seam re-canonicalization FIRST (merges cross-seam runs), THEN decide the split
@@ -695,7 +772,7 @@ const tryFastSplice = (
 // silently assumed away. A real editor wanting this merge would need to extend
 // the content-leaf's window the same way the single-leaf path does.
 //
-// Returns null (→ rebuild-first) when: any id is unknown, reviveIds resolve to a
+// Declines (→ rebuild-first), with a TAG naming which of these it was, when: any id is unknown, reviveIds resolve to a
 // scattered non-contiguous leaf set (real undo revives produced from a contiguous
 // delete resolve to a bounded leaf window), a leaf in the span is degenerate
 // (empty), or `insert.after` lands in a leaf this function can't attribute to
@@ -736,15 +813,15 @@ const tryFastRangeDelete = (
   livenessId: PositionId | undefined,
   after: InsertRef,
   content: readonly Run[],
-): { built: Built; changed: readonly ChunkId[] } | null => {
-  if (deleteIds.length === 0 && reviveIds.length === 0) return null; // no liveness range — the single-leaf path owns pure inserts
+): FastEdit | Declined => {
+  if (deleteIds.length === 0 && reviveIds.length === 0) return decline("no-liveness-range"); // the single-leaf path owns pure inserts
   const { root, leaves, idIndex, leafIndex, leafFullStart, nextCounter } = built;
   const hasContent = content.length > 0;
 
   const touchedLeaves = new Set<Leaf>();
   for (const id of [...deleteIds, ...reviveIds]) {
     const leaf = idIndex.get(idKey(id));
-    if (!leaf) return null; // unknown id — let rebuild-first sort it out
+    if (!leaf) return decline("unknown-id"); // let rebuild-first sort it out
     touchedLeaves.add(leaf);
   }
   // NOTE: deliberately no `touchedLeaves.size <= 1` early return here. A delete
@@ -761,7 +838,7 @@ const tryFastRangeDelete = (
   // (see the `??` dispatch in `applySplice`), so there's no redundant work.
   const indices = [...touchedLeaves].map((l) => leafIndex.get(l.id)!).sort((a, b) => a - b);
   if (reviveIds.length > 0 && indices[indices.length - 1]! - indices[0]! + 1 !== indices.length) {
-    return null; // scattered revive: keep the true fallback for shapes undo's contiguous delete cannot produce
+    return decline("scattered-revive"); // keep the true fallback for shapes undo's contiguous delete cannot produce
   }
   const loIdx = Math.min(...indices);
   const hiIdx = Math.max(...indices);
@@ -769,11 +846,16 @@ const tryFastRangeDelete = (
   // tombstoned gap leaf) — its own splice below is then a genuine no-op, detected
   // via runsEqual and left shared, at no extra cost beyond the harmless call.
   const rangeLeaves = leaves.slice(loIdx, hiIdx + 1);
-  if (rangeLeaves.some((l) => l.runs.length === 0)) return null; // degenerate empty leaf — let rebuild-first sort it out
+  // No known client: a zero-run leaf only ever exists ALONE, in an empty document (`chunkRuns`, :138),
+  // and then it owns no position id for `deleteIds`/`reviveIds` to resolve to. Kept as a defensive
+  // guard and declared as one -- see the reason table above on why ADR 022's dead-code corollary
+  // does not reach a decline branch inside a fast path.
+  if (rangeLeaves.some((l) => l.runs.length === 0)) return decline("degenerate-range-leaf");
 
   const prevLeaf = loIdx > 0 ? leaves[loIdx - 1] : undefined;
   const nextLeaf = hiIdx < leaves.length - 1 ? leaves[hiIdx + 1] : undefined;
-  if ((prevLeaf && prevLeaf.runs.length === 0) || (nextLeaf && nextLeaf.runs.length === 0)) return null;
+  // Same argument, same standing: a zero-run leaf alone in an empty document has no neighbours.
+  if ((prevLeaf && prevLeaf.runs.length === 0) || (nextLeaf && nextLeaf.runs.length === 0)) return decline("degenerate-neighbour-leaf");
 
   // Which ONE leaf (if any) receives the inserted content: `after`'s OWN leaf
   // (via the id index) decides it — never assumed from position, so whichever
@@ -781,16 +863,16 @@ const tryFastRangeDelete = (
   let contentTarget: { kind: "prev" | "next" } | { kind: "range"; index: number } | undefined;
   if (hasContent) {
     if (after === "doc-start") {
-      if (loIdx !== 0) return null; // doc-start means absolute position 0 — inconsistent with a range that doesn't start there
+      if (loIdx !== 0) return decline("doc-start-outside-range"); // doc-start means absolute position 0 — inconsistent with a range that doesn't start there
       contentTarget = { kind: "range", index: 0 };
     } else {
       const afterLeaf = idIndex.get(idKey(after));
-      if (!afterLeaf) return null;
+      if (!afterLeaf) return decline("unresolvable-after");
       if (afterLeaf === prevLeaf) contentTarget = { kind: "prev" };
       else if (afterLeaf === nextLeaf) contentTarget = { kind: "next" };
       else {
         const idx = rangeLeaves.indexOf(afterLeaf);
-        if (idx === -1) return null; // `after` lives somewhere this function can't attribute — narrow fallback
+        if (idx === -1) return decline("after-unattributable"); // `after` lives somewhere this function can't attribute — narrow fallback
         contentTarget = { kind: "range", index: idx };
       }
     }
@@ -944,9 +1026,10 @@ const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], pre
     prevLineage,
     changedChunks: () => changed,
     applySplice: (deleteIds, reviveIds, livenessId, after, content) => {
-      const fast = tryFastSplice(built, deleteIds, reviveIds, livenessId, after, content)
-        ?? tryFastRangeDelete(built, deleteIds, reviveIds, livenessId, after, content);
-      if (fast) return makeStore(fast.built, epoch + 1, fast.changed, lineage);
+      const single = tryFastSplice(built, deleteIds, reviveIds, livenessId, after, content);
+      if (!isDeclined(single)) return makeStore(single.built, epoch + 1, single.changed, lineage);
+      const range = tryFastRangeDelete(built, deleteIds, reviveIds, livenessId, after, content);
+      if (!isDeclined(range)) return makeStore(range.built, epoch + 1, range.changed, lineage);
       // Fallback (narrow — see tryFastSplice's and tryFastRangeDelete's own doc
       // comments for exactly which shapes each declines): flatten the whole tree
       // and let spliceRuns recompress it end-to-end, exactly as before path-copy
@@ -954,6 +1037,12 @@ const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], pre
       // degenerate empty-leaf windows, and disconnected insert-after/liveness
       // combinations. Undo/redo revives from contiguous deletes are NOT clients:
       // idIndex resolves those into the bounded leaf windows fast-pathed above.
+      //
+      // ONE report, carrying BOTH declines: the fallback is reached only when both fast paths
+      // decline, and each tag was assigned at its own branch rather than re-derived here. The
+      // composite is positional — `<tryFastSplice>+<tryFastRangeDelete>` — which is what tells
+      // the two same-named tags apart. See the reason table above for the client of each pair.
+      fallbackSink({ layer: "sumtree", reason: `${single.declined}+${range.declined}` });
       const flat = [...iterLeaves(root)].flatMap((leaf) => [...leafRuns(leaf)]);
       const newRuns = spliceRuns(flat, deleteIds, reviveIds, livenessId, after, content);
       const newBuilt = buildTree(newRuns, leaves, nextCounter);
