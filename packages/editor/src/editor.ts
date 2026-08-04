@@ -1,4 +1,4 @@
-import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, pidCompare, resolveAnchor, retiredSet, positionCount, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink } from "@zettel/model";
+import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, pidCompare, resolveAnchor, retiredSet, positionCount, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink, type BlockSpan } from "@zettel/model";
 import { mount, type MountHandle, type CommitOrigin } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { registerTableIsland } from "@zettel/island-table";
@@ -136,12 +136,9 @@ const emptyDocFor = (agent: string): Doc => ({ store: sumTree([marker({ agent, c
 // edits, since an edit never changes a live marker's own id), effective
 // blockType, plain text content, and content-start doc offset (the marker's
 // own offset + 1 -- text immediately follows the marker it belongs to).
-export interface BlockSpan {
-  readonly key: string;
-  readonly type: string;
-  readonly text: string;
-  readonly contentStart: number;
-}
+// Now defined in @zettel/model's reading.ts; re-exported below so existing
+// importers of `BlockSpan` from this module keep working.
+export type { BlockSpan } from "@zettel/model";
 
 interface WalkedBlock extends Omit<BlockSpan, "type"> {
   readonly markerOffset: number;

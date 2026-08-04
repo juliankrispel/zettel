@@ -8,9 +8,9 @@
 // one undo give the literal text back — is a question about ops, and answering it
 // without a browser is what makes it cheap to answer at all.
 import { test, expect } from "vitest";
-import { doc, marker, text, pid, apply, tx, createAllocator, attributesAt, materialize } from "@zettel/model";
+import { doc, marker, text, pid, apply, tx, createAllocator, attributesAt, materialize, readingOf } from "@zettel/model";
 import { project } from "@zettel/projection";
-import { inputRuleOps, blockSpanAt } from "./input-rule-ops.js";
+import { inputRuleOps } from "./input-rule-ops.js";
 import { matchInputRule } from "./input-rules.js";
 
 // One paragraph holding `trigger`, with the caret at its end — the state the surface is
@@ -133,10 +133,11 @@ test("blockSpanAt finds the block a caret sits in, with its type and content sta
     marker(pid("a", 0), "paragraph"), text(pid("a", 1), "one"),
     marker(pid("a", 10), "heading"), text(pid("a", 11), "two"),
   );
-  expect(blockSpanAt(d, 2)?.type).toBe("paragraph");
-  expect(blockSpanAt(d, 2)?.contentStart).toBe(1);
-  expect(blockSpanAt(d, 6)?.type).toBe("heading");
-  expect(blockSpanAt(d, 6)?.text).toBe("two");
+  const r = readingOf(d);
+  expect(r.blockSpanAt(2)?.type).toBe("paragraph");
+  expect(r.blockSpanAt(2)?.contentStart).toBe(1);
+  expect(r.blockSpanAt(6)?.type).toBe("heading");
+  expect(r.blockSpanAt(6)?.text).toBe("two");
 });
 
 test("inputRuleOps refuses rather than guesses when the caret is in no block", () => {
