@@ -13,6 +13,11 @@ export interface RunStore {
   chunks(): Iterable<Chunk>;                       // [rider 1] chunk-level, id + version
   chunk(id: ChunkId): Chunk | undefined;           // direct lookup for changedChunks consumers
   runs(): Iterable<Run>;                          // flat convenience iterate
+  // Runs in document order STARTING at the run holding `id` (inclusive), tombstones included.
+  // Empty when `id` is unknown. This is the bounded counterpart to `runs()`: sumTree arrives in
+  // O(log n) via idIndex, so a caller reading ONE block pays block length, not record length.
+  // Reading (reading.ts) is built on this; `runs()` is the unbounded door and is not on Reading.
+  runsFrom(id: PositionId): Iterable<Run>;
   positionIdAt(liveOffset: number): PositionId;    // LIVE
   offsetOf(id: PositionId): number | null;         // LIVE, collapse-point for a dead id
   isDeleted(id: PositionId): boolean;              // FULL

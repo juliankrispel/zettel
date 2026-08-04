@@ -135,6 +135,17 @@ export const arrayStore = (runs: readonly Run[], version = 0, changed: readonly 
     },
     chunk: (id) => id === "root" ? { id: "root", version, runs, liveLength: runs.reduce((n, r) => n + runLiveLength(r), 0) } : undefined,
     runs: () => runs,
+    // O(n), slot-bounded, BY DESIGN -- this is the oracle backend (see the file header).
+    runsFrom: function* (id) {
+      let started = false;
+      for (const r of runs) {
+        if (!started) {
+          if (!runContains(r, id).found) continue;
+          started = true;
+        }
+        yield r;
+      }
+    },
     positionIdAt: (o) => positionIdAt(runs, o),
     offsetOf: (id) => offsetOf(runs, id),
     isDeleted: (id) => isDeleted(runs, id),
