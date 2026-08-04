@@ -45,6 +45,24 @@ sound at all**: a mechanism that touches only some leaves and leaves others exac
 as they were is only safe because leaf-local run grouping was never part of the
 contract to begin with.
 
+#### Amendment 2026-08-04 — `runsFrom` is the first read that exposes `Run` boundaries
+
+`RunStore.runsFrom(id)` (Reading API v1, Task 1) yields `Run` objects starting at the run
+holding `id`, so for the first time in this repo a caller can observe **how atoms are
+grouped**, not merely which atoms exist in which order. Two consequences, both binding:
+
+1. **It is `RunStore`-internal.** Run grouping remains unobservable on `Reading`:
+   `BlockSpan` returns *text*, so no run boundary reaches a Reading consumer, and it must
+   stay that way. **Any future proposal to put `runsFrom` on a public surface meets this
+   note first** — the containment is what keeps the invariant above true, and that
+   containment is a fact about today's call sites, not a property of the method.
+2. **A cross-backend gate compares atoms, never `Run` objects.** A literal `Run`-object
+   differential between `sumTree` and `arrayStore` fails on a *correct* implementation,
+   because the two may group identical atom sequences differently and this invariant says
+   they may. The reference form is the one Task 1's conformance check uses: flatten both
+   sides to atoms, trim at `id`, compare. Atoms are the observable truth; `Run` objects are
+   packaging.
+
 ### The mechanism: local seam re-canonicalization, not global recompress
 
 Two edits change a leaf's *content* (not just its tombstone flags) in a way that can
