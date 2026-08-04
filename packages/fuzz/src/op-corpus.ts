@@ -263,10 +263,11 @@ const RAW_CORPUS: readonly RawMember[] = [
     // would have been unresolvable in the gate's doc, and `ops.ts` DROPS insert content on an
     // unresolvable `after`. The base is threaded through so the arrivals anchor in the doc the
     // gate actually primed on; measured by undoing it, the member otherwise applies NOTHING (a
-    // byte-identical first generation, no seat content anywhere). The sibling gates do go red on
-    // that, but they blame the LAYERS -- so `op-corpus.test.ts` carries the pin that names the
-    // real cause. See its comment for the correction: this was first written up as a false green,
-    // and the probe refuted that.
+    // byte-identical first generation, no seat content anywhere). Five sibling tests do go red on
+    // that and they DO name this member -- but their reasons are layer reasons, which say what the
+    // layer saw rather than that the member became inert. `op-corpus.test.ts` carries the pin that
+    // names the cause. See its comment for both corrections: this was first written up as a false
+    // green, and the probe refuted that.
     //
     // WHAT THE SHAPE IS. Two seats each edit against THEIR OWN view (base plus only their own
     // prior edits), which is what makes these genuinely concurrent rather than sequential, and

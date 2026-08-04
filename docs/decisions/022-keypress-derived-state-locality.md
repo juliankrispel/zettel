@@ -10,6 +10,24 @@
   keystroke, so it is where this ADR's constraint gets its hardest test; and its condition 1
   (suffix replay, bounded apply counts) is a call-count gate built to this ADR's amendment below.
 
+  **And it currently FAILS that test by design — recorded here rather than left to be discovered.**
+  This ADR's Decision is absolute: *nothing downstream of a keypress may be O(record)*. ADR 023
+  ships and pins an O(record) reconcile on exactly that path: its "Priced honestly, part two" table
+  measures `setDoc` at **n** blocks reconciled for an active typist, a two-entry integrate, and an
+  out-of-order arrival, and states the consequence plainly — *"roughly one full reproject+reconcile
+  per peer flush … where the pre-branch `applyExternal` path reconciled 1."* It is not hidden, not
+  unmeasured, and not unnoticed; it is **accepted, priced, and gated as debt** by
+  `packages/view-dom/src/setdoc-scaling.test.ts`, with the instruction that a row going red because
+  its number got SMALLER means that piece was paid and the row should be tightened.
+
+  **This ADR has no written provision for accepted-and-pinned O(record) debt**, even though its own
+  exemplar already practises one — `keypress-scaling.test.ts`'s `KNOWN GAP` test pins an O(blocks)
+  forest traversal green for exactly this reason. So the honest statement of the relationship is
+  not "023 satisfies 022" and not "023 violates 022"; it is that **the absolute rule has an
+  established exception form that the rule text has never described.** Writing that exception form
+  down — what qualifies, who signs it off, and what obliges the pin to be tightened rather than
+  widened — is an amendment this ADR still owes. Naming the gap is not granting it.
+
 ## Decision
 
 Nothing downstream of a keypress may be O(record).

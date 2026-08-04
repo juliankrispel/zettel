@@ -238,6 +238,13 @@ fall between two sessions:
   bounded, tested fast path") gained the qualifier this branch's own whole-branch review proved it
   needs, with ADR 023's "Priced honestly, part two" as its **second, independently discovered**
   witness. That is the reconciliation that mattered: not a link, a claim.
+- **The substantive tension, added on review:** ADR 022's Decision is absolute ("nothing downstream
+  of a keypress may be O(record)") and ADR 023 knowingly ships an O(record) `setDoc` reconcile on
+  that path, accepted and pinned as debt. The first reconciliation pass recorded the methodological
+  agreement and was silent on the substantive disagreement — precisely the direction the
+  merge-order rule exists to cover. ADR 022 now records that its absolute rule has an established
+  exception form (its own `KNOWN GAP` exemplar practises one) that the rule text has never
+  described, and that writing it down is an amendment 022 still owes.
 - **Audit row 6's collapse was adjudicated and found NOT yet due** — see the row's own note. Half of
   it closed (the per-file `applyExternal` loop is gone); the half the collapse is predicated on did
   not, because the mount still folds local keystrokes into a doc of its own between flush boundaries.

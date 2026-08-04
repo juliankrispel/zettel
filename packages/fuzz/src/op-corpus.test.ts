@@ -85,21 +85,23 @@ test("undo-revive, multi-range, and contiguous-double-insert are two-generation 
 // throwing. The member then applies NOTHING: measured, generation 1 comes back byte-identical to
 // the input and no seat content lands anywhere in the final doc.
 //
-// WHAT THIS PIN IS ACTUALLY FOR, corrected against the measurement rather than argued (2026-08-04).
-// The first version of this comment claimed such a member would "sail through all three layers'
-// negative gates" -- a false green. **That was wrong, and the probe that was supposed to confirm it
-// refuted it.** Undoing the threading turns the sibling gates RED, not green: `sumtree-fallback`
-// reports 6 declines and `thread-cache` reports `unlisted-shape` × 6, because `apply` still mints a
-// new store lineage each generation, so a doc that is byte-identical is still a NEW doc whose zero
-// delta matches no whitelisted arithmetic shape.
+// WHAT THIS PIN IS ACTUALLY FOR, corrected against the measurement rather than argued (2026-08-04),
+// and corrected a SECOND time by review. The first version claimed such a member would "sail
+// through all three layers' negative gates" -- a false green. **That was wrong, and the probe that
+// was supposed to confirm it refuted it.** Undoing the threading turns 5 sibling tests RED, not
+// green -- `sumtree-fallback`'s negative gate, `thread-cache`'s, and `projector-fallback`'s
+// leaf-split pin -- because `apply` still mints a new store lineage each generation, so a doc that
+// is byte-identical is still a NEW doc whose zero delta matches no whitelisted arithmetic shape.
 //
-// The pin survives for the reason the probe actually demonstrated, which is ATTRIBUTION, not
-// detection. Those red gates blame the wrong thing: they name `threads.ts` and `sumtree.ts` and
-// their reasons are layer reasons, so a triager reads "two layers regressed" when the truth is
-// "one corpus member stopped applying". This branch has already paid for that exact confusion once
-// -- Task 9 spent an experiment establishing that `undo-revive`'s red was a gate artifact and not a
-// `threads.ts` gap. This pin puts the real diagnosis in the failure message, next to the misleading
-// ones, so the second occurrence costs a read instead of an investigation.
+// The second correction is narrower and worth making exactly: those siblings DO name the member
+// (`corpus shape "two-seat-duel" reached the sumtree fallback...`), so a triager is not sent to the
+// wrong file. What they do not name is the CAUSE. Their reasons are layer reasons -- `unlisted-shape`,
+// a decline tag -- which describe what the layer saw, not that the member stopped applying at all;
+// and read together they suggest a shape the corpus deliberately exercises rather than a member
+// that has become inert. This branch has already paid for that exact ambiguity once: Task 9 spent
+// a whole experiment establishing that `undo-revive`'s red was a gate artifact and not a
+// `threads.ts` gap. This pin puts the cause in the failure message, beside the reasons, so the
+// second occurrence costs a read instead of an investigation.
 //
 // So this asserts the member does work: every generation differs from the one before it, and the
 // text really grows by one atom per generation.
