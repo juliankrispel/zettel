@@ -70,6 +70,74 @@ test("undo-revive, multi-range, and contiguous-double-insert are two-generation 
   expect(stepCount("undo-revive")).toBe(2);
   expect(stepCount("multi-range")).toBe(2);
   expect(stepCount("contiguous-double-insert")).toBe(2);
+  expect(stepCount("two-seat-duel")).toBe(6);
+});
+
+// THE ATTRIBUTION PIN for `two-seat-duel`, and it guards a failure mode the other members do not
+// have. Its transactions come from ADR 023's `concurrency-fixture.ts`, which builds each seat's
+// edit against that seat's own view of a BASE doc. The member threads the gate's own `d` through
+// as that base (`twoSeatInterleaving({ ..., base: d })`) precisely so every `after` anchor resolves
+// in the doc the gate primed on.
+//
+// If that threading is ever undone -- the `base` option dropped, a refactor defaulting it back to
+// `fixtureBase()` -- the anchors become unresolvable in the gate's doc, and `spliceRuns`
+// (`packages/model/src/ops.ts`) DROPS insert content on an unresolvable `after` rather than
+// throwing. The member then applies NOTHING: measured, generation 1 comes back byte-identical to
+// the input and no seat content lands anywhere in the final doc.
+//
+// WHAT THIS PIN IS ACTUALLY FOR, corrected against the measurement rather than argued (2026-08-04).
+// The first version of this comment claimed such a member would "sail through all three layers'
+// negative gates" -- a false green. **That was wrong, and the probe that was supposed to confirm it
+// refuted it.** Undoing the threading turns the sibling gates RED, not green: `sumtree-fallback`
+// reports 6 declines and `thread-cache` reports `unlisted-shape` × 6, because `apply` still mints a
+// new store lineage each generation, so a doc that is byte-identical is still a NEW doc whose zero
+// delta matches no whitelisted arithmetic shape.
+//
+// The pin survives for the reason the probe actually demonstrated, which is ATTRIBUTION, not
+// detection. Those red gates blame the wrong thing: they name `threads.ts` and `sumtree.ts` and
+// their reasons are layer reasons, so a triager reads "two layers regressed" when the truth is
+// "one corpus member stopped applying". This branch has already paid for that exact confusion once
+// -- Task 9 spent an experiment establishing that `undo-revive`'s red was a gate artifact and not a
+// `threads.ts` gap. This pin puts the real diagnosis in the failure message, next to the misleading
+// ones, so the second occurrence costs a read instead of an investigation.
+//
+// So this asserts the member does work: every generation differs from the one before it, and the
+// text really grows by one atom per generation.
+test("two-seat-duel actually mutates the doc -- its arrivals must anchor in the gate's own base", () => {
+  const member = OP_CORPUS.find((m) => m.name === "two-seat-duel");
+  if (!member) throw new Error('no corpus member named "two-seat-duel"');
+  const d = fixture();
+  const generations = member.steps(d);
+  let previous = d;
+  for (const [i, generation] of generations.entries()) {
+    expect(
+      materialize(generation),
+      `generation ${i + 1} is byte-identical to the one before it -- the arrivals are not landing, which means their anchors did not resolve and ops.ts silently dropped the content`,
+    ).not.toBe(materialize(previous));
+    expect(
+      generation.store.liveLength() - previous.store.liveLength(),
+      `generation ${i + 1}: each arrival is one single-character insert`,
+    ).toBe(1);
+    previous = generation;
+  }
+  expect(
+    materialize(generations[generations.length - 1]!).length - materialize(d).length,
+    "six arrivals must add six characters in total",
+  ).toBe(6);
+});
+
+// Both seats are represented. A permutation bug (or a `steps` count too low to reach the second
+// seat) would leave this a one-seat member wearing a two-seat name -- the "advertises a guarantee
+// it structurally cannot deliver" class, applied to a fixture rather than to an assertion.
+test("two-seat-duel really involves TWO seats, not one seat twice", () => {
+  const member = OP_CORPUS.find((m) => m.name === "two-seat-duel");
+  if (!member) throw new Error('no corpus member named "two-seat-duel"');
+  const final = member.apply(fixture());
+  const agents = new Set<string>();
+  for (const run of final.store.runs()) {
+    if (run.kind === "text") agents.add(run.startId.agent);
+  }
+  expect([...agents].filter((a) => a.startsWith("seat-")).sort(), "both seats must have landed content").toEqual(["seat-a", "seat-b"]);
 });
 
 // Finding 1 (Task 9 review round 1): a batch pin can only discriminate the guard it claims to

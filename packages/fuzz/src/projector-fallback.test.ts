@@ -202,6 +202,18 @@ test(
       paste: ["new-chunk-id"],
       "multi-range": ["new-chunk-id"],
       "contiguous-double-insert": ["new-chunk-id"],
+      // Added 2026-08-04 with the member itself. THIS PIN FAILED CLOSED when `two-seat-duel` went
+      // from `pending` to runnable -- `expect(expected).toBeDefined()` reddened rather than
+      // defaulting it to green, which is the behaviour the whole-branch review built in and the
+      // first time it has actually caught a new member.
+      //
+      // Measured, `buildAgedRecord(8)`: `["new-chunk-id"]`, 1 structural pass across 6
+      // GENERATIONS. It is the same already-pinned gap, not a new one -- six single-character
+      // inserts, of which the FIRST splits the leaf and the remaining five ride the headroom that
+      // split created. Worth having: it is the first corpus member long enough to show the cost is
+      // once per leaf FILL rather than once per insert, which no one- or two-generation member can
+      // distinguish. The structural-count assertion below is what pins that (1, not 6).
+      "two-seat-duel": ["new-chunk-id"],
     };
     // `typing` is the load-bearing member: one character is the cheapest edit a keypress can be,
     // so it is the first thing that must go green if the fast path ever learns splits. The others

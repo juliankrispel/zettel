@@ -22,11 +22,25 @@ const CHARS = "abcXYZ.";
 export const fixtureBase = (): Doc =>
   doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "the quick brown fox"));
 
+// `base` added 2026-08-04 by `agent/fallback-observability`, EXTENDING this fixture rather than
+// birthing a second one -- which is what the header above asks of any second consumer, and what
+// `op-corpus.ts`'s `two-seat-duel` member needed to stop being `pending`. It is optional and
+// defaults to `fixtureBase()`, so both existing callers (`concurrency-fixture.test.ts`,
+// `order-free.test.ts`) are untouched in behaviour as well as in source.
+//
+// WHY A SECOND CONSUMER NEEDS IT. The op corpus's contract is `steps: (d: Doc) => readonly Doc[]`
+// -- every gate primes on ITS OWN fixture doc and then drives the member's generations against it.
+// Arrivals anchored to `fixtureBase()`'s position ids would be unresolvable in the gate's doc, and
+// `spliceRuns` (`packages/model/src/ops.ts`) DROPS insert content on an unresolvable `after`
+// rather than throwing -- so the member would apply nothing at all. MEASURED, by undoing this
+// threading: generation 1 comes back byte-identical to the input and no seat content lands
+// anywhere in the final doc. Threading the base through is what makes the arrivals anchor in the
+// doc the gate actually primed on. `op-corpus.test.ts` pins the consequence directly.
 export const twoSeatInterleaving = (
-  opts: { steps: number; coincident: boolean; seed: number },
+  opts: { steps: number; coincident: boolean; seed: number; base?: Doc },
 ): { base: Doc; arrivals: Arrival[] } => {
   const rand = rng(opts.seed);
-  const base = fixtureBase();
+  const base = opts.base ?? fixtureBase();
   const arrivals: Arrival[] = [];
   // Each seat edits against ITS OWN view (base plus only its own prior edits) -- that is what
   // makes these genuinely concurrent rather than sequential.

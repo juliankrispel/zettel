@@ -45,6 +45,14 @@
 //   paste                    (1 generation):  gen1->gen2: live +11, full +11
 //   multi-range               (2 generations): gen1->gen2 (cut):    live -3, full 0 | gen2->gen3 (insert): live +2, full +2
 //   contiguous-double-insert  (2 generations): gen1->gen2 (insert a): live +1, full +1 | gen2->gen3 (insert b): live +1, full +1
+//   two-seat-duel             (6 generations): every generation live +1, full +1
+//     (six single-character inserts from TWO seats, delivered in a causal permutation; the
+//      arithmetic is `typing`'s, the provenance is not -- see the member's own comment)
+//
+// RE-MEASURED 2026-08-04 when `two-seat-duel` stopped being `pending`. The replica identity above
+// is UNCHANGED by that run (`txns=275 · positions=25723 · digest=sha256:282f7925e934eb8a`) --
+// nothing appended to the record in between -- and every pre-existing member's deltas reproduced
+// byte-identically, which is the check that the new member did not perturb the others.
 //
 // ── KNOWN HOLES ───────────────────────────────────────────────────────────────────────────────
 //
@@ -54,8 +62,21 @@
 // and this header is where a consumer looks. Added 2026-08-03 by the whole-branch review; both
 // holes were known, and both were disclosed only in a sibling test's comment or an audit note.
 //
-// Neither is closed here. Adding members is a genuine cross-layer change -- every gate's expected
-// results would have to be re-measured on every fixture -- and belongs to its own slice.
+// Neither of the two below is closed here. Adding members is a genuine cross-layer change -- every
+// gate's expected results would have to be re-measured on every fixture -- and belongs to its own
+// slice.
+//
+// 0. CLOSED 2026-08-04 -- NO TWO-SEAT CONCURRENCY SHAPE. This was the third hole, and unlike the
+//    two below it was disclosed as a `pending` MEMBER rather than as a paragraph, because the
+//    fixture it needed was owned by another branch in flight (ADR 023). That branch landed;
+//    `two-seat-duel` now calls `concurrency-fixture.ts` by name and all three layers' negative
+//    gates exercise it. Recorded here rather than deleted, because the shape of the disclosure is
+//    the reusable part: a declared-but-skipped member made the gap visible to every consumer of
+//    this header and made "do not build a second fixture" enforceable, which a TODO would not
+//    have. Result of closing it: **no layer's negative gate reaches a fallback on this member.**
+//    It does report `new-chunk-id` on `projector-fallback.test.ts`'s leaf-ALIGNED pin -- that is
+//    the already-pinned leaf-split gap (audit row 10), the same one four other members trip, not
+//    a new finding, and the pin failed CLOSED on the new member rather than defaulting it green.
 //
 // 1. NO MEMBER EXERCISES `tryFastRangeDelete` (sumtree.ts). No member produces a delete AND an
 //    insert in ONE splice: the two multi-shape members (`multi-range`,
@@ -66,10 +87,15 @@
 //    own; the CORPUS does not, so any future gate that assumes corpus coverage of it is wrong.
 //    The missing member would be a one-splice replace-selection.
 //
-// 2. EVERY MEMBER EDITS AT LIVE OFFSET 1 OR 2, i.e. at the very start of the record. This is
+// 2. EVERY MEMBER EDITS AT LIVE OFFSET 1, 2 OR 3, i.e. at the very start of the record. This is
 //    stated above as a neutral fact; it is also a COVERAGE LIMIT and is stated as one here.
 //    Measured on `projector-fallback.test.ts`'s four-chunk fixture (`blockRuns(4, 40)`, leaves
-//    `[42,41,41,40]`): all six members, every generation, report `changedChunks() == [chunk 0]`.
+//    `[42,41,41,40]`): all SEVEN members, every generation, report `changedChunks() == [chunk 0]`.
+//    RE-MEASURED 2026-08-04 with `two-seat-duel`, and the bound WIDENED from "1 or 2" to "1, 2 or
+//    3" rather than being left alone: that member aims both seats at live offset 3 (`coincident:
+//    true`). Widening it is the point -- the hole is not closed, and a stale "1 or 2" would have
+//    been a small false statement in the section whose entire job is to be believed about what is
+//    missing. Six generations from two seats still land in chunk 0 of four.
 //    So no negative gate on this branch has ever exercised a MID-RECORD or END-OF-RECORD edit.
 //    That matters because the front of a record is where fast paths are most likely to be right --
 //    the repo's own ADR 009 incident was a front-of-doc-specific tail, and
@@ -96,6 +122,8 @@
 // as `RawMember[]` closes that gap structurally.)
 
 import { apply, positionIdAt, revive, spliceAt, text as textRun, tx, type Doc } from "@zettel/model";
+// ADR 023's fixture, imported by name rather than reimplemented -- see `two-seat-duel` below.
+import { shuffleArrivals, twoSeatInterleaving } from "./concurrency-fixture.js";
 
 const meta = { origin: "corpus", agent: "corpus/seat" } as const;
 const id = (n: number) => ({ agent: "corpus/seat", counter: 800_000 + n });
@@ -217,13 +245,50 @@ const RAW_CORPUS: readonly RawMember[] = [
     },
   },
   {
-    // The two-seat concurrency fixture is owned by ADR 023 (branch
-    // `agent/editor-derives-from-store`). Declared here so the gap is visible; DO NOT build a
-    // second one. When that branch lands, replace `pending` with real `steps` that call THEIR
-    // fixture by name.
+    // WAS `pending` UNTIL 2026-08-04. The declaration read: "The two-seat concurrency fixture is
+    // owned by ADR 023 (branch `agent/editor-derives-from-store`). Declared here so the gap is
+    // visible; DO NOT build a second one. When that branch lands, replace `pending` with real
+    // `steps` that call THEIR fixture by name." That branch landed; this is that replacement, and
+    // no second fixture was built. `concurrency-fixture.ts` is theirs, imported by name.
+    //
+    // The one change made to their fixture is ADDITIVE and is the extension its own header invites
+    // ("deliberately general enough that the Duel slice EXTENDS it rather than birthing its own"):
+    // `twoSeatInterleaving` grew an optional `base`. The corpus contract is
+    // `steps: (d: Doc) => readonly Doc[]` -- a gate primes on its OWN fixture and drives the
+    // member's generations against it -- so arrivals anchored to `fixtureBase()`'s position ids
+    // would have been unresolvable in the gate's doc, and `ops.ts` DROPS insert content on an
+    // unresolvable `after`. The base is threaded through so the arrivals anchor in the doc the
+    // gate actually primed on; measured by undoing it, the member otherwise applies NOTHING (a
+    // byte-identical first generation, no seat content anywhere). The sibling gates do go red on
+    // that, but they blame the LAYERS -- so `op-corpus.test.ts` carries the pin that names the
+    // real cause. See its comment for the correction: this was first written up as a false green,
+    // and the probe refuted that.
+    //
+    // WHAT THE SHAPE IS. Two seats each edit against THEIR OWN view (base plus only their own
+    // prior edits), which is what makes these genuinely concurrent rather than sequential, and
+    // `coincident: true` aims both at the SAME offset -- the shape that produced the `" heBAllo"`
+    // vs `" heABllo"` divergence ADR 023 exists for. `shuffleArrivals` then delivers them in a
+    // CAUSAL permutation: each seat's own transactions keep their relative order, cross-seat
+    // interleaving is free. So every generation here is one peer transaction landing on the
+    // previous generation, which is exactly what a gate that classifies generation by generation
+    // should see -- and every `after` anchor resolves, because a seat's later edit can only depend
+    // on its own earlier one, which causal order guarantees has already been delivered.
+    //
+    // Deltas measured with `op-corpus-bench.ts`, per generation -- see the header. Every
+    // generation is a single-character insert (live +1, full +1), which lands on `threads.ts`'s
+    // insertion branch like `typing` does; what is new here is not the arithmetic but the
+    // PROVENANCE, two seats interleaved rather than one seat typing.
     name: "two-seat-duel",
-    steps: (d) => [d],
-    pending: "ADR 023's two-seat concurrency fixture (branch agent/editor-derives-from-store)",
+    steps: (d) => {
+      const { arrivals } = twoSeatInterleaving({ steps: 6, coincident: true, seed: 7, base: d });
+      const out: Doc[] = [];
+      let current = d;
+      for (const arrival of shuffleArrivals(arrivals, 3)) {
+        current = apply(current, arrival.txn);
+        out.push(current);
+      }
+      return out;
+    },
   },
 ];
 
