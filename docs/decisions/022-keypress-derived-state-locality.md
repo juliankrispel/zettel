@@ -2,8 +2,13 @@
 
 - **Status:** Accepted 2026-08-02
 - **Relates to:** [ADR 010](010-secondary-index-incrementalization.md),
-  [ADR 011](011-project-phase-sublinearization.md), and
-  [ADR 021](021-silence-at-a-boundary.md).
+  [ADR 011](011-project-phase-sublinearization.md),
+  [ADR 021](021-silence-at-a-boundary.md), and
+  [ADR 023](023-editor-derives-from-store.md) — *added 2026-08-04.* The reference was
+  one-directional: 023 cited this ADR from the day it was written, this ADR never cited it back.
+  023 is the decision that put a **peer's** transaction on the same derived-state path as a local
+  keystroke, so it is where this ADR's constraint gets its hardest test; and its condition 1
+  (suffix replay, bounded apply counts) is a call-count gate built to this ADR's amendment below.
 
 ## Decision
 
@@ -94,6 +99,29 @@ What survived is a different, checkable correlation: every layer with a call-cou
 bounded, tested fast path; every layer without one carries record-wide work nobody has measured. A
 comment asserts something no test can contradict. A counter through a sink can be contradicted — by a
 red test — which is the whole argument for this amendment.
+
+**Qualifier on that surviving marker, and it is not a footnote (added 2026-08-04).** *A call-count
+gate is only as good as its fixture and its edit shape.* The marker says a gated layer has a tested
+fast path; it does not say the gate tested the shape you care about. Two independent findings, from
+two branches that did not consult each other, say the same thing:
+
+- `packages/fuzz/src/keypress-scaling.test.ts` — the exemplar this ADR's own audit cites — passed
+  only because its sweep used **backspace**, the one edit shape that cannot split a leaf. Swap in a
+  single-character insert, change nothing else, and all 12 cells go structural; three of its four
+  assertions are false. Its own name said "a pure text keystroke".
+- ADR 023's *"Priced honestly, part two"* found the identical defect in its own gate: it drove
+  exactly one arrival shape (a single in-order peer transaction), which made it structurally blind
+  to a two-entry integrate and to an out-of-order arrival, both of which cost an idle reader the
+  whole record. Its correction says so in as many words — *"the same defect shape this section
+  exists to disclose."*
+
+This does **not** damage the amendment; it vindicates it. The whole argument for counting rather
+than commenting is that a counter can be contradicted by a red test where a comment cannot be
+contradicted at all. In both cases the counter *was* contradicted — by the work that went looking.
+The operational rule that follows: **when adding a call-count gate, state the shape and the fixture
+it sweeps in the test's own NAME**, because the name is what a CI reader sees, and a gate whose
+fixture cannot produce the failure is the "advertises a guarantee it structurally cannot deliver"
+case from the Severity note below.
 
 **Validation standard.** A claim that a test discriminates must be demonstrated, not asserted: invert
 the rule under test and report which tests go red. Applied to this work's own gates, inverting the

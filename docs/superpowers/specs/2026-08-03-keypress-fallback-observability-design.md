@@ -5,10 +5,15 @@
   this serves, and the document this work amends);
   [ADR 021](../../decisions/021-silence-at-a-boundary.md), whose ruling this work extends from
   omissions to fallbacks — *writes refuse loudly, readers skip visibly, nothing ever goes silently*;
-  **ADR 023 — The editor derives from the Store**, accepted 2026-08-03 but **not yet on `main`**
-  (branch `agent/editor-derives-from-store`), which shares this work's call-count gate doctrine and
-  owns the two-seat concurrency fixture. Deliberately not linked: the path does not resolve until
-  that branch lands.
+  [ADR 023](../../decisions/023-editor-derives-from-store.md) — *The editor derives from the Store*,
+  which shares this work's call-count gate doctrine and owns the two-seat concurrency fixture.
+  **Link upgraded 2026-08-04**, discharging the merge-order obligation below: `agent/editor-derives-from-store`
+  landed on `main` first, so this branch — landing second — owns the reconciliation. This citation
+  read "accepted 2026-08-03 but **not yet on `main`** ... deliberately not linked: the path does not
+  resolve until that branch lands." It resolves now. What the breadcrumb was for is recorded rather
+  than deleted: an unlanded document is CITED, never linked, so a reader meets a name they can search
+  instead of a 404 — and the citation carries its own upgrade instruction so it cannot fossilize as a
+  permanent "see also, not here".
 
 ## The problem
 
@@ -204,6 +209,12 @@ own mandate right now. Gate definitions reference **theirs** by name. If this wo
 before their fixture lands, the gates cite it as a *pending corpus member* rather than inventing a
 stand-in. Two branches, one fixture seam, landed once.
 
+*Discharged 2026-08-04.* Their fixture landed as `packages/fuzz/src/concurrency-fixture.ts`
+(`fixtureBase`, `twoSeatInterleaving`, `shuffleArrivals`). This branch's `two-seat-duel` corpus
+member was `pending` exactly as the paragraph above prescribes; it now calls that fixture by name.
+**No second fixture was built, and the seam held** — the pending member is what made the gap a
+visible declaration rather than a silent absence, which is the whole reason it was written that way.
+
 ## Cross-branch coordination
 
 This spec and `agent/editor-derives-from-store` both touch the ADR 021 / 022 / 023 doctrine cluster
@@ -216,6 +227,24 @@ fall between two sessions:
    promise in a document whose whole job is to be trusted. The corollary is an obligation, not a
    preference: when `agent/editor-derives-from-store` merges, a task upgrades this spec's ADR 023
    citation to a real link, so the breadcrumb does not fossilize as a permanent "see also, not here".
+
+**Both obligations DISCHARGED 2026-08-04, by this branch, which landed second.**
+`agent/editor-derives-from-store` merged to `main` first; `main` merged into this branch at
+`37c8d2c`. What was reconciled, with the receipts in each document:
+
+- This spec's ADR 023 citation (above) and the audit's (row 6's collapse note) are real links.
+- ADR 022 gained ADR 023 in its *Relates to*, which was one-directional before — 023 cited 022,
+  never the reverse. And ADR 022's surviving marker ("every layer with a call-count gate has a
+  bounded, tested fast path") gained the qualifier this branch's own whole-branch review proved it
+  needs, with ADR 023's "Priced honestly, part two" as its **second, independently discovered**
+  witness. That is the reconciliation that mattered: not a link, a claim.
+- **Audit row 6's collapse was adjudicated and found NOT yet due** — see the row's own note. Half of
+  it closed (the per-file `applyExternal` loop is gone); the half the collapse is predicated on did
+  not, because the mount still folds local keystrokes into a doc of its own between flush boundaries.
+- Audit row 13 quoted `editor-core/src/store.ts` code that `main` has since replaced, and was
+  restated. **The merge-order rule bought exactly what it was written to buy** — this row was stale
+  in the direction nobody was watching, and it surfaced only because someone was made to own a
+  reconciliation pass rather than trusted to notice.
 
 ## The ADR 022 amendment
 
