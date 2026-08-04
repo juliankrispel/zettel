@@ -761,3 +761,38 @@ whole-repo claim, "which directories does it actually enumerate?" is one command
 its own directory, because a migration whose verification could not see the migrated code has not
 been verified; the broader hole (every other `tools/*` directory is equally unseen) went to the
 roadmap as its own row rather than being chased sideways mid-branch.
+
+## The week the read-side bill arrived (2026-08-04)
+
+The architecture's founding trade is **write-simple, read-smart**: no transforms, no rebases, no
+merge conflicts — and in exchange, all complexity relocates to the read side. One week of living in
+real records is the first time that bill has been presented, and it arrived exactly where the trade
+said it would. Five `O(record)`-per-event reads (`mentionableSeats`, `decorationsFor`, `blockMarks`,
+attribution, the sumtree revive fallback). Two one-owner violations (editor-vs-`Store`
+materialization, the duplicate composition flag). And one near-catastrophe: a composition-seam bug
+that minted a **duplicate `PositionId`** — the one invariant everything else stands on — caught only
+by a whole-branch review that *measured* instead of read.
+
+Not one incident lost data. Every recovery was performed from the record itself.
+
+The taxonomy, because the three kinds have different futures:
+
+1. **`O(record)` reads are our permanent tax.** The record grows forever, so an undisciplined read
+   scales with *history*, not with *content* — the two diverge without limit, and a read that is
+   instant on a young record is the same code that stalls on an old one. The sumtree,
+   `changedChunks`, the keypress ADR (`docs/decisions/022-keypress-derived-state-locality.md`) and
+   the `FallbackSink` are not optimizations we chose; they are **the maintenance contract** the trade
+   obliges us to keep.
+2. **Allocator sanctity is our unique obligation.** Permanent names demand it on **every** write
+   path, without exception — other systems cannot even have that bug, which is precisely why nothing
+   in the wider literature will warn us about it and no borrowed instinct will flinch at it.
+3. **The rest was youth, not architecture.** Stale handles, missing `--json`, no `remove` verb, two
+   butlers — ordinary immaturity, amplified because agents drive the CLI far harder than human betas
+   ever would.
+
+**The asymmetry that vindicates the trade: our failures are bad readings; write-side architectures
+fail as bad writings — and a bad reading over an intact record is always recoverable.** That is the
+whole return on relocating the complexity, and this week is the first evidence that the return is
+real rather than argued.
+
+**The class ends when readers stop touching the record bare-handed** — see the Reading API row.
