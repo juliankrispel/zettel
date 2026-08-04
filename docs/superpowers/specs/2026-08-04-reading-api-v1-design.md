@@ -184,9 +184,30 @@ that, it recomputes and reports through the `FallbackSink` under layer `"reading
 **Memo capacity, decided before the probe chain demonstrates it.** The memo is **not** a single
 slot. `mount.ts:1731` builds synthetic probe docs in a loop, and a one-slot memo keyed on
 `(lineage, markOps)` would have every probe evict the live document's entry — so the next real
-keypress pays `foreign-lineage` for the crime of having probed. The memo is therefore per-doc
-with small multi-entry capacity (a `WeakMap` on the store's `lineage` symbol, or a tiny LRU),
-sized so that (a) the live doc's entry survives probe traffic and (b) nothing grows unboundedly.
+keypress pays `foreign-lineage` for the crime of having probed.
+
+**The memo is a `WeakMap`, and an LRU is rejected.** Eviction-by-reachability is exactly the
+semantics wanted: any doc someone still holds stays fast *by construction*, probe docs' entries
+die with the docs, and there is no capacity number to tune — which matters, because any fixed
+LRU capacity merely re-admits probe-thrash under a bigger storm.
+
+**Keyed on the `RunStore` object, not on its `lineage` symbol** — the mechanism is corrected
+here, the reasoning above is unchanged. Symbols as `WeakMap` keys are ES2023, and while the
+repo's Node floor clears it (`engines.node >= 22.18`, running v22.22.2), **`tsconfig.base.json`
+and `tsconfig.json` both pin `"lib": ["ES2022"]`**, under which it does not compile. Measured,
+not assumed:
+
+```
+lib ES2022 → error TS2344: Type 'symbol' does not satisfy the constraint 'object'
+lib ES2023 → clean
+```
+
+Raising `lib` repo-wide is an ambient-type change to every package and does not belong inside
+this slice. The store object is the better key regardless: it is what the symbol was standing in
+for, its reachability is exactly the doc's, and it needs no language-level change. Lineage
+symbols keep their separate role as the hint chain's joint identity below — symbols as *values*
+are unaffected. The entry holds the `markOps` reference alongside the state, so `markOps`
+identity is checked on a hit.
 
 ### The hint, and its verification
 
@@ -196,10 +217,19 @@ routine case under co-typing, not the exotic one, and a single-txn hint would mi
 before-endpoint on the second and recompute the whole frame. A foreseeable recompute storm on
 the duel path is not something to meet in production.
 
-**A hint is verified, never trusted.** The chain is checked link by link, end to end: each
-link's before-endpoint must match what the memo holds at that point and its after-endpoint must
-match what the next link — or the presented doc — carries. **Any broken link rejects the whole
-chain**, and the read recomputes, counted, with reason `hint-rejected`.
+**A hint is verified, never trusted — and the endpoints are data, not prose.** A link is the
+triple `{ txn, beforeLineage, afterLineage }`, recorded by the seam **at the moment it applies**,
+which is the only moment both stores are in hand. Verification is symbol identity at every joint:
+
+```
+chain[0].beforeLineage === memo entry's lineage
+link.afterLineage      === next link's beforeLineage   (every joint)
+last.afterLineage      === presentedDoc.store.lineage
+```
+
+`lineage` is a process-unique, unforgeable symbol, so this cannot be quietly weakened into a
+length check — the load-bearing paragraph is a load-bearing type. **Any broken link rejects the
+whole chain**, and the read recomputes, counted, with reason `hint-rejected`.
 
 This is what keeps the whole structure fail-slow. A missed memo is slow and correct; folding a
 txn the doc did not actually absorb would be silently *wrong*, which is the exact failure-mode
@@ -247,17 +277,20 @@ that no longer exists is marker-archaeology in miniature; comments must postdate
    merely slow.
 2. **Compound-member gate.** The corpus's input-rule and indent-batch members assert the hinted
    path stays fast *and* byte-equal to the oracle, and so does **the two-txns-one-read shape**
-   (a local dispatch and a peer arrival between two `readingOf` calls). **Red-proof mutation:
-   corrupt the hint.** The gate must go red through verification rejecting the chain, never
-   through a wrong answer reaching the assertion — that proves the guard rather than the happy
-   path.
+   (a local dispatch and a peer arrival between two `readingOf` calls). **Two red-proof
+   mutations, both of which must go red through verification rejecting the chain and never
+   through a wrong answer reaching the assertion** — that proves the guard rather than the happy
+   path: (a) corrupt the hint outright; (b) **a chain of the correct length with one swapped
+   lineage symbol**, which is the mutation that would survive any check that had decayed into
+   counting links.
 3. **Boundary gate.** `blockAt` and `blockSpanAt` pinned at a block's `contentStart`, one before,
    one after.
 4. **Call-count gate.** `hasChildBlocks` at O(1) index lookups; no `runs()` materialization on
-   the migrated path; `readingOf` proven to look up rather than build. Plus **the eviction
-   test**: probe five docs, then assert the live doc's next read is a memo hit and not a
-   recompute. Counted, never timed — this repo has no wall-clock assertions and does not gain
-   one here.
+   the migrated path; `readingOf` proven to look up rather than build. Plus **the eviction test**,
+   which the `WeakMap` choice makes deterministic rather than probabilistic: hold the live doc,
+   run N probe docs through, then assert the live doc's next read is a memo hit — **zero
+   recomputes, counted through the sink**. Counted, never timed — this repo has no wall-clock
+   assertions and does not gain one here.
 5. **Fallback-reason gate.** One positive control per reason, asserting exact reason lists rather
    than counts, matching the three instrumented layers.
 
