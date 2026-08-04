@@ -310,29 +310,38 @@ test("blockSpan reads ONE block by marker id", () => {
   expect(r.blockSpan(pid("zzz", 9))).toBe(null);
 });
 
-// THE BOUNDARY GATE. blockAt is strictly-preceding (inherited from the store contract);
-// blockSpanAt is at-or-before (row 3's semantics). They differ at exactly one offset -- a
-// block's contentStart -- which is the off-by-one mount.ts already carries a warning about.
-// Pinned at the same three probe offsets so the difference is test-visible forever.
-test("BOUNDARY: blockAt and blockSpanAt at contentStart, one before, one after", () => {
+// THE BOUNDARY GATE. The asymmetry that is REAL is marker-offset vs caret-offset: blockAt is
+// strictly preceding, so asking it about a MARKER'S OWN offset returns the PRECEDING block.
+// blockInfo(markerId) is that question's answer and no caller should ever compose it by hand.
+//
+// (The spec's original claim -- that blockAt and blockSpanAt diverge at a block's contentStart
+// -- was REFUTED by measurement before this was written; see the spec's struck paragraph. They
+// agree at every caret offset, and that equivalence is now itself pinned below.)
+test("BOUNDARY: a marker's own offset is not its own block", () => {
   const d = twoBlocks();
   const r = readingOf(d);
-  const contentStart = 5; // marker "t":5 sits at offset 4; its content starts at 5
+  const markerOff = 4;            // marker "t":5 sits here; its contentStart is 5
 
-  // one BEFORE contentStart: still the first block, both agree
-  expect(r.blockAt(contentStart - 1)).toEqual(pid("t", 1));
-  expect(r.blockSpanAt(contentStart - 1)?.text).toBe("one");
+  // The real trap: blockAt at the marker's OWN offset names the block BEFORE it.
+  expect(r.blockAt(markerOff)).toEqual(pid("t", 1));
+  // ...which is why the marker question has its own method, and it answers correctly.
+  expect(r.blockInfo(pid("t", 5))?.markerId).toEqual(pid("t", 5));
+  expect(r.blockInfo(pid("t", 5))?.off).toBe(markerOff);
+});
 
-  // AT contentStart: this is the divergence. blockAt is strictly preceding, so it names
-  // the marker at offset 4; blockSpanAt is at-or-before, so it names the block that marker
-  // starts. They agree HERE by construction -- the pin is that both are asserted, so a
-  // change to either contract shows up as a red test rather than a silent shift.
-  expect(r.blockAt(contentStart)).toEqual(pid("t", 5));
-  expect(r.blockSpanAt(contentStart)?.text).toBe("two");
-
-  // one AFTER: unchanged
-  expect(r.blockAt(contentStart + 1)).toEqual(pid("t", 5));
-  expect(r.blockSpanAt(contentStart + 1)?.text).toBe("two");
+// THE GUARDED EQUIVALENCE. blockAt and blockSpanAt agree at EVERY caret offset, because a
+// block's contentStart is its marker's offset + 1 -- the two definitions are one statement
+// shifted by the marker. Measured, then pinned: if they ever diverge at a caret offset, a
+// contract changed and this says so.
+test("BOUNDARY: blockAt and blockSpanAt agree at every caret offset", () => {
+  const d = twoBlocks();
+  const r = readingOf(d);
+  for (let o = 0; o <= 8; o++) {          // contentStart (5), one before, one after, and the rest
+    const viaBlockAt = r.blockAt(o);
+    const expected = viaBlockAt === null ? null : r.blockSpan(viaBlockAt);
+    expect(r.blockSpanAt(o), `blockAt and blockSpanAt diverged at caret offset ${o}`)
+      .toEqual(expected);
+  }
 });
 
 test("Reading exposes no unbounded door", () => {
@@ -388,22 +397,26 @@ export interface BlockInfo {
 
 export interface Reading {
   /**
-   * The nearest STRICTLY PRECEDING block marker. O(log n), summary-guided.
+   * The nearest STRICTLY PRECEDING block marker, for a CARET offset. O(log n), summary-guided.
    *
-   * Differs from `blockSpanAt` at a block's `contentStart` -- this one is strictly preceding,
-   * that one is at-or-before. Composing them naively is the documented off-by-one; see
-   * `blockSpanAt`'s note and the BOUNDARY test in reading.test.ts.
+   * NEVER ask this about a marker's OWN offset: strictly-preceding means it answers with the
+   * block BEFORE that marker. `blockInfo(markerId)` is that question's answer. This is the real
+   * asymmetry on this interface and the one the BOUNDARY test in reading.test.ts pins.
+   *
+   * For a caret offset it agrees with `blockSpanAt` everywhere -- a block's contentStart is its
+   * marker's offset + 1, so the two definitions coincide. That equivalence is measured and
+   * pinned, not assumed.
    */
   blockAt(offset: number): PositionId | null;
   /** One block, by marker id. O(block length) -- arrives via runsFrom, never scans the record. */
   blockSpan(markerId: PositionId): BlockSpan | null;
   /**
    * The block a caret at `offset` sits in: the last block whose content starts AT OR BEFORE it.
-   * O(log n) + O(block length).
+   * O(log n) + O(block length). Equals `blockSpan(blockAt(offset))` -- pinned, see above.
    *
-   * This composition is a method rather than something callers write, because `blockAt`'s
-   * strictly-preceding contract makes the naive composition return the block BEFORE the right
-   * one at a block's own contentStart. Differs from `blockAt` there -- see its note.
+   * It is a method because row 3 (`input-rule-ops.ts`) demands exactly this shape, not because
+   * it removes a hazard: the hazard this was originally justified by was refuted by measurement
+   * before implementation began (see the spec's struck paragraph).
    */
   blockSpanAt(offset: number): BlockSpan | null;
 }
@@ -432,16 +445,17 @@ export const readingOf = (doc: Doc): Reading => ({
   blockAt: (offset) => doc.store.blockAt(offset),
   blockSpan: (markerId) => spanFrom(doc, markerId),
   blockSpanAt: (offset) => {
-    const markerId = doc.store.blockAt(offset + 1);
+    const markerId = doc.store.blockAt(offset);
     return markerId === null ? null : spanFrom(doc, markerId);
   },
 });
 ```
 
-**Note on `blockSpanAt`'s `offset + 1`:** `blockAt` is strictly preceding, so asking it about
-`offset + 1` yields the marker at or before `offset` — which is exactly at-or-before semantics.
-If the boundary test disagrees with this arithmetic, **the test is right and this line is wrong**;
-fix the implementation, never the pin.
+**No adjustment on `blockSpanAt`** — it is exactly `blockSpan(blockAt(offset))`. An earlier draft
+of this plan wrote `blockAt(offset + 1)` on the strength of the boundary claim the spec has since
+struck; measurement refuted it, and `+ 1` would return the *next* block at every `contentStart`.
+If the guarded-equivalence test disagrees with this line, **the test is right**; fix the
+implementation, never the pin.
 
 - [ ] **Step 4: Run the tests**
 
@@ -1215,15 +1229,16 @@ const onEmptyLastLine = (caret: number): boolean => {
 
 - [ ] **Step 4: Replace the `:740` warning comment**
 
-The comment warning that `blockAt(offsetOf(markerId))` returns the block *before* the right one describes a hazard that no longer exists here. Replace it with a pointer:
+The comment warns that `blockAt(offsetOf(markerId))` returns the block *before* the right one. That hazard is **real** — it is the marker→block composition, not the caret→block one — and the cure is `blockInfo(markerId)`, which answers the marker question directly. Point the comment at the cure, not at `blockSpanAt`:
 
 ```ts
-    // The at-or-before lookup lives on Reading as `blockSpanAt` -- see its note in
-    // packages/model/src/reading.ts and the BOUNDARY gate in reading.test.ts. This comment
-    // used to warn about composing blockAt manually; that composition is gone from this file.
+    // The marker question -- "what is THIS marker's block" -- is `Reading.blockInfo(markerId)`.
+    // Never re-derive it via blockAt on the marker's own offset: blockAt is strictly preceding,
+    // so it answers with the block BEFORE this one. That composition is gone from this file;
+    // the trap is pinned by the BOUNDARY test in packages/model/src/reading.test.ts.
 ```
 
-A warning describing a hazard that no longer exists is marker-archaeology; comments must postdate their reality.
+A warning that survives its cure is marker-archaeology; comments must postdate their reality.
 
 - [ ] **Step 5: Update `block-info.test.ts`**
 

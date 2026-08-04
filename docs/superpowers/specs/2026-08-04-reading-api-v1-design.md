@@ -133,23 +133,48 @@ lives in each signature's doc comment.
 | `blockSpanAt(offset): BlockSpan \| null` | O(log n) + O(block length) | row 3's `blockSpanAt` |
 | `hasChildren(parentId): boolean` | **O(1)**, parent-keyed index | row 5's `hasChildBlocks` |
 
-### The boundary hazard, removed from the composition and kept out of the interface
+### The boundary hazard — REFUTED as stated, and re-pointed at the real one
 
-`blockSpanAt` is a method rather than a composition callers write, because `store.blockAt`'s
-contract is **strictly preceding** while row 3's semantics are **at or before** — the last block
-whose `contentStart` is at or before the offset. mount.ts already carries a warning that
-composing them naively returns the block *before* the right one. Putting the composition behind
-the interface is the difference between a hazard documented and a hazard removed.
+**Struck, 2026-08-04, by measurement taken before Task 1 was dispatched.** This section originally
+justified `blockSpanAt` as a method by claiming that `store.blockAt`'s **strictly preceding**
+contract diverges from row 3's **at or before** semantics, so that composing them naively "returns
+the block *before* the right one" at a block's `contentStart`. **That is false.** The existing
+`blockSpanAt` was run against `store.blockAt` at every offset of a two-block doc:
 
-But that puts two lookalike methods with subtly different boundary behaviour side by side on one
-interface, at exactly the offset that already bit once — the preconditions of the same bug, one
-shelf up. So:
+```
+off=0 blockAt=null  spanAt=null   off=4 blockAt=a:0   spanAt=0.YQ  ("one")
+off=1 blockAt=a:0   spanAt=0.YQ   off=5 blockAt=a:10  spanAt=10.YQ ("two")
+off=2 blockAt=a:0   spanAt=0.YQ   off=6 blockAt=a:10  spanAt=10.YQ
+off=3 blockAt=a:0   spanAt=0.YQ   off=7,8 blockAt=a:10 spanAt=10.YQ
+```
 
-- **Both doc comments state their boundary rule and cross-reference the other**, in the shape
-  *"differs from `blockSpanAt` at a block's `contentStart` — see its note."*
-- **One boundary gate pins both behaviours at the same three probe offsets** — a block's
-  `contentStart`, one before, one after — so the difference is test-visible forever rather than
-  comment-visible until someone skims.
+They agree at **every** caret offset, `contentStart` included, because a block's `contentStart`
+is its marker's offset + 1 — the two definitions are one statement shifted by the marker itself.
+The correct composition is plainly `blockSpan(blockAt(offset))`, with no adjustment.
+
+The refutation is kept rather than edited away, because the paragraph it replaces was the stated
+reason for a method and for a pinned gate, and a rationale that was wrong is content.
+
+**`blockSpanAt` still stands**, on the only leg it ever needed: row 3 demands exactly that shape,
+so it is a demanded read, not an anticipated one.
+
+**The real hazard is one composition over.** `mount.ts:740` warns about `blockAt(offsetOf(markerId))`
+— asking `blockAt` about a **marker's own offset**, which does return the preceding block (at
+off=4 above, `blockAt` gives `a:0`, not `a:10`). That is marker→block, not offset→block; the two
+were conflated. `Reading` defuses it by construction: `blockInfo(markerId)` answers that question
+directly, so no caller composes it by hand.
+
+So, re-pointed:
+
+- **Both doc comments state the real asymmetry:** `blockAt` is strictly preceding and must never
+  be asked about a marker's own offset — `blockInfo(markerId)` is that question's answer — and
+  both methods say so.
+- **The boundary gate pins marker-offset versus caret-offset behaviour**, still probing a block's
+  `contentStart`, one before, and one after.
+- **The refuted equivalence becomes a guarded one.** `blockAt` and `blockSpanAt` agreeing at every
+  caret offset is a real invariant that fell out of the measurement, and it earns a property row
+  in the same gate: if they ever diverge at a caret offset, a contract changed and the gate says
+  so. Nothing measured gets thrown away.
 
 ## The index
 
