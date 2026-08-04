@@ -796,3 +796,35 @@ whole return on relocating the complexity, and this week is the first evidence t
 real rather than argued.
 
 **The class ends when readers stop touching the record bare-handed** — see the Reading API row.
+
+## Gate physics: a gate must be able to observe the failure mode it guards (M2.5 Task 2 → Reading API Task 1)
+
+**The rule has two independent confirmations now, from unrelated subsystems, which is what moves it
+from folklore to doctrine.** It is written down here late: the M2.5 slice named it and the task
+board's row 30 records it, but the war-story entry that row says landed was never actually written.
+The second confirmation is the occasion to fix that.
+
+**First application — M2.5, the harness layer.** G-4 needed to prove a construct could not hang the
+parser. The obvious gate is an in-process timeout, and it cannot work: a *synchronous* hang never
+yields the event loop, so the timer that would fire the failure never runs. The gate would have
+passed forever, including on a genuinely hanging parser. Fixed by bounding a **killed child
+process** instead — an observer outside the thing being observed.
+
+**Second application — Reading API Task 1, the model layer.** `runsFrom(id)` exists to *arrive*
+bounded: sumtree reaches the target leaf in O(log n) via its `idIndex` rather than scanning. The
+plan's mutation for proving the new conformance check — make sumtree yield from leaf 0 instead of
+the arrival leaf — is **output-identical**: the generator's own skip-guard means every yielded run
+is the same, and only the number of leaves visited changes. A content-equality check therefore
+cannot fail under it, and the reviewer reproduced exactly that: 21/21 green under the mutation.
+Fixed by counting leaf visits and gating on the count, which goes red 1/7.
+
+**The shape both share.** The property under test was a *cost* — wall-clock progress in one case,
+scan extent in the other — and the gate asserted a *value*. Values are equal in both worlds; that
+is precisely what makes the bug invisible. The instrument has to live in the same dimension as the
+claim.
+
+**The standing rule this yields:** *every boundedness claim gets an instrumented gate — a counter —
+never an equality check.* Corollary, learned the same day: when a plan hands you a mutation to prove
+a gate with, check that the mutation is one the gate could observe before trusting the pairing. Both
+of this project's occurrences were **plan-authored** mutations that looked rigorous and could not
+fire.
