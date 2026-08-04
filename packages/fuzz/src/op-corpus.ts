@@ -28,8 +28,8 @@
 // comment-thread ops. `op-corpus-bench.ts` fixes both: a path resolved relative to itself, and
 // `registerCommentIsland()` called before load, matching `boot.ts`'s own ordering.
 //
-//   replica identity: txns=275 · positions=25723 · digest=sha256:282f7925e934eb8a
-//   live=25723 full=27856 (docs/roadmap.zettel, THIS worktree -- re-measured with
+//   replica identity: txns=277 · positions=27987 · digest=sha256:a2d7572acb7ae685
+//   live=27987 full=30120 (docs/roadmap.zettel, THIS worktree -- re-measured with
 //   `op-corpus-bench.ts`; SKIPPED: none, confirming registerCommentIsland() closes the load gap)
 //
 // RE-MEASURED 2026-08-03 (whole-branch review) after appending a correction to that record; the
@@ -49,10 +49,14 @@
 //     (six single-character inserts from TWO seats, delivered in a causal permutation; the
 //      arithmetic is `typing`'s, the provenance is not -- see the member's own comment)
 //
-// RE-MEASURED 2026-08-04 when `two-seat-duel` stopped being `pending`. The replica identity above
-// is UNCHANGED by that run (`txns=275 · positions=25723 · digest=sha256:282f7925e934eb8a`) --
-// nothing appended to the record in between -- and every pre-existing member's deltas reproduced
-// byte-identically, which is the check that the new member did not perturb the others.
+// RE-MEASURED 2026-08-04 when `two-seat-duel` stopped being `pending`. Every pre-existing member's
+// deltas reproduced byte-identically, which is the check that the new member did not perturb the
+// others. The replica identity above moved in the SAME session (`txns=275 · positions=25723 ·
+// digest=sha256:282f7925e934eb8a` before it) because that session then appended two paragraphs to
+// `docs/roadmap.zettel` -- the parked "this restales on the next append" observation, demonstrated
+// on itself. The remedy is the one already shipped and is why the number is re-derivable rather
+// than re-invented: `op-corpus-bench.ts` is in the tree, resolves its path relative to itself, and
+// reads `OP_CORPUS` directly. Deltas are properties of `steps()` and do not move with the record.
 //
 // ── KNOWN HOLES ───────────────────────────────────────────────────────────────────────────────
 //
