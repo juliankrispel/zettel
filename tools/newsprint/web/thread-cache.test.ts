@@ -394,26 +394,80 @@ test("a mark-only transaction reports mark-log-changed, not foreign-lineage", ()
   expect(reasonsOf(reported)).toEqual(["mark-log-changed"]);
 });
 
-// A doc the Client REPLAYED. `Client.comment` does not hand back a successor of the doc you were
-// holding: `editor-core/store.ts` rebuilds `getDoc()` by replaying the whole log onto `base`, so
-// the store that comes back shares no lineage with the cached entry at all.
+// A doc the Client REPLAYED -- an OUT-OF-ORDER (straggler) arrival, which is the shape that still
+// makes the Store replay more than one step.
 //
-// WHY THIS TEST EXISTS IN THIS FORM (whole-branch review, 2026-08-03). This is the SAME input the
-// file's only pre-split positive control used, under a comment asserting the opposite -- "the
-// resulting doc is a genuine successor (its `store.prevLineage` is `d`'s lineage) ... which
-// `pureEditFromPrevious` rejects on sight [as a mark change]". Measured here: `sameStore false,
-// singleStep false`. The old control was exercising the LINEAGE arm while claiming the MARK arm,
-// and the fused `unlisted-shape-or-mark-change` string plus a `/\S/` predicate is exactly what let
-// a wrong claim about which cause was under test survive. Both halves are now separately pinned.
-test("a doc replayed by the Client reports foreign-lineage", () => {
+// WHY THIS TEST EXISTS IN THIS FORM (whole-branch review, 2026-08-03). Its ancestor was the file's
+// only pre-split positive control, and it carried a comment asserting the opposite of what it did
+// -- "the resulting doc is a genuine successor (its `store.prevLineage` is `d`'s lineage) ... which
+// `pureEditFromPrevious` rejects on sight [as a mark change]". Measured then: `sameStore false,
+// singleStep false`. It was exercising the LINEAGE arm while claiming the MARK arm, and the fused
+// `unlisted-shape-or-mark-change` string plus a `/\S/` predicate is what let a wrong claim about
+// which cause was under test survive. The fix replaced the prose claim with the two FIXTURE CHECKS
+// below, so that a change to the Store could not silently repoint this control at a different arm.
+//
+// WHY THE INPUT CHANGED (merge of `main`, 2026-08-04) -- and it is the fixture checks that caught
+// it, exactly as they were built to. The input used to be `client.comment(...)`, a LOCAL commit,
+// which reached `foreign-lineage` only because `Store.getDoc()` re-derived the whole log from
+// `base` on every mutation. ADR 023's condition 1 landed on `main` (`e1a7785` suffix replay,
+// `7216a44` checkpoint replay): the memo is now a known PREFIX of the sorted log, so an entry
+// landing at or after it costs ONE `apply` and the resulting store IS a single-step successor.
+// The second fixture check went red rather than the assertion, so this control announced that it
+// had stopped testing its own arm instead of quietly testing another one.
+//
+// MEASURED on the merged tree, `classify` reasons per arrival shape through the real `Client`:
+//
+//   in-order single peer arrival (peer has seen the log, its seq outranks)  singleStep true   []
+//   straggler: peer entry sorting BEFORE entries already integrated         singleStep false  foreign-lineage
+//   batch: one `integrate` call carrying two peer entries                   singleStep false  foreign-lineage
+//   local `client.comment` (this test's OLD input)                          singleStep true   mark-log-changed
+//
+// So the reason is still reachable, and through the ordinary public API -- `Client.integrate` with
+// a file minted by a peer that had not yet seen this seat's transactions is the everyday sneakernet
+// straggler, not an exotic input. ADR 023 reaches the identical conclusion one layer up, from its
+// own measurements: see "Priced honestly, part two" in `docs/decisions/023-editor-derives-from-store.md`,
+// whose corrected table names a two-entry integrate and an out-of-order arrival as the two shapes
+// that break the `prevLineage` guard for an idle reader. Two layers, two independent measurements,
+// one mechanism -- `prevLineage` records only the immediately preceding step.
+test("a straggler arrival replayed by the Client reports foreign-lineage", () => {
   const { doc: d, client } = threadedRecord(4);
+  // A peer that has NOT seen this seat's four comments, so its Lamport seq is 1 and its entry
+  // sorts BEFORE entries already in the log -- `invalidateFrom` rolls the memo back and replays.
+  const lagging = new Client("lag", serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE))));
+  const straggler = lagging.insertText(1, "R", 1_785_000_000_001);
   classify(d); // prime, sink not yet installed
-  client.comment(1, 2, 1_785_000_099_999);
+  client.integrate([straggler]);
   const replayed = client.doc;
   expect(replayed.store.lineage, "fixture check: not the same store").not.toBe(d.store.lineage);
   expect(replayed.store.prevLineage, "fixture check: nor a single-step successor of it").not.toBe(d.store.lineage);
   const reported = collectFallbacks(() => { classify(replayed); });
   expect(reasonsOf(reported)).toEqual(["foreign-lineage"]);
+});
+
+// THE OTHER HALF OF THE SAME MEASUREMENT, and it is a gate on a gap that CLOSED rather than a pin
+// on one that is open. Before ADR 023's condition 1, every external arrival re-derived from `base`
+// and reached this layer's fallback with `foreign-lineage`; the row above used to be the only
+// observable shape. An in-order arrival now reaches the THREADS FAST PATH with zero fallbacks.
+//
+// This is asserted, not merely noted, because the improvement is worth exactly as much as the test
+// that would go red if it regressed -- and because the pair is what makes the row above meaningful:
+// without this one, "a straggler reports foreign-lineage" is consistent with "every arrival does",
+// which is what was true before the merge. The two together say the Store's suffix fast path is
+// what separates them.
+test("an IN-ORDER peer arrival reaches the threads fast path -- ADR 023's suffix replay, gated", () => {
+  const { doc: d, client } = threadedRecord(4);
+  // The peer has integrated this seat's files, so its clock is past them and its next edit sorts
+  // AFTER everything in the log: the in-order case, which is the overwhelmingly common one.
+  const peer = new Client("peer", serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE))));
+  peer.integrate(client.files());
+  const inOrder = peer.insertText(1, "Q", 1_785_000_009_000);
+  classify(d); // prime, sink not yet installed
+  client.integrate([inOrder]);
+  const arrived = client.doc;
+  expect(arrived.store.prevLineage, "fixture check: an in-order arrival IS a single-step successor -- if this goes red the Store stopped extending its memo, and the row above absorbs this shape again").toBe(d.store.lineage);
+  expect(arrived.markOps, "fixture check: a plain text insert leaves the mark log alone, so `mark-log-changed` cannot be what keeps this off the fallback").toBe(d.markOps);
+  const reported = collectFallbacks(() => { classify(arrived); });
+  expect(reasonsOf(reported), "an in-order peer arrival must stay on the fast path").toEqual([]);
 });
 
 // THE DEFECT-CLASS CONTROL. A single-step successor -- same markOps, `prevLineage` exactly the
