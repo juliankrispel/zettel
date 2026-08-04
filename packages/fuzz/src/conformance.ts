@@ -76,7 +76,7 @@ const flattenAtoms = (runs: readonly Run[]): Atom[] => {
 // from leaf 0 instead of the target leaf, is caught here; it is NOT. That mutation is
 // output-identical: the generator's own `started` skip-guard discards every run before the true
 // arrival leaf regardless of which leaf the scan starts at, so the flattened+trimmed atom stream
-// this check compares is byte-identical whether the mutation is present or not. Measured: 27/27
+// this check compares is byte-identical whether the mutation is present or not. Measured: 21/21
 // green under that mutation. See sumtree.ts's `debugRunsFromLeafVisits` and
 // packages/model/src/runs-from.test.ts's boundedness test for the check that DOES catch it — a
 // counted arrival cost, not content equality. This self-check earns its place on a DIFFERENT
