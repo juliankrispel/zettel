@@ -10,6 +10,17 @@ const twoBlocks = () =>
     marker(pid("t", 5), "heading"), text(pid("t", 6), "two"),
   );
 
+// Three blocks, middle one ("two", heading) entirely deleted. `deleted: true` spread directly
+// onto the fixture run -- doc.test.ts's established idiom for a dead run -- is enough to drive
+// offsetOf/isDeleted/runsFrom; livenessId is a merge-conflict concern, not a read-path one.
+const threeBlocksMiddleDeleted = () =>
+  doc(
+    marker(pid("t", 1), "paragraph"), text(pid("t", 2), "one"),
+    { ...marker(pid("t", 5), "heading"), deleted: true },
+    { ...text(pid("t", 6), "two"), deleted: true },
+    marker(pid("t", 9), "paragraph"), text(pid("t", 10), "three"),
+  );
+
 test("blockSpanAt returns the block a caret sits in, with text and contentStart", () => {
   const r = readingOf(twoBlocks());
   expect(r.blockSpanAt(2)?.text).toBe("one");
@@ -22,6 +33,32 @@ test("blockSpan reads ONE block by marker id", () => {
   const r = readingOf(twoBlocks());
   expect(r.blockSpan(pid("t", 5))?.text).toBe("two");
   expect(r.blockSpan(pid("zzz", 9))).toBe(null);
+});
+
+// CRITICAL FIX (review round 1): `offsetOf` is NOT a liveness test -- for a deleted id it
+// returns a live collapse point, not null (store.ts:22). The original guard (`offsetOf ===
+// null`) let a deleted marker id through, and the runsFrom loop's `if (r.deleted) continue`
+// then skipped the dead marker's own run and silently adopted the NEXT marker's type/text --
+// mislabelled under the DEAD marker's own key. `blockSpan` must return null for a
+// known-but-deleted marker id, not the next live block's content.
+test("blockSpan returns null for a known-but-deleted marker id, never the next block's content", () => {
+  const r = readingOf(threeBlocksMiddleDeleted());
+  expect(r.blockSpan(pid("t", 5))).toBe(null);
+});
+
+// blockSpanAt has no analogous exposure to check: blockAt (both backends, array-store.ts and
+// sumtree.ts) skips `r.deleted` runs while scanning and so can NEVER return a dead marker id --
+// there is no live offset "inside" a fully-deleted block for a caret to land on, since live
+// offsets don't index deleted content at all. Proved here across the doc's whole live range,
+// rather than left as an unverified claim: no live offset ever resolves to the dead marker or
+// its ("heading") type.
+test("blockSpanAt never surfaces a deleted block, at any live offset", () => {
+  const d = threeBlocksMiddleDeleted();
+  const r = readingOf(d);
+  for (let o = 0; o <= d.store.liveLength(); o++) {
+    expect(r.blockAt(o)).not.toEqual(pid("t", 5));
+    expect(r.blockSpanAt(o)?.type).not.toBe("heading");
+  }
 });
 
 // THE BOUNDARY GATE. The asymmetry that is REAL is marker-offset vs caret-offset: blockAt is

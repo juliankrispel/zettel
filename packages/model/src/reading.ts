@@ -59,7 +59,12 @@ export interface Reading {
 
 const spanFrom = (doc: Doc, markerId: PositionId): BlockSpan | null => {
   const off = doc.store.offsetOf(markerId);
-  if (off === null) return null;
+  if (off === null) return null; // never seen -- offsetOf's ONLY null case (store.ts:22)
+  // offsetOf is NOT a liveness test: for a DELETED id it returns a live collapse point, not
+  // null (store.ts:22). A deleted marker has no block of its own -- test liveness explicitly
+  // and bail here, before the runsFrom scan below has a chance to skip past the dead marker's
+  // own run (via `if (r.deleted) continue`) and silently adopt the NEXT marker it meets.
+  if (doc.store.isDeleted(markerId)) return null;
   let type: string | null = null;
   let text = "";
   for (const r of doc.store.runsFrom(markerId)) {
