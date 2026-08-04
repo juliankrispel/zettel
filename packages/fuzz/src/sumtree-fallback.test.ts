@@ -44,10 +44,14 @@ import { OP_CORPUS } from "./op-corpus.js";
 // one is asserted against the store it actually builds, so a fixture that silently stops having
 // its stated shape fails here rather than quietly weakening the gate.
 //
-// Every corpus generation edits at live offset 1 or 2 — `spliceAt(d, 1, ...)` for all of them
-// except `contiguous-double-insert`'s second generation, which is `spliceAt(first, 2, 0, …)` so
-// that the two inserts land adjacent (review round 1: an earlier version of this comment said
-// "offset 1" flatly, which is false). Either way the position is the document's opening and it is
+// Every corpus generation edits at live offset 1, 2 or 3 — `spliceAt(d, 1, ...)` for most of them,
+// `contiguous-double-insert`'s second generation is `spliceAt(first, 2, 0, …)` so that the two
+// inserts land adjacent (review round 1: an earlier version of this comment said "offset 1"
+// flatly, which is false), and `two-seat-duel` aims both seats at offset 3 (`coincident: true`).
+// WIDENED 2026-08-04 from "1 or 2" when that member stopped being `pending`: the corpus header's
+// hole 2 was widened in the same pass, and a consumer that keeps the old bound is a fixture that
+// has quietly stopped proving its stated claim — the mode `f402cae` exists to prevent.
+// Either way the position is the document's opening and it is
 // a property of the corpus, not a choice available here — so the FIXTURE is the only lever on the
 // leaf topology the edit meets there. That is why `seamDoc` exists, and the argument is unchanged
 // by the correction, and the gate now ASSERTS it rather than asserting it in prose: offsets 1 and
@@ -77,8 +81,9 @@ const headroomDoc = (): Doc => {
 };
 
 // THE SEAM FIXTURE. marker(1) + text(64): 1 + 64 = 65 > 64, so `chunkRuns` closes the leaf after
-// the marker and leaf sizes come out 1, 64, 1, 64. Live offsets 1 and 2 — where every corpus
-// generation edits — are therefore inside LEAF 1, while the `after` reference `spliceAt` derives for
+// the marker and leaf sizes come out 1, 64, 1, 64. Live offsets 1, 2 and 3 — where every corpus
+// generation edits (widened 2026-08-04 with `two-seat-duel`, which aims at 3) — are therefore all
+// inside LEAF 1, while the `after` reference `spliceAt` derives for
 // an insert there (`positionIdAt(d, 0)`, ops.ts:192) is the marker in LEAF 0. So an insert-shaped
 // member lands in a 1-atom leaf that HAS a next neighbour (exercising `tryFastSplice`'s seam
 // re-canonicalization window, which the one-leaf headroom fixture skips entirely — both `prevLeaf`
@@ -150,11 +155,18 @@ test("no op-corpus shape sends the sumtree to the rebuild-first fallback", () =>
     expect(leafSizes(probe), `fixture "${fixture.name}" no longer has its stated leaf arithmetic`)
       .toEqual([...fixture.leaves]);
     // The header's "the fixture is the only lever" argument, asserted rather than argued: every
-    // corpus generation edits at live offset 1 or 2 (`contiguous-double-insert`'s second is at 2),
-    // and both land in the same leaf here — so no member meets a topology this fixture's stated
-    // arithmetic does not describe.
-    expect(leafOfLiveOffset(probe, 1), `fixture "${fixture.name}": offsets 1 and 2 are in different leaves`)
-      .toBe(leafOfLiveOffset(probe, 2));
+    // corpus generation edits at live offset 1, 2 or 3 (`contiguous-double-insert`'s second is at
+    // 2; `two-seat-duel` aims both seats at 3), and ALL THREE land in the same leaf here — so no
+    // member meets a topology this fixture's stated arithmetic does not describe.
+    //
+    // WIDENED 2026-08-04 from a two-offset check when `two-seat-duel` stopped being `pending`.
+    // Offset 3 does share a leaf with 1 and 2 on all three fixtures, so nothing was falsely green
+    // — but the check had stopped covering what the corpus actually does, which is the failure
+    // mode rather than the failure.
+    for (const offset of [2, 3]) {
+      expect(leafOfLiveOffset(probe, 1), `fixture "${fixture.name}": offsets 1 and ${offset} are in different leaves`)
+        .toBe(leafOfLiveOffset(probe, offset));
+    }
     for (const member of OP_CORPUS) {
       if (member.pending !== undefined) continue; // declared, not yet runnable — see op-corpus.ts
       const d = fixture.make();

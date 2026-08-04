@@ -86,7 +86,8 @@ const proseOneChunk = (): Doc => {
 // So every leaf straddles a block boundary, holding one block's text and the NEXT block's marker.
 // "One block per leaf" was never true of this fixture.
 //
-// The receiving leaf (leaf 0, where every corpus generation edits — live offsets 1 and 2) is the
+// The receiving leaf (leaf 0, where every corpus generation edits — live offsets 1, 2 and 3;
+// widened 2026-08-04 with `two-seat-duel`, which aims both seats at 3) is the
 // one at 42, so it has 22 free positions, not 23. That still clears `paste`'s k=11, which is what
 // the negative gate needs from it. This is the multi-chunk coverage FINDING 1 asked for: the
 // corpus edits land in chunk 0 of a doc that genuinely has chunks 1-3 behind it.
