@@ -219,7 +219,7 @@ export const parseArgv = (
  * whoever added it remembered to extend a hand-written array of names.
  */
 export const CLI_OPTIONS: OptionSpec = {
-  value: ["agent", "butler", "port", "butler-port"],
+  value: ["agent", "butler", "port", "butler-port", "block", "thread", "context", "since"],
   boolean: [
     "help", "authors", "handles", "comments", "show-deleted", "markdown", "off", "no-browser",
     "repo", "claude", "user", "check", "wake-on-agents", "next", "json", "global",

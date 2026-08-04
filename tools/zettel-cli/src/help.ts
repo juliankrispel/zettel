@@ -16,6 +16,7 @@
 export interface VerbHelp {
   readonly usage: string;
   readonly example: string;
+  readonly additionalExamples?: readonly string[];
   readonly prose: string;
 }
 
@@ -95,8 +96,14 @@ export const VERBS: Record<string, VerbHelp> = {
       "hash path and alt text; identical bytes are stored once.",
   },
   read: {
-    usage: "zettel read <dir> [--markdown] [--handles] [--authors] [--comments] [--show-deleted]",
+    usage: "zettel read <dir> [--markdown] [--handles] [--json] [--authors] [--comments] [--show-deleted] [--block <handle>] [--context N] [--thread <handle>] [--since <seq>]",
     example: "zettel read thesis.zettel --handles",
+    additionalExamples: [
+      "zettel read thesis.zettel --handles --json",
+      "zettel read thesis.zettel --block BLOCK-HANDLE --context 1",
+      "zettel read thesis.zettel --thread THREAD-HANDLE",
+      "zettel read thesis.zettel --since 0",
+    ],
     prose:
       "Prints the document; --handles gives the handle 'comment' needs.\n" +
       "--markdown prints it AS markdown, ready to redirect into a .md file;\n" +
@@ -104,9 +111,25 @@ export const VERBS: Record<string, VerbHelp> = {
       "stays in the record, so stdout is only ever the document.\n" +
       "--comments adds the threads; --authors attributes each block;\n" +
       "--show-deleted also reveals retracted threads and replies.\n" +
-      "A handle prints bare and first on its line, so you can copy it verbatim. A\n" +
-      "block handles are marker handles, so even empty blocks have handles. 'comment'\n" +
+      "--block reads one named block plus optional neighbouring blocks; --thread\n" +
+      "reads one whole conversation. --handles --json gives you one stable block\n" +
+      "object per line, so a batch never has to parse padded human columns.\n" +
+      "--since compares the current reading with a transaction Lamport sequence.\n" +
+      "It is a causal snapshot diff, not the butler's process-local event cursor;\n" +
+      "if older offline writes may arrive later, take a full reading instead.\n" +
+      "A handle prints bare and first on its line, so you can copy it verbatim. Block\n" +
+      "handles are marker handles, so even empty blocks have handles. 'comment'\n" +
       "still refuses an empty block; the refusal belongs to the write verb.",
+  },
+  find: {
+    usage: "zettel find <dir> <query> [--json]",
+    example: `zettel find thesis.zettel "argument"`,
+    additionalExamples: [`zettel find thesis.zettel "argument" --json`],
+    prose:
+      "Finds live prose in the document and its comments without making you page\n" +
+      "through the whole record. Each result starts with a stable block or thread\n" +
+      "handle you can pass straight to the next command. Search ignores case; quote\n" +
+      "a query that contains spaces. --json prints one result object per line.",
   },
   comment: {
     usage: "zettel comment [--butler <url>] <dir> <block-handle> <text>",
@@ -130,6 +153,15 @@ export const VERBS: Record<string, VerbHelp> = {
       "single-block revisions preserve the block marker; structural revisions say their\n" +
       "blast radius and print the old text they replaced.\n" +
       "Everything after the block handle is your new text, verbatim.",
+  },
+  remove: {
+    usage: "zettel remove <dir> <block-handle>",
+    example: "zettel remove thesis.zettel BLOCK-HANDLE",
+    prose:
+      "Removes one live body block as a new attributed tombstone transaction.\n" +
+      "It prints the exact text it removed through the end of stdout, so you can\n" +
+      "see what happened. A stale handle refuses instead of sliding to a neighbour;\n" +
+      "the record history is never rewritten.",
   },
   reply: {
     usage: "zettel reply [--butler <url>] <dir> <thread-handle> <markdown>",
@@ -229,18 +261,22 @@ Arguments: options are read up to the point a verb's own free text begins —
 
 Handles:  a handle names a position inside ONE record, so no example can carry
           a real one: they appear as BLOCK-HANDLE and THREAD-HANDLE, for you to
-          substitute. 'zettel read <dir> --handles' prints a BLOCK-HANDLE for
-          every block that has text; 'zettel read <dir> --comments' prints
+          substitute. Find prose with 'zettel find', then pass its first field
+          straight to 'read --block', 'read --thread', or the matching write verb.
+          'zettel read <dir> --handles' prints a BLOCK-HANDLE for every block;
+          'zettel read <dir> --comments' prints
           THREAD-HANDLEs as thread=... and reply handles as reply=...; 'reply'
           accepts either, and 'answer' also accepts the wake file printed by
           'watch --next --json'. Copy the labeled value verbatim — it is the whole
           argument. 'comment' starts a thread here, in the CLI, anchored to a
           whole block; the editor's comment margin can start one too — select
           a phrase and click Comment — and is where every thread is read,
-          answered, and resolved.
+          answered, and resolved. For a batch, take one '--handles --json' snapshot
+          and keep using those names; if another hand removes one, the next command
+          refuses it instead of moving to a neighbour.
 
-The record is append-only. Every write is one new file under txns/.
-Nothing is ever edited or deleted; corrections are new writes.`;
+The record history is append-only: every change is a new attributed transaction under txns/. Remove writes tombstones;
+it never deletes a transaction or rewrites history.`;
 
 export const renderHelp = (verb?: string): string => {
   if (verb === undefined) return FRONT_PAGE;
@@ -256,8 +292,8 @@ export const renderHelp = (verb?: string): string => {
     ``,
     v.prose,
     ``,
-    `Example:`,
-    `  ${v.example}`,
+    v.additionalExamples?.length ? `Examples:` : `Example:`,
+    ...[v.example, ...(v.additionalExamples ?? [])].map((example) => `  ${example}`),
     ``,
     `Identity: --agent <name>, then ZETTEL_AGENT, then your git worktree name, then`,
     `          any record override, then your global human default when a terminal is present.`,

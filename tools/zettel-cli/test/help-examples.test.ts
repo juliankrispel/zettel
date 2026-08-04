@@ -91,18 +91,24 @@ const blocksOf = (dir: string): Block[] => {
 
 const RECORD = join(ROOT, "thesis.zettel");
 let BLOCK = "";
+let REMOVE_BLOCK = "";
 const built = (() => {
   zettel(["init", RECORD]);
   zettel(["append", RECORD, "The argument begins **here**."]);
+  zettel(["append", RECORD, "Disposable help-example block."]);
   // Stores the seat in the per-user config file `seat`'s prose names. The fixture runs this
   // because the last gate in this file checks every path help names against the files the tool
   // actually wrote — and a seat resolved from ZETTEL_AGENT, as this fixture's is, is deliberately
   // NOT persisted, so nothing else here would ever create it. Harmless to the other examples: a
   // stored seat is the last link in the chain, and ZETTEL_AGENT outranks it.
   zettel(["seat", RECORD, SEAT]);
-  const block = blocksOf(RECORD).find((b) => b.text.length > 0);
+  const blocks = blocksOf(RECORD);
+  const block = blocks.find((b) => b.text === "The argument begins here.");
   assert.ok(block, "fixture: the appended block must be non-empty");
   BLOCK = block!.handle;
+  const disposable = blocks.find((b) => b.text === "Disposable help-example block.");
+  assert.ok(disposable, "fixture: remove needs its own disposable block");
+  REMOVE_BLOCK = disposable!.handle;
   return true;
 })();
 assert.ok(built);
@@ -122,11 +128,11 @@ const freshThread = (label: string): string => {
 // An example carries exactly two kinds of token the gate must replace: the record's name, whose
 // spelling is fixed by a gate in help.test.ts, and a handle placeholder from EXAMPLE_PLACEHOLDERS.
 // Everything else is executed byte-for-byte as a reader would paste it.
-const substitute = (argv: readonly string[], ctx: { dir: string; thread: () => string }): string[] => {
+const substitute = (argv: readonly string[], ctx: { dir: string; thread: () => string; block?: string }): string[] => {
   let thread: string | null = null;
   return argv.map((tok) => {
     if (tok === "thesis.zettel") return ctx.dir;
-    if (tok === "BLOCK-HANDLE") return BLOCK;
+    if (tok === "BLOCK-HANDLE") return ctx.block ?? BLOCK;
     if (tok === "THREAD-HANDLE") return (thread ??= ctx.thread());
     return tok;
   });
@@ -258,15 +264,21 @@ const LONG_RUNNING = new Set(["edit", "watch"]);
 
 for (const [verb, v] of Object.entries(VERBS)) {
   if (LONG_RUNNING.has(verb)) continue;
-  test(`example: ${v.example}`, () => {
-    // `init` is the one verb whose <dir> must NOT exist: it births a record. Every other example
-    // runs against the seeded fixture. This is the only per-verb exception in the gate, and a
-    // newly added verb inherits the fixture rather than needing an entry here.
-    const dir = verb === "init" ? join(ROOT, `born-${verb}.zettel`) : RECORD;
-    const argv = substitute(shellWords(v.example).slice(1), { dir, thread: () => freshThread(verb) });
-    const out = zettel(argv); // execFileSync throws on a non-zero exit
-    assert.equal(typeof out, "string");
-  });
+  for (const [exampleIndex, example] of [v.example, ...(v.additionalExamples ?? [])].entries()) {
+    test(`example: ${example}`, () => {
+      // `init` is the one verb whose <dir> must NOT exist: it births a record. Every other example
+      // runs against the seeded fixture. Remove gets a separate block so its example cannot make a
+      // later example's BLOCK-HANDLE stale.
+      const dir = verb === "init" ? join(ROOT, `born-${verb}-${exampleIndex}.zettel`) : RECORD;
+      const argv = substitute(shellWords(example).slice(1), {
+        dir,
+        thread: () => freshThread(`${verb}-${exampleIndex}`),
+        block: verb === "remove" ? REMOVE_BLOCK : BLOCK,
+      });
+      const out = zettel(argv); // execFileSync throws on a non-zero exit
+      assert.equal(typeof out, "string");
+    });
+  }
 }
 
 // ---- the OTHER front page: the package README ------------------------------
