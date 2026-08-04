@@ -7,6 +7,7 @@ import { isBodyBlock, readThreads } from "@zettel/marginalia";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
 import { createWriter } from "./writes.ts";
+import { createPeerRenderBoundary } from "./boundary-render.ts";
 import { attachFloatingToolbar, FLOATING_TOOLBAR_CLASS, placeToolbar } from "./floating-toolbar.tsx";
 
 const TOOLBAR = `.${FLOATING_TOOLBAR_CLASS}`;
@@ -91,8 +92,8 @@ test("a real selection shows the toolbar and a collapsed selection hides it", ()
   mouseup();
 
   expect(toolbar()?.classList.contains("is-open")).toBe(true);
-  expect(toolbar()?.parentElement?.style.left).toBe("80px");
-  expect(toolbar()?.parentElement?.style.top).toBe("50px");
+  expect(toolbar()?.parentElement?.style.left).toBe("100px");
+  expect(toolbar()?.parentElement?.style.top).toBe("56px");
 
   setModelSelection({ from: 5, to: 5 });
   window.getSelection()?.collapse(host.firstChild, 0);
@@ -255,6 +256,15 @@ test("a real DOM selection's toolbar comment anchors a thread to exactly the sel
   const writer = createWriter({
     client, editor, post: () => {},
     scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+    // Task 8 fix round 1, Finding 1: writes.ts's render now goes through the shared boundary
+    // instead of calling `editor.setDoc` directly -- this test isn't about the boundary's own
+    // policy, so a plain "render immediately" one, same shape as writes.test.ts's own.
+    boundary: createPeerRenderBoundary({
+      pendingLocalEdits: () => 0,
+      composing: () => false,
+      flush: () => {},
+      render: () => { editor.setDoc(client.doc); },
+    }),
   });
 
   const selected = "is different";

@@ -205,9 +205,9 @@ describe("the feed", () => {
 
   // Pin (3): painting attention is a read. Nothing in this module may append.
   test("rendering the panel performs no writes", () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch" as never).mockImplementation((() => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
       throw new Error("attention rendering must never write");
-    }) as never);
+    });
     try {
       paint({ model: buildAttention([txn("a.1.json", "julian")], { reader: null, watermark: -1 }) });
     } finally {

@@ -103,6 +103,18 @@ const listOf = (doc: Doc, b: BlockNode, onSkip?: SkipSink): Block => ({
 const blocksOf = (doc: Doc, nodes: readonly BlockNode[], onSkip?: SkipSink): Block[] => {
   const out: Block[] = [];
   for (const b of nodes) {
+    // Images are figures with a content-addressed local asset prop. Treat exactly the one-island
+    // paragraph shape minted by Client.append as markdown; other figures retain the existing
+    // honest skip path rather than being guessed into an image.
+    const image = b.inline.length === 1 && b.inline[0]?.kind === "island" && b.inline[0].islandType === "figure"
+      ? b.inline[0]
+      : null;
+    const props = image?.props;
+    const asset = typeof props?.["asset"] === "string" ? props["asset"] : null;
+    if (b.blockType === "paragraph" && asset !== null && /^assets\/[a-f0-9]{64}\.(png|jpg|gif|webp)$/.test(asset)) {
+      out.push({ kind: "image", src: asset, alt: typeof props?.["alt"] === "string" ? props["alt"] : "" });
+      continue;
+    }
     switch (b.blockType) {
       case "heading": out.push({ kind: "heading", level: 1, inline: inlineOf(b, onSkip) }); break;
       case "heading-2": out.push({ kind: "heading", level: 2, inline: inlineOf(b, onSkip) }); break;

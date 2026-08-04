@@ -59,6 +59,9 @@ importers:
 
   packages/fuzz:
     dependencies:
+      '@zettel/editor-core':
+        specifier: workspace:*
+        version: link:../editor-core
       '@zettel/model':
         specifier: workspace:*
         version: link:../model
@@ -268,6 +271,9 @@ importers:
       '@zettel/island-comment':
         specifier: workspace:*
         version: link:../../packages/island-comment
+      '@zettel/island-figure':
+        specifier: workspace:*
+        version: link:../../packages/island-figure
       '@zettel/marginalia':
         specifier: workspace:*
         version: link:../../packages/marginalia
@@ -295,6 +301,9 @@ importers:
       '@zettel/island-comment':
         specifier: workspace:*
         version: link:../../packages/island-comment
+      '@zettel/island-figure':
+        specifier: workspace:*
+        version: link:../../packages/island-figure
       '@zettel/island-gloss':
         specifier: workspace:*
         version: link:../../packages/island-gloss

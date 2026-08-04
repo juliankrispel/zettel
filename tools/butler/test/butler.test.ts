@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { createButler } from "../src/server.ts";
+import { createHash } from "node:crypto";
 
 // Integration tests against real tmp directories. The butler is a dumb relay: it moves
 // opaque JSON files and never interprets their content — every assertion here treats the
@@ -323,6 +324,53 @@ test("POST /txn with no name returns 400", async (t) => {
   await startWith({});
   const res = await fetch(`${base}/txn`, { method: "POST", body: txnBytes(1) });
   assert.equal(res.status, 400);
+});
+
+test("POST /asset stores image bytes under their SHA-256 and deduplicates repeats", async (t) => {
+  t.after(cleanup);
+  await startWith({});
+  const bytes = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    Buffer.from("test-image-bytes"),
+  ]);
+  const expected = createHash("sha256").update(bytes).digest("hex");
+  const upload = () => fetch(`${base}/asset`, {
+    method: "POST",
+    headers: { "content-type": "image/png" },
+    body: bytes,
+  });
+  const first = await upload();
+  assert.equal(first.status, 201);
+  assert.deepEqual(await first.json(), { path: `assets/${expected}.png`, mime: "image/png", bytes: bytes.length });
+  assert.deepEqual(readFileSync(join(docDir, "assets", `${expected}.png`)), bytes);
+
+  const second = await upload();
+  assert.equal(second.status, 201);
+  assert.deepEqual(listAll(join(docDir, "assets")), [`${expected}.png`]);
+});
+
+test("POST /asset refuses unsupported content types without writing a file", async (t) => {
+  t.after(cleanup);
+  await startWith({});
+  const response = await fetch(`${base}/asset`, {
+    method: "POST",
+    headers: { "content-type": "image/svg+xml" },
+    body: "<svg/>",
+  });
+  assert.equal(response.status, 415);
+  assert.deepEqual(listAll(join(docDir, "assets")), []);
+});
+
+test("POST /asset refuses bytes that do not match the declared image type", async (t) => {
+  t.after(cleanup);
+  await startWith({});
+  const response = await fetch(`${base}/asset`, {
+    method: "POST",
+    headers: { "content-type": "image/png" },
+    body: "this is not a png",
+  });
+  assert.equal(response.status, 415);
+  assert.deepEqual(listAll(join(docDir, "assets")), []);
 });
 
 test("GET /txns?since filters to lexicographically-newer files", async (t) => {

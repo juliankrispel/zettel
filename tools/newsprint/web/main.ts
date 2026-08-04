@@ -1,5 +1,5 @@
 import { runLength, type Allocator, type Doc } from "@zettel/model";
-import { type Editor } from "@zettel/editor";
+import { blockKeyAt, boundaryAfterBlock, type Editor } from "@zettel/editor";
 import { seatsFromEnvelopes } from "@zettel/marginalia";
 import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts";
 import { handleVocabularyKeydown } from "./input-rules-wiring.ts";
@@ -7,6 +7,8 @@ import { Client } from "../../collab-proto/src/client-core.ts";
 import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
 import { txnFromJson, txnOf, rangeStart } from "../../collab-proto/src/txn-io.ts";
 import { createCommitScheduler } from "./commit-scheduler.ts";
+import { type PeerRenderBoundary } from "./boundary-render.ts";
+import { createLiveSync } from "./live-sync.ts";
 import { mountConversation, skipCollector } from "./boot.ts";
 import { classify, type ThreadView } from "./threads.ts";
 import { renderPane } from "./pane.ts";
@@ -21,6 +23,8 @@ import { classifyTxnActivity } from "./activity.ts";
 import { selectorFor } from "./thread-class.ts";
 import { renderCommentControls } from "./comment-controls.tsx";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
+import { installImageIngest } from "./image-ingest.ts";
+import { createImageUploadPresenter } from "./image-upload-ui.ts";
 import { parseRemoteSelections, remoteSelectionDecorations, type RemoteSelection } from "./selection-presence.ts";
 import { createReliablePoster, type ReliablePoster, type WireFile } from "../../collab-proto/web/reliable-post.ts";
 import {
@@ -77,6 +81,11 @@ let editor: Editor | null = null;
 let writer: Writer | null = null;
 let poster: ReliablePoster | null = null;
 let flushLocalEdits: (() => void) | null = null;
+// ADR 023 amendment: the peer-render boundary rule (boundary-render.ts). Created in `load()`
+// alongside the commit scheduler it wraps; `refresh()` (module scope, called from `connect()`
+// only after `load()` has fully resolved) reaches it through this variable rather than a
+// closure, same discipline `editor`/`client` already follow.
+let peerBoundary: PeerRenderBoundary | null = null;
 let attributionPainter: AttributionPainter | null = null;
 const attributionIndexFor = createAttributionIndexCache();
 let rosterSeats: readonly string[] = [];
@@ -517,13 +526,22 @@ const reportRefusal = (): void => {
   el.hidden = false;
 };
 
+const reportImageFailure = (error: Error): void => {
+  const el = $("alarm");
+  el.innerHTML = "";
+  const label = document.createElement("strong");
+  label.textContent = "image not added";
+  el.append(label, document.createTextNode(` — ${error.message}.`));
+  el.hidden = false;
+};
+
 const post = (file: WireFile): void => {
   if (!poster) throw new Error("newsprint: writer is not ready");
   poster.post(file);
 };
 
 const refresh = async (): Promise<void> => {
-  if (!client || !editor) return;
+  if (!client || !editor || !peerBoundary) return;
   // A read failure is NOT an alarm on its own -- the writer's own words are safe, and the
   // banner must mean exactly one thing ("the record does not have what you typed") or it will
   // be learned as background noise. It must still not become an unhandled rejection, so the
@@ -537,11 +555,31 @@ const refresh = async (): Promise<void> => {
   const known = new Set(client.files().map((f) => f.name));
   const fresh = asFiles(body.txns).filter((f) => !known.has(f.name));
   if (fresh.length === 0) return;
-  client.integrate(fresh); // fold every remote txn into the full doc first (caller-sync contract)
+  // CAUSAL ORDER FIRST (final whole-branch review, I3). The butler serves `/txns` in
+  // FILENAME-LEXICOGRAPHIC order (`readdirSync(...).sort()`, tools/butler/src/server.ts), where
+  // `julian.10-12.json` precedes `julian.5-7.json`. The `fresh.sort(compareOrder)` that used to
+  // stand here was deleted along with the `applyExternal` loop it was written for, but the batch
+  // is still consumed in array order downstream -- `seedAttentionFromRecord`'s sibling, the
+  // arrival feed, and (before C1's fix) `observeIds`' progressive probe. Sorting costs one
+  // envelope decode per arriving file and removes a whole class of order-sensitivity from
+  // everything below, rather than requiring each consumer to prove it does not care.
+  fresh.sort(compareOrder);
+  // ADR 023 amendment: ARRIVAL is unconditional -- the Store folds the peer's work and the
+  // editor's allocator observes its ids right now, whatever the editor is doing. Only the
+  // RENDER waits for a flush-safe boundary (peerArrived below), because rendering a Store
+  // that does not yet hold the user's unflushed keystrokes would discard them.
+  client.integrate(fresh);
+  const arriving = fresh.map((f) => txnOf(txnFromJson(f.json)));
+  // `resolveAgainst: client.doc` (C1): `client.integrate` ran on the line above, so the Store's
+  // doc already contains every one of these transactions. Resolving island types against IT --
+  // rather than against the editor's doc, which ADR 023's boundary rule deliberately leaves
+  // stale while a composition is open -- is what makes this clock walk independent of render
+  // state. Without it a same-agent island-change id can be missed permanently; `setDoc` never
+  // re-walks. See packages/editor-core/src/txn-loop.ts's `observeIds`.
+  editor.observeIds(arriving, { resolveAgainst: client.doc });
   for (const agent of agentsFromFiles(fresh)) seatsInRecord.add(agent);
   recomputeMentionSeats();
-  fresh.sort(compareOrder);
-  for (const f of fresh) editor.applyExternal(txnOf(txnFromJson(f.json)));
+  peerBoundary.peerArrived();
 };
 
 // `?as=` is how this tab appears in the butler's presence roster.
@@ -653,15 +691,15 @@ const seatAllocator = (agent: string, names: readonly string[]): Allocator => {
   };
 };
 
-// ADR 021 Task 6: one collector for the page's lifetime, fed by BOTH of this surface's
-// integration paths -- `Client`/`Store`'s replay (`client = new Client(..., skips.sink)`,
-// below) AND the live editor's own replay of every peer transaction folded in through
-// `editor.applyExternal` (`mountConversation`'s `onSkip`, below, threaded to
-// `createEditor` -> view-dom `mount` -> `createTxnLoop` -> `apply`). Wiring only one of
-// the two would report a peer's undecodable op on one path and stay silent on the other
-// for the SAME op -- worse than uniform silence, because the surface would then look
-// instrumented. V1 still only console.warns (`skipCollector`'s own doc comment,
-// boot.ts); this is the single place a later pane can ask "what could I not do?".
+// ADR 021 Task 6: one collector for the page's lifetime. Since ADR 023 this surface has ONE
+// integration path -- `Client`/`Store`'s replay (`client = new Client(..., skips.sink)`, below)
+// -- and that is where every peer op-skip is reported from; the editor no longer folds peer
+// transactions of its own. `mountConversation`'s `onSkip` (threaded to `createEditor` ->
+// view-dom `mount` -> `createTxnLoop`) still points at this SAME collector, but it now covers
+// only this editor's LOCAL edits and its presentation hooks. One collector, so the surface has a
+// single answer rather than two half-instrumented ones. V1 still only console.warns
+// (`skipCollector`'s own doc comment, boot.ts); this is the single place a later pane can ask
+// "what could I not do?".
 const skips = skipCollector();
 
 const load = async (): Promise<void> => {
@@ -759,13 +797,47 @@ const load = async (): Promise<void> => {
   flushLocalEdits = () => scheduler.flush();
   editor.onCommit((txn, meta) => scheduler.onCommit(txn, meta));
 
+  // ADR 023 amendment: the scheduler+boundary assembly (live-sync.ts), extracted so Finding 3
+  // (Task 8 fix round 1) can be covered by a test -- this file's own `load()` cannot be
+  // imported by one. `liveSync.boundary` is the ONE peer-render boundary instance: `refresh()`
+  // (module scope, below) hands it every peer arrival, and `writer` (next) hands it every
+  // write-door mint (Finding 1) -- sharing the instance is what coalesces the two into one
+  // owed render when they race the same open composition. `client`/`editor` are captured
+  // non-null here for the same reason `scheduler` above is.
+  const liveSync = createLiveSync({ editor, client: client!, scheduler });
+  peerBoundary = liveSync.boundary;
+
   // Task 8: the one write door. Every verb flushes the scheduler first (so the Client's own
   // doc, which the write anchors against, never lags a burst the editor already committed),
-  // refuses to mint while pending work survives that flush (an IME composition, per
-  // writes.ts's own doc comment), then folds the Client's freshly-minted txn back into THIS
-  // `editor` via `applyExternal` -- closing the two-allocators-one-seat gate `writes.test.ts`
-  // pins. `client`/`editor` are captured non-null here for the same reason `scheduler` above is.
-  writer = createWriter({ client: client!, editor, scheduler, post, mentionableSeats });
+  // refuses to mint while pending work survives that flush (writes.ts's own `ensureFlushed`),
+  // then feeds the Client's freshly-minted txn's ids to THIS editor's allocator (`observeIds`)
+  // and hands the render to `liveSync.boundary` -- closing both the two-allocators-one-seat
+  // gate AND (Finding 1) the composition gate a direct `setDoc` used to skip entirely.
+  writer = createWriter({ client: client!, editor, scheduler, boundary: liveSync.boundary, post, mentionableSeats });
+
+  const imageUploads = createImageUploadPresenter($("image-uploads"));
+  installImageIngest({
+    host: $("editor"),
+    butler: BUTLER,
+    getInsertionAnchor: (event) => {
+      const target = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-z]") : null;
+      const targetKey = target?.dataset["z"];
+      if (targetKey !== undefined && editor !== null && boundaryAfterBlock(editor.doc, targetKey) !== null) return targetKey;
+      const range = editor?.selectionOffsets() ?? null;
+      return range === null || editor === null ? undefined : blockKeyAt(editor.doc, Math.max(range.from, range.to)) ?? undefined;
+    },
+    onPending: imageUploads.pending,
+    onSettled: imageUploads.settled,
+    onInsert: (image, alt, afterBlock) => {
+      const insertedBlock = writer!.image(image.path, alt, afterBlock);
+      requestAnimationFrame(() => {
+        $("editor").querySelector<HTMLElement>(`[data-z="${CSS.escape(insertedBlock)}"]`)
+          ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      });
+      return insertedBlock;
+    },
+    onError: (error) => error instanceof MintRefusedError ? reportRefusal() : reportImageFailure(error),
+  });
 
   // Selection tools: one floating toolbar outside the editor's owned DOM. Formatting actions
   // call the editor API directly; comments still enter through Task 8's one write door and open
@@ -785,19 +857,24 @@ const load = async (): Promise<void> => {
     },
   });
 
-  // Composition safety (gate 4): tracked independently of mount's own internal composition
-  // gate, which the public Editor surface doesn't expose. compositionstart/compositionend
-  // BUBBLE (unlike blur), so listening on the same host element mount() just wired its own
-  // (non-exposed) composition listeners to is enough. Registered AFTER `.mount()` above, so
-  // for the SAME element + SAME event, the DOM fires same-element listeners in registration
-  // order: mount's own compositionend handler (which commits the composed run, landing it in
-  // the scheduler's pending queue via onCommit) always runs before this one.
-  // The same two events also gate the input rules: a markdown trigger must not fire under
-  // a half-formed IME character (matchInputRule's third condition), and the rules run in
-  // this file rather than inside mount, so they need their own view of the flag.
-  let composing = false;
-  $("editor").addEventListener("compositionstart", () => { composing = true; scheduler.setComposing(true); });
-  $("editor").addEventListener("compositionend", () => { composing = false; scheduler.setComposing(false); });
+  // Composition safety (gate 4): compositionstart/compositionend BUBBLE (unlike blur), so
+  // listening on the same host element mount() just wired its own (private) composition gate
+  // to is enough to notify the scheduler and drain the boundary. Registered AFTER `.mount()`
+  // above, so for the SAME element + SAME event, the DOM fires same-element listeners in
+  // registration order: mount's own compositionend handler (which commits the composed run,
+  // landing it in the scheduler's pending queue via onCommit) always runs before this one.
+  //
+  // ADR 023 amendment (clarified 2026-08-03): composition state is readable in many places and
+  // writable in exactly one -- mount's own private compositionstart/compositionend listeners,
+  // reached from here (and from `boundary-render.ts`, and from the input-rules wiring below)
+  // ONLY through `editor.isComposing()`. This file used to keep its own local boolean flag
+  // duplicating mount's tracking; that flag is deleted, not bridged (see
+  // composing-authority.test.ts, the grep-gate that pins this).
+  $("editor").addEventListener("compositionstart", () => { scheduler.setComposing(true); });
+  $("editor").addEventListener("compositionend", () => {
+    scheduler.setComposing(false); // flushes the composed run
+    liveSync.compositionEnded();   // then any peer/write render owed while composing
+  });
 
   // blur does not bubble -- capture on `document` catches it on its way down to whatever
   // element actually lost focus, same pattern the amendment calls for.
@@ -841,7 +918,10 @@ const load = async (): Promise<void> => {
     handleVocabularyKeydown(e, {
       editor: () => current,
       alloc,
-      composing: () => composing,
+      // The one authority (mount's composition gate), reached through Editor.isComposing --
+      // see the composition-safety comment above `liveSync`'s compositionstart/compositionend
+      // listeners for why this file keeps no `composing` boolean of its own.
+      composing: () => current.isComposing(),
     });
   });
 };

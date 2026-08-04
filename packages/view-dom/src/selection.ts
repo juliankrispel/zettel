@@ -143,7 +143,21 @@ export const offsetToDomPoint = (doc: Doc, map: OffsetMap, offset: number): { no
     if (offset < start || offset > start + len) continue;
     let rem = offset - start;
     for (const inl of entry.inlines) {
-      if (rem <= inl.len) return { node: inl.node, offset: rem };
+      if (rem <= inl.len) {
+        // Opaque islands are recorded as their shell element with len=1. A DOM point at
+        // (islandEl, 1) is *inside* that shell (between its media and caption children), not
+        // after the one model position it occupies. Express island boundaries in the parent
+        // block instead, where child-index 0/1 genuinely means before/after the figure.
+        if (
+          inl.node instanceof HTMLElement &&
+          inl.node.hasAttribute("data-z-island") &&
+          inl.node.parentNode === el
+        ) {
+          const childIndex = Array.from(el.childNodes).indexOf(inl.node);
+          if (childIndex !== -1) return { node: el, offset: childIndex + (rem === inl.len ? 1 : 0) };
+        }
+        return { node: inl.node, offset: rem };
+      }
       rem -= inl.len;
     }
     // Empty block (no inline content: a <br>-filler leaf, or a container

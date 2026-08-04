@@ -114,7 +114,7 @@ export const cmdEdit = async (
   const bport = opts.butlerPort ?? DEFAULT_BUTLER_PORT;
   const sport = opts.port ?? DEFAULT_SURFACE_PORT;
 
-  const surfaceEnv = { ...process.env, PORT: String(sport) };
+  const surfaceEnv = { ...process.env, PORT: String(sport), ZETTEL_ASSET_DIR: join(docDir, "assets") };
 
   // Reuse before spawn: a live lock means some process — a previous `zettel edit`, a bare
   // `node butler/src/index.ts` — is already relaying this exact directory. `resolve(dir)` is

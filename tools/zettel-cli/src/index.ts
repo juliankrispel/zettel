@@ -11,6 +11,7 @@ import { fromDoc, serialize as toMarkdown } from "@zettel/markdown";
 import { registerCommentIsland } from "@zettel/island-comment";
 import type { ReactionSummary } from "@zettel/island-comment";
 import { registerGlossIsland } from "@zettel/island-gloss";
+import { registerFigureIsland } from "@zettel/island-figure";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
 import { readThreads, seatsInDoc, mentionedSeats, isBodyBlock } from "@zettel/marginalia";
@@ -21,6 +22,7 @@ import { fetchRoster } from "./watch/dispatch.ts";
 import { readDir, writeTxn } from "./doc-io.ts";
 import { cmdInit } from "./init.ts";
 import { cmdAppend } from "./append.ts";
+import { cmdImage } from "./image.ts";
 import { cmdEdit } from "./edit.ts";
 import { cliInvocation } from "./paths.ts";
 import { bootstrapCheck, bootstrapWarning, cmdBootstrap, promptBootstrapTargets } from "./bootstrap.ts";
@@ -38,6 +40,7 @@ import { renderHelp, VERBS } from "./help.ts";
 
 registerCommentIsland();
 registerGlossIsland();
+registerFigureIsland();
 
 // ---- doc directory on disk -------------------------------------------------
 // (readDir/writeTxn now live in ./doc-io.ts, imported above)
@@ -784,6 +787,11 @@ const main = async (): Promise<void> => {
     warnIfUnbootstrapped(verb, dir);
     if (rest.length === 0) usage();
     else cmdAppend(dir, text(0), requireAgent(dir));
+  }
+  else if (verb === "image") {
+    warnIfUnbootstrapped(verb, dir);
+    if (!rest[0]) usage();
+    else cmdImage(dir, rest[0], text(1), requireAgent(dir));
   }
   else if (verb === "edit") {
     warnIfUnbootstrapped(verb, dir);

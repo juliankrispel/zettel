@@ -64,6 +64,15 @@ const rebaseSplice = (s: Splice, over: Splice): Splice => {
   return s.path ? { ...base, path: s.path } : base;
 };
 
+// `rebase` IS a sibling-order rule -- two agents inserting at the same anchor converge
+// order-independently under it, pinned by
+// `packages/fuzz/src/regressions/001-coincident-insert-tiebreak.test.ts`.
+//
+// But its only production caller is `reconcileOverLive` in `packages/model/src/history.ts`,
+// and that function's own comment records that the branch never fires today: for sequential
+// undo/redo `afterLive` is provably always empty, so `rebase` sits dormant, pre-built for the
+// deferred *selective* (non-contiguous) undo case. So this is the selective-undo reconciler's
+// mechanism, not the live editing path's ordering rule -- nothing on the live path calls it.
 export const rebase = (t: Transaction, over: Transaction): Transaction => {
   let ops: Op[] = [...t.ops];
   for (const o of over.ops) {

@@ -14,8 +14,8 @@ const fixture = () => {
   return d;
 };
 
-const listen = async (dir: string) => {
-  const server = createNewsprintServer(dir);
+const listen = async (dir: string, assetDir?: string) => {
+  const server = createNewsprintServer(dir, assetDir);
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const { port } = server.address() as AddressInfo;
   return { server, base: `http://127.0.0.1:${port}` };
@@ -47,6 +47,23 @@ test("an unknown path 404s rather than throwing", async () => {
   const { server, base } = await listen(d);
   assert.equal((await fetch(`${base}/nope.js`)).status, 404);
   server.close(); rmSync(d, { recursive: true, force: true });
+});
+
+test("serves record images only from the configured asset directory", async () => {
+  const d = fixture();
+  const assets = join(d, "record-assets");
+  mkdirSync(assets);
+  writeFileSync(join(assets, "diagram.png"), "image-bytes");
+  const { server, base } = await listen(d, assets);
+  try {
+    const image = await fetch(`${base}/assets/diagram.png`);
+    assert.equal(image.status, 200);
+    assert.match(image.headers.get("content-type") ?? "", /image\/png/);
+    assert.equal(await image.text(), "image-bytes");
+    assert.notEqual((await fetch(`${base}/assets/..%2Findex.html`)).status, 200);
+  } finally {
+    server.close(); rmSync(d, { recursive: true, force: true });
+  }
 });
 
 // The static server must never hand out files outside its own directory.

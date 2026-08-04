@@ -122,6 +122,27 @@ export interface TxnLoop {
   // change ping) on whether anything actually happened, without re-deriving the
   // array-normalize-and-empty-check this function already does internally.
   applyExternal(txn: Transaction | readonly Transaction[], hooks: ApplyExternalHooks): boolean;
+  // ADR 023: replace the doc with one the Store already derived. Deliberately NOT `commit`
+  // (no History, no pendingCommits) and NOT `applyExternal` (nothing to integrate -- the
+  // ordering decision already happened upstream, which is the entire point).
+  setDoc(next: Doc): void;
+  // ADR 023 amendment, refinement 1: advance the allocator's clock past every id `txn`
+  // carries -- exactly the `alloc.observe` half of `applyExternal`, WITHOUT applying any op,
+  // rendering, or notifying. The Store is the only materializer (setDoc is how its doc
+  // reaches the screen); what this closes is the id-clock side of that split, so a peer's
+  // (or this seat's OWN second allocator's -- the two-allocators-one-seat case) ids are
+  // observed the instant they arrive, never deferred to whenever a render happens to be
+  // safe to paint.
+  //
+  // `opts.resolveAgainst` (final whole-branch review, C1) is the doc an `op:"island"` change
+  // resolves its target island's TYPE against. Pass the materialization that ALREADY CONTAINS
+  // these transactions -- for every live caller that is the Store's own doc, which by
+  // construction holds them before this is ever called. Omitting it falls back to this loop's
+  // own doc plus a progressive fold, which is correct only when that doc is current; a caller
+  // that defers rendering (ADR 023's boundary rule) leaves it deliberately stale, and a stale
+  // doc cannot resolve an island it does not contain yet -- so the change's own freshly-minted
+  // id is silently never observed, PERMANENTLY (see `observeIds`' implementation comment).
+  observeIds(txn: Transaction | readonly Transaction[], opts?: { readonly resolveAgainst?: Doc }): void;
 }
 
 // Pin 1 support (ADR 017, clock-advance): every PositionId an `Op` directly carries -- a
@@ -192,6 +213,27 @@ const idsInOp = (doc: Doc, op: Op): PositionId[] => {
   }
   if (op.path) for (const step of op.path) ids.push(step.islandId);
   return ids;
+};
+
+// The `alloc.observe` half of `applyExternal`'s per-txn loop, split out (ADR 023 amendment,
+// refinement 1) so `observeIds` (below) can drive it without the `apply()` half beside it.
+// `atDoc` is the doc `idsInOp`'s `op:"island"` branch resolves the target island's type
+// against -- `applyExternal` hands it the POST-apply doc (the island just got materialized,
+// possibly by this very op); `observeIds` hands it whichever doc its caller named (see that
+// function). Only an `op:"island"` CHANGE reads `atDoc` at all -- a splice/mark op's ids (the
+// overwhelming majority of what a live typing session integrates) never touch it -- but for
+// that one case `atDoc` MUST be a doc that already contains the island, because
+// `islandTypeAt` is what unlocks `idsInChange`, and an unresolved type means the change's
+// nested ids are never enumerated.
+//
+// UNDER-REPORTING IS NOT SAFE HERE (final whole-branch review, C1 -- this comment used to
+// claim the opposite, and `observeIds`' own comment 200 lines below correctly said "a miss
+// here is PERMANENT"). The self-healing story is true of the STORE's allocator, which
+// re-observes on its next full replay, and false of the EDITOR's, which never re-walks
+// anything: `setDoc` is a bare doc-replace. A miss on this path is a duplicate PositionId in
+// an append-only record, with a latency fuse.
+const observeOpIds = (atDoc: Doc, alloc: Allocator, t: Transaction): void => {
+  for (const op of t.ops) for (const id of idsInOp(atDoc, op)) alloc.observe(id);
 };
 
 export const createTxnLoop = (
@@ -346,7 +388,7 @@ export const createTxnLoop = (
       // already reassigned above) so its island-change branch can resolve the target
       // island's type via `islandTypeAt` -- the island is still present (tombstones
       // retained) even if this same op just deleted it.
-      for (const op of t.ops) for (const id of idsInOp(doc, op)) alloc.observe(id);
+      observeOpIds(doc, alloc, t);
     }
     // CONTAINMENT (ADR 021, row 29). These two hooks are PRESENTATION: they repaint and they move
     // a caret. A throw in either used to propagate out of applyExternal and skip the caller's
@@ -373,6 +415,74 @@ export const createTxnLoop = (
     return true;
   };
 
+  // ADR 023: replace the doc with one the Store already derived. Deliberately NOT `commit`
+  // (no History, no pendingCommits) and NOT `applyExternal` (nothing to integrate -- the
+  // ordering decision already happened upstream, which is the entire point).
+  const setDoc = (next: Doc): void => { doc = next; };
+
+  // ADR 023 amendment, refinement 1 -- see the TxnLoop.observeIds doc comment above for the
+  // full contract.
+  //
+  // Task 8 fix round 1, Finding 2: an EARLIER version of this walked every txn against the
+  // SAME static `doc` (this loop's real, un-mutated doc). That drops ids for an `op:"island"`
+  // CHANGE whose target island was itself only just CREATED -- by an earlier op in the SAME
+  // transaction, or by an earlier transaction in the SAME batch (a client catching up on a
+  // burst of arrivals after reconnect: `refresh()` in main.ts calls `observeIds` once with the
+  // WHOLE arriving array). `islandTypeAt` cannot resolve a type for an island that, from the
+  // walk's point of view, does not exist yet -- so `idsInChange` never runs, and the change's
+  // own freshly-minted id (island-comment's `setResolved`/`react` `c.id`) is never observed.
+  // Unlike the Store's own allocator (which self-heals on its NEXT full replay), this editor's
+  // `seatAllocator` never re-walks anything after the fact -- `setDoc` (ADR 023) is a bare
+  // doc-replace, not an id-observing integration -- so a miss here is PERMANENT, not merely
+  // delayed: this editor's own next same-agent mint can come back at or under a counter the
+  // Store already committed, which is exactly the same-agent LWW-dominance hazard `applyExternal`
+  // (below) exists to prevent for a peer's transaction.
+  //
+  // FIX (final whole-branch review, C1). Task 8's own fix walked progressively from `doc` into
+  // a throwaway probe, which resolved the same-call case but left the miss reachable two ways
+  // that matter more, because BOTH are ordinary live behaviour:
+  //
+  //   1. `doc` is deliberately stale. ADR 023's boundary rule DEFERS rendering while a
+  //      composition is open, so the editor's doc is guaranteed not to contain an island this
+  //      seat's own write door just minted. Folding the arriving txns onto a stale base does
+  //      not help: the `op:"island"` CHANGE resolves against a doc whose island was created by
+  //      a transaction that is NOT in this batch (it was minted moments earlier and deferred).
+  //   2. Arrival order is not causal order. `refresh()` in main.ts hands the butler's `/txns`
+  //      listing straight through, and that is filename-lexicographic -- `julian.10-12.json`
+  //      before `julian.5-7.json` -- so a progressive fold can walk a change before its
+  //      island's creation even with no composition anywhere in sight.
+  //
+  // So the probe base is the CALLER's to name, and every live caller names the Store's own
+  // doc: the one materializer, which has already integrated these transactions before this is
+  // called (main.ts integrates then observes; writes.ts mints THROUGH the Client, so the Store
+  // holds the txn before the file even exists). Against a doc that already contains them, both
+  // staleness and ordering stop mattering -- there is nothing left to fold, so nothing is
+  // applied at all and this is O(arriving ops), not O(arriving ops x batch).
+  //
+  // Without `resolveAgainst` the old progressive walk stands, unchanged, for callers whose own
+  // doc IS current (`mount.observeids.test.ts`, `@zettel/editor` consumers that never defer a
+  // render). The fold is into a THROWAWAY `probe` -- never assigned back to this loop's real
+  // `doc`, never rendered, never handed to a hook -- so it is not a second materializer (the
+  // global constraint this ADR exists to enforce): the result resolves which island a change
+  // targets and is then discarded. No `onSkip` either way: a throwaway walk that will never
+  // render is not a materialization path a skip needs reporting against (same precedent as
+  // `commit`'s own bare `apply(doc, txn)` call, above, which also passes no sink).
+  // (`observeOpts`, not `opts`: `createTxnLoop`'s own `opts` is in scope here and shadowing it
+  // inside a function that reads neither would be a trap for the next editor of this file.)
+  const observeIds = (txn: Transaction | readonly Transaction[], observeOpts?: { readonly resolveAgainst?: Doc }): void => {
+    const txns = Array.isArray(txn) ? txn : [txn as Transaction];
+    const given = observeOpts?.resolveAgainst;
+    if (given !== undefined) {
+      for (const t of txns) observeOpIds(given, alloc, t);
+      return;
+    }
+    let probe = doc;
+    for (const t of txns) {
+      probe = apply(probe, t);
+      observeOpIds(probe, alloc, t);
+    }
+  };
+
   return {
     getDoc: () => doc,
     getHistory: () => history,
@@ -383,5 +493,7 @@ export const createTxnLoop = (
     drainCommits,
     runExclusive,
     applyExternal,
+    setDoc,
+    observeIds,
   };
 };

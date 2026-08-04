@@ -1,4 +1,4 @@
-import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, pidCompare, resolveAnchor, retiredSet, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink } from "@zettel/model";
+import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, pidCompare, resolveAnchor, retiredSet, positionCount, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink } from "@zettel/model";
 import { mount, type MountHandle, type CommitOrigin } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { registerTableIsland } from "@zettel/island-table";
@@ -60,6 +60,23 @@ export interface Editor {
   // undo unit) and does NOT fire onCommit (no echo). See mount.ts's
   // applyExternal doc comment for the full contract.
   applyExternal(txn: Transaction | readonly Transaction[]): void;
+  // ADR 023: re-exposes MountHandle.setDoc -- show an ALREADY-INTEGRATED document instead of
+  // folding a transaction of its own. Adds no History entry, fires `subscribe` but never
+  // `onCommit`, and preserves the local caret. See mount.ts's setDoc doc comment for the full
+  // contract.
+  setDoc(doc: Doc): void;
+  // ADR 023 amendment, refinement 1: re-exposes MountHandle.observeIds -- advance the id
+  // clock past every id `txn` carries, WITHOUT applying, rendering, or notifying.
+  // `opts.resolveAgainst` (final whole-branch review, C1) names the doc an `op:"island"`
+  // change resolves its island's type against; any caller that defers rendering MUST pass the
+  // Store's own doc. See mount.ts's observeIds doc comment for the full contract.
+  observeIds(txn: Transaction | readonly Transaction[], opts?: { readonly resolveAgainst?: Doc }): void;
+  // ADR 023 amendment (clarified 2026-08-03): re-exposes MountHandle.isComposing -- the ONE
+  // authority on "is a composition open right now", reaching mount's own composition gate.
+  // No consumer of this editor may keep its own tracker of composition state; this is the
+  // read side, and mount's own private compositionstart/compositionend listeners are the
+  // only write side. See mount.ts's isComposing doc comment for the full contract.
+  isComposing(): boolean;
   subscribe(listener: () => void): () => void;
   // Re-render the current Doc and decoration providers without producing a transaction.
   refresh(): void;
@@ -209,6 +226,24 @@ export const walkBlocks = (doc: Doc): BlockSpan[] => {
     ...block,
     type: types.get(markerOffset) ?? markerType,
   }));
+};
+
+/** Stable marker identity for the block containing a model offset. */
+export const blockKeyAt = (doc: Doc, offset: number): string | null => {
+  let found: BlockSpan | null = null;
+  for (const block of walkBlocks(doc)) {
+    if (block.contentStart > offset) break;
+    found = block;
+  }
+  return found?.key ?? null;
+};
+
+/** Current insertion boundary immediately after a stable block marker. */
+export const boundaryAfterBlock = (doc: Doc, key: string): number | null => {
+  const blocks = walkBlocks(doc);
+  const index = blocks.findIndex((block) => block.key === key);
+  if (index < 0) return null;
+  return index + 1 < blocks.length ? blocks[index + 1]!.contentStart - 1 : positionCount(doc);
 };
 
 // Create an editor. `opts.agent` defaults to a fresh opaque id (so two editors,
@@ -394,6 +429,9 @@ export const createEditor = (opts?: {
     dispatch(op, opts) { need().dispatch(op, opts); },
     onCommit(listener) { return need().onCommit(listener); },
     applyExternal(txn) { need().applyExternal(txn); },
+    setDoc(next) { need().setDoc(next); },
+    observeIds(txn, opts) { need().observeIds(txn, opts); },
+    isComposing() { return need().isComposing(); },
     subscribe(listener) { return need().subscribe(listener); },
     refresh() { need().refresh(); },
     selectionOffsets() { return need().selectionOffsets(); },

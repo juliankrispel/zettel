@@ -121,6 +121,10 @@ export interface Store {
   // unsubscribe. (web/main.ts's newsprint surface re-projects on this; the collaboration gates
   // read the doc directly and don't need it.)
   subscribe(listener: () => void): () => void;
+  // Total `apply()` calls doc derivation has made since construction. Exists for ADR 022
+  // call-count gates (spy on calls, never wall time) -- the same role `projector()`'s
+  // `recomputes()` plays for projection. Not part of the convergence contract.
+  debugApplyCount(): number;
 }
 
 export interface StoreOptions {
@@ -208,26 +212,84 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
   // moves), and the raw/canon split is invisible to convergence because the authoritative doc is
   // always the canon-log replay.
   const canon = opts.canonicalizeTxn ?? ((t: Transaction) => t);
+  // The log is kept SORTED by `compareOrder` at insert time rather than sorted on every read.
+  // Two reasons: an in-order arrival (the overwhelmingly common case) is then a push, and an
+  // out-of-order one has a known insertion INDEX -- which is what Task 3's suffix replay needs
+  // to avoid re-deriving from base. `insertSorted` returns that index.
   const log: LogEntry[] = [];
+  let applyCount = 0;
+
+  // Rightmost position such that every entry before it is <= `order`. Linear from the END, so an
+  // in-order append is O(1) and an out-of-order one costs only the distance it travels back --
+  // the concurrency gap, not the record.
+  const insertSorted = (entry: LogEntry): number => {
+    let i = log.length;
+    while (i > 0 && compareOrder(log[i - 1]!.order, entry.order) > 0) i--;
+    log.splice(i, 0, entry);
+    return i;
+  };
+
   // History is INCREMENTAL and local-agent-only -- never rebuilt from replay (see the module doc
   // comment). Every id allocation (including undo/redo's inverse ops) goes through a fresh
   // `counting(agent, from)` per mutation, which also satisfies `historyUndo`/`historyRedo`'s
   // allocator-agent-match assertion, so no separate history allocator is kept here.
   let history: History = emptyHistory(agent);
 
-  // Memoized replay doc: null means "dirty, recompute on next getDoc". Every mutation nulls it.
-  // INVARIANT: callers on a keypress/paint path must NOT read this — the live editor's txn-loop
-  // doc is O(1) per edit; this replay is O(history) and belongs on cold paths only (CLI load,
-  // send-time anchoring against the Client's convergent doc, digest checks).
+  // Memoized replay doc. `docMemo` is the doc after the FIRST `memoCount` entries of the (sorted)
+  // log. When an entry lands at index >= memoCount the memo is still a valid prefix -- so the doc
+  // is derived by applying only the entries after it, never from base.
+  //
+  // The live editor reads this at every FLUSH-SAFE BOUNDARY -- a peer transaction arriving, or
+  // this seat's own write door minting -- which is the whole point of ADR 023's condition 1.
+  // (This comment used to say "on every keystroke", which the ADR's own amendment had already
+  // made false: no keypress path calls `getDoc()`. The error was in the harmless direction, but
+  // the fast path below is still load-bearing -- co-typing means frequent boundary reads.)
+  // That is sound, not merely tolerated, because of the suffix
+  // fast path: an in-order arrival (the overwhelming common case) costs one `apply` call; an
+  // out-of-order arrival replays from the nearest checkpoint at or before its insertion index
+  // (see below), never from base. Gated by `packages/fuzz/src/store-scaling.test.ts`, which bounds
+  // apply-call counts per ADR 022 across both arrival patterns -- that gate, not this comment, is
+  // the source of truth for whether the keypress budget still holds.
   let docMemo: Doc | null = null;
+  let memoCount = 0;
+  // Checkpoints let an out-of-order arrival re-derive from the nearest snapshot AT OR BEFORE its
+  // insertion index instead of from base. Stride is a space/time trade: one retained Doc per 64
+  // log entries. Docs share structure, so a checkpoint costs a root pointer plus whatever nodes
+  // that revision does not share with its neighbours -- NOT a full copy, but not free either:
+  // retention grows as one `Doc` per 64 entries, the same order as the log it indexes. Worst
+  // case for an arrival at index i is (i mod STRIDE) + (log.length - i) applies -- bounded by the
+  // concurrency gap plus the stride, never by record size.
+  const CHECKPOINT_STRIDE = 64;
+  const checkpoints: { count: number; doc: Doc }[] = [];
   const getDoc = (): Doc => {
-    if (docMemo === null) {
-      const ordered = [...log].sort((a, b) => compareOrder(a.order, b.order));
-      docMemo = ordered.reduce((d, e) => apply(d, e.txn, opts.onSkip), base);
+    if (docMemo === null) { docMemo = base; memoCount = 0; }
+    for (let i = memoCount; i < log.length; i++) {
+      applyCount++;
+      docMemo = apply(docMemo, log[i]!.txn, opts.onSkip);
+      if ((i + 1) % CHECKPOINT_STRIDE === 0) checkpoints.push({ count: i + 1, doc: docMemo });
     }
+    memoCount = log.length;
     return docMemo;
   };
-  const invalidate = () => { docMemo = null; };
+  // Invalidate only back to `fromIndex`: everything before it is untouched, so the memo prefix
+  // survives. (An earlier version of this comment referred readers to an `invalidateAll` that
+  // exists nowhere in the repo -- there is no separate base-reset entry point; passing
+  // `fromIndex` 0 IS the base reset, and every mutation here can name an index.)
+  //
+  // PRECONDITION for a re-entrant caller: between the `log.splice` that disturbs the log and the
+  // call to this function, the checkpoint list is transiently inconsistent with `log`, and
+  // nothing may re-enter the Store until that gap closes. Today nothing can -- the only `onSkip`
+  // sink on the live surface is newsprint's `skipCollector` (an array push and a `console.warn`,
+  // boot.ts) -- but a future sink that calls back into `applyExternal` from inside a replay could
+  // strand a stale checkpoint. If you write such a sink, defer its re-entry.
+  const invalidateFrom = (fromIndex: number) => {
+    if (fromIndex >= memoCount) return; // memo is still a valid prefix; nothing to drop
+    // Drop every checkpoint at or after the disturbance, then restart from the newest survivor.
+    while (checkpoints.length > 0 && checkpoints[checkpoints.length - 1]!.count > fromIndex) checkpoints.pop();
+    const cp = checkpoints[checkpoints.length - 1];
+    docMemo = cp ? cp.doc : base;
+    memoCount = cp ? cp.count : 0;
+  };
 
   const commitListeners = new Set<CommitListener>();
   const changeListeners = new Set<() => void>();
@@ -269,9 +331,9 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     // History keeps the RAW in-memory txn (invert anchors on ids); the DOC log keeps the CANON form.
     history = historyCommit(history, txn, before);
     const ctxn = canon(txn);
-    log.push({ txn: ctxn, order: { seq, agent, counter: from } });
+    const at = insertSorted({ txn: ctxn, order: { seq, agent, counter: from } });
     nextCounter = from + used;
-    invalidate();
+    invalidateFrom(at);
     fireCommit(ctxn, "edit");
     fireChange();
     return { txn: ctxn, from, used, extra };
@@ -305,9 +367,9 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     // 0-id inverse burns its `from` and cannot collide with the next local commit's id range/filename.
     const used = alloc.used();
     const ctxn = canon(txn);
-    log.push({ txn: ctxn, order: { seq, agent, counter: from } });
+    const at = insertSorted({ txn: ctxn, order: { seq, agent, counter: from } });
     nextCounter = from + Math.max(used, 1);
-    invalidate();
+    invalidateFrom(at);
     fireCommit(ctxn, kind);
     fireChange();
     return { txn: ctxn, from, used };
@@ -328,16 +390,18 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     // the counting allocator's own `from + used - 1`, the authoritative ledger the doc walk could not
     // reconstruct (the reload double-sell that closed here). Other agents' counters live in a
     // disjoint space and never threaten ours, so only same-agent entries advance the clock.
+    let lowest = log.length;
     for (const e of entries) {
-      log.push({ txn: canon(e.txn), order: e.order });
+      const at = insertSorted({ txn: canon(e.txn), order: e.order });
+      if (at < lowest) lowest = at;
       if (e.order.agent === agent) nextCounter = Math.max(nextCounter, e.consumed + 1);
     }
-    invalidate();
+    invalidateFrom(lowest);
     // No History entry (a peer's edit is never in your undo stack) and no onCommit (no echo) -- just
     // the repaint ping.
     fireChange();
     return true;
   };
 
-  return { agent, getDoc, commit, undo, redo, applyExternal, onCommit, subscribe };
+  return { agent, getDoc, commit, undo, redo, applyExternal, onCommit, subscribe, debugApplyCount: () => applyCount };
 };

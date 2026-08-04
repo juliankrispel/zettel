@@ -6,8 +6,10 @@
 // allocators are now live under ONE agent. That is exactly the collision class `seatAllocator`
 // (main.ts) exists to prevent: the editor's own allocator only ever learns about ids the
 // Client mints by OBSERVING them, and the one place it observes anything is
-// `editor.applyExternal` (packages/view-dom/src/mount.ts:114, `alloc.observe` walked over
-// every op the txn carries). So every verb here follows the exact same shape:
+// `editor.observeIds` (ADR 023 amendment; packages/view-dom/src/mount.ts's `observeIds`,
+// `alloc.observe` walked over every op the txn carries, with no `apply()`/render beside it --
+// `editor.applyExternal` is what did this before ADR 023, and is no longer called from here).
+// So every verb here follows the exact same shape:
 //
 //   1. flush the scheduler (so the Client's own doc, which the write anchors against, is not
 //      lagging behind a typing burst the editor has already committed but the wire hasn't seen
@@ -20,16 +22,27 @@
 //      OWN doc);
 //   4. `post` the resulting txn file to the wire (same "the record heard it" contract every
 //      other write in this surface honors);
-//   5. fold the SAME txn into the live editor via `editor.applyExternal` -- this is the step
-//      that closes the gate: it feeds every id the Client just minted to the editor's
-//      `seatAllocator.observe`, so the next keystroke's local allocation starts strictly above
-//      anything the Client used. Skipping this step does not fail loudly -- it fails as a
-//      duplicate-id generator with a latency fuse, the exact hazard writes.test.ts's
-//      `idsUnder` gate exists to catch (see Step 5 of the task brief: deleting this call is the
-//      mutation that must turn that gate red).
+//   5. feed the SAME txn's ids to the editor's allocator via `editor.observeIds` (ADR 023
+//      amendment) -- this is the step that closes the two-allocators-one-seat gate: the
+//      editor's `seatAllocator` only ever learns about ids the Client mints by observing them,
+//      and this is the one place it observes anything. Skipping this step does not fail
+//      loudly -- it fails as a duplicate-id generator with a latency fuse, the exact hazard
+//      writes.test.ts's `idsUnder` gate exists to catch;
+//   6. hand the write to the SAME peer-render boundary (boundary-render.ts) every peer arrival
+//      goes through (`boundary.writeArrived()`), rather than calling `editor.setDoc` directly.
+//      Task 8 fix round 1, Finding 1: a direct `setDoc` here consulted no composition gate at
+//      all, where the `applyExternal` this replaced buffered behind mount's -- and step 2's
+//      `pendingCount() > 0` refusal is not a substitute, because it has a false negative when a
+//      composition is open but the scheduler has already drained (IME input commits nothing
+//      until compositionend, so a fresh composition can open with nothing pending). Routing
+//      through the boundary fixes this by construction: it defers to compositionend exactly
+//      like a peer arrival would, instead of reconciling the DOM out from under a live IME
+//      session.
 import type { Editor } from "@zettel/editor";
+import { boundaryAfterBlock } from "@zettel/editor";
 import type { Client } from "../../collab-proto/src/client-core.ts";
 import type { CommitScheduler } from "./commit-scheduler.ts";
+import type { PeerRenderBoundary } from "./boundary-render.ts";
 import { txnFromJson, txnOf } from "../../collab-proto/src/txn-io.ts";
 
 // Thrown by `ensureFlushed`'s guard, below. A DEDICATED type (not a bare `Error`) so a caller
@@ -44,6 +57,11 @@ export interface WriteDeps {
   readonly client: Client;
   readonly editor: Editor;
   readonly scheduler: CommitScheduler;
+  // Task 8 fix round 1, Finding 1: the SAME boundary instance `main.ts` hands peer arrivals
+  // to (`live-sync.ts`'s `LiveSync.boundary`) -- not a fresh one. Sharing the instance is what
+  // coalesces a write-door mint racing an open composition with any peer arrival racing the
+  // same window into one owed render.
+  readonly boundary: PeerRenderBoundary;
   readonly mentionableSeats?: () => readonly string[];
   post(file: { name: string; json: string }): void;
 }
@@ -53,16 +71,22 @@ export interface Writer {
   reply(handle: string, text: string): void;
   resolve(handle: string): void;
   reopen(handle: string): void;
+  image(src: string, alt: string, afterBlock?: string): string;
 }
 
 export const createWriter = (deps: WriteDeps): Writer => {
   const { client, editor, scheduler, post } = deps;
 
   // Step 1 + 2 of every verb, factored once: flush whatever burst preceded this call, then
-  // refuse rather than anchor against a doc that might still be stale. Composition is the one
-  // case a flush cannot drain (commit-scheduler.ts never flushes mid-composition), so surviving
-  // pending work after the flush IS the composition signal -- there is no separate "is
-  // composing" flag to check here, only the observable consequence of it.
+  // refuse rather than ANCHOR against a doc that might still be stale. This is an anchoring
+  // guard only, not a rendering one -- it answers "is the Client's doc current enough to build
+  // a comment/reply/resolve/reopen against", not "is it safe to paint". Composition is one way
+  // a flush can fail to drain (commit-scheduler.ts never flushes mid-composition), so surviving
+  // pending work after the flush is A signal of composition, but not the ONLY one that matters
+  // downstream: a composition can be open with nothing pending at all (IME input commits
+  // nothing until compositionend), which this check cannot see and does not need to -- that
+  // case is `postAndApply`'s `boundary.writeArrived()` to catch (Finding 1), via the real
+  // composition gate (`editor.isComposing()`), not this proxy.
   const ensureFlushed = (): void => {
     scheduler.flush();
     if (scheduler.pendingCount() > 0) {
@@ -72,12 +96,28 @@ export const createWriter = (deps: WriteDeps): Writer => {
     }
   };
 
-  // Step 4 + 5, factored once: post to the wire, then feed the SAME transaction to the editor's
-  // own applyExternal so its allocator observes every id the Client just minted. Order matches
-  // the task brief exactly (post, then applyExternal).
+  // Steps 4-6, factored once: post to the wire, feed the SAME transaction's ids to the
+  // editor's allocator (observeIds -- ADR 023 amendment), then hand the render to the shared
+  // boundary rather than calling `editor.setDoc` here directly (Finding 1, see this file's own
+  // header comment). `ensureFlushed` already guarantees the scheduler is clean, so the
+  // boundary's own flush-if-dirty step is a no-op here in the ordinary case -- what the
+  // boundary actually buys THIS call site is the composing() check `setDoc` itself never
+  // performed.
+  //
+  // `resolveAgainst: client.doc` (final whole-branch review, C1) is load-bearing, not a
+  // micro-optimisation. Every verb above mints THROUGH the Client, so the Store already holds
+  // this transaction; the EDITOR's doc, by contrast, is stale by construction on exactly the
+  // path step 6 exists for -- a composition is open, the render is owed, and the thread island
+  // a `resolve`/`reopen` targets is therefore absent from the editor's doc. Resolving the
+  // island's type against a doc that lacks it silently drops the change's own freshly-minted
+  // id, and nothing ever re-walks it (`setDoc` is a bare doc-replace), so the editor's next
+  // local mint reuses a counter the record already spent. Naming the Store's doc makes the
+  // clock walk independent of render state, which is the whole point of "learning is decoupled
+  // from rendering".
   const postAndApply = (file: { name: string; json: string }): void => {
     post(file);
-    editor.applyExternal(txnOf(txnFromJson(file.json)));
+    editor.observeIds(txnOf(txnFromJson(file.json)), { resolveAgainst: client.doc });
+    deps.boundary.writeArrived();
   };
 
   return {
@@ -101,6 +141,13 @@ export const createWriter = (deps: WriteDeps): Writer => {
       ensureFlushed();
       const file = client.reopen(handle);
       postAndApply(file);
+    },
+    image(src, alt, afterBlock) {
+      ensureFlushed();
+      const at = afterBlock === undefined ? undefined : boundaryAfterBlock(client.doc, afterBlock) ?? undefined;
+      const inserted = client.insertImage(src, alt, at);
+      postAndApply(inserted.file);
+      return inserted.block;
     },
   };
 };

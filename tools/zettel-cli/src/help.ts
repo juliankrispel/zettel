@@ -86,6 +86,14 @@ export const VERBS: Record<string, VerbHelp> = {
       "including --, is written exactly as you typed it. (Use -- before a <dir> whose\n" +
       "own name starts with a dash.)",
   },
+  image: {
+    usage: "zettel image <dir> <file> [alt text]",
+    example: `zettel image thesis.zettel diagram.png "Concurrent edits"`,
+    prose:
+      "Imports a PNG, JPEG, GIF, or WebP into the record's content-addressed assets/\n" +
+      "directory and appends a durable block image reference. The record stores only the\n" +
+      "hash path and alt text; identical bytes are stored once.",
+  },
   read: {
     usage: "zettel read <dir> [--markdown] [--handles] [--authors] [--comments] [--show-deleted]",
     example: "zettel read thesis.zettel --handles",
@@ -213,7 +221,7 @@ Identity: everything you write is attributed to your seat. 'zettel init' asks
           There is no shared default seat — writes refuse without one.
 
 Arguments: options are read up to the point a verb's own free text begins —
-          after <dir> for 'append', after the handle for 'comment', 'revise',
+          after <dir> for 'append', after the image file for 'image', after the handle for 'comment', 'revise',
           'reply', and 'answer'.
           Every other verb takes options anywhere. From the text onward every
           token is content, written exactly as given and needing no escaping.

@@ -84,16 +84,49 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
   const islandZid = ctx.zid(node.id);
   figure.setAttribute("data-z-island", islandZid);
   figure.setAttribute("contenteditable", "false");
+  figure.tabIndex = 0;
 
   const media = document.createElement("div");
   media.className = "fig-media";
   media.setAttribute("contenteditable", "false");
-  renderSlot(media, node.slots[MEDIA], ctx);
+  const asset = typeof node.props["asset"] === "string" ? node.props["asset"] : null;
+  if (asset !== null && /^assets\/[a-f0-9]{64}\.(png|jpg|gif|webp)$/.test(asset)) {
+    const image = document.createElement("img");
+    image.src = `/${asset}`;
+    image.alt = typeof node.props["alt"] === "string" ? node.props["alt"] : "";
+    image.loading = "lazy";
+    media.appendChild(image);
+  } else {
+    renderSlot(media, node.slots[MEDIA], ctx);
+  }
   figure.appendChild(media);
+
+  // The media is the figure's atomic selection target. Native contenteditable does not
+  // select a ce=false descendant when it is clicked, so Delete/Backspace otherwise has no
+  // model range to act on. Selecting the shell gives mount the figure's one-position range;
+  // the editable caption deliberately sits outside this handler.
+  const selectFigure = (): void => {
+    figure.focus({ preventScroll: true });
+    const selection = window.getSelection();
+    if (selection === null) return;
+    const range = document.createRange();
+    range.selectNode(figure);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  };
+  media.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    // Own selection before the browser's contenteditable hit-testing can restore the old
+    // text caret on mouseup/click. The click listener remains as the keyboard/synthetic path.
+    event.preventDefault();
+    selectFigure();
+  });
+  media.addEventListener("click", selectFigure);
 
   const caption = document.createElement("figcaption");
   caption.setAttribute("contenteditable", "true");
   caption.setAttribute("data-z-slot", `${islandZid}|${CAPTION}`);
+  caption.setAttribute("data-placeholder", "Add caption");
   renderSlot(caption, node.slots[CAPTION], ctx);
   figure.appendChild(caption);
 

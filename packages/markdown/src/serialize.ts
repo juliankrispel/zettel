@@ -267,6 +267,7 @@ const blockText = (b: Block): string => {
     case "paragraph": return escapeBlockStart(b.inline, inlineText(b.inline));
     case "blockquote": return `> ${inlineText(b.inline)}`;
     case "code": return `\`\`\`${b.lang ?? ""}\n${b.text}\n\`\`\``;
+    case "image": return `![${b.alt}](${b.src})`;
     case "list": { const out: string[] = []; listLines(b.items, b.ordered, 0, out); return out.join("\n"); }
     default: {
       // Refusal over mangling (spec § 10): a silent lossy exit is worse than a refused one,

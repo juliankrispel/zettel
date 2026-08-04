@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // tools/newsprint/web/writes.test.ts
 import { test, expect } from "vitest";
-import { doc, marker, pid, serialize, materialize, type Doc, type Allocator } from "@zettel/model";
-import { createEditor } from "@zettel/editor";
+import { doc, marker, pid, serialize, materialize, positionCount, type Doc, type Allocator, type IslandRun } from "@zettel/model";
+import { createEditor, walkBlocks } from "@zettel/editor";
 import { isBodyBlock, mentionedSeats, readThreads } from "@zettel/marginalia";
 // Needed only by the reopen gate below, which reads a thread's `resolved` state back through
 // `readThreads` -- without this, `applyOp` (packages/model/src/ops.ts) silently drops the
@@ -12,8 +12,24 @@ import { registerCommentIsland } from "@zettel/island-comment";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
 import { createWriter, MintRefusedError } from "./writes.ts";
+import { createPeerRenderBoundary, type PeerRenderBoundary } from "./boundary-render.ts";
 
 registerCommentIsland();
+
+// Task 8 fix round 1, Finding 1: `createWriter` now routes its render through a
+// `PeerRenderBoundary` (writes.ts's `boundary.writeArrived()`) instead of calling
+// `editor.setDoc` directly. None of the gates in THIS file are about the boundary's own
+// composing/expedite policy (that lives in boundary-render.test.ts and live-sync.test.ts) --
+// they need a real, working boundary that renders immediately (never composing, nothing ever
+// pending), so `editor.doc` keeps reflecting `client.doc` exactly as it did when `postAndApply`
+// called `setDoc` straight through.
+const immediateBoundary = (editor: ReturnType<typeof createEditor>, client: Client): PeerRenderBoundary =>
+  createPeerRenderBoundary({
+    pendingLocalEdits: () => 0,
+    composing: () => false,
+    flush: () => {},
+    render: () => { editor.setDoc(client.doc); },
+  });
 
 // THE COLLISION CLASS. Under M1 only the editor minted ids for the seat. M2 makes the Client
 // mint too (thread islands, reply blocks, mark ids) -- two allocators, one agent. The editor's
@@ -124,6 +140,7 @@ test("minting a thread advances the editor's own allocator past every id the cli
   const writer = createWriter({
     client, editor, post: (f) => posted.push(f),
     scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+    boundary: immediateBoundary(editor, client),
   });
 
   // Fixture check FIRST (a gate against a no-op verb passing this test vacuously): capture the
@@ -183,6 +200,7 @@ test("a pending local burst is flushed before a thread is minted", () => {
   const writer = createWriter({
     client, editor, post: () => {},
     scheduler: { flush: () => { flushed++; }, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+    boundary: immediateBoundary(editor, client),
   });
   writer.comment(1, 7);
   expect(flushed, "flush precedes every mint").toBe(1);
@@ -197,6 +215,7 @@ test("a mint is refused while an IME composition is open, rather than anchored a
     // flush() is a deliberate no-op while composing (commit-scheduler.ts), so pending work
     // survives the flush -- which is exactly the signal that the doc is not safe to anchor to.
     scheduler: { flush: () => {}, pendingCount: () => 1, onCommit: () => {}, setComposing: () => {} },
+    boundary: immediateBoundary(editor, client),
   });
   expect(() => writer.comment(1, 7)).toThrow(/composition|pending/i);
   editor.destroy();
@@ -213,6 +232,7 @@ test("the refusal is a MintRefusedError, not a bare Error -- callers can catch i
   const writer = createWriter({
     client, editor, post: () => {},
     scheduler: { flush: () => {}, pendingCount: () => 1, onCommit: () => {}, setComposing: () => {} },
+    boundary: immediateBoundary(editor, client),
   });
   let caught: unknown;
   try {
@@ -239,6 +259,7 @@ test("writer.reopen flushes, mints through the write door, posts, applies extern
   const writer = createWriter({
     client, editor, post: (f) => posted.push(f),
     scheduler: { flush: () => { flushed++; }, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+    boundary: immediateBoundary(editor, client),
   });
 
   // A thread to reopen -- minted and resolved through THIS SAME writer (not the Client
@@ -273,6 +294,65 @@ test("writer.reopen flushes, mints through the write door, posts, applies extern
   editor.destroy();
 });
 
+// FINAL WHOLE-BRANCH REVIEW, C1 -- the permanent id-clock miss. Two individually-correct Task 8
+// fixes compose into a record-corrupting regression: fix 1 keeps the editor's doc STALE while a
+// composition is open (the render defers), and fix 2 resolves an `op:"island"` change's target
+// island type against the editor's own doc. A stale doc does not contain the thread island, so
+// `islandTypeAt` returns undefined, `idsInChange` never runs, and the resolve's freshly-minted
+// `c.id` is never observed. `setDoc` is a bare doc-replace and never re-walks, so the miss is
+// PERMANENT: the editor's next local mint comes back at a counter the record already spent.
+//
+// The invariant this pins: an arriving transaction's ids are observed exactly once, AT ARRIVAL,
+// regardless of composition state or render deferral. Measured red before the fix (the editor's
+// next mint was 3 while the record already held `julian.3.json`); the no-composition control
+// below is the fixture check that the sequence really does spend a counter inside an island
+// payload, so a green here cannot be vacuous.
+const mintDuringComposition = (open: boolean): { editorNextMint: number; spentByRecord: number } => {
+  const client = seedRecord("Zettel is different.");
+  const root = document.createElement("div");
+  document.body.append(root);
+  const alloc = seatAllocator("julian", client.files().map((f) => f.name));
+  const editor = createEditor({ agent: "julian", doc: client.doc, showBlock: isBodyBlock, alloc }).mount(root);
+  const boundary = createPeerRenderBoundary({
+    pendingLocalEdits: () => 0,
+    composing: () => editor.isComposing(), // the real gate, exactly as live-sync.ts wires it
+    flush: () => {},
+    render: () => { editor.setDoc(client.doc); },
+  });
+  const writer = createWriter({
+    client, editor, post: () => {},
+    scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+    boundary,
+  });
+
+  if (open) root.dispatchEvent(new Event("compositionstart"));
+  const handle = writer.comment(1, 7);
+  writer.resolve(handle); // an `op:"island"` CHANGE -- its `c.id` lives inside the island payload
+
+  // `nextCounterFor` reads the ledger's own filename range tokens (`julian.3.json`), which is
+  // the only witness to a counter spent INSIDE an island payload -- a doc walk cannot see it.
+  const spentByRecord = nextCounterFor(client.files().map((f) => f.name), "julian");
+  const editorNextMint = alloc.alloc(1)[0]!.counter;
+  editor.destroy();
+  root.remove();
+  return { editorNextMint, spentByRecord };
+};
+
+test("an island change minted mid-composition still advances the editor's id clock (C1)", () => {
+  const control = mintDuringComposition(false);
+  expect(
+    control.editorNextMint,
+    "fixture check: with no composition the editor's clock already keeps up -- if this fails the sequence spends nothing and the gate below is vacuous",
+  ).toBeGreaterThanOrEqual(control.spentByRecord);
+  expect(control.spentByRecord, "fixture check: the record really spent counters inside an island payload").toBeGreaterThan(0);
+
+  const composing = mintDuringComposition(true);
+  expect(
+    composing.editorNextMint,
+    `the editor's next mint is ${composing.editorNextMint}, a counter the record already spent (next free is ${composing.spentByRecord}) -- an id the record holds was never observed, and setDoc never re-walks`,
+  ).toBeGreaterThanOrEqual(composing.spentByRecord);
+});
+
 test("writer.reply computes the mentionable set at send time and mints real mention objects", () => {
   const client = seedRecord("Zettel is different.");
   const editor = mountSeeded(client);
@@ -283,6 +363,7 @@ test("writer.reply computes the mentionable set at send time and mints real ment
     post: (f) => posted.push(f),
     mentionableSeats: () => seats,
     scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+    boundary: immediateBoundary(editor, client),
   });
 
   const handle = writer.comment(1, 7);
@@ -290,6 +371,74 @@ test("writer.reply computes the mentionable set at send time and mints real ment
   writer.reply(handle, "@cc/never-written please look");
 
   expect(mentionedSeats(JSON.parse(posted.at(-1)!.json))).toEqual(["cc/never-written"]);
+  editor.destroy();
+});
+
+// Task 8 fix round 1, Finding 1 (found in the wild): a mid-IME Resolve/Reply click. Before this
+// fix, `postAndApply` called `editor.setDoc` straight through with no composition check --
+// `ensureFlushed`'s `pendingCount() > 0` refusal cannot catch this case, because a FRESH
+// composition can be open with the scheduler already clean (IME input commits nothing until
+// compositionend). The gate: composition survives uninterrupted, the DOM rebuild is deferred to
+// compositionend, and bytes are identical to the Store afterwards.
+//
+// Wires `writes.ts` + `boundary-render.ts` (both real, importable modules) together exactly the
+// way `main.ts`'s `load()` does -- `main.ts` itself cannot be imported by a test.
+test("a mid-IME Resolve click does not interrupt composition -- the render defers to compositionend", () => {
+  const client = seedRecord("Zettel is different.");
+  const root = document.createElement("div");
+  document.body.append(root);
+  const editor = createEditor({
+    agent: "julian", doc: client.doc, showBlock: isBodyBlock,
+    alloc: seatAllocator("julian", client.files().map((f) => f.name)),
+  }).mount(root);
+
+  // A thread minted BEFORE any composition is open -- an ordinary write, boundary drains
+  // immediately (composing() reads false), so `editor.doc` already reflects it.
+  const boundary = createPeerRenderBoundary({
+    pendingLocalEdits: () => 0, // the scheduler stub below is always "clean" -- see the header
+    composing: () => editor.isComposing(), // THE REAL GATE mount owns, not a tracker of our own
+    flush: () => {},
+    render: () => { editor.setDoc(client.doc); },
+  });
+  const writer = createWriter({
+    client, editor, post: () => {},
+    // A clean scheduler throughout: the defect this gate proves is NOT "pending work survived
+    // a flush" (writes.test.ts's separate IME-refusal gate already covers that) -- it is that
+    // `pendingCount() === 0` is not proof composition is closed.
+    scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+    boundary,
+  });
+  const handle = writer.comment(1, 7);
+  expect(readThreads(editor.doc).find((t) => t.handle === handle)?.resolved, "fixture: starts unresolved").toBe(false);
+
+  // Composition opens -- mount's OWN gate (composition.ts), the one authority. Nothing has been
+  // typed into it yet (a fresh IME sequence), so the scheduler genuinely has nothing pending.
+  root.dispatchEvent(new Event("compositionstart"));
+  expect(editor.isComposing(), "fixture: composition is really open").toBe(true);
+  const domBeforeResolve = root.innerHTML;
+
+  // THE MID-IME CLICK.
+  writer.resolve(handle);
+
+  // Composition survives uninterrupted: still open, and the DOM was never touched by this call.
+  expect(editor.isComposing(), "composition must not be interrupted by a write-door mint").toBe(true);
+  expect(root.innerHTML, "the DOM rebuild must be deferred, not run mid-composition").toBe(domBeforeResolve);
+
+  // Learning is decoupled from rendering (ADR 023 amendment): the Store already has the
+  // resolve -- only the SCREEN is behind.
+  expect(readThreads(client.doc).find((t) => t.handle === handle)?.resolved, "the Store learns immediately").toBe(true);
+  expect(readThreads(editor.doc).find((t) => t.handle === handle)?.resolved, "the screen has not caught up yet").toBe(false);
+
+  // compositionend: mount's own internal gate closes first (same registration-order guarantee
+  // main.ts's real listener relies on), then main.ts's own listener drains the boundary -- both
+  // reproduced by hand here since main.ts cannot be imported by this test.
+  root.dispatchEvent(new Event("compositionend"));
+  boundary.compositionEnded();
+
+  expect(editor.isComposing()).toBe(false);
+  // Bytes identical to the Store afterwards.
+  expect(materialize(editor.doc)).toBe(materialize(client.doc));
+  expect(readThreads(editor.doc).find((t) => t.handle === handle)?.resolved, "the deferred render finally lands").toBe(true);
   editor.destroy();
 });
 
@@ -303,6 +452,7 @@ test("writer.reply shows the new reply locally before the wire post settles", ()
     // the local editor must still receive the reply during this synchronous write call.
     post: () => { posted++; },
     scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+    boundary: immediateBoundary(editor, client),
   });
 
   const handle = writer.comment(1, 7);
@@ -311,5 +461,37 @@ test("writer.reply shows the new reply locally before the wire post settles", ()
   expect(posted).toBe(2);
   expect(readThreads(editor.doc).find((thread) => thread.handle === handle)?.replies)
     .toMatchObject([{ text: "visible immediately" }]);
+  editor.destroy();
+});
+
+test("writer.image inserts after the active block and preserves multi-image order", () => {
+  const client = seedRecord("First block.");
+  client.append("Second block.");
+  const editor = mountSeeded(client);
+  const writer = createWriter({
+    client, editor, post: () => {},
+    scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+    boundary: immediateBoundary(editor, client),
+  });
+  const firstBlock = walkBlocks(client.doc).find((block) => block.text === "First block.")!;
+
+  const firstImage = writer.image(`assets/${"a".repeat(64)}.png`, "First image", firstBlock.key);
+  const secondImage = writer.image(`assets/${"b".repeat(64)}.png`, "Second image", firstImage);
+
+  const blocks = walkBlocks(client.doc);
+  const firstIndex = blocks.findIndex((block) => block.key === firstBlock.key);
+  expect(blocks.slice(firstIndex, firstIndex + 4).map((block) => ({ key: block.key, text: block.text })))
+    .toEqual([
+      { key: firstBlock.key, text: "First block." },
+      { key: firstImage, text: "" },
+      { key: secondImage, text: "" },
+      expect.objectContaining({ text: "Second block." }),
+    ]);
+  const figures = [...client.doc.store.runs()].filter(
+    (run): run is IslandRun => run.kind === "island" && run.islandType === "figure",
+  );
+  expect(figures).toHaveLength(2);
+  expect(figures.every((figure) => positionCount(figure.slots.caption!) === 1)).toBe(true);
+  expect(editor.doc).toBeTruthy(); // both optimistic applyExternal calls completed synchronously
   editor.destroy();
 });

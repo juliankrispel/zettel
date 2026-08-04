@@ -1,2 +1,2 @@
 export { serialize, deserialize } from "./serialize.js";
-export { createEditor, type Editor } from "./editor.js";
+export { createEditor, walkBlocks, blockKeyAt, boundaryAfterBlock, type Editor } from "./editor.js";

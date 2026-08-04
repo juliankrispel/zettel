@@ -6,8 +6,7 @@ import { txnOf, txnFromJson } from "../src/txn-io.ts";
 import { loadDoc, type TxnFile } from "../src/doc-dir.ts";
 import { importMarkdown } from "../../md-import/src/import.ts";
 
-// THE SIBLING-ORDER STRESS EXPERIMENT (roadmap D, "treat this as the first live stress
-// experiment for the sibling-order rule").
+// A PIN ON A NAMED DEBT, not a defect report (ADR 023, Consequences — Scope).
 //
 // The rule under stress: when two seats insert at the SAME anchor concurrently, what
 // decides which one lands first? The model has a documented answer and store-oracle.test.ts
@@ -18,18 +17,22 @@ import { importMarkdown } from "../../md-import/src/import.ts";
 // replay, sorted (seq, agent, counter), so every replica folds the same history the same
 // way regardless of who arrived first.
 //
-// What this file adds: the live surface does not have one doc replica. It has TWO.
-// newsprint's refresh() (tools/newsprint/web/main.ts) folds each fresh peer file through
-// BOTH -- `client.integrate(fresh)` (canonical replay, convergent) AND
-// `editor.applyExternal(...)` per file (packages/editor-core/src/txn-loop.ts's
-// `doc = apply(doc, t)` -- raw incremental apply, in ARRIVAL ORDER). The editor's doc is
-// the one on screen. It integrates peers by precisely the rule the Store was built to
-// avoid.
+// This file drives that rule at the wire level, on three rows:
 //
-// Nothing before this file tested that pairing: the model fuzz proves the rule with
-// synthetic delivery, and store-oracle proves the Store against loadDoc, but neither runs
-// the editor's arrival-order fold next to the Store's canonical one on the same history.
-// Two people typing in the same word is the ordinary case that separates them.
+// ROW 1, the Store leg, is what newsprint uses today. It derives from the Store (ADR 023),
+// so it converges: two replicas that integrate the same peer file land byte-identical on
+// each other and on the `loadDoc` oracle. This row is expected to hold indefinitely.
+//
+// ROWS 2 and 3, the editor leg, are what the unmigrated surfaces -- tools/homepage/web/main.ts,
+// tools/homepage/web/region-editors.ts, and tools/collab-proto/web/seam-demo.ts -- still do:
+// `MountHandle.applyExternal` (packages/editor-core/src/txn-loop.ts's `doc = apply(doc, t)`)
+// folds peer files in raw ARRIVAL ORDER, the precise rule the Store was built to avoid. Row 2
+// shows the two screens diverging from each other; row 3 shows one replica's own screen
+// diverging from its own reload (the on-screen fold and the canonical record disagree).
+//
+// EXPECTED RESOLUTION: homepage retires at Revision 4. When someone migrates or removes these
+// callers, rows 2 and 3 go red -- that is the tripwire firing correctly, and the right response
+// is to DELETE those rows (or the file), never to adjust an assertion to keep them green.
 
 // Model-level mirror of the editor's integration path, same convention as
 // packages/fuzz/src/collab-interleave.test.ts's `applyExternalSim`: txn-loop's applyExternal

@@ -73,6 +73,15 @@ plus an append-only transaction directory `txns/`. The protocol is
   guarded by `tools/homepage/test/projection-marks.test.ts`). The shipped page was
   never broken; it predates the edits. **Republishing is Julian's to run** — ask
   before doing it. Details: `docs/mark-lww-atemporality-finding.md`.
+- **⚠️ No multi-seat live sessions on the homepage surface until Revision 4.** The homepage editor
+  (`tools/homepage/web/`) still folds peer transactions in ARRIVAL order, so under concurrent live
+  editing the screen can transiently diverge from canonical materialization — two seats typing at the
+  same spot see different text, and a reload changes it. **The record itself was never at risk: this
+  is a view bug, not a write bug.** newsprint was migrated to derive from the Store (ADR 023);
+  homepage was deliberately not, because it retires at Revision 4. Pinned by
+  `packages/view-dom/src/mount.sibling-order.test.ts` and
+  `tools/collab-proto/test/sibling-order-live.test.ts` — if those go red, homepage was migrated and
+  this caveat is spent.
 - Do not resolve threads you did not open unless Julian asks.
 - Timestamps in txn `meta` are claimed, not verified. Never put wall-clock
   time inside Doc content.
