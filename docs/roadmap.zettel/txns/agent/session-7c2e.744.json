@@ -1,0 +1,1 @@
+{"agent":"agent/session-7c2e","meta":{"agent":"agent/session-7c2e","origin":"delete","time":1785944375882},"ops":[{"deleteIds":[{"agent":"agent/session-e6f8","counter":449}],"livenessId":{"agent":"agent/session-7c2e","counter":744},"op":"splice"}],"range":"744","seq":339,"tv":0}
