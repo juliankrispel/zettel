@@ -332,13 +332,19 @@ test("undoing a deletion inside an anchor restores the same views a full read gi
 // batch) with its own pinned gate below -- conflating the two made this gate fail on
 // `undo-revive` with a lineage-chain break that had nothing to do with either shape's own
 // arithmetic (see Task 9's report).
-// THE NAME CARRIES ITS QUALIFIER, and 2026-08-05 it had to earn a second one. This gate asserted
-// a flat `[]` for every member until the corpus gained `retire-promotes-runner-up` -- its first
-// MARK-ONLY member, three generations that move the mark log and REUSE the store object. There is
-// no fast path here for that and there never was: `pureEditFromPrevious`'s first ordered clause is
-// `d.store.lineage === previous.lineage -> mark-log-changed`, written deliberately so a bold does
-// not report `foreign-lineage` and send a triager after the batch gap. So the member reports
-// `mark-log-changed` once per generation, correctly, by this layer's own design.
+// THE NAME CARRIES ITS QUALIFIER, and 2026-08-05 it had to earn a second one -- IN THE NAME, not
+// only down here. This gate asserted a flat `[]` for every member, under a title that said "no
+// op-corpus shape", until the corpus gained `retire-promotes-runner-up` -- its first MARK-ONLY
+// member, three generations that move the mark log and REUSE the store object. One shape now does
+// reach a full read, so the old title had become false and was rewritten rather than left standing
+// over a comment that explained it away: a title is what a CI reader sees, and this branch spent
+// the same commit deleting a stale sentence from `op-corpus.ts`'s KNOWN HOLES for exactly this.
+//
+// There is no fast path here for a mark-only successor and there never was:
+// `pureEditFromPrevious`'s FIRST ordered clause is `d.store.lineage === previous.lineage ->
+// mark-log-changed`, written deliberately so a bold does not report `foreign-lineage` and send a
+// triager after the batch gap. So the member reports `mark-log-changed` once per generation,
+// correctly, by this layer's own design.
 //
 // It is amended the way `projector-fallback.test.ts`'s leaf-aligned pin already does it -- a
 // per-member map of MEASURED expectations plus a `toBeDefined()` that fails CLOSED on a new
@@ -347,34 +353,38 @@ test("undoing a deletion inside an anchor restores the same views a full read gi
 // which shape it does not have a fast path for, instead of a green that quietly covered none.
 //
 // If the mark-only entry ever goes to `[]`, threads learned to reuse a cache across a mark-log
-// change: update this map, and the `mark-log-changed` positive control below.
-test("no op-corpus shape sends threads to a full read, generation by generation", () => {
-  const EXPECTED: Record<string, readonly string[]> = {
-    typing: [], backspace: [], "undo-revive": [], paste: [], "multi-range": [],
-    "contiguous-double-insert": [], "two-seat-duel": [],
-    // Measured, `threadedRecord(4)`: one `mark-log-changed` per generation, three generations.
-    "retire-promotes-runner-up": ["mark-log-changed", "mark-log-changed", "mark-log-changed"],
-  };
-  for (const member of OP_CORPUS) {
-    if (member.pending !== undefined) continue; // declared, not yet runnable -- see op-corpus.ts
-    const expected = EXPECTED[member.name];
-    expect(expected, `corpus member "${member.name}" is not accounted for here -- a new member needs a measured entry, not a default`).toBeDefined();
-    const { doc: d } = threadedRecord(4);
-    classify(d);                    // prime, as a real session has -- sink not yet installed
-    try {
-      const reported = collectFallbacks(() => { for (const generation of member.steps(d)) classify(generation); });
-      // The exact reason LIST, not a count: on failure this names the shape that fell through
-      // ("unlisted-shape", "foreign-lineage", ...) rather than printing `1`, which is what spec
-      // criterion 4 asks for and what the two sibling gates already do.
-      expect(
-        reasonsOf(reported),
-        `corpus shape "${member.name}" reached the threads fallback`,
-      ).toEqual(expected);
-    } finally {
-      debugResetThreadCacheForTest();
+// change: update this map, this title, and the `mark-log-changed` positive control below.
+test(
+  "no SPLICE-shaped op-corpus shape sends threads to a full read, generation by generation -- " +
+  "a MARK-ONLY shape reports mark-log-changed once per generation, by this layer's own design",
+  () => {
+    const EXPECTED: Record<string, readonly string[]> = {
+      typing: [], backspace: [], "undo-revive": [], paste: [], "multi-range": [],
+      "contiguous-double-insert": [], "two-seat-duel": [],
+      // Measured, `threadedRecord(4)`: one `mark-log-changed` per generation, three generations.
+      "retire-promotes-runner-up": ["mark-log-changed", "mark-log-changed", "mark-log-changed"],
+    };
+    for (const member of OP_CORPUS) {
+      if (member.pending !== undefined) continue; // declared, not yet runnable -- see op-corpus.ts
+      const expected = EXPECTED[member.name];
+      expect(expected, `corpus member "${member.name}" is not accounted for here -- a new member needs a measured entry, not a default`).toBeDefined();
+      const { doc: d } = threadedRecord(4);
+      classify(d);                    // prime, as a real session has -- sink not yet installed
+      try {
+        const reported = collectFallbacks(() => { for (const generation of member.steps(d)) classify(generation); });
+        // The exact reason LIST, not a count: on failure this names the shape that fell through
+        // ("unlisted-shape", "foreign-lineage", ...) rather than printing `1`, which is what spec
+        // criterion 4 asks for and what the two sibling gates already do.
+        expect(
+          reasonsOf(reported),
+          `corpus shape "${member.name}" reached the threads fallback`,
+        ).toEqual(expected);
+      } finally {
+        debugResetThreadCacheForTest();
+      }
     }
-  }
-});
+  },
+);
 
 // ── POSITIVE CONTROLS, one per reason ──────────────────────────────────────────
 //
