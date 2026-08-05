@@ -162,8 +162,17 @@ test(
       "contiguous-double-insert": [], "two-seat-duel": [], "retire-promotes-runner-up": [],
       // gen1 splices in a paragraph marker -> `chunk-shape-changed`. gen2 is the input rule's own
       // transaction: TWO splice ops, so the store advances two steps and the pass-1 lineage guard
-      // fires (`unverified-successor`, `foreign-lineage`) before pass 3 is reached at all -- audit
-      // note 2, met without skipping a generation.
+      // DECLINES (`unverified-successor`, `foreign-lineage`) -- audit note 2, met without skipping
+      // a generation.
+      //
+      // AN EARLIER VERSION OF THIS SENTENCE SAID THAT PAIR FIRES "before pass 3 is reached at all",
+      // and this file's own data contradicts it: `input-rule-list` carries `structural: 2` in the
+      // leaf-split pin below, i.e. BOTH generations reach a structural pass 3. A pass-1 decline
+      // does not skip pass 3; it leaves pass 3 with nothing to patch, so pass 3 rebuilds
+      // structurally and reports no pass-3 reason of its own. This is the un-corrected TWIN of the
+      // correction that landed at `c68a80e` on the pin below -- the same wrong claim, in the same
+      // file, fixed in one place and not the other, which is the most ordinary way a corrected
+      // record stays wrong.
       "input-rule-list": ["chunk-shape-changed", "unverified-successor", "foreign-lineage"],
       // gen1 splices in a list container + three item markers, gen2 splices in the sub-list marker:
       // one `chunk-shape-changed` each. gen3 is a lone `indent` MARK op -- no position moves, no

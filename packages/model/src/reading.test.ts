@@ -82,10 +82,16 @@ test("blockSpanAt never surfaces a deleted block, at any live offset", () => {
 
 // THE BOUNDARY GATE. The asymmetry that is REAL is marker-offset vs caret-offset: blockAt is
 // strictly preceding, so asking it about a MARKER'S OWN offset returns the PRECEDING block.
-// blockInfo(markerId) is that question's answer and no caller should ever compose it by hand.
-// blockInfo does not exist until Task 7 -- so this test pins only the blockAt half that exists
-// now (the marker's own offset returns the block before it), and leaves the blockInfo half to
-// that task.
+// `blockInfo(markerId)` is that question's answer and no caller should ever compose it by hand.
+//
+// BOTH HALVES ARE PINNED HERE, and that is load-bearing rather than tidy: `reading.ts` warns
+// against the `blockAt(offsetOf(markerId))` composition in THREE doc comments (on `blockAt`, on
+// `blockInfo`, and at `mount.ts`'s marker-question call site), each of them citing "the BOUNDARY
+// test in reading.test.ts" by name. Written for Task 2, this test asserted only the `blockAt`
+// half and carried a note deferring the other to Task 7. Task 7 shipped `blockInfo` and never
+// came back, so for the rest of the branch three shipped comments cited a pin that did not
+// exist -- the failure class the branch itself calls Important rather than Minor. Deleting
+// either expectation below makes those three citations false again.
 //
 // (The spec's original claim -- that blockAt and blockSpanAt diverge at a block's contentStart
 // -- was REFUTED by measurement before this was written; see the spec's struck paragraph. They
@@ -93,10 +99,17 @@ test("blockSpanAt never surfaces a deleted block, at any live offset", () => {
 test("BOUNDARY: a marker's own offset is not its own block", () => {
   const d = twoBlocks();
   const r = readingOf(d);
+  const marker5 = pid("t", 5);
   const markerOff = 4; // marker "t":5 sits here; its contentStart is 5
 
   // The real trap: blockAt at the marker's OWN offset names the block BEFORE it.
   expect(r.blockAt(markerOff)).toEqual(pid("t", 1));
+  // And the answer: blockInfo names the marker asked about, at exactly that offset.
+  expect(r.blockInfo(marker5)).toEqual({ markerId: marker5, off: markerOff, type: "heading", parent: "root" });
+  // Stated as the composition the comments forbid, so the trap is the assertion and not an
+  // inference a reader has to make from the two lines above.
+  expect(r.blockAt(d.store.offsetOf(marker5)!), "blockAt(offsetOf(id)) is NOT blockInfo(id)")
+    .not.toEqual(r.blockInfo(marker5)?.markerId);
 });
 
 // THE GUARDED EQUIVALENCE. blockAt and blockSpanAt agree at EVERY caret offset, because a
@@ -125,19 +138,35 @@ test("Reading exposes no unbounded door", () => {
 // 007/022 require the stronger claim: no value a `Reading` method RETURNS carries one either --
 // not nested, not on a prototype. A single leaked reference anywhere in a returned value's
 // reachable graph restores the O(record) path this interface exists to remove.
+//
+// EVERY struct-shaped return, not just the first one written. This originally covered `BlockSpan`
+// alone, because `BlockSpan` was the only one that existed when it was written; Task 7 added
+// `BlockInfo` and left it UNCERTIFIED while the enforcement claim -- "no value a Reading method
+// returns carries a path back to Doc" -- is the milestone's headline. The certification is per
+// RETURN TYPE, so a new one is not covered by an old one's test, and the loop below is written
+// over a list precisely so the next type is added by appending an entry rather than by
+// remembering to. (`blockAt` and `hasChildren` return a `PositionId | null` and a `boolean`; there
+// is no struct to walk, which is why they are absent rather than overlooked.)
 test("Reading exposes no unbounded door in its RETURN VALUES either", () => {
   const r = readingOf(twoBlocks());
-  const span = r.blockSpan(pid("t", 5)) as Record<string, unknown> | null;
-  expect(span).not.toBeNull();
-  for (const forbidden of ["store", "doc", "runs", "chunks"]) {
-    expect(span?.[forbidden], `BlockSpan must not expose ${forbidden}`).toBeUndefined();
+  const returns: readonly [string, Record<string, unknown> | null][] = [
+    ["BlockSpan (blockSpan)", r.blockSpan(pid("t", 5)) as Record<string, unknown> | null],
+    ["BlockSpan (blockSpanAt)", r.blockSpanAt(6) as Record<string, unknown> | null],
+    ["BlockInfo (blockInfo)", r.blockInfo(pid("t", 5)) as unknown as Record<string, unknown> | null],
+  ];
+  for (const [name, value] of returns) {
+    expect(value, `fixture check: ${name} must be non-null for this to certify anything`).not.toBeNull();
+    const v = value as Record<string, unknown>;
+    for (const forbidden of ["store", "doc", "runs", "chunks", "markOps"]) {
+      expect(v[forbidden], `${name} must not expose ${forbidden}`).toBeUndefined();
+    }
+    // Plain frozen data: no iterator protocol, no function values reachable.
+    expect(typeof v[Symbol.iterator as unknown as string], `${name} must not be iterable`).toBe("undefined");
+    for (const [k, field] of Object.entries(v)) {
+      expect(typeof field, `${name}.${k} is a function -- plain data only`).not.toBe("function");
+    }
+    expect(Object.isFrozen(v), `${name} must be frozen`).toBe(true);
   }
-  // Plain frozen data: no iterator protocol, no function values reachable.
-  expect(typeof (span as Record<string, unknown>)[Symbol.iterator as unknown as string]).toBe("undefined");
-  for (const value of Object.values(span as Record<string, unknown>)) {
-    expect(typeof value).not.toBe("function");
-  }
-  expect(Object.isFrozen(span)).toBe(true);
 });
 
 // ── blockInfo: THE MARKER QUESTION ────────────────────────────────────────────────────────────
@@ -258,7 +287,10 @@ test("INVARIANT: hasChildren(id) implies blockInfo(id) is not null", () => {
 //      across three record sizes -- the boundedness claim as a counter, not an equality check
 //      against a magic number.
 //   2. THE STORE -- `runs()` / `runsFrom()`. `hasChildren`'s closure holds `doc`, and the
-//      implementation it replaces (`packages/view-dom/src/mount.ts:793`) is LITERALLY
+//      implementation it replaces (`hasChildBlocks`, packages/view-dom/src/mount.ts -- cited by
+//      SYMBOL, because this branch measured line-number citations to have no stable referent at
+//      all, and the number this comment shipped with, `:793`, was already a different line by the
+//      end of the same branch) is LITERALLY
 //      `for (const r of doc.store.runs())`. An earlier version of this gate patched
 //      `Map.prototype` only and asserted in a comment that "Map is the only container
 //      hasChildren may touch" -- an assumption the gate then RELIED ON instead of TESTING.

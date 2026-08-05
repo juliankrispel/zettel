@@ -48,7 +48,29 @@ import type { Fallback, FallbackSink } from "./fallback.js";
 export interface BlockSpan {
   readonly key: string;
   readonly structuralType: string;
-  /** Mark-resolved. Equals `blockInfo(markerId).type` for the same marker -- one fact, two doors. */
+  /**
+   * Mark-resolved. Equals `blockInfo(markerId).type` for the same marker WHENEVER `blockInfo`
+   * answers at all -- one fact, two doors, but NOT two doors onto the same liveness question.
+   *
+   * The qualifier is not pedantry; the two doors disagree on a branch that is reachable. Where
+   * the index holds no entry for a marker the store demonstrably has, `spanFrom` (below) falls
+   * back to `structuralType` and this field is the RUN's own type, while `blockInfo` returns
+   * `null` for that exact marker (no entry -> no answer). That branch is reachable only on the
+   * FOLD path, under the causal-delivery residual `reading-index.ts`'s header states; the oracle
+   * indexes every marker run there is. A caller comparing the two for equality must therefore
+   * treat `blockInfo === null` as "no comparison to make", never as a contradiction.
+   *
+   * ONE SENTENCE ON THE TWO LIVENESS SOURCES, so a later reader does not "unify" them the wrong
+   * way: `spanFrom` gates liveness on `doc.store.isDeleted` (the STORE's fact) while `blockInfo`
+   * and `hasChildren` gate on the index's own `run.deleted` (the FOLD's copy of it). They are
+   * equal by construction on the recompute path -- `recomputeIndex` reads `r.deleted` straight
+   * off the same runs -- and held equal on the fold path by `setLiveness` mirroring
+   * `spliceRuns`'s LWW rule, which the differential gates prove rather than assume. Collapsing
+   * either onto the other is the wrong repair: `spanFrom` cannot use the index's copy without
+   * inheriting the no-entry branch above (it would start returning `null` for blocks the store
+   * holds), and `blockInfo` cannot use the store's without re-reading the record it exists to
+   * avoid. The duplication is the price of the narrowing, and it is gated, not hoped.
+   */
   readonly effectiveType: string;
   readonly text: string;
   readonly contentStart: number;
@@ -400,6 +422,27 @@ export const debugSetReadingFallbackSinkForTest = (sink: FallbackSink): (() => v
 // finds is the one for the PREVIOUS mark log -- which is precisely the state to fold the mark op
 // onto. The stale entry that `mark-log-changed` names is the one being REPLACED, never the one
 // being trusted.
+//
+// ── WHAT THE FOLD COSTS, STATED BECAUSE NO GATE CAN SEE IT ────────────────────────────────────
+//
+// THE FOLD IS NOT BOUNDED. `foldTxn` (reading-index.ts) copies the whole `byMarker` Map and
+// re-derives `childCounts` over it -- BOTH O(markers) -- once PER FOLDED TRANSACTION. So the
+// verified-hint path is O(markers) per txn, not O(1); what it buys over the miss below is
+// O(markers) instead of O(record), which is a real and large win at 64 positions per block and
+// is NOT the same claim as "bounded".
+//
+// Task 4 deferred optimising it -- correctly, under "do not optimise before it is measured" --
+// while the fold sat off the keypress path. TASK 9 PUT IT ON THAT PATH: every `beforeinput`
+// requests a Reading and every commit mints a new store, so every keystroke folds. The deferral's
+// premise expired; the deferral itself is still the right call, and the fix (maintaining
+// `children` inside `applyOne`) is named at `childCounts`'s own declaration.
+//
+// IT IS NAMED HERE BECAUSE NOTHING ELSE CAN NAME IT. The migration gate
+// (`view-dom/src/reading-migration.test.ts`) counts `runs()` calls and `runsFrom()` yields; a Map
+// copy touches neither door, so the gate is green at every record size while this term grows with
+// the marker count. That is this branch's own gate-physics law -- a gate must be able to observe
+// the failure mode it guards -- landing on the milestone's own headline. Until a counter watches
+// it, this comment and the migration gate's exception paragraph are the whole of the disclosure.
 const indexFor = (doc: Doc, hint?: readonly HintLink[]): IndexState => {
   const cached = memo.get(doc.store);
   if (cached !== undefined && cached.markOps === doc.markOps) return cached.state; // HIT: free

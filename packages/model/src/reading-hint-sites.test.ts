@@ -62,6 +62,17 @@ const sourceFiles = ROOTS.flatMap((root) => walk(repoRoot, root));
 // tokenizer. A source line whose STRING contains a comment start would be truncated the same way,
 // unpairing later quotes in that file. No file in this repo does that today, and the whole-repo
 // assertion below would go RED (a phantom site) rather than silently green if one appeared.
+//
+// THE SECOND KNOWN LIMIT, FIXED RATHER THAN STATED (final review, finding M10/N1). This scanner
+// used to enumerate brace groups with `\{[^{}]*\}`, which by construction matches only INNERMOST
+// groups: a construction site whose member VALUE contains a nested brace --
+// `recordApplied({ txn, before, after: { ...d } })` -- was never offered to the filters at all and
+// passed SILENTLY GREEN (verified). That is the opposite failure direction from the strip limit
+// above, and it is the one that matters: this gate is the whole of `P2`'s narrowing, and a
+// narrowing that fails open narrows nothing. Replaced with a balanced-brace walk (`braceGroups`
+// below) that yields every group at every nesting depth, outermost included. The nested-value
+// spelling is now a POSITIVE fixture in the injection test, so the hole is pinned rather than
+// merely mentioned.
 const BLOCK_COMMENT = new RegExp("/\\*[\\s\\S]*?\\*/", "g");
 const LINE_COMMENT = new RegExp("/{2}[^\\n]*", "g");
 const TEMPLATE = new RegExp("`(?:\\\\.|[^`\\\\])*`", "g");
@@ -69,7 +80,21 @@ const DQ = new RegExp('"(?:\\\\.|[^"\\\\\\n])*"', "g");
 const SQ = new RegExp("'(?:\\\\.|[^'\\\\\\n])*'", "g");
 const INTERFACE = new RegExp("\\binterface\\s+\\w+[^{]*\\{[^{}]*\\}", "g");
 const TYPE_ALIAS = new RegExp("\\btype\\s+\\w+\\s*=\\s*\\{[^{}]*\\}", "g");
-const BRACE_GROUP = new RegExp("\\{[^{}]*\\}", "g");
+
+// EVERY balanced brace group, at EVERY depth -- the outermost `{...}` of a nest is yielded
+// alongside the inner ones, which is the entire difference from the regex this replaces. A `}`
+// with no open partner is ignored rather than throwing: the strip passes above can legitimately
+// unbalance a file (see the first KNOWN LIMIT), and this gate's job is to report findings, not to
+// adjudicate whether a file tokenizes.
+const braceGroups = (src: string): string[] => {
+  const opens: number[] = [];
+  const out: string[] = [];
+  for (let i = 0; i < src.length; i++) {
+    if (src[i] === "{") opens.push(i);
+    else if (src[i] === "}" && opens.length > 0) out.push(src.slice(opens.pop()!, i + 1));
+  }
+  return out;
+};
 
 const strip = (src: string): string => src
   .replace(BLOCK_COMMENT, "")
@@ -87,18 +112,36 @@ const strip = (src: string): string => src
 // after)); ... }` names all three, and `, txn,` even sits in what looks like key position. The `;`
 // cut catches every block this repo actually writes; the member-shape test catches a
 // semicolon-less one too (`hints.push(...)` starts with `hints` followed by `.`, not `:`).
+//
+// NESTED VALUES: members are split on top-level commas only, so `after: { ...d, k: v }` stays ONE
+// member rather than becoming two malformed ones. Splitting naively on every comma would let a
+// nested object smuggle a site past the shape test -- the same fail-open direction the innermost-
+// only regex used to have, reintroduced one function down.
+const topLevelMembers = (body: string): string[] => {
+  const out: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i]!;
+    if (c === "{" || c === "[" || c === "(") depth++;
+    else if (c === "}" || c === "]" || c === ")") depth--;
+    else if (c === "," && depth === 0) { out.push(body.slice(start, i)); start = i + 1; }
+  }
+  out.push(body.slice(start));
+  return out;
+};
+
 const looksLikeObjectLiteral = (group: string): boolean => {
   const body = group.slice(1, -1);
   if (body.includes(";")) return false; // a statement block, not a literal
-  return body.split(",").every((member) => member.trim() === "" || /^(\.\.\.)?[A-Za-z_$][\w$]*\s*(:|$)/.test(member.trim()));
+  return topLevelMembers(body).every((member) => member.trim() === "" || /^(\.\.\.)?[A-Za-z_$][\w$]*\s*(:|$)/.test(member.trim()));
 };
 
-// Innermost brace groups only (`[^{}]*` cannot cross a nested brace), each tested for all three
-// member names. Order-insensitive and shorthand-insensitive on purpose: every permutation of the
-// three members, written long or short, is the same site.
+// EVERY brace group at every depth (see `braceGroups`), each tested for all three member names.
+// Order-insensitive and shorthand-insensitive on purpose: every permutation of the three members,
+// written long or short, nested value or not, is the same site.
 export const constructionSites = (src: string): string[] =>
-  [...strip(src).matchAll(BRACE_GROUP)]
-    .map((m) => m[0]!)
+  braceGroups(strip(src))
     .filter((g) => /\btxn\b/.test(g) && /\bbefore\b/.test(g) && /\bafter\b/.test(g))
     .filter(looksLikeObjectLiteral)
     .map((g) => g.replace(/\s+/g, " ").trim());
@@ -144,6 +187,13 @@ test("the scan catches every spelling of a hand-assembled link, and nothing else
   expect(constructionSites(`const l: HintLink = {\n  ${T}: t,\n  ${B}: a,\n  ${A}: b,\n};`), "multi-line").toHaveLength(1);
   expect(constructionSites(`push(${lit(T, `${B}: prev`, `${A}: next`)} satisfies HintLink);`), "satisfies").toHaveLength(1);
   expect(constructionSites(`const c = [${lit(`${T}: t1`, `${B}: a`, `${A}: b`)}, ${lit(`${T}: t2`, `${B}: b`, `${A}: c`)}];`), "two in one array").toHaveLength(2);
+  // THE ONE THAT USED TO ESCAPE, recorded as a fixture so it can never escape again (M10/N1). The
+  // old `\{[^{}]*\}` enumeration could not match a group containing a nested brace, so the OUTER
+  // literal was never offered to the filters and this returned `[]` -- silently green, in the gate
+  // that is the whole of `recordHint`'s single-site narrowing. A nested value is not exotic: a
+  // seam handing over a patched doc (`after: { ...d, store: next }`) writes exactly this.
+  expect(constructionSites(`recordApplied(${lit(T, B, `${A}: { ...d }`)});`), "a nested member value").toHaveLength(1);
+  expect(constructionSites(`const l = ${lit(`${A}: { ...d, store: s }`, T, B)};`), "a nested member value, first and multi-membered").toHaveLength(1);
 
   // NEGATIVE: the shapes that are NOT construction sites.
   expect(constructionSites(`const ${lit(B, A, "chain")} = twoStep();`), "destructuring").toEqual([]);

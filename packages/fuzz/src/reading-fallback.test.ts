@@ -38,7 +38,11 @@ test("a first read is cold-start, a second read of the same doc is free", () => 
   expect(collect(() => { readingOf(d).blockSpanAt(1); })).toEqual([]);
 });
 
-// THE EVICTION TEST. mount.ts:1731 builds synthetic probe docs in a loop. Under a
+// THE EVICTION TEST. mount.ts's four batch commands (`setBlockType`, `toggleList`, `indentItem`,
+// `outdentItem`) each build synthetic probe docs in a loop, all four through the one
+// `advanceProbe` helper -- cited by SYMBOL, not by line, per this branch's own rule: the number
+// this comment shipped with (`:1731`) named none of the four sites by the time the branch ended,
+// and a coordinate that drifts fails SILENTLY where a symbol fails loudly. Under a
 // single-slot memo every probe would evict the live document's entry, so the next real
 // keypress pays foreign-lineage for the crime of having probed. The WeakMap makes this
 // deterministic rather than probabilistic: the live doc is REACHABLE, so its entry cannot

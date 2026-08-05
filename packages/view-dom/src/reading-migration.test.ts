@@ -52,6 +52,22 @@
 // the keystroke (audit rows 5 and 6), not memo misses, so no hint chain touches them. Anyone
 // widening this gate to cover them must expect red and must be holding a slice that fixes them.
 //
+// ── AND A THIRD LINEAR TERM, WHICH NO WIDENING OF THIS GATE WOULD EVER REACH ──────────────────
+//
+// The two above are record walks through doors this gate CHOOSES not to watch. This one is
+// invisible to the gate's whole instrument: `foldTxn` (model/src/reading-index.ts) copies the
+// entire `byMarker` Map and re-derives `childCounts` over it -- both O(markers) -- once per
+// FOLDED transaction, and a Map copy calls neither `runs()` nor `runsFrom()`. Every counter below
+// stays at its constant while that term grows with the marker count.
+//
+// It is on the keypress path as of Task 9 (every `beforeinput` requests a Reading; every commit
+// mints a new store; so every keystroke folds). Task 4 deferred optimising it while it was NOT on
+// that path and the deferral still stands -- the fix is named at `childCounts`'s declaration --
+// but its stated ground has expired, and an undisclosed linear term behind a gate titled after
+// the milestone's boundedness headline is exactly the shape this file's own header warns about.
+// Disclosed here and at `indexFor`'s header (model/src/reading.ts); until a counter watches it,
+// those two comments are the whole of the disclosure.
+//
 // WHAT TASK 9 DID REMOVE, in the same harness, re-measured after it landed: the SECOND and every
 // later keystroke used to cost 2 `runs()` calls and ~2,057 runs visited -- the walk above plus a
 // `recomputeIndex` behind a Reading memo that had never seen the store the previous commit

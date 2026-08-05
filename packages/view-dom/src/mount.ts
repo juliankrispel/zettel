@@ -902,10 +902,28 @@ export const mount = (
     // Read off the caret's OWN block rather than by walking the record to
     // offset `caret`: `blockSpanAt` arrives at the block in O(log n) and its
     // `text`/`contentStart` say everything the old walk was accumulating.
-    // "Nothing but the block's own end follows" is `within === text.length` --
-    // the next position is either the next block's marker or the doc end,
-    // which is exactly the pair the old `atCaretIsMarker` tri-state encoded --
-    // and "the char before it is a newline" is then `text.endsWith("\n")`.
+    // "Nothing but the block's own end follows" is spelled `within ===
+    // text.length`, and "the char before it is a newline" is then
+    // `text.endsWith("\n")`.
+    //
+    // THAT SPELLING IS NOT THE PAIR THE OLD `atCaretIsMarker` TRI-STATE
+    // ENCODED, and an earlier version of this comment said it was. `within`
+    // counts POSITIONS from `contentStart`; `text.length` counts CHARACTERS,
+    // and an island or inline-object occupies a position while contributing no
+    // character (`reading.ts`'s `spanFrom`) -- the exact divergence
+    // `isBlockEmpty` above documents as its own reason for NOT going through
+    // `blockSpan`. So in a block holding one, `within === text.length` is
+    // reached BEFORE the block's end, and the two are equivalent only for
+    // blocks whose content is text throughout.
+    //
+    // LATENT, NOT LIVE: this predicate is consulted only inside a code fence
+    // (the "let me out" Enter), and a fence holds no islands or inline objects,
+    // so no reachable gesture observes the difference today. It is written down
+    // rather than left as a coincidence because the equivalence is what a
+    // future reader would rely on when extending this past fences -- and the
+    // honest closure is a POSITION count on `BlockSpan` (`contentEnd`), which
+    // is filed as this milestone's own v1 finding, not a walk reintroduced
+    // here.
     const onEmptyLastLine = (caret: number): boolean => {
       if (caret <= 0) return false;
       const span = readingFor(ctx.getDoc()).blockSpanAt(caret);
