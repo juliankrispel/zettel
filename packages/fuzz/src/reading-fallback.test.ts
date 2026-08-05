@@ -224,3 +224,92 @@ test("REGRESSION: an honest hint chain is REJECTED against a same-store, differe
   // against the oracle's `[0,...]`).
   expect(debugMemoStateForTest(spliced)).toEqual(recomputeIndex(spliced));
 });
+
+// ── FIX ROUND 2: THE `markOps` HALF OF `sameDoc`, ISOLATED ──────────────────────────────────────
+//
+// Round 1's regression test above pins the `markOps` check at condition (2) (the STARTING doc).
+// Nothing pinned it at condition (3) (an INTER-link joint) or condition (4) (the TERMINAL joint) --
+// `sameDoc(a, b) => a.store === b.store` (dropping `&& a.markOps === b.markOps`) left 11/11 green
+// on round 1's suite. This is the mirror image of round 1's Critical: that defect let a fold GAIN a
+// stale claim it shouldn't have; this one lets a fold LOSE a real claim it should have, because an
+// honest chain silently verifies against (or through) a same-store, different-markOps doc and the
+// fold never applies the mark op that produced the difference.
+
+// CONDITION (4)'s markOps half. Exact shape the reviewer measured: an honest single-link chain
+// reaches `spliced`, but the doc actually being read is `markedSpliced` -- same store as `spliced`,
+// a `turnInto` claim `spliced` never had.
+test("condition (4)'s markOps half: an honest chain must not verify against a same-store, different-markOps PRESENTED doc", () => {
+  const meta = { origin: "test", agent: "h" } as const;
+  const base = buildAgedRecord(8);
+  readingOf(base).blockSpanAt(1); // prime
+
+  const t = tx(meta, spliceAt(base, 1, 0, [text(pid("h", 1), "z")]));
+  const spliced = apply(base, t);
+
+  const markTxn = tx(meta, turnInto(spliced, pid("aged", 0), "list-item", pid("h", 77)));
+  const markedSpliced = apply(spliced, markTxn); // SAME store as `spliced`, a NEW `markOps` array
+  expect(markedSpliced.store, "fixture check: turnInto never touches the store").toBe(spliced.store);
+
+  const chain: readonly HintLink[] = [{ txn: t, before: base, after: spliced }];
+
+  // `chain` honestly reaches `spliced`, not `markedSpliced` -- store matches, `markOps` does not.
+  expect(collect(() => { readingOf(markedSpliced, chain).blockSpanAt(1); })).toEqual(["hint-rejected"]);
+  // And the memoized state is the ORACLE's for `markedSpliced` (carrying the `turnInto` claim) --
+  // not the fold's, which never applied that mark op and would have dropped the claim entirely.
+  expect(debugMemoStateForTest(markedSpliced)).toEqual(recomputeIndex(markedSpliced));
+});
+
+// CONDITION (3)'s markOps half: an inter-link joint spanning a DROPPED mark-only event. Real
+// history: `base` -t1-> `mid` -markTxn-> `midMarked` -t2-> `after` (three real events). The hint
+// below reports only two links and never mentions the mark-only event at all -- link0 honestly
+// ends at `mid` (what `t1` really produces), link1 honestly starts from `midMarked` (what `t2` was
+// really applied to) -- but the JOINT between them is never itself represented, so the chain's own
+// continuity claim (`mid` == `midMarked`) is false: same store, different mark log.
+test("condition (3)'s markOps half: an inter-link joint spanning a dropped mark-only event is REJECTED", () => {
+  const meta = { origin: "test", agent: "h" } as const;
+  const base = buildAgedRecord(8);
+  readingOf(base).blockSpanAt(1); // prime
+
+  const t1 = tx(meta, spliceAt(base, 1, 0, [text(pid("h", 1), "x")]));
+  const mid = apply(base, t1);
+
+  const markTxn = tx(meta, turnInto(mid, pid("aged", 0), "list-item", pid("h", 88)));
+  const midMarked = apply(mid, markTxn); // SAME store as `mid`, a NEW `markOps` array
+  expect(midMarked.store, "fixture check: turnInto never touches the store").toBe(mid.store);
+
+  const t2 = tx(meta, spliceAt(midMarked, 1, 0, [text(pid("h", 2), "y")]));
+  const after = apply(midMarked, t2);
+
+  const chain: readonly HintLink[] = [
+    { txn: t1, before: base, after: mid },       // honest: t1 really produces `mid`
+    { txn: t2, before: midMarked, after },        // honest: t2 was really applied to `midMarked`
+  ];
+
+  expect(collect(() => { readingOf(after, chain).blockSpanAt(1); })).toEqual(["hint-rejected"]);
+  // The oracle for `after` carries the `turnInto` claim (`after.markOps` IS `midMarked.markOps` --
+  // a splice never touches `markOps`); a fold that skipped the dropped mark-only link would not.
+  expect(debugMemoStateForTest(after)).toEqual(recomputeIndex(after));
+});
+
+// ── FIX ROUND 2: `hint-rejected` OUTRANKS `foreign-lineage` EVEN ONCE `everComputed` IS TRUE ────
+//
+// Round 1's "hint-rejected outranks foreign-lineage/cold-start" control (condition (2), above)
+// primes nothing beforehand -- its rejected hint is the FIRST read in its `collect()` episode, so
+// `everComputed` is still `false` at assertion time. Swapping the reason ternary to
+// `everComputed ? "foreign-lineage" : hint !== undefined ? "hint-rejected" : "cold-start"` (checking
+// `everComputed` BEFORE the hint) left that control green, because it never exercises the
+// `everComputed === true` case. This one primes INSIDE the same episode first, so `everComputed` is
+// genuinely `true` when the rejected hint is presented.
+test("hint-rejected outranks foreign-lineage even once everComputed is already true in the same episode", () => {
+  const meta = { origin: "test", agent: "h" } as const;
+  const primer = buildAgedRecord(8);
+  const neverRead = buildAgedRecord(8);
+  const t = tx(meta, spliceAt(neverRead, 1, 0, [text(pid("h", 1), "q")]));
+  const after = apply(neverRead, t);
+  const chain: readonly HintLink[] = [{ txn: t, before: neverRead, after }];
+
+  expect(collect(() => {
+    readingOf(primer).blockSpanAt(1); // cold-start -- flips `everComputed` true INSIDE this episode
+    readingOf(after, chain).blockSpanAt(1); // a hint that fails verification, with everComputed now true
+  })).toEqual(["cold-start", "hint-rejected"]);
+});
