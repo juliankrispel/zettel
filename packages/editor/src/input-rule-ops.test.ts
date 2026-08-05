@@ -8,9 +8,9 @@
 // one undo give the literal text back — is a question about ops, and answering it
 // without a browser is what makes it cheap to answer at all.
 import { test, expect } from "vitest";
-import { doc, marker, text, pid, apply, tx, createAllocator, attributesAt, materialize, spliceAt, turnInto } from "@zettel/model";
+import { doc, marker, text, pid, apply, tx, createAllocator, attributesAt, materialize, spliceAt, turnInto, readingOf } from "@zettel/model";
 import { project } from "@zettel/projection";
-import { inputRuleOps, blockSpanAt } from "./input-rule-ops.js";
+import { inputRuleOps } from "./input-rule-ops.js";
 import { matchInputRule } from "./input-rules.js";
 
 // One paragraph holding `trigger`, with the caret at its end — the state the surface is
@@ -133,20 +133,21 @@ test("blockSpanAt finds the block a caret sits in, with its type and content sta
     marker(pid("a", 0), "paragraph"), text(pid("a", 1), "one"),
     marker(pid("a", 10), "heading"), text(pid("a", 11), "two"),
   );
-  expect(blockSpanAt(d, 2)?.type).toBe("paragraph");
-  expect(blockSpanAt(d, 2)?.contentStart).toBe(1);
-  expect(blockSpanAt(d, 6)?.type).toBe("heading");
-  expect(blockSpanAt(d, 6)?.text).toBe("two");
+  const r = readingOf(d);
+  expect(r.blockSpanAt(2)?.effectiveType).toBe("paragraph");
+  expect(r.blockSpanAt(2)?.contentStart).toBe(1);
+  expect(r.blockSpanAt(6)?.effectiveType).toBe("heading");
+  expect(r.blockSpanAt(6)?.text).toBe("two");
 });
 
 // Every fixture above sets its block's type STRUCTURALLY, at the marker (`marker(pid,
 // "heading")`) -- none of them ever go through `turnInto`, a MARK op that changes a
 // block's EFFECTIVE type without touching its marker's own structural type. That gap is
-// exactly why 0803837's migration (blockSpanAt onto Reading, which reports only the
+// exactly why 0803837's migration (blockSpanAt onto Reading, which reported only the
 // marker's structural type) shipped with a zero-delta test suite: nothing in this file
 // could tell the two kinds of "type" apart. This fixture closes that gap directly --
-// `blockSpanAt` (still walkBlocks-based here) must report the mark-resolved EFFECTIVE
-// type, not the structural type the marker was born with.
+// `Reading.blockSpanAt` must report the mark-resolved `effectiveType`, not
+// `structuralType`, the type the marker was born with.
 test("blockSpanAt reports the block's EFFECTIVE type after turnInto, not its marker's own structural type", () => {
   const markerId = pid("a", 0);
   let d = doc(marker(markerId, "paragraph"), text(pid("a", 1), "hi"));
@@ -154,7 +155,9 @@ test("blockSpanAt reports the block's EFFECTIVE type after turnInto, not its mar
   d = apply(d, tx({ origin: "user", agent: "user" }, turnInto(d, markerId, "heading", alloc.alloc(1)[0]!)));
   // The marker run itself is still structurally "paragraph" -- only a blockType MARK op
   // says "heading". blockSpanAt must resolve through the mark, not the marker.
-  expect(blockSpanAt(d, 2)?.type).toBe("heading");
+  const span = readingOf(d).blockSpanAt(2);
+  expect(span?.structuralType).toBe("paragraph");
+  expect(span?.effectiveType).toBe("heading");
 });
 
 test("inputRuleOps refuses rather than guesses when the caret is in no block", () => {

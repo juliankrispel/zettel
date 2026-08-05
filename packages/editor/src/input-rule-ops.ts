@@ -8,23 +8,10 @@
 // disappears, an ordered item really gets an `ordered-list` container, undo really
 // returns the text — is answerable without a browser.
 import {
-  parsePositionId, spliceAt, turnInto, indent, addMark, marker, text,
+  parsePositionId, spliceAt, turnInto, indent, addMark, marker, text, readingOf,
   type Doc, type Op, type Allocator,
 } from "@zettel/model";
-import { walkBlocks, type BlockSpan } from "./editor.js";
 import type { InputRule } from "./input-rules.js";
-
-// The block a caret at `offset` sits in — the LAST block whose content starts at or
-// before it. Returns null for a doc with no blocks at all (nothing to convert), which
-// the caller must treat as "no rule applies" rather than guessing a target.
-export const blockSpanAt = (doc: Doc, offset: number): BlockSpan | null => {
-  let found: BlockSpan | null = null;
-  for (const b of walkBlocks(doc)) {
-    if (b.contentStart > offset) break;
-    found = b;
-  }
-  return found;
-};
 
 // `list-item` is the child of BOTH list containers — what makes an item ordered is the
 // container above it, not a different item type (see CONTAINMENT in
@@ -57,7 +44,7 @@ export const inputRuleOps = (
   rule: InputRule,
   caretOffset: number,
 ): { ops: Op[]; select: { lo: number; hi: number } } | null => {
-  const span = blockSpanAt(doc, caretOffset);
+  const span = readingOf(doc).blockSpanAt(caretOffset);
   if (span === null) return null;
   const markerId = parsePositionId(span.key);
   const markerOffset = span.contentStart - 1;
@@ -115,7 +102,7 @@ export const inputRuleOps = (
   // welds two lists together. Adjacent-list merging belongs with the gesture that can
   // see the neighbourhood — named in the task report as deliberately not done here.
   const checked = rule.blockType === "task-list-item" ? rule.checked ?? false : undefined;
-  if (span.type === "list-item" && rule.blockType === "task-list-item") {
+  if (span.effectiveType === "list-item" && rule.blockType === "task-list-item") {
     if (checked !== undefined) ops.push(addMark(doc, markerOffset, markerOffset + 1, "checked", alloc.alloc(1)[0]!, checked));
     return { ops, select: caretAt(0) };
   }

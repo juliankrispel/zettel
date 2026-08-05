@@ -136,6 +136,19 @@ const emptyDocFor = (agent: string): Doc => ({ store: sumTree([marker({ agent, c
 // edits, since an edit never changes a live marker's own id), effective
 // blockType, plain text content, and content-start doc offset (the marker's
 // own offset + 1 -- text immediately follows the marker it belongs to).
+//
+// DELIBERATELY NOT `export type { BlockSpan } from "@zettel/model"`. Task 3's plan
+// (pre-Task-7) called for that re-export, but Task 7 split the model's `BlockSpan`
+// into `structuralType`/`effectiveType` and dropped the single `type` field this
+// local shape still has. `walkBlocks` below is row 2, a separately scheduled
+// migration -- it and every one of its own callers here (`blockKeyAt`,
+// `boundaryAfterBlock`, the `decorationsProvider` loop) read `.type`, produced by
+// an O(record) walk over `effectiveBlockTypes`, not `Reading`. Re-exporting the
+// model type would compile -- nothing outside this file currently imports
+// `BlockSpan` from here -- but it would misdescribe what `walkBlocks` actually
+// returns, and the whole point of Task 7's rename was to stop a `type`-shaped
+// field from being handed across a structural/effective boundary unlabeled. This
+// local interface stays until `walkBlocks` itself migrates.
 export interface BlockSpan {
   readonly key: string;
   readonly type: string;
