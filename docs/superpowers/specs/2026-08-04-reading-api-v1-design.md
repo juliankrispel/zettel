@@ -115,7 +115,16 @@ structs. Never an iterator, never a live reference to the store or the doc, neve
 a `.store` three fields deep. A single leaked reference restores the path back to the `Doc` and
 the compiler-enforcement claim quietly dies. This is stated in the module header and proven by
 the types: `BlockInfo` is `{ markerId, off, type, parent }` and `BlockSpan` is
-`{ key, type, text, contentStart }`, both frozen, both closed.
+~~`{ key, type, text, contentStart }`~~, both frozen, both closed.
+
+> **Struck 2026-08-05 (final review). `BlockSpan`'s field list is three fields wrong as written.**
+> It shipped as `{ key, structuralType, effectiveType, text, contentStart }` — five fields, and
+> critically **no field named `type` at all**. That is not drift: it is the fix a reverted
+> regression earned. A migration that read the structural type where the old code was mark-resolved
+> minted a second list nested inside the first, so neither meaning is allowed to hold the short
+> name any more, and a migrator who "just uses `.type`" now gets a compile error instead of a
+> nested list. `BlockInfo`'s list is correct as written — its `type` IS the mark-resolved one,
+> because a `BlockInfo` has no structural half to confuse it with.
 
 `readingOf(doc)` is cheap and callable per keypress — a memo lookup, never a build. If it ever
 becomes a build, every migrated call site is worse than what it replaced (gate 4).
@@ -128,10 +137,34 @@ lives in each signature's doc comment.
 | method | cost class | demanded by |
 |---|---|---|
 | `blockAt(offset): PositionId \| null` | O(log n), summary-guided | mount.ts's `blockInfo(caretOffset)`, which already calls it |
-| `blockInfo(markerId): BlockInfo \| null` | O(log n) + O(1) index | row 5's `blockInfoForMarker` — the whole row |
-| `blockSpan(markerId): BlockSpan \| null` | O(block length) | row 5's `isBlockEmpty`, and `onEmptyLastLine` (not an audit row — see Scope) |
-| `blockSpanAt(offset): BlockSpan \| null` | O(log n) + O(block length) | row 3's `blockSpanAt` |
+| `blockInfo(markerId): BlockInfo \| null` | ~~O(log n) + O(1) index~~ | row 5's `blockInfoForMarker` — the whole row |
+| `blockSpan(markerId): BlockSpan \| null` | ~~O(block length)~~ | row 5's `isBlockEmpty`, and `onEmptyLastLine` (not an audit row — see Scope) |
+| `blockSpanAt(offset): BlockSpan \| null` | ~~O(log n) + O(block length)~~ | row 3's `blockSpanAt` |
 | `hasChildren(parentId): boolean` | **O(1)**, parent-keyed index | row 5's `hasChildBlocks` |
+
+> **Struck 2026-08-05 (final review). Three rows of this table are missing a term the shipped
+> signatures carry.** Task 7 forced an `O(claims standing on THIS marker)` term into `blockInfo`,
+> `blockSpan` and `blockSpanAt`: resolving a block's EFFECTIVE type means ranking that marker's own
+> `blockType`/`parent` claim sets, and that is **not** dominated by the other terms — claims on a
+> marker are not bounded by its block's length, so a one-character block carrying many `blockType`
+> claims inverts the two. The shipped costs are:
+>
+> | method | shipped cost class |
+> |---|---|
+> | `blockInfo(markerId)` | O(log n) `offsetOf` + O(1) index lookup + **O(claims on this marker)** |
+> | `blockSpan(markerId)` | O(block length) via `runsFrom` + **O(claims on this marker)** |
+> | `blockSpanAt(offset)` | O(log n) + O(block length) + **O(claims on this marker)** |
+>
+> Each method's own doc comment states it; only this table was left behind. `hasChildren`'s `O(1)`
+> stands and is the one row measured rather than reasoned — it deliberately does **not** rank
+> claims (liveness is not mark-resolved), which is what keeps it free of every loop including the
+> bounded ones.
+>
+> **A fourth cost this table never had a column for**, added here because the whole point of the
+> table is that a caller can price a read from it: on a memo MISS with a verifiable hint, the
+> `Reading`'s construction folds each hinted transaction in **O(markers)** (`foldTxn` copies
+> `byMarker` and re-derives `childCounts`). That is per-`readingOf`, not per-method, and it is why
+> the acceptance sentence below no longer says the hint path is "bounded".
 
 ### The boundary hazard — REFUTED as stated, and re-pointed at the real one
 
@@ -302,8 +335,17 @@ Each gets a positive control, and the reason table lives beside the sink in the 
 
 `dispatch` and `applyExternal` both know their txns, so ordinary typing, input-rule conversions,
 undo/redo and peer arrivals are hinted and stay fast. The one unhinted caller in scope is the
-probe chain at `mount.ts:1731` — but it builds each doc as `probe = apply(probe, tx(...))`, so it
-*has* the txs and passes them, which is within row 5's call-site surgery.
+probe chain at ~~`mount.ts:1731`~~ — but it builds each doc as `probe = apply(probe, tx(...))`, so
+it *has* the txs and passes them, which is within row 5's call-site surgery.
+
+> **Struck 2026-08-05 (final review): the coordinate, not the claim.** There is no single probe
+> site. Four commands build probe docs (`setBlockType`, `toggleList`, `indentItem`, `outdentItem`)
+> and Task 9 routed all four through **one** helper, `advanceProbe`, which is the only place a
+> probe doc advances and the only place a probe hint is recorded. Cite the symbol. This branch
+> measured that re-deriving the same three sites' line numbers produced a **third distinct set**,
+> i.e. the coordinate named a hypothetical file state that never existed in the repo — a symbol
+> fails loudly, a coordinate fails silently, and this one was already silently wrong when the
+> report quoted it.
 
 **Any caller that neither hits the memo nor offers a verifiable hint recomputes.** That is the
 boundary, stated plainly, and it is the sentence the acceptance criterion inherits.
@@ -314,13 +356,33 @@ boundary, stated plainly, and it is the sentence the acceptance criterion inheri
 audit row — see Scope) in mount.ts; `blockSpanAt` in input-rule-ops.ts. Signatures take
 `Reading`; call sites construct it from the doc they already hold.
 
-**Nothing else in mount.ts changes.** Its ~2900 lines and DOM-weld debt are their own future
+~~**Nothing else in mount.ts changes.**~~ Its ~2900 lines and DOM-weld debt are their own future
 slice. A migrator who also refactors produces a diff in which the API change and the cleanup are
 indistinguishable — the same one-intent-per-diff rule as repair-vs-groom.
 
-**One comment is replaced, not left standing:** mount.ts's warning about `blockAt`'s
+> **Struck 2026-08-05 (final review). Task 9 changed more of mount.ts than this sentence allows,
+> and it was right to.** Threading the hint chain added `readingFor` (the mount's own memo-aware
+> read, with a terminal-identity check), `advanceProbe` (the one place a probe doc advances and
+> records), the `pendingHints` buffer they share, and rewrote the four probe sites from bare
+> `apply` to `advanceProbe`. The intent behind the sentence — no opportunistic cleanup rides along
+> — held: every one of those is hint-chain surgery, and the DOM-weld debt is untouched. But the
+> sentence as written is false at HEAD, and a reader auditing the diff against it would find the
+> spec accusing the implementation. State the rule as *no change outside this milestone's own
+> subject*, which is what was actually enforced.
+
+~~**One comment is replaced, not left standing:** mount.ts's warning about `blockAt`'s
 strictly-preceding contract becomes a pointer to `blockSpanAt`. A warning describing a hazard
-that no longer exists is marker-archaeology in miniature; comments must postdate their reality.
+that no longer exists is marker-archaeology in miniature; comments must postdate their reality.~~
+
+> **Struck 2026-08-05 (final review): the hazard did not go away, so the comment was KEPT and
+> re-pointed instead.** This paragraph assumed `blockSpanAt` dissolved the strictly-preceding trap.
+> It does not: `blockSpanAt` takes a **caret** offset, and the trap is asking `blockAt` about a
+> **marker's own** offset, which still answers with the block BEFORE it. The answer to that
+> question is `blockInfo(markerId)` (Task 7), not `blockSpanAt`. So mount.ts's warning stands, now
+> pointing at `blockInfo`, and it is joined by two more in `reading.ts`. All three cite the
+> BOUNDARY test in `reading.test.ts` — which asserted only half the claim until the final review,
+> and now asserts both. The doctrine in the struck sentence is still right; it was applied to the
+> wrong fact.
 
 ## Gates
 
@@ -336,8 +398,19 @@ that no longer exists is marker-archaeology in miniature; comments must postdate
    mutations, both of which must go red through verification rejecting the chain and never
    through a wrong answer reaching the assertion** — that proves the guard rather than the happy
    path: (a) corrupt the hint outright; (b) **a chain of the correct length with one swapped
-   lineage symbol**, which is the mutation that would survive any check that had decayed into
+   ~~lineage symbol~~**, which is the mutation that would survive any check that had decayed into
    counting links.
+
+   > **Struck 2026-08-05 (final review): there are no lineage symbols on a `HintLink`.** This is
+   > correction-ledger item 2 reaching the gate list. A link was first specified as
+   > `{ txn, beforeLineage, afterLineage }` and verified by `lineage` symbol identity; `lineage`
+   > names the **store**, while the index's identity is the **pair** `(store, markOps)`, so a
+   > mark-only transaction (which reuses the store object) let an honest chain verify against a
+   > memo entry that did not describe the doc being read. Links carry `Doc` endpoints and are
+   > verified with `sameDoc` on **both** fields. The mutation this gate actually runs is the
+   > equivalent one in the shipped shape — one swapped `before`/`after` **doc** — plus, per the
+   > identity-predicate rule this branch earned, a per-FIELD mutation of `sameDoc` itself, because
+   > dropping `store` alone left 14/14 green until someone tried it.
 3. **Boundary gate.** `blockAt` and `blockSpanAt` pinned at a block's `contentStart`, one before,
    one after.
 4. **Call-count gate.** `hasChildBlocks` at O(1) index lookups; no `runs()` materialization on
@@ -356,9 +429,28 @@ in fact to O(1) — because a bound that was already computed stops being thrown
 Reading API's whole thesis in one before/after.
 
 **The milestone sentence, honestly amended** (edited here rather than after a reviewer catches
-it): *bounded on the memo-hit and verified-hint paths; every other read recomputes, counted,
-reasoned, and pinned — converging to bounded-by-construction as the reconcile-axis debt is
-paid.* One debt, not two: the residual ties to audit row 6's straggler/multi-entry pin through
+it): ~~*bounded on the memo-hit and verified-hint paths; every other read recomputes, counted,
+reasoned, and pinned*~~ — **corrected 2026-08-05, by a reviewer who did catch it:**
+
+> ***Bounded on the memo-hit path; the verified-hint path folds in O(markers) instead of
+> recomputing in O(record) — counted, reasoned, and pinned*** — converging to
+> bounded-by-construction as the reconcile-axis debt is paid.
+
+**Why the first version is false and not merely loose.** `foldTxn` copies the whole `byMarker` Map
+and re-derives `childCounts` over it, both O(markers), **once per folded transaction**
+(`reading-index.ts`). "Bounded" names a cost that does not grow with the document; this one does.
+The hint path is a large, real win — O(markers) beats O(record) by the positions-per-block factor,
+64 on a leaf-aligned record — and saying so exactly costs nothing that saying "bounded" was
+buying. It matters more than usual here because this sentence is destined for an **append-only**
+record, where a wrong sentence is permanent with a correction beside it forever.
+
+**No gate can catch this class**, which is the second reason it is written down: the migration gate
+counts `runs()` calls and `runsFrom()` yields, and a Map copy touches neither door, so the gate is
+green at every record size while the term grows. That is this branch's own gate-physics law landing
+on its own headline. Named at `indexFor`'s header and in the migration gate's exception paragraph;
+optimising it (maintaining `children` inside `applyOne`) is a later slice, not this one.
+
+One debt, not two: the residual ties to audit row 6's straggler/multi-entry pin through
 the sink's reason field, so when the synchronous-local-writes slice lands the exception rate
 goes to zero and the sink proves it. The promise is delivered by paying a debt already carried,
 not by owning a new lifetime.
@@ -455,3 +547,21 @@ Two things that slice inherits:
 - **No bare module ships in the interim.** A freely importable module named "unbounded" is a
   naming convention wearing enforcement's clothes — the half-measure the silence doctrine exists
   to refuse.
+- **The ratchet must cover two doors v1 itself opened, added 2026-08-05 by the final review.**
+  Neither is a new capability and neither is a defect — both are new **uncounted** doors on the
+  public surface of the slice whose whole thesis is closing them, which is precisely the kind of
+  thing an import gate exists to notice:
+  - **`recomputeIndex`** is exported from `packages/model/src/index.ts`. It is the frozen oracle:
+    an unbounded `doc.store.runs()` walk plus a full `markOps` pass, importable as
+    `@zettel/model` by any layer, and — unlike every other recompute in this design — it reports
+    **nothing** through the fallback sink, because the sink is `indexFor`'s and this bypasses it.
+    A migrated layer that reached for it would pay the exact cost the milestone claims to have
+    removed, silently. It is on the barrel because the differential gates live in another package
+    (`@zettel/fuzz`); the ratchet's job is to make "test packages only" enforced rather than
+    intended.
+  - **`TxnLoop.takeHints()`** returns `HintLink`s, and a `HintLink` carries **two live `Doc`
+    references** (`before`, `after`) — by design, since index identity is doc identity. That is
+    not a hole in `Reading`'s no-leaked-reference rule, which is about what `Reading`'s METHODS
+    return; it is a second, adjacent surface with the opposite property, sitting one import away
+    from every layer the rule narrows. The ratchet should require that a `HintLink` is only ever
+    passed to `readingOf`, never destructured for its docs.
