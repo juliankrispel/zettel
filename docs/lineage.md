@@ -55,6 +55,9 @@ notes there are first-hand.*
 **Got right:** flat character sequence, inline block tokens, tree as derived ViewState, splice changes — the whole thesis, first attempt, five years early.
 **Taught:** per-character objects are a memory and ergonomics tax (→ runs); paired tokens can unbalance (→ single markers); offsets don't survive (→ anchors); and a solo framework arriving at the input grind with no cashable payoff runs out of road. The payoff — sync-nativeness and agent collaboration — simply did not have a market yet.
 **Zettel inherits:** its name, its input-handling lineage, and the humility of a first attempt.
+**Where it lives:** branch `legacy` — the pre-rewrite zettel.software project, 222 commits, last
+touched 2021-04-23, kept **deliberately** as the archive of the first attempt. It is unmerged and
+will never merge; that is the point. Recorded here so no branch-disposition pass has to re-ask.
 *(personal notes: — )*
 
 ## The model parents
