@@ -16,7 +16,10 @@
 // `sumtree-fallback.test.ts` does: `buildAgedRecord` lives here, and `packages/model` is upstream
 // of `packages/fuzz`.
 import { test, expect } from "vitest";
-import { readingOf, debugSetReadingFallbackSinkForTest, fallbackCollector, type Doc } from "@zettel/model";
+import {
+  readingOf, debugSetReadingFallbackSinkForTest, fallbackCollector, pid, text, spliceAt, apply, tx,
+  type Doc, type HintLink,
+} from "@zettel/model";
 import { buildAgedRecord } from "./aged-record.js";
 
 const collect = (fn: () => void): readonly string[] => {
@@ -85,4 +88,59 @@ test("foreign-lineage: a second unmemoized store in the same read episode", () =
     readingOf(first).blockSpanAt(1); // cold-start: the episode's first miss
     readingOf(stranger).blockSpanAt(1); // foreign-lineage: a second, different, unmemoized store
   })).toEqual(["cold-start", "foreign-lineage"]);
+});
+
+// ── THE HINT CHAIN (Task 6) ───────────────────────────────────────────────────────────────────
+//
+// A hint is a CHAIN of links, each `{ txn, beforeLineage, afterLineage }`, because a local
+// dispatch and a peer arrival landing in the same frame is the routine co-typing case, not the
+// exotic one -- a single-txn hint would miss its before-endpoint on the second txn and recompute
+// the whole frame. Verification is `lineage` SYMBOL IDENTITY at every joint: chain[0].beforeLineage
+// against the memo's last-computed lineage, each link's afterLineage against the next link's
+// beforeLineage, and the last link's afterLineage against the presented doc's OWN store.lineage.
+// A hint is VERIFIED, never trusted -- see reading.ts's `verifies` and its header comment.
+
+// Shared fixture: two transactions applied between two readingOf calls -- the co-typing shape.
+const twoStep = () => {
+  const meta = { origin: "test", agent: "h" } as const;
+  const before = buildAgedRecord(8);
+  const t1 = tx(meta, spliceAt(before, 1, 0, [text(pid("h", 1), "x")]));
+  const mid = apply(before, t1);
+  const t2 = tx(meta, spliceAt(mid, 1, 0, [text(pid("h", 2), "y")]));
+  const after = apply(mid, t2);
+  const chain: readonly HintLink[] = [
+    { txn: t1, beforeLineage: before.store.lineage, afterLineage: mid.store.lineage },
+    { txn: t2, beforeLineage: mid.store.lineage, afterLineage: after.store.lineage },
+  ];
+  return { before, mid, after, chain };
+};
+
+test("a verified hint chain keeps a compound transaction on the fast path", () => {
+  const { before, after, chain } = twoStep();
+  readingOf(before).blockSpanAt(1); // prime -- becomes the memo's last-computed entry
+  expect(collect(() => { readingOf(after, chain).blockSpanAt(1); })).toEqual([]);
+});
+
+// THE FIRST RED-PROOF: no chain at all -- the degenerate case, distinct from the swapped-symbol
+// test below (that one has the RIGHT length; this one deliberately does not). Trusting the hint
+// unconditionally would fold zero links and silently answer `after`'s reading from `before`'s
+// stale state -- wrong, and not even reported as a fallback.
+test("a hint whose chain is broken is REJECTED, not believed", () => {
+  const { before, after } = twoStep();
+  readingOf(before).blockSpanAt(1); // prime
+  const brokenChain: readonly HintLink[] = [];
+  expect(collect(() => { readingOf(after, brokenChain).blockSpanAt(1); })).toEqual(["hint-rejected"]);
+});
+
+// THE SECOND RED-PROOF, and the mutation that would SURVIVE a decayed check: correct LENGTH, one
+// swapped joint symbol. A `chain.length > 0` check would wave this straight through -- both links
+// are present, both txns look plausible -- and only symbol-identity verification at the JOINT
+// (chain[0].afterLineage !== chain[1].beforeLineage) catches it.
+test("a correct-length chain with one swapped lineage symbol is REJECTED", () => {
+  const { before, after, chain } = twoStep();
+  readingOf(before).blockSpanAt(1); // prime
+  const unrelated = buildAgedRecord(8);
+  const swapped: readonly HintLink[] = [chain[0]!, { ...chain[1]!, beforeLineage: unrelated.store.lineage }];
+  expect(swapped.length, "fixture check: the chain is still the right length").toBe(chain.length);
+  expect(collect(() => { readingOf(after, swapped).blockSpanAt(1); })).toEqual(["hint-rejected"]);
 });

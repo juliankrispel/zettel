@@ -18,7 +18,8 @@ import type { PositionId } from "./ids.js";
 import { serializePositionId } from "./ids.js";
 import type { RunStore } from "./store.js";
 import type { MarkOp } from "./marks.js";
-import { recomputeIndex, type IndexState } from "./reading-index.js";
+import { foldTxn, recomputeIndex, type IndexState } from "./reading-index.js";
+import type { Transaction } from "./transaction.js";
 import type { Fallback, FallbackSink } from "./fallback.js";
 
 // STRUCTURAL type only -- the marker run's own `markerType`, read straight off runsFrom.
@@ -87,6 +88,43 @@ export interface Reading {
 // VALUES are unaffected.
 const memo = new WeakMap<RunStore, { readonly markOps: readonly MarkOp[]; readonly state: IndexState }>();
 
+// ── THE HINT CHAIN ────────────────────────────────────────────────────────────────────────────
+//
+// Recorded by the seam that applies a txn (Task 9: `dispatch`/`applyExternal`), AT THE MOMENT it
+// applies it -- the only moment both the store BEFORE and the store AFTER are in hand. A single
+// link is the wrong unit: a local dispatch and a peer arrival landing in the same animation frame
+// is the ROUTINE shape under co-typing, not the exotic one, and a single-txn hint would miss its
+// before-endpoint on the second txn and force a full recompute of the whole frame. So the hint is
+// a CHAIN, and it verifies -- or fails -- as a whole.
+export interface HintLink {
+  readonly txn: Transaction;
+  readonly beforeLineage: symbol;
+  readonly afterLineage: symbol;
+}
+
+// A hint is VERIFIED, never trusted. `lineage` (store.ts) is a process-unique, unforgeable symbol,
+// which is what makes identity checking possible at all -- and it is what stops this check from
+// quietly decaying into "does a chain exist". `reading-fallback.test.ts`'s swapped-symbol test
+// exists specifically to catch that decay: correct LENGTH, one JOINT wrong, and only a walk that
+// checks every joint's symbol identity rejects it.
+//
+// Why verification rather than trust: a missed memo is SLOW and correct; folding a txn the doc did
+// not actually absorb would be silently WRONG, which is the failure-mode inversion this whole
+// architecture refuses (a bad READING over an intact record, never silent corruption). Every joint
+// must hold:
+//   chain[0].beforeLineage   === fromLineage            (the memo's last-computed entry)
+//   chain[i-1].afterLineage  === chain[i].beforeLineage  (every joint)
+//   chain[last].afterLineage === doc.store.lineage       (reaches the presented doc)
+// Any broken link rejects the WHOLE chain -- there is no partial credit, and no "close enough".
+const verifies = (chain: readonly HintLink[], fromLineage: symbol | undefined, doc: Doc): boolean => {
+  if (fromLineage === undefined || chain.length === 0) return false;
+  if (chain[0]!.beforeLineage !== fromLineage) return false;
+  for (let i = 1; i < chain.length; i++) {
+    if (chain[i - 1]!.afterLineage !== chain[i]!.beforeLineage) return false;
+  }
+  return chain[chain.length - 1]!.afterLineage === doc.store.lineage;
+};
+
 // A hit needs the store AND the mark log unchanged (`RunStore` is immutable -- `store.ts:8` --
 // but a mark-only transaction REUSES the store object and swaps only `markOps`, so store identity
 // alone is not enough). `everComputed` exists ONLY to tell `cold-start` apart from
@@ -95,6 +133,22 @@ const memo = new WeakMap<RunStore, { readonly markOps: readonly MarkOp[]; readon
 // the reason table. Reset by `debugSetReadingFallbackSinkForTest` below -- see that function's
 // comment for why an unreset boolean is an order-dependent test bug waiting to happen.
 let everComputed = false;
+
+// The single most-recently-computed (or hint-folded) entry, tracked SEPARATELY from the WeakMap
+// `memo` above because the memo has no reverse index from a lineage SYMBOL back to the store
+// OBJECT it names -- and a hint chain arrives holding only the symbol (`HintLink.beforeLineage`).
+// This is "the memo entry" a hint's FIRST joint verifies against (`verifies`, above).
+//
+// NOT reset by `debugSetReadingFallbackSinkForTest`, unlike `everComputed`: this is real cached
+// state -- the memo's own freshest entry -- not a classification-only flag whose staleness would
+// misreport a REASON across test order. A stale `lastComputed` left over from an unrelated earlier
+// test cannot spuriously verify a later test's hint chain (lineage symbols are freshly minted per
+// `Symbol()` call and cannot coincidentally equal one from a different doc's history); it can only
+// cause a spurious REJECTION, which is the safe, already-correct fallback path. Priming a read
+// UNCOLLECTED and then folding a hint against it INSIDE a later `collect()` episode -- exactly the
+// shape `reading-fallback.test.ts`'s hint tests use -- depends on this surviving across the sink
+// setter the way the WeakMap `memo` itself already does.
+let lastComputed: { readonly lineage: symbol; readonly state: IndexState } | undefined;
 
 // THE REASON TABLE, in the shape `threads.ts` (tools/newsprint/web/threads.ts:92-112),
 // `projector.ts` and `sumtree.ts` (:519-528) each keep beside their own sink -- one row per
@@ -114,16 +168,31 @@ let everComputed = false;
 //                        of these is the alarm.
 //   foreign-lineage      A store this memo has never memoized, arriving after the very first read
 //                        -- an unrelated probe document, or simply this doc's own next edit (every
-//                        `applySplice` returns a NEW store object, `store.ts:8`). This layer does
-//                        not yet distinguish a legitimate single-step successor from a genuine
-//                        stranger; that distinction, and the fast path it would unlock, is Task
-//                        6's hint chain. Until then this reason is deliberately the SAME name
-//                        `threads.ts` reports for the multi-step store advance named in
+//                        `applySplice` returns a NEW store object, `store.ts:8`) -- reached with NO
+//                        hint, or with a hint `verifies` rejected before EVEN starting the chain
+//                        walk (an absent `lastComputed`, i.e. cold). A legitimate single-step (or
+//                        multi-step) successor arriving WITH a verified hint takes the fold fast
+//                        path instead and never reaches this branch; a caller that has one and
+//                        does not pass it is leaving Task 6's fast path on the table, not a defect
+//                        in this layer. Until Task 9 wires the seams, every caller is in that
+//                        position, so this reason is deliberately the SAME name `threads.ts`
+//                        reports for the multi-step store advance named in
 //                        `docs/superpowers/audits/2026-08-03-keypress-fallback-audit.md` row 6 (a
 //                        straggler or a two-entry integrate advancing the store more than one
 //                        tracked step) -- reused on purpose, so this layer's residual full-recompute
 //                        is that ALREADY-TRACKED debt and not a second one invented for Reading.
-export type ReadingFallbackReason = "cold-start" | "mark-log-changed" | "foreign-lineage";
+//   hint-rejected        A hint chain was PASSED and `verifies` rejected it -- a broken joint, a
+//                        chain that does not reach the presented doc, or (Task 9's future callers)
+//                        any other mismatch between what the seam claimed and what the symbols
+//                        actually say. Falls back to a full, correct recompute -- rejection is
+//                        always safe, just slow. NOT expected in steady state: a hint is minted by
+//                        the seam from the txns it JUST applied, so a rejection means the seam's
+//                        own bookkeeping (or the doc being patched) disagrees with what it
+//                        recorded. A triager treats a BURST of these as a seam bug to chase down in
+//                        Task 9's wiring, not a bug in verification itself -- verification is
+//                        deliberately conservative by design, and "it correctly said no" is not the
+//                        same finding as "it said no when it should have said yes".
+export type ReadingFallbackReason = "cold-start" | "mark-log-changed" | "foreign-lineage" | "hint-rejected";
 
 let fallbackSink: FallbackSink = () => {};
 
@@ -151,18 +220,35 @@ export const debugSetReadingFallbackSinkForTest = (sink: FallbackSink): (() => v
 
 // THE MEMO LOOKUP. Eager inside `readingOf` -- see below -- so that constructing a `Reading` is
 // itself the memo consultation, independent of which method the caller goes on to call. Must stay
-// a LOOKUP, never a BUILD: the only expensive branch is `recomputeIndex`, the frozen oracle
-// (reading-index.ts), and it is reached only on a genuine miss, reported through the sink first so
-// the miss cannot be silent.
-const indexFor = (doc: Doc): IndexState => {
+// a LOOKUP, never a BUILD: the two expensive branches are `recomputeIndex`, the frozen oracle
+// (reading-index.ts), and the hint fold below -- both reached only on a genuine miss, and a
+// recompute is reported through the sink first so it cannot be silent (a verified fold is not a
+// recompute and reports nothing -- that is the whole point of it).
+//
+// `hint`, when present, is tried BEFORE the ordinary miss-reason branches below, but only on a
+// genuine miss (`cached === undefined`): `mark-log-changed` -- same store object, stale markOps --
+// is a different situation a hint chain (built from lineage-advancing txns) has nothing to say
+// about, so that branch is left untouched.
+const indexFor = (doc: Doc, hint?: readonly HintLink[]): IndexState => {
   const cached = memo.get(doc.store);
   if (cached !== undefined && cached.markOps === doc.markOps) return cached.state; // HIT: free
+  if (cached === undefined && hint !== undefined && verifies(hint, lastComputed?.lineage, doc)) {
+    let state = lastComputed!.state; // non-null: `verifies` returned true only because lastComputed is defined
+    for (const link of hint) state = foldTxn(state, link.txn);
+    everComputed = true;
+    memo.set(doc.store, { markOps: doc.markOps, state });
+    lastComputed = { lineage: doc.store.lineage, state };
+    return state; // FOLDED, not recomputed -- the hint verified, so no fallback is reported
+  }
   const reason: Fallback["reason"] =
-    cached !== undefined ? "mark-log-changed" : everComputed ? "foreign-lineage" : "cold-start";
+    cached !== undefined ? "mark-log-changed" // a hint has nothing to say about a mark-only txn
+    : hint !== undefined ? "hint-rejected"
+    : everComputed ? "foreign-lineage" : "cold-start";
   fallbackSink({ layer: "reading", reason });
   const state = recomputeIndex(doc);
   everComputed = true;
   memo.set(doc.store, { markOps: doc.markOps, state });
+  lastComputed = { lineage: doc.store.lineage, state };
   return state;
 };
 
@@ -191,14 +277,20 @@ const spanFrom = (doc: Doc, markerId: PositionId): BlockSpan | null => {
   return Object.freeze({ key: serializePositionId(markerId), structuralType: type, text, contentStart: off + 1 });
 };
 
-export const readingOf = (doc: Doc): Reading => {
+// `hint`, when supplied, is a chain of links each recorded by the applying seam at the moment it
+// applied the txn (Task 9 wires the actual callers; this task only adds the parameter and its
+// verification -- see `verifies`, above). Passing one never changes what `readingOf` RETURNS, only
+// how a miss is paid for: a chain that verifies is folded instead of recomputed, and a chain that
+// does not is rejected -- reported as `hint-rejected` -- and the memo falls back to a full,
+// correct recompute exactly as it would with no hint at all.
+export const readingOf = (doc: Doc, hint?: readonly HintLink[]): Reading => {
   // Eager: obtaining a `Reading` IS the memo consultation, so a miss reports and a hit is free
   // regardless of which method below the caller ends up calling. The returned `IndexState` is
   // unused by these three methods today -- they still read `doc.store` directly, which is already
   // O(log n)/O(block length) and correct -- and starts earning its keep at Task 7's
   // `blockInfo`/`hasChildren`. Discarding it here is not waste: the memoized VALUE is `IndexState`,
   // but what this call buys right now is the WeakMap entry itself.
-  indexFor(doc);
+  indexFor(doc, hint);
   return Object.freeze({
     blockAt: (offset: number) => doc.store.blockAt(offset),
     blockSpan: (markerId: PositionId) => spanFrom(doc, markerId),
