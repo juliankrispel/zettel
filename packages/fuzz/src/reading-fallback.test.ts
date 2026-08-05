@@ -17,7 +17,8 @@
 // of `packages/fuzz`.
 import { test, expect } from "vitest";
 import {
-  readingOf, debugSetReadingFallbackSinkForTest, fallbackCollector, pid, text, spliceAt, apply, tx,
+  readingOf, debugSetReadingFallbackSinkForTest, debugMemoStateForTest, fallbackCollector,
+  recomputeIndex, pid, text, spliceAt, apply, tx, turnInto,
   type Doc, type HintLink,
 } from "@zettel/model";
 import { buildAgedRecord } from "./aged-record.js";
@@ -90,14 +91,21 @@ test("foreign-lineage: a second unmemoized store in the same read episode", () =
   })).toEqual(["cold-start", "foreign-lineage"]);
 });
 
-// ── THE HINT CHAIN (Task 6) ───────────────────────────────────────────────────────────────────
+// ── THE HINT CHAIN (Task 6, fix round 1 per spec correction `751c55e`) ───────────────────────────
 //
-// A hint is a CHAIN of links, each `{ txn, beforeLineage, afterLineage }`, because a local
-// dispatch and a peer arrival landing in the same frame is the routine co-typing case, not the
-// exotic one -- a single-txn hint would miss its before-endpoint on the second txn and recompute
-// the whole frame. Verification is `lineage` SYMBOL IDENTITY at every joint: chain[0].beforeLineage
-// against the memo's last-computed lineage, each link's afterLineage against the next link's
-// beforeLineage, and the last link's afterLineage against the presented doc's OWN store.lineage.
+// A hint is a CHAIN of links, each `{ txn, before, after }` -- `before`/`after` are `Doc`
+// references (the PAIR `(store, markOps)`), not lineage symbols. A local dispatch and a peer
+// arrival landing in the same frame is the routine co-typing case, not the exotic one -- a
+// single-txn hint would miss its before-endpoint on the second txn and recompute the whole frame.
+//
+// Verification is DOC IDENTITY (both `store` AND `markOps`, both fields, every joint) -- FOUR
+// independent conditions, each pinned by its own dedicated test below, because a symbol naming
+// only the store let an HONEST chain verify against a memo entry that did not describe the
+// presented doc (the fix round 1 regression test, further down, is that exact counterexample):
+//   (1) the chain is non-empty
+//   (2) the chain's claimed starting doc is a genuine, CURRENTLY-memoized entry
+//   (3) every inter-link joint holds, both fields
+//   (4) the chain's claimed ending doc equals the doc actually being read, both fields
 // A hint is VERIFIED, never trusted -- see reading.ts's `verifies` and its header comment.
 
 // Shared fixture: two transactions applied between two readingOf calls -- the co-typing shape.
@@ -109,38 +117,110 @@ const twoStep = () => {
   const t2 = tx(meta, spliceAt(mid, 1, 0, [text(pid("h", 2), "y")]));
   const after = apply(mid, t2);
   const chain: readonly HintLink[] = [
-    { txn: t1, beforeLineage: before.store.lineage, afterLineage: mid.store.lineage },
-    { txn: t2, beforeLineage: mid.store.lineage, afterLineage: after.store.lineage },
+    { txn: t1, before, after: mid },
+    { txn: t2, before: mid, after },
   ];
   return { before, mid, after, chain };
 };
 
 test("a verified hint chain keeps a compound transaction on the fast path", () => {
   const { before, after, chain } = twoStep();
-  readingOf(before).blockSpanAt(1); // prime -- becomes the memo's last-computed entry
+  readingOf(before).blockSpanAt(1); // prime -- memoizes (before.store, before.markOps)
   expect(collect(() => { readingOf(after, chain).blockSpanAt(1); })).toEqual([]);
 });
 
-// THE FIRST RED-PROOF: no chain at all -- the degenerate case, distinct from the swapped-symbol
-// test below (that one has the RIGHT length; this one deliberately does not). Trusting the hint
-// unconditionally would fold zero links and silently answer `after`'s reading from `before`'s
-// stale state -- wrong, and not even reported as a fallback.
-test("a hint whose chain is broken is REJECTED, not believed", () => {
+// CONDITION (1): the empty chain. Trusting the hint unconditionally would fold zero links and
+// silently answer `after`'s reading from `before`'s own (unrelated) memoized state -- wrong, and
+// not even reported as a fallback.
+test("condition (1) -- an empty chain is REJECTED, not believed", () => {
   const { before, after } = twoStep();
   readingOf(before).blockSpanAt(1); // prime
-  const brokenChain: readonly HintLink[] = [];
-  expect(collect(() => { readingOf(after, brokenChain).blockSpanAt(1); })).toEqual(["hint-rejected"]);
+  const emptyChain: readonly HintLink[] = [];
+  expect(collect(() => { readingOf(after, emptyChain).blockSpanAt(1); })).toEqual(["hint-rejected"]);
 });
 
-// THE SECOND RED-PROOF, and the mutation that would SURVIVE a decayed check: correct LENGTH, one
-// swapped joint symbol. A `chain.length > 0` check would wave this straight through -- both links
-// are present, both txns look plausible -- and only symbol-identity verification at the JOINT
-// (chain[0].afterLineage !== chain[1].beforeLineage) catches it.
-test("a correct-length chain with one swapped lineage symbol is REJECTED", () => {
+// CONDITION (2), doubling as the reason table's "hint-rejected outranks foreign-lineage/cold-start"
+// control: a chain whose claimed starting doc was NEVER memoized at all -- the plainest way
+// condition (2) can fail, and (since nothing has been read yet in this episode) the case the old
+// `foreign-lineage` row wrongly claimed would land there instead. It must not: a hint's mere
+// PRESENCE routes to `hint-rejected` before `cold-start`/`foreign-lineage` are even considered.
+test("condition (2), and hint-rejected outranks foreign-lineage/cold-start: a chain whose starting doc was never memoized", () => {
+  const meta = { origin: "test", agent: "h" } as const;
+  const neverRead = buildAgedRecord(8); // deliberately NOT primed
+  const t = tx(meta, spliceAt(neverRead, 1, 0, [text(pid("h", 1), "z")]));
+  const after = apply(neverRead, t);
+  const chain: readonly HintLink[] = [{ txn: t, before: neverRead, after }];
+  expect(collect(() => { readingOf(after, chain).blockSpanAt(1); })).toEqual(["hint-rejected"]);
+});
+
+// CONDITION (3), and the mutation that would SURVIVE a naive "does a chain exist" check: correct
+// LENGTH, one broken INTER-link joint. Both links are present and both txns look plausible; only a
+// walk that checks every joint's doc identity (chain[0].after vs chain[1].before) catches it.
+test("condition (3) -- a correct-length chain with one broken inter-link joint is REJECTED", () => {
   const { before, after, chain } = twoStep();
   readingOf(before).blockSpanAt(1); // prime
   const unrelated = buildAgedRecord(8);
-  const swapped: readonly HintLink[] = [chain[0]!, { ...chain[1]!, beforeLineage: unrelated.store.lineage }];
-  expect(swapped.length, "fixture check: the chain is still the right length").toBe(chain.length);
-  expect(collect(() => { readingOf(after, swapped).blockSpanAt(1); })).toEqual(["hint-rejected"]);
+  const broken: readonly HintLink[] = [chain[0]!, { ...chain[1]!, before: unrelated }];
+  expect(broken.length, "fixture check: the chain is still the right length").toBe(chain.length);
+  expect(collect(() => { readingOf(after, broken).blockSpanAt(1); })).toEqual(["hint-rejected"]);
+});
+
+// CONDITION (4): a chain that is internally consistent and rooted at a genuinely memoized doc, but
+// does not reach the doc actually being read. `chain` here really did happen (`before` -> `after`),
+// just not for `stranger`.
+test("condition (4) -- a chain that does not reach the presented doc is REJECTED", () => {
+  const { before, chain } = twoStep();
+  readingOf(before).blockSpanAt(1); // prime
+  const stranger = buildAgedRecord(8);
+  expect(collect(() => { readingOf(stranger, chain).blockSpanAt(1); })).toEqual(["hint-rejected"]);
+});
+
+// THE CAPACITY REGRESSION: an earlier draft of this fix (round 1, before `751c55e`'s ruling) tried
+// carrying a single `lastComputed` slot to work around the memo having no reverse index from a
+// symbol back to a store object. That slot was measured to be a CAPACITY-1 cache on the hint
+// path -- one unrelated hint-less read in between rejected a subsequent, still-valid chain -- which
+// is exactly the probe-thrash the WeakMap memo was chosen over an LRU to prevent (see reading.ts's
+// memo header comment). `HintLink` carrying `Doc` references removed the need for any side slot
+// (`chain[0].before.store` IS the WeakMap key), so this can no longer happen -- pinned here so it
+// cannot quietly come back.
+test("a hint-less read in between does not evict a still-reachable base from the hint path", () => {
+  const { before, after, chain } = twoStep();
+  readingOf(before).blockSpanAt(1); // prime -- `before` stays reachable via this closure
+  readingOf(buildAgedRecord(8)).blockSpanAt(1); // an UNRELATED hint-less read landing in between
+  expect(collect(() => { readingOf(after, chain).blockSpanAt(1); })).toEqual([]);
+});
+
+// REGRESSION (fix round 1, `751c55e`): the exact counterexample the coordinator's review measured.
+// `lineage` names the STORE; `IndexState` is a function of the PAIR `(store, markOps)`. A mark-only
+// txn REUSES the store object (`ops.ts:63`), so `base` and `marked` below share a store and differ
+// only in mark log -- and an HONEST chain built from `base` must not be able to verify against
+// `marked`'s memo entry just because the store half matches.
+test("REGRESSION: an honest hint chain is REJECTED against a same-store, different-markOps memo entry, never folded", () => {
+  const meta = { origin: "test", agent: "h" } as const;
+  const base = buildAgedRecord(8);
+  readingOf(base).blockSpanAt(1); // memoizes (base.store, base.markOps)
+
+  // A mark-only txn: SAME store object, a NEW `markOps` array. `marked` genuinely happened; it
+  // just happens to share `base`'s store.
+  const markTxn = tx(meta, turnInto(base, pid("aged", 0), "list-item", pid("h", 99)));
+  const marked = apply(base, markTxn);
+  expect(marked.store, "fixture check: turnInto never touches the store").toBe(base.store);
+  expect(marked.markOps).not.toBe(base.markOps);
+  readingOf(marked).blockSpanAt(1); // OVERWRITES the memo entry for the shared store -- it is now
+  // keyed to `marked`'s markOps. `base`'s own entry no longer exists under this store key.
+
+  // An HONEST single-link chain built from `base`, not `marked`: a real splice applied to the real
+  // `base`.
+  const t = tx(meta, spliceAt(base, 1, 0, [text(pid("h", 1), "z")]));
+  const spliced = apply(base, t);
+  const chain: readonly HintLink[] = [{ txn: t, before: base, after: spliced }];
+
+  // `spliced` is a brand-new store: a genuine miss. Verification must fail -- the only entry
+  // reachable for `base`'s store now belongs to `marked`, whose `markOps` differ from `base`'s.
+  expect(collect(() => { readingOf(spliced, chain).blockSpanAt(1); })).toEqual(["hint-rejected"]);
+
+  // And the state actually memoized for `spliced` is the ORACLE's -- not a fold contaminated by
+  // `marked`'s blockType claim, the exact corruption the review measured (folded `[1,0,...]`
+  // against the oracle's `[0,...]`).
+  expect(debugMemoStateForTest(spliced)).toEqual(recomputeIndex(spliced));
 });

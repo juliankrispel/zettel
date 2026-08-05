@@ -90,39 +90,83 @@ const memo = new WeakMap<RunStore, { readonly markOps: readonly MarkOp[]; readon
 
 // ── THE HINT CHAIN ────────────────────────────────────────────────────────────────────────────
 //
+// FIX ROUND 1 (spec correction `751c55e`, "the hint's endpoints were the wrong referent"): a link
+// was first specified as `{ txn, beforeLineage, afterLineage }`, verified by `lineage` SYMBOL
+// identity. The unforgeability of `lineage` was never in doubt -- the REFERENT was wrong.
+// `lineage` names the STORE; `IndexState` is a function of the PAIR `(store, markOps)`, which the
+// ordinary memo hit above already knows (it checks `cached.markOps === doc.markOps` alongside
+// store identity). Checking only the store half let an HONEST chain verify against a memo entry
+// that does not describe the presented doc: a mark-only txn REUSES the store object (`ops.ts:63`),
+// so two docs can share a lineage and differ only in mark log. Measured: read `base`, read `marked`
+// (same store, `turnInto` applied -- new `markOps` array), then present an honest single-link
+// chain built from `base` -- it verified against `marked`'s memo entry and folded a mark claim
+// (`blockType` count `[1,0,...]`) that the oracle (`recomputeIndex`) says is `[0,...]` for the
+// doc actually being read. Carrying the store OBJECT alone (rather than its symbol) would have
+// re-created the same defect one field over: a first joint comparing `S === S` still verifies when
+// the divergence was only ever in the mark log.
+//
 // Recorded by the seam that applies a txn (Task 9: `dispatch`/`applyExternal`), AT THE MOMENT it
 // applies it -- the only moment both the store BEFORE and the store AFTER are in hand. A single
 // link is the wrong unit: a local dispatch and a peer arrival landing in the same animation frame
 // is the ROUTINE shape under co-typing, not the exotic one, and a single-txn hint would miss its
 // before-endpoint on the second txn and force a full recompute of the whole frame. So the hint is
 // a CHAIN, and it verifies -- or fails -- as a whole.
+//
+// A link carries its endpoints as the PAIR: `Doc` is the canonical holder of `(store, markOps)`,
+// so `before`/`after` are `Doc` references, not symbols. Index identity IS doc identity -- zero new
+// concepts. Retention is not a concern: a `HintLink` is an ephemeral read-time argument: only the
+// `WeakMap` memo persists, and it is what verification consults (see `verifies`, below) --
+// deliberately NOT a second, separate "last computed" slot. An earlier draft of this fix added one
+// (`lastComputed`, a single most-recent `{doc, state}` pointer) to work around the memo having no
+// reverse index from a symbol back to a store object -- but a `Doc`-carrying `HintLink` needs no
+// reverse index at all: `chain[0].before.store` IS the WeakMap key, directly. That single slot was
+// a capacity-1 cache on the hint path, exactly what the WeakMap was chosen over an LRU to prevent
+// (see the memo's own header comment) -- reintroduced by accident one layer up. Deleted; see
+// `reading-fallback.test.ts`'s "a hint-less read in between..." test, which pins its absence.
 export interface HintLink {
   readonly txn: Transaction;
-  readonly beforeLineage: symbol;
-  readonly afterLineage: symbol;
+  readonly before: Doc;
+  readonly after: Doc;
 }
 
-// A hint is VERIFIED, never trusted. `lineage` (store.ts) is a process-unique, unforgeable symbol,
-// which is what makes identity checking possible at all -- and it is what stops this check from
-// quietly decaying into "does a chain exist". `reading-fallback.test.ts`'s swapped-symbol test
-// exists specifically to catch that decay: correct LENGTH, one JOINT wrong, and only a walk that
-// checks every joint's symbol identity rejects it.
+// Same identity the ordinary memo hit above checks: both fields, never one alone (see the header
+// comment on why "store alone" is not a fix).
+const sameDoc = (a: Doc, b: Doc): boolean => a.store === b.store && a.markOps === b.markOps;
+
+// The `IndexState` currently memoized for `doc`'s EXACT `(store, markOps)` pair, or `undefined` if
+// there isn't one -- i.e. the same hit condition `indexFor`'s own first line applies, exposed so a
+// hint's first joint can be checked against it. This IS the reverse lookup a symbol-keyed hint
+// could never have: since `doc.store` is a real object, `memo.get` answers directly, no side slot
+// required.
+const memoizedFor = (doc: Doc): IndexState | undefined => {
+  const cached = memo.get(doc.store);
+  return cached !== undefined && cached.markOps === doc.markOps ? cached.state : undefined;
+};
+
+// A hint is VERIFIED, never trusted. FOUR independent conditions, each earning its own mutation
+// (`reading-fallback.test.ts` pins each one individually -- see "each of the four ... earns its
+// own mutation" in the spec correction, prompted by the reviewer deleting the first-joint and
+// terminal checks individually and finding 7/7 still green): an empty chain is meaningless (1);
+// the chain's own claimed starting doc must be a genuine, CURRENTLY-memoized entry (2) -- not "was,
+// as of some earlier call" bookkeeping, which is exactly the shape of the critical defect this
+// fixes; every INTER-link joint must hold, both fields (3); and the chain's own claimed ending doc
+// must equal the doc actually being read, both fields (4). Any broken link rejects the WHOLE
+// chain -- there is no partial credit, and no "close enough". Returns a bare `boolean`
+// (deliberately, not the looked-up `IndexState`) so condition (2)'s existence check is a REAL gate
+// on the caller's own re-lookup in `indexFor`, not decoration a later `return` could route around.
 //
 // Why verification rather than trust: a missed memo is SLOW and correct; folding a txn the doc did
 // not actually absorb would be silently WRONG, which is the failure-mode inversion this whole
-// architecture refuses (a bad READING over an intact record, never silent corruption). Every joint
-// must hold:
-//   chain[0].beforeLineage   === fromLineage            (the memo's last-computed entry)
-//   chain[i-1].afterLineage  === chain[i].beforeLineage  (every joint)
-//   chain[last].afterLineage === doc.store.lineage       (reaches the presented doc)
-// Any broken link rejects the WHOLE chain -- there is no partial credit, and no "close enough".
-const verifies = (chain: readonly HintLink[], fromLineage: symbol | undefined, doc: Doc): boolean => {
-  if (fromLineage === undefined || chain.length === 0) return false;
-  if (chain[0]!.beforeLineage !== fromLineage) return false;
+// architecture refuses (a bad READING over an intact record, never silent corruption). "A verified
+// token proves you hold what it names -- it cannot prove its name was the right question" is the
+// sentence this fix exists to make true of `HintLink` rather than merely true in prose.
+const verifies = (chain: readonly HintLink[], doc: Doc): boolean => {
+  if (chain.length === 0) return false; // (1) empty chain
+  if (memoizedFor(chain[0]!.before) === undefined) return false; // (2) starting doc not memoized
   for (let i = 1; i < chain.length; i++) {
-    if (chain[i - 1]!.afterLineage !== chain[i]!.beforeLineage) return false;
+    if (!sameDoc(chain[i - 1]!.after, chain[i]!.before)) return false; // (3) inter-link joint
   }
-  return chain[chain.length - 1]!.afterLineage === doc.store.lineage;
+  return sameDoc(chain[chain.length - 1]!.after, doc); // (4) reaches the presented doc
 };
 
 // A hit needs the store AND the mark log unchanged (`RunStore` is immutable -- `store.ts:8` --
@@ -133,22 +177,6 @@ const verifies = (chain: readonly HintLink[], fromLineage: symbol | undefined, d
 // the reason table. Reset by `debugSetReadingFallbackSinkForTest` below -- see that function's
 // comment for why an unreset boolean is an order-dependent test bug waiting to happen.
 let everComputed = false;
-
-// The single most-recently-computed (or hint-folded) entry, tracked SEPARATELY from the WeakMap
-// `memo` above because the memo has no reverse index from a lineage SYMBOL back to the store
-// OBJECT it names -- and a hint chain arrives holding only the symbol (`HintLink.beforeLineage`).
-// This is "the memo entry" a hint's FIRST joint verifies against (`verifies`, above).
-//
-// NOT reset by `debugSetReadingFallbackSinkForTest`, unlike `everComputed`: this is real cached
-// state -- the memo's own freshest entry -- not a classification-only flag whose staleness would
-// misreport a REASON across test order. A stale `lastComputed` left over from an unrelated earlier
-// test cannot spuriously verify a later test's hint chain (lineage symbols are freshly minted per
-// `Symbol()` call and cannot coincidentally equal one from a different doc's history); it can only
-// cause a spurious REJECTION, which is the safe, already-correct fallback path. Priming a read
-// UNCOLLECTED and then folding a hint against it INSIDE a later `collect()` episode -- exactly the
-// shape `reading-fallback.test.ts`'s hint tests use -- depends on this surviving across the sink
-// setter the way the WeakMap `memo` itself already does.
-let lastComputed: { readonly lineage: symbol; readonly state: IndexState } | undefined;
 
 // THE REASON TABLE, in the shape `threads.ts` (tools/newsprint/web/threads.ts:92-112),
 // `projector.ts` and `sumtree.ts` (:519-528) each keep beside their own sink -- one row per
@@ -169,27 +197,35 @@ let lastComputed: { readonly lineage: symbol; readonly state: IndexState } | und
 //   foreign-lineage      A store this memo has never memoized, arriving after the very first read
 //                        -- an unrelated probe document, or simply this doc's own next edit (every
 //                        `applySplice` returns a NEW store object, `store.ts:8`) -- reached with NO
-//                        hint, or with a hint `verifies` rejected before EVEN starting the chain
-//                        walk (an absent `lastComputed`, i.e. cold). A legitimate single-step (or
-//                        multi-step) successor arriving WITH a verified hint takes the fold fast
-//                        path instead and never reaches this branch; a caller that has one and
-//                        does not pass it is leaving Task 6's fast path on the table, not a defect
-//                        in this layer. Until Task 9 wires the seams, every caller is in that
-//                        position, so this reason is deliberately the SAME name `threads.ts`
-//                        reports for the multi-step store advance named in
+//                        hint at all. FIX ROUND 1 CORRECTION: an earlier version of this row claimed
+//                        a COLD hint rejection also lands here -- false, measured. `indexFor`'s
+//                        reason ternary checks `hint !== undefined` before `everComputed`, so ANY
+//                        miss presented WITH a hint reports `hint-rejected`, whether or not
+//                        anything has ever been computed -- the hint argument's mere PRESENCE, not
+//                        the memo's age, is what routes here vs. there. Pinned by
+//                        reading-fallback.test.ts's "hint-rejected outranks foreign-lineage/cold-
+//                        start" control, added because this row drifted from the code once already
+//                        with no control catching it. Until Task 9 wires the seams, no caller passes
+//                        a hint, so every miss today is this reason -- deliberately the SAME name
+//                        `threads.ts` reports for the multi-step store advance named in
 //                        `docs/superpowers/audits/2026-08-03-keypress-fallback-audit.md` row 6 (a
 //                        straggler or a two-entry integrate advancing the store more than one
 //                        tracked step) -- reused on purpose, so this layer's residual full-recompute
 //                        is that ALREADY-TRACKED debt and not a second one invented for Reading.
-//   hint-rejected        A hint chain was PASSED and `verifies` rejected it -- a broken joint, a
-//                        chain that does not reach the presented doc, or (Task 9's future callers)
-//                        any other mismatch between what the seam claimed and what the symbols
-//                        actually say. Falls back to a full, correct recompute -- rejection is
-//                        always safe, just slow. NOT expected in steady state: a hint is minted by
-//                        the seam from the txns it JUST applied, so a rejection means the seam's
-//                        own bookkeeping (or the doc being patched) disagrees with what it
-//                        recorded. A triager treats a BURST of these as a seam bug to chase down in
-//                        Task 9's wiring, not a bug in verification itself -- verification is
+//   hint-rejected        A hint chain was PASSED and `verifies` rejected it -- an empty chain, a
+//                        claimed starting doc that is not (or is no longer) the memo's entry for
+//                        that store, a broken inter-link joint, a chain that does not reach the
+//                        presented doc, or (Task 9's future callers) any other mismatch between what
+//                        the seam claimed and what the docs actually say. OUTRANKS `foreign-lineage`
+//                        and `cold-start`: presenting a hint on the very first-ever read (nothing
+//                        memoized yet, so verification necessarily fails) still reports
+//                        `hint-rejected`, not `cold-start` -- see the control this row's own drift
+//                        forced into existence. Falls back to a full, correct recompute --
+//                        rejection is always safe, just slow. NOT expected in steady state: a hint
+//                        is minted by the seam from the txns it JUST applied, so a rejection means
+//                        the seam's own bookkeeping (or the doc being patched) disagrees with what
+//                        it recorded. A triager treats a BURST of these as a seam bug to chase down
+//                        in Task 9's wiring, not a bug in verification itself -- verification is
 //                        deliberately conservative by design, and "it correctly said no" is not the
 //                        same finding as "it said no when it should have said yes".
 export type ReadingFallbackReason = "cold-start" | "mark-log-changed" | "foreign-lineage" | "hint-rejected";
@@ -227,30 +263,43 @@ export const debugSetReadingFallbackSinkForTest = (sink: FallbackSink): (() => v
 //
 // `hint`, when present, is tried BEFORE the ordinary miss-reason branches below, but only on a
 // genuine miss (`cached === undefined`): `mark-log-changed` -- same store object, stale markOps --
-// is a different situation a hint chain (built from lineage-advancing txns) has nothing to say
-// about, so that branch is left untouched.
+// is a different situation a hint chain (built from doc-advancing txns) has nothing to say about,
+// so that branch is left untouched.
 const indexFor = (doc: Doc, hint?: readonly HintLink[]): IndexState => {
   const cached = memo.get(doc.store);
   if (cached !== undefined && cached.markOps === doc.markOps) return cached.state; // HIT: free
-  if (cached === undefined && hint !== undefined && verifies(hint, lastComputed?.lineage, doc)) {
-    let state = lastComputed!.state; // non-null: `verifies` returned true only because lastComputed is defined
+  if (cached === undefined && hint !== undefined && verifies(hint, doc)) {
+    // Re-derived, not carried from `verifies`: this is the SAME memo lookup condition (2) already
+    // performed, on the SAME `(store, markOps)` pair `verifies` just confirmed is memoized -- `!`
+    // is a real invariant, not decoration (see `verifies`'s header comment on why it returns a bare
+    // boolean rather than the looked-up state).
+    let state = memoizedFor(hint[0]!.before)!;
     for (const link of hint) state = foldTxn(state, link.txn);
     everComputed = true;
     memo.set(doc.store, { markOps: doc.markOps, state });
-    lastComputed = { lineage: doc.store.lineage, state };
     return state; // FOLDED, not recomputed -- the hint verified, so no fallback is reported
   }
   const reason: Fallback["reason"] =
     cached !== undefined ? "mark-log-changed" // a hint has nothing to say about a mark-only txn
-    : hint !== undefined ? "hint-rejected"
+    : hint !== undefined ? "hint-rejected" // outranks foreign-lineage/cold-start -- see the row above
     : everComputed ? "foreign-lineage" : "cold-start";
   fallbackSink({ layer: "reading", reason });
   const state = recomputeIndex(doc);
   everComputed = true;
   memo.set(doc.store, { markOps: doc.markOps, state });
-  lastComputed = { lineage: doc.store.lineage, state };
   return state;
 };
+
+// TEST-ONLY. Peeks the `IndexState` currently memoized for `doc`'s store, with no `markOps` check
+// -- the caller is expected to know exactly what it just caused to be memoized. Exists so a
+// regression test can compare what actually got cached against `recomputeIndex`'s oracle value,
+// the same shape the reviewer used to measure the critical defect this fix closes (a folded
+// `blockType` claim count diverging from the oracle's). `IndexState` carries no `Doc`/store
+// reference of its own (`byMarker`/`children`/`retired` are marker-key strings and claims), so
+// this does not reopen the "no leaked reference back to Doc" rule the file header states for
+// `Reading`'s own public surface -- that rule is about what `Reading`'s METHODS return, not about
+// every export in the module, and this export is not on `Reading`.
+export const debugMemoStateForTest = (doc: Doc): IndexState | undefined => memo.get(doc.store)?.state;
 
 const spanFrom = (doc: Doc, markerId: PositionId): BlockSpan | null => {
   const off = doc.store.offsetOf(markerId);
