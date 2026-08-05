@@ -130,7 +130,19 @@ export interface HintLink {
 }
 
 // Same identity the ordinary memo hit above checks: both fields, never one alone (see the header
-// comment on why "store alone" is not a fix).
+// comment on why "store alone" is not a fix). Neither field is redundant with the other, and for a
+// NON-OBVIOUS reason worth stating rather than leaving for a reader to "simplify" away:
+// `applySplice` (`ops.ts:79`) threads `markOps: doc.markOps` through UNCHANGED -- the SAME array
+// reference -- on every splice; only a `mark` op (`ops.ts:63`) allocates a new one. So on any
+// splice-only chain (the common case -- most of this file's fixtures, including the original
+// happy-path hint test, never touch a mark op), `markOps` stays reference-identical across the
+// ENTIRE lineage, and `store` is the ONLY field actually distinguishing one link's doc from
+// another's. Drop `store` and the check is trivially satisfied by any two docs sharing that one
+// unchanging `markOps` array -- a wrong STORE, not merely a stale mark log, folds silently (round
+// 3's regression test, further down in reading-fallback.test.ts, is that exact counterexample).
+// Conversely `markOps` earns its keep only WHEN a mark op intervenes (round 1/2's regressions).
+// Each field is load-bearing in a DIFFERENT shape, which is exactly why "one of them looks
+// redundant" is the wrong conclusion to draw from reading either regression test in isolation.
 const sameDoc = (a: Doc, b: Doc): boolean => a.store === b.store && a.markOps === b.markOps;
 
 // The `IndexState` currently memoized for `doc`'s EXACT `(store, markOps)` pair, or `undefined` if

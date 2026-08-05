@@ -313,3 +313,40 @@ test("hint-rejected outranks foreign-lineage even once everComputed is already t
     readingOf(after, chain).blockSpanAt(1); // a hint that fails verification, with everComputed now true
   })).toEqual(["cold-start", "hint-rejected"]);
 });
+
+// ── FIX ROUND 3: THE `store` HALF OF `sameDoc`, ISOLATED ─────────────────────────────────────────
+//
+// Round 3's standing rule (Julian): an identity predicate ships with a per-FIELD mutation for every
+// field it claims to compare. Applied to `sameDoc`'s `store` half -- untested until now -- it found
+// a live gap: `sameDoc = (a, b) => a.markOps === b.markOps` (dropping `store`) left round 2's full
+// 14/14 green. Root cause (`ops.ts:79`, stated beside `sameDoc` itself now): a splice-only chain
+// threads the SAME `markOps` array reference through every step, so on the fixtures this file
+// mostly uses (no mark op anywhere), `markOps` never actually distinguishes one doc from another --
+// `store` was silently doing ALL the discriminating work whenever no mark op was in play. This is
+// NOT theoretical: a link claiming the wrong STORE, on a chain with no mark ops anywhere, verifies
+// and folds -- a WRONG VALUE, the same failure class as round 1's Critical, in the field that fix
+// never covered.
+test("condition (4)'s store half: a chain with matching markOps (same reference, pure-splice lineage) but the WRONG store is REJECTED", () => {
+  const meta = { origin: "test", agent: "h" } as const;
+  const base = buildAgedRecord(8);
+  readingOf(base).blockSpanAt(1); // prime
+
+  const t = tx(meta, spliceAt(base, 1, 0, [text(pid("h", 1), "z")]));
+  const spliced = apply(base, t); // NEW store; markOps === base.markOps (same ref -- pure splice, ops.ts:79)
+
+  // A SECOND, unrelated pure splice off `spliced`: yet another NEW store, but `markOps` is STILL
+  // the same reference all the way back to `base` -- no mark op has run anywhere in this lineage.
+  const t2 = tx(meta, spliceAt(spliced, 1, 0, [text(pid("h", 2), "w")]));
+  const wrongStore = apply(spliced, t2);
+  expect(wrongStore.markOps, "fixture check: markOps is the SAME reference the whole way -- no mark op ran").toBe(base.markOps);
+  expect(wrongStore.store, "fixture check: the store really is different").not.toBe(spliced.store);
+
+  const chain: readonly HintLink[] = [{ txn: t, before: base, after: spliced }];
+
+  // `chain` honestly reaches `spliced`, not `wrongStore` -- `markOps` matches (same reference), but
+  // the STORE does not. A `markOps`-only comparator would call this a match.
+  expect(collect(() => { readingOf(wrongStore, chain).blockSpanAt(1); })).toEqual(["hint-rejected"]);
+  // And the memoized state for `wrongStore` is the ORACLE's (reflecting `t2`'s own splice) -- not a
+  // fold that stopped at `spliced` and silently dropped `t2` entirely.
+  expect(debugMemoStateForTest(wrongStore)).toEqual(recomputeIndex(wrongStore));
+});
