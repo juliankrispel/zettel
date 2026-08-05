@@ -29,9 +29,10 @@
 //                   that reads the record shows up as a difference between the three sizes.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import {
-  doc, pid, text, marker, inlineObject, sumTree, readingOf, debugSetReadingFallbackSinkForTest,
+  doc, pid, text, marker, inlineObject, sumTree, materialize, readingOf, debugSetReadingFallbackSinkForTest,
   type Doc, type Run, type RunStore, type PositionId, type Chunk,
 } from "@zettel/model";
+import { project } from "@zettel/projection";
 import { mount, type MountHandle } from "./mount.js";
 
 // The aged-record shape (packages/fuzz/src/aged-record.ts), copied rather than imported for the
@@ -213,6 +214,47 @@ test("Enter in a list item holding only an inline-object continues the list -- i
   // And the reason the two predicates differ, stated where it can go stale visibly: the block
   // whose Enter just continued the list has EMPTY TEXT.
   expect(readingOf(d).blockSpan(ITEM)?.text, "BlockSpan grew a way to see non-text content -- revisit isBlockEmpty").toBe("");
+});
+
+// `onEmptyLastLine` MOVED TO `blockSpanAt`, AND ITS SECOND HALF HAD NO GATE.
+//
+// The migrated body is `within > 0 && within === span.text.length && span.text.endsWith("\n")`.
+// The old body asked two things -- "the char before the caret is a newline" AND "nothing but the
+// block's own end follows" -- and the two conjuncts above are how those read off a BlockSpan.
+// Measured on this branch: DELETING the `within === span.text.length` conjunct left the entire
+// view-dom suite green (433/433), including mount.fence-enter.test.ts, whose four cases all place
+// the caret in a fence whose text does NOT end in a newline -- so the block-level `endsWith` alone
+// happened to answer correctly for every one of them. That is a gate-shaped hole, not a passing
+// grade, and this is the case that fills it: a caret in the MIDDLE of a fence whose LAST line is
+// empty. Without the length conjunct the fence's own trailing newline is read as though the caret
+// stood on it, and an Enter two characters in exits the fence.
+test("Enter mid-fence does not exit it just because the fence's LAST line is empty", () => {
+  handle = mount(root, doc(
+    marker(pid("a", 0), "code"),
+    text(pid("a", 1), "ab\n"),
+    marker(pid("a", 500), "paragraph"),
+    text(pid("a", 501), "after"),
+  ), { agent: "v" });
+
+  // Offset 2: between "a" and "b", nowhere near the empty last line.
+  const pre = root.querySelector("pre");
+  if (pre === null) throw new Error("fixture did not render a fence");
+  const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+  const textNode = walker.nextNode() as Text | null;
+  if (textNode === null) throw new Error("expected the fence's text node");
+  const range = document.createRange();
+  range.setStart(textNode, 1);
+  range.collapse(true);
+  const sel = window.getSelection();
+  if (sel === null) throw new Error("no window Selection available");
+  sel.removeAllRanges();
+  sel.addRange(range);
+
+  root.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertParagraph", cancelable: true, bubbles: true }));
+
+  expect(materialize(handle.getDoc()), "the Enter split the fence instead of adding a line").toBe(" a\nb\n after");
+  expect(project(handle.getDoc()).children.filter((b) => b.blockType === "code")).toHaveLength(1);
+  expect(root.querySelectorAll("pre")).toHaveLength(1);
 });
 
 // `readingOf` must stay a LOOKUP, not a BUILD -- the whole memo argument (reading.ts's header)
