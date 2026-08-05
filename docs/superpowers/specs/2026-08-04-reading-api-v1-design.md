@@ -385,6 +385,43 @@ gave — a real caller with a real read, not an anticipated need.
    the Reading API exclusively, enforced by the door slice's import gate — the panel's
    record-blindness ends only through the front entrance, and that is the moment it retroactively
    becomes the greenfield client the roadmap seed wanted.
+
+   **ANSWERED, 2026-08-05 (Task 10), by construction against the shipped interface rather than by
+   reading the types. `Reading` as shipped CANNOT express it — and the closures are ADDITIVE, so
+   no breaking change is required.** Two gaps, both measured:
+
+   - **id → block.** The panel's anchor is an `agent:counter` key naming a *body position*
+     (`attention.ts:44-45`), and its real consumer `main.ts:193`'s `blockIdContaining` expands
+     **every character id of every text run** when matching (`:199-201`) — so the anchor is
+     routinely an **interior character of a text run, not a block marker**. Measured against that
+     shape: `blockSpan(interior) → null`, `blockInfo(interior) → null`,
+     `hasChildren(interior) → false`. `blockAt` is the only method that can reach a block from a
+     position and it takes a **number**; `Reading` exposes **no id→offset method at all**. Given
+     the offset out of band everything works, so the missing step is exactly and only `id → offset`.
+     ~~expressible as `spanOf(id)`~~ — **the spec's own shorthand contained the error**: `spanOf`
+     reads as though one `id` were meant throughout, but `blockSpan` takes a **marker** id and the
+     anchor is not one. Same family as the correction ledger's other entries — internally coherent,
+     wrong about a **referent**.
+   - **The bounded neighbourhood, forward only.** Measured on a block holding an inline object:
+     `{ text: "ab", contentStart: 1 }`, so `contentStart + text.length = 3` — and `blockSpanAt(3)`
+     answers `"ab"`, the **same block**; the true next block is at offset 5. `text` omits islands
+     and inline objects, which **occupy an offset and contribute no text** (`reading.ts:464`), so a
+     block's **end** offset is not derivable from a `BlockSpan`. Backward works:
+     `blockSpanAt(contentStart - 2)` correctly returns the previous block.
+
+   **The shape of the closure, so the next slice does not reinvent it.** The obvious composition
+   `blockSpanAt(offsetOf(id))` sits one step from `blockAt(offsetOf(id))`, which is
+   strictly-preceding and answers with the block **before** the one asked about — this interface's
+   documented footgun, pinned by the BOUNDARY test. So exposing a bare `offsetOf` on `Reading` is
+   the wrong closure: **one method, `blockSpanContaining(id)`, is the shape that cannot be composed
+   wrong.** Its bounded implementation already exists (`blockAt` is O(log n) summary-guided on the
+   sumtree; `offsetOf` is a store primitive). Gap 2 wants a **`contentEnd` field on `BlockSpan`**,
+   not a method — a number is plain data and does not reopen the no-leaked-reference rule.
+
+   **This is a good result for v1's shape, not an indictment of it.** Under the no-anticipation
+   rule those two members **correctly did not ship**: no real caller demanded them, and a method
+   admitted on a hunch is exactly the "function wearing an API's name" this slice exists to refuse.
+   The door slice must still land first, as stated below.
 3. **`enumerateHostBindings`** (row 5's fourth function). ~~It needs a summary-guided island walk —
    a different mechanism — and it is on the commit path, not the keypress path.~~ **The second half
    of that is STRUCK, 2026-08-04: it is false, and it was settled by construction rather than by
