@@ -234,12 +234,22 @@ test(
   () => {
     // TWO NUMBERS PER MEMBER, not one. Until 2026-08-05 this map was `Record<string, string[]>`
     // and the structural-pass assertion below read `structural.filter(Boolean).length ===
-    // expected.length` -- which silently assumed every reported fallback is a PASS-3 one. That
-    // held for every member the corpus then had. `input-rule-list` broke it honestly: it reports
-    // three reasons of which only two are pass-3 (`chunk-shape-changed` twice would be the pass-3
-    // pair; the third generation's `unverified-successor`/`foreign-lineage` are PASS-1 reasons, and
-    // pass 1 declining does not make pass 3 structural). Splitting the entry states the invariant
-    // that was previously implicit instead of relaxing the assertion to an inequality.
+    // expected.length` -- which silently assumed the reported fallbacks and the structural passes
+    // are the same set counted twice. That held for every member the corpus then had.
+    //
+    // `input-rule-list` breaks it in BOTH directions at once, and the numbers are worth stating
+    // exactly because the first version of this paragraph got them wrong. Measured per generation
+    // on `buildAgedRecord(8)`, and the member has TWO generations, not three:
+    //
+    //   gen1  reasons ["chunk-shape-changed"]                      structural true
+    //   gen2  reasons ["unverified-successor", "foreign-lineage"]  structural true
+    //
+    // So: THREE reasons of which exactly ONE is a pass-3 reason, against TWO structural passes.
+    // gen2's pair is PASS 1 declining (the store advanced two steps -- one transaction, two splice
+    // ops), and a pass-1 decline does not report a pass-3 reason of its own even though pass 3 then
+    // has nothing to patch and rebuilds structurally anyway. Neither number can be derived from the
+    // other, which is why the entry carries both rather than the assertion being relaxed to an
+    // inequality.
     const EXPECTED: Record<string, { readonly reasons: readonly string[]; readonly structural: number }> = {
       typing: { reasons: ["new-chunk-id"], structural: 1 },
       backspace: { reasons: [], structural: 0 },
@@ -276,7 +286,15 @@ test(
       // carried here because this pin's `toBeDefined()` requires every member to be accounted for,
       // and the gate that OWNS their shape is the headroom gate above (which reports the same
       // `chunk-shape-changed` on records with room to spare, which is the evidence that occupancy
-      // is not their cause). Measured on `buildAgedRecord(8)`.
+      // is not their cause). Measured per generation on `buildAgedRecord(8)`:
+      //
+      //   input-rule-list  gen1 ["chunk-shape-changed"] / structural true
+      //                    gen2 ["unverified-successor", "foreign-lineage"] / structural true
+      //   indent-batch     gen1 ["chunk-shape-changed"] / structural true
+      //                    gen2 ["chunk-shape-changed"] / structural true
+      //                    gen3 [] / structural false   (a lone `indent` MARK op -- nothing moved)
+      //
+      // `input-rule-list` is the member whose two numbers disagree -- see the paragraph above.
       "input-rule-list": { reasons: ["chunk-shape-changed", "unverified-successor", "foreign-lineage"], structural: 2 },
       "indent-batch": { reasons: ["chunk-shape-changed", "chunk-shape-changed"], structural: 2 },
     };
