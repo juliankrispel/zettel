@@ -7,6 +7,9 @@ import { renderHelp, VERBS, FRONT_PAGE, EXAMPLE_PLACEHOLDERS } from "../src/help
 import { parseArgv, CLI_OPTIONS, TEXT_AFTER } from "../src/args.ts";
 import { shellWords as words } from "./shell-words.ts";
 
+const examplesOf = (v: { readonly example: string; readonly additionalExamples?: readonly string[] }): readonly string[] =>
+  [v.example, ...(v.additionalExamples ?? [])];
+
 test("the front page names every verb", () => {
   const front = renderHelp();
   for (const verb of Object.keys(VERBS)) {
@@ -73,11 +76,13 @@ test("help keys are exactly the verbs index.ts dispatches on", () => {
 
 test("every documented example parses to the verb it documents, with no option error", () => {
   for (const [verb, v] of Object.entries(VERBS)) {
-    const argv = words(v.example);
-    assert.equal(argv[0], "zettel", `${verb}: an example must be a runnable command line: ${v.example}`);
-    const parsed = parseArgv(argv.slice(1), CLI_OPTIONS, TEXT_AFTER);
-    assert.equal(parsed.error, null, `${verb}: example fails to parse — ${parsed.error}\n  ${v.example}`);
-    assert.equal(parsed.positionals[0], verb, `${verb}: example must invoke '${verb}', got '${parsed.positionals[0]}'`);
+    for (const example of examplesOf(v)) {
+      const argv = words(example);
+      assert.equal(argv[0], "zettel", `${verb}: an example must be a runnable command line: ${example}`);
+      const parsed = parseArgv(argv.slice(1), CLI_OPTIONS, TEXT_AFTER);
+      assert.equal(parsed.error, null, `${verb}: example fails to parse — ${parsed.error}\n  ${example}`);
+      assert.equal(parsed.positionals[0], verb, `${verb}: example must invoke '${verb}', got '${parsed.positionals[0]}'`);
+    }
   }
 });
 
@@ -191,7 +196,7 @@ test("every usage line parses as written: options land as options, wherever the 
 // stated in the report: claims about SEMANTICS ("Ctrl+C stops both") are not derivable from a
 // grep, and only an executed example pins those.
 
-const HELP_TEXT = [FRONT_PAGE, ...Object.values(VERBS).flatMap((v) => [v.usage, v.example, v.prose])].join("\n");
+const HELP_TEXT = [FRONT_PAGE, ...Object.values(VERBS).flatMap((v) => [v.usage, ...examplesOf(v), v.prose])].join("\n");
 
 const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
 const srcFiles = (d: string): string[] =>
@@ -220,26 +225,28 @@ test("every environment variable named in help is one the source actually reads"
 test("every placeholder used in an example is in the vocabulary the gate substitutes", () => {
   const vocab = new Set<string>(EXAMPLE_PLACEHOLDERS);
   for (const [verb, v] of Object.entries(VERBS)) {
-    for (const [tok] of v.example.matchAll(/\b[A-Z][A-Z0-9-]{2,}\b/g)) {
-      assert.ok(
-        vocab.has(tok),
-        `${verb}: example uses placeholder ${tok}, which is not in EXAMPLE_PLACEHOLDERS — help-examples.test.ts has no real value to substitute for it, so the example would never be executed`,
-      );
-    }
-    // The record directory is the one other substituted token, and it is a fixed spelling for the
-    // same reason: the gate replaces it with a real record. Global identity examples are
-    // recordless by design.
-    if (verb !== "bootstrap" && v.example !== "zettel seat --global julian-krispel") {
-      assert.ok(
-        v.example.includes("thesis.zettel"),
-        `${verb}: an example must name the record 'thesis.zettel' — that spelling is the gate's substitution point: ${v.example}`,
-      );
+    for (const example of examplesOf(v)) {
+      for (const [tok] of example.matchAll(/\b[A-Z][A-Z0-9-]{2,}\b/g)) {
+        assert.ok(
+          vocab.has(tok),
+          `${verb}: example uses placeholder ${tok}, which is not in EXAMPLE_PLACEHOLDERS — help-examples.test.ts has no real value to substitute for it, so the example would never be executed`,
+        );
+      }
+      // The record directory is the one other substituted token, and it is a fixed spelling for the
+      // same reason: the gate replaces it with a real record. Global identity examples are
+      // recordless by design.
+      if (verb !== "bootstrap" && example !== "zettel seat --global julian-krispel") {
+        assert.ok(
+          example.includes("thesis.zettel"),
+          `${verb}: an example must name the record 'thesis.zettel' — that spelling is the gate's substitution point: ${example}`,
+        );
+      }
     }
   }
   // The other direction: a placeholder nobody uses is dead vocabulary the gate silently carries.
   for (const p of vocab) {
     assert.ok(
-      Object.values(VERBS).some((v) => v.example.includes(p)),
+      Object.values(VERBS).some((v) => examplesOf(v).some((example) => example.includes(p))),
       `${p} is in EXAMPLE_PLACEHOLDERS but no example uses it`,
     );
   }

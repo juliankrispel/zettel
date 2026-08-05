@@ -3,18 +3,16 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import {
-  deserialize, serialize, positionIdAt, positionCount, parsePositionId, serializePositionId,
-  authorship, materialize, type Doc, type PositionId, type Skip,
+  serialize, serializePositionId,
+  materialize, type Doc, type PositionId, type Skip,
 } from "@zettel/model";
-import { project, type ProjTree, type BlockNode } from "@zettel/projection";
 import { fromDoc, serialize as toMarkdown } from "@zettel/markdown";
 import { registerCommentIsland } from "@zettel/island-comment";
-import type { ReactionSummary } from "@zettel/island-comment";
 import { registerGlossIsland } from "@zettel/island-gloss";
 import { registerFigureIsland } from "@zettel/island-figure";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
-import { readThreads, seatsInDoc, mentionedSeats, isBodyBlock } from "@zettel/marginalia";
+import { readThreads, seatsInDoc, mentionedSeats } from "@zettel/marginalia";
 import { parseArgv, CLI_OPTIONS, TEXT_AFTER } from "./args.ts";
 import { runWatch } from "./watch/index.ts";
 import type { Wake } from "./watch/decide.ts";
@@ -32,6 +30,13 @@ import {
   type SeatRead, type SeatSource,
 } from "./seat.ts";
 import { renderHelp, VERBS } from "./help.ts";
+import {
+  blockHandleExists, blockReading, bodyReadings, renderBody, renderBodyJson, renderThread,
+  renderThreads, resolveThread, threadHandleExists, unlabeledHandle,
+  type BlockReading,
+} from "./reading.ts";
+import { findReadings, renderFindJson, renderFindText } from "./find.ts";
+import { readSince, renderSince } from "./since.ts";
 
 // The advisor's headless CLI (model + projection only — no DOM, no editor). Consumer-zero
 // for the collaboration core: it reads a doc DIRECTORY from disk, projects it, and appends
@@ -50,138 +55,10 @@ const clientFor = (dir: string, agent: string): Client => {
   return new Client(agent, baseJson, txns);
 };
 
-// ---- projection → text -----------------------------------------------------
-
-const PREFIX: Record<string, (t: string) => string> = {
-  heading: (t) => `# ${t}`,
-  "heading-2": (t) => `## ${t}`,
-  paragraph: (t) => t,
-  "list-item": (t) => `  - ${t}`,
-  blockquote: (t) => `> ${t}`,
-  code: (t) => t.split("\n").map((l) => `    ${l}`).join("\n"),
-  // No `marginalia` entry: `renderBlocks` never reaches this table for the comment region (see
-  // `isBodyBlock` below). An entry here would be a second, unreachable statement of that rule.
-};
-
-const inlineText = (b: BlockNode): string =>
-  b.inline.map((n) => (n.kind === "text" ? n.text : n.kind === "island" ? "🗨" : "￼")).join("");
-
-// `isBodyBlock` is IMPORTED from @zettel/marginalia rather than spelled out here: the newsprint
-// surface hides exactly the same blocks (tools/newsprint/web/main.ts), and two independent copies
-// of "what counts as body text" is precisely the drift that put a raw U+FFFC on someone's screen.
-// `parentType` is threaded so a list ITEM can be rendered according to the container it
-// sits in: `list-item` is the child of both `list` and `ordered-list` (M2.5 — what makes an
-// item ordered is its container, not a second item type), and a numbered list read back as
-// bullets would misreport the document it is reading. The counter is per children-array, so
-// each list numbers from 1 and a nested list restarts.
-const renderBlocks = (blocks: readonly BlockNode[], out: string[], parentType?: string): void => {
-  let ordinal = 0;
-  for (const b of blocks) {
-    if (isBodyBlock(b.blockType)) {
-      if (b.blockType === "list-item") {
-        ordinal += 1;
-        out.push(parentType === "ordered-list" ? `  ${ordinal}. ${inlineText(b)}` : `  - ${inlineText(b)}`);
-      } else {
-        const fn = PREFIX[b.blockType] ?? ((t: string) => t);
-        out.push(fn(inlineText(b)));
-      }
-    }
-    renderBlocks(b.children, out, b.blockType);
-  }
-};
-
-const readingText = (tree: ProjTree): string => {
-  const out: string[] = [];
-  renderBlocks(tree.children, out);
-  return out.join("\n");
-};
-
-// THE ANNOTATED READING: the body, with one optional column per line.
-//
-// `--authors` has always prefixed each line with `[agent]`. `--handles` adds a column to its LEFT
-// carrying the block handle, because a block handle is the one argument `zettel comment` takes and
-// cannot derive — and until this existed, no verb printed one. (The front page said so, and told
-// the reader to open threads in the editor instead; the shipped editor has no comment surface, so
-// that was a door to nowhere. See help.ts.)
-//
-// THE HANDLE IS PRINTED BARE, first on the line, followed by whitespace. Not `[26.anVsaWFu]`, the
-// way the author column is bracketed: a reader lifts this token off the screen and pastes it into
-// `zettel comment`, and a bracket they have to strip makes the printed thing a DESCRIPTION of a
-// handle rather than a handle. The two columns differ in kind — one is a label, one is an argument
-// — so they are spelled differently on purpose.
-//
-// The handle column is padded to a common width (handles vary in length with the minting agent's
-// name) so the prose stays readable as a column; the author column is not, which keeps `--authors`
-// alone byte-for-byte what it always printed.
-const annotatedText = (
-  doc: Doc,
-  want: { readonly handles: boolean; readonly authors: boolean },
-): { text: string; empties: number } => {
-  // The rows must match `renderBlocks`: body blocks only. List/container markers are real model
-  // structure but they render no line here; printing handles for them shifts every following
-  // handle beside the wrong visible text.
-  const spans = blockSpans(doc).filter((b) => isBodyBlock(b.markerType));
-  const handles = spans.map((b) => serializePositionId(b.id));
-  const width = handles.reduce((w, h) => Math.max(w, h.length), 0);
-  const authors = spans.map((b) => `[${authorship(doc, b.from - 1, b.from)[0]?.agent ?? b.id.agent}]`);
-
-  const text = readingText(project(doc))
-    .split("\n")
-    .map((line, i) => {
-      const cells: string[] = [];
-      if (want.handles) cells.push((handles[i] ?? "").padEnd(width));
-      if (want.authors) cells.push(authors[i] ?? "[?]");
-      return [...cells, line].join(" ").replace(/\s+$/, "");
-    })
-    .join("\n");
-
-  return { text, empties: 0 };
-};
-
-const chip = (rs: readonly ReactionSummary[]): string => rs.length ? "  " + rs.map((r) => `${r.emoji}${r.count}`).join(" ") : "";
-const commentsText = (doc: Doc, showDeleted: boolean): string => {
-  const threads = readThreads(doc, { showDeleted });
-  if (threads.length === 0) return "(no comments)";
-  const tag = (deleted: boolean, by?: string): string => (deleted ? `[retracted by ${by ?? "?"}] ` : "");
-  return threads
-    .map((t) => {
-      const state = t.deleted ? tag(true, t.deletedBy) : t.resolved ? "[resolved] " : "";
-      const head = `● ${state}“${t.anchorText || "(deleted)"}”  thread=${t.handle}${chip(t.reactions)}`;
-      const replies = t.replies
-        .map((r) => `    ${tag(r.deleted, r.deletedBy)}${r.author}: ${r.text}${chip(r.reactions)}   reply=${r.handle}`)
-        .join("\n");
-      return replies ? `${head}\n${replies}` : head;
-    })
-    .join("\n\n");
-};
-
 const positionLike = (v: unknown): v is PositionId =>
   v !== null && typeof v === "object" &&
   typeof (v as Partial<PositionId>).agent === "string" &&
   typeof (v as Partial<PositionId>).counter === "number";
-
-interface ThreadTarget {
-  readonly thread: string;
-  readonly source: "thread" | "reply";
-}
-
-const unlabeledHandle = (handle: string): string =>
-  handle.startsWith("thread=") || handle.startsWith("reply=") ? handle.slice(handle.indexOf("=") + 1) : handle;
-
-const threadTargetForHandle = (doc: Doc, handle: string): ThreadTarget | null => {
-  const target = unlabeledHandle(handle);
-  for (const t of readThreads(doc)) {
-    if (t.handle === target) return { thread: t.handle, source: "thread" };
-    if (t.replies.some((r) => r.handle === target)) return { thread: t.handle, source: "reply" };
-  }
-  return null;
-};
-
-const blockHandleExists = (doc: Doc, handle: string): boolean =>
-  blockSpans(doc).some((x) => serializePositionId(x.id) === unlabeledHandle(handle));
-
-const threadHandleExists = (doc: Doc, handle: string): boolean =>
-  readThreads(doc).some((t) => t.handle === unlabeledHandle(handle));
 
 const blockAsThreadError = (dir: string, handle: string): Error =>
   new Error(
@@ -189,9 +66,9 @@ const blockAsThreadError = (dir: string, handle: string): Error =>
     `threads are printed by 'zettel read ${dir} --comments'`,
   );
 
-const threadAsBlockError = (dir: string, handle: string): Error =>
+const threadAsBlockError = (dir: string, handle: string, door: string): Error =>
   new Error(
-    `comment: no block ${unlabeledHandle(handle)} — that names a THREAD; ` +
+    `${door}: no block ${unlabeledHandle(handle)} — that names a THREAD; ` +
     `blocks are printed by 'zettel read ${dir} --handles'`,
   );
 
@@ -200,6 +77,14 @@ const requireThreadHandle = (doc: Doc, dir: string, handle: string): string => {
   if (threadHandleExists(doc, target)) return target;
   if (blockHandleExists(doc, target)) throw blockAsThreadError(dir, target);
   throw new Error(`thread handle not found: ${target}`);
+};
+
+const requireBodyBlock = (doc: Doc, dir: string, handle: string, door: string): BlockReading => {
+  const target = unlabeledHandle(handle);
+  const block = blockReading(doc, target);
+  if (block !== null) return block;
+  if (resolveThread(doc, target) !== null) throw threadAsBlockError(dir, target, door);
+  throw new Error(`${door}: block handle not found: ${target}`);
 };
 
 interface WakeContext {
@@ -248,65 +133,85 @@ const postWorking = async (
   }
 };
 
-// ---- blocks: ONE walk, shared by the listing and by `comment` ---------------
-//
-// Every block in reading order, with the text range it owns. Both consumers go through this:
-// `--handles` decides what to print, `comment` decides what to anchor and what to refuse. They
-// MUST NOT be two walks — the listing's job is to say which blocks `comment` will accept, and a
-// second implementation of "which blocks are those" is a promise that can drift from the thing it
-// promises. (This is the same lesson as the tarball gate's derived-not-listed asset manifest: a
-// second copy of a fact is the copy that goes stale.)
-
-interface BlockSpan {
-  readonly id: PositionId;
-  readonly markerOffset: number;
-  readonly markerType: string;
-  readonly parent: PositionId | undefined;
-  /** First text offset inside the block (just past its marker). */
-  readonly from: number;
-  /** One past the block's last atom; equal to `from` when the block is empty. */
-  readonly to: number;
-}
-
-const blockSpans = (doc: Doc): BlockSpan[] => {
-  const runs = [...doc.store.runs()].filter((r) => !r.deleted);
-  const out: BlockSpan[] = [];
-  let offset = 0;
-  for (let i = 0; i < runs.length; i++) {
-    const r = runs[i]!;
-    if (r.kind === "marker") {
-      const markerOffset = offset;
-      const from = offset + 1;
-      let to = from;
-      for (let j = i + 1; j < runs.length; j++) {
-        const rr = runs[j]!;
-        if (rr.kind === "marker") break;
-        to += rr.kind === "text" ? rr.text.length : 1;
-      }
-      out.push({ id: r.id, markerOffset, markerType: r.markerType, parent: r.parent, from, to });
-    }
-    offset += r.kind === "text" ? r.text.length : 1;
-  }
-  return out;
-};
-
 // THE refusal predicate, stated once. `comment` throws on it; `--handles` still prints the marker
 // handle because the handle names the block, while the write verb owns this refusal.
 const commentable = (r: { readonly from: number; readonly to: number }): boolean => r.to > r.from;
 
-const blockRange = (doc: Doc, markerId: PositionId): BlockSpan => {
-  const b = blockSpans(doc).find((x) => x.id.agent === markerId.agent && x.id.counter === markerId.counter);
-  if (!b) throw new Error(`zettel: block handle not found: ${serializePositionId(markerId)}`);
-  return b;
-};
-
 // ---- verbs -----------------------------------------------------------------
 
-const cmdRead = (dir: string, flags: ReadonlySet<string>): void => {
+interface ReadScopeOptions {
+  readonly block: string | null;
+  readonly thread: string | null;
+  readonly context: string | null;
+  readonly since: string | null;
+}
+
+const cmdRead = (dir: string, flags: ReadonlySet<string>, scope: ReadScopeOptions): void => {
   // Read attributes nothing, so it never needs a real identity — "anonymous/read" is a label
   // for the Client constructor's benefit, not a seat anyone can write under (requireAgent, not
   // this, guards every write path).
+  const selected = [scope.block, scope.thread, scope.since].filter((value) => value !== null);
+  if (selected.length > 1) throw new Error("read: choose one scope: --block, --thread, or --since");
+  if (scope.context !== null && scope.block === null) throw new Error("read: --context belongs to --block");
+
+  const json = flags.has("json");
+  if (json) {
+    if (!flags.has("handles")) throw new Error("read: --json requires --handles");
+    if (flags.has("comments") || flags.has("markdown") || flags.has("show-deleted") || selected.length > 0) {
+      throw new Error("read: --handles --json cannot be mixed with comments, markdown, deleted, or scoped output");
+    }
+    const c = clientFor(dir, resolveSeat(dir, ARGV_AGENT)?.seat ?? "anonymous/read");
+    const output = renderBodyJson(bodyReadings(c.doc));
+    if (output.length > 0) console.log(output);
+    return;
+  }
+
+  if (scope.since !== null) {
+    if (flags.has("markdown") || flags.has("comments") || flags.has("show-deleted") || flags.has("handles") || flags.has("authors")) {
+      throw new Error("read --since: it is one causal reading; remove the other read-format flags");
+    }
+    if (!/^\d+$/.test(scope.since)) {
+      throw new Error(`read --since: seq must be a non-negative integer, not ${JSON.stringify(scope.since)}`);
+    }
+    const since = Number(scope.since);
+    if (!Number.isSafeInteger(since)) throw new Error(`read --since: seq is outside the safe integer range: ${scope.since}`);
+    const { baseJson, txns } = readDir(dir);
+    console.log(renderSince(readSince(baseJson, txns, since)));
+    return;
+  }
+
   const c = clientFor(dir, resolveSeat(dir, ARGV_AGENT)?.seat ?? "anonymous/read");
+
+  if (scope.block !== null) {
+    if (flags.has("markdown") || flags.has("comments") || flags.has("show-deleted")) {
+      throw new Error("read --block: markdown, comments, and show-deleted are separate readings");
+    }
+    const context = scope.context === null ? 0 : Number(scope.context);
+    if (!/^\d+$/.test(scope.context ?? "0") || !Number.isSafeInteger(context)) {
+      throw new Error(`read --block: --context must be a non-negative integer, not ${JSON.stringify(scope.context)}`);
+    }
+    const rows = bodyReadings(c.doc);
+    const target = unlabeledHandle(scope.block);
+    const at = rows.findIndex((row) => row.handle === target);
+    if (at < 0) requireBodyBlock(c.doc, dir, target, "read --block"); // shared namespace diagnosis
+    const chosen = rows.slice(Math.max(0, at - context), Math.min(rows.length, at + context + 1));
+    console.log(renderBody(chosen, { handles: true, authors: flags.has("authors") }));
+    return;
+  }
+
+  if (scope.thread !== null) {
+    if (flags.has("markdown") || flags.has("comments") || flags.has("show-deleted") || flags.has("handles") || flags.has("authors")) {
+      throw new Error("read --thread: print one thread by itself; remove the other read-format flags");
+    }
+    const target = resolveThread(c.doc, scope.thread);
+    if (target === null) {
+      if (blockHandleExists(c.doc, scope.thread)) throw blockAsThreadError(dir, scope.thread);
+      throw new Error(`thread handle not found: ${unlabeledHandle(scope.thread)}`);
+    }
+    console.log(renderThread(target.thread));
+    return;
+  }
+
   // THE EXIT. stdout is the document — a reader piping this into a file must get markdown and
   // nothing else — so what could NOT be exported is said on stderr instead of being dropped in
   // silence (ADR 021 at a boundary, gated as G-11). The lossy direction is the export, never the
@@ -327,11 +232,18 @@ const cmdRead = (dir: string, flags: ReadonlySet<string>): void => {
   }
   const handles = flags.has("handles");
   const authors = flags.has("authors");
-  if (handles || authors) {
-    const { text } = annotatedText(c.doc, { handles, authors });
-    console.log(text);
-  } else console.log(readingText(project(c.doc)));
-  if (flags.has("comments")) { console.log("\n--- comments ---"); console.log(commentsText(c.doc, flags.has("show-deleted"))); }
+  console.log(renderBody(bodyReadings(c.doc), { handles, authors }));
+  if (flags.has("comments")) {
+    console.log("\n--- comments ---");
+    console.log(renderThreads(readThreads(c.doc, { showDeleted: flags.has("show-deleted") })));
+  }
+};
+
+const cmdFind = (dir: string, query: string, json: boolean): void => {
+  const c = clientFor(dir, resolveSeat(dir, ARGV_AGENT)?.seat ?? "anonymous/read");
+  const results = findReadings(c.doc, query);
+  const output = json ? renderFindJson(results) : renderFindText(results);
+  if (output.length > 0) console.log(output);
 };
 
 // The MINTING set — which `@token`s in a reply become mention objects. Mirrors the browser's
@@ -380,10 +292,9 @@ const resumeWatchCommand = (opts: { dir: string; seat: string; butler: string })
 
 const cmdComment = async (dir: string, handle: string, textArg: string, butler: string | null): Promise<void> => {
   const c = clientFor(dir, requireAgent(dir));
-  if (threadHandleExists(c.doc, handle) && !blockHandleExists(c.doc, handle)) throw threadAsBlockError(dir, handle);
-  const range = blockRange(c.doc, parsePositionId(handle));
-  // Same predicate `read --handles` prints `(empty)` from, so the listing and the refusal cannot
-  // disagree about which blocks are commentable.
+  const range = requireBodyBlock(c.doc, dir, handle, "comment");
+  // The listing and this refusal share the same logical block range, so they cannot disagree
+  // about which handle names which block.
   if (!commentable(range)) throw new Error("zettel: cannot comment an empty block");
   const { file, handle: thread } = c.comment(range.from, range.to, Date.now());
   writeTxn(dir, file);
@@ -400,7 +311,7 @@ const cmdComment = async (dir: string, handle: string, textArg: string, butler: 
 
 const cmdRevise = (dir: string, handle: string, newText: string): void => {
   const c = clientFor(dir, requireAgent(dir));
-  const range = blockRange(c.doc, parsePositionId(handle));
+  const range = requireBodyBlock(c.doc, dir, handle, "revise");
   const oldText = materialize(c.doc).slice(range.from, range.to);
   if (oldText.includes("￼")) {
     throw new Error("zettel revise: this first slice only revises plain text blocks");
@@ -413,7 +324,7 @@ const cmdRevise = (dir: string, handle: string, newText: string): void => {
     range.markerOffset,
     range.from,
     range.to,
-    range.markerType,
+    range.blockType,
     range.parent,
     oldText,
     newText,
@@ -428,9 +339,20 @@ const cmdRevise = (dir: string, handle: string, newText: string): void => {
   console.log(oldText);
 };
 
+const cmdRemove = (dir: string, handle: string): void => {
+  const c = clientFor(dir, requireAgent(dir));
+  const block = requireBodyBlock(c.doc, dir, handle, "remove");
+  const removed = materialize(c.doc).slice(block.from, block.to);
+  const file = c.deleteRange(block.markerOffset, block.to - block.markerOffset, Date.now());
+  writeTxn(dir, file);
+  // The payload owns EOF. console.log would append a newline the record did not contain and turn
+  // an echo into a near-copy—the exact kind of quiet corruption this command exists to expose.
+  process.stdout.write(`removed ${block.handle}${actingSuffix()}\nremoved bytes follow:\n${removed}`);
+};
+
 const cmdReply = async (dir: string, thread: string, textArg: string, butler: string | null): Promise<void> => {
   const c = clientFor(dir, requireAgent(dir));
-  const target = threadTargetForHandle(c.doc, thread);
+  const target = resolveThread(c.doc, thread);
   if (target === null) {
     if (blockHandleExists(c.doc, thread)) throw blockAsThreadError(dir, thread);
     throw new Error(
@@ -439,18 +361,18 @@ const cmdReply = async (dir: string, thread: string, textArg: string, butler: st
       "or pass any reply= handle inside that thread.",
     );
   }
-  const file = c.reply(target.thread, textArg, Date.now(), await mintableSeats(c.doc, butler));
+  const file = c.reply(target.thread.handle, textArg, Date.now(), await mintableSeats(c.doc, butler));
   writeTxn(dir, file);
-  console.log(`replied to ${target.thread}${target.source === "reply" ? ` via ${thread}` : ""}${summoned(file)}${actingSuffix()}`);
+  console.log(`replied to ${target.thread.handle}${target.source === "reply" ? ` via ${thread}` : ""}${summoned(file)}${actingSuffix()}`);
 };
 
 const cmdAnswer = async (dir: string, targetArg: string, textArg: string, butler: string | null): Promise<void> => {
   const self = requireAgent(dir);
   const c = clientFor(dir, self);
-  const byHandle = threadTargetForHandle(c.doc, targetArg);
+  const byHandle = resolveThread(c.doc, targetArg);
   const wakeContext = wakeContextFromFile(dir, targetArg, c.doc);
   const thread =
-    byHandle?.thread ??
+    byHandle?.thread.handle ??
     wakeContext.thread;
   if (thread === null) {
     throw new Error(
@@ -543,6 +465,10 @@ const ARGV_AGENT = PARSED.options["agent"] ?? null;
 const BUTLER = PARSED.options["butler"] ?? null;
 const PORT = PARSED.options["port"] ?? null;
 const BUTLER_PORT = PARSED.options["butler-port"] ?? null;
+const READ_BLOCK = PARSED.options["block"] ?? null;
+const READ_THREAD = PARSED.options["thread"] ?? null;
+const READ_CONTEXT = PARSED.options["context"] ?? null;
+const READ_SINCE = PARSED.options["since"] ?? null;
 const argv = PARSED.positionals;
 
 // The seat the current command actually acted as, recorded by requireAgent so the verbs can
@@ -749,10 +675,16 @@ const main = async (): Promise<void> => {
   else if (!dir) usage();
   else if (verb === "read") {
     warnIfUnbootstrapped(verb, dir);
-    cmdRead(dir, flags);
+    cmdRead(dir, flags, { block: READ_BLOCK, thread: READ_THREAD, context: READ_CONTEXT, since: READ_SINCE });
+  }
+  else if (verb === "find") {
+    warnIfUnbootstrapped(verb, dir);
+    if (rest.length !== 1) usage();
+    else cmdFind(dir, rest[0]!, flags.has("json"));
   }
   else if (verb === "comment") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdComment(dir, rest[0], text(1), BUTLER); }
   else if (verb === "revise") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else cmdRevise(dir, rest[0], text(1)); }
+  else if (verb === "remove") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest.length !== 1) usage(); else cmdRemove(dir, rest[0]); }
   else if (verb === "reply") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdReply(dir, rest[0], text(1), BUTLER); }
   else if (verb === "answer") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdAnswer(dir, rest[0], text(1), BUTLER); }
   else if (verb === "resolve") { warnIfUnbootstrapped(verb, dir); if (!rest[0]) usage(); else cmdResolve(dir, rest[0]); }
