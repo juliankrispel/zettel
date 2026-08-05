@@ -364,13 +364,22 @@ export const createTxnLoop = (
     if (result.history === before) return false;
     doc = result.doc;
     history = result.history;
-    // An undo is a txn like any other: `history.ts` appended exactly the counter-transaction it
-    // applied, and `result.doc` is what applying it produced -- both endpoints, in hand, here.
-    recordApplied(beforeDoc, result.history.log[result.history.log.length - 1]!.tx, doc);
     // undo()/redo() (history.ts) APPEND exactly one fresh entry -- the counter-transaction
-    // they just applied -- so its `.tx` is the exact committed Transaction onCommit owes
-    // its listeners, tagged with this call's own origin.
+    // they just applied -- so its `.tx` is the exact committed Transaction onCommit owes its
+    // listeners, tagged with this call's own origin, and `result.doc` is what applying it
+    // produced: both endpoints in hand, at this line and nowhere else.
+    //
+    // DERIVED ONCE, PASSED TWICE. The hint used to re-derive `log[log.length - 1]!.tx`
+    // independently three lines above this `const` -- two spellings of "the txn just applied",
+    // which made `undoRedo` the ONE recording site in the repo that INFERS its transaction
+    // across a module boundary (from `history.ts`'s append contract) rather than handing over
+    // the same variable it just applied, as `commit`, `applyExternal`, `store.ts` and
+    // `mount.ts` all do. That is exactly the residual `reading.ts`'s "one construction site"
+    // header names as caught by nothing -- a SINGLE-transaction seam recording some OTHER
+    // transaction entirely, with no batch asymmetry for a compound gate to exploit. Keep the
+    // two consumers on one binding; re-deriving either one re-opens it.
     const entry = result.history.log[result.history.log.length - 1]!;
+    recordApplied(beforeDoc, entry.tx, doc);
     pendingCommits.push({ txn: entry.tx, origin: kind });
     return true;
   };

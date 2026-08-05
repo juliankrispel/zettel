@@ -23,8 +23,8 @@
 // chain was folded, and a non-empty one names which path was taken instead.
 import { expect, test } from "vitest";
 import {
-  doc, marker, text, pid, tx, spliceAt, readingOf, fallbackCollector,
-  debugSetReadingFallbackSinkForTest, type Doc,
+  doc, marker, text, pid, tx, spliceAt, turnInto, readingOf, fallbackCollector,
+  debugSetReadingFallbackSinkForTest, debugMemoStateForTest, recomputeIndex, type Doc,
 } from "@zettel/model";
 import { createTxnLoop } from "./txn-loop.js";
 
@@ -71,6 +71,62 @@ test("an undo hands its counter-transaction to the next read", () => {
   expect(reasons, "the undo's own transaction never reached the next read").toEqual([]);
   // And the undo really moved the doc, so the empty list above is not the empty list of a no-op.
   expect(loop.getDoc().store, "fixture check: the undo produced a new store").not.toBe(d0.store);
+});
+
+// GUARDS *WHAT* `undoRedo` RECORDS, not merely that it records -- the half the test above cannot
+// see, and the reason `undoRedo` no longer re-derives its own transaction (txn-loop.ts, the
+// `const entry` derived once and passed twice).
+//
+// WHY A SEPARATE FIXTURE. The test above undoes a SPLICE, and a splice-only chain is exactly the
+// shape `reading.ts`'s residual measured to be blind: `IndexState` indexes markers and claims, so
+// folding the wrong text splice and folding the right one produce the SAME state. This one undoes
+// a `turnInto` -- a mark op, the shape every block conversion is made of -- so the transaction's
+// identity is visible in the index. Three history entries exist by the time the undo lands, so
+// "the last entry" and "some other entry" are genuinely different transactions; with one entry a
+// wrong-index mutation would be indistinguishable from the right one and the gate could not fail.
+//
+// COUNTED, NEVER TIMED, and read through TWO doors: the memoized `IndexState` against
+// `recomputeIndex`'s oracle (the differential every other seam gate uses), and the user-visible
+// consequence -- `blockSpan().effectiveType` -- so a reader who does not hold the index in their
+// head can still see what the defect costs.
+//
+// PROVEN BY MUTATION: recording `result.history.log[0]!.tx` instead of the appended entry (honest
+// endpoints, a real transaction, just not THIS one) leaves the whole suite green and reddens only
+// here -- the fold keeps the retired `blockType` claim, so an undone list item stays `list-item`.
+test("an undo records the counter-transaction ITSELF, not merely some transaction with honest endpoints", () => {
+  const loop = createTxnLoop(base(), { agent: "u" });
+  const d0 = loop.getDoc();
+  const seedMarker = pid("seed", 0);
+
+  // log[0]: a plain splice. Deliberately FIRST, so `log[0]` is a real, honest, applied
+  // transaction -- the mutation this gate exists to catch is not "records garbage", it is
+  // "records the wrong one of several true things".
+  loop.commit(tx({ origin: "test", agent: "u" }, spliceAt(d0, 1, 0, [text(pid("u", 1), "Z")])), "edit");
+  // log[1]: the block conversion. `turnInto` is a mark op and REUSES the store (marks.ts), so this
+  // advance is visible only in `markOps` -- which is the whole reason the index's identity is the
+  // PAIR and not the store alone.
+  loop.commit(tx({ origin: "test", agent: "u" }, turnInto(loop.getDoc(), seedMarker, "list-item", pid("u", 50))), "edit");
+  expect(
+    readingOf(loop.getDoc(), loop.takeHints()).blockSpan(seedMarker)?.effectiveType,
+    "fixture check: the conversion landed",
+  ).toBe("list-item"); // also primes the memo on the post-conversion doc, uncollected
+
+  // log[2]: the counter-transaction. Under the mutation, `log[0]`'s splice is folded instead.
+  const reasons = collect(() => {
+    expect(loop.undoRedo("undo"), "fixture check: there was something to undo").toBe(true);
+    readWithHints(loop);
+  });
+  expect(reasons, "the chain was rejected -- this gate needs a FOLD to observe, not a recompute").toEqual([]);
+
+  const undone = loop.getDoc();
+  expect(
+    debugMemoStateForTest(undone),
+    "the folded index disagrees with the oracle: undoRedo recorded a transaction other than the one it applied",
+  ).toEqual(recomputeIndex(undone));
+  expect(
+    readingOf(undone).blockSpan(seedMarker)?.effectiveType,
+    "an undone block conversion still reads as converted",
+  ).toBe("paragraph");
 });
 
 // GUARDS `applyExternal`'s `recordApplied(beforeThis, t, doc)` AGAINST DELETION, and against that
