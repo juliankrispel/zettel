@@ -11,9 +11,9 @@
 // (packages/view-dom/src/mount.ts), so the surface has inherited them since M1; a second
 // handler here would double-fire the gesture.
 import { matchInputRule } from "../../../packages/editor/src/input-rules.ts";
-import { inputRuleOps } from "../../../packages/editor/src/input-rule-ops.ts";
+import { inputRuleOps, blockSpanAt } from "../../../packages/editor/src/input-rule-ops.ts";
 import { type Editor } from "@zettel/editor";
-import { readingOf, type Allocator } from "@zettel/model";
+import { type Allocator } from "@zettel/model";
 
 export interface InputRuleDeps {
   // A getter, not the editor itself: the listener is attached during boot and the
@@ -49,7 +49,7 @@ export const handleVocabularyKeydown = (e: KeyboardEvent, deps: InputRuleDeps): 
   const sel = editor.selectionOffsets();
   if (sel === null || sel.from !== sel.to) return false;
 
-  const span = readingOf(editor.doc).blockSpanAt(sel.from);
+  const span = blockSpanAt(editor.doc, sel.from);
   if (span === null) return false;
   const textBeforeCaret = span.text.slice(0, sel.from - span.contentStart);
 
