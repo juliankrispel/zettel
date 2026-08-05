@@ -184,6 +184,10 @@ story), comments-v2 slice 4 (re-homes to M2/M3), summon affordance + row 15 comp
 (re-home to M2/M3). **The homepage retires as a finished artifact once Julian publishes
 Revision 4** — no further slices target it. ~~Active row: 22 only.~~
 
+> **The Revision 4 checklist now exists as a real artifact: [`docs/revision-4-checklist.md`](revision-4-checklist.md).**
+> The item below is item 2 there; the others are the multi-seat caveat, the divergence class closing
+> by retirement, and Julian's own records review and publish ceremony.
+>
 > **Before Revision 4 retires the homepage — one concept review, added 2026-08-04.** Branch
 > `claude/conversation-pane` holds an **unlanded** selection-consolidation affordance:
 > `#createAffordance`, one element holding *Comment | Gloss* hairline-divided, replacing the old
