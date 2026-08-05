@@ -1321,13 +1321,36 @@ right thing at N=1, where a scan and a lookup are indistinguishable."
 ## Task 9: Thread the hints at the seams
 
 **Files:**
-- Modify: `packages/editor-core/src/store.ts` (record lineage endpoints at `commit` / `applyExternal`)
+- Modify: `packages/model/src/reading.ts` (the single `recordHint` construction site)
+- Modify: `packages/editor-core/src/store.ts` (record endpoints at `commit` / `applyExternal`)
 - Modify: `packages/view-dom/src/mount.ts` (`:1731` probe chain passes its own txs)
 - Test: `packages/fuzz/src/reading-fallback.test.ts` (the compound-member gate)
 
 **Interfaces:**
-- Consumes: `HintLink` (Task 6).
-- Produces: the seams emit `readonly HintLink[]` covering everything applied since the last one.
+- Consumes: `HintLink` (Task 6) — `{ txn, before: Doc, after: Doc }`, every joint compared on both fields.
+- Produces: `recordHint(beforeDoc, txn, afterDoc): HintLink`, and seams emitting `readonly HintLink[]` covering everything applied since the last one.
+
+> ### The unverifiable residual, and how far it CAN be closed
+>
+> `verifies` proves the **endpoints**. Nothing ties `link.txn` to the `before → after` transition it
+> claims to describe — a seam recording `{ txn: someOtherTxn, before: A, after: B }` verifies
+> cleanly and folds the wrong transaction. **Read-time verification genuinely cannot close this:**
+> applying the txn to check it is recompute-grade, which defeats the entire point of the hint. The
+> trust boundary is the seam, and that is final.
+>
+> **But it can be narrowed from a discipline into a review surface, and it must be.**
+>
+> 1. **One construction site.** `HintLink` is built only by a shared `recordHint(beforeDoc, txn,
+>    afterDoc)` helper colocated with the apply seam. **No caller may assemble a link literal by
+>    hand**, enforced by a grep-gate asserting exactly one construction site in the codebase.
+>    "Every seam records honestly" is an N-site discipline that decays; "the one function that
+>    builds links is honest" is a single-site property one review can hold forever.
+> 2. **Construction backstops it in CI, for free.** The differential gate already drives the real
+>    seams end to end over the corpus, so a *systematically* dishonest seam diverges from the
+>    oracle in CI even though production cannot check any individual link.
+>
+> Trust narrowed to one audited function, backstopped by construction. That is as closed as this
+> class gets — write the brief that way, not as "the seams must be honest."
 
 - [ ] **Step 1: Write the compound-member gate**
 
