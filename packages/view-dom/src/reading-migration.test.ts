@@ -1,0 +1,232 @@
+// @vitest-environment jsdom
+//
+// THE HEADLINE, ASSERTED. `hasChildBlocks` walked every run in the record and called
+// `infoForMarker` per live marker, and `infoForMarker` -> `blockInfoForMarker` did
+// `[...doc.store.runs()].find(...)` to fetch the run for a marker id it had just been HANDED --
+// while its own caller (`blockInfo`) had already computed that bound via `store.blockAt` and
+// thrown it away. One Enter inside a blockquote therefore materialised the whole record once per
+// marker: O(record^2), on a keypress path.
+//
+// COUNTED, NEVER TIMED. This repo has no wall-clock assertions and does not gain one here (see
+// vitest.config.ts's timeout comment, and ADR 022's enforcement clause: a bound "cannot hide
+// behind a fast machine", and equally cannot be *convicted* by a busy one).
+//
+// ── WHAT THIS GATE OBSERVES, AND WHY IT IS NOT JUST `runs()` ──────────────────────────────────
+//
+// A boundedness gate must observe EVERY container the closure can reach, not the one the current
+// implementation happens to use. This exact gate class has failed twice on this branch by
+// watching too narrow a door -- once counting `Map` operations while the closure still held a
+// `Doc`, so an injected `store.runs()` walk left it green. So this one instruments BOTH store
+// iterators:
+//
+//   * `runs()`   -- the unbounded door. Deliberately asserted at EXACTLY ZERO calls: after the
+//                   migration no function on this path may touch it at all, at any size.
+//   * `runsFrom(id)` -- the BOUNDED door (`blockSpan` arrives through it). Legitimate, but it is
+//                   an iterator, and a walk injected through it would be just as unbounded as one
+//                   through `runs()`. So its yielded runs are counted too, and the gate asserts
+//                   the TOTAL number of runs visited is IDENTICAL at 8, 64 and 512 blocks. A
+//                   constant is a constant regardless of which door it came through; anything
+//                   that reads the record shows up as a difference between the three sizes.
+import { test, expect, beforeEach, afterEach } from "vitest";
+import {
+  doc, pid, text, marker, inlineObject, sumTree, readingOf, debugSetReadingFallbackSinkForTest,
+  type Doc, type Run, type RunStore, type PositionId, type Chunk,
+} from "@zettel/model";
+import { mount, type MountHandle } from "./mount.js";
+
+// The aged-record shape (packages/fuzz/src/aged-record.ts), copied rather than imported for the
+// same reason setdoc-scaling.test.ts copies it: @zettel/fuzz is not a dependency of this package.
+// Block 0 is a LEAF BLOCKQUOTE -- the one block type whose Enter routes through `hasChildBlocks`
+// (mount.ts's split fold, the `bi.type === "blockquote"` arm). Every other block is a root-level
+// paragraph, which is what makes the record's SIZE the only thing changing across the sweep.
+const BLOCK_TEXT_LEN = 63;
+const POSITIONS_PER_BLOCK = BLOCK_TEXT_LEN + 1; // marker(1) + text(63) = 64 = the SumTree LEAF_TARGET
+const quoteLedRecord = (blocks: number): Doc => {
+  const runs: Run[] = [];
+  for (let i = 0; i < blocks; i++) {
+    const base = i * POSITIONS_PER_BLOCK;
+    runs.push(marker(pid("aged", base), i === 0 ? "blockquote" : "paragraph"));
+    runs.push(text(pid("aged", base + 1), "x".repeat(BLOCK_TEXT_LEN)));
+  }
+  return { store: sumTree(runs), markOps: [] };
+};
+
+interface Counts { runsCalls: number; runsVisited: number; runsFromCalls: number; runsFromVisited: number }
+
+// A store that reports what was actually ITERATED, not merely what was asked for: the counters
+// tick per YIELDED run, so a caller that opens an iterator and abandons it after one step is not
+// charged for the whole record (and, more to the point, one that drains it IS).
+const instrument = (base: RunStore): { store: RunStore; counts: Counts } => {
+  const counts: Counts = { runsCalls: 0, runsVisited: 0, runsFromCalls: 0, runsFromVisited: 0 };
+  function* tally<T>(it: Iterable<T>, tick: () => void): Generator<T> {
+    for (const x of it) { tick(); yield x; }
+  }
+  const store: RunStore = {
+    ...base,
+    chunks: (): Iterable<Chunk> => base.chunks(),
+    runs: (): Iterable<Run> => { counts.runsCalls++; return tally(base.runs(), () => { counts.runsVisited++; }); },
+    runsFrom: (id: PositionId): Iterable<Run> => {
+      counts.runsFromCalls++;
+      return tally(base.runsFrom(id), () => { counts.runsFromVisited++; });
+    },
+  };
+  return { store, counts };
+};
+
+let root: HTMLElement;
+let handle: MountHandle | undefined;
+beforeEach(() => { root = document.createElement("div"); document.body.appendChild(root); });
+afterEach(() => { handle?.destroy(); handle = undefined; root.remove(); });
+
+// Caret at the very end of the leading blockquote's own text, then one Enter. That is the
+// gesture: `blockInfo(lo)` resolves the blockquote, and the split fold asks `hasChildBlocks`.
+const enterAtEndOfLeadingQuote = (blocks: number, prime: boolean): Counts => {
+  const bare = quoteLedRecord(blocks);
+  const { store, counts } = instrument(bare.store);
+  const d: Doc = { ...bare, store };
+  handle = mount(root, d);
+
+  // PRIMING THE READING MEMO IS PART OF THE MEASUREMENT, NOT A CHEAT -- and the un-primed number
+  // is measured too (see the second test below). `readingOf` memoizes on the store OBJECT
+  // (WeakMap, reading.ts), so this is the SAME entry the keystroke will hit; it is exactly what
+  // Task 9's hint chain will make happen without a test asking. What is being isolated here is
+  // the MIGRATED FUNCTIONS' own cost. The one full `recomputeIndex` walk behind a cold memo is a
+  // different, already-tracked debt (`foreign-lineage`, reading.ts's reason table) and belongs to
+  // Task 9; charging it to `hasChildBlocks` would make this gate unable to tell the two apart --
+  // which is precisely the confusion it exists to prevent.
+  if (prime) readingOf(handle.getDoc());
+
+  const quote = root.querySelector("blockquote");
+  if (quote === null) throw new Error("fixture did not render a blockquote");
+  const walker = document.createTreeWalker(quote, NodeFilter.SHOW_TEXT);
+  const textNode = walker.nextNode() as Text | null;
+  if (textNode === null) throw new Error("expected a text node inside the blockquote");
+  const range = document.createRange();
+  range.setStart(textNode, BLOCK_TEXT_LEN);
+  range.collapse(true);
+  const sel = window.getSelection();
+  if (sel === null) throw new Error("no window Selection available");
+  sel.removeAllRanges();
+  sel.addRange(range);
+
+  counts.runsCalls = 0; counts.runsVisited = 0; counts.runsFromCalls = 0; counts.runsFromVisited = 0;
+  root.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertParagraph", cancelable: true, bubbles: true }));
+  return counts;
+};
+
+const SIZES = [8, 64, 512] as const;
+
+test("one Enter in a blockquote never materialises the record, at any record size", () => {
+  const measured = SIZES.map((blocks) => ({ blocks, counts: enterAtEndOfLeadingQuote(blocks, true) }));
+
+  for (const { blocks, counts } of measured) {
+    // The unbounded door, shut. Not "few calls" -- none.
+    expect(counts.runsCalls, `record of ${blocks} blocks called store.runs()`).toBe(0);
+  }
+  // And the bounded door stayed bounded: the SAME number of runs visited at 8, 64 and 512 blocks.
+  // Any read of the record -- through `runs()`, through a `runsFrom` walked past its own block, or
+  // through anything else that iterates -- is a difference between these three numbers.
+  const visited = measured.map(({ counts }) => counts.runsVisited + counts.runsFromVisited);
+  expect(
+    new Set(visited).size,
+    `runs visited per Enter grew with the record: ${measured.map(({ blocks }, i) => `${blocks}->${visited[i]}`).join(", ")}`,
+  ).toBe(1);
+});
+
+// THE RESIDUAL, MEASURED RATHER THAN ASSUMED. Un-primed, the first keystroke against a store the
+// memo has never seen still pays ONE `recomputeIndex` walk. This test pins that it is ONE walk --
+// linear in the record, not quadratic -- so the improvement is stated in the shape a reader can
+// check, and so that Task 9 (which removes even this by folding a verified hint) has a number to
+// beat rather than a feeling.
+test("un-primed, a cold Enter pays exactly one record walk -- linear, not quadratic", () => {
+  const measured = SIZES.map((blocks) => ({ blocks, counts: enterAtEndOfLeadingQuote(blocks, false) }));
+  for (const { blocks, counts } of measured) {
+    expect(counts.runsCalls, `record of ${blocks} blocks walked the record more than once`).toBe(1);
+    // 2 runs per block (marker + text), visited exactly once.
+    expect(counts.runsVisited, `record of ${blocks} blocks visited an unexpected number of runs`).toBe(blocks * 2);
+  }
+});
+
+// WHY `isBlockEmpty` DID NOT MOVE TO `blockSpan`, PINNED RATHER THAN ARGUED.
+//
+// The migration plan proposed `blockSpan(markerId).text === ""` for `isBlockEmpty`. It is a
+// DIFFERENT predicate, and this test is the counterexample: `BlockSpan` carries the block's TEXT,
+// while an island or inline-object occupies an offset and contributes no text (reading.ts's
+// `spanFrom`, the same rule as segment.ts). So a list item whose only content is one of those has
+// `text === ""` -- "empty" -- while the adjacency predicate `isBlockEmpty` has always answered
+// says it has content. The two route Enter to opposite branches, and the branch `text === ""`
+// picks is `emptyExit`, which RETIRES the item's marker: an Enter after an image would delete the
+// block holding it.
+//
+// `BlockSpan` has no field that would let a caller tell the two apart -- there is no position
+// count on it, only `text` -- so the fix is not "read a different field", it is that this question
+// is not one `blockSpan` answers. `isBlockEmpty` therefore kept its adjacency semantics and
+// changed only which DOOR it reads them through: `runsFrom(markerId)` (bounded, starts at the
+// block's own marker) instead of `[...runs()]` (the whole record, to find where to start).
+//
+// This is a GESTURE test, not an argument: it goes red under the plan's `text === ""` body (the
+// second item exits the list instead of continuing it, and its marker is retired), and green under
+// the adjacency predicate. The `blockSpan` assertion at the end pins WHY, so a future reader does
+// not have to re-derive it.
+//
+// NOTE ON THE FIXTURE'S IDS: a text run occupies ONE POSITION PER CHARACTER, and their ids are
+// derived by counting up from the run's own id -- so `text(pid("l",2), "first")` owns l:2..l:6 and
+// a later `marker(pid("l",3))` is an id COLLISION, not a distinct marker. The counters below are
+// spaced by 10 for that reason. (Measured the hard way: a colliding first draft of this fixture
+// made `runsFrom(item)` yield the PRECEDING text run and the caret resolve into the wrong block,
+// which reads exactly like a `runsFrom` contract violation and is not one.)
+test("Enter in a list item holding only an inline-object continues the list -- it does not exit it", () => {
+  const L = pid("l", 0);
+  const ITEM = pid("l", 30);
+  const d = doc(
+    marker(L, "list"),
+    marker(pid("l", 10), "list-item", {}, L),
+    text(pid("l", 20), "first"),
+    marker(ITEM, "list-item", {}, L),
+    inlineObject(pid("l", 40), "chip"),
+  );
+  handle = mount(root, d);
+
+  const items = root.querySelectorAll("li");
+  expect(items).toHaveLength(2);
+  // The inline-object renders as one placeholder text node ("￼", render.ts) -- one DOM char for
+  // its one model position. The caret goes after it: the end of a NON-empty block.
+  const textNode = items[1]!.firstChild as Text | null;
+  if (textNode === null) throw new Error("expected the inline-object's placeholder text node");
+  const range = document.createRange();
+  range.setStart(textNode, textNode.data.length);
+  range.collapse(true);
+  const sel = window.getSelection();
+  if (sel === null) throw new Error("no window Selection available");
+  sel.removeAllRanges();
+  sel.addRange(range);
+
+  root.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertParagraph", cancelable: true, bubbles: true }));
+
+  expect(root.querySelectorAll("li"), "the item was treated as EMPTY and exited the list").toHaveLength(3);
+  expect(
+    [...root.children].filter((el) => el.tagName === "P"),
+    "an emptyExit dropped a paragraph beside the list",
+  ).toHaveLength(0);
+  expect(root.querySelectorAll("li")[1]!.textContent, "the inline-object left its own item").toBe("￼");
+
+  // And the reason the two predicates differ, stated where it can go stale visibly: the block
+  // whose Enter just continued the list has EMPTY TEXT.
+  expect(readingOf(d).blockSpan(ITEM)?.text, "BlockSpan grew a way to see non-text content -- revisit isBlockEmpty").toBe("");
+});
+
+// `readingOf` must stay a LOOKUP, not a BUILD -- the whole memo argument (reading.ts's header)
+// rests on it, and this is the view-dom-side control on that claim: repeated readings of the SAME
+// doc report no fallback at all.
+test("readingOf looks up rather than builds", () => {
+  const d = quoteLedRecord(64);
+  readingOf(d); // prime
+  let recomputes = 0;
+  const restore = debugSetReadingFallbackSinkForTest(() => { recomputes++; });
+  try {
+    for (let i = 0; i < 100; i++) readingOf(d).blockAt(1);
+  } finally {
+    restore();
+  }
+  expect(recomputes, "readingOf is building, not looking up").toBe(0);
+});

@@ -1,4 +1,4 @@
-import { apply, positionCount, attributesAt, addMark, tx, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, type Doc, type MarkerRun, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink } from "@zettel/model";
+import { apply, positionCount, attributesAt, addMark, tx, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, readingOf, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo } from "@zettel/model";
 import { project, projector, type Decoration, type ProjTree } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset } from "./selection.js";
@@ -56,38 +56,33 @@ export type ToggleMark = "bold" | "italic" | "code";
 // forgotten in the other.
 type PendingMarks = Partial<Record<ToggleMark, true>>;
 
-export interface BlockInfo {
-  readonly markerId: PositionId;
-  readonly off: number;
-  readonly type: string;
-  readonly parent: PositionId | "root";
-}
+// `BlockInfo` is now THE MODEL'S -- `Reading.blockInfo` returns it, and this file used to
+// declare a structurally identical twin next to the function that built one by hand. Two
+// identical declarations of the same fact is a drift waiting to happen, and the hand-built
+// half is what this task deleted. Re-exported under its old name so `mount.ts` keeps the
+// surface its importers already have.
+export type { BlockInfo } from "@zettel/model";
 
-// The input loop needs a block's effective type and parent at once. Folding
-// marks separately through blockTypeAt() and parentAt() charged every normal
-// keypress two full attributesAt() scans. Keep the generic point query, but
-// read its winner set once here. Known caller: the binding-local blockInfo.
-export const blockInfoForMarker = (
-  doc: Doc,
-  markerId: PositionId,
-  readAttrs: typeof attributesAt = attributesAt,
-): BlockInfo | null => {
-  const off = offsetOf(doc, markerId);
-  if (off === null) return null;
-  const run = [...doc.store.runs()].find((r): r is MarkerRun =>
-    r.kind === "marker" && !r.deleted && r.id.agent === markerId.agent && r.id.counter === markerId.counter,
-  );
-  const attrs = readAttrs(doc, off);
-  const markedType = attrs["blockType"];
-  const type = typeof markedType === "string" ? markedType : run?.markerType ?? "paragraph";
-  const markedParent = attrs["parent"];
-  const parent: PositionId | "root" = markedParent === "root"
-    ? "root"
-    : markedParent && typeof markedParent === "object" && "agent" in markedParent
-      ? markedParent as PositionId
-      : run?.parent ?? "root";
-  return { markerId, off, type, parent };
-};
+// The marker question -- "what are THIS marker's effective blockType and parent" -- answered by
+// `Reading.blockInfo`. This used to fold mark space by hand: `attributesAt` at the marker's own
+// offset, plus `[...doc.store.runs()].find(...)` to fetch the marker RUN underneath -- for an id
+// it had just been HANDED, and whose bound its own caller had already computed via `store.blockAt`
+// and thrown away. That made every `beforeinput` O(record), and `hasChildBlocks` (which called
+// this once per marker) O(record^2). `Reading.blockInfo` answers the same question off the marker
+// index, in the claims standing on that ONE marker and nothing else.
+//
+// ONE BEHAVIOUR CHANGE, DELIBERATE: for a DELETED marker the old body returned a FABRICATED
+// non-null `BlockInfo` -- the `find` skipped deleted runs, so `run` was `undefined` and `type`
+// fell back to `"paragraph"` (or to whatever live `blockType` mark stood at the dead marker's
+// collapse point) with `parent` "root". That is a block description for a marker that has no
+// block. `Reading.blockInfo` returns `null` there, which is what every caller in this file
+// already treats as "no block": each one is `if (info === null) return`/`continue`-shaped, so a
+// dead marker now declines the operation instead of routing it at a fabricated paragraph-at-root.
+// See `offsetOf` -- NOT a liveness test; it hands back a live collapse point for a dead id
+// (store.ts:22) -- and reading.ts's `blockInfo` contract, which gates on the index's own
+// `run.deleted`.
+export const blockInfoForMarker = (reading: Reading, markerId: PositionId): BlockInfo | null =>
+  reading.blockInfo(markerId);
 
 export interface MountHandle {
   getDoc(): Doc;
@@ -734,25 +729,33 @@ export const mount = (
       return r === null ? null : { from: r.lo, to: r.hi };
     };
 
-    // Effective blockType/parent for a KNOWN marker id -- shared by blockInfo
+    // Effective blockType/parent for a KNOWN marker id -- shared by `blockInfo`
     // (below, which first has to FIND the marker) and toggleList's
-    // preceding-block lookup (which already has the marker id in hand and must
-    // NOT re-derive it via blockAt on the marker's own offset -- see the
-    // FINDING in this file's git history / the task report: blockAt's contract
-    // is strictly-preceding, so calling blockAt(offsetOf(markerId)) to ask
-    // "what is THIS marker" returns the block BEFORE it instead, off by one
-    // block). "Effective" mirrors segment.ts's own rule for projecting a
-    // marker's block: the MARK (turnInto/indent, i.e. a blockType/parent
-    // addMark over the marker's own [off, off+1) position) wins when present,
-    // falling back to the marker RUN's own markerType/parent field otherwise (a
-    // `parent` field of "root" -- not present as a mark -- reads as no parent,
-    // i.e. top-level).
+    // preceding-block lookup (which already has the marker id in hand).
+    //
+    // THE MARKER QUESTION -- "what is THIS marker's block" -- is
+    // `Reading.blockInfo(markerId)`, which is what this function now is. Never
+    // re-derive it via `blockAt` on the marker's own offset: `blockAt` is
+    // strictly preceding, so it answers with the block BEFORE this one. That
+    // composition is gone from this file; the trap is pinned by the BOUNDARY
+    // test in packages/model/src/reading.test.ts.
+    //
+    // "Effective" mirrors segment.ts's own rule for projecting a marker's
+    // block: the MARK (turnInto/indent, i.e. a blockType/parent addMark over
+    // the marker's own [off, off+1) position) wins when present, falling back
+    // to the marker RUN's own markerType/parent field otherwise (a `parent`
+    // field of "root" -- not present as a mark -- reads as no parent, i.e.
+    // top-level). `Reading.blockInfo` resolves exactly that, off the marker
+    // index rather than by scanning the record.
+    //
     // `doc` defaults to THIS binding's live doc-view; the multi-item indent/
     // outdent batch (indentOne/outdentOne below) passes an evolving PROBE doc
     // instead, so every lookup this function makes must go through the SAME
-    // `doc` param -- never re-derive via ctx.getDoc() internally.
+    // `doc` param -- never re-derive via ctx.getDoc() internally. `readingOf`
+    // is a memo LOOKUP keyed on that doc's own store, so a probe doc reads
+    // itself and nothing else; its entry dies with the probe.
     const infoForMarker = (markerId: PositionId, doc: Doc = ctx.getDoc()): BlockInfo | null =>
-      blockInfoForMarker(doc, markerId);
+      blockInfoForMarker(readingOf(doc), markerId);
 
     // The block owning `caretOffset`: its marker id/offset, effective blockType,
     // and effective parent -- the nearest PRECEDING marker (doc.store.blockAt's
@@ -770,61 +773,82 @@ export const mount = (
     // own -- i.e. the marker run is immediately followed (in doc/run order,
     // skipping tombstones) by another marker, or by nothing at all (doc end).
     // A text/island/inline-object run right after it means real content, so
-    // it's non-empty. Used by onInput's split routing (Task 2) to decide
-    // list-item Enter's continue-vs-exit behavior -- see the brief: "no text
-    // run between this marker and the next block boundary" is exactly this
-    // adjacency check, expressed directly over doc.store.runs() rather than
-    // via offset arithmetic (positionCount/blockAt alone can't distinguish
-    // "another marker sits right here" from "there's one char of content
-    // here" without re-deriving this same run scan anyway).
+    // it's non-empty. Used by onInput's split routing to decide list-item
+    // Enter's continue-vs-exit behavior.
+    //
+    // ── WHY THIS DOES NOT GO THROUGH `Reading.blockSpan` ────────────────────
+    //
+    // `blockSpan(markerId).text === ""` is a DIFFERENT predicate, and the
+    // difference is not academic: `BlockSpan` carries the block's TEXT, and an
+    // island or inline-object occupies an offset while contributing no text
+    // (reading.ts's `spanFrom`, same rule as segment.ts). So a list item whose
+    // only content is a figure has `text === ""` -- "empty" -- while this
+    // predicate says it has content. The two answers route Enter to opposite
+    // branches, and the one `text === ""` picks is `emptyExit`, which RETIRES
+    // the item's marker: an Enter after an image would delete the block holding
+    // it. The old semantics are the contract; `blockSpan` is the wrong query
+    // for it, and `BlockSpan` has no field that would make it the right one
+    // (there is no position count on it -- see the v1 finding in this task's
+    // report).
+    //
+    // What DID change is the door: `runsFrom(markerId)` (the bounded iterator
+    // Reading itself is built on) starts at this marker's own run, so the walk
+    // stops at the first live run after it instead of materialising the whole
+    // record to find where to start. Same answer, O(1) live runs examined.
     const isBlockEmpty = (bi: { markerId: PositionId }): boolean => {
       const doc = ctx.getDoc();
-      const runsArr = [...doc.store.runs()];
-      const idx = runsArr.findIndex((r) => r.kind === "marker" && !r.deleted && pidEquals(r.id, bi.markerId));
-      if (idx === -1) return true; // defensive: marker not found (shouldn't happen -- bi came from a live blockAt lookup)
-      for (let j = idx + 1; j < runsArr.length; j++) {
-        const r = runsArr[j]!;
+      if (doc.store.isDeleted(bi.markerId)) return true; // defensive: bi came from a live blockAt lookup
+      let seenSelf = false;
+      for (const r of doc.store.runsFrom(bi.markerId)) {
+        if (!seenSelf) {
+          // `runsFrom` is inclusive of the run holding `markerId`; anything before
+          // that (an unknown id yields nothing at all) is not this block's content.
+          if (r.kind === "marker" && pidEquals(r.id, bi.markerId)) seenSelf = true;
+          continue;
+        }
         if (r.deleted) continue;
         return r.kind === "marker"; // immediately followed by another marker -> empty; text/island/inline-object -> has content
       }
-      return true; // nothing live follows at all -> doc end -> empty
+      return true; // nothing live follows at all -> doc end (or an unknown marker) -> empty
     };
 
-    const hasChildBlocks = (parentId: PositionId): boolean => {
-      const doc = ctx.getDoc();
-      for (const r of doc.store.runs()) {
-        if (r.deleted || r.kind !== "marker") continue;
-        const info = infoForMarker(r.id, doc);
-        if (info && info.parent !== "root" && pidEquals(info.parent, parentId)) return true;
-      }
-      return false;
-    };
+    // THE HEADLINE. This walked every run in the record and called
+    // `infoForMarker` per live marker -- and `infoForMarker` in turn
+    // materialised the whole record again to find the run for the id it had
+    // just been handed. O(record^2), once per Enter. `Reading.hasChildren` is
+    // two map lookups and no loop, because the index keys child counts BY
+    // PARENT.
+    //
+    // BEHAVIOUR CHANGE, DELIBERATE: this never checked the PARENT's own
+    // liveness -- it asked only whether some live marker claimed `parentId` --
+    // so a retired blockquote with orphaned children answered `true`.
+    // `Reading.hasChildren` answers `false` for a deleted parent, on the
+    // grounds that `blockInfo(p) === null` and `hasChildren(p) === true` would
+    // be the same interface contradicting itself (reading.ts states the full
+    // argument). The single call site below passes `bi.markerId` from a live
+    // `blockAt` lookup, so no reachable gesture observes the difference.
+    const hasChildBlocks = (parentId: PositionId): boolean =>
+      readingOf(ctx.getDoc()).hasChildren(parentId);
 
     // True iff `caret` stands on the EMPTY LAST LINE of its block: the position
     // immediately before it is a literal "\n", and nothing but the block's own end
     // follows. That is the one Enter inside a fence that means "let me out" rather
     // than "give me another line" — the fence equivalent of an empty list-item's
     // Enter exiting the list (isBlockEmpty, above, answers that one).
+    //
+    // Read off the caret's OWN block rather than by walking the record to
+    // offset `caret`: `blockSpanAt` arrives at the block in O(log n) and its
+    // `text`/`contentStart` say everything the old walk was accumulating.
+    // "Nothing but the block's own end follows" is `within === text.length` --
+    // the next position is either the next block's marker or the doc end,
+    // which is exactly the pair the old `atCaretIsMarker` tri-state encoded --
+    // and "the char before it is a newline" is then `text.endsWith("\n")`.
     const onEmptyLastLine = (caret: number): boolean => {
       if (caret <= 0) return false;
-      const doc = ctx.getDoc();
-      let o = 0;
-      let before: string | undefined;
-      let atCaretIsMarker: boolean | undefined;
-      for (const r of doc.store.runs()) {
-        if (r.deleted) continue;
-        if (r.kind === "text") {
-          if (caret - 1 >= o && caret - 1 < o + r.text.length) before = r.text[caret - 1 - o];
-          if (caret >= o && caret < o + r.text.length) atCaretIsMarker = false;
-          o += r.text.length;
-          continue;
-        }
-        if (caret - 1 === o) before = undefined; // a marker/island, not a newline
-        if (caret === o) atCaretIsMarker = r.kind === "marker";
-        o += 1;
-      }
-      // `atCaretIsMarker === undefined` means the caret is at the doc end.
-      return before === "\n" && (atCaretIsMarker === undefined || atCaretIsMarker);
+      const span = readingOf(ctx.getDoc()).blockSpanAt(caret);
+      if (span === null) return false;
+      const within = caret - span.contentStart;
+      return within > 0 && within === span.text.length && span.text.endsWith("\n");
     };
 
     // The live selection's collapsed caret offset, or -1 for "no resolvable
