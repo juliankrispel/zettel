@@ -1,0 +1,248 @@
+// THE MARKER INDEX: for every marker the document has ever held, the live claims on its
+// `blockType` and `parent`, plus the marker RUN's own facts to fall back on. From those two,
+// `effectiveOf` answers the question keypress-reachable layers actually ask -- "what type is this
+// block, and whose child is it" -- in O(1), where today it costs a walk of every mark op with two
+// anchor resolutions each.
+//
+// ── STATE HOLDS CLAIM SETS, NOT WINNERS ───────────────────────────────────────────────────────
+//
+// ADR 019 retires a mark by NAMING its op id, so retiring the CURRENT WINNER must promote the
+// runner-up. A winner-only state cannot do that: it threw the runner-up away at the moment it
+// decided. The sets are bounded by the claims standing on ONE marker -- never by the record -- so
+// this costs nothing a winner-only state was saving. `retire-promotes-runner-up` in
+// `packages/fuzz/src/op-corpus.ts` exists to make that structural decision FALSIFIABLE rather than
+// merely argued, and the mutation that keeps only the winner reddens on it.
+//
+// ── `foldTxn` IS A FUTURE `derive()` INSTANCE ─────────────────────────────────────────────────
+//
+// It takes `(state, txn)` and NOTHING ELSE. No doc, no store, no closure over either. When the
+// fold primitive is eventually extracted -- at the point where this index and the attribution
+// envelope index both exist -- that extraction must be a unification of things that already share
+// a signature, not a migration. Do not give this function a doc, a store, or a closure; a
+// (state, txn) => state that secretly reads a doc is a fold in name only.
+//
+// ── WHAT THE FOLD ASSUMES, STATED RATHER THAN LEFT IMPLICIT ───────────────────────────────────
+//
+// CAUSAL DELIVERY, which is the assumption `ops.ts` already makes and does not merely tolerate: a
+// splice whose insert `after` cannot resolve has its content silently DROPPED there
+// (`spliceRuns`), so a transaction that arrives before the one it depends on is already outside
+// the model's contract. Concretely, a `blockType` claim folded before the splice that mints its
+// marker indexes an entry whose `run` is null, and it stays null until that splice arrives -- at
+// which point the claim is already there and attaches for free. RETIREMENT, by contrast, is
+// order-free and is made so explicitly: `IndexState.retired` is the same grow-only set
+// `marks.ts:retiredSet` builds, carried in state precisely so a retirement that arrives BEFORE the
+// claim it names still suppresses it. That is not decoration -- ADR 019 §2's convergence claim is
+// exactly this, and a fold that only removed from the claim arrays would be order-DEPENDENT.
+import { pidCompare, serializePositionId, type PositionId } from "./ids.js";
+import type { Doc } from "./doc.js";
+import type { Transaction } from "./transaction.js";
+import type { Op, Splice } from "./ops.js";
+import { isLiveClaim, retiredSet, type MarkOp, type MarkOpId } from "./marks.js";
+
+// `MarkOpId` is `PositionId` (marks.ts:11), which is why `pidCompare` orders claims -- the same
+// order `attributesAt` resolves marks by, so the index and the mark reader cannot disagree.
+export interface Claim {
+  readonly opId: MarkOpId;
+  /**
+   * The claimed value. `undefined` for a KEY-FORM remove (`removeMark`, no `target`), which is a
+   * competitor within its type rather than a retirement -- exactly how `attributesAt` treats it:
+   * it can outrank an add and suppress the attribute, at which point the fallback below stands.
+   */
+  readonly value: unknown;
+}
+
+/** The marker RUN's own facts -- the fallback under mark space, and the liveness this fold tracks. */
+export interface MarkerRunFacts {
+  readonly type: string;
+  readonly parent: PositionId | "root";
+  readonly deleted: boolean;
+  /**
+   * The LWW register identity for this marker's liveness (`runs.ts`). Carried so the fold can
+   * apply the SAME rule `spliceRuns` applies -- a delete or revive wins only when it strictly
+   * outranks the atom's current identity -- rather than believing every delete it is handed.
+   */
+  readonly livenessId: PositionId | undefined;
+}
+
+export interface MarkerEntry {
+  /** Live claims, in mark-log order; the winner is the max by `pidCompare`. */
+  readonly blockType: readonly Claim[];
+  readonly parent: readonly Claim[];
+  /** `null` when this key names no marker run in the doc -- see the causal-delivery note above. */
+  readonly run: MarkerRunFacts | null;
+}
+
+export interface IndexState {
+  readonly byMarker: ReadonlyMap<string, MarkerEntry>;
+  /** Serialized EFFECTIVE parent id -> live child count. One lookup is `hasChildren`. */
+  readonly children: ReadonlyMap<string, number>;
+  /** ADR 019's grow-only retired set, carried so retirement stays order-free. */
+  readonly retired: ReadonlySet<string>;
+}
+
+const EMPTY_ENTRY: MarkerEntry = Object.freeze({ blockType: [], parent: [], run: null });
+
+const winner = (claims: readonly Claim[]): Claim | undefined =>
+  claims.reduce<Claim | undefined>(
+    (best, c) => (best === undefined || pidCompare(c.opId, best.opId) > 0 ? c : best), undefined);
+
+/**
+ * The EFFECTIVE block type and parent of one marker: mark space first, the marker run's own facts
+ * underneath. `null` when the entry names no LIVE marker run -- a deleted marker has no block, and
+ * a key that only ever held claims never had one.
+ *
+ * This is the distinction that caused a reverted regression on this branch and is why
+ * `Reading.BlockSpan.structuralType` is named for the structural fact: `turnInto` is a mark op BY
+ * DESIGN and never touches a marker's `markerType`, so after any block conversion the two
+ * permanently disagree. Effective type is this function; structural type is that field.
+ */
+export const effectiveOf = (e: MarkerEntry): { type: string; parent: PositionId | "root" } | null => {
+  if (e.run === null || e.run.deleted) return null;
+  const t = winner(e.blockType);
+  const p = winner(e.parent);
+  return {
+    type: typeof t?.value === "string" ? t.value : e.run.type,
+    parent: p?.value === "root" ? "root"
+      : p?.value !== null && typeof p?.value === "object" && "agent" in (p.value as object)
+        ? p.value as PositionId
+        : e.run.parent,
+  };
+};
+
+// The claim's anchor, as a marker key. Sound because Task 0 proved every `blockType`/`parent`
+// claim anchors on an ID at both ends: both types are NON-EXPANDING in `markConfig`, so
+// `anchorAt` takes the `positionIdAt` branch at each end and both refs land on the marker itself.
+// Attribution is therefore BY POSITION ID and never by resolved offset -- an offset would have to
+// be recomputed against a doc, which is precisely the input `foldTxn` refuses.
+const anchorMarkerKey = (op: MarkOp): string | null =>
+  typeof op.start.ref === "object" ? serializePositionId(op.start.ref) : null;
+
+const withClaim = (e: MarkerEntry, type: string, claim: Claim): MarkerEntry =>
+  type === "blockType"
+    ? { ...e, blockType: [...e.blockType, claim] }
+    : { ...e, parent: [...e.parent, claim] };
+
+// Derived in ONE place so the incremental path and the oracle cannot disagree about it.
+//
+// DELIBERATELY RECOMPUTED from `byMarker` rather than maintained incrementally: it is O(markers)
+// per fold, which is NOT what the spec's O(1) `hasChildren` claim needs at scale. It is left
+// derived on purpose -- maintaining `children` inside `applyOne` is the fix if a call-count gate
+// ever shows this is the bottleneck, and having exactly one derivation is what makes that change
+// safe to make later. Do not optimise it before it is measured.
+const childCounts = (byMarker: ReadonlyMap<string, MarkerEntry>): Map<string, number> => {
+  const out = new Map<string, number>();
+  for (const e of byMarker.values()) {
+    const eff = effectiveOf(e);
+    if (eff === null || eff.parent === "root") continue;
+    const k = serializePositionId(eff.parent);
+    out.set(k, (out.get(k) ?? 0) + 1);
+  }
+  return out;
+};
+
+// ── THE FROZEN ORACLE ─────────────────────────────────────────────────────────────────────────
+//
+// Written for OBVIOUSNESS and NEVER optimised. It is what the incremental fold is proven against,
+// so a later reader who "improves" it destroys the gate rather than speeding anything up: the two
+// implementations are only evidence while they are independent, and every trick moved from the
+// fold into the oracle is one fewer bug the differential can see. If it is slow, that is the
+// design. Nothing on a hot path calls it except a counted, reasoned recompute.
+export const recomputeIndex = (doc: Doc): IndexState => {
+  const byMarker = new Map<string, MarkerEntry>();
+  for (const r of doc.store.runs()) {
+    if (r.kind !== "marker") continue;
+    byMarker.set(serializePositionId(r.id), {
+      blockType: [], parent: [],
+      run: {
+        type: r.markerType,
+        parent: r.parent ?? "root",
+        deleted: r.deleted === true,
+        livenessId: r.livenessId,
+      },
+    });
+  }
+  const retired = retiredSet(doc.markOps);
+  for (const op of doc.markOps) {
+    if (op.type !== "blockType" && op.type !== "parent") continue;
+    if (!isLiveClaim(op, retired)) continue; // ADR 019: retired by name, or a retirement itself
+    const key = anchorMarkerKey(op);
+    if (key === null) continue; // anchored on doc-start/doc-end: names no marker
+    byMarker.set(key, withClaim(byMarker.get(key) ?? EMPTY_ENTRY, op.type, { opId: op.id, value: op.value }));
+  }
+  return { byMarker, children: childCounts(byMarker), retired };
+};
+
+// ── THE INCREMENTAL UPDATE ────────────────────────────────────────────────────────────────────
+
+// The SAME rule `spliceRuns` (ops.ts) applies: liveness is a convergent LWW register, and a
+// delete or revive takes a position only when its op identity STRICTLY outranks the identity
+// currently stamped on it (an absent one is -infinity). Believing every delete instead would make
+// the fold disagree with the store the oracle reads, which is the whole failure this mirrors away.
+const setLiveness = (
+  byMarker: Map<string, MarkerEntry>, id: PositionId, deleted: boolean, opLivenessId: PositionId | undefined,
+): void => {
+  const e = byMarker.get(serializePositionId(id));
+  if (e === undefined || e.run === null) return; // a text atom, or a marker this index never saw
+  const current = e.run.livenessId;
+  if (current !== undefined && !(opLivenessId !== undefined && pidCompare(opLivenessId, current) > 0)) return;
+  byMarker.set(serializePositionId(id), { ...e, run: { ...e.run, deleted, livenessId: opLivenessId } });
+};
+
+const applySpliceOp = (byMarker: Map<string, MarkerEntry>, s: Splice): void => {
+  for (const id of s.deleteIds) setLiveness(byMarker, id, true, s.livenessId);
+  for (const id of s.reviveIds ?? []) setLiveness(byMarker, id, false, s.livenessId);
+  for (const r of s.insert?.content ?? []) {
+    if (r.kind !== "marker") continue;
+    const key = serializePositionId(r.id);
+    // Inserted atoms carry NO livenessId and are always live (`spliceRuns`: "creation is not a
+    // liveness assertion"), so any later delete takes them regardless of its own id.
+    byMarker.set(key, {
+      ...(byMarker.get(key) ?? EMPTY_ENTRY),
+      run: { type: r.markerType, parent: r.parent ?? "root", deleted: false, livenessId: undefined },
+    });
+  }
+};
+
+const applyMarkOp = (byMarker: Map<string, MarkerEntry>, retired: Set<string>, m: MarkOp): void => {
+  if (m.action === "remove" && m.target !== undefined) {
+    // ADR 019 retirement BY NAME. Recording it in `retired` is what makes this order-free; the
+    // sweep below is what promotes the runner-up, and it promotes it for free precisely because
+    // the state kept the whole claim set rather than a decision about it.
+    const dead = serializePositionId(m.target);
+    retired.add(dead);
+    for (const [key, e] of byMarker) {
+      const blockType = e.blockType.filter((c) => serializePositionId(c.opId) !== dead);
+      const parent = e.parent.filter((c) => serializePositionId(c.opId) !== dead);
+      if (blockType.length !== e.blockType.length || parent.length !== e.parent.length)
+        byMarker.set(key, { ...e, blockType, parent });
+    }
+    return;
+  }
+  if (m.type !== "blockType" && m.type !== "parent") return;
+  if (retired.has(serializePositionId(m.id))) return; // named by a retirement that arrived first
+  const key = anchorMarkerKey(m);
+  if (key === null) return;
+  byMarker.set(key, withClaim(byMarker.get(key) ?? EMPTY_ENTRY, m.type, { opId: m.id, value: m.value }));
+};
+
+const applyOne = (byMarker: Map<string, MarkerEntry>, retired: Set<string>, op: Op): void => {
+  // A PATH-SCOPED op edits a nested slot Doc, never this doc's runs or mark log (`applyOp`
+  // recurses into the island and hands the outer doc back its OWN `markOps`). Indexing it here
+  // would invent claims and markers the oracle -- which reads only `doc.store.runs()` and
+  // `doc.markOps` -- can never see.
+  if (op.path !== undefined && op.path.length > 0) return;
+  if (op.op === "island") return; // replaces an island run in place; markers are untouched
+  if (op.op === "mark") { applyMarkOp(byMarker, retired, op.markOp); return; }
+  applySpliceOp(byMarker, op);
+};
+
+/**
+ * THE PURE UPDATE. `(state, txn) => state`, and those two arguments are the whole input -- see the
+ * `derive()` note in this file's header before adding a third.
+ */
+export const foldTxn = (state: IndexState, txn: Transaction): IndexState => {
+  const byMarker = new Map(state.byMarker);
+  const retired = new Set(state.retired);
+  for (const op of txn.ops) applyOne(byMarker, retired, op);
+  return { byMarker, children: childCounts(byMarker), retired };
+};

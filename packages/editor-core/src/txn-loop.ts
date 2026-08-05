@@ -31,9 +31,11 @@ import {
   pidEquals,
   getIslandModel,
   pid,
+  recordHint,
   type Allocator,
   type Anchor,
   type Doc,
+  type HintLink,
   type History,
   type Op,
   type Path,
@@ -126,6 +128,17 @@ export interface TxnLoop {
   // (no History, no pendingCommits) and NOT `applyExternal` (nothing to integrate -- the
   // ordering decision already happened upstream, which is the entire point).
   setDoc(next: Doc): void;
+  // THE READING HINT CHAIN, drained. Every txn this loop has APPLIED since the last drain, in
+  // apply order -- hand it to `readingOf(loop.getDoc(), loop.takeHints())` and a Reading miss is
+  // repaired by folding those txns instead of re-walking the record. `undefined` means "no usable
+  // chain": nothing was applied, or the chain was DROPPED because `setDoc` replaced the doc
+  // wholesale (ADR 023) and no sequence of txns describes that jump.
+  //
+  // Draining is DESTRUCTIVE. A chain nobody consumed is dropped rather than retained: it is a
+  // hint, not a log, and each link pins a `Doc`. Same contract, same reasons and the same
+  // 64-link retention bound as the replay Store's own `takeHints` (store.ts) -- one mechanism,
+  // two seams, so a reader who has understood one has understood both.
+  takeHints(): readonly HintLink[] | undefined;
   // ADR 023 amendment, refinement 1: advance the allocator's clock past every id `txn`
   // carries -- exactly the `alloc.observe` half of `applyExternal`, WITHOUT applying any op,
   // rendering, or notifying. The Store is the only materializer (setDoc is how its doc
@@ -264,6 +277,40 @@ export const createTxnLoop = (
   const commitListeners = new Set<CommitListener>();
   const pendingCommits: { txn: Transaction; origin: CommitOrigin }[] = [];
 
+  // ── THE READING HINT CHAIN (Task 9) ─────────────────────────────────────────────────────────
+  //
+  // Recorded at each of the three sites that actually call `apply` on the authoritative doc --
+  // `commit`, `undoRedo` and `applyExternal` -- at the moment they apply, which is the only
+  // moment both the doc BEFORE and the doc AFTER are in hand. Reconstructing them afterwards is
+  // exactly the guess `verifies` (packages/model/src/reading.ts) exists to reject, and building
+  // the link anywhere but `recordHint` is forbidden by a grep-gate for the reason that function's
+  // header states.
+  //
+  // WHY THIS LOOP AND NOT ONLY THE STORE. The Store (store.ts) is the collaboration client's
+  // engine; the DOM mount commits through THIS loop, so a keystroke's own reads see hints only if
+  // this seam emits them. Measured before it did, one Enter at 512 blocks: 2 `runs()` walks per
+  // keystroke, EVERY keystroke -- one from `enumerateHostBindings` (not a memo miss, not this
+  // task's) and one from `recomputeIndex` behind a Reading memo that had never seen the store the
+  // previous commit produced.
+  //
+  // `null` means the chain is BROKEN: `setDoc` (ADR 023) replaces the doc with one the Store
+  // derived, and no sequence of txns this loop applied describes that jump. Offering a chain
+  // across it would manufacture a `hint-rejected` -- whose triage note says "chase the seam" --
+  // for a doc that is honestly just unknown to the memo. `observeIds`' probe fold is NOT recorded
+  // either: it walks a THROWAWAY doc that is never rendered and never assigned back.
+  const HINT_CHAIN_LIMIT = 64;
+  let hints: HintLink[] | null = [];
+  const recordApplied = (before: Doc, txn: Transaction, after: Doc): void => {
+    if (hints === null) return;
+    hints.push(recordHint(before, txn, after));
+    if (hints.length > HINT_CHAIN_LIMIT) hints = null; // an undrained chain may not out-retain the memo it repairs
+  };
+  const takeHints = (): readonly HintLink[] | undefined => {
+    const chain = hints;
+    hints = [];
+    return chain === null || chain.length === 0 ? undefined : chain;
+  };
+
   const onCommit = (listener: CommitListener): (() => void) => {
     commitListeners.add(listener);
     return () => commitListeners.delete(listener);
@@ -282,6 +329,7 @@ export const createTxnLoop = (
   const commit = (txn: Transaction, origin: CommitOrigin): void => {
     const before = doc; // History.commit wants the doc the transaction was applied to
     doc = apply(doc, txn);
+    recordApplied(before, txn, doc);
     // Pin 1 symmetry (mount-transaction-seam Task 7 acceptance -- the seam gap the
     // acceptance surfaced): `dispatch` commits CALLER-BUILT ops through this exact seam
     // (origin "dispatch"), with ids the caller minted -- possibly under this allocator's
@@ -311,14 +359,27 @@ export const createTxnLoop = (
   // nothing is left to undo/redo -- undo()/redo() hand back the SAME history ref.
   const undoRedo = (kind: "undo" | "redo"): boolean => {
     const before = history;
+    const beforeDoc = doc;
     const result = kind === "undo" ? historyUndo(history, doc, alloc) : historyRedo(history, doc, alloc);
     if (result.history === before) return false;
     doc = result.doc;
     history = result.history;
     // undo()/redo() (history.ts) APPEND exactly one fresh entry -- the counter-transaction
-    // they just applied -- so its `.tx` is the exact committed Transaction onCommit owes
-    // its listeners, tagged with this call's own origin.
+    // they just applied -- so its `.tx` is the exact committed Transaction onCommit owes its
+    // listeners, tagged with this call's own origin, and `result.doc` is what applying it
+    // produced: both endpoints in hand, at this line and nowhere else.
+    //
+    // DERIVED ONCE, PASSED TWICE. The hint used to re-derive `log[log.length - 1]!.tx`
+    // independently three lines above this `const` -- two spellings of "the txn just applied",
+    // which made `undoRedo` the ONE recording site in the repo that INFERS its transaction
+    // across a module boundary (from `history.ts`'s append contract) rather than handing over
+    // the same variable it just applied, as `commit`, `applyExternal`, `store.ts` and
+    // `mount.ts` all do. That is exactly the residual `reading.ts`'s "one construction site"
+    // header names as caught by nothing -- a SINGLE-transaction seam recording some OTHER
+    // transaction entirely, with no batch asymmetry for a compound gate to exploit. Keep the
+    // two consumers on one binding; re-deriving either one re-opens it.
     const entry = result.history.log[result.history.log.length - 1]!;
+    recordApplied(beforeDoc, entry.tx, doc);
     pendingCommits.push({ txn: entry.tx, origin: kind });
     return true;
   };
@@ -380,7 +441,9 @@ export const createTxnLoop = (
       // here, an unregistered-island-type/island-absent/unaddressable-offset in a peer's
       // transaction stays silent on this surface while the Client/Store side already reports
       // it, one running app with two integration paths and opposite behaviour.
+      const beforeThis = doc;
       doc = apply(doc, t, opts?.onSkip);
+      recordApplied(beforeThis, t, doc);
       // Pin 1: advance the shared allocator's own same-agent high-water past every op id
       // this txn just integrated, so a LATER local undo's fresh counter-op is guaranteed to
       // dominate (pidCompare) any same-agent op integrated here. `observe` no-ops for a
@@ -418,7 +481,9 @@ export const createTxnLoop = (
   // ADR 023: replace the doc with one the Store already derived. Deliberately NOT `commit`
   // (no History, no pendingCommits) and NOT `applyExternal` (nothing to integrate -- the
   // ordering decision already happened upstream, which is the entire point).
-  const setDoc = (next: Doc): void => { doc = next; };
+  // The chain BREAKS here: no txn this loop applied describes the jump from the old doc to the
+  // Store's, so there is nothing honest to offer for it. See the `hints` comment.
+  const setDoc = (next: Doc): void => { doc = next; hints = null; };
 
   // ADR 023 amendment, refinement 1 -- see the TxnLoop.observeIds doc comment above for the
   // full contract.
@@ -495,5 +560,6 @@ export const createTxnLoop = (
     applyExternal,
     setDoc,
     observeIds,
+    takeHints,
   };
 };

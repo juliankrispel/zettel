@@ -71,6 +71,7 @@ test("undo-revive, multi-range, and contiguous-double-insert are two-generation 
   expect(stepCount("multi-range")).toBe(2);
   expect(stepCount("contiguous-double-insert")).toBe(2);
   expect(stepCount("two-seat-duel")).toBe(6);
+  expect(stepCount("retire-promotes-runner-up")).toBe(3);
 });
 
 // THE ATTRIBUTION PIN for `two-seat-duel`, and it guards a failure mode the other members do not
@@ -176,6 +177,38 @@ test("only contiguous-double-insert's NET delta lands on a whitelisted arithmeti
 // be the thing that catches a violation at runtime.
 test("Finding 3: a hand-rolled apply cannot be added beside steps (enforced by tsc -b, not this test's runtime)", () => {
   // @ts-expect-error RawMember has no `apply` field -- see the comment above.
-  const hostile: RawMember = { name: "hostile", steps: (d) => [d], apply: (d) => d };
+  const hostile: RawMember = { name: "hostile", steps: (d) => [d], txns: () => [], apply: (d) => d };
   void hostile;
+});
+
+// `txns` was added for the Reading index's differential gate, which folds transactions rather than
+// diffing documents. It is AUTHORED (unlike `apply`, which is derived): a transaction cannot be
+// recovered from the documents it produced, so the corpus has to be told. Every member is written
+// as a single builder returning both, but the TYPE would accept a member that wrote them
+// separately -- so the drift this file exists to prevent is asserted here rather than assumed.
+test("every member's txns() agrees with its steps() one-for-one", () => {
+  for (const m of OP_CORPUS) {
+    if (m.pending !== undefined) continue;
+    const d = fixture();
+    expect(m.txns(d).length, `${m.name}: one transaction per generation`).toBe(m.steps(d).length);
+  }
+});
+
+// The member added by the Reading API slice, pinned by name like every other shape that earned its
+// place -- and pinned as MARK-ONLY, which is the property that makes it the corpus's first
+// generation that moves the mark log without moving the store.
+test("retire-promotes-runner-up is a three-generation, mark-only member", () => {
+  const member = OP_CORPUS.find((m) => m.name === "retire-promotes-runner-up");
+  if (!member) throw new Error('no corpus member named "retire-promotes-runner-up"');
+  const d = fixture();
+  const txns = member.txns(d);
+  expect(txns.length, "claim A, claim B, retire B").toBe(3);
+  for (const [i, t] of txns.entries())
+    for (const op of t.ops)
+      expect(op.op, `generation ${i + 1} must carry mark ops only`).toBe("mark");
+  const final = member.apply(d);
+  expect(final.store.liveLength(), "a mark-only member moves no positions").toBe(d.store.liveLength());
+  expect(final.store.fullLength()).toBe(d.store.fullLength());
+  expect(final.store.lineage, "and it reuses the store object, which is what makes it mark-only")
+    .toBe(d.store.lineage);
 });

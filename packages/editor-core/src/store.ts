@@ -37,10 +37,12 @@ import {
   redo as historyRedo,
   topUnitToUndo,
   getIslandModel,
+  recordHint,
   type AgentId,
   type Allocator,
   type Doc,
   type History,
+  type HintLink,
   type PositionId,
   type Transaction,
   type SkipSink,
@@ -125,6 +127,21 @@ export interface Store {
   // call-count gates (spy on calls, never wall time) -- the same role `projector()`'s
   // `recomputes()` plays for projection. Not part of the convergence contract.
   debugApplyCount(): number;
+  // THE HINT CHAIN, drained. Every txn this Store has APPLIED since the last drain, in apply
+  // order, as `HintLink`s -- hand it straight to `readingOf(store.getDoc(), store.takeHints())`
+  // and a Reading miss is repaired by folding those txns instead of re-walking the record.
+  // `undefined` means "no usable chain": nothing was applied, or the chain was DROPPED (below).
+  //
+  // DRAINING IS DESTRUCTIVE, AND THAT IS THE POINT. A chain nobody consumed is dropped rather than
+  // retained: it is a hint, not a log. Retaining one would make this the second stateful
+  // doc-tracker -- the thing decision 4 rejected -- and would pin one `Doc` per unconsumed link.
+  //
+  // It DERIVES FIRST (`getDoc()` is idempotent and memoized), so the chain a caller receives always
+  // ends at the doc `getDoc()` returns, whichever order the two are called in. Without that, a
+  // caller who drained before deriving would take an empty chain and leave the real links behind
+  // for a later read whose `before` endpoint nothing ever memoized -- a `hint-rejected` manufactured
+  // purely by argument-evaluation order.
+  takeHints(): readonly HintLink[] | undefined;
 }
 
 export interface StoreOptions {
@@ -261,15 +278,58 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
   // concurrency gap plus the stride, never by record size.
   const CHECKPOINT_STRIDE = 64;
   const checkpoints: { count: number; doc: Doc }[] = [];
+
+  // ── THE READING HINT CHAIN ──────────────────────────────────────────────────────────────────
+  //
+  // `commit`, `undoRedo` and `applyExternal` are the three seams that advance the log, and the
+  // chain is recorded HERE, in the replay loop below, because this is the only place this Store
+  // calls `apply` -- the only moment the doc BEFORE a txn and the doc AFTER it are both in hand.
+  // (The plan's snippet put `hints.push(...)` beside each seam's own `apply`; this Store has none
+  // -- its seams log a txn and invalidate, and derivation is lazy. Recording at the seams would
+  // mean RECONSTRUCTING the endpoints later, which is exactly the guess `verifies` exists to
+  // reject.) The seams' role is to say whether a chain is still POSSIBLE, which they do through
+  // `invalidateFrom` below.
+  //
+  // `null` means the chain is BROKEN and nothing will be offered until the next drain. Two ways in:
+  //
+  //  * A REWIND. An out-of-order arrival re-derives from a checkpoint at or before its insertion
+  //    index, so the applies that follow start from a doc no reader ever read, and their first
+  //    link's `before` endpoint is not in the Reading memo. Offering that chain would manufacture
+  //    a `hint-rejected` -- a reason whose triage note says "chase the seam" -- for a situation
+  //    that is honestly `foreign-lineage`: nobody has a hint for this doc. Dropping is the honest
+  //    answer, and the read pays one correct recompute.
+  //  * AN UNDRAINED CHAIN GROWING PAST `CHECKPOINT_STRIDE` LINKS. Each link pins a `Doc`, so an
+  //    unconsumed chain is retention, and the bound is borrowed from the one this Store already
+  //    accepts for checkpoints (one retained `Doc` per 64 log entries) rather than invented: a
+  //    hint may not out-retain the memo it exists to repair. Past it, a recompute is the cheaper
+  //    and simpler answer.
+  const HINT_CHAIN_LIMIT = CHECKPOINT_STRIDE;
+  let hints: HintLink[] | null = [];
+
   const getDoc = (): Doc => {
     if (docMemo === null) { docMemo = base; memoCount = 0; }
     for (let i = memoCount; i < log.length; i++) {
       applyCount++;
+      const before = docMemo;
       docMemo = apply(docMemo, log[i]!.txn, opts.onSkip);
+      // The txn recorded is the LOGGED (canon) one -- byte-for-byte what was just applied, not the
+      // raw in-memory form a local commit also holds. A fold of the raw form would be a fold of a
+      // transaction this doc never absorbed.
+      if (hints !== null) {
+        hints.push(recordHint(before, log[i]!.txn, docMemo));
+        if (hints.length > HINT_CHAIN_LIMIT) hints = null;
+      }
       if ((i + 1) % CHECKPOINT_STRIDE === 0) checkpoints.push({ count: i + 1, doc: docMemo });
     }
     memoCount = log.length;
     return docMemo;
+  };
+
+  const takeHints = (): readonly HintLink[] | undefined => {
+    getDoc(); // derive first, so the chain handed back ends at the doc a caller is about to read
+    const chain = hints;
+    hints = [];
+    return chain === null || chain.length === 0 ? undefined : chain;
   };
   // Invalidate only back to `fromIndex`: everything before it is untouched, so the memo prefix
   // survives. (An earlier version of this comment referred readers to an `invalidateAll` that
@@ -289,6 +349,10 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     const cp = checkpoints[checkpoints.length - 1];
     docMemo = cp ? cp.doc : base;
     memoCount = cp ? cp.count : 0;
+    // The rewind case, and the ONLY branch that reaches here (the early return above is the
+    // in-order append). Whatever the next replay applies starts from a checkpoint, not from the
+    // doc the last reader read, so no chain rooted there can verify -- see the `hints` comment.
+    hints = null;
   };
 
   const commitListeners = new Set<CommitListener>();
@@ -333,6 +397,10 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     const ctxn = canon(txn);
     const at = insertSorted({ txn: ctxn, order: { seq, agent, counter: from } });
     nextCounter = from + used;
+    // The Reading hint for THIS txn is recorded by the replay loop when the doc is next derived
+    // (see `hints`), not here: a local commit ranks last and is an in-order append, so
+    // `invalidateFrom` takes its early return and the chain survives. A commit whose `seq` lands
+    // BEHIND an already-logged peer entry rewinds instead, and drops the chain -- correctly.
     invalidateFrom(at);
     fireCommit(ctxn, "edit");
     fireChange();
@@ -370,6 +438,8 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     const ctxn = canon(txn);
     const at = insertSorted({ txn: ctxn, order: { seq, agent, counter: from } });
     nextCounter = from + Math.max(used, 1);
+    // Same as `commit`: the emitted inverse is an ordinary logged txn, so it joins the hint chain
+    // through the replay loop. An undo is not exempt from the fold -- it is a txn like any other.
     invalidateFrom(at);
     fireCommit(ctxn, kind);
     fireChange();
@@ -397,6 +467,10 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
       if (at < lowest) lowest = at;
       if (e.order.agent === agent) nextCounter = Math.max(nextCounter, e.consumed + 1);
     }
+    // An in-order batch (every entry appended at or after the memo's end) keeps the hint chain and
+    // adds one link per entry when the doc is next derived; an out-of-order arrival rewinds and
+    // drops it. That is the whole of this seam's involvement -- see `hints` for why the recording
+    // itself belongs to the replay loop.
     invalidateFrom(lowest);
     // No History entry (a peer's edit is never in your undo stack) and no onCommit (no echo) -- just
     // the repaint ping.
@@ -404,5 +478,5 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     return true;
   };
 
-  return { agent, getDoc, commit, undo, redo, applyExternal, onCommit, subscribe, debugApplyCount: () => applyCount };
+  return { agent, getDoc, commit, undo, redo, applyExternal, onCommit, subscribe, takeHints, debugApplyCount: () => applyCount };
 };

@@ -136,6 +136,31 @@ const emptyDocFor = (agent: string): Doc => ({ store: sumTree([marker({ agent, c
 // edits, since an edit never changes a live marker's own id), effective
 // blockType, plain text content, and content-start doc offset (the marker's
 // own offset + 1 -- text immediately follows the marker it belongs to).
+//
+// DELIBERATELY NOT `export type { BlockSpan } from "@zettel/model"`. Task 3's plan
+// (pre-Task-7) called for that re-export, but Task 7 split the model's `BlockSpan`
+// into `structuralType`/`effectiveType` and dropped the single `type` field this
+// local shape still has. `walkBlocks` below is row 2, a separately scheduled
+// migration -- it and every one of its own callers here (`blockKeyAt`,
+// `boundaryAfterBlock`, the `decorationsProvider` loop) read `.type`, produced by
+// an O(record) walk over `effectiveBlockTypes`, not `Reading`. MEASURED, not
+// asserted: swapping this interface for the model's re-export and running
+// `tsc -b` produces FIVE errors, not zero. Named by SYMBOL rather than line, because
+// a line number drifts on the next unrelated edit to this file and goes wrong
+// silently, where a symbol that stops existing goes wrong loudly (this exact
+// comment carried stale line numbers once already -- see the fix-round history in
+// the Task 3 report): `WalkedBlock extends Omit<BlockSpan, "type">` (below) demands
+// `structuralType`/`effectiveType` on every value `walkBlocks` pushes into its
+// `blocks: WalkedBlock[]` array, and the `MutableWalkedBlock` values it actually
+// pushes there have neither ("missing structuralType, effectiveType", both of
+// `walkBlocks`'s own `blocks.push(current)` call sites); the `decorationsProvider`
+// closure's `block.type` read (its `tokenizers.get(block.type)` lookup) no longer
+// resolves ("Property 'type' does not exist"); and `decoration.test.ts`'s two
+// `walkBlocks(...)[0]?.type` assertions fail the same way. The re-export would not
+// merely misdescribe what `walkBlocks` returns -- it does not compile, in this file
+// or its test. This local interface stays until `walkBlocks` itself migrates onto
+// `Reading` (row 2); it should die WITH that migration, not be discovered stale by
+// a future `tsc -b` failure the way this decision itself was probed.
 export interface BlockSpan {
   readonly key: string;
   readonly type: string;

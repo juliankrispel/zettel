@@ -231,6 +231,21 @@ export const debugResetBuildTreeCount = (): void => {
   buildTreeCount = 0;
 };
 
+// Test-only instrumentation: counts LEAVES ENTERED by `runsFrom`'s generator body (below), so a
+// test can assert arrival is bounded — the entire reason this primitive exists (see the header's
+// "Reads" paragraph and store.ts's runsFrom doc comment: "a caller reading ONE block pays block
+// length, not record length"). A content-only equality check (the differential harness's
+// runsFrom self-consistency check) cannot catch a regression that scans every leaf from 0 before
+// arriving at `id`'s leaf: the loop's own `started` skip-guard makes that shape OUTPUT-identical
+// to arriving directly at the target leaf, since every run before it fails the containment check
+// and gets skipped — only the SCAN COST differs. This counter is what makes that cost
+// observable/countable, per the "counted, never timed" doctrine.
+let runsFromLeafVisits = 0;
+export const debugRunsFromLeafVisits = (): number => runsFromLeafVisits;
+export const debugResetRunsFromLeafVisits = (): void => {
+  runsFromLeafVisits = 0;
+};
+
 // Incremental idIndex update (M2 Task 3, Step B — the win): start from the
 // PREVIOUS version's HAMT and `.set` only the atoms belonging to `changedLeaves`
 // (the leaves in a path-copy edit's `replacements` map, flattened — i.e. new
@@ -1016,6 +1031,27 @@ const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], pre
     },
     runs: function* () {
       for (const leaf of leaves) yield* leafRuns(leaf);
+    },
+    // Bounded counterpart to `runs()`: O(log n) to the run holding `id` via the id index +
+    // leafIndex bridge, then a forward scan from there. `runContains` (above) already carries
+    // the "does this run hold this id" arithmetic (text agent+counter range vs atom equality),
+    // so it's reused here rather than a second `runHolds` duplicating it.
+    runsFrom: function* (id) {
+      const leaf = idIndex.get(idKey(id));
+      if (leaf === undefined) return;
+      const from = leafIndex.get(leaf.id);
+      if (from === undefined) return;
+      let started = false;
+      for (let i = from; i < leaves.length; i++) {
+        runsFromLeafVisits++;
+        for (const r of leafRuns(leaves[i]!)) {
+          if (!started) {
+            if (!runContains(r, id).found) continue; // skip earlier runs inside the arrival leaf
+            started = true;
+          }
+          yield r;
+        }
+      }
     },
     positionIdAt: (o) => positionIdAt(root, o),
     offsetOf: (id) => offsetOf(idIndex, leafIndex, leafStart, id),

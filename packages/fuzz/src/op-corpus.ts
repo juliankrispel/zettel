@@ -28,8 +28,8 @@
 // comment-thread ops. `op-corpus-bench.ts` fixes both: a path resolved relative to itself, and
 // `registerCommentIsland()` called before load, matching `boot.ts`'s own ordering.
 //
-//   replica identity: txns=277 · positions=27987 · digest=sha256:a2d7572acb7ae685
-//   live=27987 full=30120 (docs/roadmap.zettel, THIS worktree -- re-measured with
+//   replica identity: txns=285 · positions=32229 · digest=sha256:77f5ab654df3fc35
+//   live=32229 full=34362 (docs/roadmap.zettel, THIS worktree -- re-measured with
 //   `op-corpus-bench.ts`; SKIPPED: none, confirming registerCommentIsland() closes the load gap)
 //
 // RE-MEASURED 2026-08-03 (whole-branch review) after appending a correction to that record; the
@@ -48,6 +48,40 @@
 //   two-seat-duel             (6 generations): every generation live +1, full +1
 //     (six single-character inserts from TWO seats, delivered in a causal permutation; the
 //      arithmetic is `typing`'s, the provenance is not -- see the member's own comment)
+//   retire-promotes-runner-up (3 generations): every generation live +0, full +0
+//     (three MARK ops -- two competing blockType claims and an ADR 019 retirement of the winner.
+//      Zero is the honest number, not a missing measurement: `applyOp`'s mark branch returns
+//      `{ ...doc, markOps: [...] }` and REUSES the store object, so no position moves and the
+//      store's own lineage does not advance. That is the property, and it is why this member
+//      classifies differently from every other one -- see its own comment.)
+//   input-rule-list          (2 generations): gen1->gen2 (plant "- x"): live +4, full +4 |
+//                                            gen2->gen3 (the rule fires): live -1, full +1
+//     (gen2 is ONE transaction carrying a consume splice, a container splice and two mark ops --
+//      the corpus's first mixed splice+mark generation. `live -1` is the two consumed trigger
+//      characters against the one inserted container marker; `full +1` is that marker alone,
+//      because the consumed characters become tombstones rather than disappearing.)
+//   indent-batch             (3 generations): gen1->gen2 (plant the list): live +7, full +7 |
+//                                            gen2->gen3 (mint a sub-list): live +1, full +1 |
+//                                            gen3->gen4 (join it):        live +0, full +0
+//     (gen3 and gen4 are `indentOne`'s two branches. gen4's zero is the honest number for the same
+//      reason `retire-promotes-runner-up`'s zeros are: joining an existing sub-list is a lone
+//      `indent` MARK op, so it reuses the store object and moves no position.)
+//
+// RE-MEASURED 2026-08-05 when `input-rule-list` and `indent-batch` were added (Reading API v1,
+// Task 9). Every pre-existing member's deltas reproduced byte-identically, and the replica identity
+// did NOT move this time (`txns=285 · positions=32229 · digest=sha256:77f5ab654df3fc35`, the same
+// line already quoted above) because that session appended nothing to `docs/roadmap.zettel`. Both
+// new members are self-contained -- each plants its own starting structure in gen1 rather than
+// assuming one -- because a member runs against `buildAgedRecord`, against `op-corpus.test.ts`'s
+// SINGLE-paragraph fixture and against the roadmap record, and the two shapes being added need a
+// list and a three-character block respectively.
+//
+// RE-MEASURED 2026-08-05 when `retire-promotes-runner-up` was added (Reading API v1, Task 4).
+// Every pre-existing member's deltas reproduced byte-identically, which is the check that the new
+// member did not perturb the others. The replica identity above moved again (`txns=277 ·
+// positions=27987 · digest=sha256:a2d7572acb7ae685` before it) for the reason the 2026-08-04 note
+// below already predicted: the record is append-only and sessions keep appending to it. The
+// deltas did not, because they are properties of `steps()`.
 //
 // RE-MEASURED 2026-08-04 when `two-seat-duel` stopped being `pending`. Every pre-existing member's
 // deltas reproduced byte-identically, which is the check that the new member did not perturb the
@@ -91,7 +125,7 @@
 //    own; the CORPUS does not, so any future gate that assumes corpus coverage of it is wrong.
 //    The missing member would be a one-splice replace-selection.
 //
-// 2. EVERY MEMBER EDITS AT LIVE OFFSET 1, 2 OR 3, i.e. at the very start of the record. This is
+// 2. EVERY MEMBER EDITS AT LIVE OFFSET 0, 1, 2 OR 3, i.e. at the very start of the record. This is
 //    stated above as a neutral fact; it is also a COVERAGE LIMIT and is stated as one here.
 //    Measured on `projector-fallback.test.ts`'s four-chunk fixture (`blockRuns(4, 40)`, leaves
 //    `[42,41,41,40]`): all SEVEN members, every generation, report `changedChunks() == [chunk 0]`.
@@ -99,7 +133,9 @@
 //    3" rather than being left alone: that member aims both seats at live offset 3 (`coincident:
 //    true`). Widening it is the point -- the hole is not closed, and a stale "1 or 2" would have
 //    been a small false statement in the section whose entire job is to be believed about what is
-//    missing. Six generations from two seats still land in chunk 0 of four.
+//    missing. Six generations from two seats still land in chunk 0 of four. WIDENED AGAIN
+//    2026-08-05 to include 0: `retire-promotes-runner-up` marks the FIRST MARKER, which is live
+//    offset 0. Same front-of-record limit, one offset further forward.
 //    So no negative gate on this branch has ever exercised a MID-RECORD or END-OF-RECORD edit.
 //    That matters because the front of a record is where fast paths are most likely to be right --
 //    the repo's own ADR 009 incident was a front-of-doc-specific tail, and
@@ -109,9 +145,27 @@
 //
 // ──────────────────────────────────────────────────────────────────────────────────────────────
 //
-// Each generation lands on exactly one of `threads.ts`'s three whitelisted arithmetic shapes
-// (deletion, revive, or insertion respectively) -- confirming, independently of the sink, that a
-// gate classifying generation by generation SHOULD see zero fallbacks for every member above.
+// Every SPLICE-shaped generation above lands on exactly one of `threads.ts`'s three whitelisted
+// arithmetic shapes (deletion, revive, or insertion respectively) -- confirming, independently of
+// the sink, that a gate classifying generation by generation SHOULD see zero fallbacks for those
+// members.
+//
+// AMENDED AGAIN 2026-08-05 (Task 9): "every SPLICE-shaped generation" is now too broad as well,
+// and the two new members are why. A generation carrying TWO splice ops in ONE transaction
+// (`input-rule-list`'s gen2) advances the store TWO steps, so `pureEditFromPrevious`'s LINEAGE
+// guard fires (`foreign-lineage`) before any arithmetic is reached -- audit note 2, met without
+// skipping a generation. And a generation that splices in a block MARKER re-shapes the projector's
+// chunk set at any leaf occupancy (`chunk-shape-changed`), which is a SECOND hole in pass 3,
+// independent of the leaf-split gap the corpus already pinned. Both are stated in the consuming
+// gates' own measured entries; the accurate sentence is "every generation that is a SINGLE splice
+// op and touches no marker lands on one of the three whitelisted shapes."
+//
+// AMENDED 2026-08-05: that sentence used to say "each generation", full stop, and
+// `retire-promotes-runner-up` made it false. A MARK-ONLY generation has no arithmetic to land on
+// -- it reuses the store object, so `pureEditFromPrevious` stops at its FIRST ordered clause
+// (`d.store.lineage === previous.lineage` -> `mark-log-changed`) and never reaches the deltas at
+// all. The consuming gates say so by name with measured entries rather than by a flat `[]`; see
+// `thread-cache.test.ts`'s negative gate and `projector-fallback.test.ts`'s leaf-aligned pin.
 //
 // `apply` is DERIVED from `steps`, never authored beside it (2026-08-03, Task 9 follow-up). A
 // member that wrote both independently would be two claims about one edit -- the exact
@@ -125,12 +179,26 @@
 // error, because the array's own element type still admitted `apply`. Typing the authored array
 // as `RawMember[]` closes that gap structurally.)
 
-import { apply, positionIdAt, revive, spliceAt, text as textRun, tx, type Doc } from "@zettel/model";
+import {
+  addMark, apply, indent, marker as markerRun, offsetOf, positionIdAt, retireMark, revive, spliceAt,
+  text as textRun, turnInto, tx,
+  type Doc, type PositionId, type Transaction,
+} from "@zettel/model";
 // ADR 023's fixture, imported by name rather than reimplemented -- see `two-seat-duel` below.
 import { shuffleArrivals, twoSeatInterleaving } from "./concurrency-fixture.js";
 
 const meta = { origin: "corpus", agent: "corpus/seat" } as const;
 const id = (n: number) => ({ agent: "corpus/seat", counter: 800_000 + n });
+
+/**
+ * One member's edit, authored ONCE: the transactions, and the documents they produce, in the same
+ * order. Every member below is written as a single `(d) => Generations` builder and both
+ * accessors read from it, so `steps` and `txns` are two VIEWS of one authoring rather than two
+ * claims about one edit -- the same reason `apply` is derived rather than authored (see the
+ * header's Finding 3 note). `op-corpus.test.ts` asserts the two agree in length anyway, because a
+ * hand-written member would still be accepted by the type.
+ */
+interface Generations { readonly docs: readonly Doc[]; readonly txns: readonly Transaction[] }
 
 export interface CorpusMember {
   readonly name: string;
@@ -144,6 +212,14 @@ export interface CorpusMember {
    * than jumping straight from the primed doc to the far end of a multi-step edit.
    */
   readonly steps: (d: Doc) => readonly Doc[];
+  /**
+   * The transactions `steps` applies, one per generation, in the same order. Added for the Reading
+   * index's differential gate (`reading-index-differential.test.ts`), which folds txns rather than
+   * diffing docs -- `foldTxn(state, txn)` takes a transaction and nothing else, so a corpus that
+   * only exposed documents could not drive it at all. A member whose `steps()` and `txns()`
+   * disagree in length is a broken member, asserted in `op-corpus.test.ts`.
+   */
+  readonly txns: (d: Doc) => readonly Transaction[];
   /**
    * Set when this member cannot run yet because it needs a fixture another branch owns. A pending
    * member is declared rather than invented, so the gap is visible instead of quietly absent --
@@ -159,6 +235,7 @@ export interface CorpusMember {
 export interface RawMember {
   readonly name: string;
   readonly steps: (d: Doc) => readonly Doc[];
+  readonly txns: (d: Doc) => readonly Transaction[];
   readonly pending?: string;
 }
 
@@ -166,6 +243,7 @@ export interface RawMember {
 const member = (raw: RawMember): CorpusMember => ({
   name: raw.name,
   steps: raw.steps,
+  txns: raw.txns,
   apply: (d) => {
     const all = raw.steps(d);
     if (all.length === 0) throw new Error(`corpus member "${raw.name}": steps() returned zero documents`);
@@ -174,16 +252,167 @@ const member = (raw: RawMember): CorpusMember => ({
   ...(raw.pending !== undefined ? { pending: raw.pending } : {}),
 });
 
+// ── THE MEMBERS' EDITS, one builder each ──────────────────────────────────────────────────────
+//
+// Each returns `{ docs, txns }` from a single authoring, so a member's two accessors cannot drift.
+
+const typingEdit = (d: Doc): Generations => {
+  const t = tx(meta, spliceAt(d, 1, 0, [textRun(id(1), "x")]));
+  return { docs: [apply(d, t)], txns: [t] };
+};
+
+const backspaceEdit = (d: Doc): Generations => {
+  const t = tx(meta, spliceAt(d, 1, 1, undefined, undefined, undefined, id(2)));
+  return { docs: [apply(d, t)], txns: [t] };
+};
+
+const undoReviveEdit = (d: Doc): Generations => {
+  const target = [positionIdAt(d, 1)];
+  const t1 = tx(meta, spliceAt(d, 1, 1, undefined, undefined, undefined, id(3)));
+  const deleted = apply(d, t1);
+  const t2 = tx(meta, revive(deleted, target, id(4)));
+  return { docs: [deleted, apply(deleted, t2)], txns: [t1, t2] };
+};
+
+const pasteEdit = (d: Doc): Generations => {
+  const t = tx(meta, spliceAt(d, 1, 0, [textRun(id(5), "pasted text")]));
+  return { docs: [apply(d, t)], txns: [t] };
+};
+
+const multiRangeEdit = (d: Doc): Generations => {
+  const t1 = tx(meta, spliceAt(d, 1, 3, undefined, undefined, undefined, id(6)));
+  const cut = apply(d, t1);
+  const t2 = tx(meta, spliceAt(cut, 1, 0, [textRun(id(7), "zz")]));
+  return { docs: [cut, apply(cut, t2)], txns: [t1, t2] };
+};
+
+const contiguousDoubleInsertEdit = (d: Doc): Generations => {
+  const t1 = tx(meta, spliceAt(d, 1, 0, [textRun(id(8), "a")]));
+  const first = apply(d, t1);
+  const t2 = tx(meta, spliceAt(first, 2, 0, [textRun(id(9), "b")]));
+  return { docs: [first, apply(first, t2)], txns: [t1, t2] };
+};
+
+const twoSeatDuelEdit = (d: Doc): Generations => {
+  const { arrivals } = twoSeatInterleaving({ steps: 6, coincident: true, seed: 7, base: d });
+  const docs: Doc[] = [];
+  const txns: Transaction[] = [];
+  let current = d;
+  for (const arrival of shuffleArrivals(arrivals, 3)) {
+    txns.push(arrival.txn);
+    current = apply(current, arrival.txn);
+    docs.push(current);
+  }
+  return { docs, txns };
+};
+
+// The first LIVE marker in the doc a gate primed on. Read from the doc rather than hardcoded,
+// because this member runs against every fixture the corpus's consumers own -- `buildAgedRecord`,
+// `op-corpus.test.ts`'s one-paragraph fixture, and `docs/roadmap.zettel` under the bench.
+const firstLiveMarkerOf = (d: Doc): PositionId => {
+  for (const r of d.store.runs()) if (r.kind === "marker" && r.deleted !== true) return r.id;
+  throw new Error('corpus member "retire-promotes-runner-up": the base doc has no live marker');
+};
+
+// gen1: claim A (`list-item`) on the first marker. gen2: claim B (`heading`), which OUTRANKS A by
+// pidCompare -- same agent, higher counter. gen3: an ADR 019 retirement NAMING B, after which the
+// effective block type must fall back to A. That fallback is impossible from a winner-only index
+// state, which is exactly what this member exists to falsify.
+const retirePromotesRunnerUpEdit = (d: Doc): Generations => {
+  const markerId = firstLiveMarkerOf(d);
+  const offA = offsetOf(d, markerId)!;
+  const a = addMark(d, offA, offA + 1, "blockType", id(10), "list-item");
+  const t1 = tx(meta, a);
+  const d1 = apply(d, t1);
+  const offB = offsetOf(d1, markerId)!;
+  const b = addMark(d1, offB, offB + 1, "blockType", id(11), "heading");
+  const t2 = tx(meta, b);
+  const d2 = apply(d1, t2);
+  // `retireMark` takes the TARGET OP, not an id: it reuses that op's exact anchors, so a
+  // retirement can never drift off the op it means to retire (marks.ts:103). The plan's sketch
+  // called a `removeMarkById(targetId, opId)` that this repo does not have.
+  const t3 = tx(meta, retireMark(b.markOp, id(12)));
+  return { docs: [d1, d2, apply(d2, t3)], txns: [t1, t2, t3] };
+};
+
+// THE INPUT-RULE SHAPE. gen1 plants a paragraph whose text begins with the trigger the author
+// typed (`- x`); gen2 is the conversion `inputRuleOps` (packages/editor/src/input-rule-ops.ts)
+// emits when Space lands after it -- ONE transaction carrying a consume SPLICE, a container
+// SPLICE and TWO MARK ops (`turnInto` + `indent`), every op built against the SAME doc and
+// anchored by position id, exactly as that function does it.
+//
+// IT IS THE CORPUS'S FIRST MIXED SPLICE+MARK TRANSACTION, and that is why it is here rather than
+// as a variation on `typing`: every other member's generation is either all-splice or all-mark, so
+// no gate had ever seen ONE txn move the store AND the mark log together. That is not an exotic
+// shape -- it is what every list/quote/heading/fence conversion in the product is, and input rules
+// fire on Space.
+//
+// NOT imported from `@zettel/editor`: `@zettel/fuzz` does not depend on it (deps are model,
+// editor-core, projection), and the corpus's own standing rule is that a member is what it DOES.
+// The op sequence below is `inputRuleOps`'s list branch, in its order.
+const inputRuleListEdit = (d: Doc): Generations => {
+  const para = id(20);
+  const t1 = tx(meta, spliceAt(d, 0, 0, [markerRun(para, "paragraph"), textRun(id(30), "- x")]));
+  const d1 = apply(d, t1);
+  const markerOffset = offsetOf(d1, para)!;
+  const listId = id(40);
+  const t2 = tx(
+    meta,
+    // the trigger characters themselves, deleted from the block's content start
+    spliceAt(d1, markerOffset + 1, 2, undefined, undefined, undefined, id(50)),
+    // the container the item needs to live in, spliced in BEFORE the block's marker
+    spliceAt(d1, markerOffset, 0, [markerRun(listId, "list")]),
+    turnInto(d1, para, "list-item", id(60)),
+    indent(d1, para, listId, id(70)),
+  );
+  return { docs: [d1, apply(d1, t2)], txns: [t1, t2] };
+};
+
+// THE INDENT-BATCH SHAPE -- mount.ts's Tab over a multi-item selection, whose loop applies ONE
+// probe transaction PER SELECTED ROOT so each root's lookups see the previous roots' moves. That
+// per-generation probe advance is the reason this member exists: it is a CHAIN of small
+// transactions between two reads, not one compound edit, and until Task 9 wired the probe loop
+// every generation of it paid a full index recompute.
+//
+// gen1 plants the list (three items under one container) so the member is independent of whatever
+// fixture a gate primed on -- a corpus member runs against `buildAgedRecord`, against
+// `op-corpus.test.ts`'s SINGLE-paragraph fixture, and against `docs/roadmap.zettel`, so it may not
+// assume the base doc already holds a list, or even three markers.
+// gen2 and gen3 are `indentOne`'s TWO branches, in the order a real Tab over items 2 and 3 hits
+// them: item 2 finds no sub-list under its previous sibling and MINTS one (a splice + a mark);
+// item 3 finds that sub-list and JOINS it (a lone mark op, no splice at all).
+const indentBatchEdit = (d: Doc): Generations => {
+  const list = id(100), item1 = id(110), item2 = id(130), item3 = id(150);
+  const t1 = tx(meta, spliceAt(d, 0, 0, [
+    markerRun(list, "list"),
+    markerRun(item1, "list-item", {}, list), textRun(id(120), "a"),
+    markerRun(item2, "list-item", {}, list), textRun(id(140), "b"),
+    markerRun(item3, "list-item", {}, list), textRun(id(160), "c"),
+  ]));
+  const d1 = apply(d, t1);
+  const subList = id(170);
+  const t2 = tx(
+    meta,
+    spliceAt(d1, offsetOf(d1, item2)!, 0, [markerRun(subList, "list", {}, item1)]),
+    indent(d1, item2, subList, id(180)),
+  );
+  const d2 = apply(d1, t2);
+  const t3 = tx(meta, indent(d2, item3, subList, id(190)));
+  return { docs: [d1, d2, apply(d2, t3)], txns: [t1, t2, t3] };
+};
+
 // Authors edit THIS array, typed `RawMember[]` -- see the header's Finding 3 note for why that
 // typing is load-bearing, not decorative.
 const RAW_CORPUS: readonly RawMember[] = [
   {
     name: "typing",
-    steps: (d) => [apply(d, tx(meta, spliceAt(d, 1, 0, [textRun(id(1), "x")])))],
+    steps: (d) => typingEdit(d).docs,
+    txns: (d) => typingEdit(d).txns,
   },
   {
     name: "backspace",
-    steps: (d) => [apply(d, tx(meta, spliceAt(d, 1, 1, undefined, undefined, undefined, id(2))))],
+    steps: (d) => backspaceEdit(d).docs,
+    txns: (d) => backspaceEdit(d).txns,
   },
   {
     // 2026-08-03: undo of a delete is a REVIVE (live grows, full unchanged). It matched neither
@@ -202,16 +431,13 @@ const RAW_CORPUS: readonly RawMember[] = [
     // per-generation gate), but `contiguous-double-insert` is the member that actually pins the
     // batch gap.
     name: "undo-revive",
-    steps: (d) => {
-      const target = [positionIdAt(d, 1)];
-      const deleted = apply(d, tx(meta, spliceAt(d, 1, 1, undefined, undefined, undefined, id(3))));
-      const revived = apply(deleted, tx(meta, revive(deleted, target, id(4))));
-      return [deleted, revived];
-    },
+    steps: (d) => undoReviveEdit(d).docs,
+    txns: (d) => undoReviveEdit(d).txns,
   },
   {
     name: "paste",
-    steps: (d) => [apply(d, tx(meta, spliceAt(d, 1, 0, [textRun(id(5), "pasted text")])))],
+    steps: (d) => pasteEdit(d).docs,
+    txns: (d) => pasteEdit(d).txns,
   },
   {
     // Delete then insert in one document version -- the shape a replace-selection produces. TWO
@@ -222,11 +448,8 @@ const RAW_CORPUS: readonly RawMember[] = [
     // none of the three arithmetic branches' entry conditions -- same non-discrimination as
     // `undo-revive`, same reason, see its note above.
     name: "multi-range",
-    steps: (d) => {
-      const cut = apply(d, tx(meta, spliceAt(d, 1, 3, undefined, undefined, undefined, id(6))));
-      const inserted = apply(cut, tx(meta, spliceAt(cut, 1, 0, [textRun(id(7), "zz")])));
-      return [cut, inserted];
-    },
+    steps: (d) => multiRangeEdit(d).docs,
+    txns: (d) => multiRangeEdit(d).txns,
   },
   {
     // 2026-08-03, Finding 1: TWO SEPARATE single-char insertions, landing CONTIGUOUS in the final
@@ -242,11 +465,8 @@ const RAW_CORPUS: readonly RawMember[] = [
     // actually falsify the batch pin: relax :133 to walk a multi-generation lineage chain, and
     // this member's fallback should stop firing while `undo-revive`/`multi-range`'s would not.
     name: "contiguous-double-insert",
-    steps: (d) => {
-      const first = apply(d, tx(meta, spliceAt(d, 1, 0, [textRun(id(8), "a")])));
-      const second = apply(first, tx(meta, spliceAt(first, 2, 0, [textRun(id(9), "b")])));
-      return [first, second];
-    },
+    steps: (d) => contiguousDoubleInsertEdit(d).docs,
+    txns: (d) => contiguousDoubleInsertEdit(d).txns,
   },
   {
     // WAS `pending` UNTIL 2026-08-04. The declaration read: "The two-seat concurrency fixture is
@@ -284,16 +504,42 @@ const RAW_CORPUS: readonly RawMember[] = [
     // insertion branch like `typing` does; what is new here is not the arithmetic but the
     // PROVENANCE, two seats interleaved rather than one seat typing.
     name: "two-seat-duel",
-    steps: (d) => {
-      const { arrivals } = twoSeatInterleaving({ steps: 6, coincident: true, seed: 7, base: d });
-      const out: Doc[] = [];
-      let current = d;
-      for (const arrival of shuffleArrivals(arrivals, 3)) {
-        current = apply(current, arrival.txn);
-        out.push(current);
-      }
-      return out;
-    },
+    steps: (d) => twoSeatDuelEdit(d).docs,
+    txns: (d) => twoSeatDuelEdit(d).txns,
+  },
+  {
+    // ADDED 2026-08-05 by the Reading API slice. Two competing `blockType` claims on ONE marker,
+    // then an ADR 019 retirement of the WINNER. The effective type must fall back to the loser --
+    // impossible from a winner-only state, which is why `IndexState` (packages/model/src/
+    // reading-index.ts) holds claim SETS. This member exists to make that structural decision
+    // falsifiable rather than merely argued, and the mutation that keeps only the winning claim
+    // reddens the differential gate on THIS member and no other.
+    //
+    // IT IS THE CORPUS'S FIRST MARK-ONLY MEMBER, and that is a coverage fact worth stating rather
+    // than a side effect: every other member is a splice, so until now no shared gate had ever
+    // seen a generation that moves the MARK LOG and leaves the store object untouched. Three of
+    // the four consuming gates classify a mark-only successor as a fallback, correctly and by
+    // their own pre-existing design -- see the deltas below and those gates' own entries for this
+    // member's name. It is not a regression this member introduced; it is a shape the corpus had
+    // never carried.
+    name: "retire-promotes-runner-up",
+    steps: (d) => retirePromotesRunnerUpEdit(d).docs,
+    txns: (d) => retirePromotesRunnerUpEdit(d).txns,
+  },
+  {
+    // ADDED 2026-08-05 by the Reading API slice, Task 9. The corpus's first MIXED splice+mark
+    // transaction -- see `inputRuleListEdit` above for what it is and why it is not imported from
+    // `@zettel/editor`.
+    name: "input-rule-list",
+    steps: (d) => inputRuleListEdit(d).docs,
+    txns: (d) => inputRuleListEdit(d).txns,
+  },
+  {
+    // ADDED 2026-08-05 by the Reading API slice, Task 9. The multi-generation probe chain a Tab
+    // over a multi-item selection produces -- see `indentBatchEdit` above.
+    name: "indent-batch",
+    steps: (d) => indentBatchEdit(d).docs,
+    txns: (d) => indentBatchEdit(d).txns,
   },
 ];
 

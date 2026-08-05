@@ -39,6 +39,99 @@ export const stableStringify = (v: unknown): string => {
 
 const idKey = (p: PositionId): string => `${p.agent}:${p.counter}`;
 
+// One position's identity + content + liveness, atom-granular (a text run's i-th char is its own
+// atom). Comparing at THIS grain sidesteps Run-OBJECT grouping entirely, which per ADR 007 is a
+// free implementation detail (sumTree's LEAF_TARGET chunking vs arrayStore's uncapped recompress
+// — proven genuinely different, not just theoretically, by trying a Run-object-level comparison
+// first: it fails on a >64-char merged run arrayStore keeps whole and sumTree fragments across
+// leaves). runsFrom's contract only promises document order + inclusion of the id-holding run
+// (which may carry LEADING atoms before `id` — the interior-text-run case) + tombstones; it makes
+// no promise about where exactly that leading edge falls, since that's a property of each
+// backend's own history-dependent Run grouping, not of the id or the content.
+interface Atom { readonly id: PositionId; readonly fp: string }
+const sameId = (a: PositionId, b: PositionId): boolean => a.agent === b.agent && a.counter === b.counter;
+const flattenAtoms = (runs: readonly Run[]): Atom[] => {
+  const out: Atom[] = [];
+  for (const r of runs) {
+    if (r.kind === "text") {
+      for (let i = 0; i < r.text.length; i++) {
+        const id = pid(r.startId.agent, r.startId.counter + i);
+        out.push({ id, fp: `text:${idKey(id)}:${r.text[i]}:${r.deleted ?? false}` });
+      }
+    } else {
+      out.push({ id: r.id, fp: `${r.kind}:${idKey(r.id)}:${r.deleted ?? false}` });
+    }
+  }
+  return out;
+};
+
+// Self-check: runsFrom(id), flattened to atoms and trimmed to start exactly at `id` (dropping any
+// leading atoms the interior-run case may have handed back), must equal the FULL doc's own atom
+// stream (this store's `runs()`, FULL space, tombstones included) from `id` to the end — no
+// skipped atom, no early stop, right order, right liveness. An `id` absent from the store
+// entirely must yield a genuinely empty iterable (not just "empty after trimming") — checked
+// explicitly.
+//
+// NOTE (corrected — an earlier version of this comment claimed the Step 8 mutation, yielding
+// from leaf 0 instead of the target leaf, is caught here; it is NOT. That mutation is
+// output-identical: the generator's own `started` skip-guard discards every run before the true
+// arrival leaf regardless of which leaf the scan starts at, so the flattened+trimmed atom stream
+// this check compares is byte-identical whether the mutation is present or not. Measured: 21/21
+// green under that mutation. See sumtree.ts's `debugRunsFromLeafVisits` and
+// packages/model/src/runs-from.test.ts's boundedness test for the check that DOES catch it — a
+// counted arrival cost, not content equality. This self-check earns its place on a DIFFERENT
+// axis: it catches skipped/duplicated/missing atoms and wrong liveness in a single backend's
+// runsFrom, independent of what its peer backend does — see `checkRunsFromAgree` below for the
+// cross-backend agreement check.)
+//
+// `allAtoms`/`idxOf` are the store's full flattened run list — computed ONCE per store per
+// checkStep call (below), not re-flattened per id, since `runs()` doesn't change within a step
+// and seenIds grows to cover every id the corpus has ever minted.
+const checkRunsFromSelfConsistent = (
+  store: RunStore,
+  allAtoms: readonly Atom[],
+  idxOf: ReadonlyMap<string, number>,
+  id: PositionId,
+  label: string,
+  key: string,
+  step: number,
+): void => {
+  const idx = idxOf.get(idKey(id));
+  const fromAtoms = flattenAtoms([...store.runsFrom(id)]);
+  if (idx === undefined) {
+    if (fromAtoms.length > 0) diff(`runsFrom(${label},${key}) unknown-id-not-empty`, step, fromAtoms.map((a) => a.fp), []);
+    return;
+  }
+  const expected = allAtoms.slice(idx).map((a) => a.fp).join("|");
+  const fromIdx = fromAtoms.findIndex((a) => sameId(a.id, id));
+  const actual = fromIdx === -1 ? "<id missing from runsFrom output>" : fromAtoms.slice(fromIdx).map((a) => a.fp).join("|");
+  if (actual !== expected) diff(`runsFrom(${label},${key})`, step, actual, expected);
+};
+
+// Trim a flattened atom list to start exactly at `id` (drop any leading atoms an interior-run
+// lead-in handed back) — [] if `id` isn't present at all.
+const trimAtId = (atoms: readonly Atom[], id: PositionId): readonly Atom[] => {
+  const idx = atoms.findIndex((a) => sameId(a.id, id));
+  return idx === -1 ? [] : atoms.slice(idx);
+};
+
+// Cross-backend agreement — the check the brief actually asked for ("the two backends are
+// proven to agree on it under generated edits"). Abandoning a literal Run-object comparison (see
+// the discrepancy write-up in the task report: ADR 007 makes Run-object grouping a free
+// per-backend implementation detail, and `runsFrom` is the first read to expose it) does NOT
+// mean giving up cross-backend agreement — it means comparing at the grain the contract actually
+// promises. Flatten each backend's own `runsFrom(id)` to atoms and trim BOTH to start exactly at
+// `id` (the same trim rule `checkRunsFromSelfConsistent` uses for its own output), which
+// discards exactly the leading-edge divergence ADR 007 permits and compares everything the
+// contract pins: order, content, and liveness from `id` to the end of the document.
+const checkRunsFromAgree = (docA: Doc, docB: Doc, id: PositionId, key: string, step: number): void => {
+  const aAtoms = trimAtId(flattenAtoms([...docA.store.runsFrom(id)]), id);
+  const bAtoms = trimAtId(flattenAtoms([...docB.store.runsFrom(id)]), id);
+  const aKey = aAtoms.map((a) => a.fp).join("|");
+  const bKey = bAtoms.map((a) => a.fp).join("|");
+  if (aKey !== bKey) diff(`runsFrom-agree(${key})`, step, aKey, bKey);
+};
+
 // Every id ever present in a run list (FULL space: text expands to one id per char,
 // atoms contribute their own id) — used to seed/grow the "ids ever seen" set so
 // offsetOf gets checked for both live AND tombstoned ids.
@@ -99,9 +192,20 @@ const checkStep = (docA: Doc, docB: Doc, seenIds: ReadonlyMap<string, PositionId
   const cA = positionCount(docA), cB = positionCount(docB);
   if (cA !== cB) diff("positionCount", step, cA, cB);
 
+  const atomsA = flattenAtoms([...docA.store.runs()]);
+  const idxOfA = new Map<string, number>();
+  atomsA.forEach((a, i) => idxOfA.set(idKey(a.id), i));
+  const atomsB = flattenAtoms([...docB.store.runs()]);
+  const idxOfB = new Map<string, number>();
+  atomsB.forEach((a, i) => idxOfB.set(idKey(a.id), i));
+
   for (const [key, id] of seenIds) {
     const oA = offsetOf(docA, id), oB = offsetOf(docB, id);
     if (oA !== oB) diff(`offsetOf(${key})`, step, oA, oB);
+
+    checkRunsFromSelfConsistent(docA.store, atomsA, idxOfA, id, "A", key, step);
+    checkRunsFromSelfConsistent(docB.store, atomsB, idxOfB, id, "B", key, step);
+    checkRunsFromAgree(docA, docB, id, key, step);
   }
 
   // Cover the summary-guided reads too (positionIdAt / blockAt) — otherwise a backend's
