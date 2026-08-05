@@ -103,10 +103,13 @@ test("a peer batch through applyExternal hands EVERY transaction to the next rea
 // a seam bug, which is exactly the wrong place to send a reader when the honest answer is "nobody
 // has a chain for this doc".
 //
-// The distinction is not cosmetic in the general case: the chain offered across a `setDoc` is a
-// real, honest chain about a DIFFERENT doc. It is rejected here only because `verifies`' terminal
-// joint happens to catch it; the layer must not depend on that, because a `setDoc` that happened
-// to install a doc a pending link already names would verify.
+// What this guard buys is DIAGNOSTIC HONESTY, and that is the whole of the claim -- an earlier
+// version of this comment reached for a stronger one ("a `setDoc` that installed a doc a pending
+// link already names would verify") and it does not hold: `sameDoc` requires a reference-identical
+// `.store`, so any chain that verifies against the installed doc is a chain that genuinely IS
+// correct for it. There is no corruption behind this line. There is a triager sent to the wrong
+// place, every time an ADR 023 surface reads after a `setDoc`, which is often enough to be worth a
+// line of code.
 test("a setDoc DROPS the chain rather than offering one for a doc this loop never produced", () => {
   const loop = createTxnLoop(base(), { agent: "u" });
   const d0 = loop.getDoc();

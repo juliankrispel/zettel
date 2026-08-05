@@ -21,7 +21,7 @@ import {
   recomputeIndex, pid, text, spliceAt, apply, tx, turnInto,
   type Doc, type HintLink, type Transaction,
 } from "@zettel/model";
-import { createStore, type ExternalEntry } from "@zettel/editor-core";
+import { createStore, createTxnLoop, type ExternalEntry } from "@zettel/editor-core";
 import { buildAgedRecord } from "./aged-record.js";
 import { OP_CORPUS } from "./op-corpus.js";
 
@@ -533,4 +533,66 @@ test("takeHints() before getDoc() is not a trap: the chain still covers the pend
     readingOf(store.getDoc(), hint).blockSpanAt(1);
   });
   expect(reasons).toEqual([]);
+});
+
+// ── THE SECOND SEAM'S COMPOUND GATE, and the measurement that forced it ────────────────────────
+//
+// The gate above drives the replay Store. `txn-loop.ts` is the OTHER seam that applies txns -- the
+// one the DOM mount and newsprint's input rules commit through -- and until this test nothing drove
+// a corpus shape through it. Task 9's report claimed the two-transaction fixture in
+// `txn-loop.hints.test.ts` ruled out a "record once outside the loop" implementation. IT DOES NOT,
+// and the correction is worth more than the claim was: a reviewer installed exactly that slip
+// (`recordApplied(beforeBatch, txns[last], doc)` after the loop -- honest ENDPOINTS for the whole
+// batch, naming only the LAST of several transitions) and the FULL 1,576-test suite stayed green.
+//
+// It is not benign. Measured, per corpus member, one batch through the slipped loop:
+//
+//   undo-revive · multi-range · contiguous-double-insert · two-seat-duel   folded === oracle
+//   retire-promotes-runner-up · input-rule-list · indent-batch             folded !== ORACLE
+//
+// Zero fallbacks reported in every case -- `verifies` cannot see it, by design (reading.ts's
+// residual). So a plausible implementation slip folded a WRONG INDEX, silently, and nothing in the
+// repo objected. That is the second layer of the design -- "construction backstops it in CI" --
+// simply not reaching this seam, and this test is that reach.
+//
+// WHY THE WHOLE BATCH IN ONE `applyExternal` CALL: this is the ONLY delivery shape that can
+// discriminate the slip. Deliver a member's transactions one per call and "the last transaction of
+// the batch" IS "the transaction", so the slipped implementation records exactly what the correct
+// one records. The Store gate above covers the per-generation shape; this covers the batch.
+//
+// AND WHY THE CORPUS NEEDED ITS MARK-AND-MARKER MEMBERS: the four splice-only members above agree
+// with the oracle even when links are skipped, because a pure text splice moves no marker and no
+// claim, so `IndexState` is blind to it. Only a member whose transactions touch the MARK LOG or
+// splice a MARKER can catch this. `retire-promotes-runner-up`, `input-rule-list` and `indent-batch`
+// are the three that do -- which is a use for them nobody predicted when they were added.
+//
+// WHAT THIS STILL DOES NOT CATCH, stated so the residual is not overclaimed a second time: a
+// SINGLE-transaction seam that records some other transaction entirely. There is no structural
+// asymmetry to exploit there, and read-time verification is barred from applying the txn to check.
+// That case is held by `recordHint` being the one audited construction site, and by nothing else.
+test("every corpus shape stays on the fast path through the txn-loop seam too, and folds to the oracle", () => {
+  for (const member of OP_CORPUS) {
+    if (member.pending !== undefined) continue; // declared, not yet runnable -- see op-corpus.ts
+    const start = buildAgedRecord(8);
+    const txns = member.txns(start);
+    const steps = member.steps(start);
+    const loop = createTxnLoop(start, { agent: "gate/loop" });
+    readingOf(loop.getDoc()).blockSpanAt(1); // prime the memo for the base doc, uncollected
+
+    const reasons = collect(() => {
+      expect(loop.applyExternal([...txns], {}), `corpus shape "${member.name}": the batch was not integrated`).toBe(true);
+      const doc = loop.getDoc();
+      readingOf(doc, loop.takeHints()).blockSpanAt(1);
+      expect(
+        debugMemoStateForTest(doc),
+        `corpus shape "${member.name}": the folded index diverged from the oracle through the txn-loop seam`,
+      ).toEqual(recomputeIndex(doc));
+      // And the seam really replayed the member's own edit, so the fold is not trivially right
+      // about a doc nothing happened to.
+      expect(doc.store.liveLength(), `corpus shape "${member.name}": the loop's replay diverged from steps()`)
+        .toBe(steps[steps.length - 1]!.store.liveLength());
+      expect(doc.store.fullLength()).toBe(steps[steps.length - 1]!.store.fullLength());
+    });
+    expect(reasons, `corpus shape "${member.name}" left the fast path through the txn-loop seam`).toEqual([]);
+  }
 });

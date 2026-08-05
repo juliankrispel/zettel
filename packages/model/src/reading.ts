@@ -203,10 +203,26 @@ export interface HintLink {
 //     under `packages/` or `tools/`, and that proves itself by injection rather than by reasoning.
 //     "Every seam records honestly" is an N-site discipline that decays as N grows; "the one
 //     function that builds links is honest" is a single-site property one review holds forever.
-//  2. CONSTRUCTION BACKSTOPS IT IN CI, FOR FREE. The differential gates drive the real seams end
-//     to end over `OP_CORPUS`, comparing every folded state against `recomputeIndex`'s oracle, so
-//     a SYSTEMATICALLY dishonest seam diverges from the oracle in CI -- even though production
-//     cannot check any individual link.
+//  2. CONSTRUCTION BACKSTOPS IT IN CI -- BUT ONLY EXACTLY AS FAR AS A GATE REACHES, AND THAT WAS
+//     MEASURED RATHER THAN ASSUMED. The compound gates drive the real seams end to end over
+//     `OP_CORPUS` and compare every folded state against `recomputeIndex`'s oracle, so a
+//     SYSTEMATICALLY dishonest seam diverges in CI even though production cannot check any
+//     individual link. The first version of this paragraph said that flatly and was too generous:
+//     a reviewer installed a plausible slip at `txn-loop.applyExternal` (record ONCE after the
+//     loop, honest endpoints for the whole batch, naming only the LAST of several transitions) and
+//     the ENTIRE 1,576-test suite stayed green while the folded index was genuinely wrong for
+//     three corpus members. No gate drove that seam. One does now
+//     (`reading-fallback.test.ts`'s txn-loop compound gate), and it reddens on that exact slip.
+//
+//     THREE CONDITIONS HAVE TO HOLD FOR THE BACKSTOP TO SEE A WRONG-`txn` RECORDING, and a future
+//     seam gets none of them by default: a gate must DRIVE that seam; it must deliver MORE THAN ONE
+//     transaction per recording opportunity (with one, "the last txn" IS "the txn" and there is no
+//     asymmetry to exploit); and the skipped transaction must move something `IndexState` can see
+//     -- measured, the four splice-only corpus members agree with the oracle even when links are
+//     dropped, and only the mark-and-marker members (`retire-promotes-runner-up`,
+//     `input-rule-list`, `indent-batch`) catch it. A SINGLE-transaction seam recording some other
+//     transaction entirely is caught by NOTHING here, and is held by rule 1 alone. Add a seam, add
+//     it to a compound gate.
 //
 // The three arguments are in the order the seam already holds them (`before`, what it applied,
 // what came out), so a transposition at a call site reads wrong on sight. Frozen because a link is
