@@ -710,7 +710,6 @@ const retireSteps = (d: Doc): { docs: Doc[]; txns: Transaction[] } => {
 Check `addMark`'s actual return shape (`marks.ts:77` returns a `MarkChange`) and `removeMark`'s
 id-form signature against the code before running this — the names above are read from the
 repo, not executed.
-```
 
 Measure each generation's live/full delta with `tools/newsprint/web/op-corpus-bench.ts` and write the numbers into the corpus header. **A member ships with its measured deltas or it does not ship** — the file's standing rule.
 
