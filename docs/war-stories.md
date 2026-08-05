@@ -828,3 +828,78 @@ never an equality check.* Corollary, learned the same day: when a plan hands you
 a gate with, check that the mutation is one the gate could observe before trusting the pairing. Both
 of this project's occurrences were **plan-authored** mutations that looked rigorous and could not
 fire.
+
+## Five corrections, zero logic errors (2026-08-04, Reading API v1)
+
+**The construction doctrine's cleanest statement yet, and the third leg beside
+[gate physics](#gate-physics-a-gate-must-be-able-to-observe-the-failure-mode-it-guards-m25-task-2--reading-api-task-1)
+and the wrong-referent entry.**
+
+Five advisor/spec claims were refuted during one ten-task run. Two were the operator's own, and the
+ledger keeps count without embarrassment. **Not one was a logic error.** Every single one was a
+claim that was internally coherent, survived being read, and was wrong about a **referent**, a
+**path**, or a **guarantee**:
+
+1. **A referent.** The hint chain verified an unforgeable `lineage` symbol at every joint — but
+   `lineage` names the *store*, while the index's identity is the pair *(store, markOps)*. A
+   mark-only txn reuses the store object, so an *honest* chain could verify against state
+   describing a different mark log. The verification logic had no bug in it.
+2. **A referent.** `BlockSpan.type` was justified as the effective block type; the implementation
+   supplied the structural one. `turnInto` is a mark op and never changes structural type, so
+   readers saw a stale type forever, and `- [ ] ` on a converted list item minted a nested second
+   list.
+3. **A referent.** The spec's `spanOf(id)` shorthand read as though one `id` were meant throughout.
+   `blockSpan` takes a *marker* id; the attention panel's anchor is routinely an interior text
+   position.
+4. **A path.** A deferral was justified as "on the commit path, not the keypress path". An
+   instrumented trace put it inside the `beforeinput` dispatch — `onInput → runExclusive → syncDom
+   → onCommitted → refreshCellLayer → ensureCells → enumerateHostBindings`. Commit path and
+   keypress path are only different things if the commit happens outside the keystroke's dispatch.
+5. **A guarantee.** "A systematically dishonest seam diverges from the oracle in CI" was asserted
+   and never tested. Measured: half false. The oracle caught a dishonest Store seam and was
+   structurally blind to `txn-loop`, because nothing had ever driven that seam with corpus shapes.
+
+**The rule:** a claim about a referent, a path or a guarantee cannot be checked by reading, because
+reading is how it was produced. Only construction discriminates — build the doc, drive the seam,
+capture the stack, install the mutation. Every one of these five fell to somebody constructing
+something in under an hour; none would have fallen to a more careful re-read.
+
+The corollary earned the same day: **an impossibility claim in a report is a testable claim like any
+other.** "A literal checkout cannot demonstrate this" fell to two minutes of construction. "Couldn't
+be done" is the cheapest sentence in any report, and it now has a price.
+
+## Our gates hold the ground already taken (2026-08-04, Reading API v1)
+
+The honest edge on this branch's best number, kept sharp on purpose because it points at what we
+would otherwise be tempted to claim publicly.
+
+**Three plan defects would have shipped real bugs. None was caught by a pre-existing gate.**
+
+- A guard using `offsetOf(id) === null` as a liveness test returned *the next live block's content
+  under a dead marker's key*. Caught by **review**, reproducing it.
+- A migration read the structural block type where the effective one was meant, nesting a second
+  list on `- [ ] `. Caught by **review**, after a true-zero suite delta had certified it green.
+- An `isBlockEmpty` predicate would have **retired the marker of any block holding an image**.
+  Caught by an implementer writing a discriminating gesture *nobody asked for* — and the brief's own
+  escape hatch ("if the suite goes red, report it") would never have fired, because with that body
+  installed the pre-existing suite was **fully green**, 434 tests, and the only red was the test the
+  implementer had just invented.
+
+**So the true public sentence is not "our gates catch everything."** It is: *our gates hold the
+ground already taken, and the process keeps taking new ground.* Weaker-sounding, stronger-standing —
+the same discipline as an ADR's priced-honestly section. A suite is a ratchet over known failure
+modes; it is not a discovery instrument, and a slice that claims otherwise is one true-zero delta
+away from being embarrassed by its own green.
+
+### Footnote: the epitaph every defensive design wants
+
+`HintLink`'s single-construction-site rule was justified as the last line of defence — the trust
+boundary is the seam, verification cannot tie a txn to its claimed transition, so one audited
+function beats an N-site discipline that decays. It was backstopped by a CI oracle.
+
+The backstop turned out **half-blind** (entry 5 above). And the final whole-branch review then found
+the one dishonest seam standing **exactly where the rule said it would be**: `undoRedo`, the single
+seam that re-derived the txn it recorded instead of passing what it applied — a single-transaction
+site with no batch asymmetry for any gate to exploit. Mutating it left all 1,571 tests green.
+
+The rule held the ground alone, as designed — tested rather than assumed.
