@@ -903,3 +903,49 @@ seam that re-derived the txn it recorded instead of passing what it applied — 
 site with no batch asymmetry for any gate to exploit. Mutating it left all 1,571 tests green.
 
 The rule held the ground alone, as designed — tested rather than assumed.
+
+## An irreversible action never shares a command with its guard (2026-08-04, branch disposition)
+
+**The law, one sentence:** *check, read the output, then act — as separate steps.*
+
+A branch-disposition pass ran the safety check and the deletion in a single shell command:
+
+```
+… "anything unique left on this branch?" … && git branch -D <branch>
+```
+
+The check printed `STILL ONLY ON BRANCH: tools/homepage/web/affordance.test.ts`. The branch was
+already gone by the time anyone read it. **A `&&`-chained safety check is a decorative gate — ADR 021
+in shell costume**, and it fails in exactly the way that ADR names: the omission is silent, the
+command reports success, and the operator learns nothing at the moment the information mattered.
+
+It composes badly with speed, too. The whole appeal of chaining is doing it in one call; the whole
+point of a guard is that a human decision sits between the finding and the act.
+
+**And the habit that made it survivable, which is half the lesson:** the SHA was recorded in the same
+breath as the delete, so `git branch <name> <sha>` restored everything. **Record the SHA before any
+branch deletion.** Git keeps the objects until gc, but only if you can still name them.
+
+Two habits out of one incident: **guard separated from action**, plus **an undo ledger**. Neither is
+sufficient alone — the separated guard prevents the mistake, the recorded SHA survives it.
+
+## Correction ledger: six, and the sixth was in the reporting (2026-08-04)
+
+The [five-corrections entry](#five-corrections-zero-logic-errors-2026-08-04-reading-api-v1) recorded
+five claims refuted by construction, none of them a logic error, each wrong about a **referent**, a
+**path**, or a **guarantee**. The count is now **six**, and the sixth came from status reporting
+rather than from code — which is the more interesting half.
+
+**Sixth: "the code landed."** A branch's disposition verdict was reached by grepping `main` for four
+feature strings from that branch — `writing as`, `agentColor`, `reduced-motion`, `white-screen` — and
+finding all four. Verdict: superseded, safe to delete. Verified properly, `#createAffordance` is
+**absent from `main`'s `index.html`**: the selection-consolidation commit never landed. The branch
+was nearly deleted on the strength of it.
+
+**Grepping for feature strings verifies VOCABULARY, not WORK.** Names survive refactors, land in
+comments, appear in tests for adjacent features, and travel in documents describing work that was
+only planned. A name in the tree is evidence that somebody wrote the word, and nothing more.
+
+Wrong-referent again — the sixth instance, and the second in a report rather than in a program. A
+claim about *whether work exists* is checked by exercising the work: run the thing, or assert the
+artifact it must have produced. Presence of a string is not presence of a behaviour.

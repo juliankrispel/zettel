@@ -59,14 +59,37 @@
 
 ## Exit criteria (falsifiable)
 
-- The Gboard acid-test battery from the spike (`prototypes/m3-scout/run.ts`, 20 assertions) is
+> ### ⚠️ SUPERSEDED AS WRITTEN, 2026-08-04 — these assume an architecture that was never built
+>
+> Every criterion below is phrased against a **DOM-reconciliation driver**: the browser mutates a
+> text node, and the editor diffs the DOM against the model to recover the edit (`reconcileBlock`,
+> "survives a reconcile", "reconcile-PASS-vs-naive-FAIL"). **That driver does not exist.**
+>
+> Established by construction, not by reading: the shipped design is **intent-trusting** — it
+> `preventDefault`s `beforeinput` and replays the declared intent as a model transaction
+> (`packages/view-dom/src/input.ts`'s `intentOf(inputType, data, lo, hi, blockType)`, a pure
+> inputType → Intent table), with a **MutationObserver as the escape detector** for changes that slip
+> past `preventDefault`. `composition.ts` is a *buffering gate* that never reads DOM text, and
+> `reconcile.ts` runs model → DOM, the opposite direction. There are **zero `textContent` reads** in
+> non-test `packages/view-dom` source.
+>
+> So the criteria are neither *met* nor *cheap to port*. Porting them would mean building the
+> inverter first — a slice, not a test file. They are **struck as written**, and what they were
+> pointing at is now a named, live gap: **task board row 35 (Android/Gboard composition)**. The
+> spike's battery is archived on `main` as that slice's acceptance material —
+> [`prototypes/m3-scout/`](../prototypes/m3-scout/README.md), recovered before its branch was deleted.
+>
+> **The Android gap is OPEN, not closed by this strike.** `input.ts` never checks `cancelable`, which
+> is the signal the entire Gboard scenario turns on.
+
+- ~~The Gboard acid-test battery from the spike (`prototypes/m3-scout/run.ts`, 20 assertions) is
   ported to a real test in the UI package and stays green against the shipped driver — including the
-  reconcile-PASS-vs-naive-FAIL pair.
-- A composition session (multi-keystroke IME insert, autocorrect whole-word swap, mid-text
-  composition insert) leaves the model bit-identical to the equivalent explicit-splice sequence.
-- Cross-block dirty-set reconciliation handles at least one merge and one split mid-composition
-  without model corruption.
-- Selection survives a reconcile as anchors (caret lands on the right id after an IME edit).
+  reconcile-PASS-vs-naive-FAIL pair.~~
+- ~~A composition session (multi-keystroke IME insert, autocorrect whole-word swap, mid-text
+  composition insert) leaves the model bit-identical to the equivalent explicit-splice sequence.~~
+- ~~Cross-block dirty-set reconciliation handles at least one merge and one split mid-composition
+  without model corruption.~~
+- ~~Selection survives a reconcile as anchors (caret lands on the right id after an IME edit).~~
 
 ## What to steal (concretely)
 
