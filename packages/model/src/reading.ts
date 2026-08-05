@@ -92,7 +92,8 @@ const memo = new WeakMap<RunStore, { readonly markOps: readonly MarkOp[]; readon
 // alone is not enough). `everComputed` exists ONLY to tell `cold-start` apart from
 // `foreign-lineage` below; it is a bare boolean, not a lineage chain, and deliberately does not
 // try to verify single-step succession the way `threads.ts`'s `previousThreadEntry` does -- see
-// the reason table.
+// the reason table. Reset by `debugSetReadingFallbackSinkForTest` below -- see that function's
+// comment for why an unreset boolean is an order-dependent test bug waiting to happen.
 let everComputed = false;
 
 // THE REASON TABLE, in the shape `threads.ts` (tools/newsprint/web/threads.ts:92-112),
@@ -132,10 +133,20 @@ let fallbackSink: FallbackSink = () => {};
 // -- two same-named exports through one barrel is TS2308 ("has already exported a member named"),
 // measured directly against this repo's barrel before picking this name. Each layer still owns
 // its own module-level sink and its own setter; only the exported spelling had to give way.
+//
+// RESETS `everComputed` on BOTH ends -- entering AND leaving -- the same shape
+// `debugSetThreadReaderForTest` (threads.ts:70-78) takes with `debugResetThreadCacheForTest`.
+// `everComputed` is process-lifetime state with no other reset hook; left unreset, whichever test
+// in a file happens to run first "spends" `cold-start` for the whole file and every later test
+// asserting it observes `foreign-lineage` instead -- a real, reproduced failure
+// (`--sequence.shuffle=true --sequence.seed=42` reddens the cold-start control), not a
+// hypothetical one. Resetting here makes every `collect()` episode in the test file start cold
+// again, independent of what ran before it -- test order stops being part of the contract.
 export const debugSetReadingFallbackSinkForTest = (sink: FallbackSink): (() => void) => {
   const previous = fallbackSink;
+  everComputed = false;
   fallbackSink = sink;
-  return () => { fallbackSink = previous; };
+  return () => { fallbackSink = previous; everComputed = false; };
 };
 
 // THE MEMO LOOKUP. Eager inside `readingOf` -- see below -- so that constructing a `Reading` is

@@ -46,11 +46,14 @@ test("probe traffic does not evict the live document's entry", () => {
 });
 
 // cold-start's positive control is the FIRST assertion in this file, above -- not repeated as a
-// separate test. `everComputed` (reading.ts) flips true on that call and never resets, so no LATER
-// test in this file can reproduce cold-start: a second attempt here would silently observe
-// foreign-lineage instead and assert a falsehood. That asymmetry is the reason cold-start gets
-// named "the first classify of a session" rather than "a doc with no history" in the table this
-// mirrors (threads.ts) -- it is a property of the MEMO'S lifetime, not of any one document.
+// separate test, though it now COULD be: `debugSetReadingFallbackSinkForTest` resets
+// `everComputed` on both the setter and the restore closure (mirroring
+// `debugResetThreadCacheForTest` in threads.ts), so every `collect()` episode, anywhere in this
+// file, in any order, starts cold on its own. Fixed a real, reproduced flake: run with
+// `--sequence.shuffle=true --sequence.seed=42` and, before this reset existed, whichever test
+// happened to run its first `collect()` block first "spent" cold-start for the rest of the
+// file, and every later test asserting it observed `foreign-lineage` instead. See
+// task-5-report.md's fix-round-1 section for the exact command and both the red and green runs.
 
 // POSITIVE CONTROL: mark-log-changed. Same STORE object (RunStore is immutable, `store.ts:8`, so
 // object identity only ever repeats when nothing rebuilt it), different `markOps` ARRAY identity
@@ -68,8 +71,18 @@ test("mark-log-changed: same store, a new markOps array", () => {
 // POSITIVE CONTROL: foreign-lineage. A store this memo has never seen, arriving after the memo
 // has already served at least one read -- deliberately NOT the process's first read, which is
 // cold-start's own territory above.
-test("foreign-lineage: an unmemoized store, once the memo is no longer empty", () => {
-  readingOf(buildAgedRecord(8)).blockSpanAt(1); // establishes "not the first read", uncollected
+//
+// Both reads live INSIDE ONE `collect()` episode, not split across an uncollected priming read
+// and a collected assertion: `debugSetReadingFallbackSinkForTest` resets `everComputed` on every
+// call (see its comment in reading.ts), so anything established OUTSIDE this `collect()` block
+// would be wiped the instant the block's own setter call runs, and the second read would falsely
+// see `cold-start` again. Keeping both reads inside one block is what makes "not the first read"
+// an observed fact of the assertion rather than a hope about what an earlier line left behind.
+test("foreign-lineage: a second unmemoized store in the same read episode", () => {
+  const first = buildAgedRecord(8);
   const stranger = buildAgedRecord(8);
-  expect(collect(() => { readingOf(stranger).blockSpanAt(1); })).toEqual(["foreign-lineage"]);
+  expect(collect(() => {
+    readingOf(first).blockSpanAt(1); // cold-start: the episode's first miss
+    readingOf(stranger).blockSpanAt(1); // foreign-lineage: a second, different, unmemoized store
+  })).toEqual(["cold-start", "foreign-lineage"]);
 });
