@@ -1,6 +1,6 @@
 import { test, expect } from "vitest";
 import { doc, marker, text, pid, apply, tx, turnInto, indent } from "./index.js";
-import type { Run } from "./index.js";
+import type { Doc, PositionId, Run } from "./index.js";
 import { readingOf } from "./reading.js";
 
 // "one" at offsets 1-3 (marker at 0), "two" at offsets 5-7 (marker at 4).
@@ -249,13 +249,24 @@ test("INVARIANT: hasChildren(id) implies blockInfo(id) is not null", () => {
 
 // ── THE HEADLINE'S OWN GATE: hasChildren CONTAINS NO LOOP ─────────────────────────────────────
 //
-// COUNTED, NEVER TIMED. `Map` is the only container `hasChildren` may touch, so the failure mode
-// -- "it grew a loop" -- is directly observable as Map ITERATION: patch every iteration entry
-// point on `Map.prototype` and count. A `for (const … of state.byMarker)` (the "arguably linear"
-// implementation this design exists to refuse) trips `Symbol.iterator`; `.forEach`/`.keys()`/
-// `.values()`/`.entries()` are the other doors and are counted too. `get` is counted separately
-// and asserted CONSTANT across three record sizes -- that is the boundedness claim as a counter
-// rather than an equality check against a magic number.
+// COUNTED, NEVER TIMED. Two containers, because `hasChildren` can reach two:
+//
+//   1. THE INDEX -- `Map`. A `for (const … of state.byMarker)` (the "arguably linear"
+//      implementation this design exists to refuse) trips `Symbol.iterator`;
+//      `.forEach`/`.keys()`/`.values()`/`.entries()` are the other doors. All five are patched
+//      on `Map.prototype` and counted, and `get` is counted separately and asserted CONSTANT
+//      across three record sizes -- the boundedness claim as a counter, not an equality check
+//      against a magic number.
+//   2. THE STORE -- `runs()` / `runsFrom()`. `hasChildren`'s closure holds `doc`, and the
+//      implementation it replaces (`packages/view-dom/src/mount.ts:793`) is LITERALLY
+//      `for (const r of doc.store.runs())`. An earlier version of this gate patched
+//      `Map.prototype` only and asserted in a comment that "Map is the only container
+//      hasChildren may touch" -- an assumption the gate then RELIED ON instead of TESTING.
+//      Measured: injecting exactly that `runs()` walk left the file 19/19 green, iterations 0,
+//      gets 3. A gate that passes under the mutation it names is not a gate. The fixture doc's
+//      store is now shimmed and both counters asserted zero; the injected walk reddens it
+//      (see the fix-round mutation table in the task report).
+//
 // Deliberately holds its saved originals in an ARRAY, and reads every one of them BEFORE the
 // patch goes on: a `Map` (or any `.get`) used by the harness itself inside the counted window
 // lands in the counter and turns a meaningful "3" into a meaningless "8". Measured that way
@@ -281,16 +292,34 @@ const countMapWork = <T>(fn: () => T): { result: T; gets: number; iterations: nu
   }
 };
 
-test("hasChildren is ONE lookup: no Map iteration, and a get-count constant in record size", () => {
-  const measured: { blocks: number; gets: number; iterations: number }[] = [];
+// The store half of the gate. The shim wraps the two unbounded/bounded run doors a `Reading`'s
+// closure can still reach; the counters are zeroed AFTER the Reading is constructed, because the
+// index build legitimately calls `runs()` and is not the claim being measured.
+const shimmedDoc = (d: Doc) => {
+  const counts = { runs: 0, runsFrom: 0 };
+  const store = {
+    ...d.store,
+    runs: () => { counts.runs++; return d.store.runs(); },
+    runsFrom: (id: PositionId) => { counts.runsFrom++; return d.store.runsFrom(id); },
+  };
+  return { doc: { ...d, store }, counts };
+};
+
+test("hasChildren is a bounded lookup: no Map iteration, no run walk, and a get-count constant in record size", () => {
+  const measured: { blocks: number; gets: number; iterations: number; runs: number; runsFrom: number }[] = [];
   for (const blocks of [8, 64, 512]) {
-    const r = readingOf(nested(blocks)); // built OUTSIDE the window: the index build is not the claim
+    const { doc: d, counts } = shimmedDoc(nested(blocks));
+    const r = readingOf(d); // built OUTSIDE the window: the index build is not the claim
+    counts.runs = 0;
+    counts.runsFrom = 0;
     const m = countMapWork(() => r.hasChildren(pid("t", 1)));
     expect(m.result, `hasChildren wrong at ${blocks} blocks`).toBe(true);
-    measured.push({ blocks, gets: m.gets, iterations: m.iterations });
+    measured.push({ blocks, gets: m.gets, iterations: m.iterations, runs: counts.runs, runsFrom: counts.runsFrom });
   }
   for (const m of measured) {
     expect(m.iterations, `hasChildren iterated a Map at ${m.blocks} blocks -- it grew a loop`).toBe(0);
+    expect(m.runs, `hasChildren called store.runs() at ${m.blocks} blocks -- it walked the record`).toBe(0);
+    expect(m.runsFrom, `hasChildren called store.runsFrom() at ${m.blocks} blocks -- it walked runs`).toBe(0);
   }
   // The boundedness claim, as a COUNTER rather than an equality against a magic number: whatever
   // the lookup count is, it must be the SAME at 8, 64 and 512 blocks. (Measured today: 3 --

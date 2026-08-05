@@ -69,11 +69,19 @@ export interface Reading {
    * pinned, not assumed.
    */
   blockAt(offset: number): PositionId | null;
-  /** One block, by marker id. O(block length) -- arrives via runsFrom, never scans the record. */
+  /**
+   * One block, by marker id. O(block length) -- arrives via runsFrom, never scans the record --
+   * PLUS O(claims standing on this ONE marker) for `effectiveType`: one index lookup and
+   * `effectiveOf`'s ranking of that marker's own claim sets. The second term is NOT dominated by
+   * the first: claims on a marker are not bounded by its block's length, and a one-character
+   * block carrying many `blockType` claims inverts the two. It is the same bound `blockInfo`
+   * already accepts below, and it is stated rather than assumed away.
+   */
   blockSpan(markerId: PositionId): BlockSpan | null;
   /**
    * The block a caret at `offset` sits in: the last block whose content starts AT OR BEFORE it.
-   * O(log n) + O(block length). Equals `blockSpan(blockAt(offset))` -- pinned, see above.
+   * O(log n) + O(block length) + O(claims on that marker) -- the third term is `effectiveType`'s,
+   * exactly as on `blockSpan` above. Equals `blockSpan(blockAt(offset))` -- pinned, see above.
    *
    * It is a method because row 3 (`input-rule-ops.ts`) demands exactly this shape, not because
    * it removes a hazard: the hazard this was originally justified by was refuted by measurement
