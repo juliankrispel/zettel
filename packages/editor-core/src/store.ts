@@ -3,7 +3,7 @@
 // sibling of `txn-loop.ts`: same package, same DOM-free contract (grep-gated by
 // txn-loop.purity.test.ts), same three-capability seam vocabulary (commit / onCommit /
 // applyExternal) -- but a DIFFERENT engine, because it serves a DIFFERENT convergence need.
-//
+
 // WHY a replay engine and not just `txn-loop`: `txn-loop` keeps ONE authoritative doc mutated
 // in place and integrates a peer's transaction by applying it IN ARRIVAL ORDER. That is right
 // for the DOM mount (a single local seat; the ADR accepts that coincident-anchor *order* under
@@ -17,7 +17,7 @@
 // arrival order. (Pin 4: the ORDERING is the caller's responsibility -- the Store sorts by the
 // `OrderKey` the caller stamps, it never invents a clock -- and that contract is stated here at
 // the boundary, not silently absorbed.)
-//
+
 // What the Store owns: the immutable `base` Doc, a causal-ordered txn `log`, the local-agent
 // `History` (for undo/redo), and the id clock. What it does NOT own: the wire (serialization,
 // filenames, the Lamport `seq` that FILLS the OrderKey, transport, dedup) -- those stay in the
@@ -352,6 +352,7 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     // doc-identity check would then report a barrier AND never assign `history = res.history`, jamming
     // undo forever. Use history identity so an empty inverse is correctly treated as a (visible-no-op)
     // success that still advances the undo frontier.
+
     if (res.history === history) {
       // Genuinely nothing happened: a barrier (a top unit exists but isn't invertible) or
       // nothing-to-undo; redo only ever hits nothing-to-redo.

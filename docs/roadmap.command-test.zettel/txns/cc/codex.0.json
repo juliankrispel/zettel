@@ -1,0 +1,1 @@
+{"agent":"cc/codex","meta":{"agent":"cc/codex","origin":"init","time":0},"ops":[{"deleteIds":[],"insert":{"after":"doc-start","content":[{"attrs":{},"id":{"agent":"cc/codex","counter":0},"kind":"marker","markerType":"paragraph"}]},"op":"splice"}],"range":"0","seq":1,"tv":0}
