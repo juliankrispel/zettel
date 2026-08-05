@@ -25,7 +25,7 @@ test("blockSpanAt returns the block a caret sits in, with text and contentStart"
   const r = readingOf(twoBlocks());
   expect(r.blockSpanAt(2)?.text).toBe("one");
   expect(r.blockSpanAt(2)?.contentStart).toBe(1);
-  expect(r.blockSpanAt(6)?.type).toBe("heading");
+  expect(r.blockSpanAt(6)?.structuralType).toBe("heading");
   expect(r.blockSpanAt(6)?.text).toBe("two");
 });
 
@@ -57,7 +57,7 @@ test("blockSpanAt never surfaces a deleted block, at any live offset", () => {
   const r = readingOf(d);
   for (let o = 0; o <= d.store.liveLength(); o++) {
     expect(r.blockAt(o)).not.toEqual(pid("t", 5));
-    expect(r.blockSpanAt(o)?.type).not.toBe("heading");
+    expect(r.blockSpanAt(o)?.structuralType).not.toBe("heading");
   }
 });
 

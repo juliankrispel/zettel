@@ -17,9 +17,19 @@ import type { Doc } from "./doc.js";
 import type { PositionId } from "./ids.js";
 import { serializePositionId } from "./ids.js";
 
+// STRUCTURAL type only -- the marker run's own `markerType`, read straight off runsFrom.
+// This is NOT the same fact as editor.ts's (effective, mark-resolved) `BlockSpan.type`:
+// `turnInto` is a mark op by design and never touches a marker's structural type, so after
+// any block conversion this field and the mark-space "effective type" permanently disagree.
+// A caller that needs the effective type (e.g. row 3's task-list-item branch in
+// input-rule-ops.ts) cannot get it from a Reading today -- that read does not exist on this
+// interface yet; it arrives with the index (Task 7's blockInfo/effectiveType). Naming this
+// field `structuralType` rather than `type` is the fix for the incident this interface's
+// first caller caused (0803837, reverted): two different meanings sharing one name is what
+// let a migration silently swap one read for the other.
 export interface BlockSpan {
   readonly key: string;
-  readonly type: string;
+  readonly structuralType: string;
   readonly text: string;
   readonly contentStart: number;
 }
@@ -79,7 +89,7 @@ const spanFrom = (doc: Doc, markerId: PositionId): BlockSpan | null => {
     // islands / inline-objects occupy an offset but contribute no text -- same rule as segment.ts
   }
   if (type === null) return null;
-  return Object.freeze({ key: serializePositionId(markerId), type, text, contentStart: off + 1 });
+  return Object.freeze({ key: serializePositionId(markerId), structuralType: type, text, contentStart: off + 1 });
 };
 
 export const readingOf = (doc: Doc): Reading =>
