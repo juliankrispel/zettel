@@ -8,6 +8,7 @@ export * from "./sumtree.js";
 export * from "./id-hamt.js";
 export * from "./doc.js";
 export * from "./reading.js";
+export * from "./reading-index.js";
 export * from "./block-link.js";
 export * from "./islands.js";
 // Frozen — see ADR 004.

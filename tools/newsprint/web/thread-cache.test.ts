@@ -332,9 +332,33 @@ test("undoing a deletion inside an anchor restores the same views a full read gi
 // batch) with its own pinned gate below -- conflating the two made this gate fail on
 // `undo-revive` with a lineage-chain break that had nothing to do with either shape's own
 // arithmetic (see Task 9's report).
+// THE NAME CARRIES ITS QUALIFIER, and 2026-08-05 it had to earn a second one. This gate asserted
+// a flat `[]` for every member until the corpus gained `retire-promotes-runner-up` -- its first
+// MARK-ONLY member, three generations that move the mark log and REUSE the store object. There is
+// no fast path here for that and there never was: `pureEditFromPrevious`'s first ordered clause is
+// `d.store.lineage === previous.lineage -> mark-log-changed`, written deliberately so a bold does
+// not report `foreign-lineage` and send a triager after the batch gap. So the member reports
+// `mark-log-changed` once per generation, correctly, by this layer's own design.
+//
+// It is amended the way `projector-fallback.test.ts`'s leaf-aligned pin already does it -- a
+// per-member map of MEASURED expectations plus a `toBeDefined()` that fails CLOSED on a new
+// member -- rather than by excluding the member or relaxing to a count. The flat `[]` is still
+// what every splice-shaped member must produce; what changed is that this file now says out loud
+// which shape it does not have a fast path for, instead of a green that quietly covered none.
+//
+// If the mark-only entry ever goes to `[]`, threads learned to reuse a cache across a mark-log
+// change: update this map, and the `mark-log-changed` positive control below.
 test("no op-corpus shape sends threads to a full read, generation by generation", () => {
+  const EXPECTED: Record<string, readonly string[]> = {
+    typing: [], backspace: [], "undo-revive": [], paste: [], "multi-range": [],
+    "contiguous-double-insert": [], "two-seat-duel": [],
+    // Measured, `threadedRecord(4)`: one `mark-log-changed` per generation, three generations.
+    "retire-promotes-runner-up": ["mark-log-changed", "mark-log-changed", "mark-log-changed"],
+  };
   for (const member of OP_CORPUS) {
     if (member.pending !== undefined) continue; // declared, not yet runnable -- see op-corpus.ts
+    const expected = EXPECTED[member.name];
+    expect(expected, `corpus member "${member.name}" is not accounted for here -- a new member needs a measured entry, not a default`).toBeDefined();
     const { doc: d } = threadedRecord(4);
     classify(d);                    // prime, as a real session has -- sink not yet installed
     try {
@@ -345,7 +369,7 @@ test("no op-corpus shape sends threads to a full read, generation by generation"
       expect(
         reasonsOf(reported),
         `corpus shape "${member.name}" reached the threads fallback`,
-      ).toEqual([]);
+      ).toEqual(expected);
     } finally {
       debugResetThreadCacheForTest();
     }
@@ -552,7 +576,17 @@ test(
   "green, the fast path learned batches: update this gate, the audit row, and the docs/roadmap.zettel line.",
   () => {
     const { doc: probe } = threadedRecord(4);
-    const multiStepMembers = OP_CORPUS.filter((m) => m.pending === undefined && m.steps(probe).length > 1);
+    // "MULTI-STEP" IS NOT THE SUBJECT -- a multi-step STORE ADVANCE is, which is what the lineage
+    // guard can be foreign about. Narrowed 2026-08-05 when the corpus gained
+    // `retire-promotes-runner-up`, its first MARK-ONLY member: three generations all reusing the
+    // same store object, so skipping to the last one jumps the store ZERO steps and
+    // `pureEditFromPrevious` never reaches its lineage clause (it reports `mark-log-changed` from
+    // the clause before it, which is the headroom gate's business, not this pin's). Asserting
+    // `foreign-lineage` for it would have been asserting a batch gap on a member that structurally
+    // cannot produce one. The `> 0` floor and the load-bearing-member check below are what keep
+    // this narrowing from quietly emptying the pin.
+    const multiStepMembers = OP_CORPUS.filter((m) =>
+      m.pending === undefined && m.steps(probe).length > 1 && m.apply(probe).store.lineage !== probe.store.lineage);
     expect(multiStepMembers.length, "this pin has nothing to pin if no multi-step corpus member exists").toBeGreaterThan(0);
     const discriminating = multiStepMembers.find((m) => m.name === "contiguous-double-insert");
     expect(discriminating, "this pin's load-bearing member is missing or renamed -- see op-corpus.ts's comment on contiguous-double-insert").toBeDefined();

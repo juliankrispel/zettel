@@ -163,6 +163,14 @@ test("no op-corpus shape sends the sumtree to the rebuild-first fallback", () =>
     // Offset 3 does share a leaf with 1 and 2 on all three fixtures, so nothing was falsely green
     // — but the check had stopped covering what the corpus actually does, which is the failure
     // mode rather than the failure.
+    // NOT WIDENED to 0 when `retire-promotes-runner-up` arrived (2026-08-05), and the reason is
+    // measured rather than assumed: on the "chunk seam" fixture live offset 0 really IS in a
+    // different leaf from 1, so adding it here fails -- correctly. This check is about the SPLICE
+    // members' edit offsets, because `applySplice` is the only door into this layer and a
+    // MARK-ONLY member never opens it (`applyOp`'s mark branch reuses the store object outright).
+    // The corpus header's offset claim is about the corpus and does say 0; this one is about what
+    // reaches `applySplice`, and conflating the two would have made a true statement in the wrong
+    // place.
     for (const offset of [2, 3]) {
       expect(leafOfLiveOffset(probe, 1), `fixture "${fixture.name}": offsets 1 and ${offset} are in different leaves`)
         .toBe(leafOfLiveOffset(probe, offset));

@@ -215,6 +215,17 @@ test(
       // once per leaf FILL rather than once per insert, which no one- or two-generation member can
       // distinguish. The structural-count assertion below is what pins that (1, not 6).
       "two-seat-duel": ["new-chunk-id"],
+      // Added 2026-08-05 with the member itself (the Reading API slice). THIS PIN FAILED CLOSED
+      // again -- `expect(expected).toBeDefined()` reddened rather than defaulting the new member
+      // to green, the second time that has caught a new member.
+      //
+      // Measured, `buildAgedRecord(8)`: no pass-3 reason and no structural pass across all THREE
+      // generations. It is the corpus's first MARK-ONLY member: `applyOp`'s mark branch returns
+      // `{ ...doc, markOps: [...] }`, reusing the store OBJECT, so no leaf can split because no
+      // leaf changed. That is a different reason for an empty list than `backspace`/`undo-revive`
+      // have (those move positions but cannot grow a leaf's FULL length); worth having, because
+      // it is the only member that exercises pass 3 with a store that did not move at all.
+      "retire-promotes-runner-up": [],
     };
     // `typing` is the load-bearing member: one character is the cheapest edit a keypress can be,
     // so it is the first thing that must go green if the fast path ever learns splits. The others
@@ -385,8 +396,20 @@ test(
   "and the audit.",
   () => {
     const probe = proseDoc();
-    const multiStep = OP_CORPUS.filter((m) => m.pending === undefined && m.steps(probe).length > 1);
+    // "MULTI-STEP" IS NOT THE SUBJECT -- a multi-step STORE ADVANCE is, which is what this pin's
+    // name says and what `prevLineage` can be foreign about. Narrowed 2026-08-05 when the corpus
+    // gained `retire-promotes-runner-up`, its first MARK-ONLY member: three generations that all
+    // reuse the same store object, so skipping to the last one jumps the store zero steps and the
+    // lineage guard has nothing to catch. Asserting `foreign-lineage` for it would have been
+    // asserting a batch gap on a member that cannot produce one. The `> 0` floor below and the
+    // load-bearing-member check are what keep this narrowing from quietly emptying the pin.
+    const multiStep = OP_CORPUS.filter((m) =>
+      m.pending === undefined && m.steps(probe).length > 1 && m.apply(probe).store.lineage !== probe.store.lineage);
     expect(multiStep.length, "this pin has nothing to pin if no multi-step corpus member exists").toBeGreaterThan(0);
+    expect(
+      multiStep.map((m) => m.name),
+      "the store-advancing multi-step members this pin covers -- a member appearing or vanishing here is a corpus change, not a projector change",
+    ).toEqual(["undo-revive", "multi-range", "contiguous-double-insert", "two-seat-duel"]);
     for (const member of multiStep) {
       const p = projector();
       const d = proseDoc();
