@@ -1466,7 +1466,23 @@ Under a seat of this session's own (`agent/…`), flag **before** the subcommand
 zettel --agent agent/<seat> append /absolute/path/docs/roadmap.zettel "<text>"
 ```
 
-State: v1 landed; the acceptance sentence as amended (*bounded on the memo-hit and verified-hint paths; every other read recomputes, counted, reasoned, and pinned*); the measured headline; and the named follow-up list unchanged — row 2, the panel's anchor-snippet, `enumerateHostBindings`. Quote a replica identity (txn count + digest) with any claim about record state.
+> **⚠️ DO NOT APPEND FROM THIS STEP. Julian's Ruling 2 (2026-08-04): the append is DRAFTED and
+> HELD.** The text to post lives at `.superpowers/sdd/2026-08-04-reading-api-v1/roadmap-append-draft.md`
+> and is Julian's to review and post. **Take the prose from the draft, never from the line below.**
+
+~~State: v1 landed; the acceptance sentence as amended (*bounded on the memo-hit and verified-hint
+paths; every other read recomputes, counted, reasoned, and pinned*); the measured headline; and the
+named follow-up list unchanged — row 2, the panel's anchor-snippet, `enumerateHostBindings`. Quote a
+replica identity (txn count + digest) with any claim about record state.~~
+
+**STRUCK 2026-08-04, by the whole-branch review's fix wave.** The parenthetical is **false**: the
+verified-hint path folds in **O(markers)** per txn (`foldTxn` copies `byMarker` and recomputes
+`childCounts`), so only the *memo-hit* path is bounded. The corrected sentence is in the draft.
+
+This line is struck rather than deleted because striking preserves what was planned — but it is
+struck **loudly**, because unlike the rest of this plan it was not a record of intent: it was a live
+instruction pointing an executor at an **append-only** record. A wrong sentence written there is
+permanent, with a correction beside it forever. Drafts are cheap; tombstones are not.
 
 - [ ] **Step 4: Check the anchor-snippet question and report the answer**
 
