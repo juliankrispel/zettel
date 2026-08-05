@@ -1,5 +1,6 @@
 import { test, expect } from "vitest";
-import { doc, marker, text, pid } from "./index.js";
+import { doc, marker, text, pid, apply, tx, turnInto, indent } from "./index.js";
+import type { Run } from "./index.js";
 import { readingOf } from "./reading.js";
 
 // "one" at offsets 1-3 (marker at 0), "two" at offsets 5-7 (marker at 4).
@@ -20,6 +21,24 @@ const threeBlocksMiddleDeleted = () =>
     { ...text(pid("t", 6), "two"), deleted: true },
     marker(pid("t", 9), "paragraph"), text(pid("t", 10), "three"),
   );
+
+// A container marker ("t":1) holding `n` child blocks, each STRUCTURALLY parented to it (the
+// marker run's own `parent` field -- `indent`'s mark-space equivalent is exercised separately
+// below). `containerDeleted` kills the CONTAINER only: every child stays live and keeps naming
+// it, which is what makes the deleted-parent gate a real observation rather than an empty
+// fixture answering "no" for the wrong reason.
+const nested = (n: number, containerDeleted = false) => {
+  const runs: Run[] = [
+    containerDeleted
+      ? { ...marker(pid("t", 1), "list"), deleted: true }
+      : marker(pid("t", 1), "list"),
+  ];
+  for (let i = 0; i < n; i++) {
+    runs.push(marker(pid("t", 10 + i * 2), "list-item", undefined, pid("t", 1)));
+    runs.push(text(pid("t", 11 + i * 2), "item"));
+  }
+  return doc(...runs);
+};
 
 test("blockSpanAt returns the block a caret sits in, with text and contentStart", () => {
   const r = readingOf(twoBlocks());
@@ -119,4 +138,164 @@ test("Reading exposes no unbounded door in its RETURN VALUES either", () => {
     expect(typeof value).not.toBe("function");
   }
   expect(Object.isFrozen(span)).toBe(true);
+});
+
+// ── blockInfo: THE MARKER QUESTION ────────────────────────────────────────────────────────────
+
+test("blockInfo: a blockType mark beats the marker run's own type", () => {
+  let d = twoBlocks();
+  d = apply(d, tx({ origin: "test", agent: "t" }, turnInto(d, pid("t", 1), "list-item", pid("t", 20))));
+  expect(readingOf(d).blockInfo(pid("t", 1))?.type).toBe("list-item");
+});
+
+test("blockInfo: with no mark, the run's own markerType stands", () => {
+  expect(readingOf(twoBlocks()).blockInfo(pid("t", 5))?.type).toBe("heading");
+});
+
+test("blockInfo: a parent of \"root\" reads as top-level, and off is the marker's offset", () => {
+  const info = readingOf(twoBlocks()).blockInfo(pid("t", 5));
+  expect(info?.parent).toBe("root");
+  expect(info?.off).toBe(4);
+});
+
+test("blockInfo and hasChildren are safe on an unknown id", () => {
+  const r = readingOf(twoBlocks());
+  expect(r.blockInfo(pid("zzz", 9))).toBe(null);
+  expect(r.hasChildren(pid("zzz", 9))).toBe(false);
+});
+
+// The same trap `blockSpan` already pins: `offsetOf` is NOT a liveness test -- for a deleted id
+// it returns a live COLLAPSE POINT, not null (store.ts:22). A `blockInfo` guarded only by
+// `offsetOf === null` would sail past that and answer with whatever the index still holds for a
+// marker that has no block. `isDeleted` is the liveness predicate; here it arrives through the
+// index's own `run.deleted`, which `effectiveOf` already gates on.
+test("blockInfo returns null for a known-but-deleted marker id", () => {
+  expect(readingOf(threeBlocksMiddleDeleted()).blockInfo(pid("t", 5))).toBe(null);
+});
+
+// ── effectiveType ON BlockSpan (DECISION 1) ───────────────────────────────────────────────────
+//
+// The whole reason `structuralType` was renamed: `turnInto` is a mark op and never touches a
+// marker's `markerType`, so after a conversion the two facts permanently disagree. This pins
+// that they disagree AND that both are readable from the same span -- which is what makes row
+// 3's pending migration `span.effectiveType`, one field, rather than a hand-composed second
+// call whose null branch is one more place to get the type wrong.
+test("blockSpan: effectiveType is mark-resolved where structuralType is the run's own", () => {
+  let d = twoBlocks();
+  d = apply(d, tx({ origin: "test", agent: "t" }, turnInto(d, pid("t", 1), "list-item", pid("t", 20))));
+  const span = readingOf(d).blockSpan(pid("t", 1));
+  expect(span?.structuralType).toBe("paragraph"); // the marker run, untouched by the mark
+  expect(span?.effectiveType).toBe("list-item");  // mark space, which is what a caller means
+  // One fact, two doors: the span's effective half and blockInfo's `type` are the same read.
+  expect(readingOf(d).blockInfo(pid("t", 1))?.type).toBe(span?.effectiveType);
+});
+
+// Row 3 reaches its span through an OFFSET (`blockSpanAt(caretOffset)`), never through a marker
+// id it already holds -- so the field has to be there on that path too, or the migration is not
+// one call after all.
+test("blockSpanAt carries effectiveType too -- the path row 3 actually uses", () => {
+  let d = twoBlocks();
+  d = apply(d, tx({ origin: "test", agent: "t" }, turnInto(d, pid("t", 1), "list-item", pid("t", 20))));
+  const span = readingOf(d).blockSpanAt(2);
+  expect(span?.structuralType).toBe("paragraph");
+  expect(span?.effectiveType).toBe("list-item");
+});
+
+// ── hasChildren ───────────────────────────────────────────────────────────────────────────────
+
+test("hasChildren: true for a parent with one child, false for a leaf", () => {
+  let d = twoBlocks();
+  d = apply(d, tx({ origin: "test", agent: "t" }, indent(d, pid("t", 5), pid("t", 1), pid("t", 21))));
+  const r = readingOf(d);
+  expect(r.hasChildren(pid("t", 1))).toBe(true);
+  expect(r.hasChildren(pid("t", 5))).toBe(false);
+});
+
+// DECISION 2, carried here explicitly from the index task. `childCounts` keys on each child's
+// EFFECTIVE parent and never asks whether that parent is alive, so the raw map says "3" for a
+// marker with no block. Both the fold and the frozen oracle derive the map through the SAME
+// `childCounts`, so the differential gate is structurally blind to this -- it can only be
+// caught here, at the read.
+//
+// The gate is built so a `false` can only come from the liveness test: the children are asserted
+// LIVE and asserted to still name the dead container, and the live-container fixture is the
+// positive control proving the fixture shape really does produce `true` when the parent is alive.
+test("hasChildren: a DELETED parent has no children, though its children survive and still name it", () => {
+  expect(readingOf(nested(3)).hasChildren(pid("t", 1))).toBe(true); // positive control
+
+  const r = readingOf(nested(3, true));
+  // The children outlive the container and still point at it -- so `false` below is the liveness
+  // gate answering, not an empty fixture.
+  expect(r.blockInfo(pid("t", 10))?.parent).toEqual(pid("t", 1));
+  expect(r.blockInfo(pid("t", 12))?.parent).toEqual(pid("t", 1));
+  expect(r.blockInfo(pid("t", 1))).toBe(null); // the container itself has no block
+  expect(r.hasChildren(pid("t", 1))).toBe(false);
+});
+
+// The interface must not contradict itself. `blockInfo(id) === null` means "this id names no
+// block"; `hasChildren(id) === true` asserts a parent-child edge whose parent is that same
+// block. Both cannot hold at once, and this sweeps every marker id in a fixture built to make
+// them disagree if the liveness gate is dropped.
+test("INVARIANT: hasChildren(id) implies blockInfo(id) is not null", () => {
+  for (const d of [twoBlocks(), threeBlocksMiddleDeleted(), nested(3), nested(3, true)]) {
+    const r = readingOf(d);
+    for (const run of d.store.runs()) {
+      if (run.kind !== "marker") continue;
+      if (!r.hasChildren(run.id)) continue;
+      expect(r.blockInfo(run.id), `hasChildren said true for a marker with no block`).not.toBe(null);
+    }
+  }
+});
+
+// ── THE HEADLINE'S OWN GATE: hasChildren CONTAINS NO LOOP ─────────────────────────────────────
+//
+// COUNTED, NEVER TIMED. `Map` is the only container `hasChildren` may touch, so the failure mode
+// -- "it grew a loop" -- is directly observable as Map ITERATION: patch every iteration entry
+// point on `Map.prototype` and count. A `for (const … of state.byMarker)` (the "arguably linear"
+// implementation this design exists to refuse) trips `Symbol.iterator`; `.forEach`/`.keys()`/
+// `.values()`/`.entries()` are the other doors and are counted too. `get` is counted separately
+// and asserted CONSTANT across three record sizes -- that is the boundedness claim as a counter
+// rather than an equality check against a magic number.
+// Deliberately holds its saved originals in an ARRAY, and reads every one of them BEFORE the
+// patch goes on: a `Map` (or any `.get`) used by the harness itself inside the counted window
+// lands in the counter and turns a meaningful "3" into a meaningless "8". Measured that way
+// first; the array is the fix, not a style preference.
+const ITER_KEYS = ["forEach", "keys", "values", "entries", Symbol.iterator] as const;
+const countMapWork = <T>(fn: () => T): { result: T; gets: number; iterations: number } => {
+  const proto = Map.prototype as unknown as Record<string | symbol, unknown>;
+  const originalGet = Map.prototype.get;
+  const originalIters = ITER_KEYS.map((k) => proto[k] as (this: unknown, ...a: unknown[]) => unknown);
+  let gets = 0;
+  let iterations = 0;
+  try {
+    proto["get"] = function (this: Map<unknown, unknown>, k: unknown) { gets++; return originalGet.call(this, k); };
+    ITER_KEYS.forEach((k, i) => {
+      const original = originalIters[i]!;
+      proto[k] = function (this: unknown, ...a: unknown[]) { iterations++; return original.call(this, ...a); };
+    });
+    const result = fn();
+    return { result, gets, iterations };
+  } finally {
+    proto["get"] = originalGet;
+    ITER_KEYS.forEach((k, i) => { proto[k] = originalIters[i]; });
+  }
+};
+
+test("hasChildren is ONE lookup: no Map iteration, and a get-count constant in record size", () => {
+  const measured: { blocks: number; gets: number; iterations: number }[] = [];
+  for (const blocks of [8, 64, 512]) {
+    const r = readingOf(nested(blocks)); // built OUTSIDE the window: the index build is not the claim
+    const m = countMapWork(() => r.hasChildren(pid("t", 1)));
+    expect(m.result, `hasChildren wrong at ${blocks} blocks`).toBe(true);
+    measured.push({ blocks, gets: m.gets, iterations: m.iterations });
+  }
+  for (const m of measured) {
+    expect(m.iterations, `hasChildren iterated a Map at ${m.blocks} blocks -- it grew a loop`).toBe(0);
+  }
+  // The boundedness claim, as a COUNTER rather than an equality against a magic number: whatever
+  // the lookup count is, it must be the SAME at 8, 64 and 512 blocks. (Measured today: 3 --
+  // serializePositionId's own base64 cache hit, byMarker, children. Recorded, not asserted; a
+  // fourth bounded lookup is a refactor, a count that MOVES with the record is the bug.)
+  const counts = new Set(measured.map((m) => m.gets));
+  expect(counts.size, `hasChildren's lookup count moved with record size: ${JSON.stringify(measured)}`).toBe(1);
 });

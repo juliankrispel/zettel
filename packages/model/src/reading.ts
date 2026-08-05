@@ -18,23 +18,33 @@ import type { PositionId } from "./ids.js";
 import { serializePositionId } from "./ids.js";
 import type { RunStore } from "./store.js";
 import type { MarkOp } from "./marks.js";
-import { foldTxn, recomputeIndex, type IndexState } from "./reading-index.js";
+import { effectiveOf, foldTxn, recomputeIndex, type IndexState } from "./reading-index.js";
 import type { Transaction } from "./transaction.js";
 import type { Fallback, FallbackSink } from "./fallback.js";
 
-// STRUCTURAL type only -- the marker run's own `markerType`, read straight off runsFrom.
-// This is NOT the same fact as editor.ts's (effective, mark-resolved) `BlockSpan.type`:
-// `turnInto` is a mark op by design and never touches a marker's structural type, so after
-// any block conversion this field and the mark-space "effective type" permanently disagree.
-// A caller that needs the effective type (e.g. row 3's task-list-item branch in
-// input-rule-ops.ts) cannot get it from a Reading today -- that read does not exist on this
-// interface yet; it arrives with the index (Task 7's blockInfo/effectiveType). Naming this
-// field `structuralType` rather than `type` is the fix for the incident this interface's
-// first caller caused (0803837, reverted): two different meanings sharing one name is what
-// let a migration silently swap one read for the other.
+// ONE BLOCK, AND THE TWO MEANINGS OF "TYPE" -- BOTH NAMED, NEITHER SPELLED `type`.
+//
+// `structuralType` is the marker RUN's own `markerType`, read straight off runsFrom with no mark
+// resolution. `effectiveType` is the mark-space answer -- a `blockType` claim if one stands,
+// the run's own type underneath -- resolved through the index in O(claims on THIS marker).
+// `turnInto` is a mark op by design and never touches a marker's structural type, so after any
+// block conversion the two permanently disagree, and a caller that reads the wrong one sees a
+// stale type forever. That is not hypothetical: it shipped (0803837, reverted) and minted a
+// nested second list when the author typed `- [ ] ` in an already-converted list item.
+//
+// The fix that incident earned is the NAMING -- neither field is called `type`, so neither can
+// be silently substituted for the other by a migration the compiler waves through. Carrying
+// BOTH here is the second half of that fix rather than a relaxation of it: the read a caller
+// almost always wants (`effectiveType`) is now present at exactly the point where the read that
+// looks close enough (`structuralType`) is visible, so choosing wrong has to be deliberate
+// rather than a consequence of it being the only "type" in reach. See the task 7 report for the
+// cost-class argument -- the index is already built by the time a span is made, so this field
+// costs one bounded lookup and does not move `blockSpan` out of its O(block length) class.
 export interface BlockSpan {
   readonly key: string;
   readonly structuralType: string;
+  /** Mark-resolved. Equals `blockInfo(markerId).type` for the same marker -- one fact, two doors. */
+  readonly effectiveType: string;
   readonly text: string;
   readonly contentStart: number;
 }
@@ -70,6 +80,39 @@ export interface Reading {
    * before implementation began (see the spec's struck paragraph).
    */
   blockSpanAt(offset: number): BlockSpan | null;
+  /**
+   * THE MARKER QUESTION -- "what is THIS marker's block" -- answered directly, in the EFFECTIVE
+   * (mark-resolved) terms every caller of it means. O(claims standing on this ONE marker): a
+   * store `offsetOf`, one index lookup, and `effectiveOf`'s ranking of that marker's own claim
+   * sets. Never the record.
+   *
+   * `null` for an id the store never saw, for a marker with no index entry, and -- the case that
+   * has already cost this branch one silent-corruption bug -- for a marker that is DELETED.
+   * `offsetOf` is not a liveness test (it returns a live collapse point for a dead id,
+   * store.ts:22); liveness arrives here through the index's own `run.deleted`, which
+   * `effectiveOf` gates on.
+   *
+   * NEVER compose this from `blockAt(offsetOf(markerId))`: `blockAt` is strictly preceding and
+   * answers with the block BEFORE this one (pinned by the BOUNDARY test in reading.test.ts).
+   */
+  blockInfo(markerId: PositionId): BlockInfo | null;
+  /**
+   * Does `parentId` have at least one live child block? TWO MAP LOOKUPS AND NO LOOP -- which is
+   * the entire point of the index keying child counts BY PARENT rather than settling for
+   * "arguably linear". The call site this replaces (`hasChildBlocks`, view-dom) walked every run
+   * in the record and resolved marks per marker, once per Enter.
+   *
+   * `false` for an unknown parent, and `false` for a DELETED one. The second is a decision, not
+   * a fallout: `children` is keyed on each child's EFFECTIVE parent and never asks whether that
+   * parent is alive, so the raw count says "3" for a marker that has no block at all. Answering
+   * `true` there would put this interface in direct contradiction with itself -- `blockInfo(p)`
+   * says `p` names no block while `hasChildren(p)` asserts an edge whose parent is `p` -- and
+   * would hand a caller a dead marker to parent new content under. The orphaned children are a
+   * real fact about the record, but they are not this question's answer; ask `blockInfo` about
+   * each child if that is what you want. Pinned by the DELETED-parent test and the
+   * `hasChildren(id) => blockInfo(id) !== null` invariant sweep in reading.test.ts.
+   */
+  hasChildren(parentId: PositionId): boolean;
 }
 
 // ── THE MEMO ──────────────────────────────────────────────────────────────────────────────────
@@ -313,7 +356,7 @@ const indexFor = (doc: Doc, hint?: readonly HintLink[]): IndexState => {
 // every export in the module, and this export is not on `Reading`.
 export const debugMemoStateForTest = (doc: Doc): IndexState | undefined => memo.get(doc.store)?.state;
 
-const spanFrom = (doc: Doc, markerId: PositionId): BlockSpan | null => {
+const spanFrom = (doc: Doc, state: IndexState, markerId: PositionId): BlockSpan | null => {
   const off = doc.store.offsetOf(markerId);
   if (off === null) return null; // never seen -- offsetOf's ONLY null case (store.ts:22)
   // offsetOf is NOT a liveness test: for a DELETED id it returns a live collapse point, not
@@ -335,7 +378,19 @@ const spanFrom = (doc: Doc, markerId: PositionId): BlockSpan | null => {
     // islands / inline-objects occupy an offset but contribute no text -- same rule as segment.ts
   }
   if (type === null) return null;
-  return Object.freeze({ key: serializePositionId(markerId), structuralType: type, text, contentStart: off + 1 });
+  const key = serializePositionId(markerId);
+  // The mark-space half. FALLS BACK to the structural type when the index holds no entry for a
+  // marker the store just handed us -- which is not "stale", it is "no claims known": an entry
+  // with an empty claim set answers exactly the same way (`effectiveOf`'s `typeof t?.value` test
+  // falls through to `run.type`). The divergence is only reachable on the FOLD path under the
+  // causal-delivery residual reading-index.ts's header states; the oracle indexes every marker
+  // run there is. Returning null for a block the store demonstrably holds would be the worse
+  // answer: a read failing on a bookkeeping divergence that is not the caller's.
+  const entry = state.byMarker.get(key);
+  const effective = entry === undefined ? null : effectiveOf(entry);
+  return Object.freeze({
+    key, structuralType: type, effectiveType: effective?.type ?? type, text, contentStart: off + 1,
+  });
 };
 
 // `hint`, when supplied, is a chain of links each recorded by the applying seam at the moment it
@@ -346,18 +401,39 @@ const spanFrom = (doc: Doc, markerId: PositionId): BlockSpan | null => {
 // correct recompute exactly as it would with no hint at all.
 export const readingOf = (doc: Doc, hint?: readonly HintLink[]): Reading => {
   // Eager: obtaining a `Reading` IS the memo consultation, so a miss reports and a hit is free
-  // regardless of which method below the caller ends up calling. The returned `IndexState` is
-  // unused by these three methods today -- they still read `doc.store` directly, which is already
-  // O(log n)/O(block length) and correct -- and starts earning its keep at Task 7's
-  // `blockInfo`/`hasChildren`. Discarding it here is not waste: the memoized VALUE is `IndexState`,
-  // but what this call buys right now is the WeakMap entry itself.
-  indexFor(doc, hint);
+  // regardless of which method below the caller ends up calling. The `IndexState` is captured as
+  // a VALUE, not re-derived per method -- every method below shares this one consultation, and a
+  // per-method `indexFor` call would make the number of memo lookups a function of how the caller
+  // happens to use the Reading.
+  const state = indexFor(doc, hint);
   return Object.freeze({
     blockAt: (offset: number) => doc.store.blockAt(offset),
-    blockSpan: (markerId: PositionId) => spanFrom(doc, markerId),
+    blockSpan: (markerId: PositionId) => spanFrom(doc, state, markerId),
     blockSpanAt: (offset: number) => {
       const markerId = doc.store.blockAt(offset);
-      return markerId === null ? null : spanFrom(doc, markerId);
+      return markerId === null ? null : spanFrom(doc, state, markerId);
+    },
+    blockInfo: (markerId: PositionId): BlockInfo | null => {
+      const off = doc.store.offsetOf(markerId);
+      if (off === null) return null; // never seen -- offsetOf's ONLY null case (store.ts:22)
+      const entry = state.byMarker.get(serializePositionId(markerId));
+      if (entry === undefined) return null;
+      // `effectiveOf` is null for a DELETED or absent marker run, which is this method's liveness
+      // gate -- `offsetOf` above cannot be it (a dead id gets a live collapse point, not null).
+      // The plan's snippet destructured this return value directly; it is nullable.
+      const effective = effectiveOf(entry);
+      if (effective === null) return null;
+      return Object.freeze({ markerId, off, type: effective.type, parent: effective.parent });
+    },
+    hasChildren: (parentId: PositionId): boolean => {
+      const key = serializePositionId(parentId);
+      const entry = state.byMarker.get(key);
+      // The liveness gate, spelled with the RUN's own facts rather than via `effectiveOf`:
+      // `run === null || run.deleted` is exactly `effectiveOf(entry) === null` (liveness is not
+      // mark-resolved -- only type and parent are), and it costs no claim-set ranking, which
+      // keeps this method free of every loop including the bounded ones.
+      if (entry === undefined || entry.run === null || entry.run.deleted) return false;
+      return (state.children.get(key) ?? 0) > 0;
     },
   });
 };
