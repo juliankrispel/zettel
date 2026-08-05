@@ -242,19 +242,49 @@ routine case under co-typing, not the exotic one, and a single-txn hint would mi
 before-endpoint on the second and recompute the whole frame. A foreseeable recompute storm on
 the duel path is not something to meet in production.
 
-**A hint is verified, never trusted — and the endpoints are data, not prose.** A link is the
-triple `{ txn, beforeLineage, afterLineage }`, recorded by the seam **at the moment it applies**,
-which is the only moment both stores are in hand. Verification is symbol identity at every joint:
+**A hint is verified, never trusted — and the endpoints are data, not prose.**
+
+> ### CORRECTED 2026-08-04 — the triple named the wrong referent
+>
+> **Struck:** a link was specified as `{ txn, beforeLineage, afterLineage }`, verified by `lineage`
+> **symbol identity** at every joint, on the argument that a process-unique unforgeable symbol
+> cannot decay into a length check.
+>
+> The unforgeability was never in doubt. **The referent was wrong.** `lineage` names the *store*;
+> `IndexState` is a function of the pair *(store, markOps)* — which the memo's own hit condition
+> already knew, checking `cached.markOps === doc.markOps` alongside store identity. The
+> verification rule checked only half of that, so the two halves of one cache disagreed about what
+> identity means. A **mark-only txn reuses the store object** (`ops.ts:63`), so two docs share a
+> lineage and differ in mark log, and an *honest* chain could verify against state that does not
+> describe the presented doc — then be memoized under it.
+>
+> Measured, not argued: read `base`, read `marked` (same store, `turnInto` applied), present
+> `spliced = apply(base, splice)` with an honest single-link chain from `base`. The chain verified,
+> and the folded state carried blockType-claim counts `[1,0,…]` against the oracle's `[0,…]`.
+>
+> **The war-story sentence:** *a verified token proves you hold what it names — it cannot prove its
+> name was the right question.*
+>
+> **And carrying the store object alone re-creates the defect one field over**: a first joint
+> comparing `S === S` still verifies when the divergence was only ever in the mark log.
+
+**A link carries its endpoints as the PAIR.** `Doc` is the canonical holder of `(store, markOps)`,
+so a link carries the doc references themselves — `{ txn, before, after }` — recorded by the seam
+**at the moment it applies**, the only moment both docs are in hand. Every joint compares **both**
+identities:
 
 ```
-chain[0].beforeLineage === memo entry's lineage
-link.afterLineage      === next link's beforeLineage   (every joint)
-last.afterLineage      === presentedDoc.store.lineage
+chain[0].before.store === cached.store  &&  chain[0].before.markOps === cached.markOps
+link.after            ≡  next link's before      (both fields, every joint)
+last.after            ≡  presentedDoc            (both fields)
 ```
 
-`lineage` is a process-unique, unforgeable symbol, so this cannot be quietly weakened into a
-length check — the load-bearing paragraph is a load-bearing type. **Any broken link rejects the
-whole chain**, and the read recomputes, counted, with reason `hint-rejected`.
+Two `===` per joint, zero new concepts: **index identity is doc identity.** Retention is not a
+concern — links are ephemeral read-time arguments; only the `WeakMap` persists.
+
+**Any broken link rejects the whole chain**, and the read recomputes, counted, with reason
+`hint-rejected`. **Each of the four verification conditions earns its own mutation**: in the task
+whose thesis is that decay is impossible, catching only a total collapse is not enough.
 
 This is what keeps the whole structure fail-slow. A missed memo is slow and correct; folding a
 txn the doc did not actually absorb would be silently *wrong*, which is the exact failure-mode
