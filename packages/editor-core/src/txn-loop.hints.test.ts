@@ -73,10 +73,18 @@ test("an undo hands its counter-transaction to the next read", () => {
   expect(loop.getDoc().store, "fixture check: the undo produced a new store").not.toBe(d0.store);
 });
 
-// GUARDS `applyExternal`'s `recordApplied(beforeThis, t, doc)` -- inside the per-txn loop, so a
-// BATCH contributes one link per transaction rather than one for the batch. Deleting it makes this
-// test report `foreign-lineage`; recording once outside the loop would leave the two-txn case
-// below unable to verify (its chain would name only one of the two transitions).
+// GUARDS `applyExternal`'s `recordApplied(beforeThis, t, doc)` AGAINST DELETION, and against that
+// ALONE. Deleting it makes this test report `foreign-lineage`.
+//
+// IT DOES NOT GATE *WHAT* IS RECORDED, and the first version of this comment claimed it did
+// ("recording once outside the loop would leave the two-txn case unable to verify"). Measured and
+// false: recording once after the loop, with the batch's honest endpoints and only its LAST
+// transaction named, leaves this test green -- `verifies` proves ENDPOINTS, and those endpoints are
+// honest. The two-transaction fixture is kept because a batch is the shape this seam actually meets,
+// not because it discriminates that slip. What discriminates it is the corpus compound gate in
+// `packages/fuzz/src/reading-fallback.test.ts`, which drives this seam with a whole member in one
+// batch and compares the FOLDED index against the oracle -- see its comment for the three
+// conditions that has to satisfy, and for the case nothing catches.
 test("a peer batch through applyExternal hands EVERY transaction to the next read", () => {
   const loop = createTxnLoop(base(), { agent: "u" });
   const d0 = loop.getDoc();
