@@ -354,15 +354,41 @@ test("undoing a deletion inside an anchor restores the same views a full read gi
 //
 // If the mark-only entry ever goes to `[]`, threads learned to reuse a cache across a mark-log
 // change: update this map, this title, and the `mark-log-changed` positive control below.
+//
+// AMENDED AGAIN 2026-08-05 (Reading API v1, Task 9), and the title earned a THIRD qualifier for
+// the same reason it earned its second. `input-rule-list` is a splice-shaped member whose SECOND
+// generation carries two splice ops in ONE transaction -- the store advances two steps, so the
+// lineage guard fires before the mark log is consulted and the member reports `foreign-lineage`.
+// "no SPLICE-shaped shape sends threads to a full read" had therefore become false. The gap it
+// names is not new (audit row 6, note 2, and the batch PIN below); what is new is that the corpus
+// now reaches it WITHOUT skipping a generation, which is how a real editor meets it -- an input
+// rule fires on Space and emits exactly that transaction.
 test(
-  "no SPLICE-shaped op-corpus shape sends threads to a full read, generation by generation -- " +
-  "a MARK-ONLY shape reports mark-log-changed once per generation, by this layer's own design",
+  "no SINGLE-SPLICE op-corpus shape sends threads to a full read, generation by generation -- " +
+  "a MARK-ONLY shape reports mark-log-changed once per generation, and a transaction carrying " +
+  "TWO splice ops reports foreign-lineage (audit note 2), both by this layer's own design",
   () => {
     const EXPECTED: Record<string, readonly string[]> = {
       typing: [], backspace: [], "undo-revive": [], paste: [], "multi-range": [],
       "contiguous-double-insert": [], "two-seat-duel": [],
       // Measured, `threadedRecord(4)`: one `mark-log-changed` per generation, three generations.
       "retire-promotes-runner-up": ["mark-log-changed", "mark-log-changed", "mark-log-changed"],
+      // Added 2026-08-05 with the members themselves (Reading API v1, Task 9). This map failed
+      // CLOSED on both, which is the third and fourth time the `toBeDefined()` has caught a new
+      // member rather than defaulting it green.
+      //
+      // Measured, `threadedRecord(4)`. `input-rule-list`: gen1 (a plain block insert) is clean;
+      // gen2 -- ONE transaction carrying TWO splice ops -- advances the store TWO steps, so the
+      // lineage guard reports `foreign-lineage` before the mark log is ever consulted. That is
+      // audit NOTE 2 stated exactly ("any single transaction carrying two or more splice ops
+      // arrives the same way"), and this is the corpus's first member that exhibits it without
+      // skipping a generation -- the batch PIN below has to skip one to produce it.
+      "input-rule-list": ["foreign-lineage"],
+      // `indent-batch`: gen1 (the list insert) is clean; gen2 (one splice PLUS an `indent` mark)
+      // and gen3 (a lone `indent` mark) each swap the `markOps` array, so each reports
+      // `mark-log-changed` -- the same design answer `retire-promotes-runner-up` gets, reached by
+      // a different route (gen2's store DID advance; it is the mark log that has no fast path).
+      "indent-batch": ["mark-log-changed", "mark-log-changed"],
     };
     for (const member of OP_CORPUS) {
       if (member.pending !== undefined) continue; // declared, not yet runnable -- see op-corpus.ts

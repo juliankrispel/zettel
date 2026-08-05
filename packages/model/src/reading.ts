@@ -185,6 +185,35 @@ export interface HintLink {
   readonly after: Doc;
 }
 
+// ── THE ONE CONSTRUCTION SITE ─────────────────────────────────────────────────────────────────
+//
+// THE RESIDUAL THIS NARROWS, STATED PLAINLY. `verifies` (below) proves a chain's ENDPOINTS: each
+// link's `before`/`after` against the memo entry, against the neighbouring link, and against the
+// presented doc, on BOTH fields. Nothing here ties `link.txn` to the transition it claims to
+// describe. A link reading `{ txn: someOtherTxn, before: A, after: B }` verifies cleanly and folds
+// the wrong transaction. Read-time verification genuinely cannot close that: applying the txn to
+// check it is recompute-grade, which is the whole cost the hint exists to avoid. The trust
+// boundary is the seam, and that is final.
+//
+// It is narrowed two ways instead, and neither is "the seams must be honest":
+//
+//  1. THIS IS THE ONLY FUNCTION IN THE REPO THAT BUILDS A `HintLink`. No caller assembles a link
+//     literal -- not the Store, not the mount's probe chain, not the tests. Enforced by a
+//     grep-gate (`reading-hint-sites.test.ts`) that fails on a second construction site anywhere
+//     under `packages/` or `tools/`, and that proves itself by injection rather than by reasoning.
+//     "Every seam records honestly" is an N-site discipline that decays as N grows; "the one
+//     function that builds links is honest" is a single-site property one review holds forever.
+//  2. CONSTRUCTION BACKSTOPS IT IN CI, FOR FREE. The differential gates drive the real seams end
+//     to end over `OP_CORPUS`, comparing every folded state against `recomputeIndex`'s oracle, so
+//     a SYSTEMATICALLY dishonest seam diverges from the oracle in CI -- even though production
+//     cannot check any individual link.
+//
+// The three arguments are in the order the seam already holds them (`before`, what it applied,
+// what came out), so a transposition at a call site reads wrong on sight. Frozen because a link is
+// an ephemeral read-time argument and nothing downstream has any business mutating one.
+export const recordHint = (before: Doc, txn: Transaction, after: Doc): HintLink =>
+  Object.freeze({ txn, before, after });
+
 // Same identity the ordinary memo hit above checks: both fields, never one alone (see the header
 // comment on why "store alone" is not a fix). Neither field is redundant with the other, and for a
 // NON-OBVIOUS reason worth stating rather than leaving for a reader to "simplify" away:
@@ -258,10 +287,12 @@ let everComputed = false;
 //   cold-start           No index has ever been memoized for ANY store: the very first
 //                        `readingOf` call this module instance has served. LEGITIMATE -- nothing
 //                        to do; every process-lifetime cache starts empty exactly once.
-//   mark-log-changed     Same store OBJECT, different `markOps` array: a comment, a resolve, a
-//                        bold landed with no splice, so the WeakMap hits on store identity but the
-//                        cached claims are stale. Expected once per mark-only transaction; a BURST
-//                        of these is the alarm.
+//   mark-log-changed     Same store OBJECT, different `markOps` array, and NO hint chain passed: a
+//                        comment, a resolve, a bold landed with no splice, so the WeakMap hits on
+//                        store identity but the cached claims are stale. Expected once per
+//                        UNHINTED mark-only transaction; a BURST of these is the alarm, and after
+//                        Task 9 it also means a seam that applied a mark op without recording it
+//                        (a hinted mark-only advance FOLDS -- see `indexFor`'s header).
 //   foreign-lineage      A store this memo has never memoized, arriving after the very first read
 //                        -- an unrelated probe document, or simply this doc's own next edit (every
 //                        `applySplice` returns a NEW store object, `store.ts:8`) -- reached with NO
@@ -273,8 +304,13 @@ let everComputed = false;
 //                        the memo's age, is what routes here vs. there. Pinned by
 //                        reading-fallback.test.ts's "hint-rejected outranks foreign-lineage/cold-
 //                        start" control, added because this row drifted from the code once already
-//                        with no control catching it. Until Task 9 wires the seams, no caller passes
-//                        a hint, so every miss today is this reason -- deliberately the SAME name
+//                        with no control catching it. Task 9 wired every seam that applies a txn
+//                        (`editor-core`'s replay Store, its `txn-loop`, and the mount's probe
+//                        chain), so this row now means what its name says: a store nobody offered a
+//                        chain for. It is still REACHED in three honest situations -- a probe
+//                        document, an out-of-order arrival whose replay rewound (the chain is
+//                        dropped, deliberately, rather than offered and rejected), and `setDoc`'s
+//                        wholesale doc replacement (ADR 023) -- deliberately the SAME name
 //                        `threads.ts` reports for the multi-step store advance named in
 //                        `docs/superpowers/audits/2026-08-03-keypress-fallback-audit.md` row 6 (a
 //                        straggler or a two-entry integrate advancing the store more than one
@@ -283,9 +319,10 @@ let everComputed = false;
 //   hint-rejected        A hint chain was PASSED and `verifies` rejected it -- an empty chain, a
 //                        claimed starting doc that is not (or is no longer) the memo's entry for
 //                        that store, a broken inter-link joint, a chain that does not reach the
-//                        presented doc, or (Task 9's future callers) any other mismatch between what
-//                        the seam claimed and what the docs actually say. OUTRANKS `foreign-lineage`
-//                        and `cold-start`: presenting a hint on the very first-ever read (nothing
+//                        presented doc, or any other mismatch between what the seam claimed and
+//                        what the docs actually say. OUTRANKS ALL THREE other rows -- including
+//                        `mark-log-changed` as of Task 9, see the reason ternary's own comment:
+//                        presenting a hint on the very first-ever read (nothing
 //                        memoized yet, so verification necessarily fails) still reports
 //                        `hint-rejected`, not `cold-start` -- see the control this row's own drift
 //                        forced into existence. Falls back to a full, correct recompute --
@@ -329,14 +366,28 @@ export const debugSetReadingFallbackSinkForTest = (sink: FallbackSink): (() => v
 // recompute is reported through the sink first so it cannot be silent (a verified fold is not a
 // recompute and reports nothing -- that is the whole point of it).
 //
-// `hint`, when present, is tried BEFORE the ordinary miss-reason branches below, but only on a
-// genuine miss (`cached === undefined`): `mark-log-changed` -- same store object, stale markOps --
-// is a different situation a hint chain (built from doc-advancing txns) has nothing to say about,
-// so that branch is left untouched.
+// `hint`, when present, is tried on ANY miss -- including `mark-log-changed`.
+//
+// TASK 6 SAID OTHERWISE AND TASK 9 REFUTED IT. That version gated the fold on `cached ===
+// undefined`, reasoning that "`mark-log-changed` -- same store object, stale markOps -- is a
+// different situation a hint chain (built from doc-advancing txns) has nothing to say about". It
+// is not: `foldTxn` folds MARK ops (that is the entire subject of the `retire-promotes-runner-up`
+// corpus member), and a mark-only txn REUSES the store object, so `turnInto` -- the op behind
+// every block conversion, every input rule that opens a list, and every heading chord -- lands
+// EXACTLY on the branch the guard excluded. Measured: with that guard in place the compound
+// corpus gate reported `mark-log-changed` for `retire-promotes-runner-up`'s three generations,
+// with an honest, verifiable chain in hand. The guard cost the fold the one shape the milestone's
+// own headline path is made of.
+//
+// Nothing about verification relaxes here. `verifies` still requires the chain's claimed starting
+// doc to be memoized for its EXACT `(store, markOps)` pair, so on a mark-only advance the entry it
+// finds is the one for the PREVIOUS mark log -- which is precisely the state to fold the mark op
+// onto. The stale entry that `mark-log-changed` names is the one being REPLACED, never the one
+// being trusted.
 const indexFor = (doc: Doc, hint?: readonly HintLink[]): IndexState => {
   const cached = memo.get(doc.store);
   if (cached !== undefined && cached.markOps === doc.markOps) return cached.state; // HIT: free
-  if (cached === undefined && hint !== undefined && verifies(hint, doc)) {
+  if (hint !== undefined && verifies(hint, doc)) {
     // Re-derived, not carried from `verifies`: this is the SAME memo lookup condition (2) already
     // performed, on the SAME `(store, markOps)` pair `verifies` just confirmed is memoized -- `!`
     // is a real invariant, not decoration (see `verifies`'s header comment on why it returns a bare
@@ -347,9 +398,15 @@ const indexFor = (doc: Doc, hint?: readonly HintLink[]): IndexState => {
     memo.set(doc.store, { markOps: doc.markOps, state });
     return state; // FOLDED, not recomputed -- the hint verified, so no fallback is reported
   }
+  // `hint-rejected` now outranks ALL THREE, not just two. It moved above `mark-log-changed` in the
+  // same change that let a hint be tried on a mark-only miss (see the header above): once a chain
+  // can be folded onto a stale-mark-log entry, a chain that was PASSED and REJECTED there is a seam
+  // finding, and reporting the situation it was supposed to repair would hide it behind an
+  // expected, routine reason. The `mark-log-changed` row still fires for its own case -- a
+  // mark-only advance with NO hint at all -- which is what its positive control exercises.
   const reason: Fallback["reason"] =
-    cached !== undefined ? "mark-log-changed" // a hint has nothing to say about a mark-only txn
-    : hint !== undefined ? "hint-rejected" // outranks foreign-lineage/cold-start -- see the row above
+    hint !== undefined ? "hint-rejected" // outranks all three -- see the row above
+    : cached !== undefined ? "mark-log-changed"
     : everComputed ? "foreign-lineage" : "cold-start";
   fallbackSink({ layer: "reading", reason });
   const state = recomputeIndex(doc);

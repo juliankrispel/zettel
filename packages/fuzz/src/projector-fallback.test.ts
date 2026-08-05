@@ -136,28 +136,64 @@ const collectFallbacks = (body: () => void): Fallback[] => {
 // four of six members. The branch settled this question one commit earlier, for the pin's own
 // name: the name is what a CI reader sees, so a qualifier that lives only in the header is a
 // qualifier that is not there.
-test("on a record whose receiving leaf has room, no op-corpus shape sends the projector to a fallback, generation by generation", () => {
-  for (const fixture of HEADROOM_FIXTURES) {
-    // The fixture's stated leaf arithmetic, asserted rather than narrated: this gate's whole
-    // claim is scoped by "the receiving leaf has room", so a fixture that silently stops having
-    // headroom would keep the gate green while draining its meaning.
-    expect(leafSizes(fixture.make().store), `fixture "${fixture.name}" no longer has its stated leaf arithmetic`)
-      .toEqual([...fixture.leaves]);
-    for (const member of OP_CORPUS) {
-      if (member.pending !== undefined) continue; // declared, not yet runnable — see op-corpus.ts
-      const p = projector();
-      const d = fixture.make();
-      p.project(d); // prime, as a real session has — sink not yet installed
-      const reported = collectFallbacks(() => {
-        for (const generation of member.steps(d)) p.project(generation);
-      });
-      expect(
-        reasonsOf(reported),
-        `corpus shape "${member.name}" reached a projector fallback on ${fixture.name}`,
-      ).toEqual([]);
+test(
+  "on a record whose receiving leaf has room, no op-corpus shape that leaves the BLOCK STRUCTURE " +
+  "alone sends the projector to a fallback, generation by generation -- a shape that splices in a " +
+  "block MARKER changes the chunk shape at any leaf occupancy",
+  () => {
+    // Per-member MEASURED expectations, in the shape the leaf-aligned pin below and
+    // `thread-cache.test.ts`'s own negative gate already use -- a flat `[]` for every member plus a
+    // `toBeDefined()` that fails CLOSED on a new one. It became a map on 2026-08-05 (Reading API
+    // v1, Task 9) when the corpus gained its first two members that INSERT A BLOCK MARKER, and it
+    // reddened rather than defaulting them green.
+    //
+    // WHAT THOSE TWO MEASURE, AND WHY IT IS NOT THE LEAF-SPLIT GAP BELOW. The pin below is about
+    // leaf OCCUPANCY: an insert into a leaf with room stays on the fast path, and only a leaf that
+    // is already full splits. These two report `chunk-shape-changed` on BOTH headroom fixtures --
+    // 31 free positions and 22 free -- because a MARKER is a chunk boundary, so inserting one
+    // re-shapes the chunk set no matter how much room the leaf had. That is a second, independent
+    // hole in the same pass-3 fast path, and until this task no corpus member could see it: every
+    // other member inserts text or moves marks, never a marker.
+    //
+    // If any entry here goes to `[]`, the fast path learned marker inserts: update this map, this
+    // title, audit row 10 and the roadmap line rather than deleting the assertion.
+    const EXPECTED: Record<string, readonly string[]> = {
+      typing: [], backspace: [], "undo-revive": [], paste: [], "multi-range": [],
+      "contiguous-double-insert": [], "two-seat-duel": [], "retire-promotes-runner-up": [],
+      // gen1 splices in a paragraph marker -> `chunk-shape-changed`. gen2 is the input rule's own
+      // transaction: TWO splice ops, so the store advances two steps and the pass-1 lineage guard
+      // fires (`unverified-successor`, `foreign-lineage`) before pass 3 is reached at all -- audit
+      // note 2, met without skipping a generation.
+      "input-rule-list": ["chunk-shape-changed", "unverified-successor", "foreign-lineage"],
+      // gen1 splices in a list container + three item markers, gen2 splices in the sub-list marker:
+      // one `chunk-shape-changed` each. gen3 is a lone `indent` MARK op -- no position moves, no
+      // chunk changes, clean.
+      "indent-batch": ["chunk-shape-changed", "chunk-shape-changed"],
+    };
+    for (const fixture of HEADROOM_FIXTURES) {
+      // The fixture's stated leaf arithmetic, asserted rather than narrated: this gate's whole
+      // claim is scoped by "the receiving leaf has room", so a fixture that silently stops having
+      // headroom would keep the gate green while draining its meaning.
+      expect(leafSizes(fixture.make().store), `fixture "${fixture.name}" no longer has its stated leaf arithmetic`)
+        .toEqual([...fixture.leaves]);
+      for (const member of OP_CORPUS) {
+        if (member.pending !== undefined) continue; // declared, not yet runnable — see op-corpus.ts
+        const expected = EXPECTED[member.name];
+        expect(expected, `corpus member "${member.name}" is not accounted for in this gate — a new member needs a measured entry, not a default`).toBeDefined();
+        const p = projector();
+        const d = fixture.make();
+        p.project(d); // prime, as a real session has — sink not yet installed
+        const reported = collectFallbacks(() => {
+          for (const generation of member.steps(d)) p.project(generation);
+        });
+        expect(
+          reasonsOf(reported),
+          `corpus shape "${member.name}" reached a projector fallback on ${fixture.name}`,
+        ).toEqual(expected);
+      }
     }
-  }
-});
+  },
+);
 
 // PIN — THE LEAF-SPLIT GAP, and its obituary is written into its own name.
 //
@@ -196,13 +232,21 @@ test(
   "new-chunk-id — the pass-3 fast path is not closed under insertion. If this goes green, the " +
   "fast path learned leaf splits: update this gate, audit row 10, and the roadmap line.",
   () => {
-    const EXPECTED: Record<string, readonly string[]> = {
-      typing: ["new-chunk-id"],
-      backspace: [],
-      "undo-revive": [],
-      paste: ["new-chunk-id"],
-      "multi-range": ["new-chunk-id"],
-      "contiguous-double-insert": ["new-chunk-id"],
+    // TWO NUMBERS PER MEMBER, not one. Until 2026-08-05 this map was `Record<string, string[]>`
+    // and the structural-pass assertion below read `structural.filter(Boolean).length ===
+    // expected.length` -- which silently assumed every reported fallback is a PASS-3 one. That
+    // held for every member the corpus then had. `input-rule-list` broke it honestly: it reports
+    // three reasons of which only two are pass-3 (`chunk-shape-changed` twice would be the pass-3
+    // pair; the third generation's `unverified-successor`/`foreign-lineage` are PASS-1 reasons, and
+    // pass 1 declining does not make pass 3 structural). Splitting the entry states the invariant
+    // that was previously implicit instead of relaxing the assertion to an inequality.
+    const EXPECTED: Record<string, { readonly reasons: readonly string[]; readonly structural: number }> = {
+      typing: { reasons: ["new-chunk-id"], structural: 1 },
+      backspace: { reasons: [], structural: 0 },
+      "undo-revive": { reasons: [], structural: 0 },
+      paste: { reasons: ["new-chunk-id"], structural: 1 },
+      "multi-range": { reasons: ["new-chunk-id"], structural: 1 },
+      "contiguous-double-insert": { reasons: ["new-chunk-id"], structural: 1 },
       // Added 2026-08-04 with the member itself. THIS PIN FAILED CLOSED when `two-seat-duel` went
       // from `pending` to runnable -- `expect(expected).toBeDefined()` reddened rather than
       // defaulting it to green, which is the behaviour the whole-branch review built in and the
@@ -214,7 +258,7 @@ test(
       // split created. Worth having: it is the first corpus member long enough to show the cost is
       // once per leaf FILL rather than once per insert, which no one- or two-generation member can
       // distinguish. The structural-count assertion below is what pins that (1, not 6).
-      "two-seat-duel": ["new-chunk-id"],
+      "two-seat-duel": { reasons: ["new-chunk-id"], structural: 1 },
       // Added 2026-08-05 with the member itself (the Reading API slice). THIS PIN FAILED CLOSED
       // again -- `expect(expected).toBeDefined()` reddened rather than defaulting the new member
       // to green, the second time that has caught a new member.
@@ -225,13 +269,22 @@ test(
       // leaf changed. That is a different reason for an empty list than `backspace`/`undo-revive`
       // have (those move positions but cannot grow a leaf's FULL length); worth having, because
       // it is the only member that exercises pass 3 with a store that did not move at all.
-      "retire-promotes-runner-up": [],
+      "retire-promotes-runner-up": { reasons: [], structural: 0 },
+      // Added 2026-08-05 with the members themselves (Reading API v1, Task 9). Both splice in a
+      // block MARKER, which re-shapes the chunk set at ANY leaf occupancy -- so unlike every other
+      // member here their fallback is not the leaf-split gap this pin is named for. They are
+      // carried here because this pin's `toBeDefined()` requires every member to be accounted for,
+      // and the gate that OWNS their shape is the headroom gate above (which reports the same
+      // `chunk-shape-changed` on records with room to spare, which is the evidence that occupancy
+      // is not their cause). Measured on `buildAgedRecord(8)`.
+      "input-rule-list": { reasons: ["chunk-shape-changed", "unverified-successor", "foreign-lineage"], structural: 2 },
+      "indent-batch": { reasons: ["chunk-shape-changed", "chunk-shape-changed"], structural: 2 },
     };
     // `typing` is the load-bearing member: one character is the cheapest edit a keypress can be,
     // so it is the first thing that must go green if the fast path ever learns splits. The others
     // are coverage — they would still fall back for insert-size reasons on a fixture where typing
     // did not.
-    expect(EXPECTED["typing"], "this pin's load-bearing member is missing or renamed").toEqual(["new-chunk-id"]);
+    expect(EXPECTED["typing"], "this pin's load-bearing member is missing or renamed").toEqual({ reasons: ["new-chunk-id"], structural: 1 });
 
     for (const member of OP_CORPUS) {
       if (member.pending !== undefined) continue;
@@ -248,13 +301,14 @@ test(
       const reported = collectFallbacks(() => {
         for (const generation of member.steps(d)) { p.project(generation); structural.push(p.lastStructureDirty()); }
       });
-      expect(reasonsOf(reported), `"${member.name}" on a leaf-aligned record`).toEqual(expected);
-      // Not just the string: as many generations really took the structural path as reported a
-      // pass-3 reason. Equality, not `some` — an extra silent structural pass is a defect too.
+      expect(reasonsOf(reported), `"${member.name}" on a leaf-aligned record`).toEqual(expected!.reasons);
+      // Not just the string: as many generations really took the structural path as the member's
+      // MEASURED structural count. Equality, not `some` — an extra silent structural pass is a
+      // defect too.
       expect(
         structural.filter(Boolean).length,
-        `"${member.name}": structural passes must match reported pass-3 fallbacks`,
-      ).toBe(expected!.length);
+        `"${member.name}": structural passes must match this member's measured count`,
+      ).toBe(expected!.structural);
     }
   },
 );
@@ -409,7 +463,13 @@ test(
     expect(
       multiStep.map((m) => m.name),
       "the store-advancing multi-step members this pin covers -- a member appearing or vanishing here is a corpus change, not a projector change",
-    ).toEqual(["undo-revive", "multi-range", "contiguous-double-insert", "two-seat-duel"]);
+    ).toEqual([
+      "undo-revive", "multi-range", "contiguous-double-insert", "two-seat-duel",
+      // Added 2026-08-05 with the members themselves (Reading API v1, Task 9). Both advance the
+      // store across their generations and both report the same pair, so both belong here; neither
+      // changes what this pin says.
+      "input-rule-list", "indent-batch",
+    ]);
     for (const member of multiStep) {
       const p = projector();
       const d = proseDoc();

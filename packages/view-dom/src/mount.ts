@@ -1,4 +1,4 @@
-import { apply, positionCount, attributesAt, addMark, tx, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, readingOf, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo } from "@zettel/model";
+import { apply, positionCount, attributesAt, addMark, tx, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, readingOf, recordHint, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink } from "@zettel/model";
 import { project, projector, type Decoration, type ProjTree } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset } from "./selection.js";
@@ -259,6 +259,13 @@ interface BindingCtx {
   // false (an exact no-op) when there's nothing to undo/redo -- the same signal
   // History.undo/redo give by handing back the SAME history ref.
   applyHistory(kind: "undo" | "redo"): boolean;
+  // The Reading hint chain for THIS binding's doc-view, drained (Task 9). Present on the ROOT
+  // binding only, where `getDoc()` IS the loop's own authoritative doc and the loop's links
+  // therefore describe it. A nested host's doc-view is `docAtPath(...)` -- a DIFFERENT `Doc`
+  // object that no link's `after` endpoint names -- so a cell binding leaves this absent rather
+  // than offering a chain that could only ever be rejected. Absent -> no hint, and the read pays
+  // one correct recompute exactly as it did before this existed.
+  takeHints?(): readonly HintLink[] | undefined;
   // Cross-binding refresh hook (Task 6): called by syncDom AFTER this host's own
   // reconcile + observer-drain, BEFORE notify -- so a commit on ANY host brings
   // every OTHER live host's DOM back in sync with the one outer doc. For the
@@ -729,6 +736,60 @@ export const mount = (
       return r === null ? null : { from: r.lo, to: r.hi };
     };
 
+    // ── THE PROBE CHAIN (Task 9) ────────────────────────────────────────────
+    //
+    // The multi-item batches below (setBlockType, setSelectedListItems,
+    // indentItem, outdentItem) build an evolving PROBE doc: `probe =
+    // apply(probe, tx(...))` once per selected root, so each root's own lookups
+    // see the previous roots' moves. Every one of those probes is a NEW store,
+    // and `readingOf` memoizes on the store object -- so before this, a Tab over
+    // N selected items paid N-1 full `recomputeIndex` walks of the record, one
+    // per probe generation, for a batch whose per-item change is a single mark.
+    //
+    // The loop already HAD every transaction, in order. `advanceProbe` is the
+    // only place a probe advances now, and it records what it applied through
+    // `recordHint` -- the one construction site (packages/model/src/reading.ts)
+    // -- so the next `readingFor` FOLDS those txns onto the previous
+    // generation's memoized index instead of rebuilding it.
+    //
+    // Nothing else in this file changed: the surgery is `apply` -> `advanceProbe`
+    // at the four probe sites, and `readingOf` -> `readingFor` at the three read
+    // sites.
+    let pendingHints: HintLink[] = [];
+
+    // The chain is handed to the next read and CLEARED, whether or not it was
+    // usable -- it is a hint, not a log, and a chain kept past the read it was
+    // recorded for is a doc-tracker nobody asked for. It is offered only when it
+    // actually ENDS at the doc being read (`apply` returns a fresh object, so
+    // that is a reference compare): a probe chain presented to a read of some
+    // OTHER doc could never verify, and offering it anyway would report
+    // `hint-rejected` -- whose triage note says "chase the seam" -- for a
+    // situation that is honestly "no hint for this doc". Verification itself is
+    // unchanged and still happens in `readingOf`; this decides only whether
+    // there is anything worth presenting.
+    const readingFor = (doc: Doc): Reading => {
+      const probeChain = pendingHints;
+      pendingHints = [];
+      if (probeChain.length > 0 && probeChain[probeChain.length - 1]!.after === doc) return readingOf(doc, probeChain);
+      // Not a probe read: ask the SEAM. The two chains are never concatenated and must not be --
+      // a probe doc branches off `ctx.getDoc()` and is thrown away, so it is not a continuation of
+      // the loop's own lineage. Whichever chain ends at the doc in hand is the one that describes
+      // it; at most one ever can.
+      const seamChain = ctx.takeHints?.();
+      const usable = seamChain !== undefined && seamChain[seamChain.length - 1]!.after === doc;
+      return readingOf(doc, usable ? seamChain : undefined);
+    };
+
+    // The ONE place a probe doc advances. Returns the next probe and records the
+    // link, so "the loop has the txs" and "the reads get the txs" cannot drift
+    // apart the way they would if each of the four call sites did its own push.
+    const advanceProbe = (probe: Doc, ops: readonly Op[]): Doc => {
+      const txn = tx({ origin: "probe", agent: alloc.agent }, ...ops);
+      const next = apply(probe, txn);
+      pendingHints.push(recordHint(probe, txn, next));
+      return next;
+    };
+
     // Effective blockType/parent for a KNOWN marker id -- shared by `blockInfo`
     // (below, which first has to FIND the marker) and toggleList's
     // preceding-block lookup (which already has the marker id in hand).
@@ -751,11 +812,13 @@ export const mount = (
     // `doc` defaults to THIS binding's live doc-view; the multi-item indent/
     // outdent batch (indentOne/outdentOne below) passes an evolving PROBE doc
     // instead, so every lookup this function makes must go through the SAME
-    // `doc` param -- never re-derive via ctx.getDoc() internally. `readingOf`
+    // `doc` param -- never re-derive via ctx.getDoc() internally. `readingFor`
     // is a memo LOOKUP keyed on that doc's own store, so a probe doc reads
-    // itself and nothing else; its entry dies with the probe.
+    // itself and nothing else; its entry dies with the probe -- and, since Task
+    // 9, that lookup arrives carrying the probe chain that produced the doc, so
+    // a miss is a FOLD of the batch's own txns rather than a record walk.
     const infoForMarker = (markerId: PositionId, doc: Doc = ctx.getDoc()): BlockInfo | null =>
-      blockInfoForMarker(readingOf(doc), markerId);
+      blockInfoForMarker(readingFor(doc), markerId);
 
     // The block owning `caretOffset`: its marker id/offset, effective blockType,
     // and effective parent -- the nearest PRECEDING marker (doc.store.blockAt's
@@ -828,7 +891,7 @@ export const mount = (
     // argument). The single call site below passes `bi.markerId` from a live
     // `blockAt` lookup, so no reachable gesture observes the difference.
     const hasChildBlocks = (parentId: PositionId): boolean =>
-      readingOf(ctx.getDoc()).hasChildren(parentId);
+      readingFor(ctx.getDoc()).hasChildren(parentId);
 
     // True iff `caret` stands on the EMPTY LAST LINE of its block: the position
     // immediately before it is a literal "\n", and nothing but the block's own end
@@ -845,7 +908,7 @@ export const mount = (
     // and "the char before it is a newline" is then `text.endsWith("\n")`.
     const onEmptyLastLine = (caret: number): boolean => {
       if (caret <= 0) return false;
-      const span = readingOf(ctx.getDoc()).blockSpanAt(caret);
+      const span = readingFor(ctx.getDoc()).blockSpanAt(caret);
       if (span === null) return false;
       const within = caret - span.contentStart;
       return within > 0 && within === span.text.length && span.text.endsWith("\n");
@@ -1768,7 +1831,7 @@ export const mount = (
           }
         }
         allOps.push(...ops);
-        probe = apply(probe, tx({ origin: "probe", agent: alloc.agent }, ...ops));
+        probe = advanceProbe(probe, ops);
       }
       if (allOps.length === 0) return; // already this type -- no-op, no empty tx
       const group = `group-${groupSeq++}`;
@@ -2015,7 +2078,7 @@ export const mount = (
         }
         if (ops.length === 0) continue;
         allOps.push(...ops);
-        probe = apply(probe, tx({ origin: "probe", agent: alloc.agent }, ...ops));
+        probe = advanceProbe(probe, ops);
       }
       if (allOps.length === 0) return;
       const group = `group-${groupSeq++}`;
@@ -2066,7 +2129,7 @@ export const mount = (
         const res = indentOne(id, probe);
         if (res === null) continue;
         allOps.push(...res.ops);
-        probe = apply(probe, tx({ origin: "probe", agent: alloc.agent }, ...res.ops));
+        probe = advanceProbe(probe, res.ops);
         lastCaretShift = res.caretShift;
         moved++;
       }
@@ -2114,7 +2177,7 @@ export const mount = (
         const res = outdentOne(roots[i]!, probe);
         if (res === null) continue;
         allOps.push(...res.ops);
-        probe = apply(probe, tx({ origin: "probe", agent: alloc.agent }, ...res.ops));
+        probe = advanceProbe(probe, res.ops);
         lastCaretShift = res.caretShift;
         moved++;
       }
@@ -2941,6 +3004,7 @@ export const mount = (
     pathPrefix: [],
     commit: applyTxn,
     applyHistory: applyHistoryShared,
+    takeHints: () => loop.takeHints(),
     onCommitted: () => refreshCellLayer(),
   });
 

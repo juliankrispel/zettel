@@ -49,9 +49,16 @@
 //   * 513 chunks through one full `chunks()` walk -- `projectBase` (packages/projection).
 //
 // NEITHER IS REMOVED BY TASK 9. They are unconditional record walks on the commit/render half of
-// the keystroke (audit rows 5 and 6), not memo misses, so no hint chain touches them. Cold, the
-// same measurement is 2 `runs()` calls and 2,051 runs visited. Anyone widening this gate to cover
-// them must expect red and must be holding a slice that fixes them.
+// the keystroke (audit rows 5 and 6), not memo misses, so no hint chain touches them. Anyone
+// widening this gate to cover them must expect red and must be holding a slice that fixes them.
+//
+// WHAT TASK 9 DID REMOVE, in the same harness, re-measured after it landed: the SECOND and every
+// later keystroke used to cost 2 `runs()` calls and ~2,057 runs visited -- the walk above plus a
+// `recomputeIndex` behind a Reading memo that had never seen the store the previous commit
+// produced. It now costs 1 call and ~1,029. The FIRST keystroke is unchanged at 2 calls / 2,052
+// and always will be: nothing is memoized yet, so there is no entry for a chain to be folded onto.
+// The gate for that is `reading-probe-chain.test.ts`, which counts the reading sink rather than
+// these iterators.
 //
 // This exception is stated HERE, in the comment that declares the opposite principle, rather than
 // left to be rediscovered -- an unstated exception to a stated rule is how a gate quietly starts
@@ -127,13 +134,14 @@ const enterAtEndOfLeadingQuote = (blocks: number, prime: boolean): Counts => {
 
   // PRIMING THE READING MEMO IS PART OF THE MEASUREMENT, NOT A CHEAT -- and the un-primed number
   // is measured too (see the second test below). `readingOf` memoizes on the store OBJECT
-  // (WeakMap, reading.ts), so this is the SAME entry the keystroke will hit; it is exactly what
-  // Task 9's hint chain will make happen without a test asking. What is being isolated here is
-  // the MIGRATED BLOCK-STRUCTURE FUNCTIONS' own cost -- not the keystroke's; see the file header
-  // for what else the keystroke pays and why it is not counted. The `recomputeIndex` walk behind a cold memo is a
-  // different, already-tracked debt (`foreign-lineage`, reading.ts's reason table) and belongs to
-  // Task 9; charging it to `hasChildBlocks` would make this gate unable to tell the two apart --
-  // which is precisely the confusion it exists to prevent.
+  // (WeakMap, reading.ts), so this is the SAME entry the keystroke will hit; since Task 9 wired
+  // the commit seam, it is also what the PREVIOUS keystroke's own hint chain now brings about
+  // without a test asking -- this line stands in for a keystroke that already happened. What is
+  // being isolated here is the MIGRATED BLOCK-STRUCTURE FUNCTIONS' own cost -- not the
+  // keystroke's; see the file header for what else the keystroke pays and why it is not counted.
+  // The `recomputeIndex` walk behind a cold memo is a different debt (`cold-start`/
+  // `foreign-lineage`, reading.ts's reason table); charging it to `hasChildBlocks` would make this
+  // gate unable to tell the two apart -- which is precisely the confusion it exists to prevent.
   if (prime) readingOf(handle.getDoc());
 
   const quote = root.querySelector("blockquote");
@@ -173,15 +181,20 @@ test("the migrated block-structure functions never materialise the record, at an
   ).toBe(1);
 });
 
-// THE READING LAYER'S OWN RESIDUAL, MEASURED RATHER THAN ASSUMED. Un-primed -- which is every
-// keystroke until Task 9 -- the first `readingOf` against a store the memo has never seen pays ONE
-// `recomputeIndex` walk. This test pins that it is ONE walk, linear in the record and not
-// quadratic, so Task 9's verified fold has a number to beat rather than a feeling.
+// THE READING LAYER'S OWN RESIDUAL, MEASURED RATHER THAN ASSUMED. Un-primed -- which was every
+// keystroke until Task 9, and is now only the FIRST one -- the first `readingOf` against a store
+// the memo has never seen pays ONE `recomputeIndex` walk. This test pins that it is ONE walk,
+// linear in the record and not quadratic.
 //
-// THIS IS THE ONLY RESIDUAL TASK 9 REMOVES. The commit/render walks named in this file's header
-// (`enumerateHostBindings`, `projectBase`) are unconditional, are not memo misses, and survive
-// this whole milestone -- they are simply invisible to these counters, which is why the header
-// says so out loud.
+// IT IS STILL TRUE AFTER TASK 9, and deliberately so: a hint repairs a miss by folding onto a
+// memoized entry, and on the very first read of a freshly-mounted record there is no entry to fold
+// onto. That is `cold-start`, it is legitimate, and no chain can remove it. What Task 9 removed is
+// the repeat -- see this file's header for the re-measured steady-state numbers, and
+// `reading-probe-chain.test.ts` for the gate that pins them.
+//
+// The commit/render walks named in this file's header (`enumerateHostBindings`, `projectBase`) are
+// unconditional, are not memo misses, and survive this whole milestone -- they are simply
+// invisible to these counters, which is why the header says so out loud.
 test("un-primed, the block-structure path pays exactly one record walk -- linear, not quadratic", () => {
   const measured = SIZES.map((blocks) => ({ blocks, counts: enterAtEndOfLeadingQuote(blocks, false) }));
   for (const { blocks, counts } of measured) {

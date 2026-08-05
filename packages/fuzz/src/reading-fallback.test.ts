@@ -17,11 +17,13 @@
 // of `packages/fuzz`.
 import { test, expect } from "vitest";
 import {
-  readingOf, debugSetReadingFallbackSinkForTest, debugMemoStateForTest, fallbackCollector,
+  readingOf, recordHint, debugSetReadingFallbackSinkForTest, debugMemoStateForTest, fallbackCollector,
   recomputeIndex, pid, text, spliceAt, apply, tx, turnInto,
-  type Doc, type HintLink,
+  type Doc, type HintLink, type Transaction,
 } from "@zettel/model";
+import { createStore, type ExternalEntry } from "@zettel/editor-core";
 import { buildAgedRecord } from "./aged-record.js";
+import { OP_CORPUS } from "./op-corpus.js";
 
 const collect = (fn: () => void): readonly string[] => {
   const c = fallbackCollector();
@@ -116,10 +118,7 @@ const twoStep = () => {
   const mid = apply(before, t1);
   const t2 = tx(meta, spliceAt(mid, 1, 0, [text(pid("h", 2), "y")]));
   const after = apply(mid, t2);
-  const chain: readonly HintLink[] = [
-    { txn: t1, before, after: mid },
-    { txn: t2, before: mid, after },
-  ];
+  const chain: readonly HintLink[] = [recordHint(before, t1, mid), recordHint(mid, t2, after)];
   return { before, mid, after, chain };
 };
 
@@ -149,7 +148,7 @@ test("condition (2), and hint-rejected outranks foreign-lineage/cold-start: a ch
   const neverRead = buildAgedRecord(8); // deliberately NOT primed
   const t = tx(meta, spliceAt(neverRead, 1, 0, [text(pid("h", 1), "z")]));
   const after = apply(neverRead, t);
-  const chain: readonly HintLink[] = [{ txn: t, before: neverRead, after }];
+  const chain: readonly HintLink[] = [recordHint(neverRead, t, after)];
   expect(collect(() => { readingOf(after, chain).blockSpanAt(1); })).toEqual(["hint-rejected"]);
 });
 
@@ -213,7 +212,7 @@ test("REGRESSION: an honest hint chain is REJECTED against a same-store, differe
   // `base`.
   const t = tx(meta, spliceAt(base, 1, 0, [text(pid("h", 1), "z")]));
   const spliced = apply(base, t);
-  const chain: readonly HintLink[] = [{ txn: t, before: base, after: spliced }];
+  const chain: readonly HintLink[] = [recordHint(base, t, spliced)];
 
   // `spliced` is a brand-new store: a genuine miss. Verification must fail -- the only entry
   // reachable for `base`'s store now belongs to `marked`, whose `markOps` differ from `base`'s.
@@ -250,7 +249,7 @@ test("condition (4)'s markOps half: an honest chain must not verify against a sa
   const markedSpliced = apply(spliced, markTxn); // SAME store as `spliced`, a NEW `markOps` array
   expect(markedSpliced.store, "fixture check: turnInto never touches the store").toBe(spliced.store);
 
-  const chain: readonly HintLink[] = [{ txn: t, before: base, after: spliced }];
+  const chain: readonly HintLink[] = [recordHint(base, t, spliced)];
 
   // `chain` honestly reaches `spliced`, not `markedSpliced` -- store matches, `markOps` does not.
   expect(collect(() => { readingOf(markedSpliced, chain).blockSpanAt(1); })).toEqual(["hint-rejected"]);
@@ -281,8 +280,8 @@ test("condition (3)'s markOps half: an inter-link joint spanning a dropped mark-
   const after = apply(midMarked, t2);
 
   const chain: readonly HintLink[] = [
-    { txn: t1, before: base, after: mid },       // honest: t1 really produces `mid`
-    { txn: t2, before: midMarked, after },        // honest: t2 was really applied to `midMarked`
+    recordHint(base, t1, mid),          // honest: t1 really produces `mid`
+    recordHint(midMarked, t2, after),   // honest: t2 was really applied to `midMarked`
   ];
 
   expect(collect(() => { readingOf(after, chain).blockSpanAt(1); })).toEqual(["hint-rejected"]);
@@ -306,7 +305,7 @@ test("hint-rejected outranks foreign-lineage even once everComputed is already t
   const neverRead = buildAgedRecord(8);
   const t = tx(meta, spliceAt(neverRead, 1, 0, [text(pid("h", 1), "q")]));
   const after = apply(neverRead, t);
-  const chain: readonly HintLink[] = [{ txn: t, before: neverRead, after }];
+  const chain: readonly HintLink[] = [recordHint(neverRead, t, after)];
 
   expect(collect(() => {
     readingOf(primer).blockSpanAt(1); // cold-start -- flips `everComputed` true INSIDE this episode
@@ -341,7 +340,7 @@ test("condition (4)'s store half: a chain with matching markOps (same reference,
   expect(wrongStore.markOps, "fixture check: markOps is the SAME reference the whole way -- no mark op ran").toBe(base.markOps);
   expect(wrongStore.store, "fixture check: the store really is different").not.toBe(spliced.store);
 
-  const chain: readonly HintLink[] = [{ txn: t, before: base, after: spliced }];
+  const chain: readonly HintLink[] = [recordHint(base, t, spliced)];
 
   // `chain` honestly reaches `spliced`, not `wrongStore` -- `markOps` matches (same reference), but
   // the STORE does not. A `markOps`-only comparator would call this a match.
@@ -349,4 +348,189 @@ test("condition (4)'s store half: a chain with matching markOps (same reference,
   // And the memoized state for `wrongStore` is the ORACLE's (reflecting `t2`'s own splice) -- not a
   // fold that stopped at `spliced` and silently dropped `t2` entirely.
   expect(debugMemoStateForTest(wrongStore)).toEqual(recomputeIndex(wrongStore));
+});
+
+// ── TASK 9: THE SEAMS ACTUALLY EMIT CHAINS ──────────────────────────────────────────────────────
+//
+// Everything above this line hands `readingOf` a chain the TEST built. These drive the real seam --
+// `@zettel/editor-core`'s replay Store -- and assert that what it emits is enough to keep a read
+// off the recompute path. The Store is the seam because it is where `apply` is called: its
+// `commit`/`undo`/`redo`/`applyExternal` log a txn and invalidate, and the replay loop that
+// actually applies it records both endpoints there, at the only moment both are in hand.
+//
+// WHAT THIS CAN AND CANNOT PROVE. It cannot prove any INDIVIDUAL link is honest -- nothing can, at
+// read time, without applying the txn, which is the cost the hint exists to avoid (see
+// `recordHint`'s header). What it does prove is the construction backstop: driving every corpus
+// shape end to end through the real seam and comparing the FOLDED index against `recomputeIndex`'s
+// oracle at every generation means a systematically dishonest seam diverges here, in CI.
+
+const PEER = "gate/peer";
+const peerEntry = (txn: Transaction, i: number): ExternalEntry =>
+  ({ txn, order: { seq: i + 1, agent: PEER, counter: i }, consumed: i });
+
+// THE COMPOUND-MEMBER GATE. Every non-pending corpus member, generation by generation, through
+// `applyExternal` -- the peer-arrival seam, which is the one a co-typing session drives most.
+// TWO assertions, and both are load-bearing: ZERO fallbacks (the fold happened) and the memoized
+// state EQUALS the frozen oracle for the doc actually being read (the fold was RIGHT). Either
+// alone is satisfiable by a broken implementation -- a seam that emitted nothing would keep the
+// second and lose the first; a seam that folded the wrong txn would keep the first and lose the
+// second.
+test("every corpus shape stays on the fast path through the Store seam, and folds to the oracle", () => {
+  for (const member of OP_CORPUS) {
+    if (member.pending !== undefined) continue; // declared, not yet runnable -- see op-corpus.ts
+    const start = buildAgedRecord(8);
+    const txns = member.txns(start);
+    const steps = member.steps(start);
+    const store = createStore(start, { agent: "gate/seat" });
+    readingOf(store.getDoc()).blockSpanAt(1); // prime the memo for the base doc, uncollected
+
+    const reasons = collect(() => {
+      for (const [i, txn] of txns.entries()) {
+        store.applyExternal([peerEntry(txn, i)]);
+        const doc = store.getDoc();
+        const reading = readingOf(doc, store.takeHints());
+        // Touch the Reading, so the gate fails if `readingOf` ever stops consulting the memo
+        // eagerly and starts deferring the work to a method.
+        reading.blockSpanAt(1);
+        expect(
+          debugMemoStateForTest(doc),
+          `corpus shape "${member.name}" generation ${i + 1}: the folded index diverged from the oracle`,
+        ).toEqual(recomputeIndex(doc));
+        // And the seam really replayed the member's own edit -- not a silently-dropped op set that
+        // would make the fold trivially right about a doc nothing happened to.
+        expect(
+          doc.store.liveLength(),
+          `corpus shape "${member.name}" generation ${i + 1}: the Store's replay diverged from steps()`,
+        ).toBe(steps[i]!.store.liveLength());
+        expect(doc.store.fullLength()).toBe(steps[i]!.store.fullLength());
+      }
+    });
+    expect(reasons, `corpus shape "${member.name}" left the fast path`).toEqual([]);
+  }
+});
+
+// THE TWO-TXNS-ONE-READ SHAPE, EXPLICITLY -- and the entire reason the hint is a CHAIN rather than
+// a single txn. A local dispatch and a peer arrival landing between the same two reads is the
+// ROUTINE co-typing case, not the exotic one: a single-txn hint would miss its before-endpoint on
+// the second txn and recompute the whole frame. The peer's transaction is deliberately built
+// against `start` -- the doc the peer saw -- not against the post-dispatch doc, because that is
+// what concurrent means; it still applies, because ops anchor on position ids.
+test("two transactions between two reads -- a local dispatch and a concurrent peer arrival -- stay on the fast path", () => {
+  const start = buildAgedRecord(8);
+  const store = createStore(start, { agent: "seat/local" });
+  readingOf(store.getDoc()).blockSpanAt(1); // prime, uncollected
+  const peerTxn = tx({ origin: "peer", agent: PEER }, spliceAt(start, 1, 0, [text(pid("p", 1), "P")]));
+
+  const reasons = collect(() => {
+    store.commit(1, (doc, alloc) => ({
+      txn: tx({ origin: "test", agent: "seat/local" }, spliceAt(doc, 1, 0, [text(alloc.alloc(1)[0]!, "L")])),
+      extra: null,
+    }));
+    store.applyExternal([{ txn: peerTxn, order: { seq: 2, agent: PEER, counter: 0 }, consumed: 0 }]);
+    readingOf(store.getDoc(), store.takeHints()).blockSpanAt(1); // ONE read, after BOTH
+  });
+
+  expect(reasons, "a two-link chain from two different seams was not folded").toEqual([]);
+  const doc = store.getDoc();
+  expect(debugMemoStateForTest(doc)).toEqual(recomputeIndex(doc));
+});
+
+// THE TASK-6 REFUTATION, PINNED. `indexFor` used to try the hint only when `cached === undefined`,
+// on the reasoning that a chain "has nothing to say" about a mark-only transaction. It has
+// everything to say: `foldTxn` folds mark ops, and a mark-only txn REUSES the store object, so
+// `turnInto` -- every block conversion, every input rule that opens a list, every heading chord --
+// landed on exactly the branch that guard excluded and paid `mark-log-changed` with a verifiable
+// chain in hand. This is the control on the fix; the `mark-log-changed` positive control further up
+// (which passes NO hint) is the control on the row still existing.
+test("a hinted MARK-ONLY advance folds -- it does not report mark-log-changed", () => {
+  const start = buildAgedRecord(8);
+  const store = createStore(start, { agent: "gate/seat" });
+  readingOf(store.getDoc()).blockSpanAt(1); // prime, uncollected
+  const markTxn = tx({ origin: "test", agent: PEER }, turnInto(start, pid("aged", 0), "list-item", pid("m", 1)));
+
+  const reasons = collect(() => {
+    store.applyExternal([peerEntry(markTxn, 0)]);
+    readingOf(store.getDoc(), store.takeHints()).blockSpanAt(1);
+  });
+
+  expect(reasons, "a mark-only advance with a verifiable chain was not folded").toEqual([]);
+  const doc = store.getDoc();
+  expect(doc.store, "fixture check: turnInto never touches the store").toBe(start.store);
+  expect(debugMemoStateForTest(doc)).toEqual(recomputeIndex(doc));
+});
+
+// THE DROP RULES, both of them -- "a hint, not a log". Each asserts `foreign-lineage`, NOT
+// `hint-rejected`: dropping means the Store offers NOTHING, and the read is then honestly a read
+// of a doc nobody has a chain for. Reporting `hint-rejected` there would send a triager after a
+// seam bug that does not exist (that row's own note says to chase the seam).
+
+// DROP 1: an OUT-OF-ORDER arrival. The Store rewinds its replay to a checkpoint at or before the
+// insertion index, so every apply that follows starts from a doc no reader ever read -- no chain
+// rooted there could verify.
+test("an out-of-order arrival DROPS the chain rather than offering one that cannot verify", () => {
+  const start = buildAgedRecord(8);
+  const store = createStore(start, { agent: "gate/seat" });
+  const early = tx({ origin: "peer", agent: PEER }, spliceAt(start, 1, 0, [text(pid("p", 10), "E")]));
+  const late = tx({ origin: "peer", agent: PEER }, spliceAt(start, 1, 0, [text(pid("p", 20), "L")]));
+
+  store.applyExternal([{ txn: late, order: { seq: 9, agent: PEER, counter: 9 }, consumed: 9 }]);
+  readingOf(store.getDoc()).blockSpanAt(1); // derive + memoize, uncollected
+
+  const reasons = collect(() => {
+    // `debugSetReadingFallbackSinkForTest` resets `everComputed` on every call, so an episode's
+    // FIRST miss is always `cold-start` regardless of what the process has already computed (see
+    // the `foreign-lineage` positive control above, which spends it the same way). Spend it on an
+    // unrelated doc, so the assertion below is about the reason this test is actually pinning.
+    readingOf(buildAgedRecord(2)).blockSpanAt(1);
+    // seq 5 sorts BEFORE the seq-9 entry already logged: an insertion in the middle, which rewinds.
+    store.applyExternal([{ txn: early, order: { seq: 5, agent: PEER, counter: 5 }, consumed: 5 }]);
+    readingOf(store.getDoc(), store.takeHints()).blockSpanAt(1);
+  });
+
+  expect(reasons).toEqual(["cold-start", "foreign-lineage"]);
+  const doc = store.getDoc();
+  expect(debugMemoStateForTest(doc)).toEqual(recomputeIndex(doc));
+});
+
+// DROP 2: a chain nobody drained, past the retention bound. Each link pins a `Doc`; the Store
+// already accepts one retained `Doc` per 64 log entries for its checkpoints, and a hint may not
+// out-retain the memo it exists to repair. 65 applies with no drain in between is over the line.
+test("an undrained chain past the retention bound is DROPPED, not retained", () => {
+  const start = buildAgedRecord(8);
+  const store = createStore(start, { agent: "gate/seat" });
+  readingOf(store.getDoc()).blockSpanAt(1); // prime, uncollected
+  for (let i = 0; i < 65; i++) {
+    const doc = store.getDoc(); // derive as we go, so each entry is an in-order append, never a rewind
+    store.applyExternal([peerEntry(tx({ origin: "peer", agent: PEER }, spliceAt(doc, 1, 0, [text(pid("p", 1000 + i), "z")])), i)]);
+  }
+  const reasons = collect(() => {
+    readingOf(buildAgedRecord(2)).blockSpanAt(1); // spend the episode's cold-start -- see the test above
+    readingOf(store.getDoc(), store.takeHints()).blockSpanAt(1);
+  });
+  expect(reasons, "65 unconsumed links were still being offered").toEqual(["cold-start", "foreign-lineage"]);
+  // And the chain really was cleared rather than merely refused once: the NEXT advance is hintable
+  // again, from the doc the read above just memoized.
+  const next = collect(() => {
+    const doc = store.getDoc();
+    store.applyExternal([peerEntry(tx({ origin: "peer", agent: PEER }, spliceAt(doc, 1, 0, [text(pid("p", 2000), "q")])), 100)]);
+    readingOf(store.getDoc(), store.takeHints()).blockSpanAt(1);
+  });
+  expect(next, "the Store never recovered after dropping a chain").toEqual([]);
+});
+
+// `takeHints` DERIVES FIRST, so the chain it returns always ends at the doc `getDoc()` returns --
+// whichever order a caller calls the two in. Without that, a caller who drained BEFORE deriving
+// would take an empty chain and strand the real links for a later read whose `before` endpoint
+// nothing ever memoized: a `hint-rejected` manufactured purely by argument-evaluation order.
+test("takeHints() before getDoc() is not a trap: the chain still covers the pending applies", () => {
+  const start = buildAgedRecord(8);
+  const store = createStore(start, { agent: "gate/seat" });
+  readingOf(store.getDoc()).blockSpanAt(1); // prime, uncollected
+  const t = tx({ origin: "peer", agent: PEER }, spliceAt(start, 1, 0, [text(pid("p", 30), "x")]));
+  const reasons = collect(() => {
+    store.applyExternal([peerEntry(t, 0)]);
+    const hint = store.takeHints(); // drained BEFORE the doc is asked for
+    readingOf(store.getDoc(), hint).blockSpanAt(1);
+  });
+  expect(reasons).toEqual([]);
 });
