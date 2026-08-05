@@ -274,7 +274,7 @@ Three of the five methods need no index. Land them first so the interface's shap
 **Interfaces:**
 - Consumes: `RunStore.runsFrom` (Task 1).
 - Produces:
-  - `interface BlockSpan { readonly key: string; readonly type: string; readonly text: string; readonly contentStart: number }`
+  - `interface BlockSpan { readonly key: string; readonly structuralType: string; readonly text: string; readonly contentStart: number }` — **`structuralType`, never `type`**: it is the marker run's own type with NO mark resolution. Effective type is a mark-space read and does not exist until Task 7.
   - `interface BlockInfo { readonly markerId: PositionId; readonly off: number; readonly type: string; readonly parent: PositionId | "root" }`
   - `interface Reading` with `blockAt`, `blockSpan`, `blockSpanAt` live in this task; `blockInfo` and `hasChildren` are added in Task 7.
   - `readingOf(doc: Doc): Reading`
@@ -489,9 +489,31 @@ one."
 
 ---
 
-## Task 3: Migrate row 3 — `blockSpanAt`
+## Task 3: Migrate row 3 — `blockSpanAt` — **RE-SEQUENCED, runs after Task 7**
 
-The first real client. It needs nothing from the index, so it proves the interface's shape before the hard part lands.
+> ### The premise this task was sequenced on was false, and the correction is the point
+>
+> **Original premise, struck:** *"The first real client. It needs nothing from the index, so it
+> proves the interface's shape before the hard part lands."*
+>
+> **Row 3's `type` consumer is a mark-space read.** `BlockSpan.type` was always the *effective*
+> block type — `walkBlocks` built it as `types.get(markerOffset) ?? markerType` over
+> `effectiveBlockTypes(doc, doc.markOps)`. `turnInto` is a **mark op by design** and never changes
+> a marker's structural type, so a reader that consults only `runsFrom`'s `markerType` sees a stale
+> type forever after any conversion. Mark space is bounded only through the index, which Tasks 4–7
+> build. **So row 3 migrates only after Task 7 makes effective type index-resolved.**
+>
+> This was caught by migrating early and shipping a regression: `- [ ] ` on an already-converted
+> list item took the "mint a fresh container" branch (4 ops) instead of the "add a `checked` mark"
+> branch (1 op), nesting a second list inside the first. Reverted in `<revert commit>`.
+>
+> **Whether `BlockSpan` gains an `effectiveType` field — affordable at O(1) once the index exists —
+> or whether these callers compose `blockInfo` instead is Task 7's design decision, made under the
+> cost-class rule at that point. It is deliberately not pre-decided here.**
+>
+> **The irony is the lesson, not an embarrassment.** The early migration did its job: it proved the
+> interface's shape. It proved it wrong. That is what proving is for, and the bet cost one revert
+> while buying a silent-corruption catch before any user typed `- [ ]` on a converted list.
 
 **Files:**
 - Modify: `packages/editor/src/input-rule-ops.ts:20-27` (delete `blockSpanAt`), `:60`
@@ -1060,7 +1082,7 @@ load-bearing type."
 
 ---
 
-## Task 7: `blockInfo` and `hasChildren`
+## Task 7: `blockInfo`, `hasChildren`, and the effective-type decision
 
 **Files:**
 - Modify: `packages/model/src/reading.ts`
@@ -1069,6 +1091,25 @@ load-bearing type."
 **Interfaces:**
 - Consumes: `IndexState`, `effectiveOf` (Task 4); the memo (Task 5).
 - Produces: `Reading.blockInfo(markerId): BlockInfo | null` and `Reading.hasChildren(parentId): boolean`.
+
+> ### This task also owns a decision handed to it by Task 3's revert
+>
+> `BlockSpan.structuralType` is deliberately named for what it is: the marker run's own type, with
+> no mark resolution. Row 3's callers need the **effective** type, which only exists once this
+> task's index does. Decide here, under the cost-class rule and with the index in hand, **either**:
+>
+> - **`BlockSpan` gains an `effectiveType` field**, resolved through the index at O(1) — cheap now,
+>   and it keeps row 3's callers a one-call migration; **or**
+> - **callers compose `blockInfo(markerId)`** for effective type and `blockSpan` stays purely
+>   positional.
+>
+> Do not pre-decide this from the plan text. Whichever is chosen, `structuralType` keeps its name —
+> the rename is what makes the two meanings unable to be substituted for one another, and it is the
+> permanent fix for the incident that produced this note.
+>
+> **Task 3 (row 3's migration) runs after this task**, and its acceptance is the named regression
+> test added during the revert: `- [ ] ` on a `turnInto`-converted list item must mint one
+> `checked` mark, not a nested second list.
 
 - [ ] **Step 1: Write the failing tests**
 
