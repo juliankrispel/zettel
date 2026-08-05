@@ -143,12 +143,18 @@ const emptyDocFor = (agent: string): Doc => ({ store: sumTree([marker({ agent, c
 // local shape still has. `walkBlocks` below is row 2, a separately scheduled
 // migration -- it and every one of its own callers here (`blockKeyAt`,
 // `boundaryAfterBlock`, the `decorationsProvider` loop) read `.type`, produced by
-// an O(record) walk over `effectiveBlockTypes`, not `Reading`. Re-exporting the
-// model type would compile -- nothing outside this file currently imports
-// `BlockSpan` from here -- but it would misdescribe what `walkBlocks` actually
-// returns, and the whole point of Task 7's rename was to stop a `type`-shaped
-// field from being handed across a structural/effective boundary unlabeled. This
-// local interface stays until `walkBlocks` itself migrates.
+// an O(record) walk over `effectiveBlockTypes`, not `Reading`. MEASURED, not
+// asserted: swapping this interface for the model's re-export and running
+// `tsc -b` produces FIVE errors, not zero -- `WalkedBlock extends Omit<BlockSpan,
+// "type">` (below) demands `structuralType`/`effectiveType` on `MutableWalkedBlock`,
+// which has neither (:217, :232, "missing structuralType, effectiveType"); the
+// `decorationsProvider` loop's `block.type` read no longer resolves (:353,
+// "Property 'type' does not exist"); and `decoration.test.ts`'s two `.type`
+// assertions (:115, :116) fail the same way. The re-export would not merely
+// misdescribe what `walkBlocks` returns -- it does not compile, in this file or
+// its test. This local interface stays until `walkBlocks` itself migrates onto
+// `Reading` (row 2); it should die WITH that migration, not be discovered stale
+// by a future `tsc -b` failure the way this decision itself was probed.
 export interface BlockSpan {
   readonly key: string;
   readonly type: string;

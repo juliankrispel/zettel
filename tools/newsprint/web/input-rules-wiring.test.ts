@@ -160,6 +160,32 @@ test("a fence converts on Space and renders as <pre>", () => {
   expect(el.querySelector("pre")).not.toBeNull();
 });
 
+// Task 3 review, Important 1: the OTHER call site fed by `blockSpanAt` -- the `blockType`
+// argument to `matchInputRule` -- has its own reason to read the EFFECTIVE type, and it
+// is more dangerous than the checklist regression this task's other test guards.
+// `matchInputRule` (input-rules.ts:54) refuses EVERY markdown trigger when `blockType ===
+// "code"` -- that one line is what stops "- " from mangling a fence's contents. A fence is
+// made by `turnInto(doc, markerId, "code", ...)`, a MARK op that never touches the
+// marker's own structural type, so if this call site ever read `structuralType` instead of
+// `effectiveType` the guard would silently stop applying: every fence in the document would
+// look like a plain paragraph to `matchInputRule`, and typing "- ", "# ", "> " or "1. "
+// inside one would rewrite the author's code. `input-rules.test.ts` only tests the guard
+// itself (passes the literal string "code"); `input-rule-ops.test.ts`'s `Reading`-level
+// tests only exercise `packages/editor/src/input-rule-ops.ts`, never this file's own
+// `span.effectiveType` read at `input-rules-wiring.ts:56`. This is the only test in either
+// file that converts a block to a fence AND THEN fires a trigger inside it.
+test("inside a fenced code block, a markdown trigger does not fire -- the fence guard depends on the wiring reading the EFFECTIVE type", () => {
+  const { deps } = setup("```");
+  expect(handleVocabularyKeydown(key("Enter"), deps)).toBe(true); // "```" + Enter -> a fence
+  expect(el.querySelector("pre")).not.toBeNull();
+  editor!.type("-"); // a literal dash, typed inside the now-empty fence
+  const e = key(" ");
+  expect(handleVocabularyKeydown(e, deps)).toBe(false); // no rule fires inside code
+  expect(e.defaultPrevented).toBe(false); // the space is left for the document to type
+  expect(el.querySelector("ul")).toBeNull(); // never becomes a list
+  expect(el.querySelector("pre")).not.toBeNull(); // the fence itself is untouched
+});
+
 test("ONE undo gives back the literal trigger text, not an empty paragraph", () => {
   // The undo unit comes from `dispatch` committing the whole conversion as ONE
   // compound transaction (ADR 017). The failure this guards is a conversion split
