@@ -82,6 +82,61 @@ to the top regardless of formula. `threads.ts` is row 1 — it held both of toda
 > a consuming spec propagates to every other consumer. Don't trust the copy; verify against the
 > territory.
 
+> ### Erratum 2026-08-04 (b) — two holes this table did not have rows for
+>
+> Both surfaced during Reading API v1 and are **pre-existing**: neither layer's source was touched
+> by that branch. Filed here rather than in a consuming spec, for the reason above.
+>
+> **B1. `threads.ts` reports `foreign-lineage` for a SINGLE txn carrying two splice ops.**
+> ⚠️ **This is the cheapest-looking, highest-frequency item on the follow-up list, and it costs
+> users today.** `threads.ts:195`'s `if (d.store.prevLineage !== previous.lineage)` treats a
+> two-splice transaction as a multi-step store advance, because `apply` reduces op-by-op and each
+> splice advances the store. **Input rules fire on Space**, and an input rule emits exactly that
+> shape — so **every list conversion in shipped newsprint pays a full thread read.** Not a
+> hypothetical reachable only from a fixture: it fires on the space bar.
+> *Likely shape of the fix, unverified:* the single-step check appears to assume one splice per
+> txn; classifying **per-txn rather than per-op** may be small. Reachable without skipping a
+> generation, which is what audit note 2 previously assumed was required.
+>
+> **B2. The projector's pass-3 fast path is not closed under BLOCK-MARKER insertion.**
+> Independent of the leaf-split gap row 10 tracks: it fires with 31 free positions in the leaf, so
+> occupancy is not the trigger — inserting a *marker* is. Measured per generation on two corpus
+> members: `input-rule-list` gen1 `[chunk-shape-changed]`, gen2 `[unverified-successor,
+> foreign-lineage]`; `indent-batch` gen1 and gen2 `[chunk-shape-changed]`, gen3 clean.
+
+> ### Erratum 2026-08-04 (c) — `enumerateHostBindings` is on the KEYPRESS path
+>
+> Row 5 lists it, and the Reading API v1 spec deferred it on the ground that it is *"on the commit
+> path, not the keypress path."* **That ground is false, and was settled by construction rather
+> than by re-reading call sites.** Instrumented trace, captured stack:
+>
+> ```
+> onInput → runExclusive → syncDom → ctx.onCommitted → refreshCellLayer → ensureCells
+>          → enumerateHostBindings
+> ```
+>
+> One call per gesture, inside the `beforeinput` dispatch, for plain `insertText`, for Enter, and
+> for typing in a table cell. Measured cost, island-free paragraphs: **1 `runs()` call and 16 / 128
+> / 1024 runs visited at 8 / 64 / 512 blocks** — linear at `2 × blocks`, an unconditional full-record
+> walk per commit-flush.
+>
+> **It pays that full cost with ZERO islands in the document.** There is no early-exit gate, so
+> "this doc has no table" does not reduce it. That is the opposite of the row's original note,
+> which read *"For a plain (table-less) doc the enumeration is empty, so this is a no-op"* — an
+> empty *enumeration* is not a skipped *walk*, exactly as row 5's compliance column already warned.
+>
+> **The deferral still stands, on its other ground:** it needs a summary-guided island walk, a
+> genuinely different mechanism from the marker index, and grafting a new mechanism into the last
+> task of a run is how clean runs rot at the finish line. But it is now recorded as what it is —
+> **an ungated, keypress-reachable O(record) read** — rather than filed under a scheduling excuse.
+>
+> **Rank, stated honestly:** it fires once per commit-flush, which under the mount is once per
+> keystroke, at `2 × blocks`. That is the same frequency class as row 2's `walkBlocks`, with the
+> additional insult of being unconditional on document content. It belongs at or above row 2 on the
+> follow-up list — *stated as a comparison of the numbers actually in hand*, since row 5's and row
+> 2's own cost columns are marked **READ**, not measured, and a strict ordering would need row 2
+> instrumented the same way.
+
 **Not rows.** `packages/model/src/store.ts` is a pure `interface` declaration (40 lines, no
 executable path); it appeared in the preliminary survey's non-compliant list because the
 candidate grep matched its `lineage` doc comment. `packages/fuzz/src/invert-bench.ts` and

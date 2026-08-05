@@ -385,9 +385,24 @@ gave — a real caller with a real read, not an anticipated need.
    the Reading API exclusively, enforced by the door slice's import gate — the panel's
    record-blindness ends only through the front entrance, and that is the moment it retroactively
    becomes the greenfield client the roadmap seed wanted.
-3. **`enumerateHostBindings`** (row 5's fourth function), with its reason on the record: it needs
-   a summary-guided island walk — a different mechanism — and it is on the commit path, not the
-   keypress path. It correctly did not get a seat it did not demand.
+3. **`enumerateHostBindings`** (row 5's fourth function). ~~It needs a summary-guided island walk —
+   a different mechanism — and it is on the commit path, not the keypress path.~~ **The second half
+   of that is STRUCK, 2026-08-04: it is false, and it was settled by construction rather than by
+   re-reading call sites.** An instrumented trace captures
+   `onInput → runExclusive → syncDom → ctx.onCommitted → refreshCellLayer → ensureCells →
+   enumerateHostBindings` — one call per gesture, **inside the `beforeinput` dispatch**, for plain
+   text, for Enter, and for typing in a table cell. Measured at `2 × blocks`: 16 / 128 / **1024**
+   runs visited at 8 / 64 / 512 blocks, **and it pays that full cost with zero islands in the
+   document** — there is no early-exit gate. "Commit path" and "keypress path" are only different
+   things if the commit happens outside the keystroke's synchronous dispatch; here it does not.
+
+   **The deferral survives on its first ground alone, which was always the real one:** it needs a
+   summary-guided island walk, a genuinely different mechanism from the marker index, and grafting
+   a new mechanism into the last task of a run is how a clean run rots at the finish line. What
+   changes is the honesty of the filing — it is now recorded as **an ungated, keypress-reachable
+   O(record) read, ranked at or above row 2 by frequency**, in the audit's erratum (c), rather than
+   excused by a false claim about which path it sits on. A deferral on true grounds with a rank is
+   a plan; the struck sentence was a hiding place.
 
 ## The door slice — seeded here so it is not reinvented
 
