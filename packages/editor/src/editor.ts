@@ -145,16 +145,22 @@ const emptyDocFor = (agent: string): Doc => ({ store: sumTree([marker({ agent, c
 // `boundaryAfterBlock`, the `decorationsProvider` loop) read `.type`, produced by
 // an O(record) walk over `effectiveBlockTypes`, not `Reading`. MEASURED, not
 // asserted: swapping this interface for the model's re-export and running
-// `tsc -b` produces FIVE errors, not zero -- `WalkedBlock extends Omit<BlockSpan,
-// "type">` (below) demands `structuralType`/`effectiveType` on `MutableWalkedBlock`,
-// which has neither (:217, :232, "missing structuralType, effectiveType"); the
-// `decorationsProvider` loop's `block.type` read no longer resolves (:353,
-// "Property 'type' does not exist"); and `decoration.test.ts`'s two `.type`
-// assertions (:115, :116) fail the same way. The re-export would not merely
-// misdescribe what `walkBlocks` returns -- it does not compile, in this file or
-// its test. This local interface stays until `walkBlocks` itself migrates onto
-// `Reading` (row 2); it should die WITH that migration, not be discovered stale
-// by a future `tsc -b` failure the way this decision itself was probed.
+// `tsc -b` produces FIVE errors, not zero. Named by SYMBOL rather than line, because
+// a line number drifts on the next unrelated edit to this file and goes wrong
+// silently, where a symbol that stops existing goes wrong loudly (this exact
+// comment carried stale line numbers once already -- see the fix-round history in
+// the Task 3 report): `WalkedBlock extends Omit<BlockSpan, "type">` (below) demands
+// `structuralType`/`effectiveType` on every value `walkBlocks` pushes into its
+// `blocks: WalkedBlock[]` array, and the `MutableWalkedBlock` values it actually
+// pushes there have neither ("missing structuralType, effectiveType", both of
+// `walkBlocks`'s own `blocks.push(current)` call sites); the `decorationsProvider`
+// closure's `block.type` read (its `tokenizers.get(block.type)` lookup) no longer
+// resolves ("Property 'type' does not exist"); and `decoration.test.ts`'s two
+// `walkBlocks(...)[0]?.type` assertions fail the same way. The re-export would not
+// merely misdescribe what `walkBlocks` returns -- it does not compile, in this file
+// or its test. This local interface stays until `walkBlocks` itself migrates onto
+// `Reading` (row 2); it should die WITH that migration, not be discovered stale by
+// a future `tsc -b` failure the way this decision itself was probed.
 export interface BlockSpan {
   readonly key: string;
   readonly type: string;
