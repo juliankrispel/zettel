@@ -27,6 +27,35 @@
 //                   the TOTAL number of runs visited is IDENTICAL at 8, 64 and 512 blocks. A
 //                   constant is a constant regardless of which door it came through; anything
 //                   that reads the record shows up as a difference between the three sizes.
+//
+// ── AND WHAT IT DELIBERATELY DOES **NOT** OBSERVE. READ THIS BEFORE QUOTING A NUMBER. ─────────
+//
+// The principle stated three paragraphs up is not honoured in full here, and the exception is
+// LOAD-BEARING rather than an oversight -- closing it would go RED today, on debt that is neither
+// this task's nor Task 9's. Two containers are left uncounted on purpose:
+//
+//   * `chunks()` is re-bound to the UNCOUNTED base (see `instrument` below).
+//   * SUCCESSOR stores are never wrapped. `applySplice` returns the BASE store's successor, so
+//     the instant the Enter COMMITS, every subsequent read in the keystroke happens on a plain,
+//     un-instrumented object and is invisible to these counters.
+//
+// So the numbers below are the cost of THE MIGRATED BLOCK-STRUCTURE FUNCTIONS -- everything the
+// input loop reads to DECIDE what the Enter means, which is the whole of what this task changed
+// -- and NOT the cost of the keystroke. Measured with a harness that wraps successors
+// recursively and counts `chunks()`, one Enter, WARM memo, 512 blocks, the keystroke also pays:
+//
+//   * 1,027 runs through one full `runs()` walk -- `enumerateHostBindings` (this file), reached
+//     via `refreshCellLayer` -> `ensureCells` on `ctx.onCommitted`.
+//   * 513 chunks through one full `chunks()` walk -- `projectBase` (packages/projection).
+//
+// NEITHER IS REMOVED BY TASK 9. They are unconditional record walks on the commit/render half of
+// the keystroke (audit rows 5 and 6), not memo misses, so no hint chain touches them. Cold, the
+// same measurement is 2 `runs()` calls and 2,051 runs visited. Anyone widening this gate to cover
+// them must expect red and must be holding a slice that fixes them.
+//
+// This exception is stated HERE, in the comment that declares the opposite principle, rather than
+// left to be rediscovered -- an unstated exception to a stated rule is how a gate quietly starts
+// certifying less than its own header claims.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import {
   doc, pid, text, marker, inlineObject, sumTree, materialize, readingOf, debugSetReadingFallbackSinkForTest,
@@ -57,6 +86,11 @@ interface Counts { runsCalls: number; runsVisited: number; runsFromCalls: number
 // A store that reports what was actually ITERATED, not merely what was asked for: the counters
 // tick per YIELDED run, so a caller that opens an iterator and abandons it after one step is not
 // charged for the whole record (and, more to the point, one that drains it IS).
+//
+// THE TWO BLIND SPOTS ARE HERE, and the header above says what they cost: `chunks()` passes
+// through to the uncounted base, and `applySplice`/`replaceRun` are NOT overridden, so the
+// successor store this Enter commits into is the base's own -- unwrapped, unobserved. What
+// survives the commit boundary is therefore not measured by these counters at all.
 const instrument = (base: RunStore): { store: RunStore; counts: Counts } => {
   const counts: Counts = { runsCalls: 0, runsVisited: 0, runsFromCalls: 0, runsFromVisited: 0 };
   function* tally<T>(it: Iterable<T>, tick: () => void): Generator<T> {
@@ -64,6 +98,8 @@ const instrument = (base: RunStore): { store: RunStore; counts: Counts } => {
   }
   const store: RunStore = {
     ...base,
+    // Explicit pass-through, NOT counted -- see the header's exception paragraph. Re-bound rather
+    // than left to the spread so this line exists to carry that note.
     chunks: (): Iterable<Chunk> => base.chunks(),
     runs: (): Iterable<Run> => { counts.runsCalls++; return tally(base.runs(), () => { counts.runsVisited++; }); },
     runsFrom: (id: PositionId): Iterable<Run> => {
@@ -79,8 +115,10 @@ let handle: MountHandle | undefined;
 beforeEach(() => { root = document.createElement("div"); document.body.appendChild(root); });
 afterEach(() => { handle?.destroy(); handle = undefined; root.remove(); });
 
-// Caret at the very end of the leading blockquote's own text, then one Enter. That is the
-// gesture: `blockInfo(lo)` resolves the blockquote, and the split fold asks `hasChildBlocks`.
+// Caret at the very end of the leading blockquote's own text, then one Enter -- the gesture that
+// routes through every function this task migrated: `blockInfo(lo)` resolves the blockquote and
+// the split fold asks `hasChildBlocks`. What comes back is what the DECISION half of that
+// keystroke read; the commit/render half is out of these counters' sight (file header).
 const enterAtEndOfLeadingQuote = (blocks: number, prime: boolean): Counts => {
   const bare = quoteLedRecord(blocks);
   const { store, counts } = instrument(bare.store);
@@ -91,7 +129,8 @@ const enterAtEndOfLeadingQuote = (blocks: number, prime: boolean): Counts => {
   // is measured too (see the second test below). `readingOf` memoizes on the store OBJECT
   // (WeakMap, reading.ts), so this is the SAME entry the keystroke will hit; it is exactly what
   // Task 9's hint chain will make happen without a test asking. What is being isolated here is
-  // the MIGRATED FUNCTIONS' own cost. The one full `recomputeIndex` walk behind a cold memo is a
+  // the MIGRATED BLOCK-STRUCTURE FUNCTIONS' own cost -- not the keystroke's; see the file header
+  // for what else the keystroke pays and why it is not counted. The `recomputeIndex` walk behind a cold memo is a
   // different, already-tracked debt (`foreign-lineage`, reading.ts's reason table) and belongs to
   // Task 9; charging it to `hasChildBlocks` would make this gate unable to tell the two apart --
   // which is precisely the confusion it exists to prevent.
@@ -117,12 +156,12 @@ const enterAtEndOfLeadingQuote = (blocks: number, prime: boolean): Counts => {
 
 const SIZES = [8, 64, 512] as const;
 
-test("one Enter in a blockquote never materialises the record, at any record size", () => {
+test("the migrated block-structure functions never materialise the record, at any record size", () => {
   const measured = SIZES.map((blocks) => ({ blocks, counts: enterAtEndOfLeadingQuote(blocks, true) }));
 
   for (const { blocks, counts } of measured) {
     // The unbounded door, shut. Not "few calls" -- none.
-    expect(counts.runsCalls, `record of ${blocks} blocks called store.runs()`).toBe(0);
+    expect(counts.runsCalls, `record of ${blocks} blocks called store.runs() before the commit`).toBe(0);
   }
   // And the bounded door stayed bounded: the SAME number of runs visited at 8, 64 and 512 blocks.
   // Any read of the record -- through `runs()`, through a `runsFrom` walked past its own block, or
@@ -130,16 +169,20 @@ test("one Enter in a blockquote never materialises the record, at any record siz
   const visited = measured.map(({ counts }) => counts.runsVisited + counts.runsFromVisited);
   expect(
     new Set(visited).size,
-    `runs visited per Enter grew with the record: ${measured.map(({ blocks }, i) => `${blocks}->${visited[i]}`).join(", ")}`,
+    `runs read by the migrated block-structure functions grew with the record: ${measured.map(({ blocks }, i) => `${blocks}->${visited[i]}`).join(", ")}`,
   ).toBe(1);
 });
 
-// THE RESIDUAL, MEASURED RATHER THAN ASSUMED. Un-primed, the first keystroke against a store the
-// memo has never seen still pays ONE `recomputeIndex` walk. This test pins that it is ONE walk --
-// linear in the record, not quadratic -- so the improvement is stated in the shape a reader can
-// check, and so that Task 9 (which removes even this by folding a verified hint) has a number to
-// beat rather than a feeling.
-test("un-primed, a cold Enter pays exactly one record walk -- linear, not quadratic", () => {
+// THE READING LAYER'S OWN RESIDUAL, MEASURED RATHER THAN ASSUMED. Un-primed -- which is every
+// keystroke until Task 9 -- the first `readingOf` against a store the memo has never seen pays ONE
+// `recomputeIndex` walk. This test pins that it is ONE walk, linear in the record and not
+// quadratic, so Task 9's verified fold has a number to beat rather than a feeling.
+//
+// THIS IS THE ONLY RESIDUAL TASK 9 REMOVES. The commit/render walks named in this file's header
+// (`enumerateHostBindings`, `projectBase`) are unconditional, are not memo misses, and survive
+// this whole milestone -- they are simply invisible to these counters, which is why the header
+// says so out loud.
+test("un-primed, the block-structure path pays exactly one record walk -- linear, not quadratic", () => {
   const measured = SIZES.map((blocks) => ({ blocks, counts: enterAtEndOfLeadingQuote(blocks, false) }));
   for (const { blocks, counts } of measured) {
     expect(counts.runsCalls, `record of ${blocks} blocks walked the record more than once`).toBe(1);
