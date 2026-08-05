@@ -37,9 +37,14 @@ import type { Fallback, FallbackSink } from "./fallback.js";
 // BOTH here is the second half of that fix rather than a relaxation of it: the read a caller
 // almost always wants (`effectiveType`) is now present at exactly the point where the read that
 // looks close enough (`structuralType`) is visible, so choosing wrong has to be deliberate
-// rather than a consequence of it being the only "type" in reach. See the task 7 report for the
-// cost-class argument -- the index is already built by the time a span is made, so this field
-// costs one bounded lookup and does not move `blockSpan` out of its O(block length) class.
+// rather than a consequence of it being the only "type" in reach. That is a JUDGMENT about where
+// a confusable pair should live, not a claim that composing `blockInfo` was unavailable -- it was
+// available, and it would have worked.
+//
+// The cost this adds is real and is STATED on both span signatures below rather than argued away:
+// one index lookup plus `effectiveOf`'s ranking of this marker's claim sets. It is not dominated
+// by the `runsFrom` walk (claims on a marker are not bounded by block length), it is simply the
+// same bound `blockInfo` already accepts.
 export interface BlockSpan {
   readonly key: string;
   readonly structuralType: string;
