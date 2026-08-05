@@ -150,3 +150,38 @@ structurally cannot is worse than no test — it invites future readers to trust
 **Severity.** A weak test is a minor finding. A test that advertises a guarantee it structurally
 cannot deliver is not a minor — it is the exact failure this ADR and ADR 021 both exist to catch,
 wearing a passing suite.
+
+### Amendment 2026-08-04 — the exception form gets a second worked example, and a new instance is filed
+
+**Merge-order obligation, discharged.** `agent/reading-api-v1` landed after
+`agent/fallback-observability` and `agent/editor-derives-from-store`, so it owns the ADR 021 / 022 /
+023 cross-reference reconciliation. Two things it owes this ADR:
+
+**1. A second instance of the accepted-and-pinned exception form.** The amendment above records that
+this ADR's absolute rule has an exception form its own `KNOWN GAP` exemplar already practises, and
+that ADR 023's `setDoc` reconcile is one. There is now a third: `packages/model/src/reading-index.ts`'s
+`foldTxn` copies `byMarker` and recomputes `childCounts` — **O(markers) per folded transaction, on
+the keypress path**, since every `beforeinput` requests a Reading and every commit mints a new store.
+It is accepted, named in `indexFor`'s header and in `reading-migration.test.ts`'s exception paragraph,
+and deliberately **not** optimised — the gate that would price it is a later slice's. Exception form,
+followed: named, priced, and not silently absorbed.
+
+**2. A new ungated instance of the governed class, found by construction.** `enumerateHostBindings`
+(`packages/view-dom/src/mount.ts`) was deferred by the Reading API's spec on the ground that it is
+"on the commit path, not the keypress path". **That ground was false**, and was settled by an
+instrumented trace rather than by re-reading call sites:
+
+```
+onInput → runExclusive → syncDom → ctx.onCommitted → refreshCellLayer → ensureCells
+         → enumerateHostBindings
+```
+
+One call per gesture inside the `beforeinput` dispatch, at `2 × blocks` (1024 runs at 512), **and it
+pays that cost with zero islands in the document** — there is no early-exit gate. It is now filed in
+[the audit](../superpowers/audits/2026-08-03-keypress-fallback-audit.md)'s erratum (c) as an ungated
+keypress-reachable O(record) read, ranked at or above row 2 by frequency.
+
+**The doctrine this ADR should carry from it:** *"commit path" and "keypress path" are only different
+things if the commit happens outside the keystroke's synchronous dispatch.* A deferral justified by a
+path claim must have that claim traced, not asserted — otherwise it is this ADR's own governed class
+hiding in scheduling clothes.
