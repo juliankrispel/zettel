@@ -188,3 +188,22 @@ test("after the first keystroke, no keystroke pays a reading recompute", () => {
   });
   expect(reasons, "a keystroke's own commit did not hand its transaction to the next read").toEqual([]);
 });
+
+// THE LEFTOVER-LINK CASE, which is why `readingFor` checks that a chain ENDS at the doc in hand.
+//
+// A batch advances the probe once per moved root, INCLUDING after the last root's own lookups --
+// so the final link is recorded and nobody ever reads that probe. It is still sitting in
+// `pendingHints` when the gesture commits and the NEXT gesture reads the committed doc, which no
+// probe link names. Offering it there would report `hint-rejected` -- the reason whose triage note
+// says "chase the seam" -- for a read that is simply not the one the chain describes. Dropping it
+// is what keeps the reason honest, and this is the gesture pair that reaches the case.
+test("a gesture after a batch is not poisoned by the batch's leftover probe link", () => {
+  buildFlatList(3);
+  const items = root.querySelectorAll("li");
+  selectRange(items[1]!, 0, items[2]!, items[2]!.textContent!.length);
+  fireTab();
+  const after = root.querySelectorAll("li");
+  selectIn(after[after.length - 1]!, after[after.length - 1]!.textContent!.length);
+  const reasons = collect(() => { fireEnter(); });
+  expect(reasons, "the next gesture was handed the batch's leftover probe link").toEqual([]);
+});
