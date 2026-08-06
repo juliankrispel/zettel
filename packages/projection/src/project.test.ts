@@ -3,6 +3,7 @@ import { pid, text, marker, doc, applyOp, addMark, island, inlineObject } from "
 import { tableIsland, registerBuiltinIslandsForTest, cellKey } from "@zettel/test-islands";
 import { project } from "./project.js";
 import type { TextNode } from "./tree.js";
+import { rootBlocks } from "./tree.js";
 
 registerBuiltinIslandsForTest();
 
@@ -10,17 +11,17 @@ test("segments text under paragraph markers", () => {
   const d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "hi"),
                 marker(pid("a", 3), "paragraph"), text(pid("a", 4), "yo"));
   const tree = project(d);
-  expect(tree.children.map((b) => b.inline.filter((c) => c.kind === "text").map((c) => (c as TextNode).text).join(""))).toEqual(["hi", "yo"]);
+  expect(rootBlocks(tree).map((b) => b.inline.filter((c) => c.kind === "text").map((c) => (c as TextNode).text).join(""))).toEqual(["hi", "yo"]);
 });
 
 test("empty document projects one implicit paragraph", () => {
   expect(project(doc()).children).toHaveLength(1);
-  expect(project(doc()).children[0]!.inline).toEqual([]);
+  expect(rootBlocks(project(doc()))[0]!.inline).toEqual([]);
 });
 
 test("leading text with no marker gets an implicit paragraph", () => {
   const d = doc(text(pid("a", 0), "loose"));
-  expect((project(d).children[0]!.inline[0]! as TextNode).text).toBe("loose");
+  expect((rootBlocks(project(d))[0]!.inline[0]! as TextNode).text).toBe("loose");
 });
 
 test("orphaned parent does not throw and lands at root", () => {
@@ -32,7 +33,7 @@ test("orphaned parent does not throw and lands at root", () => {
 test("project splits text into styled segments at mark boundaries", () => {
   let d = doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abcd")); // offsets: marker@0, a@1..d@4
   d = applyOp(d, addMark(d, 2, 4, "bold", pid("a", 5), true)); // bold over 'bc' (offsets 2..3)
-  const block = project(d).children[0]!;
+  const block = rootBlocks(project(d))[0]!;
   expect(block.inline.map((c) => [(c as TextNode).text, (c as TextNode).attrs])).toEqual([
     ["a", {}],
     ["bc", { bold: true }],
@@ -43,10 +44,10 @@ test("project splits text into styled segments at mark boundaries", () => {
 test("project renders an island with recursively projected slots", () => {
   const inner = doc(marker(pid("b", 0), "paragraph"), text(pid("b", 1), "hi"));
   const d = doc(marker(pid("a", 0), "paragraph"), island(pid("a", 1), "figure", {}, { caption: inner }));
-  const block = project(d).children[0]!;
+  const block = rootBlocks(project(d))[0]!;
   const isl = block.inline.find((c) => c.kind === "island")!;
   expect(isl.islandType).toBe("figure");
-  expect(((isl.slots.caption!.children[0]!.inline[0]!) as TextNode).text).toBe("hi");
+  expect(((rootBlocks(isl.slots.caption!)[0]!.inline[0]!) as TextNode).text).toBe("hi");
 });
 
 test("project renders a table island as a grid of projected cells", () => {
@@ -54,14 +55,14 @@ test("project renders a table island as a grid of projected cells", () => {
     [cellKey(pid("r", 0), pid("c", 0))]: doc(marker(pid("m", 0), "paragraph"), text(pid("x", 0), "A")),
   });
   const d = doc(marker(pid("p", 0), "paragraph"), t);
-  const isl = project(d).children[0]!.inline.find((c) => c.kind === "island")!;
+  const isl = rootBlocks(project(d))[0]!.inline.find((c) => c.kind === "island")!;
   expect(isl.grid).toHaveLength(1);        // 1 row
   expect(isl.grid![0]).toHaveLength(2);     // 2 cols
-  expect(((isl.grid![0]![0]!.children[0]!.inline[0]!) as TextNode).text).toBe("A");
+  expect(((rootBlocks(isl.grid![0]![0]!)[0]!.inline[0]!) as TextNode).text).toBe("A");
   // empty cell projects like an empty doc: one implicit empty paragraph
   expect(isl.grid![0]![1]!.children).toHaveLength(1);
   expect(isl.grid![0]![1]!.children[0]!.blockType).toBe("paragraph");
-  expect(isl.grid![0]![1]!.children[0]!.inline).toEqual([]);
+  expect(rootBlocks(isl.grid![0]![1]!)[0]!.inline).toEqual([]);
 });
 
 test("nests markers under their parent", () => {
@@ -78,11 +79,18 @@ test("nests markers under their parent", () => {
   expect(list.children.map((b) => b.inline[0] && (b.inline[0] as any).text)).toEqual(["a", "b"]);
 });
 
-test("orphaned parent re-homes the block to root (does not throw)", () => {
+// An orphaned block is still re-homed to root — but a `list-item` may not LIVE at root
+// (CONTAINMENT), so the reading encloses it in a shadow container rather than emitting a
+// structurally invalid tree. See shadow-containment.test.ts for the full contract.
+test("orphaned parent re-homes the block to root, enclosed so root stays valid", () => {
   const d = doc(marker(pid("a", 0), "list-item", {}, pid("z", 9)), text(pid("a", 1), "x"));
   const root = project(d);
-  expect(root.children).toHaveLength(1);           // promoted to root
-  expect(root.children[0]!.inline[0] && (root.children[0]!.inline[0] as any).text).toBe("x");
+  expect(root.children).toHaveLength(1);
+  const shadow = root.children[0]!;
+  expect(shadow.kind).toBe("shadow");
+  expect(shadow.blockType).toBe("list");           // no evidence of an ordered parent
+  expect(shadow.children).toHaveLength(1);
+  expect(shadow.children[0]!.inline[0] && (shadow.children[0]!.inline[0] as any).text).toBe("x");
 });
 
 test("a parent cycle does not throw and flattens to root", () => {
@@ -91,7 +99,11 @@ test("a parent cycle does not throw and flattens to root", () => {
     marker(pid("a", 1), "list-item", {}, pid("a", 0)),
   );
   expect(() => project(d)).not.toThrow();
-  expect(project(d).children).toHaveLength(2);      // cycle broken -> both at root
+  // Both break to root; each is enclosed under the container implied by its OWN declared
+  // parent, so the two do not merge into one list.
+  const kids = project(d).children;
+  expect(kids).toHaveLength(2);
+  expect(kids.every((c) => c.kind === "shadow" && c.children.length === 1)).toBe(true);
 });
 
 test("invalid nesting promotes the block to root", () => {
@@ -118,6 +130,6 @@ test("projection ignores tombstoned runs", () => {
     { kind: "text", startId: pid("a", 1), text: "X", attrs: {}, deleted: true }, // dead
     text(pid("a", 2), "ab"),
   );
-  const block = project(d).children[0]!;
+  const block = rootBlocks(project(d))[0]!;
   expect(block.inline.map((i) => ("text" in i ? i.text : "")).join("")).toBe("ab"); // dead X not rendered
 });

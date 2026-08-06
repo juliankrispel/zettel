@@ -11,4 +11,29 @@ export interface BlockNode {
   readonly children: readonly BlockNode[];
   readonly checked?: boolean;
 }
-export interface ProjTree { readonly kind: "root"; readonly children: readonly BlockNode[] }
+// A container the READING synthesizes so the projected tree satisfies CONTAINMENT even
+// when the record does not (e.g. a `list-item` whose `list` parent was tombstoned would
+// otherwise sit at root, where no list-item may live). It corresponds to NO run in the
+// record, so it deliberately has NO id-shaped field: there is no identity to mis-address,
+// which makes wrong-referent use (offsetOf/addMark/handle against a dead marker)
+// unconstructible rather than merely discouraged. See ADR 024.
+export interface ShadowNode {
+  readonly kind: "shadow";
+  readonly blockType: string;
+  readonly children: readonly BlockNode[];
+}
+export type ChildNode = BlockNode | ShadowNode;
+export interface ProjTree { readonly kind: "root"; readonly children: readonly ChildNode[] }
+
+// The root children, asserting none of them is a shadow container. For callers that KNOW
+// their document is well-formed — overwhelmingly tests with hand-built fixtures. It throws
+// rather than filtering, because silently dropping a shadow would hide a repair the caller
+// did not expect and turn a structural surprise into a missing-content mystery.
+export const rootBlocks = (t: ProjTree): readonly BlockNode[] => {
+  for (const c of t.children) {
+    if (c.kind === "shadow") {
+      throw new Error(`rootBlocks: this reading contains a ${c.blockType} shadow container (the document has containment damage); handle ChildNode explicitly`);
+    }
+  }
+  return t.children as readonly BlockNode[];
+};

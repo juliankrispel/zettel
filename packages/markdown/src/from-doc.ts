@@ -6,7 +6,7 @@
 // the file looks complete. So every one of them goes out through ADR 021's sink instead.
 // The prose still exports; what could not come is SAID. (G-11.)
 import { attributesAt, offsetOf, type Doc, type SkipSink } from "@zettel/model";
-import { project, type BlockNode } from "@zettel/projection";
+import { project, type BlockNode, type ChildNode as ProjChild } from "@zettel/projection";
 
 // The projection's index re-exports TextNode/BlockNode/IslandNode but not the InlineNode
 // union itself; deriving it from BlockNode keeps this honest to whatever `inline` holds
@@ -85,7 +85,11 @@ const checkedOf = (doc: Doc, b: BlockNode): boolean | undefined => {
   return typeof checked === "boolean" ? checked : undefined;
 };
 
-const listOf = (doc: Doc, b: BlockNode, onSkip?: SkipSink): Block => ({
+// Structurally typed rather than `BlockNode` so a SHADOW container — the projection's
+// synthesized list wrapper, which has a blockType and children but deliberately no id —
+// exports through this exact path. A repaired list must serialize as the list it visually
+// is, or the reading and the export are two different documents.
+const listOf = (doc: Doc, b: { readonly blockType: string; readonly children: readonly BlockNode[] }, onSkip?: SkipSink): Block => ({
   kind: "list",
   ordered: b.blockType === "ordered-list",
   items: b.children.map((item): ListItem => {
@@ -100,9 +104,12 @@ const listOf = (doc: Doc, b: BlockNode, onSkip?: SkipSink): Block => ({
   }),
 });
 
-const blocksOf = (doc: Doc, nodes: readonly BlockNode[], onSkip?: SkipSink): Block[] => {
+const blocksOf = (doc: Doc, nodes: readonly ProjChild[], onSkip?: SkipSink): Block[] => {
   const out: Block[] = [];
   for (const b of nodes) {
+    // A shadow container carries no record position (no marker, no offsets), so none of the
+    // doc-addressed branches below apply to it — it is exactly and only a list wrapper.
+    if (b.kind === "shadow") { out.push(listOf(doc, b, onSkip)); continue; }
     // Images are figures with a content-addressed local asset prop. Treat exactly the one-island
     // paragraph shape minted by Client.append as markdown; other figures retain the existing
     // honest skip path rather than being guessed into an image.

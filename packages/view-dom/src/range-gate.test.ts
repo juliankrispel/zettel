@@ -27,6 +27,7 @@ import { reconcile } from "./reconcile.js";
 import { planEdit } from "./input.js";
 import { zid } from "./render.js";
 import { mount } from "./mount.js";
+import { rootBlocks } from "@zettel/projection";
 
 // M3.1b GATE task: cross-block range operations (delete/type-over) plus the
 // undo-of-type-over REVIVE seam (welding range selection to the undo slice's
@@ -103,7 +104,7 @@ test("Gate 1 -- cross-block delete: merges blocks 2-4 into one, touched <= dirty
   expect(tree2.children.length).toBe(BLOCK_COUNT - 2); // 3 blocks -> 1 (removed 2)
   // The surviving merged block keeps block 2's OWN marker id -- it's the block that
   // absorbed blocks 3 & 4, not a freshly-minted one.
-  expect(tree2.children[2]!.id).toEqual(tree1.children[MERGE_LO_BLOCK]!.id);
+  expect(rootBlocks(tree2)[2]!.id).toEqual(rootBlocks(tree1)[MERGE_LO_BLOCK]!.id);
   // Blocks 0, 5 & 6 are the exact same projected BlockNode objects, pre- and post-edit --
   // the projector's chunk cache proves these chunks were never touched by an edit that
   // lives entirely inside blocks 1-4's own chunks (see the FINDING below for why 1, not
@@ -137,7 +138,7 @@ test("Gate 1 -- cross-block delete: merges blocks 2-4 into one, touched <= dirty
   // 1 is deliberately excluded here (see the FINDING above): its element gets re-patched
   // (same content, new object), so it does NOT stay reference-identical.
   for (const i of [0, 5, 6]) {
-    const key = zid(tree1.children[i]!.id);
+    const key = zid(rootBlocks(tree1)[i]!.id);
     expect(root.querySelector(`[data-z="${key}"]`)).toBe(elsBeforeByKey.get(key));
   }
   expect(root.textContent).toBe(materialize(doc2).replace(/ /g, "")); // sanity cross-check vs. the DOM itself
@@ -285,7 +286,7 @@ test("Gate 3 -- undo of a within-block type-over over bolded text revives the SA
   expect(gen3.touched).toBe(1);
   expect(gen3.removed).toBe(0); // no block boundary crossed here either
   // A block outside the edited region stays reference-stable straight through edit + undo.
-  expect(root.children[0]).toBe(gen1.nodeMap.get(tree1.children[0]!)!.el);
+  expect(root.children[0]).toBe(gen1.nodeMap.get(rootBlocks(tree1)[0]!)!.el);
 });
 
 // -----------------------------------------------------------------------------

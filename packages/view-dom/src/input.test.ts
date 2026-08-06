@@ -5,6 +5,7 @@ import { project } from "@zettel/projection";
 import { planEdit, intentOf, isComposition, markIntentOf } from "./input.js";
 import { render } from "./render.js";
 import { offsetToDomPoint, domPointToOffset } from "./selection.js";
+import { rootBlocks } from "@zettel/projection";
 
 // Fixture: two paragraph blocks, "ab" and "cd". Ids spaced by agent (base
 // doc uses agent "a") so the allocator's "user" agent never collides.
@@ -72,7 +73,7 @@ test("delete a range crossing a block marker merges the two blocks", () => {
   expect(materialize(after)).toBe(" cd");
   const tree = project(after);
   expect(tree.children.length).toBe(1);
-  expect(tree.children[0]!.inline.map((i) => (i.kind === "text" ? i.text : "")).join("")).toBe("cd");
+  expect(rootBlocks(tree)[0]!.inline.map((i) => (i.kind === "text" ? i.text : "")).join("")).toBe("cd");
 });
 
 test("split over a collapsed range inserts a paragraph marker at lo and advances by 1", () => {
@@ -85,9 +86,9 @@ test("split over a collapsed range inserts a paragraph marker at lo and advances
   expect(plan!.caretAfter).toBe(4);
   const tree = project(after);
   expect(tree.children.length).toBe(3);
-  expect(tree.children[0]!.inline.map((i) => (i.kind === "text" ? i.text : "")).join("")).toBe("ab");
-  expect(tree.children[1]!.inline.length).toBe(0);
-  expect(tree.children[2]!.inline.map((i) => (i.kind === "text" ? i.text : "")).join("")).toBe("cd");
+  expect(rootBlocks(tree)[0]!.inline.map((i) => (i.kind === "text" ? i.text : "")).join("")).toBe("ab");
+  expect(rootBlocks(tree)[1]!.inline.length).toBe(0);
+  expect(rootBlocks(tree)[2]!.inline.map((i) => (i.kind === "text" ? i.text : "")).join("")).toBe("cd");
   // Same round-trip check as the replace test above: offset 4 in the after-doc is
   // the start of the freshly-split (empty) middle block.
   const { map } = render(after, tree);
@@ -212,7 +213,7 @@ test("WITNESS 2: deleteWordBackward at a block start, with a range crossing the 
   expect(materialize(after)).toBe(" cd");
   const tree = project(after);
   expect(tree.children.length).toBe(1);
-  expect(tree.children[0]!.inline.map((i) => (i.kind === "text" ? i.text : "")).join("")).toBe("cd");
+  expect(rootBlocks(tree)[0]!.inline.map((i) => (i.kind === "text" ? i.text : "")).join("")).toBe("cd");
 });
 
 test("insertText over a non-collapsed range replaces the selection", () => {
@@ -240,9 +241,9 @@ test("insertParagraph over a non-collapsed range deletes the selection and inser
   // "ab" is gone; a new (empty) marker takes its place, then block2's
   // original marker + "cd" follows as a third block.
   expect(tree.children.length).toBe(3);
-  expect(tree.children[0]!.inline.length).toBe(0);
-  expect(tree.children[1]!.inline.length).toBe(0);
-  expect(tree.children[2]!.inline.map((i) => (i.kind === "text" ? i.text : "")).join("")).toBe("cd");
+  expect(rootBlocks(tree)[0]!.inline.length).toBe(0);
+  expect(rootBlocks(tree)[1]!.inline.length).toBe(0);
+  expect(rootBlocks(tree)[2]!.inline.map((i) => (i.kind === "text" ? i.text : "")).join("")).toBe("cd");
 });
 
 test("unknown inputType (formatBold) -> intentOf returns null regardless of range", () => {

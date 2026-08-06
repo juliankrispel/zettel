@@ -2,7 +2,8 @@ import { expect, test } from "vitest";
 import { pid, text, marker, doc, apply, tx, spliceAt, turnInto, indent, sumTree, emptyHistory, commit, undo, createAllocator, type Doc, type Run, type PositionId } from "@zettel/model";
 import { project } from "./project.js";
 import { projector } from "./projector.js";
-import type { BlockNode, ProjTree } from "./tree.js";
+import type { BlockNode, ChildNode, ProjTree } from "./tree.js";
+import { rootBlocks } from "./tree.js";
 
 // Task 4 — pass-3 block-sequence valve regressions. Every case asserts incremental
 // projector().project(doc) is bit-identical to pure project(doc) after the op (the
@@ -161,16 +162,25 @@ test("clean-block reference stability: an untouched block's AssembledBlock is ==
 
 // Recursively locate the BlockNode with `id` anywhere in the forest (by value equality
 // of the PositionId, since ids are stable across passes but nodes are not).
-const findNode = (t: { readonly children: readonly BlockNode[] }, id: PositionId): BlockNode | undefined => {
+const findNode = (t: { readonly children: readonly ChildNode[] }, id: PositionId): BlockNode | undefined => {
   for (const c of t.children) {
+    // A shadow has no id of its own; recurse straight through it to the real blocks.
+    if (c.kind === "shadow") { const f = findNode(c, id); if (f) return f; continue; }
     if (c.id.agent === id.agent && c.id.counter === id.counter) return c;
     const f = findNode(c, id);
     if (f) return f;
   }
   return undefined;
 };
+// "Promoted to root" in the sense these tests mean it: at the TOP LEVEL of the reading.
+// A root-promoted `list-item` may not LIVE at root (CONTAINMENT), so the reading encloses
+// it in a shadow container — the block is still root-promoted, and a shadow is a repair,
+// not a parent, so this looks straight through one.
 const isRootChild = (t: ProjTree, id: PositionId): boolean =>
-  t.children.some((c) => c.id.agent === id.agent && c.id.counter === id.counter);
+  t.children.some((c) =>
+    c.kind === "shadow"
+      ? c.children.some((b) => b.id.agent === id.agent && b.id.counter === id.counter)
+      : c.id.agent === id.agent && c.id.counter === id.counter);
 // marker+text runs, one block per entry — 60-char text keeps each block ~61 positions
 // so SumTree (LEAF_TARGET=64) packs ~one block per leaf/chunk. That per-block chunk
 // separation is what makes clean blocks' AssembledBlocks reference-stable (Task 4),
@@ -217,7 +227,12 @@ test("cycle break: the formerly-promoted OUTSIDE block returns to its correct pa
   eq(tree, project(d)); // the M2-Critical: a stale reused node would keep W at root
   // Structurally: root -> A -> B -> W. W is no longer a root child; it re-nested.
   expect(tree.children.length).toBe(1);
-  const a = tree.children[0]!; expect(a.id).toEqual(A);
+  // A is a `list-item` promoted to root, which root may not contain, so the reading
+  // encloses it in a shadow. The nesting claim below (A -> B -> W) is what this test is
+  // about and is unaffected by that enclosure.
+  const top = tree.children[0]!;
+  const a = top.kind === "shadow" ? top.children[0]! : top;
+  expect(a.id).toEqual(A);
   expect(a.children.length).toBe(1); const b = a.children[0]!; expect(b.id).toEqual(B);
   expect(b.children.length).toBe(1); expect(b.children[0]!.id).toEqual(W);
   expect(isRootChild(tree, W)).toBe(false); // definitively NOT stranded at the stale root

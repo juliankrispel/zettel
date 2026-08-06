@@ -16,15 +16,19 @@ import {
 import { tableIsland, cellKey } from "@zettel/test-islands";
 import type { Doc, PositionId } from "@zettel/model";
 import { project, corrections } from "@zettel/projection";
-import type { BlockNode, ProjTree } from "@zettel/projection";
+import type { BlockNode, ChildNode, ProjTree } from "@zettel/projection";
 
 const idStr = (p: PositionId): string => `${p.agent}:${p.counter}`;
 
 const inlineText = (b: BlockNode): string => b.inline.map((i) => (i.kind === "text" ? i.text : `<${i.kind}>`)).join("");
 
-const treeLines = (b: BlockNode, depth: number): string[] => {
+const treeLines = (b: ChildNode, depth: number): string[] => {
   const indentStr = "  ".repeat(depth);
-  const own = `${indentStr}- ${b.blockType} [${idStr(b.id)}]${inlineText(b) ? ` "${inlineText(b)}"` : ""}`;
+  // A shadow is printed WITHOUT an id column — it has none, and inventing one here would
+  // be the first step back toward a lookalike identity.
+  const own = b.kind === "shadow"
+    ? `${indentStr}- ${b.blockType} [shadow]`
+    : `${indentStr}- ${b.blockType} [${idStr(b.id)}]${inlineText(b) ? ` "${inlineText(b)}"` : ""}`;
   return [own, ...b.children.flatMap((c) => treeLines(c, depth + 1))];
 };
 

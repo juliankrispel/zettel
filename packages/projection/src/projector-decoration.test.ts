@@ -6,6 +6,7 @@ import { project } from "./project.js";
 import { projector } from "./projector.js";
 import type { Decoration } from "./segment.js";
 import type { BlockNode, InlineNode, ProjTree } from "./tree.js";
+import { rootBlocks } from "./tree.js";
 
 // Two root-level paragraphs in ONE arrayStore chunk. Offsets:
 //   marker b0 @0 | "hello" @1..5 | marker b10 @6 | "world" @7..11
@@ -47,7 +48,7 @@ const assertBlockContentEqual = (a: BlockNode, b: BlockNode): void => {
 };
 const assertTreeContentEqual = (a: ProjTree, b: ProjTree): void => {
   expect(a.children.length).toBe(b.children.length);
-  for (let i = 0; i < a.children.length; i++) assertBlockContentEqual(a.children[i]!, b.children[i]!);
+  for (let i = 0; i < rootBlocks(a).length; i++) assertBlockContentEqual(rootBlocks(a)[i]!, rootBlocks(b)[i]!);
 };
 
 // ── 1. Parity with pure project — fresh projector AND after an incremental edit ──
@@ -207,8 +208,8 @@ test("decoration change on A only ⇒ A's inline reflects the new class, block B
   const t1 = p.project(d, [{ from: 2, to: 4, className: "kw" }]);
   const bBefore = t1.children[1]!;
   const t2 = p.project(d, [{ from: 2, to: 4, className: "kw2" }]);
-  expect(classesIn(t2.children[0]!)).toContain("kw2");
-  expect(classesIn(t2.children[0]!)).not.toContain("kw");
+  expect(classesIn(rootBlocks(t2)[0]!)).toContain("kw2");
+  expect(classesIn(rootBlocks(t2)[0]!)).not.toContain("kw");
   expect(t2.children[1]).toBe(bBefore); // block B reference-stable across the deco change on A
 });
 
@@ -219,11 +220,11 @@ test("text edit in block B does not drop block A's decoration — single chunk (
   const decos: Decoration[] = [{ from: 2, to: 4, className: "kw" }];
   let d = twoBlockDoc();
   const t1 = p.project(d, decos);
-  expect(classesIn(t1.children[0]!)).toContain("kw");
+  expect(classesIn(rootBlocks(t1)[0]!)).toContain("kw");
   // edit block B's "world" (offset 8) — leaves block A + its offsets untouched
   d = apply(d, tx({ origin: "t", agent: "a" }, spliceAt(d, 8, 0, [text(pid("a", 0), "X")])));
   const t2 = p.project(d, decos);
-  expect(classesIn(t2.children[0]!)).toContain("kw"); // A's decoration survived
+  expect(classesIn(rootBlocks(t2)[0]!)).toContain("kw"); // A's decoration survived
   // full parity after the edit — byte-JSON here because this doc's marks are all
   // single-op-per-type (see the "attr-key-order" test in section 1 for the general
   // content/attrsEqual guarantee this narrows from).
@@ -242,11 +243,11 @@ test("text edit in block B ⇒ decorated block A stays REFERENCE-STABLE across c
   let d: Doc = { store: sumTree(runs), markOps: [] };
   const decos: Decoration[] = [{ from: 5, to: 10, className: "kw" }]; // covers block A only
   const t1 = p.project(d, decos);
-  expect(classesIn(t1.children[0]!)).toContain("kw");
+  expect(classesIn(rootBlocks(t1)[0]!)).toContain("kw");
   d = apply(d, tx({ origin: "t", agent: "a" }, spliceAt(d, 250, 3, [text(pid("a", 1), "ZZZ")], undefined, undefined, pid("a", 900))));
   const t2 = p.project(d, decos);
   expect(t2.children[0]).toBe(t1.children[0]); // decorated block A reference-stable
-  expect(classesIn(t2.children[0]!)).toContain("kw"); // decoration survived the edit elsewhere
+  expect(classesIn(rootBlocks(t2)[0]!)).toContain("kw"); // decoration survived the edit elsewhere
   // full parity — byte-JSON here because this doc's marks are all single-op-per-type
   // (see the "attr-key-order" test in section 1 for the general content/attrsEqual
   // guarantee this narrows from).

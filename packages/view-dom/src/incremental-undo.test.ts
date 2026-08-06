@@ -17,6 +17,7 @@ import {
 } from "@zettel/model";
 import { projector } from "@zettel/projection";
 import { reconcile } from "./reconcile.js";
+import { rootBlocks } from "@zettel/projection";
 
 // This file welds M3.1a's incremental reconcile (Task 2/3) to the undo slice
 // (@zettel/model's history.ts): it proves undo is O(dirty) through the SAME
@@ -88,7 +89,7 @@ test("Step 1 -- undo of a one-block edit touches <= 1: the counter-op/revive flo
   // edit and its undo.
   for (let i = 0; i < BLOCK_COUNT; i++) {
     if (i === EDIT_BLOCK) continue;
-    expect(root.children[i]).toBe(gen1.nodeMap.get(tree1.children[i]!)!.el);
+    expect(root.children[i]).toBe(gen1.nodeMap.get(rootBlocks(tree1)[i]!)!.el);
   }
   expect(root.children[EDIT_BLOCK]!.textContent!.length).toBe(LEAF - 1); // restored to the original 63 chars
 });

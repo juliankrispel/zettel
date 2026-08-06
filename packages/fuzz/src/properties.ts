@@ -1,5 +1,5 @@
 import { apply, rebase, materialize, resolveAnchor, anchorAt, positionCount, attributesAt, offsetOf, spliceAt, revive, tx, type Doc, type Transaction, type PositionId } from "@zettel/model";
-import { project, type BlockNode, type ProjTree } from "@zettel/projection";
+import { project, type BlockNode, type ChildNode, type ProjTree } from "@zettel/projection";
 import { tableCells } from "@zettel/test-islands";
 
 export const convergence = (base: Doc, t1: Transaction, t2: Transaction): void => {
@@ -212,8 +212,15 @@ const declaredChain = (doc: Doc, id: PositionId): PositionId[] => {
 interface CorrectedEntry { readonly id: PositionId; readonly parent: PositionId | undefined }
 const flattenCorrected = (t: ProjTree): CorrectedEntry[] => {
   const out: CorrectedEntry[] = [];
-  const walk = (nodes: readonly BlockNode[], parent: PositionId | undefined): void => {
-    for (const n of nodes) { out.push({ id: n.id, parent }); walk(n.children, n.id); }
+  // A shadow container has no record identity, so it contributes NO entry — the oracle
+  // walks through it to its real children, whose corrected parent is still `undefined`
+  // (root). That keeps this property blind to the repair, which is the point: enclosing a
+  // root-invalid block must not read as "the block moved".
+  const walk = (nodes: readonly ChildNode[], parent: PositionId | undefined): void => {
+    for (const n of nodes) {
+      if (n.kind === "shadow") { walk(n.children, parent); continue; }
+      out.push({ id: n.id, parent }); walk(n.children, n.id);
+    }
   };
   walk(t.children, undefined);
   return out;

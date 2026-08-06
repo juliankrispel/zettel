@@ -19,6 +19,7 @@ import type { BlockNode } from "@zettel/projection";
 import { render, zid } from "./render.js";
 import { domPointToOffset } from "./selection.js";
 import { reconcile } from "./reconcile.js";
+import { rootBlocks } from "@zettel/projection";
 
 // M3.1a headline evidence: reconcile's DOM touches are O(dirty), not O(document size).
 // Six gates, per docs/decisions and the task-3 brief:
@@ -291,8 +292,8 @@ test("Gate 5 -- non-successor full fallback: reconciling an unrelated doc B agai
 
   const treeB = p.project(docB);
   expect(treeB.children.length).toBe(3);
-  const aBlocks = new Set<BlockNode>(treeA.children);
-  for (const b of treeB.children) expect(aBlocks.has(b)).toBe(false); // no reference overlap with A
+  const aBlocks = new Set<BlockNode>(rootBlocks(treeA));
+  for (const b of rootBlocks(treeB)) expect(aBlocks.has(b)).toBe(false); // no reference overlap with A
 
   const genB = reconcile(root, treeB, genA.nodeMap); // prev is A's nodeMap -- deliberately mismatched lineage
   expect(genB.touched).toBe(treeB.children.length); // every one of B's blocks is "new" -- full fallback

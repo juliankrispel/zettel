@@ -28,8 +28,28 @@ export const CONTAINMENT: Readonly<Record<string, readonly string[]>> = {
   blockquote: ["paragraph", "heading", "heading-2", "heading-3", "list", "ordered-list"],
 };
 
-const canContain = (parentType: string, childType: string): boolean =>
+export const canContain = (parentType: string, childType: string): boolean =>
   (CONTAINMENT[parentType] ?? []).includes(childType);
+
+// The container a root-invalid block falls back to when its DECLARED parent carries no
+// usable evidence (absent, or itself unable to contain the child). Keyed by child type;
+// `list-item` is the only type root cannot contain today, so this has exactly one row.
+// An unlisted type means "no container known" — the reading then leaves the block at
+// root rather than inventing a wrapper, which is unreachable today but keeps the rule
+// total by construction rather than by the vocabulary happening to line up.
+export const DEFAULT_CONTAINER: Readonly<Record<string, string>> = { "list-item": "list" };
+
+// The type of the shadow container that makes `childType` legal at root, or undefined if
+// the child is already root-legal / no container is known. `declaredParentType` is the RAW
+// markerType of the block's declared parent — live OR tombstoned. Recovering it through a
+// tombstone is what lets a deleted `ordered-list` still read as an ordered list rather
+// than degrading to a bullet list (docs/decisions/024). Pure, and a function of the
+// block's own fields only, so it inherits `resolveParent`'s locality (ADR 005).
+export const shadowTypeFor = (childType: string, declaredParentType: string | undefined): string | undefined => {
+  if (canContain("root", childType)) return undefined;
+  if (declaredParentType !== undefined && canContain(declaredParentType, childType)) return declaredParentType;
+  return DEFAULT_CONTAINER[childType];
+};
 
 // Why `resolveParent` promoted a block to root, or "none" if its declared parent was
 // honored as-is (or it had no declared parent to begin with). Exposed separately from

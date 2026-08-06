@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import { sumTree, marker, text, pid, spliceAt, applyOp, createAllocator, type Doc } from "@zettel/model";
 import { projector } from "@zettel/projection";
 import { reconcile } from "./reconcile.js";
+import { rootBlocks } from "@zettel/projection";
 
 // Three flat paragraphs on a sumTree-backed doc, each block sized to EXACTLY fill its own
 // 64-position sumTree leaf (marker + 63-char text = 64 atoms = LEAF_TARGET; see
@@ -76,5 +77,5 @@ test("first mount (prev undefined): every block renders fresh, touched === block
   expect(gen1.touched).toBe(3);
   expect(gen1.removed).toBe(0);
   expect(gen1.nodeMap.size).toBe(3);
-  for (const b of tree1.children) expect(gen1.nodeMap.has(b)).toBe(true);
+  for (const b of rootBlocks(tree1)) expect(gen1.nodeMap.has(b)).toBe(true);
 });
