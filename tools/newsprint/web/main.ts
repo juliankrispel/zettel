@@ -17,6 +17,8 @@ import { createWriter, MintRefusedError, type Writer } from "./writes.ts";
 import { createPaneShell, type PaneShell } from "./pane-shell.ts";
 import { mentionableFrom, type MentionableSeat } from "./mention-menu.ts";
 import { DOCUMENT_FEATURES, registerSurface, surfaceAt, type SurfaceHandle } from "./surfaces.ts";
+import { mountTurnEditor, replyToMarkdown, type TurnEditor } from "./turn-editor.ts";
+import { TURN_EDIT_HOST_CLASS } from "./pane.ts";
 import { renderRecordPresence, renderRecordTools, type PresenceSeat } from "./record-tools.tsx";
 import { buildAttention, createArrivalLog, type FeedEntry } from "./attention.ts";
 import { renderAttentionPanel } from "./attention-panel.tsx";
@@ -436,6 +438,18 @@ const viewFor = (doc: Doc, handle: string): ThreadView | null => {
 // of composer.test.ts's "a repaint mid-compose does not touch the draft or the caret" -- calling
 // `setThread` again with the SAME handle is exactly the repaint that test proves is safe,
 // because `setThread` never rebuilds the composer's subtree (composer.ts's own doc comment).
+// The in-turn editor, when one is open. Mounted AFTER `renderPane` has drawn the empty
+// `.turn-edit-host` it goes into, and torn down through `closeTurnEditor` on every exit --
+// save, cancel, thread change, or pane close. It is the surface registry's churning member;
+// see turn-editor.ts's own header for why its teardown is load-bearing rather than tidy.
+let turnEditor: TurnEditor | null = null;
+let editingHandle: string | null = null;
+
+const closeTurnEditor = (): void => {
+  turnEditor?.destroy();
+  turnEditor = null;
+};
+
 const paintPane = (): void => {
   if (!editor) return;
   composer.setThread(activeHandle);
@@ -446,9 +460,34 @@ const paintPane = (): void => {
     paneEl: $("pane"),
     workingSeats: workingSeatsFor(view?.thread.handle ?? null),
     agent: AGENT,
+    editingHandle,
     onReact: (target, emoji, value) => {
       if (activeHandle === null) return;
       try { writer?.react(activeHandle, target, emoji, value); }
+      catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
+    },
+    onEdit: (handle) => { closeTurnEditor(); editingHandle = handle; paintPane(); },
+    onCancelEdit: () => { closeTurnEditor(); editingHandle = null; paintPane(); },
+    // The pane hands back the HANDLE only; the markdown comes from the mounted editor, which
+    // is the only thing that can serialize it without losing the author's marks.
+    onSaveEdit: (handle) => {
+      const text = turnEditor?.markdown() ?? "";
+      if (activeHandle === null) return;
+      try {
+        writer?.editReply(activeHandle, handle, text);
+        closeTurnEditor();
+        editingHandle = null;
+        paintPane();
+      } catch (err) {
+        // The edit STAYS OPEN on a refusal, for the same reason the composer keeps its draft:
+        // a rewrite that never reached the record must not vanish from the screen.
+        if (!(err instanceof MintRefusedError)) throw err;
+        reportRefusal();
+      }
+    },
+    onRetractReply: (handle) => {
+      if (activeHandle === null) return;
+      try { writer?.retractReply(activeHandle, handle); }
       catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
     },
     onResolve: (handle) => {
@@ -457,8 +496,45 @@ const paintPane = (): void => {
     onReopen: (handle) => {
       try { writer?.reopen(handle); } catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
     },
-    onClose: () => { activeHandle = null; paintPane(); },
+    onClose: () => { closeTurnEditor(); editingHandle = null; activeHandle = null; paintPane(); },
   });
+
+  // The in-turn editor is mounted AFTER `renderPane`, into the empty host it just drew, and
+  // only when one is owed and none is live. Both halves matter:
+  //
+  //   - "owed": a thread change or a pane close clears `editingHandle`, and any editor still
+  //     standing from the previous thread is destroyed rather than left registered.
+  //   - "none is live": every repaint reaches this line, including the ones a peer's arrival
+  //     causes mid-edit. Remounting there would destroy the editor the author is typing in --
+  //     the very thing Task 8's reconcile exists to prevent, undone one layer up.
+  const editingReply = view === null || editingHandle === null
+    ? null
+    : view.thread.replies.find((r) => r.handle === editingHandle && !r.deleted) ?? null;
+
+  if (editingReply === null) { closeTurnEditor(); editingHandle = null; return; }
+  if (turnEditor !== null) return; // already open on this reply -- leave it alone
+
+  const host = $("pane").querySelector<HTMLElement>(`.${TURN_EDIT_HOST_CLASS}`);
+  if (host === null) return;
+  turnEditor = mountTurnEditor({
+    host,
+    handle: editingReply.handle,
+    markdown: replyToMarkdown(editingReply.blocks),
+    onSave: (handle, text) => {
+      if (activeHandle === null) return;
+      try {
+        writer?.editReply(activeHandle, handle, text);
+        closeTurnEditor();
+        editingHandle = null;
+        paintPane();
+      } catch (err) {
+        if (!(err instanceof MintRefusedError)) throw err;
+        reportRefusal();
+      }
+    },
+    onCancel: () => { closeTurnEditor(); editingHandle = null; paintPane(); },
+  });
+  turnEditor.focus();
 };
 
 const paintAttribution = (): void => {

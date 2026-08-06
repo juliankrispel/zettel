@@ -259,11 +259,10 @@ test("a peer reply arriving mid-edit leaves the edited turn's node and caret unt
 
   const editingHandle = t.view().thread.replies[0]!.handle;
   const editing = el.querySelector<HTMLElement>(`[data-reply="${editingHandle}"]`)!;
-  // Stands in for a mounted editor's DOM: a node the caller owns inside the turn.
-  const host = document.createElement("div");
-  host.className = "turn-edit-host";
+  // The pane renders the EMPTY host; the caller mounts into it. Filling it here stands in for
+  // that mounted editor's DOM, which is exactly what must survive a peer arrival.
+  const host = editing.querySelector<HTMLElement>(".turn-edit-host")!;
   host.textContent = "half-typed edit";
-  editing.append(host);
   const caretNode = host.firstChild as Text;
   const range = document.createRange();
   range.setStart(caretNode, 5);
@@ -325,6 +324,103 @@ test("a reaction withheld during an edit repaints as soon as the edit closes", (
   // The edit closes. Nothing else changed; the deferred repaint is owed and must now land.
   renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, ...noop, editingHandle: null });
   expect(el.querySelector(".rx-row > .chip")!.textContent).toBe("👍 1");
+});
+
+// ---- the in-turn edit affordance ----------------------------------------------------------
+
+const withAgent = (agent: string) => ({ agent, onReact: () => {}, ...noop });
+
+test("my own reply offers edit and retract; someone else's offers neither", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const mine = new Client("julian", base);
+  const { handle } = mine.comment(1, 7, 1_785_000_000_000);
+  mine.reply(handle, "mine", 1_785_000_000_001);
+  const el = paneEl();
+  const view = classify(mine.doc).open.find((v) => v.thread.handle === handle)!;
+
+  renderPane({ view, paneEl: el, ...withAgent("julian") });
+  const own = el.querySelector(".turn")!;
+  expect(own.querySelector("[aria-label='Edit reply']")).not.toBe(null);
+  expect(own.querySelector("[aria-label='Retract reply']")).not.toBe(null);
+
+  // The same reply, read by somebody else: authorship is the gate, not presence of the row.
+  const otherEl = paneEl();
+  renderPane({ view, paneEl: otherEl, ...withAgent("cc/reader") });
+  const theirs = otherEl.querySelector(".turn")!;
+  expect(theirs.querySelector("[aria-label='Edit reply']"), "only the author may edit").toBe(null);
+  expect(theirs.querySelector("[aria-label='Retract reply']"), "only the author may retract").toBe(null);
+  expect(theirs.querySelector(".rx-row"), "but anyone may react").not.toBe(null);
+});
+
+test("the edited turn hosts an editor and a save/cancel pair; the composer is untouched", () => {
+  const t = threadWith(["mine"]);
+  const el = paneEl();
+  const composer = document.createElement("div");
+  composer.id = "pane-composer";
+  el.append(composer);
+  const editingHandle = t.view().thread.replies[0]!.handle;
+
+  renderPane({ view: t.view(), paneEl: el, ...withAgent("julian"), editingHandle });
+
+  const editing = el.querySelector<HTMLElement>(`[data-reply="${editingHandle}"]`)!;
+  expect(editing.querySelector(".turn-edit-host"), "nowhere to mount an editor").not.toBe(null);
+  expect(editing.querySelector("[aria-label='Save reply']")).not.toBe(null);
+  expect(editing.querySelector("[aria-label='Cancel edit']")).not.toBe(null);
+  // The static rendering steps aside so the editor is the only writable copy on screen.
+  expect(editing.querySelector(".turn-body"), "the static body must not sit beside the editor").toBe(null);
+  expect(composer.isConnected, "the composer stays free for a NEW reply").toBe(true);
+});
+
+test("only the turn being edited grows an edit host", () => {
+  const t = threadWith(["first", "second"]);
+  const el = paneEl();
+  const editingHandle = t.view().thread.replies[1]!.handle;
+  renderPane({ view: t.view(), paneEl: el, ...withAgent("julian"), editingHandle });
+  expect(el.querySelectorAll(".turn-edit-host")).toHaveLength(1);
+  expect(el.querySelector(`[data-reply="${editingHandle}"] .turn-edit-host`)).not.toBe(null);
+});
+
+test("Edit, Save, Cancel and Retract each report the reply they belong to", () => {
+  const t = threadWith(["mine"]);
+  const el = paneEl();
+  const calls: string[] = [];
+  const replyHandle = t.view().thread.replies[0]!.handle;
+
+  renderPane({
+    view: t.view(), paneEl: el, ...withAgent("julian"),
+    onEdit: (h) => calls.push(`edit:${h}`),
+    onRetractReply: (h) => calls.push(`retract:${h}`),
+  });
+  el.querySelector<HTMLButtonElement>("[aria-label='Edit reply']")!.click();
+  el.querySelector<HTMLButtonElement>("[aria-label='Retract reply']")!.click();
+
+  renderPane({
+    view: t.view(), paneEl: el, ...withAgent("julian"), editingHandle: replyHandle,
+    onSaveEdit: (h) => calls.push(`save:${h}`),
+    onCancelEdit: () => calls.push("cancel"),
+  });
+  el.querySelector<HTMLButtonElement>("[aria-label='Save reply']")!.click();
+  el.querySelector<HTMLButtonElement>("[aria-label='Cancel edit']")!.click();
+
+  expect(calls).toEqual([
+    `edit:${replyHandle}`, `retract:${replyHandle}`, `save:${replyHandle}`, "cancel",
+  ]);
+});
+
+// `onSaveEdit` carries the HANDLE and nothing else. The caller owns the mounted editor and is
+// the only thing that can serialize it to markdown; a pane that read `textContent` back off
+// the host would silently drop every mark the author applied.
+test("the pane never tries to read the edit's text itself", () => {
+  const t = threadWith(["mine"]);
+  const el = paneEl();
+  const replyHandle = t.view().thread.replies[0]!.handle;
+  let sawArgs: unknown[] = [];
+  renderPane({
+    view: t.view(), paneEl: el, ...withAgent("julian"), editingHandle: replyHandle,
+    onSaveEdit: (...args: unknown[]) => { sawArgs = args; },
+  });
+  el.querySelector<HTMLButtonElement>("[aria-label='Save reply']")!.click();
+  expect(sawArgs).toEqual([replyHandle]);
 });
 
 // A rebuilt turn must REPLACE its stale node, not join it. Found by the fifth mode's

@@ -326,10 +326,22 @@ test("the composer is transparent and unboxed", () => {
 
 // The composer can PRODUCE lists, quotes and fences as of this slice. Giving it its own copy
 // of their typography is how two surfaces start disagreeing about what a list looks like.
-test("block typography is shared between the two editable surfaces", () => {
+test("block typography is shared between the editable surfaces", () => {
   expect(css).toMatch(/#editor ul,\s*\.composer-input ul/);
   expect(css).toMatch(/#editor blockquote,\s*\.composer-input blockquote/);
   expect(css).toMatch(/#editor pre,\s*\.composer-input pre/);
+});
+
+// The in-turn editor is the THIRD editable surface, and therefore a third place the
+// trailing-space bug can appear. It joins the shared block rules and carries pre-wrap for
+// exactly the reason the other two do.
+test("the in-turn editor carries pre-wrap and joins the shared block typography", () => {
+  const i = css.indexOf(".turn-edit-host {");
+  expect(i, "no .turn-edit-host rule in newsprint.css").toBeGreaterThan(-1);
+  expect(css.slice(i, css.indexOf("}", i))).toMatch(/white-space:\s*pre-wrap/);
+  expect(css).toMatch(/\.turn-edit-host ul/);
+  expect(css).toMatch(/\.turn-edit-host blockquote/);
+  expect(css).toMatch(/\.turn-edit-host pre/);
 });
 
 // The box is gone, so emptiness needs a word instead of an outline.

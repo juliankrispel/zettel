@@ -27,7 +27,17 @@ export interface RenderPaneOpts {
   // The reply currently open for editing, if any. Its turn is never rebuilt while this names
   // it -- see `syncTurns`.
   readonly editingHandle?: string | null;
+  readonly onEdit?: (handle: string) => void;
+  readonly onRetractReply?: (handle: string) => void;
+  // Carries the HANDLE and nothing else, deliberately. The CALLER owns the mounted editor and
+  // is the only thing that can serialize it to markdown; a pane that read `textContent` back
+  // off the host would silently drop every mark the author applied.
+  readonly onSaveEdit?: (handle: string) => void;
+  readonly onCancelEdit?: () => void;
 }
+
+/** The node a caller mounts the in-turn editor into. Empty; the pane never writes to it. */
+export const TURN_EDIT_HOST_CLASS = "turn-edit-host";
 
 // `#pane-body` is created once and reused -- `prepend` (not `append`) so that on the very
 // first render, if the caller already mounted `#pane-composer` as a static sibling, the body
@@ -118,6 +128,18 @@ const turn = (reply: Reply, opts: RenderPaneOpts): HTMLElement => {
   byline.className = "turn-byline";
   byline.textContent = reply.author;
   el.append(byline);
+
+  if (reply.handle === opts.editingHandle) {
+    // The static rendering steps ASIDE while an edit is open, rather than sitting beside the
+    // editor: two copies of one reply on screen, one of them writable, is a question the
+    // reader should never have to answer.
+    el.dataset["editing"] = "true"; // read back by `syncTurns` -- see its `keep` rule
+    const host = document.createElement("div");
+    host.className = TURN_EDIT_HOST_CLASS;
+    el.append(host, editControls(reply.handle, opts));
+    return el;
+  }
+
   for (const block of reply.blocks) {
     const p = document.createElement("p");
     p.className = "turn-body";
@@ -127,7 +149,43 @@ const turn = (reply: Reply, opts: RenderPaneOpts): HTMLElement => {
   if (opts.agent !== undefined && opts.onReact !== undefined) {
     el.append(reactionRow(opts.agent, reply.handle, reply.reactions, opts.onReact));
   }
+  // Authorship is the gate on editing and retracting, not presence in the thread -- anyone may
+  // react to a reply, only its author may rewrite or withdraw it.
+  if (opts.agent !== undefined && reply.author === opts.agent) {
+    el.append(authorControls(reply.handle, opts));
+  }
   return el;
+};
+
+const control = (label: string, text: string, onClick: () => void): HTMLButtonElement => {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "turn-control";
+  b.setAttribute("aria-label", label);
+  b.textContent = text;
+  // The row sits inside a clickable turn; acting on a reply must not also toggle the thread.
+  b.onclick = (e) => { e.stopPropagation(); onClick(); };
+  return b;
+};
+
+const authorControls = (handle: string, opts: RenderPaneOpts): HTMLElement => {
+  const row = document.createElement("div");
+  row.className = "turn-controls";
+  row.append(
+    control("Edit reply", "Edit", () => opts.onEdit?.(handle)),
+    control("Retract reply", "Retract", () => opts.onRetractReply?.(handle)),
+  );
+  return row;
+};
+
+const editControls = (handle: string, opts: RenderPaneOpts): HTMLElement => {
+  const row = document.createElement("div");
+  row.className = "turn-controls is-editing";
+  row.append(
+    control("Save reply", "Save", () => opts.onSaveEdit?.(handle)),
+    control("Cancel edit", "Cancel", () => opts.onCancelEdit?.()),
+  );
+  return row;
 };
 
 // `.pane-replies` is created ONCE and reused, for the same reason `#pane-body` is: a turn can
@@ -186,8 +244,24 @@ const syncTurns = (host: HTMLElement, replies: readonly Reply[], opts: RenderPan
   // pane.test.ts and was caught only by a red-first probe failing on turn count.
   const desired = live.map((reply) => {
     const existing = byHandle.get(reply.handle) ?? null;
-    const keep = existing !== null
-      && (reply.handle === opts.editingHandle || existing.dataset["rev"] === revisionOf(reply));
+    // Four transitions, and only ONE of them keeps a node unconditionally:
+    //
+    //   editing -> editing      KEEP, whatever the content says. This is the exemption: a
+    //                           peer's reply beside it, or a peer's reaction ON it, must not
+    //                           rebuild the node holding the author's caret.
+    //   editing -> not editing  REBUILD, so the edit closes and every update withheld during
+    //                           it lands at once.
+    //   not editing -> editing  REBUILD, so the edit can OPEN. An earlier version keyed the
+    //                           exemption on the handle alone and so refused this transition
+    //                           too -- the edit host was never rendered and Save never
+    //                           appeared. Caught by the controls test, not by reasoning.
+    //   otherwise               keep only while the content fingerprint matches.
+    const wasEditing = existing?.dataset["editing"] === "true";
+    const willEdit = reply.handle === opts.editingHandle;
+    const keep = existing !== null && (
+      willEdit === wasEditing
+      && (willEdit || existing.dataset["rev"] === revisionOf(reply))
+    );
     if (keep) return existing;
     const fresh = turn(reply, opts);
     existing?.replaceWith(fresh);
