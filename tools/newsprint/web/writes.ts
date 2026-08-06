@@ -78,6 +78,9 @@ export interface Writer {
   // `value` is the state to move to: true adds, false retracts.
   react(thread: string, target: string, emoji: string, value: boolean): void;
   retractReply(thread: string, replyHandle: string): void;
+  // In-place edit. The reply's range is derived from `replyHandle` inside the builder, at the
+  // moment the mint runs -- never captured when the edit opened on screen (ADR 024).
+  editReply(thread: string, replyHandle: string, text: string): void;
 }
 
 export const createWriter = (deps: WriteDeps): Writer => {
@@ -155,6 +158,10 @@ export const createWriter = (deps: WriteDeps): Writer => {
     retractReply(thread, replyHandle) {
       ensureFlushed();
       postAndApply(client.retractReply(thread, replyHandle));
+    },
+    editReply(thread, replyHandle, text) {
+      ensureFlushed();
+      postAndApply(client.editReply(thread, replyHandle, text, undefined, deps.mentionableSeats?.() ?? []));
     },
     image(src, alt, afterBlock) {
       ensureFlushed();

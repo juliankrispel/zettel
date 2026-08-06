@@ -602,6 +602,39 @@ test("writer.retractReply flushes, mints, posts, and the reply reads deleted", (
   editor.destroy();
 });
 
+test("writer.editReply rewrites a reply in place, through the write door", () => {
+  const client = seedRecord("Zettel is different.");
+  const editor = mountSeeded(client);
+
+  let flushed = 0;
+  const posted: { name: string }[] = [];
+  const writer = createWriter({
+    client, editor, post: (f) => posted.push(f),
+    scheduler: { flush: () => { flushed++; }, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+    boundary: immediateBoundary(editor, client),
+  });
+
+  const handle = writer.comment(1, 7);
+  writer.reply(handle, "lets do it");
+  const replyHandle = readThreads(client.doc).find((t) => t.handle === handle)!.replies[0]!.handle;
+  writer.react(handle, replyHandle, "👍", true);
+  flushed = 0;
+  posted.length = 0;
+
+  writer.editReply(handle, replyHandle, "let's do it");
+
+  expect(flushed, "flush precedes the mint, same as every other verb").toBe(1);
+  expect(posted.length, "the edit reached the wire").toBe(1);
+  assertNoCrossDocCollision(client.doc, editor.doc, "julian");
+
+  const thread = readThreads(client.doc).find((t) => t.handle === handle)!;
+  expect(thread.replies, "an edit must not add a reply").toHaveLength(1);
+  expect(thread.replies[0]!.handle, "identity survives").toBe(replyHandle);
+  expect(thread.replies[0]!.blocks.map((b) => b.text)).toEqual(["let's do it"]);
+  expect(thread.replies[0]!.reactions.map((r) => r.emoji), "reactions survive").toEqual(["👍"]);
+  editor.destroy();
+});
+
 test("both new verbs refuse to mint while a composition is open, like every other verb", () => {
   const client = seedRecord("Zettel is different.");
   const editor = mountSeeded(client);
