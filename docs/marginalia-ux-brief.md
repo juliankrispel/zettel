@@ -143,6 +143,22 @@ deep-linking (the addressing slice); promote-to-gloss (Project C slice 2).
 > Finding 1: the capability existed and had no door. **3c still owns** draft-then-submit, a real
 > rich editing surface, and Finding 4's form language for this field.
 
+> **Note 2026-08-06 — the remote caret has no shape at a block boundary.** Filed out of the
+> presence-wire fix ([ADR 024](decisions/024-names-at-the-boundaries.md)), which found it by
+> construction while measuring something else. A remote caret is painted as a `Decoration` — a
+> range of characters — and `.remote-caret` styles it as an inset bar on the LEFT edge of the
+> character it precedes. That reads correctly mid-paragraph and produces **nothing at all** when
+> the caret rests at the end of a block, because the position it names is the next block's marker
+> and a marker has no text node to decorate. So a peer whose caret sits at the end of a paragraph
+> — an extremely ordinary place for a caret to sit — is invisible to everyone else.
+>
+> **Pre-existing and unchanged by ADR 024**: the old offset wire only appeared to render one there
+> by landing in the following block, which was the clairvoyance bug, not a working caret. **Not a
+> patch:** a caret is a boundary, not a span, and `Decoration` cannot currently express a
+> zero-width one. Painting the preceding character instead would put the bar on the wrong edge.
+> The real fix is a projection design decision — teach `Decoration` a boundary shape — which is
+> why this is named here rather than fixed there. Tracked with its slice on task-board row 35.
+
 ## What already meets the standard (keep, and generalize)
 
 The active-card ↔ anchor-highlight coupling (amber border + deeper tint) is slip-quality —
