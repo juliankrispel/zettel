@@ -560,6 +560,11 @@ test("carried: the whole scene end to end -- select, comment, reply, resolve, th
     // very sentence reached the record as "areplyfromthewhole-scenegate". Asserted on the
     // SCREEN as well as in the record below, so a regression says which half broke.
     await expect(composerInput).toHaveText("a reply from the whole-scene gate");
+    // `toHaveText` NORMALIZES whitespace, so on its own it observes interior collapse (the
+    // failure mode above) but NOT a trailing-space-only regression -- and a gate must be able
+    // to observe the failure mode it guards. The retry does the waiting; this exact read does
+    // the guarding. Two lines, both modes covered, instead of a documented gap.
+    expect(await composerInput.textContent()).toBe("a reply from the whole-scene gate");
 
     await page.locator(".composer-send").click();
     await expect.poll(
