@@ -239,7 +239,21 @@ const FloatingToolbar = (props: ToolbarProps) => {
 
 export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) => {
   const { host } = opts;
-  const container = host.parentElement ?? document.body;
+  // THE SHELL LIVES ON `document.body`, NOT beside its host, and that is a positioning
+  // requirement rather than a preference.
+  //
+  // It is `position: fixed` and is given VIEWPORT coordinates. A `transform`, `filter` or
+  // `will-change: transform` on ANY ancestor makes that ancestor the containing block for
+  // fixed-position descendants (CSS Transforms §3), at which point those viewport coordinates
+  // are silently reinterpreted as relative to the ancestor's box.
+  //
+  // `#pane` carries BOTH `transform: translate3d(...)` and `will-change: transform` for its
+  // slide-in. Appending beside the composer's host -- inside `#pane` -- displaced the toolbar
+  // by exactly `#pane`'s origin. Measured in real Chromium: the code set left/top
+  // 786.28/209.41 and the box rendered at 1532.52/273.41, a difference of 746.2/64.0 against
+  // a pane origin of 745.23/64.0. The placement maths was right the whole time; the
+  // containing block was wrong.
+  const container = host.ownerDocument.body;
   const shell = document.createElement("div");
   shell.className = "floating-toolbar-shell";
   if (opts.surfaceId !== undefined) shell.setAttribute(SURFACE_ATTR, opts.surfaceId);
