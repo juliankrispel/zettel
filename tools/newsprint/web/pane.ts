@@ -176,15 +176,28 @@ const syncTurns = (host: HTMLElement, replies: readonly Reply[], opts: RenderPan
     byHandle.set(handle, el);
   }
 
-  let cursor: Element | null = host.firstElementChild;
-  for (const reply of live) {
+  // Two passes, because doing it in one is how the stale node gets left behind. The first
+  // decides WHICH node represents each reply -- replacing a stale one IN PLACE, so it leaves
+  // the DOM at the moment its successor enters it. The second puts the results in order.
+  //
+  // An earlier single-pass version inserted the fresh node and never removed the old, leaving
+  // a duplicate that READ correctly (querySelector returns the first match, and the fresh node
+  // was inserted first) while doubling every changed turn. It survived every other test in
+  // pane.test.ts and was caught only by a red-first probe failing on turn count.
+  const desired = live.map((reply) => {
     const existing = byHandle.get(reply.handle) ?? null;
     const keep = existing !== null
       && (reply.handle === opts.editingHandle || existing.dataset["rev"] === revisionOf(reply));
-    const node = keep ? existing : turn(reply, opts);
-    if (node !== cursor) host.insertBefore(node, cursor);
-    else cursor = node.nextElementSibling;
-  }
+    if (keep) return existing;
+    const fresh = turn(reply, opts);
+    existing?.replaceWith(fresh);
+    return fresh;
+  });
+
+  desired.forEach((node, i) => {
+    const at = host.children[i] ?? null;
+    if (at !== node) host.insertBefore(node, at);
+  });
 };
 
 export const renderPane = (opts: RenderPaneOpts): void => {

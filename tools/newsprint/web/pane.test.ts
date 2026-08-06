@@ -273,8 +273,21 @@ test("a peer reply arriving mid-edit leaves the edited turn's node and caret unt
   sel.addRange(range);
   expect(sel.anchorNode, "fixture: the caret is inside the edited turn").toBe(caretNode);
 
-  // A peer's reply lands while the edit is open.
+  // TWO peer arrivals while the edit is open, and they are different hazards.
+  //
+  // A reply BESIDE the turn only needs the reconcile to leave untouched turns alone. A
+  // reaction ON the edited turn is the sharper one: it changes that turn's own `revisionOf`,
+  // so a reconcile that let staleness outrank the open-edit exemption would rebuild exactly
+  // the node holding the caret -- the composer's 2026-07-26 defect with a friendlier trigger.
+  // The exemption must win, and the repaint must defer until the editor closes (proven in the
+  // test below this one).
   t.c.reply(t.handle, "a peer, mid-edit", 1_785_000_000_070);
+  t.c.react(t.handle, editingHandle, "👍", true, 1_785_000_000_071);
+  expect(
+    t.view().thread.replies.find((r) => r.handle === editingHandle)!.reactions,
+    "fixture: the peer's reaction really landed on the EDITED reply",
+  ).toHaveLength(1);
+
   renderPane({ view: t.view(), paneEl: el, ...noop, editingHandle });
 
   // SOFT, deliberately: these are four DISTINCT failure modes of one defect, and a hard
@@ -286,7 +299,52 @@ test("a peer reply arriving mid-edit leaves the edited turn's node and caret unt
   expect.soft(caretNode.isConnected, "the caret's text node was thrown away").toBe(true);
   expect.soft(window.getSelection()!.anchorNode, "the caret moved").toBe(caretNode);
   expect.soft(window.getSelection()!.anchorOffset, "the caret shifted within its node").toBe(5);
+  // THE FIFTH MODE: the open-edit exemption outranks reaction staleness. If this one alone
+  // fails, the reconcile is letting `revisionOf` win over `editingHandle`.
+  expect.soft(
+    el.querySelector<HTMLElement>(`[data-reply="${editingHandle}"]`)?.querySelector(".turn-edit-host"),
+    "a peer REACTION on the edited turn rebuilt it",
+  ).toBe(host);
   expect(el.querySelectorAll(".turn"), "the peer's turn still arrived").toHaveLength(2);
+});
+
+// The other half of the exemption, and the half that makes it a DEFERRAL rather than a
+// swallowed update: the peer's reaction was withheld from the screen while the editor was
+// open, and lands the moment it closes. An exemption that lost the update would be a
+// different bug wearing the same fix.
+test("a reaction withheld during an edit repaints as soon as the edit closes", () => {
+  const t = threadWith(["mine"]);
+  const el = paneEl();
+  const editingHandle = t.view().thread.replies[0]!.handle;
+  renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, ...noop, editingHandle });
+
+  t.c.react(t.handle, editingHandle, "👍", true, 1_785_000_000_075);
+  renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, ...noop, editingHandle });
+  expect(el.querySelector(".rx-row > .chip"), "the reaction must not repaint mid-edit").toBe(null);
+
+  // The edit closes. Nothing else changed; the deferred repaint is owed and must now land.
+  renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, ...noop, editingHandle: null });
+  expect(el.querySelector(".rx-row > .chip")!.textContent).toBe("👍 1");
+});
+
+// A rebuilt turn must REPLACE its stale node, not join it. Found by the fifth mode's
+// red-first probe, which failed on turn COUNT rather than on the exemption it was probing:
+// the reconcile inserted the fresh node and left the old one in the DOM beside it. Every
+// other test in this file happened to survive it, because `querySelector` returns the first
+// match and the fresh node was inserted first -- a duplicate that reads correctly is the
+// worst kind, so it gets its own count assertion.
+test("a turn whose content changed replaces its node rather than joining it", () => {
+  const t = threadWith(["mine"]);
+  const el = paneEl();
+  renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, ...noop });
+  const replyHandle = t.view().thread.replies[0]!.handle;
+
+  t.c.react(t.handle, replyHandle, "👍", true, 1_785_000_000_095);
+  renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, ...noop });
+
+  expect(el.querySelectorAll(".turn"), "the stale node was left beside the fresh one").toHaveLength(1);
+  expect(el.querySelectorAll(`[data-reply="${replyHandle}"]`)).toHaveLength(1);
+  expect(el.querySelector(".rx-row > .chip")!.textContent).toBe("👍 1");
 });
 
 test("a retracted reply's turn is removed", () => {
@@ -315,5 +373,5 @@ test("a turn whose reactions changed is repainted", () => {
   t.c.react(t.handle, replyHandle, "👍", true, 1_785_000_000_090);
   renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, ...noop });
 
-  expect(el.querySelector(".rx-row .chip")!.textContent).toBe("👍 1");
+  expect(el.querySelector(".rx-row > .chip")!.textContent).toBe("👍 1");
 });
