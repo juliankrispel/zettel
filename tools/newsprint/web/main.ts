@@ -863,6 +863,10 @@ const load = async (): Promise<void> => {
   // the Study pane on the newly minted thread.
   attachFloatingToolbar({
     host: $("editor"),
+    features: DOCUMENT_FEATURES,
+    // The document surface's id, so a chord issued while the link form holds focus still
+    // resolves here rather than to nothing (surfaces.ts's SURFACE_ATTR).
+    ...(documentSurface !== null ? { surfaceId: documentSurface.id } : {}),
     editor: () => editor,
     getSelection: () => editor?.selectionOffsets() ?? null,
     onComment: (from, to) => {

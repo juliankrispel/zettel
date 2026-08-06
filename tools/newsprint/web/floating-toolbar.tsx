@@ -9,20 +9,31 @@ import {
   Heading3,
   Link,
   Link2Off,
+  List,
   MessageSquarePlus,
   Pilcrow,
+  Quote,
   SquareCode,
   X,
 } from "lucide-preact";
 import { render, type ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { Button } from "./ui.tsx";
+import { SURFACE_ATTR, type SurfaceFeatures } from "./surfaces.ts";
 
 export interface FloatingToolbarOpts {
   readonly host: HTMLElement;
+  /** What this surface may do — decides which buttons exist at all (surfaces.ts). */
+  readonly features: SurfaceFeatures;
+  // Stamped on the shell so `surfaceAt` can attribute focus that has legitimately left the
+  // host. The buttons never take focus (IconButton preventDefaults on mousedown), but the
+  // link form's input does, deliberately — and the shell is a SIBLING of the host, so a
+  // containment walk from that input finds nothing. See SURFACE_ATTR's own doc comment.
+  readonly surfaceId?: string;
   editor(): Editor | null;
   getSelection(): { from: number; to: number } | null;
-  onComment(from: number, to: number): void;
+  /** Omitted on surfaces without `features.comment` — a draft has nothing to anchor to. */
+  onComment?(from: number, to: number): void;
 }
 
 export const FLOATING_TOOLBAR_CLASS = "floating-toolbar";
@@ -127,8 +138,10 @@ const IconButton = ({ label, children, onClick }: IconButtonProps) => (
 );
 
 interface ToolbarProps extends ToolbarState {
-  onFormat(type: "paragraph" | "heading" | "heading-2" | "heading-3" | "code"): void;
+  readonly features: SurfaceFeatures;
+  onFormat(type: "paragraph" | "heading" | "heading-2" | "heading-3" | "code" | "blockquote"): void;
   onTodoList(): void;
+  onList(): void;
   onInlineCode(): void;
   onComment(): void;
   onOpenLink(): void;
@@ -155,16 +168,42 @@ const FloatingToolbar = (props: ToolbarProps) => {
       aria-hidden={props.open ? "false" : "true"}
     >
       <div className="floating-toolbar-buttons">
-        <IconButton label="Paragraph" onClick={() => props.onFormat("paragraph")}><Pilcrow {...iconProps} /></IconButton>
-        <IconButton label="Heading 1" onClick={() => props.onFormat("heading")}><Heading1 {...iconProps} /></IconButton>
-        <IconButton label="Heading 2" onClick={() => props.onFormat("heading-2")}><Heading2 {...iconProps} /></IconButton>
-        <IconButton label="Heading 3" onClick={() => props.onFormat("heading-3")}><Heading3 {...iconProps} /></IconButton>
-        <IconButton label="Code block" onClick={() => props.onFormat("code")}><SquareCode {...iconProps} /></IconButton>
-        <IconButton label="Todo list" onClick={props.onTodoList}><Check {...iconProps} /></IconButton>
-        <IconButton label="Inline code" onClick={props.onInlineCode}><Code {...iconProps} /></IconButton>
+        {/* Paragraph is not gated on a feature of its own: it is the ground state, and how a
+            block gets turned BACK into prose. Offered wherever ANY block feature is. */}
+        {props.features.blocks.size > 0 ? (
+          <IconButton label="Paragraph" onClick={() => props.onFormat("paragraph")}><Pilcrow {...iconProps} /></IconButton>
+        ) : null}
+        {props.features.blocks.has("heading") ? (
+          <IconButton label="Heading 1" onClick={() => props.onFormat("heading")}><Heading1 {...iconProps} /></IconButton>
+        ) : null}
+        {props.features.blocks.has("heading-2") ? (
+          <IconButton label="Heading 2" onClick={() => props.onFormat("heading-2")}><Heading2 {...iconProps} /></IconButton>
+        ) : null}
+        {props.features.blocks.has("heading-3") ? (
+          <IconButton label="Heading 3" onClick={() => props.onFormat("heading-3")}><Heading3 {...iconProps} /></IconButton>
+        ) : null}
+        {props.features.blocks.has("code-block") ? (
+          <IconButton label="Code block" onClick={() => props.onFormat("code")}><SquareCode {...iconProps} /></IconButton>
+        ) : null}
+        {props.features.blocks.has("list") ? (
+          <IconButton label="Bulleted list" onClick={props.onList}><List {...iconProps} /></IconButton>
+        ) : null}
+        {props.features.blocks.has("todo-list") ? (
+          <IconButton label="Todo list" onClick={props.onTodoList}><Check {...iconProps} /></IconButton>
+        ) : null}
+        {props.features.blocks.has("blockquote") ? (
+          <IconButton label="Blockquote" onClick={() => props.onFormat("blockquote")}><Quote {...iconProps} /></IconButton>
+        ) : null}
+        {props.features.marks.has("code") ? (
+          <IconButton label="Inline code" onClick={props.onInlineCode}><Code {...iconProps} /></IconButton>
+        ) : null}
         <span className="floating-toolbar-separator" aria-hidden="true" />
-        <IconButton label="Edit link" onClick={props.onOpenLink}><Link {...iconProps} /></IconButton>
-        <IconButton label="Comment on selection" onClick={props.onComment}><MessageSquarePlus {...iconProps} /></IconButton>
+        {props.features.marks.has("link") ? (
+          <IconButton label="Edit link" onClick={props.onOpenLink}><Link {...iconProps} /></IconButton>
+        ) : null}
+        {props.features.comment ? (
+          <IconButton label="Comment on selection" onClick={props.onComment}><MessageSquarePlus {...iconProps} /></IconButton>
+        ) : null}
       </div>
       {props.linkOpen ? (
         <form
@@ -203,6 +242,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
   const container = host.parentElement ?? document.body;
   const shell = document.createElement("div");
   shell.className = "floating-toolbar-shell";
+  if (opts.surfaceId !== undefined) shell.setAttribute(SURFACE_ATTR, opts.surfaceId);
   shell.style.position = "fixed";
   shell.style.left = "0px";
   shell.style.top = "0px";
@@ -226,6 +266,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
     render(
       <FloatingToolbar
         {...state}
+        features={opts.features}
         onFormat={(type) => {
           restoreSelection();
           opts.editor()?.setBlockType(type);
@@ -236,6 +277,11 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
           opts.editor()?.todoList();
           scheduleRefresh();
         }}
+        onList={() => {
+          restoreSelection();
+          opts.editor()?.toggleList();
+          scheduleRefresh();
+        }}
         onInlineCode={() => {
           restoreSelection();
           opts.editor()?.code();
@@ -244,7 +290,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
         onComment={() => {
           const model = current?.model;
           if (!model) return;
-          opts.onComment(model.from, model.to);
+          opts.onComment?.(model.from, model.to);
           hide();
         }}
         onOpenLink={() => {
