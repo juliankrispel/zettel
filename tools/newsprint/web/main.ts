@@ -25,7 +25,8 @@ import { renderCommentControls } from "./comment-controls.tsx";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
 import { installImageIngest } from "./image-ingest.ts";
 import { createImageUploadPresenter } from "./image-upload-ui.ts";
-import { parseRemoteSelections, remoteSelectionDecorations, type RemoteSelection } from "./selection-presence.ts";
+import { parseRemoteSelections, remoteSelectionDecorations, selectionFrame, type RemoteSelection } from "./selection-presence.ts";
+import { createEphemeralPost } from "./ephemeral-post.ts";
 import { createReliablePoster, type ReliablePoster, type WireFile } from "../../collab-proto/web/reliable-post.ts";
 import {
   createAttributionPainter,
@@ -289,26 +290,30 @@ const syncMastheadHeight = (): void => {
   document.documentElement.style.setProperty("--masthead-height", `${masthead.offsetHeight}px`);
 };
 
-const postEphemeral = (path: string, body: unknown): void => {
-  void fetch(`${BUTLER}${path}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  }).catch(() => {
-    // Ephemeral presence is advisory. Failed cursor frames must not raise the write alarm.
-  });
-};
+// Ephemeral presence is advisory: a failed cursor frame must not raise the write alarm. It must
+// still be SAYABLE, though -- see ephemeral-post.ts for why a refusal gets a console.warn while a
+// transport blip stays quiet, and for the wire-skew case that made the difference matter.
+const postEphemeral = createEphemeralPost({ butler: BUTLER });
 
+// This seat's caret, published to peers as NAMES rather than offsets (see selection-presence.ts's
+// header for why: an offset is a claim about a document version, and the receiver has a different
+// one). `editor.doc` is deliberately the doc `selectionOffsets()` measured against -- the one on
+// THIS screen -- so the conversion is exact at the moment it is made, and stays exact for every
+// reader afterwards however either document moves.
+//
+// Still ephemeral, still never recorded: `postEphemeral` reaches the butler's in-memory presence
+// channel, and no path from here touches `txns/` (docs/agent-presence.md § 5).
 const publishSelectionNow = (): void => {
   selectionTimer = null;
   const range = editor?.selectionOffsets() ?? null;
-  const payload = range === null ? "" : JSON.stringify({ seat: AGENT, from: range.from, to: range.to });
+  const frame = range === null || editor === null ? null : selectionFrame(editor.doc, range.from, range.to);
+  const payload = frame === null ? "" : JSON.stringify({ seat: AGENT, ...frame });
   if (payload === lastSelectionPayload) return;
   lastSelectionPayload = payload;
-  if (range === null) {
+  if (frame === null) {
     postEphemeral("/selection/clear", { seat: AGENT });
   } else {
-    postEphemeral("/selection", { seat: AGENT, from: range.from, to: range.to });
+    postEphemeral("/selection", { seat: AGENT, from: frame.from, to: frame.to });
   }
 };
 

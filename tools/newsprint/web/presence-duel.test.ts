@@ -1,0 +1,254 @@
+// @vitest-environment jsdom
+//
+// THE PRESENCE DUEL: two seats, one record, real gestures, real DOM. Both members reproduce a
+// field finding from Julian's live two-window walk (ADR 022's field findings), and both were RED
+// against the offset-carrying wire format this file's fix replaced -- measured, not assumed; the
+// numbers each one produced under the old code are recorded in the comments below.
+//
+// WHY THIS IS A SECOND FIXTURE AND NOT AN EXTENSION. `packages/fuzz/src/concurrency-fixture.ts`
+// asks its second consumer to extend it rather than birth a rival, and that instruction is
+// obeyed everywhere it applies. It does not apply here: that fixture scripts TRANSACTION
+// interleavings between two seats with no DOM and no editor, and everything these two gates
+// discriminate lives in the gap between the Store's head and the pixels -- a deferred render, a
+// caret measured off a real Selection, a decoration that did or did not reach a text node.
+// There is nothing there to inherit. The transactions these seats exchange are produced by real
+// gestures precisely so that the SENDER'S post-gesture state (its caret after a backspace, its
+// selection after an undo) is observed rather than invented, which is where the first two
+// attempts at reproducing the ghost went wrong.
+import { test, expect } from "vitest";
+import { doc, marker, materialize, pid, text, type Doc } from "@zettel/model";
+import { mount, type MountHandle } from "@zettel/view-dom";
+import { mountConversation } from "./boot.ts";
+import { createLiveSync } from "./live-sync.ts";
+import { parseRemoteSelections, remoteSelectionDecorations, selectionFrame, type RemoteSelection } from "./selection-presence.ts";
+
+const threeBlocks = (): Doc => doc(
+  marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "alpha"),
+  marker(pid("julian", 10), "paragraph"), text(pid("julian", 11), "bravo"),
+  marker(pid("julian", 20), "paragraph"), text(pid("julian", 21), "charlie"),
+);
+
+// The butler's selection channel, at the fidelity that matters here: the LATEST FRAME PER SEAT,
+// nothing older retained, a disconnecting seat's frame dropped. The transport is a Map because
+// the transport is not what is under test -- `tools/butler/test/butler.test.ts` owns the wire.
+const channel = () => {
+  const frames = new Map<string, RemoteSelection>();
+  return {
+    // Deliberately round-trips through JSON and `parseRemoteSelections`, so a frame that cannot
+    // survive the wire fails HERE rather than in a browser.
+    post: (seat: string, frame: { from: unknown; to: unknown }): void => {
+      const parsed = parseRemoteSelections(JSON.parse(JSON.stringify([{ seat, ...frame, since: 1 }])));
+      if (parsed.length !== 1) throw new Error(`frame for ${seat} did not survive the wire`);
+      frames.set(seat, parsed[0]!);
+    },
+    disconnect: (seat: string): void => { frames.delete(seat); },
+    latest: (): readonly RemoteSelection[] => [...frames.values()],
+  };
+};
+
+const blockOf = (host: HTMLElement, selector: string): number =>
+  [...host.querySelectorAll("p")].findIndex((p) => p.querySelector(selector) !== null);
+
+const painted = (host: HTMLElement): string[] =>
+  [...host.querySelectorAll(".remote-selection")].map((e) => e.textContent ?? "");
+
+// A decorated run is wrapped in a <span>, so a block's first child is not reliably its text --
+// which is itself worth stating: the presence layer changes the shape of the DOM a gesture has
+// to aim at, and a fixture that assumes otherwise silently aims at the wrong node.
+const firstTextNode = (el: Element): Text => {
+  const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const node = walker.nextNode();
+  if (node === null) throw new Error(`no text node under <${el.tagName.toLowerCase()}>`);
+  return node as Text;
+};
+
+// ---------------------------------------------------------------------------------------
+// Finding 1 -- the clairvoyant cursor.
+//
+// SHAPE AND FIXTURE, in the name and again here because ADR 022's amendment asks for both: ONE
+// remote seat, typing a single character at the END OF A BLOCK, while the reader's render is
+// held behind an OPEN COMPOSITION by the real `createPeerRenderBoundary` (not a stubbed flag).
+// End-of-block is the shape that discriminates: an insert mid-paragraph moves the caret past a
+// character the reader has already rendered, so a positional frame is merely off by one and the
+// caret stays in the right block. At the end of a block the next position is the FOLLOWING
+// BLOCK'S MARKER, so the same off-by-one crosses a block boundary and becomes visible.
+// MEASURED under the old offset wire, with the boundary genuinely pending: sender doc
+// " alpha! bravo charlie", reader's screen " alpha bravo charlie", sender caret offset 7,
+// decoration `{from:7,to:8}` -- painted onto the "b" of "bravo", block index 1. The caret was
+// not off by one; it was in the wrong block, a whole version ahead of the text it belongs to.
+test("clairvoyant cursor: with the render deferred mid-composition, a peer's post-insert caret must resolve against the BOUNDARY SNAPSHOT, not the Store head (fixture: 2 seats, 1-char insert at end of block 1)", () => {
+  const aHost = document.createElement("div");
+  const bHost = document.createElement("div");
+  const bRail = document.createElement("aside");
+  document.body.append(aHost, bHost, bRail);
+
+  const d0 = threeBlocks();
+  const a: MountHandle = mount(aHost, d0, { agent: "seat-a" });
+  const wire = channel();
+  let selections: readonly RemoteSelection[] = [];
+
+  const b = mountConversation({
+    agent: "seat-b", doc: d0, editorHost: bHost, railEl: bRail,
+    extraDecorations: (dd) => remoteSelectionDecorations(dd, selections, "seat-b"),
+  });
+
+  // The Store's head -- ADR 023: a peer transaction is folded UNCONDITIONALLY. Only the render
+  // waits. `storeDoc` is that head; `b.doc` is what the screen is showing.
+  let storeDoc = d0;
+  let composing = true;
+  const liveSync = createLiveSync({
+    editor: { isComposing: () => composing, setDoc: (d) => b.setDoc(d) },
+    client: { get doc() { return storeDoc; } },
+    scheduler: { pendingCount: () => 0, flush: () => {} },
+  });
+  a.onCommit(() => { storeDoc = a.getDoc(); liveSync.boundary.peerArrived(); });
+
+  // A presence frame repaints decorations; it never advances the doc on screen.
+  const publishA = (): void => {
+    const range = a.selectionOffsets();
+    if (range === null) { wire.disconnect("seat-a"); } else {
+      wire.post("seat-a", selectionFrame(a.getDoc(), range.from, range.to));
+    }
+    selections = wire.latest();
+    b.refresh();
+  };
+
+  try {
+    // A puts its caret at the end of "alpha" and types "!".
+    const textNode = aHost.querySelector("p")!.firstChild!;
+    const range = document.createRange();
+    range.setStart(textNode, 5);
+    range.collapse(true);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+    aHost.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "!", cancelable: true, bubbles: true }));
+    publishA();
+
+    // The fixture is genuinely in the deferred state -- asserted, not assumed. Without this a
+    // later change to the boundary could quietly turn this into a converged-state test, which is
+    // the "fixture cannot produce the failure" trap ADR 022's qualifier names.
+    expect(liveSync.boundary.pending(), "the render must still be owed for this gate to mean anything").toBe(true);
+    expect(materialize(a.getDoc()), "the sender has typed").toBe(" alpha! bravo charlie");
+    expect(materialize(b.doc), "the reader's SCREEN has not").toBe(" alpha bravo charlie");
+
+    // THE LAW: presence resolves by name, against the doc the screen currently shows. The last
+    // rendered position of the sender's block is offset 6 (marker + "alpha"); the caret may rest
+    // there and nowhere beyond it.
+    const decos = remoteSelectionDecorations(b.doc, selections, "seat-b");
+    expect(decos).toHaveLength(1);
+    expect(decos[0]!.from, "a caret past the last rendered character is clairvoyance").toBeLessThanOrEqual(6);
+    expect(blockOf(bHost, ".remote-caret"), "the caret must not appear in a block the sender is not in").not.toBe(1);
+
+    // And the caret is not merely suppressed forever: when the composition ends, the boundary
+    // drains, the Store's transaction reaches the screen, and the SAME name resolves to the
+    // position it always meant. Without this half the gate would pass on a resolver that
+    // returned nothing at all.
+    composing = false;
+    liveSync.compositionEnded();
+    expect(materialize(b.doc), "the boundary drained").toBe(" alpha! bravo charlie");
+    const after = remoteSelectionDecorations(b.doc, selections, "seat-b");
+    expect(after).toHaveLength(1);
+    expect(after[0]!.from, "the caret now names the boundary after the '!' it belongs to").toBe(7);
+  } finally {
+    a.destroy(); b.destroy();
+    aHost.remove(); bHost.remove(); bRail.remove();
+  }
+});
+
+// ---------------------------------------------------------------------------------------
+// Finding 2 -- the ghost selection.
+//
+// JULIAN'S SEQUENCE, in the reader's own window: a three-block selection, backspace, undo. The
+// peer holds one unchanged frame throughout -- it named "charlie", and it still names "charlie".
+//
+// SHAPE AND FIXTURE: the reader types three characters into block 1 BEFORE the destructive
+// gesture. That insert is the whole discriminator and it is not decoration. Without it, delete
+// and undo return the document to a byte-identical state, so a positional frame lands back on
+// its original text by coincidence and the gate passes while the bug is present -- exactly the
+// "gate whose fixture cannot produce the failure" case. With it, every position after block 1
+// has moved by 3, and the peer's stale integers name the WRONG CHARACTERS in every state that
+// follows.
+//
+// MEASURED under the old offset wire, at each step of this exact sequence:
+//   after the 3-char insert : ["vo", "char"]  -- already wrong, and already in the middle block
+//   after the backspace     : ["e"]           -- five surviving selected characters, one painted
+//   after the undo          : ["vo", "char"]  -- decorated block index 1, THE MIDDLE BLOCK
+// The last line is Julian's report verbatim: the revived middle block wearing a highlight while
+// the seat that owns it had "charlie" selected the whole time and never said otherwise.
+test("ghost selection: after the reader's own three-block backspace and undo, each seat's decoration is exactly what its LATEST frame names -- no revived highlight (fixture: 1 idle peer frame, a 3-char insert ahead of it, then delete+undo)", () => {
+  const bHost = document.createElement("div");
+  const bRail = document.createElement("aside");
+  document.body.append(bHost, bRail);
+
+  const d0 = threeBlocks();
+  const wire = channel();
+  let selections: readonly RemoteSelection[] = [];
+  const b = mountConversation({
+    agent: "seat-b", doc: d0, editorHost: bHost, railEl: bRail,
+    extraDecorations: (dd) => remoteSelectionDecorations(dd, selections, "seat-b"),
+  });
+
+  // The peer selected "charlie" and then went idle. This one frame is the ONLY thing that may
+  // ever justify a mark on this screen, at every step below.
+  wire.post("seat-a", selectionFrame(d0, 13, 20));
+  selections = wire.latest();
+  b.refresh();
+
+  const caretAt = (host: HTMLElement): number => host.querySelectorAll(".remote-caret").length;
+
+  try {
+    expect(painted(bHost), "the peer's frame names 'charlie'").toEqual(["charlie"]);
+
+    // The reader types "XYZ" into block 1. Everything after it shifts by three.
+    const firstText = firstTextNode(bHost.querySelector("p")!);
+    const place = (node: Node, offset: number, endNode?: Node, endOffset?: number): void => {
+      const r = document.createRange();
+      r.setStart(node, offset);
+      if (endNode === undefined) r.collapse(true); else r.setEnd(endNode, endOffset!);
+      const s = window.getSelection()!;
+      s.removeAllRanges();
+      s.addRange(r);
+    };
+    place(firstText, 5);
+    for (const ch of "XYZ") {
+      bHost.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: ch, cancelable: true, bubbles: true }));
+    }
+    b.refresh();
+    expect(materialize(b.doc)).toBe(" alphaXYZ bravo charlie");
+    expect(painted(bHost), "an insert BEFORE the peer's selection must not move it").toEqual(["charlie"]);
+
+    // The reader selects across all three blocks and backspaces.
+    const ps = [...bHost.querySelectorAll("p")];
+    place(firstTextNode(ps[0]!), 3, firstTextNode(ps[2]!), 2);
+    bHost.dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentBackward", cancelable: true, bubbles: true }));
+    b.refresh();
+    expect(materialize(b.doc), "the middle block and part of the peer's selection are gone").toBe(" alparlie");
+    // The backspace destroyed "ch" and left "arlie". A named selection tracks its own survivors
+    // exactly: five of the seven characters the peer selected are still on screen, so five are
+    // highlighted -- not the block-1 text ("al") that merged in beside them, which the peer never
+    // selected and which a positional frame cannot tell apart from the text it did.
+    expect(painted(bHost), "a partly-deleted selection covers its survivors and nothing else")
+      .toEqual(["arlie"]);
+
+    // Undo. The blocks come back; the peer has still said nothing new.
+    b.undo();
+    b.refresh();
+    expect(materialize(b.doc), "the revive restored the text").toBe(" alphaXYZ bravo charlie");
+    expect(painted(bHost), "the revived blocks carry exactly what the latest frame names, and nothing else")
+      .toEqual(["charlie"]);
+    expect(blockOf(bHost, ".remote-selection"), "the middle block carries no presence decoration").toBe(2);
+
+    // One step further (the same class, at the seat's own lifetime): the peer disconnects. Its
+    // presence leaves with it, everywhere, on the next paint -- there is no per-block state for
+    // it to survive in.
+    wire.disconnect("seat-a");
+    selections = wire.latest();
+    b.refresh();
+    expect(painted(bHost), "a disconnected seat leaves no presence behind").toEqual([]);
+    expect(caretAt(bHost)).toBe(0);
+  } finally {
+    b.destroy();
+    bHost.remove(); bRail.remove();
+  }
+});

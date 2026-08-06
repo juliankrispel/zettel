@@ -740,6 +740,13 @@ test("working claims are ephemeral SSE state and can be cleared", async () => {
   cleanup();
 });
 
+// The frame carries NAMES (position id + bias), never offsets -- see
+// `tools/newsprint/web/selection-presence.ts` for why offsets on this wire were two field bugs
+// rather than one. The butler's job is to hold the latest frame per seat and hand it back
+// UNINTERPRETED: it has no document, so it could not resolve an anchor even if it wanted to, and
+// that is the point rather than a limitation.
+const anchor = (counter: number, bias: "before" | "after") => ({ ref: { agent: "julian", counter }, bias });
+
 test("selection claims are ephemeral SSE state and clear on request or disconnect", async () => {
   await startWith({});
   const events = await openEvents("julian");
@@ -749,16 +756,26 @@ test("selection claims are ephemeral SSE state and clear on request or disconnec
   const claim = await fetch(`${base}/selection`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ seat: "julian", from: 5, to: 2 }),
+    body: JSON.stringify({ seat: "julian", from: anchor(2, "before"), to: anchor(5, "after") }),
   });
   assert.equal(claim.status, 200);
   await until(() => events.selections.some((s) => s.length === 1));
-  const latest = events.selections.at(-1) as { seat: string; from: number; to: number; since: number }[];
+  const latest = events.selections.at(-1) as { seat: string; from: unknown; to: unknown; since: number }[];
   assert.deepEqual(
     latest.map(({ seat, from, to }) => ({ seat, from, to })),
-    [{ seat: "julian", from: 2, to: 5 }],
+    [{ seat: "julian", from: anchor(2, "before"), to: anchor(5, "after") }],
+    "the anchors are relayed exactly as posted -- no normalization, no reordering, no interpretation",
   );
   assert.equal(typeof latest[0]!.since, "number");
+
+  // An offset-shaped frame is REFUSED rather than coerced. Repairing it would mean guessing which
+  // document version its integers referred to, which is the guess that produced the ghost.
+  const legacy = await fetch(`${base}/selection`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ seat: "julian", from: 2, to: 5 }),
+  });
+  assert.equal(legacy.status, 400, "an offset frame is not a selection claim any more");
 
   const clear = await fetch(`${base}/selection/clear`, {
     method: "POST",
@@ -771,7 +788,7 @@ test("selection claims are ephemeral SSE state and clear on request or disconnec
   const claimAgain = await fetch(`${base}/selection`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ seat: "julian", from: 3, to: 3 }),
+    body: JSON.stringify({ seat: "julian", from: anchor(3, "before"), to: anchor(3, "before") }),
   });
   assert.equal(claimAgain.status, 200);
   await until(() => events.selections.some((s) => (s as unknown[]).length === 1));
