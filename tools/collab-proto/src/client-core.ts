@@ -1,5 +1,6 @@
 import {
   doc as makeDoc, spliceAt, text, marker, island, tx, apply, addMark, retireMark, materialize, positionCount, deserialize, resolveAnchor, retiredSet, isLiveClaim, serializePositionId,
+  indent, attributesAt, pidEquals,
   type Doc, type Transaction, type Allocator, type Op, type Run, type SkipSink, type PositionId,
 } from "@zettel/model";
 import { createStore, type Store, type ExternalEntry } from "@zettel/editor-core";
@@ -10,6 +11,7 @@ import {
   type Thread, type InlinePara,
 } from "@zettel/marginalia";
 import { parseInline, parse as parseMarkdown, type Block as MdBlock } from "@zettel/markdown";
+import { canContain } from "@zettel/projection";
 
 // M2.5 § 4: `Client.append` takes the vocabulary -- paragraphs, three heading levels, bullet and
 // ordered lists with ONE level of nesting, fenced code, blockquote, and inline
@@ -94,13 +96,72 @@ const visibleBlockCount = (blocks: readonly MdBlock[]): number => {
   return out;
 };
 
+// The live markers whose effective parent is `parentId`, in document order — the children a
+// gesture is about to strand if it deletes that parent's marker. Reads the EFFECTIVE parent
+// (a `parent` mark overrides the run's own field, exactly as segment.ts resolves it), so a
+// block re-homed by an earlier `indent` is seen where it actually lives, not where it was born.
+const liveChildrenOf = (d: Doc, parentId: PositionId): PositionId[] => {
+  const out: PositionId[] = [];
+  let off = 0;
+  for (const r of d.store.runs()) {
+    if (r.deleted === true) continue;
+    if (r.kind !== "marker") { off += r.kind === "text" ? r.text.length : 1; continue; }
+    const attr = attributesAt(d, off)["parent"];
+    const p = attr === "root" ? undefined : (attr as PositionId | undefined) ?? r.parent;
+    if (p !== undefined && pidEquals(p, parentId)) out.push(r.id);
+    off += 1;
+  }
+  return out;
+};
+
+const markerTypeOf = (d: Doc, id: PositionId): string | undefined => {
+  for (const r of d.store.runsFrom(id)) return r.kind === "marker" && pidEquals(r.id, id) ? r.markerType : undefined;
+  return undefined;
+};
+
+// Walking UP from `from`, the first ancestor whose type may contain `childType`; "root" if
+// none qualifies. This is where orphans go when the replacement content has nothing that can
+// hold them — an explicit write to a real place, never a silent strand left for read repair
+// to paper over (ADR 025 is the safety net for OLD damage, not a licence to make new damage).
+const nearestValidAncestor = (d: Doc, from: PositionId | undefined, childType: string): PositionId | "root" => {
+  const seen = new Set<string>();
+  let cur = from;
+  while (cur !== undefined) {
+    const k = `${cur.agent}:${cur.counter}`;
+    if (seen.has(k)) break; // a cycle in the record cannot trap the walk
+    seen.add(k);
+    const t = markerTypeOf(d, cur);
+    if (t === undefined) break;
+    if (canContain(t, childType)) return cur;
+    let next: PositionId | undefined;
+    const off = d.store.offsetOf(cur);
+    if (off !== null && !d.store.isDeleted(cur)) {
+      const attr = attributesAt(d, off)["parent"];
+      next = attr === "root" ? undefined : (attr as PositionId | undefined);
+    }
+    if (next === undefined) {
+      for (const r of d.store.runsFrom(cur)) { if (r.kind === "marker" && pidEquals(r.id, cur)) next = r.parent; break; }
+    }
+    cur = next;
+  }
+  return "root";
+};
+
+export interface Adoption { readonly count: number; readonly hostType: string }
+
 const buildAppendOps = (
   doc: Doc,
   agent: string,
   alloc: Allocator,
   blocks: readonly MdBlock[],
-  opts: { readonly at?: number; readonly deleteCount?: number; readonly parent?: PositionId } = {},
-): Op[] => {
+  opts: {
+    readonly at?: number; readonly deleteCount?: number; readonly parent?: PositionId;
+    // Children of the block being replaced. They are NOT deleted by the splice (only the
+    // container's own position is), so without an explicit re-home they keep pointing at a
+    // tombstone — the roadmap defect. Passing them here makes the gesture adopt them.
+    readonly adopt?: readonly PositionId[];
+  } = {},
+): { ops: Op[]; adopted: Adoption | undefined } => {
   const base = opts.at ?? positionCount(doc);
   const deleteCount = opts.deleteCount ?? 0;
   const content: Run[] = [];
@@ -137,37 +198,43 @@ const buildAppendOps = (
     return id;
   };
 
-  const emitBlock = (b: MdBlock, parent?: ReturnType<Allocator["alloc"]>[number]): void => {
+  // Returns the marker it minted plus that marker's type, so the caller can offer the
+  // TOP-LEVEL ones as adoption hosts. (Nested markers are never offered: adopting into
+  // someone else's sub-list would be a guess about intent.)
+  const emitBlock = (b: MdBlock, parent?: ReturnType<Allocator["alloc"]>[number]): { id: PositionId; markerType: string } => {
     switch (b.kind) {
-      case "heading": emit(b.level === 3 ? "heading-3" : b.level === 2 ? "heading-2" : "heading", b.inline, {}, parent); return;
-      case "paragraph": emit("paragraph", b.inline, {}, parent); return;
-      case "blockquote": emit("blockquote", b.inline, {}, parent); return;
+      case "heading": {
+        const t = b.level === 3 ? "heading-3" : b.level === 2 ? "heading-2" : "heading";
+        return { id: emit(t, b.inline, {}, parent), markerType: t };
+      }
+      case "paragraph": return { id: emit("paragraph", b.inline, {}, parent), markerType: "paragraph" };
+      case "blockquote": return { id: emit("blockquote", b.inline, {}, parent), markerType: "blockquote" };
       case "code":
-        emit("code", { text: b.text, spans: [] }, b.lang === undefined ? {} : { lang: b.lang }, parent);
-        return;
+        return { id: emit("code", { text: b.text, spans: [] }, b.lang === undefined ? {} : { lang: b.lang }, parent), markerType: "code" };
       case "image": {
         // A record holds a compact, durable reference; the bytes live beside it under assets/.
         // The surrounding paragraph gives the opaque figure one block position in the editor.
-        emit("paragraph", { text: "", spans: [] }, {}, parent);
+        const paraId = emit("paragraph", { text: "", spans: [] }, {}, parent);
         const figureId = alloc.alloc(1)[0]!;
         const caption = makeDoc(marker(alloc.alloc(1)[0]!, "paragraph"));
         content.push(island(figureId, "figure", { asset: b.src, alt: b.alt }, { caption }));
         off += 1;
-        return;
+        return { id: paraId, markerType: "paragraph" };
       }
       case "list": {
-        const listId = emit(b.ordered ? "ordered-list" : "list", { text: "", spans: [] }, {}, parent);
+        const listType = b.ordered ? "ordered-list" : "list";
+        const listId = emit(listType, { text: "", spans: [] }, {}, parent);
         for (const item of b.items) {
           const attrs = item.checked === undefined ? {} : { checked: item.checked };
           const itemId = emit("list-item", item.inline, attrs, listId);
           for (const child of item.children) emitBlock(child, itemId);
         }
-        return;
+        return { id: listId, markerType: listType };
       }
     }
   };
 
-  for (const b of blocks) emitBlock(b, opts.parent);
+  const topLevel = blocks.map((b) => emitBlock(b, opts.parent));
 
   const livenessId = deleteCount > 0 ? alloc.alloc(1)[0]! : undefined;
   const splice = spliceAt(doc, base, deleteCount, content, undefined, undefined, livenessId);
@@ -176,7 +243,25 @@ const buildAppendOps = (
   // the anchoring doc, then addMark against that), just without a slot path.
   const postDoc = apply(doc, tx({ origin: "append", agent }, splice));
   const markOps: Op[] = markSpecs.map((m) => addMark(postDoc, m.from, m.to, m.type, alloc.alloc(1)[0]!, m.value));
-  return [splice, ...markOps];
+
+  // ADOPTION. The children survived the splice (only the old container's own position was
+  // deleted), so each gets an explicit `indent` onto a real, live host: the first top-level
+  // block just emitted that may contain it, else its nearest valid ancestor. Anchored
+  // against postDoc for the same reason markOps are — offsets must already exist.
+  const adoptOps: Op[] = [];
+  let adopted: Adoption | undefined;
+  const orphansToPlace = (opts.adopt ?? []).filter((id) => !postDoc.store.isDeleted(id));
+  if (orphansToPlace.length > 0) {
+    const childType = markerTypeOf(postDoc, orphansToPlace[0]!) ?? "paragraph";
+    const host = topLevel.find((t) => canContain(t.markerType, childType));
+    const target: PositionId | "root" = host?.id ?? nearestValidAncestor(postDoc, opts.parent, childType);
+    for (const child of orphansToPlace) adoptOps.push(indent(postDoc, child, target, alloc.alloc(1)[0]!));
+    adopted = {
+      count: orphansToPlace.length,
+      hostType: host?.markerType ?? (target === "root" ? "root" : markerTypeOf(postDoc, target) ?? "root"),
+    };
+  }
+  return { ops: [splice, ...markOps, ...adoptOps], adopted };
 };
 
 const markerTypeFor = (b: MdBlock): string | null => {
@@ -480,7 +565,7 @@ export class Client {
     if (blocks.length === 0) throw new Error("zettel append: empty markdown");
     validateForAppend(blocks);
     return this.commit((doc, alloc) => ({
-      txn: tx({ origin: "append", agent: this.agent }, ...buildAppendOps(doc, this.agent, alloc, blocks)),
+      txn: tx({ origin: "append", agent: this.agent }, ...buildAppendOps(doc, this.agent, alloc, blocks).ops),
       extra: null,
     }), time).file;
   }
@@ -589,7 +674,7 @@ export class Client {
     oldText: string,
     markdown: string,
     time?: number,
-  ): { file: TxnFile; insertedBlocks: number; preservedMarker: boolean } {
+  ): { file: TxnFile; insertedBlocks: number; preservedMarker: boolean; adopted?: Adoption } {
     refuseTables(markdown);
     const blocks = parseMarkdown(markdown);
     if (blocks.length === 0) throw new Error("zettel revise: empty markdown");
@@ -606,20 +691,29 @@ export class Client {
       }
     }
 
+    // The marker about to be deleted, and the children that would be stranded by it. A
+    // container (`list`/`ordered-list`/`list-item`) is an addressable handle, so `revise`
+    // can be aimed straight at one — which is exactly how the roadmap record lost its
+    // ordered-list and left seven items pointing at a tombstone.
+    let adopted: Adoption | undefined;
+    const file = this.commit((doc, alloc) => {
+      const replacedId = doc.store.positionIdAt(markerOffset);
+      const adopt = replacedId === null ? [] : liveChildrenOf(doc, replacedId);
+      const built = buildAppendOps(doc, this.agent, alloc, blocks, {
+        at: markerOffset,
+        deleteCount: contentEnd - markerOffset,
+        parent,
+        adopt,
+      });
+      adopted = built.adopted;
+      return { txn: tx({ origin: "revise", agent: this.agent }, ...built.ops), extra: null };
+    }, time).file;
+
     return {
-      file: this.commit((doc, alloc) => ({
-        txn: tx(
-          { origin: "revise", agent: this.agent },
-          ...buildAppendOps(doc, this.agent, alloc, blocks, {
-            at: markerOffset,
-            deleteCount: contentEnd - markerOffset,
-            parent,
-          }),
-        ),
-        extra: null,
-      }), time).file,
+      file,
       insertedBlocks: visibleBlockCount(blocks),
       preservedMarker: false,
+      adopted,
     };
   }
 
