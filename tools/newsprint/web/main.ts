@@ -471,23 +471,25 @@ const paintPane = (): void => {
       catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
     },
     onEdit: (handle) => { closeTurnEditor(); editingHandle = handle; paintPane(); },
-    onCancelEdit: () => { closeTurnEditor(); editingHandle = null; paintPane(); },
-    // The pane hands back the HANDLE only; the markdown comes from the mounted editor, which
-    // is the only thing that can serialize it without losing the author's marks.
-    onSaveEdit: (handle) => {
-      const text = turnEditor?.markdown() ?? "";
-      if (activeHandle === null) return;
-      try {
-        writer?.editReply(activeHandle, handle, text);
-        closeTurnEditor();
-        editingHandle = null;
-        paintPane();
-      } catch (err) {
-        // The edit STAYS OPEN on a refusal, for the same reason the composer keeps its draft:
-        // a rewrite that never reached the record must not vanish from the screen.
-        if (!(err instanceof MintRefusedError)) throw err;
-        reportRefusal();
-      }
+    // BOTH of these DELEGATE to the mounted editor rather than doing the work themselves, and
+    // that is a correctness rule, not a tidiness one.
+    //
+    // The first version read the markdown here -- `turnEditor?.markdown() ?? ""` -- and passed
+    // it to `writer.editReply`. That `?? ""` silently turned "no editor is mounted" into
+    // "empty the reply", and an empty edit EMPTIES a reply without retracting it
+    // (buildEditReply's own contract). Data loss from a UI slip, through a fallback that looks
+    // defensive. It was reachable: a peer retracting the reply mid-edit clears `turnEditor` on
+    // the next paint while the Save button is still on screen.
+    //
+    // Delegating removes the hazard by construction -- with no editor there is nothing to ask,
+    // so nothing happens -- and collapses TWO write paths (this one and the editor's own
+    // Cmd/Ctrl+Enter) into one. Do not re-inline the write here; the duplication is what
+    // produced the bug.
+    onSaveEdit: () => { turnEditor?.save(); },
+    onCancelEdit: () => {
+      if (turnEditor !== null) { turnEditor.cancel(); return; }
+      editingHandle = null;
+      paintPane();
     },
     onRetractReply: (handle) => {
       if (activeHandle === null) return;

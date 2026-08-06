@@ -12,6 +12,7 @@ import { registerCommentIsland } from "@zettel/island-comment";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
 import { createWriter, MintRefusedError } from "./writes.ts";
+import { replyToMarkdown } from "./turn-editor.ts";
 import { createPeerRenderBoundary, type PeerRenderBoundary } from "./boundary-render.ts";
 
 registerCommentIsland();
@@ -632,6 +633,78 @@ test("writer.editReply rewrites a reply in place, through the write door", () =>
   expect(thread.replies[0]!.handle, "identity survives").toBe(replyHandle);
   expect(thread.replies[0]!.blocks.map((b) => b.text)).toEqual(["let's do it"]);
   expect(thread.replies[0]!.reactions.map((r) => r.emoji), "reactions survive").toEqual(["👍"]);
+  editor.destroy();
+});
+
+// THE MENTION ROUND TRIP, end to end through the write door.
+//
+// ADR 024's boundary rule with the EDIT BOX as the boundary: a mention crossing into the
+// editor must survive as a REFERENCE and come back as one. In the record it is an inline
+// object carrying `{seat}`, with a U+FFFC sentinel standing for it in the block's text --
+// serialize that sentinel straight through and the author edits an invisible character, then
+// files a reply whose mention has become a glyph nobody typed. `replyToMarkdown` expands it to
+// its `@seat` SOURCE (gated in turn-editor.test.ts) and `Client.editReply`'s `parseMentions`
+// re-mints it here. This asserts the WHOLE loop: still a mention, still the same seat, still
+// resolvable by the reader that routes wakes.
+test("a mention survives an edit round trip as a mention, not as a glyph", () => {
+  const client = seedRecord("Zettel is different.");
+  const editor = mountSeeded(client);
+  const writer = createWriter({
+    client, editor, post: () => {},
+    scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+    boundary: immediateBoundary(editor, client),
+    mentionableSeats: () => ["cc/reviewer"],
+  });
+
+  const handle = writer.comment(1, 7);
+  writer.reply(handle, "ping @cc/reviewer about this");
+  const before = readThreads(client.doc).find((t) => t.handle === handle)!.replies[0]!;
+  expect(before.blocks[0]!.objects?.map((o) => o.seat), "fixture: a real mention object went in")
+    .toEqual(["cc/reviewer"]);
+
+  // The edit box's own view of that reply, and the text the author would actually see.
+  const asMarkdown = replyToMarkdown(before.blocks);
+  expect(asMarkdown, "the author must see the seat, never the sentinel").toBe("ping @cc/reviewer about this");
+  expect(asMarkdown).not.toContain("￼");
+
+  // Edit around the mention, leaving it alone, and send it back through the write door.
+  writer.editReply(handle, before.handle, asMarkdown.replace("about this", "about that"));
+
+  const after = readThreads(client.doc).find((t) => t.handle === handle)!.replies[0]!;
+  expect(after.handle, "same reply").toBe(before.handle);
+  expect(after.blocks[0]!.objects?.map((o) => o.seat), "STILL A MENTION, and the same seat")
+    .toEqual(["cc/reviewer"]);
+  expect(after.blocks[0]!.text, "and the sentinel still stands for it in the text")
+    .toContain("￼");
+  expect(after.blocks[0]!.text).not.toContain("@cc/reviewer");
+
+  // And the record's own mention reader -- the one a wake routes on -- still finds the seat.
+  expect(mentionedSeats(JSON.parse(client.files().at(-1)!.json))).toContain("cc/reviewer");
+  editor.destroy();
+});
+
+// A mention ADDED during an edit must mint like any other, and one REMOVED must actually go.
+test("an edit can add and remove mentions", () => {
+  const client = seedRecord("Zettel is different.");
+  const editor = mountSeeded(client);
+  const writer = createWriter({
+    client, editor, post: () => {},
+    scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+    boundary: immediateBoundary(editor, client),
+    mentionableSeats: () => ["cc/reviewer", "cc/second"],
+  });
+
+  const handle = writer.comment(1, 7);
+  writer.reply(handle, "no mentions yet");
+  const replyHandle = readThreads(client.doc).find((t) => t.handle === handle)!.replies[0]!.handle;
+
+  writer.editReply(handle, replyHandle, "now with @cc/second in it");
+  expect(readThreads(client.doc).find((t) => t.handle === handle)!.replies[0]!
+    .blocks[0]!.objects?.map((o) => o.seat)).toEqual(["cc/second"]);
+
+  writer.editReply(handle, replyHandle, "and now without");
+  expect(readThreads(client.doc).find((t) => t.handle === handle)!.replies[0]!
+    .blocks[0]!.objects ?? []).toHaveLength(0);
   editor.destroy();
 });
 
