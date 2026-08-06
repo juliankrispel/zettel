@@ -11,6 +11,7 @@
 // child of `paneEl` -- today, only ever `#pane-composer` -- is never read, written, or moved.
 import { blockToHtml } from "@zettel/marginalia";
 import { ORPHAN_SENTENCE, type ThreadView } from "./threads.ts";
+import { reactionRow, type OnReact } from "./reactions.ts";
 
 export interface RenderPaneOpts {
   readonly view: ThreadView | null;
@@ -19,6 +20,13 @@ export interface RenderPaneOpts {
   readonly onResolve: (handle: string) => void;
   readonly onReopen: (handle: string) => void;
   readonly onClose: () => void;
+  // The reader's own seat. Needed to tell "two people reacted" from "two people including me",
+  // so the reaction row is rendered only when it and `onReact` are both supplied.
+  readonly agent?: string;
+  readonly onReact?: OnReact;
+  // The reply currently open for editing, if any. Its turn is never rebuilt while this names
+  // it -- see `syncTurns`.
+  readonly editingHandle?: string | null;
 }
 
 // `#pane-body` is created once and reused -- `prepend` (not `append`) so that on the very
@@ -89,12 +97,23 @@ const workingNote = (seats: readonly string[]): HTMLElement => {
   return el;
 };
 
+type Reply = ThreadView["thread"]["replies"][number];
+
+// A turn is rebuilt only when its CONTENT changed, so this is the whole staleness contract in
+// one line. Reactions are content for this purpose -- a peer's 👍 must reach the screen -- and
+// so is the author, because a reply's byline is a claim about who wrote it.
+const revisionOf = (r: Reply): string => JSON.stringify([r.author, r.blocks, r.reactions]);
+
 // One `.turn` per LIVE reply -- a retracted (`deleted`) reply carries its own flag
 // independent of the thread's, and never renders here (readThreads hides deleted THREADS by
 // default; a surviving thread can still hold individually-retracted replies).
-const turn = (reply: ThreadView["thread"]["replies"][number]): HTMLElement => {
+const turn = (reply: Reply, opts: RenderPaneOpts): HTMLElement => {
   const el = document.createElement("div");
   el.className = "turn";
+  // The reconcile key and the staleness fingerprint, both on the node itself: `syncTurns`
+  // below is stateless between calls and reads them straight back off the DOM.
+  el.dataset["reply"] = reply.handle;
+  el.dataset["rev"] = revisionOf(reply);
   const byline = document.createElement("div");
   byline.className = "turn-byline";
   byline.textContent = reply.author;
@@ -105,15 +124,78 @@ const turn = (reply: ThreadView["thread"]["replies"][number]): HTMLElement => {
     p.innerHTML = blockToHtml(block); // SAFE escaped HTML (see reply-render.ts) -- innerHTML, never textContent
     el.append(p);
   }
+  if (opts.agent !== undefined && opts.onReact !== undefined) {
+    el.append(reactionRow(opts.agent, reply.handle, reply.reactions, opts.onReact));
+  }
   return el;
+};
+
+// `.pane-replies` is created ONCE and reused, for the same reason `#pane-body` is: a turn can
+// hold a mounted editor (an in-place reply edit), and `replaceChildren()` on its parent would
+// destroy the node the author is typing into.
+const repliesHost = (body: HTMLElement): HTMLElement => {
+  const existing = body.querySelector<HTMLElement>(".pane-replies");
+  if (existing) return existing;
+  const el = document.createElement("div");
+  el.className = "pane-replies";
+  body.append(el);
+  return el;
+};
+
+// The header region has nothing that can hold a caret, so it keeps its rebuild-everything
+// behaviour -- in its own child, so it cannot reach the replies list.
+const headHost = (body: HTMLElement): HTMLElement => {
+  const existing = body.querySelector<HTMLElement>(".pane-head");
+  if (existing) return existing;
+  const el = document.createElement("div");
+  el.className = "pane-head";
+  body.prepend(el);
+  return el;
+};
+
+// Reconcile turns BY REPLY HANDLE. Unchanged turns keep their nodes; a vanished turn is
+// removed; a new one is inserted in reply order.
+//
+// The turn named by `editingHandle` is never rebuilt while it is being edited, WHATEVER its
+// content says -- a peer editing the same reply must not yank the node out from under the
+// author's caret. That is the one case where showing slightly stale content is the correct
+// trade: the edit is about to overwrite it anyway (Task 9's last-writer-wins).
+const syncTurns = (host: HTMLElement, replies: readonly Reply[], opts: RenderPaneOpts): void => {
+  const live = replies.filter((r) => !r.deleted);
+  const wanted = new Set(live.map((r) => r.handle));
+
+  // Indexed by handle rather than looked up with an attribute selector: a reply handle is a
+  // serialized position id, and building a selector out of a value means escaping it. jsdom
+  // has no `CSS.escape`, and more to the point a lookup keyed on a Map cannot be wrong about
+  // quoting in the first place.
+  const byHandle = new Map<string, HTMLElement>();
+  for (const node of [...host.children]) {
+    const el = node as HTMLElement;
+    const handle = el.dataset["reply"];
+    if (handle === undefined || !wanted.has(handle)) { el.remove(); continue; }
+    byHandle.set(handle, el);
+  }
+
+  let cursor: Element | null = host.firstElementChild;
+  for (const reply of live) {
+    const existing = byHandle.get(reply.handle) ?? null;
+    const keep = existing !== null
+      && (reply.handle === opts.editingHandle || existing.dataset["rev"] === revisionOf(reply));
+    const node = keep ? existing : turn(reply, opts);
+    if (node !== cursor) host.insertBefore(node, cursor);
+    else cursor = node.nextElementSibling;
+  }
 };
 
 export const renderPane = (opts: RenderPaneOpts): void => {
   const { view, paneEl } = opts;
   const body = bodyHost(paneEl);
-  body.replaceChildren();
 
   if (view === null) {
+    // Closing empties both regions -- there is no thread to hold state for. `replaceChildren`
+    // on `body` itself is still avoided so `#pane-body`'s own children survive as containers.
+    headHost(body).replaceChildren();
+    repliesHost(body).replaceChildren();
     paneEl.classList.remove("is-open");
     paneEl.setAttribute("aria-hidden", "true");
     return;
@@ -122,16 +204,11 @@ export const renderPane = (opts: RenderPaneOpts): void => {
   paneEl.classList.add("is-open");
   paneEl.setAttribute("aria-hidden", "false");
 
-  body.append(header(view, opts), excerpt(view));
-  if (view.orphaned) body.append(orphanNote());
+  const head = headHost(body);
+  head.replaceChildren(header(view, opts), excerpt(view));
+  if (view.orphaned) head.append(orphanNote());
   const workingSeats = opts.workingSeats ?? [];
-  if (workingSeats.length > 0) body.append(workingNote(workingSeats));
+  if (workingSeats.length > 0) head.append(workingNote(workingSeats));
 
-  const replies = document.createElement("div");
-  replies.className = "pane-replies";
-  for (const reply of view.thread.replies) {
-    if (reply.deleted) continue;
-    replies.append(turn(reply));
-  }
-  body.append(replies);
+  syncTurns(repliesHost(body), view.thread.replies, opts);
 };

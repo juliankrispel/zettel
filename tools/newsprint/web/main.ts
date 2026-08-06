@@ -445,6 +445,12 @@ const paintPane = (): void => {
     view,
     paneEl: $("pane"),
     workingSeats: workingSeatsFor(view?.thread.handle ?? null),
+    agent: AGENT,
+    onReact: (target, emoji, value) => {
+      if (activeHandle === null) return;
+      try { writer?.react(activeHandle, target, emoji, value); }
+      catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
+    },
     onResolve: (handle) => {
       try { writer?.resolve(handle); } catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
     },

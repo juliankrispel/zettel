@@ -185,3 +185,135 @@ test("renderPane never rebuilds a pre-existing #pane-composer sibling", () => {
   expect(el.classList.contains("is-open")).toBe(false);
   expect(el.hidden).toBe(false);
 });
+
+// ---- turns are reconciled, not rebuilt ----------------------------------------------------
+//
+// `renderPane` used to call `body.replaceChildren()` on every doc change. That is fine for
+// inert HTML and fatal for a turn that holds a mounted editor: the next peer arrival would
+// replace the node the author is typing into. Not hypothetical -- composer.ts's own header
+// records exactly this happening on the homepage surface on 2026-07-26, where a render landed
+// mid-compose and the half-typed draft was simply gone.
+
+const noop = { onResolve: () => {}, onReopen: () => {}, onClose: () => {} };
+
+// A thread with `bodies.length` replies, and the handle to reach it by. In-memory Client only:
+// no record directory is created, read, or written anywhere in this file.
+const threadWith = (bodies: readonly string[]) => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const c = new Client("julian", base);
+  const { handle } = c.comment(1, 7, 1_785_000_000_000);
+  bodies.forEach((b, i) => c.reply(handle, b, 1_785_000_000_001 + i));
+  return {
+    c,
+    handle,
+    view: () => classify(c.doc).open.find((v) => v.thread.handle === handle)!,
+  };
+};
+
+test("a repaint with unchanged replies keeps the very same turn nodes", () => {
+  const t = threadWith(["first", "second"]);
+  const el = paneEl();
+  renderPane({ view: t.view(), paneEl: el, ...noop });
+  const before = [...el.querySelectorAll(".turn")];
+  expect(before, "fixture: two turns").toHaveLength(2);
+
+  renderPane({ view: t.view(), paneEl: el, ...noop });
+
+  const after = [...el.querySelectorAll(".turn")];
+  expect(after[0], "turn rebuilt on an identical repaint").toBe(before[0]);
+  expect(after[1]).toBe(before[1]);
+});
+
+test("a peer's new reply is inserted without rebuilding the existing turns", () => {
+  const t = threadWith(["first"]);
+  const el = paneEl();
+  renderPane({ view: t.view(), paneEl: el, ...noop });
+  const first = el.querySelector(".turn")!;
+
+  t.c.reply(t.handle, "a peer's arrival", 1_785_000_000_050);
+  renderPane({ view: t.view(), paneEl: el, ...noop });
+
+  const turns = [...el.querySelectorAll(".turn")];
+  expect(turns).toHaveLength(2);
+  expect(turns[0], "the existing turn must survive a peer arrival").toBe(first);
+  expect(turns[1]!.textContent).toContain("a peer's arrival");
+});
+
+test("turns stay in reply order after an insertion", () => {
+  const t = threadWith(["one", "two"]);
+  const el = paneEl();
+  renderPane({ view: t.view(), paneEl: el, ...noop });
+  t.c.reply(t.handle, "three", 1_785_000_000_060);
+  renderPane({ view: t.view(), paneEl: el, ...noop });
+  expect([...el.querySelectorAll(".turn-body")].map((b) => b.textContent))
+    .toEqual(["one", "two", "three"]);
+});
+
+// THE ONE THAT MATTERS: the homepage's 2026-07-26 defect, expressed for turns. Both halves are
+// asserted -- the NODE must survive and the CARET inside it must survive. A reconcile that
+// preserved identity but blew away the selection would still lose the author's place.
+test("a peer reply arriving mid-edit leaves the edited turn's node and caret untouched", () => {
+  const t = threadWith(["mine"]);
+  const el = paneEl();
+  renderPane({ view: t.view(), paneEl: el, ...noop, editingHandle: t.view().thread.replies[0]!.handle });
+
+  const editingHandle = t.view().thread.replies[0]!.handle;
+  const editing = el.querySelector<HTMLElement>(`[data-reply="${editingHandle}"]`)!;
+  // Stands in for a mounted editor's DOM: a node the caller owns inside the turn.
+  const host = document.createElement("div");
+  host.className = "turn-edit-host";
+  host.textContent = "half-typed edit";
+  editing.append(host);
+  const caretNode = host.firstChild as Text;
+  const range = document.createRange();
+  range.setStart(caretNode, 5);
+  range.collapse(true);
+  const sel = window.getSelection()!;
+  sel.removeAllRanges();
+  sel.addRange(range);
+  expect(sel.anchorNode, "fixture: the caret is inside the edited turn").toBe(caretNode);
+
+  // A peer's reply lands while the edit is open.
+  t.c.reply(t.handle, "a peer, mid-edit", 1_785_000_000_070);
+  renderPane({ view: t.view(), paneEl: el, ...noop, editingHandle });
+
+  // SOFT, deliberately: these are four DISTINCT failure modes of one defect, and a hard
+  // assertion on the first would hide the rest behind it. When this gate goes red it should
+  // say whether the node was replaced, the editor's DOM was discarded, the caret's text node
+  // died, or the selection merely moved -- not just the first of those to trip.
+  expect.soft(el.querySelector(`[data-reply="${editingHandle}"]`), "the edited turn was rebuilt").toBe(editing);
+  expect.soft(host.isConnected, "the open editor's DOM was thrown away").toBe(true);
+  expect.soft(caretNode.isConnected, "the caret's text node was thrown away").toBe(true);
+  expect.soft(window.getSelection()!.anchorNode, "the caret moved").toBe(caretNode);
+  expect.soft(window.getSelection()!.anchorOffset, "the caret shifted within its node").toBe(5);
+  expect(el.querySelectorAll(".turn"), "the peer's turn still arrived").toHaveLength(2);
+});
+
+test("a retracted reply's turn is removed", () => {
+  const t = threadWith(["stays", "goes"]);
+  const el = paneEl();
+  renderPane({ view: t.view(), paneEl: el, ...noop });
+  const goingHandle = t.view().thread.replies[1]!.handle;
+  expect(el.querySelectorAll(".turn")).toHaveLength(2);
+
+  t.c.retractReply(t.handle, goingHandle, 1_785_000_000_080);
+  renderPane({ view: t.view(), paneEl: el, ...noop });
+
+  expect(el.querySelectorAll(".turn")).toHaveLength(1);
+  expect(el.querySelector(`[data-reply="${goingHandle}"]`)).toBe(null);
+});
+
+// A turn whose CONTENT changed must repaint -- reconciliation is not an excuse to go stale.
+// Reactions are content for this purpose: a peer's 👍 has to reach the screen.
+test("a turn whose reactions changed is repainted", () => {
+  const t = threadWith(["mine"]);
+  const el = paneEl();
+  renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, ...noop });
+  const replyHandle = t.view().thread.replies[0]!.handle;
+  expect(el.querySelector(".rx-row .chip.mine"), "no reaction yet").toBe(null);
+
+  t.c.react(t.handle, replyHandle, "👍", true, 1_785_000_000_090);
+  renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, ...noop });
+
+  expect(el.querySelector(".rx-row .chip")!.textContent).toBe("👍 1");
+});
