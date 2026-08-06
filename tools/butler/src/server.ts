@@ -174,7 +174,26 @@ const handlePostAsset = async (
 
 type Seat = { agent: string; since: number };
 type WorkingClaim = { seat: string; thread: string; file: string; since: number };
-type SelectionClaim = { seat: string; from: number; to: number; since: number };
+// A selection endpoint is a NAME -- a position id (or a document edge) plus a bias -- never an
+// offset. The butler does not interpret it and holds no document to interpret it against: it
+// stores the last frame per seat and hands it on, and every reader resolves it against the doc
+// its own screen is showing. See `tools/newsprint/web/selection-presence.ts` for why offsets on
+// this wire were two bugs rather than one. Ephemeral throughout: in memory, cleared on
+// disconnect, never a record byte (docs/agent-presence.md § 5).
+type SelectionAnchor = { ref: { agent: string; counter: number } | "doc-start" | "doc-end"; bias: "before" | "after" };
+type SelectionClaim = { seat: string; from: SelectionAnchor; to: SelectionAnchor; since: number };
+
+const asSelectionAnchor = (value: unknown): SelectionAnchor | null => {
+  if (value === null || typeof value !== "object") return null;
+  const a = value as { ref?: unknown; bias?: unknown };
+  if (a.bias !== "before" && a.bias !== "after") return null;
+  if (a.ref === "doc-start" || a.ref === "doc-end") return { ref: a.ref, bias: a.bias };
+  if (a.ref === null || typeof a.ref !== "object") return null;
+  const ref = a.ref as { agent?: unknown; counter?: unknown };
+  if (typeof ref.agent !== "string" || ref.agent === "") return null;
+  if (typeof ref.counter !== "number" || !Number.isInteger(ref.counter) || ref.counter < 0) return null;
+  return { ref: { agent: ref.agent, counter: ref.counter }, bias: a.bias };
+};
 
 type ButlerReplayEvent =
   | { readonly event: "txn"; readonly seq: number; readonly file: string; readonly mintingSeat: string | null }
@@ -564,10 +583,14 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
   const handlePostSelection = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const body = await readJsonBody(req);
     const seat = typeof body.seat === "string" ? body.seat : "";
-    const from = typeof body.from === "number" && Number.isFinite(body.from) ? Math.max(0, Math.floor(body.from)) : null;
-    const to = typeof body.to === "number" && Number.isFinite(body.to) ? Math.max(0, Math.floor(body.to)) : null;
-    if (seat === "" || from === null || to === null) return sendError(res, 400, "selection claim requires seat, from, and to");
-    selections.set(seat, { seat, from: Math.min(from, to), to: Math.max(from, to), since: Date.now() });
+    const from = asSelectionAnchor(body.from);
+    const to = asSelectionAnchor(body.to);
+    // A refusal rather than a coercion: an offset-shaped frame (this channel's previous format)
+    // cannot be repaired here, because repairing it would mean guessing which document version
+    // its integers referred to -- the guess that was the bug.
+    if (seat === "" || from === null || to === null)
+      return sendError(res, 400, "selection claim requires seat and anchored from/to ({ ref, bias })");
+    selections.set(seat, { seat, from, to, since: Date.now() });
     broadcastSelection();
     sendJson(res, 200, JSON.stringify({ ok: true }));
   };

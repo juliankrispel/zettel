@@ -949,3 +949,71 @@ only planned. A name in the tree is evidence that somebody wrote the word, and n
 Wrong-referent again — the sixth instance, and the second in a report rather than in a program. A
 claim about *whether work exists* is checked by exercising the work: run the thing, or assert the
 artifact it must have produced. Presence of a string is not presence of a behaviour.
+## One defect, two costumes (2026-08-06, presence — ADR 024)
+
+Julian walked two browser windows and filed two bugs against the collab stress sheet. Case 11:
+*"remote caret never travels ahead of rendered text"* — FAILED, the caret jumping to the post-insert
+position before the text arrived. Case 5: *"backspace across three blocks, then undo — no ghost
+presence on the middle block"* — FAILED, the revived block still wearing a highlight its owner had
+moved off. Two sections of the sheet apart. Two mechanisms proposed, in the margins of the two
+sentences that predicted them.
+
+They were one bug. The presence wire carried `from`/`to` as **integers**.
+
+**The measurements, because "clairvoyant" and "ghost" are metaphors and numbers are not.** With the
+sender's doc at `" alpha! bravo charlie"` and the reader's screen still showing
+`" alpha bravo charlie"` — the render legitimately deferred behind an open composition, ADR 023's
+own boundary rule — the sender's caret offset 7 resolved in the reader's document to decoration
+`{from:7,to:8}`: the **"b" of "bravo"**, block index 1. Not off by one. In the wrong block, a whole
+version ahead of the text it belonged to.
+
+The ghost, driven through the reader's own gestures with the peer idle on a single unchanging frame
+naming `"charlie"`:
+
+| step | painted |
+|---|---|
+| after a 3-character insert in block 1 | `["vo", "char"]` |
+| after the three-block backspace | `["e"]` |
+| after the undo | `["vo", "char"]`, decorated block index **1** |
+
+Same wire, same law, two costumes: the caret's numbers were one version too *new*, the selection's
+were many versions too *old*. Nothing was cached. **The numbers simply meant something else.**
+
+### The refuted theory, and whose it was
+
+The advisor's seat — `advisor/claude`, in the stress sheet's own margin at thread `3973` — proposed
+the ghost's mechanism in advance: *"Likely incrementally-patched presence state: the update skipped
+the block while it was tombstoned, revival restored it decoration and all."* Wrong mechanism, right
+family. Four sequences were built trying to construct a cache-borne ghost — peer delete+undo via
+`setDoc`, local delete+undo with the frames cleared, a merge-shape backspace, a stale frame across a
+revival — and none of them produced one. The decoration path was already pure: a pure function, a
+frame list replaced wholesale, a projector cache that prunes per pass.
+
+Worth naming as its own lesson: **the fix was addressing, not eviction.** The purity law the theory
+implied was kept anyway — it is now a gated line in a module header rather than a guess — but it
+guards a defect that never existed here, and the record should say so. A prediction that names the
+right *family* and the wrong *mechanism* is a good prediction and a bad receipt, and the difference
+only becomes visible if somebody tries to build the failure the theory describes.
+
+The sheet's first FAILED→RESOLVED arcs are both marked with their receipts.
+
+### The rule that was already there
+
+`docs/revise-verb-brief.md` had written it down four days earlier, for a different surface, without
+either party noticing the connection: *"nothing written or stored addresses by offset. The
+transaction speaks entirely in names."* The CLI's `--handles` contract had written it down before
+that. Presence was the third instance, which is what turned a habit into
+[ADR 024](decisions/024-names-at-the-boundaries.md).
+
+The generalisable part is not "use ids." It is: **an offset is a claim about a document version**,
+so the moment a reference crosses to something that does not share your version, the number
+survives and its meaning does not. And the fail-open matters as much as the format — the model's own
+`resolveAnchor` resolves an unknown ref to `positionCount(doc)`, the end of the reader's document,
+which at a boundary would park a stranger's cursor at the end of your text and look exactly like a
+stranger sitting there. A boundary resolver returns nothing and paints nothing.
+
+**What found it:** a human, in two windows, doing ordinary things. Not the suite — 1,583 tests were
+green throughout, and are green now. The suite could not have found it: no gate stood at that seam,
+because the presence layer predates every house law and was under none of them. What the suite did
+was make the fix cheap to prove, and what the stress sheet did was make the *observation* filable —
+two sentences, written before the walk, waiting in the margin for the day they failed.
