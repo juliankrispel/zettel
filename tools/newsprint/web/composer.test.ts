@@ -2,6 +2,7 @@
 // tools/newsprint/web/composer.test.ts
 import { beforeEach, test, expect } from "vitest";
 import { createComposer, mentionTokens } from "./composer.ts";
+import { registeredSurfaceCount, resetSurfaceRegistry, surfaceAt } from "./surfaces.ts";
 
 beforeEach(() => {
   document.body.replaceChildren();
@@ -110,27 +111,37 @@ test("drafts are per-thread and survive switching away and back", () => {
   expect(c.draftOf("222.anVsaWFu")).toBe("draft for B");
 });
 
-test("formatting buttons run real editor mark commands without replacing the editor host", () => {
+// The static Bold/Italic buttons are gone with the tool row, but the CAPABILITY must not be:
+// bold and italic reach the draft through mount's own Cmd+B / Cmd+I keybindings, exactly as
+// they do on the document surface. Deleting an affordance is fine; deleting a power is not,
+// and this is the test that tells the two apart.
+test("bold still reaches the draft through the keybinding, and does not replace the editor host", () => {
   const { c, input } = mounted();
   const sameInput = c.el.querySelector(".composer-input");
   c.insertText("make this strong");
   selectComposerText(input, 5, 9);
 
-  c.el.querySelector<HTMLButtonElement>("[aria-label='Bold']")?.click();
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "b", metaKey: true, bubbles: true, cancelable: true }));
 
-  expect(c.el.querySelector(".composer-input")).toBe(sameInput);
+  expect(c.el.querySelector(".composer-input"), "the shell must never be rebuilt").toBe(sameInput);
   expect(c.draftOf("149.anVsaWFu")).toBe("make **this** strong");
-  expect(document.activeElement).toBe(input);
 });
 
-test("the link button runs the editor link command", () => {
+// The link affordance moved from the static row to the floating toolbar. Same command, same
+// draft, reached the way the document surface reaches it.
+test("the floating toolbar's link form runs the editor link command against the draft", () => {
   const { c, input } = mounted();
   c.insertText("open docs");
   selectComposerText(input, 5, 9);
+  input.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
 
-  c.el.querySelector<HTMLButtonElement>("[aria-label='Link']")?.click();
+  document.querySelector<HTMLButtonElement>("[aria-label='Edit link']")!.click();
+  const url = document.querySelector<HTMLInputElement>(".floating-link-input")!;
+  url.value = "https://example.com";
+  url.dispatchEvent(new Event("input", { bubbles: true }));
+  document.querySelector<HTMLButtonElement>("[aria-label='Apply link']")!.click();
 
-  expect(c.draftOf("149.anVsaWFu")).toBe("open [docs](https://)");
+  expect(c.draftOf("149.anVsaWFu")).toBe("open [docs](https://example.com)");
 });
 
 test("Enter stays with the editor and Cmd/Ctrl+Enter sends", () => {
@@ -223,4 +234,63 @@ test("the @ menu matches readable seat tails and lists only active roster seats"
 test("mention token classification is longest-seat and visibly separates misses", () => {
   expect(mentionTokens("ping @cc/fresh and @cc/nope", ["cc/fresh", "cc/fresh-extra"]))
     .toEqual([{ token: "@cc/fresh", seat: "cc/fresh" }, { token: "@cc/nope", seat: null }]);
+});
+
+// ---- the composer is a surface, and its tools float ---------------------------------------
+
+test("the composer has no static toolbar", () => {
+  const { c } = mounted();
+  expect(c.el.querySelector(".composer-tools"), "the static tool row is gone").toBe(null);
+  expect(c.el.querySelector(".composer-tool")).toBe(null);
+});
+
+test("the composer registers one surface and attaches one floating toolbar", () => {
+  resetSurfaceRegistry();
+  mounted();
+  expect(registeredSurfaceCount()).toBe(1);
+  expect(document.querySelectorAll(".floating-toolbar-shell")).toHaveLength(1);
+
+  const labels = [...document.querySelectorAll(".floating-toolbar-btn")]
+    .map((b) => b.getAttribute("aria-label"));
+  expect(labels, "a reply is prose and structure, never a titled section").not.toContain("Heading 1");
+  expect(labels, "a draft is not in the record, so there is nothing to anchor to").not.toContain("Comment on selection");
+  expect(labels).toContain("Code block");
+  expect(labels).toContain("Bulleted list");
+  expect(labels).toContain("Blockquote");
+  resetSurfaceRegistry();
+});
+
+// PIN 3, and the toolbar leak, in one test with two assertions. `replaceDraft` destroys and
+// rebuilds the draft editor on every thread change. A missed detach leaves a shell behind; a
+// missed unregister leaves a registry entry pointing at a destroyed editor -- the quieter of
+// the two, because nothing on screen looks wrong.
+test("N thread switches leak neither a toolbar shell nor a registry entry", () => {
+  resetSurfaceRegistry();
+  const { c } = mounted();
+  for (let i = 0; i < 8; i++) c.setThread(`thread-${i}`);
+  expect(document.querySelectorAll(".floating-toolbar-shell"), "toolbar leaked").toHaveLength(1);
+  expect(registeredSurfaceCount(), "registry leaked").toBe(1);
+  resetSurfaceRegistry();
+});
+
+// The registration holds a GETTER over the live draft. A captured Editor would keep answering
+// with the one `replaceDraft` destroyed, and every chord routed to it would hit a dead object.
+test("the registered surface always reports the CURRENT draft editor", () => {
+  resetSurfaceRegistry();
+  const { c } = mounted();
+  const host = c.el.querySelector<HTMLElement>(".composer-input")!;
+  const first = surfaceAt(host)!.editor();
+  c.setThread("a-different-thread");
+  const second = surfaceAt(host)!.editor();
+  expect(first).not.toBe(null);
+  expect(second, "a captured editor would still be the destroyed one").not.toBe(first);
+  resetSurfaceRegistry();
+});
+
+test("destroy tears down the toolbar and the registration together", () => {
+  resetSurfaceRegistry();
+  const { c } = mounted();
+  c.destroy();
+  expect(document.querySelectorAll(".floating-toolbar-shell")).toHaveLength(0);
+  expect(registeredSurfaceCount()).toBe(0);
 });
