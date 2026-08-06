@@ -7,7 +7,7 @@ import { createStore, type Store, type ExternalEntry } from "@zettel/editor-core
 import { docDigest, type TxnFile } from "./doc-dir.ts";
 import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken, rangeEnd } from "./txn-io.ts";
 import {
-  buildComment, buildReplyRich, buildResolve, buildReopen, buildReact, buildRetractThread, buildRetractReply, readThreads, parseMentions,
+  buildComment, buildReplyRich, buildEditReply, buildResolve, buildReopen, buildReact, buildRetractThread, buildRetractReply, readThreads, parseMentions,
   type Thread, type InlinePara,
 } from "@zettel/marginalia";
 import { parseInline, parse as parseMarkdown, type Block as MdBlock } from "@zettel/markdown";
@@ -758,6 +758,17 @@ export class Client {
 
   retractThread(thread: string, time?: number): TxnFile {
     return this.commit((doc, alloc) => ({ txn: buildRetractThread(doc, this.agent, alloc, thread), extra: null }), time).file;
+  }
+
+  // Edit a reply in place -- same markdown-in contract as `reply`, including mention minting,
+  // so an edit can add or remove an @mention exactly as the original could. `buildEditReply`
+  // looks the reply's range up itself, from `replyHandle`, at the moment this runs; see its
+  // own doc comment for why no range may be threaded through here (ADR 024).
+  editReply(thread: string, replyHandle: string, markdown: string, time?: number, seats: readonly string[] = []): TxnFile {
+    const paras = parseMentions(parseMarkdownToParas(markdown), seats);
+    return this.commit((doc, alloc) => ({
+      txn: buildEditReply(doc, this.agent, alloc, thread, replyHandle, paras), extra: null,
+    }), time).file;
   }
 
   retractReply(thread: string, replyHandle: string, time?: number): TxnFile {

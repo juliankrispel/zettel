@@ -1,0 +1,159 @@
+import { test, expect, beforeAll } from "vitest";
+import { doc, marker, text, createAllocator, apply, type Allocator, type Doc } from "@zettel/model";
+import { registerCommentIsland } from "@zettel/island-comment";
+import { buildComment, buildEditReply, buildReply, buildReplyRich, buildReact, readThreads } from "./index.js";
+
+// `react` and the reply-slot ops are island changes dispatched through the global island
+// registry; unregistered, `apply` silently no-ops them (ops.ts's `if (!facet) return doc;`) and
+// every assertion below would read as though the write never happened.
+beforeAll(() => { registerCommentIsland(); });
+
+const AUTHOR = "julian";
+
+// One thread over "hello", with `bodies` replies filed by `author`. In-memory only -- nothing
+// in this file creates, reads or writes a record directory.
+const seed = (bodies: readonly string[], author: string = AUTHOR) => {
+  const alloc = createAllocator(AUTHOR, 0);
+  const ids = alloc.alloc(12); // 1 marker + 11 chars ("hello world")
+  let d: Doc = doc(marker(ids[0]!, "paragraph"), text(ids[1]!, "hello world"));
+  const { txn, handle } = buildComment(d, AUTHOR, alloc, 1, 6);
+  d = apply(d, txn);
+  const replyAlloc = createAllocator(author, 500);
+  for (const body of bodies) d = apply(d, buildReply(d, author, replyAlloc, handle, body));
+  return { doc: d, handle, alloc, replyAlloc };
+};
+
+const thread = (d: Doc, handle: string) => readThreads(d).find((t) => t.handle === handle)!;
+const para = (text: string) => [{ text, spans: [] }];
+
+test("an edit replaces the reply's text and keeps its handle", () => {
+  const s = seed(["lets do it"]);
+  const before = thread(s.doc, s.handle).replies[0]!;
+  expect(before.blocks.map((b) => b.text)).toEqual(["lets do it"]);
+
+  const d = apply(s.doc, buildEditReply(s.doc, AUTHOR, s.replyAlloc, s.handle, before.handle, para("let's do it")));
+
+  const after = thread(d, s.handle);
+  expect(after.replies, "an edit must not add a reply").toHaveLength(1);
+  expect(after.replies[0]!.handle, "the reply must keep its identity").toBe(before.handle);
+  expect(after.replies[0]!.blocks.map((b) => b.text)).toEqual(["let's do it"]);
+});
+
+// The whole point of "in place": a reply that is deleted and re-added is a DIFFERENT reply,
+// and its reactions are orphaned. Preserving the first-block marker is what keeps them.
+test("an edit preserves the reply's reactions", () => {
+  const s = seed(["lets do it"]);
+  const replyHandle = thread(s.doc, s.handle).replies[0]!.handle;
+  const reactor: Allocator = createAllocator("cc/peer", 900);
+  let d = apply(s.doc, buildReact(s.doc, "cc/peer", reactor, s.handle, replyHandle, "👍", true));
+  expect(thread(d, s.handle).replies[0]!.reactions, "fixture: the reaction landed").toHaveLength(1);
+
+  d = apply(d, buildEditReply(d, AUTHOR, s.replyAlloc, s.handle, replyHandle, para("let's do it")));
+
+  const after = thread(d, s.handle).replies[0]!;
+  expect(after.blocks.map((b) => b.text)).toEqual(["let's do it"]);
+  expect(after.reactions.map((r) => ({ emoji: r.emoji, count: r.count })))
+    .toEqual([{ emoji: "👍", count: 1 }]);
+});
+
+test("an edit keeps the reply's position among its siblings", () => {
+  const s = seed(["first", "second", "third"]);
+  const middle = thread(s.doc, s.handle).replies[1]!.handle;
+
+  const d = apply(s.doc, buildEditReply(s.doc, AUTHOR, s.replyAlloc, s.handle, middle, para("SECOND")));
+
+  expect(thread(d, s.handle).replies.map((r) => r.blocks.map((b) => b.text).join("")))
+    .toEqual(["first", "SECOND", "third"]);
+});
+
+test("an edit can grow a reply into several paragraphs", () => {
+  const s = seed(["one line"]);
+  const replyHandle = thread(s.doc, s.handle).replies[0]!.handle;
+
+  const d = apply(s.doc, buildEditReply(s.doc, AUTHOR, s.replyAlloc, s.handle, replyHandle,
+    [{ text: "first para", spans: [] }, { text: "second para", spans: [] }]));
+
+  const after = thread(d, s.handle);
+  expect(after.replies, "still ONE reply, with two blocks").toHaveLength(1);
+  expect(after.replies[0]!.blocks.map((b) => b.text)).toEqual(["first para", "second para"]);
+  expect(after.replies[0]!.handle).toBe(replyHandle);
+});
+
+test("an edit can shrink a multi-paragraph reply back to one", () => {
+  const s = seed([]);
+  const alloc = createAllocator(AUTHOR, 500);
+  let d = s.doc;
+  d = apply(d, buildReplyRich(d, AUTHOR, alloc, s.handle,
+    [{ text: "para one", spans: [] }, { text: "para two", spans: [] }]));
+  const replyHandle = thread(d, s.handle).replies[0]!.handle;
+  expect(thread(d, s.handle).replies[0]!.blocks, "fixture: two blocks").toHaveLength(2);
+
+  d = apply(d, buildEditReply(d, AUTHOR, alloc, s.handle, replyHandle, para("just one now")));
+
+  expect(thread(d, s.handle).replies).toHaveLength(1);
+  expect(thread(d, s.handle).replies[0]!.blocks.map((b) => b.text)).toEqual(["just one now"]);
+});
+
+// PIN 4. A peer's transaction lands INSIDE the edited reply's range between the moment the edit
+// opened on screen and the moment it saves.
+//
+// The policy is LAST-WRITER-WINS over the range, and the mechanism that makes it safe is that
+// the splice is built from a range looked up at SAVE time, from the reply's handle. ADR 024: a
+// reference crossing a boundary is a name, never an offset -- and the boundary this one crosses
+// is TIME. `buildEditReply` takes no range parameter, so the early-capture version is not
+// expressible at a call site; the red-first check for this test is to hoist the lookup into a
+// parameter and watch it fail.
+test("a peer edit landing inside the range mid-edit yields a well-formed, last-writer-wins record", () => {
+  const s = seed(["original text"]);
+  const replyHandle = thread(s.doc, s.handle).replies[0]!.handle;
+
+  // The peer gets there first, rewriting the very range our save is about to target.
+  const peerAlloc = createAllocator("cc/peer", 900);
+  let d = apply(s.doc, buildEditReply(s.doc, "cc/peer", peerAlloc, s.handle, replyHandle, para("peer's version")));
+  expect(thread(d, s.handle).replies[0]!.blocks.map((b) => b.text), "fixture: the peer landed first")
+    .toEqual(["peer's version"]);
+
+  // Our save builds its splice NOW, against the doc as it actually is.
+  d = apply(d, buildEditReply(d, AUTHOR, s.replyAlloc, s.handle, replyHandle, para("my version")));
+
+  const after = thread(d, s.handle);
+  expect(after.replies, "the thread must not have grown a phantom reply").toHaveLength(1);
+  expect(after.replies[0]!.handle, "and it is still the same reply").toBe(replyHandle);
+  expect(after.replies[0]!.blocks.map((b) => b.text), "last writer wins over the range")
+    .toEqual(["my version"]);
+  expect(after.replies[0]!.deleted, "and it is not a tombstone").toBe(false);
+});
+
+// The neighbours must be untouched by a concurrent edit in the middle -- a splice that ran at a
+// stale offset would eat into whichever reply now occupies it.
+test("a concurrent edit does not disturb the replies around it", () => {
+  const s = seed(["before", "target", "after"]);
+  const target = thread(s.doc, s.handle).replies[1]!.handle;
+  const peerAlloc = createAllocator("cc/peer", 900);
+
+  let d = apply(s.doc, buildEditReply(s.doc, "cc/peer", peerAlloc, s.handle, target, para("peer rewrote the middle")));
+  d = apply(d, buildEditReply(d, AUTHOR, s.replyAlloc, s.handle, target, para("and then I did")));
+
+  expect(thread(d, s.handle).replies.map((r) => r.blocks.map((b) => b.text).join("")))
+    .toEqual(["before", "and then I did", "after"]);
+});
+
+test("editing a reply that does not exist refuses loudly", () => {
+  const s = seed(["only reply"]);
+  expect(() => buildEditReply(s.doc, AUTHOR, s.replyAlloc, s.handle, "999.bm9wZQ", para("x")))
+    .toThrow(/reply block not found/);
+});
+
+// An empty edit is an emptied reply, not a deleted one -- retraction is a different verb with
+// a different reading (`deleted`), and an edit must not quietly become one.
+test("an edit to nothing empties the reply without retracting it", () => {
+  const s = seed(["something"]);
+  const replyHandle = thread(s.doc, s.handle).replies[0]!.handle;
+
+  const d = apply(s.doc, buildEditReply(s.doc, AUTHOR, s.replyAlloc, s.handle, replyHandle, []));
+
+  const after = thread(d, s.handle);
+  expect(after.replies).toHaveLength(1);
+  expect(after.replies[0]!.deleted, "an empty edit is not a retraction").toBe(false);
+  expect(after.replies[0]!.blocks.map((b) => b.text)).toEqual([""]);
+});

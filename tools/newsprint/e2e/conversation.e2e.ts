@@ -170,15 +170,20 @@ test("G5-ii: after clicking Send, real keystrokes land in the composer, not the 
     await page.keyboard.type("a real draft, typed with real keystrokes", { delay: 15 });
     await page.locator(".composer-send").click();
 
-    // The draft is sent (textarea cleared) -- and, per composer.ts's own contract, focus
-    // returns to the textarea synchronously in the SAME click handler.
-    await expect(composerInput).toHaveValue("");
+    // The draft is sent (the field cleared) -- and, per composer.ts's own contract, focus
+    // returns to it synchronously in the SAME click handler.
+    //
+    // `toHaveText`, not `toHaveValue`: `.composer-input` stopped being a <textarea> in
+    // c39c931 and became a contenteditable div, and `toHaveValue` does not apply to one --
+    // so from that commit until the margin-editor slice these assertions silently never ran.
+    // The shape is proven in the whole-scene gate below, which is green.
+    await expect(composerInput).toHaveText("");
 
     // Real further keystrokes, with NO explicit re-focus call of this test's own -- if Send's
     // click knocked focus out to the document/editor (or nowhere), this is where it would show.
     await page.keyboard.type("x", { delay: 15 });
 
-    await expect(composerInput).toHaveValue("x");
+    await expect(composerInput).toHaveText("x");
     const editorTextAfter = await page.locator("#editor").evaluate((el) => el.textContent ?? "");
     expect(editorTextAfter, "the keystroke leaked into the document instead of the composer").toBe(editorTextBefore);
 
@@ -257,7 +262,9 @@ test("mentions UX: a never-written watcher appears in the menu, mints visibly, a
     const menuRow = page.locator(".mention-menu button", { hasText: watcherSeat });
     await expect(menuRow).toBeVisible({ timeout: 10_000 });
     await menuRow.click();
-    await expect(input).toHaveValue(`@${watcherSeat} `);
+    // toHaveText, not toHaveValue -- contenteditable since c39c931. See the note at the
+    // G5-ii assertion above.
+    await expect(input).toHaveText(`@${watcherSeat}`);
     await expect(page.locator(".composer-mention.minted")).toHaveText(`@${watcherSeat}`);
     await page.keyboard.type("please look", { delay: 10 });
     await page.locator(".composer-send").click();
@@ -542,13 +549,36 @@ test("carried: the whole scene end to end -- select, comment, reply, resolve, th
 
     // Comment opened the pane on the new thread -- REPLY through the real composer.
     await expect(page.locator("#pane")).toBeVisible();
-    await page.locator(".composer-input").click();
+    const composerInput = page.locator(".composer-input");
+    await composerInput.click();
     await page.keyboard.type("a reply from the whole-scene gate", { delay: 15 });
+
+    // THE SPACE GATE. `.composer-input` had no `white-space: pre-wrap` from c39c931 -- when it
+    // stopped being a <textarea> and became a mounted editor -- until the margin-editor slice.
+    // Chromium collapsed each trailing space to zero width and `getTargetRanges()` then
+    // reported the pre-space offset for the next keystroke, so every space was dropped: this
+    // very sentence reached the record as "areplyfromthewhole-scenegate". Asserted on the
+    // SCREEN as well as in the record below, so a regression says which half broke.
+    await expect(composerInput).toHaveText("a reply from the whole-scene gate");
+    // `toHaveText` NORMALIZES whitespace, so on its own it observes interior collapse (the
+    // failure mode above) but NOT a trailing-space-only regression -- and a gate must be able
+    // to observe the failure mode it guards. The retry does the waiting; this exact read does
+    // the guarding. Two lines, both modes covered, instead of a documented gap.
+    expect(await composerInput.textContent()).toBe("a reply from the whole-scene gate");
+
     await page.locator(".composer-send").click();
     await expect.poll(
       () => zettel(["read", s.rec, "--comments"], s.home).stdout.includes("a reply from the whole-scene gate"),
       { timeout: 10_000 },
     ).toBe(true);
+
+    // And the field is empty afterwards. This is also the matcher-shape check for the three
+    // repaired assertions elsewhere in this file: `.composer-input` is a contenteditable div,
+    // so `toHaveValue` -- which is what those carried since c39c931 -- silently never applied.
+    // Those three tests cannot currently run (they die at a `zettel` CLI seat line, see
+    // docs/cli-seat-tty-gate-finding.md), so this green test is where the replacement shape is
+    // proven against real Chromium.
+    await expect(composerInput).toHaveText("");
 
     // RESOLVE through the pane's own lifecycle action (Task 6), not the CLI -- the point of
     // "once, end to end" is that every step goes through the surface a reader actually uses.
@@ -618,7 +648,7 @@ test("FINDING 2: a refused write shows a visible banner and leaves the composer'
     await page.keyboard.type("Z", { delay: 5 });
     await page.locator("#editor").evaluate((el) => el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })));
     await page.locator(".rail-card").first().click();
-    await expect(composerInput).toHaveValue("a draft that must not be lost");
+    await expect(composerInput).toHaveText("a draft that must not be lost");
 
     await expect(page.locator("#alarm")).toBeHidden();
     await page.locator(".composer-send").click();
@@ -631,7 +661,7 @@ test("FINDING 2: a refused write shows a visible banner and leaves the composer'
     // THE DRAFT SURVIVES: composer.ts's `doSend` only clears the textarea AFTER `onSend`
     // returns normally -- the refusal re-thrown out of main.ts's `onSend` wrapper (so the
     // draft is not silently discarded) means that line never runs.
-    await expect(composerInput).toHaveValue("a draft that must not be lost");
+    await expect(composerInput).toHaveText("a draft that must not be lost");
 
     // The record never saw the reply either -- consistent with "no data is lost, but nothing
     // was filed": the CLI's own reader agrees no reply landed.
@@ -643,7 +673,7 @@ test("FINDING 2: a refused write shows a visible banner and leaves the composer'
     // `post` -> `drain` -> `setHealthy()` already hides `#alarm`, no separate un-set needed).
     await page.locator("#editor").evaluate((el) => el.dispatchEvent(new CompositionEvent("compositionend", { data: "", bubbles: true })));
     await page.locator(".composer-send").click();
-    await expect(composerInput).toHaveValue("");
+    await expect(composerInput).toHaveText("");
     await expect(page.locator("#alarm")).toBeHidden({ timeout: 10_000 });
     await expect.poll(
       () => zettel(["read", s.rec, "--comments"], s.home).stdout.includes("a draft that must not be lost"),

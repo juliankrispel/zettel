@@ -8,6 +8,7 @@ import { test, expect, beforeEach, afterEach } from "vitest";
 import { createEditor, type Editor } from "@zettel/editor";
 import { attributesAt, createAllocator, spliceAt, positionCount, marker, text, pid } from "@zettel/model";
 import { handleVocabularyKeydown, type InputRuleDeps } from "./input-rules-wiring.ts";
+import { DOCUMENT_FEATURES, REPLY_FEATURES, type SurfaceFeatures } from "./surfaces.ts";
 
 let el: HTMLElement;
 let editor: Editor | undefined;
@@ -56,7 +57,7 @@ const selectCaretAt = (modelOffset: number): void => {
   throw new Error(`no DOM point for model offset ${modelOffset}`);
 };
 
-const setup = (text: string, opts: { composing?: boolean } = {}) => {
+const setup = (text: string, opts: { composing?: boolean; features?: SurfaceFeatures } = {}) => {
   const alloc = createAllocator("seat", 500);
   const instance = createEditor({ agent: "seat", alloc });
   editor = instance;
@@ -66,6 +67,9 @@ const setup = (text: string, opts: { composing?: boolean } = {}) => {
     editor: () => editor,
     alloc,
     composing: () => opts.composing ?? false,
+    // The document surface unless a test says otherwise: these gates were written for the
+    // full vocabulary and must keep testing it.
+    features: opts.features ?? DOCUMENT_FEATURES,
   };
   return { deps, editor: instance };
 };
@@ -247,6 +251,7 @@ test("the handler is inert before the editor exists — boot order cannot crash 
     editor: () => undefined,
     alloc: createAllocator("seat", 500),
     composing: () => false,
+    features: DOCUMENT_FEATURES,
   };
   expect(handleVocabularyKeydown(key(" "), deps)).toBe(false);
 });
@@ -267,7 +272,9 @@ const setup2 = (trigger: string) => {
   editor.mount(el);
   editor.type(trigger);
   // A second block after it, then put the caret back at the end of the trigger.
-  const deps: InputRuleDeps = { editor: () => editor, alloc, composing: () => false };
+  const deps: InputRuleDeps = {
+    editor: () => editor, alloc, composing: () => false, features: DOCUMENT_FEATURES,
+  };
   return { deps, alloc };
 };
 
@@ -302,4 +309,63 @@ test("after a '- ' conversion the caret sits at the item's content start", () =>
   handleVocabularyKeydown(key(" "), deps);
   const sel = editor!.selectionOffsets()!;
   expect(sel.from).toBe(2); // [0]=list marker, [1]=item marker, content at 2
+});
+
+// ---- the surface's vocabulary gates the rules ---------------------------------------------
+//
+// A rule the surface does not have must be DECLINED -- returned false, with preventDefault
+// NOT called -- so the characters the author typed survive as ordinary text. Swallowing "- "
+// and giving nothing back in exchange is the one outcome worse than not converting.
+
+test("a block rule the surface lacks is declined, and the keystroke is left alone", () => {
+  const noBlocks: SurfaceFeatures = { ...REPLY_FEATURES, blocks: new Set() };
+  const { deps } = setup("-", { features: noBlocks });
+  const e = key(" ");
+  expect(handleVocabularyKeydown(e, deps)).toBe(false);
+  expect(e.defaultPrevented, "a declined rule must not swallow the character").toBe(false);
+  expect(el.querySelector("ul")).toBeNull();
+  expect(el.textContent).toBe("-"); // the dash is still there for the browser to keep typing after
+});
+
+test("a heading rule is declined on the reply surface", () => {
+  const { deps } = setup("##", { features: REPLY_FEATURES });
+  const e = key(" ");
+  expect(handleVocabularyKeydown(e, deps)).toBe(false);
+  expect(e.defaultPrevented).toBe(false);
+  expect(el.querySelector("h2")).toBeNull();
+  expect(el.textContent).toBe("##");
+});
+
+// The reply surface keeps every non-heading block, so the same trigger that is declined above
+// converts here. Both halves matter: a gate that only ever says no proves nothing.
+test("the reply surface still converts a bullet, an ordered item and a quote", () => {
+  const { deps } = setup("-", { features: REPLY_FEATURES });
+  expect(handleVocabularyKeydown(key(" "), deps)).toBe(true);
+  expect(el.querySelector("ul > li")).not.toBeNull();
+});
+
+test("Cmd/Ctrl+E is declined when the surface has no code mark", () => {
+  const noCode: SurfaceFeatures = { ...REPLY_FEATURES, marks: new Set(["bold", "italic", "link"]) };
+  const { deps } = setup("x", { features: noCode });
+  const e = key("e", { metaKey: true });
+  expect(handleVocabularyKeydown(e, deps)).toBe(false);
+  expect(e.defaultPrevented).toBe(false);
+});
+
+test("Cmd/Ctrl+E still applies inline code where the surface has the mark", () => {
+  const { deps } = setup("x", { features: REPLY_FEATURES });
+  const e = key("e", { metaKey: true });
+  expect(handleVocabularyKeydown(e, deps)).toBe(true);
+  expect(e.defaultPrevented).toBe(true);
+});
+
+test("a code fence is declined when the surface has no code block", () => {
+  const noFence: SurfaceFeatures = {
+    ...DOCUMENT_FEATURES,
+    blocks: new Set([...DOCUMENT_FEATURES.blocks].filter((b) => b !== "code-block")),
+  };
+  const { deps } = setup("```", { features: noFence });
+  const e = key("Enter");
+  expect(handleVocabularyKeydown(e, deps)).toBe(false);
+  expect(e.defaultPrevented).toBe(false);
 });

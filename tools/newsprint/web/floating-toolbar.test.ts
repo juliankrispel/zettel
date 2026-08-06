@@ -9,6 +9,9 @@ import { nextCounterFor } from "../../collab-proto/src/doc-dir.ts";
 import { createWriter } from "./writes.ts";
 import { createPeerRenderBoundary } from "./boundary-render.ts";
 import { attachFloatingToolbar, FLOATING_TOOLBAR_CLASS, placeToolbar } from "./floating-toolbar.tsx";
+import {
+  DOCUMENT_FEATURES, REPLY_FEATURES, SURFACE_ATTR, registerSurface, resetSurfaceRegistry, surfaceAt,
+} from "./surfaces.ts";
 
 const TOOLBAR = `.${FLOATING_TOOLBAR_CLASS}`;
 
@@ -56,6 +59,7 @@ const setup = () => {
   } as unknown as Editor;
   const comments: { from: number; to: number }[] = [];
   const detach = attachFloatingToolbar({
+    features: DOCUMENT_FEATURES,
     host,
     editor: () => editor,
     getSelection: () => current,
@@ -147,6 +151,7 @@ test("todo button turns a multi-block selection into task list items", () => {
   sel.addRange(range);
 
   const detach = attachFloatingToolbar({
+    features: DOCUMENT_FEATURES,
     host: root,
     editor: () => editor,
     getSelection: () => editor.selectionOffsets(),
@@ -192,6 +197,7 @@ test("link editor preserves the document selection while its input is focused", 
   editor.selectAll();
 
   const detach = attachFloatingToolbar({
+    features: DOCUMENT_FEATURES,
     host: root,
     editor: () => editor,
     getSelection: () => editor.selectionOffsets(),
@@ -279,6 +285,7 @@ test("a real DOM selection's toolbar comment anchors a thread to exactly the sel
 
   let mintedHandle: string | null = null;
   const detach = attachFloatingToolbar({
+    features: DOCUMENT_FEATURES,
     host: root,
     editor: () => editor,
     getSelection: () => editor.selectionOffsets(),
@@ -294,4 +301,113 @@ test("a real DOM selection's toolbar comment anchors a thread to exactly the sel
 
   detach();
   editor.destroy();
+});
+
+// ---- the toolbar renders the surface's vocabulary, not a fixed one ------------------------
+
+const labelsOnScreen = (): (string | null)[] =>
+  [...document.querySelectorAll(".floating-toolbar-btn")].map((b) => b.getAttribute("aria-label"));
+
+const bareHost = (): HTMLElement => {
+  const parent = document.createElement("div");
+  const host = document.createElement("div");
+  parent.append(host);
+  document.body.append(parent);
+  return host;
+};
+
+test("a reply toolbar offers no headings and no comment button", () => {
+  const detach = attachFloatingToolbar({
+    features: REPLY_FEATURES,
+    host: bareHost(),
+    editor: () => null,
+    getSelection: () => null,
+  });
+  const labels = labelsOnScreen();
+  expect(labels).not.toContain("Heading 1");
+  expect(labels).not.toContain("Heading 2");
+  expect(labels).not.toContain("Heading 3");
+  expect(labels).not.toContain("Comment on selection");
+  // A REDUCED vocabulary, not a crippled one -- the reply keeps everything that is not a
+  // heading. A gate that only ever says no proves nothing.
+  expect(labels).toContain("Paragraph");
+  expect(labels).toContain("Code block");
+  expect(labels).toContain("Todo list");
+  expect(labels).toContain("Bulleted list");
+  expect(labels).toContain("Blockquote");
+  expect(labels).toContain("Inline code");
+  expect(labels).toContain("Edit link");
+  detach();
+});
+
+test("a document toolbar keeps headings and the comment button", () => {
+  const detach = attachFloatingToolbar({
+    features: DOCUMENT_FEATURES,
+    host: bareHost(),
+    editor: () => null,
+    getSelection: () => null,
+    onComment: () => {},
+  });
+  const labels = labelsOnScreen();
+  expect(labels).toContain("Heading 1");
+  expect(labels).toContain("Heading 2");
+  expect(labels).toContain("Heading 3");
+  expect(labels).toContain("Comment on selection");
+  detach();
+});
+
+// PIN 2, the stamp is WRITTEN. Task 1's surfaces.test.ts proved surfaceAt can READ one.
+test("the shell is stamped with the surface id it serves", () => {
+  const detach = attachFloatingToolbar({
+    features: REPLY_FEATURES,
+    surfaceId: "surface-7",
+    host: bareHost(),
+    editor: () => null,
+    getSelection: () => null,
+  });
+  expect(document.querySelector(".floating-toolbar-shell")!.getAttribute(SURFACE_ATTR)).toBe("surface-7");
+  detach();
+});
+
+// PIN 2, END TO END -- the case a containment walk gets wrong.
+//
+// The toolbar's BUTTONS never steal focus: IconButton preventDefaults on mousedown, and
+// Button spreads that handler onto the real <button>. But the link form's <input> takes focus
+// deliberately (a URL field you cannot type into is not a URL field), and the shell is a
+// SIBLING of the host -- so a containment walk from that input finds no registered surface,
+// and every chord issued while the link editor is open would go dead.
+test("a chord issued with focus in the link input resolves to the stamped surface", () => {
+  resetSurfaceRegistry();
+  const host = bareHost();
+  const handle = registerSurface({ host, editor: () => null, features: REPLY_FEATURES });
+  const detach = attachFloatingToolbar({
+    features: REPLY_FEATURES,
+    surfaceId: handle.id,
+    host,
+    editor: () => null,
+    getSelection: () => ({ from: 0, to: 3 }),
+  });
+
+  document.querySelector<HTMLButtonElement>("[aria-label='Edit link']")!.click();
+  const input = document.querySelector<HTMLInputElement>(".floating-link-input")!;
+  input.focus();
+  expect(document.activeElement, "fixture: the link input must actually hold focus").toBe(input);
+  expect(host.contains(input), "fixture: the shell must be OUTSIDE the host or this proves nothing").toBe(false);
+
+  expect(surfaceAt(document.activeElement)?.features).toBe(REPLY_FEATURES);
+
+  detach();
+  resetSurfaceRegistry();
+});
+
+test("detach removes the shell", () => {
+  const detach = attachFloatingToolbar({
+    features: REPLY_FEATURES,
+    host: bareHost(),
+    editor: () => null,
+    getSelection: () => null,
+  });
+  expect(document.querySelectorAll(".floating-toolbar-shell")).toHaveLength(1);
+  detach();
+  expect(document.querySelectorAll(".floating-toolbar-shell")).toHaveLength(0);
 });

@@ -25,10 +25,9 @@ import { agentColor } from "@zettel/marginalia";
 import { createEditor, type Editor } from "@zettel/editor";
 import { fromDoc, serialize } from "@zettel/markdown";
 import type { Doc } from "@zettel/model";
-import { Bold, Code, Italic, Link } from "lucide-preact";
-import { h, render } from "preact";
 import { initialOf, menuPlacement, type MentionableSeat } from "./mention-menu.ts";
-import { Button } from "./ui.tsx";
+import { attachFloatingToolbar } from "./floating-toolbar.tsx";
+import { REPLY_FEATURES, registerSurface } from "./surfaces.ts";
 
 export interface Composer {
   readonly el: HTMLElement;
@@ -37,14 +36,14 @@ export interface Composer {
   refreshMentions(): void;
   focus(): void;
   insertText(text: string): void;
+  /** Detach the floating toolbar, leave the registry, and destroy the live draft editor. */
+  destroy(): void;
 }
 
 export interface MentionToken {
   readonly token: string;
   readonly seat: string | null;
 }
-
-type FormatCommand = "bold" | "italic" | "code" | "link";
 
 interface DraftState {
   editor: Editor;
@@ -160,6 +159,10 @@ export const mentionTokens = (text: string, seats: readonly string[]): readonly 
 export const createComposer = (opts: {
   /** Return false when the write door is unavailable; the draft must remain editable. */
   onSend(handle: string, text: string): void | false;
+  // Called when `onSend` declined. The draft was ALWAYS preserved on that path; what this adds
+  // is that somebody is told. A button that does nothing and says nothing is indistinguishable
+  // from a broken one, and the reader has no way to learn which.
+  onUnavailable?(why: string): void;
   seats?: () => readonly MentionableSeat[];
   mentionableSeats?: () => readonly string[];
 }): Composer => {
@@ -175,9 +178,6 @@ export const createComposer = (opts: {
   editorHost.className = "composer-input";
   editorHost.setAttribute("aria-label", "reply");
 
-  const tools = document.createElement("div");
-  tools.className = "composer-tools";
-
   const send = document.createElement("button");
   send.type = "button";
   send.className = "composer-send";
@@ -191,7 +191,7 @@ export const createComposer = (opts: {
   preview.className = "composer-mentions";
   preview.hidden = true;
 
-  el.append(tools, editorHost, preview, send);
+  el.append(editorHost, preview, send);
 
   // Per-thread drafts, keyed by handle. `current` is the thread the draft editor's live Doc
   // currently belongs to (or `null` before the first `setThread` call) -- NOT necessarily the
@@ -297,30 +297,6 @@ export const createComposer = (opts: {
     return false;
   };
 
-  const applyFormat = (command: FormatCommand): void => {
-    if (command === "bold") {
-      draft.editor.bold();
-      refreshMentions();
-      editorHost.focus();
-      return;
-    }
-    if (command === "italic") {
-      draft.editor.italic();
-      refreshMentions();
-      editorHost.focus();
-      return;
-    }
-    if (command === "code") {
-      draft.editor.code();
-      refreshMentions();
-      editorHost.focus();
-      return;
-    }
-    draft.editor.link("https://");
-    refreshMentions();
-    editorHost.focus();
-  };
-
   const saveCurrent = (): void => {
     if (current !== null) drafts.set(current, draft.editor.doc);
   };
@@ -329,6 +305,10 @@ export const createComposer = (opts: {
     closeMenu();
     draft.destroy();
     draft = createDraft(editorHost, () => refreshMentions(), doc);
+    // NOTHING is re-attached or re-registered here, and that is the design rather than an
+    // omission: the toolbar and the registry entry both reach the draft through getters, so
+    // they survive this swap untouched. Re-attaching per draft (with or without teardown) is
+    // what the leak gate in composer.test.ts catches -- 8 switches produced 10 shells.
     refreshMentions();
   };
 
@@ -336,7 +316,11 @@ export const createComposer = (opts: {
     if (current === null) return;
     const text = markdownOf(draft.editor.doc).trim();
     if (text === "") return; // an empty (or whitespace-only) draft sends nothing
-    if (opts.onSend(current, text) === false) return;
+    if (opts.onSend(current, text) === false) {
+      // The draft stays -- it always did. The refusal is the new part.
+      opts.onUnavailable?.("not connected yet — your reply is still here, try again in a moment");
+      return;
+    }
     drafts.delete(current);
     replaceDraft();
     refreshMentions();
@@ -345,21 +329,27 @@ export const createComposer = (opts: {
 
   send.addEventListener("click", () => doSend());
 
-  const iconProps = { size: 16, strokeWidth: 1.9, "aria-hidden": "true" } as const;
-  const tool = (label: string, command: FormatCommand, icon: typeof Bold) =>
-    h(Button, {
-      className: "composer-tool",
-      "aria-label": label,
-      tooltip: label,
-      onMouseDown: (event: MouseEvent) => event.preventDefault(),
-      onClick: () => applyFormat(command),
-    }, h(icon, iconProps));
-  render(h("div", { role: "toolbar", "aria-label": "Reply formatting", className: "composer-tool-row" },
-    tool("Bold", "bold", Bold),
-    tool("Italic", "italic", Italic),
-    tool("Inline code", "code", Code),
-    tool("Link", "link", Link),
-  ), tools);
+  // ONE registration for the composer's whole life, and one toolbar. Both close over the LIVE
+  // `draft` through getters rather than capturing an Editor, which is what makes them survive
+  // `replaceDraft` -- and, just as importantly, what stops a thread switch from needing to
+  // re-register anything. Nothing re-attached is nothing leaked; the leak gate in
+  // composer.test.ts holds this shape to 8 switches.
+  const surfaceHandle = registerSurface({
+    host: editorHost,
+    editor: () => draft.editor,
+    features: REPLY_FEATURES,
+  });
+
+  // The reply's tools float, exactly like the document's -- there is no static row any more.
+  // `surfaceId` is what keeps a chord alive while the link form holds focus (surfaces.ts's
+  // SURFACE_ATTR); without it the shell is an unattributable sibling of the host.
+  const detachToolbar = attachFloatingToolbar({
+    host: editorHost,
+    features: REPLY_FEATURES,
+    surfaceId: surfaceHandle.id,
+    editor: () => draft.editor,
+    getSelection: () => draft.editor.selectionOffsets(),
+  });
 
   // Enter belongs to the mounted editor now. Cmd/Ctrl+Enter keeps a keyboard send path without
   // stealing paragraph creation from the draft.
@@ -408,6 +398,16 @@ export const createComposer = (opts: {
     insertText(text) {
       draft.editor.type(text);
       refreshMentions();
+    },
+
+    // Both teardowns, together. `attachFloatingToolbar` appends a shell to the host's parent
+    // and registers four document/window listeners; the registry entry outlives the editor it
+    // points at. Neither is reachable from `el.remove()`.
+    destroy() {
+      closeMenu();
+      detachToolbar();
+      surfaceHandle.unregister();
+      draft.destroy();
     },
   };
 };

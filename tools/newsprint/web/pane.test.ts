@@ -185,3 +185,289 @@ test("renderPane never rebuilds a pre-existing #pane-composer sibling", () => {
   expect(el.classList.contains("is-open")).toBe(false);
   expect(el.hidden).toBe(false);
 });
+
+// ---- turns are reconciled, not rebuilt ----------------------------------------------------
+//
+// `renderPane` used to call `body.replaceChildren()` on every doc change. That is fine for
+// inert HTML and fatal for a turn that holds a mounted editor: the next peer arrival would
+// replace the node the author is typing into. Not hypothetical -- composer.ts's own header
+// records exactly this happening on the homepage surface on 2026-07-26, where a render landed
+// mid-compose and the half-typed draft was simply gone.
+
+const noop = { onResolve: () => {}, onReopen: () => {}, onClose: () => {} };
+
+// A thread with `bodies.length` replies, and the handle to reach it by. In-memory Client only:
+// no record directory is created, read, or written anywhere in this file.
+const threadWith = (bodies: readonly string[]) => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const c = new Client("julian", base);
+  const { handle } = c.comment(1, 7, 1_785_000_000_000);
+  bodies.forEach((b, i) => c.reply(handle, b, 1_785_000_000_001 + i));
+  return {
+    c,
+    handle,
+    view: () => classify(c.doc).open.find((v) => v.thread.handle === handle)!,
+  };
+};
+
+test("a repaint with unchanged replies keeps the very same turn nodes", () => {
+  const t = threadWith(["first", "second"]);
+  const el = paneEl();
+  renderPane({ view: t.view(), paneEl: el, ...noop });
+  const before = [...el.querySelectorAll(".turn")];
+  expect(before, "fixture: two turns").toHaveLength(2);
+
+  renderPane({ view: t.view(), paneEl: el, ...noop });
+
+  const after = [...el.querySelectorAll(".turn")];
+  expect(after[0], "turn rebuilt on an identical repaint").toBe(before[0]);
+  expect(after[1]).toBe(before[1]);
+});
+
+test("a peer's new reply is inserted without rebuilding the existing turns", () => {
+  const t = threadWith(["first"]);
+  const el = paneEl();
+  renderPane({ view: t.view(), paneEl: el, ...noop });
+  const first = el.querySelector(".turn")!;
+
+  t.c.reply(t.handle, "a peer's arrival", 1_785_000_000_050);
+  renderPane({ view: t.view(), paneEl: el, ...noop });
+
+  const turns = [...el.querySelectorAll(".turn")];
+  expect(turns).toHaveLength(2);
+  expect(turns[0], "the existing turn must survive a peer arrival").toBe(first);
+  expect(turns[1]!.textContent).toContain("a peer's arrival");
+});
+
+test("turns stay in reply order after an insertion", () => {
+  const t = threadWith(["one", "two"]);
+  const el = paneEl();
+  renderPane({ view: t.view(), paneEl: el, ...noop });
+  t.c.reply(t.handle, "three", 1_785_000_000_060);
+  renderPane({ view: t.view(), paneEl: el, ...noop });
+  expect([...el.querySelectorAll(".turn-body")].map((b) => b.textContent))
+    .toEqual(["one", "two", "three"]);
+});
+
+// THE ONE THAT MATTERS: the homepage's 2026-07-26 defect, expressed for turns. Both halves are
+// asserted -- the NODE must survive and the CARET inside it must survive. A reconcile that
+// preserved identity but blew away the selection would still lose the author's place.
+test("a peer reply arriving mid-edit leaves the edited turn's node and caret untouched", () => {
+  const t = threadWith(["mine"]);
+  const el = paneEl();
+  renderPane({ view: t.view(), paneEl: el, ...noop, editingHandle: t.view().thread.replies[0]!.handle });
+
+  const editingHandle = t.view().thread.replies[0]!.handle;
+  const editing = el.querySelector<HTMLElement>(`[data-reply="${editingHandle}"]`)!;
+  // The pane renders the EMPTY host; the caller mounts into it. Filling it here stands in for
+  // that mounted editor's DOM, which is exactly what must survive a peer arrival.
+  const host = editing.querySelector<HTMLElement>(".turn-edit-host")!;
+  host.textContent = "half-typed edit";
+  const caretNode = host.firstChild as Text;
+  const range = document.createRange();
+  range.setStart(caretNode, 5);
+  range.collapse(true);
+  const sel = window.getSelection()!;
+  sel.removeAllRanges();
+  sel.addRange(range);
+  expect(sel.anchorNode, "fixture: the caret is inside the edited turn").toBe(caretNode);
+
+  // TWO peer arrivals while the edit is open, and they are different hazards.
+  //
+  // A reply BESIDE the turn only needs the reconcile to leave untouched turns alone. A
+  // reaction ON the edited turn is the sharper one: it changes that turn's own `revisionOf`,
+  // so a reconcile that let staleness outrank the open-edit exemption would rebuild exactly
+  // the node holding the caret -- the composer's 2026-07-26 defect with a friendlier trigger.
+  // The exemption must win, and the repaint must defer until the editor closes (proven in the
+  // test below this one).
+  t.c.reply(t.handle, "a peer, mid-edit", 1_785_000_000_070);
+  t.c.react(t.handle, editingHandle, "👍", true, 1_785_000_000_071);
+  expect(
+    t.view().thread.replies.find((r) => r.handle === editingHandle)!.reactions,
+    "fixture: the peer's reaction really landed on the EDITED reply",
+  ).toHaveLength(1);
+
+  renderPane({ view: t.view(), paneEl: el, ...noop, editingHandle });
+
+  // SOFT, deliberately: these are four DISTINCT failure modes of one defect, and a hard
+  // assertion on the first would hide the rest behind it. When this gate goes red it should
+  // say whether the node was replaced, the editor's DOM was discarded, the caret's text node
+  // died, or the selection merely moved -- not just the first of those to trip.
+  expect.soft(el.querySelector(`[data-reply="${editingHandle}"]`), "the edited turn was rebuilt").toBe(editing);
+  expect.soft(host.isConnected, "the open editor's DOM was thrown away").toBe(true);
+  expect.soft(caretNode.isConnected, "the caret's text node was thrown away").toBe(true);
+  expect.soft(window.getSelection()!.anchorNode, "the caret moved").toBe(caretNode);
+  expect.soft(window.getSelection()!.anchorOffset, "the caret shifted within its node").toBe(5);
+  // THE FIFTH MODE: the open-edit exemption outranks reaction staleness. If this one alone
+  // fails, the reconcile is letting `revisionOf` win over `editingHandle`.
+  expect.soft(
+    el.querySelector<HTMLElement>(`[data-reply="${editingHandle}"]`)?.querySelector(".turn-edit-host"),
+    "a peer REACTION on the edited turn rebuilt it",
+  ).toBe(host);
+  expect(el.querySelectorAll(".turn"), "the peer's turn still arrived").toHaveLength(2);
+});
+
+// The other half of the exemption, and the half that makes it a DEFERRAL rather than a
+// swallowed update: the peer's reaction was withheld from the screen while the editor was
+// open, and lands the moment it closes. An exemption that lost the update would be a
+// different bug wearing the same fix.
+test("a reaction withheld during an edit repaints as soon as the edit closes", () => {
+  const t = threadWith(["mine"]);
+  const el = paneEl();
+  const editingHandle = t.view().thread.replies[0]!.handle;
+  renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, ...noop, editingHandle });
+
+  t.c.react(t.handle, editingHandle, "👍", true, 1_785_000_000_075);
+  renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, ...noop, editingHandle });
+  expect(el.querySelector(".rx-row > .chip"), "the reaction must not repaint mid-edit").toBe(null);
+
+  // The edit closes. Nothing else changed; the deferred repaint is owed and must now land.
+  renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, ...noop, editingHandle: null });
+  expect(el.querySelector(".rx-row > .chip")!.textContent).toBe("👍 1");
+});
+
+// ---- the in-turn edit affordance ----------------------------------------------------------
+
+const withAgent = (agent: string) => ({ agent, onReact: () => {}, ...noop });
+
+test("my own reply offers edit and retract; someone else's offers neither", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const mine = new Client("julian", base);
+  const { handle } = mine.comment(1, 7, 1_785_000_000_000);
+  mine.reply(handle, "mine", 1_785_000_000_001);
+  const el = paneEl();
+  const view = classify(mine.doc).open.find((v) => v.thread.handle === handle)!;
+
+  renderPane({ view, paneEl: el, ...withAgent("julian") });
+  const own = el.querySelector(".turn")!;
+  expect(own.querySelector("[aria-label='Edit reply']")).not.toBe(null);
+  expect(own.querySelector("[aria-label='Retract reply']")).not.toBe(null);
+
+  // The same reply, read by somebody else: authorship is the gate, not presence of the row.
+  const otherEl = paneEl();
+  renderPane({ view, paneEl: otherEl, ...withAgent("cc/reader") });
+  const theirs = otherEl.querySelector(".turn")!;
+  expect(theirs.querySelector("[aria-label='Edit reply']"), "only the author may edit").toBe(null);
+  expect(theirs.querySelector("[aria-label='Retract reply']"), "only the author may retract").toBe(null);
+  expect(theirs.querySelector(".rx-row"), "but anyone may react").not.toBe(null);
+});
+
+test("the edited turn hosts an editor and a save/cancel pair; the composer is untouched", () => {
+  const t = threadWith(["mine"]);
+  const el = paneEl();
+  const composer = document.createElement("div");
+  composer.id = "pane-composer";
+  el.append(composer);
+  const editingHandle = t.view().thread.replies[0]!.handle;
+
+  renderPane({ view: t.view(), paneEl: el, ...withAgent("julian"), editingHandle });
+
+  const editing = el.querySelector<HTMLElement>(`[data-reply="${editingHandle}"]`)!;
+  expect(editing.querySelector(".turn-edit-host"), "nowhere to mount an editor").not.toBe(null);
+  expect(editing.querySelector("[aria-label='Save reply']")).not.toBe(null);
+  expect(editing.querySelector("[aria-label='Cancel edit']")).not.toBe(null);
+  // The static rendering steps aside so the editor is the only writable copy on screen.
+  expect(editing.querySelector(".turn-body"), "the static body must not sit beside the editor").toBe(null);
+  expect(composer.isConnected, "the composer stays free for a NEW reply").toBe(true);
+});
+
+test("only the turn being edited grows an edit host", () => {
+  const t = threadWith(["first", "second"]);
+  const el = paneEl();
+  const editingHandle = t.view().thread.replies[1]!.handle;
+  renderPane({ view: t.view(), paneEl: el, ...withAgent("julian"), editingHandle });
+  expect(el.querySelectorAll(".turn-edit-host")).toHaveLength(1);
+  expect(el.querySelector(`[data-reply="${editingHandle}"] .turn-edit-host`)).not.toBe(null);
+});
+
+test("Edit, Save, Cancel and Retract each report the reply they belong to", () => {
+  const t = threadWith(["mine"]);
+  const el = paneEl();
+  const calls: string[] = [];
+  const replyHandle = t.view().thread.replies[0]!.handle;
+
+  renderPane({
+    view: t.view(), paneEl: el, ...withAgent("julian"),
+    onEdit: (h) => calls.push(`edit:${h}`),
+    onRetractReply: (h) => calls.push(`retract:${h}`),
+  });
+  el.querySelector<HTMLButtonElement>("[aria-label='Edit reply']")!.click();
+  el.querySelector<HTMLButtonElement>("[aria-label='Retract reply']")!.click();
+
+  renderPane({
+    view: t.view(), paneEl: el, ...withAgent("julian"), editingHandle: replyHandle,
+    onSaveEdit: (h) => calls.push(`save:${h}`),
+    onCancelEdit: () => calls.push("cancel"),
+  });
+  el.querySelector<HTMLButtonElement>("[aria-label='Save reply']")!.click();
+  el.querySelector<HTMLButtonElement>("[aria-label='Cancel edit']")!.click();
+
+  expect(calls).toEqual([
+    `edit:${replyHandle}`, `retract:${replyHandle}`, `save:${replyHandle}`, "cancel",
+  ]);
+});
+
+// `onSaveEdit` carries the HANDLE and nothing else. The caller owns the mounted editor and is
+// the only thing that can serialize it to markdown; a pane that read `textContent` back off
+// the host would silently drop every mark the author applied.
+test("the pane never tries to read the edit's text itself", () => {
+  const t = threadWith(["mine"]);
+  const el = paneEl();
+  const replyHandle = t.view().thread.replies[0]!.handle;
+  let sawArgs: unknown[] = [];
+  renderPane({
+    view: t.view(), paneEl: el, ...withAgent("julian"), editingHandle: replyHandle,
+    onSaveEdit: (...args: unknown[]) => { sawArgs = args; },
+  });
+  el.querySelector<HTMLButtonElement>("[aria-label='Save reply']")!.click();
+  expect(sawArgs).toEqual([replyHandle]);
+});
+
+// A rebuilt turn must REPLACE its stale node, not join it. Found by the fifth mode's
+// red-first probe, which failed on turn COUNT rather than on the exemption it was probing:
+// the reconcile inserted the fresh node and left the old one in the DOM beside it. Every
+// other test in this file happened to survive it, because `querySelector` returns the first
+// match and the fresh node was inserted first -- a duplicate that reads correctly is the
+// worst kind, so it gets its own count assertion.
+test("a turn whose content changed replaces its node rather than joining it", () => {
+  const t = threadWith(["mine"]);
+  const el = paneEl();
+  renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, ...noop });
+  const replyHandle = t.view().thread.replies[0]!.handle;
+
+  t.c.react(t.handle, replyHandle, "👍", true, 1_785_000_000_095);
+  renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, ...noop });
+
+  expect(el.querySelectorAll(".turn"), "the stale node was left beside the fresh one").toHaveLength(1);
+  expect(el.querySelectorAll(`[data-reply="${replyHandle}"]`)).toHaveLength(1);
+  expect(el.querySelector(".rx-row > .chip")!.textContent).toBe("👍 1");
+});
+
+test("a retracted reply's turn is removed", () => {
+  const t = threadWith(["stays", "goes"]);
+  const el = paneEl();
+  renderPane({ view: t.view(), paneEl: el, ...noop });
+  const goingHandle = t.view().thread.replies[1]!.handle;
+  expect(el.querySelectorAll(".turn")).toHaveLength(2);
+
+  t.c.retractReply(t.handle, goingHandle, 1_785_000_000_080);
+  renderPane({ view: t.view(), paneEl: el, ...noop });
+
+  expect(el.querySelectorAll(".turn")).toHaveLength(1);
+  expect(el.querySelector(`[data-reply="${goingHandle}"]`)).toBe(null);
+});
+
+// A turn whose CONTENT changed must repaint -- reconciliation is not an excuse to go stale.
+// Reactions are content for this purpose: a peer's 👍 has to reach the screen.
+test("a turn whose reactions changed is repainted", () => {
+  const t = threadWith(["mine"]);
+  const el = paneEl();
+  renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, ...noop });
+  const replyHandle = t.view().thread.replies[0]!.handle;
+  expect(el.querySelector(".rx-row .chip.mine"), "no reaction yet").toBe(null);
+
+  t.c.react(t.handle, replyHandle, "👍", true, 1_785_000_000_090);
+  renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, ...noop });
+
+  expect(el.querySelector(".rx-row > .chip")!.textContent).toBe("👍 1");
+});

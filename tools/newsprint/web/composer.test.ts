@@ -2,6 +2,13 @@
 // tools/newsprint/web/composer.test.ts
 import { beforeEach, test, expect } from "vitest";
 import { createComposer, mentionTokens } from "./composer.ts";
+import { registeredSurfaceCount, resetSurfaceRegistry, surfaceAt } from "./surfaces.ts";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+// Read from the vitest root rather than `import.meta.url`: under the jsdom environment
+// `import.meta.url` is not a file: URL, and readFileSync refuses it.
+const css = readFileSync(resolve(process.cwd(), "tools/newsprint/web/newsprint.css"), "utf8");
 
 beforeEach(() => {
   document.body.replaceChildren();
@@ -110,27 +117,37 @@ test("drafts are per-thread and survive switching away and back", () => {
   expect(c.draftOf("222.anVsaWFu")).toBe("draft for B");
 });
 
-test("formatting buttons run real editor mark commands without replacing the editor host", () => {
+// The static Bold/Italic buttons are gone with the tool row, but the CAPABILITY must not be:
+// bold and italic reach the draft through mount's own Cmd+B / Cmd+I keybindings, exactly as
+// they do on the document surface. Deleting an affordance is fine; deleting a power is not,
+// and this is the test that tells the two apart.
+test("bold still reaches the draft through the keybinding, and does not replace the editor host", () => {
   const { c, input } = mounted();
   const sameInput = c.el.querySelector(".composer-input");
   c.insertText("make this strong");
   selectComposerText(input, 5, 9);
 
-  c.el.querySelector<HTMLButtonElement>("[aria-label='Bold']")?.click();
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "b", metaKey: true, bubbles: true, cancelable: true }));
 
-  expect(c.el.querySelector(".composer-input")).toBe(sameInput);
+  expect(c.el.querySelector(".composer-input"), "the shell must never be rebuilt").toBe(sameInput);
   expect(c.draftOf("149.anVsaWFu")).toBe("make **this** strong");
-  expect(document.activeElement).toBe(input);
 });
 
-test("the link button runs the editor link command", () => {
+// The link affordance moved from the static row to the floating toolbar. Same command, same
+// draft, reached the way the document surface reaches it.
+test("the floating toolbar's link form runs the editor link command against the draft", () => {
   const { c, input } = mounted();
   c.insertText("open docs");
   selectComposerText(input, 5, 9);
+  input.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
 
-  c.el.querySelector<HTMLButtonElement>("[aria-label='Link']")?.click();
+  document.querySelector<HTMLButtonElement>("[aria-label='Edit link']")!.click();
+  const url = document.querySelector<HTMLInputElement>(".floating-link-input")!;
+  url.value = "https://example.com";
+  url.dispatchEvent(new Event("input", { bubbles: true }));
+  document.querySelector<HTMLButtonElement>("[aria-label='Apply link']")!.click();
 
-  expect(c.draftOf("149.anVsaWFu")).toBe("open [docs](https://)");
+  expect(c.draftOf("149.anVsaWFu")).toBe("open [docs](https://example.com)");
 });
 
 test("Enter stays with the editor and Cmd/Ctrl+Enter sends", () => {
@@ -223,4 +240,171 @@ test("the @ menu matches readable seat tails and lists only active roster seats"
 test("mention token classification is longest-seat and visibly separates misses", () => {
   expect(mentionTokens("ping @cc/fresh and @cc/nope", ["cc/fresh", "cc/fresh-extra"]))
     .toEqual([{ token: "@cc/fresh", seat: "cc/fresh" }, { token: "@cc/nope", seat: null }]);
+});
+
+// ---- the composer is a surface, and its tools float ---------------------------------------
+
+test("the composer has no static toolbar", () => {
+  const { c } = mounted();
+  expect(c.el.querySelector(".composer-tools"), "the static tool row is gone").toBe(null);
+  expect(c.el.querySelector(".composer-tool")).toBe(null);
+});
+
+test("the composer registers one surface and attaches one floating toolbar", () => {
+  resetSurfaceRegistry();
+  mounted();
+  expect(registeredSurfaceCount()).toBe(1);
+  expect(document.querySelectorAll(".floating-toolbar-shell")).toHaveLength(1);
+
+  const labels = [...document.querySelectorAll(".floating-toolbar-btn")]
+    .map((b) => b.getAttribute("aria-label"));
+  expect(labels, "a reply is prose and structure, never a titled section").not.toContain("Heading 1");
+  expect(labels, "a draft is not in the record, so there is nothing to anchor to").not.toContain("Comment on selection");
+  expect(labels).toContain("Code block");
+  expect(labels).toContain("Bulleted list");
+  expect(labels).toContain("Blockquote");
+  resetSurfaceRegistry();
+});
+
+// PIN 3, and the toolbar leak, in one test with two assertions. `replaceDraft` destroys and
+// rebuilds the draft editor on every thread change. A missed detach leaves a shell behind; a
+// missed unregister leaves a registry entry pointing at a destroyed editor -- the quieter of
+// the two, because nothing on screen looks wrong.
+test("N thread switches leak neither a toolbar shell nor a registry entry", () => {
+  resetSurfaceRegistry();
+  const { c } = mounted();
+  for (let i = 0; i < 8; i++) c.setThread(`thread-${i}`);
+  expect(document.querySelectorAll(".floating-toolbar-shell"), "toolbar leaked").toHaveLength(1);
+  expect(registeredSurfaceCount(), "registry leaked").toBe(1);
+  resetSurfaceRegistry();
+});
+
+// The registration holds a GETTER over the live draft. A captured Editor would keep answering
+// with the one `replaceDraft` destroyed, and every chord routed to it would hit a dead object.
+test("the registered surface always reports the CURRENT draft editor", () => {
+  resetSurfaceRegistry();
+  const { c } = mounted();
+  const host = c.el.querySelector<HTMLElement>(".composer-input")!;
+  const first = surfaceAt(host)!.editor();
+  c.setThread("a-different-thread");
+  const second = surfaceAt(host)!.editor();
+  expect(first).not.toBe(null);
+  expect(second, "a captured editor would still be the destroyed one").not.toBe(first);
+  resetSurfaceRegistry();
+});
+
+// ---- the stylesheet's own gates ----------------------------------------------------------
+//
+// jsdom applies no stylesheet, so these read the CSS TEXT. That is a real limit and worth
+// naming: they prove the rule is written, not that Chromium honours it. The behavioural proof
+// is the whole-scene e2e, which types a spaced sentence into the composer in real Chromium and
+// reads it back out of the record.
+
+const composerRule = (): string => {
+  const i = css.indexOf(".composer-input {");
+  expect(i, "no .composer-input rule in newsprint.css").toBeGreaterThan(-1);
+  return css.slice(i, css.indexOf("}", i));
+};
+
+// THE SPACE BUG. #editor has carried this rule and its war story since M3.1c; .composer-input
+// never got it, and has been a contenteditable since c39c931. Without it Chromium collapses a
+// trailing space at block end to zero width, collapses the caret's rendered position back
+// through it, and getTargetRanges() then reports the pre-space offset for the next keystroke --
+// so the space is silently dropped. In running prose every space is momentarily the trailing
+// one, which is why the whole-scene e2e recorded "a reply from the whole-scene gate" as
+// "areplyfromthewhole-scenegate".
+test("the composer sets white-space: pre-wrap, like the document surface", () => {
+  expect(composerRule()).toMatch(/white-space:\s*pre-wrap/);
+});
+
+test("the composer is transparent and unboxed", () => {
+  const rule = composerRule();
+  expect(rule).toMatch(/background:\s*transparent/);
+  expect(rule, "the cream box was the thing that made it look foreign").not.toMatch(/#fffdf8/);
+  expect(rule).toMatch(/border:\s*none/);
+});
+
+// The composer can PRODUCE lists, quotes and fences as of this slice. Giving it its own copy
+// of their typography is how two surfaces start disagreeing about what a list looks like.
+test("block typography is shared between the editable surfaces", () => {
+  expect(css).toMatch(/#editor ul,\s*\.composer-input ul/);
+  expect(css).toMatch(/#editor blockquote,\s*\.composer-input blockquote/);
+  expect(css).toMatch(/#editor pre,\s*\.composer-input pre/);
+});
+
+// The in-turn editor is the THIRD editable surface, and therefore a third place the
+// trailing-space bug can appear. It joins the shared block rules and carries pre-wrap for
+// exactly the reason the other two do.
+test("the in-turn editor carries pre-wrap and joins the shared block typography", () => {
+  const i = css.indexOf(".turn-edit-host {");
+  expect(i, "no .turn-edit-host rule in newsprint.css").toBeGreaterThan(-1);
+  expect(css.slice(i, css.indexOf("}", i))).toMatch(/white-space:\s*pre-wrap/);
+  expect(css).toMatch(/\.turn-edit-host ul/);
+  expect(css).toMatch(/\.turn-edit-host blockquote/);
+  expect(css).toMatch(/\.turn-edit-host pre/);
+});
+
+// The box is gone, so emptiness needs a word instead of an outline.
+test("an empty composer still says it is a place to type", () => {
+  expect(css).toMatch(/\.composer-input:empty::before/);
+});
+
+// The deleted markup must not leave orphaned rules behind.
+test("the static tool row's rules are gone with its markup", () => {
+  expect(css).not.toMatch(/\.composer-tool-row\s*\{/);
+  expect(css).not.toMatch(/\.composer-tools\s*\{/);
+});
+
+// PIN 1. "A send that cannot happen must say so" was a comment, and a comment is
+// unfalsifiable. This is the counter.
+//
+// NOT a fix for the reported send bug, which remains unreproduced (see the spec's section 6):
+// it closes a path that is wrong either way. `onSend` returns false when the write door is not
+// open yet, and `doSend` used to return from there having told nobody -- no banner, no console
+// line, a button that does nothing and says nothing. The draft was already preserved on that
+// path; what changes is the silence.
+test("a send that cannot happen reports a refusal and keeps the draft", () => {
+  const refusals: string[] = [];
+  const c = createComposer({
+    onSend: () => false, // the writer === null shape, from main.ts
+    onUnavailable: (why) => refusals.push(why),
+  });
+  document.body.append(c.el);
+  c.setThread("149.anVsaWFu");
+  c.insertText("a draft that must not be lost");
+
+  (c.el.querySelector(".composer-send") as HTMLButtonElement).click();
+
+  expect(refusals, "a refused send must say so, not fail silently").toHaveLength(1);
+  expect(refusals[0], "and it must say something a reader can act on").toMatch(/again|moment|connect/i);
+  expect(c.draftOf("149.anVsaWFu")).toContain("a draft that must not be lost");
+});
+
+test("a send that succeeds reports no refusal", () => {
+  const refusals: string[] = [];
+  const c = createComposer({ onSend: () => {}, onUnavailable: (why) => refusals.push(why) });
+  document.body.append(c.el);
+  c.setThread("149.anVsaWFu");
+  c.insertText("this one goes through");
+  (c.el.querySelector(".composer-send") as HTMLButtonElement).click();
+  expect(refusals).toHaveLength(0);
+});
+
+// An empty draft sends nothing, and that is not a refusal -- there is nothing to refuse.
+// Reporting one would train the reader to ignore the banner.
+test("an empty draft reports no refusal", () => {
+  const refusals: string[] = [];
+  const c = createComposer({ onSend: () => false, onUnavailable: (why) => refusals.push(why) });
+  document.body.append(c.el);
+  c.setThread("149.anVsaWFu");
+  (c.el.querySelector(".composer-send") as HTMLButtonElement).click();
+  expect(refusals).toHaveLength(0);
+});
+
+test("destroy tears down the toolbar and the registration together", () => {
+  resetSurfaceRegistry();
+  const { c } = mounted();
+  c.destroy();
+  expect(document.querySelectorAll(".floating-toolbar-shell")).toHaveLength(0);
+  expect(registeredSurfaceCount()).toBe(0);
 });

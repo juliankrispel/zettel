@@ -402,15 +402,22 @@ header#masthead .ui-tooltip {
 /* A list is prose that happens to be enumerated: same measure, same leading. The marker
    sits in the margin rather than pushing the text in, so a list and a paragraph share
    one left edge and the page keeps its spine. */
-#editor ul, #editor ol {
+/* ---- block typography, SHARED BY BOTH EDITABLE SURFACES ---------------------------------
+   `.composer-input` joins every rule from here down. As of the margin-editor slice the
+   composer can PRODUCE lists, quotes and fences, and a private copy of their typography is
+   how two surfaces begin disagreeing about what a list looks like. Scale — font size, the
+   measure — is the one thing the composer overrides for itself, at the end of this section:
+   it is a margin, not a page. */
+#editor ul, .composer-input ul, .turn-edit-host ul,
+#editor ol, .composer-input ol, .turn-edit-host ol {
   margin: 0.5rem 0;
   padding-left: 1.35em;
   max-width: 52ch;
   font-size: 1.04rem;
   line-height: 1.8;
 }
-#editor li { margin: 0.15rem 0; }
-#editor li::marker { color: #8d867a; }        /* the marker is apparatus, not content */
+#editor li, .composer-input li { margin: 0.15rem 0; }
+#editor li::marker, .composer-input li::marker { color: #8d867a; }  /* apparatus, not content */
 #editor li.z-task-list-item {
   position: relative;
   list-style: none;
@@ -448,19 +455,22 @@ header#masthead .ui-tooltip {
   outline: 2px solid rgba(122, 74, 31, 0.42);
   outline-offset: 2px;
 }
-#editor ol { list-style-type: decimal; }
-#editor ol ol { list-style-type: lower-alpha; }
-#editor ol ol ol { list-style-type: lower-roman; }
-#editor ol ol ol ol { list-style-type: decimal; }
-#editor ul { list-style: disc; }
-#editor li > ul, #editor li > ol { margin: 0.15rem 0; }  /* one nested level, no extra air */
+#editor ol, .composer-input ol { list-style-type: decimal; }
+#editor ol ol, .composer-input ol ol { list-style-type: lower-alpha; }
+#editor ol ol ol, .composer-input ol ol ol { list-style-type: lower-roman; }
+#editor ol ol ol ol, .composer-input ol ol ol ol { list-style-type: decimal; }
+#editor ul, .composer-input ul { list-style: disc; }
+/* one nested level, no extra air */
+#editor li > ul, .composer-input li > ul,
+#editor li > ol, .composer-input li > ol { margin: 0.15rem 0; }
 /* A list item's paragraph must not re-indent: `p + p`'s text-indent is for running
    prose, and inside an item it reads as a wobble. */
-#editor li p, #editor blockquote p + p { text-indent: 0; }
+#editor li p, .composer-input li p,
+#editor blockquote p + p, .composer-input blockquote p + p { text-indent: 0; }
 
 /* A quotation steps back from the measure and is held by a rule, not by italics or
    quote marks — the page already has a voice for "someone else is speaking". */
-#editor blockquote {
+#editor blockquote, .composer-input blockquote, .turn-edit-host blockquote {
   margin: 0.9rem 0;
   padding: 0 0 0 1.15em;
   border-left: 1px solid rgba(122, 74, 31, 0.42);
@@ -471,7 +481,7 @@ header#masthead .ui-tooltip {
 /* Code is the one place the serif gives way: a fence is a specimen, shown as it is.
    `white-space: pre-wrap` is load-bearing — a fence is ONE block holding its own
    newlines (M2.5 Task 0, shape A), so the newlines have to survive to the screen. */
-#editor pre {
+#editor pre, .composer-input pre, .turn-edit-host pre {
   margin: 1rem 0;
   padding: 0.75rem 1rem;
   background: rgba(26, 23, 18, 0.045);
@@ -484,11 +494,23 @@ header#masthead .ui-tooltip {
   font-variant-numeric: lining-nums;
   font-feature-settings: "onum" 0;
 }
-#editor pre .zcode-keyword { color: #8b3a16; font-weight: 600; }
-#editor pre .zcode-string { color: #2f6f4e; }
-#editor pre .zcode-number { color: #7057a4; }
-#editor pre .zcode-comment { color: #8d867a; font-style: italic; }
-#editor pre .zcode-punctuation { color: #6f6258; }
+#editor pre .zcode-keyword, .composer-input pre .zcode-keyword { color: #8b3a16; font-weight: 600; }
+#editor pre .zcode-string, .composer-input pre .zcode-string { color: #2f6f4e; }
+#editor pre .zcode-number, .composer-input pre .zcode-number { color: #7057a4; }
+#editor pre .zcode-comment, .composer-input pre .zcode-comment { color: #8d867a; font-style: italic; }
+#editor pre .zcode-punctuation, .composer-input pre .zcode-punctuation { color: #6f6258; }
+
+/* THE ONE THING THE COMPOSER OVERRIDES: scale. Everything above is shared so the two
+   surfaces cannot disagree about what a list or a quote IS; this says the margin is smaller
+   than the page. Kept to size and measure — never to structure, colour or spacing rhythm,
+   which is where drift would start. */
+.composer-input ul, .composer-input ol {
+  max-width: none;
+  font-size: 0.94rem;
+  line-height: 1.5;
+}
+.composer-input blockquote { max-width: none; margin: 0.5rem 0; }
+.composer-input pre { margin: 0.5rem 0; padding: 0.5rem 0.7rem; font-size: 0.8rem; }
 #editor code {
   font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
   font-size: 0.88em;   /* em, not rem: a code span inside a heading scales with it */
@@ -998,6 +1020,75 @@ body.is-resizing-pane {
   box-shadow: inset 0 -1px 0 currentColor;
 }
 
+/* ---- reactions and turn controls --------------------------------------------------------
+   A reaction chip states a fact ("two people, including me"), so `mine` is carried by weight
+   and a ring rather than by colour alone — the roster's own rule, applied one scale down. */
+.rx-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  margin-top: 0.3rem;
+}
+.rx-row .chip {
+  border: 1px solid rgba(122, 74, 31, 0.18);
+  border-radius: 999px;
+  background: transparent;
+  font-family: inherit;
+  font-size: 0.74rem;
+  line-height: 1.1;
+  color: #4a4137;
+  padding: 0.1rem 0.42rem;
+  cursor: pointer;
+}
+.rx-row .chip:hover, .rx-row .chip:focus-visible {
+  border-color: rgba(122, 74, 31, 0.42);
+  outline: none;
+}
+.rx-row .chip.mine {
+  font-weight: 600;
+  background: rgba(122, 74, 31, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(122, 74, 31, 0.22);
+}
+.rx-row .chip.ghost { color: #8d867a; border-style: dashed; }
+.rx-add { position: relative; display: inline-flex; align-items: center; gap: 0.25rem; }
+.rx-tray { display: inline-flex; gap: 0.2rem; }
+.rx-tray[hidden] { display: none; }
+
+/* Edit / Retract / Save / Cancel. Quiet by default — a reply is prose first and a control
+   surface second — and they are only ever rendered on the reader's OWN replies. */
+.turn-controls {
+  display: flex;
+  gap: 0.6rem;
+  margin-top: 0.3rem;
+}
+.turn-control {
+  border: none;
+  background: none;
+  font-family: inherit;
+  font-size: 0.7rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #8d867a;
+  padding: 0;
+  cursor: pointer;
+}
+.turn-control:hover, .turn-control:focus-visible { color: #7a4a1f; text-decoration: underline; outline: none; }
+.turn-controls.is-editing .turn-control { color: #7a4a1f; }
+
+/* The in-turn editor. Marked as a live edit by a rule down its left side rather than by a box,
+   so the turn still reads as the same reply rather than as a form that replaced it. */
+.turn-edit-host {
+  margin-top: 0.2rem;
+  padding-left: 0.6rem;
+  border-left: 2px solid rgba(122, 74, 31, 0.42);
+  outline: none;
+  /* pre-wrap, for exactly the reason `.composer-input` and `#editor` carry it: without it
+     Chromium eats a trailing space and the next keystroke lands at the pre-space offset. A
+     third editable surface is a third place that bug can appear. */
+  white-space: pre-wrap;
+}
+
 /* The composer (Task 7): a static sibling of `#pane-body`, appended once by main.ts and never
    rebuilt (composer.ts). Laid out below the replies, pinned to the bottom of the reading
    measure by `#pane`'s own flex-independence -- `#pane` scrolls as a whole, so this is a normal
@@ -1011,36 +1102,8 @@ body.is-resizing-pane {
   padding-top: 0.8rem;
   border-top: 1px solid rgba(122, 74, 31, 0.15);
 }
-.composer-tools {
-  display: flex;
-  align-items: center;
-  min-height: 1.7rem;
-}
-.composer-tool-row {
-  display: flex;
-  align-items: center;
-  gap: 0.18rem;
-}
-.composer-tool {
-  display: inline-grid;
-  place-items: center;
-  box-sizing: border-box;
-  width: 1.7rem;
-  height: 1.7rem;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: transparent;
-  color: #4a4137;
-  padding: 0;
-  cursor: pointer;
-}
-.composer-tool:hover,
-.composer-tool:focus-visible {
-  border-color: rgba(122, 74, 31, 0.24);
-  background: rgba(122, 74, 31, 0.08);
-  color: #1a1712;
-  outline: none;
-}
+/* The static `.composer-tools` row and its four `.composer-tool` buttons are GONE, markup and
+   rules together — the composer's tools float now, like the document's. */
 .composer-input {
   box-sizing: border-box;
   min-height: 4.8rem;
@@ -1050,23 +1113,34 @@ body.is-resizing-pane {
   font-size: 0.94rem;
   line-height: 1.5;
   color: #1a1712;
-  background: #fffdf8;
-  border: 1px solid rgba(122, 74, 31, 0.25);
-  border-radius: 2px;
-  padding: 0.5rem;
+  /* No box. The composer sits INSIDE the pane's own paper and had been wearing a second,
+     paler sheet of its own — the only surface on the page to do so. The pane's top rule
+     (`#pane-composer`) is enough to say where the replies end and the writing starts. */
+  background: transparent;
+  border: none;
+  padding: 0.25rem 0;
   outline: none;
+  /* pre-wrap is load-bearing for contenteditable, for exactly the reason it is on #editor:
+     the default `white-space: normal` collapses a trailing space at block-end to zero width,
+     and the browser then collapses the CARET's rendered position back through it — so
+     `getTargetRanges()` reports the pre-space offset for the next keystroke and the space is
+     silently dropped. In running prose EVERY space is momentarily the trailing one, so the
+     effect is not a rare edge: the whole-scene e2e typed "a reply from the whole-scene gate"
+     into this field and the record received "areplyfromthewhole-scenegate".
+
+     #editor has carried this rule since the M3.1c slice diagnosed it. The composer went
+     without it from c39c931 — the commit that turned it from a <textarea>, which never had
+     the problem, into a mounted editor, which does. */
+  white-space: pre-wrap;
 }
-.composer-input:focus {
-  border-color: rgba(122, 74, 31, 0.42);
-  box-shadow: 0 0 0 2px rgba(122, 74, 31, 0.08);
-}
-.composer-input p,
-.composer-input blockquote,
-.composer-input pre,
-.composer-input ul,
-.composer-input ol {
-  margin-top: 0;
-  margin-bottom: 0.45rem;
+/* With the box gone, emptiness needs a word rather than an outline. `:empty` covers the
+   pre-mount field; the `p:only-child:empty` arm covers the mounted editor's single empty
+   paragraph, which is what is actually on screen once a draft editor exists. */
+.composer-input:empty::before,
+.composer-input p:only-child:empty::before {
+  content: "Reply…";
+  color: #8d867a;
+  pointer-events: none;
 }
 .composer-input > :last-child {
   margin-bottom: 0;

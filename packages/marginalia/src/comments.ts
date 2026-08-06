@@ -234,6 +234,67 @@ export const buildRetractReply = (
   return tx(meta("retract-reply", agent), op);
 };
 
+// Edit a reply IN PLACE: one path-scoped splice that replaces the reply's CONTENT while
+// keeping its first-block marker. That marker is the reply's identity — its handle, its
+// byline, its reaction target and its position among siblings all key off it — so preserving
+// it is what makes this an edit rather than a retract-and-repost. A repost would change all
+// four, and orphan every reaction the reply had collected.
+//
+// THE RANGE IS LOOKED UP HERE, FROM `doc`, AT CALL TIME — never passed in, and there is
+// deliberately no parameter through which it could be. ADR 024: a reference that crosses a
+// boundary is a name, never an offset, and the boundary this one crosses is TIME. Between an
+// edit opening on screen and its save, peer transactions land in the same slot; a range
+// captured at open and used at save writes to whatever now occupies those offsets. The
+// `replyHandle` is the name; `{start, len}` is derived from it here, immediately before use.
+// DO NOT add a range parameter, however convenient it looks at a call site — the signature is
+// the enforcement, and a comment asking nicely is not.
+//
+// CONCURRENCY: last-writer-wins over the range. Two seats editing one reply converge on the
+// later splice by ordinary splice-over-splice rules; the record keeps both transactions and
+// the reading shows the winner. No merge, no interleave, and nothing is lost from the record.
+//
+// An EMPTY `paras` empties the reply rather than retracting it: retraction is a different verb
+// with a different reading (`deleted`), and an edit must not quietly become one.
+export const buildEditReply = (
+  doc: Doc, agent: AgentId, alloc: Allocator, thread: string, replyHandle: string,
+  paras: readonly InlinePara[],
+): Transaction => {
+  const threadId = parsePositionId(thread);
+  const body = bodyDocOf(doc, threadId);
+  const { start, len } = replyBlockRange(body, parsePositionId(replyHandle)); // fresh, every time
+  const path = [{ islandId: threadId, slotId: "body" }];
+  const source = paras.length > 0 ? paras : [{ text: "", spans: [] as readonly ReplyMarkSpan[] }];
+
+  // The reply's FIRST marker survives at `start`; everything after it is replaced. So the
+  // content built here omits the leading REPLY_FIRST marker (buildReplyRich mints one) and
+  // starts at the first paragraph's text, with REPLY_CONT markers opening each subsequent one.
+  const content: Run[] = [];
+  const markSpecs: { from: number; to: number; type: string; value?: string | undefined }[] = [];
+  let off = start + 1; // just past the surviving marker
+  source.forEach((para, i) => {
+    if (i > 0) { content.push(marker(alloc.alloc(1)[0]!, REPLY_CONT)); off += 1; }
+    for (const sp of para.spans) markSpecs.push({ from: off + sp.from, to: off + sp.to, type: sp.type, value: sp.value });
+    let cursor = 0;
+    for (const o of [...(para.objects ?? [])].sort((a, b) => a.offset - b.offset)) {
+      if (para.text[o.offset] !== MENTION_SENTINEL)
+        throw new Error("buildEditReply: object offset does not point at the sentinel");
+      const lead = para.text.slice(cursor, o.offset);
+      if (lead.length > 0) { content.push(text(alloc.alloc(lead.length)[0]!, lead)); off += lead.length; }
+      content.push(inlineObject(alloc.alloc(1)[0]!, MENTION_OBJECT, { seat: o.seat }));
+      off += 1;
+      cursor = o.offset + 1;
+    }
+    const tail = para.text.slice(cursor);
+    if (tail.length > 0) { content.push(text(alloc.alloc(tail.length)[0]!, tail)); off += tail.length; }
+  });
+
+  const splice = spliceAt(body, start + 1, len - 1, content, undefined, path, alloc.alloc(1)[0]!);
+  const postSlot = applyToSlot(doc, threadId, splice);
+  const markOps: MarkChange[] = markSpecs.map((m) =>
+    addMark(postSlot, m.from, m.to, m.type, alloc.alloc(1)[0]!, m.value, path));
+  return tx(meta("edit-reply", agent), splice, ...markOps);
+};
+
 // The winning `comment` add op for `handle` (the anchor), or undefined. Same lookup readThreads
 // uses (by op.value === handle among action:"add" comment ops).
 const anchorAddOp = (doc: Doc, handle: string): MarkOp | undefined => {

@@ -16,6 +16,9 @@ import { createComposer } from "./composer.ts";
 import { createWriter, MintRefusedError, type Writer } from "./writes.ts";
 import { createPaneShell, type PaneShell } from "./pane-shell.ts";
 import { mentionableFrom, type MentionableSeat } from "./mention-menu.ts";
+import { DOCUMENT_FEATURES, registerSurface, surfaceAt, type SurfaceHandle } from "./surfaces.ts";
+import { mountTurnEditor, replyToMarkdown, type TurnEditor } from "./turn-editor.ts";
+import { TURN_EDIT_HOST_CLASS } from "./pane.ts";
 import { renderRecordPresence, renderRecordTools, type PresenceSeat } from "./record-tools.tsx";
 import { buildAttention, createArrivalLog, type FeedEntry } from "./attention.ts";
 import { renderAttentionPanel } from "./attention-panel.tsx";
@@ -73,6 +76,10 @@ const compareOrder = (a: { json: string }, b: { json: string }): number => {
 
 let client: Client | null = null;
 let editor: Editor | null = null;
+// The document surface's registry handle (surfaces.ts). Held because the floating toolbar's
+// shell is stamped with its id, which is what lets a chord issued while the link form has
+// focus still resolve to this surface rather than to nothing.
+let documentSurface: SurfaceHandle | null = null;
 // Task 8: the one write door. Created in `load()`, once `client`, `editor`, and the commit
 // scheduler all exist -- every callback below that needs to WRITE (the composer's `onSend`,
 // the pane's onResolve/onReopen) reads this module-scope variable rather than closing over a
@@ -379,6 +386,10 @@ const paintCommentControls = (): void => {
 const composer = createComposer({
   seats: menuSeats,
   mentionableSeats: () => cachedMentionable,
+  // The write door is not open until `load()` finishes. Before this, `onSend` returned false
+  // and the composer returned from `doSend` having told nobody -- a dead button. NOT a fix for
+  // any reported bug; a silent path that was wrong either way.
+  onUnavailable: (why) => reportRefusal(why),
   onSend: (handle, text) => {
     try {
       // Optional chaining here used to turn a pre-ready writer into a silent successful send:
@@ -431,6 +442,18 @@ const viewFor = (doc: Doc, handle: string): ThreadView | null => {
 // of composer.test.ts's "a repaint mid-compose does not touch the draft or the caret" -- calling
 // `setThread` again with the SAME handle is exactly the repaint that test proves is safe,
 // because `setThread` never rebuilds the composer's subtree (composer.ts's own doc comment).
+// The in-turn editor, when one is open. Mounted AFTER `renderPane` has drawn the empty
+// `.turn-edit-host` it goes into, and torn down through `closeTurnEditor` on every exit --
+// save, cancel, thread change, or pane close. It is the surface registry's churning member;
+// see turn-editor.ts's own header for why its teardown is load-bearing rather than tidy.
+let turnEditor: TurnEditor | null = null;
+let editingHandle: string | null = null;
+
+const closeTurnEditor = (): void => {
+  turnEditor?.destroy();
+  turnEditor = null;
+};
+
 const paintPane = (): void => {
   if (!editor) return;
   composer.setThread(activeHandle);
@@ -440,14 +463,84 @@ const paintPane = (): void => {
     view,
     paneEl: $("pane"),
     workingSeats: workingSeatsFor(view?.thread.handle ?? null),
+    agent: AGENT,
+    editingHandle,
+    onReact: (target, emoji, value) => {
+      if (activeHandle === null) return;
+      try { writer?.react(activeHandle, target, emoji, value); }
+      catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
+    },
+    onEdit: (handle) => { closeTurnEditor(); editingHandle = handle; paintPane(); },
+    // BOTH of these DELEGATE to the mounted editor rather than doing the work themselves, and
+    // that is a correctness rule, not a tidiness one.
+    //
+    // The first version read the markdown here -- `turnEditor?.markdown() ?? ""` -- and passed
+    // it to `writer.editReply`. That `?? ""` silently turned "no editor is mounted" into
+    // "empty the reply", and an empty edit EMPTIES a reply without retracting it
+    // (buildEditReply's own contract). Data loss from a UI slip, through a fallback that looks
+    // defensive. It was reachable: a peer retracting the reply mid-edit clears `turnEditor` on
+    // the next paint while the Save button is still on screen.
+    //
+    // Delegating removes the hazard by construction -- with no editor there is nothing to ask,
+    // so nothing happens -- and collapses TWO write paths (this one and the editor's own
+    // Cmd/Ctrl+Enter) into one. Do not re-inline the write here; the duplication is what
+    // produced the bug.
+    onSaveEdit: () => { turnEditor?.save(); },
+    onCancelEdit: () => {
+      if (turnEditor !== null) { turnEditor.cancel(); return; }
+      editingHandle = null;
+      paintPane();
+    },
+    onRetractReply: (handle) => {
+      if (activeHandle === null) return;
+      try { writer?.retractReply(activeHandle, handle); }
+      catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
+    },
     onResolve: (handle) => {
       try { writer?.resolve(handle); } catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
     },
     onReopen: (handle) => {
       try { writer?.reopen(handle); } catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
     },
-    onClose: () => { activeHandle = null; paintPane(); },
+    onClose: () => { closeTurnEditor(); editingHandle = null; activeHandle = null; paintPane(); },
   });
+
+  // The in-turn editor is mounted AFTER `renderPane`, into the empty host it just drew, and
+  // only when one is owed and none is live. Both halves matter:
+  //
+  //   - "owed": a thread change or a pane close clears `editingHandle`, and any editor still
+  //     standing from the previous thread is destroyed rather than left registered.
+  //   - "none is live": every repaint reaches this line, including the ones a peer's arrival
+  //     causes mid-edit. Remounting there would destroy the editor the author is typing in --
+  //     the very thing Task 8's reconcile exists to prevent, undone one layer up.
+  const editingReply = view === null || editingHandle === null
+    ? null
+    : view.thread.replies.find((r) => r.handle === editingHandle && !r.deleted) ?? null;
+
+  if (editingReply === null) { closeTurnEditor(); editingHandle = null; return; }
+  if (turnEditor !== null) return; // already open on this reply -- leave it alone
+
+  const host = $("pane").querySelector<HTMLElement>(`.${TURN_EDIT_HOST_CLASS}`);
+  if (host === null) return;
+  turnEditor = mountTurnEditor({
+    host,
+    handle: editingReply.handle,
+    markdown: replyToMarkdown(editingReply.blocks),
+    onSave: (handle, text) => {
+      if (activeHandle === null) return;
+      try {
+        writer?.editReply(activeHandle, handle, text);
+        closeTurnEditor();
+        editingHandle = null;
+        paintPane();
+      } catch (err) {
+        if (!(err instanceof MintRefusedError)) throw err;
+        reportRefusal();
+      }
+    },
+    onCancel: () => { closeTurnEditor(); editingHandle = null; paintPane(); },
+  });
+  turnEditor.focus();
 };
 
 const paintAttribution = (): void => {
@@ -520,13 +613,15 @@ const setHealthy = (): void => {
 // needs no explicit un-set of its own: the next successful write of ANY kind already flows
 // through `post` -> `drain` -> `setHealthy()` below, which unconditionally hides `#alarm` --
 // exactly the retry a reader takes once their composition ends.
-const reportRefusal = (): void => {
+const reportRefusal = (why?: string): void => {
   const el = $("alarm");
   el.innerHTML = "";
   const label = document.createElement("strong");
   label.textContent = "not sent";
   el.append(label, document.createTextNode(
-    " — an edit looks still in progress (an IME composition may be open). Finish it, then try again: nothing you typed was lost.",
+    why === undefined
+      ? " — an edit looks still in progress (an IME composition may be open). Finish it, then try again: nothing you typed was lost."
+      : ` — ${why}`,
   ));
   el.hidden = false;
 };
@@ -786,6 +881,15 @@ const load = async (): Promise<void> => {
   paintAttribution();
   paintCommentControls();
 
+  // The document surface joins the registry. `editor: () => editor` is a GETTER over this
+  // module's own `editor` variable, not the value it holds right now -- the same discipline
+  // the composer's registration needs for a harder reason (it rebuilds its editor per thread).
+  documentSurface = registerSurface({
+    host: $("editor"),
+    editor: () => editor,
+    features: DOCUMENT_FEATURES,
+  });
+
   // Local commits -> fold into the client's own doc/wire ledger, then POST -- coalesced by
   // the commit-scheduler (M1 acceptance amendment; see commit-scheduler.ts's own doc
   // comment for the full rationale/verification). `client` is captured non-null here (this
@@ -849,6 +953,10 @@ const load = async (): Promise<void> => {
   // the Study pane on the newly minted thread.
   attachFloatingToolbar({
     host: $("editor"),
+    features: DOCUMENT_FEATURES,
+    // The document surface's id, so a chord issued while the link form holds focus still
+    // resolves here rather than to nothing (surfaces.ts's SURFACE_ATTR).
+    ...(documentSurface !== null ? { surfaceId: documentSurface.id } : {}),
     editor: () => editor,
     getSelection: () => editor?.selectionOffsets() ?? null,
     onComment: (from, to) => {
@@ -911,10 +1019,25 @@ const load = async (): Promise<void> => {
   //
   // Tab/Shift+Tab are absent on purpose: mount()'s own onKeyDown handles indent/outdent,
   // so this surface has had them since M1 and a second handler would double-fire.
+  // ONE listener, ROUTED BY FOCUS. Which surface owns this keystroke is decided by
+  // `surfaceAt` (surfaces.ts), never by a closure over `editor`.
+  //
+  // That distinction is a bug fix, not a refactor. This handler used to capture the document
+  // editor, and the composer has been a real mounted editor since c39c931 -- so Cmd/Ctrl+Alt+1
+  // pressed with the caret in the composer called setBlockType on the DOCUMENT, and Cmd/Ctrl+E
+  // applied the inline code mark there too (that arm ran before any selection check). The
+  // blast radius was small only because the composer offered no competing gestures; Task 4
+  // gives it the full reply vocabulary, at which point capture would be untenable.
+  //
+  // A keystroke belonging to NEITHER surface reaches neither editor -- the `!surface` early
+  // return, which is also what keeps these chords out of the record-tools inputs and the
+  // mention menu.
   document.addEventListener("keydown", (e) => {
-    const current = editor;
+    const surface = surfaceAt(document.activeElement);
+    if (!surface) return;
+    const current = surface.editor();
     if (!current) return;
-    const b = matchHeadingBinding(e);
+    const b = matchHeadingBinding(e, surface.features.blocks);
     if (b) {
       e.preventDefault();
       current.setBlockType(b.type);
@@ -927,6 +1050,7 @@ const load = async (): Promise<void> => {
       // see the composition-safety comment above `liveSync`'s compositionstart/compositionend
       // listeners for why this file keeps no `composing` boolean of its own.
       composing: () => current.isComposing(),
+      features: surface.features,
     });
   });
 };
