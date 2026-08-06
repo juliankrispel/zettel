@@ -10,10 +10,31 @@
 // TAB IS NOT HANDLED HERE. Indent/outdent live inside mount()'s own onKeyDown
 // (packages/view-dom/src/mount.ts), so the surface has inherited them since M1; a second
 // handler here would double-fire the gesture.
-import { matchInputRule } from "../../../packages/editor/src/input-rules.ts";
+import { matchInputRule, type InputRule } from "../../../packages/editor/src/input-rules.ts";
 import { inputRuleOps } from "../../../packages/editor/src/input-rule-ops.ts";
 import { type Editor } from "@zettel/editor";
 import { type Allocator, readingOf } from "@zettel/model";
+import type { BlockFeature, SurfaceFeatures } from "./surfaces.ts";
+
+// `InputRule.blockType` is a RULE name, not a model block type -- see input-rules.ts's own
+// header: the model has ONE `list-item`, and what makes it ordered is its CONTAINER. So the
+// map from rule to feature is written out rather than assumed to be the identity.
+const RULE_FEATURE: Record<string, BlockFeature> = {
+  "list-item": "list",
+  "ordered-list-item": "ordered-list",
+  "task-list-item": "todo-list",
+  blockquote: "blockquote",
+  heading: "heading",
+  "heading-2": "heading-2",
+  "heading-3": "heading-3",
+};
+
+const permits = (features: SurfaceFeatures, rule: InputRule): boolean => {
+  if (rule.kind === "code") return features.blocks.has("code-block");
+  if (rule.kind === "inline-code") return features.marks.has("code");
+  const feature = RULE_FEATURE[rule.blockType];
+  return feature !== undefined && features.blocks.has(feature);
+};
 
 export interface InputRuleDeps {
   // A getter, not the editor itself: the listener is attached during boot and the
@@ -23,6 +44,10 @@ export interface InputRuleDeps {
   // cannot collide with the editor's own (main.ts's `seatAllocator`).
   readonly alloc: Allocator;
   readonly composing: () => boolean;
+  // What this surface may do (surfaces.ts). A rule outside it is DECLINED -- returned false
+  // with preventDefault uncalled -- never swallowed: taking the author's "- " and giving back
+  // nothing is worse than not converting at all.
+  readonly features: SurfaceFeatures;
 }
 
 // Returns whether the keystroke was consumed. The caller attaches this to `keydown` and
@@ -36,6 +61,7 @@ export const handleVocabularyKeydown = (e: KeyboardEvent, deps: InputRuleDeps): 
   // Cmd/Ctrl+E — the inline code mark. Alt is excluded so the heading chords
   // (Cmd/Ctrl+Alt+0/1/2, matchHeadingBinding) keep their own space.
   if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "e") {
+    if (!deps.features.marks.has("code")) return false; // declined: the chord is not ours
     e.preventDefault();
     editor.code();
     return true;
@@ -55,6 +81,9 @@ export const handleVocabularyKeydown = (e: KeyboardEvent, deps: InputRuleDeps): 
 
   const rule = matchInputRule(textBeforeCaret, span.effectiveType, typed, deps.composing());
   if (rule === null) return false;
+  // Checked BEFORE building and before preventDefault, for the same reason the build failure
+  // below is: a rule this surface does not have must leave the keystroke completely alone.
+  if (!permits(deps.features, rule)) return false;
 
   // Build BEFORE preventing: a refusal here must leave the keystroke alone rather than
   // swallow a character in exchange for nothing.

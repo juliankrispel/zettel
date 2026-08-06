@@ -16,6 +16,7 @@ import { createComposer } from "./composer.ts";
 import { createWriter, MintRefusedError, type Writer } from "./writes.ts";
 import { createPaneShell, type PaneShell } from "./pane-shell.ts";
 import { mentionableFrom, type MentionableSeat } from "./mention-menu.ts";
+import { DOCUMENT_FEATURES, registerSurface, surfaceAt, type SurfaceHandle } from "./surfaces.ts";
 import { renderRecordPresence, renderRecordTools, type PresenceSeat } from "./record-tools.tsx";
 import { buildAttention, createArrivalLog, type FeedEntry } from "./attention.ts";
 import { renderAttentionPanel } from "./attention-panel.tsx";
@@ -73,6 +74,10 @@ const compareOrder = (a: { json: string }, b: { json: string }): number => {
 
 let client: Client | null = null;
 let editor: Editor | null = null;
+// The document surface's registry handle (surfaces.ts). Held because the floating toolbar's
+// shell is stamped with its id, which is what lets a chord issued while the link form has
+// focus still resolve to this surface rather than to nothing.
+let documentSurface: SurfaceHandle | null = null;
 // Task 8: the one write door. Created in `load()`, once `client`, `editor`, and the commit
 // scheduler all exist -- every callback below that needs to WRITE (the composer's `onSend`,
 // the pane's onResolve/onReopen) reads this module-scope variable rather than closing over a
@@ -786,6 +791,15 @@ const load = async (): Promise<void> => {
   paintAttribution();
   paintCommentControls();
 
+  // The document surface joins the registry. `editor: () => editor` is a GETTER over this
+  // module's own `editor` variable, not the value it holds right now -- the same discipline
+  // the composer's registration needs for a harder reason (it rebuilds its editor per thread).
+  documentSurface = registerSurface({
+    host: $("editor"),
+    editor: () => editor,
+    features: DOCUMENT_FEATURES,
+  });
+
   // Local commits -> fold into the client's own doc/wire ledger, then POST -- coalesced by
   // the commit-scheduler (M1 acceptance amendment; see commit-scheduler.ts's own doc
   // comment for the full rationale/verification). `client` is captured non-null here (this
@@ -911,10 +925,25 @@ const load = async (): Promise<void> => {
   //
   // Tab/Shift+Tab are absent on purpose: mount()'s own onKeyDown handles indent/outdent,
   // so this surface has had them since M1 and a second handler would double-fire.
+  // ONE listener, ROUTED BY FOCUS. Which surface owns this keystroke is decided by
+  // `surfaceAt` (surfaces.ts), never by a closure over `editor`.
+  //
+  // That distinction is a bug fix, not a refactor. This handler used to capture the document
+  // editor, and the composer has been a real mounted editor since c39c931 -- so Cmd/Ctrl+Alt+1
+  // pressed with the caret in the composer called setBlockType on the DOCUMENT, and Cmd/Ctrl+E
+  // applied the inline code mark there too (that arm ran before any selection check). The
+  // blast radius was small only because the composer offered no competing gestures; Task 4
+  // gives it the full reply vocabulary, at which point capture would be untenable.
+  //
+  // A keystroke belonging to NEITHER surface reaches neither editor -- the `!surface` early
+  // return, which is also what keeps these chords out of the record-tools inputs and the
+  // mention menu.
   document.addEventListener("keydown", (e) => {
-    const current = editor;
+    const surface = surfaceAt(document.activeElement);
+    if (!surface) return;
+    const current = surface.editor();
     if (!current) return;
-    const b = matchHeadingBinding(e);
+    const b = matchHeadingBinding(e, surface.features.blocks);
     if (b) {
       e.preventDefault();
       current.setBlockType(b.type);
@@ -927,6 +956,7 @@ const load = async (): Promise<void> => {
       // see the composition-safety comment above `liveSync`'s compositionstart/compositionend
       // listeners for why this file keeps no `composing` boolean of its own.
       composing: () => current.isComposing(),
+      features: surface.features,
     });
   });
 };
