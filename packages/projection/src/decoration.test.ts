@@ -1,6 +1,7 @@
 import { test, expect } from "vitest";
 import { doc, marker, text, pid, applyOp, addMark } from "@zettel/model";
 import { project, type Decoration } from "./index.js";
+import { rootBlocks } from "./tree.js";
 
 // helper: flatten a block's inline TextNodes to [{text, class}]
 const inlineOf = (tree: any): { text: string; cls: unknown }[] =>
@@ -48,6 +49,6 @@ test("a decoration never overrides a real mark attr (class is additive)", () => 
   let d = abcDoc();
   d = applyOp(d, addMark(d, 1, 6, "bold", pid("a", 9), true));
   const decos: Decoration[] = [{ from: 1, to: 6, className: "kw" }];
-  const inl = (project(d, decos).children[0]!.inline as any[]).map((n) => ({ text: n.text, attrs: n.attrs }));
+  const inl = (rootBlocks(project(d, decos))[0]!.inline as any[]).map((n) => ({ text: n.text, attrs: n.attrs }));
   expect(inl).toEqual([{ text: "abcde", attrs: { bold: true, class: "kw" } }]);
 });

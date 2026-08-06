@@ -213,3 +213,39 @@ test("an empty CODE block and an empty LIST ITEM are still exported — those me
   expect(l?.kind).toBe("list");
   expect(l?.kind === "list" && l.items.length).toBe(1);
 });
+
+// --- Shadow containers (containment read-repair) --------------------------------------
+//
+// When a list's container marker is tombstoned, the reading encloses the stranded items in
+// a shadow container so the projected tree stays valid. The EXPORT has to agree with that
+// reading: if the screen shows an ordered list and the markdown says six loose paragraphs,
+// we have shipped two different documents and the round trip is a lie.
+
+test("a list whose container was tombstoned still exports as an ordered list", () => {
+  const listId = pid("julian", 3888);
+  let d = doc(
+    marker(listId, "ordered-list"),
+    marker(pid("a", 1), "list-item", {}, listId), text(pid("a", 2), "first"),
+    marker(pid("a", 3), "list-item", {}, listId), text(pid("a", 4), "second"),
+  );
+  // the `revise`-shaped damage: delete the container marker, strand its items
+  d = applyOp(d, { op: "splice", deleteIds: [listId], livenessId: pid("t", 900) });
+
+  const blocks = fromDoc(d);
+  expect(blocks).toHaveLength(1);
+  const list = blocks[0]!;
+  expect(list.kind).toBe("list");
+  // ORDERED — recovered through the tombstone, not degraded to a bullet list
+  expect((list as { ordered: boolean }).ordered).toBe(true);
+  expect(list.kind === "list" && list.items).toHaveLength(2);
+  expect(serialize(blocks)).toBe("1. first\n2. second\n");
+});
+
+test("an orphaned list-item with no container evidence exports as a bullet list", () => {
+  const d = doc(marker(pid("a", 0), "list-item", {}, pid("z", 9)), text(pid("a", 1), "loose"));
+  const blocks = fromDoc(d);
+  expect(blocks).toHaveLength(1);
+  expect(blocks[0]!.kind).toBe("list");
+  expect((blocks[0] as { ordered: boolean }).ordered).toBe(false);
+  expect(serialize(blocks)).toBe("- loose\n");
+});

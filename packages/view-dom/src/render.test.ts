@@ -387,3 +387,51 @@ test("an island type with no registered view facet still renders the ￼ placeho
   const p = root.children[0]!;
   expect(p.textContent).toContain("￼");
 });
+
+// --- Shadow containers ----------------------------------------------------------------
+//
+// A shadow is the reading's containment repair: a real element (so the ol/ul CSS applies
+// and the list reads as a list) that corresponds to NO run in the record. The properties
+// below are what make wrong-referent use impossible rather than merely discouraged — a
+// shadow has no `data-z`, and contributes nothing to the OffsetMap, which is the map every
+// selection/caret/write path resolves through.
+
+test("a tombstoned list container renders as a real ordered list around its stranded items", () => {
+  const listId = pid("julian", 3888);
+  let d = doc(
+    marker(listId, "ordered-list"),
+    marker(pid("a", 1), "list-item", {}, listId), text(pid("a", 2), "first"),
+    marker(pid("a", 3), "list-item", {}, listId), text(pid("a", 4), "second"),
+  );
+  d = applyOp(d, { op: "splice", deleteIds: [listId], livenessId: pid("t", 900) });
+
+  const { root, map } = render(d, project(d));
+
+  // ONE <ol> at top level, not two bare <li>s escaping the list
+  expect(root.children).toHaveLength(1);
+  const ol = root.children[0]!;
+  expect(ol.tagName).toBe("OL");
+  expect(Array.from(ol.children).map((c) => c.tagName)).toEqual(["LI", "LI"]);
+  expect(ol.textContent).toBe("firstsecond");
+
+  // It carries no record identity...
+  expect(ol.hasAttribute("data-z")).toBe(false);
+  expect(ol.getAttribute("data-z-shadow")).toBe("$shadow:a:1");
+
+  // ...and it is invisible to the offset map, so no caret or write can land on it, while
+  // its real children remain fully addressable.
+  expect(map.blocks.has(ol as HTMLElement)).toBe(false);
+  expect(map.blocks.size).toBe(2);
+  for (const li of Array.from(ol.children)) expect(map.blocks.has(li as HTMLElement)).toBe(true);
+});
+
+test("a well-formed list renders with no shadow element", () => {
+  const listId = pid("a", 0);
+  const d = doc(
+    marker(listId, "ordered-list"),
+    marker(pid("a", 1), "list-item", {}, listId), text(pid("a", 2), "x"),
+  );
+  const { root } = render(d, project(d));
+  expect(root.querySelectorAll("[data-z-shadow]")).toHaveLength(0);
+  expect(root.children[0]!.getAttribute("data-z")).toBe("a:0");
+});

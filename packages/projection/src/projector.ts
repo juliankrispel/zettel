@@ -2,10 +2,11 @@ import {
   resolveAnchor, pidEquals,
   type ChunkId, type Doc, type FallbackSink, type PositionId, type Run,
 } from "@zettel/model";
-import type { BlockNode, InlineNode, IslandNode, ProjTree } from "./tree.js";
+import type { BlockNode, ChildNode, InlineNode, IslandNode, ProjTree } from "./tree.js";
 import {
   IMPLICIT, key as blockKey, mergeInline, buildClassAt, isBlockDecoration, resolveDecorations,
-  type AbsoluteDecoration, type AssembledBlock, type Decoration, type RawBlock, type SegItem,
+  deadMarkerTypeIn, encloseRootInvalid,
+  type AbsoluteDecoration, type AssembledBlock, type DeadTypeResolver, type Decoration, type RawBlock, type SegItem,
 } from "./segment.js";
 import { resolveParentDetailed } from "./corrections.js";
 import { createPositionIndexedMarkIndex, foldAttrsAt, type PositionIndexedMarkIndex, type MarkIndex } from "./mark-index.js";
@@ -403,6 +404,11 @@ export const projector = (): Projector => {
   let presentKeys = new Set<string>();
   let lastForestVisits = 0;
 
+  // The Doc-backed tombstone type lookup for THIS pass. Refreshed at the top of every
+  // projectBase call (the doc changes; the resolver must not outlive it) and consumed only
+  // by the shadow enclosure, which is the sole thing that ever asks about a dead marker.
+  let currentDeadTypeOf: DeadTypeResolver | undefined;
+
   // Task 2 — paint decorations. The decoration overlay is a POST-PASS layered on
   // top of the untouched no-deco tree: `projectBase` runs exactly as before and its
   // caches are never perturbed; `applyDecorations` (below) transforms the resulting
@@ -539,7 +545,16 @@ export const projector = (): Projector => {
       nextDecoCache.set(k, { input: node, sig, out });
       return out;
     };
-    const children = base.children.map(transform);
+    // A shadow has no inline and no id, so no decoration can target it; recurse through it
+    // to its real children and preserve its reference when none of them changed, so the
+    // anti-churn guarantee (unchanged decorations over an unchanged doc yield
+    // reference-stable nodes) still holds for a repaired document.
+    const transformChild = (c: ChildNode): ChildNode => {
+      if (c.kind !== "shadow") return transform(c);
+      const kids = c.children.map(transform);
+      return kids.length === c.children.length && kids.every((k, i) => k === c.children[i]) ? c : { ...c, children: kids };
+    };
+    const children = base.children.map(transformChild);
     decoNodeCache = nextDecoCache;
     return { kind: "root", children };
   };
@@ -598,7 +613,16 @@ export const projector = (): Projector => {
       nextDecoCache.set(key, { input: node, sig, out });
       return out;
     };
-    const children = base.children.map(transform);
+    // A shadow has no inline and no id, so no decoration can target it; recurse through it
+    // to its real children and preserve its reference when none of them changed, so the
+    // anti-churn guarantee (unchanged decorations over an unchanged doc yield
+    // reference-stable nodes) still holds for a repaired document.
+    const transformChild = (c: ChildNode): ChildNode => {
+      if (c.kind !== "shadow") return transform(c);
+      const kids = c.children.map(transform);
+      return kids.length === c.children.length && kids.every((k, i) => k === c.children[i]) ? c : { ...c, children: kids };
+    };
+    const children = base.children.map(transformChild);
     decoNodeCache = nextDecoCache;
     return { kind: "root", children };
   };
@@ -712,7 +736,14 @@ export const projector = (): Projector => {
       nextCache.set(k, { node, ab });
       return node;
     };
-    const children = rootKeys.map(buildNode);
+    // Shadow enclosure runs through the SAME function as the pure oracle
+    // (`encloseRootInvalid`, segment.ts) rather than a parallel implementation, so the
+    // differential harness cannot drift: identical inputs, identical code, identical tree.
+    const children = encloseRootInvalid(
+      rootKeys.map((k) => ({ node: buildNode(k), ab: abOf(k) })),
+      assembled,
+      currentDeadTypeOf,
+    );
     nodeCache = nextCache;
     lastForestNodeAllocs = allocs;
     lastForestVisits = visits;
@@ -721,6 +752,7 @@ export const projector = (): Projector => {
 
   const projectBase = (doc: Doc): ProjTree => {
     if (phasesOn) phaseAcc.calls++;
+    currentDeadTypeOf = deadMarkerTypeIn(doc);
     // Pass 1: materialize chunk list with live-offset bounds [lo, hi) — needed both
     // for splice-dirty (version diff) and for mark-dirty (interval-overlap test).
     // O(chunks); replaces the old O(chunks) loop that ALSO paid for a fingerprint.

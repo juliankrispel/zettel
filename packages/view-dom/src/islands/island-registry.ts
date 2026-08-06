@@ -17,7 +17,7 @@
 // file carries the `dom` lib reference so it (and any consumer pulled upstream) type-checks
 // in those DOM-less `tsc` programs.
 import type { PositionId, Path } from "@zettel/model";
-import type { IslandNode, BlockNode } from "@zettel/projection";
+import type { IslandNode, ChildNode } from "@zettel/projection";
 import type { OffsetMap } from "../render.js";
 
 // What a view facet's `render` needs to build its DOM shell WITHOUT importing a render.ts
@@ -27,7 +27,10 @@ import type { OffsetMap } from "../render.js";
 // never merges — a cell interior is one opaque inline position in the root's offset space.
 export interface IslandRenderCtx {
   readonly zid: (id: PositionId) => string; // the `data-z` key format (agent:counter)
-  readonly renderBlock: (b: BlockNode, map: OffsetMap) => HTMLElement; // one projected block subtree → DOM
+  // One projected child subtree → DOM. Accepts a SHADOW as well as a block: an island
+  // slot holds a full Doc, so a slot can carry the same containment damage a root doc
+  // can, and must be repaired by the same reading.
+  readonly renderBlock: (b: ChildNode, map: OffsetMap) => HTMLElement;
   readonly newOffsetMap: () => OffsetMap; // a fresh throwaway per-cell OffsetMap
 }
 

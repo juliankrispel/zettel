@@ -4,7 +4,8 @@ import {
   resolveAnchor, attributesAt, emptyHistory, commit, undo, createAllocator,
   type Doc, type PositionId,
 } from "@zettel/model";
-import { project, projector, type BlockNode, type ProjTree } from "@zettel/projection";
+import { project, projector, type BlockNode, type ChildNode, type ProjTree } from "@zettel/projection";
+import { rootBlocks } from "@zettel/projection";
 
 // Task 9 (§F) — named regressions pinning the undo-slice behaviors that were the
 // whole point of the slice: (a) a corrected-parent adoption undone must not perturb
@@ -17,16 +18,25 @@ const eq = (a: unknown, b: unknown): void => expect(JSON.stringify(a)).toBe(JSON
 
 // Recursively locate the BlockNode with `id` anywhere in the forest (mirrors the
 // helper in projection-incremental.test.ts — not exported, so duplicated here).
-const findNode = (t: { readonly children: readonly BlockNode[] }, id: PositionId): BlockNode | undefined => {
+const findNode = (t: { readonly children: readonly ChildNode[] }, id: PositionId): BlockNode | undefined => {
   for (const c of t.children) {
+    // A shadow has no id of its own; recurse straight through it to the real blocks.
+    if (c.kind === "shadow") { const f = findNode(c, id); if (f) return f; continue; }
     if (c.id.agent === id.agent && c.id.counter === id.counter) return c;
     const f = findNode(c, id);
     if (f) return f;
   }
   return undefined;
 };
+// "Promoted to root" in the sense these tests mean it: at the TOP LEVEL of the reading.
+// A root-promoted `list-item` may not LIVE at root (CONTAINMENT), so the reading encloses
+// it in a shadow container — the block is still root-promoted, and a shadow is a repair,
+// not a parent, so this looks straight through one.
 const isRootChild = (t: ProjTree, id: PositionId): boolean =>
-  t.children.some((c) => c.id.agent === id.agent && c.id.counter === id.counter);
+  t.children.some((c) =>
+    c.kind === "shadow"
+      ? c.children.some((b) => b.id.agent === id.agent && b.id.counter === id.counter)
+      : c.id.agent === id.agent && c.id.counter === id.counter);
 
 test("adoption-flip: undoing an indent that adopts an unparented marker B under A leaves C's subtree === (untouched by a concurrent edit near C)", () => {
   const A = pid("blk", 0), B = pid("blk", 1), C = pid("blk", 2);

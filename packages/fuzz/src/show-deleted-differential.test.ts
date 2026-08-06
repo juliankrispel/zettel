@@ -29,7 +29,7 @@ const inlineTexts = (d: Doc, opts?: { showDeleted?: boolean }): readonly TextNod
 // only ever lands in inline (v1 = text), but recurse children so the flatten is total.
 type Block = ReturnType<typeof project>["children"][number];
 const flattenBlockText = (b: Block): TextNode[] => [
-  ...b.inline.filter((n): n is TextNode => n.kind === "text"),
+  ...(b.kind === "shadow" ? [] : b.inline.filter((n): n is TextNode => n.kind === "text")),
   ...b.children.flatMap(flattenBlockText),
 ];
 

@@ -403,7 +403,14 @@ test("a container block's blockType change preserves descendant block element id
   const newMap = reconcile(root, project(d2)).offsetMap;
 
   expect(root.children).toHaveLength(1);
-  const newContainerEl = root.children[0]!;
+  // Retagging to `list-item` makes the block root-invalid (CONTAINMENT: root holds no
+  // list-items), so the reading encloses it in a shadow `<ul>`. The container under test
+  // is now one level down; the identity claims below are unchanged by that enclosure,
+  // which is exactly what this test is here to check.
+  const shadowEl = root.children[0]!;
+  expect(shadowEl.tagName).toBe("UL");
+  expect(shadowEl.hasAttribute("data-z")).toBe(false); // a shadow carries no record identity
+  const newContainerEl = shadowEl.children[0]!;
   expect(newContainerEl.tagName).toBe("LI");
   // The container's own tag changed, so its identity loss is legitimate.
   expect(newContainerEl).not.toBe(containerEl);

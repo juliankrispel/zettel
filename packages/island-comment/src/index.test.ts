@@ -87,7 +87,7 @@ describe("comment-thread island — projection facet", () => {
     expect(islands.map((i) => i.islandType)).toContain("comment-thread");
     const thr = islands.find((i) => i.islandType === "comment-thread")!;
     // the body slot was projected: its block carries the reply text
-    const bodyText = thr.slots["body"]!.children[0]!.inline
+    const bodyText = (thr.slots["body"]!.children[0] as BlockNode).inline
       .map((n) => (n.kind === "text" ? n.text : ""))
       .join("");
     expect(bodyText).toBe("looks good");
@@ -105,6 +105,8 @@ describe("comment-thread island — view facet (minimal fallback)", () => {
 // Walk every inline node in a projected tree (blocks + nested block children).
 function* eachInline(tree: ProjTree): Generator<InlineNode> {
   for (const block of tree.children) {
+    // A shadow holds no inline of its own — recurse straight into its members.
+    if (block.kind === "shadow") { yield* eachInline({ kind: "root", children: block.children }); continue; }
     yield* block.inline;
     yield* eachInline({ kind: "root", children: block.children });
   }

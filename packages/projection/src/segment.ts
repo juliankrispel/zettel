@@ -1,6 +1,6 @@
 import { attributesAt, attrsEqual, isDeleted, offsetOf, type Doc, type PositionId } from "@zettel/model";
-import type { BlockNode, InlineNode, IslandNode, ProjTree, TextNode } from "./tree.js";
-import { resolveParent, type RawBlock } from "./corrections.js";
+import type { BlockNode, ChildNode, InlineNode, IslandNode, ProjTree, TextNode } from "./tree.js";
+import { resolveParent, shadowTypeFor, type RawBlock } from "./corrections.js";
 import { project } from "./project.js";
 import { getIslandProjection } from "./island-registry.js";
 
@@ -196,6 +196,7 @@ export interface AssembledBlock {
 export const buildForestFromCorrectedParents = (
   blocks: readonly AssembledBlock[],
   correctedParent: ReadonlyMap<string, PositionId | undefined>,
+  deadTypeOf?: DeadTypeResolver,
 ): ProjTree => {
   const nodeOf = new Map<string, BlockNode & { _children: BlockNode[] }>();
   const nodes = blocks.map((b) => {
@@ -204,18 +205,80 @@ export const buildForestFromCorrectedParents = (
     nodeOf.set(key(b.id), n);
     return n;
   });
-  const roots: BlockNode[] = [];
-  for (const n of nodes) {
+  // Root-promoted blocks are carried with their AssembledBlock so the shadow pass below
+  // can read the DECLARED (raw) parent — the corrected parent is `undefined` by
+  // definition here and carries no evidence of the intended container.
+  const roots: { node: BlockNode & { _children: BlockNode[] }; ab: AssembledBlock }[] = [];
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i]!, ab = blocks[i]!;
     const cp = correctedParent.get(key(n.id));
     if (cp && nodeOf.has(key(cp))) nodeOf.get(key(cp))!._children.push(n);
-    else roots.push(n);
+    else roots.push({ node: n, ab });
   }
   // freeze _children into children
   const finalize = (n: BlockNode & { _children: BlockNode[] }): BlockNode => {
     const base = { kind: "block" as const, blockType: n.blockType, id: n.id, inline: n.inline, children: n._children.map((c) => finalize(c as BlockNode & { _children: BlockNode[] })) };
     return n.checked === undefined ? base : { ...base, checked: n.checked };
   };
-  return { kind: "root", children: roots.map((n) => finalize(n as BlockNode & { _children: BlockNode[] })) };
+  return { kind: "root", children: encloseRootInvalid(roots.map(({ node, ab }) => ({ node: finalize(node), ab })), blocks, deadTypeOf) };
+};
+
+// Resolves the RAW markerType of a marker that is not among the live blocks — i.e. a
+// tombstone. Supplied by the caller because it needs the Doc, which the forest builders
+// are deliberately free of. Absent ⇒ shadow types fall back to DEFAULT_CONTAINER.
+export type DeadTypeResolver = (id: PositionId) => string | undefined;
+
+// THE ONE DOOR shadows come through. Wrap every maximal run of CONSECUTIVE root-level
+// blocks that root cannot contain and that share a declared parent, in a shadow
+// container. Three properties this shape buys, each load-bearing:
+//
+//   • Document order is exact. Grouping only consecutive blocks means a shadow never
+//     hoists a distant sibling up next to its group — which would reorder the READING,
+//     a far worse defect than the one being repaired.
+//   • blockType is never mutated, so a block's own children stay valid under it (the
+//     failure that sank the "re-type root-invalid blocks to paragraph" design: a
+//     list-item retyped to paragraph illegally contains its own sub-list).
+//   • Grouping is neighbour-dependent, but ONLY here in tree construction — never in
+//     `resolveParent`, whose per-block locality ADR 005's cycle valve depends on. Adding
+//     or removing a root block is a STRUCTURAL change, which already forces a full
+//     forest rebuild in the incremental projector, so the grouping cannot go stale.
+export const encloseRootInvalid = (
+  roots: readonly { node: BlockNode; ab: AssembledBlock }[],
+  blocks: readonly AssembledBlock[],
+  deadTypeOf: DeadTypeResolver | undefined,
+): ChildNode[] => {
+  const liveType = new Map(blocks.map((b) => [key(b.id), b.blockType]));
+  const groupKey = (ab: AssembledBlock): string => (ab.parent === undefined ? "$none" : key(ab.parent));
+  const declaredParentType = (ab: AssembledBlock): string | undefined =>
+    ab.parent === undefined ? undefined : liveType.get(key(ab.parent)) ?? deadTypeOf?.(ab.parent);
+
+  // The enclosure predicate is "a container is KNOWN for this block", not merely "root
+  // cannot contain it". CONTAINMENT's `root` row is a declared vocabulary, not a census:
+  // block types outside it (e.g. `marginalia`, which legitimately lives at root) are not
+  // damage, and must be left exactly where they are rather than wrapped in an invented
+  // container. `shadowTypeFor` already returns undefined for anything root can hold.
+  const enclosureType = (ab: AssembledBlock): string | undefined =>
+    shadowTypeFor(ab.blockType, declaredParentType(ab));
+
+  // Fast path: the overwhelmingly common case is a document with nothing to repair.
+  if (!roots.some(({ ab }) => enclosureType(ab) !== undefined)) return roots.map(({ node }) => node);
+
+  const out: ChildNode[] = [];
+  let i = 0;
+  while (i < roots.length) {
+    const head = roots[i]!;
+    const blockType = enclosureType(head.ab);
+    if (blockType === undefined) { out.push(head.node); i++; continue; }
+    const gk = groupKey(head.ab);
+    const members: BlockNode[] = [];
+    while (i < roots.length) {
+      const m = roots[i]!;
+      if (enclosureType(m.ab) !== blockType || groupKey(m.ab) !== gk) break;
+      members.push(m.node); i++;
+    }
+    out.push({ kind: "shadow", blockType, children: members });
+  }
+  return out;
 };
 
 // Parent-correction + forest build over an already-assembled (seam-merged) block
@@ -223,17 +286,28 @@ export const buildForestFromCorrectedParents = (
 // SegItem stream) and the block-incremental projector (Task 10, which assembles
 // this list directly from its per-block cache — O(blocks) — instead of re-grouping
 // a flat item stream every call).
-export const buildForest = (blocks: readonly AssembledBlock[]): ProjTree => {
+export const buildForest = (blocks: readonly AssembledBlock[], deadTypeOf?: DeadTypeResolver): ProjTree => {
   const byId = new Map<string, RawBlock>(blocks.map((b) => [key(b.id), { id: b.id, blockType: b.blockType, parent: b.parent }]));
   const correctedParent = new Map<string, PositionId | undefined>();
   for (const b of blocks) correctedParent.set(key(b.id), resolveParent({ id: b.id, blockType: b.blockType, parent: b.parent }, byId));
-  return buildForestFromCorrectedParents(blocks, correctedParent);
+  return buildForestFromCorrectedParents(blocks, correctedParent, deadTypeOf);
+};
+
+// A Doc-backed DeadTypeResolver: the raw markerType of a TOMBSTONED marker. `runsFrom`
+// is the store's bounded lookup (O(log n) to the leaf holding the id), so this costs
+// nothing on documents with no damage — it is only ever called for a block whose
+// declared parent is absent from the live set.
+export const deadMarkerTypeIn = (doc: Doc): DeadTypeResolver => (id) => {
+  for (const r of doc.store.runsFrom(id)) {
+    return r.kind === "marker" && r.id.agent === id.agent && r.id.counter === id.counter ? r.markerType : undefined;
+  }
+  return undefined;
 };
 
 // 2. Group inline items into blocks at marker boundaries (falling back to one
 // IMPLICIT paragraph when there's no leading marker), seam-merge each block's
 // inline, correct parents, and build the block forest in document order.
-export const assembleForest = (items: readonly SegItem[]): ProjTree => {
+export const assembleForest = (items: readonly SegItem[], deadTypeOf?: DeadTypeResolver): ProjTree => {
   type Raw = { id: PositionId; markerType: string; parent: PositionId | undefined; checked?: boolean; inline: InlineNode[] };
   const raws: Raw[] = [];
   const ensure = (): Raw => {
@@ -261,5 +335,5 @@ export const assembleForest = (items: readonly SegItem[]): ProjTree => {
     parent: r.parent,
     ...(r.checked === undefined ? {} : { checked: r.checked }),
     inline: mergeInline(r.inline),
-  })));
+  })), deadTypeOf);
 };

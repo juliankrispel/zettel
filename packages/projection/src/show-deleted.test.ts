@@ -3,6 +3,7 @@ import { pid, text, marker, doc, applyOp } from "@zettel/model";
 import { segment } from "./segment.js";
 import { project } from "./project.js";
 import type { TextNode } from "./tree.js";
+import { rootBlocks } from "./tree.js";
 
 // Fixture: one paragraph, three text runs by distinct authors; the MIDDLE run
 // ("two") is deleted by agent "B" (its livenessId). Ids are spaced generously so
@@ -25,7 +26,7 @@ const twoDeleted = () => {
 };
 
 const inlineText = (t: ReturnType<typeof project>) =>
-  t.children.flatMap((b) => b.inline).filter((n): n is TextNode => n.kind === "text");
+  rootBlocks(t).flatMap((b) => b.inline).filter((n): n is TextNode => n.kind === "text");
 
 test("live projection is byte-identical with opts absent, {}, or {showDeleted:false}", () => {
   const d = twoDeleted();
@@ -77,7 +78,7 @@ test("showDeleted interleaves deletions per-block across a block boundary, each 
   );
   const tree = project(d1, undefined, { showDeleted: true });
   expect(tree.children).toHaveLength(2);
-  const textOf = (blockIdx: number) => tree.children[blockIdx]!.inline.filter((n): n is TextNode => n.kind === "text");
+  const textOf = (blockIdx: number) => rootBlocks(tree)[blockIdx]!.inline.filter((n): n is TextNode => n.kind === "text");
   // block 0: live "keep" then its OWN deleted "gone" (by B) — deletion does not bleed into block 1
   const b0 = textOf(0);
   expect(b0.map((n) => n.text)).toEqual(["keep", "gone"]);
@@ -87,7 +88,7 @@ test("showDeleted interleaves deletions per-block across a block boundary, each 
   expect(b1.map((n) => n.text)).toEqual(["stay", "dead"]);
   expect(b1[1]!.attrs).toEqual({ deleted: true, deletedBy: "D" });
   // the LIVE projection is unaffected: two blocks, "keep" / "stay", no deletions
-  const live = project(d1).children.map((b) => b.inline.filter((n): n is TextNode => n.kind === "text").map((n) => n.text).join(""));
+  const live = rootBlocks(project(d1)).map((b) => b.inline.filter((n): n is TextNode => n.kind === "text").map((n) => n.text).join(""));
   expect(live).toEqual(["keep", "stay"]);
 });
 

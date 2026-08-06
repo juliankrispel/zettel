@@ -1,13 +1,17 @@
 import { expect, test } from "vitest";
 import { pid, marker, text, doc, spliceAt, turnInto, indent, tx, compose, apply, rebase, type Transaction } from "@zettel/model";
 import { project } from "./project.js";
-import type { BlockNode } from "./tree.js";
+import type { ChildNode } from "./tree.js";
 
 const meta = (a: string) => ({ origin: a, agent: a });
 // Recursive so sibling order/content at any depth is captured (a coarse, top-level-only
 // shape can't distinguish two structurally-identical-but-differently-ordered children).
-const shapeOf = (b: BlockNode): string =>
-  `${b.blockType}(${b.children.length})[${b.inline.map((i) => ("text" in i ? i.text : "")).join("")}]` +
+const shapeOf = (b: ChildNode): string =>
+  // A shadow has no inline of its own; it is described by its type and members so a
+  // convergence difference INSIDE a repaired list is still visible to this oracle.
+  (b.kind === "shadow"
+    ? `${b.blockType}(${b.children.length})[shadow]`
+    : `${b.blockType}(${b.children.length})[${b.inline.map((i) => ("text" in i ? i.text : "")).join("")}]`) +
   (b.children.length ? `{${b.children.map(shapeOf).join(",")}}` : "");
 const shape = (d: ReturnType<typeof doc>) => project(d).children.map(shapeOf).join(",");
 

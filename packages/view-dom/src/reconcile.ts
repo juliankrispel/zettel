@@ -1,6 +1,6 @@
-import type { ProjTree, BlockNode } from "@zettel/projection";
+import type { ProjTree, BlockNode, ChildNode as ProjChild } from "@zettel/projection";
 import type { Doc } from "@zettel/model";
-import { blockTag, captureInline, renderBlock, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
+import { blockTag, captureInline, renderBlock, renderShadow, shadowKey, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
 
 // Two-generation node map: BlockNode (the projector's own object identity) -> the element +
 // offset entry it produced. `reconcile` builds a FRESH one every call and hands it back; the
@@ -38,6 +38,14 @@ const partitionChildren = (el: HTMLElement): { blockChildren: Map<string, HTMLEl
       const key = (node as Element).getAttribute("data-z");
       if (key !== null) {
         blockChildren.set(key, node as HTMLElement);
+        continue;
+      }
+      // A shadow container (render.ts's renderShadow) is a real element with no record
+      // identity. It matches by its view-local key so reconcile can reuse it, but it is
+      // NEVER recorded in the OffsetMap and never resolved against the Doc.
+      const shadowK = (node as Element).getAttribute("data-z-shadow");
+      if (shadowK !== null) {
+        blockChildren.set(shadowK, node as HTMLElement);
         continue;
       }
       const islandKey = (node as Element).getAttribute("data-z-island");
@@ -191,7 +199,7 @@ const reconcileBlockInto = (
 // DOM position when siblings are inserted/removed/reordered.
 const reconcileChildren = (
   parentEl: HTMLElement,
-  blocks: readonly BlockNode[],
+  blocks: readonly ProjChild[],
   existingByKey: Map<string, HTMLElement>,
   map: OffsetMap,
   prev: NodeMap | undefined,
@@ -203,7 +211,16 @@ const reconcileChildren = (
   // cursor walk below only ever encounters block-children that are actually going to
   // survive this reconcile — a removed block never occupies a cursor slot that would
   // otherwise force an untouched later sibling to move around it.
-  const used = new Set<string>(blocks.map((b) => zid(b.id)));
+  // A shadow's MEMBERS count as used at this level too. A block that becomes root-invalid
+  // (e.g. retagged to `list-item`) is newly enclosed, so its element is still sitting here
+  // at the parent level while the projection now nests it one deeper. Without this its
+  // element would be swept as stale and the whole subtree — carets included — rebuilt.
+  const used = new Set<string>();
+  blocks.forEach((b, i) => {
+    if (b.kind !== "shadow") { used.add(zid(b.id)); return; }
+    used.add(shadowKey(b, i));
+    for (const c of b.children) used.add(zid(c.id));
+  });
   for (const [key, el] of existingByKey) {
     if (!used.has(key)) {
       el.remove();
@@ -217,10 +234,47 @@ const reconcileChildren = (
   // content and always precede its child blocks — see captureInline/renderBlock) and only
   // ever advances forward, since every block placed this call is finalized in order.
   let cursor: ChildNode | null = parentEl.firstChild;
-  while (cursor && !(cursor.nodeType === Node.ELEMENT_NODE && (cursor as Element).hasAttribute("data-z"))) {
+  while (cursor && !(cursor.nodeType === Node.ELEMENT_NODE && ((cursor as Element).hasAttribute("data-z") || (cursor as Element).hasAttribute("data-z-shadow")))) {
     cursor = cursor.nextSibling;
   }
-  for (const b of blocks) {
+  for (const [blockIndex, b] of blocks.entries()) {
+    // SHADOW: a projection-synthesized container (no record identity, never in the
+    // OffsetMap). Reuse its element when the tag still matches, then reconcile its REAL
+    // block children into it exactly as any other parent — so the items inside a repaired
+    // list keep their element identity, and their carets, across edits.
+    if (b.kind === "shadow") {
+      const skey = shadowKey(b, blockIndex);
+      const found = existingByKey.get(skey);
+      let sel: HTMLElement;
+      if (found && found.tagName.toLowerCase() === blockTag(b.blockType)) {
+        sel = found;
+      } else {
+        if (found) { if (found === cursor) cursor = found.nextSibling; found.remove(); }
+        sel = renderShadow({ ...b, children: [] }, map, blockIndex, doc);
+      }
+      // Match pool: the shadow's own current children, PLUS any member element still
+      // living at the parent level (the newly-enclosed case). Adopting it lets the normal
+      // reuse/retag path move it — preserving its descendants' element identity — instead
+      // of rendering a fresh subtree.
+      const pool = new Map(partitionChildren(sel).blockChildren);
+      for (const c of b.children) {
+        const ck = zid(c.id);
+        const outer = pool.has(ck) ? undefined : existingByKey.get(ck);
+        if (outer) pool.set(ck, outer);
+      }
+      reconcileChildren(sel, b.children, pool, map, prev, nodeMap, counters, doc);
+      counters.touched++;
+      if (sel === cursor) {
+        cursor = cursor.nextSibling;
+      } else {
+        // An adopted element may have BEEN the cursor; it now lives inside `sel`, so the
+        // cursor no longer marks a position in parentEl. Fall back to appending — every
+        // later sibling appends in projected order too, so ordering stays correct.
+        if (cursor && cursor.parentNode !== parentEl) cursor = null;
+        parentEl.insertBefore(sel, cursor);
+      }
+      continue;
+    }
     const key = zid(b.id);
 
     const cached = prev?.get(b);

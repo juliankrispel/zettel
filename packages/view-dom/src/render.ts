@@ -1,5 +1,5 @@
 import { canonicalJson, type Doc, type PositionId, type Attrs } from "@zettel/model";
-import type { ProjTree, BlockNode } from "@zettel/projection";
+import type { ProjTree, BlockNode, ChildNode, ShadowNode } from "@zettel/projection";
 import { getIslandView } from "./islands/island-registry.js";
 import type { IslandRenderCtx } from "./islands/island-registry.js";
 
@@ -97,7 +97,9 @@ const slugOf = (deletedBy: unknown): string | undefined => {
 // below this point -- the ctx object itself never calls it at construction time.
 const islandRenderCtx: IslandRenderCtx = {
   zid,
-  renderBlock: (b, map) => renderBlock(b, map),
+  // Index 0: a slot's children are rendered independently, so a shadow's view key is
+  // scoped to its own throwaway map and never competes with the root's.
+  renderBlock: (b, map) => renderChild(b, map, 0),
   newOffsetMap: () => ({ blocks: new Map() }),
 };
 
@@ -307,10 +309,31 @@ export const renderBlock = (b: BlockNode, map: OffsetMap, doc?: Doc): HTMLElemen
   return el;
 };
 
+// A shadow container's DOM key. Deliberately NOT `data-z`: it is a view-local handle for
+// reconcile's element matching, never a record identity, and nothing may resolve it against
+// the Doc. Derived from the group's first member so it survives text edits (which cannot
+// change group membership — that would be a structural change, which rebuilds the forest).
+export const shadowKey = (s: ShadowNode, index: number): string =>
+  `$shadow:${s.children[0] === undefined ? String(index) : zid(s.children[0].id)}`;
+
+// Renders a shadow container: a real element (so the reading is correctly nested and the
+// ul/ol CSS applies) that contributes NOTHING to the OffsetMap and carries no `data-z`.
+// Selection, caret mapping, and every write path resolve through `map.blocks`, so a shadow
+// is structurally invisible to all of them — it cannot capture a caret or receive a write.
+export const renderShadow = (s: ShadowNode, map: OffsetMap, index: number, doc?: Doc): HTMLElement => {
+  const el = document.createElement(blockTag(s.blockType));
+  el.setAttribute("data-z-shadow", shadowKey(s, index));
+  for (const child of s.children) el.appendChild(renderBlock(child, map, doc));
+  return el;
+};
+
+export const renderChild = (c: ChildNode, map: OffsetMap, index: number, doc?: Doc): HTMLElement =>
+  c.kind === "shadow" ? renderShadow(c, map, index, doc) : renderBlock(c, map, doc);
+
 export const render = (_doc: Doc, tree: ProjTree): { root: HTMLElement; map: OffsetMap } => {
   const root = document.createElement("div");
   root.setAttribute("contenteditable", "true");
   const map: OffsetMap = { blocks: new Map() };
-  for (const b of tree.children) root.appendChild(renderBlock(b, map, _doc));
+  tree.children.forEach((b, i) => root.appendChild(renderChild(b, map, i, _doc)));
   return { root, map };
 };
