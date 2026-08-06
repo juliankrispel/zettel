@@ -72,6 +72,12 @@ export interface Writer {
   resolve(handle: string): void;
   reopen(handle: string): void;
   image(src: string, alt: string, afterBlock?: string): string;
+  // `target` is the thing being reacted TO -- the thread's own handle for the opening comment,
+  // or a reply's handle for that reply. `thread` is always the thread the island op is filed
+  // against. They differ for every per-reply reaction, which is what makes those addressable.
+  // `value` is the state to move to: true adds, false retracts.
+  react(thread: string, target: string, emoji: string, value: boolean): void;
+  retractReply(thread: string, replyHandle: string): void;
 }
 
 export const createWriter = (deps: WriteDeps): Writer => {
@@ -141,6 +147,14 @@ export const createWriter = (deps: WriteDeps): Writer => {
       ensureFlushed();
       const file = client.reopen(handle);
       postAndApply(file);
+    },
+    react(thread, target, emoji, value) {
+      ensureFlushed();
+      postAndApply(client.react(thread, target, emoji, value));
+    },
+    retractReply(thread, replyHandle) {
+      ensureFlushed();
+      postAndApply(client.retractReply(thread, replyHandle));
     },
     image(src, alt, afterBlock) {
       ensureFlushed();
