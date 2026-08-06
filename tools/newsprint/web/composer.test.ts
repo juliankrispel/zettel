@@ -3,6 +3,12 @@
 import { beforeEach, test, expect } from "vitest";
 import { createComposer, mentionTokens } from "./composer.ts";
 import { registeredSurfaceCount, resetSurfaceRegistry, surfaceAt } from "./surfaces.ts";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+// Read from the vitest root rather than `import.meta.url`: under the jsdom environment
+// `import.meta.url` is not a file: URL, and readFileSync refuses it.
+const css = readFileSync(resolve(process.cwd(), "tools/newsprint/web/newsprint.css"), "utf8");
 
 beforeEach(() => {
   document.body.replaceChildren();
@@ -285,6 +291,56 @@ test("the registered surface always reports the CURRENT draft editor", () => {
   expect(first).not.toBe(null);
   expect(second, "a captured editor would still be the destroyed one").not.toBe(first);
   resetSurfaceRegistry();
+});
+
+// ---- the stylesheet's own gates ----------------------------------------------------------
+//
+// jsdom applies no stylesheet, so these read the CSS TEXT. That is a real limit and worth
+// naming: they prove the rule is written, not that Chromium honours it. The behavioural proof
+// is the whole-scene e2e, which types a spaced sentence into the composer in real Chromium and
+// reads it back out of the record.
+
+const composerRule = (): string => {
+  const i = css.indexOf(".composer-input {");
+  expect(i, "no .composer-input rule in newsprint.css").toBeGreaterThan(-1);
+  return css.slice(i, css.indexOf("}", i));
+};
+
+// THE SPACE BUG. #editor has carried this rule and its war story since M3.1c; .composer-input
+// never got it, and has been a contenteditable since c39c931. Without it Chromium collapses a
+// trailing space at block end to zero width, collapses the caret's rendered position back
+// through it, and getTargetRanges() then reports the pre-space offset for the next keystroke --
+// so the space is silently dropped. In running prose every space is momentarily the trailing
+// one, which is why the whole-scene e2e recorded "a reply from the whole-scene gate" as
+// "areplyfromthewhole-scenegate".
+test("the composer sets white-space: pre-wrap, like the document surface", () => {
+  expect(composerRule()).toMatch(/white-space:\s*pre-wrap/);
+});
+
+test("the composer is transparent and unboxed", () => {
+  const rule = composerRule();
+  expect(rule).toMatch(/background:\s*transparent/);
+  expect(rule, "the cream box was the thing that made it look foreign").not.toMatch(/#fffdf8/);
+  expect(rule).toMatch(/border:\s*none/);
+});
+
+// The composer can PRODUCE lists, quotes and fences as of this slice. Giving it its own copy
+// of their typography is how two surfaces start disagreeing about what a list looks like.
+test("block typography is shared between the two editable surfaces", () => {
+  expect(css).toMatch(/#editor ul,\s*\.composer-input ul/);
+  expect(css).toMatch(/#editor blockquote,\s*\.composer-input blockquote/);
+  expect(css).toMatch(/#editor pre,\s*\.composer-input pre/);
+});
+
+// The box is gone, so emptiness needs a word instead of an outline.
+test("an empty composer still says it is a place to type", () => {
+  expect(css).toMatch(/\.composer-input:empty::before/);
+});
+
+// The deleted markup must not leave orphaned rules behind.
+test("the static tool row's rules are gone with its markup", () => {
+  expect(css).not.toMatch(/\.composer-tool-row\s*\{/);
+  expect(css).not.toMatch(/\.composer-tools\s*\{/);
 });
 
 test("destroy tears down the toolbar and the registration together", () => {
