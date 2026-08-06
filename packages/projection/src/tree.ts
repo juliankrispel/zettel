@@ -16,7 +16,7 @@ export interface BlockNode {
 // otherwise sit at root, where no list-item may live). It corresponds to NO run in the
 // record, so it deliberately has NO id-shaped field: there is no identity to mis-address,
 // which makes wrong-referent use (offsetOf/addMark/handle against a dead marker)
-// unconstructible rather than merely discouraged. See ADR 024.
+// unconstructible rather than merely discouraged. See ADR 025.
 export interface ShadowNode {
   readonly kind: "shadow";
   readonly blockType: string;

@@ -1,4 +1,4 @@
-# 024 — Shadow containers: the reading satisfies CONTAINMENT even when the record does not
+# 025 — Shadow containers: the reading satisfies CONTAINMENT even when the record does not
 
 - **Status:** Accepted — 2026-08-06.
 - **Relates to:** ADR 005 (correction order), ADR 008 (nearest-valid-ancestor, still Proposed),
