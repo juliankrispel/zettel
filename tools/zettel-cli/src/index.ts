@@ -335,6 +335,12 @@ const cmdRevise = (dir: string, handle: string, newText: string): void => {
   if (!result.preservedMarker || result.insertedBlocks !== 1) {
     console.log(`blast radius: replaced 1 block with ${result.insertedBlocks} block${result.insertedBlocks === 1 ? "" : "s"}`);
   }
+  // Revising a container re-homes its children rather than stranding them. Say so: the
+  // whole defect this closes was an edit that moved other people's blocks in silence.
+  if (result.adopted !== undefined) {
+    const { count, hostType } = result.adopted;
+    console.log(`adopted ${count} child${count === 1 ? "" : "ren"} into the new ${hostType}`);
+  }
   console.log("replaced:");
   console.log(oldText);
 };
