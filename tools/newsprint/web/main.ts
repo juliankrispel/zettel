@@ -386,6 +386,10 @@ const paintCommentControls = (): void => {
 const composer = createComposer({
   seats: menuSeats,
   mentionableSeats: () => cachedMentionable,
+  // The write door is not open until `load()` finishes. Before this, `onSend` returned false
+  // and the composer returned from `doSend` having told nobody -- a dead button. NOT a fix for
+  // any reported bug; a silent path that was wrong either way.
+  onUnavailable: (why) => reportRefusal(why),
   onSend: (handle, text) => {
     try {
       // Optional chaining here used to turn a pre-ready writer into a silent successful send:
@@ -607,13 +611,15 @@ const setHealthy = (): void => {
 // needs no explicit un-set of its own: the next successful write of ANY kind already flows
 // through `post` -> `drain` -> `setHealthy()` below, which unconditionally hides `#alarm` --
 // exactly the retry a reader takes once their composition ends.
-const reportRefusal = (): void => {
+const reportRefusal = (why?: string): void => {
   const el = $("alarm");
   el.innerHTML = "";
   const label = document.createElement("strong");
   label.textContent = "not sent";
   el.append(label, document.createTextNode(
-    " — an edit looks still in progress (an IME composition may be open). Finish it, then try again: nothing you typed was lost.",
+    why === undefined
+      ? " — an edit looks still in progress (an IME composition may be open). Finish it, then try again: nothing you typed was lost."
+      : ` — ${why}`,
   ));
   el.hidden = false;
 };

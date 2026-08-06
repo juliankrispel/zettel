@@ -159,6 +159,10 @@ export const mentionTokens = (text: string, seats: readonly string[]): readonly 
 export const createComposer = (opts: {
   /** Return false when the write door is unavailable; the draft must remain editable. */
   onSend(handle: string, text: string): void | false;
+  // Called when `onSend` declined. The draft was ALWAYS preserved on that path; what this adds
+  // is that somebody is told. A button that does nothing and says nothing is indistinguishable
+  // from a broken one, and the reader has no way to learn which.
+  onUnavailable?(why: string): void;
   seats?: () => readonly MentionableSeat[];
   mentionableSeats?: () => readonly string[];
 }): Composer => {
@@ -312,7 +316,11 @@ export const createComposer = (opts: {
     if (current === null) return;
     const text = markdownOf(draft.editor.doc).trim();
     if (text === "") return; // an empty (or whitespace-only) draft sends nothing
-    if (opts.onSend(current, text) === false) return;
+    if (opts.onSend(current, text) === false) {
+      // The draft stays -- it always did. The refusal is the new part.
+      opts.onUnavailable?.("not connected yet — your reply is still here, try again in a moment");
+      return;
+    }
     drafts.delete(current);
     replaceDraft();
     refreshMentions();

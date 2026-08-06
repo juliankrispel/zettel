@@ -355,6 +355,52 @@ test("the static tool row's rules are gone with its markup", () => {
   expect(css).not.toMatch(/\.composer-tools\s*\{/);
 });
 
+// PIN 1. "A send that cannot happen must say so" was a comment, and a comment is
+// unfalsifiable. This is the counter.
+//
+// NOT a fix for the reported send bug, which remains unreproduced (see the spec's section 6):
+// it closes a path that is wrong either way. `onSend` returns false when the write door is not
+// open yet, and `doSend` used to return from there having told nobody -- no banner, no console
+// line, a button that does nothing and says nothing. The draft was already preserved on that
+// path; what changes is the silence.
+test("a send that cannot happen reports a refusal and keeps the draft", () => {
+  const refusals: string[] = [];
+  const c = createComposer({
+    onSend: () => false, // the writer === null shape, from main.ts
+    onUnavailable: (why) => refusals.push(why),
+  });
+  document.body.append(c.el);
+  c.setThread("149.anVsaWFu");
+  c.insertText("a draft that must not be lost");
+
+  (c.el.querySelector(".composer-send") as HTMLButtonElement).click();
+
+  expect(refusals, "a refused send must say so, not fail silently").toHaveLength(1);
+  expect(refusals[0], "and it must say something a reader can act on").toMatch(/again|moment|connect/i);
+  expect(c.draftOf("149.anVsaWFu")).toContain("a draft that must not be lost");
+});
+
+test("a send that succeeds reports no refusal", () => {
+  const refusals: string[] = [];
+  const c = createComposer({ onSend: () => {}, onUnavailable: (why) => refusals.push(why) });
+  document.body.append(c.el);
+  c.setThread("149.anVsaWFu");
+  c.insertText("this one goes through");
+  (c.el.querySelector(".composer-send") as HTMLButtonElement).click();
+  expect(refusals).toHaveLength(0);
+});
+
+// An empty draft sends nothing, and that is not a refusal -- there is nothing to refuse.
+// Reporting one would train the reader to ignore the banner.
+test("an empty draft reports no refusal", () => {
+  const refusals: string[] = [];
+  const c = createComposer({ onSend: () => false, onUnavailable: (why) => refusals.push(why) });
+  document.body.append(c.el);
+  c.setThread("149.anVsaWFu");
+  (c.el.querySelector(".composer-send") as HTMLButtonElement).click();
+  expect(refusals).toHaveLength(0);
+});
+
 test("destroy tears down the toolbar and the registration together", () => {
   resetSurfaceRegistry();
   const { c } = mounted();
