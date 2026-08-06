@@ -1,1 +1,0 @@
-{"agent":"julian-2","meta":{"agent":"julian-2","origin":"user","time":1785966508834,"undoGroup":"group-0"},"ops":[{"markOp":{"action":"add","end":{"bias":"before","ref":{"agent":"cc/codex","counter":178}},"id":{"agent":"julian-2","counter":0},"start":{"bias":"after","ref":{"agent":"cc/codex","counter":161}},"type":"bold"},"op":"mark"}],"range":"0","seq":513,"tv":0}
