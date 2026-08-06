@@ -560,6 +560,32 @@ test("the shell is stamped with the surface id it serves", () => {
   detach();
 });
 
+// PIN 2, the case containment-walking gets wrong, end to end. The stamp is written by
+// attachFloatingToolbar PER ATTACH, so proving surfaceAt can read a hand-written stamp
+// (Task 1) is not the same as proving a real toolbar writes one a real chord can resolve.
+// Open the link form, put focus in its input -- which it takes deliberately -- and confirm a
+// chord issued right then still resolves to the surface being edited.
+test("a chord issued with focus in the link input resolves to the stamped surface", () => {
+  resetSurfaceRegistry();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const handle = registerSurface({ host, editor: () => null, features: REPLY_FEATURES });
+  const detach = attachFloatingToolbar({
+    host, features: REPLY_FEATURES, surfaceId: handle.id,
+    editor: () => null,
+    getSelection: () => ({ from: 0, to: 3 }),
+  });
+
+  document.querySelector<HTMLButtonElement>('[aria-label="Edit link"]')!.click();
+  const input = document.querySelector<HTMLInputElement>(".floating-link-input")!;
+  input.focus();
+  expect(document.activeElement, "fixture: the link input must actually hold focus").toBe(input);
+
+  // Containment alone answers null here: the shell is a SIBLING of the host, not a child.
+  expect(surfaceAt(document.activeElement)?.features).toBe(REPLY_FEATURES);
+  detach();
+});
+
 test("detach removes the shell", () => {
   const host = document.createElement("div");
   document.body.append(host);
@@ -1291,6 +1317,8 @@ on 2026-07-26. Turns keyed by handle, an edited turn never rebuilt."
 
 The signature takes `doc` and `replyHandle` — never a range — so the lookup happens inside, at call time. That is the ADR 024 rule made unexpressible-otherwise rather than merely documented.
 
+**Gate-physics law, applied to an API shape (owner, 2026-08-06):** *enforcing the rule by signature rather than by comment, with the red-first step being "hoist the lookup into a parameter and watch the test fail," is the strongest form available.* A comment asks; a signature refuses; a red-first receipt proves the refusal bites. Do not weaken any of the three.
+
 - [ ] **Step 1: Write the failing tests**
 
 ```ts
@@ -1649,7 +1677,22 @@ ZETTEL_AGENT="" XDG_CONFIG_HOME="$S/xdg" node --import <loader> \
 - The cost: **10 of the 13 newsprint e2e failures**, i.e. a fixture-coverage hole. The suite's "green" says little about the pane until those are revived.
 - Explicitly: out of scope for the margin-editor slice; not fixed here.
 
-**The roadmap row cannot be filed by this plan.** `zettel read docs/roadmap.zettel` fails with `Cannot read properties of undefined (reading 'agent')` from both the installed binary and `tools/zettel-cli/src/index.ts`. Record that in the finding doc and raise it with Julian; do not attempt a write to a record that cannot currently be read.
+**The roadmap row is BLOCKED on a fix in another slice's ledger — check before starting this step.**
+
+`zettel read docs/roadmap.zettel` fails with `Cannot read properties of undefined (reading 'agent')`. Diagnosed by the owner, 2026-08-06, and **not this slice's to fix**:
+
+```
+TypeError: Cannot read properties of undefined (reading 'agent')
+    at serializePositionId
+    at walk (bodyReadings)   ← tools/zettel-cli/src/reading.ts:76
+    at cmdRead
+```
+
+Cause: the shadow-container merge (`096836c`). `bodyReadings` walks `project(doc).children` and calls `serializePositionId(block.id)` on every node — a `ShadowNode` has no id, by design. `roadmap.zettel` is precisely the record the shadow fix heals (seven stranded ordered-list items now project under a shadow), so it is the record that crashes; `margin.zettel` projects no shadows and reads fine, which is why it looked record-specific. `read`, `find` and `since` all route through `bodyReadings`, so agents currently cannot read any record containing a stranded container — and the CLI is the agents' only door.
+
+The fix belongs to the shadow slice: in `bodyReadings`' walk, `if (block.kind === "shadow") { walk(block.children, block.blockType); continue; }` — recurse with the shadow's `blockType` as `parentType` so ordered-list ordinals render, and never emit a row for the shadow itself.
+
+**Dependency:** this step's roadmap row is unblocked the moment that lands. Do not wait on it to start Tasks 1–10; if it has not landed when you reach this step, write the finding doc, leave the row unfiled, and say so.
 
 - [ ] **Step 6: Commit**
 
