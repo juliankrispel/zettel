@@ -2,7 +2,7 @@
 import { test, expect } from "vitest";
 import { doc, marker, pid, text } from "@zettel/model";
 import { mountConversation } from "./boot.ts";
-import { remoteSelectionDecorations, type RemoteSelection } from "./selection-presence.ts";
+import { remoteSelectionDecorations, selectionFrame, type RemoteSelection } from "./selection-presence.ts";
 
 test("mountConversation repaints remote selection decorations on editor.refresh without a txn", () => {
   const editorHost = document.createElement("div");
@@ -23,7 +23,7 @@ test("mountConversation repaints remote selection decorations on editor.refresh 
     let commits = 0;
     ed.onCommit(() => { commits++; });
 
-    selections = [{ seat: "cc/peer", from: 2, to: 5, since: 1 }];
+    selections = [{ seat: "cc/peer", ...selectionFrame(d, 2, 5), since: 1 }];
     ed.refresh();
 
     expect(editorHost.querySelector(".remote-selection")?.textContent).toBe("ell");
