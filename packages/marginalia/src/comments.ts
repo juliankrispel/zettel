@@ -3,6 +3,7 @@ import {
   anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark, attributesAt, retiredSet, isLiveClaim, retireMark,
   pidCompare, turnInto, blockTypeAt,
   type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp, type MarkChange,
+  type Path,
 } from "@zettel/model";
 import { commentThreadIsland, setResolved, react, summarizeReactions } from "@zettel/island-comment";
 import { MENTION_OBJECT, MENTION_SENTINEL } from "./mentions.js";
@@ -135,23 +136,49 @@ export const buildReplyRich = (doc: Doc, agent: AgentId, alloc: Allocator, handl
   const postSlot = applyToSlot(doc, threadId, splice);
   const markOps: MarkChange[] = markSpecs.map((m) => addMark(postSlot, m.from, m.to, m.type, alloc.alloc(1)[0]!, m.value, path));
 
-  // THE BLOCK KIND. markerType keeps saying "a reply starts here"; this says what the block IS.
+  markOps.push(...blockKindMarks(postSlot, markerIds, source, alloc, path));
+
+  return tx(meta("reply", agent), splice, ...markOps);
+};
+
+// THE BLOCK KIND, for EVERY block a builder writes. markerType keeps saying "a reply starts here";
+// this says what the block IS.
+//
+// ONE function, shared by `buildReplyRich` (a fresh reply, every marker newly minted) and
+// `buildEditReply` (an edit, whose first marker survives and whose continuations are newly minted).
+// It was a loop inside buildReplyRich until the edit path needed the same emission; copying the
+// loop is how the two drift, and two mechanisms for one fact is precisely the defect this slice
+// exists to remove. The caller supplies `markerIds` — one per entry of `source`, in order —
+// because only the caller knows which markers it minted and which it preserved. This function
+// does not care: a marker is a marker.
+//
+// PARAGRAPH IS THE GROUND STATE and claims nothing, so an absent `kind` emits no mark at all. That
+// is what makes a reply written before block types existed read back as prose rather than as a
+// missing value.
+const blockKindMarks = (
+  postSlot: Doc, markerIds: readonly PositionId[], source: readonly InlinePara[],
+  alloc: Allocator, path: Path,
+): MarkChange[] => {
+  const out: MarkChange[] = [];
   source.forEach((para, i) => {
     const kind = para.kind ?? "paragraph";
     if (kind === "paragraph") return;
-    const mid = markerIds[i]!;
-    markOps.push(turnInto(postSlot, mid, kind, alloc.alloc(1)[0]!, path));
+    const mid = markerIds[i];
+    // The caller's two arrays must line up index-for-index. Refusing here beats reading a marker
+    // from the wrong block: `markerIds[i]!` would have written this block's kind onto `undefined`.
+    if (mid === undefined) throw new Error(`block kind: no marker for block ${i}`);
+    out.push(turnInto(postSlot, mid, kind, alloc.alloc(1)[0]!, path));
     // SECOND MARK on the SAME marker -- there is no attrs slot on a marker run. `lang` and
     // `checked` are established mark types (marks.ts, input-rule-ops.ts, from-doc.ts), not
     // inventions of this codepath.
-    const off = offsetOf(postSlot, mid)!;
+    const off = offsetOf(postSlot, mid);
+    if (off === null) throw new Error("block kind: the marker is missing from the spliced slot");
     if (kind === "code" && para.lang !== undefined)
-      markOps.push(addMark(postSlot, off, off + 1, "lang", alloc.alloc(1)[0]!, para.lang, path));
+      out.push(addMark(postSlot, off, off + 1, "lang", alloc.alloc(1)[0]!, para.lang, path));
     if (kind === "task-list-item" && para.checked !== undefined)
-      markOps.push(addMark(postSlot, off, off + 1, "checked", alloc.alloc(1)[0]!, para.checked, path));
+      out.push(addMark(postSlot, off, off + 1, "checked", alloc.alloc(1)[0]!, para.checked, path));
   });
-
-  return tx(meta("reply", agent), splice, ...markOps);
+  return out;
 };
 
 // Resolve `splice` (a path-scoped, not-yet-applied Splice op on the thread's body slot) against
@@ -299,9 +326,19 @@ export const buildEditReply = (
   // starts at the first paragraph's text, with REPLY_CONT markers opening each subsequent one.
   const content: Run[] = [];
   const markSpecs: { from: number; to: number; type: string; value?: string | undefined }[] = [];
+  // One marker id per block of `source`, in order — the contract `blockKindMarks` reads. Index 0
+  // is the SURVIVING marker (not minted here); every later entry is minted by this loop. That
+  // asymmetry is the whole difference between this builder and buildReplyRich, and it is confined
+  // to this one array.
+  const markerIds: PositionId[] = [firstMarkerId];
   let off = start + 1; // just past the surviving marker
   source.forEach((para, i) => {
-    if (i > 0) { content.push(marker(alloc.alloc(1)[0]!, REPLY_CONT)); off += 1; }
+    if (i > 0) {
+      const mid = alloc.alloc(1)[0]!;
+      markerIds.push(mid);
+      content.push(marker(mid, REPLY_CONT));
+      off += 1;
+    }
     for (const sp of para.spans) markSpecs.push({ from: off + sp.from, to: off + sp.to, type: sp.type, value: sp.value });
     let cursor = 0;
     for (const o of [...(para.objects ?? [])].sort((a, b) => a.offset - b.offset)) {
@@ -322,11 +359,10 @@ export const buildEditReply = (
   const markOps: MarkChange[] = markSpecs.map((m) =>
     addMark(postSlot, m.from, m.to, m.type, alloc.alloc(1)[0]!, m.value, path));
 
-  // THE SURVIVING MARKER'S KIND. Everything the splice replaces takes its marks with it — a
-  // continuation block's marker is gone, so its `blockType` is unreachable and needs no
-  // retirement. The FIRST marker is the exception: it is deliberately preserved (that is what
-  // makes this an edit), and so are the claims anchored to it. Left alone, a list reply edited
-  // into prose stays a list item.
+  // RETIREMENT IS THE FIRST MARKER'S PROBLEM ALONE. Every continuation marker is replaced by the
+  // splice, so the claims anchored to it go unreachable with it. The FIRST marker is the exception:
+  // it is deliberately preserved (that is what makes this an edit), and so are its claims. Left
+  // alone, a list reply edited into prose stays a list item.
   //
   // ADR 019, and NOT a competing claim: among live adds of one type the winner is pidCompare-max,
   // which compares agent name first — so "just write a newer one" means "hope you outrank the
@@ -334,26 +370,13 @@ export const buildEditReply = (
   const staleClaims = liveMarkClaimsOn(body, start, ["blockType", "lang", "checked"]);
   const retirements: MarkChange[] = staleClaims.map((op) => retireMark(op, alloc.alloc(1)[0]!, path));
 
-  // Then re-state the kind, exactly as buildReplyRich does for a freshly minted block: paragraph
-  // is the ground state and claims nothing, every other kind is one `blockType` mark on the
-  // marker, plus `lang`/`checked` as a SECOND mark on that same marker.
-  const first = source[0];
-  const firstKind = first?.kind ?? "paragraph";
-  const reapply: MarkChange[] = [];
-  if (first !== undefined && firstKind !== "paragraph") {
-    reapply.push(turnInto(postSlot, firstMarkerId, firstKind, alloc.alloc(1)[0]!, path));
-    const moff = offsetOf(postSlot, firstMarkerId);
-    // The marker is preserved by construction (the splice starts at `start + 1`), so absence here
-    // is a broken invariant, not a case to substitute a guess for — see `turnInto`, which refuses
-    // on the same condition one line above.
-    if (moff === null) throw new Error("edit-reply: the preserved marker is missing from the spliced slot");
-    if (firstKind === "code" && first.lang !== undefined)
-      reapply.push(addMark(postSlot, moff, moff + 1, "lang", alloc.alloc(1)[0]!, first.lang, path));
-    if (firstKind === "task-list-item" && first.checked !== undefined)
-      reapply.push(addMark(postSlot, moff, moff + 1, "checked", alloc.alloc(1)[0]!, first.checked, path));
-  }
+  // EMISSION IS EVERY BLOCK'S. The same call buildReplyRich makes, over the same contract: one
+  // marker id per block. Restricting this to `source[0]` is what left an untouched save of a
+  // two-item list reading ["list-item", "paragraph"] — the surviving marker was re-typed and the
+  // freshly minted continuation was not.
+  const kindMarks = blockKindMarks(postSlot, markerIds, source, alloc, path);
 
-  return tx(meta("edit-reply", agent), splice, ...retirements, ...markOps, ...reapply);
+  return tx(meta("edit-reply", agent), splice, ...retirements, ...markOps, ...kindMarks);
 };
 
 // EVERY live mark claim of `types` covering `markerOffset` in the thread's body slot — not the

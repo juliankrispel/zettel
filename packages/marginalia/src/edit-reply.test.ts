@@ -1,7 +1,7 @@
 import { test, expect, beforeAll } from "vitest";
 import { doc, marker, text, createAllocator, apply, type Allocator, type Doc } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { buildComment, buildEditReply, buildReply, buildReplyRich, buildReact, readThreads } from "./index.js";
+import { buildComment, buildEditReply, buildReply, buildReplyRich, buildReact, readThreads, type InlinePara } from "./index.js";
 
 // `react` and the reply-slot ops are island changes dispatched through the global island
 // registry; unregistered, `apply` silently no-ops them (ops.ts's `if (!facet) return doc;`) and
@@ -242,6 +242,99 @@ test("an editor that sorts below the author still re-types the block", () => {
     [{ text: "a quote", spans: [], kind: "blockquote" }]));
 
   expect(thread(d, s.handle).replies[0]!.blocks[0]!.kind).toBe("blockquote");
+});
+
+// EMISSION IS EVERY BLOCK'S, not just the surviving marker's. Continuation markers are freshly
+// minted by the splice, so nothing carries their kind unless this path writes one — the edit path
+// re-typed block 0 and left 1..n as prose.
+//
+// WHY THIS ONE IS SAME-AGENT, when the two rank tests above are deliberately cross-agent: rank
+// only decides a contest, and a freshly minted marker has no prior claim to contest. The failure
+// mode here is "no `blockType` mark at all", which no pidCompare ranking can rescue or mask, so a
+// same-agent fixture discriminates perfectly. Cross-agent would also actively measure the wrong
+// thing — see the known-limit pin below, where an editor minting continuations under its own
+// agent splits the reply in two before kinds are ever read.
+//
+// MIXED KINDS on purpose: a fix that stamped one kind across the whole reply would pass a
+// uniform-list fixture.
+test("an edit gives every block its kind, not just the surviving first one", () => {
+  const s = seed([]);
+  const alloc = createAllocator(AUTHOR, 500);
+  let d = apply(s.doc, buildReplyRich(s.doc, AUTHOR, alloc, s.handle, [{ text: "was one paragraph", spans: [] }]));
+  const replyHandle = thread(d, s.handle).replies[0]!.handle;
+
+  d = apply(d, buildEditReply(d, AUTHOR, alloc, s.handle, replyHandle, [
+    { text: "one", spans: [], kind: "list-item" },
+    { text: "two", spans: [], kind: "list-item" },
+    { text: "x = 1", spans: [], kind: "code", lang: "python" },
+    { text: "ship it", spans: [], kind: "task-list-item", checked: true },
+    { text: "and prose", spans: [] },
+  ]));
+
+  const reply = thread(d, s.handle).replies[0]!;
+  expect(thread(d, s.handle).replies, "still ONE reply").toHaveLength(1);
+  expect(reply.handle, "and still the same one").toBe(replyHandle);
+  expect(reply.blocks.map((b) => b.text)).toEqual(["one", "two", "x = 1", "ship it", "and prose"]);
+  expect(reply.blocks.map((b) => b.kind), "EVERY block, not just block 0")
+    .toEqual(["list-item", "list-item", "code", "task-list-item", "paragraph"]);
+  // The second mark on a CONTINUATION marker: the half that would be forgotten first.
+  expect(reply.blocks[2]!.lang, "a continuation code block carries its lang").toBe("python");
+  expect(reply.blocks[3]!.checked, "a continuation task item carries its checked state").toBe(true);
+});
+
+// THE UNTOUCHED SAVE. Task 6's G-9 shape: a reply stored as a two-item list, seeded into an edit
+// box and saved back verbatim. An edit that changes nothing must change nothing — with the
+// continuation gap in place this came back ["list-item", "paragraph"], silently demoting the
+// second item on a save the user did not think of as an edit at all.
+test("saving a two-item list reply back unchanged retypes nothing", () => {
+  const s = seed([]);
+  const alloc = createAllocator(AUTHOR, 500);
+  const items: InlinePara[] = [
+    { text: "one", spans: [], kind: "list-item" },
+    { text: "two", spans: [], kind: "list-item" },
+  ];
+  let d = apply(s.doc, buildReplyRich(s.doc, AUTHOR, alloc, s.handle, items));
+  const replyHandle = thread(d, s.handle).replies[0]!.handle;
+  const before = thread(d, s.handle).replies[0]!.blocks.map((b) => b.kind);
+  expect(before, "fixture: stored as two list items").toEqual(["list-item", "list-item"]);
+
+  d = apply(d, buildEditReply(d, AUTHOR, alloc, s.handle, replyHandle, items)); // saved verbatim
+
+  const after = thread(d, s.handle).replies[0]!;
+  expect(after.blocks.map((b) => b.text)).toEqual(["one", "two"]);
+  expect(after.blocks.map((b) => b.kind), "an untouched save must not retype anything").toEqual(before);
+});
+
+// KNOWN LIMIT, pinned rather than fixed — and NOT introduced by the block-kind work: buildEditReply
+// has always minted continuation markers through the CALLER's allocator, hence under the caller's
+// agent. `opensNewReply`'s third arm ("a block minted by a DIFFERENT agent can never be someone
+// else's continuation") therefore fires on them, and a cross-seat edit that grows a reply past one
+// block reads back as TWO replies.
+//
+// Out of scope here: closing it means either touching `opensNewReply` — which this slice must not,
+// reply segmentation is deliberately unchanged — or minting continuations under the original
+// author's agent, which an allocator cannot do. The kinds themselves are correct on both halves,
+// which is this file's subject; the segmentation is not. This pin exists so the limit is visible
+// and so anyone who fixes it finds out here.
+test("KNOWN LIMIT: a cross-seat edit that grows a reply past one block splits it", () => {
+  const s = seed([]);
+  const alloc = createAllocator(AUTHOR, 500);
+  let d = apply(s.doc, buildReplyRich(s.doc, AUTHOR, alloc, s.handle, [{ text: "was one", spans: [] }]));
+  const replyHandle = thread(d, s.handle).replies[0]!.handle;
+
+  const editorAlloc = createAllocator(EDITOR, 900);
+  d = apply(d, buildEditReply(d, EDITOR, editorAlloc, s.handle, replyHandle, [
+    { text: "one", spans: [], kind: "list-item" },
+    { text: "two", spans: [], kind: "list-item" },
+  ]));
+
+  const replies = thread(d, s.handle).replies;
+  expect(replies, "the continuation is read as a reply of its own").toHaveLength(2);
+  // The kinds are right on BOTH halves — the emission this task fixed is agent-blind, and it is
+  // only the boundary rule that disagrees about where one reply ends.
+  expect(replies.map((r) => r.blocks.map((b) => b.kind))).toEqual([["list-item"], ["list-item"]]);
+  expect(replies[0]!.author).toBe(AUTHOR);
+  expect(replies[1]!.author).toBe(EDITOR);
 });
 
 test("an edit to nothing empties the reply without retracting it", () => {
