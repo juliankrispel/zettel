@@ -15,12 +15,13 @@
 // location.search at module top level and cannot be imported by a test, so anything that only
 // exists there is ungated by construction. The same reason composer.ts, writes.ts and
 // floating-toolbar.tsx are siblings rather than inhabitants of main.ts.
-import { createEditor, type Editor } from "@zettel/editor";
+import type { Editor } from "@zettel/editor";
 import { fromDoc, serialize } from "@zettel/markdown";
 import { deserialize } from "@zettel/model";
 import { importMarkdown } from "../../md-import/src/import.ts";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
 import { REPLY_FEATURES, registerSurface } from "./surfaces.ts";
+import { createReplyEditor } from "./reply-editor.ts";
 
 // The block-spelling logic itself now lives in ONE place, `@zettel/marginalia`'s
 // `reply-markdown.ts` -- moved there so the CLI's thread renderer (Task 8) reads a saved
@@ -68,11 +69,14 @@ export const mountTurnEditor = (opts: {
   // plain text. Typing it would show the author `**bold**` as four literal characters they
   // then have to clean up, which is an edit surface that punishes you for having formatted
   // anything.
-  const editor = createEditor({
-    doc: seedDoc(opts.markdown),
-    registerBuiltinIslands: false,
-    promptFor: (current) => current ?? "https://",
-  }).mount(opts.host);
+  //
+  // Through `createReplyEditor`, never `createEditor` directly. This surface is exactly why that
+  // module exists: it mounted its own editor with no capabilities, so Tab nested a `- one
+  // - two` reply opened for edit and `writer.editReply` then refused the save ("replies take
+  // flat lists today"). Unlike the composer -- whose block vocabulary is still empty, making its
+  // guard inert until Task 10 -- this surface seeds from a SAVED reply, so the door was open on
+  // real content the day it was written. See reply-editor.ts.
+  const editor = createReplyEditor(opts.host, seedDoc(opts.markdown));
 
   const surface = registerSurface({
     host: opts.host,

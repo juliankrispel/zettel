@@ -13,7 +13,7 @@
 // any single field absent) must be byte-identical to the behaviour every existing caller
 // already has. The document surface passes nothing.
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid } from "@zettel/model";
+import { doc, marker, text, pid, materialize } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { mount, type MountCapabilities, type MountHandle } from "./mount.js";
 
@@ -58,6 +58,19 @@ const quotedParagraphDoc = () =>
 // A LEAF blockquote (text of its own, no child blocks) -- paste's THIRD branch: pasted lines
 // become paragraphs parented to the blockquote MARKER itself.
 const leafQuoteDoc = () => doc(marker(pid("q", 0), "blockquote"), text(pid("q", 1), "quoted"));
+
+// TWO-child containers, so a caret can sit in the MIDDLE of one rather than at its end. Every
+// other fixture here puts the caret at the end of a single-child container, which is the one
+// position where fold-off placement happens to look right -- see the two cost tests at the
+// bottom of this file.
+const twoParagraphQuoteDoc = () =>
+  doc(
+    marker(pid("q", 0), "blockquote"),
+    marker(pid("q", 1), "paragraph", {}, pid("q", 0)),
+    text(pid("q", 2), "aaa"),
+    marker(pid("q", 10), "paragraph", {}, pid("q", 0)),
+    text(pid("q", 11), "bbb"),
+  );
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
@@ -157,6 +170,28 @@ test("capabilities.indent defaults to true -- every existing caller is unchanged
   expect(forestShape(handle.getDoc()), "the document surface still outdents").toBe(before);
 });
 
+test("an explicitly TRUE capabilities object is today's behaviour on both doors", () => {
+  // Cheap insurance, added in round 1. Both guards are spelled `=== false` / `!== false`, which
+  // makes an explicit `true` take the identical path to an absent field -- so nothing else here
+  // exercises it, and a future guard rewritten as `=== true` / truthiness would pass every other
+  // test in this file while silently gating a caller that opted IN.
+  handle = mountWith(twoItemListDoc(), { indent: true, inheritBlockContextOnPaste: true });
+  caretIn("li", 1, 1);
+  expect(fireTab().defaultPrevented).toBe(true);
+  expect(forestShape(handle.getDoc())).toBe(
+    'root\n  list\n    list-item "one"\n      list\n        list-item "two"',
+  );
+
+  handle.destroy();
+  root.replaceChildren();
+  handle = mountWith(quotedParagraphDoc(), { indent: true, inheritBlockContextOnPaste: true });
+  caretIn("blockquote > p", 0, "quoted".length);
+  firePaste("\none\ntwo");
+  expect(forestShape(handle.getDoc())).toBe(
+    'root\n  blockquote\n    paragraph "quoted"\n    paragraph "one"\n    paragraph "two"',
+  );
+});
+
 test("capabilities present but `indent` absent is still today's behaviour -- a field, not a table", () => {
   // The two doors are independent in BOTH directions: closing the paste door must not quietly
   // close Tab as well.
@@ -214,6 +249,56 @@ test("capabilities present but `inheritBlockContextOnPaste` absent is still toda
   expect(forestShape(handle.getDoc())).toBe(
     'root\n  blockquote\n    paragraph "quoted"\n    paragraph "one"\n    paragraph "two"',
   );
+});
+
+// ------------------------------------------------- the cost of door 2, pinned rather than remembered
+
+// THE DISCLOSED COST, WITH ITS REAL SIZE. Turning the fold off does not merely change a pasted
+// block's KIND -- with the caret in the MIDDLE of a container it also changes where the paste
+// appears. The model is untouched (`materialize` is byte-identical with the fold on and off: the
+// content still lands at the caret in position space), but a ROOT-parented block cannot be
+// rendered inside a container, so the projection hoists it out and it shows up AFTER the whole
+// list/quote. What the author sees, and what `fromDoc` serializes, both follow the projection.
+//
+// These two tests exist because the round-1 review found that every other paste test here puts
+// the caret at the END of a SINGLE-child container -- the one position where the hoisted block
+// lands exactly where it would have anyway, so the cost was invisible. Not a regression today
+// (no reply surface has lists or quotes until Task 10); reachable the day it does.
+test("COST: fold off, caret MID-list -- pasted lines render after the whole list, not at the caret", () => {
+  handle = mountWith(twoItemListDoc(), { inheritBlockContextOnPaste: false });
+  caretIn("li", 0, "one".length); // end of item ONE, with item "two" still below it
+  firePaste("\nX\nY");
+
+  expect(forestShape(handle.getDoc())).toBe(
+    'root\n  list\n    list-item "one"\n    list-item "two"\n  paragraph "X"\n  paragraph "Y"',
+  );
+  // The MODEL still holds the paste at the caret -- this is a projection effect, not a lost or
+  // relocated edit. Identical to the fold-on materialization asserted below.
+  expect(materialize(handle.getDoc())).toBe("  one X Y two");
+});
+
+test("COST is the fold's, not the paste's: the SAME caret with the fold ON keeps them in place", () => {
+  // The control. Without it the test above would read as "paste is broken mid-list" rather than
+  // "this option costs this much", and the two are not the same claim.
+  handle = mountWith(twoItemListDoc());
+  caretIn("li", 0, "one".length);
+  firePaste("\nX\nY");
+
+  expect(forestShape(handle.getDoc())).toBe(
+    'root\n  list\n    list-item "one"\n    list-item "X"\n    list-item "Y"\n    list-item "two"',
+  );
+  expect(materialize(handle.getDoc())).toBe("  one X Y two");
+});
+
+test("COST: fold off, caret MID-blockquote -- pasted lines render below the quote", () => {
+  handle = mountWith(twoParagraphQuoteDoc(), { inheritBlockContextOnPaste: false });
+  caretIn("blockquote > p", 0, "aaa".length); // end of the FIRST of two quoted paragraphs
+  firePaste("\nX\nY");
+
+  expect(forestShape(handle.getDoc())).toBe(
+    'root\n  blockquote\n    paragraph "aaa"\n    paragraph "bbb"\n  paragraph "X"\n  paragraph "Y"',
+  );
+  expect(materialize(handle.getDoc())).toBe("  aaa X Y bbb");
 });
 
 test("inheritBlockContextOnPaste=false leaves a flat paste in a plain paragraph untouched", () => {
