@@ -51,3 +51,25 @@ test("G-2: two same-agent replies stay two, even when both are retyped", () => {
   expect(replies.length, "retyping must not merge two same-agent replies").toBe(2);
   expect(replies.map((r) => r.blocks[0]!.kind)).toEqual(["list-item", "blockquote"]);
 });
+
+test("a fenced block carries BOTH its kind and its lang", () => {
+  const { doc: seeded, handle } = seedThread();
+  const alloc = createAllocator("julian", 100);
+  const after = apply(seeded, buildReplyRich(seeded, "julian", alloc, handle,
+    [{ text: "x = 1", spans: [], kind: "code", lang: "python" }]));
+  const block = readThreads(after).find((t) => t.handle === handle)!.replies[0]!.blocks[0]!;
+  expect(block.kind).toBe("code");
+  expect(block.lang, "the second mark is the one that gets forgotten").toBe("python");
+});
+
+test("a task item carries BOTH its kind and its checked state", () => {
+  const { doc: seeded, handle } = seedThread();
+  const alloc = createAllocator("julian", 100);
+  const after = apply(seeded, buildReplyRich(seeded, "julian", alloc, handle, [
+    { text: "done", spans: [], kind: "task-list-item", checked: true },
+    { text: "todo", spans: [], kind: "task-list-item", checked: false },
+  ]));
+  const blocks = readThreads(after).find((t) => t.handle === handle)!.replies[0]!.blocks;
+  expect(blocks.map((b) => b.kind)).toEqual(["task-list-item", "task-list-item"]);
+  expect(blocks.map((b) => b.checked)).toEqual([true, false]);
+});

@@ -139,7 +139,16 @@ export const buildReplyRich = (doc: Doc, agent: AgentId, alloc: Allocator, handl
   source.forEach((para, i) => {
     const kind = para.kind ?? "paragraph";
     if (kind === "paragraph") return;
-    markOps.push(turnInto(postSlot, markerIds[i]!, kind, alloc.alloc(1)[0]!, path));
+    const mid = markerIds[i]!;
+    markOps.push(turnInto(postSlot, mid, kind, alloc.alloc(1)[0]!, path));
+    // SECOND MARK on the SAME marker -- there is no attrs slot on a marker run. `lang` and
+    // `checked` are established mark types (marks.ts, input-rule-ops.ts, from-doc.ts), not
+    // inventions of this codepath.
+    const off = offsetOf(postSlot, mid)!;
+    if (kind === "code" && para.lang !== undefined)
+      markOps.push(addMark(postSlot, off, off + 1, "lang", alloc.alloc(1)[0]!, para.lang, path));
+    if (kind === "task-list-item" && para.checked !== undefined)
+      markOps.push(addMark(postSlot, off, off + 1, "checked", alloc.alloc(1)[0]!, para.checked, path));
   });
 
   return tx(meta("reply", agent), splice, ...markOps);
@@ -548,14 +557,19 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
       author: current.author,
       handle: serializePositionId(current.markerId),
       text: current.text,
-      blocks: current.blocks.map((b) => ({
-        text: b.text,
-        marks: blockMarks(body, b.start, b.end),
-        ...(b.objects.length > 0 ? { objects: b.objects } : {}),
-        // ?? "paragraph", NEVER ?? markerType -- the first block's raw type is "reply", a boundary
-        // signal, and falling back to it would leak the delimiter into the reading API.
-        kind: (blockTypeAt(body, b.markerOffset) ?? "paragraph") as ReplyBlockKind,
-      })),
+      blocks: current.blocks.map((b) => {
+        const attrs = attributesAt(body, b.markerOffset);
+        return {
+          text: b.text,
+          marks: blockMarks(body, b.start, b.end),
+          ...(b.objects.length > 0 ? { objects: b.objects } : {}),
+          // ?? "paragraph", NEVER ?? markerType -- the first block's raw type is "reply", a boundary
+          // signal, and falling back to it would leak the delimiter into the reading API.
+          kind: (blockTypeAt(body, b.markerOffset) ?? "paragraph") as ReplyBlockKind,
+          ...(typeof attrs["lang"] === "string" ? { lang: attrs["lang"] } : {}),
+          ...(typeof attrs["checked"] === "boolean" ? { checked: attrs["checked"] } : {}),
+        };
+      }),
       reactions: summarizeReactions(props, current.markerId),
       deleted: current.deleted,
       deletedBy: current.deletedBy,
