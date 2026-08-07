@@ -220,11 +220,17 @@ return tx(meta("reply", agent), splice, ...markOps);
 
 - [ ] **Step 5: Make `readReplies` resolve it**
 
-The internal block record must retain the marker's offset — `markerOffset = start - 1` for a live marker.
+The internal block record must retain the marker's own offset. **Capture `offset` directly — do
+not derive it as `start - 1`.** `start` is `live ? offset + 1 : offset` (`comments.ts:541`), so
+`start - 1` is off by one for a tombstoned marker, which `readThreads(doc, {showDeleted: true})`
+reaches. A deleted marker occupies no live offset and its `blockTypeAt` is meaningless either
+way; capturing `offset` keeps the live case exactly right and the dead case harmless.
 
 ```ts
+// in the marker branch, BEFORE `offset += 1`:
+const markerOffset = offset;
 // where a block is pushed (both the new-reply and continuation arms):
-current.blocks.push({ text: "", start, end: start, objects: [], markerOffset: start - 1 });
+current.blocks.push({ text: "", start, end: start, objects: [], markerOffset });
 
 // where blocks are flushed into the Reply:
 blocks: current.blocks.map((b) => ({
@@ -1020,7 +1026,168 @@ git commit -m "cli: print a reply's blocks instead of its flattened text"
 
 ---
 
-## Task 9: `REPLY_FEATURES` re-derived, and the counted gap closes
+## Task 9: Every door into the surface is bounded by the surface's vocabulary
+
+**Files:**
+- Modify: `packages/view-dom/src/mount.ts` (options type; the Tab branch at `:2375`; the paste sibling inheritance at `:2734`)
+- Modify: `tools/newsprint/web/composer.ts` (pass the capability from `REPLY_FEATURES`)
+- Test: `packages/view-dom/src/mount.capabilities.test.ts` (create)
+- Test: `tools/newsprint/web/composer-doors.test.ts` (create)
+
+**Why this exists, and why it is before Task 10.** R-3 says nested input refuses. A refusal must
+never fire on something the surface itself helped build — that is `0b3d770`'s defect restated
+("it gains the gestures, and the record cannot hold the result"). The moment Task 10 grants
+`list` and `blockquote`, two doors can manufacture structure the reply format has no way to keep.
+**Bound the doors first; open the vocabulary second.** A task order that opens first leaves a
+window in which G-7 could pass with the door open.
+
+**Ruling (Julian, 2026-08-07) — the shape is constrained, not just the outcome:**
+- **`view-dom` stays ignorant of `SurfaceFeatures`.** It takes a plain capability option; newsprint
+  does the deriving. The features type must not leak down into a package that predates it.
+- **The option gates Tab and Shift+Tab together.** An outdent on a surface that cannot indent is
+  dead weight — one option, one gesture pair.
+- Indent is *the first-found instance of a class, not the class*. The audit below is the task's
+  first deliverable, and every gesture that can produce something outside the reply vocabulary
+  gets the same treatment. Found by audit now, not by the next Send refusal.
+
+**Interfaces:**
+- Produces: `MountOptions.capabilities?: { indent?: boolean; inheritBlockContextOnPaste?: boolean }` — plain booleans, defaulting to today's behaviour (`true`) so every existing caller is unchanged.
+
+- [ ] **Step 1: Complete the audit, and write it into the task report**
+
+A starting denominator from the planning sweep — **verify it rather than trust it**, then record
+the finished table in the report file.
+
+| door | site | can it produce out-of-vocabulary structure? |
+|---|---|---|
+| Tab / Shift+Tab | `mount.ts:2375` | **YES — nesting.** The finding that started this task |
+| paste, default | `input.ts:97` | No — mints flat `paragraph` markers |
+| paste, sibling inheritance | `mount.ts:2734` | **YES —** three branches; two need only `blockquote` |
+| Backspace / Delete | `:2342`, `:2392`, `:2428` | Merge/delete — verify they cannot re-parent |
+| Cmd+ArrowDown | `:2352` | Atomic island select — verify a composer can hold no island |
+| Cmd+Z | `:2465` | Replays prior ops only |
+| Cmd+B / I / K | `:2478`, `:2487` | Marks — all four are granted, in vocabulary |
+
+- [ ] **Step 2: Write the failing tests**
+
+```ts
+// packages/view-dom/src/mount.capabilities.test.ts
+test("capabilities.indent=false makes Tab inert, and Shift+Tab with it", () => {
+  const ed = mountWithList({ capabilities: { indent: false } });
+  const before = structureOf(ed);
+  press(ed, "Tab");
+  expect(structureOf(ed), "Tab must not indent").toEqual(before);
+  press(ed, "Tab", { shift: true });
+  expect(structureOf(ed), "one option, one gesture pair").toEqual(before);
+});
+
+test("capabilities.indent defaults to true — every existing caller is unchanged", () => {
+  const ed = mountWithList({});           // no capabilities passed at all
+  const before = structureOf(ed);
+  press(ed, "Tab");
+  expect(structureOf(ed), "the document surface still indents").not.toEqual(before);
+});
+
+test("inheritBlockContextOnPaste=false keeps pasted blocks flat inside a blockquote", () => {
+  const ed = mountInBlockquote({ capabilities: { inheritBlockContextOnPaste: false } });
+  paste(ed, "one\ntwo");
+  // Every pasted block is a ROOT paragraph -- no parent inherited from the blockquote.
+  expect(blocksOf(ed).map((b) => b.parent)).toEqual(["root", "root"]);
+});
+```
+
+- [ ] **Step 3: Run and confirm failure**
+
+Run: `npx vitest run packages/view-dom/src/mount.capabilities.test.ts`
+Expected: FAIL — the option does not exist, Tab indents regardless.
+
+- [ ] **Step 4: Implement the option**
+
+Gate the Tab branch and the paste sibling inheritance. Both default to today's behaviour so no
+existing caller changes:
+
+```ts
+// mount.ts:2375 — the Tab branch
+if (key === "tab" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+  // A surface whose vocabulary has no nesting must not be able to BUILD nesting. Absence is
+  // real at the layer that owns the gesture -- not asserted in a features table this package
+  // cannot see. Tab and Shift+Tab fall together: an outdent on a surface that cannot indent
+  // is dead weight.
+  if (opts.capabilities?.indent === false) return;   // no preventDefault: the gesture is not ours
+  // ... existing indent/outdent unchanged ...
+}
+```
+
+```ts
+// mount.ts:2734 — the paste sibling inheritance
+if (intent.kind === "paste" && opts.capabilities?.inheritBlockContextOnPaste !== false) {
+  // ... the three existing branches, unchanged ...
+}
+```
+
+> **Do not `preventDefault()` on the declined Tab.** A bare Tab in a contenteditable moves focus
+> out of the editor, which is the correct browser behaviour for a surface that has no indent —
+> and `mount.ts:2384`'s "ALWAYS preventDefault" comment applies to the branch that *owns* the
+> gesture, not to one that has declined it. This is "absence refuses, never substitutes".
+
+- [ ] **Step 5: Run and confirm pass**
+
+Run: `npx vitest run packages/view-dom`
+Expected: PASS. The whole view-dom suite must be green — the defaults exist precisely so the
+document surface is untouched. Any red here means the default leaked.
+
+- [ ] **Step 6: Derive the capability in the composer**
+
+```ts
+// composer.ts, where the draft editor is mounted
+capabilities: {
+  // R-3: flat lists only, so the surface must not be able to build nesting.
+  indent: REPLY_FEATURES.blocks.size > 0 && false,   // see note
+  inheritBlockContextOnPaste: false,
+},
+```
+
+Derive it from `REPLY_FEATURES`, not from a literal — the point of the ruling is that newsprint
+does the deriving. If `SurfaceFeatures` needs an `indent: boolean` field to make that derivation
+honest, add one; it belongs in newsprint's vocabulary, never in view-dom's.
+
+- [ ] **Step 7: Gate the composer end of it**
+
+```ts
+// tools/newsprint/web/composer-doors.test.ts
+test("Tab in the composer does not build a nested list", () => {
+  const c = mountComposer();
+  typeInto(c, "- one");
+  press(c, "Enter"); typeInto(c, "two"); press(c, "Tab");
+  expect(nestingDepthOf(c), "the composer must not be able to build what Send would refuse").toBe(0);
+});
+
+test("pasting two lines inside a blockquote does not parent them to it", () => {
+  const c = mountComposer();
+  typeInto(c, "> quoted");
+  paste(c, "one\ntwo");
+  expect(blocksOf(c).every((b) => b.parent === "root")).toBe(true);
+});
+```
+
+- [ ] **Step 8: Mutation-prove both doors**
+
+Remove the `indent` guard → the Tab test goes red with a nested list. Restore. Remove the paste
+guard → the blockquote test goes red with parented blocks. Restore. **Each mutation must redden
+its own test and not the other's** — if one mutation reddens both, the tests are not
+distinguishing the two doors and one of them is not really gated.
+
+- [ ] **Step 9: Commit**
+
+```bash
+git add packages/view-dom/src/mount.ts packages/view-dom/src/mount.capabilities.test.ts \
+        tools/newsprint/web/composer.ts tools/newsprint/web/composer-doors.test.ts
+git commit -m "mount: a surface that cannot keep nesting cannot build it -- Tab and paste both"
+```
+
+---
+
+## Task 10: `REPLY_FEATURES` re-derived, and the counted gap closes
 
 **Files:**
 - Modify: `tools/newsprint/web/surfaces.ts:70` (`REPLY_FEATURES`)
@@ -1028,6 +1195,14 @@ git commit -m "cli: print a reply's blocks instead of its flattened text"
 - Test: `tools/newsprint/web/surfaces.test.ts` (extend)
 
 The feature list stops being a guess and becomes a reading of what the format accepts — which is what closes the Task 1 error recorded in `0b3d770`.
+
+> **Two vocabularies, deliberately.** `BlockFeature` (`surfaces.ts:17`) is the **UI** vocabulary —
+> `list`, `ordered-list`, `todo-list`, `blockquote`, `code-block`. `ReplyBlockKind` (Task 1) is the
+> **record** vocabulary — `list-item`, `ordered-list-item`, `task-list-item`, `blockquote`, `code`.
+> They are not the same words for the same things: a UI feature names a *gesture set*, a record kind
+> names *one block*. Do not "unify" them. Write the mapping down as a single exported constant so the
+> two sets cannot drift, and so "re-derived from the format" is a mechanical fact rather than a
+> matching pair of hand-maintained literals.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -1074,14 +1249,28 @@ export const REPLY_FEATURES: SurfaceFeatures = {
 Run: `npx vitest run tools/newsprint/web`
 Expected: PASS. `input-rules-wiring.test.ts` and `floating-toolbar.test.ts` read this set — expect changes there, and confirm each is asserting the new truth rather than being loosened.
 
-- [ ] **Step 5: Confirm Tab-to-indent is absent, not merely unbound**
+- [ ] **Step 5: Confirm R-3 holds now that the vocabulary is open**
+
+The first draft of this plan asserted `REPLY_FEATURES.blocks.has("indent")` here. **That test could
+never have failed** — `indent` was never a member of `BlockFeature`, so the assertion was vacuously
+true: a decorative gate in test form. It is recorded rather than quietly replaced, because the
+class (an assertion whose failure mode does not exist) is worth more than the instance.
+
+R-3 is enforced by Task 9's gates, at the layer that owns the gestures. What belongs *here* is the
+proof that opening the vocabulary did not reopen a door:
 
 ```ts
-test("R-3: the composer offers no indent gesture", () => {
-  // Not 'Tab is bound to a no-op' -- absence, so the browser's own Tab behaviour is untouched.
-  expect(REPLY_FEATURES.blocks.has("indent" as never)).toBe(false);
+test("R-3 survives the vocabulary opening: the composer still cannot build nesting", () => {
+  const c = mountComposer();          // with the REAL REPLY_FEATURES, now non-empty
+  typeInto(c, "- one");
+  press(c, "Enter"); typeInto(c, "two"); press(c, "Tab");
+  expect(nestingDepthOf(c), "granting `list` must not re-grant indent").toBe(0);
 });
 ```
+
+Run it **after** Step 3's change, not before — its whole value is that it runs against the opened
+vocabulary. If it passes with `blocks` empty and fails with it full, Task 9's gate was keyed to the
+empty set rather than to the capability.
 
 - [ ] **Step 6: Flip the counted gate (G-7)**
 
@@ -1113,13 +1302,22 @@ git commit -m "REPLY_FEATURES is a reading of the format, and the counted gap cl
 
 ## Self-review
 
-**Spec coverage.** § 4.1 → T1, T4, T5. § 4.2 → T3. § 4.3 → T7, T8. § 4.4 → T9. R-1 → T3 (refusal), T9 (composer). R-2 → T3 (G-4, G-5). R-3 → T3 (G-6), T9 (Tab absence). G-1/G-3 → T3. G-2 → T2. G-7 → T9. G-8 → T3. G-9 → T6. § 6's staging is a recorded decision, not a task — correct; **only `markdownOf()` in `composer.ts` is condemned by it, and this plan does not touch that line.** § 5's `code`-block `lang` open detail → T4.
+**Spec coverage.** § 4.1 → T1, T4, T5. § 4.2 → T3. § 4.3 → T7, T8. § 4.4 → T10. R-1 → T3 (refusal), T10 (composer). R-2 → T3 (G-4, G-5). R-3 → T3 (G-6 at the write), **T9 (the doors), T10 (proof they stayed shut)**. G-1/G-3 → T3. G-2 → T2. G-7 → T10. G-8 → T3. G-9 → T6. § 6's staging is a recorded decision, not a task — correct; **only `markdownOf()` in `composer.ts` is condemned by it, and this plan does not touch that line.** § 5's `code`-block `lang` open detail → T4.
 
 **Findings that changed the plan versus the spec.** Three, all from the pre-flight work:
 - `blockToHtml` has three call sites and cannot group lists → T7 grew a new function rather than editing one.
 - The CLI renderer reads `reply.text`, not `reply.blocks` → T8 is a data-source change, which § 4.3 understated.
 - `checked` is a mark too, so the two-mark hazard covers task items as well as fences → T4 gates both.
 - `buildEditReply` preserves the first marker, so a stale kind outlives an edit → T5 exists at all, and is not in the spec.
+
+**And one correction to a ruling's stated mechanism, found in the pre-flight scan.** Spec R-3 says
+Tab-to-indent is held out by being absent from `REPLY_FEATURES`. It is not: `main.ts:1020` records
+that Tab is `mount()`'s own gesture, and `packages/view-dom` has no knowledge of `SurfaceFeatures`.
+The sweep that followed found the paste door is wider still — `mount.ts:2734` inherits the caret's
+block context into pasted blocks, and two of its three branches need only `blockquote`, which R-1
+grants. **R-3's intent stands and its mechanism was wrong**; Task 9 implements the intent at the
+layer that owns the gestures. The spec is left as committed — this plan records the correction,
+per § 6's own principle that a ruling which exists only in memory is the failure mode.
 
 **Type consistency.** `ReplyBlockKind` defined once (T1) and used in T3, T4, T6, T7, T8. `replyToMarkdown(blocks: readonly ReplyBlock[]): string` — one signature, consumed by T6 (edit box) and T8 (CLI). `blocksToHtml(blocks, opts?)` defined T7, consumed by three call sites in the same task.
 
