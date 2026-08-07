@@ -82,3 +82,35 @@ The margin-editor slice did not create this defect and did not touch the code th
 removed the luck that hid it: a comment composer is **born empty**, so Backspace-on-empty is a
 natural first keystroke. The main document usually has content standing in the way, which is why
 years of use never hit it.
+
+---
+
+## Where the implementation belongs (established 2026-08-07, by attempting it)
+
+**Not in `@zettel/editor`.** The repair must MINT a block. `MountHandle` exposes no allocator,
+and `dispatch` takes caller-minted ops — so repairing from that layer means standing up a
+**second allocator under one agent**, which is the exact collision hazard
+`tools/newsprint/web/writes.ts` exists to prevent (it fails as a duplicate-id generator with a
+latency fuse, not loudly). An attempt was made and reverted rather than shipped.
+
+**It belongs where the session allocator already lives:** `createTxnLoop`
+(`packages/editor-core/src/txn-loop.ts:252`), which owns `alloc`, or `mount`
+(`packages/view-dom/src/mount.ts`), which owns the loop. The repair should run:
+
+- at mount, since a seed can arrive blockless (a peer tombstoned the last block), and
+- after every commit, since that is how the backspace produces the state.
+
+It must be an ordinary transaction through the normal commit/history/render path — undoable,
+and visible to every `onCommit` listener. Never a silent mutation.
+
+## The red-first specification exists
+
+`packages/editor/src/empty-document.test.ts` — five tests, currently `describe.skip` with the
+reason attached, because they must eventually PASS (so `.fails` would assert the wrong thing).
+They were confirmed RED before being quarantined: `expected [] to have a length of 1`.
+
+**Note the instrument choice.** They mount a document that already has zero blocks rather than
+driving a backspace, because **jsdom does not perform `deleteContentBackward`** — it dispatches
+the event and changes nothing, so a backspace test there passes while the defect stands. The
+GESTURE needs a real-Chromium gate; the INVARIANT is what these five hold. Un-skip them when the
+implementation lands, and add the browser gate beside them.
