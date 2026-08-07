@@ -640,7 +640,38 @@ if (firstKind !== "paragraph") {
 return tx(meta("edit-reply", agent), splice, ...retirements, ...markOps, ...reapply);
 ```
 
-`liveMarkClaimsOn` is a small local helper — the live mark op ids of the given types anchored to that marker, read off the body slot's mark ops with retired ids excluded (mirror `retiredSet` usage at `comments.ts:~404`). Continuation markers need no retirement: they are replaced by the splice, so their marks die with them.
+> **⚠️ CORRECTED DURING EXECUTION (2026-08-07). The snippet above is wrong in three ways —
+> kept, struck through by this note, because the corrections are the useful part.**
+>
+> 1. **`liveMarkClaimsOn` must return `MarkOp[]`, not op ids.** `retireMark(target: MarkOp, id, path?)`
+>    reuses the target's own anchors by design, so `stale.map((opId) => retireMark(opId, …))`
+>    does not typecheck.
+> 2. **`path` is missing, and its absence is a SILENT NO-OP.** Without it the retirement lands in
+>    the top-level doc's `markOps` instead of the thread's body slot (`ops.ts:63`): the op is
+>    written, nothing throws, and the stale kind survives anyway. Every mark op in the edit path —
+>    retirement and re-application both — must be path-scoped.
+> 3. **The `(doc, threadId, markerId)` signature is unnecessary.** `replyBlockRange` already returns
+>    `start`, which *is* the surviving marker's live offset — so the helper takes an offset, and the
+>    "marker not found" case becomes unconstructible rather than guarded.
+>
+> Model it on `anchorAddOp` (the `retiredSet` + `isLiveClaim` fold, `action === "add"` filter) and
+> `resolveLiveMarks`. **Read those before writing; where this plan's prose and the shipping code
+> disagree, the code wins.**
+
+**Retirement concerns only the surviving first marker** — continuation markers are replaced by the
+splice, so their marks die with them. **But *setting* concerns every block.** Continuations are
+freshly minted and need `buildReplyRich`'s full emission — a `turnInto` per non-paragraph kind, plus
+the `lang` mark for a `code` block and the `checked` mark for a `task-list-item`. Mirror that loop
+rather than writing a second shape.
+
+> Omitting this yields `["list-item", "paragraph", "paragraph"]` for an edit into a three-item list,
+> and it breaks **Task 6's G-9 directly** — that gate round-trips a two-item list through the edit
+> path and asserts both kinds survive an untouched save.
+
+**A same-agent fixture does not discriminate here.** A monotonic same-agent allocator wins
+`pidCompare` on counter alone, so a same-agent test passes *without the retirement pass at all*.
+Use a cross-agent fixture (`EDITOR = "cc/peer"` against `AUTHOR = "julian"`, the construction in
+`retract-honesty.test.ts`) so the editor cannot outrank the author.
 
 - [ ] **Step 4: Run and confirm pass**
 
