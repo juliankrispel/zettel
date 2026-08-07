@@ -20,6 +20,27 @@ export const COMMENT_MARK = "comment"; // mark type whose value is a thread hand
 const REPLY_FIRST = "reply";       // markerType of a reply's FIRST block — the boundary signal
 const REPLY_CONT = "paragraph";    // continuation blocks within a reply
 
+// THE BLOCK-LEVEL MARK VOCABULARY — the marks that live on a reply block's MARKER (there is no
+// attrs slot on a marker run) rather than over its text.
+//
+// ONE LIST, because three sites must agree about it and nothing but agreement makes them correct:
+// `blockKindMarks` EMITS them, `buildEditReply` RETIRES them from the marker it preserves, and
+// `readReplies` READS them back. Add a fourth type to the emit site alone and the edit path
+// silently stops retiring it — a stale claim surviving on the surviving marker, which is the exact
+// defect this slice was opened to fix, walking back in through the back door.
+//
+// Agreement is enforced by the TYPE, not by this comment: `blockKindMarks` emits through a seam
+// that only accepts a `BlockMarkType`, so a fourth mark cannot be emitted until it is in this
+// list — and being in this list is what makes `buildEditReply` retire it. Drift is a `tsc` error.
+//
+// `blockType` is named here for the list's sake, but the model owns its emission (`turnInto`) and
+// its reading (`blockTypeAt`); the other two are this package's to write and read.
+const BLOCK_TYPE_MARK = "blockType";
+const LANG_MARK = "lang";
+const CHECKED_MARK = "checked";
+export const BLOCK_MARK_TYPES = [BLOCK_TYPE_MARK, LANG_MARK, CHECKED_MARK] as const;
+export type BlockMarkType = (typeof BLOCK_MARK_TYPES)[number];
+
 // THE ONE DEFINITION OF "WHAT COUNTS AS BODY TEXT", shared by every reader of a record.
 //
 // The comment region is a real block at the document's end, and it is NOT prose: it holds one
@@ -167,16 +188,23 @@ const blockKindMarks = (
     // The caller's two arrays must line up index-for-index. Refusing here beats reading a marker
     // from the wrong block: `markerIds[i]!` would have written this block's kind onto `undefined`.
     if (mid === undefined) throw new Error(`block kind: no marker for block ${i}`);
-    out.push(turnInto(postSlot, mid, kind, alloc.alloc(1)[0]!, path));
+    out.push(turnInto(postSlot, mid, kind, alloc.alloc(1)[0]!, path)); // REFUSES if the marker is gone
+    // `turnInto` resolved this exact (doc, id) pair one line above and threw when it came back
+    // null, so this cannot be null. `!` rather than a second `if`: a guard that can never fire is
+    // a gate that cannot go red, and this slice has caught several of those already. The refusal
+    // is real, it is just one line up and inside the model.
+    const off = offsetOf(postSlot, mid)!;
     // SECOND MARK on the SAME marker -- there is no attrs slot on a marker run. `lang` and
     // `checked` are established mark types (marks.ts, input-rule-ops.ts, from-doc.ts), not
     // inventions of this codepath.
-    const off = offsetOf(postSlot, mid);
-    if (off === null) throw new Error("block kind: the marker is missing from the spliced slot");
-    if (kind === "code" && para.lang !== undefined)
-      out.push(addMark(postSlot, off, off + 1, "lang", alloc.alloc(1)[0]!, para.lang, path));
-    if (kind === "task-list-item" && para.checked !== undefined)
-      out.push(addMark(postSlot, off, off + 1, "checked", alloc.alloc(1)[0]!, para.checked, path));
+    //
+    // THE SEAM: `type` is a `BlockMarkType`, so this is where a fourth block-level mark would have
+    // to be declared in BLOCK_MARK_TYPES before it could be written — and that same list is what
+    // `buildEditReply` retires. Emitting a mark the edit path would not retire is a type error.
+    const emit = (type: BlockMarkType, value: unknown) =>
+      out.push(addMark(postSlot, off, off + 1, type, alloc.alloc(1)[0]!, value, path));
+    if (kind === "code" && para.lang !== undefined) emit(LANG_MARK, para.lang);
+    if (kind === "task-list-item" && para.checked !== undefined) emit(CHECKED_MARK, para.checked);
   });
   return out;
 };
@@ -367,7 +395,7 @@ export const buildEditReply = (
   // ADR 019, and NOT a competing claim: among live adds of one type the winner is pidCompare-max,
   // which compares agent name first — so "just write a newer one" means "hope you outrank the
   // original author". Retire the old claim by NAME, then add the new one.
-  const staleClaims = liveMarkClaimsOn(body, start, ["blockType", "lang", "checked"]);
+  const staleClaims = liveMarkClaimsOn(body, start, BLOCK_MARK_TYPES);
   const retirements: MarkChange[] = staleClaims.map((op) => retireMark(op, alloc.alloc(1)[0]!, path));
 
   // EMISSION IS EVERY BLOCK'S. The same call buildReplyRich makes, over the same contract: one
@@ -646,9 +674,13 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
           ...(b.objects.length > 0 ? { objects: b.objects } : {}),
           // ?? "paragraph", NEVER ?? markerType -- the first block's raw type is "reply", a boundary
           // signal, and falling back to it would leak the delimiter into the reading API.
+          // The three BLOCK_MARK_TYPES, read back. The mark TYPES come from the shared list (the
+          // model owns `blockType`'s reader, `blockTypeAt`); the field names are ReplyBlock's own
+          // and deliberately stay literal — a mark type and an API field are two namespaces that
+          // happen to spell two of these the same way.
           kind: (blockTypeAt(body, b.markerOffset) ?? "paragraph") as ReplyBlockKind,
-          ...(typeof attrs["lang"] === "string" ? { lang: attrs["lang"] } : {}),
-          ...(typeof attrs["checked"] === "boolean" ? { checked: attrs["checked"] } : {}),
+          ...(typeof attrs[LANG_MARK] === "string" ? { lang: attrs[LANG_MARK] } : {}),
+          ...(typeof attrs[CHECKED_MARK] === "boolean" ? { checked: attrs[CHECKED_MARK] } : {}),
         };
       }),
       reactions: summarizeReactions(props, current.markerId),

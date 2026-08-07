@@ -305,6 +305,41 @@ test("saving a two-item list reply back unchanged retypes nothing", () => {
   expect(after.blocks.map((b) => b.kind), "an untouched save must not retype anything").toEqual(before);
 });
 
+// THE PREMISE THAT LICENSES RETIRING ONLY THE FIRST MARKER, made checkable. buildEditReply's
+// comment asserts "a continuation marker is replaced by the splice, so its claims go unreachable
+// with it" — and the whole asymmetry (retire block 0, merely emit for 1..n) rests on it. If a
+// continuation's old claim could survive its marker, every one of these blocks would come back
+// still wearing its old kind, and nothing else in this file would notice.
+//
+// All three BLOCK_MARK_TYPES at once — `blockType`, `lang` and `checked` — because "the marker is
+// gone" is a claim about the marker, so it must hold for every mark anchored to it or for none.
+test("editing a multi-block reply into plain prose clears EVERY block's kind", () => {
+  const s = seed([]);
+  const alloc = createAllocator(AUTHOR, 500);
+  let d = apply(s.doc, buildReplyRich(s.doc, AUTHOR, alloc, s.handle, [
+    { text: "a point", spans: [], kind: "list-item" },
+    { text: "x = 1", spans: [], kind: "code", lang: "python" },
+    { text: "ship it", spans: [], kind: "task-list-item", checked: true },
+  ]));
+  const replyHandle = thread(d, s.handle).replies[0]!.handle;
+  const seeded = thread(d, s.handle).replies[0]!.blocks;
+  expect(seeded.map((b) => b.kind), "fixture: three typed blocks")
+    .toEqual(["list-item", "code", "task-list-item"]);
+  expect([seeded[1]!.lang, seeded[2]!.checked], "fixture: and both second marks landed")
+    .toEqual(["python", true]);
+
+  d = apply(d, buildEditReply(d, AUTHOR, alloc, s.handle, replyHandle, [
+    { text: "just", spans: [] }, { text: "plain", spans: [] }, { text: "prose", spans: [] },
+  ]));
+
+  const blocks = thread(d, s.handle).replies[0]!.blocks;
+  expect(blocks.map((b) => b.text)).toEqual(["just", "plain", "prose"]);
+  expect(blocks.map((b) => b.kind), "block 0 by retirement, blocks 1..n because their markers died")
+    .toEqual(["paragraph", "paragraph", "paragraph"]);
+  expect(blocks.map((b) => b.lang), "no orphan lang on any block").toEqual([undefined, undefined, undefined]);
+  expect(blocks.map((b) => b.checked), "no orphan checked on any block").toEqual([undefined, undefined, undefined]);
+});
+
 // KNOWN LIMIT, pinned rather than fixed — and NOT introduced by the block-kind work: buildEditReply
 // has always minted continuation markers through the CALLER's allocator, hence under the caller's
 // agent. `opensNewReply`'s third arm ("a block minted by a DIFFERENT agent can never be someone
