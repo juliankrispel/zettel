@@ -1,7 +1,7 @@
 import {
   marker, text, inlineObject, spliceAt, tx, arrayStore, positionCount, serializePositionId, parsePositionId,
   anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark, attributesAt, retiredSet, isLiveClaim, retireMark,
-  pidCompare,
+  pidCompare, turnInto, blockTypeAt,
   type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp, type MarkChange,
 } from "@zettel/model";
 import { commentThreadIsland, setResolved, react, summarizeReactions } from "@zettel/island-comment";
@@ -85,10 +85,18 @@ export const buildReply = (doc: Doc, agent: AgentId, alloc: Allocator, handle: s
 // A mention contributes exactly ONE `U+FFFC` character to `text` and one entry to `objects`,
 // whose `offset` indexes that character. One object = one position = one char, which is why
 // `spans` (offset-based) need no special handling anywhere downstream. See mentions.ts.
+export type ReplyBlockKind =
+  | "paragraph" | "list-item" | "ordered-list-item" | "task-list-item"
+  | "blockquote" | "code";
+
 export interface InlinePara {
   readonly text: string;
   readonly spans: readonly ReplyMarkSpan[];
   readonly objects?: readonly { readonly offset: number; readonly seat: string }[];
+  // ABSENT = paragraph. Paragraph is the ground state, not a grant.
+  readonly kind?: ReplyBlockKind;
+  readonly lang?: string;        // `code` only
+  readonly checked?: boolean;    // `task-list-item` only
 }
 
 export const buildReplyRich = (doc: Doc, agent: AgentId, alloc: Allocator, handle: string, paras: readonly InlinePara[]): Transaction => {
@@ -99,9 +107,12 @@ export const buildReplyRich = (doc: Doc, agent: AgentId, alloc: Allocator, handl
   const base = positionCount(slot);
   const content: Run[] = [];
   const markSpecs: { from: number; to: number; type: string; value?: string | undefined }[] = []; // exactOptionalPropertyTypes: allow explicit `undefined` writes below
+  const markerIds: PositionId[] = [];
   let off = base;
   source.forEach((para, i) => {
-    content.push(marker(alloc.alloc(1)[0]!, i === 0 ? REPLY_FIRST : REPLY_CONT));
+    const mid = alloc.alloc(1)[0]!;
+    markerIds.push(mid);
+    content.push(marker(mid, i === 0 ? REPLY_FIRST : REPLY_CONT));
     off += 1;
     for (const sp of para.spans) markSpecs.push({ from: off + sp.from, to: off + sp.to, type: sp.type, value: sp.value });
     // Each mention object replaces exactly ONE sentinel character, so the positions this
@@ -123,6 +134,14 @@ export const buildReplyRich = (doc: Doc, agent: AgentId, alloc: Allocator, handl
   const splice = spliceAt(slot, base, 0, content, undefined, path);
   const postSlot = applyToSlot(doc, threadId, splice);
   const markOps: MarkChange[] = markSpecs.map((m) => addMark(postSlot, m.from, m.to, m.type, alloc.alloc(1)[0]!, m.value, path));
+
+  // THE BLOCK KIND. markerType keeps saying "a reply starts here"; this says what the block IS.
+  source.forEach((para, i) => {
+    const kind = para.kind ?? "paragraph";
+    if (kind === "paragraph") return;
+    markOps.push(turnInto(postSlot, markerIds[i]!, kind, alloc.alloc(1)[0]!, path));
+  });
+
   return tx(meta("reply", agent), splice, ...markOps);
 };
 
@@ -342,6 +361,9 @@ export interface ReplyBlock {
   readonly text: string;
   readonly marks: readonly ReplyMarkSpan[];
   readonly objects?: readonly { readonly offset: number; readonly seat: string }[];
+  readonly kind: ReplyBlockKind;   // REQUIRED: a reader may not ignore it
+  readonly lang?: string;
+  readonly checked?: boolean;
 }
 export interface Reply {
   readonly author: AgentId;
@@ -517,7 +539,7 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
   const replies: Reply[] = [];
   let current: {
     author: AgentId; markerId: PositionId; text: string; deleted: boolean; deletedBy?: AgentId | undefined; // exactOptionalPropertyTypes: allow explicit `undefined` writes below
-    blocks: { text: string; start: number; end: number; objects: { offset: number; seat: string }[] }[];
+    blocks: { text: string; start: number; end: number; objects: { offset: number; seat: string }[]; markerOffset: number }[];
   } | null = null;
   let offset = 0; // live-offset cursor into the body slot (Task 1 convention: skip tombstones)
   const flush = () => {
@@ -526,9 +548,14 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
       author: current.author,
       handle: serializePositionId(current.markerId),
       text: current.text,
-      blocks: current.blocks.map((b) => (b.objects.length > 0
-        ? { text: b.text, marks: blockMarks(body, b.start, b.end), objects: b.objects }
-        : { text: b.text, marks: blockMarks(body, b.start, b.end) })),
+      blocks: current.blocks.map((b) => ({
+        text: b.text,
+        marks: blockMarks(body, b.start, b.end),
+        ...(b.objects.length > 0 ? { objects: b.objects } : {}),
+        // ?? "paragraph", NEVER ?? markerType -- the first block's raw type is "reply", a boundary
+        // signal, and falling back to it would leak the delimiter into the reading API.
+        kind: (blockTypeAt(body, b.markerOffset) ?? "paragraph") as ReplyBlockKind,
+      })),
       reactions: summarizeReactions(props, current.markerId),
       deleted: current.deleted,
       deletedBy: current.deletedBy,
@@ -539,6 +566,12 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
     const live = !r.deleted;                             // Task 1 convention: live-offset space skips tombstones
     if (r.kind === "marker") {
       const start = live ? offset + 1 : offset;           // the block's text starts just after a LIVE marker
+      // The marker's OWN offset, captured before `offset` advances past it. `blockTypeAt` reads
+      // the `blockType` mark at exactly this offset. Deliberately NOT `start - 1`: `start` is
+      // `live ? offset + 1 : offset`, so that derivation is off by one for a tombstoned marker
+      // (which `readThreads(doc, { showDeleted: true })` reaches); capturing `offset` directly
+      // keeps the live case exactly right and makes the dead case harmless rather than wrong.
+      const markerOffset = offset;
       // `opensNewReply` (above `replyBlockRange`) is the ONE boundary rule, shared with the
       // retract lookup: REPLY_FIRST, or nothing open yet, or a change of minting agent — never
       // the marker's raw type alone, which is what used to fold a second author's paragraph into
@@ -547,13 +580,13 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
       if (opensNewReply(r, current?.author ?? null)) {
         flush();
         current = { author: r.id.agent, markerId: r.id, text: "", deleted: r.deleted === true, deletedBy: r.deleted ? r.livenessId?.agent : undefined, blocks: [] };
-        current.blocks.push({ text: "", start, end: start, objects: [] });
+        current.blocks.push({ text: "", start, end: start, objects: [], markerOffset });
       } else if (current) {                               // a continuation paragraph of the current reply
         // `opensNewReply` returning false already implies `current` is non-null (its second arm
         // is `openAuthor === null`, which is always true otherwise) -- this check is for the
         // type-checker, which cannot see through the function call, not a new failure mode.
         current.text += "\n";
-        current.blocks.push({ text: "", start, end: start, objects: [] });
+        current.blocks.push({ text: "", start, end: start, objects: [], markerOffset });
       }
       if (live) offset += 1;
       continue;

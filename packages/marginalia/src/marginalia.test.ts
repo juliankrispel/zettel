@@ -49,7 +49,7 @@ test("buildReplyRich with two pre-parsed InlinePara -> ONE reply, two blocks, ri
 });
 
 test("blockToHtml wraps a bold span in <strong>", () => {
-  const block: ReplyBlock = { text: "a b", marks: [{ type: "bold", from: 2, to: 3 }] };
+  const block: ReplyBlock = { text: "a b", marks: [{ type: "bold", from: 2, to: 3 }], kind: "paragraph" };
   expect(blockToHtml(block)).toBe("a <strong>b</strong>");
 });
 

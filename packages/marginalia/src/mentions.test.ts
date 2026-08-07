@@ -283,7 +283,7 @@ test("seatsFromEnvelopes matches seatsInDoc for reply-only authors", () => {
 
 const mentionBlock = () => {
   const p = parseMentions([{ text: "hi @julian!", spans: [] }], ["julian"])[0]!;
-  return { text: p.text, marks: [], objects: p.objects! };
+  return { text: p.text, marks: [], objects: p.objects!, kind: "paragraph" as const };
 };
 
 test("a mention renders as a coloured chip carrying its seat", () => {
@@ -303,7 +303,7 @@ test("data-self appears only for the reading seat, and never without opts", () =
 });
 
 test("a seat with HTML in it is escaped in both the attribute and the text", () => {
-  const html = blockToHtml({ text: MENTION_SENTINEL, marks: [], objects: [{ offset: 0, seat: `x"<b>` }] });
+  const html = blockToHtml({ text: MENTION_SENTINEL, marks: [], objects: [{ offset: 0, seat: `x"<b>` }], kind: "paragraph" });
   expect(html).toContain("&quot;");
   expect(html).toContain("&lt;b&gt;");
   expect(html).not.toContain("<b>");
@@ -311,6 +311,6 @@ test("a seat with HTML in it is escaped in both the attribute and the text", () 
 
 test("a mark covering a mention wraps the chip rather than interleaving with it", () => {
   const p = parseMentions([{ text: "a @julian b", spans: [{ type: "bold", from: 0, to: 11 }] }], ["julian"])[0]!;
-  const html = blockToHtml({ text: p.text, marks: p.spans, objects: p.objects! });
+  const html = blockToHtml({ text: p.text, marks: p.spans, objects: p.objects!, kind: "paragraph" });
   expect(html).toMatch(/<strong>.*<span class="mention".*<\/span>.*<\/strong>/s);
 });
