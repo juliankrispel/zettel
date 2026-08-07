@@ -31,10 +31,25 @@ test("blockquote and code reach the record as themselves", () => {
 });
 
 // G-4: whole-write refusal. A "did it throw" assertion would pass a per-block drop; this cannot.
+//
+// fix-round-1 (2026-08-07): `assert.throws(...)` used to run FIRST and short-circuit the test on
+// failure, so the `files().length` assertion below it was never reached under a mutation class
+// where the reply throws only AFTER minting (e.g. validation moved to run post-`this.commit(...)`)
+// -- that mutation makes `assert.throws` PASS (it did throw) while a txn was still filed, and the
+// old test structure could never see that, because node's `assert.throws` never returns control to
+// the line after it on failure OR on success in a way that composes with a second independent
+// check being reachable regardless. Restructured with try/catch so BOTH properties -- it threw,
+// AND nothing was written -- are asserted unconditionally on every run; neither can mask the other.
 test("G-4: a heading refuses the WHOLE write, and the record is unwritten", () => {
   const { c, handle } = seed();
   const before = c.files().length;
-  assert.throws(() => c.reply(handle, "ok para\n\n# a heading\n\nalso ok", 1001));
+  let threw = false;
+  try {
+    c.reply(handle, "ok para\n\n# a heading\n\nalso ok", 1001);
+  } catch {
+    threw = true;
+  }
+  assert.equal(threw, true, "the reply call threw");
   assert.equal(c.files().length, before, "no txn was filed");
   // seed() opens the thread via `c.comment()`, which writes no reply of its own (the anchor's
   // commented prose lives in `anchorText`, not `replies`) -- so a correctly whole-write-refused

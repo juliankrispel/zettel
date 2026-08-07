@@ -36,7 +36,11 @@ const parseMarkdownToParas = (md: string): InlinePara[] => {
       }
       continue;
     }
-    throw new Error(`reply: a ${b.kind} cannot be stored in a reply. Nothing was written.`);
+    throw new Error(
+      `reply: a ${b.kind} cannot be stored in a reply. ` +
+      `Replies accept paragraphs plus: list-item, ordered-list-item, task-list-item, blockquote, code. ` +
+      `Nothing was written.`,
+    );
   }
   return out;
 };
