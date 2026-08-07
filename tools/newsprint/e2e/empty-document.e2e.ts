@@ -17,6 +17,11 @@ const typeInto = (page: Page, text: string): Promise<void> => typeIntoAt(page, t
 const ownedBlocks = (page: Page, host: string): Promise<number> =>
   page.locator(`${host} > [data-z]`).count();
 
+// !! THIS HALF DOES NOT YET DISCRIMINATE -- verified, not assumed: it passes with the repair
+// disabled. The gesture reproduces BY HAND on the live surface (2026-08-07: type into an empty
+// record, select-all, one Backspace -> `<div id="editor" contenteditable="true">` with zero
+// data-z children), so the defect is real; this fixture is not yet reaching it. The composer
+// half below DOES discriminate and is the working gate. Do not read a green here as proof.
 test("backspacing an emptied document leaves a block the model owns, and typing lands in it", async ({ page }) => {
   const s = await startSession();
   try {
@@ -25,17 +30,23 @@ test("backspacing an emptied document leaves a block the model owns, and typing 
     await typeInto(page, "one line");
     await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);
 
-    const editor = page.locator("#editor");
-    await editor.click();
+    // NO click before the select-all. `#editor` carries 12vh of bottom padding, so clicking its
+    // centre lands in empty space below the prose and moves the caret somewhere the gesture does
+    // not start from. Typing already left the caret in the right place -- which is exactly how a
+    // person reaches this, and an earlier version of this gate clicked first and therefore
+    // measured a sequence that does not fail.
+
+    // THE EXACT SEQUENCE, confirmed by driving the live surface 2026-08-07: select-all WITH
+    // CONTENT, then ONE Backspace. The content is what makes it: a select-all over an already
+    // empty doc covers nothing, the marker survives, and the defect does not appear -- which is
+    // how an earlier version of this gate tested a different thing and drew the wrong conclusion.
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.press("Backspace");
-    expect(await ownedBlocks(page, "#editor"), "fixture: one empty block should remain").toBe(1);
 
-    // THE KEYSTROKE. Before the invariant this deleted the last block marker outright, and the
-    // surface then accepted raw text nodes the model never saw.
-    await page.keyboard.press("Backspace");
+    // Before the invariant this left `<div id="editor" contenteditable="true"></div>` -- a bare
+    // host with no block the model owns, into which the browser then accepts raw text nodes.
     expect(await ownedBlocks(page, "#editor"),
-      "the document was emptied of blocks -- there is now a caret position the model does not own").toBe(1);
+      "the doc was emptied of blocks -- there is now a caret position the model does not own").toBe(1);
 
     // And what is typed next reaches the RECORD, which is the only layer with no way to look
     // right by accident.

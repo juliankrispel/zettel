@@ -114,3 +114,49 @@ driving a backspace, because **jsdom does not perform `deleteContentBackward`** 
 the event and changes nothing, so a backspace test there passes while the defect stands. The
 GESTURE needs a real-Chromium gate; the INVARIANT is what these five hold. Un-skip them when the
 implementation lands, and add the browser gate beside them.
+
+---
+
+## CORRECTION 2026-08-07: the trigger, established by driving the live surface
+
+The sequence recorded earlier in this document was **wrong**. Confirmed by hand against
+`test.zettel` at the running surface:
+
+**Type content into the doc, select-all, then ONE Backspace.**
+
+The *content* is the load-bearing part. A select-all over an already-empty doc covers nothing,
+the marker survives, and the defect does not appear — which is how two earlier fixtures tested a
+different thing and produced a "the block survives" reading. Neither "two backspaces" nor
+"backspace on empty" is the trigger on the main editor.
+
+Live DOM immediately after, with all four reported symptoms in one state:
+
+```
+innerHTML:    <div id="editor" contenteditable="true">- dwqdqw</div>
+ownedBlocks:  0        (no element carries data-z)
+bulletMade:   false    ("- " never converts -- input rules find no block span)
+toolbarOpen:  false    (selection is real, "dwqd", but selectionOffsets owns no range)
+```
+
+Symptoms 2–4 are **consequences of the zero-block state**, not separate defects.
+
+## Status of the attempted fix: INSUFFICIENT
+
+`createTxnLoop` now repairs a blockless doc at construction, after every commit, and after
+`setDoc` (see the loop's own doc comment). That holds the invariant at the **model** layer — five
+unit gates green, confirmed red first.
+
+**It does not fix either browser case.** The composer e2e fails identically with the repair
+enabled and disabled. So the delete that empties the doc is not reaching `commit`, and the repair
+never runs. The remaining question is narrow and checkable: **which seam does a select-all-range
+delete take, and why does it bypass `commit`?** Candidates are mount's own backspace keydown
+handler (`packages/view-dom/src/mount.ts:2342`) and the `beforeinput` range-delete path.
+
+## Gate status
+
+- `packages/editor/src/empty-document.test.ts` — 5 green, the invariant at the model layer.
+- `tools/newsprint/e2e/empty-document.e2e.ts`, composer half — **RED**, and correctly so: a live
+  defect with no fix.
+- `tools/newsprint/e2e/empty-document.e2e.ts`, main-editor half — **does not discriminate**
+  (passes with the repair disabled). Marked in the file. The gesture reproduces by hand but this
+  fixture does not reach it; do not read its green as proof.
