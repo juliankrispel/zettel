@@ -82,3 +82,121 @@ The margin-editor slice did not create this defect and did not touch the code th
 removed the luck that hid it: a comment composer is **born empty**, so Backspace-on-empty is a
 natural first keystroke. The main document usually has content standing in the way, which is why
 years of use never hit it.
+
+---
+
+## Where the implementation belongs (established 2026-08-07, by attempting it)
+
+**Not in `@zettel/editor`.** The repair must MINT a block. `MountHandle` exposes no allocator,
+and `dispatch` takes caller-minted ops — so repairing from that layer means standing up a
+**second allocator under one agent**, which is the exact collision hazard
+`tools/newsprint/web/writes.ts` exists to prevent (it fails as a duplicate-id generator with a
+latency fuse, not loudly). An attempt was made and reverted rather than shipped.
+
+**It belongs where the session allocator already lives:** `createTxnLoop`
+(`packages/editor-core/src/txn-loop.ts:252`), which owns `alloc`, or `mount`
+(`packages/view-dom/src/mount.ts`), which owns the loop. The repair should run:
+
+- at mount, since a seed can arrive blockless (a peer tombstoned the last block), and
+- after every commit, since that is how the backspace produces the state.
+
+It must be an ordinary transaction through the normal commit/history/render path — undoable,
+and visible to every `onCommit` listener. Never a silent mutation.
+
+## The red-first specification exists
+
+`packages/editor/src/empty-document.test.ts` — five tests, currently `describe.skip` with the
+reason attached, because they must eventually PASS (so `.fails` would assert the wrong thing).
+They were confirmed RED before being quarantined: `expected [] to have a length of 1`.
+
+**Note the instrument choice.** They mount a document that already has zero blocks rather than
+driving a backspace, because **jsdom does not perform `deleteContentBackward`** — it dispatches
+the event and changes nothing, so a backspace test there passes while the defect stands. The
+GESTURE needs a real-Chromium gate; the INVARIANT is what these five hold. Un-skip them when the
+implementation lands, and add the browser gate beside them.
+
+---
+
+## CORRECTION 2026-08-07: the trigger, established by driving the live surface
+
+The sequence recorded earlier in this document was **wrong**. Confirmed by hand against
+`test.zettel` at the running surface:
+
+**Type content into the doc, select-all, then ONE Backspace.**
+
+The *content* is the load-bearing part. A select-all over an already-empty doc covers nothing,
+the marker survives, and the defect does not appear — which is how two earlier fixtures tested a
+different thing and produced a "the block survives" reading. Neither "two backspaces" nor
+"backspace on empty" is the trigger on the main editor.
+
+Live DOM immediately after, with all four reported symptoms in one state:
+
+```
+innerHTML:    <div id="editor" contenteditable="true">- dwqdqw</div>
+ownedBlocks:  0        (no element carries data-z)
+bulletMade:   false    ("- " never converts -- input rules find no block span)
+toolbarOpen:  false    (selection is real, "dwqd", but selectionOffsets owns no range)
+```
+
+Symptoms 2–4 are **consequences of the zero-block state**, not separate defects.
+
+## Status of the attempted fix: INSUFFICIENT
+
+`createTxnLoop` now repairs a blockless doc at construction, after every commit, and after
+`setDoc` (see the loop's own doc comment). That holds the invariant at the **model** layer — five
+unit gates green, confirmed red first.
+
+**It does not fix either browser case.** The composer e2e fails identically with the repair
+enabled and disabled. So the delete that empties the doc is not reaching `commit`, and the repair
+never runs. The remaining question is narrow and checkable: **which seam does a select-all-range
+delete take, and why does it bypass `commit`?** Candidates are mount's own backspace keydown
+handler (`packages/view-dom/src/mount.ts:2342`) and the `beforeinput` range-delete path.
+
+## Gate status
+
+- `packages/editor/src/empty-document.test.ts` — 5 green, the invariant at the model layer.
+- `tools/newsprint/e2e/empty-document.e2e.ts`, composer half — **RED**, and correctly so: a live
+  defect with no fix.
+- `tools/newsprint/e2e/empty-document.e2e.ts`, main-editor half — **does not discriminate**
+  (passes with the repair disabled). Marked in the file. The gesture reproduces by hand but this
+  fixture does not reach it; do not read its green as proof.
+
+---
+
+## The measurement that relocates the fix (2026-08-07, live surface)
+
+In the broken state, with a real keystroke and the record read straight from the butler:
+
+```
+DOM:                - dwqdqwZZmarker     the text is on screen
+recordHasZZmarker:  false                the record does not have it
+txnCount:           28  (unchanged)      NO transaction was committed at all
+```
+
+**Typing in the broken state commits nothing.** Not a wrong transaction — *zero*. The input
+pipeline bails before reaching `commit`, because `planEdit`/`resolveRange` cannot map a DOM point
+to a model offset when no block owns that position.
+
+### Why the attempted fix cannot work where it is
+
+`createTxnLoop`'s repair runs *inside* `commit`, after `setDoc`, and at construction. In the
+broken state none of those are reached again: the surface is past the last commit it will ever
+make, and every subsequent keystroke dies upstream. A repair that waits for a commit waits
+forever.
+
+### Where it has to go instead
+
+The repair must run at a point that does **not** depend on the input pipeline succeeding:
+
+1. **At the moment the emptying delete commits** — the last instant the pipeline still works. The
+   delete IS a real transaction, so `commit` does see it; the repair should fire on that
+   transition (blocks > 0 → blocks == 0) rather than waiting for the next commit. **Check this
+   first**: if the emptying delete reaches `commit`, the existing repair is one ordering fix away
+   from working, not a wrong design.
+2. **Or in the render seam**, where mount already holds the loop: a projection with zero body
+   blocks asks the loop to mint one before reconciling. Mount owns the loop, so the allocator is
+   in reach without standing up a second one.
+
+Option 1 is the smaller change and the one to test first. The open question is whether the
+select-all delete reaches `commit` at all — the same question the composer's still-red gate is
+asking.

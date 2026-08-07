@@ -81,6 +81,14 @@ export type { BlockInfo } from "@zettel/model";
 // See `offsetOf` -- NOT a liveness test; it hands back a live collapse point for a dead id
 // (store.ts:22) -- and reading.ts's `blockInfo` contract, which gates on the index's own
 // `run.deleted`.
+// An `inputType` whose browser default INSERTS content. When the model cannot place such an
+// input, the gesture must be REFUSED rather than left to the browser -- see the `!plan` exit in
+// the beforeinput handler for the full reasoning. Deletions are deliberately absent: a delete
+// the model declined cannot manufacture text, and suppressing a native no-op buys nothing.
+const writesContent = (inputType: string): boolean =>
+  inputType.startsWith("insert") || inputType.startsWith("format")
+  || inputType === "historyUndo" || inputType === "historyRedo";
+
 export const blockInfoForMarker = (reading: Reading, markerId: PositionId): BlockInfo | null =>
   reading.blockInfo(markerId);
 
