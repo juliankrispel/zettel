@@ -4,19 +4,42 @@ import { registerCommentIsland } from "@zettel/island-comment";
 import { Client } from "../src/client-core.ts";
 import { readThreads, buildReplyRich, type InlinePara } from "@zettel/marginalia";
 import { importMarkdown } from "../../md-import/src/import.ts";
-import { parseInline } from "@zettel/markdown";
+import { parse as parseMarkdown, type Inline } from "@zettel/markdown";
 
 registerCommentIsland();
 
 // Mirrors client-core.ts's parseMarkdownToParas — buildReplyRich takes pre-parsed InlinePara[]
 // now (marginalia is tools-free), so direct buildReplyRich calls in this test pre-parse the
 // same way Client.reply does internally.
-const parseMarkdownToParas = (md: string): InlinePara[] =>
-  md.split(/\n{2,}/).map((p) => p.replace(/\n/g, " ").trim()).filter((p) => p.length > 0)
-    .map((p) => {
-      const i = parseInline(p);
-      return { text: i.text, spans: i.spans.map((s) => ({ type: s.type, from: s.from, to: s.to, value: s.value })) };
-    });
+//
+// task-3 (2026-08-07): client-core.ts's real parseMarkdownToParas moved from a private
+// split/parseInline flattening to the actual block parser (parseMarkdown), so this copy is
+// kept in lockstep here rather than left to drift — see reply-block-parse.test.ts for the
+// gate that proves the REAL function's block/refusal behavior; this copy only needs to agree
+// closely enough that buildReplyRich() calls below still exercise the same paragraph shape.
+const inlineOf = (i: Inline): Pick<InlinePara, "text" | "spans"> => ({
+  text: i.text,
+  spans: i.spans.map((s) => ({ type: s.type, from: s.from, to: s.to, value: s.value })),
+});
+
+const parseMarkdownToParas = (md: string): InlinePara[] => {
+  const out: InlinePara[] = [];
+  for (const b of parseMarkdown(md)) {
+    if (b.kind === "paragraph") { out.push({ ...inlineOf(b.inline) }); continue; }
+    if (b.kind === "blockquote") { out.push({ ...inlineOf(b.inline), kind: "blockquote" }); continue; }
+    if (b.kind === "code") { out.push({ text: b.text, spans: [], kind: "code", ...(b.lang === undefined ? {} : { lang: b.lang }) }); continue; }
+    if (b.kind === "list") {
+      for (const item of b.items) {
+        if (item.children.length > 0) throw new Error("reply: replies take flat lists today — a nested list cannot be stored. Nothing was written.");
+        const kind = item.checked !== undefined ? "task-list-item" : b.ordered ? "ordered-list-item" : "list-item";
+        out.push({ ...inlineOf(item.inline), kind, ...(item.checked === undefined ? {} : { checked: item.checked }) });
+      }
+      continue;
+    }
+    throw new Error(`reply: a ${b.kind} cannot be stored in a reply. Nothing was written.`);
+  }
+  return out;
+};
 
 const seed = () => {
   const base = importMarkdown("Hello world paragraph here.\n", "import/md");
