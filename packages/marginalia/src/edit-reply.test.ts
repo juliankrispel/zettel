@@ -9,6 +9,8 @@ import { buildComment, buildEditReply, buildReply, buildReplyRich, buildReact, r
 beforeAll(() => { registerCommentIsland(); });
 
 const AUTHOR = "julian";
+// Sorts BELOW the author under pidCompare (agent name first) — see the two rank tests below.
+const EDITOR = "cc/peer";
 
 // One thread over "hello", with `bodies` replies filed by `author`. In-memory only -- nothing
 // in this file creates, reads or writes a record directory.
@@ -146,6 +148,102 @@ test("editing a reply that does not exist refuses loudly", () => {
 
 // An empty edit is an emptied reply, not a deleted one -- retraction is a different verb with
 // a different reading (`deleted`), and an edit must not quietly become one.
+// THE EDIT PATH AND THE BLOCK KIND. `buildEditReply` deliberately PRESERVES the reply's first
+// marker (that is what makes it an edit and not a repost), so a `blockType` mark anchored to
+// that marker OUTLIVES the splice: without retiring it, editing a list reply into a paragraph
+// leaves the first block silently still a list item. ADR 019 is the mechanism — the stale claim
+// is retired BY NAME, never overwritten by a competing claim (mark resolution among live adds is
+// pidCompare LWW, so "write a newer one" is a lottery, not an overwrite).
+test("editing a list reply into a paragraph clears the surviving marker's kind", () => {
+  const s = seed([]);
+  const alloc = createAllocator(AUTHOR, 500);
+  let d = apply(s.doc, buildReplyRich(s.doc, AUTHOR, alloc, s.handle,
+    [{ text: "was a list", spans: [], kind: "list-item" }]));
+  const replyHandle = thread(d, s.handle).replies[0]!.handle;
+  expect(thread(d, s.handle).replies[0]!.blocks[0]!.kind, "fixture: it really is a list item")
+    .toBe("list-item");
+
+  d = apply(d, buildEditReply(d, AUTHOR, alloc, s.handle, replyHandle, para("now a paragraph")));
+
+  const block = thread(d, s.handle).replies[0]!.blocks[0]!;
+  expect(block.text).toBe("now a paragraph");
+  expect(block.kind, "the surviving marker must not keep its old kind").toBe("paragraph");
+});
+
+// The other direction: no claim existed on the surviving marker, so one must be ADDED. A
+// retirement pass alone would leave this reading "paragraph" forever.
+test("editing a paragraph reply into a list sets the surviving marker's kind", () => {
+  const s = seed([]);
+  const alloc = createAllocator(AUTHOR, 500);
+  let d = apply(s.doc, buildReplyRich(s.doc, AUTHOR, alloc, s.handle, [{ text: "plain", spans: [] }]));
+  const replyHandle = thread(d, s.handle).replies[0]!.handle;
+  expect(thread(d, s.handle).replies[0]!.blocks[0]!.kind, "fixture: it starts as a paragraph")
+    .toBe("paragraph");
+
+  d = apply(d, buildEditReply(d, AUTHOR, alloc, s.handle, replyHandle,
+    [{ text: "now a list", spans: [], kind: "list-item" }]));
+
+  expect(thread(d, s.handle).replies[0]!.blocks[0]!.kind).toBe("list-item");
+});
+
+// `blockType` is not the only claim anchored to the surviving marker: a fenced block also carries
+// `lang`, and a task item `checked`. Retiring only the kind would leave a paragraph wearing a
+// `lang` of "python" — invisible in `kind`, and read straight back out by `readReplies`.
+test("editing a code reply into a paragraph clears its lang too", () => {
+  const s = seed([]);
+  const alloc = createAllocator(AUTHOR, 500);
+  let d = apply(s.doc, buildReplyRich(s.doc, AUTHOR, alloc, s.handle,
+    [{ text: "x = 1", spans: [], kind: "code", lang: "python" }]));
+  const replyHandle = thread(d, s.handle).replies[0]!.handle;
+  expect(thread(d, s.handle).replies[0]!.blocks[0]!.lang, "fixture: the lang landed").toBe("python");
+
+  d = apply(d, buildEditReply(d, AUTHOR, alloc, s.handle, replyHandle, para("just prose now")));
+
+  const block = thread(d, s.handle).replies[0]!.blocks[0]!;
+  expect(block.kind).toBe("paragraph");
+  expect(block.lang, "a paragraph must not keep the fence's language").toBeUndefined();
+});
+
+// ADR 019's named gate, applied to the edit path: THE EDITOR SORTS BELOW THE AUTHOR. Re-typing
+// within one kind means the new claim competes with the old one at the same offset and type, and
+// among LIVE adds the winner is pidCompare-max — agent name FIRST. So a same-agent fixture (which
+// every other test in this file uses) passes on a competing `addMark` alone and proves nothing.
+// "cc/peer" < "julian", so here the new claim CANNOT outrank the old: only retirement by name
+// makes the edit land. Same construction as retract-honesty.test.ts.
+test("an editor that sorts below the author still flips the task item's checked state", () => {
+  expect(EDITOR < AUTHOR, "fixture: the editor really does sort below the author").toBe(true);
+  const s = seed([]);
+  const alloc = createAllocator(AUTHOR, 500);
+  let d = apply(s.doc, buildReplyRich(s.doc, AUTHOR, alloc, s.handle,
+    [{ text: "ship it", spans: [], kind: "task-list-item", checked: false }]));
+  const replyHandle = thread(d, s.handle).replies[0]!.handle;
+  expect(thread(d, s.handle).replies[0]!.blocks[0]!.checked, "fixture: unchecked").toBe(false);
+
+  const editorAlloc = createAllocator(EDITOR, 900);
+  d = apply(d, buildEditReply(d, EDITOR, editorAlloc, s.handle, replyHandle,
+    [{ text: "ship it", spans: [], kind: "task-list-item", checked: true }]));
+
+  const block = thread(d, s.handle).replies[0]!.blocks[0]!;
+  expect(block.kind).toBe("task-list-item");
+  expect(block.checked).toBe(true);
+});
+
+// The same rank hazard on `blockType` itself: a low-ranking editor re-typing a list item into a
+// blockquote. Without retirement the author's `list-item` claim outranks the editor's new one.
+test("an editor that sorts below the author still re-types the block", () => {
+  const s = seed([]);
+  const alloc = createAllocator(AUTHOR, 500);
+  let d = apply(s.doc, buildReplyRich(s.doc, AUTHOR, alloc, s.handle,
+    [{ text: "a point", spans: [], kind: "list-item" }]));
+  const replyHandle = thread(d, s.handle).replies[0]!.handle;
+
+  const editorAlloc = createAllocator(EDITOR, 900);
+  d = apply(d, buildEditReply(d, EDITOR, editorAlloc, s.handle, replyHandle,
+    [{ text: "a quote", spans: [], kind: "blockquote" }]));
+
+  expect(thread(d, s.handle).replies[0]!.blocks[0]!.kind).toBe("blockquote");
+});
+
 test("an edit to nothing empties the reply without retracting it", () => {
   const s = seed(["something"]);
   const replyHandle = thread(s.doc, s.handle).replies[0]!.handle;

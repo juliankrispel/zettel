@@ -289,7 +289,8 @@ export const buildEditReply = (
 ): Transaction => {
   const threadId = parsePositionId(thread);
   const body = bodyDocOf(doc, threadId);
-  const { start, len } = replyBlockRange(body, parsePositionId(replyHandle)); // fresh, every time
+  const firstMarkerId = parsePositionId(replyHandle);
+  const { start, len } = replyBlockRange(body, firstMarkerId); // fresh, every time
   const path = [{ islandId: threadId, slotId: "body" }];
   const source = paras.length > 0 ? paras : [{ text: "", spans: [] as readonly ReplyMarkSpan[] }];
 
@@ -320,7 +321,64 @@ export const buildEditReply = (
   const postSlot = applyToSlot(doc, threadId, splice);
   const markOps: MarkChange[] = markSpecs.map((m) =>
     addMark(postSlot, m.from, m.to, m.type, alloc.alloc(1)[0]!, m.value, path));
-  return tx(meta("edit-reply", agent), splice, ...markOps);
+
+  // THE SURVIVING MARKER'S KIND. Everything the splice replaces takes its marks with it — a
+  // continuation block's marker is gone, so its `blockType` is unreachable and needs no
+  // retirement. The FIRST marker is the exception: it is deliberately preserved (that is what
+  // makes this an edit), and so are the claims anchored to it. Left alone, a list reply edited
+  // into prose stays a list item.
+  //
+  // ADR 019, and NOT a competing claim: among live adds of one type the winner is pidCompare-max,
+  // which compares agent name first — so "just write a newer one" means "hope you outrank the
+  // original author". Retire the old claim by NAME, then add the new one.
+  const staleClaims = liveMarkClaimsOn(body, start, ["blockType", "lang", "checked"]);
+  const retirements: MarkChange[] = staleClaims.map((op) => retireMark(op, alloc.alloc(1)[0]!, path));
+
+  // Then re-state the kind, exactly as buildReplyRich does for a freshly minted block: paragraph
+  // is the ground state and claims nothing, every other kind is one `blockType` mark on the
+  // marker, plus `lang`/`checked` as a SECOND mark on that same marker.
+  const first = source[0];
+  const firstKind = first?.kind ?? "paragraph";
+  const reapply: MarkChange[] = [];
+  if (first !== undefined && firstKind !== "paragraph") {
+    reapply.push(turnInto(postSlot, firstMarkerId, firstKind, alloc.alloc(1)[0]!, path));
+    const moff = offsetOf(postSlot, firstMarkerId);
+    // The marker is preserved by construction (the splice starts at `start + 1`), so absence here
+    // is a broken invariant, not a case to substitute a guess for — see `turnInto`, which refuses
+    // on the same condition one line above.
+    if (moff === null) throw new Error("edit-reply: the preserved marker is missing from the spliced slot");
+    if (firstKind === "code" && first.lang !== undefined)
+      reapply.push(addMark(postSlot, moff, moff + 1, "lang", alloc.alloc(1)[0]!, first.lang, path));
+    if (firstKind === "task-list-item" && first.checked !== undefined)
+      reapply.push(addMark(postSlot, moff, moff + 1, "checked", alloc.alloc(1)[0]!, first.checked, path));
+  }
+
+  return tx(meta("edit-reply", agent), splice, ...retirements, ...markOps, ...reapply);
+};
+
+// EVERY live mark claim of `types` covering `markerOffset` in the thread's body slot — not the
+// pidCompare winner. The caller retires all of them, so "which one currently wins" is the wrong
+// question: leaving a loser live means it wins the moment the winner is retired.
+//
+// Modelled on `anchorAddOp` (below) and `resolveLiveMarks` (further down): one `retiredSet` over
+// the slot's own `markOps`, then `isLiveClaim` per op. ADR 019: an id-form remove is a retirement,
+// never a claim, and a claim a remove has NAMED is already dead — retiring it a second time would
+// be aimed at a corpse while a genuinely live re-claim stood untouched (the exact bug `anchorAddOp`
+// documents for a second retract).
+//
+// Returns the OPS, not their ids: `retireMark` reuses the target's exact anchors and type, and
+// re-deriving anchors from offsets is the drift hazard it exists to remove. The coverage test is
+// `attributesAt`'s, half-open [start, end), so this sees precisely what the reader sees.
+const liveMarkClaimsOn = (body: Doc, markerOffset: number, types: readonly string[]): MarkOp[] => {
+  const retired = retiredSet(body.markOps);
+  const out: MarkOp[] = [];
+  for (const op of body.markOps) {
+    if (op.action !== "add" || !types.includes(op.type)) continue;
+    if (!isLiveClaim(op, retired)) continue;
+    if (markerOffset < resolveAnchor(body, op.start) || markerOffset >= resolveAnchor(body, op.end)) continue;
+    out.push(op);
+  }
+  return out;
 };
 
 // The winning `comment` add op for `handle` (the anchor), or undefined. Same lookup readThreads
