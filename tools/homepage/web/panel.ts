@@ -1,6 +1,6 @@
 import { parsePositionId } from "@zettel/model";
 import type { ReactionSummary } from "@zettel/island-comment";
-import { blockToHtml, type Annotation } from "@zettel/marginalia";
+import { blocksToHtml, type Annotation } from "@zettel/marginalia";
 import { agentColor } from "./attribution.ts";
 import { attachMentionMenu, type MentionableSeat } from "./mention-menu.ts";
 
@@ -97,7 +97,7 @@ const reactionRow = (
 //
 // COMMENT: lifecycle actions · excerpt (orphan-styled when anchorText === "") · thread reaction
 // row (target = thread handle) · replies (author in small caps + claimed time quiet beside it ·
-// blockToHtml(block) per block, plus a per-reply reaction row, target = reply handle; deleted
+// blocksToHtml(blocks) per reply, plus a per-reply reaction row, target = reply handle; deleted
 // replies show "retracted by <agent>" struck-through) · the reply composer (a textarea — Enter
 // sends, Shift+Enter makes the blank line that a second paragraph needs).
 // GLOSS: lifecycle (retract only) · excerpt · the gloss body (div.panel-body, read-only by
@@ -125,9 +125,10 @@ export const buildPanelBody = (a: Annotation, opts: PanelOpts, handlers: PanelHa
 
   if (a.affordances.react) body.appendChild(reactionRow(opts.agent, a.handle, a.reactions, handlers.onReact));
 
-  // Replies: attribution then blocks, each block rendered via `blockToHtml` — SAFE escaped HTML,
-  // assigned to innerHTML directly (text + href are already escaped there; do NOT re-escape or
-  // use textContent).
+  // Replies: attribution then blocks, rendered via `blocksToHtml` — SAFE escaped HTML (grouping
+  // consecutive list-item blocks into one <ul>, same as every other reader), assigned to
+  // innerHTML directly (text + href are already escaped there; do NOT re-escape or use
+  // textContent).
   //
   // Attribution is TYPOGRAPHICALLY PRIMARY (brief Finding 2, "Attribution A"): the author is its
   // own small-caps element in the AGENT'S OWN COLOUR (colour is the agent, everywhere on this
@@ -159,12 +160,10 @@ export const buildPanelBody = (a: Annotation, opts: PanelOpts, handlers: PanelHa
     when.textContent = r.deleted ? `retracted by ${r.deletedBy ?? "?"}` : t ? new Date(t).toLocaleString() : "";
     meta.appendChild(when);
     box.appendChild(meta);
-    for (const b of r.blocks) {
-      const p = document.createElement("p");
-      p.className = "panel-para";
-      p.innerHTML = blockToHtml(b, { selfSeat: opts.agent });
-      box.appendChild(p);
-    }
+    const bodies = document.createElement("div");
+    bodies.className = "turn-bodies";
+    bodies.innerHTML = blocksToHtml(r.blocks, { selfSeat: opts.agent });
+    box.appendChild(bodies);
     if (a.affordances.react) box.appendChild(reactionRow(opts.agent, r.handle, r.reactions, handlers.onReact));
     body.appendChild(box);
   }

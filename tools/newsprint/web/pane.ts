@@ -9,7 +9,7 @@
 // `#pane-body` child of `paneEl` (creating it once, on first render, ahead of any composer
 // the caller may already have appended) and rebuilds only THAT child's children. Any other
 // child of `paneEl` -- today, only ever `#pane-composer` -- is never read, written, or moved.
-import { blockToHtml } from "@zettel/marginalia";
+import { blocksToHtml } from "@zettel/marginalia";
 import { ORPHAN_SENTENCE, type ThreadView } from "./threads.ts";
 import { reactionRow, type OnReact } from "./reactions.ts";
 
@@ -140,12 +140,10 @@ const turn = (reply: Reply, opts: RenderPaneOpts): HTMLElement => {
     return el;
   }
 
-  for (const block of reply.blocks) {
-    const p = document.createElement("p");
-    p.className = "turn-body";
-    p.innerHTML = blockToHtml(block); // SAFE escaped HTML (see reply-render.ts) -- innerHTML, never textContent
-    el.append(p);
-  }
+  const body = document.createElement("div");
+  body.className = "turn-bodies";
+  body.innerHTML = blocksToHtml(reply.blocks); // SAFE escaped HTML (see reply-render.ts) -- innerHTML, never textContent
+  el.append(body);
   if (opts.agent !== undefined && opts.onReact !== undefined) {
     el.append(reactionRow(opts.agent, reply.handle, reply.reactions, opts.onReact));
   }

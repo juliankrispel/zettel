@@ -74,7 +74,7 @@ test("a comment panel renders the excerpt, each reply's author/text, and resolve
   assert.equal(el.querySelector(".panel-excerpt")?.classList.contains("orphan"), false);
   assert.equal(el.querySelector(".panel-who")?.textContent, "sam");
   assert.equal(el.querySelector(".panel-when")?.textContent, "", "no claimed time known -- the corner span renders empty");
-  assert.equal(el.querySelector(".panel-para")?.textContent, "hi there");
+  assert.equal(el.querySelector(".turn-body")?.textContent, "hi there");
   const buttons = [...el.querySelectorAll("button")].map((b) => b.textContent);
   assert.ok(buttons.includes("resolve"), "comment panel has a resolve action");
   assert.ok(buttons.includes("retract"), "comment panel has a retract action");

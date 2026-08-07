@@ -72,6 +72,47 @@ export const blockToHtml = (block: ReplyBlock, opts?: BlockRenderOpts): string =
   return out;
 };
 
+// `blockToHtml` renders one block's INLINE content only; every call site used to pick its own
+// block-level wrapper (`<p class="turn-body">`), which meant three call sites each reimplemented
+// one fact and none of them could ever group consecutive `list-item` blocks into a single `<ul>`
+// (grouping is a fold over the sequence, not a per-block map). `blocksToHtml` owns both: the
+// wrapper choice AND the list grouping. `blockToHtml`'s contract is unchanged by this — it still
+// renders inline content only, with the same escaping/`javascript:`-drop guarantees relied on by
+// every innerHTML assignment downstream.
+const LIST_TAG: Record<string, "ul" | "ol"> = {
+  "list-item": "ul", "task-list-item": "ul", "ordered-list-item": "ol",
+};
+
+export const blocksToHtml = (blocks: readonly ReplyBlock[], opts?: BlockRenderOpts): string => {
+  let out = "";
+  let open: "ul" | "ol" | null = null;
+  const close = () => { if (open !== null) { out += `</${open}>`; open = null; } };
+  for (const b of blocks) {
+    const tag = LIST_TAG[b.kind];
+    if (tag !== undefined) {
+      if (open !== tag) { close(); out += `<${tag}>`; open = tag; }
+      const box = b.kind === "task-list-item"
+        ? `<input type="checkbox" disabled${b.checked === true ? " checked" : ""}> ` : "";
+      out += `<li>${box}${blockToHtml(b, opts)}</li>`;
+      continue;
+    }
+    close();
+    if (b.kind === "blockquote") { out += `<blockquote class="turn-body">${blockToHtml(b, opts)}</blockquote>`; continue; }
+    if (b.kind === "code") {
+      // A fenced block's text is escaped DIRECTLY rather than passed through `blockToHtml`:
+      // code content must render its characters literally, and inline marks inside a fence
+      // (bold/italic/link/mentions) are not meaningful. `lang` reaches a class attribute, so
+      // it is escaped too -- it is peer-authored data, same as reply text.
+      const cls = b.lang === undefined ? "" : ` class="language-${escapeHtml(b.lang)}"`;
+      out += `<pre class="turn-body"><code${cls}>${escapeHtml(b.text)}</code></pre>`;
+      continue;
+    }
+    out += `<p class="turn-body">${blockToHtml(b, opts)}</p>`;
+  }
+  close();
+  return out;
+};
+
 // A reply's claimed time lives in its txn ENVELOPE (wire metadata), not the record. Map every
 // counter an envelope's range covers to that envelope's time, so a reply handle ("agent:counter")
 // resolves to the time of the txn that minted it. Range token is "from" or "from-to".
