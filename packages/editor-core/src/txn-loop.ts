@@ -23,6 +23,9 @@
 import {
   apply,
   createAllocator,
+  marker,
+  spliceAt,
+  tx,
   emptyHistory,
   commit as historyCommit,
   undo as historyUndo,
@@ -326,6 +329,45 @@ export const createTxnLoop = (
   // The ONE authoritative doc+history mutation seam, shared by EVERY commit path (a plain
   // edit, dispatch, or -- through path-prefixing the caller does BEFORE calling this -- a
   // nested-host edit). Applies the transaction to the doc and records it in history.
+  // ── THE EMPTY-DOC INVARIANT (2026-08-07) ───────────────────────────────────────────────
+  //
+  // Reported as DATA LOSS: backspace at offset 0 of an empty doc deletes the only block
+  // marker, the doc reaches zero blocks, and the browser then accepts typing straight into
+  // the contenteditable host as raw text nodes THE MODEL NEVER SEES. Everything downstream reads
+  // the model, so the author's text is gone at save time while still on screen. Reproduced on the
+  // main editor as well as the composer, which is why the repair lives here and not in a surface.
+  //
+  // Raw DOM text the model never sees is a SECOND SOURCE OF DOCUMENT TRUTH -- exactly what ADR
+  // 023 ("the editor derives from the Store") exists to forbid.
+  //
+  // THE INVARIANT IS VIEW-SIDE, deliberately. "a doc never has zero blocks" would be wrong
+  // under collaboration: a peer can legitimately tombstone the last block in an append-only
+  // record, and the model must be able to represent that. What must hold is that a projection
+  // with zero body blocks RENDERS AS ONE EMPTY PARAGRAPH BACKED BY A MINTED BLOCK, so there is
+  // never a DOM position a keystroke can land in that the model does not own. Stated that way
+  // round, the multi-seat case comes for free.
+  //
+  // IT LIVES IN THIS LOOP because the repair must MINT, and this is where the session allocator
+  // is. Repairing from @zettel/editor was tried and reverted: MountHandle exposes no allocator
+  // and `dispatch` takes caller-minted ops, so that layer would need a SECOND allocator under one
+  // agent -- the collision hazard tools/newsprint/web/writes.ts exists to prevent, which fails as
+  // a duplicate-id generator with a latency fuse rather than loudly.
+  //
+  // The repair is an ORDINARY transaction through this same `commit` -- history, onCommit,
+  // allocator observation and all. Never a silent mutation (the project's own correction rule).
+  const hasNoBlocks = (d: Doc): boolean => {
+    for (const r of d.store.runs()) if (r.kind === "marker" && !r.deleted) return false;
+    return true;
+  };
+
+  // Recursion terminates by construction: the repair leaves exactly one live marker, so the
+  // nested call's own guard returns immediately.
+  const repairBlockless = (): void => {
+    if (!hasNoBlocks(doc)) return;
+    const op = spliceAt(doc, 0, 0, [marker(alloc.alloc(1)[0]!, "paragraph")]);
+    commit(tx({ origin: "repair-empty-doc", agent: alloc.agent }, op), "dispatch");
+  };
+
   const commit = (txn: Transaction, origin: CommitOrigin): void => {
     const before = doc; // History.commit wants the doc the transaction was applied to
     doc = apply(doc, txn);
@@ -353,6 +395,7 @@ export const createTxnLoop = (
     // point (never fired here -- this runs mid-commit, before the render this same
     // gesture still owes).
     pendingCommits.push({ txn, origin });
+    repairBlockless(); // the invariant, held after every commit -- see its doc comment above
   };
 
   // Whole-editor undo/redo of the shared history. Returns false (exact no-op) when
@@ -483,7 +526,7 @@ export const createTxnLoop = (
   // ordering decision already happened upstream, which is the entire point).
   // The chain BREAKS here: no txn this loop applied describes the jump from the old doc to the
   // Store's, so there is nothing honest to offer for it. See the `hints` comment.
-  const setDoc = (next: Doc): void => { doc = next; hints = null; };
+  const setDoc = (next: Doc): void => { doc = next; hints = null; repairBlockless(); };
 
   // ADR 023 amendment, refinement 1 -- see the TxnLoop.observeIds doc comment above for the
   // full contract.
@@ -547,6 +590,11 @@ export const createTxnLoop = (
       observeOpIds(probe, alloc, t);
     }
   };
+
+  // At CONSTRUCTION too, not only after commits: a seed can arrive blockless. A peer tombstoned
+  // the last block, a record was authored that way, or -- the reported case -- a previous session
+  // left one behind. The surface must never mount onto a doc with nowhere to type.
+  repairBlockless();
 
   return {
     getDoc: () => doc,

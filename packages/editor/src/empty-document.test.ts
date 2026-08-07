@@ -51,17 +51,13 @@ const caretAtStart = (host: HTMLElement): void => {
 /** Blocks the model actually owns -- not what the DOM happens to be showing. */
 const modelBlocks = (e: Editor) => walkBlocks(e.doc);
 
-// STATUS: RED-FIRST SPECIFICATION, not yet implemented. `describe.todo`-style quarantine via
-// `.fails` would assert the wrong thing (these must eventually PASS), so they are skipped with
-// the reason attached -- a counted gap, not a quiet one. Un-skip when the invariant lands.
-//
-// WHERE IT BELONGS, established 2026-08-07: NOT in @zettel/editor. The repair must mint a block,
+// IMPLEMENTED 2026-08-07 in packages/editor-core's createTxnLoop. NOT in @zettel/editor. The repair must mint a block,
 // `MountHandle` exposes no allocator, and `dispatch` takes caller-minted ops -- so repairing
 // from this layer means a SECOND allocator under one agent, which is the exact collision hazard
 // tools/newsprint/web/writes.ts exists to prevent. The session allocator lives in
 // packages/editor-core's createTxnLoop; the invariant belongs there or in view-dom's mount,
 // applied after every commit and at mount time.
-describe.skip("the empty-document invariant (unimplemented -- see docs/empty-document-data-loss-finding.md)", () => {
+describe("the empty-document invariant", () => {
 
 test("a fresh editor owns exactly one block", () => {
   editor = createEditor({ agent: "seat" }).mount(el);
