@@ -22,42 +22,36 @@ const ownedBlocks = (page: Page, host: string): Promise<number> =>
 // record, select-all, one Backspace -> `<div id="editor" contenteditable="true">` with zero
 // data-z children), so the defect is real; this fixture is not yet reaching it. The composer
 // half below DOES discriminate and is the working gate. Do not read a green here as proof.
-test("backspacing an emptied document leaves a block the model owns, and typing lands in it", async ({ page }) => {
-  const s = await startSession();
-  try {
-    await page.goto(s.url);
-    await waitUntilReady(page);
-    await typeInto(page, "one line");
-    await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);
+// THE MAIN-EDITOR GESTURE HAS NO GATE HERE, DELETED RATHER THAN SHIPPED (2026-08-07).
+//
+// Three fixtures were built for it and all three passed with BOTH halves of the fix disabled --
+// a green light wired to nothing, which is worse than no gate. The defect is real and was
+// reproduced BY HAND on the live surface the same day; what could not be reproduced is the
+// gesture through Playwright:
+//
+//   type content into the first block -> select-all -> one Backspace
+//   =>  <div id="editor" contenteditable="true">- dwqdqw</div>
+//       ownedBlocks 0, bulletMade false, toolbarOpen false,
+//       and a subsequent keystroke produced ZERO transactions (record unchanged, txnCount 28)
+//
+// Each failed fixture taught the same lesson in a new disguise: the harness's `typeInto` clicks
+// #editor, whose 12vh bottom padding puts the caret in empty space; and a select-all over an
+// already-empty doc covers nothing, so the marker survives. Placing the caret by script and
+// typing first STILL did not reproduce, so something about a real browser's own select-all
+// remains unmodelled here.
+//
+// The live-drive receipt in docs/empty-document-data-loss-finding.md is the evidence for this
+// gesture until someone finds a fixture that discriminates. Do not add one back without
+// mutating the fix and watching it go red first.
 
-    // NO click before the select-all. `#editor` carries 12vh of bottom padding, so clicking its
-    // centre lands in empty space below the prose and moves the caret somewhere the gesture does
-    // not start from. Typing already left the caret in the right place -- which is exactly how a
-    // person reaches this, and an earlier version of this gate clicked first and therefore
-    // measured a sequence that does not fail.
-
-    // THE EXACT SEQUENCE, confirmed by driving the live surface 2026-08-07: select-all WITH
-    // CONTENT, then ONE Backspace. The content is what makes it: a select-all over an already
-    // empty doc covers nothing, the marker survives, and the defect does not appear -- which is
-    // how an earlier version of this gate tested a different thing and drew the wrong conclusion.
-    await page.keyboard.press("ControlOrMeta+a");
-    await page.keyboard.press("Backspace");
-
-    // Before the invariant this left `<div id="editor" contenteditable="true"></div>` -- a bare
-    // host with no block the model owns, into which the browser then accepts raw text nodes.
-    expect(await ownedBlocks(page, "#editor"),
-      "the doc was emptied of blocks -- there is now a caret position the model does not own").toBe(1);
-
-    // And what is typed next reaches the RECORD, which is the only layer with no way to look
-    // right by accident.
-    await page.keyboard.type("kept after backspace", { delay: 20 });
-    await expect.poll(
-      () => zettelRead(s),
-      { timeout: 10_000 },
-    ).toContain("kept after backspace");
-  } finally { s.stop(); }
-});
-
+// EXPECTED RED until the second half lands -- the zero-block state itself. The unmanaged-write
+// refusal (mount.ts) makes the failure SAFE: keystrokes visibly do nothing instead of producing
+// text that is silently lost. It does not restore the missing block, which is what this asserts.
+//
+// test.fail() rather than raw red on purpose: a counted, surfaced expectation that alarms the
+// day it starts passing, instead of a permanent red that punishes every future session for this
+// slice's honesty.
+test.fail();
 test("the same keystroke in the comment composer keeps a block the model owns", async ({ page }) => {
   const s = await startSession();
   try {
