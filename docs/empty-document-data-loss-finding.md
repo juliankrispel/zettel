@@ -1,0 +1,84 @@
+# Backspace on an empty document deletes the last block, and typing after it is lost
+
+- **Found:** 2026-08-06, reported by Julian against the margin editor; reproduced in real Chromium.
+- **Severity: DATA LOSS**, not a quirk. Text the author typed and saw on screen is returned by
+  `markdownOf` as `""` — typing that saves as nothing.
+- **Owner:** the editor core (`packages/view-dom` / `packages/model`). **Not** the margin-editor
+  slice, and not new to it. Its own slice, after that branch merges.
+
+## The reproduction
+
+Composer, empty, one Backspace:
+
+```
+before backspace: <p data-z="…:0"><br></p>     ← a real block
+after  backspace: ""                            ← the only block marker is gone; zero blocks
+after typing:     hello after backspace         ← raw text: no <p>, no data-z
+after "- ":       - hello after backspace       ← no list; input rules have no block span
+record:           (no reply at all)
+```
+
+**The main editor does the same thing** — this is the scoping result that fixes ownership:
+
+```
+select-all + backspace → <p …><br></p>   ← correct, one empty block
+SECOND backspace       → ""              ← zero blocks
+typing                 → "typed after"   ← raw text, not in the model
+```
+
+## One cause, three reported symptoms
+
+Backspace at offset 0 of an empty document deletes the only block marker. Chromium then accepts
+typing directly into the `contenteditable` host as raw text nodes **the model never sees**.
+Everything downstream reads the model, so everything downstream is empty:
+
+| Symptom as reported | Mechanism |
+|---|---|
+| "saving the comment just saves empty" | `markdownOf(draft.editor.doc)` → `""` |
+| "can't add any more lists" | input rules call `blockSpanAt`, which finds no block |
+| "can't add formatting" | `setBlockType` / `toggleList` have no block to act on |
+
+A fourth report — "links seem to be stripped" — has the same origin: the floating toolbar's
+`getSelection()` routes through `editor.selectionOffsets()`, and the model owns no range over
+orphaned text, so **the toolbar never opens** and no mark is ever applied. Measured: toolbar
+count over the orphaned selection was `0`, `innerHTML` unchanged after clicking through the link
+form, and the Send produced no turn at all.
+
+## The design anchor: ADR 023
+
+Raw DOM text that the model never sees is **a second source of document truth** — precisely what
+[ADR 023](decisions/023-editor-derives-from-store.md) ("the editor derives from the Store")
+exists to forbid. This defect is not "the DOM got out of sync"; it is the DOM briefly becoming
+an authority.
+
+**State the invariant view-side, not model-side.** The tempting formulation — *"a document never
+has zero blocks"* — is wrong, and wrong in a way that would break under collaboration: a peer can
+legitimately tombstone the last block in an append-only record, and the model must be able to
+represent that. The invariant that actually holds is:
+
+> **A projection with zero body blocks renders as one empty paragraph backed by a minted block,
+> so there is never a DOM position a keystroke can land in that the model does not own.**
+
+Stated that way round, the multi-seat case comes for free: a peer emptying the document leaves
+every other seat with a real, owned block to type into, rather than a hole.
+
+## The gate, red-first, on both surfaces
+
+The current behaviour is the red:
+
+1. Backspace to empty (composer: once; document: select-all then twice).
+2. Type.
+3. Assert the typed text is **in the model** and round-trips — `markdownOf` / the record, not
+   `textContent`. `textContent` sees the raw nodes and would pass while the defect stands, which
+   makes it exactly the wrong observation (see
+   `superpowers/audits/2026-08-06-review-instruments.md` on gates that cannot observe their own
+   failure mode).
+4. Assert a block feature still applies after the sequence — a list, say — since that is the
+   second half of what the author lost.
+
+## Why it surfaced now
+
+The margin-editor slice did not create this defect and did not touch the code that causes it. It
+removed the luck that hid it: a comment composer is **born empty**, so Backspace-on-empty is a
+natural first keystroke. The main document usually has content standing in the way, which is why
+years of use never hit it.

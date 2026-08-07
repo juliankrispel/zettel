@@ -258,11 +258,14 @@ test("the composer registers one surface and attaches one floating toolbar", () 
 
   const labels = [...document.querySelectorAll(".floating-toolbar-btn")]
     .map((b) => b.getAttribute("aria-label"));
-  expect(labels, "a reply is prose and structure, never a titled section").not.toContain("Heading 1");
   expect(labels, "a draft is not in the record, so there is nothing to anchor to").not.toContain("Comment on selection");
-  expect(labels).toContain("Code block");
-  expect(labels).toContain("Bulleted list");
-  expect(labels).toContain("Blockquote");
+  // CUT 2026-08-07: no block buttons -- the reply format cannot keep a block, so offering one
+  // would show the author a list and store the characters "- hello".
+  for (const gone of ["Heading 1", "Paragraph", "Code block", "Bulleted list", "Blockquote", "Todo list"]) {
+    expect(labels, `a reply must not offer ${gone}`).not.toContain(gone);
+  }
+  expect(labels, "inline marks are representable and stay").toContain("Inline code");
+  expect(labels).toContain("Edit link");
   resetSurfaceRegistry();
 });
 

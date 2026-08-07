@@ -25,10 +25,21 @@ test("REPLY_FEATURES has no headings, no comment, no image; DOCUMENT_FEATURES ha
   expect(DOCUMENT_FEATURES.image).toBe(true);
 });
 
-test("the reply keeps every non-heading block and every mark", () => {
-  for (const b of ["list", "ordered-list", "todo-list", "blockquote", "code-block"] as const) {
-    expect(REPLY_FEATURES.blocks.has(b), `reply must offer ${b}`).toBe(true);
+// CUT 2026-08-07: a reply carries NO block vocabulary, because the reply format
+// (`InlinePara[]`) cannot keep one. Offering lists and quotes converted "- hello" into a real
+// <ul> on screen and then stored the literal characters "- hello" -- a feature that silently
+// corrupts, which is strictly worse than one that is absent. The composer advertises only what
+// the record keeps; the gap is counted by a test.fail() gate in composer-vocabulary.e2e.ts.
+test("the reply offers NO block features, so nothing it converts can be lost", () => {
+  for (const b of ["list", "ordered-list", "todo-list", "blockquote", "code-block", "heading"] as const) {
+    expect(REPLY_FEATURES.blocks.has(b), `reply must not offer ${b} until the record can keep it`).toBe(false);
   }
+  expect(REPLY_FEATURES.blocks.size).toBe(0);
+});
+
+// Inline marks are unaffected: they ARE representable -- `InlinePara.spans` carries them, and
+// they round-trip through the record intact (gated in writes.test.ts).
+test("the reply keeps every inline mark", () => {
   for (const m of ["bold", "italic", "code", "link"] as const) {
     expect(REPLY_FEATURES.marks.has(m), `reply must offer ${m}`).toBe(true);
   }

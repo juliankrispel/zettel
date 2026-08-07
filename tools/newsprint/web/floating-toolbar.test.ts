@@ -74,7 +74,10 @@ const setup = () => {
     detach,
     setModelSelection: (next: { from: number; to: number } | null) => { current = next; },
     mouseup: () => host.dispatchEvent(new MouseEvent("mouseup", { bubbles: true })),
-    toolbar: () => parent.querySelector<HTMLElement>(TOOLBAR),
+    // The shell lives on document.body, never beside the host -- it is position: fixed with
+    // viewport coordinates, and any transformed ancestor would silently become its containing
+    // block. See attachFloatingToolbar's own comment for the measured displacement.
+    toolbar: () => document.querySelector<HTMLElement>(TOOLBAR),
   };
 };
 
@@ -159,7 +162,7 @@ test("todo button turns a multi-block selection into task list items", () => {
   });
 
   root.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-  root.parentElement!.querySelector<HTMLButtonElement>("[aria-label='Todo list']")?.click();
+  document.querySelector<HTMLButtonElement>("[aria-label='Todo list']")?.click();
 
   expect(root.querySelectorAll("ul > li")).toHaveLength(2);
   const boxes = root.querySelectorAll<HTMLInputElement>('input[type="checkbox"][data-z-task-checkbox="true"]');
@@ -232,10 +235,10 @@ test("detach removes the toolbar shell and stops later mouseups", () => {
   expect(toolbar()).toBeTruthy();
 
   detach();
-  expect(parent.querySelector(".floating-toolbar-shell")).toBeNull();
+  expect(document.querySelector(".floating-toolbar-shell")).toBeNull();
 
   mouseup();
-  expect(parent.querySelector(".floating-toolbar-shell")).toBeNull();
+  expect(document.querySelector(".floating-toolbar-shell")).toBeNull();
 });
 
 const seatAllocator = (agent: string, names: readonly string[]): Allocator => {
@@ -293,7 +296,7 @@ test("a real DOM selection's toolbar comment anchors a thread to exactly the sel
   });
 
   root.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
-  root.parentElement!.querySelector<HTMLButtonElement>("[aria-label='Comment on selection']")?.click();
+  document.querySelector<HTMLButtonElement>("[aria-label='Comment on selection']")?.click();
 
   expect(mintedHandle).not.toBeNull();
   const thread = readThreads(editor.doc).find((t) => t.handle === mintedHandle);
@@ -324,17 +327,15 @@ test("a reply toolbar offers no headings and no comment button", () => {
     getSelection: () => null,
   });
   const labels = labelsOnScreen();
-  expect(labels).not.toContain("Heading 1");
-  expect(labels).not.toContain("Heading 2");
-  expect(labels).not.toContain("Heading 3");
+  // CUT 2026-08-07: no block buttons at all, because the reply format cannot keep a block.
+  // Paragraph goes with them -- it is the ground state, and with nothing to turn INTO there is
+  // nothing to turn back FROM.
+  for (const gone of ["Heading 1", "Heading 2", "Heading 3", "Paragraph",
+                      "Code block", "Todo list", "Bulleted list", "Blockquote"]) {
+    expect(labels, `a reply must not offer ${gone} until the record can keep it`).not.toContain(gone);
+  }
   expect(labels).not.toContain("Comment on selection");
-  // A REDUCED vocabulary, not a crippled one -- the reply keeps everything that is not a
-  // heading. A gate that only ever says no proves nothing.
-  expect(labels).toContain("Paragraph");
-  expect(labels).toContain("Code block");
-  expect(labels).toContain("Todo list");
-  expect(labels).toContain("Bulleted list");
-  expect(labels).toContain("Blockquote");
+  // Inline marks stay: they ARE representable, and round-trip through the record intact.
   expect(labels).toContain("Inline code");
   expect(labels).toContain("Edit link");
   detach();
@@ -398,6 +399,35 @@ test("a chord issued with focus in the link input resolves to the stamped surfac
 
   detach();
   resetSurfaceRegistry();
+});
+
+// THE POSITIONING INVARIANT, and the one that would have caught the misplaced composer
+// toolbar. The shell is `position: fixed` with VIEWPORT coordinates; a `transform`, `filter`
+// or `will-change: transform` on any ancestor makes that ancestor its containing block and
+// silently reinterprets those coordinates against the ancestor's box.
+//
+// jsdom computes no layout, so this cannot assert pixels -- it asserts the STRUCTURAL fact the
+// pixels depend on: the shell is a child of <body>, so it has no ancestor that could ever
+// become its containing block. Measured proof of the failure it prevents lives in
+// tools/newsprint/e2e/margin-repro.e2e.ts.
+test("the shell is a direct child of body, whatever the host is nested in", () => {
+  const outer = document.createElement("div");
+  outer.style.transform = "translate3d(100%, 0, 0)"; // the #pane slide-in, in miniature
+  const host = document.createElement("div");
+  outer.append(host);
+  document.body.append(outer);
+
+  const detach = attachFloatingToolbar({
+    features: REPLY_FEATURES,
+    host,
+    editor: () => null,
+    getSelection: () => null,
+  });
+
+  const shell = document.querySelector<HTMLElement>(".floating-toolbar-shell")!;
+  expect(shell.parentElement, "the shell must not live inside a transformable ancestor").toBe(document.body);
+  expect(outer.contains(shell), "and specifically not inside the transformed one").toBe(false);
+  detach();
 });
 
 test("detach removes the shell", () => {

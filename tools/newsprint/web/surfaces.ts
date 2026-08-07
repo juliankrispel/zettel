@@ -47,12 +47,29 @@ export const DOCUMENT_FEATURES: SurfaceFeatures = {
   image: true,
 };
 
-// Owner's ruling, 2026-08-06: NO headings in a reply. A thread reply is prose and structure,
-// never a titled section. `comment` is false because a draft is not in the record yet, so
-// there is nothing for a thread to anchor to. `image` is out of scope for this slice, not
-// refused on principle -- if it is wanted later it is one flag, not a redesign.
+// A REPLY CARRIES NO BLOCK VOCABULARY AT ALL, and that is a deliberate cut rather than an
+// oversight -- the composer must advertise only what the record can keep.
+//
+// It briefly offered lists, ordered lists, todo lists, blockquotes and code blocks (owner's
+// ruling 2026-08-06 excluded only headings). That shipped a lie in two acts: the input rule
+// converted "- hello" into a real <ul> and showed the author a list, and the write path then
+// flattened it back to the literal characters "- hello", because the reply format is
+// `InlinePara[]` -- paragraphs with inline spans, and nothing else. Nobody chose that text.
+//
+// Compare the behaviour with the feature simply ABSENT: the rule is declined, `preventDefault`
+// is never called, and the author's "- " survives as the characters they typed. That is honest.
+// It is the same law as "absence refuses, never substitutes", applied to vocabulary instead of
+// values -- a silently corrupting feature is strictly worse than a missing one.
+//
+// THE CUT IS TEMPORARY AND COUNTED, never quiet (ADR 021's shape): the gap is held by a
+// `test.fail()` gate in tools/newsprint/e2e/composer-vocabulary.e2e.ts, which flips green the
+// day the reply format can carry block types. These features return then, not by anyone
+// remembering to bring them back.
+//
+// `comment` is false because a draft is not in the record yet, so there is nothing for a
+// thread to anchor to. `image` is out of scope, not refused on principle.
 export const REPLY_FEATURES: SurfaceFeatures = {
-  blocks: new Set(ALL_BLOCKS.filter((b) => !b.startsWith("heading"))),
+  blocks: new Set(),
   marks: new Set(ALL_MARKS),
   comment: false,
   image: false,

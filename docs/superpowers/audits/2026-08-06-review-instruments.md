@@ -32,6 +32,16 @@
    defect existed only *between* tasks. Standing practice for any slice over ~10 commits:
    `git diff main...<branch>` as one reading, and report the result either way.
 
+5. **A claim about content is verified at the record.** The record is the only layer with no
+   way to look right by accident. Three defects in one window were each invisible because the
+   assertion sat at a layer that happened to look correct: the doubled turns (`querySelector`
+   returns the first match, so duplicates read as singletons), the toolbar's placement (one
+   selection at one scroll offset, generalised), and the composer's block features (the DOM
+   held a real `<ul>`; the record held the characters `- hello`). **DOM assertions are for
+   claims about pixels; everything else reads back what was stored.** This is an
+   instrument-selection rule, not a style preference — pick the layer by what the claim is
+   about, not by what is convenient to reach.
+
 ## Corollary
 
 Instruments are not ranked; they are non-overlapping. The gates found what the gates could

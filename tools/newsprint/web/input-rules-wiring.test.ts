@@ -336,12 +336,28 @@ test("a heading rule is declined on the reply surface", () => {
   expect(el.textContent).toBe("##");
 });
 
-// The reply surface keeps every non-heading block, so the same trigger that is declined above
-// converts here. Both halves matter: a gate that only ever says no proves nothing.
-test("the reply surface still converts a bullet, an ordered item and a quote", () => {
+// CUT 2026-08-07: the reply surface has no block vocabulary, so a bullet is DECLINED and the
+// author keeps the characters they typed. That is the honest failure -- the alternative
+// shipped a <ul> on screen and stored the literal text "- hello".
+//
+// The both-halves requirement is met elsewhere: the DOCUMENT surface converts every one of
+// these (the tests at the top of this file), so this gate is not one that only ever says no.
+test("the reply surface declines a bullet and leaves the characters alone", () => {
   const { deps } = setup("-", { features: REPLY_FEATURES });
-  expect(handleVocabularyKeydown(key(" "), deps)).toBe(true);
-  expect(el.querySelector("ul > li")).not.toBeNull();
+  const e = key(" ");
+  expect(handleVocabularyKeydown(e, deps)).toBe(false);
+  expect(e.defaultPrevented).toBe(false);
+  expect(el.querySelector("ul")).toBeNull();
+  expect(el.textContent).toBe("-");
+});
+
+// Inline marks ARE representable in a reply, so Cmd/Ctrl+E must still work there -- the cut is
+// to BLOCKS, not to formatting.
+test("the reply surface still applies inline code", () => {
+  const { deps } = setup("x", { features: REPLY_FEATURES });
+  const e = key("e", { metaKey: true });
+  expect(handleVocabularyKeydown(e, deps)).toBe(true);
+  expect(e.defaultPrevented).toBe(true);
 });
 
 test("Cmd/Ctrl+E is declined when the surface has no code mark", () => {

@@ -239,7 +239,21 @@ const FloatingToolbar = (props: ToolbarProps) => {
 
 export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) => {
   const { host } = opts;
-  const container = host.parentElement ?? document.body;
+  // THE SHELL LIVES ON `document.body`, NOT beside its host, and that is a positioning
+  // requirement rather than a preference.
+  //
+  // It is `position: fixed` and is given VIEWPORT coordinates. A `transform`, `filter` or
+  // `will-change: transform` on ANY ancestor makes that ancestor the containing block for
+  // fixed-position descendants (CSS Transforms §3), at which point those viewport coordinates
+  // are silently reinterpreted as relative to the ancestor's box.
+  //
+  // `#pane` carries BOTH `transform: translate3d(...)` and `will-change: transform` for its
+  // slide-in. Appending beside the composer's host -- inside `#pane` -- displaced the toolbar
+  // by exactly `#pane`'s origin. Measured in real Chromium: the code set left/top
+  // 786.28/209.41 and the box rendered at 1532.52/273.41, a difference of 746.2/64.0 against
+  // a pane origin of 745.23/64.0. The placement maths was right the whole time; the
+  // containing block was wrong.
+  const container = host.ownerDocument.body;
   const shell = document.createElement("div");
   shell.className = "floating-toolbar-shell";
   if (opts.surfaceId !== undefined) shell.setAttribute(SURFACE_ATTR, opts.surfaceId);
@@ -376,9 +390,31 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
     if (document.activeElement && shell.contains(document.activeElement)) return;
     refresh();
   };
+  // Re-measure the anchor from the LIVE range rather than trusting the rect captured when the
+  // selection was made. A cached rect is a claim about where the text was at snapshot time, and
+  // scrolling is precisely the event that makes it false.
+  //
+  // `#pane` is `overflow-y: auto`, so a scroll INSIDE it moves the composer's text under a
+  // toolbar that was re-placed at the old coordinates -- the toolbar sits where the selection
+  // used to be. The same applies to the document surface and the window scroll.
+  //
+  // A range whose rects have all gone (its text removed, or collapsed to nothing paintable)
+  // returns null, and the caller dismisses: a toolbar that neither follows its selection nor
+  // gets out of the way is wrong twice.
+  const liveAnchor = (): DOMRect | null => {
+    const range = current?.domRange;
+    if (!range) return current?.anchor ?? null;
+    const rect = range.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) return null;
+    return rect;
+  };
+
   const onReposition = (): void => {
     if (!current || !state.open) return;
-    applyPlacement(current.anchor);
+    const anchor = liveAnchor();
+    if (anchor === null) { hide(); return; }
+    current = { ...current, anchor };
+    applyPlacement(anchor);
     paint();
   };
   const onKeyDown = (event: KeyboardEvent): void => {
