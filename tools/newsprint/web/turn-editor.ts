@@ -18,7 +18,6 @@
 import { createEditor, type Editor } from "@zettel/editor";
 import { fromDoc, serialize } from "@zettel/markdown";
 import { deserialize } from "@zettel/model";
-import { replyToMarkdown as replyBlocksToMarkdown, type ReplyBlock } from "@zettel/marginalia";
 import { importMarkdown } from "../../md-import/src/import.ts";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
 import { REPLY_FEATURES, registerSurface } from "./surfaces.ts";
@@ -29,19 +28,11 @@ import { REPLY_FEATURES, registerSurface } from "./surfaces.ts";
 // implementations of one fact is exactly the bug class this slice exists to remove: this
 // file's own local copy used to hardcode every block to `kind: "paragraph"`, so opening a list
 // reply for edit and saving it UNCHANGED silently retyped every block to a paragraph.
-//
 // `ReplyBlock.kind` (comments.ts) is REQUIRED precisely so a *reader* can no longer make that
-// mistake -- but this file's own pre-existing test fixtures (turn-editor.test.ts) predate that
-// field and pass plain `{text, marks}` literals with no `kind` at all. `ReplyBlockLike` is the
-// lenient shape those call sites already rely on; an absent `kind` here means "paragraph",
-// exactly as `@zettel/marginalia`'s WRITE side already treats an absent `InlinePara.kind`
-// (comments.ts). This is a default-fill adapter, not a second copy of the spelling switch.
-export interface ReplyBlockLike extends Omit<ReplyBlock, "kind"> {
-  readonly kind?: ReplyBlock["kind"];
-}
-
-export const replyToMarkdown = (blocks: readonly ReplyBlockLike[]): string =>
-  replyBlocksToMarkdown(blocks.map((b) => ({ kind: "paragraph" as const, ...b })));
+// mistake -- "absence refuses; it never substitutes" applies here exactly as it does anywhere
+// else a stored fact is read: no adapter here quietly re-opens a "kind may be missing" door on
+// this side after `comments.ts` closed it on the write-read side.
+export { replyToMarkdown } from "@zettel/marginalia";
 
 export interface TurnEditor {
   /** The reply being edited. */
