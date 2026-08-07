@@ -88,6 +88,54 @@ test("the same keystroke in the comment composer keeps a block the model owns", 
   } finally { s.stop(); }
 });
 
+
+// THE COMPOSER, VIA THE MAIN EDITOR'S SEQUENCE. The gate above covers one Backspace in a
+// composer born empty. It does NOT cover content -> select-all -> Backspace, which is the
+// sequence that broke the document surface -- and a fix verified only against the narrower
+// gesture would leave this one standing. Reported still-broken by the owner 2026-08-07 after the
+// document surface was confirmed fixed, which is exactly the gap this closes.
+test("the composer survives content, select-all and Backspace", async ({ page }) => {
+  const s = await startSession();
+  try {
+    await page.goto(s.url);
+    await waitUntilReady(page);
+    await typeInto(page, "Somewhere in this sentence a phrase gets its own thread");
+    await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);
+
+    const phrase = "gets its own thread";
+    const box = await page.evaluate((needle) => {
+      const p = [...document.querySelectorAll("#editor p")].find((x) => (x.textContent ?? "").includes(needle))!;
+      const t = p.firstChild as Text;
+      const from = t.data.indexOf(needle);
+      const to = from + needle.length;
+      const r1 = document.createRange(); r1.setStart(t, from); r1.setEnd(t, from + 1);
+      const r2 = document.createRange(); r2.setStart(t, to - 1); r2.setEnd(t, to);
+      const a = r1.getBoundingClientRect(); const b = r2.getBoundingClientRect();
+      return { startX: a.left, startY: a.top + a.height / 2, endX: b.right, endY: b.top + b.height / 2 };
+    }, phrase);
+    await page.mouse.move(box.startX, box.startY);
+    await page.mouse.down();
+    await page.mouse.move(box.endX, box.endY, { steps: 8 });
+    await page.mouse.up();
+    await page.locator("button[aria-label='Comment on selection']").click();
+    await expect(page.locator("#pane")).toBeVisible();
+
+    const input = page.locator(".composer-input");
+    await input.click();
+    await page.keyboard.type("dwqdqw", { delay: 20 });
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("Backspace");
+
+    expect(await ownedBlocks(page, ".composer-input"),
+      "the composer was emptied of blocks by select-all + Backspace").toBe(1);
+
+    await page.keyboard.type("a reply that must survive", { delay: 20 });
+    await page.locator(".composer-send").click();
+    await expect.poll(() => zettelRead(s, true), { timeout: 10_000 })
+      .toContain("a reply that must survive");
+  } finally { s.stop(); }
+});
+
 // Imported late so the helper reads naturally above.
 import { zettel } from "./harness.ts";
 const zettelRead = (s: Session, comments = false): string =>
