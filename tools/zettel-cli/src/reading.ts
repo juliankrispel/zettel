@@ -4,7 +4,7 @@ import {
 } from "@zettel/model";
 import { project, type BlockNode } from "@zettel/projection";
 import {
-  isBodyBlock, readThreads,
+  isBodyBlock, readThreads, replyToMarkdown,
   type Thread,
 } from "@zettel/marginalia";
 import type { ReactionSummary } from "@zettel/island-comment";
@@ -175,9 +175,17 @@ export const renderThread = (thread: Thread): string => {
     : thread.resolved ? "[resolved] " : "";
   const head = `● ${state}“${thread.anchorText || "(deleted)"}”  thread=${thread.handle}${reactionChip(thread.reactions)}`;
   const replies = thread.replies
-    .map((reply) =>
-      `    ${deletionTag(reply.deleted, reply.deletedBy)}${reply.author}: ${reply.text}` +
-      `${reactionChip(reply.reactions)}   reply=${reply.handle}`)
+    .map((reply) => {
+      // The reply's block kinds, not its flattened whole-reply string — otherwise a list reply
+      // prints as bare lines with no bullets. Continuation lines get the reply's own indent, or
+      // the second line of a list would not line up under the first.
+      const body = replyToMarkdown(reply.blocks)
+        .split("\n")
+        .map((line, i) => (i === 0 ? line : `    ${line}`))
+        .join("\n");
+      return `    ${deletionTag(reply.deleted, reply.deletedBy)}${reply.author}: ${body}` +
+        `${reactionChip(reply.reactions)}   reply=${reply.handle}`;
+    })
     .join("\n");
   return replies ? `${head}\n${replies}` : head;
 };
