@@ -327,17 +327,15 @@ test("a reply toolbar offers no headings and no comment button", () => {
     getSelection: () => null,
   });
   const labels = labelsOnScreen();
-  expect(labels).not.toContain("Heading 1");
-  expect(labels).not.toContain("Heading 2");
-  expect(labels).not.toContain("Heading 3");
+  // CUT 2026-08-07: no block buttons at all, because the reply format cannot keep a block.
+  // Paragraph goes with them -- it is the ground state, and with nothing to turn INTO there is
+  // nothing to turn back FROM.
+  for (const gone of ["Heading 1", "Heading 2", "Heading 3", "Paragraph",
+                      "Code block", "Todo list", "Bulleted list", "Blockquote"]) {
+    expect(labels, `a reply must not offer ${gone} until the record can keep it`).not.toContain(gone);
+  }
   expect(labels).not.toContain("Comment on selection");
-  // A REDUCED vocabulary, not a crippled one -- the reply keeps everything that is not a
-  // heading. A gate that only ever says no proves nothing.
-  expect(labels).toContain("Paragraph");
-  expect(labels).toContain("Code block");
-  expect(labels).toContain("Todo list");
-  expect(labels).toContain("Bulleted list");
-  expect(labels).toContain("Blockquote");
+  // Inline marks stay: they ARE representable, and round-trip through the record intact.
   expect(labels).toContain("Inline code");
   expect(labels).toContain("Edit link");
   detach();
