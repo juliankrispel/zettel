@@ -683,6 +683,34 @@ test("a mention survives an edit round trip as a mention, not as a glyph", () =>
   editor.destroy();
 });
 
+// G-9: opening a list reply for edit and saving it UNCHANGED must not retype its blocks to
+// paragraphs. `replyToMarkdown` is what seeds the edit box, and it used to hardcode
+// `kind: "paragraph"` for every block -- the original defect ("every reply block is a
+// paragraph"), arriving back through the EDIT door instead of the write door. An untouched
+// save round-trips `readThreads`'s blocks straight back through `replyToMarkdown` and
+// `Client.editReply`, so this only stays green if that function actually reads `block.kind`.
+//
+// Same seat as the author, deliberately (Client's own `client`, not a second one): a
+// CROSS-seat edit that grows a reply past one block mints continuation markers under the
+// EDITOR's agent, and `opensNewReply`'s third arm reads those as a NEW reply -- a pre-existing,
+// out-of-scope limit pinned by a characterization test in
+// packages/marginalia/src/edit-reply.test.ts. A different seat here would fail this test as an
+// extra reply, not as a block-kind failure.
+test("G-9: opening a list reply for edit and saving unchanged preserves kinds and boundary", () => {
+  const client = seedRecord("Zettel is different.");
+  const { handle } = client.comment(1, 7, 1000);
+  client.reply(handle, "- one\n- two", 1001);
+  const before = readThreads(client.doc).find((t) => t.handle === handle)!.replies[0]!;
+
+  // The edit box is seeded with exactly this, and an untouched save sends it straight back.
+  client.editReply(handle, before.handle, replyToMarkdown(before.blocks), 1002);
+
+  const after = readThreads(client.doc).find((t) => t.handle === handle)!;
+  expect(after.replies, "boundary intact").toHaveLength(1);
+  expect(after.replies[0]!.blocks.map((b) => b.kind)).toEqual(["list-item", "list-item"]);
+  expect(after.replies[0]!.blocks.map((b) => b.text)).toEqual(["one", "two"]);
+});
+
 // A mention ADDED during an edit must mint like any other, and one REMOVED must actually go.
 test("an edit can add and remove mentions", () => {
   const client = seedRecord("Zettel is different.");

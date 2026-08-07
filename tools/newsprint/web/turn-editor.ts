@@ -18,45 +18,30 @@
 import { createEditor, type Editor } from "@zettel/editor";
 import { fromDoc, serialize } from "@zettel/markdown";
 import { deserialize } from "@zettel/model";
+import { replyToMarkdown as replyBlocksToMarkdown, type ReplyBlock } from "@zettel/marginalia";
 import { importMarkdown } from "../../md-import/src/import.ts";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
 import { REPLY_FEATURES, registerSurface } from "./surfaces.ts";
 
-/** The `{text, marks, objects?}` shape `readThreads` hands back per reply block. */
-export interface ReplyBlockLike {
-  readonly text: string;
-  readonly marks: readonly { readonly type: string; readonly from: number; readonly to: number; readonly value?: string | undefined }[];
-  readonly objects?: readonly { readonly offset: number; readonly seat: string }[];
+// The block-spelling logic itself now lives in ONE place, `@zettel/marginalia`'s
+// `reply-markdown.ts` -- moved there so the CLI's thread renderer (Task 8) reads a saved
+// reply's block kinds through the SAME function rather than growing a second copy. Two
+// implementations of one fact is exactly the bug class this slice exists to remove: this
+// file's own local copy used to hardcode every block to `kind: "paragraph"`, so opening a list
+// reply for edit and saving it UNCHANGED silently retyped every block to a paragraph.
+//
+// `ReplyBlock.kind` (comments.ts) is REQUIRED precisely so a *reader* can no longer make that
+// mistake -- but this file's own pre-existing test fixtures (turn-editor.test.ts) predate that
+// field and pass plain `{text, marks}` literals with no `kind` at all. `ReplyBlockLike` is the
+// lenient shape those call sites already rely on; an absent `kind` here means "paragraph",
+// exactly as `@zettel/marginalia`'s WRITE side already treats an absent `InlinePara.kind`
+// (comments.ts). This is a default-fill adapter, not a second copy of the spelling switch.
+export interface ReplyBlockLike extends Omit<ReplyBlock, "kind"> {
+  readonly kind?: ReplyBlock["kind"];
 }
 
-// A reply's blocks, back to the markdown an author edits.
-//
-// THE MENTION ROUND TRIP is the part that needs care. A mention is stored as an inline OBJECT
-// occupying one position, and the block's `text` carries a U+FFFC sentinel where it sits.
-// Serializing that sentinel straight through would put an invisible character in the edit box,
-// and saving would file a reply whose mention had become a glyph nobody typed. So each
-// sentinel is expanded back to its `@seat` source text -- which `Client.editReply`'s own
-// `parseMentions` re-mints into a real object on the way back in. Source in, source out.
-// `.trimEnd()` matches `composer.ts`'s `markdownOf`: `serialize` ends every document with a
-// newline, and a trailing blank line is not something the author typed.
 export const replyToMarkdown = (blocks: readonly ReplyBlockLike[]): string =>
-  serialize(blocks.map((b) => {
-    const objects = [...(b.objects ?? [])].sort((x, y) => x.offset - y.offset);
-    let text = b.text;
-    let spans = b.marks.map((m) => ({ ...m })) as { type: string; from: number; to: number; value?: string | undefined }[];
-    // Right to left, so an earlier offset is still valid after a later expansion.
-    for (const o of [...objects].reverse()) {
-      const token = `@${o.seat}`;
-      const grew = token.length - 1;
-      text = text.slice(0, o.offset) + token + text.slice(o.offset + 1);
-      spans = spans.map((s) => ({
-        ...s,
-        from: s.from > o.offset ? s.from + grew : s.from,
-        to: s.to > o.offset ? s.to + grew : s.to,
-      }));
-    }
-    return { kind: "paragraph" as const, inline: { text, spans: spans as never } };
-  })).trimEnd();
+  replyBlocksToMarkdown(blocks.map((b) => ({ kind: "paragraph" as const, ...b })));
 
 export interface TurnEditor {
   /** The reply being edited. */
