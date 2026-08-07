@@ -160,3 +160,43 @@ handler (`packages/view-dom/src/mount.ts:2342`) and the `beforeinput` range-dele
 - `tools/newsprint/e2e/empty-document.e2e.ts`, main-editor half — **does not discriminate**
   (passes with the repair disabled). Marked in the file. The gesture reproduces by hand but this
   fixture does not reach it; do not read its green as proof.
+
+---
+
+## The measurement that relocates the fix (2026-08-07, live surface)
+
+In the broken state, with a real keystroke and the record read straight from the butler:
+
+```
+DOM:                - dwqdqwZZmarker     the text is on screen
+recordHasZZmarker:  false                the record does not have it
+txnCount:           28  (unchanged)      NO transaction was committed at all
+```
+
+**Typing in the broken state commits nothing.** Not a wrong transaction — *zero*. The input
+pipeline bails before reaching `commit`, because `planEdit`/`resolveRange` cannot map a DOM point
+to a model offset when no block owns that position.
+
+### Why the attempted fix cannot work where it is
+
+`createTxnLoop`'s repair runs *inside* `commit`, after `setDoc`, and at construction. In the
+broken state none of those are reached again: the surface is past the last commit it will ever
+make, and every subsequent keystroke dies upstream. A repair that waits for a commit waits
+forever.
+
+### Where it has to go instead
+
+The repair must run at a point that does **not** depend on the input pipeline succeeding:
+
+1. **At the moment the emptying delete commits** — the last instant the pipeline still works. The
+   delete IS a real transaction, so `commit` does see it; the repair should fire on that
+   transition (blocks > 0 → blocks == 0) rather than waiting for the next commit. **Check this
+   first**: if the emptying delete reaches `commit`, the existing repair is one ordering fix away
+   from working, not a wrong design.
+2. **Or in the render seam**, where mount already holds the loop: a projection with zero body
+   blocks asks the loop to mint one before reconciling. Mount owns the loop, so the allocator is
+   in reach without standing up a second one.
+
+Option 1 is the smaller change and the one to test first. The open question is whether the
+select-all delete reaches `commit` at all — the same question the composer's still-red gate is
+asking.
