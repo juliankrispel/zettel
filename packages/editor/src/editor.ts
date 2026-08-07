@@ -1,5 +1,5 @@
 import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, pidCompare, resolveAnchor, retiredSet, positionCount, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink } from "@zettel/model";
-import { mount, type MountHandle, type CommitOrigin } from "@zettel/view-dom";
+import { mount, type MountHandle, type CommitOrigin, type MountCapabilities } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { registerTableIsland } from "@zettel/island-table";
 import { registerFigureIsland } from "@zettel/island-figure";
@@ -318,6 +318,13 @@ export const createEditor = (opts?: {
   // no caret, and its model offsets are untouched (block offsets come from each block's own
   // marker id, never from tree order). Omitted -> every block renders, unchanged.
   showBlock?: (blockType: string) => boolean;
+  // Pass-through to core view-dom `mount`'s own `capabilities` option (see MountCapabilities in
+  // mount.ts) -- NOT a new view-dom surface, just re-exposing the existing one at this layer.
+  // Plain booleans naming what this surface may BUILD; every field defaults to today's behaviour,
+  // so omitting it (as every caller before this did) changes nothing. A consumer with a richer
+  // notion of "what may this surface do" derives these booleans itself and passes the ANSWER --
+  // neither this layer nor view-dom learns the question.
+  capabilities?: MountCapabilities;
 }): Editor => {
   // Editor is the "batteries" layer: unlike core view-dom's mount() (island-agnostic, no
   // auto-registration -- see mount.ts), createEditor registers the built-in island types
@@ -400,11 +407,13 @@ export const createEditor = (opts?: {
         showBlock?: (blockType: string) => boolean;
         onSkip?: SkipSink;
         promptFor?: (current: string | undefined) => string | null;
+        capabilities?: MountCapabilities;
       } = { agent, decorations };
       if (opts?.alloc !== undefined) mountOpts.alloc = opts.alloc;
       if (opts?.showBlock !== undefined) mountOpts.showBlock = opts.showBlock;
       if (opts?.onSkip !== undefined) mountOpts.onSkip = opts.onSkip;
       if (opts?.promptFor !== undefined) mountOpts.promptFor = opts.promptFor;
+      if (opts?.capabilities !== undefined) mountOpts.capabilities = opts.capabilities;
       handle = mount(el, seed, mountOpts);
       rootEl = el;
       return editor;

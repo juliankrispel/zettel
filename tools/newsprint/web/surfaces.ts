@@ -13,6 +13,7 @@
 // answers two questions -- "what may this surface do" and "whose keystroke is this" -- and
 // nothing else. That is what makes it cheap to gate.
 import type { Editor } from "@zettel/editor";
+import type { MountCapabilities } from "@zettel/view-dom";
 
 export type BlockFeature =
   | "heading" | "heading-2" | "heading-3"
@@ -28,7 +29,36 @@ export interface SurfaceFeatures {
   readonly comment: boolean;
   /** Paste/drop image ingest. */
   readonly image: boolean;
+  /**
+   * Whether this surface may hold NESTED structure -- a block with a parent.
+   *
+   * It sits beside `blocks` rather than inside it because it is not a block type: no entry in
+   * `BlockFeature` can express "a list-item under a list-item", and an earlier draft that tried
+   * (`blocks.has("indent")`) was VACUOUSLY false -- `indent` was never a member of that union, so
+   * the assertion had no failure mode at all. A separate boolean has one.
+   *
+   * This is the newsprint-side ANSWER to a question view-dom asks in its own vocabulary. It is
+   * not itself a gesture: `capabilitiesFor` below turns it into the plain booleans `mount` takes,
+   * and mount closes the doors. Every door, not just the first one found.
+   */
+  readonly indent: boolean;
 }
+
+/**
+ * The derivation the owner's ruling puts on THIS side of the boundary: newsprint reads its own
+ * feature table and hands `mount` plain booleans. `packages/view-dom` predates `SurfaceFeatures`
+ * and must never learn its name -- so the question stays here and only the answer travels down.
+ *
+ * BOTH capabilities come from `indent`, and that is the point rather than a shortcut. They are two
+ * DOORS onto one property ("may this surface hold a parent?"): Tab builds a parent by gesture,
+ * paste's block-context fold inherits one from wherever the caret happens to be standing. A
+ * surface that cannot keep a parent must have both shut, and shutting them from one field is what
+ * stops the next door from being missed the way this one nearly was.
+ */
+export const capabilitiesFor = (features: SurfaceFeatures): MountCapabilities => ({
+  indent: features.indent,
+  inheritBlockContextOnPaste: features.indent,
+});
 
 // `paragraph` is deliberately NOT a BlockFeature. Every surface has paragraphs; it is the
 // ground state, not a grant. `setBlockType("paragraph")` is how any block is turned back into
@@ -45,6 +75,8 @@ export const DOCUMENT_FEATURES: SurfaceFeatures = {
   marks: new Set(ALL_MARKS),
   comment: true,
   image: true,
+  // The document IS the record: whatever it can render, it can keep. Nesting included.
+  indent: true,
 };
 
 // A REPLY CARRIES NO BLOCK VOCABULARY AT ALL, and that is a deliberate cut rather than an
@@ -73,6 +105,11 @@ export const REPLY_FEATURES: SurfaceFeatures = {
   marks: new Set(ALL_MARKS),
   comment: false,
   image: false,
+  // R-3: flat lists only. The reply format is a FLAT block sequence, so a nested block is
+  // refused on the way in -- and a surface must never be able to build what its own Send would
+  // refuse. That is `0b3d770`'s defect restated ("it gains the gestures, and the record cannot
+  // hold the result"), and it is why this field is set here, one task BEFORE `blocks` opens.
+  indent: false,
 };
 
 export interface RegisteredSurface {

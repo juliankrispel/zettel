@@ -280,6 +280,38 @@ interface BindingCtx {
 // to txn-loop.ts verbatim -- they are pure `@zettel/model`-only functions with zero DOM
 // surface, so they belong with the loop, not the DOM mount.
 
+// WHAT THIS SURFACE MAY BUILD -- plain booleans, and deliberately nothing richer.
+//
+// A surface whose format cannot KEEP a structure must not be able to BUILD it. That is not a
+// statement about lists or quotes; it is the general shape of a defect this repo has already
+// paid for once ("it gains the gestures, and the record cannot hold the result"): a gesture the
+// surface itself offers manufactures something the write path then refuses, so the refusal fires
+// on the author's behalf against the author's own screen.
+//
+// EVERY FIELD DEFAULTS TO TODAY'S BEHAVIOUR (absent === true). A capability is a way to say LESS
+// than the editor does by default, never more -- so every existing caller is untouched by
+// construction, and the only surfaces that change are the ones that opt out on purpose.
+//
+// These are BOOLEANS, not a vocabulary. view-dom knows nothing of any consumer's feature table
+// (newsprint's `SurfaceFeatures` is a strictly newer concept, and a package that predates it must
+// not learn its name): the consumer derives these booleans from whatever it uses to describe a
+// surface, and hands down the answer, not the question.
+export interface MountCapabilities {
+  // Tab / Shift+Tab. ONE option for the GESTURE PAIR, not one per direction: an outdent on a
+  // surface that cannot indent is dead weight -- there is nothing for it to undo.
+  //
+  // `false` -> the branch DECLINES, without preventDefault. A bare Tab in a contenteditable
+  // moves focus out of the editor, and for a surface with no indent that is the correct browser
+  // behaviour: absence refuses, it never substitutes.
+  readonly indent?: boolean;
+  // Whether a pasted block inherits the CARET'S block context (its parent). `false` -> every
+  // pasted block boundary mints a flat root-level `paragraph` marker (input.ts's own default),
+  // whatever the caret is standing in. This is a SECOND door onto the same nesting: it needs no
+  // Tab at all, because a caret inside a blockquote (or a nested list item) is enough for the
+  // inherited parent to arrive with the paste.
+  readonly inheritBlockContextOnPaste?: boolean;
+}
+
 // The model-authoritative beforeinput loop. Every controlled input event is
 // preventDefault()'d and replayed as a model transaction (planEdit); the DOM
 // is then made to match the new doc via reconcile — the browser's own
@@ -330,6 +362,10 @@ export const mount = (
     // `isBodyBlock`, the one definition of "what counts as body text" that `zettel read`
     // also reads by).
     showBlock?: (blockType: string) => boolean;
+    // What this surface may BUILD -- see MountCapabilities above. Omitted (or any field
+    // omitted) -> today's behaviour, exactly. The document surface passes nothing and is
+    // therefore untouched by this option's existence.
+    capabilities?: MountCapabilities;
   },
 ): MountHandle => {
   // Core view-dom is island-AGNOSTIC: mount() names no island type and registers none.
@@ -2381,6 +2417,17 @@ export const mount = (
         // this guard the branch fired on ANY Tab regardless of modifiers,
         // preventDefault()ing (and indenting/outdenting under) a Ctrl+Tab too
         // (post-Task-1-review finding).
+        //
+        // DOOR 1 of 2 (see MountCapabilities). A surface whose vocabulary has no nesting must
+        // not be able to BUILD nesting -- and absence is real at the layer that OWNS the
+        // gesture, not asserted in a consumer's feature table this package cannot see.
+        // Tab and Shift+Tab fall together: one option, one gesture pair.
+        //
+        // Deliberately BEFORE the preventDefault below, and returning without one. The "ALWAYS
+        // preventDefault" note applies to the branch that OWNS this gesture; a branch that has
+        // DECLINED it owns nothing and must promise nothing. A bare Tab moving focus out of the
+        // editor is the correct browser behaviour for a surface with no indent.
+        if (opts?.capabilities?.indent === false) return;
         e.preventDefault(); // ALWAYS -- a bare Tab in a contenteditable would move focus out of the editor
         // Re-entrancy guard (ADR 017 amendment 1): indentItem/outdentItem are
         // native-keyboard-only (no MountHandle entry wraps them), so the guard
@@ -2731,7 +2778,14 @@ export const mount = (
       // There is deliberately no `emptyExit` counterpart: that gesture means "an
       // Enter on an EMPTY item leaves the list", and a paste is not empty -- it
       // has text to place, and the item it lands in stops being empty.
-      if (intent.kind === "paste") {
+      //
+      // DOOR 2 of 2 (see MountCapabilities). Every branch below hands planEdit a `sibling` with
+      // a PARENT, so this fold -- not Tab -- is how a paste manufactures parented structure, and
+      // two of the three branches need only a blockquote to get there. `inheritBlockContextOnPaste:
+      // false` skips the whole fold, leaving input.ts's own default: a flat root `paragraph`
+      // marker per line. It is a SEPARATE option from `indent` because it is a separate door:
+      // closing one has never closed the other.
+      if (intent.kind === "paste" && opts?.capabilities?.inheritBlockContextOnPaste !== false) {
         const bi = blockInfo(lo);
         if (bi && bi.type === "list-item" && bi.parent !== "root") {
           intent = { ...intent, sibling: { type: "list-item", parent: bi.parent } };

@@ -27,7 +27,7 @@ import { fromDoc, serialize } from "@zettel/markdown";
 import type { Doc } from "@zettel/model";
 import { initialOf, menuPlacement, type MentionableSeat } from "./mention-menu.ts";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
-import { REPLY_FEATURES, registerSurface } from "./surfaces.ts";
+import { REPLY_FEATURES, capabilitiesFor, registerSurface } from "./surfaces.ts";
 
 export interface Composer {
   readonly el: HTMLElement;
@@ -58,6 +58,17 @@ const createDraft = (host: HTMLElement, onChange: () => void, doc?: Doc): DraftS
     ...(doc === undefined ? {} : { doc }),
     registerBuiltinIslands: false,
     promptFor: (current) => current ?? "https://",
+    // WHAT THIS SURFACE MAY BUILD, derived from what it may HOLD. The toolbar and the input
+    // rules already read `REPLY_FEATURES`; the two gestures mount owns itself -- Tab, and paste's
+    // block-context inheritance -- could not, because view-dom has no knowledge of a feature
+    // table and must not gain one. `capabilitiesFor` is the translation, and it is the ONLY
+    // place the reply's flat-only rule turns into booleans.
+    //
+    // This is deliberately in place BEFORE the composer's block vocabulary opens. A surface that
+    // gains lists while Tab is still live can build a nested list, which Send then refuses --
+    // the refusal firing on something the surface itself helped the author make. Doors first,
+    // vocabulary second.
+    capabilities: capabilitiesFor(REPLY_FEATURES),
   }).mount(host);
   const refreshSoon = (): void => { queueMicrotask(onChange); };
   host.addEventListener("beforeinput", refreshSoon);
