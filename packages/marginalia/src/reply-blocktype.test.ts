@@ -33,3 +33,21 @@ test("an omitted kind reads back as paragraph", () => {
   const reply = readThreads(after).find((t) => t.handle === handle)!.replies[0]!;
   expect(reply.blocks[0]!.kind).toBe("paragraph");
 });
+
+test("G-2: two same-agent replies stay two, even when both are retyped", () => {
+  const { doc: seeded, handle } = seedThread();
+
+  const a = createAllocator("julian", 100);
+  const afterFirst = apply(seeded, buildReplyRich(seeded, "julian", a, handle,
+    [{ text: "first", spans: [], kind: "list-item" }]));
+
+  const b = createAllocator("julian", 200);
+  const afterSecond = apply(afterFirst, buildReplyRich(afterFirst, "julian", b, handle,
+    [{ text: "second", spans: [], kind: "blockquote" }]));
+
+  const replies = readThreads(afterSecond).find((t) => t.handle === handle)!.replies;
+  // Same agent twice: opensNewReply's other two arms cannot rescue this. Only the untouched
+  // markerType="reply" keeps them apart.
+  expect(replies.length, "retyping must not merge two same-agent replies").toBe(2);
+  expect(replies.map((r) => r.blocks[0]!.kind)).toEqual(["list-item", "blockquote"]);
+});
