@@ -1,0 +1,1 @@
+{"agent":"julian-krispel","meta":{"agent":"julian-krispel","origin":"init","time":0},"ops":[{"deleteIds":[],"insert":{"after":"doc-start","content":[{"attrs":{},"id":{"agent":"julian-krispel","counter":0},"kind":"marker","markerType":"paragraph"}]},"op":"splice"}],"range":"0","seq":1,"tv":0}

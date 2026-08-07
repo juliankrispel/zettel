@@ -102,4 +102,25 @@ test("the minted block is owned by the model, with a resolvable handle", () => {
   expect(editor.resolveBlockHandle(blocks[0]!.key)?.exact).toBe(true);
 });
 
+
+// DOES A DELETE THAT EMPTIES THE DOC REACH `commit`, AND DOES THE REPAIR FIRE THERE?
+//
+// The binary question the browser gates could not settle. `editor.dispatch` goes through the
+// loop's `commit` (origin "dispatch") -- the exact seam `repairBlockless` hooks. So if a
+// commit-routed delete that empties the doc comes back with a block, the repair works WHEN
+// COMMIT IS REACHED, and the remaining defect is that the browser's own delete does not reach
+// it. If it comes back empty, the repair is in the wrong place entirely.
+test("a commit-routed delete that empties the doc is repaired", async () => {
+  const { spliceAt, positionCount, pid } = await import("@zettel/model");
+  editor = createEditor({ agent: "seat" }).mount(el);
+  editor.type("some content");
+  expect(modelBlocks(editor)).toHaveLength(1);
+
+  // Delete EVERYTHING, marker included -- the model-level equivalent of select-all + Backspace.
+  editor.dispatch([spliceAt(editor.doc, 0, positionCount(editor.doc), undefined, undefined, undefined, pid("seat", 9000))]);
+
+  expect(modelBlocks(editor), "commit was reached but the repair did not fire").toHaveLength(1);
+  editor.type("after");
+  expect(materialize(editor.doc)).toContain("after");
+});
 });

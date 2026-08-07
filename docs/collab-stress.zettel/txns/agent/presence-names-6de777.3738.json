@@ -1,0 +1,1 @@
+{"agent":"agent/presence-names-6de777","meta":{"agent":"agent/presence-names-6de777","origin":"resolve","time":1786000403044},"ops":[{"change":{"id":{"agent":"agent/presence-names-6de777","counter":3738},"kind":"setResolved","value":true},"islandId":{"agent":"advisor/claude","counter":3973},"op":"island"}],"range":"3738","seq":10,"tv":0}

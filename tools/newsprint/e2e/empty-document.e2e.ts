@@ -44,14 +44,11 @@ const ownedBlocks = (page: Page, host: string): Promise<number> =>
 // gesture until someone finds a fixture that discriminates. Do not add one back without
 // mutating the fix and watching it go red first.
 
-// EXPECTED RED until the second half lands -- the zero-block state itself. The unmanaged-write
-// refusal (mount.ts) makes the failure SAFE: keystrokes visibly do nothing instead of producing
-// text that is silently lost. It does not restore the missing block, which is what this asserts.
-//
-// test.fail() rather than raw red on purpose: a counted, surfaced expectation that alarms the
-// day it starts passing, instead of a permanent red that punishes every future session for this
-// slice's honesty.
-test.fail();
+// GREEN as of 2026-08-07. This was `test.fail()` for exactly one commit, and it alarmed the day
+// it started passing -- which is what that marker is for. What closed it was refusing DECLINED
+// DELETES as well as declined inserts: the browser's own Backspace over a full-document
+// selection was removing the <p> element, so the emptying never went through `commit` and the
+// txn loop's repair never saw it.
 test("the same keystroke in the comment composer keeps a block the model owns", async ({ page }) => {
   const s = await startSession();
   try {

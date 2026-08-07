@@ -81,14 +81,6 @@ export type { BlockInfo } from "@zettel/model";
 // See `offsetOf` -- NOT a liveness test; it hands back a live collapse point for a dead id
 // (store.ts:22) -- and reading.ts's `blockInfo` contract, which gates on the index's own
 // `run.deleted`.
-// An `inputType` whose browser default INSERTS content. When the model cannot place such an
-// input, the gesture must be REFUSED rather than left to the browser -- see the `!plan` exit in
-// the beforeinput handler for the full reasoning. Deletions are deliberately absent: a delete
-// the model declined cannot manufacture text, and suppressing a native no-op buys nothing.
-const writesContent = (inputType: string): boolean =>
-  inputType.startsWith("insert") || inputType.startsWith("format")
-  || inputType === "historyUndo" || inputType === "historyRedo";
-
 export const blockInfoForMarker = (reading: Reading, markerId: PositionId): BlockInfo | null =>
   reading.blockInfo(markerId);
 
@@ -2790,7 +2782,31 @@ export const mount = (
       const selBefore: Sel = { lo, hi }; // the DOM-reported span THIS edit affects, pre-edit -- exactly what undo must restore
 
       const plan = planEdit(doc, alloc, intent, group);
-      if (!plan) return; // genuine no-op (e.g. Backspace/Delete at a doc boundary) -- browser default stays uncontrolled, nothing was promised
+      if (!plan) {
+        // NO PLAN -- and the gesture is REFUSED, whatever it was. The old comment here read
+        // "genuine no-op ... browser default stays uncontrolled, nothing was promised", and that
+        // was half true in a way that cost data (reported 2026-08-06; diagnosed by Julian's
+        // observation that "the contenteditable is no longer managed in this failure mode").
+        //
+        // A declined INSERT is not a no-op: the browser writes raw text into the contenteditable,
+        // the author sees it, no transaction records it, and saving files nothing. Measured on
+        // the live surface: DOM `- dwqdqwZZmarker`, record unchanged, txn count unchanged -- ZERO
+        // transactions, not a wrong one.
+        //
+        // A declined DELETE is not a no-op either, and this is the subtler half: it cannot
+        // manufacture CONTENT but it destroys STRUCTURE. Left to the browser, a Backspace over a
+        // full-document selection removes the <p> ELEMENT, leaving a bare contenteditable host
+        // with no block the model owns -- the reported zero-block state. It never went through
+        // `commit`, which is exactly why the txn loop's own repair (which hooks `commit`) never
+        // saw it. A commit-routed delete that empties the doc IS repaired; this path is how the
+        // browser gets there without one (packages/editor/src/empty-document.test.ts).
+        //
+        // ADR 023 is the rule: the editor derives from the Store, so the DOM is a PROJECTION and
+        // never an author. Refusing a genuine boundary no-op costs nothing -- the browser default
+        // would have done nothing there too.
+        e.preventDefault();
+        return;
+      }
       e.preventDefault();
       // Re-entrancy guard (ADR 017 amendment 1): this NATIVE gesture's whole
       // commit -> syncDom (render + drainCommits) -> writeCaret -> pushUndo tail
