@@ -95,8 +95,13 @@ header#masthead {
   align-items: center;
   min-width: 0;
 }
+.record-summary .ui-tooltip-root {
+  min-width: 0;
+  max-width: 100%;
+}
 .record-path {
   display: block;
+  width: 100%;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -160,6 +165,11 @@ header#masthead {
 }
 .record-command button:hover {
   background: rgba(122, 74, 31, 0.08);
+}
+.record-command button:disabled {
+  opacity: 0.46;
+  cursor: not-allowed;
+  background: rgba(255, 253, 248, 0.22);
 }
 .record-copy-status {
   display: inline-block;
@@ -253,23 +263,32 @@ header#masthead .ui-tooltip {
 
 @media (max-width: 640px) {
   .masthead-inner {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 0.4rem;
+    padding: 0 1rem;
   }
+  #record-tools { min-width: 0; }
   .record-toolbar {
     grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.4rem;
   }
   .record-presence {
-    justify-content: flex-start;
-    grid-column: 1 / -1;
-    order: 3;
+    /* Presence remains available in the adjacent attention panel. Repeating it here is what
+       turned the compact masthead into a three-row mobile stack. */
+    display: none;
   }
   .record-commands {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 0.25rem;
+    flex-direction: row;
   }
-  .comment-controls {
-    justify-self: start;
+  .record-command button,
+  header#masthead .attention-bell,
+  .comment-control-button {
+    min-width: 2.75rem;
+    height: 2.75rem;
+  }
+  .record-command button {
+    padding: 0.45rem 0.6rem;
+    white-space: nowrap;
   }
 }
 
@@ -794,12 +813,55 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
     right: auto;
     width: 6rem;
   }
-  .rail-card {
+  #rail .rail-card {
     gap: 0.08rem;
     padding: 0.32rem 0.38rem;
   }
   .rail-kind { font-size: 0.62rem; }
   .rail-meta { font-size: 0.52rem; }
+}
+@media (max-width: 759px) {
+  /* Spend a narrow right margin on touch-sized thread markers. The former six-rem LEFT rail
+     occupied the same pixels as the title and prose after the attribution lane disappeared. */
+  .measure {
+    --measure-xpad: 1rem;
+    padding-left: var(--measure-xpad);
+    padding-right: 4.5rem;
+  }
+  #rail {
+    left: auto;
+    right: 0.75rem;
+    width: 2.75rem;
+  }
+  #rail .rail-card {
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    width: 2.75rem;
+    min-height: 2.75rem;
+    padding: 0;
+    border: 1px solid rgba(122, 74, 31, 0.28);
+    border-left: 2px solid rgba(122, 74, 31, 0.5);
+    border-radius: 999px;
+    background: rgba(255, 253, 248, 0.78);
+  }
+  #rail .rail-card::after {
+    content: attr(data-reply-count);
+    font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+    font-size: 0.68rem;
+    line-height: 1;
+    color: #4a4137;
+  }
+  #rail .rail-kind,
+  #rail .rail-meta {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 body[data-comments-sidebar="hidden"] #rail {
   opacity: 0;
@@ -808,6 +870,7 @@ body[data-comments-sidebar="hidden"] #rail {
 }
 
 .rail-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -834,6 +897,44 @@ body[data-comments-sidebar="hidden"] #rail {
   letter-spacing: 0.03em;
   text-transform: uppercase;
   color: #8d867a;
+}
+.rail-card.is-unread {
+  border-left-color: rgba(166, 94, 34, 0.9);
+  background: rgba(166, 94, 34, 0.11);
+}
+.rail-unread {
+  position: absolute;
+  top: 0.52rem;
+  right: 0.55rem;
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.56rem;
+  line-height: 1;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #8a5424;
+}
+.rail-unread[hidden] { display: none; }
+
+@media (max-width: 900px) {
+  #rail .rail-unread {
+    top: 0.38rem;
+    right: 0.34rem;
+    width: 0.45rem;
+    height: 0.45rem;
+    overflow: hidden;
+    border-radius: 999px;
+    background: #a65e22;
+    color: transparent;
+    text-indent: -999px;
+  }
+}
+
+@media (max-width: 759px) {
+  #rail .rail-unread {
+    top: 0.1rem;
+    right: 0.08rem;
+    box-shadow: 0 0 0 2px rgba(255, 253, 248, 0.94);
+  }
 }
 
 /* the group: resolved + orphaned threads, collapsed behind their own count line. Expands on
@@ -913,6 +1014,24 @@ body[data-comments-sidebar="hidden"] #rail {
   visibility: visible;
   transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s;
 }
+@media (max-width: 759px) {
+  #pane {
+    width: 100vw;
+    max-width: 100vw;
+    padding: 1.25rem 1rem 2rem;
+    border-left: none;
+  }
+  #pane > #pane-resize { display: none; }
+  .pane-header {
+    position: sticky;
+    top: -1.25rem;
+    z-index: 2;
+    margin: -1.25rem -1rem 1rem;
+    padding: 1rem;
+    background: rgba(247, 243, 233, 0.97);
+    border-bottom: 1px solid rgba(122, 74, 31, 0.15);
+  }
+}
 #pane-resize {
   position: absolute;
   left: 0;
@@ -984,18 +1103,60 @@ body.is-resizing-pane {
   color: #8d867a;
   margin: 0 0 1rem;
 }
-.pane-working {
-  width: max-content;
-  max-width: 100%;
-  margin: 0 0 1rem;
-  padding: 0.25rem 0.45rem;
-  border: 1px solid rgba(46, 112, 92, 0.22);
-  background: rgba(46, 112, 92, 0.08);
-  color: #2e705c;
-  font-size: 0.72rem;
-  line-height: 1.25;
+.pane-agent-work {
+  --work-accent: #7a4a1f;
+  margin: 0.9rem 0 1.1rem;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid color-mix(in srgb, var(--work-accent) 24%, transparent);
+  border-left: 3px solid var(--work-accent);
+  background: color-mix(in srgb, var(--work-accent) 5%, rgba(255, 253, 248, 0.82));
+}
+.pane-agent-work.is-working { --work-accent: #2e705c; }
+.pane-agent-work.is-needs-input { --work-accent: #8a5424; }
+.pane-agent-work-state {
+  margin-bottom: 0.3rem;
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.54rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--work-accent);
+}
+.pane-agent-work-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.35;
   overflow-wrap: anywhere;
 }
+.pane-agent-work-detail {
+  margin: 0.35rem 0 0;
+  font-size: 0.87rem;
+  line-height: 1.48;
+}
+.pane-agent-work-footer {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.8rem;
+  margin-top: 0.65rem;
+}
+.pane-agent-work-next {
+  flex: 1 1 12rem;
+  color: #8d867a;
+  font-size: 0.68rem;
+}
+.pane-agent-work-action {
+  border: none;
+  border-bottom: 1px solid currentColor;
+  background: none;
+  color: var(--work-accent);
+  padding: 0;
+  font: inherit;
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+.pane-agent-work-action:hover { border-bottom-width: 2px; }
+.pane-agent-work-action:focus-visible { outline: 2px solid color-mix(in srgb, var(--work-accent) 35%, transparent); outline-offset: 3px; }
 
 .pane-replies { display: flex; flex-direction: column; gap: 1rem; }
 .turn { border-top: 1px solid rgba(122, 74, 31, 0.15); padding-top: 0.6rem; }
@@ -1113,6 +1274,22 @@ body.is-resizing-pane {
   white-space: pre-wrap;
 }
 
+/* A notification lands on its concrete reading target, not merely the surrounding pane.
+   Outline avoids layout shift; the warm wash remains legible on prose, replies, and headers. */
+.attention-read-target {
+  outline: 2px solid rgba(166, 94, 34, 0.58);
+  outline-offset: 4px;
+  background-color: rgba(196, 132, 65, 0.12);
+  animation: attention-read-target-pulse 1.35s ease-out 2;
+}
+@keyframes attention-read-target-pulse {
+  0%, 45% { outline-color: rgba(166, 94, 34, 0.72); background-color: rgba(196, 132, 65, 0.18); }
+  100% { outline-color: rgba(166, 94, 34, 0.3); background-color: rgba(196, 132, 65, 0.08); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .attention-read-target { animation: none; }
+}
+
 /* The composer (Task 7): a static sibling of `#pane-body`, appended once by main.ts and never
    rebuilt (composer.ts). Laid out below the replies, pinned to the bottom of the reading
    measure by `#pane`'s own flex-independence -- `#pane` scrolls as a whole, so this is a normal
@@ -1128,6 +1305,7 @@ body.is-resizing-pane {
 }
 /* The static `.composer-tools` row and its four `.composer-tool` buttons are GONE, markup and
    rules together — the composer's tools float now, like the document's. */
+#pane-composer[hidden] { display: none; }
 .composer-input {
   box-sizing: border-box;
   min-height: 4.8rem;
@@ -1300,7 +1478,7 @@ body.is-resizing-pane {
 .composer-send:hover { text-decoration: underline; }
 
 /* ── attention panel ────────────────────────────────────────────────────────
-   Bell + popover in the masthead. The roster's two groups are deliberately
+   Bell + triage popover in the masthead. The roster's two groups are deliberately
    given different HEADINGS rather than different opacity: "present now" and
    "wrote here before" are different claims, and a reader who mistakes the
    second for the first mentions a seat that is not listening. Styling must
@@ -1338,7 +1516,7 @@ body.is-resizing-pane {
   top: calc(100% + 0.4rem);
   right: 0;
   z-index: 40;
-  width: 21rem;
+  width: min(23rem, calc(100vw - 1rem));
   max-height: 60vh;
   overflow-y: auto;
   padding: 0.7rem 0.8rem 0.55rem;
@@ -1358,6 +1536,16 @@ body.is-resizing-pane {
   color: rgba(141, 134, 122, 0.95);
 }
 .attention-heading:first-child { margin-top: 0; }
+.attention-section + .attention-section {
+  margin-top: 0.55rem;
+  padding-top: 0.08rem;
+  border-top: 1px solid rgba(74, 65, 55, 0.08);
+}
+.attention-roster {
+  margin-top: 0.65rem;
+  padding-top: 0.15rem;
+  border-top: 1px solid rgba(74, 65, 55, 0.12);
+}
 .attention-seat-list { margin: 0 0 0.2rem; padding: 0; list-style: none; }
 .attention-seat-row {
   display: flex;
@@ -1395,6 +1583,32 @@ body.is-resizing-pane {
   color: rgba(141, 134, 122, 0.72);
 }
 .attention-feed { margin: 0; padding: 0; list-style: none; }
+.attention-working-list { margin: 0; padding: 0; list-style: none; }
+.attention-working {
+  border-top: 1px solid rgba(74, 65, 55, 0.1);
+}
+.attention-working:first-child { border-top: none; }
+.attention-working-status {
+  padding: 0 0.24rem;
+  border-radius: 2px;
+  background: rgba(63, 113, 96, 0.1);
+  color: #3f7160;
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.48rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.attention-working-mandate {
+  display: -webkit-box;
+  flex-basis: 100%;
+  margin-top: 0.05rem;
+  overflow: hidden;
+  color: #4b463e;
+  font-size: 0.7rem;
+  line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 .attention-entry {
   display: flex;
   align-items: baseline;
@@ -1421,6 +1635,24 @@ body.is-resizing-pane {
   font-size: 0.48rem;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+}
+.attention-mark-read {
+  display: block;
+  margin: 0.65rem 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #7a4a1f;
+  font: inherit;
+  font-size: 0.62rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.attention-mark-read:hover { text-decoration: underline; }
+.attention-mark-read:focus-visible {
+  outline: 1px solid rgba(122, 74, 31, 0.45);
+  outline-offset: 3px;
 }
 .attention-footnote {
   margin: 0.5rem 0 0;
@@ -1449,6 +1681,12 @@ body.is-resizing-pane {
 }
 .attention-entry-go:hover { background: rgba(122, 74, 31, 0.06); }
 .attention-entry-go:focus-visible { outline: none; border-color: rgba(122, 74, 31, 0.45); }
-/* An entry with nowhere to go must not look clickable. */
-.attention-entry-inert { cursor: default; }
-.attention-entry-inert:hover { background: none; }
+
+@media (max-width: 759px) {
+  .attention-popover {
+    position: fixed;
+    top: var(--masthead-height, 66px);
+    right: 0.5rem;
+    max-height: calc(100dvh - var(--masthead-height, 66px) - 0.5rem);
+  }
+}

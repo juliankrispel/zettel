@@ -1,0 +1,1 @@
+{"agent":"codex/e2e-layout-repair-7c91","meta":{"agent":"codex/e2e-layout-repair-7c91","origin":"delete","time":1786180004994},"ops":[{"deleteIds":[{"agent":"agent/session-e2e-plan","counter":4597}],"livenessId":{"agent":"codex/e2e-layout-repair-7c91","counter":1516},"op":"splice"}],"range":"1516","seq":29,"tv":0}

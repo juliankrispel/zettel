@@ -14,6 +14,7 @@ import { selectorFor } from "./thread-class.ts";
 // guard main.ts's own wiring: reverting any of the three things boot.ts owns must turn one of
 // these red (round-1 review finding -- see the mutation results in task-4-report.md).
 import { mountConversation } from "./boot.ts";
+import { renderThreadUnread } from "./marginalia.ts";
 
 // THE INVERSION OF marginalia-invisible.test.ts. That file gates the comment REGION staying
 // out of the body text, and every one of its assertions still holds -- hiding the region is
@@ -49,6 +50,23 @@ test("an anchored thread paints a span carrying its own handle", () => {
     // The hiding gates' own claims, restated here so this file cannot drift from them.
     expect(editorHost.textContent).toBe(PROSE);
     expect(editorHost.textContent).not.toContain("￼");
+  } finally {
+    ed.destroy();
+    editorHost.remove();
+    railEl.remove();
+  }
+});
+
+test("the rich record keeps its native document structure for assistive technology", () => {
+  const { c } = commented();
+  const { editorHost, railEl } = mountedPair();
+  const ed = mountConversation({ agent: "julian", doc: c.doc, editorHost, railEl });
+  try {
+    expect(editorHost.getAttribute("contenteditable")).toBe("true");
+    expect(editorHost.getAttribute("aria-label")).toBe("Record body");
+    expect(editorHost.getAttribute("role")).toBeNull();
+    expect(editorHost.getAttribute("aria-multiline")).toBeNull();
+    expect(editorHost.querySelector("p")).not.toBeNull();
   } finally {
     ed.destroy();
     editorHost.remove();
@@ -100,6 +118,8 @@ test("open threads are indicators; resolved and orphaned are behind the group li
   try {
     expect(railEl.querySelectorAll(":scope > .rail-card").length, "one open indicator").toBe(1);
     const openIndicator = railEl.querySelector<HTMLElement>(":scope > .rail-card")!;
+    expect(openIndicator.getAttribute("aria-label")).toMatch(/^Thread by .+, 1 reply$/);
+    expect(openIndicator.dataset["replyCount"]).toBe("1");
     expect(openIndicator.textContent, "the rail indicator is metadata, not a duplicate quote").not.toContain("rich");
     const details = railEl.querySelector("details.rail-group")!;
     expect(details.querySelector("summary")!.textContent).toBe("1 resolved · 0 orphaned");
@@ -108,6 +128,34 @@ test("open threads are indicators; resolved and orphaned are behind the group li
     expect(opened).toEqual([second]);
     openIndicator.click();
     expect(opened).toEqual([second, handle]);
+  } finally {
+    ed.destroy();
+    editorHost.remove();
+    railEl.remove();
+  }
+});
+
+test("a thread indicator shows its reader-local unread messages and clears precisely", () => {
+  const { c, handle } = commented();
+  const { editorHost, railEl } = mountedPair();
+  const ed = mountConversation({ agent: "julian", doc: c.doc, editorHost, railEl });
+  try {
+    const card = railEl.querySelector<HTMLButtonElement>(`:scope > .rail-card[data-thread="${handle}"]`)!;
+    const baseLabel = card.getAttribute("aria-label");
+
+    renderThreadUnread(railEl, new Map([[handle, 2]]));
+    expect(card.classList.contains("is-unread")).toBe(true);
+    expect(card.dataset["unreadCount"]).toBe("2");
+    expect(card.querySelector<HTMLElement>(".rail-unread")?.hidden).toBe(false);
+    expect(card.querySelector(".rail-unread")?.textContent).toBe("2 new");
+    expect(card.getAttribute("aria-label")).toBe(`${baseLabel}, 2 unread`);
+
+    renderThreadUnread(railEl, new Map());
+    expect(card.classList.contains("is-unread")).toBe(false);
+    expect(card.dataset["unreadCount"]).toBeUndefined();
+    expect(card.querySelector<HTMLElement>(".rail-unread")?.hidden).toBe(true);
+    expect(card.querySelector(".rail-unread")?.textContent).toBe("");
+    expect(card.getAttribute("aria-label")).toBe(baseLabel);
   } finally {
     ed.destroy();
     editorHost.remove();

@@ -32,6 +32,20 @@ const replyInThread = {
   },
 };
 
+const editedMultiParagraphReply = {
+  op: "splice",
+  path: [{ islandId: id("advisor/claude", 0), slotId: "body" }],
+  deleteIds: [id("julian-krispel", 276)],
+  insert: {
+    after: id("julian-krispel", 275),
+    content: [
+      { attrs: {}, id: id("julian-krispel", 500), kind: "text", text: "rewritten" },
+      { attrs: {}, id: id("julian-krispel", 510), kind: "marker", markerType: "paragraph" },
+      { attrs: {}, id: id("julian-krispel", 511), kind: "text", text: "second paragraph" },
+    ],
+  },
+};
+
 const resolveThread = {
   op: "island",
   islandId: id("julian-krispel", 3385),
@@ -74,6 +88,15 @@ describe("classifying what a transaction was", () => {
 
   test("a path-scoped write is a reply, and path[0].islandId names the thread", () => {
     expect(classifyTxnActivity([replyInThread]))
+      .toEqual({
+        kind: "reply",
+        thread: "0.YWR2aXNvci9jbGF1ZGU",
+        reply: "275.anVsaWFuLWtyaXNwZWw",
+      });
+  });
+
+  test("editing a multi-paragraph reply does not mistake a continuation marker for its handle", () => {
+    expect(classifyTxnActivity([editedMultiParagraphReply]))
       .toEqual({ kind: "reply", thread: "0.YWR2aXNvci9jbGF1ZGU" });
   });
 

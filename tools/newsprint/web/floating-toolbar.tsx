@@ -265,6 +265,11 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
   let state = closedState();
   let current: Snapshot | null = null;
   let disposed = false;
+  // Native selection emits `selectionchange` throughout a pointer drag. The toolbar must not
+  // enter hit-testing during that gesture: on a backward/upward selection it can otherwise
+  // materialize directly under the moving pointer and steal the mouseup that finishes the
+  // range. Only the document-level mouseup is a trustworthy "selection is complete" boundary.
+  let selectingWithPointer = false;
 
   const applyPlacement = (anchor: DOMRect): void => {
     const placement = placeToolbar(anchor, shell.getBoundingClientRect(), {
@@ -382,11 +387,29 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
     queueMicrotask(refresh);
   };
 
+  const onMouseDown = (event: MouseEvent): void => {
+    if (event.button !== 0) return;
+    selectingWithPointer = true;
+    // A prior selection may already have a toolbar. Remove it from the path before this new
+    // gesture moves; waiting for selectionchange leaves one frame where it can still intercept.
+    hide();
+  };
   const onMouseUp = (event: MouseEvent): void => {
-    if (shell.contains(event.target as Node)) return;
+    if (!selectingWithPointer) {
+      if (event.target instanceof Node && shell.contains(event.target)) return;
+      if (!(event.target instanceof Node) || !host.contains(event.target)) return;
+    }
+    selectingWithPointer = false;
     refresh();
   };
+  // A drag can end outside the page (browser chrome, another app) without delivering mouseup.
+  // Clear the gesture guard at the platform cancellation boundaries or every later
+  // selectionchange would be ignored until another complete in-page drag happened.
+  const resetPointerSelection = (): void => {
+    selectingWithPointer = false;
+  };
   const onSelectionChange = (): void => {
+    if (selectingWithPointer) return;
     if (document.activeElement && shell.contains(document.activeElement)) return;
     refresh();
   };
@@ -421,7 +444,10 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
     if (event.key === "Escape") hide();
   };
 
-  host.addEventListener("mouseup", onMouseUp);
+  host.addEventListener("mousedown", onMouseDown);
+  document.addEventListener("mouseup", onMouseUp);
+  document.addEventListener("pointercancel", resetPointerSelection);
+  window.addEventListener("blur", resetPointerSelection);
   host.addEventListener("keyup", scheduleRefresh);
   document.addEventListener("selectionchange", onSelectionChange);
   document.addEventListener("keydown", onKeyDown);
@@ -432,7 +458,10 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
 
   return () => {
     disposed = true;
-    host.removeEventListener("mouseup", onMouseUp);
+    host.removeEventListener("mousedown", onMouseDown);
+    document.removeEventListener("mouseup", onMouseUp);
+    document.removeEventListener("pointercancel", resetPointerSelection);
+    window.removeEventListener("blur", resetPointerSelection);
     host.removeEventListener("keyup", scheduleRefresh);
     document.removeEventListener("selectionchange", onSelectionChange);
     document.removeEventListener("keydown", onKeyDown);
