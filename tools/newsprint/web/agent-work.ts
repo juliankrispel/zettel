@@ -35,7 +35,11 @@ const mentionedSeats = (reply: Reply): readonly string[] =>
 
 const visibleMandate = (text: string, seats: readonly string[]): string => {
   let out = text;
-  for (const seat of seats) out = out.replaceAll(`@${seat}`, " ");
+  // A seat name can prefix another (`cc/a`, `cc/ab`). Strip the longest mention first so
+  // removing the shorter name cannot leave the longer one's suffix behind as visible prose.
+  for (const seat of [...seats].sort((a, b) => b.length - a.length || a.localeCompare(b))) {
+    out = out.replaceAll(`@${seat}`, " ");
+  }
   out = out.replace(/\s+/g, " ").trim().replace(/^[,;:—–-]+\s*/, "");
   if (out.length <= 220) return out;
   return `${out.slice(0, 217).trimEnd()}…`;

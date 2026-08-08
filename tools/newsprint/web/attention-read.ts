@@ -8,6 +8,18 @@ export interface VisibleReadTracker {
   watch(element: Element, files: readonly string[]): void;
 }
 
+/** The butler echoes a writer's own file; keep it in history without notifying its author. */
+export const markOwnArrivalRead = (
+  file: string,
+  mintingSeat: string,
+  reader: string,
+  readFiles: Set<string>,
+): boolean => {
+  if (mintingSeat !== reader) return false;
+  readFiles.add(file);
+  return true;
+};
+
 /**
  * Browser visibility source. “Visible” means more than a one-pixel intersection: enough of the
  * target to read must be in the viewport. Long replies need 96px; short targets need their full
@@ -43,6 +55,10 @@ export const createVisibleReadTracker = (opts: {
   readonly dwellMs?: number;
 }): VisibleReadTracker => {
   const watched = new WeakMap<Element, { readonly key: string; readonly stop: () => void }>();
+  // A reconciler can replace the DOM node for the same durable target while its dwell is in
+  // flight. Keying only by Element strands that read on the detached node. The file-set key
+  // lets a new node take ownership and cancels the obsolete observation.
+  const watchedByFiles = new Map<string, { readonly element: Element; readonly stop: () => void }>();
   const dwellMs = opts.dwellMs ?? 900;
 
   return {
@@ -52,6 +68,9 @@ export const createVisibleReadTracker = (opts: {
       const key = unique.join("\0");
       const previous = watched.get(element);
       if (previous?.key === key) return;
+      const previousTarget = watchedByFiles.get(key);
+      if (previousTarget?.element === element) return;
+      previousTarget?.stop();
       previous?.stop();
 
       let timer: ReturnType<typeof setTimeout> | null = null;
@@ -61,6 +80,16 @@ export const createVisibleReadTracker = (opts: {
         if (timer !== null) clearTimeout(timer);
         timer = null;
       };
+      const registration = {
+        element,
+        stop: () => {
+          if (done) return;
+          done = true;
+          cancel();
+          stop();
+          if (watchedByFiles.get(key) === registration) watchedByFiles.delete(key);
+        },
+      };
       stop = opts.observe(element, (visible) => {
         if (done) return;
         if (!visible) { cancel(); return; }
@@ -69,16 +98,12 @@ export const createVisibleReadTracker = (opts: {
           timer = null;
           done = true;
           stop();
+          if (watchedByFiles.get(key) === registration) watchedByFiles.delete(key);
           opts.onRead(unique);
         }, dwellMs);
       });
-      watched.set(element, {
-        key,
-        stop: () => {
-          cancel();
-          stop();
-        },
-      });
+      watched.set(element, { key, stop: registration.stop });
+      watchedByFiles.set(key, registration);
     },
   };
 };

@@ -402,6 +402,12 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
     selectingWithPointer = false;
     refresh();
   };
+  // A drag can end outside the page (browser chrome, another app) without delivering mouseup.
+  // Clear the gesture guard at the platform cancellation boundaries or every later
+  // selectionchange would be ignored until another complete in-page drag happened.
+  const resetPointerSelection = (): void => {
+    selectingWithPointer = false;
+  };
   const onSelectionChange = (): void => {
     if (selectingWithPointer) return;
     if (document.activeElement && shell.contains(document.activeElement)) return;
@@ -440,6 +446,8 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
 
   host.addEventListener("mousedown", onMouseDown);
   document.addEventListener("mouseup", onMouseUp);
+  document.addEventListener("pointercancel", resetPointerSelection);
+  window.addEventListener("blur", resetPointerSelection);
   host.addEventListener("keyup", scheduleRefresh);
   document.addEventListener("selectionchange", onSelectionChange);
   document.addEventListener("keydown", onKeyDown);
@@ -452,6 +460,8 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
     disposed = true;
     host.removeEventListener("mousedown", onMouseDown);
     document.removeEventListener("mouseup", onMouseUp);
+    document.removeEventListener("pointercancel", resetPointerSelection);
+    window.removeEventListener("blur", resetPointerSelection);
     host.removeEventListener("keyup", scheduleRefresh);
     document.removeEventListener("selectionchange", onSelectionChange);
     document.removeEventListener("keydown", onKeyDown);

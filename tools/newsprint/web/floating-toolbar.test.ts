@@ -128,6 +128,19 @@ test("the toolbar stays out of hit-testing until an upward pointer selection is 
   expect(window.getSelection()?.toString()).toBe("Zettel is different.");
 });
 
+test("a pointer selection canceled outside the page does not suppress later selections", () => {
+  const { host, toolbar } = setup();
+  host.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+  selectText(host, rect(200, 100, 80, 16));
+  document.dispatchEvent(new Event("selectionchange"));
+  expect(toolbar()?.classList.contains("is-open")).toBe(false);
+
+  window.dispatchEvent(new Event("blur"));
+  document.dispatchEvent(new Event("selectionchange"));
+
+  expect(toolbar()?.classList.contains("is-open")).toBe(true);
+});
+
 test("comment button calls onComment with the latest model selection and hides", () => {
   const { host, toolbar, mouseup, comments } = setup();
   selectText(host, rect(200, 100, 80, 16));

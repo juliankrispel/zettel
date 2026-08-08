@@ -1612,6 +1612,24 @@ body.is-resizing-pane {
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
+.attention-mark-read {
+  display: block;
+  margin: 0.65rem 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #7a4a1f;
+  font: inherit;
+  font-size: 0.62rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.attention-mark-read:hover { text-decoration: underline; }
+.attention-mark-read:focus-visible {
+  outline: 1px solid rgba(122, 74, 31, 0.45);
+  outline-offset: 3px;
+}
 .attention-footnote {
   margin: 0.5rem 0 0;
   padding-top: 0.4rem;

@@ -57,6 +57,23 @@ test("an anchored thread paints a span carrying its own handle", () => {
   }
 });
 
+test("the rich record keeps its native document structure for assistive technology", () => {
+  const { c } = commented();
+  const { editorHost, railEl } = mountedPair();
+  const ed = mountConversation({ agent: "julian", doc: c.doc, editorHost, railEl });
+  try {
+    expect(editorHost.getAttribute("contenteditable")).toBe("true");
+    expect(editorHost.getAttribute("aria-label")).toBe("Record body");
+    expect(editorHost.getAttribute("role")).toBeNull();
+    expect(editorHost.getAttribute("aria-multiline")).toBeNull();
+    expect(editorHost.querySelector("p")).not.toBeNull();
+  } finally {
+    ed.destroy();
+    editorHost.remove();
+    railEl.remove();
+  }
+});
+
 // THE REGISTRATION GATE (found between tasks, brief predates it). `applyOp` (packages/model/
 // src/ops.ts:65) silently no-ops an `op:"island"` change when no model facet is registered for
 // the island's type -- `if (!facet) return doc;`. Loading a record REPLAYS every txn through

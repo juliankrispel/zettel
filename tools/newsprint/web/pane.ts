@@ -37,6 +37,8 @@ export interface RenderPaneOpts {
   // off the host would silently drop every mark the author applied.
   readonly onSaveEdit?: (handle: string) => void;
   readonly onCancelEdit?: () => void;
+  /** Re-arm view-local observers when reconciliation replaces a durable turn node. */
+  readonly onTurnReplaced?: (handle: string) => void;
 }
 
 /** The node a caller mounts the in-turn editor into. Empty; the pane never writes to it. */
@@ -310,6 +312,7 @@ const syncTurns = (host: HTMLElement, replies: readonly Reply[], opts: RenderPan
     if (keep) return existing;
     const fresh = turn(reply, opts);
     existing?.replaceWith(fresh);
+    if (existing !== null) opts.onTurnReplaced?.(reply.handle);
     return fresh;
   });
 

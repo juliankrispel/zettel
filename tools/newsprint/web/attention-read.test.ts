@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { createVisibleReadTracker, type ObserveVisibility } from "./attention-read.ts";
+import { createVisibleReadTracker, markOwnArrivalRead, type ObserveVisibility } from "./attention-read.ts";
 
 afterEach(() => vi.useRealTimers());
 
@@ -40,4 +40,40 @@ describe("visible-read acknowledgement", () => {
     vi.advanceTimersByTime(500);
     expect(reads).toEqual([]);
   });
+
+  test("a reconciled replacement takes over the same unread files from the detached target", () => {
+    vi.useFakeTimers();
+    const reports = new Map<Element, (visible: boolean) => void>();
+    const stopped = new Set<Element>();
+    const reads: string[][] = [];
+    const tracker = createVisibleReadTracker({
+      observe: (element, onVisibility) => {
+        reports.set(element, onVisibility);
+        return () => { stopped.add(element); };
+      },
+      dwellMs: 500,
+      onRead: (files) => reads.push([...files]),
+    });
+    const stale = document.createElement("div");
+    const replacement = document.createElement("div");
+
+    tracker.watch(stale, ["reply.json"]);
+    reports.get(stale)?.(true);
+    vi.advanceTimersByTime(300);
+    tracker.watch(replacement, ["reply.json"]);
+
+    expect(stopped.has(stale)).toBe(true);
+    vi.advanceTimersByTime(500);
+    expect(reads).toEqual([]);
+    reports.get(replacement)?.(true);
+    vi.advanceTimersByTime(500);
+    expect(reads).toEqual([["reply.json"]]);
+  });
+});
+
+test("the butler's echo of my own file starts read while a peer's file does not", () => {
+  const readFiles = new Set<string>();
+  expect(markOwnArrivalRead("mine.json", "julian", "julian", readFiles)).toBe(true);
+  expect(markOwnArrivalRead("peer.json", "cc/codex", "julian", readFiles)).toBe(false);
+  expect(readFiles).toEqual(new Set(["mine.json"]));
 });

@@ -11,16 +11,6 @@ export interface PaneShell {
   setOpen(open: boolean): void;
 }
 
-const focusableSelector = [
-  "button:not([disabled])",
-  "a[href]",
-  "input:not([disabled])",
-  "textarea:not([disabled])",
-  "select:not([disabled])",
-  "[contenteditable='true']",
-  "[tabindex]:not([tabindex='-1'])",
-].join(",");
-
 const safeStorage = (): PaneStorage | null => {
   try {
     return window.localStorage;
@@ -74,55 +64,20 @@ export const createPaneShell = (opts: {
   scrimEl.hidden = false;
   paneEl.setAttribute("aria-hidden", "true");
   paneEl.setAttribute("role", "dialog");
-  paneEl.setAttribute("aria-modal", "true");
   paneEl.tabIndex = -1;
 
   let open = false;
   let returnFocus: HTMLElement | null = null;
-  const inerted = new Set<HTMLElement>();
 
-  const focusable = (): HTMLElement[] =>
-    [...paneEl.querySelectorAll<HTMLElement>(focusableSelector)]
-      .filter((el) => !el.hidden && el.getAttribute("aria-hidden") !== "true");
-
-  const containFocus = (event: KeyboardEvent): void => {
+  // The pane is a non-modal study surface. The masthead deliberately remains visible above
+  // its scrim, the record may still hold the keyboard caret, and the write alarm must remain
+  // exposed to assistive technology. Treating the pane as modal would make all three claims
+  // false, so Escape is the only document-level behavior this shell owns.
+  const handleKeyDown = (event: KeyboardEvent): void => {
     if (!open) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      opts.onClose();
-      return;
-    }
-    if (event.key !== "Tab") return;
-    const stops = focusable();
-    if (stops.length === 0) {
-      event.preventDefault();
-      paneEl.focus();
-      return;
-    }
-    const first = stops[0]!;
-    const last = stops[stops.length - 1]!;
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  };
-
-  const setBackgroundInert = (inert: boolean): void => {
-    const parent = paneEl.parentElement;
-    if (!parent) return;
-    if (inert) {
-      for (const child of parent.children) {
-        if (!(child instanceof HTMLElement) || child === paneEl || child === scrimEl || child.hasAttribute("inert")) continue;
-        child.setAttribute("inert", "");
-        inerted.add(child);
-      }
-      return;
-    }
-    for (const child of inerted) child.removeAttribute("inert");
-    inerted.clear();
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    event.preventDefault();
+    opts.onClose();
   };
 
   scrimEl.addEventListener("click", opts.onClose);
@@ -155,12 +110,10 @@ export const createPaneShell = (opts: {
       open = nextOpen;
       if (open) {
         returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        setBackgroundInert(true);
-        document.addEventListener("keydown", containFocus);
-        (paneEl.querySelector<HTMLElement>(".pane-close") ?? focusable()[0] ?? paneEl).focus();
+        document.addEventListener("keydown", handleKeyDown);
+        (paneEl.querySelector<HTMLElement>(".pane-close") ?? paneEl).focus();
       } else {
-        document.removeEventListener("keydown", containFocus);
-        setBackgroundInert(false);
+        document.removeEventListener("keydown", handleKeyDown);
         const target = opts.restoreFocus?.() ?? returnFocus;
         returnFocus = null;
         if (target?.isConnected) target.focus();

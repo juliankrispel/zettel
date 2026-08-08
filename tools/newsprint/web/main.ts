@@ -32,7 +32,7 @@ import {
   type FeedEntry,
 } from "./attention.ts";
 import { groupWorkingClaims, renderAttentionPanel } from "./attention-panel.tsx";
-import { createVisibleReadTracker, observeReadableVisibility } from "./attention-read.ts";
+import { createVisibleReadTracker, markOwnArrivalRead, observeReadableVisibility } from "./attention-read.ts";
 import { classifyTxnActivity } from "./activity.ts";
 import { selectorFor } from "./thread-class.ts";
 import { renderThreadUnread } from "./marginalia.ts";
@@ -328,7 +328,10 @@ const watchUnreadThread = (thread: string, scrollToFirst = false): boolean => {
 };
 
 const goToAttentionItem = (item: AttentionItem): void => {
-  if (item.thread !== undefined) goToThread(item.thread, false);
+  if (item.thread !== undefined) {
+    pendingAttentionThreads.delete(item.thread);
+    goToThread(item.thread, false);
+  }
   requestAnimationFrame(() => watchAttentionItem(item, true));
 };
 
@@ -341,6 +344,14 @@ const paintAttention = (): void => {
   const host = document.getElementById("attention");
   if (host === null) return;
   const model = attentionModel();
+  // Pending means "the target has not rendered yet", not "this thread was once unread".
+  // Prune at the cold attention-model seam so a completed dwell can never leave a history
+  // rebuild attached to every later editor paint.
+  const unreadThreads = new Set(model.unreadItems.flatMap((item) =>
+    item.thread === undefined ? [] : [item.thread]));
+  for (const thread of pendingAttentionThreads) {
+    if (!unreadThreads.has(thread)) pendingAttentionThreads.delete(thread);
+  }
   cachedUnreadThreadMessages = unreadThreadMessageCounts(model);
   renderAttentionPanel(
     host,
@@ -362,6 +373,12 @@ const paintAttention = (): void => {
       onDismiss: () => {
         if (!attentionOpen) return;
         attentionOpen = false;
+        paintAttention();
+      },
+      onMarkAllRead: () => {
+        attentionHistoryWatermark = arrivals.events().length - 1;
+        attentionReadFiles.clear();
+        pendingAttentionThreads.clear();
         paintAttention();
       },
       onSelect: (item) => {
@@ -630,6 +647,13 @@ const paintPane = (): void => {
       try { writer?.retractReply(activeHandle, handle); }
       catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
     },
+    onTurnReplaced: () => {
+      // `syncTurns` replaced the node a visibility dwell may have been observing (reaction,
+      // edit, or other reply update). Re-resolve only on that reconciliation event, never on
+      // an ordinary keypress repaint.
+      const thread = activeHandle;
+      if (thread !== null) requestAnimationFrame(() => { watchUnreadThread(thread); });
+    },
     onResolve: (handle) => {
       try { writer?.resolve(handle); } catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
     },
@@ -864,7 +888,8 @@ const connect = (): void => {
       const found = client?.files().find((f) => f.name === frame.file);
       const env = found === undefined ? null : tryEnvelope(found.json);
       const activity = env === null ? null : classifyTxnActivity(env.ops);
-      arrivals.offer({
+      markOwnArrivalRead(frame.file, frame.mintingSeat, AGENT, attentionReadFiles);
+      const attentionChanged = arrivals.offer({
         kind,
         file: frame.file,
         seat: frame.mintingSeat,
@@ -878,7 +903,9 @@ const connect = (): void => {
         }),
       });
       paintAttention();
-      if (activity?.thread !== undefined) {
+      const arrival = arrivals.events().findIndex((event) => event.file === frame.file);
+      const startsUnread = arrival > attentionHistoryWatermark && !attentionReadFiles.has(frame.file);
+      if (attentionChanged && startsUnread && activity?.thread !== undefined) {
         const thread = activity.thread;
         pendingAttentionThreads.add(thread);
         if (thread === activeHandle) requestAnimationFrame(() => {

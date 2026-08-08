@@ -83,6 +83,8 @@ export interface AttentionPanelHandlers {
   readonly onToggle: () => void;
   /** Dismiss without toggling -- outside click, Escape. Separate so it stays idempotent. */
   readonly onDismiss: () => void;
+  /** Explicit acknowledgement for everything currently unread. Opening alone is not a read. */
+  readonly onMarkAllRead: () => void;
   /** Take the reader to every concrete unread target represented by this grouped item. */
   readonly onSelect: (item: AttentionItem) => void;
   /** Open a thread that another seat currently claims to be working in. */
@@ -300,6 +302,11 @@ const Panel = ({ state, handlers, now }: {
             onSelect={handlers.onSelect}
           />
           <Roster present={state.present} known={state.known} />
+          {model.unreadCount > 0 && (
+            <Button className="attention-mark-read" onClick={handlers.onMarkAllRead}>
+              Mark all read
+            </Button>
+          )}
           <p className="attention-footnote">Grouped by thread and ordered by arrival. Times are the writer's own claim.</p>
         </div>
       )}

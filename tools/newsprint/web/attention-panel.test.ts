@@ -18,6 +18,7 @@ const paint = (
   onSelect: (e: AttentionItem) => void = () => {},
   onDismiss = () => {},
   onSelectThread: (thread: string) => void = () => {},
+  onMarkAllRead = () => {},
 ): HTMLElement => {
   const host = document.createElement("div");
   document.body.append(host);
@@ -30,7 +31,7 @@ const paint = (
     working: [],
     ...over,
   };
-  renderAttentionPanel(host, state, { onToggle, onSelect, onDismiss, onSelectThread });
+  renderAttentionPanel(host, state, { onToggle, onSelect, onDismiss, onSelectThread, onMarkAllRead });
   return host;
 };
 
@@ -127,6 +128,19 @@ describe("the bell", () => {
   test("the popover is absent until opened", () => {
     expect(paint({ open: false }).querySelector(".attention-popover")).toBeNull();
     expect(paint({ open: true }).querySelector(".attention-popover")).not.toBeNull();
+  });
+
+  test("unread activity has an explicit mark-all-read action", () => {
+    const onMarkAllRead = vi.fn();
+    const host = paint(
+      { model: model([txn("a.1.json", "cc/codex")], null, -1) },
+      () => {}, () => {}, () => {}, () => {}, onMarkAllRead,
+    );
+
+    host.querySelector<HTMLButtonElement>(".attention-mark-read")?.click();
+    expect(onMarkAllRead).toHaveBeenCalledOnce();
+    expect(paint({ model: model([txn("a.1.json", "cc/codex")], null, 0) })
+      .querySelector(".attention-mark-read")).toBeNull();
   });
 });
 
@@ -375,7 +389,9 @@ describe("dismissing the popover", () => {
       model: buildAttention([], { reader: null, watermark: -1 }),
       present: [], known: [], open: true, reader: null, working: [],
     };
-    const handlers = { onToggle: () => {}, onSelect: () => {}, onDismiss, onSelectThread: () => {} };
+    const handlers = {
+      onToggle: () => {}, onSelect: () => {}, onDismiss, onSelectThread: () => {}, onMarkAllRead: () => {},
+    };
     renderAttentionPanel(host, state, handlers);
     renderAttentionPanel(host, state, handlers);
 

@@ -73,6 +73,18 @@ describe("agent work state", () => {
 
     expect(deriveAgentWork(readThreads(human.doc)[0]!, [], "julian")).toBeNull();
   });
+
+  test("overlapping seat names are stripped from the mandate without leaving a suffix", () => {
+    const human = new Client("julian", base);
+    const { handle } = human.comment(1, 7, 100);
+    human.reply(handle, "@cc/a @cc/ab compare both approaches", 101, ["cc/a", "cc/ab"]);
+
+    expect(deriveAgentWork(readThreads(human.doc)[0]!, [], "julian")).toMatchObject({
+      state: "waiting",
+      seats: ["cc/a", "cc/ab"],
+      detail: "compare both approaches",
+    });
+  });
 });
 
 test("mandate extraction quarantines unrelated and malformed ops", () => {

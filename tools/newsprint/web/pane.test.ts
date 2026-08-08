@@ -453,15 +453,18 @@ test("the pane never tries to read the edit's text itself", () => {
 test("a turn whose content changed replaces its node rather than joining it", () => {
   const t = threadWith(["mine"]);
   const el = paneEl();
-  renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, ...noop });
+  const replaced: string[] = [];
+  const onTurnReplaced = (handle: string) => replaced.push(handle);
+  renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, onTurnReplaced, ...noop });
   const replyHandle = t.view().thread.replies[0]!.handle;
 
   t.c.react(t.handle, replyHandle, "👍", true, 1_785_000_000_095);
-  renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, ...noop });
+  renderPane({ view: t.view(), paneEl: el, agent: "julian", onReact: () => {}, onTurnReplaced, ...noop });
 
   expect(el.querySelectorAll(".turn"), "the stale node was left beside the fresh one").toHaveLength(1);
   expect(el.querySelectorAll(`[data-reply="${replyHandle}"]`)).toHaveLength(1);
   expect(el.querySelector(".rx-row > .chip")!.textContent).toBe("👍 1");
+  expect(replaced).toEqual([replyHandle]);
 });
 
 test("a retracted reply's turn is removed", () => {

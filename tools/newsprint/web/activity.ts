@@ -81,14 +81,18 @@ const threadFromInsert = (op: Record<string, unknown>): string | undefined => {
   return undefined;
 };
 
-/** A path-scoped reply's first inserted marker is the durable handle of that exact turn. */
+/** A path-scoped reply's inserted reply-boundary marker is the durable handle of that turn. */
 const replyFromInsert = (op: Record<string, unknown>): string | undefined => {
   const insert = op["insert"];
   if (!isRecord(insert)) return undefined;
   const content = insert["content"];
   if (!Array.isArray(content)) return undefined;
   for (const item of content) {
-    if (!isRecord(item) || item["kind"] !== "marker") continue;
+    // Reply edits preserve their original `reply` marker and insert only `paragraph`
+    // continuation markers. Treating the first marker of an edit as a handle points at a
+    // block that can never be a `.turn[data-reply]`; no exact target is more honest, and lets
+    // Attention fall back to the reply list.
+    if (!isRecord(item) || item["kind"] !== "marker" || item["markerType"] !== "reply") continue;
     const handle = handleOf(item["id"]);
     if (handle !== undefined) return handle;
   }
