@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
-import { test, expect } from "vitest";
+import { afterEach, test, expect } from "vitest";
 import { createPaneShell } from "./pane-shell.ts";
+
+afterEach(() => document.body.replaceChildren());
 
 const shellEls = (): { paneEl: HTMLElement; scrimEl: HTMLElement } => {
   const paneEl = document.createElement("aside");
@@ -41,6 +43,99 @@ test("clicking the scrim closes the pane", () => {
   scrimEl.click();
 
   expect(closes).toBe(1);
+});
+
+test("opening the non-modal pane focuses it, Escape closes it, and close restores focus", () => {
+  const opener = document.createElement("button");
+  opener.textContent = "Open thread";
+  document.body.append(opener);
+  opener.focus();
+  const { paneEl, scrimEl } = shellEls();
+  const close = document.createElement("button");
+  close.className = "pane-close";
+  paneEl.append(close);
+  let closes = 0;
+  const shell = createPaneShell({ paneEl, scrimEl, onClose: () => { closes += 1; } });
+
+  shell.setOpen(true);
+  expect(document.activeElement).toBe(close);
+  expect(opener.hasAttribute("inert")).toBe(false);
+  expect(paneEl.getAttribute("role")).toBe("dialog");
+  expect(paneEl.getAttribute("aria-modal")).toBeNull();
+
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  expect(closes).toBe(1);
+
+  shell.setOpen(false);
+  expect(opener.hasAttribute("inert")).toBe(false);
+  expect(document.activeElement).toBe(opener);
+});
+
+test("the persistent masthead, write alarm, and editor remain live while the pane is open", () => {
+  const masthead = document.createElement("header");
+  masthead.id = "masthead";
+  const alarm = document.createElement("div");
+  alarm.id = "alarm";
+  alarm.setAttribute("role", "alert");
+  const measure = document.createElement("div");
+  measure.className = "measure";
+  const editor = document.createElement("div");
+  editor.id = "editor";
+  measure.append(editor);
+  document.body.append(masthead, alarm, measure);
+  const { paneEl, scrimEl } = shellEls();
+
+  const shell = createPaneShell({ paneEl, scrimEl, onClose: () => {} });
+  shell.setOpen(true);
+
+  expect(masthead.hasAttribute("inert")).toBe(false);
+  expect(alarm.hasAttribute("inert")).toBe(false);
+  expect(measure.hasAttribute("inert")).toBe(false);
+  expect(editor.hasAttribute("inert")).toBe(false);
+  shell.setOpen(false);
+});
+
+test("a rebuilt opener can be resolved when the pane closes", () => {
+  const oldOpener = document.createElement("button");
+  const replacement = document.createElement("button");
+  document.body.append(oldOpener);
+  oldOpener.focus();
+  const { paneEl, scrimEl } = shellEls();
+  const shell = createPaneShell({ paneEl, scrimEl, onClose: () => {}, restoreFocus: () => replacement });
+  shell.setOpen(true);
+  oldOpener.replaceWith(replacement);
+
+  shell.setOpen(false);
+  expect(document.activeElement).toBe(replacement);
+});
+
+test("the non-modal pane does not trap Tab", () => {
+  const { paneEl, scrimEl } = shellEls();
+  const first = document.createElement("button");
+  const last = document.createElement("button");
+  paneEl.append(first, last);
+  const shell = createPaneShell({ paneEl, scrimEl, onClose: () => {} });
+  shell.setOpen(true);
+
+  first.focus();
+  const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+  document.dispatchEvent(tab);
+  expect(tab.defaultPrevented).toBe(false);
+  shell.setOpen(false);
+});
+
+test("a nested control can consume Escape without closing the pane", () => {
+  const { paneEl, scrimEl } = shellEls();
+  let closes = 0;
+  const shell = createPaneShell({ paneEl, scrimEl, onClose: () => { closes += 1; } });
+  shell.setOpen(true);
+
+  const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  escape.preventDefault(); // mention menu / link editor consumed it first
+  document.dispatchEvent(escape);
+
+  expect(closes).toBe(0);
+  shell.setOpen(false);
 });
 
 test("dragging the pane edge resizes it and remembers the width", () => {

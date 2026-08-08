@@ -9,6 +9,7 @@ export interface RecordCommand {
   readonly command: string;
   readonly copyText: string;
   readonly tooltip: string;
+  readonly disabled?: boolean;
 }
 
 export interface RecordToolsOptions {
@@ -35,7 +36,16 @@ export const recordDisplayName = (docDir: string | null): string => {
 export const recordCommands = (opts: RecordToolsOptions): readonly RecordCommand[] => {
   const cli = opts.cli ?? "zettel";
   const agentSeat = "AGENT-SEAT";
-  const dir = opts.docDir ?? "RECORD-DIR";
+  const dir = opts.docDir;
+  if (dir === null || dir.trim() === "") {
+    return [{
+      label: "Invite agent",
+      command: "",
+      copyText: "",
+      tooltip: "Record path unavailable; reopen with zettel edit to create a path-specific agent brief.",
+      disabled: true,
+    }];
+  }
   const qdir = shellQuote(dir);
   const qbutler = shellQuote(opts.butler || "BUTLER-URL");
   const watch = command([cli, "--agent", agentSeat, "watch", qdir, "--butler", qbutler, "--next", "--json"]);
@@ -152,7 +162,8 @@ const RecordTools = ({ opts, win }: RecordToolsProps) => (
         <div className="record-command" key={item.label}>
           <Button
             aria-label={item.label}
-            tooltip={`${item.tooltip}\n\n${item.command}`}
+            disabled={item.disabled}
+            tooltip={item.command === "" ? item.tooltip : `${item.tooltip}\n\n${item.command}`}
             onClick={(event) => {
               const status = (event.currentTarget as HTMLElement)
                 .closest(".record-toolbar")

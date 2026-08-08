@@ -1,6 +1,9 @@
 import { runLength, type Allocator, type Doc } from "@zettel/model";
 import { blockKeyAt, boundaryAfterBlock, type Editor } from "@zettel/editor";
-import { seatsFromEnvelopes } from "@zettel/marginalia";
+import {
+  mentionedSeats,
+  seatsFromEnvelopes,
+} from "@zettel/marginalia";
 import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts";
 import { handleVocabularyKeydown } from "./input-rules-wiring.ts";
 import { Client } from "../../collab-proto/src/client-core.ts";
@@ -13,6 +16,7 @@ import { mountConversation, skipCollector } from "./boot.ts";
 import { classify, type ThreadView } from "./threads.ts";
 import { renderPane } from "./pane.ts";
 import { createComposer } from "./composer.ts";
+import { deriveAgentWork, mandateFromTxn, type AgentWorkClaim } from "./agent-work.ts";
 import { createWriter, MintRefusedError, type Writer } from "./writes.ts";
 import { createPaneShell, type PaneShell } from "./pane-shell.ts";
 import { mentionableFrom, type MentionableSeat } from "./mention-menu.ts";
@@ -20,10 +24,18 @@ import { DOCUMENT_FEATURES, registerSurface, surfaceAt, type SurfaceHandle } fro
 import { mountTurnEditor, replyToMarkdown, type TurnEditor } from "./turn-editor.ts";
 import { TURN_EDIT_HOST_CLASS } from "./pane.ts";
 import { renderRecordPresence, renderRecordTools, type PresenceSeat } from "./record-tools.tsx";
-import { buildAttention, createArrivalLog, type FeedEntry } from "./attention.ts";
-import { renderAttentionPanel } from "./attention-panel.tsx";
+import {
+  buildAttention,
+  createArrivalLog,
+  unreadThreadMessageCounts,
+  type AttentionItem,
+  type FeedEntry,
+} from "./attention.ts";
+import { groupWorkingClaims, renderAttentionPanel } from "./attention-panel.tsx";
+import { createVisibleReadTracker, markOwnArrivalRead, observeReadableVisibility } from "./attention-read.ts";
 import { classifyTxnActivity } from "./activity.ts";
 import { selectorFor } from "./thread-class.ts";
+import { renderThreadUnread } from "./marginalia.ts";
 import { renderCommentControls } from "./comment-controls.tsx";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
 import { installImageIngest } from "./image-ingest.ts";
@@ -109,14 +121,44 @@ let selectionTimer: ReturnType<typeof setTimeout> | null = null;
 let lastSelectionPayload = "";
 
 // Reader-local attention state. None of this is ever written back to the record: the arrival
-// log is what THIS tab saw on the SSE stream, and the watermark is how far THIS reader has
-// read. Both die with the tab, which is the correct lifetime for "have I looked at this yet" —
+// log is what THIS tab saw on the SSE stream; the history boundary and visibly-read file set
+// are what THIS reader has had a chance to inspect. All die with the tab, which is the correct lifetime for "have I looked at this yet" —
 // a receipt visible to other seats would be a different feature with different consent.
 const arrivals = createArrivalLog();
 // The mount's own thread opener, handed over by `mountConversation` once it exists.
 let openThreadInMount: ((handle: string) => void) | null = null;
 let attentionOpen = false;
-let attentionWatermark = -1;
+// History present when this tab loaded starts read. Live files are acknowledged individually,
+// only after their concrete destination has stayed visibly readable for a short dwell.
+let attentionHistoryWatermark = -1;
+const attentionReadFiles = new Set<string>();
+// Updated only when the Attention model changes, then cheaply re-applied when editor paints
+// rebuild the rail. This keeps the keypress repaint seam O(rendered thread cards), not O(history).
+let cachedUnreadThreadMessages: ReadonlyMap<string, number> = new Map();
+// An arrival can integrate while IME composition deliberately delays its render. The set keeps
+// that thread pending until the shared safe render seam paints the reply into the pane.
+const pendingAttentionThreads = new Set<string>();
+// Point-index the exact wake file + addressed seat to the words that summoned it. `/working`
+// carries that stable file address; resolving it once as each file arrives keeps pane paints
+// O(threads), never O(history) on a keypress repaint.
+const workMandates = new Map<string, string>();
+
+const workMandateKey = (file: string, seat: string): string => `${file}\0${seat}`;
+
+const rememberWorkMandates = (files: readonly { readonly name: string; readonly json: string }[]): void => {
+  for (const file of files) {
+    try {
+      const txn = txnOf(txnFromJson(file.json));
+      for (const seat of mentionedSeats(txn)) {
+        const mandate = mandateFromTxn(txn.ops, seat);
+        if (mandate !== null) workMandates.set(workMandateKey(file.name, seat), mandate);
+      }
+    } catch {
+      // Advisory presentation state: a malformed envelope costs its mandate sentence, while
+      // the loader's quarantine remains the authority on whether the transaction integrates.
+    }
+  }
+};
 
 /**
  * Seed the feed from the record itself, so a freshly opened tab shows the history it is sitting
@@ -151,44 +193,24 @@ const seedAttentionFromRecord = (files: readonly { readonly name: string; readon
       ...(env.meta.time === undefined ? {} : { claimedTime: env.meta.time }),
       activity: activity.kind,
       ...(activity.thread === undefined ? {} : { thread: activity.thread }),
+      ...(activity.reply === undefined ? {} : { reply: activity.reply }),
       ...(activity.anchor === undefined ? {} : { anchor: activity.anchor }),
     });
   }
-  attentionWatermark = arrivals.events().length - 1;
+  attentionHistoryWatermark = arrivals.events().length - 1;
 };
 
-/**
- * Take the reader to what a feed entry is about.
- *
- * A thread entry opens the Study pane on that thread and scrolls its anchor in the reading
- * column into view — the same destination a rail click reaches, so there is one notion of
- * "where that conversation is" rather than a second one owned by the panel. A body entry has
- * no thread, so it scrolls to the block containing the position it touched.
- *
- * Both lookups can fail honestly: an anchor whose text was deleted has no element to scroll to,
- * and a thread can be resolved away. Failing quietly and leaving the reader where they are is
- * correct — the alternative is scrolling somewhere arbitrary and calling it a destination.
- */
-const goToEntry = (entry: FeedEntry): void => {
+const goToThread = (handle: string, scrollAnchor = true): void => {
   const editorEl = $("editor");
-  if (entry.thread !== undefined) {
-    const handle = entry.thread;
-    const anchorEl = editorEl.querySelector<HTMLElement>(selectorFor(handle));
-    // Open the pane even when the anchor is gone: an orphaned thread is still readable, and
-    // `classify` gives it an orphan card precisely so it does not vanish. This goes through
-    // the mount's OWN opener so the anchor is marked active too -- setting main.ts's
-    // `activeHandle` alone opens the pane but leaves the prose unmarked, which is a
-    // half-opened thread.
-    if (openThreadInMount !== null) openThreadInMount(handle);
-    else { activeHandle = handle; paintPane(); } // pre-mount safety; nothing to decorate yet
-    anchorEl?.scrollIntoView({ block: "center", behavior: "smooth" });
-    return;
-  }
-  if (entry.anchor === undefined) return;
-  const blockId = blockIdContaining(entry.anchor);
-  if (blockId === null) return;
-  const blockEl = editorEl.querySelector<HTMLElement>(`[data-z="${CSS.escape(blockId)}"]`);
-  blockEl?.scrollIntoView({ block: "center", behavior: "smooth" });
+  const anchorEl = editorEl.querySelector<HTMLElement>(selectorFor(handle));
+  // Open the pane even when the anchor is gone: an orphaned thread is still readable, and
+  // `classify` gives it an orphan card precisely so it does not vanish. This goes through
+  // the mount's OWN opener so the anchor is marked active too -- setting main.ts's
+  // `activeHandle` alone opens the pane but leaves the prose unmarked, which is a
+  // half-opened thread.
+  if (openThreadInMount !== null) openThreadInMount(handle);
+  else { activeHandle = handle; paintPane(); } // pre-mount safety; nothing to decorate yet
+  if (scrollAnchor) anchorEl?.scrollIntoView({ block: "center", behavior: "smooth" });
 };
 
 /**
@@ -212,10 +234,125 @@ const blockIdContaining = (anchorKey: string): string | null => {
   return null;
 };
 
+const attentionModel = () => buildAttention(arrivals.events(), {
+  reader: AGENT,
+  watermark: attentionHistoryWatermark,
+  readFiles: attentionReadFiles,
+});
+
+const attentionHighlightTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
+
+const highlightAttentionTarget = (target: HTMLElement): void => {
+  const previous = attentionHighlightTimers.get(target);
+  if (previous !== undefined) clearTimeout(previous);
+  target.classList.add("attention-read-target");
+  attentionHighlightTimers.set(target, setTimeout(() => {
+    target.classList.remove("attention-read-target");
+    attentionHighlightTimers.delete(target);
+  }, 4_500));
+};
+
+const visibleReadTracker = createVisibleReadTracker({
+  observe: observeReadableVisibility,
+  onRead: (files) => {
+    let changed = false;
+    for (const file of files) {
+      if (attentionReadFiles.has(file)) continue;
+      attentionReadFiles.add(file);
+      changed = true;
+    }
+    if (changed) paintAttention();
+  },
+});
+
+/** Resolve one arrival's durable address to the precise thing a reader can inspect. */
+const attentionTargetElement = (entry: FeedEntry): HTMLElement | null => {
+  if (entry.thread !== undefined) {
+    const pane = $("pane");
+    if (entry.reply !== undefined) {
+      return pane.querySelector<HTMLElement>(`.turn[data-reply="${CSS.escape(entry.reply)}"]`);
+    }
+    if (entry.activity === "comment") return pane.querySelector<HTMLElement>(".pane-excerpt");
+    if (entry.activity === "resolve") return pane.querySelector<HTMLElement>(".pane-header");
+    // Legacy reply transactions may predate exact reply handles. The reply list is the narrowest
+    // honest fallback; new transactions always carry the concrete `.turn[data-reply]` address.
+    if (entry.activity === "reply") return pane.querySelector<HTMLElement>(".pane-replies");
+    return pane.querySelector<HTMLElement>(".pane-header");
+  }
+
+  const editorEl = $("editor");
+  if (entry.anchor === undefined) return editorEl;
+  const blockId = blockIdContaining(entry.anchor);
+  return blockId === null
+    ? null
+    : editorEl.querySelector<HTMLElement>(`[data-z="${CSS.escape(blockId)}"]`);
+};
+
+/**
+ * Watch every still-unread concrete target in an item. A grouped thread opens at its oldest
+ * unread reply, then the remaining unread replies are highlighted in reading order. Each file
+ * is acknowledged independently only after its own target survives the visibility dwell.
+ */
+const watchAttentionItem = (item: AttentionItem, scrollToFirst: boolean): boolean => {
+  const arrivalByFile = new Map(arrivals.events().map((event, arrival) => [event.file, arrival]));
+  const pending = [...item.targets].reverse().map((entry) => ({
+    entry,
+    files: entry.files.filter((file) =>
+      (arrivalByFile.get(file) ?? -1) > attentionHistoryWatermark && !attentionReadFiles.has(file)),
+  })).filter(({ files }) => files.length > 0);
+
+  const filesByElement = new Map<HTMLElement, string[]>();
+  let first: HTMLElement | null = null;
+  for (const target of pending) {
+    const element = attentionTargetElement(target.entry);
+    if (element === null) continue;
+    first ??= element;
+    const files = filesByElement.get(element) ?? [];
+    files.push(...target.files);
+    filesByElement.set(element, files);
+  }
+
+  for (const [element, files] of filesByElement) {
+    highlightAttentionTarget(element);
+    visibleReadTracker.watch(element, files);
+  }
+  if (scrollToFirst && first !== null) {
+    first.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+  return filesByElement.size > 0;
+};
+
+const watchUnreadThread = (thread: string, scrollToFirst = false): boolean => {
+  const item = attentionModel().unreadItems.find((candidate) => candidate.thread === thread);
+  return item !== undefined && watchAttentionItem(item, scrollToFirst);
+};
+
+const goToAttentionItem = (item: AttentionItem): void => {
+  if (item.thread !== undefined) {
+    pendingAttentionThreads.delete(item.thread);
+    goToThread(item.thread, false);
+  }
+  requestAnimationFrame(() => watchAttentionItem(item, true));
+};
+
+const paintThreadUnread = (): void => {
+  const rail = document.getElementById("rail");
+  if (rail !== null) renderThreadUnread(rail, cachedUnreadThreadMessages);
+};
+
 const paintAttention = (): void => {
   const host = document.getElementById("attention");
   if (host === null) return;
-  const model = buildAttention(arrivals.events(), { reader: AGENT, watermark: attentionWatermark });
+  const model = attentionModel();
+  // Pending means "the target has not rendered yet", not "this thread was once unread".
+  // Prune at the cold attention-model seam so a completed dwell can never leave a history
+  // rebuild attached to every later editor paint.
+  const unreadThreads = new Set(model.unreadItems.flatMap((item) =>
+    item.thread === undefined ? [] : [item.thread]));
+  for (const thread of pendingAttentionThreads) {
+    if (!unreadThreads.has(thread)) pendingAttentionThreads.delete(thread);
+  }
+  cachedUnreadThreadMessages = unreadThreadMessageCounts(model);
   renderAttentionPanel(
     host,
     {
@@ -224,18 +361,13 @@ const paintAttention = (): void => {
       known: [...seatsFromEnvelopes(seatsInRecord)].sort(),
       open: attentionOpen,
       reader: AGENT,
-      watermark: attentionWatermark,
+      working: groupWorkingClaims(enrichedWorkingClaims()),
     },
     {
       onToggle: () => {
         attentionOpen = !attentionOpen;
-        // Opening the panel is the act of reading it, so the watermark advances on open and
-        // not on arrival — otherwise frames that landed while the panel sat open would be
-        // marked read by a reader who never looked at the screen.
-        if (attentionOpen) attentionWatermark = buildAttention(arrivals.events(), {
-          reader: AGENT,
-          watermark: attentionWatermark,
-        }).newestArrival;
+        // Opening is triage, not evidence of reading. Concrete targets acknowledge themselves
+        // only through `visibleReadTracker` after they have stayed readable in the viewport.
         paintAttention();
       },
       onDismiss: () => {
@@ -243,15 +375,27 @@ const paintAttention = (): void => {
         attentionOpen = false;
         paintAttention();
       },
-      onSelect: (entry) => {
+      onMarkAllRead: () => {
+        attentionHistoryWatermark = arrivals.events().length - 1;
+        attentionReadFiles.clear();
+        pendingAttentionThreads.clear();
+        paintAttention();
+      },
+      onSelect: (item) => {
         // Going somewhere closes the panel: it is a popover covering the text the reader just
         // asked to be taken to, so leaving it open would hide the destination.
         attentionOpen = false;
         paintAttention();
-        goToEntry(entry);
+        goToAttentionItem(item);
+      },
+      onSelectThread: (thread) => {
+        attentionOpen = false;
+        paintAttention();
+        goToThread(thread);
       },
     },
   );
+  paintThreadUnread();
 };
 
 const agentsFromFiles = (files: readonly { json: string }[]): Iterable<string> =>
@@ -286,11 +430,15 @@ let workingClaims: readonly WorkingClaim[] = [];
 let activeHandle: string | null = null;
 let paneShell: PaneShell | null = null;
 let commentsSidebarVisible = true;
+let lastPaneHandle: string | null = null;
 
-const workingSeatsFor = (thread: string | null): readonly string[] =>
-  thread === null
-    ? []
-    : [...new Set(workingClaims.filter((c) => c.thread === thread).map((c) => c.seat))].sort();
+const enrichedWorkingClaims = (thread?: string): readonly AgentWorkClaim[] =>
+  workingClaims
+    .filter((claim) => thread === undefined || claim.thread === thread)
+    .map((claim) => {
+      const mandate = workMandates.get(workMandateKey(claim.file, claim.seat));
+      return { ...claim, ...(mandate === undefined ? {} : { mandate }) };
+    });
 
 const syncMastheadHeight = (): void => {
   const masthead = $("masthead");
@@ -458,11 +606,14 @@ const paintPane = (): void => {
   if (!editor) return;
   composer.setThread(activeHandle);
   const view = activeHandle === null ? null : viewFor(editor.doc, activeHandle);
-  paneShell?.setOpen(view !== null);
   renderPane({
     view,
     paneEl: $("pane"),
-    workingSeats: workingSeatsFor(view?.thread.handle ?? null),
+    agentWork: view === null ? null : deriveAgentWork(
+      view.thread,
+      enrichedWorkingClaims(view.thread.handle),
+      AGENT,
+    ),
     agent: AGENT,
     editingHandle,
     onReact: (target, emoji, value) => {
@@ -496,14 +647,32 @@ const paintPane = (): void => {
       try { writer?.retractReply(activeHandle, handle); }
       catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
     },
+    onTurnReplaced: () => {
+      // `syncTurns` replaced the node a visibility dwell may have been observing (reaction,
+      // edit, or other reply update). Re-resolve only on that reconciliation event, never on
+      // an ordinary keypress repaint.
+      const thread = activeHandle;
+      if (thread !== null) requestAnimationFrame(() => { watchUnreadThread(thread); });
+    },
     onResolve: (handle) => {
       try { writer?.resolve(handle); } catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
     },
     onReopen: (handle) => {
       try { writer?.reopen(handle); } catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
     },
+    onAgentWorkAction: (seat) => {
+      if (activeHandle === null) return;
+      // Never overwrite or splice an existing thought. An empty reply gets the durable mention
+      // that makes this a real steer/follow-up; an existing draft is merely focused.
+      if (composer.draftOf(activeHandle).trim() === "" && seat !== "") composer.insertText(`@${seat} `);
+      composer.focus();
+      requestAnimationFrame(() => composer.el.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+    },
     onClose: () => { closeTurnEditor(); editingHandle = null; activeHandle = null; paintPane(); },
   });
+  // Focus can only enter the pane after renderPane has created its controls. Keeping the shell
+  // transition after the render also lets it restore the opener on close without a timer.
+  paneShell?.setOpen(view !== null);
 
   // The in-turn editor is mounted AFTER `renderPane`, into the empty host it just drew, and
   // only when one is owed and none is live. Both halves matter:
@@ -561,6 +730,16 @@ const paintSurface = (): void => {
   paintPane();
   scheduleAttribution();
   paintCommentControls();
+  paintThreadUnread();
+  // Only an arriving notification can populate this set. Deferring the history scan keeps the
+  // synchronous editor repaint seam constant-time while still catching a reply whose render
+  // waited for compositionend.
+  const pendingThread = activeHandle !== null && pendingAttentionThreads.has(activeHandle)
+    ? activeHandle
+    : null;
+  if (pendingThread !== null) requestAnimationFrame(() => {
+    if (watchUnreadThread(pendingThread)) pendingAttentionThreads.delete(pendingThread);
+  });
 };
 
 // ---- transport (same butler as every agent) --------------------------------
@@ -669,6 +848,7 @@ const refresh = async (): Promise<void> => {
   // RENDER waits for a flush-safe boundary (peerArrived below), because rendering a Store
   // that does not yet hold the user's unflushed keystrokes would discard them.
   client.integrate(fresh);
+  rememberWorkMandates(fresh);
   const arriving = fresh.map((f) => txnOf(txnFromJson(f.json)));
   // `resolveAgainst: client.doc` (C1): `client.integrate` ran on the line above, so the Store's
   // doc already contains every one of these transactions. Resolving island types against IT --
@@ -708,7 +888,8 @@ const connect = (): void => {
       const found = client?.files().find((f) => f.name === frame.file);
       const env = found === undefined ? null : tryEnvelope(found.json);
       const activity = env === null ? null : classifyTxnActivity(env.ops);
-      arrivals.offer({
+      markOwnArrivalRead(frame.file, frame.mintingSeat, AGENT, attentionReadFiles);
+      const attentionChanged = arrivals.offer({
         kind,
         file: frame.file,
         seat: frame.mintingSeat,
@@ -717,10 +898,20 @@ const connect = (): void => {
         ...(activity === null ? {} : {
           activity: activity.kind,
           ...(activity.thread === undefined ? {} : { thread: activity.thread }),
+          ...(activity.reply === undefined ? {} : { reply: activity.reply }),
           ...(activity.anchor === undefined ? {} : { anchor: activity.anchor }),
         }),
       });
       paintAttention();
+      const arrival = arrivals.events().findIndex((event) => event.file === frame.file);
+      const startsUnread = arrival > attentionHistoryWatermark && !attentionReadFiles.has(frame.file);
+      if (attentionChanged && startsUnread && activity?.thread !== undefined) {
+        const thread = activity.thread;
+        pendingAttentionThreads.add(thread);
+        if (thread === activeHandle) requestAnimationFrame(() => {
+          if (watchUnreadThread(thread)) pendingAttentionThreads.delete(thread);
+        });
+      }
     } catch {
       // Attention is advisory. A malformed frame costs an entry, never the document surface.
     }
@@ -762,6 +953,7 @@ const connect = (): void => {
         typeof c.file === "string" &&
         typeof c.since === "number");
       paintPane();
+      paintAttention();
     } catch {
       // Working status is ephemeral; malformed status must not disturb editing.
     }
@@ -810,6 +1002,7 @@ const load = async (): Promise<void> => {
   const body = (await (await fetch(`${BUTLER}/doc`)).json()) as { base: unknown; txns: { name: string; content: unknown }[] };
   const files = asFiles(body.txns);
   client = new Client(AGENT, JSON.stringify(body.base), files, skips.sink);
+  rememberWorkMandates(files);
   for (const agent of agentsFromFiles(files)) seatsInRecord.add(agent);
   seedAttentionFromRecord(files);
   recomputeMentionSeats();
@@ -827,6 +1020,14 @@ const load = async (): Promise<void> => {
     paneEl: $("pane"),
     scrimEl: $("pane-scrim"),
     onClose: () => { activeHandle = null; paintPane(); },
+    restoreFocus: () => {
+      if (lastPaneHandle !== null && commentsSidebarVisible) {
+        const card = [...$("rail").querySelectorAll<HTMLElement>(".rail-card")]
+          .find((candidate) => candidate.dataset["thread"] === lastPaneHandle && !candidate.hidden);
+        if (card) return card;
+      }
+      return $("editor");
+    },
   });
   $("pane").append(composer.el);
 
@@ -859,7 +1060,13 @@ const load = async (): Promise<void> => {
     registerOpenThread: (open) => { openThreadInMount = open; },
     onOpen: (handle) => {
       activeHandle = handle;
+      lastPaneHandle = handle;
       recomputeMentionSeats(); // composer opened: refresh the @ menu from current roster ∪ authors
+      // The mount paints immediately after this callback. Observe on the next frame so a rail
+      // click counts only replies that are genuinely on-screen, never the act of opening.
+      requestAnimationFrame(() => {
+        if (watchUnreadThread(handle)) pendingAttentionThreads.delete(handle);
+      });
     },
     // THE ONE REPAINT SEAM (round-1 review, Important): boot.ts's `editor.subscribe(paint)` is
     // already this surface's single "the doc changed, redraw" signal for the rail; the pane

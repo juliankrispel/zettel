@@ -1,8 +1,8 @@
 /** @jsxImportSource preact */
 // tools/newsprint/web/attention-panel.tsx
 //
-// The attention panel: roster on top (who is present NOW), activity feed below, unread badge
-// on the bell. The model lives in `attention.ts`; this file only paints it.
+// The attention panel: actionable triage first, roster context second, unread badge on the bell.
+// The model lives in `attention.ts`; this file only paints it.
 //
 // The distinction the roster draws is the load-bearing one. A seat in the butler's presence
 // roster is connected right now. A seat that merely appears in the record wrote here once and
@@ -18,7 +18,12 @@
 import { agentColor } from "@zettel/marginalia";
 import { render } from "preact";
 import { formatClaimedTime } from "./attribution.ts";
-import { entryHasTarget, entrySummary, type AttentionModel, type FeedEntry } from "./attention.ts";
+import {
+  attentionItemSummary,
+  triageAttention,
+  type AttentionItem,
+  type AttentionModel,
+} from "./attention.ts";
 import { initialOf } from "./mention-menu.ts";
 import { Button } from "./ui.tsx";
 
@@ -30,21 +35,60 @@ export interface AttentionPanelState {
   readonly known: readonly string[];
   readonly open: boolean;
   readonly reader: string | null;
-  /**
-   * The reader's read-watermark, as an ARRIVAL INDEX. It is passed in rather than derived
-   * from `model.unreadCount`, because entry counts and arrival indices are different spaces
-   * once bursts coalesce -- nine arrivals can be one entry, so no arithmetic on the entry
-   * count can recover which arrivals were read.
-   */
-  readonly watermark: number;
+  /** Working claims are ephemeral butler state, grouped here by durable thread address. */
+  readonly working: readonly WorkingThread[];
 }
+
+export interface WorkingThread {
+  readonly thread: string;
+  readonly seats: readonly string[];
+  readonly since: number;
+  /** The waking turn's own words, when the transaction can be read. */
+  readonly mandate?: string;
+}
+
+export const groupWorkingClaims = (
+  claims: readonly {
+    readonly seat: string;
+    readonly thread: string;
+    readonly since: number;
+    readonly mandate?: string;
+  }[],
+): readonly WorkingThread[] => {
+  const byThread = new Map<string, WorkingThread>();
+  for (const claim of claims) {
+    const current = byThread.get(claim.thread);
+    if (current === undefined) {
+      byThread.set(claim.thread, {
+        thread: claim.thread,
+        seats: [claim.seat],
+        since: claim.since,
+        ...(claim.mandate === undefined ? {} : { mandate: claim.mandate }),
+      });
+      continue;
+    }
+    byThread.set(claim.thread, {
+      ...current,
+      seats: current.seats.includes(claim.seat) ? current.seats : [...current.seats, claim.seat],
+      since: Math.min(current.since, claim.since),
+      ...(current.mandate !== undefined
+        ? { mandate: current.mandate }
+        : claim.mandate === undefined ? {} : { mandate: claim.mandate }),
+    });
+  }
+  return [...byThread.values()].sort((a, b) => a.since - b.since || a.thread.localeCompare(b.thread));
+};
 
 export interface AttentionPanelHandlers {
   readonly onToggle: () => void;
   /** Dismiss without toggling -- outside click, Escape. Separate so it stays idempotent. */
   readonly onDismiss: () => void;
-  /** Take the reader to whatever this entry is about. */
-  readonly onSelect: (entry: FeedEntry) => void;
+  /** Explicit acknowledgement for everything currently unread. Opening alone is not a read. */
+  readonly onMarkAllRead: () => void;
+  /** Take the reader to every concrete unread target represented by this grouped item. */
+  readonly onSelect: (item: AttentionItem) => void;
+  /** Open a thread that another seat currently claims to be working in. */
+  readonly onSelectThread: (thread: string) => void;
 }
 
 /** Seats that wrote here but are not connected now. Never merged with `present`. */
@@ -119,25 +163,23 @@ const Roster = ({ present, known }: { readonly present: readonly string[]; reado
   );
 };
 
-const Entry = ({ entry, unread, now, onSelect }: {
-  readonly entry: FeedEntry;
-  readonly unread: boolean;
+const Entry = ({ item, now, onSelect }: {
+  readonly item: AttentionItem;
   readonly now?: number;
-  readonly onSelect: (entry: FeedEntry) => void;
+  readonly onSelect: (item: AttentionItem) => void;
 }) => {
   // The claimed time is rendered as a LABEL and never as the ordering. `formatClaimedTime`
   // already says "time unclaimed" when a writer claimed none, which is the honest string. The
   // exact ISO stamp rides on a native `title`: inside a scrolling popover a styled tooltip
   // gets clipped by the scroll box, and a native one is drawn by the browser outside the
   // document flow, so it cannot be.
-  const claimed = formatClaimedTime(entry.claimedLast, now);
-  const targeted = entryHasTarget(entry);
+  const claimed = formatClaimedTime(item.claimedLast, now);
   const body = (
     <>
-      <SeatChip seat={entry.seat} />
+      <SeatChip seat={item.seats[0]!} />
       <span className="attention-entry-body">
-        <span className="attention-entry-summary">{entrySummary(entry)}</span>
-        {entry.mentionsYou && <span className="attention-entry-badge">mentions you</span>}
+        <span className="attention-entry-summary">{attentionItemSummary(item)}</span>
+        {item.mentionsYou && <span className="attention-entry-badge">mentions you</span>}
         <span className="attention-entry-claimed" title={`claimed by the writer: ${claimed.exact}`}>
           {claimed.text}
         </span>
@@ -146,27 +188,78 @@ const Entry = ({ entry, unread, now, onSelect }: {
   );
   return (
     <li
-      className={`attention-entry${unread ? " attention-entry-unread" : ""}${entry.mentionsYou ? " attention-entry-mention" : ""}`}
-      data-file={entry.id}
-      data-activity={entry.activity}
+      className={`attention-entry attention-entry-unread${item.mentionsYou ? " attention-entry-mention" : ""}`}
+      data-file={item.id}
+      data-thread={item.thread}
+      data-activity={item.activities.map((part) => part.activity).join(" ")}
     >
-      {/* An entry with nowhere to go is NOT a button. A control that looks clickable and does
-          nothing teaches the reader that the panel is broken; a plain row teaches nothing. */}
-      {targeted
-        ? (
-          <button
-            type="button"
-            className="attention-entry-go"
-            onClick={() => onSelect(entry)}
-            title={entry.thread === undefined ? "go to this change" : "open this thread"}
-          >
-            {body}
-          </button>
-        )
-        : <span className="attention-entry-go attention-entry-inert">{body}</span>}
+      <button
+        type="button"
+        className="attention-entry-go"
+        onClick={() => onSelect(item)}
+        title={item.thread !== undefined ? "open this thread" : item.anchor !== undefined ? "go to this change" : "go to record"}
+      >
+        {body}
+      </button>
     </li>
   );
 };
+
+const TriageSection = ({ heading, empty, items, now, onSelect }: {
+  readonly heading: string;
+  readonly empty: string;
+  readonly items: readonly AttentionItem[];
+  readonly now?: number;
+  readonly onSelect: (item: AttentionItem) => void;
+}) => (
+  <section className="attention-section">
+    <h3 className="attention-heading">{heading}</h3>
+    {items.length === 0
+      ? <p className="attention-empty">{empty}</p>
+      : (
+        <ol className="attention-feed">
+          {items.map((item) => <Entry key={item.id} item={item} now={now} onSelect={onSelect} />)}
+        </ol>
+      )}
+  </section>
+);
+
+const WorkingNow = ({ working, onSelect }: {
+  readonly working: readonly WorkingThread[];
+  readonly onSelect: (thread: string) => void;
+}) => (
+  <section className="attention-section">
+    <h3 className="attention-heading">Working now</h3>
+    {working.length === 0
+      ? <p className="attention-empty">no thread is claimed</p>
+      : (
+        <ul className="attention-working-list">
+          {working.map((item) => {
+            const label = item.seats.length === 1 ? item.seats[0]! : `${item.seats.length} collaborators`;
+            return (
+              <li className="attention-working" key={item.thread} data-thread={item.thread}>
+                <button
+                  type="button"
+                  className="attention-entry-go attention-working-go"
+                  onClick={() => onSelect(item.thread)}
+                  title="open this thread"
+                >
+                  <SeatChip seat={item.seats[0]!} />
+                  <span className="attention-entry-body">
+                    <span className="attention-entry-summary">{label}</span>
+                    <span className="attention-working-status">working in thread</span>
+                    {item.mandate !== undefined && (
+                      <span className="attention-working-mandate">{item.mandate}</span>
+                    )}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+  </section>
+);
 
 const Panel = ({ state, handlers, now }: {
   readonly state: AttentionPanelState;
@@ -174,6 +267,7 @@ const Panel = ({ state, handlers, now }: {
   readonly now?: number;
 }) => {
   const { model } = state;
+  const triage = triageAttention(model);
   return (
     <div className="attention">
       <Button
@@ -191,25 +285,29 @@ const Panel = ({ state, handlers, now }: {
         )}
       </Button>
       {state.open && (
-        <div className="attention-popover" role="group" aria-label="attention">
+        <div className="attention-popover" role="group" aria-label="attention triage">
+          <TriageSection
+            heading="Needs you"
+            empty="no direct mentions"
+            items={triage.needsYou}
+            now={now}
+            onSelect={handlers.onSelect}
+          />
+          <WorkingNow working={state.working} onSelect={handlers.onSelectThread} />
+          <TriageSection
+            heading="Still unread"
+            empty="nothing unread"
+            items={triage.since}
+            now={now}
+            onSelect={handlers.onSelect}
+          />
           <Roster present={state.present} known={state.known} />
-          <h3 className="attention-heading">Activity</h3>
-          {model.entries.length === 0
-            ? <p className="attention-empty">nothing has arrived yet</p>
-            : (
-              <ol className="attention-feed">
-                {model.entries.map((e) => (
-                  <Entry
-                    key={e.id}
-                    entry={e}
-                    unread={e.lastArrival > state.watermark}
-                    now={now}
-                    onSelect={handlers.onSelect}
-                  />
-                ))}
-              </ol>
-            )}
-          <p className="attention-footnote">Ordered by arrival. Times are the writer's own claim.</p>
+          {model.unreadCount > 0 && (
+            <Button className="attention-mark-read" onClick={handlers.onMarkAllRead}>
+              Mark all read
+            </Button>
+          )}
+          <p className="attention-footnote">Grouped by thread and ordered by arrival. Times are the writer's own claim.</p>
         </div>
       )}
     </div>

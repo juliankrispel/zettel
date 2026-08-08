@@ -1,0 +1,93 @@
+import { describe, expect, test } from "vitest";
+import { doc, marker, pid, serialize, text } from "@zettel/model";
+import { readThreads } from "@zettel/marginalia";
+import { Client } from "../../collab-proto/src/client-core.ts";
+import { txnFromJson } from "../../collab-proto/src/txn-io.ts";
+import { deriveAgentWork, mandateFromTxn, type AgentWorkClaim } from "./agent-work.ts";
+
+const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), "Shared record")));
+
+const assigned = () => {
+  const human = new Client("julian", base);
+  const { handle } = human.comment(1, 7, 100);
+  const wake = human.reply(handle, "@cc/codex audit the collaboration states", 101, ["cc/codex"]);
+  return { human, handle, wake };
+};
+
+describe("agent work state", () => {
+  test("a minted agent mention makes the next move explicit", () => {
+    const { human, handle } = assigned();
+    const view = deriveAgentWork(readThreads(human.doc)[0]!, [], "julian");
+
+    expect(view).toMatchObject({
+      state: "waiting",
+      seats: ["cc/codex"],
+      title: "Waiting for cc/codex",
+      detail: "audit the collaboration states",
+      nextMove: "cc/codex has the next move.",
+      action: "Follow up",
+    });
+    expect(readThreads(human.doc)[0]!.handle).toBe(handle);
+  });
+
+  test("a live claim replaces waiting with working and keeps the waking mandate", () => {
+    const { human, handle, wake } = assigned();
+    const env = txnFromJson(wake.json);
+    const mandate = mandateFromTxn(env.ops, "cc/codex");
+    const claims: AgentWorkClaim[] = [{ seat: "cc/codex", thread: handle, file: wake.name, since: 10, mandate: mandate! }];
+
+    expect(deriveAgentWork(readThreads(human.doc)[0]!, claims, "julian")).toMatchObject({
+      state: "working",
+      title: "cc/codex is working",
+      detail: "audit the collaboration states",
+      nextMove: "cc/codex has the next move.",
+      action: "Steer",
+    });
+  });
+
+  test("an unmarked agent reply is not falsely presented as a completion handoff", () => {
+    const { human, handle } = assigned();
+    const agent = new Client("cc/codex", base, human.files());
+    agent.reply(handle, "The interaction is ready to review.", 102);
+
+    expect(deriveAgentWork(readThreads(agent.doc)[0]!, [], "julian")).toBeNull();
+  });
+
+  test("an agent's minted mention of this reader is needs-input, not generic ready", () => {
+    const { human, handle } = assigned();
+    const agent = new Client("cc/codex", base, human.files());
+    agent.reply(handle, "@julian choose the tighter wording", 102, ["julian"]);
+
+    expect(deriveAgentWork(readThreads(agent.doc)[0]!, [], "julian")).toMatchObject({
+      state: "needs-input",
+      title: "cc/codex needs your input",
+      detail: "choose the tighter wording",
+      nextMove: "You have the next move.",
+    });
+  });
+
+  test("plain @text is not promoted into workflow", () => {
+    const human = new Client("julian", base);
+    const { handle } = human.comment(1, 7, 100);
+    human.reply(handle, "@cc/codex is plain because the seat was not mintable", 101, []);
+
+    expect(deriveAgentWork(readThreads(human.doc)[0]!, [], "julian")).toBeNull();
+  });
+
+  test("overlapping seat names are stripped from the mandate without leaving a suffix", () => {
+    const human = new Client("julian", base);
+    const { handle } = human.comment(1, 7, 100);
+    human.reply(handle, "@cc/a @cc/ab compare both approaches", 101, ["cc/a", "cc/ab"]);
+
+    expect(deriveAgentWork(readThreads(human.doc)[0]!, [], "julian")).toMatchObject({
+      state: "waiting",
+      seats: ["cc/a", "cc/ab"],
+      detail: "compare both approaches",
+    });
+  });
+});
+
+test("mandate extraction quarantines unrelated and malformed ops", () => {
+  expect(mandateFromTxn([{ nope: true }, null], "cc/codex")).toBeNull();
+  expect(mandateFromTxn([{ insert: { content: [{ kind: "text", text: "hello" }] } }], "cc/codex")).toBeNull();
+});

@@ -44,16 +44,65 @@ const indicator = (v: ThreadView, onOpen: (handle: string) => void): HTMLElement
   const meta = document.createElement("span");
   meta.className = "rail-meta";
   const n = v.thread.replies.length;
-  meta.textContent = `${v.thread.replies[0]?.author ?? ""} · ${n} ${n === 1 ? "reply" : "replies"}`;
-  el.append(kind, meta);
-  el.onclick = () => onOpen(v.thread.handle);
+  const author = v.thread.replies[0]?.author ?? "unknown seat";
+  meta.textContent = `${author} · ${n} ${n === 1 ? "reply" : "replies"}`;
+  el.dataset["replyCount"] = String(n);
+  const baseLabel = `Thread by ${author}, ${n} ${n === 1 ? "reply" : "replies"}`;
+  el.dataset["baseLabel"] = baseLabel;
+  el.setAttribute("aria-label", baseLabel);
+  const unread = document.createElement("span");
+  unread.className = "rail-unread";
+  unread.hidden = true;
+  unread.setAttribute("aria-hidden", "true");
+  el.append(kind, meta, unread);
+  el.onclick = () => {
+    el.focus();
+    onOpen(v.thread.handle);
+  };
   return el;
+};
+
+/**
+ * Reconcile reader-local unread state onto freshly rendered (and cached resolved) rail cards.
+ * Keeping this out of `renderMarginalia` means editor paints remain independent of arrival
+ * history; main.ts hands over a tiny cached map produced on Attention's event/read seams.
+ */
+export const renderThreadUnread = (
+  railEl: HTMLElement,
+  unreadByThread: ReadonlyMap<string, number>,
+): void => {
+  for (const card of railEl.querySelectorAll<HTMLButtonElement>(".rail-card[data-thread]")) {
+    const handle = card.dataset["thread"];
+    if (handle === undefined) continue;
+    const count = unreadByThread.get(handle) ?? 0;
+    const marker = card.querySelector<HTMLElement>(".rail-unread");
+    const baseLabel = card.dataset["baseLabel"] ?? card.getAttribute("aria-label") ?? "Thread";
+    card.classList.toggle("is-unread", count > 0);
+    if (count > 0) {
+      card.dataset["unreadCount"] = String(count);
+      if (marker !== null) {
+        marker.hidden = false;
+        marker.textContent = `${count} new`;
+      }
+      card.setAttribute("aria-label", `${baseLabel}, ${count} unread`);
+      continue;
+    }
+    delete card.dataset["unreadCount"];
+    if (marker !== null) {
+      marker.hidden = true;
+      marker.textContent = "";
+    }
+    card.setAttribute("aria-label", baseLabel);
+  }
 };
 
 const refreshGroupHandlers = (details: HTMLDetailsElement, group: readonly ThreadView[], onOpen: (handle: string) => void): void => {
   for (const v of group) {
     const el = details.querySelector<HTMLButtonElement>(`.rail-card[data-thread="${v.thread.handle}"]`);
-    if (el) el.onclick = () => onOpen(v.thread.handle);
+    if (el) el.onclick = () => {
+      el.focus();
+      onOpen(v.thread.handle);
+    };
   }
 };
 
