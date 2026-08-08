@@ -40,10 +40,28 @@ branch present**:
 Same test names as on the branch, same nondeterminism, **including the `comment` test** — which
 flakes on `main`, where the `cmdComment` change does not exist. Not caused by the slice.
 
-Method note: `git worktree add` onto `main`, then the primary's `node_modules` mirrored in by
-**symlink** (`ln -s`), never `pnpm install` from a worktree — a worktree predating a workspace
-package otherwise carries stale per-package links. Symlinks were removed *before*
+### Method, and the trap inside it — read this before reusing it
+
+`git worktree add` onto `main`, then the primary's `node_modules` mirrored in by **symlink**
+(`ln -s`), never `pnpm install` from a worktree. Symlinks were removed *before*
 `git worktree remove` so it could not follow one into the primary tree.
+
+**⚠️ The symlink mirroring is not a clean checkout, and saying "I ran it on `main`" overstates
+what happened.** Workspace dependencies (`@zettel/model`, `@zettel/marginalia`, …) resolve
+*through* those symlinks into the **primary** checkout — which was on the branch. So this run
+was `main`'s `tools/zettel-cli` **sources** against **partly-branch libraries**. That is the
+worktree-resolution trap from the margin-editor slice, wearing a lab coat: the same stale/foreign
+`node_modules` edge, arrived at deliberately instead of by accident, and therefore easier to miss.
+
+**When the method is valid:** the question is about sources that live *in the worktree*.
+**When it is invalid:** the question touches anything reached *through* the symlinks — any
+`packages/**` behaviour, any cross-package contract, any type or runtime change in a workspace
+dep. For those, only a real install will do.
+
+**Why this attribution survives it anyway:** the suspect change (`8473c6a`) is in `cmdComment`,
+whose `main` version lived in the worktree and was the version executed — and the flake fired
+regardless. The claim rests on a file the method resolves correctly. Had the suspicion been about
+`@zettel/marginalia`'s parsing or refusal behaviour, this run would have proved nothing.
 
 ## Likely mechanism
 
