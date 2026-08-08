@@ -36,15 +36,14 @@ const openThread = async (page: Page, s: Session): Promise<void> => {
   await expect(page.locator("#pane")).toBeVisible();
 };
 
-// EXPECTED RED until the reply format can carry block types. The composer's DOM is already
-// correct -- <ul><li>hello</li></ul><blockquote>boing</blockquote> -- so the rules fire and the
-// editor holds real blocks. What fails is the RECORD: buildReplyRich takes InlinePara[],
-// paragraphs with inline spans and nothing else, so Client.reply flattens every block to a
-// paragraph and the markdown syntax survives as literal characters.
-//
-// Marked `fail` rather than deleted so the defect is counted, not remembered: when the format
-// learns block types this flips green and Playwright reports the unexpected pass.
-test.fail();
+// PINNED GREEN 2026-08-07 (Task 10, the `test.fail()` this file carried since `0b3d770`
+// flips here). The composer's DOM was already correct -- <ul><li>hello</li></ul>
+// <blockquote>boing</blockquote> -- the rules fired and the editor held real blocks; what was
+// missing was the RECORD side: `buildReplyRich` took `InlinePara[]`, paragraphs with inline
+// spans and nothing else, so `Client.reply` flattened every block to a paragraph and the
+// markdown syntax survived as literal characters. Task 1 gave `InlinePara` a `kind:
+// ReplyBlockKind`; Task 10 opened `REPLY_FEATURES.blocks` (surfaces.ts) to read that the record
+// can now keep what the composer already built. This test is what proves the two halves met.
 test("a bullet typed in the composer becomes a list, and reaches the record as one", async ({ page }) => {
   const s = await startSession();
   try {

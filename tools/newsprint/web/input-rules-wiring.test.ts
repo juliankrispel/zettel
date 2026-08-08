@@ -336,19 +336,19 @@ test("a heading rule is declined on the reply surface", () => {
   expect(el.textContent).toBe("##");
 });
 
-// CUT 2026-08-07: the reply surface has no block vocabulary, so a bullet is DECLINED and the
-// author keeps the characters they typed. That is the honest failure -- the alternative
-// shipped a <ul> on screen and stored the literal text "- hello".
-//
-// The both-halves requirement is met elsewhere: the DOCUMENT surface converts every one of
-// these (the tests at the top of this file), so this gate is not one that only ever says no.
-test("the reply surface declines a bullet and leaves the characters alone", () => {
+// OPENED 2026-08-07: the reply surface now carries the record's block vocabulary
+// (surfaces.ts's REPLY_FEATURES, re-derived from `ReplyBlockKind`), so a bullet converts here
+// exactly as it does on the document surface below -- the gap this test used to guard
+// (0b3d770, "it gains the gestures, and the record cannot hold the result") is closed on the
+// record side (buildReplyRich takes `InlinePara.kind`), so the surface no longer has to
+// pretend it cannot.
+test("the reply surface converts a bullet, same as the document surface", () => {
   const { deps } = setup("-", { features: REPLY_FEATURES });
   const e = key(" ");
-  expect(handleVocabularyKeydown(e, deps)).toBe(false);
-  expect(e.defaultPrevented).toBe(false);
-  expect(el.querySelector("ul")).toBeNull();
-  expect(el.textContent).toBe("-");
+  expect(handleVocabularyKeydown(e, deps)).toBe(true);
+  expect(e.defaultPrevented).toBe(true);
+  expect(el.querySelector("ul > li")).not.toBeNull();
+  expect(el.textContent).toBe(""); // the dash was consumed, nothing else typed
 });
 
 // Inline marks ARE representable in a reply, so Cmd/Ctrl+E must still work there -- the cut is

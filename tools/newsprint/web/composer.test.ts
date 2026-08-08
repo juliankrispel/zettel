@@ -259,10 +259,14 @@ test("the composer registers one surface and attaches one floating toolbar", () 
   const labels = [...document.querySelectorAll(".floating-toolbar-btn")]
     .map((b) => b.getAttribute("aria-label"));
   expect(labels, "a draft is not in the record, so there is nothing to anchor to").not.toContain("Comment on selection");
-  // CUT 2026-08-07: no block buttons -- the reply format cannot keep a block, so offering one
-  // would show the author a list and store the characters "- hello".
-  for (const gone of ["Heading 1", "Paragraph", "Code block", "Bulleted list", "Blockquote", "Todo list"]) {
+  // OPENED 2026-08-07: headings stay out (R-1, outline vocabulary) but the reply format can now
+  // keep the other five block kinds (surfaces.ts's REPLY_FEATURES), so their buttons -- and
+  // Paragraph, which rides along with any open block vocabulary -- are offered.
+  for (const gone of ["Heading 1", "Heading 2", "Heading 3"]) {
     expect(labels, `a reply must not offer ${gone}`).not.toContain(gone);
+  }
+  for (const present of ["Paragraph", "Code block", "Bulleted list", "Blockquote", "Todo list"]) {
+    expect(labels, `a reply must offer ${present} now that the record can keep it`).toContain(present);
   }
   expect(labels, "inline marks are representable and stay").toContain("Inline code");
   expect(labels).toContain("Edit link");

@@ -25,16 +25,17 @@ test("REPLY_FEATURES has no headings, no comment, no image; DOCUMENT_FEATURES ha
   expect(DOCUMENT_FEATURES.image).toBe(true);
 });
 
-// CUT 2026-08-07: a reply carries NO block vocabulary, because the reply format
-// (`InlinePara[]`) cannot keep one. Offering lists and quotes converted "- hello" into a real
-// <ul> on screen and then stored the literal characters "- hello" -- a feature that silently
-// corrupts, which is strictly worse than one that is absent. The composer advertises only what
-// the record keeps; the gap is counted by a test.fail() gate in composer-vocabulary.e2e.ts.
-test("the reply offers NO block features, so nothing it converts can be lost", () => {
-  for (const b of ["list", "ordered-list", "todo-list", "blockquote", "code-block", "heading"] as const) {
-    expect(REPLY_FEATURES.blocks.has(b), `reply must not offer ${b} until the record can keep it`).toBe(false);
-  }
-  expect(REPLY_FEATURES.blocks.size).toBe(0);
+// OPENED 2026-08-07: the reply format (`InlinePara.kind: ReplyBlockKind`, Task 1) can now keep
+// a block, so the guess that shipped as an empty `blocks` set (0b3d770 -- "it gains the
+// gestures, and the record cannot hold the result") is no longer necessary. This is a READING of
+// what the format accepts, not a judgement about what a composer should offer -- headings stay
+// out on principle (R-1, an outline is the document's vocabulary, not a turn's), and images stay
+// out on scope, not principle.
+test("REPLY_FEATURES.blocks is exactly what the reply format accepts", () => {
+  expect([...REPLY_FEATURES.blocks].sort())
+    .toEqual(["blockquote", "code-block", "list", "ordered-list", "todo-list"].sort());
+  expect(REPLY_FEATURES.blocks.has("heading"), "R-1: headings are outline vocabulary").toBe(false);
+  expect(REPLY_FEATURES.image, "R-1: images are out as SCOPE, not principle").toBe(false);
 });
 
 // Inline marks are unaffected: they ARE representable -- `InlinePara.spans` carries them, and

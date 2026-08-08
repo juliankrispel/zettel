@@ -15,17 +15,21 @@
 // handle this test invented. A structure built any other way would prove nothing about the
 // surface an author actually types into.
 //
-// WHY THE LIST IS BUILT THROUGH THE EDITOR API rather than by typing "- one": the composer's
-// block vocabulary is still empty (`REPLY_FEATURES.blocks`), so the "- " input rule is declined
-// and the characters stay literal. That is Task 10's business. This task's business is that the
-// Tab door is already shut when that vocabulary opens -- so the fixture reaches the pre-state by
-// the one route available today, and the GESTURE under test is still the real keydown.
+// WHY MOST OF THE LISTS BELOW ARE BUILT THROUGH THE EDITOR API rather than by typing "- one":
+// this file predates Task 10, written when the composer's block vocabulary was still empty
+// (`REPLY_FEATURES.blocks`) and the "- " input rule was declined, so the characters stayed
+// literal and `editor.toggleList()` was the only route to a pre-state at all. That vocabulary is
+// open now (Task 10) -- the fixtures below are left as they are because they were never ABOUT
+// the input rule, only about what Tab/paste/Enter do once a list or a blockquote already
+// exists. The one test that IS about the newly-open trigger is
+// "R-3 survives the vocabulary opening", at the bottom of this file.
 import { beforeEach, test, expect } from "vitest";
 import { createComposer } from "./composer.ts";
 import { REPLY_FEATURES, DOCUMENT_FEATURES, capabilitiesFor, resetSurfaceRegistry, surfaceAt } from "./surfaces.ts";
+import { handleVocabularyKeydown } from "./input-rules-wiring.ts";
 import { project } from "@zettel/projection";
 import { fromDoc, serialize } from "@zettel/markdown";
-import type { Doc } from "@zettel/model";
+import { createAllocator, type Doc } from "@zettel/model";
 
 beforeEach(() => {
   document.body.replaceChildren();
@@ -243,4 +247,45 @@ test("the derivation is real: REPLY_FEATURES shuts all three doors, DOCUMENT_FEA
     inheritBlockContextOnPaste: true,
     inheritQuoteContextOnSplit: true,
   });
+});
+
+// TASK 10'S OWN PROOF, at the layer above it. Task 9's gate is exercised by every test above
+// through `editor.toggleList()` -- an API call the surface's OWN vocabulary never mediates, so
+// none of those tests could tell a `blocks` set that is empty from one that is open; they would
+// read identically either way. This test is the one that can: it reaches the list through the
+// REAL typed trigger (`handleVocabularyKeydown`, wired the way `main.ts` wires it for a live
+// keystroke, scoped here to the composer's own input), which `permits()` in
+// input-rules-wiring.ts declines outright while `REPLY_FEATURES.blocks` is empty. The
+// `converted` assertion below is the fixture that makes this test mean something: if it fails,
+// the vocabulary never opened and the Tab assertion after it is vacuous.
+test("R-3 survives the vocabulary opening: a typed '- ' still cannot be Tab-nested", () => {
+  const { input, editor } = mounted();
+  // A seat distinct from the composer's own fresh opaque agent -- ids from two different seats
+  // never collide regardless of counter, so this need not be the SAME allocator the composer's
+  // editor mints from (production's `main.ts` uses one; this fixture only needs one that is safe).
+  const alloc = createAllocator("test-vocab-open", 900);
+  const deps = { editor: () => editor as typeof editor | undefined, alloc, composing: () => false, features: REPLY_FEATURES };
+
+  editor.type("-");
+  const converted = handleVocabularyKeydown(new KeyboardEvent("keydown", { key: " ", cancelable: true }), deps);
+  expect(converted, "fixture: REPLY_FEATURES must actually grant `list` now, or nothing below proves R-3").toBe(true);
+  editor.type("one");
+  caretAtEndOf(input.querySelector("li")!);
+  fireEnter(input);
+  editor.type("two");
+
+  const flat = 'root\n  list\n    list-item "one"\n    list-item "two"';
+  expect(forestShape(editor.doc), "fixture: a flat two-item list, built through the real typed trigger").toBe(flat);
+  // A flat `list > list-item` chain is already depth 1 by `nestingDepthOf`'s own count (see the
+  // "Tab in the composer" test above, which asserts this same 1 as its POST-Tab, still-flat
+  // value); a genuinely nested list would read 2 (`list > list-item > list > list-item`).
+  const flatDepth = nestingDepthOf(editor.doc);
+  expect(flatDepth, "fixture: this codebase's depth convention counts the flat chain as 1").toBe(1);
+
+  const items = input.querySelectorAll("li");
+  caretIn(items[1]!, 1);
+  pressTab(input);
+
+  expect(nestingDepthOf(editor.doc), "granting `list` must not re-grant indent").toBe(flatDepth);
+  expect(forestShape(editor.doc)).toBe(flat);
 });
