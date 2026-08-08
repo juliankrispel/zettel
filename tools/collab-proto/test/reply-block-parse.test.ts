@@ -137,3 +137,54 @@ test("an untouched save of a list reply CONTAINING a mention retypes nothing", (
   assert.deepEqual(after.replies[0]!.blocks.map((b) => b.objects?.map((o) => o.seat) ?? []),
     [["advisor/claude"], []], "the mention survived the round trip as an object");
 });
+
+// --- THE EDIT PATH, THROUGH THE REAL EMITTER AND THE REAL PARSER -------------------------------
+//
+// The untouched-save gates that existed before this one were BLIND to the emitter: marginalia's
+// (edit-reply.test.ts) hand-builds InlinePara[] and never calls `replyToMarkdown` at all, and
+// newsprint's G-9 does call it but only over a UNIFORM bullet list, where every list-adjacency
+// rule agrees. A MIXED list is the discriminating fixture: `replyToMarkdown` emitted `- a` and
+// `1. b` tight, the parser read the second as the text of a second bullet, and a save that
+// changed nothing retyped the ordered item. Both directions, because the emitter's family test
+// was symmetric and so is its failure.
+test("an untouched save of a bullet-then-ordered list retypes nothing", () => {
+  const { c, handle } = seed();
+  c.reply(handle, "- a\n\n1. b", 1001);
+  const before = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!;
+  assert.deepEqual(before.blocks.map((b) => b.kind), ["list-item", "ordered-list-item"], "fixture");
+
+  c.editReply(handle, before.handle, replyToMarkdown(before.blocks), 1002);
+
+  const after = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!;
+  assert.deepEqual(after.blocks.map((b) => b.kind), ["list-item", "ordered-list-item"]);
+  assert.deepEqual(after.blocks.map((b) => b.text), ["a", "b"]);
+});
+
+test("an untouched save of an ordered-then-bullet list retypes nothing", () => {
+  const { c, handle } = seed();
+  c.reply(handle, "1. a\n\n- b", 1001);
+  const before = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!;
+  assert.deepEqual(before.blocks.map((b) => b.kind), ["ordered-list-item", "list-item"], "fixture");
+
+  c.editReply(handle, before.handle, replyToMarkdown(before.blocks), 1002);
+
+  const after = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!;
+  assert.deepEqual(after.blocks.map((b) => b.kind), ["ordered-list-item", "list-item"]);
+  assert.deepEqual(after.blocks.map((b) => b.text), ["a", "b"]);
+});
+
+// The control on the fix: a bullet item and a task item ARE one list, and must stay tight --
+// separating them would be the same defect with the sign flipped (two lists where the author
+// wrote one). This is what stops "put a blank line between any two different kinds".
+test("an untouched save of a bullet-plus-task list keeps them one tight list", () => {
+  const { c, handle } = seed();
+  c.reply(handle, "- a\n- [ ] b", 1001);
+  const before = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!;
+  assert.equal(replyToMarkdown(before.blocks), "- a\n- [ ] b", "one list, emitted tight");
+
+  c.editReply(handle, before.handle, replyToMarkdown(before.blocks), 1002);
+
+  const after = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!;
+  assert.deepEqual(after.blocks.map((b) => b.kind), ["list-item", "task-list-item"]);
+  assert.deepEqual(after.blocks.map((b) => b.checked), [undefined, false]);
+});

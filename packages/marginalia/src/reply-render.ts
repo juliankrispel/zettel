@@ -1,4 +1,5 @@
-import type { ReplyBlock, ReplyMarkSpan } from "./comments.js";
+import type { ReplyBlock, ReplyMarkSpan, ReplyListFamily } from "./comments.js";
+import { REPLY_LIST_FAMILY } from "./comments.js";
 import { agentColor } from "./agent-color.js";
 import { MENTION_SENTINEL } from "./mentions.js";
 
@@ -79,17 +80,20 @@ export const blockToHtml = (block: ReplyBlock, opts?: BlockRenderOpts): string =
 // wrapper choice AND the list grouping. `blockToHtml`'s contract is unchanged by this — it still
 // renders inline content only, with the same escaping/`javascript:`-drop guarantees relied on by
 // every innerHTML assignment downstream.
-const LIST_TAG: Record<string, "ul" | "ol"> = {
-  "list-item": "ul", "task-list-item": "ul", "ordered-list-item": "ol",
-};
+// The HTML SPELLING of a list family, and nothing else — which kinds belong to which family is
+// `REPLY_LIST_FAMILY` (comments.ts), shared with `replyToMarkdown`. This renderer and that
+// emitter used to each carry their own kind→family partition and they disagreed; the partition
+// now has one definition and this map is only the two tag names it renders as.
+const LIST_TAG: Readonly<Record<ReplyListFamily, "ul" | "ol">> = { bullet: "ul", ordered: "ol" };
 
 export const blocksToHtml = (blocks: readonly ReplyBlock[], opts?: BlockRenderOpts): string => {
   let out = "";
   let open: "ul" | "ol" | null = null;
   const close = () => { if (open !== null) { out += `</${open}>`; open = null; } };
   for (const b of blocks) {
-    const tag = LIST_TAG[b.kind];
-    if (tag !== undefined) {
+    const family = REPLY_LIST_FAMILY[b.kind];
+    if (family !== null) {
+      const tag = LIST_TAG[family];
       if (open !== tag) { close(); out += `<${tag}>`; open = tag; }
       const box = b.kind === "task-list-item"
         ? `<input type="checkbox" disabled${b.checked === true ? " checked" : ""}> ` : "";

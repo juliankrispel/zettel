@@ -111,6 +111,31 @@ export type ReplyBlockKind =
   | "paragraph" | "list-item" | "ordered-list-item" | "task-list-item"
   | "blockquote" | "code";
 
+// WHICH LIST A BLOCK KIND BELONGS TO — `null` for a kind that is not a list item at all.
+// One partition, two readers: `replyToMarkdown` (two items of the SAME list stay tight, two
+// items of DIFFERENT lists need the blank line that keeps them two lists) and `blocksToHtml`
+// (a `<ul>`/`<ol>` is closed and reopened on a family change). Both had it privately and they
+// DISAGREED: the markdown emitter treated all three list kinds as one family, so a `list-item`
+// followed by an `ordered-list-item` was emitted tight and the parser read the second as a
+// continuation of the first list — an untouched save retyped it. Two mechanisms for one fact,
+// which is the defect class this slice exists to remove; this is the one mechanism.
+//
+// A bullet list holds task items too (`- [x] done` is an item of a `<ul>`), which is why
+// `task-list-item` is "bullet" and not a family of its own — the checkbox is a property of the
+// item, not a different container. `@zettel/markdown`'s own `serialize` makes the same split.
+//
+// TOTAL over `ReplyBlockKind` by construction: a new kind is a compile error here, and the two
+// readers below inherit that check for free rather than each needing their own.
+export type ReplyListFamily = "bullet" | "ordered";
+export const REPLY_LIST_FAMILY: Readonly<Record<ReplyBlockKind, ReplyListFamily | null>> = {
+  "paragraph": null,
+  "list-item": "bullet",
+  "task-list-item": "bullet",
+  "ordered-list-item": "ordered",
+  "blockquote": null,
+  "code": null,
+};
+
 export interface InlinePara {
   readonly text: string;
   readonly spans: readonly ReplyMarkSpan[];

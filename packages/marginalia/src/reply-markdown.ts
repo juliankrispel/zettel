@@ -10,6 +10,7 @@
 // producer of `ReplyBlock.kind`, and `kind` is REQUIRED there precisely so this reader cannot
 // silently ignore it the way the old hardcode did.
 import type { ReplyBlock, ReplyMarkSpan } from "./comments.js";
+import { REPLY_LIST_FAMILY } from "./comments.js";
 import { MENTION_SENTINEL } from "./mentions.js";
 import { serialize } from "@zettel/markdown";
 
@@ -48,7 +49,12 @@ const expandMentions = (block: ReplyBlock): { text: string; spans: ReplyMarkSpan
 const inlineMarkdown = (text: string, spans: readonly ReplyMarkSpan[]): string =>
   serialize([{ kind: "paragraph", inline: { text, spans: spans as never } }]).slice(0, -1);
 
-const LIST_KINDS = new Set<ReplyBlock["kind"]>(["list-item", "ordered-list-item", "task-list-item"]);
+// Two blocks are items of ONE list only when they share a list FAMILY (`REPLY_LIST_FAMILY`,
+// comments.ts). Treating all three list kinds as one family is what made `- a` / `1. b` come out
+// tight, which the parser reads back as one bullet list -- so an untouched save retyped the
+// ordered item. The blank line is not cosmetic: it is what keeps two lists two lists.
+const sameList = (a: ReplyBlock, b: ReplyBlock): boolean =>
+  REPLY_LIST_FAMILY[a.kind] !== null && REPLY_LIST_FAMILY[a.kind] === REPLY_LIST_FAMILY[b.kind];
 
 export const replyToMarkdown = (blocks: readonly ReplyBlock[]): string => {
   const lines: string[] = [];
@@ -61,8 +67,8 @@ export const replyToMarkdown = (blocks: readonly ReplyBlock[]): string => {
     // characters (e.g. `_`) that are perfectly ordinary inside a code fence.
     const text = block.kind === "code" ? expanded.text : inlineMarkdown(expanded.text, expanded.spans);
     const prev = blocks[i - 1];
-    // A blank line separates paragraph-ish blocks; consecutive list items stay tight.
-    if (i > 0 && !(LIST_KINDS.has(block.kind) && prev !== undefined && LIST_KINDS.has(prev.kind))) lines.push("");
+    // A blank line separates paragraph-ish blocks; consecutive items of ONE list stay tight.
+    if (i > 0 && !(prev !== undefined && sameList(block, prev))) lines.push("");
     if (block.kind !== "ordered-list-item") ordinal = 0;
     switch (block.kind) {
       case "list-item": lines.push(`- ${text}`); break;
