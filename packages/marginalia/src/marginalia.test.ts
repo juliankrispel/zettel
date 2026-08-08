@@ -1,7 +1,17 @@
 import { test, expect, beforeAll } from "vitest";
 import { doc, marker, text, createAllocator, apply } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { buildComment, buildReplyRich, buildResolve, buildReopen, readThreads, blockToHtml, buildRetractThread, type InlinePara, type ReplyBlock } from "./index.js";
+import {
+  buildComment,
+  buildReplyRich,
+  buildResolve,
+  buildReopen,
+  readThreads,
+  blockToHtml,
+  buildRetractThread,
+  type InlinePara,
+  type ReplyBlock,
+} from "./index.js";
 
 // Doc-level unit tests for the moved comment mechanics (comments.ts + reply-render.ts).
 // No Client, no importMarkdown (those are tools concerns) — a hand-built Doc + a bare

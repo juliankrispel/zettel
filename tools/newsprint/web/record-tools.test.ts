@@ -61,6 +61,25 @@ describe("record tools", () => {
     expect(host.querySelectorAll("[title]")).toHaveLength(0);
   });
 
+  test("an unavailable record path never offers a placeholder agent command", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+
+    const commands = recordCommands({ docDir: null, butler: "http://127.0.0.1:4321" });
+    expect(commands).toHaveLength(1);
+    expect(commands[0]?.disabled).toBe(true);
+    expect(commands[0]?.command).toBe("");
+    expect(commands[0]?.copyText).toBe("");
+
+    renderRecordTools(host, { docDir: null, butler: "http://127.0.0.1:4321" });
+    const button = host.querySelector<HTMLButtonElement>("button[aria-label='Invite agent']")!;
+    expect(button.disabled).toBe(true);
+    expect(button.getAttribute("aria-describedby")).toBeTruthy();
+    expect(host.textContent).not.toContain("RECORD-DIR");
+    expect(host.querySelector(`[id='${button.getAttribute("aria-describedby")}']`)?.getAttribute("data-label"))
+      .toContain("reopen with zettel edit");
+  });
+
   test("presence renders active seats as avatars", () => {
     const host = document.createElement("div");
     renderRecordTools(host, { docDir: "/tmp/r.zettel", butler: "http://127.0.0.1:4321" });

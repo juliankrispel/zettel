@@ -50,6 +50,7 @@ export const createPaneShell = (opts: {
   readonly paneEl: HTMLElement;
   readonly scrimEl: HTMLElement;
   readonly onClose: () => void;
+  readonly restoreFocus?: () => HTMLElement | null;
   readonly storage?: PaneStorage | null;
 }): PaneShell => {
   const { paneEl, scrimEl } = opts;
@@ -62,6 +63,22 @@ export const createPaneShell = (opts: {
   paneEl.hidden = false;
   scrimEl.hidden = false;
   paneEl.setAttribute("aria-hidden", "true");
+  paneEl.setAttribute("role", "dialog");
+  paneEl.tabIndex = -1;
+
+  let open = false;
+  let returnFocus: HTMLElement | null = null;
+
+  // The pane is a non-modal study surface. The masthead deliberately remains visible above
+  // its scrim, the record may still hold the keyboard caret, and the write alarm must remain
+  // exposed to assistive technology. Treating the pane as modal would make all three claims
+  // false, so Escape is the only document-level behavior this shell owns.
+  const handleKeyDown = (event: KeyboardEvent): void => {
+    if (!open) return;
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    event.preventDefault();
+    opts.onClose();
+  };
 
   scrimEl.addEventListener("click", opts.onClose);
 
@@ -85,10 +102,22 @@ export const createPaneShell = (opts: {
   });
 
   return {
-    setOpen(open) {
-      paneEl.classList.toggle("is-open", open);
-      scrimEl.classList.toggle("is-open", open);
-      paneEl.setAttribute("aria-hidden", open ? "false" : "true");
+    setOpen(nextOpen) {
+      paneEl.classList.toggle("is-open", nextOpen);
+      scrimEl.classList.toggle("is-open", nextOpen);
+      paneEl.setAttribute("aria-hidden", nextOpen ? "false" : "true");
+      if (nextOpen === open) return;
+      open = nextOpen;
+      if (open) {
+        returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        document.addEventListener("keydown", handleKeyDown);
+        (paneEl.querySelector<HTMLElement>(".pane-close") ?? paneEl).focus();
+      } else {
+        document.removeEventListener("keydown", handleKeyDown);
+        const target = opts.restoreFocus?.() ?? returnFocus;
+        returnFocus = null;
+        if (target?.isConnected) target.focus();
+      }
     },
   };
 };
