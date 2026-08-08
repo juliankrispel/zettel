@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { Client } from "../src/client-core.ts";
-import { readThreads } from "@zettel/marginalia";
+import { readThreads, replyToMarkdown } from "@zettel/marginalia";
 import { importMarkdown } from "../../md-import/src/import.ts";
 
 registerCommentIsland();
@@ -86,4 +86,54 @@ test("G-8: inline marks survive the block parser", () => {
   const block = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!.blocks[0]!;
   assert.equal(block.text, "plain bold here");
   assert.ok(block.marks.some((m) => m.type === "bold"));
+});
+
+// --- THE CROSS-PRODUCT: a mention inside a typed block -----------------------------------------
+//
+// `Client.reply` and `Client.editReply` both run `parseMentions(parseMarkdownToParas(md), seats)`.
+// Every gate above passes NO seats, so no mention edit is ever produced and `parseMentions`'s
+// fast path returns the parsed paragraph untouched; every mention gate elsewhere uses plain
+// prose. The cross-product had no coverage at all, and `applyEdits` rebuilt the paragraph from
+// `{ text, spans, objects }` alone -- so a mention DEMOTED its own block. Asserted at the record.
+test("a mention inside a list item does not demote the item to prose", () => {
+  const { c, handle } = seed();
+  c.reply(handle, "- hi @advisor/claude\n- plain two", 1001, ["advisor/claude"]);
+  const blocks = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!.blocks;
+  assert.deepEqual(blocks.map((b) => b.kind), ["list-item", "list-item"]);
+  assert.deepEqual(blocks[0]!.objects?.map((o) => o.seat), ["advisor/claude"], "the mention still minted");
+});
+
+test("a fenced block with a mention keeps BOTH its kind and its lang", () => {
+  const { c, handle } = seed();
+  c.reply(handle, "```python\nask @advisor/claude\n```", 1001, ["advisor/claude"]);
+  const block = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!.blocks[0]!;
+  assert.equal(block.kind, "code");
+  assert.equal(block.lang, "python");
+});
+
+test("a task item with a mention keeps its checked state", () => {
+  const { c, handle } = seed();
+  c.reply(handle, "- [x] done @advisor/claude\n- [ ] not @advisor/claude", 1001, ["advisor/claude"]);
+  const blocks = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!.blocks;
+  assert.deepEqual(blocks.map((b) => b.kind), ["task-list-item", "task-list-item"]);
+  assert.deepEqual(blocks.map((b) => b.checked), [true, false]);
+});
+
+// The EDIT door, which is where this bites hardest: a list reply containing an @mention, opened
+// and saved with no change at all, must come back as the same list. `replyToMarkdown` re-expands
+// the mention to its `@seat` source, so the save path re-mints it -- and that re-mint is exactly
+// where the kind used to be dropped.
+test("an untouched save of a list reply CONTAINING a mention retypes nothing", () => {
+  const { c, handle } = seed();
+  c.reply(handle, "- hi @advisor/claude\n- plain two", 1001, ["advisor/claude"]);
+  const before = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!;
+  assert.deepEqual(before.blocks.map((b) => b.kind), ["list-item", "list-item"], "fixture");
+
+  c.editReply(handle, before.handle, replyToMarkdown(before.blocks), 1002, ["advisor/claude"]);
+
+  const after = readThreads(c.doc).find((t) => t.handle === handle)!;
+  assert.equal(after.replies.length, 1, "boundary intact");
+  assert.deepEqual(after.replies[0]!.blocks.map((b) => b.kind), ["list-item", "list-item"]);
+  assert.deepEqual(after.replies[0]!.blocks.map((b) => b.objects?.map((o) => o.seat) ?? []),
+    [["advisor/claude"], []], "the mention survived the round trip as an object");
 });

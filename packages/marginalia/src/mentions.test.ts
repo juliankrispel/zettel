@@ -110,6 +110,57 @@ test("no seats known → the text is returned untouched", () => {
   expect(p!.text).toBe("hey @julian");
 });
 
+// --- the CROSS-PRODUCT: a mention inside a NON-paragraph block ------------------------------
+//
+// `parseMentions` sits between the block parser and `buildReplyRich` on BOTH write paths
+// (`Client.reply` and `Client.editReply`). It rewrites text and spans; it has no claim on the
+// block's TYPE. Every test above this line uses a bare paragraph and every block-kind test
+// elsewhere uses mention-free text, so this cross-product is the gap that let a rebuilt-from-
+// scratch return value silently demote a list item to prose. The control (the second case) is
+// what proves the carry-through, not the `edits.length === 0` fast path, is doing the work.
+
+test("a mention inside a list item does not demote it to a paragraph", () => {
+  const paras = parseMentions(
+    [{ text: "hi @advisor/claude", spans: [], kind: "list-item" }, { text: "plain two", spans: [], kind: "list-item" }],
+    ["advisor/claude"],
+  );
+  expect(paras.map((p) => p.kind)).toEqual(["list-item", "list-item"]);
+  expect(paras[0]!.objects).toEqual([{ offset: 3, seat: "advisor/claude" }]); // the rewrite still happened
+});
+
+test("a fenced block with a mention keeps BOTH its kind and its lang", () => {
+  const [p] = parseMentions([{ text: "ask @julian", spans: [], kind: "code", lang: "python" }], ["julian"]);
+  expect(p).toMatchObject({ kind: "code", lang: "python" });
+  expect(p!.text).toBe(`ask ${MENTION_SENTINEL}`);
+});
+
+test("a task item with a mention keeps its checked state, false included", () => {
+  const [done] = parseMentions([{ text: "@julian ship it", spans: [], kind: "task-list-item", checked: true }], ["julian"]);
+  const [open] = parseMentions([{ text: "@julian ship it", spans: [], kind: "task-list-item", checked: false }], ["julian"]);
+  expect(done).toMatchObject({ kind: "task-list-item", checked: true });
+  expect(open).toMatchObject({ kind: "task-list-item", checked: false });
+});
+
+test("a blockquote with a stray sentinel and no mention keeps its kind", () => {
+  // The hygiene edit path: an edit is produced (so the fast path is NOT taken) but no object is.
+  const [p] = parseMentions([{ text: `quoted${MENTION_SENTINEL} line`, spans: [], kind: "blockquote" }], SEATS);
+  expect(p).toMatchObject({ kind: "blockquote" });
+  expect(p!.text).toBe("quoted line");
+  expect(p!.objects ?? []).toEqual([]);
+});
+
+// AT THE RECORD, not at the return value: the kinds a mention-bearing list actually stores.
+test("a mention-bearing list reaches the record as list items", () => {
+  const { doc: d, alloc, handle } = seed();
+  const paras = parseMentions(
+    [{ text: "hi @julian", spans: [], kind: "list-item" }, { text: "plain two", spans: [], kind: "list-item" }],
+    ["julian"],
+  );
+  const after = apply(d, buildReplyRich(d, "julian", alloc, handle, paras));
+  const reply = readThreads(after).find((t) => t.handle === handle)!.replies[0]!;
+  expect(reply.blocks.map((b) => b.kind)).toEqual(["list-item", "list-item"]);
+});
+
 // --- the builder: mentions become inline-object runs ----------------------------------------
 
 test("buildReplyRich emits an inline-object run for each mention, text split around it", () => {
