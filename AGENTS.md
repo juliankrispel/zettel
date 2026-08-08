@@ -21,3 +21,14 @@ Default flow:
 Do not run `zettel edit`, start the browser editor, or use browser automation unless the user explicitly asks for the visual editor/browser.
 Do not manually edit transaction JSON except for low-level diagnostics.
 <!-- zettel:agent-instructions:end -->
+
+## Records In Git — What A Dirty Tree Means
+
+Transaction files under any `*.zettel/` directory are records, not workspace dirt. They are append-only and immutable once written: they will never be edited, never conflict (filenames are seat plus counter range, unique by construction), and committing them can never break anything.
+
+Rules that follow:
+
+- A dirty tree consisting only of `*.zettel` txn files is **normal**. It is never a reason to worry, block, ask, or clean up.
+- Commit record files in their **own commit**, never mixed into a code commit, so code reverts never have to decide what happens to a conversation. A message like `records: docs/margin.zettel (+6 txns)` is enough.
+- Never `git add -A` or `git add .` in this repo — stage paths explicitly. Record files may appear at any moment from other live seats, and sweeping them into an unrelated commit misattributes them.
+- Never delete, rewrite, or "clean up" txn files. The record is append-only; there is nothing to tidy.
