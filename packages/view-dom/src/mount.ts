@@ -310,6 +310,19 @@ export interface MountCapabilities {
   // Tab at all, because a caret inside a blockquote (or a nested list item) is enough for the
   // inherited parent to arrive with the paste.
   readonly inheritBlockContextOnPaste?: boolean;
+  // Whether Enter's split may inherit a BLOCKQUOTE context. `false` -> a split inside a quote
+  // mints a flat root `paragraph` instead of a quoted sibling, and a LEAF quote is no longer
+  // normalized into `blockquote > paragraph, paragraph` (the shape a flat block sequence cannot
+  // hold, and which today's `fromDoc` serializes destructively -- see
+  // docs/blockquote-serialization-finding.md).
+  //
+  // QUOTE, not "block context", and the narrowness is deliberate: the split fold's OTHER branch
+  // continues a list item, which merely reproduces the parent the caret already stands in. A
+  // surface with flat lists needs that branch, and it can build nothing the surface does not
+  // already hold -- so this option leaves it alone, and the name says which half it takes. (The
+  // paste door has no such split: every one of ITS branches parents the pasted blocks, including
+  // the list one, because a paste arrives from outside the block it lands in.)
+  readonly inheritQuoteContextOnSplit?: boolean;
 }
 
 // The model-authoritative beforeinput loop. Every controlled input event is
@@ -2751,15 +2764,26 @@ export const mount = (
 
       if (intent.kind === "split") {
         const bi = blockInfo(lo);
+        // DOOR 3 of 3 (see MountCapabilities), and the only one gated in PART. This fold has
+        // three branches and they do not have the same reach:
+        //  - `list-item` (below) REPRODUCES the caret's existing parent, so Enter in a flat item
+        //    makes another flat item. It cannot deepen and cannot mint a container, so it stays
+        //    live on every surface -- a flat list vocabulary NEEDS it.
+        //  - the two BLOCKQUOTE branches manufacture a container: a quoted paragraph gets a
+        //    quoted sibling, and a LEAF quote is normalized into `blockquote > paragraph,
+        //    paragraph` outright. Neither shape survives a flat block sequence.
+        // `inheritQuoteContextOnSplit: false` skips exactly those two, leaving planEdit's own
+        // default -- a root `paragraph` marker at the caret.
+        const quoteFold = opts?.capabilities?.inheritQuoteContextOnSplit !== false;
         if (bi && bi.type === "list-item" && bi.parent !== "root") {
           intent = isBlockEmpty(bi)
             ? { ...intent, emptyExit: { markerId: bi.markerId } }
             : { ...intent, sibling: { type: "list-item", parent: bi.parent } };
-        } else if (bi && bi.type === "paragraph" && bi.parent !== "root" && infoForMarker(bi.parent)?.type === "blockquote") {
+        } else if (quoteFold && bi && bi.type === "paragraph" && bi.parent !== "root" && infoForMarker(bi.parent)?.type === "blockquote") {
           intent = isBlockEmpty(bi)
             ? { ...intent, emptyExit: { markerId: bi.markerId } }
             : { ...intent, sibling: { type: "paragraph", parent: bi.parent } };
-        } else if (bi && bi.type === "blockquote") {
+        } else if (quoteFold && bi && bi.type === "blockquote") {
           intent = hasChildBlocks(bi.markerId)
             ? { ...intent, sibling: { type: "paragraph", parent: bi.markerId } }
             : isBlockEmpty(bi)

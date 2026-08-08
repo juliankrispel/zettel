@@ -64,6 +64,16 @@ const pressTab = (host: HTMLElement, shiftKey = false): KeyboardEvent => {
   return e;
 };
 
+const fireEnter = (host: HTMLElement): void => {
+  host.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertParagraph", cancelable: true, bubbles: true }));
+};
+
+// The block a split creates is EMPTY, and an empty block is invisible in `forestShape` -- so
+// every split test here types into it.
+const fireInsertText = (host: HTMLElement, data: string): void => {
+  host.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data, cancelable: true, bubbles: true }));
+};
+
 const firePaste = (host: HTMLElement, clipboard: string): void => {
   const event = new InputEvent("beforeinput", { inputType: "insertFromPaste", cancelable: true, bubbles: true });
   Object.defineProperty(event, "dataTransfer", {
@@ -125,5 +135,38 @@ test("pasting into a blockquote reply does not parent the pasted lines to it", (
   );
   expect(host.querySelectorAll("blockquote > p")).toHaveLength(0);
   expect(te.markdown()).toBe("> quoted\n\none\n\ntwo");
+  te.destroy();
+});
+
+// ---------------------------------------------------------------- door 3: Enter's quote fold
+
+test("Enter in a blockquote reply does not normalize it into a container of paragraphs", () => {
+  const { host, te, editor } = openEdit("> quoted");
+  const quote = host.querySelector("blockquote")!;
+  caretIn(quote, "quoted".length);
+
+  fireEnter(host);
+  fireInsertText(host, "more");
+
+  expect(forestShape(editor.doc)).toBe('root\n  blockquote "quoted"\n  paragraph "more"');
+  expect(host.querySelectorAll("blockquote > p")).toHaveLength(0);
+  // The markdown `save()` hands to `writer.editReply`. The ungated shape is
+  // `blockquote > paragraph, paragraph`, which `fromDoc` renders with the quoted text OUTSIDE the
+  // quote -- the author's Enter would silently unquote their own sentence.
+  expect(te.markdown()).toBe("> quoted\n\nmore");
+  te.destroy();
+});
+
+test("but Enter still continues a FLAT list reply -- the split fold is gated in part", () => {
+  const { host, te, editor } = openEdit("- one\n- two");
+  caretIn(host.querySelectorAll("li")[1]!, "two".length);
+
+  fireEnter(host);
+  fireInsertText(host, "three");
+
+  expect(forestShape(editor.doc)).toBe(
+    'root\n  list\n    list-item "one"\n    list-item "two"\n    list-item "three"',
+  );
+  expect(te.markdown()).toBe("- one\n- two\n- three");
   te.destroy();
 });

@@ -163,10 +163,56 @@ test("pasting two lines inside a blockquote does not parent them to it", () => {
   expect(input.querySelectorAll("blockquote > p")).toHaveLength(0);
 });
 
-test("the derivation is real: REPLY_FEATURES shuts both doors, DOCUMENT_FEATURES shuts neither", () => {
+test("Enter in a composer blockquote does not normalize it into a container of paragraphs", () => {
+  // DOOR 3. Ungated, this Enter produces `blockquote > paragraph "quoted", paragraph "more"` --
+  // out of the flat reply vocabulary, and `fromDoc` then serializes that shape destructively
+  // (docs/blockquote-serialization-finding.md). The composer must not be able to build it.
+  const { input, editor } = mounted();
+  editor.type("quoted");
+  caretAtEndOf(input.querySelector("p")!);
+  // An API call, not a gesture: the vocabulary that lets an AUTHOR type "> " is Task 10's. The
+  // door being tested is Enter's, and it opens the same way either way.
+  editor.setBlockType("blockquote");
+  caretAtEndOf(input.querySelector("blockquote")!);
+
+  fireEnter(input);
+  editor.type("more");
+
+  expect(forestShape(editor.doc)).toBe('root\n  blockquote "quoted"\n  paragraph "more"');
+  expect(nestingDepthOf(editor.doc)).toBe(0);
+  expect(input.querySelectorAll("blockquote > p")).toHaveLength(0);
+});
+
+test("but Enter still continues a FLAT list in the composer -- the split fold is gated in part", () => {
+  // The asymmetry, asserted on the real surface rather than only in view-dom. `buildTwoItemList`
+  // above already reaches its second item through this very branch, so if the gate took the
+  // `list-item` branch with it, that fixture -- and every Tab test in this file -- would collapse
+  // into something else. This test says so out loud instead of leaving it implicit.
+  const { input, editor } = mounted();
+  buildTwoItemList(input, editor);
+  caretAtEndOf(input.querySelectorAll("li")[1]!);
+
+  fireEnter(input);
+  editor.type("three");
+
+  expect(forestShape(editor.doc)).toBe(
+    'root\n  list\n    list-item "one"\n    list-item "two"\n    list-item "three"',
+  );
+  expect(nestingDepthOf(editor.doc), "flat, and still a list").toBe(1);
+});
+
+test("the derivation is real: REPLY_FEATURES shuts all three doors, DOCUMENT_FEATURES shuts none", () => {
   // The ruling's shape, asserted where it lives. If `capabilitiesFor` ever stopped deriving and
   // started returning literals, the document surface would be the one that broke -- and it does
   // not mount with capabilities at all, so nothing else in this repo would notice.
-  expect(capabilitiesFor(REPLY_FEATURES)).toEqual({ indent: false, inheritBlockContextOnPaste: false });
-  expect(capabilitiesFor(DOCUMENT_FEATURES)).toEqual({ indent: true, inheritBlockContextOnPaste: true });
+  expect(capabilitiesFor(REPLY_FEATURES)).toEqual({
+    indent: false,
+    inheritBlockContextOnPaste: false,
+    inheritQuoteContextOnSplit: false,
+  });
+  expect(capabilitiesFor(DOCUMENT_FEATURES)).toEqual({
+    indent: true,
+    inheritBlockContextOnPaste: true,
+    inheritQuoteContextOnSplit: true,
+  });
 });

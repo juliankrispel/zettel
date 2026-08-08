@@ -49,15 +49,20 @@ export interface SurfaceFeatures {
  * feature table and hands `mount` plain booleans. `packages/view-dom` predates `SurfaceFeatures`
  * and must never learn its name -- so the question stays here and only the answer travels down.
  *
- * BOTH capabilities come from `indent`, and that is the point rather than a shortcut. They are two
- * DOORS onto one property ("may this surface hold a parent?"): Tab builds a parent by gesture,
- * paste's block-context fold inherits one from wherever the caret happens to be standing. A
- * surface that cannot keep a parent must have both shut, and shutting them from one field is what
- * stops the next door from being missed the way this one nearly was.
+ * ALL THREE capabilities come from `indent`, and that is the point rather than a shortcut. They
+ * are three DOORS onto one property ("may this surface hold a parent?"): Tab builds a parent by
+ * gesture, paste's block-context fold inherits one from wherever the caret happens to be standing,
+ * and Enter's split fold turns a leaf blockquote into a container of paragraphs. A surface that
+ * cannot keep a parent must have all three shut, and shutting them from one field is what stops
+ * the next door from being missed the way the first two nearly were.
+ *
+ * Newsprint has ONE fact to state and states it once; mount keeps three options because it has
+ * three branches to close, and no one guard has ever closed another's test.
  */
 export const capabilitiesFor = (features: SurfaceFeatures): MountCapabilities => ({
   indent: features.indent,
   inheritBlockContextOnPaste: features.indent,
+  inheritQuoteContextOnSplit: features.indent,
 });
 
 // `paragraph` is deliberately NOT a BlockFeature. Every surface has paragraphs; it is the

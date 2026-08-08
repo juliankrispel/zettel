@@ -42,8 +42,8 @@ export const createReplyEditor = (host: HTMLElement, doc?: Doc): Editor =>
     // No native `window.prompt` on a page that has no other browser chrome.
     promptFor: (current) => current ?? "https://",
     // WHAT THIS SURFACE MAY BUILD, derived from what a reply may HOLD. The toolbar and the input
-    // rules already read `REPLY_FEATURES`; the two gestures `mount` owns itself -- Tab, and
-    // paste's block-context inheritance -- could not, because view-dom has no knowledge of a
+    // rules already read `REPLY_FEATURES`; the three gestures `mount` owns itself -- Tab, paste's
+    // block-context inheritance, and Enter's quote fold -- could not, because view-dom has no
     // feature table and must not gain one. `capabilitiesFor` is the translation, and this is the
     // only call site of it in the reply half of the app.
     capabilities: capabilitiesFor(REPLY_FEATURES),

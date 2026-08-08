@@ -64,6 +64,38 @@ loses a break, this loses the containment.
 picking this up should construct the doc through the editor path before trusting either
 number — the two shapes may have two different causes.
 
+### REPRODUCED, and the two shapes have two different causes (2026-08-07, Task 9b)
+
+Task 9b built the doc through the editor path, as this section asked. Both numbers hold, and the
+comparison relocates half the defect: **the merge is an IMPORT defect, not an export one.**
+
+One probe, run in jsdom against a real mounted editor with no `capabilities` (today's fold):
+
+| what | value |
+|---|---|
+| seed: `importMarkdown("> quoted")` | `blockquote "quoted"` — a LEAF quote |
+| after Enter + typing "more" (the editor's fold) | `blockquote > paragraph "quoted", paragraph "more"` |
+| `serialize(fromDoc(...))` of that | `"> \n\nquoted\n\nmore\n"` |
+| reparsing that markdown | `blockquote` (empty), `paragraph "quoted"`, `paragraph "more"` — containment gone |
+| `importMarkdown("> quoted\n>\n> more\n")` | `blockquote "quoted  more"` — **a LEAF quote, already merged** |
+| `serialize(fromDoc(...))` of THAT | `"> quoted  more\n"` |
+
+So:
+
+1. **The severe shape is confirmed.** A container blockquote (`blockquote > paragraph,
+   paragraph`) — the only shape the editor's split fold produces — exports as an empty `"> "`
+   followed by loose paragraphs, and reparses with the quoted text outside the quote. `fromDoc`
+   is the defect here.
+2. **The milder merge is NOT `fromDoc`'s.** `importMarkdown("> quoted\n>\n> more\n")` never
+   builds two paragraphs at all: it flattens the quote to a single leaf block holding
+   `"quoted  more"` on the way IN. `fromDoc` then serializes that leaf faithfully. The
+   controller's round-trip probe measured `md → record → md` and attributed the loss to the
+   second leg; it happens in the first. The fix slice needs a red-first gate on
+   `tools/md-import` for this half, not only on `packages/markdown`.
+
+Neither is touched by Task 9b: the mount gate stops a REPLY surface building the container
+shape, and changes nothing about either serialiser.
+
 ## Why it was not fixed when found
 
 The reply-block-types slice was granting `blockquote` to the reply vocabulary, which made the
@@ -79,8 +111,9 @@ for replies and leaves this defect exactly where it already was.
 
 - Red-first, at the record and at the serialiser: a `blockquote` holding two paragraphs must
   export as `> quoted\n>\n> more`, and must survive `md → record → md` unchanged.
-- Both shapes: the `importMarkdown`-built doc (merge) and the editor-split-built doc
-  (containment loss), since they may not share a cause.
+- Both shapes, and they do NOT share a cause (see the reproduction above): the merge happens in
+  `tools/md-import` on the way IN, the containment loss in `packages/markdown`'s `fromDoc` on the
+  way OUT. Two gates, in two packages.
 - The homepage golden gate (`renderHomepage(extract(html)) ≡ html`) is the blast-radius check —
   `site/homepage.zettel/` is frozen and must not be re-serialised, so verify against a copy.
 - Check whether `fromDoc`'s `onSkip` should have been reporting this all along. It already
