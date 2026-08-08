@@ -66,6 +66,32 @@
    ADR 024's shape — make the wrong call unconstructible rather than merely guarded — applied
    to a surface instead of a signature.
 
+## A seventh, added 2026-08-08 (reply-block-types, whole-branch pass)
+
+7. **When two features flow through one data shape, at least one fixture must CROSS them.** A
+   suite that tests features only in isolation is covered feature-many times and composed zero.
+
+   The reply slice gated block kinds thoroughly and gated mentions thoroughly. `parseMentions`
+   sat between them on both write paths, rebuilt the `InlinePara` from scratch, and silently
+   dropped `kind`, `lang` and `checked`. Every gate stayed green for one exact reason: **mention
+   fixtures used paragraphs, and block-kind fixtures had no mentions.** Neither suite was wrong;
+   the product of the two was simply never observed. The result was the slice's own founding
+   defect — a list reply demoted to prose — restored by a function no task in the slice touched.
+
+   This is the sixth member of the blind-suite family and a new species. The others were gates
+   that could not see a failure mode *within* one feature (first-match lookups hiding duplicates,
+   an unreachable assertion, a fixture that passed without the code under test). This one is
+   different: each feature was observable, and the *composition* was not. Ask of any pair of
+   features that share a data shape: is there one fixture where both are true at once?
+
+   **And note what made it invisible to the type system: `kind` was optional.** An optional field
+   dropped in a rebuild type-checks perfectly — `{ text, spans }` satisfies a type whose fourth
+   field is `kind?`. **Where a field is load-bearing, optionality is a decision, not a default.**
+   The slice had already reasoned about this correctly in one direction (`kind` is optional on
+   `InlinePara` because paragraph is the ground state, required on `ReplyBlock` because a reader
+   may not ignore it) — what it missed is that optionality on the *producer* side is exactly what
+   lets an intermediary substitute absence for a value, which is the house law's own failure shape.
+
 ## Corollary
 
 Instruments are not ranked; they are non-overlapping. The gates found what the gates could
