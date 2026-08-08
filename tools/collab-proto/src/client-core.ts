@@ -317,7 +317,14 @@ const inlineOf = (i: Inline): Pick<InlinePara, "text" | "spans"> => ({
 // THE REFUSAL IS WHOLE-WRITE: this runs to completion (or throws) BEFORE any op is minted, so a
 // refused reply leaves the record untouched. Accepting four blocks and dropping the fifth is a
 // silent edit of the author's text -- the same sin at finer grain.
-const parseMarkdownToParas = (md: string): InlinePara[] => {
+//
+// EXPORTED so a test that drives `buildReplyRich` directly (marginalia is tools-free, so it takes
+// pre-parsed `InlinePara[]`) can pre-parse the way `Client.reply` does WITHOUT copying this
+// function. rich-reply.test.ts carried a full transcription of it, refusal message strings
+// included -- a second spelling of the write path's parser, sitting in the file whose job is to
+// prove the write path -- which is the class this slice exists to remove, and which drifts
+// silently because a copy that disagrees still compiles and still passes.
+export const parseMarkdownToParas = (md: string): InlinePara[] => {
   const out: InlinePara[] = [];
   for (const b of parseMarkdown(md)) {
     if (b.kind === "heading") refuseBlock("heading");
