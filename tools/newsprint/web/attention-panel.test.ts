@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import { describe, expect, test, vi } from "vitest";
-import { buildAttention, type ArrivalEvent, type FeedEntry } from "./attention.ts";
-import { bellLabel, dormantSeats, renderAttentionPanel, type AttentionPanelState } from "./attention-panel.tsx";
+import { buildAttention, type ArrivalEvent, type AttentionItem } from "./attention.ts";
+import {
+  bellLabel,
+  dormantSeats,
+  groupWorkingClaims,
+  renderAttentionPanel,
+  type AttentionPanelState,
+} from "./attention-panel.tsx";
 
 const txn = (file: string, seat: string, claimedTime?: number): ArrivalEvent =>
   claimedTime === undefined ? { kind: "txn", file, seat } : { kind: "txn", file, seat, claimedTime };
@@ -9,8 +15,9 @@ const txn = (file: string, seat: string, claimedTime?: number): ArrivalEvent =>
 const paint = (
   over: Partial<AttentionPanelState> = {},
   onToggle = () => {},
-  onSelect: (e: FeedEntry) => void = () => {},
+  onSelect: (e: AttentionItem) => void = () => {},
   onDismiss = () => {},
+  onSelectThread: (thread: string) => void = () => {},
 ): HTMLElement => {
   const host = document.createElement("div");
   document.body.append(host);
@@ -20,10 +27,10 @@ const paint = (
     known: [],
     open: true,
     reader: null,
-    watermark: -1,
+    working: [],
     ...over,
   };
-  renderAttentionPanel(host, state, { onToggle, onSelect, onDismiss });
+  renderAttentionPanel(host, state, { onToggle, onSelect, onDismiss, onSelectThread });
   return host;
 };
 
@@ -100,12 +107,12 @@ describe("the bell", () => {
   });
 
   test("no badge is painted when nothing is unread", () => {
-    const host = paint({ model: model([txn("a.1.json", "julian")], null, 0), watermark: 0 });
+    const host = paint({ model: model([txn("a.1.json", "julian")], null, 0) });
     expect(host.querySelector(".attention-badge")).toBeNull();
   });
 
   test("the badge carries the count and the bell is labelled for screen readers", () => {
-    const host = paint({ model: model([txn("a.1.json", "julian")], null, -1), watermark: -1 });
+    const host = paint({ model: model([txn("a.1.json", "julian")], null, -1) });
     expect(host.querySelector(".attention-badge")?.textContent).toBe("1");
     expect(host.querySelector(".attention-bell")?.getAttribute("aria-label")).toBe("attention: 1 unread");
   });
@@ -147,7 +154,7 @@ describe("the feed", () => {
       ...Array.from({ length: 5 }, (_, i) => txn(`codex.${i}.json`, "cc/codex")),
       ...Array.from({ length: 5 }, (_, i) => txn(`julian.${i}.json`, "julian")),
     ];
-    const host = paint({ model: buildAttention(events, { reader: null, watermark: -1 }), watermark: -1 });
+    const host = paint({ model: buildAttention(events, { reader: null, watermark: -1 }) });
 
     const painted = rows(host);
     expect(painted).toHaveLength(2);
@@ -156,16 +163,17 @@ describe("the feed", () => {
     for (const row of painted) expect(row.className).toContain("attention-entry-unread");
   });
 
-  test("a read burst stays read once the watermark passes its last arrival", () => {
+  test("a read burst is absent once the since-watermark passes its last arrival", () => {
     const events = [
       ...Array.from({ length: 5 }, (_, i) => txn(`codex.${i}.json`, "cc/codex")),
       txn("julian.0.json", "julian"),
     ];
-    const host = paint({ model: buildAttention(events, { reader: null, watermark: 4 }), watermark: 4 });
+    const host = paint({ model: buildAttention(events, { reader: null, watermark: 4 }) });
 
     const painted = rows(host);
+    expect(painted).toHaveLength(1);
     expect(painted[0]?.className).toContain("attention-entry-unread"); // julian, arrival 5
-    expect(painted[1]?.className).not.toContain("attention-entry-unread"); // codex, last arrival 4
+    expect(painted[0]?.getAttribute("data-file")).toBe("julian.0.json");
   });
 
   test("a burst renders one row with its count, not one row per transaction", () => {
@@ -195,7 +203,7 @@ describe("the feed", () => {
   test("the panel says on its face that order is arrival and time is a claim", () => {
     const host = paint();
     expect(host.querySelector(".attention-footnote")?.textContent)
-      .toBe("Ordered by arrival. Times are the writer's own claim.");
+      .toBe("Grouped by thread and ordered by arrival. Times are the writer's own claim.");
   });
 
   test("an empty feed says so", () => {
@@ -226,8 +234,8 @@ describe("selecting an entry", () => {
   };
   const targetless: ArrivalEvent = { kind: "txn", file: "j.3.json", seat: "julian", activity: "revision" };
 
-  test("a thread entry is a button and hands the whole entry back", () => {
-    const seen: FeedEntry[] = [];
+  test("a thread entry is a button and hands the whole grouped item back", () => {
+    const seen: AttentionItem[] = [];
     const host = paint(
       { model: buildAttention([commented], { reader: null, watermark: -1 }) },
       () => {},
@@ -239,25 +247,90 @@ describe("selecting an entry", () => {
     go?.click();
     expect(seen).toHaveLength(1);
     expect(seen[0]?.thread).toBe("3385.anVsaWFu");
+    expect(seen[0]?.targets).toHaveLength(1);
   });
 
   test("a body entry carries its anchor so the caller can find the block", () => {
-    const seen: FeedEntry[] = [];
+    const seen: AttentionItem[] = [];
     const host = paint(
       { model: buildAttention([revised], { reader: null, watermark: -1 }) },
       () => {},
       (e) => seen.push(e),
     );
     host.querySelector<HTMLButtonElement>(".attention-entry-go")?.click();
-    expect(seen[0]?.anchor).toBe("julian:12");
+    expect(seen[0]?.target.anchor).toBe("julian:12");
   });
 
-  // A control that looks clickable and goes nowhere teaches the reader the panel is broken.
-  test("an entry with nowhere to go is not a button", () => {
-    const host = paint({ model: buildAttention([targetless], { reader: null, watermark: -1 }) });
+  test("an unlocated entry still offers the record as its honest fallback destination", () => {
+    const seen: AttentionItem[] = [];
+    const host = paint(
+      { model: buildAttention([targetless], { reader: null, watermark: -1 }) },
+      () => {},
+      (entry) => seen.push(entry),
+    );
     const go = host.querySelector(".attention-entry-go");
-    expect(go?.tagName).not.toBe("BUTTON");
-    expect(go?.className).toContain("attention-entry-inert");
+    expect(go?.tagName).toBe("BUTTON");
+    expect(go?.getAttribute("title")).toBe("go to record");
+    (go as HTMLButtonElement).click();
+    expect(seen).toEqual([expect.objectContaining({ id: "j.3.json" })]);
+  });
+});
+
+describe("attention is triage, not an event log", () => {
+  const thread = "3385.anVsaWFu";
+
+  test("the promised three sections are visible even when they are empty", () => {
+    const headings = [...paint().querySelectorAll(".attention-heading")].map((h) => h.textContent);
+    expect(headings.slice(0, 3)).toEqual(["Needs you", "Working now", "Still unread"]);
+  });
+
+  test("mentions lead and are not duplicated in since-you-looked", () => {
+    const events: ArrivalEvent[] = [
+      { kind: "txn", file: "body.json", seat: "julian", activity: "revision", anchor: "julian:1" },
+      { kind: "mention", file: "mention.json", seat: "cc/codex", to: "me", activity: "reply", thread },
+    ];
+    const host = paint({
+      model: buildAttention(events, { reader: "me", watermark: -1 }),
+      reader: "me",
+    });
+    const sections = host.querySelectorAll(".attention-section");
+    expect(sections[0]?.textContent).toContain("mentions you");
+    expect(sections[2]?.textContent).toContain("1 revision");
+    expect(sections[2]?.textContent).not.toContain("mentions you");
+  });
+
+  test("alternating discussion in one thread paints one navigable row", () => {
+    const events: ArrivalEvent[] = [
+      { kind: "txn", file: "comment.json", seat: "julian", activity: "comment", thread },
+      { kind: "txn", file: "reply.json", seat: "cc/codex", activity: "reply", thread },
+      { kind: "txn", file: "reply-2.json", seat: "julian", activity: "reply", thread },
+    ];
+    const host = paint({ model: buildAttention(events, { reader: null, watermark: -1 }) });
+    expect(rows(host)).toHaveLength(1);
+    expect(rows(host)[0]?.textContent).toContain("2 collaborators · 2 replies · 1 comment");
+    expect(rows(host)[0]?.getAttribute("data-thread")).toBe(thread);
+  });
+
+  test("working claims group by thread and take the reader there", () => {
+    expect(groupWorkingClaims([
+      { seat: "cc/a", thread, since: 20, mandate: "Tighten the collaboration model." },
+      { seat: "cc/b", thread, since: 10 },
+      { seat: "cc/a", thread, since: 30 },
+    ])).toEqual([{ thread, seats: ["cc/a", "cc/b"], since: 10, mandate: "Tighten the collaboration model." }]);
+
+    const selected: string[] = [];
+    const host = paint(
+      { working: [{ thread, seats: ["cc/a", "cc/b"], since: 10, mandate: "Tighten the collaboration model." }] },
+      () => {},
+      () => {},
+      () => {},
+      (handle) => selected.push(handle),
+    );
+    const go = host.querySelector<HTMLButtonElement>(".attention-working-go");
+    expect(go?.textContent).toContain("2 collaborators");
+    expect(go?.textContent).toContain("Tighten the collaboration model.");
+    go?.click();
+    expect(selected).toEqual([thread]);
   });
 });
 
@@ -300,10 +373,11 @@ describe("dismissing the popover", () => {
     document.body.append(host);
     const state: AttentionPanelState = {
       model: buildAttention([], { reader: null, watermark: -1 }),
-      present: [], known: [], open: true, reader: null, watermark: -1,
+      present: [], known: [], open: true, reader: null, working: [],
     };
-    renderAttentionPanel(host, state, { onToggle: () => {}, onSelect: () => {}, onDismiss });
-    renderAttentionPanel(host, state, { onToggle: () => {}, onSelect: () => {}, onDismiss });
+    const handlers = { onToggle: () => {}, onSelect: () => {}, onDismiss, onSelectThread: () => {} };
+    renderAttentionPanel(host, state, handlers);
+    renderAttentionPanel(host, state, handlers);
 
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     expect(dismissed, "two repaints must not mean two dismissals").toBe(1);

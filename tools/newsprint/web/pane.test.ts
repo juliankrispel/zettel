@@ -28,6 +28,7 @@ test("a thread's replies are readable in the pane, in order, with their authors"
   expect(el.querySelector(".pane-excerpt")!.textContent).toBe("“Zettel”");
   expect(el.textContent).toContain("Is this the strongest form?");
   expect(el.textContent).toContain("julian");
+  expect(el.querySelector(".turn")?.getAttribute("data-reply")).toBe(view.thread.replies[0]!.handle);
 });
 
 // THE PIN: an orphan's pane must say something TRUE about what its anchor pointed at. The
@@ -55,8 +56,13 @@ test("a resolved thread offers Reopen, an open one offers Resolve", () => {
   const { handle } = c.comment(1, 7, 1_785_000_000_000);
   c.reply(handle, "x", 1_785_000_000_001);
   const openEl = paneEl();
-  renderPane({ view: classify(c.doc).open[0]!, paneEl: openEl, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
-  expect(openEl.textContent).toContain("Resolve");
+  const resolved: string[] = [];
+  renderPane({ view: classify(c.doc).open[0]!, paneEl: openEl, onResolve: (thread) => resolved.push(thread), onReopen: () => {}, onClose: () => {} });
+  const resolve = openEl.querySelector<HTMLButtonElement>(".pane-action")!;
+  expect(resolve.textContent).toBe("Resolve");
+  expect(resolve.getAttribute("aria-label")).toBeNull();
+  resolve.click();
+  expect(resolved).toEqual([handle]);
   expect(openEl.textContent).not.toContain("Reopen");
 
   c.resolve(handle, 1_785_000_000_002);
@@ -137,22 +143,37 @@ test("rich reply markdown renders as typography in the pane", () => {
   expect(link.getAttribute("href")).toBe("https://example.com");
 });
 
-test("a working agent claim is shown as ephemeral pane status", () => {
+test("agent work is legible as mandate, state, next move, and a durable follow-up action", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   const { handle } = c.comment(1, 7, 1_785_000_000_000);
   const view = classify(c.doc).open.find((v) => v.thread.handle === handle)!;
   const el = paneEl();
+  const addressed: string[] = [];
   renderPane({
     view,
     paneEl: el,
-    workingSeats: ["cc/codex"],
+    agentWork: {
+      state: "working",
+      seats: ["cc/codex"],
+      title: "cc/codex is working",
+      detail: "Audit the collaboration states.",
+      nextMove: "cc/codex has the next move.",
+      action: "Steer",
+    },
+    onAgentWorkAction: (seat) => addressed.push(seat),
     onResolve: () => {},
     onReopen: () => {},
     onClose: () => {},
   });
 
-  expect(el.querySelector(".pane-working")?.textContent).toBe("cc/codex working");
+  const work = el.querySelector(".pane-agent-work")!;
+  expect(work.getAttribute("data-state")).toBe("working");
+  expect(work.textContent).toContain("Working now");
+  expect(work.textContent).toContain("Audit the collaboration states.");
+  expect(work.textContent).toContain("cc/codex has the next move.");
+  el.querySelector<HTMLButtonElement>(".pane-agent-work-action")?.click();
+  expect(addressed).toEqual(["cc/codex"]);
 });
 
 // RULE 1 (owner ruling): the pane must NEVER own or rebuild the composer. A render landing

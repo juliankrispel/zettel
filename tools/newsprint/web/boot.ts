@@ -150,6 +150,9 @@ export const mountConversation = (opts: {
   });
   editor.decorate("code", tokenizeCode);
   editor.mount(opts.editorHost);
+  opts.editorHost.setAttribute("role", "textbox");
+  opts.editorHost.setAttribute("aria-label", "Record body");
+  opts.editorHost.setAttribute("aria-multiline", "true");
 
   // Task 6 gives rail cards an `onOpen` path into the Study pane. Inline anchors use the
   // lighter `selectThread` path below: they mark the text as active but do not summon the pane

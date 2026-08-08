@@ -109,6 +109,25 @@ test("a real selection shows the toolbar and a collapsed selection hides it", ()
   expect(toolbar()?.classList.contains("is-open")).toBe(false);
 });
 
+test("the toolbar stays out of hit-testing until an upward pointer selection is released", () => {
+  const { host, toolbar } = setup();
+
+  // A backward/upward gesture starts in the editor. `selectionchange` fires repeatedly while
+  // the primary button is still down; painting the toolbar during that window can put it under
+  // the moving pointer and turn the release into a toolbar hit, collapsing the range.
+  host.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+  selectText(host, rect(200, 100, 80, 16));
+  document.dispatchEvent(new Event("selectionchange"));
+
+  expect(toolbar()?.classList.contains("is-open"), "no overlay may enter the active drag path").toBe(false);
+
+  // Listen at document scope: if the pointer leaves the editor, the gesture still has one
+  // reliable completion boundary and the finished range can then summon the toolbar.
+  document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
+  expect(toolbar()?.classList.contains("is-open")).toBe(true);
+  expect(window.getSelection()?.toString()).toBe("Zettel is different.");
+});
+
 test("comment button calls onComment with the latest model selection and hides", () => {
   const { host, toolbar, mouseup, comments } = setup();
   selectText(host, rect(200, 100, 80, 16));

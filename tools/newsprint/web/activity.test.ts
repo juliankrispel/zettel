@@ -74,7 +74,11 @@ describe("classifying what a transaction was", () => {
 
   test("a path-scoped write is a reply, and path[0].islandId names the thread", () => {
     expect(classifyTxnActivity([replyInThread]))
-      .toEqual({ kind: "reply", thread: "0.YWR2aXNvci9jbGF1ZGU" });
+      .toEqual({
+        kind: "reply",
+        thread: "0.YWR2aXNvci9jbGF1ZGU",
+        reply: "275.anVsaWFuLWtyaXNwZWw",
+      });
   });
 
   test("an island change is a resolve, addressed by islandId", () => {

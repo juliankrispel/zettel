@@ -27,6 +27,8 @@ export interface TxnActivity {
   readonly kind: ActivityKind;
   /** The thread this activity belongs to, as an ADR-014 handle, when there is one. */
   readonly thread?: string;
+  /** The inserted reply boundary, so attention can land on the exact turn rather than its pane. */
+  readonly reply?: string;
   /** An `agent:counter` key naming a position this transaction touched, for body scrolling. */
   readonly anchor?: string;
 }
@@ -79,6 +81,20 @@ const threadFromInsert = (op: Record<string, unknown>): string | undefined => {
   return undefined;
 };
 
+/** A path-scoped reply's first inserted marker is the durable handle of that exact turn. */
+const replyFromInsert = (op: Record<string, unknown>): string | undefined => {
+  const insert = op["insert"];
+  if (!isRecord(insert)) return undefined;
+  const content = insert["content"];
+  if (!Array.isArray(content)) return undefined;
+  for (const item of content) {
+    if (!isRecord(item) || item["kind"] !== "marker") continue;
+    const handle = handleOf(item["id"]);
+    if (handle !== undefined) return handle;
+  }
+  return undefined;
+};
+
 /** Something to scroll to for a body edit: what this op inserted, else what it removed. */
 const anchorFromOp = (op: Record<string, unknown>): string | undefined => {
   const insert = op["insert"];
@@ -119,7 +135,8 @@ const anchorFromOp = (op: Record<string, unknown>): string | undefined => {
  * and completely useless. The strongest conversational signal wins.
  */
 export const classifyTxnActivity = (ops: readonly unknown[]): TxnActivity => {
-  let reply: string | undefined;
+  let replyThread: string | undefined;
+  let replyHandle: string | undefined;
   let resolve: string | undefined;
   let anchor: string | undefined;
 
@@ -129,9 +146,13 @@ export const classifyTxnActivity = (ops: readonly unknown[]): TxnActivity => {
     const opened = threadFromInsert(raw);
     if (opened !== undefined) return { kind: "comment", thread: opened };
 
-    if (reply === undefined) {
-      const inThread = threadFromPath(raw);
-      if (inThread !== undefined) reply = inThread;
+    const inThread = threadFromPath(raw);
+    if (inThread !== undefined) {
+      replyThread ??= inThread;
+      // Some reply transactions split their marker insertion across path-scoped ops. Keep
+      // looking until the concrete boundary appears rather than letting an earlier path op
+      // permanently reduce the notification target to the thread as a whole.
+      if (replyHandle === undefined && inThread === replyThread) replyHandle = replyFromInsert(raw);
     }
     if (resolve === undefined && raw["op"] === "island") {
       const target = handleOf(raw["islandId"]);
@@ -140,7 +161,11 @@ export const classifyTxnActivity = (ops: readonly unknown[]): TxnActivity => {
     if (anchor === undefined) anchor = anchorFromOp(raw);
   }
 
-  if (reply !== undefined) return { kind: "reply", thread: reply };
+  if (replyThread !== undefined) return {
+    kind: "reply",
+    thread: replyThread,
+    ...(replyHandle === undefined ? {} : { reply: replyHandle }),
+  };
   if (resolve !== undefined) return { kind: "resolve", thread: resolve };
   return anchor === undefined ? { kind: "revision" } : { kind: "revision", anchor };
 };

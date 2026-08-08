@@ -11,6 +11,16 @@ export interface PaneShell {
   setOpen(open: boolean): void;
 }
 
+const focusableSelector = [
+  "button:not([disabled])",
+  "a[href]",
+  "input:not([disabled])",
+  "textarea:not([disabled])",
+  "select:not([disabled])",
+  "[contenteditable='true']",
+  "[tabindex]:not([tabindex='-1'])",
+].join(",");
+
 const safeStorage = (): PaneStorage | null => {
   try {
     return window.localStorage;
@@ -50,6 +60,7 @@ export const createPaneShell = (opts: {
   readonly paneEl: HTMLElement;
   readonly scrimEl: HTMLElement;
   readonly onClose: () => void;
+  readonly restoreFocus?: () => HTMLElement | null;
   readonly storage?: PaneStorage | null;
 }): PaneShell => {
   const { paneEl, scrimEl } = opts;
@@ -62,6 +73,57 @@ export const createPaneShell = (opts: {
   paneEl.hidden = false;
   scrimEl.hidden = false;
   paneEl.setAttribute("aria-hidden", "true");
+  paneEl.setAttribute("role", "dialog");
+  paneEl.setAttribute("aria-modal", "true");
+  paneEl.tabIndex = -1;
+
+  let open = false;
+  let returnFocus: HTMLElement | null = null;
+  const inerted = new Set<HTMLElement>();
+
+  const focusable = (): HTMLElement[] =>
+    [...paneEl.querySelectorAll<HTMLElement>(focusableSelector)]
+      .filter((el) => !el.hidden && el.getAttribute("aria-hidden") !== "true");
+
+  const containFocus = (event: KeyboardEvent): void => {
+    if (!open) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      opts.onClose();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const stops = focusable();
+    if (stops.length === 0) {
+      event.preventDefault();
+      paneEl.focus();
+      return;
+    }
+    const first = stops[0]!;
+    const last = stops[stops.length - 1]!;
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
+  const setBackgroundInert = (inert: boolean): void => {
+    const parent = paneEl.parentElement;
+    if (!parent) return;
+    if (inert) {
+      for (const child of parent.children) {
+        if (!(child instanceof HTMLElement) || child === paneEl || child === scrimEl || child.hasAttribute("inert")) continue;
+        child.setAttribute("inert", "");
+        inerted.add(child);
+      }
+      return;
+    }
+    for (const child of inerted) child.removeAttribute("inert");
+    inerted.clear();
+  };
 
   scrimEl.addEventListener("click", opts.onClose);
 
@@ -85,10 +147,24 @@ export const createPaneShell = (opts: {
   });
 
   return {
-    setOpen(open) {
-      paneEl.classList.toggle("is-open", open);
-      scrimEl.classList.toggle("is-open", open);
-      paneEl.setAttribute("aria-hidden", open ? "false" : "true");
+    setOpen(nextOpen) {
+      paneEl.classList.toggle("is-open", nextOpen);
+      scrimEl.classList.toggle("is-open", nextOpen);
+      paneEl.setAttribute("aria-hidden", nextOpen ? "false" : "true");
+      if (nextOpen === open) return;
+      open = nextOpen;
+      if (open) {
+        returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        setBackgroundInert(true);
+        document.addEventListener("keydown", containFocus);
+        (paneEl.querySelector<HTMLElement>(".pane-close") ?? focusable()[0] ?? paneEl).focus();
+      } else {
+        document.removeEventListener("keydown", containFocus);
+        setBackgroundInert(false);
+        const target = opts.restoreFocus?.() ?? returnFocus;
+        returnFocus = null;
+        if (target?.isConnected) target.focus();
+      }
     },
   };
 };

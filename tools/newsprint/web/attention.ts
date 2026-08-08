@@ -13,15 +13,17 @@
 //     -- so sorting by it buries late-merged offline work at the bottom of the feed precisely
 //     when it is the thing you most needed to notice. The claimed time survives as a LABEL on
 //     the entry, which is the honest place for an unverified number.
-// (2) COALESCE BY BURST, DO NOT SUMMARIZE. Consecutive arrivals from one seat fold into one
-//     entry carrying a count. A count is derivable from the stream alone. A *verb* is not: that
+// (2) COALESCE BY ADDRESSED BURST, DO NOT SUMMARIZE. Consecutive arrivals from one seat and one
+//     durable thread address fold into one entry carrying a count. A count is derivable from the
+//     stream alone. A *verb* is not: that
 //     is the block memoir (Margin rung 2), which does not exist yet, and this module must not
 //     grow a second summarizer to fill the gap -- folding transactions in two places is exactly
 //     how the editor doc and the Store came to disagree. `expandable` marks where the memoir
 //     drops in; until it exists the flag is false and nothing pretends otherwise.
 // (3) READING NEVER WRITES. Everything here is derived from the record plus the event stream
-//     and kept in reader-local memory. No function in this file appends a transaction, and the
-//     unread watermark is an index this reader holds, not a receipt anyone else can observe.
+//     and kept in reader-local memory. No function in this file appends a transaction. A cold-
+//     history boundary plus the exact files this reader visibly read die with the tab; neither
+//     is a receipt another collaborator can observe.
 
 import type { AgentId } from "@zettel/model";
 import { activityNoun, type ActivityKind } from "./activity.ts";
@@ -41,6 +43,8 @@ export interface ArrivalEvent {
   readonly activity?: ActivityKind;
   /** The thread this belongs to, when it belongs to one. */
   readonly thread?: string;
+  /** The exact inserted reply boundary, when this transaction added a reply. */
+  readonly reply?: string;
   /** An `agent:counter` key naming a body position, for scrolling to a revision. */
   readonly anchor?: string;
 }
@@ -54,7 +58,7 @@ export interface FeedEntry {
   readonly files: readonly string[];
   /** True when one of the folded frames mentions the reader's own seat. */
   readonly mentionsYou: boolean;
-  /** Arrival indices, not clocks. `last` is what the unread watermark compares against. */
+  /** Arrival indices, not clocks. `last` is compared with the cold-history boundary. */
   readonly firstArrival: number;
   readonly lastArrival: number;
   /** Claimed times of the burst's edges, for the label. Absent when nobody claimed one. */
@@ -69,6 +73,8 @@ export interface FeedEntry {
   readonly activity: ActivityKind;
   /** The thread to open when this entry is selected, when it has one. */
   readonly thread?: string;
+  /** The exact reply to reveal and highlight inside that thread. */
+  readonly reply?: string;
   /** The body position to scroll to when this entry is selected and has no thread. */
   readonly anchor?: string;
 }
@@ -76,13 +82,144 @@ export interface FeedEntry {
 export interface AttentionModel {
   /** Newest arrival first -- the reading order for the panel. */
   readonly entries: readonly FeedEntry[];
-  /** Entries strictly newer than the reader's watermark. */
+  /** Thread-grouped, presentation-ready items, newest arrival first. */
+  readonly items: readonly AttentionItem[];
+  /** Items with at least one post-watermark file the reader has not visibly read. */
+  readonly unreadItems: readonly AttentionItem[];
+  /** Post-history items with at least one file that has not been visibly read. */
   readonly unreadCount: number;
-  /** Unread entries that name this reader's seat; what makes the bell worth looking at. */
+  /** Unread items that name this reader's seat; what makes the bell worth looking at. */
   readonly unreadMentions: number;
-  /** Highest arrival index seen, so a caller can mark-all-read without walking the feed. */
+  /** Highest arrival index seen; useful when establishing a cold-history boundary. */
   readonly newestArrival: number;
 }
+
+export interface ActivityCount {
+  readonly activity: ActivityKind;
+  readonly count: number;
+}
+
+/**
+ * One thing worth attending to. Conversation bursts are grouped by thread even when several
+ * seats alternate between comments and replies; body activity remains in its arrival burst.
+ * `target` is a real feed entry rather than an invented summary transaction, so selecting an
+ * item still follows an address that actually arrived in the record.
+ */
+export interface AttentionItem {
+  readonly id: string;
+  readonly target: FeedEntry;
+  /** Every independently addressable burst in this grouped item, newest first. */
+  readonly targets: readonly FeedEntry[];
+  readonly seats: readonly AgentId[];
+  readonly count: number;
+  readonly files: readonly string[];
+  readonly mentionsYou: boolean;
+  readonly firstArrival: number;
+  readonly lastArrival: number;
+  readonly claimedLast?: number;
+  readonly activities: readonly ActivityCount[];
+  readonly thread?: string;
+  readonly anchor?: string;
+}
+
+export interface AttentionTriage {
+  /** Recent items addressed directly to this reader. Never duplicated in `since`. */
+  readonly needsYou: readonly AttentionItem[];
+  /** Other recent items, grouped by thread rather than repeated as an event log. */
+  readonly since: readonly AttentionItem[];
+}
+
+const itemFromEntry = (entry: FeedEntry): AttentionItem => ({
+  id: entry.thread === undefined ? entry.id : `thread:${entry.thread}`,
+  target: entry,
+  targets: [entry],
+  seats: [entry.seat],
+  count: entry.count,
+  files: entry.files,
+  mentionsYou: entry.mentionsYou,
+  firstArrival: entry.firstArrival,
+  lastArrival: entry.lastArrival,
+  ...(entry.claimedLast === undefined ? {} : { claimedLast: entry.claimedLast }),
+  activities: [{ activity: entry.activity, count: entry.count }],
+  ...(entry.thread === undefined ? {} : { thread: entry.thread }),
+  ...(entry.anchor === undefined ? {} : { anchor: entry.anchor }),
+});
+
+/**
+ * Fold the feed into attention-sized units without changing or discarding its provenance.
+ *
+ * Thread identity is the only cross-burst grouping key. It is a durable address already in the
+ * transaction; unlike clock gaps or generated prose it requires no guess about author intent.
+ */
+export const groupAttentionEntries = (entries: readonly FeedEntry[]): readonly AttentionItem[] => {
+  const items: AttentionItem[] = [];
+  const threadIndex = new Map<string, number>();
+
+  for (const entry of entries) {
+    if (entry.thread === undefined) {
+      items.push(itemFromEntry(entry));
+      continue;
+    }
+
+    const at = threadIndex.get(entry.thread);
+    if (at === undefined) {
+      threadIndex.set(entry.thread, items.length);
+      items.push(itemFromEntry(entry));
+      continue;
+    }
+
+    const current = items[at]!;
+    const activityAt = current.activities.findIndex((a) => a.activity === entry.activity);
+    const activities = activityAt < 0
+      ? [...current.activities, { activity: entry.activity, count: entry.count }]
+      : current.activities.map((a, i) => i === activityAt ? { ...a, count: a.count + entry.count } : a);
+    items[at] = {
+      ...current,
+      seats: current.seats.includes(entry.seat) ? current.seats : [...current.seats, entry.seat],
+      count: current.count + entry.count,
+      files: [...current.files, ...entry.files],
+      mentionsYou: current.mentionsYou || entry.mentionsYou,
+      firstArrival: Math.min(current.firstArrival, entry.firstArrival),
+      lastArrival: Math.max(current.lastArrival, entry.lastArrival),
+      activities,
+      targets: [...current.targets, entry],
+    };
+  }
+
+  return items.sort((a, b) => b.lastArrival - a.lastArrival);
+};
+
+/** Derive actionable triage from what remains genuinely unread, not from panel-open history. */
+export const triageAttention = (model: AttentionModel): AttentionTriage => {
+  const recent = model.unreadItems;
+  return {
+    needsYou: recent.filter((item) => item.mentionsYou),
+    since: recent.filter((item) => !item.mentionsYou),
+  };
+};
+
+/**
+ * Reader-local unread conversation messages, indexed by the same durable thread handles the
+ * marginalia rail already renders. This deliberately derives from `unreadItems`: the cold-
+ * history boundary and exact visibly-read files have already been applied there, so the rail
+ * cannot invent a second acknowledgement model that drifts from Attention.
+ *
+ * A resolve belongs in Attention but is not an unread message. Counting only comment/reply
+ * files keeps the marker's promise literal: "new" on a thread button means there is prose in
+ * that conversation the reader has not yet seen.
+ */
+export const unreadThreadMessageCounts = (model: AttentionModel): ReadonlyMap<string, number> => {
+  const counts = new Map<string, number>();
+  for (const item of model.unreadItems) {
+    if (item.thread === undefined) continue;
+    const count = item.targets.reduce((total, target) =>
+      target.activity === "comment" || target.activity === "reply"
+        ? total + target.files.length
+        : total, 0);
+    if (count > 0) counts.set(item.thread, count);
+  }
+  return counts;
+};
 
 /**
  * Accumulates frames in arrival order, deduplicating by file.
@@ -129,14 +266,22 @@ const mentionsReader = (event: ArrivalEvent, reader: AgentId | null): boolean =>
 /**
  * Folds arrival-ordered events into the panel model.
  *
- * `watermark` is the arrival index this reader has already read; -1 means nothing read yet.
- * A burst breaks on a change of seat, and also on a frame that mentions the reader: a mention
- * is the one thing in the feed that is addressed to you personally, and burying it mid-burst
- * behind "cc/codex - 9 revisions" would hide the single entry the bell exists for.
+ * `watermark` is the cold-history arrival boundary; -1 means every event belongs to this
+ * session. Live reading is represented precisely by `readFiles`, never by advancing this value.
+ * A burst breaks on a change of seat or durable thread address, and also on a frame that
+ * mentions the reader: a mention is the one thing in the feed that is addressed to you
+ * personally, and burying it mid-burst behind "cc/codex - 9 revisions" would hide the single
+ * entry the bell exists for.
  */
 export const buildAttention = (
   events: readonly ArrivalEvent[],
-  opts: { readonly reader: AgentId | null; readonly watermark: number },
+  opts: {
+    readonly reader: AgentId | null;
+    /** Cold-history boundary: arrivals at or below it predate this reader session. */
+    readonly watermark: number;
+    /** Files acknowledged after their concrete target remained visibly readable. */
+    readonly readFiles?: ReadonlySet<string>;
+  },
 ): AttentionModel => {
   const entries: FeedEntry[] = [];
   for (const [arrival, event] of events.entries()) {
@@ -151,6 +296,12 @@ export const buildAttention = (
     const continues = open !== undefined
       && open.seat === event.seat
       && open.activity === activity
+      // A thread is a durable attention address. Folding two different threads into one burst
+      // would discard one address before the triage layer ever had a chance to group it.
+      && open.thread === event.thread
+      // Two reply transactions in one thread need two concrete read targets. They still group
+      // into one AttentionItem below; they must not collapse into one unaddressable burst here.
+      && open.reply === event.reply
       && !mine
       && !open.mentionsYou;
     // Implausible claims are dropped HERE rather than at the label, so a single `"time": 0`
@@ -186,14 +337,57 @@ export const buildAttention = (
       // the same seat doing the same kind of thing, so any of them is a fair destination, and
       // the first is the stable one -- it cannot move under a reader as the burst grows.
       ...(event.thread === undefined ? {} : { thread: event.thread }),
+      ...(event.reply === undefined ? {} : { reply: event.reply }),
       ...(event.anchor === undefined ? {} : { anchor: event.anchor }),
     });
   }
-  const unread = entries.filter((e) => e.lastArrival > opts.watermark);
+  const newestFirst = [...entries].reverse();
+  const items = groupAttentionEntries(newestFirst);
+  const arrivalByFile = new Map(events.map((event, arrival) => [event.file, arrival]));
+  const eventByFile = new Map(events.map((event) => [event.file, event]));
+  const unreadFile = (file: string): boolean =>
+    (arrivalByFile.get(file) ?? -1) > opts.watermark && !(opts.readFiles?.has(file) ?? false);
+
+  // Project bursts down to their unread files BEFORE grouping by thread. Filtering whole
+  // thread items would keep already-read history in the count and targets (one new reply in a
+  // long thread would announce “26 replies”), and a burst straddling the history boundary would
+  // retain the old event's anchor. The full `entries`/`items` above remain untouched provenance;
+  // this is only the reader-local triage view.
+  const unreadEntries = newestFirst.flatMap((entry): FeedEntry[] => {
+    const files = entry.files.filter(unreadFile);
+    if (files.length === 0) return [];
+    const selected = files.flatMap((file) => {
+      const event = eventByFile.get(file);
+      const arrival = arrivalByFile.get(file);
+      return event === undefined || arrival === undefined ? [] : [{ event, arrival }];
+    });
+    if (selected.length === 0) return [];
+    const first = selected[0]!;
+    const claims = selected.map(({ event }) => event.claimedTime).filter(plausibleClaim);
+    return [{
+      id: files[0]!,
+      seat: entry.seat,
+      count: files.length,
+      files,
+      mentionsYou: selected.some(({ event }) => mentionsReader(event, opts.reader)),
+      firstArrival: first.arrival,
+      lastArrival: selected[selected.length - 1]!.arrival,
+      ...(claims.length === 0 ? {} : { claimedFirst: claims[0]!, claimedLast: claims[claims.length - 1]! }),
+      expandable: false,
+      activity: entry.activity,
+      ...(first.event.thread === undefined ? {} : { thread: first.event.thread }),
+      ...(first.event.reply === undefined ? {} : { reply: first.event.reply }),
+      ...(first.event.anchor === undefined ? {} : { anchor: first.event.anchor }),
+    }];
+  });
+  const unread = groupAttentionEntries(unreadEntries);
   return {
-    entries: [...entries].reverse(),
+    entries: newestFirst,
+    items,
+    unreadItems: unread,
     unreadCount: unread.length,
-    unreadMentions: unread.filter((e) => e.mentionsYou).length,
+    unreadMentions: unread.filter((item) =>
+      item.targets.some((target) => target.mentionsYou && target.files.some(unreadFile))).length,
     newestArrival: events.length - 1,
   };
 };
@@ -247,6 +441,15 @@ export const entrySummary = (entry: FeedEntry): string => {
   const span = claimedSpanLabel(entry);
   const noun = activityNoun(entry.activity, entry.count);
   return `${entry.seat} · ${entry.count} ${noun}${span === null ? "" : ` · ${span}`}`;
+};
+
+/** Structural, non-generative summary for a thread-grouped attention item. */
+export const attentionItemSummary = (item: AttentionItem): string => {
+  const who = item.seats.length === 1 ? item.seats[0]! : `${item.seats.length} collaborators`;
+  const activity = item.activities
+    .map((part) => `${part.count} ${activityNoun(part.activity, part.count)}`)
+    .join(" · ");
+  return `${who} · ${activity}`;
 };
 
 /** Whether selecting this entry can take the reader anywhere. */

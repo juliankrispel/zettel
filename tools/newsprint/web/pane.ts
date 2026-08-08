@@ -10,15 +10,18 @@
 // the caller may already have appended) and rebuilds only THAT child's children. Any other
 // child of `paneEl` -- today, only ever `#pane-composer` -- is never read, written, or moved.
 import { blockToHtml } from "@zettel/marginalia";
+import type { AgentWorkView } from "./agent-work.ts";
 import { ORPHAN_SENTENCE, type ThreadView } from "./threads.ts";
 import { reactionRow, type OnReact } from "./reactions.ts";
 
 export interface RenderPaneOpts {
   readonly view: ThreadView | null;
   readonly paneEl: HTMLElement;
-  readonly workingSeats?: readonly string[];
+  /** One honest answer to “who has the next move?”, derived outside this renderer. */
+  readonly agentWork?: AgentWorkView | null;
   readonly onResolve: (handle: string) => void;
   readonly onReopen: (handle: string) => void;
+  readonly onAgentWorkAction?: (seat: string) => void;
   readonly onClose: () => void;
   // The reader's own seat. Needed to tell "two people reacted" from "two people including me",
   // so the reaction row is rendered only when it and `onReact` are both supplied.
@@ -100,11 +103,52 @@ const orphanNote = (): HTMLElement => {
   return el;
 };
 
-const workingNote = (seats: readonly string[]): HTMLElement => {
-  const el = document.createElement("div");
-  el.className = "pane-working";
-  el.textContent = `${seats.join(", ")} working`;
-  return el;
+const workLabel = (state: AgentWorkView["state"]): string => {
+  switch (state) {
+    case "waiting": return "Waiting";
+    case "working": return "Working now";
+    case "needs-input": return "Needs you";
+  }
+};
+
+const agentWork = (work: AgentWorkView, onAction?: (seat: string) => void): HTMLElement => {
+  const section = document.createElement("section");
+  section.className = `pane-agent-work is-${work.state}`;
+  section.dataset["state"] = work.state;
+  section.setAttribute("aria-labelledby", "pane-agent-work-title");
+  if (work.state === "working") section.setAttribute("aria-live", "polite");
+
+  const eyebrow = document.createElement("div");
+  eyebrow.className = "pane-agent-work-state";
+  eyebrow.textContent = workLabel(work.state);
+  const title = document.createElement("h3");
+  title.id = "pane-agent-work-title";
+  title.className = "pane-agent-work-title";
+  title.textContent = work.title;
+  const detail = document.createElement("p");
+  detail.className = "pane-agent-work-detail";
+  detail.textContent = work.detail;
+  const footer = document.createElement("div");
+  footer.className = "pane-agent-work-footer";
+  const next = document.createElement("span");
+  next.className = "pane-agent-work-next";
+  next.textContent = work.nextMove;
+  footer.append(next);
+
+  if (onAction !== undefined) {
+    const actionSeats = work.seats.length > 0 ? work.seats : [""];
+    for (const seat of actionSeats) {
+      const action = document.createElement("button");
+      action.type = "button";
+      action.className = "pane-agent-work-action";
+      action.textContent = work.seats.length > 1 ? `${work.action} ${seat}` : work.action;
+      action.addEventListener("click", () => onAction(seat));
+      footer.append(action);
+    }
+  }
+
+  section.append(eyebrow, title, detail, footer);
+  return section;
 };
 
 type Reply = ThreadView["thread"]["replies"][number];
@@ -121,7 +165,8 @@ const turn = (reply: Reply, opts: RenderPaneOpts): HTMLElement => {
   const el = document.createElement("div");
   el.className = "turn";
   // The reconcile key and the staleness fingerprint, both on the node itself: `syncTurns`
-  // below is stateless between calls and reads them straight back off the DOM.
+  // below is stateless between calls and reads them straight back off the DOM. The reply key
+  // is also Attention's durable address for revealing the exact unread turn.
   el.dataset["reply"] = reply.handle;
   el.dataset["rev"] = revisionOf(reply);
   const byline = document.createElement("div");
@@ -294,8 +339,7 @@ export const renderPane = (opts: RenderPaneOpts): void => {
   const head = headHost(body);
   head.replaceChildren(header(view, opts), excerpt(view));
   if (view.orphaned) head.append(orphanNote());
-  const workingSeats = opts.workingSeats ?? [];
-  if (workingSeats.length > 0) head.append(workingNote(workingSeats));
+  if (opts.agentWork != null) head.append(agentWork(opts.agentWork, opts.onAgentWorkAction));
 
   syncTurns(repliesHost(body), view.thread.replies, opts);
 };
