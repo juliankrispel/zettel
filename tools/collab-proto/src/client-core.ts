@@ -8,7 +8,8 @@ import { docDigest, type TxnFile } from "./doc-dir.ts";
 import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken, rangeEnd } from "./txn-io.ts";
 import {
   buildComment, buildReplyRich, buildEditReply, buildResolve, buildReopen, buildReact, buildRetractThread, buildRetractReply, readThreads, parseMentions,
-  type Thread, type InlinePara,
+  REPLY_BLOCK_KINDS,
+  type Thread, type InlinePara, type ReplyBlockKind,
 } from "@zettel/marginalia";
 import { parse as parseMarkdown, type Block as MdBlock, type Inline } from "@zettel/markdown";
 import { canContain } from "@zettel/projection";
@@ -293,9 +294,11 @@ const inlineForCompatible = (b: MdBlock, markerType: string): InlineSpec | null 
 // reply's raw markdown into typed InlinePara[] via the real block parser (parseMarkdown), rather
 // than a private split/parseInline flattening -- that flattening was the measured defect: a
 // two-item bullet list reached the record as one paragraph with markdown syntax literal.
-const ACCEPTED_REPLY_KINDS = [
-  "list-item", "ordered-list-item", "task-list-item", "blockquote", "code",
-] as const;
+// DERIVED, never restated. This used to be a private `as const` list that agreed with
+// `ReplyBlockKind` only by hand -- and `ReplyBlockKind` was not even imported here, so nothing
+// checked the agreement. The message's own sentence is the derivation: "paragraphs PLUS" the
+// rest, paragraph being the ground state rather than a grant.
+const ACCEPTED_REPLY_KINDS: readonly ReplyBlockKind[] = REPLY_BLOCK_KINDS.filter((k) => k !== "paragraph");
 
 // Images are out as SCOPE, not principle -- the door reopens without relitigating R-1.
 const refuseBlock = (what: string): never => {

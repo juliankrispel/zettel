@@ -96,9 +96,13 @@ export const DOCUMENT_FEATURES: SurfaceFeatures = {
 // results. This constant is the mapping, not a merger -- and `REPLY_FEATURES.blocks` below is
 // its `Object.keys`, so "re-derived from the format" is a mechanical fact about this file rather
 // than a claim that has to be checked by eye against `comments.ts`.
+// The VALUES are `Exclude<ReplyBlockKind, "paragraph">`, not bare `ReplyBlockKind`: paragraph is
+// the ground state of a reply block, not something a toolbar button turns a block INTO, so a
+// mapping that named it would be a UI gesture pointing at the absence of one. The exclusion is
+// derived from the record's own vocabulary (`REPLY_BLOCK_KINDS`), so it tracks a rename.
 export const BLOCK_FEATURE_TO_REPLY_KIND: Readonly<Record<
   "list" | "ordered-list" | "todo-list" | "blockquote" | "code-block",
-  ReplyBlockKind
+  Exclude<ReplyBlockKind, "paragraph">
 >> = {
   "list": "list-item",
   "ordered-list": "ordered-list-item",

@@ -70,13 +70,19 @@ export const replyToMarkdown = (blocks: readonly ReplyBlock[]): string => {
     // A blank line separates paragraph-ish blocks; consecutive items of ONE list stay tight.
     if (i > 0 && !(prev !== undefined && sameList(block, prev))) lines.push("");
     if (block.kind !== "ordered-list-item") ordinal = 0;
+    // EXHAUSTIVE over `ReplyBlockKind`, deliberately: `paragraph` has its own arm and the
+    // `default` is a `never` check, so a kind added to `REPLY_BLOCK_KINDS` is a COMPILE error
+    // here rather than a block silently emitted as bare prose. The old `default: lines.push(text)`
+    // was a paragraph arm wearing a catch-all's clothes — it would have swallowed a new kind and
+    // an untouched save would have retyped it, which is this file's whole subject.
     switch (block.kind) {
+      case "paragraph": lines.push(text); break;
       case "list-item": lines.push(`- ${text}`); break;
       case "ordered-list-item": lines.push(`${++ordinal}. ${text}`); break;
       case "task-list-item": lines.push(`- [${block.checked === true ? "x" : " "}] ${text}`); break;
       case "blockquote": lines.push(`> ${text}`); break;
       case "code": lines.push(`\`\`\`${block.lang ?? ""}`, text, "```"); break;
-      default: lines.push(text);
+      default: { const unhandled: never = block.kind; throw new Error(`replyToMarkdown: unhandled block kind ${String(unhandled)}`); }
     }
   });
   return lines.join("\n");

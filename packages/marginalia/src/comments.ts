@@ -107,9 +107,28 @@ export const buildReply = (doc: Doc, agent: AgentId, alloc: Allocator, handle: s
 // A mention contributes exactly ONE `U+FFFC` character to `text` and one entry to `objects`,
 // whose `offset` indexes that character. One object = one position = one char, which is why
 // `spans` (offset-based) need no special handling anywhere downstream. See mentions.ts.
-export type ReplyBlockKind =
-  | "paragraph" | "list-item" | "ordered-list-item" | "task-list-item"
-  | "blockquote" | "code";
+// THE ACCEPTED BLOCK VOCABULARY OF A REPLY — R-1's set, and the ONE definition of it.
+//
+// Spec § 4.4's claim is that "the accepted set has one definition, and both the composer's
+// vocabulary and the CLI's refusal derive from it". A `type` alone could not deliver that: the
+// CLI's refusal message needs the VALUES, so it grew a second `as const` list that agreed with
+// this one only by hand. Two hand-maintained literals that happen to agree is the defect class
+// this slice exists to remove, and it had re-entered inside the mechanism built to prevent it.
+//
+// The const is the source; the type is `[number]` of it. Consumers:
+//   - `REPLY_LIST_FAMILY` (below) — a TOTAL record, so a new kind is a compile error there;
+//   - `replyToMarkdown`'s switch — exhaustive, so a new kind is a compile error there;
+//   - `client-core`'s refusal message — the VALUES, minus `paragraph`, which the message names
+//     separately because paragraph is the ground state rather than a grant;
+//   - `BLOCK_FEATURE_TO_REPLY_KIND` (newsprint's `surfaces.ts`) — its values are constrained by
+//     this type, and `REPLY_FEATURES.blocks` is that mapping's `Object.keys`.
+//
+// `paragraph` is IN the list because it is a block kind a reply can hold. It is not a grant: an
+// absent `InlinePara.kind` means paragraph, and no UI feature maps to it.
+export const REPLY_BLOCK_KINDS = [
+  "paragraph", "list-item", "ordered-list-item", "task-list-item", "blockquote", "code",
+] as const;
+export type ReplyBlockKind = (typeof REPLY_BLOCK_KINDS)[number];
 
 // WHICH LIST A BLOCK KIND BELONGS TO — `null` for a kind that is not a list item at all.
 // One partition, two readers: `replyToMarkdown` (two items of the SAME list stay tight, two

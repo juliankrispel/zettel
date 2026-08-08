@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { Client } from "../src/client-core.ts";
-import { readThreads, replyToMarkdown } from "@zettel/marginalia";
+import { readThreads, replyToMarkdown, REPLY_BLOCK_KINDS, type ReplyBlockKind } from "@zettel/marginalia";
 import { importMarkdown } from "../../md-import/src/import.ts";
 
 registerCommentIsland();
@@ -187,4 +187,50 @@ test("an untouched save of a bullet-plus-task list keeps them one tight list", (
   const after = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!;
   assert.deepEqual(after.blocks.map((b) => b.kind), ["list-item", "task-list-item"]);
   assert.deepEqual(after.blocks.map((b) => b.checked), [undefined, false]);
+});
+
+// --- ONE VOCABULARY, AND THE WRITE PATH MUST BACK EVERY WORD IN IT -----------------------------
+//
+// Spec § 4.4 claims the accepted set has ONE definition from which both the composer's vocabulary
+// and the CLI's refusal derive. It did not: `ReplyBlockKind` was a bare union in marginalia and
+// `ACCEPTED_REPLY_KINDS` was a second `as const` list in client-core that agreed with it by hand
+// (`ReplyBlockKind` was not even imported there). The latent failure that opens is exact: add a
+// kind plus a `BLOCK_FEATURE_TO_REPLY_KIND` entry, and it type-checks, opens the composer's
+// toolbar and input rule, and lands on `refuseBlock` at Send -- 0b3d770's defect restated inside
+// the mechanism built to make it inexpressible.
+//
+// `REPLY_BLOCK_KINDS` is now the source and `ReplyBlockKind` is `[number]` of it. This TOTAL
+// record is what makes the remaining half unconstructible: a kind added to the vocabulary is a
+// COMPILE error here until someone writes the markdown that produces it, and then a RED until
+// the write path actually stores it. The promise the refusal message makes is kept by a gate.
+const MARKDOWN_FOR: Readonly<Record<Exclude<ReplyBlockKind, "paragraph">, string>> = {
+  "list-item": "- a",
+  "ordered-list-item": "1. a",
+  "task-list-item": "- [ ] a",
+  "blockquote": "> a",
+  "code": "```\na\n```",
+};
+
+test("every kind the vocabulary grants is one the write path actually stores", () => {
+  for (const kind of REPLY_BLOCK_KINDS) {
+    if (kind === "paragraph") continue; // the ground state: reached by writing prose, granted by nobody
+    const { c, handle } = seed();
+    c.reply(handle, MARKDOWN_FOR[kind], 1001);
+    const blocks = readThreads(c.doc).find((t) => t.handle === handle)!.replies[0]!.blocks;
+    assert.deepEqual(blocks.map((b) => b.kind), [kind], `'${kind}' is granted, so it must reach the record`);
+  }
+});
+
+// And the refusal message names exactly that set -- derived, not restated. G-5 asserts the
+// message names SOME accepted kind; this asserts it names ALL of them and nothing else, which is
+// what makes the message a reading of the format rather than a second opinion about it.
+test("the refusal message names exactly the granted vocabulary, in its own order", () => {
+  const { c, handle } = seed();
+  const granted = REPLY_BLOCK_KINDS.filter((k) => k !== "paragraph");
+  try {
+    c.reply(handle, "# a heading", 1001);
+    assert.fail("expected a refusal");
+  } catch (e) {
+    assert.match((e as Error).message, new RegExp(`Replies accept paragraphs plus: ${granted.join(", ")}\\.`));
+  }
 });
