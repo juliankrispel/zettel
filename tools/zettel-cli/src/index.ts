@@ -296,17 +296,23 @@ const cmdComment = async (dir: string, handle: string, textArg: string, butler: 
   // The listing and this refusal share the same logical block range, so they cannot disagree
   // about which handle names which block.
   if (!commentable(range)) throw new Error("zettel: cannot comment an empty block");
-  const { file, handle: thread } = c.comment(range.from, range.to, Date.now());
-  writeTxn(dir, file);
+  // MINT BOTH, THEN WRITE BOTH. `writeTxn` is the only durable act here, and the reply's own
+  // refusal (R-2: whole-write, and R-3: nested lists refuse) lives inside `c.reply`. Writing the
+  // thread first meant a refused reply exited 1 saying "Nothing was written" having already filed
+  // a txn -- leaving a permanent empty orphan thread in an APPEND-ONLY record, where nothing can
+  // be taken back. R-2 is verified at the `Client` layer (G-4), but `Client.comment` takes no
+  // text: the bundling of a thread and its first reply is this VERB's own invention, so its
+  // whole-write property had to be established here too, and it never was.
+  //
   // Opening a thread and mentioning an agent in one command is the real first-use path for a fresh
   // watcher, so it goes through the same minting set rather than being a second, weaker door.
-  let note = "";
-  if (textArg) {
-    const reply = c.reply(thread, textArg, Date.now(), await mintableSeats(c.doc, butler));
-    writeTxn(dir, reply);
-    note = summoned(reply);
-  }
-  console.log(`commented ${handle} → thread ${thread}${note}${actingSuffix()}`);
+  const { file, handle: thread } = c.comment(range.from, range.to, Date.now());
+  const reply = textArg
+    ? c.reply(thread, textArg, Date.now(), await mintableSeats(c.doc, butler))
+    : null;
+  writeTxn(dir, file);
+  if (reply) writeTxn(dir, reply);
+  console.log(`commented ${handle} → thread ${thread}${reply ? summoned(reply) : ""}${actingSuffix()}`);
 };
 
 const cmdRevise = (dir: string, handle: string, newText: string): void => {
