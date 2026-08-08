@@ -682,32 +682,50 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
   const replies: Reply[] = [];
   let current: {
     author: AgentId; markerId: PositionId; text: string; deleted: boolean; deletedBy?: AgentId | undefined; // exactOptionalPropertyTypes: allow explicit `undefined` writes below
-    blocks: { text: string; start: number; end: number; objects: { offset: number; seat: string }[]; markerOffset: number }[];
+    // `markerOffset` is `null` for a TOMBSTONED marker — see `blockClaims`.
+    blocks: { text: string; start: number; end: number; objects: { offset: number; seat: string }[]; markerOffset: number | null }[];
   } | null = null;
   let offset = 0; // live-offset cursor into the body slot (Task 1 convention: skip tombstones)
+  // WHAT A BLOCK'S MARKER CLAIMS ABOUT IT — the three BLOCK_MARK_TYPES, read back at the marker's
+  // own live offset.
+  //
+  // A TOMBSTONED MARKER HAS NO LIVE OFFSET, and that is not a technicality. `offset` never
+  // advances past a dead run, so whatever number was current when the dead marker was seen is the
+  // live offset of the first LIVE position after the tombstoned region — the NEXT reply's marker.
+  // Reading marks there returns THAT block's claims, so a retracted plain-prose reply rendered as
+  // a fenced `python` block it never was, borrowed wholesale from the reply below it. Reachable
+  // today from `zettel read --comments --show-deleted`, the seam demo, and the homepage panel.
+  //
+  // So the absence is represented as absence: `null`, never a number that would be a lie, which
+  // makes the wrong read unconstructible rather than merely discouraged. A dead block is a
+  // `paragraph` with no attributes — `paragraph` because it is the ground state (`InlinePara.kind`
+  // absent means paragraph), not because it is a safe-looking default.
+  const blockClaims = (markerOffset: number | null): { kind: ReplyBlockKind; lang?: string; checked?: boolean } => {
+    if (markerOffset === null) return { kind: "paragraph" };
+    const attrs = attributesAt(body, markerOffset);
+    return {
+      // ?? "paragraph", NEVER ?? markerType -- the first block's raw type is "reply", a boundary
+      // signal, and falling back to it would leak the delimiter into the reading API.
+      // The mark TYPES come from the shared list (the model owns `blockType`'s reader,
+      // `blockTypeAt`); the field names are ReplyBlock's own and deliberately stay literal — a
+      // mark type and an API field are two namespaces that happen to spell two of these the same.
+      kind: (blockTypeAt(body, markerOffset) ?? "paragraph") as ReplyBlockKind,
+      ...(typeof attrs[LANG_MARK] === "string" ? { lang: attrs[LANG_MARK] } : {}),
+      ...(typeof attrs[CHECKED_MARK] === "boolean" ? { checked: attrs[CHECKED_MARK] } : {}),
+    };
+  };
   const flush = () => {
     if (!current) return;
     replies.push({
       author: current.author,
       handle: serializePositionId(current.markerId),
       text: current.text,
-      blocks: current.blocks.map((b) => {
-        const attrs = attributesAt(body, b.markerOffset);
-        return {
-          text: b.text,
-          marks: blockMarks(body, b.start, b.end),
-          ...(b.objects.length > 0 ? { objects: b.objects } : {}),
-          // ?? "paragraph", NEVER ?? markerType -- the first block's raw type is "reply", a boundary
-          // signal, and falling back to it would leak the delimiter into the reading API.
-          // The three BLOCK_MARK_TYPES, read back. The mark TYPES come from the shared list (the
-          // model owns `blockType`'s reader, `blockTypeAt`); the field names are ReplyBlock's own
-          // and deliberately stay literal — a mark type and an API field are two namespaces that
-          // happen to spell two of these the same way.
-          kind: (blockTypeAt(body, b.markerOffset) ?? "paragraph") as ReplyBlockKind,
-          ...(typeof attrs[LANG_MARK] === "string" ? { lang: attrs[LANG_MARK] } : {}),
-          ...(typeof attrs[CHECKED_MARK] === "boolean" ? { checked: attrs[CHECKED_MARK] } : {}),
-        };
-      }),
+      blocks: current.blocks.map((b) => ({
+        text: b.text,
+        marks: blockMarks(body, b.start, b.end),
+        ...(b.objects.length > 0 ? { objects: b.objects } : {}),
+        ...blockClaims(b.markerOffset),
+      })),
       reactions: summarizeReactions(props, current.markerId),
       deleted: current.deleted,
       deletedBy: current.deletedBy,
@@ -720,10 +738,16 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
       const start = live ? offset + 1 : offset;           // the block's text starts just after a LIVE marker
       // The marker's OWN offset, captured before `offset` advances past it. `blockTypeAt` reads
       // the `blockType` mark at exactly this offset. Deliberately NOT `start - 1`: `start` is
-      // `live ? offset + 1 : offset`, so that derivation is off by one for a tombstoned marker
-      // (which `readThreads(doc, { showDeleted: true })` reaches); capturing `offset` directly
-      // keeps the live case exactly right and makes the dead case harmless rather than wrong.
-      const markerOffset = offset;
+      // `live ? offset + 1 : offset`, so that derivation is off by one for a live marker's
+      // arithmetic once the dead case is taken out of it.
+      //
+      // A DEAD MARKER GETS `null`, NOT A NUMBER. `offset` does not advance past a tombstone, so
+      // the number in hand here belongs to the next LIVE position — the following reply's marker —
+      // and reading marks at it returns that reply's claims. This used to be `const markerOffset =
+      // offset` for both cases, under a comment calling the dead case "harmless rather than
+      // wrong"; it was wrong, and a retracted prose reply rendered as its neighbour's code fence.
+      // `blockClaims` cannot make that mistake now because there is no offset for it to make it at.
+      const markerOffset = live ? offset : null;
       // `opensNewReply` (above `replyBlockRange`) is the ONE boundary rule, shared with the
       // retract lookup: REPLY_FIRST, or nothing open yet, or a change of minting agent — never
       // the marker's raw type alone, which is what used to fold a second author's paragraph into
