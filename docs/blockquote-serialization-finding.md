@@ -64,10 +64,12 @@ loses a break, this loses the containment.
 picking this up should construct the doc through the editor path before trusting either
 number — the two shapes may have two different causes.
 
-### REPRODUCED, and the two shapes have two different causes (2026-08-07, Task 9b)
+### REPRODUCED — and the two shapes are ONE cause seen from two sides (2026-08-07, Task 9b)
 
-Task 9b built the doc through the editor path, as this section asked. Both numbers hold, and the
-comparison relocates half the defect: **the merge is an IMPORT defect, not an export one.**
+Task 9b built the doc through the editor path, as this section asked. Both numbers hold. The first
+version of this section said "two causes, two packages" and named `tools/md-import`; **both claims
+were wrong and are corrected below** — `tools/md-import/src/import.ts:97-100` is a pass-through
+that faithfully emits whatever `parseMarkdown` hands it, and the two symptoms share a single root.
 
 One probe, run in jsdom against a real mounted editor with no `capabilities` (today's fold):
 
@@ -80,21 +82,30 @@ One probe, run in jsdom against a real mounted editor with no `capabilities` (to
 | `importMarkdown("> quoted\n>\n> more\n")` | `blockquote "quoted  more"` — **a LEAF quote, already merged** |
 | `serialize(fromDoc(...))` of THAT | `"> quoted  more\n"` |
 
-So:
+**THE ONE CAUSE: `Block`'s blockquote is leaf-only.** `packages/markdown/src/blocks.ts:15`
+declares it `{ kind: "blockquote"; inline: Inline }` — no `children`. The markdown block
+vocabulary simply **cannot represent a blockquote containing blocks**, so neither leg of the round
+trip can carry one, and each leg loses it in its own way:
 
-1. **The severe shape is confirmed.** A container blockquote (`blockquote > paragraph,
-   paragraph`) — the only shape the editor's split fold produces — exports as an empty `"> "`
-   followed by loose paragraphs, and reparses with the quoted text outside the quote. `fromDoc`
-   is the defect here.
-2. **The milder merge is NOT `fromDoc`'s.** `importMarkdown("> quoted\n>\n> more\n")` never
-   builds two paragraphs at all: it flattens the quote to a single leaf block holding
-   `"quoted  more"` on the way IN. `fromDoc` then serializes that leaf faithfully. The
-   controller's round-trip probe measured `md → record → md` and attributed the loss to the
-   second leg; it happens in the first. The fix slice needs a red-first gate on
-   `tools/md-import` for this half, not only on `packages/markdown`.
+1. **On the way IN — the merge.** `packages/markdown/src/parse.ts:335-339` consumes every
+   consecutive `>` line and joins them with `parts.join(" ").trim()` (`:338`) into ONE inline.
+   That join is the double space. It is not a choice about whitespace; it is the only thing a
+   leaf-only type permits. `tools/md-import/src/import.ts:97-100` is downstream of it and
+   blameless — it calls `parseMarkdown` and faithfully emits the leaf it is handed. An earlier
+   version of this section told a fix slice to gate md-import; that instruction was wrong.
+2. **On the way OUT — the containment loss.** `from-doc.ts:140` emits the blockquote's OWN
+   inline — empty, for a container quote, and unlike the `paragraph` case at `:129-138` there is
+   no empty-drop, so it still writes `"> "` — and `:153` then pushes the quote's children
+   through `blocksOf` as TOP-LEVEL blocks. That is exactly the reported
+   `"> \n\nquoted\n\nmore\n"`: the container had nowhere to go.
+
+So the severe shape is confirmed and the milder one is real, but they are ONE hole seen from two
+sides. **Widening `Block`'s blockquote to carry `children` is the prerequisite for both fixes**:
+gating either leg on its own cannot succeed, because there is no type in which a correct answer
+could be expressed.
 
 Neither is touched by Task 9b: the mount gate stops a REPLY surface building the container
-shape, and changes nothing about either serialiser.
+shape, and changes nothing about either leg.
 
 ## Why it was not fixed when found
 
@@ -111,9 +122,12 @@ for replies and leaves this defect exactly where it already was.
 
 - Red-first, at the record and at the serialiser: a `blockquote` holding two paragraphs must
   export as `> quoted\n>\n> more`, and must survive `md → record → md` unchanged.
-- Both shapes, and they do NOT share a cause (see the reproduction above): the merge happens in
-  `tools/md-import` on the way IN, the containment loss in `packages/markdown`'s `fromDoc` on the
-  way OUT. Two gates, in two packages.
+- **First, the type**: widen `packages/markdown/src/blocks.ts`'s `blockquote` to carry `children`.
+  Both symptoms are downstream of its leaf-only shape (see the reproduction above), and neither
+  leg can be gated before there is a type for the right answer.
+- Then both legs, in the ONE package: the merge at `packages/markdown/src/parse.ts:338`
+  (`parts.join(" ")`) on the way IN, and the containment loss at `from-doc.ts:140`/`:153` on the
+  way OUT. `tools/md-import` is a pass-through and needs no change.
 - The homepage golden gate (`renderHomepage(extract(html)) ≡ html`) is the blast-radius check —
   `site/homepage.zettel/` is frozen and must not be re-serialised, so verify against a copy.
 - Check whether `fromDoc`'s `onSkip` should have been reporting this all along. It already

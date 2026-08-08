@@ -316,6 +316,10 @@ export interface MountCapabilities {
   // hold, and which today's `fromDoc` serializes destructively -- see
   // docs/blockquote-serialization-finding.md).
   //
+  // Enter on an EMPTY quoted line still LEAVES the quote under `false`: that arm removes
+  // structure rather than building any, so it is not a door. See the fold itself for why gating
+  // it was both wrong in principle and lossy in practice.
+  //
   // QUOTE, not "block context", and the narrowness is deliberate: the split fold's OTHER branch
   // continues a list item, which merely reproduces the parent the caret already stands in. A
   // surface with flat lists needs that branch, and it can build nothing the surface does not
@@ -2431,7 +2435,7 @@ export const mount = (
         // preventDefault()ing (and indenting/outdenting under) a Ctrl+Tab too
         // (post-Task-1-review finding).
         //
-        // DOOR 1 of 2 (see MountCapabilities). A surface whose vocabulary has no nesting must
+        // DOOR 1 of 3 (see MountCapabilities). A surface whose vocabulary has no nesting must
         // not be able to BUILD nesting -- and absence is real at the layer that OWNS the
         // gesture, not asserted in a consumer's feature table this package cannot see.
         // Tab and Shift+Tab fall together: one option, one gesture pair.
@@ -2772,23 +2776,37 @@ export const mount = (
         //  - the two BLOCKQUOTE branches manufacture a container: a quoted paragraph gets a
         //    quoted sibling, and a LEAF quote is normalized into `blockquote > paragraph,
         //    paragraph` outright. Neither shape survives a flat block sequence.
-        // `inheritQuoteContextOnSplit: false` skips exactly those two, leaving planEdit's own
-        // default -- a root `paragraph` marker at the caret.
+        // `inheritQuoteContextOnSplit: false` skips exactly those two OUTCOMES -- not the whole
+        // branches, and the difference is the `emptyExit` arms.
+        //
+        // `emptyExit` IS NOT A DOOR. planEdit spells it `turnInto(markerId, "paragraph")` +
+        // `indent(markerId, "root")` (input.ts:119-133): it mints no marker, splices nothing, and
+        // leaves a FLAT ROOT PARAGRAPH where a quoted line was. It REMOVES structure. Gating it
+        // would be gating the one arm that cannot possibly build what a flat format refuses --
+        // and it is not free to gate: an empty blockquote left standing is exported by
+        // `from-doc.ts`'s blockquote case, which (unlike its `paragraph` case) has no
+        // empty-inline drop, so a stray `"> "` line the author never typed is PERSISTED into the
+        // markdown. Both arms below therefore stay live whatever this capability says.
         const quoteFold = opts?.capabilities?.inheritQuoteContextOnSplit !== false;
         if (bi && bi.type === "list-item" && bi.parent !== "root") {
           intent = isBlockEmpty(bi)
             ? { ...intent, emptyExit: { markerId: bi.markerId } }
             : { ...intent, sibling: { type: "list-item", parent: bi.parent } };
-        } else if (quoteFold && bi && bi.type === "paragraph" && bi.parent !== "root" && infoForMarker(bi.parent)?.type === "blockquote") {
-          intent = isBlockEmpty(bi)
-            ? { ...intent, emptyExit: { markerId: bi.markerId } }
-            : { ...intent, sibling: { type: "paragraph", parent: bi.parent } };
-        } else if (quoteFold && bi && bi.type === "blockquote") {
-          intent = hasChildBlocks(bi.markerId)
-            ? { ...intent, sibling: { type: "paragraph", parent: bi.markerId } }
-            : isBlockEmpty(bi)
-              ? { ...intent, emptyExit: { markerId: bi.markerId } }
+        } else if (bi && bi.type === "paragraph" && bi.parent !== "root" && infoForMarker(bi.parent)?.type === "blockquote") {
+          if (isBlockEmpty(bi)) intent = { ...intent, emptyExit: { markerId: bi.markerId } };
+          else if (quoteFold) intent = { ...intent, sibling: { type: "paragraph", parent: bi.parent } };
+        } else if (bi && bi.type === "blockquote") {
+          // The three arms keep their ORIGINAL precedence -- has-children before is-empty --
+          // because a CONTAINER quote is `isBlockEmpty` too (its marker is immediately followed
+          // by its first child's marker), so testing emptiness first would turn a quoted Enter
+          // into an exit on the document surface. Only the gating is new.
+          const hasKids = hasChildBlocks(bi.markerId);
+          if (!hasKids && isBlockEmpty(bi)) intent = { ...intent, emptyExit: { markerId: bi.markerId } };
+          else if (quoteFold) {
+            intent = hasKids
+              ? { ...intent, sibling: { type: "paragraph", parent: bi.markerId } }
               : { ...intent, container: { markerId: bi.markerId, contentStart: bi.off + 1, childType: "paragraph" } };
+          }
         }
       }
 
@@ -2803,7 +2821,7 @@ export const mount = (
       // Enter on an EMPTY item leaves the list", and a paste is not empty -- it
       // has text to place, and the item it lands in stops being empty.
       //
-      // DOOR 2 of 2 (see MountCapabilities). Every branch below hands planEdit a `sibling` with
+      // DOOR 2 of 3 (see MountCapabilities). Every branch below hands planEdit a `sibling` with
       // a PARENT, so this fold -- not Tab -- is how a paste manufactures parented structure, and
       // two of the three branches need only a blockquote to get there. `inheritBlockContextOnPaste:
       // false` skips the whole fold, leaving input.ts's own default: a flat root `paragraph`

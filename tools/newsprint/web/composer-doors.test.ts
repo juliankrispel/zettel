@@ -3,10 +3,12 @@
 //
 // THE COMPOSER END of "every door into the surface is bounded by the surface's vocabulary".
 //
-// packages/view-dom/src/mount.capabilities.test.ts proves the two doors CAN be shut. This file
-// proves THIS surface shuts them -- that `createComposer` actually derives the capabilities from
-// `REPLY_FEATURES` and hands them to the editor it mounts. Deleting the `capabilities:` line from
-// composer.ts leaves that file's tests entirely green; only these go red.
+// packages/view-dom/src/mount.capabilities.test.ts proves the three doors CAN be shut. This file
+// proves THIS surface shuts them -- that a composer editor really is born through
+// `createReplyEditor`, which derives the capabilities from `REPLY_FEATURES`. Deleting the single
+// `capabilities:` line from `reply-editor.ts` (the composer has none of its own -- that is the
+// point of the constructor) leaves view-dom entirely green; only these tests and the in-turn
+// editor's go red.
 //
 // The gestures here are driven through the composer's REAL mounted editor, reached the way the
 // toolbar and the keybinding router reach it (`surfaceAt(...).editor()`) rather than through a
@@ -22,6 +24,7 @@ import { beforeEach, test, expect } from "vitest";
 import { createComposer } from "./composer.ts";
 import { REPLY_FEATURES, DOCUMENT_FEATURES, capabilitiesFor, resetSurfaceRegistry, surfaceAt } from "./surfaces.ts";
 import { project } from "@zettel/projection";
+import { fromDoc, serialize } from "@zettel/markdown";
 import type { Doc } from "@zettel/model";
 
 beforeEach(() => {
@@ -132,6 +135,11 @@ test("Shift+Tab in the composer is declined with it -- one option, one gesture p
   const { input, editor } = mounted();
   buildTwoItemList(input, editor);
   const before = forestShape(editor.doc);
+  // The same labelled precondition its sibling above carries. Without it, anything that broke
+  // the FIXTURE (the second item is built by pressing Enter) reddened this test by crashing on
+  // an undefined `items[1]`, which reports "cannot read properties of undefined" where it means
+  // "the composer could not build a two-item list at all".
+  expect(before, "fixture: a flat two-item list").toBe('root\n  list\n    list-item "one"\n    list-item "two"');
 
   const items = input.querySelectorAll("li");
   caretIn(items[1]!, 1);
@@ -199,6 +207,26 @@ test("but Enter still continues a FLAT list in the composer -- the split fold is
     'root\n  list\n    list-item "one"\n    list-item "two"\n    list-item "three"',
   );
   expect(nestingDepthOf(editor.doc), "flat, and still a list").toBe(1);
+});
+
+test("an abandoned empty quote leaves no stray '> ' in the markdown -- the exit is not gated", () => {
+  // REACHABLE TODAY, with no block vocabulary at all: the floating toolbar's quote button acts on
+  // an EMPTY paragraph, the author changes their mind, and presses Enter. The first cut of door 3
+  // gated that exit along with the rest of its branch, which left the empty quote standing -- and
+  // `from-doc.ts`'s blockquote case has no empty-inline drop (its paragraph case does), so
+  // `serialize` wrote a literal "> " line into the markdown `onSend` hands the writer.
+  const { input, editor } = mounted();
+  caretAtEndOf(input.querySelector("p")!);
+  editor.setBlockType("blockquote");
+  caretAtEndOf(input.querySelector("blockquote")!);
+
+  fireEnter(input);
+  editor.type("plain text");
+
+  // MARKDOWN FIRST, deliberately: it is the consequential claim (this string is what `onSend`
+  // hands the writer), and asserting the forest first would hide it behind a structural diff.
+  expect(serialize(fromDoc(editor.doc)).trimEnd(), "no line the author never typed").toBe("plain text");
+  expect(forestShape(editor.doc)).toBe('root\n  paragraph "plain text"');
 });
 
 test("the derivation is real: REPLY_FEATURES shuts all three doors, DOCUMENT_FEATURES shuts none", () => {

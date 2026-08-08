@@ -406,29 +406,69 @@ test("capabilities present but `inheritQuoteContextOnSplit` absent is still toda
   );
 });
 
-test("COST: fold off, an EMPTY quote's Enter no longer exits the quote -- it splits flat", () => {
-  // THE DISCLOSED COST, pinned rather than remembered. Both gated branches carry an `emptyExit`
-  // arm (Enter on an empty quoted line means "let me out"), and gating the branch takes that arm
-  // with it: the empty quote is left standing and the caret lands in a new root paragraph below
-  // it. The author's next keystroke goes where they expect either way, and the leftover quote is
-  // one Backspace away -- but the block IS left behind, and nothing else in this file would say so.
+// The `emptyExit` arms of BOTH gated branches survive the option, and these two tests are why the
+// first cut of it was wrong. `emptyExit` is `turnInto(marker, "paragraph")` + `indent(marker,
+// "root")`: it REMOVES structure, so it cannot be a door, and gating it is not free -- an empty
+// blockquote left standing is exported by `from-doc.ts`'s blockquote case (which, unlike its
+// paragraph case, has no empty-inline drop) as a literal `"> "` line the author never typed.
+// Reachable today with no vocabulary at all: quote an empty paragraph from the toolbar, change
+// your mind, press Enter.
+
+test("the EMPTY-LEAF-QUOTE exit stays live with inheritQuoteContextOnSplit=false", () => {
   handle = mountWith(doc(marker(pid("q", 0), "blockquote")), { inheritQuoteContextOnSplit: false });
   caretIn("blockquote", 0, 0);
   fireEnter();
   fireInsertText("outside");
 
-  expect(forestShape(handle.getDoc())).toBe('root\n  blockquote\n  paragraph "outside"');
+  // The quote's OWN marker became the root paragraph -- no quote is left behind to export.
+  expect(forestShape(handle.getDoc())).toBe('root\n  paragraph "outside"');
+  expect(root.querySelectorAll("blockquote")).toHaveLength(0);
 });
 
-test("CONTROL for the cost above: the same gesture with the fold ON exits the quote", () => {
-  // Without this the test above reads as "Enter is broken in an empty quote" rather than "this
-  // option costs this much", and the two are not the same claim.
+test("the EMPTY-QUOTED-PARAGRAPH exit stays live with it too -- the other gated branch", () => {
+  handle = mountWith(
+    doc(
+      marker(pid("q", 0), "blockquote"),
+      marker(pid("q", 1), "paragraph", {}, pid("q", 0)),
+      text(pid("q", 2), "quoted"),
+      marker(pid("q", 20), "paragraph", {}, pid("q", 0)), // empty second line, the "let me out" caret
+    ),
+    { inheritQuoteContextOnSplit: false },
+  );
+  caretIn("blockquote > p", 1, 0);
+  fireEnter();
+  fireInsertText("outside");
+
+  expect(forestShape(handle.getDoc())).toBe(
+    'root\n  blockquote\n    paragraph "quoted"\n  paragraph "outside"',
+  );
+});
+
+test("CONTROL: both exits are byte-identical with the fold ON -- the option changes nothing here", () => {
+  // Without this pair the two tests above would still pass if the exit had been re-implemented
+  // differently under the gate; this says the gated path IS the ungated one.
   handle = mountWith(doc(marker(pid("q", 0), "blockquote")));
   caretIn("blockquote", 0, 0);
   fireEnter();
   fireInsertText("outside");
-
   expect(forestShape(handle.getDoc())).toBe('root\n  paragraph "outside"');
+
+  handle.destroy();
+  root.replaceChildren();
+  handle = mountWith(
+    doc(
+      marker(pid("q", 0), "blockquote"),
+      marker(pid("q", 1), "paragraph", {}, pid("q", 0)),
+      text(pid("q", 2), "quoted"),
+      marker(pid("q", 20), "paragraph", {}, pid("q", 0)),
+    ),
+  );
+  caretIn("blockquote > p", 1, 0);
+  fireEnter();
+  fireInsertText("outside");
+  expect(forestShape(handle.getDoc())).toBe(
+    'root\n  blockquote\n    paragraph "quoted"\n  paragraph "outside"',
+  );
 });
 
 test("inheritBlockContextOnPaste=false leaves a flat paste in a plain paragraph untouched", () => {
