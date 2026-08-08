@@ -1218,6 +1218,105 @@ git commit -m "mount: a surface that cannot keep nesting cannot build it -- Tab 
 
 ---
 
+## Task 9b: the third door — Enter's split block-context fold
+
+**Files:**
+- Modify: `packages/view-dom/src/mount.ts` (the `split` block-context fold, ~`:2752`)
+- Test: `packages/view-dom/src/mount.capabilities.test.ts` (extend)
+- Test: `tools/newsprint/web/composer-doors.test.ts` and the turn-editor door tests (extend)
+
+**Why this exists.** Found by the Task 9 implementer, escalated, and ruled on by Julian
+(2026-08-07). Enter's `split` fold is the sibling of the paste fold Task 9 gated. Its blockquote
+branches normalise a leaf quote into `blockquote > paragraph, paragraph` — outside the flat
+reply vocabulary. Unreachable while `REPLY_FEATURES.blocks` is empty; **reachable the instant
+Task 10 grants `blockquote`**, at which point Send refuses what the surface just helped build.
+
+**The ruling, and the three options it rejected:**
+- **Chosen: gate only the blockquote branches.** Smallest change that closes the door. The
+  `list-item` branch **stays live** — flat lists need it, and it produces nothing out of
+  vocabulary.
+- Rejected — fixing `fromDoc`'s blockquote serialisation instead: that defect is real,
+  pre-existing, and affects the *document* surface (`"> quoted\n>\n> more"` exports as
+  `"> quoted  more"`). It "deserves its own slice with its own red-first gates, not a
+  shared-package change riding in mid-slice on someone else's ticket." Filed at
+  `docs/blockquote-serialization-finding.md` with the repro.
+- Rejected — dropping `blockquote` from R-1: "would overturn a binding ruling for the refuser's
+  convenience — R-1's door reopens on evidence, not implementation cost."
+- Rejected — proceeding and accepting the refusal: "forbidden by the slice's own founding
+  sentence."
+
+**Interfaces:** extends Task 9's `MountCapabilities`. **`packages/view-dom` stays ignorant of
+`SurfaceFeatures`** — plain booleans only; newsprint derives, via `capabilitiesFor` and the
+single birthplace `reply-editor.ts`.
+
+- [ ] **Step 1: Establish the shape before gating**
+
+Read the fold at `mount.ts:~2752` and write down, in the report, exactly which branches produce
+which structures. The Task 9 audit's lesson applies: enumerate by construction, not from memory.
+Confirm which branches are blockquote-related and which is the `list-item` branch that must
+stay live.
+
+- [ ] **Step 2: Write the failing tests**
+
+```ts
+// packages/view-dom/src/mount.capabilities.test.ts
+test("Enter inside a blockquote does not build a container quote when the capability is off", () => {
+  const ed = mountInBlockquote({ capabilities: { inheritBlockContextOnSplit: false } });
+  pressEnter(ed);
+  // No block may be parented to the blockquote marker: the reply vocabulary is flat.
+  expect(blocksOf(ed).every((b) => b.parent === "root")).toBe(true);
+});
+
+test("the list-item split branch STAYS LIVE with the capability off", () => {
+  const ed = mountWithFlatList({ capabilities: { inheritBlockContextOnSplit: false } });
+  pressEnter(ed);   // Enter at the end of a list item continues the list
+  expect(blocksOf(ed).map((b) => b.type)).toEqual(["list-item", "list-item"]);
+});
+
+test("absent capability is today's behaviour — the document surface still folds", () => {
+  const ed = mountInBlockquote({});
+  pressEnter(ed);
+  expect(blocksOf(ed).some((b) => b.parent !== "root")).toBe(true);
+});
+```
+
+- [ ] **Step 3: Run and confirm failure**
+
+Run: `npx vitest run packages/view-dom/src/mount.capabilities.test.ts`
+Expected: the first test FAILS (the fold parents the new block to the blockquote).
+
+- [ ] **Step 4: Gate the blockquote branches only**
+
+Default to today's behaviour (`!== false`), exactly as Task 9's two options do. Do **not** gate
+the `list-item` branch.
+
+- [ ] **Step 5: Derive it in newsprint**
+
+Extend `capabilitiesFor` so reply surfaces get it through `reply-editor.ts` — the single
+birthplace. Nothing may pass this option at a mount site directly; that is what Task 9's seam
+exists to prevent.
+
+- [ ] **Step 6: Run everything**
+
+Run: `npx vitest run packages/view-dom` (was 453/453) · `npx vitest run tools/newsprint/web`
+(was 384/384) · `npx tsc -b; echo $?` (expect 0). Any red in view-dom means the default leaked.
+
+- [ ] **Step 7: Mutation-prove, and prove the list branch survives**
+
+Remove the new guard → the blockquote test reddens. Restore. Then **gate the `list-item` branch
+too** → the "stays live" test must redden, proving that test discriminates rather than passing
+on the blockquote branch's behalf. Restore both; `git diff` clean before committing.
+
+- [ ] **Step 8: Commit**
+
+```bash
+git add packages/view-dom/src/mount.ts packages/view-dom/src/mount.capabilities.test.ts \
+        tools/newsprint/web/
+git commit -m "mount: the split fold's blockquote branches fall with the other doors"
+```
+
+---
+
 ## Task 10: `REPLY_FEATURES` re-derived, and the counted gap closes
 
 **Files:**

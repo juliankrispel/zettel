@@ -280,6 +280,22 @@ survived a full suite because every test observed a layer where it looked correc
 - **`italic` / `code` / `link` marks individually exercised at the record.** Shared path with
   `bold`, which was verified; not the same as verified.
 
+- **The substrate question: should a reply be a document?** Raised by the owner while reading
+  § 2 of this spec. A thread *is* a document; a reply is a **delimiter convention over a flat
+  document**, and every difficulty this slice met traces back to that. `markerType` carrying
+  two meanings at once is why the block type needed a mark. A continuation minted under the
+  editor's agent is why a cross-seat edit splits a reply. A marker that survives an edit is why
+  a stale kind had to be retired by name. None of these are bugs in the convention's
+  implementation — they are the convention's rent.
+
+  The machinery for the alternative already ships: an island holding a slot that contains a
+  `Doc` is exactly what a thread body is, so a reply could have been one too.
+
+  **Admission trigger: the next door found after this slice closes.** Not a count of
+  complaints and not a scheduled review — each new door is the rent falling due again, and the
+  second time it falls due after this slice is the evidence that the convention, not the
+  door, is the thing to change. Recorded here so the question outlives the week it was asked in.
+
 ## 9. Out of scope
 
 The document surface's vocabulary. The homepage record (frozen; see `CLAUDE.md`). Tables.
