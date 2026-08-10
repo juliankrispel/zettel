@@ -150,6 +150,12 @@ test("comment button calls onComment with the latest model selection and hides",
 
   expect(comments).toEqual([{ from: 3, to: 9 }]);
   expect(toolbar()?.classList.contains("is-open")).toBe(false);
+
+  // Filing the thread repaints the document and pane; browsers deliver the resulting
+  // selectionchange after the click callback's immediate hide. The consumed selection must
+  // not summon the toolbar a second time.
+  document.dispatchEvent(new Event("selectionchange"));
+  expect(toolbar()?.classList.contains("is-open")).toBe(false);
 });
 
 test("formatting buttons run editor commands against the preserved selection", () => {

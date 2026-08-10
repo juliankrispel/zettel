@@ -1,0 +1,363 @@
+<!doctype html>
+<!--
+  PROTOTYPE — throw this file away after choosing a surface relationship.
+  Question: should the newspaper masthead and the open Margin share a background?
+  Three variants, switchable with ?variant=A|B|C or the floating arrow controls.
+
+  Run from the repository root:
+    pnpm exec esbuild --servedir=. --serve=127.0.0.1:5599
+  Then open:
+    http://127.0.0.1:5599/prototypes/header-margin-surfaces.html?variant=B
+-->
+<html lang="en" data-variant="B">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>newsprint prototype — masthead and Margin surfaces</title>
+  <link rel="stylesheet" href="../tools/newsprint/web/newsprint.css">
+  <style>
+    :root {
+      --prototype-masthead: rgba(244, 240, 230, 0.97);
+      --prototype-margin: #f7f3e9;
+      --prototype-rule: rgba(122, 74, 31, 0.14);
+    }
+
+    body { min-height: 100vh; overflow-x: hidden; }
+
+    header#masthead {
+      background: var(--prototype-masthead);
+      border-bottom-color: var(--prototype-rule);
+      /* Preserve the original prototype's accidental overlap effect for comparison; the
+         production masthead now carries a deliberate shadow instead. */
+      box-shadow: none;
+      transition: background 180ms ease, border-color 180ms ease;
+    }
+
+    .masthead-inner { grid-template-columns: minmax(13rem, 1fr) auto auto auto; }
+    .record-toolbar { grid-template-columns: minmax(0, 1fr) auto auto; }
+    .record-path { max-width: 32rem; }
+    .record-seat-avatar:nth-child(1) { color: #3f7160; }
+    .record-seat-avatar:nth-child(2) { color: #8a3324; }
+
+    .prototype-attention,
+    .prototype-icon-button {
+      display: inline-grid;
+      place-items: center;
+      box-sizing: border-box;
+      width: 1.75rem;
+      height: 1.75rem;
+      border: 1px solid rgba(122, 74, 31, 0.24);
+      border-radius: 3px;
+      background: rgba(255, 253, 248, 0.5);
+      color: #4a4137;
+      font: inherit;
+      font-size: 0.78rem;
+      cursor: default;
+    }
+
+    .prototype-attention { position: relative; color: #7a4a1f; }
+    .prototype-attention::after {
+      content: "1";
+      position: absolute;
+      top: -0.24rem;
+      right: -0.24rem;
+      display: grid;
+      place-items: center;
+      min-width: 0.78rem;
+      height: 0.78rem;
+      border-radius: 999px;
+      background: #8a3324;
+      color: #fffdf8;
+      font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+      font-size: 0.46rem;
+      line-height: 1;
+    }
+
+    .prototype-icon-button svg {
+      width: 1rem;
+      height: 1rem;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.7;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .measure { padding-bottom: 7rem; }
+    #masthead-attribution { padding-top: 1rem; }
+    #editor { padding-top: 1.9rem; }
+    #editor .eyebrow {
+      margin-bottom: 0.7rem;
+      font-size: 0.68rem;
+      letter-spacing: 0.24em;
+      text-transform: uppercase;
+      color: #8d867a;
+    }
+    #editor h1 { max-width: 18ch; }
+    #editor p { max-width: 46ch; }
+    #editor .active-anchor {
+      background: rgba(122, 74, 31, 0.08);
+      text-decoration: underline;
+      text-decoration-color: rgba(122, 74, 31, 0.85);
+      text-decoration-thickness: 1px;
+      text-underline-offset: 0.16em;
+    }
+
+    #pane-scrim { display: block; opacity: 1; pointer-events: none; }
+    #pane {
+      display: block;
+      width: min(38rem, 64vw);
+      padding: 4vh 2.5rem 5vh;
+      background: var(--prototype-margin);
+      border-left-color: rgba(122, 74, 31, 0.22);
+      transform: translate3d(0, 0, 0);
+      visibility: visible;
+      transition: background 180ms ease;
+    }
+    #pane .pane-header { margin-bottom: 1.5rem; }
+    .pane-thread { max-width: 34rem; }
+    .pane-turn {
+      padding: 1.25rem 0 1.55rem;
+      border-top: 1px solid rgba(122, 74, 31, 0.15);
+    }
+    .pane-turn:first-child { border-top: none; padding-top: 0; }
+    .pane-turn-byline {
+      margin-bottom: 0.35rem;
+      font-size: 0.68rem;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: #8d867a;
+    }
+    .pane-turn p { margin: 0; font-size: 0.98rem; line-height: 1.58; }
+    .pane-turn p + p { margin-top: 0.45rem; }
+    .reply-controls {
+      display: flex;
+      gap: 0.75rem;
+      margin-top: 0.5rem;
+      font-size: 0.68rem;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: #8d867a;
+    }
+    .add-reaction {
+      display: grid;
+      place-items: center;
+      width: 1.4rem;
+      height: 1.05rem;
+      margin-top: 0.45rem;
+      border: 1px dashed rgba(122, 74, 31, 0.22);
+      border-radius: 999px;
+      color: rgba(141, 134, 122, 0.72);
+      font-size: 0.86rem;
+      line-height: 1;
+    }
+
+    .prototype-switcher {
+      position: fixed;
+      left: 50%;
+      bottom: 1rem;
+      z-index: 100;
+      display: grid;
+      grid-template-columns: 2.25rem minmax(17rem, auto) 2.25rem;
+      align-items: stretch;
+      overflow: hidden;
+      border: 1px solid rgba(255, 253, 248, 0.2);
+      border-radius: 999px;
+      background: rgba(26, 23, 18, 0.94);
+      color: #fffdf8;
+      box-shadow: 0 0.5rem 1.5rem rgba(26, 23, 18, 0.22);
+      transform: translateX(-50%);
+      backdrop-filter: blur(8px);
+    }
+    .prototype-switcher button {
+      border: none;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      font-size: 1rem;
+      cursor: pointer;
+    }
+    .prototype-switcher button:hover,
+    .prototype-switcher button:focus-visible {
+      background: rgba(255, 253, 248, 0.12);
+      outline: none;
+    }
+    .variant-readout {
+      padding: 0.45rem 0.9rem 0.5rem;
+      border-inline: 1px solid rgba(255, 253, 248, 0.16);
+      text-align: center;
+      line-height: 1.25;
+    }
+    .variant-name {
+      display: block;
+      font-size: 0.7rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .variant-values {
+      display: block;
+      margin-top: 0.08rem;
+      color: rgba(255, 253, 248, 0.68);
+      font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+      font-size: 0.48rem;
+      letter-spacing: 0;
+    }
+
+    @media (max-width: 759px) {
+      .masthead-inner { grid-template-columns: minmax(0, 1fr) auto auto; }
+      .record-presence { display: none; }
+      .prototype-icon-button.secondary { display: none; }
+      #pane { width: 100vw; padding-inline: 1rem; }
+      .prototype-switcher {
+        grid-template-columns: 2.5rem minmax(12rem, 1fr) 2.5rem;
+        width: calc(100vw - 1rem);
+        bottom: 0.5rem;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header id="masthead">
+    <div class="masthead-inner">
+      <div id="record-tools">
+        <div class="record-toolbar">
+          <div class="record-summary"><span class="record-path">docs/margin.zettel</span></div>
+          <div class="record-presence" aria-label="Present: Julian and session A8C4">
+            <span class="record-seat-avatar">J</span>
+            <span class="record-seat-avatar">S</span>
+          </div>
+          <div class="record-commands">
+            <span class="record-command"><button type="button">Invite agent</button></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="prototype-attention" aria-label="One notification">♟</div>
+
+      <button class="prototype-icon-button secondary" type="button" aria-label="Open record shelf">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 5h12v14H4zM8 8h5M8 12h5M8 16h5M18 5h2v14h-2"/>
+        </svg>
+      </button>
+
+      <button class="prototype-icon-button" type="button" aria-label="Hide conversations">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"/>
+          <path d="m8 12 2.4 2.4L16.5 8"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="measure">
+    <div id="masthead-attribution"><strong>the margin</strong> — <em>agent/session-a8c4</em> · revised by julian-krispel · just now</div>
+    <main id="editor">
+      <div class="eyebrow">A working note</div>
+      <h1>The Margin beside a Zettel document</h1>
+      <p>The Margin is the panel beside a Zettel document where people and agents discuss specific parts of the text. This document also decides how the editor shows who changed the text.</p>
+      <h2>Attribution belongs to the document</h2>
+      <p>Attribution appears in the block hover caption and in the row-to-text pointing described below. <span class="active-anchor">The history popover would let a reader inspect the block memoir without leaving the page.</span></p>
+      <p>Discussion remains beside the prose. The document keeps its shape while the argument can grow in the margin.</p>
+    </main>
+  </div>
+
+  <div id="pane-scrim" class="is-open" aria-hidden="true"></div>
+
+  <aside id="pane" class="is-open" aria-label="Margin conversation">
+    <div id="pane-resize" aria-hidden="true"></div>
+    <header class="pane-header">
+      <h2 class="pane-title">The Margin</h2>
+      <button class="pane-action" type="button">Resolve</button>
+      <button class="pane-close" type="button">Close</button>
+    </header>
+
+    <div class="pane-thread">
+      <article class="pane-turn">
+        <div class="pane-turn-byline">Julian-Krispel</div>
+        <p>Oh! How do I get to the history popover? I can’t find it.</p>
+        <div class="add-reaction" aria-label="Add reaction">+</div>
+        <div class="reply-controls"><span>Edit</span><span>Retract</span></div>
+      </article>
+
+      <article class="pane-turn">
+        <div class="pane-turn-byline">Agent/session-a8c4</div>
+        <p>You can’t yet — the history popover is a proposed feature, not something already built.</p>
+        <p>Section B calls it “Rung 2: the block memoir”; this brainstorm is deciding its behaviour before implementation.</p>
+        <div class="add-reaction" aria-label="Add reaction">+</div>
+      </article>
+
+      <article class="pane-turn">
+        <div class="pane-turn-byline">Julian-Krispel</div>
+        <p>That makes sense. The wording should say “would appear” so the proposal reads honestly.</p>
+        <div class="add-reaction" aria-label="Add reaction">+</div>
+      </article>
+    </div>
+  </aside>
+
+  <nav class="prototype-switcher" aria-label="Prototype variants">
+    <button id="previous-variant" type="button" aria-label="Previous variant">←</button>
+    <div class="variant-readout" aria-live="polite">
+      <span class="variant-name" id="variant-name"></span>
+      <span class="variant-values" id="variant-values"></span>
+    </div>
+    <button id="next-variant" type="button" aria-label="Next variant">→</button>
+  </nav>
+
+  <script>
+    const variants = [
+      {
+        key: "A",
+        name: "A — Current separation",
+        masthead: "rgba(239, 235, 224, 0.94)",
+        margin: "#f7f3e9",
+        rule: "rgba(122, 74, 31, 0.12)",
+        values: "masthead rgba(239,235,224,.94) · Margin #f7f3e9"
+      },
+      {
+        key: "B",
+        name: "B — Warm bridge",
+        masthead: "rgba(244, 240, 230, 0.97)",
+        margin: "#f7f3e9",
+        rule: "rgba(122, 74, 31, 0.14)",
+        values: "masthead #f4f0e6 at 97% · Margin #f7f3e9"
+      },
+      {
+        key: "C",
+        name: "C — One sheet",
+        masthead: "rgba(247, 243, 233, 0.98)",
+        margin: "#f7f3e9",
+        rule: "rgba(122, 74, 31, 0.16)",
+        values: "masthead #f7f3e9 at 98% · Margin #f7f3e9"
+      }
+    ];
+
+    const params = new URLSearchParams(location.search);
+    let index = Math.max(0, variants.findIndex(({ key }) => key === (params.get("variant") || "B").toUpperCase()));
+
+    function renderVariant(nextIndex) {
+      index = (nextIndex + variants.length) % variants.length;
+      const variant = variants[index];
+      document.documentElement.dataset.variant = variant.key;
+      document.documentElement.style.setProperty("--prototype-masthead", variant.masthead);
+      document.documentElement.style.setProperty("--prototype-margin", variant.margin);
+      document.documentElement.style.setProperty("--prototype-rule", variant.rule);
+      document.getElementById("variant-name").textContent = variant.name;
+      document.getElementById("variant-values").textContent = variant.values;
+      const url = new URL(location.href);
+      url.searchParams.set("variant", variant.key);
+      history.replaceState(null, "", url);
+    }
+
+    document.getElementById("previous-variant").addEventListener("click", () => renderVariant(index - 1));
+    document.getElementById("next-variant").addEventListener("click", () => renderVariant(index + 1));
+    document.addEventListener("keydown", (event) => {
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.matches("input, textarea, [contenteditable]") || target.isContentEditable)) return;
+      if (event.key === "ArrowLeft") renderVariant(index - 1);
+      if (event.key === "ArrowRight") renderVariant(index + 1);
+    });
+
+    renderVariant(index);
+  </script>
+</body>
+</html>

@@ -125,8 +125,11 @@ const renderFigure = (node: IslandNode, ctx: IslandRenderCtx): HTMLElement => {
 
   const caption = document.createElement("figcaption");
   caption.setAttribute("contenteditable", "true");
+  caption.tabIndex = 0;
   caption.setAttribute("data-z-slot", `${islandZid}|${CAPTION}`);
   caption.setAttribute("data-placeholder", "Add caption");
+  caption.setAttribute("aria-label", "Figure caption");
+  caption.setAttribute("aria-placeholder", "Add caption");
   renderSlot(caption, node.slots[CAPTION], ctx);
   figure.appendChild(caption);
 

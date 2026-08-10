@@ -62,6 +62,9 @@ test("a figure renders <figure ce=false> with .fig-media (ce=false, media text) 
   expect(cap).toBeTruthy();
   expect(cap.getAttribute("contenteditable")).toBe("true");
   expect(cap.getAttribute("data-z-slot")).toBe(`${FIG_ZID}|caption`);
+  expect(cap.tabIndex).toBe(0);
+  expect(cap.getAttribute("aria-label")).toBe("Figure caption");
+  expect(cap.getAttribute("aria-placeholder")).toBe("Add caption");
   expect(cap.textContent).toContain("CAP");
 });
 
@@ -100,6 +103,26 @@ test("an uploaded figure with no persisted caption slot exposes an empty editabl
   expect(materialize(docAtPath(handle.getDoc(), [{ islandId: FIG, slotId: "caption" }]))).toContain("A useful caption");
   expect(root.querySelector("figcaption")?.textContent).toContain("A useful caption");
   expect(handle.escapes()).toBe(0);
+});
+
+test("the first pointerdown on an unpersisted caption keeps focus in the materialised caption", () => {
+  const previous = document.createElement("button");
+  document.body.append(previous);
+  previous.focus();
+  handle = mount(root, uploadedFigureDoc());
+
+  const cap = root.querySelector<HTMLElement>(`figcaption[data-z-slot="${FIG_ZID}|caption"]`)!;
+  const pointerdown = new MouseEvent("pointerdown", { button: 0, bubbles: true, cancelable: true });
+  cap.dispatchEvent(pointerdown);
+
+  const liveCap = root.querySelector<HTMLElement>(`figcaption[data-z-slot="${FIG_ZID}|caption"]`)!;
+  const selection = window.getSelection()!;
+  const anchor = selection.anchorNode;
+  expect(pointerdown.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(liveCap);
+  expect(anchor === liveCap || (anchor !== null && liveCap.contains(anchor))).toBe(true);
+
+  previous.remove();
 });
 
 test.each(["Backspace", "Delete"])("clicking uploaded figure media selects it visibly and %s removes it", (key) => {

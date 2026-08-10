@@ -27,3 +27,21 @@ test("masthead flyouts paint above the open study pane", () => {
   expect(zIndexOf(masthead)).toBeGreaterThan(zIndexOf(scrim));
   expect(zIndexOf(masthead)).toBeGreaterThan(zIndexOf(pane));
 });
+
+test("the leftmost record-path tooltip opens inward from the viewport edge", () => {
+  const style = document.createElement("style");
+  style.textContent = css;
+  const summary = document.createElement("div");
+  summary.className = "record-summary";
+  const root = document.createElement("span");
+  root.className = "ui-tooltip-root is-visible";
+  const tooltip = document.createElement("span");
+  tooltip.className = "ui-tooltip";
+  root.append(tooltip);
+  summary.append(root);
+  document.head.append(style);
+  document.body.append(summary);
+
+  expect(getComputedStyle(tooltip).left).toBe("0px");
+  expect(getComputedStyle(tooltip).transform).toBe("translate(0, 0)");
+});

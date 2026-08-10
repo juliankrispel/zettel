@@ -26,8 +26,8 @@ test("caption is editable and the edit sticks (in the DOM and the model doc); 0 
   const editor = page.locator("#figure-editor");
   await expect(editor).toHaveAttribute("contenteditable", "true");
 
-  const caption = page.locator("figcaption");
-  const media = page.locator(".fig-media");
+  const caption = page.locator('[data-z-island="fig:0"] figcaption');
+  const media = page.locator('[data-z-island="fig:0"] .fig-media');
   const outer = editor.locator("> p").first();
 
   await expect(caption).toHaveText("A caption");
@@ -49,7 +49,7 @@ test("caption is editable and the edit sticks (in the DOM and the model doc); 0 
 
 test("undo weld: a caption edit reverts on Cmd/Ctrl+Z, caret restored into the caption host", async ({ page }) => {
   await page.goto("/figure.html");
-  const caption = page.locator("figcaption");
+  const caption = page.locator('[data-z-island="fig:0"] figcaption');
 
   await expect(caption).toHaveText("A caption");
 
@@ -83,7 +83,7 @@ test("undo weld: a caption edit reverts on Cmd/Ctrl+Z, caret restored into the c
 
 test("media slot is read-only: clicking into it and typing does not change its content", async ({ page }) => {
   await page.goto("/figure.html");
-  const media = page.locator(".fig-media");
+  const media = page.locator('[data-z-island="fig:0"] .fig-media');
 
   await expect(media).toHaveAttribute("contenteditable", "false");
   const before = await media.textContent();
@@ -95,5 +95,27 @@ test("media slot is read-only: clicking into it and typing does not change its c
   const dump = await page.evaluate(() => window.__editor.getDoc());
   expect(dump).toContain("media= 🖼 media");
 
+  await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
+});
+
+test("the first click on a legacy empty caption keeps focus and accepts typing", async ({ page }) => {
+  await page.goto("/figure.html");
+  const outer = page.locator("#figure-editor > p").first();
+  const caption = page.locator('[data-z-island="legacy-fig:0"] figcaption');
+
+  await outer.click();
+  await caption.click();
+
+  await expect(caption).toBeFocused();
+  await expect.poll(() => caption.evaluate((el) => {
+    const selection = window.getSelection();
+    if (selection === null || selection.rangeCount === 0) return false;
+    const anchor = selection.getRangeAt(0).startContainer;
+    return anchor === el || el.contains(anchor);
+  })).toBe(true);
+
+  await page.keyboard.type("First caption");
+  await expect(caption).toHaveText("First caption");
+  await expect.poll(() => page.evaluate(() => window.__editor.getDoc())).toContain("legacyCaption= First caption");
   await expect.poll(() => page.evaluate(() => window.__editor.escapes())).toBe(0);
 });

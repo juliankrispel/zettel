@@ -310,6 +310,10 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
           const model = current?.model;
           if (!model) return;
           opts.onComment?.(model.from, model.to);
+          // The range has now been consumed as the thread's durable anchor. Leaving the native
+          // selection alive lets the document/pane repaint's later `selectionchange` call
+          // `refresh()` and immediately reopen the toolbar that this action just dismissed.
+          window.getSelection()?.removeAllRanges();
           hide();
         }}
         onOpenLink={() => {

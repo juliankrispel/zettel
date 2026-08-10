@@ -1,5 +1,5 @@
 import {
-  doc, marker, text, pid, materialize, docAtPath,
+  doc, marker, text, island, pid, materialize, docAtPath,
   type Doc, type SlotId,
 } from "@zettel/model";
 import { mount } from "../src/index.js";
@@ -14,6 +14,7 @@ import { registerFigureIsland, figureIsland } from "@zettel/island-figure";
 
 // --- the figure's own id ---
 const ISLAND = pid("fig", 0);
+const LEGACY_ISLAND = pid("legacy-fig", 0);
 const CAPTION: SlotId = "caption";
 const MEDIA: SlotId = "media";
 
@@ -25,12 +26,17 @@ const seedDoc = (): Doc => {
   // The caption slot: a short editable text -- the figure's one live host.
   const captionDoc = doc(marker(pid("cap", 0), "paragraph"), text(pid("capt", 0), "A caption"));
   const f = figureIsland(ISLAND, mediaDoc, captionDoc);
+  // Compatibility fixture: records written before captions were persisted can
+  // carry the figure without a caption slot. Its first click must materialise
+  // that slot without returning focus to the outer document caret.
+  const legacy = island(LEGACY_ISLAND, "figure", {}, { [MEDIA]: mediaDoc });
   // Block 0: the outer text paragraph. Block 1: a paragraph carrying the figure
   // island (an island renders inline within its block, so it needs its OWN marker
   // to stay out of the outer text block) -- same shape as table.ts's seedDoc.
   return doc(
     marker(pid("out", 0), "paragraph"), text(pid("out", 1), "Outer text"),
     marker(pid("figm", 0), "paragraph"), f,
+    marker(pid("legacy-figm", 0), "paragraph"), legacy,
   );
 };
 
@@ -46,10 +52,12 @@ const handle = mount(host as HTMLElement, seedDoc());
 // into @zettel/model itself (mirrors table.ts's dumpDoc).
 const dumpDoc = (d: Doc): string => {
   const captionDoc = docAtPath(d, [{ islandId: ISLAND, slotId: CAPTION }]);
+  const legacyCaptionDoc = docAtPath(d, [{ islandId: LEGACY_ISLAND, slotId: CAPTION }]);
   const mediaDoc = docAtPath(d, [{ islandId: ISLAND, slotId: MEDIA }]);
   return [
     `top=${materialize(d)}`,
     `caption=${materialize(captionDoc)}`,
+    `legacyCaption=${materialize(legacyCaptionDoc)}`,
     `media=${materialize(mediaDoc)}`,
   ].join("\n");
 };

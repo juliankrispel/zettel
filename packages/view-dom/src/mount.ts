@@ -3091,6 +3091,14 @@ export const mount = (
       setBlockType,
       insertText,
       dispatch,
+      // A nested host may need to materialise an implicit empty slot during the
+      // very gesture that is trying to focus it. Give mount a single way to put
+      // both DOM focus and the model-offset selection onto the live binding
+      // after that commit/reconcile cycle has completed.
+      focusSelection: (sel: Sel): void => {
+        hostEl.focus({ preventScroll: true });
+        writeSelection(sel);
+      },
       activeMarks,
       selectionOffsets,
       debugResolveDomPoint: (node: Node, offset: number): number => domPointToOffset(ctx.getDoc(), map, node, offset),
@@ -3178,13 +3186,30 @@ export const mount = (
     // range inside it cannot resolve. Materialise the slot on first interaction; subsequent
     // typing then follows the ordinary nested-host path. This is generic for any genuinely
     // empty editable island slot and stays lazy: merely opening a record writes nothing.
-    const ensureEditableSlot = (): void => {
+    const ensureEditableSlot = (event: Event): void => {
       const current = docAtPath(loop.getDoc(), prefix);
       if (positionCount(current) !== 0) return;
+      // The native focus action for pointerdown runs after listeners return. If
+      // we reconcile the empty slot during that listener and allow the default
+      // action to continue, the browser can restore the selection it had before
+      // the click instead of the caret the seed dispatch just wrote. Own this
+      // one exceptional first gesture; ordinary clicks on a persisted caption
+      // keep their native behaviour.
+      if (event.type === "pointerdown") {
+        const pointer = event as MouseEvent;
+        if (typeof pointer.button === "number" && pointer.button !== 0) return;
+        event.preventDefault();
+      }
+      const selection = { lo: 1, hi: 1 };
       binding.dispatch(
         spliceAt(current, 0, 0, [marker(alloc.alloc(1)[0]!, "paragraph")]),
-        { select: { lo: 1, hi: 1 } },
+        { select: selection },
       );
+      // Structural island rendering is allowed to replace a host. Resolve the
+      // stable slot path again after dispatch rather than assuming the binding
+      // that received pointerdown is still the live one.
+      const liveBinding = cellBindings.get(pathKey(prefix))?.binding ?? binding;
+      liveBinding.focusSelection(selection);
     };
     host.addEventListener("pointerdown", ensureEditableSlot);
     host.addEventListener("focusin", ensureEditableSlot);
