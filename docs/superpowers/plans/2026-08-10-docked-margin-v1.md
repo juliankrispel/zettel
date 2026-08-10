@@ -21,6 +21,12 @@ thread reading, pane content renderer, and editor mount remain unchanged.
   seat-name list.
 - Keep open/width state reader-local. No transaction or Reading API change belongs in this slice.
 - Preserve the one editor mount and the one conversation paint cadence.
+- The in-turn editor and composer are mounted editors too. Every new layout repaint must preserve
+  their node identity, content, and caret, not only the document editor.
+- Coordination with `claude/selection-direction`: this slice and that branch may both reach
+  `tools/newsprint/web/main.ts`. Whichever merges second rebases onto the first and runs the first
+  branch's focused gates before its own handoff. Do not resolve a clean textual merge as proof that
+  the two render/composition seams compose.
 - Add tests red-first for each behavior change. Stage explicit paths only; never `git add .` or
   `git add -A`.
 
@@ -90,6 +96,9 @@ thread reading, pane content renderer, and editor mount remain unchanged.
   - the width custom property is written to `body`, where the pane and page reservation inherit
     the same value;
   - storage failure leaves resizing usable.
+- [ ] Add the same oversize-saved-width case at a non-16px root (for example 20px) and assert the
+  resulting pixel clamp follows 20rem/24rem at that live size. This is the discriminator against a
+  hard-coded 16px conversion on Newsprint's viewport-scaled root.
 - [ ] Replace the 92%-of-viewport clamp with root-font-aware 20rem/24rem bounds plus the viewport
   hard bound. Keep the stored value in pixels for compatibility with the existing key.
 - [ ] Define on the page:
@@ -176,6 +185,26 @@ thread reading, pane content renderer, and editor mount remain unchanged.
   remain underneath the overlay, and `#pane-resize` is hidden.
 - [ ] Typography gate: assert the conversation containers' rendered width does not exceed their
   computed 42ch cap and a long `pre` scrolls internally.
+- [ ] Extend the existing soft-assertion mid-edit gate with a sixth trigger mode. Start with both a
+  non-empty composer draft and an open in-turn reply editor, record each editor host/text node and
+  caret, then:
+  - drag-resize while docked;
+  - cross below 72rem into overlay;
+  - cross back above 72rem into dock.
+
+  After every transition, soft-assert both node identities are still connected and identical,
+  both drafts are unchanged, and both carets retain node+offset. This is one stateful scene, not
+  three weaker fresh-mount tests.
+- [ ] Gate the floating toolbar in the same real dock geometry that triggered the unresolved B
+  report:
+  - select real text in the pane composer while docked and compare the toolbar rectangle to the
+    real selection rectangle within a small stated tolerance;
+  - drag-resize the pane and assert the toolbar either repositions to the new selection rectangle
+    or dismisses. A visible toolbar at its old coordinates is a failure.
+
+  Prove the resize moved the selection rectangle before trusting the second assertion. Keep the
+  toolbar shell under `document.body`; do not “fix” the test by moving it back under transformed
+  `#pane`.
 - [ ] Update the refused-write scene in `conversation.e2e.ts`: it currently closes the pane because
   the scrim blocks the editor. Keep the draft open, edit the document directly beside the dock,
   return to the draft, and complete the same refusal/retry assertions.
@@ -210,5 +239,15 @@ thread reading, pane content renderer, and editor mount remain unchanged.
 - [ ] Verify `git status --short` contains only this slice's explicit files plus any normal,
   independently authored `.zettel` transaction records. Do not sweep record files into a code
   commit.
+- [ ] Re-read current `main` and `claude/selection-direction`. If the selection-direction work
+  merged first, rebase this branch and run its focused selection-direction and echo-loop gates
+  before the Docked Margin focused/full gates. If this branch is first, leave the same requirement
+  in the handoff for the selection-direction operator.
+- [ ] Harvest the shipped decision back into `docs/margin.zettel` using the Zettel CLI only, under
+  a fresh seat for this implementation session. Add body prose (not only a thread reply) stating:
+  “Docked Margin v1 landed in `<commit>`: desktop dock/reflow, bounded pane and reply measure, and
+  attribution-led bylines. Agent italics remain open until declared seat identity lands.” Read the
+  document back to verify the note, report completion on any wake thread if one exists, and commit
+  the new record transactions separately as `records: docs/margin.zettel (+N txns)`.
 - [ ] Commit the planning documents separately from implementation code if they have not already
   been committed. Use explicit paths.

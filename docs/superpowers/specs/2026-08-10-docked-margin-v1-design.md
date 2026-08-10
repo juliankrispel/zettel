@@ -70,6 +70,9 @@ The Margin is a labelled complementary reading surface, not a modal dialog.
 - If focus is inside the pane when it closes, restore the latest live rail opener (or the editor
   fallback already supplied by `main.ts`). If focus is outside the pane, leave it alone.
 - Opening, resizing, and closing do not rebuild the editor or alter its model selection.
+- The same preservation applies to both editors nested in the Margin. A non-empty composer draft
+  and an open in-turn reply edit keep their mounted node identity, draft text, and caret through a
+  drag and through both directions of the `72rem` dock/overlay transition.
 
 This makes the interaction match the layout: two simultaneously live reading surfaces, with an
 explicit Close control for readers who enter the pane.
@@ -128,6 +131,15 @@ chrome classes and page layout state, removing the current duplicate ownership.
 6. Reply content never exceeds the 42ch conversation measure. Long code scrolls inside it.
 7. A grayscale screenshot with at least three turns by two seats reads as a conversation without
    avatars or color; a wide screenshot shows the document readable beside the pane.
+8. With an in-turn reply edit open and a non-empty composer draft, drag resizing and crossing the
+   dock/overlay breakpoint in both directions preserve both editor hosts, their text, and their
+   carets. This extends the existing mid-edit/mid-compose preservation gate to the new repaint
+   source.
+9. Selecting composer text while docked places the floating toolbar within tolerance of the real
+   selection rectangle. After a pane drag it either tracks the new rectangle or deliberately
+   dismisses; it never remains stranded at the old coordinates.
+10. Width clamping is proven at 16px and at a non-16px root size. The effective pixel range follows
+    the live root `font-size`, not an assumed conversion.
 
 ## Out of scope
 
@@ -136,3 +148,11 @@ chrome classes and page layout state, removing the current duplicate ownership.
 - thread synopses, quote-truth UI, images, and working-agent presence;
 - changes to rail content, thread lifecycle, reply editing, reactions, or the Reading API;
 - a new pane mode, route, or mobile navigation model.
+
+## Harvest
+
+Implementation is not complete until its settled result is written back into the body of
+`docs/margin.zettel` through the Zettel CLI: dock, bounded measure, and attribution hierarchy
+landed in this slice; agent italics remain open until declared seat identity exists. The record
+note names the implementation commit so a later Margin session can distinguish shipped behavior
+from an unimplemented proposal without reopening the two source threads.
