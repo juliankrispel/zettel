@@ -3577,7 +3577,20 @@ export const mount = (
       refreshCellLayer();
       if (snap !== null) {
         try {
-          rootBinding.debugRestoreCaretFromAnchor(snap, loop.getDoc());
+          // CONDITIONAL RESTORE. Writing on every refresh fires a `selectionchange` that
+          // newsprint's presence publisher listens to -- POST, echo, refresh, write, POST. B1
+          // (the echo gate) and the butler's `json === lastSelection` guard both damp that, but
+          // a fix that depends on two other dampers to avoid oscillating is the wrong shape.
+          // Restore only when the reconcile actually disturbed the selection. Direction is part
+          // of "disturbed": identical lo/hi with a flipped backward flag is a different
+          // selection, and comparing offsets alone would skip a restore that was needed.
+          const d = loop.getDoc();
+          const want = { lo: resolveAnchor(d, snap.lo), hi: resolveAnchor(d, snap.hi) };
+          const live = rootBinding.selectionOffsets();
+          const intact = live !== null
+            && live.from === want.lo && live.to === want.hi
+            && (live.backward === true) === (snap.backward === true);
+          if (!intact) rootBinding.debugRestoreCaretFromAnchor(snap, d);
         } catch (e) {
           opts?.onSkip?.({
             code: "hook-threw",

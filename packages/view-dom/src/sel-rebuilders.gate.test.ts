@@ -205,27 +205,17 @@ describe("Pin 1: every Sel rebuilder preserves direction", () => {
 // disturbed anything. Housing this under "every Sel rebuilder preserves direction" would have
 // been the same mis-filing Important 2 flagged in the old bundled row, just moved one level up.
 describe("refresh() write redundancy (B2b, Task 8) -- NOT a direction defect", () => {
-  // COUNTED RED, not silenced. `test.fails` rather than `test.skip`, and the difference is the
-  // whole point: a skipped test runs nothing and guards nothing, so when Task 8's fix lands
-  // NOTHING alarms -- someone must REMEMBER to unskip it, and remembered obligations are where
-  // defects hide. `test.fails` runs the row and expects it red, so the moment the fix works
-  // vitest reports "expected to fail but passed" at exactly the right commit, naming exactly the
-  // right task. The flip enforces itself. Precedent: packages/fuzz/src/projection-differential.
-  // test.ts:301, and the Playwright test.fail() at tools/newsprint/e2e/empty-document.e2e.ts:47
-  // which alarmed the day it landed.
+  // This row is why `refresh()` restores conditionally (Task 8, B2b): the restore is skipped
+  // when the reconcile did not disturb the live selection, so the Range object survives a
+  // no-op refresh() untouched.
   //
-  // This row contains ONLY the write-redundancy assertion (review round 2, Important 2) -- the
-  // direction assertion that used to sit above it in the same `test.fails` body is gone from
-  // here entirely, because it already passes today (see the green row in the describe above) and
-  // bundling a passing assertion into a `test.fails` body is actively harmful: `test.fails`
-  // passes when the body throws for ANY reason, so a future regression that broke direction would
-  // make THIS assertion throw first, the row would still report "expected fail", and nothing
-  // would distinguish "direction broke" from "the write is still redundant, as expected". Two
-  // properties, two rows -- one green, one red, each throwing for exactly the reason it claims to.
-  //
-  // Written HERE because Task 6 is where the rebuilder class is enumerated; turned green THERE
-  // because Task 8 owns the fix. A gate written by the task it judges is not a gate.
-  test.fails("mount.ts refresh() restore path -- unconditional write, RED until Task 8", () => {
+  // NOTE ON PLACEMENT: this stays in its own `describe`, NOT folded into the `REBUILDERS` array
+  // above. `REBUILDERS`' shared `checkRow` only asserts `isBackward()` after `drive()` -- that's
+  // the right check for a rebuilder dropping `backward`, but it is silent on Range *identity*,
+  // which is the only thing this row is about. Routing this assertion through `checkRow` would
+  // both lose it and re-create the exact mis-filing review round 2's Important 2 already fixed
+  // once (see the file banner) -- a write-redundancy claim is not a direction claim.
+  test("mount.ts refresh() restore path -- conditional write leaves an untouched Range alone", () => {
     handle = mount(root, baseDoc(), { agent: "a" });
     selectBackward(2, 6);
     const s = window.getSelection()!;
