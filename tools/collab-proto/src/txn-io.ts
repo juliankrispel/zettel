@@ -22,6 +22,8 @@ const FORMAT_TV = 0;
 // merge/rebase logic — provenance for "2h ago" only. Rides the envelope's meta.
 export interface TxnMeta extends TxMeta {
   readonly time?: number;
+  /** Optional one-line claimed intent. Ops remain the evidence. */
+  readonly message?: string;
 }
 
 export interface TxnEnvelope {
