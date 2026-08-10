@@ -1085,3 +1085,53 @@ green one and a counted-red one — never one body.
 holds a single claim. (`assert.fail(...)` in the node:assert tests is a different construct — an
 explicit failure call inside an ordinary test body — and is not in this class.) The class is closed
 prospectively rather than one instance at a time, which cost about two minutes.
+
+## A text-scan gate is verified by injection, never by reading its pattern (2026-08-10, selection-direction Task 6)
+
+Two rounds of authorship produced a source-scan gate meant to catch any `Sel` rebuild that drops
+the optional `backward` field. Both rounds read the regex, reasoned about it, and pronounced it
+sound. It was not. What found the hole was a re-reviewer who did not read the pattern at all — it
+pasted known-bad text into `mount.ts` and watched the gate:
+
+```
+selBefore: { lo, hi }              → scan green
+const selBefore: Sel = { lo, hi }  → scan green
+```
+
+The pattern was `/selBefore:\s*\{\s*lo\s*:/`, which demands a literal `lo:`. Object shorthand has
+no colon. Every reading of that regex had been a reading of what its author meant.
+
+**What makes the method decisive is the choice of corpus.** Those two lines are not invented lossy
+shapes — they are the **exact pre-fix text** of `commitInsertAt`, `commitAtomicDelete` and
+`onInput`, the very sites the slice had just fixed, recoverable verbatim from `ab2b573`. So the
+test was not "can I imagine something this misses"; it was "can the three certified defects this
+task just removed be pasted back in undetected", and the answer was yes for all three. A gate that
+stays green while the bug it was built for is restored word-for-word has failed the only exam that
+matters.
+
+**The standing rule:** a gate that scans source text is verified by **injecting known-bad text and
+observing the gate**, never by reading its pattern and reasoning about coverage. The canonical
+corpus is the pre-fix text of the sites the slice fixed — `git show` the parent commit and paste.
+This is [gate physics](#gate-physics-a-gate-must-be-able-to-observe-the-failure-mode-it-guards)
+extended to lint-shaped gates: red-first proves the gate *can* fire, and injection of the certified
+corpus proves it fires for the *class*, not just for the one shape its author had in mind.
+
+### The corollary: enumerate the good, not the bad — and say so honestly
+
+The fix was to invert the gate. Enumerating lossy shapes is unbounded — every new literal syntax is
+a fresh hole, demonstrated twice. Enumerating the *preserving* shape is bounded: an object literal
+assigned to `selBefore`/`selAfter` must contain a spread or the identifier `backward`, and anything
+that does neither is lossy by construction. That is **absence refuses** applied to static shape,
+and it fails closed instead of open.
+
+But the inverted gate has its own false-greens, and this is where the third over-claim was stopped
+before it shipped: `{ ...someSel, lo, hi }` contains a spread and is still lossy if the spread's
+source carries no direction, and `{ lo, hi, backward: false }` contains the identifier while
+destroying the value (`exactOptionalPropertyTypes` bans `undefined`, not `false`). A static shape
+check cannot see through either.
+
+So the gate's banner names them, and the claim sentence says what the artifact is: **a shape fence
+that narrows the hole, defense-in-depth** — with the runtime cross-product fixtures, which mount a
+real editor and assert on `anchorOffset` vs `focusOffset`, remaining the actual proof that
+direction survives. A gate whose banner says "shape check, defense-in-depth" and means it is worth
+two gates whose banners say "self-enforcing" and don't.
