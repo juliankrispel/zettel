@@ -292,6 +292,20 @@ test("composer and in-turn editors survive drag and dock-overlay crossings witho
     await page.setViewportSize({ width: 1000, height: 900 });
     await page.waitForTimeout(120);
     await assertLiveEditors("after dock to overlay");
+    // 1000px sits in the band between the rail's own left-gutter breakpoint (900px) and the
+    // dock's (72rem = 1152px, because a media-query `rem` is the initial font size, not the
+    // fluid `html` rule). The rail kept its right-gutter position there -- exactly where the
+    // overlaying pane lands -- so the index the reader opened the thread from was buried under
+    // a surface that renders no scrim, and `restoreFocus` handed the caret to a card nobody
+    // could see. Below the dock the pane may cover the prose; it may not cover the index.
+    const band = await page.evaluate(() => {
+      const rail = document.getElementById("rail")!.getBoundingClientRect();
+      const pane = document.getElementById("pane")!.getBoundingClientRect();
+      return { railRight: rail.right, railWidth: rail.width, paneLeft: pane.left };
+    });
+    expect(band.railWidth, "fixture: the rail must be laid out in the overlay band").toBeGreaterThan(0);
+    expect(band.railRight, "the open Margin covers the thread index between 901px and the dock")
+      .toBeLessThanOrEqual(band.paneLeft + 1);
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.waitForTimeout(120);

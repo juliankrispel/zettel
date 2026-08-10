@@ -1024,11 +1024,22 @@ body[data-comments-sidebar="hidden"] #rail {
 
 /* On a wide desk the Margin consumes real layout space. Padding changes the body's content box,
    so `.measure` re-centres in the remaining page instead of being translated under an overlay.
-   Rail cards use their existing compact left-gutter form while the right gutter belongs to the
-   pane. main.ts schedules the one conversation paint after this class changes, remeasuring every
+   main.ts schedules the one conversation paint after this class changes, remeasuring every
    anchor against the final (unanimated) wrapping geometry. */
 @media (min-width: 72rem) {
   body.is-margin-open { padding-right: var(--pane-effective-width); }
+}
+
+/* The rail moves to the left gutter for the WHOLE span an open Margin can reach it -- not only
+   inside the dock. The rail's own left-gutter rule stops at `900px`; the dock starts at `72rem`
+   (1152px, since a media-query `rem` is the initial font size, not the fluid `html` rule). In
+   the band between them the rail sat in the right gutter, which is exactly where an open pane
+   lands: at 1000px the rail occupied x 729-985 and the pane x 597-1000, burying the thread
+   index the reader opened from under a surface that renders no scrim. `restoreFocus` (main.ts)
+   then resolved a card nobody could see and handed it the caret on close. Below the dock the
+   pane still overlays the prose -- that is the declared overlay behaviour -- but the index it
+   was summoned from stays reachable, which is what "non-modal" claims. */
+@media (min-width: 901px) {
   body.is-margin-open #rail {
     left: clamp(0.75rem, 2vw, 1.25rem);
     right: auto;
