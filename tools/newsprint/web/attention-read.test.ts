@@ -73,7 +73,12 @@ describe("visible-read acknowledgement", () => {
 
 test("the butler's echo of my own file starts read while a peer's file does not", () => {
   const readFiles = new Set<string>();
-  expect(markOwnArrivalRead("mine.json", "julian", "julian", readFiles)).toBe(true);
-  expect(markOwnArrivalRead("peer.json", "cc/codex", "julian", readFiles)).toBe(false);
+  const markRead = (files: readonly string[]): boolean => {
+    const fresh = files.filter((file) => !readFiles.has(file));
+    for (const file of fresh) readFiles.add(file);
+    return fresh.length > 0;
+  };
+  expect(markOwnArrivalRead("mine.json", "julian", "julian", markRead)).toBe(true);
+  expect(markOwnArrivalRead("peer.json", "cc/codex", "julian", markRead)).toBe(false);
   expect(readFiles).toEqual(new Set(["mine.json"]));
 });

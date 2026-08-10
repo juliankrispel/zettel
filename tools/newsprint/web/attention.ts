@@ -20,10 +20,10 @@
 //     grow a second summarizer to fill the gap -- folding transactions in two places is exactly
 //     how the editor doc and the Store came to disagree. `expandable` marks where the memoir
 //     drops in; until it exists the flag is false and nothing pretends otherwise.
-// (3) READING NEVER WRITES. Everything here is derived from the record plus the event stream
-//     and kept in reader-local memory. No function in this file appends a transaction. A cold-
-//     history boundary plus the exact files this reader visibly read die with the tab; neither
-//     is a receipt another collaborator can observe.
+// (3) READING NEVER WRITES THE RECORD. Everything here is derived from the record plus the
+//     event stream and reader-local acknowledgement supplied by the caller. Newsprint persists
+//     exact read filenames in browser IndexedDB; no function in this file appends a transaction,
+//     so no acknowledgement becomes a receipt another collaborator can observe.
 
 import type { AgentId } from "@zettel/model";
 import { activityNoun, type ActivityKind } from "./activity.ts";
@@ -84,13 +84,13 @@ export interface AttentionModel {
   readonly entries: readonly FeedEntry[];
   /** Thread-grouped, presentation-ready items, newest arrival first. */
   readonly items: readonly AttentionItem[];
-  /** Items with at least one post-watermark file the reader has not visibly read. */
+  /** Items with at least one file the supplied reader-local state has not acknowledged. */
   readonly unreadItems: readonly AttentionItem[];
-  /** Post-history items with at least one file that has not been visibly read. */
+  /** Items with at least one file that has not been visibly read. */
   readonly unreadCount: number;
   /** Unread items that name this reader's seat; what makes the bell worth looking at. */
   readonly unreadMentions: number;
-  /** Highest arrival index seen; useful when establishing a cold-history boundary. */
+  /** Highest arrival index seen; available to ephemeral callers that use a cold boundary. */
   readonly newestArrival: number;
 }
 
@@ -266,8 +266,8 @@ const mentionsReader = (event: ArrivalEvent, reader: AgentId | null): boolean =>
 /**
  * Folds arrival-ordered events into the panel model.
  *
- * `watermark` is the cold-history arrival boundary; -1 means every event belongs to this
- * session. Live reading is represented precisely by `readFiles`, never by advancing this value.
+ * `watermark` is an optional cold-history arrival boundary; -1 leaves file identity as the sole
+ * acknowledgement rule. Persistent Newsprint uses -1 plus its IndexedDB-backed `readFiles`.
  * A burst breaks on a change of seat or durable thread address, and also on a frame that
  * mentions the reader: a mention is the one thing in the feed that is addressed to you
  * personally, and burying it mid-burst behind "cc/codex - 9 revisions" would hide the single
@@ -277,7 +277,7 @@ export const buildAttention = (
   events: readonly ArrivalEvent[],
   opts: {
     readonly reader: AgentId | null;
-    /** Cold-history boundary: arrivals at or below it predate this reader session. */
+    /** Optional cold-history boundary: arrivals at or below it are already acknowledged. */
     readonly watermark: number;
     /** Files acknowledged after their concrete target remained visibly readable. */
     readonly readFiles?: ReadonlySet<string>;

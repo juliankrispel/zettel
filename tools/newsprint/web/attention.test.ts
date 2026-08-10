@@ -222,17 +222,15 @@ describe("pin 3: unread is reader-local state, computed and never written", () =
   });
 });
 
-describe("backfill from the record", () => {
-  // main.ts seeds the log from the record so a fresh tab is not staring at an empty panel while
-  // sitting on hundreds of transactions -- the proposal says "the record PLUS the event
-  // stream", and wiring only the stream is what made the bell look like nothing had shipped.
-  // The seeding call lives in main.ts, which no test can import (fetch/EventSource run at
-  // module top level), so these pin its two load-bearing properties at the seam it uses.
-  test("seeded history lands below the watermark, so a fresh tab does not claim hundreds unread", () => {
+describe("cold-history compatibility", () => {
+  // Persistent Newsprint now uses exact read filenames, but the pure model still accepts a
+  // cold boundary for ephemeral callers. This pins that independent model capability; the
+  // IndexedDB first-visit/reload behavior lives in attention-persistence.test.ts.
+  test("history at or below a caller's watermark is read while a later arrival is unread", () => {
     const history = Array.from({ length: 200 }, (_, i) => txn(`julian.${i}.json`, "julian"));
     const log = createArrivalLog();
     for (const h of history) log.offer(h);
-    const watermark = log.events().length - 1; // exactly what seedAttentionFromRecord sets
+    const watermark = log.events().length - 1;
 
     expect(feed(log.events(), null, watermark).unreadCount).toBe(0);
 
