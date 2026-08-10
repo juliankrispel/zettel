@@ -143,6 +143,26 @@ test("a stale named edit merges with concurrent text, while --require-fresh name
   }
 });
 
+test("a partial-overlap merge reports the bytes live at write time", () => {
+  const { root, dir, row } = fixture("alpha beta gamma");
+  try {
+    run(root, [
+      "revise", "--reading", row["reading"]!, "--old", "bet", "--new", "B",
+      dir, row["handle"]!,
+    ], "peer/writer");
+    assert.match(run(root, ["read", dir]), /alpha Ba gamma/);
+
+    const out = run(root, [
+      "revise", "--reading", row["reading"]!, "--old", "beta", "--new", "BETA",
+      dir, row["handle"]!,
+    ]);
+    assert.match(out, /replaced bytes follow:\nBa$/);
+    assert.match(run(root, ["read", dir]), /alpha BETAB gamma/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("--require-fresh sees overlapping mark-only work", () => {
   const { root, dir, row } = fixture("alpha beta omega");
   try {
@@ -315,6 +335,41 @@ test("append placement beside a list item refuses incompatible sibling content",
       assert.match(result.stderr, /cannot contain|not a valid sibling/);
       assert.equal(txnNames(dir).length, before);
       assert.doesNotMatch(run(root, ["read", dir]), /MIDDLE/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("append placement unwraps compatible markdown into list-item siblings", () => {
+  const cases = [
+    { placement: "--before", initial: "- one\n- two\n\nTail", inserted: "- MIDDLE", container: "list",
+      expected: ["MIDDLE", "one", "two"] },
+    { placement: "--after", initial: "- one\n- two\n\nTail", inserted: "- MIDDLE", container: "list",
+      expected: ["one", "MIDDLE", "two"] },
+    { placement: "--after", initial: "1. one\n2. two\n\nTail", inserted: "1. MIDDLE", container: "ordered-list",
+      expected: ["one", "MIDDLE", "two"] },
+  ] as const;
+  for (const { placement, initial, inserted: insertedMarkdown, container, expected } of cases) {
+    const root = mkdtempSync(join(tmpdir(), "zettel-structured-list-sibling-"));
+    const dir = join(root, "record.zettel");
+    try {
+      run(root, ["init", dir], "julian");
+      run(root, ["append", dir, initial], "julian");
+      const one = rowFor(root, dir, "one");
+      run(root, ["append", placement, one["handle"]!, dir, insertedMarkdown]);
+
+      const after = rows(root, dir);
+      const items = after.filter((row) => row["blockType"] === "list-item");
+      assert.deepEqual(items.map((row) => row["text"]), expected);
+
+      const { baseJson, txns } = readDir(dir);
+      const readings = bodyReadings(new Client("reader", baseJson, txns).doc);
+      const target = readings.find((candidate) => candidate.handle === one["handle"])!;
+      const inserted = readings.find((candidate) => candidate.text === "MIDDLE")!;
+      assert.deepEqual(inserted.parent, target.parent, "the inserted item must share the target list");
+      assert.equal(readings.filter((candidate) => candidate.blockType === container).length, 1,
+        "placing one item must not nest or split the list container");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

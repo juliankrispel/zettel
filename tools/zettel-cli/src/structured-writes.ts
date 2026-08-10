@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import {
-  isDeleted, materialize, offsetOf, parsePositionId, positionIdAt, resolveAnchor, serialize, serializePositionId,
+  anchorAt, isDeleted, materialize, offsetOf, parsePositionId, positionIdAt, resolveAnchor, serialize, serializePositionId,
   type Doc, type InsertRef, type PositionId, type Splice,
 } from "@zettel/model";
 import { loadDoc, type TxnFile } from "../../collab-proto/src/doc-dir.ts";
@@ -273,6 +273,15 @@ export const touchingAgents = (
 export const targetFullyDeleted = (current: Doc, target: EditTarget): boolean =>
   positionIds(target.reading.doc, target.from, target.to)
     .every((id) => offsetOf(current, id) === null || isDeleted(current, id));
+
+// The honest pre-write echo for a stale merge. These are the frozen range's permanent
+// BOUNDARIES, resolved in the live document: unlike target.oldText, this includes concurrent
+// inserts inside the range and omits named characters a peer already deleted.
+export const liveTargetText = (current: Doc, target: EditTarget): string => {
+  const start = resolveAnchor(current, anchorAt(target.reading.doc, target.from, "after"));
+  const end = resolveAnchor(current, anchorAt(target.reading.doc, target.to, "before"));
+  return materialize(current).slice(start, end);
+};
 
 export interface AppendPlacement {
   readonly at: number | undefined;

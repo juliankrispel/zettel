@@ -74,8 +74,10 @@ Repeating an identical request against the same reading is a successful no-op. T
 the already-landed named splice shape, prints `already applied`, echoes the replacement, and writes
 no transaction.
 
-Every successful surgical revise prints the exact frozen text it replaced through stdout. A
-refusal writes nothing.
+Every successful surgical revise prints the text inside the frozen target's permanent boundaries
+immediately before the write. On a fresh target this is the frozen text; after a partial-overlap
+merge it honestly includes surviving peer text and omits peer-deleted characters. A refusal writes
+nothing.
 
 ### Anchored append placement
 
@@ -89,6 +91,10 @@ contain every top-level inserted block. Incompatible sibling content refuses bef
 `--before` inserts at the target marker; `--after` inserts after the target's complete projected
 subtree, so adding a sibling never cuts a list/container away from its children. Handles are
 permanent names, so placement needs no reading token.
+
+When the inherited parent is a list, a compatible Markdown list wrapper is placement sugar rather
+than another nested container: bullet Markdown under `list` and ordered Markdown under
+`ordered-list` emit their items directly as siblings. Mismatched list kinds still refuse.
 
 If the target is structurally stranded under an identity-less shadow container, placement refuses
 rather than minting another block under the dead recorded parent.
@@ -124,7 +130,8 @@ lists, mark editing, and JSON block writes are follow-ups named by the design re
 5. Repeating the identical request reports `already applied` and appends no file.
 6. `append --after` places an approved opening directly below a heading; before/after around a
    container preserve its child structure and sibling parentage; incompatible content beside a
-   list item refuses rather than becoming an invalid child.
+   list item refuses rather than becoming an invalid child, while matching list Markdown adds a
+   real sibling item without nesting or splitting the container.
 7. `-m` round-trips through the canonical transaction envelope on every CLI write family; multiline
    messages refuse.
 8. Unscripted walkthrough: a fresh agent reads JSON, makes a typo fix, hits a planted duplicate,

@@ -1,5 +1,6 @@
 import {
   doc as makeDoc, spliceAt, text, marker, island, tx, apply, addMark, retireMark, materialize, positionCount, deserialize, resolveAnchor, retiredSet, isLiveClaim, serializePositionId,
+  blockTypeAt,
   indent, attributesAt, pidEquals,
   type Doc, type Transaction, type Allocator, type Op, type Run, type SkipSink, type PositionId,
 } from "@zettel/model";
@@ -11,7 +12,7 @@ import {
   REPLY_BLOCK_KINDS,
   type Thread, type InlinePara, type ReplyBlockKind,
 } from "@zettel/marginalia";
-import { parse as parseMarkdown, type Block as MdBlock, type Inline } from "@zettel/markdown";
+import { parse as parseMarkdown, type Block as MdBlock, type Inline, type ListItem as MdListItem } from "@zettel/markdown";
 import { canContain } from "@zettel/projection";
 
 // M2.5 § 4: `Client.append` takes the vocabulary -- paragraphs, three heading levels, bullet and
@@ -115,11 +116,14 @@ const liveChildrenOf = (d: Doc, parentId: PositionId): PositionId[] => {
   return out;
 };
 
-const markerTypeOf = (d: Doc, id: PositionId): string | undefined => {
+// A tombstoned marker is evidence for a reading repair (ADR 025), never a write target or
+// adoption host. Returning undefined is deliberate: the ancestor walk stops and writes the
+// orphan to root rather than attaching it to a dead container.
+const liveMarkerTypeOf = (d: Doc, id: PositionId): string | undefined => {
   const off = d.store.offsetOf(id);
   if (off === null || d.store.isDeleted(id)) return undefined;
-  const effective = attributesAt(d, off)["blockType"];
-  if (typeof effective === "string") return effective;
+  const effective = blockTypeAt(d, off);
+  if (effective !== undefined) return effective;
   for (const r of d.store.runsFrom(id)) return r.kind === "marker" && pidEquals(r.id, id) ? r.markerType : undefined;
   return undefined;
 };
@@ -135,7 +139,7 @@ const nearestValidAncestor = (d: Doc, from: PositionId | undefined, childType: s
     const k = `${cur.agent}:${cur.counter}`;
     if (seen.has(k)) break; // a cycle in the record cannot trap the walk
     seen.add(k);
-    const t = markerTypeOf(d, cur);
+    const t = liveMarkerTypeOf(d, cur);
     if (t === undefined) break;
     if (canContain(t, childType)) return cur;
     let next: PositionId | undefined;
@@ -161,6 +165,7 @@ const buildAppendOps = (
   blocks: readonly MdBlock[],
   opts: {
     readonly at?: number; readonly deleteCount?: number; readonly parent?: PositionId;
+    readonly unwrapList?: boolean;
     // Children of the block being replaced. They are NOT deleted by the splice (only the
     // container's own position is), so without an explicit re-home they keep pointing at a
     // tombstone — the roadmap defect. Passing them here makes the gesture adopt them.
@@ -206,7 +211,17 @@ const buildAppendOps = (
   // Returns the marker it minted plus that marker's type, so the caller can offer the
   // TOP-LEVEL ones as adoption hosts. (Nested markers are never offered: adopting into
   // someone else's sub-list would be a guess about intent.)
-  const emitBlock = (b: MdBlock, parent?: ReturnType<Allocator["alloc"]>[number]): { id: PositionId; markerType: string } => {
+  function emitListItem(
+    item: MdListItem,
+    parent: PositionId | undefined,
+  ): { id: PositionId; markerType: string } {
+    const attrs = item.checked === undefined ? {} : { checked: item.checked };
+    const itemId = emit("list-item", item.inline, attrs, parent);
+    for (const child of item.children) emitBlock(child, itemId);
+    return { id: itemId, markerType: "list-item" };
+  }
+
+  function emitBlock(b: MdBlock, parent?: PositionId): { id: PositionId; markerType: string } {
     switch (b.kind) {
       case "heading": {
         const t = b.level === 3 ? "heading-3" : b.level === 2 ? "heading-2" : "heading";
@@ -229,17 +244,19 @@ const buildAppendOps = (
       case "list": {
         const listType = b.ordered ? "ordered-list" : "list";
         const listId = emit(listType, { text: "", spans: [] }, {}, parent);
-        for (const item of b.items) {
-          const attrs = item.checked === undefined ? {} : { checked: item.checked };
-          const itemId = emit("list-item", item.inline, attrs, listId);
-          for (const child of item.children) emitBlock(child, itemId);
-        }
+        for (const item of b.items) emitListItem(item, listId);
         return { id: listId, markerType: listType };
       }
     }
-  };
+  }
 
-  const topLevel = blocks.map((b) => emitBlock(b, opts.parent));
+  const listToUnwrap = opts.unwrapList === true ? blocks[0] : undefined;
+  if (opts.unwrapList === true && listToUnwrap?.kind !== "list") {
+    throw new Error("zettel append: internal list placement mismatch. Nothing was written.");
+  }
+  const topLevel = listToUnwrap?.kind === "list"
+    ? listToUnwrap.items.map((item) => emitListItem(item, opts.parent))
+    : blocks.map((b) => emitBlock(b, opts.parent));
 
   const livenessId = deleteCount > 0 ? alloc.alloc(1)[0]! : undefined;
   const splice = spliceAt(doc, base, deleteCount, content, undefined, undefined, livenessId);
@@ -257,13 +274,13 @@ const buildAppendOps = (
   let adopted: Adoption | undefined;
   const orphansToPlace = (opts.adopt ?? []).filter((id) => !postDoc.store.isDeleted(id));
   if (orphansToPlace.length > 0) {
-    const childType = markerTypeOf(postDoc, orphansToPlace[0]!) ?? "paragraph";
+    const childType = liveMarkerTypeOf(postDoc, orphansToPlace[0]!) ?? "paragraph";
     const host = topLevel.find((t) => canContain(t.markerType, childType));
     const target: PositionId | "root" = host?.id ?? nearestValidAncestor(postDoc, opts.parent, childType);
     for (const child of orphansToPlace) adoptOps.push(indent(postDoc, child, target, alloc.alloc(1)[0]!));
     adopted = {
       count: orphansToPlace.length,
-      hostType: host?.markerType ?? (target === "root" ? "root" : markerTypeOf(postDoc, target) ?? "root"),
+      hostType: host?.markerType ?? (target === "root" ? "root" : liveMarkerTypeOf(postDoc, target) ?? "root"),
     };
   }
   return { ops: [splice, ...markOps, ...adoptOps], adopted };
@@ -281,14 +298,11 @@ const markerTypeFor = (b: MdBlock): string | null => {
 };
 
 const appendedMarkerType = (b: MdBlock): string => {
-  switch (b.kind) {
-    case "heading": return b.level === 3 ? "heading-3" : b.level === 2 ? "heading-2" : "heading";
-    case "paragraph": return "paragraph";
-    case "blockquote": return "blockquote";
-    case "code": return "code";
-    case "image": return "paragraph";
-    case "list": return b.ordered ? "ordered-list" : "list";
-  }
+  const direct = markerTypeFor(b);
+  if (direct !== null) return direct;
+  if (b.kind === "image") return "paragraph";
+  if (b.kind === "list") return b.ordered ? "ordered-list" : "list";
+  throw new Error(`zettel append: unsupported block kind`);
 };
 
 type InlineSpec = {
@@ -638,12 +652,19 @@ export class Client {
     if (blocks.length === 0) throw new Error("zettel append: empty markdown");
     validateForAppend(blocks);
     return this.commit((doc, alloc) => {
+      let unwrapList = false;
       if (parent !== undefined) {
-        const parentType = markerTypeOf(doc, parent);
+        const parentType = liveMarkerTypeOf(doc, parent);
         if (parentType === undefined) {
           throw new Error("zettel append: the requested sibling parent is not live. Nothing was written.");
         }
-        const incompatible = blocks.map(appendedMarkerType).find((childType) => !canContain(parentType, childType));
+        const only = blocks.length === 1 ? blocks[0] : undefined;
+        unwrapList = only?.kind === "list" &&
+          ((parentType === "list" && !only.ordered) || (parentType === "ordered-list" && only.ordered));
+        const childTypes = unwrapList && only?.kind === "list"
+          ? only.items.map(() => "list-item")
+          : blocks.map(appendedMarkerType);
+        const incompatible = childTypes.find((childType) => !canContain(parentType, childType));
         if (incompatible !== undefined) {
           throw new Error(
             `zettel append: ${parentType} cannot contain ${incompatible}, so this is not a valid sibling placement. ` +
@@ -657,6 +678,7 @@ export class Client {
           ...buildAppendOps(doc, this.agent, alloc, blocks, {
             ...(at === undefined ? {} : { at }),
             ...(parent === undefined ? {} : { parent }),
+            ...(unwrapList ? { unwrapList: true } : {}),
           }).ops,
         ),
         extra: null,

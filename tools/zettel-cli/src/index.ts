@@ -38,7 +38,7 @@ import {
 import { findReadings, renderFindJson, renderFindText } from "./find.ts";
 import { readSince, renderSince } from "./since.ts";
 import {
-  alreadyApplied, currentReading, quotedTarget, resolveReading, targetFullyDeleted, tokenTarget, touchingAgents,
+  alreadyApplied, currentReading, liveTargetText, quotedTarget, resolveReading, targetFullyDeleted, tokenTarget, touchingAgents,
   validateMessage,
 } from "./structured-writes.ts";
 
@@ -424,10 +424,11 @@ const cmdSurgicalRevise = (dir: string, opts: SurgicalReviseOptions): void => {
     );
   }
 
+  const replacedText = liveTargetText(client.doc, target);
   const raw = client.replaceTextFromSnapshot(target.reading.doc, target.from, target.oldText, opts.newText, Date.now());
   writeTxn(dir, withTxnMessage(raw, opts.message));
   process.stdout.write(
-    `revised span ${target.span}${actingSuffix()}\nreplaced bytes follow:\n${target.oldText}`,
+    `revised span ${target.span}${actingSuffix()}\nreplaced bytes follow:\n${replacedText}`,
   );
 };
 

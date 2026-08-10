@@ -84,6 +84,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "Appends one or more blocks at the end of the document, as one transaction.\n" +
       "--before/--after place the new sibling beside a permanent block handle; choose one.\n" +
       "The inherited parent must accept every inserted block; incompatible placement refuses.\n" +
+      "Beside a list item, matching list markdown (- item or 1. item) adds item siblings.\n" +
       "Subset: paragraphs, # and ## headings, bold, italic, links.\n" +
       "Everything after <dir> is your text, verbatim — a word that looks like a flag,\n" +
       "including --, is written exactly as you typed it. (Use -- before a <dir> whose\n" +
@@ -157,7 +158,8 @@ export const VERBS: Record<string, VerbHelp> = {
       "Concurrent work merges while the named span remains live; a fully deleted span\n" +
       "refuses. --require-fresh first checks text and marks, names who touched the span,\n" +
       "and writes nothing even for an identical peer edit. --expect optionally checks\n" +
-      "a span's frozen text.\n" +
+      "a span's frozen text. Successful merges report the bytes live inside the named\n" +
+      "boundaries immediately before writing.\n" +
       "The legacy positional form remains for whole-block/structural replacement.\n" +
       "The new text is parsed through the same markdown grammar as append. Compatible\n" +
       "single-block revisions preserve the block marker; structural revisions say their\n" +
