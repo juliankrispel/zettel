@@ -536,3 +536,46 @@ first.
 Three of these four are blocked on or deferred behind a decision this slice deliberately does not
 make. The fourth (`selAnchor`) is free and is still not taken, because a clarity rename inside the
 one file this slice rewrites is how a behavioral diff becomes unreviewable.
+
+## Implementation status (Task 10, final)
+
+**Implemented in full on `claude/selection-direction`** (base `d8b9a48`, 10 tasks, plan
+`docs/superpowers/plans/2026-08-10-selection-direction.md`, ledger
+`.superpowers/sdd/2026-08-10-selection-direction/progress.md`). Defect A (direction) and
+defect B (echo re-render) are both fixed; Pins 1-3 are gated; Pin 4 stands as a deliberate,
+recorded omission.
+
+**The `mount.ts:3410` correction.** The plan's first draft treated reconcile churn (§ 9, step 0)
+as the load-bearing mechanism for the drag-loses-selection symptom. Task 1's baseline work
+surfaced a simpler, complete mechanism instead: `refresh`'s caret restore at (then) `mount.ts:3410`
+called `createRange`+`addRange` unconditionally on every echo, which both normalizes direction
+forward (defect A, independently) and fires regardless of whether the reconcile disturbed
+anything (defect B). That demoted step 0 from decisive to diagnostic — recorded in § 9 rather
+than silently dropped — and both B1 (Task 7, the echo gate) and B2b (Task 8, conditional restore)
+target that corrected mechanism, not reconcile churn.
+
+**Step 0's result** stands as recorded in § 9 above: the reference-skipped container recurses
+(`touched=3`) but does not detach its inline text node or disturb the live selection on the
+fixture measured (`sameTextNode=true isConnected=true rangeCount=1`). No third defect found; no
+board row opened for it.
+`packages/view-dom/src/refresh-churn.measure.test.ts`'s container probe has since been deleted
+(Task 10) rather than graduated — see that task's report for the reasoning; the number above is
+the surviving record of what it measured.
+
+**Pin 4's omission stands as designed.** Direction is deliberately NOT on the presence wire (§ 8):
+`selection-presence.ts` still normalizes both ends with `min`/`max` at send and receive, and the
+painter still emits a caret bar only for the collapsed case. Nothing in Tasks 1-9 touched this,
+by design — there is nowhere for the value to land until the zero-width boundary `Decoration`
+(Pin 4 / row 36's rider, both blocked on the same projection decision) exists.
+
+**Final gate numbers, measured 2026-08-10 (not copied forward):**
+
+- `pnpm test`: **244 test files passed, 1 skipped (245); 1857 tests passed, 6 skipped (1863); 0
+  expected-fail.** Matches the branch's running tally exactly (Task 9's close-out recorded the
+  same count).
+- `pnpm typecheck`: **exit 0, no output.** Matches Task 1's corrected baseline (0 errors, not the
+  3 originally assumed from ADR 021 — see the Global Constraints note in the plan).
+
+Board row 36: the repaint half (B1 narrowing + B2's composition defer + the required IME gate) is
+claimed as discharged; the end-of-block remote caret rider is named and left open, identically in
+both `docs/task-board.md` row 36 and § 7 above.

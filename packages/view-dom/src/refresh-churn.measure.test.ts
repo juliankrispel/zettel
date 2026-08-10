@@ -63,21 +63,24 @@ test("a reference-skipped LEAF survives refresh() with its text node intact", ()
   expect(before.isConnected).toBe(true);
 });
 
-// RECORDED, not asserted -- and deliberately carrying no `expect` at all. Whether a
-// reference-skipped CONTAINER detaches its inline nodes is the open question step 0 exists to
-// answer (reconcile.ts:294-310 recurses through reconcileBlockInto, which runs
-// staleInlineNodes.remove() unconditionally). Asserting a guess here would be fiction with a
-// green checkmark; a vacuous `expect(true).toBe(true)` would be worse, because it reads as
-// proof in a green run. The MEASUREMENT: prefix is the honest signal.
-//
-// EXPIRY: once Task 10 reads this number, this test either graduates into an assertion pinning
-// the behaviour, or it is deleted. It must not survive this branch as-is.
-test("MEASUREMENT: bare refresh() over an unchanged CONTAINER doc", () => {
+// GRADUATED (Task 10) from a bare MEASUREMENT. Step 0's recorded answer --
+//   [container] touched= 3 removed= 0 sameTextNode= true isConnected= true rangeCount= 1
+// -- is: the reference-skipped CONTAINER recurses through reconcileBlockInto (touched=3, the
+// list block plus both list-item children were revisited) exactly as reconcile.ts:294-310
+// predicts, but on this fixture that recursion does NOT detach or replace the inline text node
+// and does NOT disturb the live selection. That is a real invariant worth pinning, not a guess:
+// no follow-up board row was opened (spec section 9's "Step 0 result"), so there is no reason to
+// expect this number to move under later work. Pinned here as the SAME-DOC-REFERENCE case
+// specifically -- Task 9 later found that a FRESH content-identical doc DOES disturb setDoc's
+// reconcile (the Store's memoized getDoc() only returns the identical object, hence a true
+// no-op, when the log has not grown); this test's `refresh()` call runs against the mount's own
+// unchanged doc reference, which is exactly that no-op case, not the fresh-doc one.
+test("a reference-skipped CONTAINER survives refresh() with its text node intact and selection undisturbed", () => {
   handle = mount(root, containerDoc(), { agent: "a" });
   const before = firstText(root);
   window.getSelection()!.setBaseAndExtent(before, 1, before, 4);
   handle.refresh();
-  console.log("[container] touched=", handle.touched(), "removed=", handle.removed(),
-    "sameTextNode=", firstText(root) === before, "isConnected=", before.isConnected,
-    "rangeCount=", window.getSelection()!.rangeCount);
+  expect(firstText(root)).toBe(before);
+  expect(before.isConnected).toBe(true);
+  expect(window.getSelection()!.rangeCount).toBe(1);
 });
