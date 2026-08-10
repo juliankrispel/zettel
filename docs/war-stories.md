@@ -1160,3 +1160,87 @@ that narrows the hole, defense-in-depth** — with the runtime cross-product fix
 real editor and assert on `anchorOffset` vs `focusOffset`, remaining the actual proof that
 direction survives. A gate whose banner says "shape check, defense-in-depth" and means it is worth
 two gates whose banners say "self-enforcing" and don't.
+
+## Vacuous-by-success: a gate killed by a fix (2026-08-10, selection-direction final review)
+
+Task 6 added two rows asserting a backward selection survives `refresh()`. Both drove
+`handle.refresh()` over a clean document and asserted `anchorOffset > focusOffset`. They were
+real gates, correctly written, and they passed.
+
+Task 8 then made `refresh()`'s caret restore **conditional** — a good fix, reviewed and proven,
+closing a spurious-write loop. And in doing so it killed both rows. On a clean refresh the restore
+branch no longer executes, so nothing is written; the rows kept passing **because the guarded path
+never ran**, not because the property held. Two commits later, the spec's named Pin 2 gate had no
+way to fail.
+
+This is a third species in the composition family, and it deserves its own name. The doubled turns
+were a defect **invisible to gates**. The `?? ""` was a defect **between two correct halves**. This
+is a gate **killed by a fix** — nobody wrote anything wrong, and the guarantee evaporated anyway.
+Call it **vacuous-by-success**: the assertion still describes the right property, and the path it
+describes is no longer travelled.
+
+**The proof method is the entry: the LIVENESS SWEEP.** Reintroduce the slice's founding defect
+*wholesale* — not a subtle variant, the original bug in full — and count which rows redden. Here:
+`writeSelection`'s direction branch reverted to an unconditional forward `setBaseAndExtent`.
+
+```
+baseline                       117 files / 926 passed
+defect A reintroduced          13 failed / 913 passed
+reverted                       117 files / 926 passed
+```
+
+Eleven red in the two files under suspicion, two green. That two-green is the autopsy: **any gate
+that stays green under wholesale reintroduction of the defect it guards is dead, whatever its
+assertion says.** The sweep also has to be exhaustive to be worth anything — every file mentioning
+the property, each surviving green row inspected and explained (read-side rows and
+deliberately-forward cases correctly stay green under a forward-only defect), or "no dead gate
+found" is just "I did not look".
+
+**The corollary, which is the actionable half: conditionality is gate poison, silently.** Whenever
+a fix makes a guarded path conditional — an early return, a dirty check, a "only if actually
+changed" — every gate downstream of that path must be re-proven red-capable. The fix's own review
+will verify what the conditional *added*. Nothing in the ordinary loop verifies what it *disabled*.
+
+**And the repair shape matters, or the fix is politeness.** A repaired row must **arrange** the
+failure mode it observes, not merely invoke a path and trust the world to route through it. The
+old rows called `refresh()` and hoped the restore would fire; the new ones stage a genuinely
+disturbed selection (a decoration change that forces the inline shape to re-appear) so the restore
+*must* run, then assert direction survived it — and one spies the write itself, so it cannot rot
+back into a no-op. A gate arranges its own failure mode. Trusting the caller to produce it is
+exactly the trust the conditional legitimately withdrew.
+
+## A plan's prose is structure; a plan's code is a claim (2026-08-10, selection-direction)
+
+Across ten tasks, **eleven real defects were found in the implementation plan's own code
+snippets** — the plan I wrote, reviewed, and self-reviewed before execution began. A partial list,
+because the shapes matter more than the count:
+
+- A test fixture that did not construct the structure it claimed (a "container" document whose
+  items never nested, so the measurement it was built for would have run against the wrong shape
+  and passed).
+- A grep gate whose regex matched its own explanatory comment.
+- A comparator using `===` on an object identity, in a gate whose entire job was value comparison
+  — it would have been present, green, and **never fired**.
+- A test fixture whose frames the parser silently dropped, so the assertion compared two empty
+  arrays and passed vacuously. **This one and the previous one were in the same task**, and each
+  would have concealed the other: a dead gate beneath a green suite.
+- A cleanup step that would have folded a specialised assertion into a shared helper that does not
+  make it — **silently reverting a fix from two review rounds earlier**.
+- A central enumeration that named 6 sites where the tree held 22.
+
+Every one was caught the same way: an implementer treated its brief as a **claim to verify**
+rather than instructions to transcribe. Not one was caught by the plan's own self-review, which
+had been run and had found other things.
+
+**The rule:** a plan's prose — the decomposition, the ordering, the interfaces, the constraints —
+is structure, and structure is what a plan is *for*. A plan's **code** is a claim about a codebase
+that was read at planning time and has been moving ever since. Snippets go stale against the very
+commits the plan produces, and the plan's author is the person least able to see it, having just
+convinced themselves.
+
+So the load-bearing element of the whole process turns out not to be the plan's quality. It is the
+implementer's posture toward it. An implementer that transcribes faithfully is a liability
+proportional to how confident the plan sounds; an implementer that runs the snippet, checks the
+signature, and reports the divergence is what makes a detailed plan safe to write at all. Brief
+them to expect defects and to report them, and put the running tally in front of each one — by the
+tenth task the tally was doing more work than any individual instruction.
