@@ -4,15 +4,18 @@
 // died in parseMentions. Every site that REBUILDS a Sel (rather than passing one through) is a
 // place direction can revert to forward unnoticed.
 //
-// The enumeration below IS this gate's input list. A rebuilder added without a row here does not
-// fail -- so keeping this list current is the actual guarantee, and the spec's section 5 table
-// is its twin. Neither is decoration. AS OF REVIEW ROUND 2, that sentence about the enumeration
-// is aspirational for hand-written rows like these, not yet true of them: a `selBefore: { lo:
-// r.lo, hi: r.hi }` added to a brand-new command tomorrow would NOT make any row here fail. The
-// property "adding a rebuilder without a row fails" is instead delivered by the source-scan gate
-// in `sel-rebuilders.selBefore.gate.test.ts` (Important 3), which greps `mount.ts` itself for the
-// lossy shape. This file's rows exist for the BEHAVIOURAL half (does the fix actually preserve
-// direction end to end through a real gesture), which a source scan cannot see.
+// The enumeration below IS this gate's input list, and this file is what actually PROVES
+// direction survives: it mounts a real editor, sets a real backward `Selection`, drives a real
+// gesture, and asserts on `anchorOffset`/`focusOffset` -- a signal no static text scan can fake.
+// It does NOT, by itself, make "a rebuilder added without a row fails" true -- a `selBefore: {
+// lo: r.lo, hi: r.hi }` added to a brand-new command tomorrow would not make any row here fail,
+// since nothing drives it. `sel-rebuilders.scan.gate.test.ts` narrows that gap from the other
+// side (a static shape fence over `mount.ts` itself), but review round 3 corrected an earlier
+// claim that the two gates TOGETHER closed it completely -- they don't: the scan can be fooled by
+// a spread of a directionless source, or a hardcoded `backward: false` (proven by injection; see
+// that file's own banner and task-6-report.md). So: this file proves the behavioural property for
+// every site someone found and rowed; the scan file catches the common careless miss on sites
+// nobody rowed yet; neither one is a substitute for the other, and neither is complete alone.
 //
 // This file's own row list is NOT identical to the task-6 brief's sketch. Step 1 of the task
 // (re-running the enumeration against the tree as it now stands, rather than trusting the
@@ -40,6 +43,15 @@
 //    in Tasks 4+5's direction fix, which had no other green assertion anywhere in the suite) and
 //    a `test.fails` row containing ONLY the identity assertion, moved to its own `describe` since
 //    it is about write-redundancy (B2b), not about a rebuilder dropping `backward`.
+//
+// REVIEW ROUND 3:
+//  - New Defect A: this banner used to cite a file that does not exist
+//    (`sel-rebuilders.selBefore.gate.test.ts`) -- the scan file is `sel-rebuilders.scan.gate.test.ts`.
+//  - Promoted from deferred: the multi-root/non-collapsed "else" branch in setBlockType/
+//    setSelectedListItems/indentItem/outdentItem (a fresh EXPANDED span, not a translation) had
+//    the identical live-broken defect Important 1 found in the translation branches, differing
+//    only in shape. New row below drives it via `setBlockType()`, whose guard means any
+//    non-collapsed selection -- no multi-block fixture needed -- already takes that branch.
 import { test, expect, beforeEach, afterEach, describe } from "vitest";
 import { doc, marker, text, pid, spliceAt, type Doc } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
@@ -130,6 +142,21 @@ const REBUILDERS: readonly { site: string; drive: (h: MountHandle) => void }[] =
     // `toggleList()` -> live selection came back forward.
     site: "mount.ts toggleList(): the LIVE post-gesture write preserves backward",
     drive: (h) => { h.toggleList(); },
+  },
+  {
+    // NEW (review round 3, PROMOTED FROM DEFERRED). The multi-root/non-collapsed "else" branch
+    // in setBlockType/setSelectedListItems/indentItem/outdentItem builds a FRESH expanded span
+    // (`{ lo: firstOff + 1, hi: contentEndOf(...) }`, content-start of the first root to
+    // content-end of the last) rather than translating `r` -- but it is still the same user
+    // gesture, and dropped `backward` just as live as the translation branch Important 1 found.
+    // Round-2's review filed this out-of-scope as a shape difference from Important 1; the
+    // controller overruled that as the identical user-visible defect. `setBlockType`'s guard
+    // (`roots.length === 1 && r.lo === r.hi`) means ANY non-collapsed selection -- even a
+    // single-root one, no multi-block fixture needed -- already reaches this branch, which is
+    // what this row drives. Proven red before the fix: this exact drive left the live selection
+    // forward.
+    site: "mount.ts setBlockType(): the LIVE multi-root/expansion selAfter preserves backward",
+    drive: (h) => { h.setBlockType("heading"); },
   },
   {
     site: "mount.ts dispatch(): opts.select arm preserves backward",

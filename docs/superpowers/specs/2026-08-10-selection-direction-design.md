@@ -259,8 +259,10 @@ inside `doMark`/`commitInsertAt` (`plan.selAfter ?? { lo: plan.caretAfter, hi: p
 r.hi` before ever reaching them), so their `selBefore: { lo: r.lo, hi: r.hi }` reconstructions are
 left as-is: no direction exists there to drop. (Their `r` parameters also keep the structural
 `{ lo: number; hi: number }` type rather than `Sel`, deliberately — typing them `Sel` would
-visually imply direction can matter here when it structurally cannot.) These three are now also
-the ONLY allowed occurrences of the lossy shape, enforced by the source-scan gate below.
+visually imply direction can matter here when it structurally cannot.) These, plus the caret cases
+listed above, are the named exceptions in the static shape fence below — a scan that flags a
+missing spread/`backward`, not a proof that direction survives; see that gate's own entry for what
+it does and does not catch.
 
 **A second, subtler drop channel — type annotations that are not `Sel`.** Re-verified against the
 current tree: **all four of the originally-listed sites were already widened by Tasks 3–5**, ahead
@@ -303,18 +305,33 @@ so a future regression breaking direction would have thrown on the (previously f
 assertion and the row would still have reported "expected fail", masking exactly the regression it
 should have caught.
 
-**Gate — the cross-product fixture, self-enforcing half (review round 2, Important 3).**
-`packages/view-dom/src/sel-rebuilders.scan.gate.test.ts`. The behavioural gate above is hand-written
-`drive` closures — a lossy `selBefore: { lo: r.lo, hi: r.hi }` added to a brand-new command tomorrow
-goes green there, because nothing drives it. This is what the earlier draft of this sentence (and
-of the behavioural gate's own banner) got wrong by asserting it as already true. This second gate
-closes that gap the way `write-selection.gate.test.ts` closes the equivalent one for `addRange`:
-a source scan, banning the literal shape `selBefore: { lo:` anywhere in `mount.ts` except a named
-allowlist (the three provably-collapsed merge sites above, one line of reason each). Proven
-red-first: a throwaway lossy site was added to `mount.ts`, the scan caught it and named the right
-line, and it was removed — see `task-6-report.md`'s fix-report appendix for the verbatim run. With
-both gates in place, adding a rebuilder without adding coverage now genuinely does fail, rather than
-silently passing — the sentence two paragraphs up is no longer aspirational.
+**Gate — the cross-product fixture, static shape fence (review round 2's Important 3, INVERTED in
+review round 3, banner language corrected by owner amendment in the same round).** This paragraph
+has been wrong twice already, in two different directions, and says so on purpose rather than
+quietly fixing itself a third time.
+
+`packages/view-dom/src/sel-rebuilders.scan.gate.test.ts` is a static shape fence, **not proof that
+direction is preserved.** Round 2's version was a BLOCKLIST (ban the literal text `selBefore: {
+lo:`), and was proven wrong by injection: `const __probe = (lo, hi, group, selAfter) => ({ group,
+selBefore: { lo, hi }, selAfter });` and `const selBefore: Sel = { lo, hi };` both stayed green,
+because enumerating lossy *shapes* is unbounded. Round 3 inverted it to an ALLOWLIST-style check —
+does the object literal assigned to `selBefore`/`selAfter` contain a spread or the identifier
+`backward`? — which closes those two misses (proven by re-injecting the same two shapes: both now
+go red) but opens a different pair the owner's own amendment found by injection in turn:
+`{ ...someSel, lo, hi }` passes even when `someSel` is a fresh, directionless `Sel` (the gate sees
+`...` and stops looking), and `{ lo, hi, backward: false }` passes too (`exactOptionalPropertyTypes`
+bans `backward: undefined`, not `backward: false`, so this is constructible today, and the gate's
+regex matches the *identifier*, not its value). Both were injected into `mount.ts` and this gate
+stayed green for both — see `task-6-report.md`'s fix-report appendix for every verbatim run, both
+gates, both directions.
+
+So: this gate is defense-in-depth, catching the common careless rebuild the moment it's typed. It
+is not, and cannot by construction be, proof that a `selBefore`/`selAfter` is really direction-safe
+— a shape can be disguised. **What actually proves that** is the runtime half just above: the
+cross-product fixtures in `sel-rebuilders.gate.test.ts`, which mount a real editor, set a real
+backward `Selection`, drive a real gesture, and assert on `anchorOffset` vs `focusOffset` — a signal
+no static shape can fake. Both gates are worth having. Neither is a substitute for the other, and
+this paragraph no longer claims otherwise.
 
 Note that `exactOptionalPropertyTypes: true` (`tsconfig.base.json:8`) is already on. It forbids
 writing `{ backward: undefined }` where the key should be absent, which helps at assignment — but
@@ -332,10 +349,13 @@ Pinned now rather than discovered later:
 
 - B2's restore goes through `restoreCaretFromAnchor` → `writeSelection`, i.e. the new
   direction-carrying `setBaseAndExtent` path, never a locally-built `Range`.
-- Both `Sel` constructions inside `restoreCaretFromAnchor` (`mount.ts:1151` and the `showBlock`
-  clamp at `1162`) carry `backward` through from the snapshot. These are the same two sites Pin 1
-  enumerates; they are called out twice on purpose, because Pin 1 catches them as a *class* and
-  Pin 2 needs them specifically.
+- Both `Sel` constructions inside `restoreCaretFromAnchor` (`mount.ts:1192` and the `showBlock`
+  clamp at `1205` — line numbers per §5's stated convention, the specific statement, not
+  `restoreCaretFromAnchor`'s own declaration line at `1187`; corrected in review round 3, the
+  original citations of `1151`/`1162` pointed at `snapshotCaretAsAnchor`'s declaration and a
+  comment line respectively, both stale even at the time they were written) carry `backward`
+  through from the snapshot. These are the same two sites Pin 1 enumerates; they are called out
+  twice on purpose, because Pin 1 catches them as a *class* and Pin 2 needs them specifically.
 - **Gate:** a backward selection survives an echo-triggered refresh *backward* — asserted on
   `anchorOffset > focusOffset`, not on `lo`/`hi`, which cannot tell the two apart.
 
@@ -476,14 +496,18 @@ For defect B:
 From the pins:
 
 10. **Pin 1's cross-product fixture.** Table-driven over the enumerated rebuilder list: backward
-    `Sel` in, backward `Sel` out, one row per site. The enumeration is the input list, so a new
-    rebuilder added without a row fails rather than silently passing — delivered by TWO gates
-    (review round 2, Important 3): the behavioural table itself
-    (`sel-rebuilders.gate.test.ts`, hand-driven rows) plus a source scan
-    (`sel-rebuilders.scan.gate.test.ts`) that bans the lossy `selBefore: { lo:` shape in
-    `mount.ts` outright, with a named allowlist for the three provably-collapsed sites. The
-    behavioural table alone could not make this claim true — nothing drives a rebuilder nobody
-    added a row for — which is why the second gate exists.
+    `Sel` in, backward `Sel` out, one row per site — `sel-rebuilders.gate.test.ts`, mounting a real
+    editor and asserting on `anchorOffset`/`focusOffset`. This is the gate that actually PROVES
+    direction survives a real gesture; nothing else in this slice does. It is hand-driven, so a
+    rebuilder added without a row for it stays uncaught by this gate alone — a genuine gap, not
+    closed by the sibling gate below (review round 3, correcting a round-2 claim that it was).
+    `sel-rebuilders.scan.gate.test.ts` is a SEPARATE, weaker property: a static text scan over
+    `mount.ts` requiring every `selBefore`/`selAfter` object literal to contain a spread or the
+    identifier `backward` (with a named allowlist for the provably-collapsed sites). It catches
+    the careless rebuild the moment it's typed, which is real value, but it is a shape check, not
+    a behavioural one — a spread of a directionless source, or a hardcoded `backward: false`, both
+    pass it (proven by injection; see `task-6-report.md`). Two gates, two different properties,
+    neither one delivering the other.
 11. **Pin 2's composition-of-fixes gate.** A backward selection survives an echo-triggered
     refresh *backward* — asserted on `anchorOffset > focusOffset`, never on `lo`/`hi`, which
     cannot distinguish the two.

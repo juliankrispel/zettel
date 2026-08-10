@@ -2011,8 +2011,14 @@ export const mount = (
         // costs nothing since the spread is a no-op when the field is absent.
         selAfter = { ...r, lo: r.lo + caretShift, hi: r.hi + caretShift };
       } else {
+        // Promoted from deferred (review round 3): this EXPANDS to a fresh span (content-start
+        // of the first root to content-end of the last), not a translation of `r` -- but it is
+        // still the same user gesture, re-anchored after a structural batch, so `backward`
+        // still belongs to it. Spreading `r` first (same idiom as the single-root branch above)
+        // means the override only ever touches `lo`/`hi`; the `firstOff === null` fallback is a
+        // caret (`r.lo` for both ends), correctly left without it.
         const firstOff = offsetOf(ctx.getDoc(), roots[0]!);
-        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
+        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { ...r, lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
       }
       writeSelection(selAfter);
       // Pin 1: `r` already carries `backward` (from resolveRange()); pass it through.
@@ -2264,8 +2270,14 @@ export const mount = (
         // Collapsed-only branch (`r.lo === r.hi`); see setBlockType's identical comment above.
         selAfter = { ...r, lo: r.lo + caretShift, hi: r.hi + caretShift };
       } else {
+        // Promoted from deferred (review round 3): this EXPANDS to a fresh span (content-start
+        // of the first root to content-end of the last), not a translation of `r` -- but it is
+        // still the same user gesture, re-anchored after a structural batch, so `backward`
+        // still belongs to it. Spreading `r` first (same idiom as the single-root branch above)
+        // means the override only ever touches `lo`/`hi`; the `firstOff === null` fallback is a
+        // caret (`r.lo` for both ends), correctly left without it.
         const firstOff = offsetOf(ctx.getDoc(), roots[0]!);
-        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
+        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { ...r, lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
       }
       writeSelection(selAfter);
       // Pin 1: `r` already carries `backward` (from resolveRange()); pass it through.
@@ -2329,8 +2341,14 @@ export const mount = (
         // via offsetOf/contentEndOf now that the batch has committed; ops are
         // id-anchored so the roots' own marker ids are still live). Falls back
         // to a caret at r.lo if a root id somehow no longer resolves.
+        // Promoted from deferred (review round 3): this EXPANDS to a fresh span (content-start
+        // of the first root to content-end of the last), not a translation of `r` -- but it is
+        // still the same user gesture, re-anchored after a structural batch, so `backward`
+        // still belongs to it. Spreading `r` first (same idiom as the single-root branch above)
+        // means the override only ever touches `lo`/`hi`; the `firstOff === null` fallback is a
+        // caret (`r.lo` for both ends), correctly left without it.
         const firstOff = offsetOf(ctx.getDoc(), roots[0]!);
-        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
+        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { ...r, lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
       }
       writeSelection(selAfter);
       // Pin 1: `r` already carries `backward` (from resolveRange()); pass it through.
@@ -2373,8 +2391,14 @@ export const mount = (
         // non-collapsed single-item selection reaches this translation (Important 1).
         selAfter = { ...r, lo: r.lo + lastCaretShift, hi: r.hi + lastCaretShift };
       } else {
+        // Promoted from deferred (review round 3): this EXPANDS to a fresh span (content-start
+        // of the first root to content-end of the last), not a translation of `r` -- but it is
+        // still the same user gesture, re-anchored after a structural batch, so `backward`
+        // still belongs to it. Spreading `r` first (same idiom as the single-root branch above)
+        // means the override only ever touches `lo`/`hi`; the `firstOff === null` fallback is a
+        // caret (`r.lo` for both ends), correctly left without it.
         const firstOff = offsetOf(ctx.getDoc(), roots[0]!);
-        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
+        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { ...r, lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
       }
       writeSelection(selAfter);
       // Pin 1: `r` already carries `backward` (from resolveRange()); pass it through.
@@ -3000,16 +3024,20 @@ export const mount = (
       // `getTargetRanges()` (the "target" arm above), which is a different object than the live
       // Selection `selectionBackward()` reads and is not byte-identical by API contract, only
       // conventionally so for an ordinary edit; and on the fallback-degradation arm (`source ===
-      // "fallback" && lo === hi`, below) `lo`/`hi` get synthesized +-1 AFTER this line runs, so by
-      // the time they reach `planEdit` they no longer describe the same span `selectionBackward()`
-      // looked at.
+      // "fallback" && lo === hi`, ABOVE -- see FALLBACK-ARM DEGRADATION, pin 5) `lo`/`hi` were
+      // ALREADY synthesized +-1 BEFORE this line runs (review round 3: the previous wording of
+      // this paragraph had the ordering backwards -- "below"/"AFTER this line runs" -- the
+      // synthesis is earlier in this same function, this `selBefore` line is later), so by the
+      // time they reach `planEdit` they no longer describe the same span `selectionBackward()`
+      // looked at when THIS line reads it.
       //
       // The real reason this is safe: `selectionBackward()` returns `true` ONLY when the live
       // Selection is genuinely non-collapsed. The one arm whose `lo`/`hi` end up describing a
       // DIFFERENT span than the live selection (the fallback-degradation synthesis) only ever
-      // fires when that live selection is COLLAPSED -- so `selectionBackward()` has already
-      // returned `false` before the synthesis touches `lo`/`hi` at all. A bogus flag on a
-      // synthesized span is structurally unreachable, not merely untested.
+      // fires when that live selection is COLLAPSED -- so `selectionBackward()` returns `false`
+      // for it regardless of when its own read happens to land relative to that earlier
+      // synthesis. A bogus flag on a synthesized span is structurally unreachable, not merely
+      // untested.
       const selBefore: Sel = selectionBackward() ? { lo, hi, backward: true } : { lo, hi };
 
       const plan = planEdit(doc, alloc, intent, group);
