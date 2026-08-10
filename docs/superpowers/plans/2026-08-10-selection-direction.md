@@ -691,29 +691,46 @@ const REBUILDERS: readonly { site: string; drive: (h: MountHandle) => void }[] =
     site: "mount.ts undo restores selBefore",
     drive: (h) => { h.insertText(3, "Z"); h.undo(); },
   },
-  {
-    site: "mount.ts refresh() restore path",
-    drive: (h) => h.refresh(),
-  },
 ];
+
+const checkRow = (drive: (h: MountHandle) => void, site: string): void => {
+  handle = mount(root, baseDoc(), { agent: "a" });
+  selectBackward(2, 6);
+  expect(isBackward(), "fixture did not start backward").toBe(true);
+  drive(handle);
+  expect(isBackward(), `${site} flipped a backward selection forward`).toBe(true);
+};
 
 describe("Pin 1: every Sel rebuilder preserves direction", () => {
   for (const { site, drive } of REBUILDERS) {
-    test(site, () => {
-      handle = mount(root, baseDoc(), { agent: "a" });
-      selectBackward(2, 6);
-      expect(isBackward(), "fixture did not start backward").toBe(true);
-      drive(handle);
-      expect(isBackward(), `${site} flipped a backward selection forward`).toBe(true);
-    });
+    test(site, () => checkRow(drive, site));
   }
+
+  // COUNTED RED, not silenced. `refresh()`'s restore is unconditional and normalizes direction
+  // forward on every call; Task 8 makes it conditional, which is what turns this row green.
+  //
+  // `test.fails` rather than `test.skip`, and the difference is the whole point: a skipped test
+  // runs nothing and guards nothing, so when Task 8's fix lands NOTHING alarms -- someone must
+  // REMEMBER to unskip it, and remembered obligations are where defects hide. `test.fails` runs
+  // the row and expects it red, so the moment the fix works vitest reports "expected to fail but
+  // passed" at exactly the right commit, naming exactly the right task. The flip enforces itself.
+  // Precedent: packages/fuzz/src/projection-differential.test.ts:301, and the Playwright
+  // test.fail() at tools/newsprint/e2e/empty-document.e2e.ts:47 which alarmed the day it landed.
+  //
+  // Written HERE because Task 6 is where the rebuilder class is enumerated; turned green THERE
+  // because Task 8 owns the fix. A gate written by the task it judges is not a gate.
+  test.fails("mount.ts refresh() restore path -- RED until Task 8", () => {
+    checkRow((h) => h.refresh(), "mount.ts refresh() restore path");
+  });
 });
 ```
 
 - [ ] **Step 3: Run it and record which rows are red**
 
 Run: `pnpm vitest run packages/view-dom/src/sel-rebuilders.gate.test.ts`
-Expected: the snapshot/restore row PASSES (Task 5 fixed it). The undo row and the `refresh()` row are expected to FAIL — those are Tasks 6 and 8's work. Write the actual red/green split into the commit message; do not assume it.
+Expected: the snapshot/restore row PASSES (Task 5 fixed it). The undo row FAILS — that is this task's work, below. The `refresh()` row is `test.fails`, so it reports as **passing** while the underlying behavior is broken, and will start reporting "expected to fail but passed" once Task 8 lands.
+
+Write the actual red/green split into the commit message; do not assume it.
 
 - [ ] **Step 4: Fix the rebuild sites**
 
@@ -744,10 +761,10 @@ For the `opts?.select` arm at ~1467, `opts.select` is now typed `Sel`, so spread
 - [ ] **Step 5: Run the gate and the full view-dom suite**
 
 Run: `pnpm vitest run packages/view-dom/src/sel-rebuilders.gate.test.ts`
-Expected: the `refresh()` row may still FAIL (Task 8 owns it) — every other row PASSES. If the `refresh()` row is the only red, that is the correct state to commit; note it in the message.
+Expected: **all rows report green.** The two ordinary rows are genuinely fixed; the `refresh()` row is green *because* `test.fails` and its behavior is still broken. That is the counted form — the suite is honest and the branch is bisectable.
 
 Run: `pnpm vitest run packages/view-dom`
-Expected: no regressions against Task 1's baseline.
+Expected: no regressions against Task 1's baseline, and **no** "expected to fail but passed". If that message appears here, Task 8's fix somehow already landed — stop and check, because it means the row is not measuring what it claims.
 
 - [ ] **Step 6: Commit**
 
@@ -1003,22 +1020,41 @@ const want = { lo: resolveAnchor(d, snap.lo), hi: resolveAnchor(d, snap.hi) };
 
 Keep the whole comparison inside the existing `try` so a throw still reports through `onSkip` — ADR 021 row 29's rule, unchanged: failing to put a caret back is survivable provided it is said.
 
-- [ ] **Step 4: Run tests to verify they pass**
+- [ ] **Step 4: Run tests, and let Task 6's counted-red row alarm**
 
 Run: `pnpm vitest run packages/view-dom/src/refresh-selection-safe.test.ts`
 Expected: 2 PASS.
 
 Run: `pnpm vitest run packages/view-dom/src/sel-rebuilders.gate.test.ts`
-Expected: **all** rows now PASS, including the `refresh()` row left red in Task 6.
+Expected: **FAILS**, with vitest reporting `expected to fail but passed` on the row named `mount.ts refresh() restore path -- RED until Task 8`.
+
+**That failure is the deliverable of this step, not an obstacle.** Task 6 marked that row `test.fails` precisely so this moment announces itself rather than waiting to be remembered. If it does *not* alarm, your fix did not actually change the behavior the row measures — investigate before proceeding, do not flip the row to make the message go away.
+
+- [ ] **Step 5: Flip the row — remove `.fails` and its RED-until comment**
+
+In `packages/view-dom/src/sel-rebuilders.gate.test.ts`, promote the row into an ordinary member of the table:
+
+```ts
+  {
+    site: "mount.ts refresh() restore path",
+    drive: (h) => h.refresh(),
+  },
+```
+
+Move it into the `REBUILDERS` array with the other two, delete the standalone `test.fails` block and the "RED until Task 8" comment (its job is done — a comment about a completed transition is debt), and keep a one-line note that this row is why `refresh` restores conditionally.
+
+Run: `pnpm vitest run packages/view-dom/src/sel-rebuilders.gate.test.ts`
+Expected: all three rows PASS as ordinary assertions.
 
 Run: `pnpm vitest run packages/view-dom`
 Expected: no regressions.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 6: Commit**
 
 ```bash
-git add packages/view-dom/src/mount.ts packages/view-dom/src/refresh-selection-safe.test.ts
-git commit -m "fix(view-dom): refresh restores the selection only when the reconcile disturbed it (B2b)"
+git add packages/view-dom/src/mount.ts packages/view-dom/src/refresh-selection-safe.test.ts \
+        packages/view-dom/src/sel-rebuilders.gate.test.ts
+git commit -m "fix(view-dom): refresh restores only when the reconcile disturbed it (B2b); Task 6's counted-red row flips green"
 ```
 
 ---
