@@ -198,12 +198,14 @@ test("renderPane never rebuilds a pre-existing #pane-composer sibling", () => {
   renderPane({ view, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
   expect(el.querySelector("#pane-composer")).toBe(composer);
   expect(composer.firstChild).toBe(marker1);
+  expect(el.classList.contains("is-open"), "content rendering must not open the shell").toBe(false);
 
   // Toggling to `view: null` (closing the pane) must not touch the composer either.
+  el.classList.add("is-open"); // pane-shell owns this chrome state
   renderPane({ view: null, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
   expect(el.querySelector("#pane-composer")).toBe(composer);
   expect(composer.firstChild).toBe(marker1);
-  expect(el.classList.contains("is-open")).toBe(false);
+  expect(el.classList.contains("is-open"), "content clearing must not close the shell").toBe(true);
   expect(el.hidden).toBe(false);
 });
 

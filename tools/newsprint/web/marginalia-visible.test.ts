@@ -209,3 +209,37 @@ test("a peer's resolve, applied externally, repaints the rail with no manual pai
     railEl.remove();
   }
 });
+
+test("a registered layout refresh remeasures anchors without changing the document", () => {
+  const { c, handle } = commented();
+  const { editorHost, railEl } = mountedPair();
+  let refreshLayout: (() => void) | null = null;
+  const ed = mountConversation({
+    agent: "julian",
+    doc: c.doc,
+    editorHost,
+    railEl,
+    registerLayoutRefresh: (refresh) => { refreshLayout = refresh; },
+  });
+  try {
+    const anchor = editorHost.querySelector<HTMLElement>(selectorFor(handle))!;
+    let top = 40;
+    anchor.getBoundingClientRect = () => ({
+      x: 0, y: top, top, right: 100, bottom: top + 20, left: 0,
+      width: 100, height: 20, toJSON: () => ({}),
+    });
+
+    refreshLayout!();
+    const cardTop = (): string => railEl
+      .querySelector<HTMLElement>(`:scope > .rail-card[data-thread="${handle}"]`)!.style.top;
+    expect(cardTop()).toBe("40px");
+
+    top = 140; // CSS reflow moved the same named anchor; the Doc did not change.
+    refreshLayout!();
+    expect(cardTop()).toBe("140px");
+  } finally {
+    ed.destroy();
+    editorHost.remove();
+    railEl.remove();
+  }
+});

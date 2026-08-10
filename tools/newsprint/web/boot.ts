@@ -126,6 +126,10 @@ export const mountConversation = (opts: {
   // a half-opened thread, which reads as a bug. Registration, rather than a changed return
   // type, keeps `mountConversation`'s contract (it returns an `Editor`) intact.
   readonly registerOpenThread?: (open: (handle: string) => void) => void;
+  // A CSS-only layout change (opening/resizing the dock, or crossing its breakpoint) moves
+  // anchor rectangles without changing `Doc`. Hand the caller THIS assembly's existing paint
+  // rather than growing a second subscription or a second rail-render path.
+  readonly registerLayoutRefresh?: (refresh: () => void) => void;
   // THE ONE REPAINT SEAM for anything else this surface needs redrawn when the doc changes --
   // Task 6's Study pane, today; whatever Task 7's composer needs repainted around it,
   // tomorrow. `paint()` below is already the surface's single "the doc changed, redraw"
@@ -176,6 +180,7 @@ export const mountConversation = (opts: {
     });
     opts.onRepaint?.();
   };
+  opts.registerLayoutRefresh?.(paint);
   const onAnchorClick = (event: MouseEvent): void => {
     const selected = window.getSelection();
     if (selected && !selected.isCollapsed) return;
