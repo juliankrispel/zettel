@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { doc as emptyDocOf, marker, tx, spliceAt, serialize, positionCount, type Doc, type Allocator } from "@zettel/model";
 import { Client } from "../../collab-proto/src/client-core.ts";
-import { writeTxn } from "./doc-io.ts";
+import { withTxnMessage, writeTxn } from "./doc-io.ts";
 
 // Built via serialize(), not hand-written JSON: the persistence envelope (`v: FORMAT_VERSION`
 // in serialize.ts) is @zettel/model's to own, and an empty base is exactly `serialize(doc())`
@@ -22,7 +22,7 @@ const digestOf = (json: string): string => "sha256:" + createHash("sha256").upda
 // The seat owns the birth transaction (row 14's identity rule). A caller
 // that reaches here with an empty seat is a caller bug, not user input; we
 // throw loudly so the dispatch layer (index.ts) can decide how to surface it.
-export const cmdInit = (dir: string, seat: string): void => {
+export const cmdInit = (dir: string, seat: string, message: string | null = null): void => {
   if (!seat) throw new Error("zettel init: no agent identity for the birth transaction");
   if (existsSync(dir) && readdirSync(dir).length > 0) {
     throw new Error(`zettel init: ${dir} is not empty`);
@@ -39,7 +39,7 @@ export const cmdInit = (dir: string, seat: string): void => {
     return tx({ origin: "init", agent: seat },
       spliceAt(doc, 0, 0, [marker(id, "paragraph")]));
   }, 0); // time=0 is a claimed timestamp; init has no meaningful wall-time claim
-  writeTxn(dir, file);
+  writeTxn(dir, withTxnMessage(file, message));
 
   const doc = client.doc;
   console.log(`zettel init ${dir}`);

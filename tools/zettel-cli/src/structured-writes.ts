@@ -1,0 +1,308 @@
+import { createHash } from "node:crypto";
+import {
+  isDeleted, materialize, offsetOf, parsePositionId, positionIdAt, serialize, serializePositionId,
+  type Doc, type InsertRef, type PositionId, type Splice,
+} from "@zettel/model";
+import { loadDoc, type TxnFile } from "../../collab-proto/src/doc-dir.ts";
+import { textDiffHunks } from "../../collab-proto/src/client-core.ts";
+import { txnFromJson, type TxnEnvelope } from "../../collab-proto/src/txn-io.ts";
+import { blockReading, bodyReadings, type BlockReading } from "./reading.ts";
+
+const digest = (doc: Doc): string => createHash("sha256").update(serialize(doc)).digest("hex");
+
+interface ValidTxn {
+  readonly file: TxnFile;
+  readonly env: TxnEnvelope;
+}
+
+const validTxns = (txns: readonly TxnFile[]): ValidTxn[] => {
+  const out: ValidTxn[] = [];
+  for (const file of txns) {
+    try { out.push({ file, env: txnFromJson(file.json) }); }
+    catch { /* loadDoc owns the visible quarantine; a bad file cannot name a reading. */ }
+  }
+  return out;
+};
+
+export interface ReadingSnapshot {
+  readonly token: string;
+  readonly through: number;
+  readonly doc: Doc;
+}
+
+export const currentReading = (baseJson: string, txns: readonly TxnFile[], doc?: Doc): ReadingSnapshot => {
+  const valid = validTxns(txns);
+  const through = valid.reduce((highest, entry) => Math.max(highest, entry.env.seq), 0);
+  const value = doc ?? loadDoc(baseJson, txns);
+  return { token: `r1:${through}:${digest(value)}`, through, doc: value };
+};
+
+const parseReading = (token: string): { through: number; digest: string } => {
+  const match = /^r1:(0|[1-9][0-9]*):([a-f0-9]{64})$/.exec(token);
+  if (!match) throw new Error(`zettel revise: invalid reading token ${JSON.stringify(token)}`);
+  const through = Number(match[1]);
+  if (!Number.isSafeInteger(through)) throw new Error(`zettel revise: reading sequence is outside the safe integer range`);
+  return { through, digest: match[2]! };
+};
+
+export const resolveReading = (baseJson: string, txns: readonly TxnFile[], token: string): ReadingSnapshot => {
+  const parsed = parseReading(token);
+  const valid = validTxns(txns);
+  const currentThrough = valid.reduce((highest, entry) => Math.max(highest, entry.env.seq), 0);
+  if (parsed.through > currentThrough) {
+    throw new Error(
+      `zettel revise: reading ${token} is newer than this replica (through ${currentThrough}). Nothing was written.`,
+    );
+  }
+  const files = valid.filter((entry) => entry.env.seq <= parsed.through).map((entry) => entry.file);
+  const doc = loadDoc(baseJson, files);
+  if (digest(doc) !== parsed.digest) {
+    throw new Error(
+      `zettel revise: reading ${token} no longer reconstructs exactly on this replica. ` +
+      `Read again before writing. Nothing was written.`,
+    );
+  }
+  return { token, through: parsed.through, doc };
+};
+
+interface SpanPayload {
+  readonly r: string;
+  readonly s: string;
+  readonly e: string;
+}
+
+const encodePayload = (payload: SpanPayload): string =>
+  Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+
+export const spanToken = (reading: string, doc: Doc, from: number, to: number): string => {
+  if (to <= from) throw new Error("zettel revise: an empty quote cannot mint a span token");
+  return `s1.${encodePayload({
+    r: reading,
+    s: serializePositionId(positionIdAt(doc, from)),
+    e: serializePositionId(positionIdAt(doc, to - 1)),
+  })}`;
+};
+
+const parseSpan = (token: string): SpanPayload => {
+  const match = /^s1\.([A-Za-z0-9_-]+)$/.exec(token);
+  if (!match) throw new Error(`zettel revise: invalid span token ${JSON.stringify(token)}`);
+  let value: unknown;
+  try { value = JSON.parse(Buffer.from(match[1]!, "base64url").toString("utf8")); }
+  catch { throw new Error(`zettel revise: invalid span token ${JSON.stringify(token)}`); }
+  if (value === null || typeof value !== "object") throw new Error(`zettel revise: invalid span token ${JSON.stringify(token)}`);
+  const payload = value as Partial<SpanPayload>;
+  if (typeof payload.r !== "string" || typeof payload.s !== "string" || typeof payload.e !== "string") {
+    throw new Error(`zettel revise: invalid span token ${JSON.stringify(token)}`);
+  }
+  const canonical = encodePayload({ r: payload.r, s: payload.s, e: payload.e });
+  if (canonical !== match[1]) throw new Error(`zettel revise: non-canonical span token ${JSON.stringify(token)}`);
+  // Parse now so malformed position names get the revise door's actionable prefix below.
+  try { parsePositionId(payload.s); parsePositionId(payload.e); }
+  catch { throw new Error(`zettel revise: span token contains an invalid position name`); }
+  return { r: payload.r, s: payload.s, e: payload.e };
+};
+
+export interface EditTarget {
+  readonly reading: ReadingSnapshot;
+  readonly from: number;
+  readonly to: number;
+  readonly oldText: string;
+  readonly span: string;
+}
+
+const contextOf = (text: string, from: number, to: number): string => {
+  const left = Math.max(0, from - 24);
+  const right = Math.min(text.length, to + 24);
+  return `${left > 0 ? "…" : ""}${text.slice(left, right).replace(/\s+/gu, " ")}${right < text.length ? "…" : ""}`;
+};
+
+export const quotedTarget = (
+  reading: ReadingSnapshot,
+  block: BlockReading,
+  oldText: string,
+): EditTarget => {
+  if (!block.textOnly) {
+    throw new Error(
+      `zettel revise: block ${block.handle} contains an inline object or island, so its displayed ` +
+      "placeholders are not writable text positions. Use the legacy whole-block revise form. Nothing was written.",
+    );
+  }
+  if (oldText.length === 0) {
+    throw new Error("zettel revise: --old cannot be empty; use a named span for insertion. Nothing was written.");
+  }
+  const matches: number[] = [];
+  for (let at = block.text.indexOf(oldText); at !== -1; at = block.text.indexOf(oldText, at + 1)) matches.push(at);
+  if (matches.length === 0) {
+    throw new Error(
+      `zettel revise: ${JSON.stringify(oldText)} does not occur in block ${block.handle} at ${reading.token}. Nothing was written.`,
+    );
+  }
+  if (matches.length > 1) {
+    const choices = matches.map((at, index) => {
+      const from = block.from + at;
+      const token = spanToken(reading.token, reading.doc, from, from + oldText.length);
+      return `  ${index + 1}. span=${token}\t${JSON.stringify(contextOf(block.text, at, at + oldText.length))}`;
+    });
+    throw new Error(
+      `zettel revise: ${JSON.stringify(oldText)} occurs ${matches.length} times in block ${block.handle} at ${reading.token}.\n` +
+      `Nothing was written. Retry one occurrence with '--at SPAN --new NEW':\n${choices.join("\n")}`,
+    );
+  }
+  const from = block.from + matches[0]!;
+  const to = from + oldText.length;
+  return { reading, from, to, oldText, span: spanToken(reading.token, reading.doc, from, to) };
+};
+
+export const tokenTarget = (
+  baseJson: string,
+  txns: readonly TxnFile[],
+  token: string,
+  expect: string | null,
+): EditTarget => {
+  const payload = parseSpan(token);
+  const reading = resolveReading(baseJson, txns, payload.r);
+  const startId = parsePositionId(payload.s);
+  const endId = parsePositionId(payload.e);
+  const from = offsetOf(reading.doc, startId);
+  const end = offsetOf(reading.doc, endId);
+  if (from === null || end === null || isDeleted(reading.doc, startId) || isDeleted(reading.doc, endId) || end < from) {
+    throw new Error(`zettel revise: span ${token} does not name a live range in ${reading.token}. Nothing was written.`);
+  }
+  const to = end + 1;
+  const containing = bodyReadings(reading.doc).find((block) => block.from <= from && to <= block.to);
+  if (containing === undefined) {
+    throw new Error(`zettel revise: span ${token} crosses a block boundary. Nothing was written.`);
+  }
+  if (!containing.textOnly) {
+    throw new Error(
+      `zettel revise: span ${token} belongs to a block containing an inline object or island. ` +
+      "Its placeholders are not writable text positions. Nothing was written.",
+    );
+  }
+  const oldText = materialize(reading.doc).slice(from, to);
+  if (expect !== null && oldText !== expect) {
+    throw new Error(
+      `zettel revise: --expect did not match ${token}; expected ${JSON.stringify(expect)}, ` +
+      `read ${JSON.stringify(oldText)}. Nothing was written.`,
+    );
+  }
+  return { reading, from, to, oldText, span: token };
+};
+
+const idTokens = (doc: Doc, from: number, to: number): string[] => {
+  const out: string[] = [];
+  for (let at = from; at < to; at++) out.push(serializePositionId(positionIdAt(doc, at)));
+  return out;
+};
+
+const refToken = (ref: InsertRef): string => typeof ref === "string" ? ref : serializePositionId(ref);
+
+interface EditShape {
+  readonly deleted: readonly string[];
+  readonly after: string | null;
+  readonly inserted: string;
+}
+
+const expectedShapes = (target: EditTarget, newText: string): EditShape[] =>
+  textDiffHunks(target.oldText, newText).map((hunk) => {
+    const at = target.from + hunk.oldStart;
+    return {
+      deleted: idTokens(target.reading.doc, at, at + hunk.deleteCount),
+      after: hunk.insertText.length === 0
+        ? null
+        : at === 0 ? "doc-start" : serializePositionId(positionIdAt(target.reading.doc, at - 1)),
+      inserted: hunk.insertText,
+    };
+  });
+
+const shapeOf = (op: Splice): EditShape => ({
+  deleted: op.deleteIds.map(serializePositionId),
+  after: op.insert === undefined ? null : refToken(op.insert.after),
+  inserted: op.insert?.content.map((run) => run.kind === "text" ? run.text : "").join("") ?? "",
+});
+
+export const alreadyApplied = (txns: readonly TxnFile[], target: EditTarget, newText: string): boolean => {
+  const wanted = JSON.stringify(expectedShapes(target, newText));
+  if (wanted === "[]") return true;
+  return validTxns(txns).some(({ env }) => {
+    if (env.seq <= target.reading.through) return false;
+    const splices = env.ops.filter((op): op is Splice => op.op === "splice" && (op.path === undefined || op.path.length === 0));
+    return JSON.stringify(splices.map(shapeOf)) === wanted;
+  });
+};
+
+export const touchingAgents = (txns: readonly TxnFile[], target: EditTarget): readonly string[] => {
+  const ids = idTokens(target.reading.doc, target.from, target.to);
+  const targetIds = new Set(ids);
+  const interiorInsertRefs = new Set(ids.slice(0, -1));
+  const agents = new Set<string>();
+  for (const { env } of validTxns(txns)) {
+    if (env.seq <= target.reading.through) continue;
+    for (const op of env.ops) {
+      if (op.op !== "splice" || (op.path !== undefined && op.path.length > 0)) continue;
+      const deleted = op.deleteIds.some((id) => targetIds.has(serializePositionId(id)));
+      const insertedInside = op.insert !== undefined && typeof op.insert.after !== "string" &&
+        interiorInsertRefs.has(serializePositionId(op.insert.after));
+      if (deleted || insertedInside) { agents.add(env.agent); break; }
+    }
+  }
+  return [...agents].sort();
+};
+
+export interface AppendPlacement {
+  readonly at: number | undefined;
+  readonly parent: PositionId | undefined;
+  readonly target: string | null;
+}
+
+const descendantOf = (row: BlockReading, ancestor: string, byHandle: ReadonlyMap<string, BlockReading>): boolean => {
+  let parent = row.parent;
+  const seen = new Set<string>();
+  while (parent !== undefined) {
+    const handle = serializePositionId(parent);
+    if (handle === ancestor) return true;
+    if (seen.has(handle)) return false;
+    seen.add(handle);
+    parent = byHandle.get(handle)?.parent;
+  }
+  return false;
+};
+
+export const appendPlacement = (doc: Doc, before: string | null, after: string | null): AppendPlacement => {
+  if (before !== null && after !== null) {
+    throw new Error("zettel append: --before and --after are mutually exclusive. Nothing was written.");
+  }
+  const handle = before ?? after;
+  if (handle === null) return { at: undefined, parent: undefined, target: null };
+  const target = blockReading(doc, handle);
+  if (target === null) throw new Error(`zettel append: block handle not found: ${handle}. Nothing was written.`);
+  if (target.parent !== undefined && (offsetOf(doc, target.parent) === null || isDeleted(doc, target.parent))) {
+    throw new Error(
+      `zettel append: block ${target.handle} is contained by a reading-only shadow because its recorded parent is not live. ` +
+      "Repair the structure before placing a sibling. Nothing was written.",
+    );
+  }
+  if (before !== null) return { at: target.markerOffset, parent: target.parent, target: target.handle };
+
+  const rows = bodyReadings(doc);
+  const byHandle = new Map(rows.map((row) => [row.handle, row]));
+  const index = rows.findIndex((row) => row.handle === target.handle);
+  let last = target;
+  let next = index + 1;
+  while (next < rows.length && descendantOf(rows[next]!, target.handle, byHandle)) {
+    last = rows[next]!;
+    next += 1;
+  }
+  return {
+    at: next < rows.length ? rows[next]!.markerOffset : last.to,
+    parent: target.parent,
+    target: target.handle,
+  };
+};
+
+export const validateMessage = (message: string | null): string | null => {
+  if (message === null) return null;
+  if (message.trim().length === 0) throw new Error("zettel: -m/--message must not be empty");
+  if (/[\r\n]/u.test(message)) throw new Error("zettel: -m/--message is one line; put longer reasoning in a comment thread");
+  return message;
+};

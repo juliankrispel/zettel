@@ -425,7 +425,7 @@ const ownRangeOf = (txn: Transaction, agent: string): { from: number; used: numb
   return { from, used: to - from + 1 };
 };
 
-interface TextHunk {
+export interface TextHunk {
   readonly oldStart: number;
   readonly deleteCount: number;
   readonly insertText: string;
@@ -434,7 +434,7 @@ interface TextHunk {
 // Character-level LCS diff, after trimming common edges. This is deliberately local and
 // dependency-free: `replaceBlockText` is a core write primitive, so the CLI can get stable block
 // revisions without teaching every caller how to build safe splices.
-const textDiffHunks = (oldText: string, newText: string): TextHunk[] => {
+export const textDiffHunks = (oldText: string, newText: string): TextHunk[] => {
   if (oldText === newText) return [];
 
   let prefix = 0;
@@ -611,12 +611,25 @@ export class Client {
   // minted, then appends every block at doc END in ONE transaction -- ids come from the same
   // seat/allocator/commit seam every other verb here uses, never a hand-forged txn.
   append(markdown: string, time?: number): TxnFile {
+    return this.appendAt(markdown, undefined, undefined, time);
+  }
+
+  // Named placement for the CLI's structured-write door. `at` and `parent` are resolved from a
+  // permanent block handle by the reading layer; this method owns only the ordinary append ops.
+  // Keeping bare append as the wrapper preserves its deployed end-of-document meaning.
+  appendAt(markdown: string, at: number | undefined, parent: PositionId | undefined, time?: number): TxnFile {
     refuseTables(markdown); // before parse: the parser would flatten a table into prose
     const blocks = parseMarkdown(markdown);
     if (blocks.length === 0) throw new Error("zettel append: empty markdown");
     validateForAppend(blocks);
     return this.commit((doc, alloc) => ({
-      txn: tx({ origin: "append", agent: this.agent }, ...buildAppendOps(doc, this.agent, alloc, blocks).ops),
+      txn: tx(
+        { origin: "append", agent: this.agent },
+        ...buildAppendOps(doc, this.agent, alloc, blocks, {
+          ...(at === undefined ? {} : { at }),
+          ...(parent === undefined ? {} : { parent }),
+        }).ops,
+      ),
       extra: null,
     }), time).file;
   }
@@ -689,6 +702,22 @@ export class Client {
         return spliceAt(doc, start + h.oldStart, h.deleteCount, content, undefined, undefined, livenessId);
       });
       return { txn: tx({ origin: "edit", agent: this.agent }, ...ops), extra: null };
+    }, time).file;
+  }
+
+  // Build the edit against the exact frozen document the caller read, then commit those named
+  // ops to the current Store. Splice ops carry position ids rather than offsets, so concurrent
+  // edits around or inside the target survive with their own attribution. Resolving `start`
+  // against the live doc here would turn a stale read into a positional write — the defect this
+  // door exists to remove.
+  replaceTextFromSnapshot(snapshot: Doc, start: number, oldText: string, newText: string, time?: number): TxnFile {
+    return this.commit((_current, alloc) => {
+      const ops = textDiffHunks(oldText, newText).map((h) => {
+        const content = h.insertText ? [text(alloc.alloc(h.insertText.length)[0]!, h.insertText)] : undefined;
+        const livenessId = h.deleteCount > 0 ? alloc.alloc(1)[0]! : undefined;
+        return spliceAt(snapshot, start + h.oldStart, h.deleteCount, content, undefined, undefined, livenessId);
+      });
+      return { txn: tx({ origin: "revise", agent: this.agent }, ...ops), extra: null };
     }, time).file;
   }
 

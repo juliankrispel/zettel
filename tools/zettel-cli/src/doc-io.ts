@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync } from 
 import { join, dirname, resolve, sep } from "node:path";
 import type { TxnFile } from "../../collab-proto/src/doc-dir.ts";
 import { isMintableTxnName, seatOfTxnName, seatRefusal } from "../../collab-proto/src/seat-grammar.ts";
+import { txnFromJson, txnToJson } from "../../collab-proto/src/txn-io.ts";
 
 // Doc-directory I/O, extracted from index.ts so it can be unit-tested: index.ts runs a CLI
 // dispatch at import time, so nothing defined there is safely importable from a test.
@@ -63,4 +64,16 @@ export const writeTxn = (dir: string, file: TxnFile): void => {
       throw new Error(`zettel: txn ${file.name} already exists (append-only)`);
     throw err;
   }
+};
+
+// A CLI message labels the act without changing its ops or filename. The Client instance is
+// deliberately unchanged: CLI clients are one-command-lived, while the bytes written here are
+// the durable claim. Re-serializing through txn-io keeps the provisional envelope canonical.
+export const withTxnMessage = (file: TxnFile, message: string | null): TxnFile => {
+  if (message === null) return file;
+  const env = txnFromJson(file.json);
+  return {
+    name: file.name,
+    json: txnToJson({ ...env, meta: { ...env.meta, message } }),
+  };
 };
