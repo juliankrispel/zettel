@@ -351,6 +351,31 @@ because "we stopped needing this answer" is not the same as "this answer is unin
 measurement that finds nothing is still a receipt. What changes is that **no task's design waits
 on its result** — if churn is real it opens a row, it does not reshape this slice.
 
+#### Step 0 result (Task 2, `packages/view-dom/src/refresh-churn.measure.test.ts`)
+
+Both cases ran under jsdom with a live non-collapsed `Selection` (`setBaseAndExtent`) before
+`refresh()`:
+
+- LEAF (asserted, and it stayed green): `firstText(root)` is the *same* `Text` node object
+  before and after `refresh()`, and it is still `isConnected`. The fast path at
+  `reconcile.ts:280` reuses the leaf's element and offset entry verbatim, exactly as predicted.
+- CONTAINER (recorded, no assertion) — printed verbatim:
+
+  ```
+  [container] touched= 3 removed= 0 sameTextNode= true isConnected= true rangeCount= 1
+  ```
+
+Interpretation: the reference-skipped container *does* recurse through `reconcileBlockInto`
+(`touched=3` — the list block plus both list-item children were revisited) exactly as
+`reconcile.ts:294-310` predicts, but on this doc that recursion did not detach or replace the
+inline text node (`sameTextNode=true`, `isConnected=true`, `removed=0`) and the live
+`Selection` was undisturbed (`rangeCount=1`, unchanged). So the third defect the measurement
+was built to surface — projection churn on an unchanged doc that actually breaks a selection —
+is **not present** for this fixture: the container path is more expensive (extra
+touched-counter traffic) but not observably lossy. This does not rule out churn under a
+different shape of container edit; it is a receipt for the one fixture step 0 specified, not a
+proof for all containers. No new board row opened.
+
 ## Testing
 
 All of defect A is jsdom-testable. No new e2e, which matters given this repo's recorded

@@ -1,0 +1,83 @@
+// @vitest-environment jsdom
+// Step 0 of the selection-direction slice: does a bare refresh() over an UNCHANGED doc
+// churn the DOM? reconcile.ts:280-310 predicts a reference-skipped LEAF hits the fast path
+// (untouched) while a reference-skipped CONTAINER recurses through reconcileBlockInto, which
+// runs staleInlineNodes.remove() unconditionally. Recorded either way: a measurement that
+// finds nothing is still a receipt.
+//
+// Container fixture note: the brief's literal `marker(pid("a", 10), "list-item")` /
+// `marker(pid("a", 20), "list-item")` (no 4th `parent` arg) do NOT nest under the "list"
+// marker -- @zettel/model's `marker()` fixture only sets a run's *birth-time* `.parent` when
+// the 4th arg is passed; omitted, it defaults to "root" (reading-index.ts: `r.parent ?? "root"`).
+// Probed directly: that doc rendered as `<ul data-z="a:0"><br></ul><ul data-z-shadow="...">
+// <li>alpha</li><li>bravo</li></ul>` -- an EMPTY real list followed by a separate shadow-keyed
+// list holding both items as root siblings, not children of the first "list" block at all. That
+// is not a container-with-block-children fixture, so it can't measure what step 0 is asking
+// about. Passing `pid("a", 0)` (the list marker's id) as the 4th arg to each `list-item` --
+// exactly the pattern `mount.list.test.ts`'s `twoItemListDoc` already uses -- renders the
+// intended `<ul data-z="a:0"><li data-z="a:10">alpha</li><li data-z="a:20">bravo</li></ul>`.
+import { test, expect, beforeEach, afterEach } from "vitest";
+import { doc, marker, text, pid, type Doc } from "@zettel/model";
+import { mount, type MountHandle } from "./mount.js";
+
+const leafDoc = (): Doc => doc(
+  marker(pid("a", 0), "paragraph"), text(pid("a", 1), "alpha bravo"),
+);
+
+const containerDoc = (): Doc => doc(
+  marker(pid("a", 0), "list"),
+  marker(pid("a", 10), "list-item", {}, pid("a", 0)), text(pid("a", 11), "alpha"),
+  marker(pid("a", 20), "list-item", {}, pid("a", 0)), text(pid("a", 21), "bravo"),
+);
+
+let root: HTMLElement;
+let handle: MountHandle | undefined;
+
+beforeEach(() => {
+  root = document.createElement("div");
+  document.body.appendChild(root);
+});
+afterEach(() => {
+  handle?.destroy();
+  handle = undefined;
+  root.remove();
+});
+
+const firstText = (el: HTMLElement): Text => {
+  const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const n = w.nextNode();
+  if (n === null) throw new Error("no text node");
+  return n as Text;
+};
+
+// ASSERTED, not measured. reconcile.ts:280's reference-skip fast path reuses a LEAF's element
+// and offset entry verbatim, so its text node must never leave the document. This is the free
+// gate: if it goes red, the fast path is not doing what the rest of this slice assumes, and
+// that failure is worth more than the measurement it sits beside.
+test("a reference-skipped LEAF survives refresh() with its text node intact", () => {
+  handle = mount(root, leafDoc(), { agent: "a" });
+  const before = firstText(root);
+  window.getSelection()!.setBaseAndExtent(before, 2, before, 6);
+  handle.refresh();
+  expect(firstText(root)).toBe(before);
+  expect(before.isConnected).toBe(true);
+});
+
+// RECORDED, not asserted -- and deliberately carrying no `expect` at all. Whether a
+// reference-skipped CONTAINER detaches its inline nodes is the open question step 0 exists to
+// answer (reconcile.ts:294-310 recurses through reconcileBlockInto, which runs
+// staleInlineNodes.remove() unconditionally). Asserting a guess here would be fiction with a
+// green checkmark; a vacuous `expect(true).toBe(true)` would be worse, because it reads as
+// proof in a green run. The MEASUREMENT: prefix is the honest signal.
+//
+// EXPIRY: once Task 10 reads this number, this test either graduates into an assertion pinning
+// the behaviour, or it is deleted. It must not survive this branch as-is.
+test("MEASUREMENT: bare refresh() over an unchanged CONTAINER doc", () => {
+  handle = mount(root, containerDoc(), { agent: "a" });
+  const before = firstText(root);
+  window.getSelection()!.setBaseAndExtent(before, 1, before, 4);
+  handle.refresh();
+  console.log("[container] touched=", handle.touched(), "removed=", handle.removed(),
+    "sameTextNode=", firstText(root) === before, "isConnected=", before.isConnected,
+    "rangeCount=", window.getSelection()!.rangeCount);
+});
