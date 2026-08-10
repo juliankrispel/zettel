@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>newsprint — the shelf, in the existing chrome</title>
+<style>
+/* ===== verbatim newsprint foundations (newsprint.css) ===== */
+:root { color-scheme: light; }
+html { font-size: clamp(16px, 0.81vw + 10.2px, 25px); }
+body {
+  margin: 0; background: #efebe0; color: #1a1712;
+  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Charter, Georgia, serif;
+  line-height: 1.72; font-variant-numeric: oldstyle-nums; font-feature-settings: "onum" 1;
+}
+.measure {
+  --measure-xpad: 7vw;
+  max-width: 62rem; margin: 0 auto;
+  padding: calc(3.25rem + 0.5rem) var(--measure-xpad) 6rem;
+}
+header#masthead {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 9; box-sizing: border-box;
+  padding: 0.65rem 0; background: rgba(239, 235, 224, 0.94);
+  border-bottom: 1px solid rgba(122, 74, 31, 0.12); backdrop-filter: blur(8px);
+  font-size: 0.72rem; color: #8d867a;
+}
+.masthead-inner {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center; gap: 0.7rem; width: 100%; padding: 0 max(1rem, 2vw); box-sizing: border-box;
+}
+#masthead-attribution {
+  padding: 0.75rem 0 1rem; border-bottom: 1px solid rgba(122, 74, 31, 0.12);
+  font-size: 0.72rem; letter-spacing: 0.24em; text-transform: uppercase; color: #8d867a;
+}
+#masthead-attribution em { font-style: italic; letter-spacing: 0.18em; }
+
+/* ===== the left track: record name — ALREADY chrome; it becomes the door ===== */
+.record-toolbar { display: flex; align-items: center; gap: 0.6rem; min-width: 0; }
+.record-name-btn {
+  font: inherit; color: #1a1712; cursor: pointer;
+  background: #fffdf8; border: 1px solid rgba(74, 65, 55, 0.22); border-radius: 2px;
+  display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.3rem 0.6rem;
+  max-width: 100%; min-width: 0;
+  box-shadow: 0 1px 3px rgba(26, 23, 18, 0.06);
+}
+.record-name-btn:hover { border-color: rgba(74, 65, 55, 0.45); background: #fffefb; }
+.record-name-btn .list-glyph {
+  display: inline-flex; flex-direction: column; gap: 2px; padding-top: 1px;
+}
+.record-name-btn .list-glyph i {
+  display: block; width: 0.7rem; height: 1.5px; background: #4a4137; border-radius: 1px;
+}
+.record-name-btn .name { font-weight: 500; letter-spacing: 0.02em; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; }
+.record-name-btn .count {
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.54rem; color: #8d867a; letter-spacing: 0.06em; white-space: nowrap;
+}
+.record-name-btn .disclose { font-size: 0.6rem; color: #8d867a; }
+.record-name-btn[aria-expanded="true"] .disclose { color: #8a3324; }
+.record-name-btn[aria-expanded="true"] { border-color: rgba(138, 51, 36, 0.45); }
+
+/* ===== the shelf popover: the .attention-popover idiom, anchored left ===== */
+.shelf-popover {
+  position: absolute; top: calc(100% + 0.4rem); left: 0; z-index: 40;
+  width: min(24rem, calc(100vw - 1rem)); max-height: 70vh; overflow-y: auto;
+  padding: 0.7rem 0.8rem 0.55rem; box-sizing: border-box;
+  background: #fffdf8; border: 1px solid rgba(74, 65, 55, 0.22); border-radius: 2px;
+  box-shadow: 0 6px 22px rgba(26, 23, 18, 0.14);
+  display: none;
+}
+.shelf-anchor { position: relative; min-width: 0; }
+.shelf-anchor.open .shelf-popover { display: block; }
+.shelf-heading {
+  margin: 0.5rem 0 0.3rem;
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.54rem; font-weight: 400; letter-spacing: 0.1em; text-transform: uppercase;
+  color: rgba(141, 134, 122, 0.95);
+}
+.shelf-heading:first-child { margin-top: 0; }
+.shelf-section + .shelf-section { margin-top: 0.55rem; padding-top: 0.08rem;
+  border-top: 1px solid rgba(74, 65, 55, 0.08); }
+.shelf-row {
+  display: block; width: 100%; text-align: left; font: inherit; background: none; border: none;
+  cursor: pointer; padding: 0.32rem 0.3rem 0.3rem; border-radius: 2px; color: #1a1712;
+}
+.shelf-row:hover { background: rgba(122, 74, 31, 0.06); }
+.shelf-row.here { background: rgba(122, 74, 31, 0.09); cursor: default; }
+.shelf-row .t { font-size: 0.78rem; font-weight: 500; display: flex; align-items: baseline; gap: 0.4rem; }
+.shelf-row .t .frozen {
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.44rem; letter-spacing: 0.1em; text-transform: uppercase;
+  border: 1px solid rgba(74, 65, 55, 0.22); border-radius: 2px; padding: 0 0.25rem; color: #8d867a;
+}
+.shelf-row .t .here-tag { font-size: 0.6rem; color: #8d867a; font-style: italic; font-weight: 400; }
+.shelf-row .why { font-size: 0.62rem; color: #8a3324; font-style: italic; }
+.shelf-row .meta { display: flex; gap: 0.5rem; font-size: 0.6rem; color: #8d867a; }
+.shelf-row .meta .hands { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shelf-row .meta .hands em { font-style: italic; }
+.shelf-row .meta .hands b { font-weight: 500; font-variant: small-caps; letter-spacing: 0.05em; }
+.shelf-foot {
+  margin-top: 0.55rem; padding: 0.4rem 0.3rem 0.1rem; border-top: 1px solid rgba(74, 65, 55, 0.08);
+  font-size: 0.56rem; color: rgba(141, 134, 122, 0.95); font-style: italic;
+}
+.shelf-foot code { font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace; font-size: 0.52rem; font-style: normal; }
+
+/* ===== the existing bell, verbatim idiom, gaining an "elsewhere" section ===== */
+.attention { position: relative; display: flex; align-items: center; }
+.attention-bell {
+  position: relative; display: inline-grid; place-items: center;
+  min-width: 1.6rem; height: 1.6rem; font-size: 0.78rem; line-height: 1;
+  background: none; border: none; cursor: pointer; color: #4a4137;
+}
+.attention-badge {
+  position: absolute; top: -0.14rem; right: -0.2rem; min-width: 0.86rem; padding: 0 0.16rem;
+  box-sizing: border-box; border-radius: 999px; background: #4a4137; color: #fffdf8;
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.5rem; line-height: 0.9rem; text-align: center; letter-spacing: 0;
+}
+.attention-badge-mention { background: #8a3324; }
+.attention-popover {
+  position: absolute; top: calc(100% + 0.4rem); right: 0; z-index: 40;
+  width: min(23rem, calc(100vw - 1rem)); max-height: 60vh; overflow-y: auto;
+  padding: 0.7rem 0.8rem 0.55rem; box-sizing: border-box; background: #fffdf8;
+  border: 1px solid rgba(74, 65, 55, 0.22); border-radius: 2px;
+  box-shadow: 0 6px 22px rgba(26, 23, 18, 0.14); display: none;
+}
+.attention.open .attention-popover { display: block; }
+.attention-heading {
+  margin: 0.5rem 0 0.3rem; font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.54rem; font-weight: 400; letter-spacing: 0.1em; text-transform: uppercase;
+  color: rgba(141, 134, 122, 0.95);
+}
+.attention-heading:first-child { margin-top: 0; }
+.attention-item { padding: 0.28rem 0.3rem; font-size: 0.68rem; border-radius: 2px; cursor: pointer; }
+.attention-item:hover { background: rgba(122, 74, 31, 0.06); }
+.attention-item .where { font-size: 0.56rem; color: #8d867a; }
+.attention-item .what em { font-style: italic; }
+.attention-section + .attention-section { margin-top: 0.55rem; padding-top: 0.08rem;
+  border-top: 1px solid rgba(74, 65, 55, 0.08); }
+
+/* comment-controls placeholder (third track, untouched) */
+#comment-controls { color: #8d867a; font-size: 0.72rem; }
+
+/* body text */
+.doc p { margin: 0 0 1.1rem; max-width: 34rem; }
+.doc h2 { font-size: 1.05rem; margin: 1.6rem 0 0.5rem; max-width: 34rem; }
+.note {
+  margin-top: 3.5rem; max-width: 34rem; font-size: 0.72rem; color: #8d867a; font-style: italic;
+  border-top: 1px solid rgba(122, 74, 31, 0.12); padding-top: 0.8rem; line-height: 1.7;
+}
+.note b { font-style: normal; color: #1a1712; }
+</style>
+</head>
+<body>
+
+<header id="masthead">
+  <div class="masthead-inner">
+    <!-- track 1: #record-tools — the record's name was ALREADY here; it becomes the door -->
+    <div id="record-tools">
+      <div class="record-toolbar">
+        <div class="shelf-anchor" id="shelf-anchor">
+          <button class="record-name-btn" id="shelf-btn" aria-expanded="false"
+                  title="the shelf — every record in the watched folders (⌘K)">
+            <span class="list-glyph" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="name">how-zettel-works.zettel</span>
+            <span class="count">· 9 records</span>
+            <span class="disclose">▾</span>
+          </button>
+          <div class="shelf-popover" role="menu" aria-label="the shelf">
+            <div class="shelf-section">
+              <div class="shelf-heading">needs you</div>
+              <button class="shelf-row"><span class="t">structured-writes.zettel</span>
+                <span class="why">a thread awaits your ruling — same-span collisions</span>
+                <span class="meta"><span class="hands"><em>advisor/claude</em> · <b>julian-krispel</b></span><span>1h</span></span></button>
+              <button class="shelf-row"><span class="t">margin.zettel</span>
+                <span class="why">two questions name your seat</span>
+                <span class="meta"><span class="hands"><b>julian-krispel</b> · <em>advisor/claude</em> · <em>agent/margin-brainstorm</em></span><span>1d</span></span></button>
+            </div>
+            <div class="shelf-section">
+              <div class="shelf-heading">alive lately</div>
+              <button class="shelf-row here"><span class="t">how-zettel-works.zettel
+                  <span class="here-tag">you are reading this</span></span>
+                <span class="meta"><span class="hands"><em>advisor/claude</em> · <b>julian-krispel</b></span><span>now</span></span></button>
+              <button class="shelf-row"><span class="t">roadmap.zettel</span>
+                <span class="meta"><span class="hands"><b>julian-krispel</b> · <em>cc/claude</em> · <em>+4</em></span><span>2d</span></span></button>
+              <button class="shelf-row"><span class="t">e2e-demo-plan.zettel</span>
+                <span class="meta"><span class="hands"><em>agent/session-e2e-plan</em> · <b>julian-krispel</b></span><span>1d</span></span></button>
+            </div>
+            <div class="shelf-section">
+              <div class="shelf-heading">sleeping</div>
+              <button class="shelf-row"><span class="t">collab-stress.zettel</span>
+                <span class="meta"><span class="hands"><em>advisor/claude</em> · <b>julian-krispel</b></span><span>3d</span></span></button>
+              <button class="shelf-row"><span class="t">replying-to-alex.zettel</span>
+                <span class="meta"><span class="hands"><b>julian-krispel</b> · <em>cc/alex-reply</em></span><span>12d</span></span></button>
+              <button class="shelf-row"><span class="t">homepage.zettel <span class="frozen">frozen</span></span>
+                <span class="meta"><span class="hands"><b>julian-krispel</b> · <em>+4</em></span><span>9d</span></span></button>
+              <button class="shelf-row"><span class="t">reading-list.zettel</span>
+                <span class="meta"><span class="hands"><b>julian-krispel</b> · ~/notes</span><span>5d</span></span></button>
+            </div>
+            <div class="shelf-foot">derived on open, stored nowhere · identity is the birth txn, the
+              path is where it sleeps · agents: <code>zettel ls --json</code></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- track 2: #attention — the EXISTING bell; cross-record mentions join its popover -->
+    <div id="attention">
+      <div class="attention" id="attn">
+        <button class="attention-bell" aria-label="attention">
+          ◔<span class="attention-badge attention-badge-mention">3</span>
+        </button>
+        <div class="attention-popover">
+          <div class="attention-section">
+            <div class="attention-heading">this record</div>
+            <div class="attention-item"><span class="what">1 open thread · no mentions of you</span></div>
+          </div>
+          <div class="attention-section">
+            <div class="attention-heading">elsewhere in the shelf</div>
+            <div class="attention-item"><span class="what"><em>advisor/claude</em> awaits your ruling</span>
+              <div class="where">structured-writes.zettel · 1h ago</div></div>
+            <div class="attention-item"><span class="what"><em>agent/margin-brainstorm</em> asks yes or no — #createAffordance</span>
+              <div class="where">margin.zettel · 1d ago</div></div>
+            <div class="attention-item"><span class="what">two outs still “proposed, not yet ruled”</span>
+              <div class="where">margin.zettel · 3d ago</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- track 3: untouched -->
+    <div id="comment-controls">reply · resolve</div>
+  </div>
+</header>
+
+<div class="measure">
+  <div id="masthead-attribution"><strong>how it works</strong> — <em>advisor/claude</em> · revised by julian-krispel · today 11:42</div>
+  <div class="doc">
+    <p>Alex asked how my solution works. This document is the answer, written in the thing
+    itself — every sentence here has a permanent name, every edit is attributed, and the
+    margins can hold the argument.</p>
+    <h2>One decision, everything else follows</h2>
+    <p>Every position in a document gets a permanent name the moment it is written — a pair of
+    (author, counter). One name, never reused, never renamed. That is the entire trick.</p>
+    <p>Deletion is a note, not an erasure. A deleted character is tombstoned: it stops
+    rendering, but it keeps its name and its place forever.</p>
+  </div>
+
+  <div class="note">
+    <b>Grounded this time.</b> No new chrome was invented. The masthead keeps its three tracks
+    exactly as <code>index.html</code> has them. The record's name — already rendered in
+    <code>#record-tools</code> — becomes the door, and now looks like one: a bordered control in
+    the popover's own cream, a three-line list glyph on its left, “· 9 records ▾” after the
+    name. It reads as “this is one item of a list you can open” before any hover. The popover
+    itself keeps the <code>.attention-popover</code> idiom (same cream, same mono
+    micro-headings, same 2px radius and shadow). Cross-record “needs you” does not get a new chip: it joins the
+    <b>existing bell</b>, whose badge already reserves the red ink for mentions of you — the
+    popover simply grows an “elsewhere in the shelf” section. One further honesty: the jsdom
+    comment in <code>newsprint.css</code> warns that adding a masthead child without adding a
+    grid track silently wraps the row — this design adds <b>zero</b> children, which is the
+    cheapest way to honour that warning.
+  </div>
+</div>
+
+<script>
+  const anchor = document.getElementById('shelf-anchor');
+  const btn = document.getElementById('shelf-btn');
+  const attn = document.getElementById('attn');
+  btn.addEventListener('click', () => {
+    const open = anchor.classList.toggle('open');
+    btn.setAttribute('aria-expanded', String(open));
+    attn.classList.remove('open');
+  });
+  attn.querySelector('.attention-bell').addEventListener('click', () => {
+    attn.classList.toggle('open');
+    anchor.classList.remove('open'); btn.setAttribute('aria-expanded','false');
+  });
+  document.addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); btn.click(); }
+    if (e.key === 'Escape') { anchor.classList.remove('open'); attn.classList.remove('open');
+      btn.setAttribute('aria-expanded','false'); }
+  });
+  document.addEventListener('click', e => {
+    if (!anchor.contains(e.target) && !attn.contains(e.target)) {
+      anchor.classList.remove('open'); attn.classList.remove('open');
+      btn.setAttribute('aria-expanded','false');
+    }
+  });
+</script>
+</body>
+</html>
