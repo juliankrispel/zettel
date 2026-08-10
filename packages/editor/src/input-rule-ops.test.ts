@@ -49,6 +49,203 @@ test("'1. ' makes an ORDERED list — the container type is what makes it ordere
   expect(tree.children[0]!.children[0]!.blockType).toBe("list-item");
 });
 
+test("a list rule inside a blockquote keeps the new list inside that blockquote", () => {
+  const quoteId = pid("a", 0);
+  const paragraphId = pid("a", 1);
+  const before = doc(
+    marker(quoteId, "blockquote"),
+    marker(paragraphId, "paragraph", {}, quoteId),
+    text(pid("a", 2), "-"),
+  );
+  const alloc = createAllocator("user", 100);
+  const rule = matchInputRule("-", "paragraph", " ", false)!;
+
+  const built = inputRuleOps(before, alloc, rule, 3)!;
+  const after = apply(before, tx({ origin: "user", agent: "user" }, ...built.ops));
+  const tree = project(after);
+
+  expect(tree.children.map((block) => block.blockType)).toEqual(["blockquote"]);
+  expect(tree.children[0]!.children.map((block) => block.blockType)).toEqual(["list"]);
+  expect(tree.children[0]!.children[0]!.children.map((block) => block.blockType)).toEqual(["list-item"]);
+  expect(built.select).toEqual({ lo: 3, hi: 3 });
+});
+
+test("an ordered-list rule inside a list item creates a nested list", () => {
+  const listId = pid("a", 0);
+  const itemId = pid("a", 1);
+  const paragraphId = pid("a", 2);
+  const before = doc(
+    marker(listId, "list"),
+    marker(itemId, "list-item", {}, listId),
+    marker(paragraphId, "paragraph", {}, itemId),
+    text(pid("a", 3), "1."),
+  );
+  const alloc = createAllocator("user", 100);
+  const rule = matchInputRule("1.", "paragraph", " ", false)!;
+
+  const built = inputRuleOps(before, alloc, rule, 5)!;
+  const after = apply(before, tx({ origin: "user", agent: "user" }, ...built.ops));
+  const tree = project(after);
+
+  expect(tree.children.map((block) => block.blockType)).toEqual(["list"]);
+  expect(tree.children[0]!.children.map((block) => block.blockType)).toEqual(["list-item"]);
+  expect(tree.children[0]!.children[0]!.children.map((block) => block.blockType)).toEqual(["ordered-list"]);
+  expect(tree.children[0]!.children[0]!.children[0]!.children.map((block) => block.blockType)).toEqual(["list-item"]);
+  expect(built.select).toEqual({ lo: 4, hi: 4 });
+});
+
+test.each([
+  { trigger: "-", typed: " " },
+  { trigger: "1.", typed: " " },
+  { trigger: "#", typed: " " },
+  { trigger: ">", typed: " " },
+  { trigger: "```", typed: "Enter" },
+])("$trigger + $typed on an existing list item is declined without consuming an id", ({ trigger, typed }) => {
+  const listId = pid("a", 0);
+  const itemId = pid("a", 1);
+  const before = doc(
+    marker(listId, "list"),
+    marker(itemId, "list-item", {}, listId),
+    text(pid("a", 2), trigger),
+  );
+  const alloc = createAllocator("user", 100);
+  const rule = matchInputRule(trigger, "list-item", typed, false)!;
+
+  const built = inputRuleOps(before, alloc, rule, 2 + trigger.length);
+
+  expect.soft(built).toBeNull();
+  expect(alloc.alloc(1)[0]).toEqual(pid("user", 100));
+});
+
+test("a code fence under a blockquote is declined before allocating", () => {
+  const quoteId = pid("a", 0);
+  const paragraphId = pid("a", 1);
+  const before = doc(
+    marker(quoteId, "blockquote"),
+    marker(paragraphId, "paragraph", {}, quoteId),
+    text(pid("a", 2), "```"),
+  );
+  const alloc = createAllocator("user", 100);
+  const rule = matchInputRule("```", "paragraph", "Enter", false)!;
+
+  const built = inputRuleOps(before, alloc, rule, 5);
+
+  expect.soft(built).toBeNull();
+  expect(alloc.alloc(1)[0]).toEqual(pid("user", 100));
+});
+
+test("a heading conversion stays inside its blockquote", () => {
+  const quoteId = pid("a", 0);
+  const paragraphId = pid("a", 1);
+  const before = doc(
+    marker(quoteId, "blockquote"),
+    marker(paragraphId, "paragraph", {}, quoteId),
+    text(pid("a", 2), "#"),
+  );
+  const alloc = createAllocator("user", 100);
+  const rule = matchInputRule("#", "paragraph", " ", false)!;
+
+  const built = inputRuleOps(before, alloc, rule, 3)!;
+  const after = apply(before, tx({ origin: "user", agent: "user" }, ...built.ops));
+
+  expect(project(after).children[0]!.children.map((block) => block.blockType)).toEqual(["heading"]);
+});
+
+test("a code conversion stays inside its owning list item", () => {
+  const listId = pid("a", 0);
+  const itemId = pid("a", 1);
+  const paragraphId = pid("a", 2);
+  const before = doc(
+    marker(listId, "list"),
+    marker(itemId, "list-item", {}, listId),
+    marker(paragraphId, "paragraph", {}, itemId),
+    text(pid("a", 3), "```"),
+  );
+  const alloc = createAllocator("user", 100);
+  const rule = matchInputRule("```", "paragraph", "Enter", false)!;
+
+  const built = inputRuleOps(before, alloc, rule, 6)!;
+  const after = apply(before, tx({ origin: "user", agent: "user" }, ...built.ops));
+
+  expect(project(after).children[0]!.children[0]!.children.map((block) => block.blockType)).toEqual(["code"]);
+});
+
+test("a block with children declines a block-changing rule before allocating", () => {
+  const quoteId = pid("a", 0);
+  const before = doc(
+    marker(quoteId, "blockquote"),
+    text(pid("a", 1), "#"),
+    marker(pid("a", 2), "paragraph", {}, quoteId),
+    text(pid("a", 3), "child"),
+  );
+  const alloc = createAllocator("user", 100);
+  const rule = matchInputRule("#", "blockquote", " ", false)!;
+
+  const built = inputRuleOps(before, alloc, rule, 2);
+
+  expect.soft(built).toBeNull();
+  expect(alloc.alloc(1)[0]).toEqual(pid("user", 100));
+});
+
+test("a task marker upgrades an existing list item without moving its children", () => {
+  const listId = pid("a", 0);
+  const itemId = pid("a", 1);
+  const before = doc(
+    marker(listId, "list"),
+    marker(itemId, "list-item", {}, listId),
+    text(pid("a", 2), "[ ]"),
+    marker(pid("a", 5), "paragraph", {}, itemId),
+    text(pid("a", 6), "child"),
+  );
+  const alloc = createAllocator("user", 100);
+  const rule = matchInputRule("[ ]", "list-item", " ", false)!;
+
+  const built = inputRuleOps(before, alloc, rule, 5)!;
+  expect(built.ops.map((op) => op.op)).toEqual(["splice", "mark"]);
+
+  const after = apply(before, tx({ origin: "user", agent: "user" }, ...built.ops));
+  const item = project(after).children[0]!.children[0]!;
+  expect(item.blockType).toBe("list-item");
+  expect(item.children.map((block) => block.blockType)).toEqual(["paragraph"]);
+});
+
+test("containment reads a parent's effective type after turnInto", () => {
+  const listId = pid("a", 0);
+  const parentId = pid("a", 1);
+  const paragraphId = pid("a", 2);
+  const base = doc(
+    marker(listId, "list"),
+    marker(parentId, "list-item", {}, listId),
+    marker(paragraphId, "paragraph", {}, parentId),
+    text(pid("a", 3), "```"),
+  );
+  const turned = apply(base, tx(
+    { origin: "user", agent: "user" },
+    turnInto(base, parentId, "blockquote", pid("user", 50)),
+  ));
+  const alloc = createAllocator("user", 100);
+  const rule = matchInputRule("```", "paragraph", "Enter", false)!;
+
+  const built = inputRuleOps(turned, alloc, rule, 6);
+
+  expect.soft(built).toBeNull();
+  expect(alloc.alloc(1)[0]).toEqual(pid("user", 100));
+});
+
+test("a block whose non-root parent is absent is declined before allocating", () => {
+  const before = doc(
+    marker(pid("a", 0), "paragraph", {}, pid("missing", 0)),
+    text(pid("a", 1), "-"),
+  );
+  const alloc = createAllocator("user", 100);
+  const rule = matchInputRule("-", "paragraph", " ", false)!;
+
+  const built = inputRuleOps(before, alloc, rule, 2);
+
+  expect.soft(built).toBeNull();
+  expect(alloc.alloc(1)[0]).toEqual(pid("user", 100));
+});
+
 test("'> ' makes a blockquote in place — no container marker is inserted", () => {
   const { after, before } = fire(">", " ");
   const tree = project(after);
