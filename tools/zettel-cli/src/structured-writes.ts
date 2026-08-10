@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import {
-  isDeleted, materialize, offsetOf, parsePositionId, positionIdAt, serialize, serializePositionId,
+  isDeleted, materialize, offsetOf, parsePositionId, positionIdAt, resolveAnchor, serialize, serializePositionId,
   type Doc, type InsertRef, type PositionId, type Splice,
 } from "@zettel/model";
 import { loadDoc, type TxnFile } from "../../collab-proto/src/doc-dir.ts";
@@ -9,6 +9,8 @@ import { txnFromJson, type TxnEnvelope } from "../../collab-proto/src/txn-io.ts"
 import { blockReading, bodyReadings, type BlockReading } from "./reading.ts";
 
 const digest = (doc: Doc): string => createHash("sha256").update(serialize(doc)).digest("hex");
+const replayQuietly = (baseJson: string, txns: readonly TxnFile[]): Doc =>
+  loadDoc(baseJson, txns, () => {}, () => {});
 
 interface ValidTxn {
   readonly file: TxnFile;
@@ -33,7 +35,7 @@ export interface ReadingSnapshot {
 export const currentReading = (baseJson: string, txns: readonly TxnFile[], doc?: Doc): ReadingSnapshot => {
   const valid = validTxns(txns);
   const through = valid.reduce((highest, entry) => Math.max(highest, entry.env.seq), 0);
-  const value = doc ?? loadDoc(baseJson, txns);
+  const value = doc ?? replayQuietly(baseJson, txns);
   return { token: `r1:${through}:${digest(value)}`, through, doc: value };
 };
 
@@ -55,7 +57,7 @@ export const resolveReading = (baseJson: string, txns: readonly TxnFile[], token
     );
   }
   const files = valid.filter((entry) => entry.env.seq <= parsed.through).map((entry) => entry.file);
-  const doc = loadDoc(baseJson, files);
+  const doc = replayQuietly(baseJson, files);
   if (digest(doc) !== parsed.digest) {
     throw new Error(
       `zettel revise: reading ${token} no longer reconstructs exactly on this replica. ` +
@@ -189,11 +191,14 @@ export const tokenTarget = (
   return { reading, from, to, oldText, span: token };
 };
 
-const idTokens = (doc: Doc, from: number, to: number): string[] => {
-  const out: string[] = [];
-  for (let at = from; at < to; at++) out.push(serializePositionId(positionIdAt(doc, at)));
+const positionIds = (doc: Doc, from: number, to: number): PositionId[] => {
+  const out: PositionId[] = [];
+  for (let at = from; at < to; at++) out.push(positionIdAt(doc, at));
   return out;
 };
+
+const idTokens = (doc: Doc, from: number, to: number): string[] =>
+  positionIds(doc, from, to).map(serializePositionId);
 
 const refToken = (ref: InsertRef): string => typeof ref === "string" ? ref : serializePositionId(ref);
 
@@ -231,23 +236,43 @@ export const alreadyApplied = (txns: readonly TxnFile[], target: EditTarget, new
   });
 };
 
-export const touchingAgents = (txns: readonly TxnFile[], target: EditTarget): readonly string[] => {
-  const ids = idTokens(target.reading.doc, target.from, target.to);
+export const touchingAgents = (
+  txns: readonly TxnFile[],
+  target: EditTarget,
+  current: Doc,
+): readonly string[] => {
+  const positions = positionIds(target.reading.doc, target.from, target.to);
+  const ids = positions.map(serializePositionId);
   const targetIds = new Set(ids);
   const interiorInsertRefs = new Set(ids.slice(0, -1));
   const agents = new Set<string>();
   for (const { env } of validTxns(txns)) {
     if (env.seq <= target.reading.through) continue;
     for (const op of env.ops) {
-      if (op.op !== "splice" || (op.path !== undefined && op.path.length > 0)) continue;
-      const deleted = op.deleteIds.some((id) => targetIds.has(serializePositionId(id)));
-      const insertedInside = op.insert !== undefined && typeof op.insert.after !== "string" &&
-        interiorInsertRefs.has(serializePositionId(op.insert.after));
-      if (deleted || insertedInside) { agents.add(env.agent); break; }
+      if (op.path !== undefined && op.path.length > 0) continue;
+      if (op.op === "splice") {
+        const deleted = op.deleteIds.some((id) => targetIds.has(serializePositionId(id)));
+        const insertedInside = op.insert !== undefined && typeof op.insert.after !== "string" &&
+          interiorInsertRefs.has(serializePositionId(op.insert.after));
+        if (deleted || insertedInside) { agents.add(env.agent); break; }
+      }
+      if (op.op === "mark") {
+        const from = resolveAnchor(current, op.markOp.start);
+        const to = resolveAnchor(current, op.markOp.end);
+        const overlaps = positions.some((id) => {
+          const at = offsetOf(current, id);
+          return at !== null && !isDeleted(current, id) && from <= at && at < to;
+        });
+        if (overlaps) { agents.add(env.agent); break; }
+      }
     }
   }
   return [...agents].sort();
 };
+
+export const targetFullyDeleted = (current: Doc, target: EditTarget): boolean =>
+  positionIds(target.reading.doc, target.from, target.to)
+    .every((id) => offsetOf(current, id) === null || isDeleted(current, id));
 
 export interface AppendPlacement {
   readonly at: number | undefined;

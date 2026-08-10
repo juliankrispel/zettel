@@ -40,7 +40,9 @@ usable `span=` token per occurrence with surrounding context.
 After a unique match, the CLI converts its first and last character to permanent position names.
 The character diff is built against the frozen document, so the resulting splice deletes and
 inserts by those names when committed to the current document. Concurrent surrounding work
-survives; a same-span collision merges as peer work by default.
+survives; a same-span collision merges as peer work by default while at least one named target
+position remains live. If peer work deleted the entire named span, revise refuses rather than
+grafting replacement text onto some surviving fallback position.
 
 ### Surgical revise — span form
 
@@ -63,8 +65,10 @@ explicit structural door.
 ### Freshness and idempotence
 
 Default posture is merge. `--require-fresh` instead refuses when a transaction newer than the
-reading deleted a named target character or inserted from inside the named target, and names the
-seats responsible.
+reading deleted a named target character, inserted from inside the named target, or applied an
+overlapping mark, and names the seats responsible. The freshness check precedes unchanged and
+already-applied detection, so an identical peer edit still refuses when freshness was explicitly
+required.
 
 Repeating an identical request against the same reading is a successful no-op. The CLI recognises
 the already-landed named splice shape, prints `already applied`, echoes the replacement, and writes
@@ -80,10 +84,11 @@ zettel append [--before BLOCK-HANDLE | --after BLOCK-HANDLE] [-m MESSAGE] <dir> 
 ```
 
 The two placement flags are mutually exclusive. Bare append retains its deployed meaning: end of
-the document. Anchored appends inherit the target block's effective parent. `--before` inserts at
-the target marker; `--after` inserts after the target's complete projected subtree, so adding a
-sibling never cuts a list/container away from its children. Handles are permanent names, so
-placement needs no reading token.
+the document. Anchored appends inherit the target block's effective parent when that parent may
+contain every top-level inserted block. Incompatible sibling content refuses before writing.
+`--before` inserts at the target marker; `--after` inserts after the target's complete projected
+subtree, so adding a sibling never cuts a list/container away from its children. Handles are
+permanent names, so placement needs no reading token.
 
 If the target is structurally stranded under an identity-less shadow container, placement refuses
 rather than minting another block under the dead recorded parent.
@@ -99,7 +104,9 @@ stamp both parts of the one CLI act.
 
 The existing `zettel revise <dir> <block-handle> <markdown>` form remains available for explicit
 whole-block and structural replacement. It is not the surgical acceptance path and the help page
-leads textual corrections through frozen readings.
+leads textual corrections through frozen readings. Structured revise options must precede
+`<dir>`; if legacy replacement text begins with the exact spelling of one of those options, the
+CLI refuses and explains how to reorder the command instead of treating the option as prose.
 
 Existing flat markdown append remains unchanged. Structured JSON append, batches, pre-minted span
 lists, mark editing, and JSON block writes are follow-ups named by the design record, not v1.
@@ -110,12 +117,14 @@ lists, mark editing, and JSON block writes are follow-ups named by the design re
    authors and position names. Mutation: replace the named diff with whole-block replacement.
 2. A stale reading still lands against its named characters while concurrent insertions survive
    with both seats attributed. Mutation: resolve the quote against the live document.
-3. `--require-fresh` refuses that same collision, names the touching seat, and writes nothing.
+3. `--require-fresh` refuses that same collision (including overlapping mark-only work), names the
+   touching seat, and writes nothing even if the peer already landed the identical replacement.
 4. A duplicated quote writes nothing and prints usable span tokens; retrying one token changes only
    the selected occurrence.
 5. Repeating the identical request reports `already applied` and appends no file.
 6. `append --after` places an approved opening directly below a heading; before/after around a
-   container preserve its child structure and sibling parentage.
+   container preserve its child structure and sibling parentage; incompatible content beside a
+   list item refuses rather than becoming an invalid child.
 7. `-m` round-trips through the canonical transaction envelope on every CLI write family; multiline
    messages refuse.
 8. Unscripted walkthrough: a fresh agent reads JSON, makes a typo fix, hits a planted duplicate,

@@ -38,7 +38,7 @@ import {
 import { findReadings, renderFindJson, renderFindText } from "./find.ts";
 import { readSince, renderSince } from "./since.ts";
 import {
-  alreadyApplied, currentReading, quotedTarget, resolveReading, tokenTarget, touchingAgents,
+  alreadyApplied, currentReading, quotedTarget, resolveReading, targetFullyDeleted, tokenTarget, touchingAgents,
   validateMessage,
 } from "./structured-writes.ts";
 
@@ -397,6 +397,16 @@ const cmdSurgicalRevise = (dir: string, opts: SurgicalReviseOptions): void => {
         return quotedTarget(reading, block, opts.oldText);
       })();
 
+  const client = new Client(seat, baseJson, txns);
+  if (opts.requireFresh) {
+    const agents = touchingAgents(txns, target, client.doc);
+    if (agents.length > 0) {
+      throw new Error(
+        `zettel revise: target span was touched since ${target.reading.token} by ${agents.join(", ")}. ` +
+        `Re-read or omit --require-fresh to merge as peers. Nothing was written.`,
+      );
+    }
+  }
   if (target.oldText === opts.newText) {
     console.log(`unchanged span ${target.span}${actingSuffix()}`);
     return;
@@ -407,17 +417,13 @@ const cmdSurgicalRevise = (dir: string, opts: SurgicalReviseOptions): void => {
     );
     return;
   }
-  if (opts.requireFresh) {
-    const agents = touchingAgents(txns, target);
-    if (agents.length > 0) {
-      throw new Error(
-        `zettel revise: target span was touched since ${target.reading.token} by ${agents.join(", ")}. ` +
-        `Re-read or omit --require-fresh to merge as peers. Nothing was written.`,
-      );
-    }
+  if (targetFullyDeleted(client.doc, target)) {
+    throw new Error(
+      `zettel revise: named span ${target.span} is no longer live; every position it named was deleted after ` +
+      `${target.reading.token}. Re-read before writing. Nothing was written.`,
+    );
   }
 
-  const client = new Client(seat, baseJson, txns);
   const raw = client.replaceTextFromSnapshot(target.reading.doc, target.from, target.oldText, opts.newText, Date.now());
   writeTxn(dir, withTxnMessage(raw, opts.message));
   process.stdout.write(
@@ -586,6 +592,10 @@ const REVISE_AT = PARSED.options["at"] ?? null;
 const REVISE_EXPECT = PARSED.options["expect"] ?? null;
 const MESSAGE_ARG = PARSED.options["message"] ?? null;
 const argv = PARSED.positionals;
+
+const SURGICAL_REVISE_OPTIONS = ["--reading", "--old", "--new", "--at", "--expect", "--require-fresh"] as const;
+const isMisplacedSurgicalReviseOption = (value: string): boolean =>
+  SURGICAL_REVISE_OPTIONS.some((option) => value === option || value.startsWith(`${option}=`));
 
 // The seat the current command actually acted as, recorded by requireAgent so the verbs can
 // echo it without each re-deriving it.
@@ -830,7 +840,12 @@ const main = async (): Promise<void> => {
         message,
       });
     } else if (!rest[0] || rest[1] === undefined) usage();
-    else cmdRevise(dir, rest[0], text(1), message);
+    else if (isMisplacedSurgicalReviseOption(rest[1])) {
+      throw new Error(
+        `zettel revise: structured revise options must precede <dir>; move ${rest[1]} and its ` +
+        "companion options before the record path. Nothing was written.",
+      );
+    } else cmdRevise(dir, rest[0], text(1), message);
   }
   else if (verb === "remove") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest.length !== 1) usage(); else cmdRemove(dir, rest[0], message); }
   else if (verb === "reply") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdReply(dir, rest[0], text(1), BUTLER, message); }

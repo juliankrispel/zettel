@@ -116,6 +116,10 @@ const liveChildrenOf = (d: Doc, parentId: PositionId): PositionId[] => {
 };
 
 const markerTypeOf = (d: Doc, id: PositionId): string | undefined => {
+  const off = d.store.offsetOf(id);
+  if (off === null || d.store.isDeleted(id)) return undefined;
+  const effective = attributesAt(d, off)["blockType"];
+  if (typeof effective === "string") return effective;
   for (const r of d.store.runsFrom(id)) return r.kind === "marker" && pidEquals(r.id, id) ? r.markerType : undefined;
   return undefined;
 };
@@ -273,6 +277,17 @@ const markerTypeFor = (b: MdBlock): string | null => {
     case "code": return "code";
     case "image": return null;
     case "list": return null;
+  }
+};
+
+const appendedMarkerType = (b: MdBlock): string => {
+  switch (b.kind) {
+    case "heading": return b.level === 3 ? "heading-3" : b.level === 2 ? "heading-2" : "heading";
+    case "paragraph": return "paragraph";
+    case "blockquote": return "blockquote";
+    case "code": return "code";
+    case "image": return "paragraph";
+    case "list": return b.ordered ? "ordered-list" : "list";
   }
 };
 
@@ -622,16 +637,31 @@ export class Client {
     const blocks = parseMarkdown(markdown);
     if (blocks.length === 0) throw new Error("zettel append: empty markdown");
     validateForAppend(blocks);
-    return this.commit((doc, alloc) => ({
-      txn: tx(
-        { origin: "append", agent: this.agent },
-        ...buildAppendOps(doc, this.agent, alloc, blocks, {
-          ...(at === undefined ? {} : { at }),
-          ...(parent === undefined ? {} : { parent }),
-        }).ops,
-      ),
-      extra: null,
-    }), time).file;
+    return this.commit((doc, alloc) => {
+      if (parent !== undefined) {
+        const parentType = markerTypeOf(doc, parent);
+        if (parentType === undefined) {
+          throw new Error("zettel append: the requested sibling parent is not live. Nothing was written.");
+        }
+        const incompatible = blocks.map(appendedMarkerType).find((childType) => !canContain(parentType, childType));
+        if (incompatible !== undefined) {
+          throw new Error(
+            `zettel append: ${parentType} cannot contain ${incompatible}, so this is not a valid sibling placement. ` +
+            "Target a compatible container or a block at another level. Nothing was written.",
+          );
+        }
+      }
+      return {
+        txn: tx(
+          { origin: "append", agent: this.agent },
+          ...buildAppendOps(doc, this.agent, alloc, blocks, {
+            ...(at === undefined ? {} : { at }),
+            ...(parent === undefined ? {} : { parent }),
+          }).ops,
+        ),
+        extra: null,
+      };
+    }, time).file;
   }
 
   appendImage(src: string, alt: string, time?: number): TxnFile {

@@ -5,12 +5,12 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { authorship, doc, inlineObject, marker, materialize, pid, serialize, text } from "@zettel/model";
+import { addMark, authorship, doc, inlineObject, marker, materialize, pid, serialize, text, tx } from "@zettel/model";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { txnFromJson } from "../../collab-proto/src/txn-io.ts";
 import { readDir, writeTxn } from "../src/doc-io.ts";
 import { bodyReadings } from "../src/reading.ts";
-import { appendPlacement, currentReading, quotedTarget } from "../src/structured-writes.ts";
+import { appendPlacement, currentReading, quotedTarget, resolveReading } from "../src/structured-writes.ts";
 
 const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
@@ -143,6 +143,30 @@ test("a stale named edit merges with concurrent text, while --require-fresh name
   }
 });
 
+test("--require-fresh sees overlapping mark-only work", () => {
+  const { root, dir, row } = fixture("alpha beta omega");
+  try {
+    const { baseJson, txns } = readDir(dir);
+    const peer = new Client("peer/writer", baseJson, txns);
+    const block = bodyReadings(peer.doc).find((candidate) => candidate.handle === row["handle"])!;
+    writeTxn(dir, peer.edit((current, alloc) => tx(
+      { origin: "format", agent: "peer/writer" },
+      addMark(current, block.from + 6, block.from + 10, "bold", alloc.alloc(1)[0]!, true),
+    ), 10));
+
+    const before = txnNames(dir).length;
+    const result = capture(root, [
+      "revise", "--reading", row["reading"]!, "--old", "beta", "--new", "BETA", "--require-fresh",
+      dir, row["handle"]!,
+    ]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /touched since .* by peer\/writer/);
+    assert.equal(txnNames(dir).length, before);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("duplicate refusal mints usable spans and a retry changes only the chosen occurrence", () => {
   const { root, dir, row } = fixture("one beta two beta three");
   try {
@@ -176,6 +200,61 @@ test("repeating the identical named request reports already applied and writes n
     const second = run(root, args);
     assert.match(second, /^already applied span /);
     assert.equal(txnNames(dir).length, afterFirst);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("--require-fresh refuses even when a peer already landed the identical edit", () => {
+  const { root, dir, row } = fixture("alpha beta gamma");
+  try {
+    const baseArgs = [
+      "revise", "--reading", row["reading"]!, "--old", "beta", "--new", "BETA",
+      dir, row["handle"]!,
+    ];
+    run(root, baseArgs, "peer/writer");
+    const before = txnNames(dir).length;
+    const result = capture(root, [
+      "revise", "--reading", row["reading"]!, "--old", "beta", "--new", "BETA", "--require-fresh",
+      dir, row["handle"]!,
+    ]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /touched since .* by peer\/writer/);
+    assert.equal(txnNames(dir).length, before);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a stale revise refuses when its entire named span was deleted", () => {
+  const { root, dir, row } = fixture("alpha beta gamma");
+  try {
+    run(root, ["remove", dir, row["handle"]!], "peer/writer");
+    const before = txnNames(dir).length;
+    const result = capture(root, [
+      "revise", "--reading", row["reading"]!, "--old", "beta", "--new", "BETA",
+      dir, row["handle"]!,
+    ]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /named span .* no longer live|fully deleted/);
+    assert.equal(txnNames(dir).length, before);
+    assert.doesNotMatch(run(root, ["read", dir]), /BETA/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("surgical flags after the revise handle refuse instead of becoming replacement prose", () => {
+  const { root, dir, row } = fixture("alpha beta gamma");
+  try {
+    const before = txnNames(dir).length;
+    const result = capture(root, [
+      "revise", dir, row["handle"]!, "--reading", row["reading"]!, "--old", "beta", "--new", "BETA",
+    ]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /options must precede .*dir|move .* before/);
+    assert.equal(txnNames(dir).length, before);
+    assert.match(run(root, ["read", dir]), /alpha beta gamma/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -222,6 +301,26 @@ test("append placement respects headings, --before, and complete container subtr
   }
 });
 
+test("append placement beside a list item refuses incompatible sibling content", () => {
+  for (const placement of ["--before", "--after"]) {
+    const root = mkdtempSync(join(tmpdir(), "zettel-structured-list-placement-"));
+    const dir = join(root, "record.zettel");
+    try {
+      run(root, ["init", dir], "julian");
+      run(root, ["append", dir, "- one\n- two\n\nTail"], "julian");
+      const one = rowFor(root, dir, "one");
+      const before = txnNames(dir).length;
+      const result = capture(root, ["append", placement, one["handle"]!, dir, "MIDDLE"]);
+      assert.notEqual(result.status, 0, `${placement} silently accepted invalid parentage`);
+      assert.match(result.stderr, /cannot contain|not a valid sibling/);
+      assert.equal(txnNames(dir).length, before);
+      assert.doesNotMatch(run(root, ["read", dir]), /MIDDLE/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
 test("structured writes refuse identity-less display placeholders and shadow parentage", () => {
   const objectDoc = doc(
     marker(pid("writer", 0), "paragraph"),
@@ -247,6 +346,31 @@ test("structured writes refuse identity-less display placeholders and shadow par
     () => appendPlacement(shadowDoc, null, stranded.handle),
     /reading-only shadow/,
   );
+});
+
+test("frozen replay suppresses duplicate loader warnings", () => {
+  const baseDoc = doc(marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), "safe"));
+  const hostile = {
+    name: "hostile.0.json",
+    json: JSON.stringify({
+      tv: 0,
+      agent: "hostile",
+      range: "0",
+      seq: 1,
+      meta: { agent: "hostile", origin: "delete" },
+      ops: [{ op: "splice", deleteIds: [{ agent: "seed", counter: 1 }] }],
+    }),
+  };
+  const reading = currentReading(serialize(baseDoc), [hostile], baseDoc);
+  const warnings: string[] = [];
+  const original = console.warn;
+  console.warn = (...args: unknown[]) => { warnings.push(args.map(String).join(" ")); };
+  try {
+    assert.doesNotThrow(() => resolveReading(serialize(baseDoc), [hostile], reading.token));
+  } finally {
+    console.warn = original;
+  }
+  assert.deepEqual(warnings, []);
 });
 
 test("-m stamps one-line claimed intent on CLI write transactions", () => {

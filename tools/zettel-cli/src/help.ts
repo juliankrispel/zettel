@@ -83,6 +83,7 @@ export const VERBS: Record<string, VerbHelp> = {
     prose:
       "Appends one or more blocks at the end of the document, as one transaction.\n" +
       "--before/--after place the new sibling beside a permanent block handle; choose one.\n" +
+      "The inherited parent must accept every inserted block; incompatible placement refuses.\n" +
       "Subset: paragraphs, # and ## headings, bold, italic, links.\n" +
       "Everything after <dir> is your text, verbatim — a word that looks like a flag,\n" +
       "including --, is written exactly as you typed it. (Use -- before a <dir> whose\n" +
@@ -153,13 +154,16 @@ export const VERBS: Record<string, VerbHelp> = {
       "--handles --json', then pass --reading, --old and --new. The old text is\n" +
       "matched in that frozen reading and only changed characters get new authorship.\n" +
       "Duplicates refuse with usable span tokens; retry one with --at and --new.\n" +
-      "Concurrent work merges by default; --require-fresh instead names who touched\n" +
-      "the span and writes nothing. --expect optionally checks a span's frozen text.\n" +
+      "Concurrent work merges while the named span remains live; a fully deleted span\n" +
+      "refuses. --require-fresh first checks text and marks, names who touched the span,\n" +
+      "and writes nothing even for an identical peer edit. --expect optionally checks\n" +
+      "a span's frozen text.\n" +
       "The legacy positional form remains for whole-block/structural replacement.\n" +
       "The new text is parsed through the same markdown grammar as append. Compatible\n" +
       "single-block revisions preserve the block marker; structural revisions say their\n" +
-      "blast radius and print the old text they replaced.\n" +
-      "Everything after the block handle is your new text, verbatim.",
+      "blast radius and print the old text they replaced. Structured options must come\n" +
+      "before <dir>; an option immediately after the handle refuses instead of becoming\n" +
+      "replacement prose. Otherwise everything after the handle is new text, verbatim.",
   },
   remove: {
     usage: "zettel remove [-m <message>] <dir> <block-handle>",
