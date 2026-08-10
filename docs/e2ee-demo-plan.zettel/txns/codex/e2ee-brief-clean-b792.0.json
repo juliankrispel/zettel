@@ -1,0 +1,1 @@
+{"agent":"codex/e2ee-brief-clean-b792","meta":{"agent":"codex/e2ee-brief-clean-b792","origin":"init","time":0},"ops":[{"deleteIds":[],"insert":{"after":"doc-start","content":[{"attrs":{},"id":{"agent":"codex/e2ee-brief-clean-b792","counter":0},"kind":"marker","markerType":"paragraph"}]},"op":"splice"}],"range":"0","seq":1,"tv":0}

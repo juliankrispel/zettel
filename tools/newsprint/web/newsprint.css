@@ -42,7 +42,9 @@ header#masthead {
   top: 0;
   left: 0;
   right: 0;
-  z-index: 9;
+  /* The masthead owns flyouts that extend below its box. Keep its stacking context above the
+     study pane (20/21), otherwise those children cannot escape behind the open drawer. */
+  z-index: 30;
   box-sizing: border-box;
   padding: 0.65rem 0;
   background: rgba(239, 235, 224, 0.94);
