@@ -1350,6 +1350,15 @@ export const mount = (
     // no coalescing.
     const doMark = (intent: Extract<Intent, { kind: "mark" }>): void => {
       const doc = ctx.getDoc();
+      // Pin 1: captured HERE, before anything below mutates the doc/DOM -- the same instant
+      // intent.lo/intent.hi were derived from (every caller resolves against the live
+      // selection synchronously, no gap, before calling doMark; see tryFormat/tryLink/
+      // toggleMark/link above). `intent` itself carries no direction (Intent is a MODEL edit
+      // shape, lo<hi only), so this is the ONLY place selBefore's `backward` can come from.
+      // Reading it AT THE PUSHUNDO CALL SITE instead (after writeSelection(selAfter) has
+      // already overwritten the live selection) would capture the wrong moment's direction --
+      // selAfter's, not selBefore's.
+      const selBefore = resolveRange() ?? { lo: intent.lo, hi: intent.hi };
       // Spec §B/§D: applying a mark to a real, non-collapsed range explicitly
       // ends any pending toggle, regardless of where it's armed. doMark is
       // reached ONLY from the two non-collapsed apply paths -- tryFormat's
@@ -1371,7 +1380,7 @@ export const mount = (
       const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
       writeSelection(selAfter);
 
-      pushUndo({ group, selBefore: { lo: intent.lo, hi: intent.hi }, selAfter });
+      pushUndo({ group, selBefore, selAfter });
       redoStack = [];
       resetBurst(); // a format op breaks any typing burst, both before and after it
     };
@@ -1382,12 +1391,21 @@ export const mount = (
     // insertText (below) so compositionend (G-A1) can reuse the exact same
     // plan/commit/syncDom/writeSelection/pushUndo/resetBurst tail instead of
     // duplicating it -- the only difference between the two call sites is
-    // WHERE `lo`/`hi` come from (the live resolved selection for insertText;
+    // WHERE `range` comes from (the live resolved selection for insertText;
     // the composed run's start offset, computed from the post-composition
-    // caret, for compositionend).
-    const commitInsertAt = (lo: number, hi: number, str: string): boolean => {
+    // caret, for compositionend -- always collapsed there, so it carries no
+    // direction to lose).
+    //
+    // Pin 1: takes the full `Sel`, not loose `lo`/`hi` numbers, so `backward` rides along
+    // by construction. This is deliberately NOT "call resolveRange() again inside here" (the
+    // shape doMark uses) -- compositionend computes `lo` as the composed run's START, offset
+    // BACK from the post-composition caret resolveRange() would report at this point; re-
+    // resolving here would silently substitute the wrong offset, not just the wrong
+    // direction. Only a caller who already knows which selection this edit targets can name
+    // it, so the caller passes it in whole.
+    const commitInsertAt = (range: Sel, str: string): boolean => {
       const doc = ctx.getDoc();
-      const intent: Intent = { kind: "replace", lo, hi, text: str };
+      const intent: Intent = { kind: "replace", lo: range.lo, hi: range.hi, text: str };
       const group = `group-${groupSeq++}`;
       const plan = planEdit(doc, alloc, intent, group);
       if (!plan) return false;
@@ -1395,7 +1413,7 @@ export const mount = (
       syncDom();
       const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
       writeSelection(selAfter);
-      pushUndo({ group, selBefore: { lo, hi }, selAfter });
+      pushUndo({ group, selBefore: range, selAfter });
       redoStack = [];
       resetBurst();
       return true;
@@ -1404,16 +1422,19 @@ export const mount = (
     // A focused ce=false island does not reliably produce beforeinput after a Delete or
     // Backspace keydown. Commit its already-resolved atomic selection directly while keeping
     // ordinary text selections on the browser's authoritative beforeinput path.
-    const commitAtomicDelete = (lo: number, hi: number): boolean => {
+    // Pin 1: takes the full `Sel` (its one caller already holds the `resolveRange()` result
+    // synchronously, see onKeyDown's Backspace/Delete branch below) rather than loose
+    // `lo`/`hi`, so a backward-selected atomic island's direction survives into `selBefore`.
+    const commitAtomicDelete = (range: Sel): boolean => {
       const doc = ctx.getDoc();
       const group = `group-${groupSeq++}`;
-      const plan = planEdit(doc, alloc, { kind: "delete", lo, hi }, group);
+      const plan = planEdit(doc, alloc, { kind: "delete", lo: range.lo, hi: range.hi }, group);
       if (!plan) return false;
       ctx.commit(plan.txn, "edit");
       syncDom();
       const caret = Math.max(0, Math.min(plan.caretAfter, positionCount(ctx.getDoc())));
       writeCaret(caret);
-      pushUndo({ group, selBefore: { lo, hi }, selAfter: { lo: caret, hi: caret } });
+      pushUndo({ group, selBefore: range, selAfter: { lo: caret, hi: caret } });
       redoStack = [];
       resetBurst();
       return true;
@@ -1458,7 +1479,7 @@ export const mount = (
       const doc = ctx.getDoc();
       if (str.length === 0) return;
       const r = resolveRange() ?? contentFallback(doc);
-      commitInsertAt(r.lo, r.hi, str);
+      commitInsertAt(r, str);
     };
 
     // Commands IN (ADR 017): commit a caller-built op (or ops) through the exact
@@ -1506,9 +1527,13 @@ export const mount = (
       // real record 2026-08-01 — a `> ` conversion left the caret one position past
       // where the author was typing, a ```fence five. A caller composing a
       // structural op knows where the caret belongs; nothing in here can.
+      // Pin 1's headline site: a conditional where only ONE arm was lossy is the hardest
+      // shape to see. `opts.select` and the clamp fallback both reconstruct from scalars;
+      // spread the source Sel instead so `backward` rides along in every arm, not just the
+      // "preserve `before` verbatim" one that already happened to pass it through.
       const selAfter: Sel = opts?.select
-        ? { lo: clamp(opts.select.lo), hi: clamp(opts.select.hi) }
-        : (before.lo <= count && before.hi <= count) ? before : { lo: clamp(before.lo), hi: clamp(before.hi) };
+        ? { ...opts.select, lo: clamp(opts.select.lo), hi: clamp(opts.select.hi) }
+        : (before.lo <= count && before.hi <= count) ? before : { ...before, lo: clamp(before.lo), hi: clamp(before.hi) };
       writeSelection(selAfter);
       pushUndo({ group, selBefore: before, selAfter });
       redoStack = [];
@@ -1903,7 +1928,10 @@ export const mount = (
       ctx.commit(txn, "edit");
       syncDom();
       writeSelection({ lo: r.lo + caretShift, hi: r.hi + caretShift });
-      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo + caretShift, hi: r.hi + caretShift } });
+      // Pin 1: `r` (from resolveRange() above) already carries `backward` -- pass it through
+      // instead of rebuilding from its own `.lo`/`.hi`, which is exactly the reconstruction
+      // that drops the flag.
+      pushUndo({ group, selBefore: r, selAfter: { lo: r.lo + caretShift, hi: r.hi + caretShift } });
       redoStack = [];
       resetBurst();
     };
@@ -1961,7 +1989,8 @@ export const mount = (
         selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
       }
       writeSelection(selAfter);
-      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter });
+      // Pin 1: `r` already carries `backward` (from resolveRange()); pass it through.
+      pushUndo({ group, selBefore: r, selAfter });
       redoStack = [];
       resetBurst();
     };
@@ -2156,7 +2185,11 @@ export const mount = (
       return next ? next.off : positionCount(doc);
     };
 
-    const setSelectedListItems = (r: { lo: number; hi: number }, checked?: boolean): void => {
+    // Pin 1 (second drop channel): typed `Sel`, not the structural `{ lo, hi }` its only two
+    // callers (setBlockType, todoList) used to pass -- both pass their own `resolveRange()`
+    // result straight through, so `r` already carries `backward` at runtime; the old
+    // structural type just hid it from anyone reading this signature.
+    const setSelectedListItems = (r: Sel, checked?: boolean): void => {
       const roots = selectedBlocks(r.lo, r.hi);
       if (roots.length === 0) { bailed++; return; }
       let probe = ctx.getDoc();
@@ -2208,7 +2241,8 @@ export const mount = (
         selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
       }
       writeSelection(selAfter);
-      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter });
+      // Pin 1: `r` already carries `backward` (from resolveRange()); pass it through.
+      pushUndo({ group, selBefore: r, selAfter });
       redoStack = [];
       resetBurst();
     };
@@ -2267,7 +2301,8 @@ export const mount = (
         selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
       }
       writeSelection(selAfter);
-      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter });
+      // Pin 1: `r` already carries `backward` (from resolveRange()); pass it through.
+      pushUndo({ group, selBefore: r, selAfter });
       redoStack = []; resetBurst();
     };
 
@@ -2308,7 +2343,8 @@ export const mount = (
         selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
       }
       writeSelection(selAfter);
-      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter });
+      // Pin 1: `r` already carries `backward` (from resolveRange()); pass it through.
+      pushUndo({ group, selBefore: r, selAfter });
       redoStack = []; resetBurst();
     };
 
@@ -2441,7 +2477,7 @@ export const mount = (
         if (range !== null && range.lo < range.hi) {
           e.preventDefault();
           markHandled();
-          loop.runExclusive(() => commitAtomicDelete(range.lo, range.hi));
+          loop.runExclusive(() => commitAtomicDelete(range));
           return;
         }
       }
@@ -2918,7 +2954,14 @@ export const mount = (
       const tailOwnedByMe = undoStack.length > 0 && undoStack[undoStack.length - 1]!.owner === selfWriter;
       const continues = lastGroup !== null && curBlock !== null && curBlock === lastBlock && caretAdjacent && tailOwnedByMe;
       const group = continues ? lastGroup! : `group-${groupSeq++}`;
-      const selBefore: Sel = { lo, hi }; // the DOM-reported span THIS edit affects, pre-edit -- exactly what undo must restore
+      // The DOM-reported span THIS edit affects, pre-edit -- exactly what undo must restore.
+      // Pin 1 (a site the original enumeration missed entirely): this is the NATIVE
+      // beforeinput path -- every real keystroke, not just the programmatic insertText/
+      // dispatch APIs -- so a dropped `backward` here is the single highest-traffic instance
+      // of the whole defect class. Nothing has mutated the DOM or committed yet at this point
+      // (preventDefault/commit both come later), so the live Selection `selectionBackward()`
+      // reads is still the exact one `lo`/`hi` were just resolved from.
+      const selBefore: Sel = selectionBackward() ? { lo, hi, backward: true } : { lo, hi };
 
       const plan = planEdit(doc, alloc, intent, group);
       if (!plan) {
@@ -3100,7 +3143,7 @@ export const mount = (
         const r = resolveRange();
         const lo = r === null ? -1 : r.lo - composed.length;
         if (r !== null && lo >= 0) {
-          loop.runExclusive(() => { commitInsertAt(lo, lo, composed); });
+          loop.runExclusive(() => { commitInsertAt({ lo, hi: lo }, composed); });
         } else {
           bailed++; // no resolvable caret -- swallow, don't throw
         }
