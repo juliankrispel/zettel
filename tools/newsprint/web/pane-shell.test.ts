@@ -106,6 +106,62 @@ test("a rebuilt opener can be resolved when the pane closes", () => {
   expect(document.activeElement).toBe(replacement);
 });
 
+// The close path as `paintPane` actually orders it: `renderPane` empties `.pane-head` and only
+// THEN is the shell told the pane closed. Every real close reaches the shell with the focused
+// control already detached and `document.activeElement` already `<body>` -- so a shell that asks
+// `activeElement` at that moment concludes focus was outside and restores nothing. The test
+// above it survives that bug because its `inside` button is never removed.
+test("a close that rebuilt the node holding focus still restores the opener", () => {
+  const opener = document.createElement("button");
+  document.body.append(opener);
+  opener.focus();
+  const { paneEl } = shellEls();
+  const head = document.createElement("div");
+  const close = document.createElement("button");
+  close.className = "pane-close";
+  head.append(close);
+  paneEl.append(head);
+  const shell = createPaneShell({ paneEl, onClose: () => {}, restoreFocus: () => opener });
+
+  shell.setOpen(true);
+  close.focus();
+  expect(document.activeElement).toBe(close);
+
+  head.replaceChildren(); // renderPane, before setOpen(false)
+  expect(document.activeElement, "fixture: removing the focused node must strand focus on <body>").toBe(document.body);
+
+  shell.setOpen(false);
+  expect(document.activeElement).toBe(opener);
+});
+
+// The other half of the same flag: a rebuild is not evidence that focus WAS in the pane. A
+// reader typing in the record when a peer's arrival repaints the pane, or when the pane closes
+// under them, keeps their caret -- the shell never yanks it back to the rail.
+test("a close that rebuilt the pane does not steal focus from outside it", () => {
+  const outside = document.createElement("button");
+  document.body.append(outside);
+  const { paneEl } = shellEls();
+  const head = document.createElement("div");
+  const close = document.createElement("button");
+  head.append(close);
+  paneEl.append(head);
+  let restores = 0;
+  const shell = createPaneShell({
+    paneEl,
+    onClose: () => {},
+    restoreFocus: () => { restores += 1; return document.body.firstElementChild as HTMLElement; },
+  });
+
+  shell.setOpen(true);
+  close.focus();
+  outside.focus(); // the reader left the pane before it closed
+
+  head.replaceChildren();
+  shell.setOpen(false);
+  expect(restores).toBe(0);
+  expect(document.activeElement).toBe(outside);
+});
+
 test("the non-modal pane does not trap Tab", () => {
   const { paneEl } = shellEls();
   const first = document.createElement("button");

@@ -172,6 +172,19 @@ test("the wide Margin docks beside live prose, remeasures its rail, and becomes 
 
     await page.locator(".pane-close").click();
     await expect(page.locator("body")).not.toHaveClass(/is-margin-open/);
+    // The pane renders itself empty BEFORE the shell is told it closed, so the Close button the
+    // reader just pressed is already detached and focus has already fallen to <body> by then. A
+    // shell that reads `document.activeElement` at that moment concludes focus was never inside
+    // and restores nothing -- the next Tab restarts from the top of the page.
+    const restored = await page.evaluate(() => {
+      const active = document.activeElement;
+      return {
+        onBody: active === document.body || active === null,
+        thread: active instanceof HTMLElement ? active.dataset["thread"] ?? null : null,
+      };
+    });
+    expect(restored.onBody, "closing the Margin stranded focus on <body>").toBe(false);
+    expect(restored.thread, "closing the Margin did not return focus to its rail opener").toBe(thread);
     await page.waitForTimeout(120);
     const afterClose = await activeAnchorTop(page, thread);
     expect(Math.abs(afterClose - afterDrag.anchor), "closing did not expand the document again").toBeGreaterThan(10);

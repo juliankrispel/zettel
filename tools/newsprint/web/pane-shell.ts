@@ -70,6 +70,19 @@ export const createPaneShell = (opts: {
   let open = false;
   let returnFocus: HTMLElement | null = null;
 
+  // Whether the caret is inside the pane, tracked as focus MOVES rather than read at close time.
+  // Reading `document.activeElement` inside `setOpen(false)` is too late to be true: `paintPane`
+  // renders the pane and only then flips this shell, so `renderPane`'s
+  // `head.replaceChildren(...)` has already detached the `.pane-close` the reader pressed and
+  // focus has fallen to `<body>`. The check then reported "focus was outside" on the ONE path
+  // the restore exists for -- close by button, by Escape while the button holds focus, or with
+  // an in-turn editor open -- and nothing was focused. Removing a focused node fires no
+  // `focusin`, so this flag survives the very rebuild that defeated the old reading.
+  let focusInside = false;
+  const handleFocusIn = (event: FocusEvent): void => {
+    focusInside = event.target instanceof Node && paneEl.contains(event.target);
+  };
+
   // The pane is a non-modal study surface. The masthead deliberately remains visible above
   // its scrim, the record may still hold the keyboard caret, and the write alarm must remain
   // exposed to assistive technology. Treating the pane as modal would make all three claims
@@ -111,11 +124,14 @@ export const createPaneShell = (opts: {
       opts.onLayoutChange?.();
       if (open) {
         returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        focusInside = false;
         document.addEventListener("keydown", handleKeyDown);
+        document.addEventListener("focusin", handleFocusIn);
       } else {
         document.removeEventListener("keydown", handleKeyDown);
-        const focusWasInside = document.activeElement instanceof Node && paneEl.contains(document.activeElement);
-        const target = focusWasInside ? opts.restoreFocus?.() ?? returnFocus : null;
+        document.removeEventListener("focusin", handleFocusIn);
+        const target = focusInside ? opts.restoreFocus?.() ?? returnFocus : null;
+        focusInside = false;
         returnFocus = null;
         if (target?.isConnected) target.focus();
       }
