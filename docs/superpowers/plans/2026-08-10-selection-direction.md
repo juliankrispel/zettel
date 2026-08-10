@@ -83,6 +83,15 @@ git commit -m "plan: record pre-change test and typecheck baseline"
 
 Diagnostic, not decisive (spec § 9). It measures whether a reference-skipped **container** detaches inline nodes where a **leaf** does not — the asymmetry at `reconcile.ts:280-310`. Run it before any fix so the number is honest.
 
+**The rule that governs this file: assert what you predict, record what you're measuring, and never dress one as the other.** The two cases have different epistemic status, so one rule cannot govern both.
+
+- **The leaf case is a confident prediction** — the spec cites `reconcile.ts:280`'s fast path by line number. A prediction that confident gets **asserted**, because if it fails, that IS the measurement finding something: the fast path is not doing what the whole design assumes. Leaving it unasserted throws away the one free gate in the room.
+- **The container case is genuinely unknown** — step 0 exists to find out. It gets **recorded with no assertion at all**. Asserting a guess there would be fiction with a green checkmark.
+
+**`expect(true).toBe(true)` appears in neither.** That is not a missing assertion, it is a *decorative* one — the vacuous-gate class (a gate that could never have failed). A measurement test with no assertion and a loud `MEASUREMENT:` name is honest about what it is; a vacuous assertion is camouflage that reads as proof in a green run. A vitest test with no `expect` passes, and that is the correct shape here.
+
+**This file has an expiry.** Once step 0's answer is known, the container test either **graduates** — the recorded behavior becomes an assertion pinning what we now know — or it is **deleted**. A probe gets promoted or removed; it does not linger green-by-construction for the next reader to mistake for coverage. Task 10 Step 4 executes that decision; it is not optional cleanup.
+
 - [ ] **Step 1: Write the measurement**
 
 ```ts
@@ -126,37 +135,47 @@ const firstText = (el: HTMLElement): Text => {
   return n as Text;
 };
 
-test("MEASUREMENT: bare refresh() over an unchanged LEAF doc", () => {
+// ASSERTED, not measured. reconcile.ts:280's reference-skip fast path reuses a LEAF's element
+// and offset entry verbatim, so its text node must never leave the document. This is the free
+// gate: if it goes red, the fast path is not doing what the rest of this slice assumes, and
+// that failure is worth more than the measurement it sits beside.
+test("a reference-skipped LEAF survives refresh() with its text node intact", () => {
   handle = mount(root, leafDoc(), { agent: "a" });
   const before = firstText(root);
-  const sel = window.getSelection()!;
-  sel.setBaseAndExtent(before, 2, before, 6);
+  window.getSelection()!.setBaseAndExtent(before, 2, before, 6);
   handle.refresh();
-  const after = firstText(root);
-  console.log("[leaf] touched=", handle.touched(), "removed=", handle.removed(),
-    "sameTextNode=", before === after, "isConnected=", before.isConnected,
-    "rangeCount=", window.getSelection()!.rangeCount);
-  expect(true).toBe(true); // measurement, not a gate
+  expect(firstText(root)).toBe(before);
+  expect(before.isConnected).toBe(true);
 });
 
+// RECORDED, not asserted -- and deliberately carrying no `expect` at all. Whether a
+// reference-skipped CONTAINER detaches its inline nodes is the open question step 0 exists to
+// answer (reconcile.ts:294-310 recurses through reconcileBlockInto, which runs
+// staleInlineNodes.remove() unconditionally). Asserting a guess here would be fiction with a
+// green checkmark; a vacuous `expect(true).toBe(true)` would be worse, because it reads as
+// proof in a green run. The MEASUREMENT: prefix is the honest signal.
+//
+// EXPIRY: once Task 10 reads this number, this test either graduates into an assertion pinning
+// the behaviour, or it is deleted. It must not survive this branch as-is.
 test("MEASUREMENT: bare refresh() over an unchanged CONTAINER doc", () => {
   handle = mount(root, containerDoc(), { agent: "a" });
   const before = firstText(root);
-  const sel = window.getSelection()!;
-  sel.setBaseAndExtent(before, 1, before, 4);
+  window.getSelection()!.setBaseAndExtent(before, 1, before, 4);
   handle.refresh();
-  const after = firstText(root);
   console.log("[container] touched=", handle.touched(), "removed=", handle.removed(),
-    "sameTextNode=", before === after, "isConnected=", before.isConnected,
+    "sameTextNode=", firstText(root) === before, "isConnected=", before.isConnected,
     "rangeCount=", window.getSelection()!.rangeCount);
-  expect(true).toBe(true); // measurement, not a gate
 });
 ```
 
+Drop `expect` from the import if the container test is the only consumer that no longer needs it — the leaf test still does.
+
 - [ ] **Step 2: Run it and capture the output**
 
-Run: `pnpm vitest run packages/view-dom/src/refresh-churn.measure.test.ts 2>&1 | grep -E "\[leaf\]|\[container\]"`
-Expected: two lines of numbers. Both tests pass — they assert nothing.
+Run: `pnpm vitest run packages/view-dom/src/refresh-churn.measure.test.ts 2>&1 | grep -E "\[container\]|✓|×"`
+Expected: the leaf test PASSES on its assertions. The container test passes trivially (it asserts nothing, by design) and prints one `[container]` line of numbers.
+
+**If the leaf test goes RED, stop and report.** That is not a measurement result — it means `reconcile.ts:280`'s fast path does not hold, which the rest of this slice assumes. It would be a finding bigger than this plan.
 
 - [ ] **Step 3: Record the result in the spec**
 
@@ -1135,18 +1154,27 @@ Expected: no regressions against Task 1's recorded baseline; typecheck shows **e
 
 Mark what is discharged (the unconditional presence repaint; the composition deferral; the IME gate) and what is **not**: the end-of-block remote caret, still blocked on a zero-width boundary `Decoration`, and still filed at `marginalia-ux-brief.md` § 7. Name the branch and the gate files. Do not close the row — it retains the rider.
 
-- [ ] **Step 4: Update the spec's status line**
+- [ ] **Step 4: Execute the measurement file's expiry — graduate it or delete it**
+
+`packages/view-dom/src/refresh-churn.measure.test.ts`'s container test has carried no assertion since Task 2, by design. Step 0's answer is now known, so it resolves one of two ways — **not** by being left alone:
+
+- **Graduate** — the recorded behavior becomes an assertion. If the container case showed `sameTextNode=true`/`isConnected=true`, pin it: `expect(firstText(root)).toBe(before)`. Rename the test to drop the `MEASUREMENT:` prefix, since it is now a gate.
+- **Delete** — if the number is not worth pinning (it varies, or it is about to change under a follow-up row), remove the test and keep only the recorded numbers in the spec.
+
+A probe gets promoted or removed. It must not survive this branch green-by-construction, where the next reader mistakes it for coverage.
+
+- [ ] **Step 5: Update the spec's status line**
 
 Record: implemented on `claude/selection-direction`; the `mount.ts:3410` correction; the step-0 result; Pin 4's omission standing as designed (direction is still not on the presence wire, by decision).
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 6: Commit**
 
 ```bash
 git add docs/task-board.md docs/superpowers/specs/2026-08-10-selection-direction-design.md
 git commit -m "docs: claim board row 36's repaint half, name the residue, record gate numbers"
 ```
 
-- [ ] **Step 6: Report to Julian — do not merge or push**
+- [ ] **Step 7: Report to Julian — do not merge or push**
 
 Merging to local main is normal slice work but is Julian's call here; **pushing to any remote is Julian-gated without exception.** Report: the two defects, the gates that prove them, the step-0 measurement, and the two things deliberately left open (Pin 4's wire omission, row 36's caret rider).
 
