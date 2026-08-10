@@ -39,10 +39,16 @@
 //    (direction survives) with a failing one (Range identity) -- `test.fails` passes when the
 //    body throws for ANY reason, so if a future regression broke direction, the identity
 //    assertion below it would still throw, the row would still report "expected fail", and
-//    nothing would distinguish the two failure modes. Split into an ordinary green row (locking
-//    in Tasks 4+5's direction fix, which had no other green assertion anywhere in the suite) and
-//    a `test.fails` row containing ONLY the identity assertion, moved to its own `describe` since
-//    it is about write-redundancy (B2b), not about a rebuilder dropping `backward`.
+//    nothing would distinguish the two failure modes. Split into an ordinary green row (Tasks
+//    4+5's direction fix, driven through `refresh()`) and a `test.fails` row containing ONLY the
+//    identity assertion, moved to its own `describe` since it is about write-redundancy (B2b),
+//    not about a rebuilder dropping `backward`.
+//    FINAL-REVIEW CORRECTION: round 2 justified that green row as locking in a fix "which had no
+//    other green assertion anywhere in the suite". Both halves of that were wrong. It locked in
+//    nothing (Task 8 then made a clean `refresh()` write nothing at all, so the row could not
+//    fail -- see Critical 1 on the row itself, now fixed by driving a DISTURBING refresh), and
+//    the fix was never assertion-less: this file's own first row drives the snapshot/restore
+//    round trip directly, and `mount.selection-direction.test.ts` gates it across a real edit.
 //
 // REVIEW ROUND 3:
 //  - New Defect A: this banner used to cite a file that does not exist
@@ -54,16 +60,22 @@
 //    non-collapsed selection -- no multi-block fixture needed -- already takes that branch.
 import { test, expect, beforeEach, afterEach, describe } from "vitest";
 import { doc, marker, text, pid, spliceAt, type Doc } from "@zettel/model";
+import type { Decoration } from "@zettel/projection";
 import { mount, type MountHandle } from "./mount.js";
 
 const baseDoc = (): Doc => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abcdefgh"));
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
+// Presence decorations, mounted for EVERY row (empty by default -- `() => []` and `undefined`
+// project identically) so a row whose gesture is a pure PRESENTATION repaint can make that
+// repaint genuinely disturb the DOM. Only the `refresh()` row below sets it; see that row.
+let remote: readonly Decoration[] = [];
 
 beforeEach(() => {
   root = document.createElement("div");
   document.body.appendChild(root);
+  remote = [];
 });
 afterEach(() => {
   handle?.destroy();
@@ -85,6 +97,15 @@ const selectBackward = (from: number, to: number): void => {
 
 const isBackward = (): boolean => {
   const s = window.getSelection()!;
+  // Raw DOM offsets are only comparable when both endpoints share a node. A row whose gesture
+  // repaints decorations splits the paragraph's inline nodes, so its two endpoints land in
+  // DIFFERENT text nodes and `anchorOffset > focusOffset` would compare two unrelated numbers.
+  // Resolve to model offsets in that case, through the same seam production reads.
+  if (s.anchorNode !== s.focusNode) {
+    const h = handle;
+    if (h === undefined) throw new Error("isBackward: no handle mounted");
+    return h.debugResolveDomPoint(s.anchorNode!, s.anchorOffset) > h.debugResolveDomPoint(s.focusNode!, s.focusOffset);
+  }
   return s.anchorOffset > s.focusOffset;
 };
 
@@ -174,18 +195,35 @@ const REBUILDERS: readonly { site: string; drive: (h: MountHandle) => void }[] =
   {
     // NEW (review round 2, Important 2). `refresh()`'s direction preservation is the deliverable
     // of Tasks 4 (the `setBaseAndExtent` write seam) and 5 (the anchor round-trip carrying
-    // `backward`) -- and had no green assertion anywhere in the suite: `mount.selection-
-    // direction.test.ts` covers snapshot/restore-across-an-edit but never calls `refresh()`
-    // itself, and `mount.refresh-caret.test.ts:94` asserts anchor/focus offsets only for a
-    // FORWARD selection. This row is the ordinary, ungated half of what used to be a single
-    // bundled `test.fails` row (see the file banner) -- it is expected to be, and is, green.
-    site: "mount.ts refresh(): a backward selection survives refresh(), live",
-    drive: (h) => { h.refresh(); },
+    // `backward`) composed -- i.e. Pin 2 -- observed through the public presentation entry.
+    //
+    // FINAL-REVIEW CRITICAL 1: this row drove a BARE `h.refresh()` until now, and that made it
+    // toothless the moment Task 8 landed. Task 8 made `refresh()`'s restore CONDITIONAL, so a
+    // refresh over a doc nothing has disturbed writes NO SELECTION AT ALL -- the row passed
+    // because the selection was never touched, not because direction survived a write. The
+    // review proved it by reintroducing defect A in full (`writeSelection` -> an unconditional
+    // FORWARD `setBaseAndExtent`): 11 rows went red, this one stayed green. Round 2's note that
+    // it was locking in "Tasks 4+5's direction fix, which had no other green assertion anywhere
+    // in the suite" was therefore wrong twice over -- it locked in nothing, and it was never the
+    // only candidate (`mount.selection-direction.test.ts` gates the snapshot/restore round trip
+    // directly, as does this file's own first row).
+    //
+    // Fixed by making the refresh DISTURBING, in the shape `refresh()` actually exists for: a
+    // peer's presence decoration changes, so the block's inline shape changes, reconcileBlockInto
+    // re-appends the inline nodes, the live Range collapses, and the restore branch runs for
+    // real. `refresh-selection-safe.test.ts`'s "Pin 2" row is the fuller statement of the same
+    // claim (it additionally spies the write, so it cannot rot back into a no-op silently); this
+    // row keeps the class gate's coverage of the site honest.
+    site: "mount.ts refresh(): a backward selection survives a DISTURBING refresh(), live",
+    drive: (h) => {
+      remote = [{ from: 2, to: 4, className: "remote-selection" }];
+      h.refresh();
+    },
   },
 ];
 
 const checkRow = (drive: (h: MountHandle) => void, site: string): void => {
-  handle = mount(root, baseDoc(), { agent: "a" });
+  handle = mount(root, baseDoc(), { agent: "a", decorations: () => remote });
   selectBackward(2, 6);
   expect(isBackward(), "fixture did not start backward").toBe(true);
   drive(handle);
