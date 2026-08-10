@@ -49,3 +49,32 @@ test("a COLLAPSED caret is never backward", () => {
   window.getSelection()!.setBaseAndExtent(t, 4, t, 4);
   expect(handle.selectionOffsets()).toEqual({ from: 5, to: 5 });
 });
+
+// Task 4: the WRITE seam. `writeSelection` is the one function that puts a `Sel` back into the
+// DOM; these two drive it DIRECTLY via `debugWriteSelection`, not through the anchor round-trip
+// (`debugSnapshotCaretAsAnchor`/`debugRestoreCaretFromAnchor`) the brief originally sketched.
+// That round-trip still rebuilds a flag-less `Sel` -- `restoreCaretFromAnchor`'s `resolveAnchor`
+// pair carries no `backward` field yet, that's Task 5's job (Pin 2) -- so routing through it
+// would make this test unable to pass until Task 5 lands, for a reason that has nothing to do
+// with whether writeSelection itself preserves direction. Driving writeSelection directly
+// isolates exactly the seam Task 4 owns.
+test("a BACKWARD Sel round-trips through writeSelection backward", () => {
+  handle = mount(root, baseDoc(), { agent: "a" });
+  const t = textNode();
+  window.getSelection()!.setBaseAndExtent(t, 5, t, 2); // anchor right, focus left
+  const read = handle.selectionOffsets();
+  expect(read).toEqual({ from: 3, to: 6, backward: true });
+  window.getSelection()!.removeAllRanges();
+  handle.debugWriteSelection({ lo: read!.from, hi: read!.to, backward: true });
+  const s = window.getSelection()!;
+  // The assertion that can tell the two apart. lo/hi CANNOT.
+  expect(s.anchorOffset).toBeGreaterThan(s.focusOffset);
+});
+
+test("a Sel with NO flag writes forward", () => {
+  handle = mount(root, baseDoc(), { agent: "a" });
+  window.getSelection()!.removeAllRanges();
+  handle.debugWriteSelection({ lo: 3, hi: 6 });
+  const s = window.getSelection()!;
+  expect(s.anchorOffset).toBeLessThan(s.focusOffset);
+});

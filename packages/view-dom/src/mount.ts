@@ -235,6 +235,16 @@ export interface MountHandle {
   // actually calls these in production) to exist yet.
   debugSnapshotCaretAsAnchor(): { lo: Anchor; hi: Anchor; backward?: boolean } | null;
   debugRestoreCaretFromAnchor(snap: { lo: Anchor; hi: Anchor; backward?: boolean }, doc: Doc): Sel;
+  // TEST/DEBUG ONLY (Task 4, selection-direction). Drives `writeSelection` directly with a
+  // caller-built `Sel`, bypassing every rebuilder between a gesture and the write seam.
+  // Exists because, at Task 4, `writeSelection` is the only place `backward` is HONOURED, but
+  // no production caller yet THREADS a backward-carrying `Sel` this far in -- `dispatch`'s
+  // `opts.select` and `debugRestoreCaretFromAnchor`'s anchor round-trip both still rebuild a
+  // flag-less `Sel` (Pin 1's enumerated rebuilders, Task 6). Without this seam a test proving
+  // "writeSelection preserves direction" would have to route through one of those rebuilders
+  // and therefore couldn't pass until they carry the flag too -- conflating two different
+  // defects into one test. This isolates the write seam itself.
+  debugWriteSelection(sel: Sel): void;
   // TEST/DEBUG ONLY (Task 2) -- not part of the editing API surface. Exposes the
   // composition gate's own state (composition.ts) so mount.composition.test.ts can
   // assert the buffered/drained counts directly, separately from the doc content --
@@ -1104,11 +1114,12 @@ export const mount = (
       const b = offsetToDomPoint(doc, map, sel.hi);
       const s = window.getSelection();
       if (!s) return;
-      const r = document.createRange();
-      r.setStart(a.node, a.offset);
-      r.setEnd(b.node, b.offset);
-      s.removeAllRanges();
-      s.addRange(r);
+      // setBaseAndExtent, NOT createRange + addRange. A Range is normalized start<=end by spec, so
+      // addRange can only ever produce anchor=start/focus=end -- it FORCES a backward selection
+      // forward, which is defect A. setBaseAndExtent names anchor and focus separately, and
+      // replaces the selection outright (no removeAllRanges needed).
+      if (sel.backward === true) s.setBaseAndExtent(b.node, b.offset, a.node, a.offset);
+      else s.setBaseAndExtent(a.node, a.offset, b.node, b.offset);
     };
 
     // Anchor-based caret snapshot across an edit (mount-transaction-seam design
@@ -3128,6 +3139,7 @@ export const mount = (
       debugResolveDomPoint: (node: Node, offset: number): number => domPointToOffset(ctx.getDoc(), map, node, offset),
       debugSnapshotCaretAsAnchor: snapshotCaretAsAnchor,
       debugRestoreCaretFromAnchor: restoreCaretFromAnchor,
+      debugWriteSelection: writeSelection,
       destroy: (): void => {
         hostEl.removeEventListener("beforeinput", onInput as EventListener);
         hostEl.removeEventListener("keydown", onKeyDown);
@@ -3478,6 +3490,7 @@ export const mount = (
     debugResolveDomPoint: (node, offset) => rootBinding.debugResolveDomPoint(node, offset),
     debugSnapshotCaretAsAnchor: () => rootBinding.debugSnapshotCaretAsAnchor(),
     debugRestoreCaretFromAnchor: (snap, doc) => rootBinding.debugRestoreCaretFromAnchor(snap, doc),
+    debugWriteSelection: (sel) => rootBinding.debugWriteSelection(sel),
     debugCell: (key) => {
       const entry = cellBindings.get(key);
       return entry ? { touched: entry.binding.touched, removed: entry.binding.removed, host: entry.binding.host } : undefined;
