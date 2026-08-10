@@ -54,10 +54,11 @@ const openThread = async (page: Page, s: Session): Promise<void> => {
   await expect(page.locator("#pane")).toBeVisible();
 };
 
-test("the composer's floating toolbar is placed on its selection, not on the pane", async ({ page }) => {
+test("the composer's floating toolbar is placed on its selection in the dock and follows a pane resize", async ({ page }) => {
   const s = await startSession();
   try {
     await openThread(page, s);
+    await expect(page.locator("body")).toHaveClass(/is-margin-open/);
     const input = page.locator(".composer-input");
     await input.click();
     await page.keyboard.type("select some of this text", { delay: 15 });
@@ -104,6 +105,39 @@ test("the composer's floating toolbar is placed on its selection, not on the pan
     // And that position is ON the selection: centred over it, and above it.
     expect(Math.abs(g!.barCentre - g!.selCentre), "the toolbar is not centred on the selection").toBeLessThan(2);
     expect(g!.barBottom, "the toolbar should sit above the selection").toBeLessThanOrEqual(g!.selTop + 1);
+
+    // Resize the LIVE dock. The composer's selection moves with the pane, so a toolbar left at
+    // the old viewport coordinates is visibly wrong even though its original placement maths was
+    // correct. It may follow or dismiss; it may never remain stranded.
+    const resize = await page.locator("#pane-resize").boundingBox();
+    expect(resize, "the docked pane exposes its resize handle").not.toBeNull();
+    await page.mouse.move(resize!.x + resize!.width / 2, resize!.y + 80);
+    await page.mouse.down();
+    await page.mouse.move(resize!.x - 36, resize!.y + 80, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForTimeout(120);
+
+    const after = await page.evaluate(() => {
+      const sel = window.getSelection()!;
+      const sr = sel.getRangeAt(0).getBoundingClientRect();
+      const open = [...document.querySelectorAll(".floating-toolbar-shell")]
+        .find((sh) => sh.querySelector(".floating-toolbar.is-open")) as HTMLElement | undefined;
+      if (!open) return { dismissed: true as const, selCentre: sr.left + sr.width / 2 };
+      const r = open.getBoundingClientRect();
+      return {
+        dismissed: false as const,
+        selCentre: sr.left + sr.width / 2,
+        selTop: sr.top,
+        barCentre: r.left + r.width / 2,
+        barBottom: r.bottom,
+      };
+    });
+
+    expect(Math.abs(after.selCentre - g!.selCentre), "fixture: resizing did not move the selected text").toBeGreaterThan(5);
+    if (!after.dismissed) {
+      expect(Math.abs(after.barCentre - after.selCentre), "toolbar stayed at its pre-resize coordinates").toBeLessThan(3);
+      expect(after.barBottom).toBeLessThanOrEqual(after.selTop + 1);
+    }
   } finally { s.stop(); }
 });
 

@@ -19,7 +19,7 @@ import { createComposer } from "./composer.ts";
 import { deriveAgentWork, mandateFromTxn, type AgentWorkClaim } from "./agent-work.ts";
 import { createWriter, MintRefusedError, type Writer } from "./writes.ts";
 import { createPaneShell, type PaneShell } from "./pane-shell.ts";
-import { createLayoutRefreshScheduler } from "./layout-refresh.ts";
+import { createLayoutRefreshScheduler, LAYOUT_CHANGE_EVENT } from "./layout-refresh.ts";
 import { mentionableFrom, type MentionableSeat } from "./mention-menu.ts";
 import { DOCUMENT_FEATURES, registerSurface, surfaceAt, type SurfaceHandle } from "./surfaces.ts";
 import { mountTurnEditor, replyToMarkdown, type TurnEditor } from "./turn-editor.ts";
@@ -439,7 +439,12 @@ let workingClaims: readonly WorkingClaim[] = [];
 let activeHandle: string | null = null;
 let paneShell: PaneShell | null = null;
 let conversationLayoutRefresh: (() => void) | null = null;
-const scheduleConversationLayoutRefresh = createLayoutRefreshScheduler(() => conversationLayoutRefresh?.());
+const scheduleConversationLayoutRefresh = createLayoutRefreshScheduler(() => {
+  // Rail geometry and body-mounted floating tools share one frame-coalesced, presentation-only
+  // seam. The toolbar remeasures its live DOM range; neither path touches Store or editor state.
+  conversationLayoutRefresh?.();
+  window.dispatchEvent(new Event(LAYOUT_CHANGE_EVENT));
+});
 let commentsSidebarVisible = true;
 let lastPaneHandle: string | null = null;
 

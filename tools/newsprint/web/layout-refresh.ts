@@ -1,3 +1,5 @@
+export const LAYOUT_CHANGE_EVENT = "newsprint:layoutchange";
+
 /**
  * Coalesce CSS-only geometry changes behind one presentation refresh per frame.
  * The refresh is the conversation assembly's existing paint callback; this scheduler owns no

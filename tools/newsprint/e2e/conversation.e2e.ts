@@ -622,7 +622,7 @@ test("FINDING 2: a refused write shows a visible banner and leaves the composer'
     await typeInto(page, "a paragraph a thread will anchor to");
     await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);
     const handle = blockHandleFor(s.rec, s.home, "a paragraph a thread");
-    expect(zettel(["comment", s.rec, handle, "opening note"], s.home).status).toBe(0);
+    expect(zettel(["--agent", "julian-krispel", "comment", s.rec, handle, "opening note"], s.home).status).toBe(0);
 
     await expect(page.locator(".rail-card")).toHaveCount(1, { timeout: 10_000 });
     await page.locator(".rail-card").first().click();
@@ -639,15 +639,13 @@ test("FINDING 2: a refused write shows a visible banner and leaves the composer'
     // Put the MAIN editor's commit-scheduler into "pending work survives a flush" -- an
     // ordinary keystroke there (an "edit"-origin commit lands in the shared scheduler every
     // writer verb flushes first), followed at once by a real `compositionstart` on the same
-    // host, before its ~500ms idle timer can drain it. Close the pane first: the Study pane's
-    // scrim correctly blocks pointer clicks into the editor while a thread is open, and this
-    // gate is about the write refusal path, not about clicking through that modal layer.
-    await page.locator(".pane-close").click();
+    // host, before its ~500ms idle timer can drain it. The Margin stays open: the dock has no
+    // scrim and the document is deliberately a live editing surface beside it.
     await page.locator("#editor").click();
     await page.keyboard.press("End");
     await page.keyboard.type("Z", { delay: 5 });
     await page.locator("#editor").evaluate((el) => el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })));
-    await page.locator(".rail-card").first().click();
+    await expect(page.locator("#pane")).toBeVisible();
     await expect(composerInput).toHaveText("a draft that must not be lost");
 
     await expect(page.locator("#alarm")).toBeHidden();
