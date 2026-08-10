@@ -8,7 +8,7 @@
 // one undo give the literal text back — is a question about ops, and answering it
 // without a browser is what makes it cheap to answer at all.
 import { test, expect } from "vitest";
-import { doc, marker, text, pid, apply, tx, createAllocator, attributesAt, materialize, spliceAt, turnInto, readingOf } from "@zettel/model";
+import { doc, marker, text, pid, apply, tx, createAllocator, attributesAt, materialize, spliceAt, turnInto, readingOf, type Doc } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { inputRuleOps } from "./input-rule-ops.js";
 import { matchInputRule } from "./input-rules.js";
@@ -31,6 +31,59 @@ const fire = (trigger: string, typed: string) => {
   return { before: d, after: apply(d, tx({ origin: "user", agent: "user" }, ...built.ops)), ops: built.ops, select: built.select };
 };
 
+const attemptRule = (before: Doc, trigger: string, blockType: string, typed: string, caretOffset: number) => {
+  const alloc = createAllocator("user", 100);
+  const rule = matchInputRule(trigger, blockType, typed, false);
+  if (!rule) throw new Error(`expected ${JSON.stringify(trigger)} + ${typed} to match a rule`);
+  const built = inputRuleOps(before, alloc, rule, caretOffset);
+  const after = built === null
+    ? null
+    : apply(before, tx({ origin: "user", agent: "user" }, ...built.ops));
+  return { before, built, after, alloc };
+};
+
+const paragraphInBlockquote = (trigger: string) => {
+  const quoteId = pid("a", 0);
+  return {
+    before: doc(
+      marker(quoteId, "blockquote"),
+      marker(pid("a", 1), "paragraph", {}, quoteId),
+      text(pid("a", 2), trigger),
+    ),
+    caretOffset: 2 + trigger.length,
+  };
+};
+
+const paragraphInListItem = (trigger: string) => {
+  const listId = pid("a", 0);
+  const itemId = pid("a", 1);
+  return {
+    before: doc(
+      marker(listId, "list"),
+      marker(itemId, "list-item", {}, listId),
+      marker(pid("a", 2), "paragraph", {}, itemId),
+      text(pid("a", 3), trigger),
+    ),
+    caretOffset: 3 + trigger.length,
+  };
+};
+
+const existingListItem = (trigger: string, withChild = false) => {
+  const listId = pid("a", 0);
+  const itemId = pid("a", 1);
+  return {
+    before: doc(
+      marker(listId, "list"),
+      marker(itemId, "list-item", {}, listId),
+      text(pid("a", 2), trigger),
+      ...(withChild
+        ? [marker(pid("a", 20), "paragraph", {}, itemId), text(pid("a", 21), "child")]
+        : []),
+    ),
+    caretOffset: 2 + trigger.length,
+  };
+};
+
 test("'- ' makes a bullet list containing one item, and the dash is gone", () => {
   const { after } = fire("-", " ");
   const tree = project(after);
@@ -50,48 +103,26 @@ test("'1. ' makes an ORDERED list — the container type is what makes it ordere
 });
 
 test("a list rule inside a blockquote keeps the new list inside that blockquote", () => {
-  const quoteId = pid("a", 0);
-  const paragraphId = pid("a", 1);
-  const before = doc(
-    marker(quoteId, "blockquote"),
-    marker(paragraphId, "paragraph", {}, quoteId),
-    text(pid("a", 2), "-"),
-  );
-  const alloc = createAllocator("user", 100);
-  const rule = matchInputRule("-", "paragraph", " ", false)!;
-
-  const built = inputRuleOps(before, alloc, rule, 3)!;
-  const after = apply(before, tx({ origin: "user", agent: "user" }, ...built.ops));
-  const tree = project(after);
+  const fixture = paragraphInBlockquote("-");
+  const { built, after } = attemptRule(fixture.before, "-", "paragraph", " ", fixture.caretOffset);
+  const tree = project(after!);
 
   expect(tree.children.map((block) => block.blockType)).toEqual(["blockquote"]);
   expect(tree.children[0]!.children.map((block) => block.blockType)).toEqual(["list"]);
   expect(tree.children[0]!.children[0]!.children.map((block) => block.blockType)).toEqual(["list-item"]);
-  expect(built.select).toEqual({ lo: 3, hi: 3 });
+  expect(built!.select).toEqual({ lo: 3, hi: 3 });
 });
 
 test("an ordered-list rule inside a list item creates a nested list", () => {
-  const listId = pid("a", 0);
-  const itemId = pid("a", 1);
-  const paragraphId = pid("a", 2);
-  const before = doc(
-    marker(listId, "list"),
-    marker(itemId, "list-item", {}, listId),
-    marker(paragraphId, "paragraph", {}, itemId),
-    text(pid("a", 3), "1."),
-  );
-  const alloc = createAllocator("user", 100);
-  const rule = matchInputRule("1.", "paragraph", " ", false)!;
-
-  const built = inputRuleOps(before, alloc, rule, 5)!;
-  const after = apply(before, tx({ origin: "user", agent: "user" }, ...built.ops));
-  const tree = project(after);
+  const fixture = paragraphInListItem("1.");
+  const { built, after } = attemptRule(fixture.before, "1.", "paragraph", " ", fixture.caretOffset);
+  const tree = project(after!);
 
   expect(tree.children.map((block) => block.blockType)).toEqual(["list"]);
   expect(tree.children[0]!.children.map((block) => block.blockType)).toEqual(["list-item"]);
   expect(tree.children[0]!.children[0]!.children.map((block) => block.blockType)).toEqual(["ordered-list"]);
   expect(tree.children[0]!.children[0]!.children[0]!.children.map((block) => block.blockType)).toEqual(["list-item"]);
-  expect(built.select).toEqual({ lo: 4, hi: 4 });
+  expect(built!.select).toEqual({ lo: 4, hi: 4 });
 });
 
 test.each([
@@ -101,73 +132,33 @@ test.each([
   { trigger: ">", typed: " " },
   { trigger: "```", typed: "Enter" },
 ])("$trigger + $typed on an existing list item is declined without consuming an id", ({ trigger, typed }) => {
-  const listId = pid("a", 0);
-  const itemId = pid("a", 1);
-  const before = doc(
-    marker(listId, "list"),
-    marker(itemId, "list-item", {}, listId),
-    text(pid("a", 2), trigger),
-  );
-  const alloc = createAllocator("user", 100);
-  const rule = matchInputRule(trigger, "list-item", typed, false)!;
-
-  const built = inputRuleOps(before, alloc, rule, 2 + trigger.length);
+  const fixture = existingListItem(trigger);
+  const { built, alloc } = attemptRule(fixture.before, trigger, "list-item", typed, fixture.caretOffset);
 
   expect.soft(built).toBeNull();
   expect(alloc.alloc(1)[0]).toEqual(pid("user", 100));
 });
 
 test("a code fence under a blockquote is declined before allocating", () => {
-  const quoteId = pid("a", 0);
-  const paragraphId = pid("a", 1);
-  const before = doc(
-    marker(quoteId, "blockquote"),
-    marker(paragraphId, "paragraph", {}, quoteId),
-    text(pid("a", 2), "```"),
-  );
-  const alloc = createAllocator("user", 100);
-  const rule = matchInputRule("```", "paragraph", "Enter", false)!;
-
-  const built = inputRuleOps(before, alloc, rule, 5);
+  const fixture = paragraphInBlockquote("```");
+  const { built, alloc } = attemptRule(fixture.before, "```", "paragraph", "Enter", fixture.caretOffset);
 
   expect.soft(built).toBeNull();
   expect(alloc.alloc(1)[0]).toEqual(pid("user", 100));
 });
 
 test("a heading conversion stays inside its blockquote", () => {
-  const quoteId = pid("a", 0);
-  const paragraphId = pid("a", 1);
-  const before = doc(
-    marker(quoteId, "blockquote"),
-    marker(paragraphId, "paragraph", {}, quoteId),
-    text(pid("a", 2), "#"),
-  );
-  const alloc = createAllocator("user", 100);
-  const rule = matchInputRule("#", "paragraph", " ", false)!;
+  const fixture = paragraphInBlockquote("#");
+  const { after } = attemptRule(fixture.before, "#", "paragraph", " ", fixture.caretOffset);
 
-  const built = inputRuleOps(before, alloc, rule, 3)!;
-  const after = apply(before, tx({ origin: "user", agent: "user" }, ...built.ops));
-
-  expect(project(after).children[0]!.children.map((block) => block.blockType)).toEqual(["heading"]);
+  expect(project(after!).children[0]!.children.map((block) => block.blockType)).toEqual(["heading"]);
 });
 
 test("a code conversion stays inside its owning list item", () => {
-  const listId = pid("a", 0);
-  const itemId = pid("a", 1);
-  const paragraphId = pid("a", 2);
-  const before = doc(
-    marker(listId, "list"),
-    marker(itemId, "list-item", {}, listId),
-    marker(paragraphId, "paragraph", {}, itemId),
-    text(pid("a", 3), "```"),
-  );
-  const alloc = createAllocator("user", 100);
-  const rule = matchInputRule("```", "paragraph", "Enter", false)!;
+  const fixture = paragraphInListItem("```");
+  const { after } = attemptRule(fixture.before, "```", "paragraph", "Enter", fixture.caretOffset);
 
-  const built = inputRuleOps(before, alloc, rule, 6)!;
-  const after = apply(before, tx({ origin: "user", agent: "user" }, ...built.ops));
-
-  expect(project(after).children[0]!.children[0]!.children.map((block) => block.blockType)).toEqual(["code"]);
+  expect(project(after!).children[0]!.children[0]!.children.map((block) => block.blockType)).toEqual(["code"]);
 });
 
 test("a block with children declines a block-changing rule before allocating", () => {
@@ -178,33 +169,18 @@ test("a block with children declines a block-changing rule before allocating", (
     marker(pid("a", 2), "paragraph", {}, quoteId),
     text(pid("a", 3), "child"),
   );
-  const alloc = createAllocator("user", 100);
-  const rule = matchInputRule("#", "blockquote", " ", false)!;
-
-  const built = inputRuleOps(before, alloc, rule, 2);
+  const { built, alloc } = attemptRule(before, "#", "blockquote", " ", 2);
 
   expect.soft(built).toBeNull();
   expect(alloc.alloc(1)[0]).toEqual(pid("user", 100));
 });
 
 test("a task marker upgrades an existing list item without moving its children", () => {
-  const listId = pid("a", 0);
-  const itemId = pid("a", 1);
-  const before = doc(
-    marker(listId, "list"),
-    marker(itemId, "list-item", {}, listId),
-    text(pid("a", 2), "[ ]"),
-    marker(pid("a", 5), "paragraph", {}, itemId),
-    text(pid("a", 6), "child"),
-  );
-  const alloc = createAllocator("user", 100);
-  const rule = matchInputRule("[ ]", "list-item", " ", false)!;
+  const fixture = existingListItem("[ ]", true);
+  const { built, after } = attemptRule(fixture.before, "[ ]", "list-item", " ", fixture.caretOffset);
+  expect(built!.ops.map((op) => op.op)).toEqual(["splice", "mark"]);
 
-  const built = inputRuleOps(before, alloc, rule, 5)!;
-  expect(built.ops.map((op) => op.op)).toEqual(["splice", "mark"]);
-
-  const after = apply(before, tx({ origin: "user", agent: "user" }, ...built.ops));
-  const item = project(after).children[0]!.children[0]!;
+  const item = project(after!).children[0]!.children[0]!;
   expect(item.blockType).toBe("list-item");
   expect(item.children.map((block) => block.blockType)).toEqual(["paragraph"]);
 });
@@ -223,10 +199,7 @@ test("containment reads a parent's effective type after turnInto", () => {
     { origin: "user", agent: "user" },
     turnInto(base, parentId, "blockquote", pid("user", 50)),
   ));
-  const alloc = createAllocator("user", 100);
-  const rule = matchInputRule("```", "paragraph", "Enter", false)!;
-
-  const built = inputRuleOps(turned, alloc, rule, 6);
+  const { built, alloc } = attemptRule(turned, "```", "paragraph", "Enter", 6);
 
   expect.soft(built).toBeNull();
   expect(alloc.alloc(1)[0]).toEqual(pid("user", 100));
@@ -237,10 +210,7 @@ test("a block whose non-root parent is absent is declined before allocating", ()
     marker(pid("a", 0), "paragraph", {}, pid("missing", 0)),
     text(pid("a", 1), "-"),
   );
-  const alloc = createAllocator("user", 100);
-  const rule = matchInputRule("-", "paragraph", " ", false)!;
-
-  const built = inputRuleOps(before, alloc, rule, 2);
+  const { built, alloc } = attemptRule(before, "-", "paragraph", " ", 2);
 
   expect.soft(built).toBeNull();
   expect(alloc.alloc(1)[0]).toEqual(pid("user", 100));
