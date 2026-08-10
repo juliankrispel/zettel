@@ -30,6 +30,12 @@ export interface PeerRenderBoundary {
   // construction, and coalesces with any peer arrival racing the same composition window into
   // one owed render rather than two.
   writeArrived(): void;
+  // A PRESENCE frame (a peer's caret/selection) wants the screen repainted. Same rule, same
+  // shared `owed` state as `peerArrived`/`writeArrived` -- three call sites, one piece of state,
+  // so they cannot fall out of sync. Board row 36: an unconditional repaint on presence arrival
+  // reconciles the DOM under a live IME composition, which is the hazard class that minted a
+  // duplicate `PositionId` (war-stories.md, 2026-08-04).
+  presenceArrived(): void;
   // compositionend -- always a boundary. Drains an owed render.
   compositionEnded(): void;
   // Test hook: is a render currently owed?
@@ -49,15 +55,17 @@ export const createPeerRenderBoundary = (opts: PeerRenderBoundaryOptions): PeerR
     opts.render();
   };
 
-  // peerArrived and writeArrived are the SAME entry point under two names: both mean "the
-  // Store just changed, a render is owed, honor the same safety rule" -- naming them
-  // separately documents the two real call sites (an SSE arrival vs. this seat's own write
-  // door) without giving them independent `owed` state to fall out of sync.
+  // peerArrived, writeArrived, and presenceArrived are the SAME entry point under three names:
+  // all three mean "the screen may need to change, a render is owed, honor the same safety
+  // rule" -- naming them separately documents the three real call sites (an SSE txn arrival,
+  // this seat's own write door, and an SSE presence frame) without giving them independent
+  // `owed` state to fall out of sync.
   const arrived = (): void => { owed = true; if (!opts.composing()) drain(); };
 
   return {
     peerArrived: arrived,
     writeArrived: arrived,
+    presenceArrived: arrived,
     compositionEnded: () => drain(),
     pending: () => owed,
   };

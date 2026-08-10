@@ -968,7 +968,10 @@ const connect = (): void => {
       // sameSelectionFrames.
       if (sameSelectionFrames(remoteSelections, next)) return;
       remoteSelections = next;
-      editor?.refresh();
+      // Board row 36: a GENUINE peer frame (one that changed) still must not reconcile the DOM
+      // out from under a live IME composition. Route through the same boundary peerArrived/
+      // writeArrived already share, rather than calling editor.refresh() directly.
+      peerBoundary?.presenceArrived();
     } catch {
       // Selection presence is advisory; malformed frames cost only remote cursors.
     }
