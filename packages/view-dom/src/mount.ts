@@ -1148,13 +1148,15 @@ export const mount = (
     // resolves back to lo === hi -- resolveAnchor is a pure function of
     // (doc, anchor), so two IDENTICAL anchors always resolve identically,
     // guaranteeing a caret can never come back as a spurious range.
-    const snapshotCaretAsAnchor = (): { lo: Anchor; hi: Anchor } | null => {
+    const snapshotCaretAsAnchor = (): { lo: Anchor; hi: Anchor; backward?: boolean } | null => {
       const r = resolveRange();
       if (r === null) return null;
       const d = ctx.getDoc();
       const lo = anchorAt(d, r.lo, "before");
       const hi = r.hi === r.lo ? lo : anchorAt(d, r.hi, "after");
-      return { lo, hi };
+      // Direction rides the snapshot. Without this the flag dies HERE -- before the anchors
+      // exist -- and no amount of care in writeSelection can recover it (Pin 1, Pin 2).
+      return r.backward === true ? { lo, hi, backward: true } : { lo, hi };
     };
 
     // Re-resolves a snapshot taken by `snapshotCaretAsAnchor` against `doc` (the
@@ -1182,8 +1184,12 @@ export const mount = (
     // With NO filter installed every model offset is renderable by construction, so the
     // raw resolve is used verbatim and offsetToDomPoint keeps its strictness: an
     // unaddressable offset there is a genuine defect and must still be loud.
-    const restoreCaretFromAnchor = (snap: { lo: Anchor; hi: Anchor }, doc: Doc): Sel => {
-      const sel: Sel = { lo: resolveAnchor(doc, snap.lo), hi: resolveAnchor(doc, snap.hi) };
+    const restoreCaretFromAnchor = (
+      snap: { lo: Anchor; hi: Anchor; backward?: boolean },
+      doc: Doc,
+    ): Sel => {
+      const resolved = { lo: resolveAnchor(doc, snap.lo), hi: resolveAnchor(doc, snap.hi) };
+      const sel: Sel = snap.backward === true ? { ...resolved, backward: true } : resolved;
       if (opts?.showBlock === undefined) {
         writeSelection(sel);
         return sel;
@@ -1194,7 +1200,9 @@ export const mount = (
       // caret could occupy, so leave the live Selection untouched and report the offsets
       // the anchors named -- the alternative, writing a caret, has nowhere to write it.
       if (lo === null || hi === null) return sel;
-      const clamped: Sel = { lo, hi };
+      // Pin 1's table names this line: the showBlock clamp REBUILDS the Sel, and a rebuild
+      // that forgets `backward` is exactly how an optional field dies silently.
+      const clamped: Sel = snap.backward === true ? { lo, hi, backward: true } : { lo, hi };
       writeSelection(clamped);
       return clamped;
     };

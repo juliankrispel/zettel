@@ -4,7 +4,7 @@
 // anything downstream can see it. jsdom 25 models this faithfully:
 //   s.setBaseAndExtent(t,5,t,2) -> anchorOffset=5 focusOffset=2, range start=2 end=5
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid, type Doc } from "@zettel/model";
+import { doc, marker, text, pid, spliceAt, type Doc } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
 
 const baseDoc = (): Doc => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abcdefgh"));
@@ -75,6 +75,50 @@ test("a Sel with NO flag writes forward", () => {
   handle = mount(root, baseDoc(), { agent: "a" });
   window.getSelection()!.removeAllRanges();
   handle.debugWriteSelection({ lo: 3, hi: 6 });
+  const s = window.getSelection()!;
+  expect(s.anchorOffset).toBeLessThan(s.focusOffset);
+});
+
+// Task 5 (Pin 2): the ANCHOR ROUND-TRIP. `snapshotCaretAsAnchor` names a selection by anchor
+// (position id + bias), not by offset, so it can re-resolve to the same logical characters
+// after an edit shifts everything around it -- that's the whole reason this primitive exists
+// (see mount.caret-anchor.test.ts's three-row gate). Direction has to survive that same
+// journey: a snapshot taken while backward must restore backward even after an intervening
+// edit, not just in a same-doc round-trip that wouldn't exercise the anchor machinery at all.
+//
+// The brief for this task sketched `handle.insertText(1, "XY")` to produce the intervening
+// edit, but `MountHandle.insertText` takes only a string and inserts at the LIVE selection --
+// there is no offset-taking overload. Producing an edit at a specific offset without disturbing
+// the selection this test is about to snapshot means going through `dispatch(spliceAt(...))`,
+// the same primitive mount.caret-anchor.test.ts uses for its three-row gate.
+test("direction survives a snapshot/restore across an edit (Pin 2)", () => {
+  handle = mount(root, baseDoc(), { agent: "a" });
+  const t = textNode();
+  window.getSelection()!.setBaseAndExtent(t, 5, t, 2); // anchor right, focus left: BACKWARD over "cde"
+  const snap = handle.debugSnapshotCaretAsAnchor()!;
+  expect(snap.backward).toBe(true);
+
+  // An edit strictly BEFORE the selection (model offset 1, < the selection's lo of 3): anchors
+  // must re-resolve to the same characters, shifted by the insert length, and the direction
+  // must be untouched by that shift.
+  const before = handle.getDoc();
+  const op = spliceAt(before, 1, 0, [text(pid("ins", 0), "XY")]);
+  handle.dispatch(op);
+  const after = handle.getDoc();
+
+  handle.debugRestoreCaretFromAnchor(snap, after);
+  const s = window.getSelection()!;
+  // The assertion that can tell backward from forward. lo/hi CANNOT.
+  expect(s.anchorOffset).toBeGreaterThan(s.focusOffset);
+});
+
+test("a forward snapshot restores forward", () => {
+  handle = mount(root, baseDoc(), { agent: "a" });
+  const t = textNode();
+  window.getSelection()!.setBaseAndExtent(t, 2, t, 5);
+  const snap = handle.debugSnapshotCaretAsAnchor()!;
+  expect(snap.backward).toBeUndefined(); // exactOptionalPropertyTypes: absent, not false
+  handle.debugRestoreCaretFromAnchor(snap, handle.getDoc());
   const s = window.getSelection()!;
   expect(s.anchorOffset).toBeLessThan(s.focusOffset);
 });
