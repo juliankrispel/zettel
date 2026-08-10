@@ -1351,14 +1351,31 @@ export const mount = (
     const doMark = (intent: Extract<Intent, { kind: "mark" }>): void => {
       const doc = ctx.getDoc();
       // Pin 1: captured HERE, before anything below mutates the doc/DOM -- the same instant
-      // intent.lo/intent.hi were derived from (every caller resolves against the live
-      // selection synchronously, no gap, before calling doMark; see tryFormat/tryLink/
-      // toggleMark/link above). `intent` itself carries no direction (Intent is a MODEL edit
-      // shape, lo<hi only), so this is the ONLY place selBefore's `backward` can come from.
-      // Reading it AT THE PUSHUNDO CALL SITE instead (after writeSelection(selAfter) has
-      // already overwritten the live selection) would capture the wrong moment's direction --
-      // selAfter's, not selBefore's.
-      const selBefore = resolveRange() ?? { lo: intent.lo, hi: intent.hi };
+      // intent.lo/intent.hi were derived from in three of doMark's four callers (tryFormat/
+      // toggleMark/link resolve synchronously with no gap). `intent` itself carries no
+      // direction (Intent is a MODEL edit shape, lo<hi only), so this is the ONLY place
+      // selBefore's `backward` can come from.
+      //
+      // Takes ONLY the flag from `resolveRange()`, not the whole range (review round 2,
+      // Important 4) -- an earlier version of this line used `resolveRange() ?? { lo:
+      // intent.lo, hi: intent.hi }` wholesale, which changes WHAT undo restores, not merely
+      // whether it is backward, and that is unsafe for two of the four callers:
+      //  - tryFormat derives lo/hi via `chooseRange(targetRanges, selRange)`; on the
+      //    "target" arm those come from the browser's own `getTargetRanges()`, which is not
+      //    guaranteed to be byte-identical to what `resolveRange()` (live-Selection-only,
+      //    `chooseRange([], readSelectionRange())`) reads at doMark's own top.
+      //  - tryLink calls `promptFor`, which defaults to a BLOCKING `window.prompt` -- between
+      //    the range resolve and this call there is a real gap (a modal dialog, an injectable
+      //    callback), so the live selection at doMark's top is not provably the one `intent`
+      //    was built from.
+      // Same principle `commitInsertAt` already follows ("re-resolving would silently
+      // substitute the wrong offset") -- only `intent.lo`/`intent.hi` are trustworthy as the
+      // OFFSETS; `resolveRange()` here is trustworthy only as the DIRECTION source, since a
+      // collapsed-vs-backward flag is far less sensitive to exactly which live-selection read
+      // produced it than an absolute offset pair is.
+      const selBefore: Sel = resolveRange()?.backward === true
+        ? { lo: intent.lo, hi: intent.hi, backward: true }
+        : { lo: intent.lo, hi: intent.hi };
       // Spec §B/§D: applying a mark to a real, non-collapsed range explicitly
       // ends any pending toggle, regardless of where it's armed. doMark is
       // reached ONLY from the two non-collapsed apply paths -- tryFormat's
@@ -1927,11 +1944,16 @@ export const mount = (
       const txn = tx(meta, ...ops);
       ctx.commit(txn, "edit");
       syncDom();
-      writeSelection({ lo: r.lo + caretShift, hi: r.hi + caretShift });
-      // Pin 1: `r` (from resolveRange() above) already carries `backward` -- pass it through
-      // instead of rebuilding from its own `.lo`/`.hi`, which is exactly the reconstruction
-      // that drops the flag.
-      pushUndo({ group, selBefore: r, selAfter: { lo: r.lo + caretShift, hi: r.hi + caretShift } });
+      // Pin 1 (review round 2, Important 1): this is a pure TRANSLATION of `r` -- same width,
+      // same which-end-is-anchor, just shifted by the structural caretShift -- so `backward`
+      // must ride along into the LIVE write, not just into the undo unit. Spreading `r` first
+      // means the override only ever touches `lo`/`hi`. Proven live-broken before this fix:
+      // mount a doc, `setBaseAndExtent(t,6,t,2)` (backward [2,6)), call toggleList() -> the live
+      // selection came back forward (anchorOffset < focusOffset), even though undo/redo already
+      // round-tripped `backward` correctly through `pushUndo`'s `selBefore: r`.
+      const selAfter: Sel = { ...r, lo: r.lo + caretShift, hi: r.hi + caretShift };
+      writeSelection(selAfter);
+      pushUndo({ group, selBefore: r, selAfter });
       redoStack = [];
       resetBurst();
     };
@@ -1983,7 +2005,11 @@ export const mount = (
       syncDom();
       let selAfter: Sel;
       if (roots.length === 1 && r.lo === r.hi) {
-        selAfter = { lo: r.lo + caretShift, hi: r.hi + caretShift };
+        // This branch is collapsed-only (`r.lo === r.hi`), so `r` never carries `backward`
+        // here today -- spread anyway (Important 1, review round 2): uniform treatment across
+        // all five list-structure commands, not a per-branch reachability argument, and it
+        // costs nothing since the spread is a no-op when the field is absent.
+        selAfter = { ...r, lo: r.lo + caretShift, hi: r.hi + caretShift };
       } else {
         const firstOff = offsetOf(ctx.getDoc(), roots[0]!);
         selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
@@ -2235,7 +2261,8 @@ export const mount = (
       syncDom();
       let selAfter: Sel;
       if (roots.length === 1 && r.lo === r.hi) {
-        selAfter = { lo: r.lo + caretShift, hi: r.hi + caretShift };
+        // Collapsed-only branch (`r.lo === r.hi`); see setBlockType's identical comment above.
+        selAfter = { ...r, lo: r.lo + caretShift, hi: r.hi + caretShift };
       } else {
         const firstOff = offsetOf(ctx.getDoc(), roots[0]!);
         selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
@@ -2289,8 +2316,13 @@ export const mount = (
       let selAfter: Sel;
       if (roots.length === 1) {
         // degenerate 1-root batch: byte-identical to the pre-batch single-item
-        // path (r.lo/r.hi shifted by the ONE item's own caretShift).
-        selAfter = { lo: r.lo + lastCaretShift, hi: r.hi + lastCaretShift };
+        // path (r.lo/r.hi shifted by the ONE item's own caretShift). UNLIKE
+        // setBlockType/setSelectedListItems's sibling branch, this one is NOT
+        // collapsed-guarded -- a real non-collapsed single-item selection (e.g.
+        // Tab over one fully-selected list item) reaches it, so `r`'s `backward`
+        // is live here (Important 1, review round 2: proven flipping forward
+        // pre-fix, the same way toggleList's unconditional write did).
+        selAfter = { ...r, lo: r.lo + lastCaretShift, hi: r.hi + lastCaretShift };
       } else {
         // multi-root: span the same root items post-batch -- content-start of
         // the first root to content-end of the last (both ids resolved fresh
@@ -2337,7 +2369,9 @@ export const mount = (
       ctx.commit(txn, "edit"); syncDom();
       let selAfter: Sel;
       if (roots.length === 1) {
-        selAfter = { lo: r.lo + lastCaretShift, hi: r.hi + lastCaretShift };
+        // Not collapsed-guarded, same as indentItem's identical branch above -- a real
+        // non-collapsed single-item selection reaches this translation (Important 1).
+        selAfter = { ...r, lo: r.lo + lastCaretShift, hi: r.hi + lastCaretShift };
       } else {
         const firstOff = offsetOf(ctx.getDoc(), roots[0]!);
         selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
@@ -2958,9 +2992,24 @@ export const mount = (
       // Pin 1 (a site the original enumeration missed entirely): this is the NATIVE
       // beforeinput path -- every real keystroke, not just the programmatic insertText/
       // dispatch APIs -- so a dropped `backward` here is the single highest-traffic instance
-      // of the whole defect class. Nothing has mutated the DOM or committed yet at this point
-      // (preventDefault/commit both come later), so the live Selection `selectionBackward()`
-      // reads is still the exact one `lo`/`hi` were just resolved from.
+      // of the whole defect class.
+      //
+      // Review round 2 (Minor 6): the reason stated here previously -- that `selectionBackward()`
+      // reads "the exact" selection `lo`/`hi` were resolved from -- overclaims. It is not true on
+      // two of this function's own paths: `lo`/`hi` can come from the browser's own
+      // `getTargetRanges()` (the "target" arm above), which is a different object than the live
+      // Selection `selectionBackward()` reads and is not byte-identical by API contract, only
+      // conventionally so for an ordinary edit; and on the fallback-degradation arm (`source ===
+      // "fallback" && lo === hi`, below) `lo`/`hi` get synthesized +-1 AFTER this line runs, so by
+      // the time they reach `planEdit` they no longer describe the same span `selectionBackward()`
+      // looked at.
+      //
+      // The real reason this is safe: `selectionBackward()` returns `true` ONLY when the live
+      // Selection is genuinely non-collapsed. The one arm whose `lo`/`hi` end up describing a
+      // DIFFERENT span than the live selection (the fallback-degradation synthesis) only ever
+      // fires when that live selection is COLLAPSED -- so `selectionBackward()` has already
+      // returned `false` before the synthesis touches `lo`/`hi` at all. A bogus flag on a
+      // synthesized span is structurally unreachable, not merely untested.
       const selBefore: Sel = selectionBackward() ? { lo, hi, backward: true } : { lo, hi };
 
       const plan = planEdit(doc, alloc, intent, group);

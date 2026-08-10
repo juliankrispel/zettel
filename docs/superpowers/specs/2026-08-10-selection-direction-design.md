@@ -212,52 +212,59 @@ tree as it stands at implementation time, because these line numbers move.
 **Task 6 re-ran the enumeration against the tree as it stood after Tasks 3–5** (which had already
 moved every line number below, and had already fixed several sites the paragraphs above still
 describe as open — see "Already fixed by Tasks 3–5" below). The re-run also found real sites the
-first pass missed entirely, listed separately. This table is the corrected, final state.
+first pass missed entirely, listed separately. **This table went through a second review round**
+(four Important findings, three Minors) after its first pass; both the line numbers and two of the
+fixes below (`doMark`, and the `selAfter` translation in the five list-structure commands) changed
+as a result. This is the corrected, final state.
 
-**Rebuilders that DROPPED `backward` and were fixed by Task 6** (line numbers as of Task 6's commit):
+**Line-number convention (Minor 5, review round 2):** every citation below is the line of the
+*specific statement* under discussion, never a function's declaration line, even when the row is
+naming that function as "the site" — e.g. `mount.ts:1376` for `doMark()`'s `selBefore` line, not
+`mount.ts:1351` where `const doMark = (...) => {` starts. The one exception is the "Already fixed
+by Tasks 3–5" list two sections below, which is inherently about function *signatures*, so their
+declaration lines are what the claim is about. Line numbers are as of this task's second commit;
+re-verify against `git blame`/`grep` before trusting them past another task's edits.
+
+**Rebuilders that DROPPED `backward` and were fixed by Task 6** (line numbers current as of this commit):
 
 | Site | Shape before the fix | Fix |
 | --- | --- | --- |
-| `mount.ts:1506` `dispatch()`, the `opts.select` arm (**Pin 1's headline site — the `parseMentions` shape exactly**: a conditional where only one arm was lossy) | `{ lo: clamp(opts.select.lo), hi: clamp(opts.select.hi) }` | `{ ...opts.select, lo: clamp(...), hi: clamp(...) }` — spread first, so `backward` survives the clamp. |
-| `mount.ts:1506` `dispatch()`, the clamp-fallback arm | `{ lo: clamp(before.lo), hi: clamp(before.hi) }` | `{ ...before, lo: clamp(...), hi: clamp(...) }` |
-| `mount.ts:1351` `doMark()` (undo's `selBefore`) | `selBefore: { lo: intent.lo, hi: intent.hi }`, built at the `pushUndo` call site — **after** `writeSelection(selAfter)` had already overwritten the live selection, so even naively calling `resolveRange()` right there would have captured `selAfter`'s (forward) direction, not `selBefore`'s. A brief defect, not a spec one — the fix in the brief's own snippet has this ordering bug. | `const selBefore = resolveRange() ?? { lo: intent.lo, hi: intent.hi };` captured at the TOP of `doMark`, before `ctx.commit`/`syncDom`/`writeSelection` run. Proven safe: `loop.runExclusive` is synchronous and all four call sites (`tryFormat`/`tryLink`/`toggleMark`/`link`) resolve `intent.lo`/`intent.hi` from the live selection synchronously, with no DOM mutation between that resolve and `doMark`'s own. |
-| `mount.ts:1406` `commitInsertAt()` (undo's `selBefore`) | `(lo: number, hi: number, str: string)`, `selBefore: { lo, hi }` | Signature changed to `(range: Sel, str: string)`; `selBefore: range`. NOT fixed via a fresh `resolveRange()` call inside the function (unlike `doMark`) — its `compositionend` caller computes `lo` as the composed run's start, offset *back* from what `resolveRange()` would report at that point (the post-composition caret); re-resolving there would silently substitute the wrong **offset**, not just the wrong direction. Only a caller that already knows the exact range can name it. |
-| `mount.ts:1428` `commitAtomicDelete()` (undo's `selBefore`) | `(lo: number, hi: number)`, `selBefore: { lo, hi }` | Signature changed to `(range: Sel)`; `selBefore: range`. Same reasoning as `commitInsertAt`. |
-| `mount.ts:1882` `toggleList()` (undo's `selBefore`) | `selBefore: { lo: r.lo, hi: r.hi }` where `r` (already a `Sel` from `resolveRange()`) was in scope | `selBefore: r` |
-| `mount.ts:1951` `setBlockType()` | same shape | `selBefore: r` |
-| `mount.ts:2192` `setSelectedListItems()` | same shape, **plus** the second drop channel: parameter typed `{ lo: number; hi: number }` though its only two callers pass a genuine `Sel` | `selBefore: r`; parameter widened to `Sel` |
-| `mount.ts:2267` `indentItem()` | same shape | `selBefore: r` |
-| `mount.ts:2316` `outdentItem()` | same shape | `selBefore: r` |
-| `mount.ts:2964` `onInput`'s native `beforeinput` handler (undo's `selBefore`) | `const selBefore: Sel = { lo, hi };` — **missed by the original enumeration entirely.** This is the single highest-traffic site in the whole class: every real keystroke (not just the `insertText`/`dispatch` programmatic APIs) goes through it. | `selectionBackward() ? { lo, hi, backward: true } : { lo, hi }`, mirroring `resolveRange()`'s own composition. Safe because nothing mutates the DOM/selection between `lo`/`hi` being resolved and this line. |
+| `mount.ts:1552`/`1553` `dispatch()`, both `selAfter` arms (**Pin 1's headline site — the `parseMentions` shape exactly**: a conditional where only one arm was lossy) | `{ lo: clamp(opts.select.lo), hi: clamp(opts.select.hi) }` and `{ lo: clamp(before.lo), hi: clamp(before.hi) }` | `{ ...opts.select, lo: clamp(...), hi: clamp(...) }` and `{ ...before, lo: clamp(...), hi: clamp(...) }` — spread first, so `backward` survives the clamp. |
+| `mount.ts:1376`–`1378` `doMark()` (undo's `selBefore`) | `selBefore: { lo: intent.lo, hi: intent.hi }`, built at the `pushUndo` call site — **after** `writeSelection(selAfter)` had already overwritten the live selection, so even naively calling `resolveRange()` right there would have captured `selAfter`'s (forward) direction, not `selBefore`'s. A brief defect, not a spec one. | **Twice-corrected.** First pass: `const selBefore = resolveRange() ?? { lo: intent.lo, hi: intent.hi };` captured at the TOP of `doMark`. Review round 2 (Important 4) found this still unsafe for two of `doMark`'s four callers — `tryFormat` can source `lo`/`hi` from the browser's own `getTargetRanges()` rather than the live Selection `resolveRange()` reads, and `tryLink` calls `promptFor`, which defaults to a *blocking* `window.prompt` between the range resolve and this call, an real gap `resolveRange()` cannot see across. Final fix takes ONLY the flag: `resolveRange()?.backward === true ? { lo: intent.lo, hi: intent.hi, backward: true } : { lo: intent.lo, hi: intent.hi }` — offsets always come from `intent` (trustworthy), direction alone from a fresh live read (safe even if that read's exact provenance is uncertain, since a collapsed-vs-backward flag is far less sensitive than an absolute offset). |
+| `mount.ts:1433` `commitInsertAt()` (undo's `selBefore`) | `(lo: number, hi: number, str: string)`, `selBefore: { lo, hi }` | Signature changed to `(range: Sel, str: string)`; `selBefore: range`. NOT fixed via a fresh `resolveRange()` call inside the function (unlike `doMark`'s first pass, which is exactly why that approach was rejected there too) — its `compositionend` caller computes `lo` as the composed run's start, offset *back* from what `resolveRange()` would report at that point (the post-composition caret); re-resolving there would silently substitute the wrong **offset**, not just the wrong direction. Only a caller that already knows the exact range can name it. |
+| `mount.ts:1454` `commitAtomicDelete()` (undo's `selBefore`) | `(lo: number, hi: number)`, `selBefore: { lo, hi }` | Signature changed to `(range: Sel)`; `selBefore: range`. Same reasoning as `commitInsertAt`. |
+| `mount.ts:1954` `toggleList()` — `selAfter`, used for BOTH the live `writeSelection` call and the undo unit | `{ lo: r.lo + caretShift, hi: r.hi + caretShift }`, unconditionally (no collapsed guard at all) — **review round 2, Important 1: this flipped a backward selection forward live, in the browser, today**, independent of and in addition to the undo-only fix below. Proven: mount, `setBaseAndExtent(t,6,t,2)` (backward), `toggleList()` → live selection came back forward. The Task-6-first-pass fix only touched the `pushUndo` call (below), leaving this line — the one that actually reaches the screen — untouched. | `{ ...r, lo: r.lo + caretShift, hi: r.hi + caretShift }` |
+| `mount.ts:1956` `toggleList()` (undo's `selBefore`) | `selBefore: { lo: r.lo, hi: r.hi }` where `r` (already a `Sel` from `resolveRange()`) was in scope | `selBefore: r` |
+| `mount.ts:2012` `setBlockType()`'s single-root `selAfter` branch | same shape, but this branch is guarded `roots.length === 1 && r.lo === r.hi` — collapsed-only, so `r` never carries `backward` here in practice | `{ ...r, lo: ..., hi: ... }` anyway — uniform treatment across all five commands per the controller's ruling, not a per-branch reachability argument; costs nothing since the spread is a no-op on an absent field |
+| `mount.ts:2019` `setBlockType()` (undo's `selBefore`) | same shape | `selBefore: r` |
+| `mount.ts:2265` `setSelectedListItems()`'s single-root `selAfter` branch | same collapsed-guarded shape as `setBlockType`'s | `{ ...r, lo: ..., hi: ... }`, same reasoning |
+| `mount.ts:2272` `setSelectedListItems()` (undo's `selBefore`) | same shape, **plus** the second drop channel: parameter typed `{ lo: number; hi: number }` though its only two callers pass a genuine `Sel` | `selBefore: r`; parameter widened to `Sel` |
+| `mount.ts:2325` `indentItem()`'s single-root `selAfter` branch | `{ lo: r.lo + lastCaretShift, hi: r.hi + lastCaretShift }` — **NOT collapsed-guarded** (`if (roots.length === 1)` only): a real non-collapsed single-item selection (e.g. Tab over one fully-selected list item) reaches this. Review round 2, Important 1: a second genuinely-live-broken site, same class as `toggleList`'s. | `{ ...r, lo: ..., hi: ... }` |
+| `mount.ts:2337` `indentItem()` (undo's `selBefore`) | same shape | `selBefore: r` |
+| `mount.ts:2374` `outdentItem()`'s single-root `selAfter` branch | same unguarded shape as `indentItem`'s | `{ ...r, lo: ..., hi: ... }` |
+| `mount.ts:2381` `outdentItem()` (undo's `selBefore`) | same shape | `selBefore: r` |
+| `mount.ts:3013` `onInput`'s native `beforeinput` handler (undo's `selBefore`) | `const selBefore: Sel = { lo, hi };` — **missed by the original enumeration entirely.** This is the single highest-traffic site in the whole class: every real keystroke (not just the `insertText`/`dispatch` programmatic APIs) goes through it. | `selectionBackward() ? { lo, hi, backward: true } : { lo, hi }`, mirroring `resolveRange()`'s own composition. Comment corrected in review round 2 (Minor 6): safe NOT because `lo`/`hi` are provably "the exact" span `selectionBackward()` read (false on the `getTargetRanges()` "target" arm, and on the fallback-degradation arm `lo`/`hi` get synthesized ±1 *after* this line), but because `selectionBackward()` only ever returns `true` for a genuinely non-collapsed live selection, and the one arm whose `lo`/`hi` end up describing a different span (the fallback synthesis) only fires when that live selection is COLLAPSED — so `selectionBackward()` has already returned `false` before synthesis touches anything. |
 
 **Sites verified to already PRESERVE (no change needed):** `mount.ts:1219` `pushUndo`
-(`{ ...u, owner: selfWriter }` — a spread); `mount.ts:1513` `dispatch()`'s `before`-passthrough arm
+(`{ ...u, owner: selfWriter }` — a spread); `mount.ts:1555` `dispatch()`'s `before`-passthrough arm
 (`selBefore: before` — passed by reference, the one arm that was never lossy). Collapsed
-constructions are correct by definition (a caret has no direction to carry): `mount.ts:1461`/
-`1471` (`contentFallback`/`caretFallback`'s `{ lo: end, hi: end }` / `{ lo: near, hi: near }`),
-`mount.ts:1514` (`before = positionCount(doc) === 0 ? { lo: 0, hi: 0 } : ...`), the `??` fallbacks
+constructions are correct by definition (a caret has no direction to carry): `mount.ts:1478`/
+`1487` (`contentFallback`/`caretFallback`'s `{ lo: end, hi: end }` / `{ lo: near, hi: near }`),
+`mount.ts:1531` (`before = positionCount(doc) === 0 ? { lo: 0, hi: 0 } : ...`), the `??` fallbacks
 inside `doMark`/`commitInsertAt` (`plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter }`),
-`mount.ts:2964`'s sibling `selAfter: Sel = { lo: clamped, hi: clamped }` in `onInput`'s tail, and
-`mount.ts:2359/2380/2402` — `mergeIntoPrevious`/`mergeWithChildren`/`mergeForward` all take an `r`
-that is `r.lo === r.hi` **by construction** at every call site (`onKeyDown`'s Backspace/Delete
-branches guard on `r.lo !== r.hi` before ever reaching them), so their `selBefore: { lo: r.lo, hi:
-r.hi }` reconstructions are left as-is: no direction exists there to drop. (Their `r` parameters
-also keep the structural `{ lo: number; hi: number }` type rather than `Sel`, deliberately — typing
-them `Sel` would visually imply direction can matter here when it structurally cannot.)
-
-**Residual, named rather than fixed — out of scope for Task 6.** `toggleList`/`setBlockType`/
-`setSelectedListItems`/`indentItem`/`outdentItem` all also compute a `selAfter` by shifting the
-original range's `lo`/`hi` by a structural `caretShift` (a pure translation — same width, same
-which-end-is-anchor) in their single-root branch, and this shifted `selAfter` is written live via
-`writeSelection` *and* stored as the undo unit's `selAfter`. That shift also drops `backward`
-(`{ lo: r.lo + caretShift, hi: r.hi + caretShift }`, no spread). Preserving it would be an easy,
-mechanical fix (translating a backward range leaves it backward), but it sits outside what the
-brief's enumeration named — the brief's own `selAfter`-focused fix is specifically `dispatch()`'s
-headline conditional, not these five. Flagging it here so it reads as counted, not missed.
+`onInput`'s sibling `selAfter: Sel = { lo: clamped, hi: clamped }` in its own tail, and
+`mount.ts:2393`/`2414`/`2436` (declaration lines — see the convention note above) —
+`mergeIntoPrevious`/`mergeWithChildren`/`mergeForward` all take an `r` that is `r.lo === r.hi`
+**by construction** at every call site (`onKeyDown`'s Backspace/Delete branches guard on `r.lo !==
+r.hi` before ever reaching them), so their `selBefore: { lo: r.lo, hi: r.hi }` reconstructions are
+left as-is: no direction exists there to drop. (Their `r` parameters also keep the structural
+`{ lo: number; hi: number }` type rather than `Sel`, deliberately — typing them `Sel` would
+visually imply direction can matter here when it structurally cannot.) These three are now also
+the ONLY allowed occurrences of the lossy shape, enforced by the source-scan gate below.
 
 **A second, subtler drop channel — type annotations that are not `Sel`.** Re-verified against the
 current tree: **all four of the originally-listed sites were already widened by Tasks 3–5**, ahead
-of Task 6:
+of Task 6 (declaration lines, per the convention note above):
 
 - `mount.ts:793` `resolveRange(): Sel | null` — already `Sel`, not the old structural type.
 - `mount.ts:236` `debugSnapshotCaretAsAnchor(): { lo: Anchor; hi: Anchor; backward?: boolean } | null` — already carries `backward` inline (kept structural rather than a named type since `Anchor` has no natural `Sel`-shaped sibling for this pairing, but the field is visible).
@@ -273,22 +280,41 @@ TYPE-level instance of the exact same drop channel, with zero behavioral differe
 (no caller supplies `backward` through this seam yet). Widened to `{ select?: Sel }`, importing
 `Sel` from `@zettel/view-dom`.
 
-Two more structural-`{lo,hi}` sites were checked and correctly left alone: `mount.ts:1455`
-`contentFallback` and `mount.ts:1467` `caretFallback` both return a freshly-computed,
-always-forward span with no live gesture behind it — `Sel` would misleadingly suggest they might
-carry direction.
+Two more structural-`{lo,hi}` sites were checked and correctly left alone: `mount.ts:1472`
+`contentFallback` and `mount.ts:1484` `caretFallback` (declaration lines) both return a
+freshly-computed, always-forward span with no live gesture behind it — `Sel` would misleadingly
+suggest they might carry direction.
 
-**Gate — the cross-product fixture.** `packages/view-dom/src/sel-rebuilders.gate.test.ts`. One row
-per enumerated rebuilder (or, where several sites share the identical fix shape — the five
-list-structure commands above — one row per distinct mechanism, with the sibling sites' identical
-fix noted in this table instead of duplicated as a row): for every enumerated rebuilder, a backward
-`Sel` in produces a backward `Sel` out. The enumeration itself is the fixture's input list, so
-adding a rebuilder without adding a row is what fails, rather than being what silently passes. The
-`refresh()` row is `test.fails`, RED until Task 8 (B2b) — see that row's own comment in the test
-file for why its assertion is about write-identity (a redundant `Range` replacement), not bare
-direction: a bare-direction version of that row was tried first and came back unexpectedly green,
-because Pin 1 (Task 5) and the write seam (Task 4) already make a bare `refresh()` direction-safe
-on their own; what Task 8 still fixes is the unconditional write itself.
+**Gate — the cross-product fixture, behavioural half.**
+`packages/view-dom/src/sel-rebuilders.gate.test.ts`. One row per enumerated rebuilder (or, where
+several sites share the identical fix shape — the five list-structure commands above — one row per
+distinct mechanism, with the sibling sites' identical fix noted in this table instead of duplicated
+as a row): for every enumerated rebuilder, a backward `Sel` in produces a backward `Sel` out. Two
+rows now exist for `toggleList()` specifically (review round 2, Important 1) — one checking the
+POST-UNDO state, one checking the LIVE post-gesture write — because the two are genuinely different
+code paths inside `toggleList` and the undo-only row stayed green while the live write was broken.
+The `refresh()` behaviour is now TWO rows in TWO separate `describe` blocks (review round 2,
+Important 2): an ordinary green row locking in Tasks 4+5's direction fix (which had no other green
+assertion anywhere in the suite), and a `test.fails` row, in its own `describe` (not nested under
+"every Sel rebuilder preserves direction" — it is not a rebuilder, it is a write-redundancy defect),
+containing ONLY the write-identity assertion. The two were previously bundled in one `test.fails`
+body, which was a defect in its own right: `test.fails` passes when the body throws for ANY reason,
+so a future regression breaking direction would have thrown on the (previously first) direction
+assertion and the row would still have reported "expected fail", masking exactly the regression it
+should have caught.
+
+**Gate — the cross-product fixture, self-enforcing half (review round 2, Important 3).**
+`packages/view-dom/src/sel-rebuilders.scan.gate.test.ts`. The behavioural gate above is hand-written
+`drive` closures — a lossy `selBefore: { lo: r.lo, hi: r.hi }` added to a brand-new command tomorrow
+goes green there, because nothing drives it. This is what the earlier draft of this sentence (and
+of the behavioural gate's own banner) got wrong by asserting it as already true. This second gate
+closes that gap the way `write-selection.gate.test.ts` closes the equivalent one for `addRange`:
+a source scan, banning the literal shape `selBefore: { lo:` anywhere in `mount.ts` except a named
+allowlist (the three provably-collapsed merge sites above, one line of reason each). Proven
+red-first: a throwaway lossy site was added to `mount.ts`, the scan caught it and named the right
+line, and it was removed — see `task-6-report.md`'s fix-report appendix for the verbatim run. With
+both gates in place, adding a rebuilder without adding coverage now genuinely does fail, rather than
+silently passing — the sentence two paragraphs up is no longer aspirational.
 
 Note that `exactOptionalPropertyTypes: true` (`tsconfig.base.json:8`) is already on. It forbids
 writing `{ backward: undefined }` where the key should be absent, which helps at assignment — but
@@ -451,7 +477,13 @@ From the pins:
 
 10. **Pin 1's cross-product fixture.** Table-driven over the enumerated rebuilder list: backward
     `Sel` in, backward `Sel` out, one row per site. The enumeration is the input list, so a new
-    rebuilder added without a row fails rather than silently passing.
+    rebuilder added without a row fails rather than silently passing — delivered by TWO gates
+    (review round 2, Important 3): the behavioural table itself
+    (`sel-rebuilders.gate.test.ts`, hand-driven rows) plus a source scan
+    (`sel-rebuilders.scan.gate.test.ts`) that bans the lossy `selBefore: { lo:` shape in
+    `mount.ts` outright, with a named allowlist for the three provably-collapsed sites. The
+    behavioural table alone could not make this claim true — nothing drives a rebuilder nobody
+    added a row for — which is why the second gate exists.
 11. **Pin 2's composition-of-fixes gate.** A backward selection survives an echo-triggered
     refresh *backward* — asserted on `anchorOffset > focusOffset`, never on `lo`/`hi`, which
     cannot distinguish the two.

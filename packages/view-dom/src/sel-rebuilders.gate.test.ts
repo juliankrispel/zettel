@@ -6,7 +6,13 @@
 //
 // The enumeration below IS this gate's input list. A rebuilder added without a row here does not
 // fail -- so keeping this list current is the actual guarantee, and the spec's section 5 table
-// is its twin. Neither is decoration.
+// is its twin. Neither is decoration. AS OF REVIEW ROUND 2, that sentence about the enumeration
+// is aspirational for hand-written rows like these, not yet true of them: a `selBefore: { lo:
+// r.lo, hi: r.hi }` added to a brand-new command tomorrow would NOT make any row here fail. The
+// property "adding a rebuilder without a row fails" is instead delivered by the source-scan gate
+// in `sel-rebuilders.selBefore.gate.test.ts` (Important 3), which greps `mount.ts` itself for the
+// lossy shape. This file's rows exist for the BEHAVIOURAL half (does the fix actually preserve
+// direction end to end through a real gesture), which a source scan cannot see.
 //
 // This file's own row list is NOT identical to the task-6 brief's sketch. Step 1 of the task
 // (re-running the enumeration against the tree as it now stands, rather than trusting the
@@ -18,6 +24,22 @@
 // gates a representative row per DISTINCT mechanism rather than one row per call site -- see
 // docs/superpowers/specs/2026-08-10-selection-direction-design.md §5 for the full site-by-site
 // table, including the sites judged safe (collapsed-only) or intentionally out of scope.
+//
+// REVIEW ROUND 2 findings fixed here (see task-6-report.md's "Fix report" appendix for the full
+// account):
+//  - Important 1: toggleList (and, less visibly, indentItem/outdentItem) flipped a backward
+//    selection forward in the LIVE write, not just in the undo unit -- the old "toggleList():
+//    undo restores selBefore" row only ever checked the POST-UNDO state, so it stayed green while
+//    the user-visible gesture was broken. Renamed for honesty, and a new row below checks the
+//    live post-gesture state directly.
+//  - Important 2: the old single `test.fails` row for `refresh()` bundled a passing assertion
+//    (direction survives) with a failing one (Range identity) -- `test.fails` passes when the
+//    body throws for ANY reason, so if a future regression broke direction, the identity
+//    assertion below it would still throw, the row would still report "expected fail", and
+//    nothing would distinguish the two failure modes. Split into an ordinary green row (locking
+//    in Tasks 4+5's direction fix, which had no other green assertion anywhere in the suite) and
+//    a `test.fails` row containing ONLY the identity assertion, moved to its own `describe` since
+//    it is about write-redundancy (B2b), not about a rebuilder dropping `backward`.
 import { test, expect, beforeEach, afterEach, describe } from "vitest";
 import { doc, marker, text, pid, spliceAt, type Doc } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
@@ -88,12 +110,26 @@ const REBUILDERS: readonly { site: string; drive: (h: MountHandle) => void }[] =
     drive: (h) => { h.toggleMark("bold"); h.undo(); },
   },
   {
-    site: "mount.ts toggleList(): undo restores selBefore",
-    // Representative of the five list-structure commands (toggleList/setBlockType/
-    // setSelectedListItems/indentItem/outdentItem) that all shared the identical
-    // `selBefore: { lo: r.lo, hi: r.hi }` reconstruction after already holding `r: Sel` --
-    // same fix (`selBefore: r`) applied to all five; see the spec table for the other four.
+    // Renamed (review round 2, Important 1): the old name ("toggleList(): undo restores
+    // selBefore") read as a general direction guarantee for toggleList, but this row only ever
+    // exercised the POST-UNDO state -- it stayed green even while the LIVE post-gesture write
+    // flipped direction forward (see the next row, which checks exactly that and was red before
+    // the fix). Undo and the live write are two different code paths inside toggleList
+    // (`pushUndo`'s selBefore vs. the immediate `writeSelection(selAfter)`), and this row can
+    // only speak for the former.
+    site: "mount.ts toggleList(): POST-UNDO state only -- undo restores selBefore",
     drive: (h) => { h.toggleList(); h.undo(); },
+  },
+  {
+    // NEW (review round 2, Important 1). Representative of the five list-structure commands
+    // (toggleList/setBlockType/setSelectedListItems/indentItem/outdentItem), all of which had a
+    // `selAfter` translation (`{ lo: r.lo + caretShift, hi: r.hi + caretShift }`) that dropped
+    // `backward` in the LIVE write -- toggleList's was unconditionally exposed (no collapsed
+    // guard at all); indentItem's and outdentItem's were exposed for any real non-collapsed
+    // single-item selection. Proven red before the fix: mount, `setBaseAndExtent(t,6,t,2)`,
+    // `toggleList()` -> live selection came back forward.
+    site: "mount.ts toggleList(): the LIVE post-gesture write preserves backward",
+    drive: (h) => { h.toggleList(); },
   },
   {
     site: "mount.ts dispatch(): opts.select arm preserves backward",
@@ -107,6 +143,17 @@ const REBUILDERS: readonly { site: string; drive: (h: MountHandle) => void }[] =
       const d = h.getDoc();
       h.dispatch(spliceAt(d, 8, 0, [text(pid("ins", 0), "X")]), { select: { lo: 2, hi: 6, backward: true } });
     },
+  },
+  {
+    // NEW (review round 2, Important 2). `refresh()`'s direction preservation is the deliverable
+    // of Tasks 4 (the `setBaseAndExtent` write seam) and 5 (the anchor round-trip carrying
+    // `backward`) -- and had no green assertion anywhere in the suite: `mount.selection-
+    // direction.test.ts` covers snapshot/restore-across-an-edit but never calls `refresh()`
+    // itself, and `mount.refresh-caret.test.ts:94` asserts anchor/focus offsets only for a
+    // FORWARD selection. This row is the ordinary, ungated half of what used to be a single
+    // bundled `test.fails` row (see the file banner) -- it is expected to be, and is, green.
+    site: "mount.ts refresh(): a backward selection survives refresh(), live",
+    drive: (h) => { h.refresh(); },
   },
 ];
 
@@ -122,37 +169,32 @@ describe("Pin 1: every Sel rebuilder preserves direction", () => {
   for (const { site, drive } of REBUILDERS) {
     test(site, () => checkRow(drive, site));
   }
+});
 
-  // COUNTED RED, not silenced. `refresh()`'s restore is UNCONDITIONAL -- it writes a fresh
-  // selection every call, whether or not the reconcile disturbed anything; Task 8 (B2b) makes
-  // it conditional (skip the write when the live selection already matches the snapshot), which
-  // is what turns this row green.
+// Separate `describe` (review round 2, Important 2c): this is NOT a rebuilder dropping
+// `backward` -- Tasks 4+5 already made `refresh()`'s restore direction-safe, proven by the green
+// row above. What is still broken, and is what Task 8 (B2b) fixes, is that `refresh()`'s restore
+// is UNCONDITIONAL: it replaces the live Range object on every call, whether or not the reconcile
+// disturbed anything. Housing this under "every Sel rebuilder preserves direction" would have
+// been the same mis-filing Important 2 flagged in the old bundled row, just moved one level up.
+describe("refresh() write redundancy (B2b, Task 8) -- NOT a direction defect", () => {
+  // COUNTED RED, not silenced. `test.fails` rather than `test.skip`, and the difference is the
+  // whole point: a skipped test runs nothing and guards nothing, so when Task 8's fix lands
+  // NOTHING alarms -- someone must REMEMBER to unskip it, and remembered obligations are where
+  // defects hide. `test.fails` runs the row and expects it red, so the moment the fix works
+  // vitest reports "expected to fail but passed" at exactly the right commit, naming exactly the
+  // right task. The flip enforces itself. Precedent: packages/fuzz/src/projection-differential.
+  // test.ts:301, and the Playwright test.fail() at tools/newsprint/e2e/empty-document.e2e.ts:47
+  // which alarmed the day it landed.
   //
-  // What this row asserts is narrower than the brief's original sketch, and that narrowing is
-  // itself a Task-6 finding, not a shortcut. `checkRow((h) => h.refresh(), ...)` -- a bare
-  // isBackward() check -- was tried first (it's the literal brief text) and came back GREEN, not
-  // red: Pin 1 (Task 5, the anchor round-trip) and Pin 2's write seam (Task 4, `setBaseAndExtent`)
-  // together already make `restoreCaretFromAnchor` direction-safe, and `refresh()` calls that
-  // same, already-fixed pair (`debugSnapshotCaretAsAnchor`/`debugRestoreCaretFromAnchor`) with
-  // nothing in between to undo their fix. Direction alone was therefore no longer red -- exactly
-  // the "row is not measuring what it claims" case Task 6 was told to investigate rather than
-  // paper over (verified with a throwaway probe: a bare `refresh()` over an unchanged doc left
-  // `anchorOffset > focusOffset` true, but replaced the live `Range` object outright).
-  //
-  // The property that IS still true today, and is what Task 8 actually fixes, is the
-  // UNCONDITIONAL write itself: refresh() replaces the Range even when the reconcile touched
-  // nothing and the snapshot already matches the live selection exactly. That is directly
-  // spec-testing-item-9's language ("A refresh() over an unchanged doc leaves a non-collapsed
-  // selection byte-identical, including its direction") -- byte-identical, not merely
-  // direction-identical, which is the assertion below.
-  //
-  // `test.fails` rather than `test.skip`, and the difference is the whole point: a skipped test
-  // runs nothing and guards nothing, so when Task 8's fix lands NOTHING alarms -- someone must
-  // REMEMBER to unskip it, and remembered obligations are where defects hide. `test.fails` runs
-  // the row and expects it red, so the moment the fix works vitest reports "expected to fail but
-  // passed" at exactly the right commit, naming exactly the right task. The flip enforces itself.
-  // Precedent: packages/fuzz/src/projection-differential.test.ts:301, and the Playwright
-  // test.fail() at tools/newsprint/e2e/empty-document.e2e.ts:47 which alarmed the day it landed.
+  // This row contains ONLY the write-redundancy assertion (review round 2, Important 2) -- the
+  // direction assertion that used to sit above it in the same `test.fails` body is gone from
+  // here entirely, because it already passes today (see the green row in the describe above) and
+  // bundling a passing assertion into a `test.fails` body is actively harmful: `test.fails`
+  // passes when the body throws for ANY reason, so a future regression that broke direction would
+  // make THIS assertion throw first, the row would still report "expected fail", and nothing
+  // would distinguish "direction broke" from "the write is still redundant, as expected". Two
+  // properties, two rows -- one green, one red, each throwing for exactly the reason it claims to.
   //
   // Written HERE because Task 6 is where the rebuilder class is enumerated; turned green THERE
   // because Task 8 owns the fix. A gate written by the task it judges is not a gate.
@@ -162,7 +204,6 @@ describe("Pin 1: every Sel rebuilder preserves direction", () => {
     const s = window.getSelection()!;
     const rangeBefore = s.getRangeAt(0);
     handle.refresh();
-    expect(isBackward(), "refresh() flipped a backward selection forward").toBe(true);
     expect(s.getRangeAt(0), "refresh() replaced the Range even though nothing needed restoring").toBe(rangeBefore);
   });
 });
