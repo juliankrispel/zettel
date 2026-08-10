@@ -6,11 +6,29 @@
 //   1. a spurious `selectionchange`, which in newsprint re-enters the publish/echo loop;
 //   2. before Task 4, that write went through addRange -- so every refresh actively NORMALIZED
 //      a backward selection forward. That, not reconcile churn, is the drag symptom.
+//
+// Task 9 fix round 1: `setDoc` carried the SAME unconditional restore `refresh` was fixed for
+// here, undetected because nothing in this file exercised `setDoc`. Newsprint's row 36 fix
+// (presence-duel.test.ts) routes every peer/write/presence repaint through `setDoc`
+// (live-sync.ts's `render`), not `refresh` -- and a grep confirms zero production call sites
+// call `.refresh()` any more (only `setDoc`, via the boundary). Both `refresh` and `setDoc` now
+// share ONE conditional-restore helper (`restoreCaretIfDisturbed`, mount.ts) by construction, so
+// the two blocks below pin the SAME property on the path production actually runs, alongside the
+// original `refresh()` pins (kept: `refresh` is still public API other tests exercise directly,
+// and the shared helper means a future caller of it inherits the same guarantee for free).
 import { test, expect, beforeEach, afterEach, vi } from "vitest";
-import { doc, marker, text, pid, type Doc } from "@zettel/model";
+import { doc, marker, text, pid, apply, tx, spliceAt, positionCount, type Doc } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
 
 const baseDoc = (): Doc => doc(marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abcdefgh"));
+
+// A second, unrelated block a peer can edit without touching the reader's own selection,
+// content-wise -- for the setDoc tests below, which need a doc the reconcile can plausibly
+// treat as EITHER "nothing changed here" or "something changed elsewhere".
+const twoBlockDoc = (): Doc => doc(
+  marker(pid("a", 0), "paragraph"), text(pid("a", 1), "abcdefgh"),
+  marker(pid("a", 20), "paragraph"), text(pid("a", 21), "ijkl"),
+);
 
 let root: HTMLElement;
 let handle: MountHandle | undefined;
@@ -57,6 +75,45 @@ test("a BACKWARD selection survives a refresh backward (Pin 2's composition gate
   const t = textNode();
   window.getSelection()!.setBaseAndExtent(t, 6, t, 2);
   handle.refresh();
+  const s = window.getSelection()!;
+  // On lo/hi this is indistinguishable from a pass. Only anchor-vs-focus can see the defect.
+  expect(s.anchorOffset).toBeGreaterThan(s.focusOffset);
+});
+
+// Task 9 fix round 1: the `setDoc` half of the same property, on the path production actually
+// calls (live-sync.ts's `render`). Probed by hand first (see task-9-report.md, Fix round 1):
+// `setDoc`'s reconcile is NOT scoped to what changed -- passing a FRESH but content-identical
+// doc (a brand new `baseDoc()` call, no structural sharing with the mounted one) rebuilds the
+// text node and collapses the live Range regardless, and the SAME collapse happens even for a
+// real `apply()`-derived doc whose only edit lands in an entirely different block. Both of
+// those are genuine disturbances -- the restore MUST fire for them, and does (pinned by the
+// backward test below). The one case that is truly a no-op is the actual presence-repaint
+// shape: `client.doc` UNCHANGED (same reference, nothing new arrived), which is what
+// `handle.getDoc()` reused as the argument reproduces here.
+test("a clean setDoc() -- an UNCHANGED doc, the presence-repaint shape -- writes no selection", async () => {
+  handle = mount(root, baseDoc(), { agent: "a" });
+  const t = textNode();
+  window.getSelection()!.setBaseAndExtent(t, 2, t, 6);
+  await new Promise((r) => setTimeout(r, 0));
+  const spy = vi.spyOn(Selection.prototype, "setBaseAndExtent");
+  handle.setDoc(handle.getDoc());
+  expect(spy).not.toHaveBeenCalled();
+  spy.mockRestore();
+});
+
+// The other half: a setDoc that GENUINELY disturbs the DOM (a real peer transaction, landing in
+// a block the reader isn't even looking at) must still restore -- and restore the right
+// direction. This is the setDoc-side counterpart to G-A1 (mount.composition.test.ts) and the
+// only test in this file that actually exercises `restoreCaretIfDisturbed`'s restore branch for
+// `setDoc` (the clean test above never reaches it).
+test("a BACKWARD selection survives a setDoc() that genuinely changes the doc elsewhere", () => {
+  const d0 = twoBlockDoc();
+  handle = mount(root, d0, { agent: "a" });
+  const t = textNode();
+  window.getSelection()!.setBaseAndExtent(t, 6, t, 2);
+  const end = positionCount(d0);
+  const next = apply(d0, tx({ origin: "remote", agent: "r" }, spliceAt(d0, end, 0, [text(pid("r", 0), "X")])));
+  handle.setDoc(next);
   const s = window.getSelection()!;
   // On lo/hi this is indistinguishable from a pass. Only anchor-vs-focus can see the defect.
   expect(s.anchorOffset).toBeGreaterThan(s.focusOffset);

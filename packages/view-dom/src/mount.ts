@@ -3515,6 +3515,38 @@ export const mount = (
     }
   };
 
+  // CONDITIONAL RESTORE, shared by `refresh` and `setDoc` below (Task 9 fix round 1: `setDoc`
+  // was restoring UNCONDITIONALLY -- the exact defect `refresh`'s own restore was fixed for,
+  // Task 8/task-8-report.md -- which reopened it for any `setDoc` caller, including a presence
+  // repaint that disturbs nothing). A reconcile removes and re-appends a block's inline nodes
+  // whenever its inline shape changes, which collapses any live Range anchored inside them, so
+  // a restore is still needed when a reconcile genuinely moved the caret -- but writing on
+  // EVERY call fires a spurious `selectionchange` that newsprint's presence publisher listens
+  // to (POST, echo, repaint, write, POST). A fix that depends on two OTHER dampers (B1's echo
+  // gate, the butler's `json === lastSelection` guard) to avoid oscillating is the wrong shape.
+  // Restore only when the reconcile actually disturbed the selection. Direction is part of
+  // "disturbed": identical lo/hi with a flipped backward flag is a different selection, and
+  // comparing offsets alone would skip a restore that was needed.
+  const restoreCaretIfDisturbed = (
+    snap: { lo: Anchor; hi: Anchor; backward?: boolean },
+    docAfter: Doc,
+    label: "refresh" | "setDoc",
+  ): void => {
+    try {
+      const want = { lo: resolveAnchor(docAfter, snap.lo), hi: resolveAnchor(docAfter, snap.hi) };
+      const live = rootBinding.selectionOffsets();
+      const intact = live !== null
+        && live.from === want.lo && live.to === want.hi
+        && (live.backward === true) === (snap.backward === true);
+      if (!intact) rootBinding.debugRestoreCaretFromAnchor(snap, docAfter);
+    } catch (e) {
+      opts?.onSkip?.({
+        code: "hook-threw",
+        detail: `${label} restoreCaret: ${e instanceof Error ? e.message : String(e)}`,
+      });
+    }
+  };
+
   // Initial cell bindings for the table(s) the root binding just rendered.
   // BEFORE observer.observe so the cell bindings' first reconcile (which merely
   // reconciles the interior render.ts already built into each `<td>`) is not
@@ -3565,8 +3597,11 @@ export const mount = (
     // any live Range anchored inside them. A decoration set is exactly such a shape change,
     // and remote cursor/selection presence frames repaint decorations on every peer
     // keystroke, so without this a peer merely MOVING THEIR CURSOR through the paragraph you
-    // are typing in drops your caret. The doc does not change across a refresh, so the
-    // anchors re-resolve to the offsets they were taken at.
+    // are typing in drops your caret. `refresh` doesn't change the doc, so the anchors
+    // re-resolve to the offsets they were taken at; `setDoc` DOES (it is how a peer
+    // transaction reaches the screen), so its anchors can legitimately resolve somewhere new
+    // -- `restoreCaretIfDisturbed` (above) handles both: it restores only when the live
+    // selection no longer matches where the snapshot resolves, in EITHER case.
     //
     // Contained and reported, per ADR 021 row 29 -- the same rule the applyExternal hooks
     // follow: failing to put a caret back is survivable, provided it is said. A silent
@@ -3575,29 +3610,7 @@ export const mount = (
       const snap = rootBinding.debugSnapshotCaretAsAnchor();
       rootBinding.update();
       refreshCellLayer();
-      if (snap !== null) {
-        try {
-          // CONDITIONAL RESTORE. Writing on every refresh fires a `selectionchange` that
-          // newsprint's presence publisher listens to -- POST, echo, refresh, write, POST. B1
-          // (the echo gate) and the butler's `json === lastSelection` guard both damp that, but
-          // a fix that depends on two other dampers to avoid oscillating is the wrong shape.
-          // Restore only when the reconcile actually disturbed the selection. Direction is part
-          // of "disturbed": identical lo/hi with a flipped backward flag is a different
-          // selection, and comparing offsets alone would skip a restore that was needed.
-          const d = loop.getDoc();
-          const want = { lo: resolveAnchor(d, snap.lo), hi: resolveAnchor(d, snap.hi) };
-          const live = rootBinding.selectionOffsets();
-          const intact = live !== null
-            && live.from === want.lo && live.to === want.hi
-            && (live.backward === true) === (snap.backward === true);
-          if (!intact) rootBinding.debugRestoreCaretFromAnchor(snap, d);
-        } catch (e) {
-          opts?.onSkip?.({
-            code: "hook-threw",
-            detail: `refresh restoreCaret: ${e instanceof Error ? e.message : String(e)}`,
-          });
-        }
-      }
+      if (snap !== null) restoreCaretIfDisturbed(snap, loop.getDoc(), "refresh");
       notify();
     }),
     setDoc: (next) => loop.runExclusive(() => {
@@ -3605,13 +3618,7 @@ export const mount = (
       loop.setDoc(next);
       rootBinding.update();
       refreshCellLayer();
-      if (snap !== null) {
-        try {
-          rootBinding.debugRestoreCaretFromAnchor(snap, next);
-        } catch (e) {
-          opts?.onSkip?.({ code: "hook-threw", detail: `setDoc restoreCaret: ${e instanceof Error ? e.message : String(e)}` });
-        }
-      }
+      if (snap !== null) restoreCaretIfDisturbed(snap, next, "setDoc");
       notify();
     }),
     // ADR 023 amendment, refinement 1: the `alloc.observe` half of `applyExternal`, with no
