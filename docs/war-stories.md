@@ -1017,3 +1017,71 @@ green throughout, and are green now. The suite could not have found it: no gate 
 because the presence layer predates every house law and was under none of them. What the suite did
 was make the fix cheap to prove, and what the stress sheet did was make the *observation* filable —
 two sentences, written before the walk, waiting in the margin for the day they failed.
+
+## An enumeration in a spec is a claim, not a fact (2026-08-10, selection-direction Pin 1)
+
+The spec's Pin 1 named the hazard exactly right: `Sel.backward` is an *optional* field, so any code
+that REBUILDS a `Sel` rather than passing one through can drop it with `tsc` silent — nothing was
+lost as far as the type checker can see. The pin then did what pins are supposed to do: it demanded
+an enumeration of every rebuild site, and it demanded a gate whose input list is that enumeration.
+
+The spec's table listed **5 sites. The tree had 12.**
+
+Among the seven missing was `onInput`'s native `beforeinput` handler — the highest-traffic path in
+`mount.ts`, the one every keystroke goes through — plus five list-structure commands
+(`toggleList`, `setBlockType`, `setSelectedListItems`, `indentItem`, `outdentItem`). The table was
+not sloppy; it was *written*. Its author grepped, thought about what he had seen, and produced a
+list of what came to mind. Everything on it was real. Its incompleteness was invisible from the
+inside, because a list of true items looks exactly like a complete list.
+
+This is the same failure as the reader-enumeration and the surfaces-axis catches, in a third
+costume: **a list derived from what the author thought of, not from what exists.** The three share
+a shape, which is why it is worth a rule rather than a third apology.
+
+**The standing rule:** an enumeration in a spec is a **claim**, and the implementing task's first
+step is to **re-derive it mechanically from the tree and diff against the spec's table** — then
+correct the table. Never inherit an enumeration as fact, however careful its author was, and
+however recently it was written. The re-derivation is not a formality to be waved through when the
+list "looks right"; a 5→12 delta with the file's hottest path among the missing is what waving it
+through would have shipped.
+
+The corollary already lives in this document under gate physics, and Pin 1 got it right in advance:
+the gate's input list must BE the enumeration, so that a site added later without a row is what
+fails rather than what silently passes. Worth noting that the first cut of that gate did *not* have
+that property — it was six hand-written closures, and the spec sentence claiming self-enforcement
+was false until a review caught it. A property claim about an artifact is checkable against the
+artifact; check it.
+
+## A counted-red test holds exactly one claim (2026-08-10, selection-direction Task 6)
+
+`test.fails` is the counted form of a known-red gate, and this repo prefers it to `test.skip` for
+the reason recorded at `tools/newsprint/e2e/empty-document.e2e.ts`: a skipped test runs nothing and
+guards nothing, so when the fix lands, nothing alarms — somebody must *remember* to un-skip it.
+`test.fails` runs the row, expects it red, and reports "expected to fail but passed" at exactly the
+commit that fixes it. The flip enforces itself.
+
+The form has its own vacuity mode, and this slice walked into it.
+
+A `test.fails` row was written holding **two** assertions: one about direction surviving a refresh
+(which passed) and one about Range-object identity (which failed). `test.fails` passes when the
+body throws **for any reason**. So the row was green, and looked correct, while the first assertion
+was doing nothing at all — worse than untested, because a future regression in it would throw
+*first*, the row would still report "expected fail", and the regression would be **inverted into
+expected behaviour**. A green counted-red row would have been reporting the breakage as success.
+
+**Amendment to the counted-red instrument:** a counted-red test holds **exactly one claim**. The
+form's own vacuity mode is the second claim smuggled in beside the first. If you need to assert
+something that passes today alongside something that fails today, they are two rows — an ordinary
+green one and a counted-red one — never one body.
+
+**The sweep that closed the class rather than the instance.** Every `test.fail`/`test.fails`/
+`it.fails` in the repo, checked the same day the rule was written:
+
+- `packages/fuzz/src/projection-differential.test.ts:301` — comment only; the row was pinned green.
+- `tools/newsprint/e2e/composer-vocabulary.e2e.ts:39` — comment only; pinned green 2026-08-07.
+- `tools/newsprint/e2e/empty-document.e2e.ts:47` — comment only; pinned green 2026-08-07.
+
+**Zero live counted-red rows exist in the repo** outside the one this slice introduced, which now
+holds a single claim. (`assert.fail(...)` in the node:assert tests is a different construct — an
+explicit failure call inside an ordinary test body — and is not in this class.) The class is closed
+prospectively rather than one instance at a time, which cost about two minutes.
