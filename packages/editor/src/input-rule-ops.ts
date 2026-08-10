@@ -11,6 +11,7 @@ import {
   parsePositionId, spliceAt, turnInto, indent, addMark, marker, text, readingOf,
   type Doc, type Op, type Allocator,
 } from "@zettel/model";
+import { canContain } from "@zettel/projection";
 import type { InputRule } from "./input-rules.js";
 
 // `list-item` is the child of BOTH list containers — what makes an item ordered is the
@@ -19,6 +20,23 @@ import type { InputRule } from "./input-rules.js";
 // here to a container choice, and nowhere else.
 const containerFor = (blockType: "list-item" | "ordered-list-item" | "task-list-item"): string =>
   blockType === "ordered-list-item" ? "ordered-list" : "list";
+
+type ListRule = Extract<InputRule, { kind: "block" }> & {
+  readonly blockType: "list-item" | "ordered-list-item" | "task-list-item";
+};
+
+const isListRule = (rule: InputRule): rule is ListRule =>
+  rule.kind === "block"
+  && (rule.blockType === "list-item"
+    || rule.blockType === "ordered-list-item"
+    || rule.blockType === "task-list-item");
+
+const resultTypeFor = (rule: Exclude<InputRule, { kind: "inline-code" }>): string =>
+  rule.kind === "code"
+    ? "code"
+    : isListRule(rule)
+      ? containerFor(rule.blockType)
+      : rule.blockType;
 
 /**
  * Build the ops that apply `rule` to the block containing `caretOffset`, plus the caret
@@ -36,7 +54,8 @@ const containerFor = (blockType: "list-item" | "ordered-list-item" | "task-list-
  * paragraph the stale offset stays "valid", so nothing notices it now means something
  * else. Measured 2026-08-01 — `> ` off by one, a ```fence off by five.
  *
- * Returns null when the caret sits in no block — a refusal, not a guess.
+ * Returns null when the caret sits in no live block or the transition would violate
+ * containment — a refusal, not a guess. Structural refusals happen before allocation.
  */
 export const inputRuleOps = (
   doc: Doc,
@@ -44,13 +63,16 @@ export const inputRuleOps = (
   rule: InputRule,
   caretOffset: number,
 ): { ops: Op[]; select: { lo: number; hi: number } } | null => {
-  const span = readingOf(doc).blockSpanAt(caretOffset);
+  const reading = readingOf(doc);
+  const span = reading.blockSpanAt(caretOffset);
   if (span === null) return null;
   const markerId = parsePositionId(span.key);
+  const info = reading.blockInfo(markerId);
+  if (info === null) return null;
   const markerOffset = span.contentStart - 1;
-  const ops: Op[] = [];
 
   if (rule.kind === "inline-code") {
+    const ops: Op[] = [];
     const open = span.contentStart + rule.open;
     const close = span.contentStart + rule.close;
     ops.push(spliceAt(doc, close, 1, undefined, undefined, undefined, alloc.alloc(1)[0]!));
@@ -60,6 +82,22 @@ export const inputRuleOps = (
     const caret = caretOffset - 2 + 1; // two backticks removed, one plain space inserted
     return { ops, select: { lo: caret, hi: caret } };
   }
+
+  const upgradesExistingItem = info.type === "list-item"
+    && rule.kind === "block"
+    && rule.blockType === "task-list-item";
+  if (info.type === "list-item" && !upgradesExistingItem) return null;
+  if (!upgradesExistingItem && reading.hasChildren(markerId)) return null;
+
+  if (!upgradesExistingItem) {
+    const parentType = info.parent === "root"
+      ? "root"
+      : reading.blockInfo(info.parent)?.type;
+    if (parentType === undefined) return null;
+    if (!canContain(parentType, resultTypeFor(rule))) return null;
+  }
+
+  const ops: Op[] = [];
 
   // The trigger characters themselves, deleted from the block's start. They are the
   // only thing consumed: text the author had already typed to the caret's right stays.
@@ -86,12 +124,7 @@ export const inputRuleOps = (
     return { ops, select: caretAt(0) };
   }
 
-  if (rule.blockType === "blockquote") {
-    ops.push(turnInto(doc, markerId, "blockquote", alloc.alloc(1)[0]!));
-    return { ops, select: caretAt(0) };
-  }
-
-  if (rule.blockType === "heading" || rule.blockType === "heading-2" || rule.blockType === "heading-3") {
+  if (!isListRule(rule)) {
     ops.push(turnInto(doc, markerId, rule.blockType, alloc.alloc(1)[0]!));
     return { ops, select: caretAt(0) };
   }
@@ -102,12 +135,17 @@ export const inputRuleOps = (
   // welds two lists together. Adjacent-list merging belongs with the gesture that can
   // see the neighbourhood — named in the task report as deliberately not done here.
   const checked = rule.blockType === "task-list-item" ? rule.checked ?? false : undefined;
-  if (span.effectiveType === "list-item" && rule.blockType === "task-list-item") {
+  if (upgradesExistingItem) {
     if (checked !== undefined) ops.push(addMark(doc, markerOffset, markerOffset + 1, "checked", alloc.alloc(1)[0]!, checked));
     return { ops, select: caretAt(0) };
   }
   const listId = alloc.alloc(1)[0]!;
-  ops.push(spliceAt(doc, markerOffset, 0, [marker(listId, containerFor(rule.blockType))]));
+  const listType = containerFor(rule.blockType);
+  ops.push(spliceAt(doc, markerOffset, 0, [
+    info.parent === "root"
+      ? marker(listId, listType)
+      : marker(listId, listType, {}, info.parent),
+  ]));
   ops.push(turnInto(doc, markerId, "list-item", alloc.alloc(1)[0]!));
   ops.push(indent(doc, markerId, listId, alloc.alloc(1)[0]!));
   if (checked !== undefined) ops.push(addMark(doc, markerOffset, markerOffset + 1, "checked", alloc.alloc(1)[0]!, checked));

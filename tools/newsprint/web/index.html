@@ -45,15 +45,13 @@
     <!-- The rail: indicators for open threads, and the group line for the rest. Outside
          #editor by construction -- anything inside the mount host belongs to the model. -->
     <aside id="rail" aria-label="conversation"></aside>
-    <!-- The Study pane: where a thread opened from the rail is actually READ (Task 6), and
+    <!-- The Margin pane: where a thread opened from the rail is actually READ (Task 6), and
          where a summoned agent's reply will land (Task 7's composer, an `#pane-composer`
          child pane.ts's `renderPane` never rebuilds). Sibling of #rail, not nested inside it
-         -- the rail is the index, this is the reading surface. Starts `hidden`; main.ts shows
-         it the instant a thread is opened and hides it again on close, same "boot notice"
-         posture #alarm and #booting already carry: a surface that isn't wired yet must not
-         look like one that is. -->
-    <div id="pane-scrim" hidden></div>
-    <aside id="pane" aria-label="thread" role="dialog" aria-modal="true" hidden>
+         -- the rail is the index, this is the complementary reading surface. It is deliberately
+         non-modal: on a wide desk the document remains visible and editable beside it. Starts
+         `hidden`; pane-shell.ts unhides the chrome only after it is wired. -->
+    <aside id="pane" aria-label="thread" hidden>
       <div id="pane-resize" role="separator" aria-orientation="vertical" aria-label="resize thread pane"></div>
     </aside>
     <script type="module" src="./dist/bundle.js"></script>

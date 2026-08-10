@@ -20,6 +20,7 @@ import { render, type ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { Button } from "./ui.tsx";
 import { SURFACE_ATTR, type SurfaceFeatures } from "./surfaces.ts";
+import { LAYOUT_CHANGE_EVENT } from "./layout-refresh.ts";
 
 export interface FloatingToolbarOpts {
   readonly host: HTMLElement;
@@ -457,6 +458,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
   document.addEventListener("keydown", onKeyDown);
   window.addEventListener("resize", onReposition);
   window.addEventListener("scroll", onReposition, true);
+  window.addEventListener(LAYOUT_CHANGE_EVENT, onReposition);
 
   paint();
 
@@ -471,6 +473,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
     document.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("resize", onReposition);
     window.removeEventListener("scroll", onReposition, true);
+    window.removeEventListener(LAYOUT_CHANGE_EVENT, onReposition);
     render(null, shell);
     shell.remove();
   };

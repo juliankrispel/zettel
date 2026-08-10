@@ -19,6 +19,7 @@ import { createComposer } from "./composer.ts";
 import { deriveAgentWork, mandateFromTxn, type AgentWorkClaim } from "./agent-work.ts";
 import { createWriter, MintRefusedError, type Writer } from "./writes.ts";
 import { createPaneShell, type PaneShell } from "./pane-shell.ts";
+import { createLayoutRefreshScheduler, LAYOUT_CHANGE_EVENT } from "./layout-refresh.ts";
 import { mentionableFrom, type MentionableSeat } from "./mention-menu.ts";
 import { DOCUMENT_FEATURES, registerSurface, surfaceAt, type SurfaceHandle } from "./surfaces.ts";
 import { mountTurnEditor, replyToMarkdown, type TurnEditor } from "./turn-editor.ts";
@@ -33,6 +34,7 @@ import {
 } from "./attention.ts";
 import { groupWorkingClaims, renderAttentionPanel } from "./attention-panel.tsx";
 import { createVisibleReadTracker, markOwnArrivalRead, observeReadableVisibility } from "./attention-read.ts";
+import { openAttentionReadLedger, type AttentionReadLedger } from "./attention-persistence.ts";
 import { classifyTxnActivity } from "./activity.ts";
 import { selectorFor } from "./thread-class.ts";
 import { renderThreadUnread } from "./marginalia.ts";
@@ -69,6 +71,10 @@ if (AGENT === null) {
   document.body.textContent = "newsprint: missing ?agent= parameter";
   throw new Error("newsprint: missing ?agent= parameter");
 }
+// The absolute record directory is stable across ordinary `zettel edit` sessions. A surface
+// without `?doc=` is scoped to the butler's /doc endpoint instead; either way the reader-local
+// ledger cannot leak acknowledgements between two records served from the same browser origin.
+const ATTENTION_RECORD = DOC_DIR ?? new URL("/doc", BUTLER).href;
 
 const $ = (id: string) => document.getElementById(id)!;
 
@@ -121,17 +127,18 @@ let selectionTimer: ReturnType<typeof setTimeout> | null = null;
 let lastSelectionPayload = "";
 
 // Reader-local attention state. None of this is ever written back to the record: the arrival
-// log is what THIS tab saw on the SSE stream; the history boundary and visibly-read file set
-// are what THIS reader has had a chance to inspect. All die with the tab, which is the correct lifetime for "have I looked at this yet" —
-// a receipt visible to other seats would be a different feature with different consent.
+// log is the presentation order THIS tab saw, while exact read transaction filenames live in
+// IndexedDB under this record + reader seat. A refresh can therefore reconstruct unread without
+// creating a receipt any collaborator can observe.
 const arrivals = createArrivalLog();
 // The mount's own thread opener, handed over by `mountConversation` once it exists.
 let openThreadInMount: ((handle: string) => void) | null = null;
 let attentionOpen = false;
-// History present when this tab loaded starts read. Live files are acknowledged individually,
-// only after their concrete destination has stayed visibly readable for a short dwell.
-let attentionHistoryWatermark = -1;
-const attentionReadFiles = new Set<string>();
+// Before `load()` hydrates IndexedDB the empty set only paints the empty arrival log. Afterwards
+// every acknowledgement goes through `markAttentionRead`, which updates this set synchronously
+// and queues the durable write without putting storage latency on a repaint.
+let attentionReadFiles = new Set<string>();
+let attentionReadLedger: AttentionReadLedger | null = null;
 // Updated only when the Attention model changes, then cheaply re-applied when editor paints
 // rebuild the rail. This keeps the keypress repaint seam O(rendered thread cards), not O(history).
 let cachedUnreadThreadMessages: ReadonlyMap<string, number> = new Map();
@@ -172,24 +179,23 @@ const rememberWorkMandates = (files: readonly { readonly name: string; readonly 
  *     order the Store replays by (`compareOrder`: seq, agent, first counter), which is the one
  *     order every replica agrees on. It is explicitly NOT claimed-time order — pin (1) holds
  *     for backfill exactly as it holds live.
- * (2) They are seeded as plain `txn` arrivals with no mention flags. The butler computes
- *     recipients server-side and does not do so retroactively, and re-deriving that here would
- *     mean parsing mention marks in a second place. Since the backfill lands BELOW the
- *     watermark (see below) it cannot affect the badge, so the missing flag costs a highlight
- *     on already-read history and nothing else.
+ * (2) Mention routing is re-derived structurally with `mentionedSeats`, the SAME parser the
+ *     butler uses. Persisting only read identity while dropping a still-unread mention's routing
+ *     would preserve the count but silently demote “needs you” after refresh.
  *
- * The watermark is then set past the whole backfill: a tab that has just opened should not
- * claim 200 unread items the reader never had a chance to miss. History starts read; only what
- * arrives while this tab is watching can make the bell ring.
+ * First-visit history is baselined by `openAttentionReadLedger` before this runs. On later
+ * visits any file absent from that durable read set remains unread, including late offline work.
  */
 const seedAttentionFromRecord = (files: readonly { readonly name: string; readonly json: string }[]): void => {
   for (const f of [...files].sort(compareOrder)) {
     const env = txnFromJson(f.json);
     const activity = classifyTxnActivity(env.ops);
+    const mentionsReader = mentionedSeats(env).includes(AGENT);
     arrivals.offer({
-      kind: "txn",
+      kind: mentionsReader ? "mention" : "txn",
       file: f.name,
       seat: env.agent,
+      ...(mentionsReader ? { to: AGENT } : {}),
       ...(env.meta.time === undefined ? {} : { claimedTime: env.meta.time }),
       activity: activity.kind,
       ...(activity.thread === undefined ? {} : { thread: activity.thread }),
@@ -197,7 +203,6 @@ const seedAttentionFromRecord = (files: readonly { readonly name: string; readon
       ...(activity.anchor === undefined ? {} : { anchor: activity.anchor }),
     });
   }
-  attentionHistoryWatermark = arrivals.events().length - 1;
 };
 
 const goToThread = (handle: string, scrollAnchor = true): void => {
@@ -236,9 +241,22 @@ const blockIdContaining = (anchorKey: string): string | null => {
 
 const attentionModel = () => buildAttention(arrivals.events(), {
   reader: AGENT,
-  watermark: attentionHistoryWatermark,
+  // First-visit history is inserted into `readFiles`; after that, stable file identity alone
+  // decides unread. An arrival index cannot survive a reload or detect late-merged files.
+  watermark: -1,
   readFiles: attentionReadFiles,
 });
+
+const markAttentionRead = (files: readonly string[]): boolean => {
+  if (attentionReadLedger !== null) return attentionReadLedger.markRead(files);
+  let changed = false;
+  for (const file of files) {
+    if (attentionReadFiles.has(file)) continue;
+    attentionReadFiles.add(file);
+    changed = true;
+  }
+  return changed;
+};
 
 const attentionHighlightTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
 
@@ -255,13 +273,7 @@ const highlightAttentionTarget = (target: HTMLElement): void => {
 const visibleReadTracker = createVisibleReadTracker({
   observe: observeReadableVisibility,
   onRead: (files) => {
-    let changed = false;
-    for (const file of files) {
-      if (attentionReadFiles.has(file)) continue;
-      attentionReadFiles.add(file);
-      changed = true;
-    }
-    if (changed) paintAttention();
+    if (markAttentionRead(files)) paintAttention();
   },
 });
 
@@ -294,11 +306,9 @@ const attentionTargetElement = (entry: FeedEntry): HTMLElement | null => {
  * is acknowledged independently only after its own target survives the visibility dwell.
  */
 const watchAttentionItem = (item: AttentionItem, scrollToFirst: boolean): boolean => {
-  const arrivalByFile = new Map(arrivals.events().map((event, arrival) => [event.file, arrival]));
   const pending = [...item.targets].reverse().map((entry) => ({
     entry,
-    files: entry.files.filter((file) =>
-      (arrivalByFile.get(file) ?? -1) > attentionHistoryWatermark && !attentionReadFiles.has(file)),
+    files: entry.files.filter((file) => !attentionReadFiles.has(file)),
   })).filter(({ files }) => files.length > 0);
 
   const filesByElement = new Map<HTMLElement, string[]>();
@@ -376,8 +386,7 @@ const paintAttention = (): void => {
         paintAttention();
       },
       onMarkAllRead: () => {
-        attentionHistoryWatermark = arrivals.events().length - 1;
-        attentionReadFiles.clear();
+        markAttentionRead(arrivals.events().map((event) => event.file));
         pendingAttentionThreads.clear();
         paintAttention();
       },
@@ -429,6 +438,13 @@ let workingClaims: readonly WorkingClaim[] = [];
 // reasoning boot.ts's doc comment gives for why it doesn't own this either.
 let activeHandle: string | null = null;
 let paneShell: PaneShell | null = null;
+let conversationLayoutRefresh: (() => void) | null = null;
+const scheduleConversationLayoutRefresh = createLayoutRefreshScheduler(() => {
+  // Rail geometry and body-mounted floating tools share one frame-coalesced, presentation-only
+  // seam. The toolbar remeasures its live DOM range; neither path touches Store or editor state.
+  conversationLayoutRefresh?.();
+  window.dispatchEvent(new Event(LAYOUT_CHANGE_EVENT));
+});
 let commentsSidebarVisible = true;
 let lastPaneHandle: string | null = null;
 
@@ -484,6 +500,7 @@ const installMastheadMeasure = (): void => {
   } else {
     addEventListener("resize", syncMastheadHeight);
   }
+  addEventListener("resize", scheduleConversationLayoutRefresh);
 };
 
 const syncCommentsSidebarVisibility = (): void => {
@@ -888,7 +905,7 @@ const connect = (): void => {
       const found = client?.files().find((f) => f.name === frame.file);
       const env = found === undefined ? null : tryEnvelope(found.json);
       const activity = env === null ? null : classifyTxnActivity(env.ops);
-      markOwnArrivalRead(frame.file, frame.mintingSeat, AGENT, attentionReadFiles);
+      markOwnArrivalRead(frame.file, frame.mintingSeat, AGENT, markAttentionRead);
       const attentionChanged = arrivals.offer({
         kind,
         file: frame.file,
@@ -903,8 +920,7 @@ const connect = (): void => {
         }),
       });
       paintAttention();
-      const arrival = arrivals.events().findIndex((event) => event.file === frame.file);
-      const startsUnread = arrival > attentionHistoryWatermark && !attentionReadFiles.has(frame.file);
+      const startsUnread = !attentionReadFiles.has(frame.file);
       if (attentionChanged && startsUnread && activity?.thread !== undefined) {
         const thread = activity.thread;
         pendingAttentionThreads.add(thread);
@@ -1011,6 +1027,13 @@ const load = async (): Promise<void> => {
   syncCommentsSidebarVisibility();
   const body = (await (await fetch(`${BUTLER}/doc`)).json()) as { base: unknown; txns: { name: string; content: unknown }[] };
   const files = asFiles(body.txns);
+  attentionReadLedger = await openAttentionReadLedger({
+    record: ATTENTION_RECORD,
+    reader: AGENT,
+    initialFiles: files.map((file) => file.name),
+    onError: (error) => console.warn("newsprint: attention read state is tab-local", error),
+  });
+  attentionReadFiles = attentionReadLedger.readFiles;
   client = new Client(AGENT, JSON.stringify(body.base), files, skips.sink);
   rememberWorkMandates(files);
   for (const agent of agentsFromFiles(files)) seatsInRecord.add(agent);
@@ -1028,8 +1051,8 @@ const load = async (): Promise<void> => {
   // nothing after this line ever re-appends or replaces it.
   paneShell = createPaneShell({
     paneEl: $("pane"),
-    scrimEl: $("pane-scrim"),
     onClose: () => { activeHandle = null; paintPane(); },
+    onLayoutChange: scheduleConversationLayoutRefresh,
     restoreFocus: () => {
       if (lastPaneHandle !== null && commentsSidebarVisible) {
         const card = [...$("rail").querySelectorAll<HTMLElement>(".rail-card")]
@@ -1068,6 +1091,7 @@ const load = async (): Promise<void> => {
     // separate repaint call belongs here; see `onRepaint`'s own comment for why NOT wiring a
     // second `editor.subscribe` matters (round-1 review, Important).
     registerOpenThread: (open) => { openThreadInMount = open; },
+    registerLayoutRefresh: (refresh) => { conversationLayoutRefresh = refresh; },
     onOpen: (handle) => {
       activeHandle = handle;
       lastPaneHandle = handle;

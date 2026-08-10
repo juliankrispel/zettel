@@ -331,13 +331,8 @@ export const renderPane = (opts: RenderPaneOpts): void => {
     // on `body` itself is still avoided so `#pane-body`'s own children survive as containers.
     headHost(body).replaceChildren();
     repliesHost(body).replaceChildren();
-    paneEl.classList.remove("is-open");
-    paneEl.setAttribute("aria-hidden", "true");
     return;
   }
-  paneEl.hidden = false;
-  paneEl.classList.add("is-open");
-  paneEl.setAttribute("aria-hidden", "false");
 
   const head = headHost(body);
   head.replaceChildren(header(view, opts), excerpt(view));

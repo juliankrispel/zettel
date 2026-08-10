@@ -1,6 +1,6 @@
 const STORAGE_KEY = "newsprint:pane-width";
-const MIN_WIDTH = 280;
-const MAX_VIEWPORT_RATIO = 0.92;
+const MIN_WIDTH_REM = 20;
+const MAX_WIDTH_REM = 24;
 
 interface PaneStorage {
   getItem(key: string): string | null;
@@ -20,13 +20,15 @@ const safeStorage = (): PaneStorage | null => {
 };
 
 const clampWidth = (width: number): number => {
-  const max = Math.max(MIN_WIDTH, Math.floor(window.innerWidth * MAX_VIEWPORT_RATIO));
-  return Math.min(max, Math.max(MIN_WIDTH, Math.round(width)));
+  const rootSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  const max = Math.min(window.innerWidth, rootSize * MAX_WIDTH_REM);
+  const min = Math.min(max, rootSize * MIN_WIDTH_REM);
+  return Math.round(Math.min(max, Math.max(min, width)));
 };
 
-const applyWidth = (paneEl: HTMLElement, width: number): number => {
+const applyWidth = (width: number): number => {
   const next = clampWidth(width);
-  paneEl.style.setProperty("--pane-width", `${next}px`);
+  document.body.style.setProperty("--pane-width", `${next}px`);
   return next;
 };
 
@@ -48,26 +50,38 @@ const rememberWidth = (storage: PaneStorage | null, width: number): void => {
 
 export const createPaneShell = (opts: {
   readonly paneEl: HTMLElement;
-  readonly scrimEl: HTMLElement;
   readonly onClose: () => void;
+  readonly onLayoutChange?: () => void;
   readonly restoreFocus?: () => HTMLElement | null;
   readonly storage?: PaneStorage | null;
 }): PaneShell => {
-  const { paneEl, scrimEl } = opts;
+  const { paneEl } = opts;
   const storage = opts.storage === undefined ? safeStorage() : opts.storage;
   const saved = readSavedWidth(storage);
   if (saved !== undefined && saved !== null && /^\d+px$/.test(saved)) {
-    applyWidth(paneEl, Number.parseInt(saved, 10));
+    applyWidth(Number.parseInt(saved, 10));
   }
 
   paneEl.hidden = false;
-  scrimEl.hidden = false;
   paneEl.setAttribute("aria-hidden", "true");
-  paneEl.setAttribute("role", "dialog");
-  paneEl.tabIndex = -1;
+  paneEl.removeAttribute("role");
+  paneEl.removeAttribute("aria-modal");
 
   let open = false;
   let returnFocus: HTMLElement | null = null;
+
+  // Whether the caret is inside the pane, tracked as focus MOVES rather than read at close time.
+  // Reading `document.activeElement` inside `setOpen(false)` is too late to be true: `paintPane`
+  // renders the pane and only then flips this shell, so `renderPane`'s
+  // `head.replaceChildren(...)` has already detached the `.pane-close` the reader pressed and
+  // focus has fallen to `<body>`. The check then reported "focus was outside" on the ONE path
+  // the restore exists for -- close by button, by Escape while the button holds focus, or with
+  // an in-turn editor open -- and nothing was focused. Removing a focused node fires no
+  // `focusin`, so this flag survives the very rebuild that defeated the old reading.
+  let focusInside = false;
+  const handleFocusIn = (event: FocusEvent): void => {
+    focusInside = event.target instanceof Node && paneEl.contains(event.target);
+  };
 
   // The pane is a non-modal study surface. The masthead deliberately remains visible above
   // its scrim, the record may still hold the keyboard caret, and the write alarm must remain
@@ -80,16 +94,15 @@ export const createPaneShell = (opts: {
     opts.onClose();
   };
 
-  scrimEl.addEventListener("click", opts.onClose);
-
   const handle = paneEl.querySelector<HTMLElement>("#pane-resize");
   handle?.addEventListener("mousedown", (down) => {
     down.preventDefault();
     document.body.classList.add("is-resizing-pane");
 
     const move = (e: MouseEvent): void => {
-      const width = applyWidth(paneEl, window.innerWidth - e.clientX);
+      const width = applyWidth(window.innerWidth - e.clientX);
       rememberWidth(storage, width);
+      opts.onLayoutChange?.();
     };
     const up = (): void => {
       document.body.classList.remove("is-resizing-pane");
@@ -104,17 +117,21 @@ export const createPaneShell = (opts: {
   return {
     setOpen(nextOpen) {
       paneEl.classList.toggle("is-open", nextOpen);
-      scrimEl.classList.toggle("is-open", nextOpen);
+      document.body.classList.toggle("is-margin-open", nextOpen);
       paneEl.setAttribute("aria-hidden", nextOpen ? "false" : "true");
       if (nextOpen === open) return;
       open = nextOpen;
+      opts.onLayoutChange?.();
       if (open) {
         returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        focusInside = false;
         document.addEventListener("keydown", handleKeyDown);
-        (paneEl.querySelector<HTMLElement>(".pane-close") ?? paneEl).focus();
+        document.addEventListener("focusin", handleFocusIn);
       } else {
         document.removeEventListener("keydown", handleKeyDown);
-        const target = opts.restoreFocus?.() ?? returnFocus;
+        document.removeEventListener("focusin", handleFocusIn);
+        const target = focusInside ? opts.restoreFocus?.() ?? returnFocus : null;
+        focusInside = false;
         returnFocus = null;
         if (target?.isConnected) target.focus();
       }

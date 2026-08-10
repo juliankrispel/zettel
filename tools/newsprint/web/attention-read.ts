@@ -13,11 +13,10 @@ export const markOwnArrivalRead = (
   file: string,
   mintingSeat: string,
   reader: string,
-  readFiles: Set<string>,
+  markRead: (files: readonly string[]) => boolean,
 ): boolean => {
   if (mintingSeat !== reader) return false;
-  readFiles.add(file);
-  return true;
+  return markRead([file]);
 };
 
 /**
