@@ -12,7 +12,7 @@ const imageExt = (path: string): string => {
 };
 
 /** Import bytes once under their content hash, then write only the durable reference. */
-export const cmdImage = (dir: string, source: string, alt: string, seat: string): void => {
+export const cmdImage = (dir: string, source: string, alt: string, seat: string, message: string | null = null): void => {
   if (!existsSync(source) || !statSync(source).isFile()) throw new Error(`zettel image: file not found: ${source}`);
   const ext = imageExt(source);
   const bytes = readFileSync(source);
@@ -21,5 +21,5 @@ export const cmdImage = (dir: string, source: string, alt: string, seat: string)
   const target = join(dir, relative);
   mkdirSync(join(dir, "assets"), { recursive: true });
   if (!existsSync(target)) copyFileSync(source, target);
-  cmdAppend(dir, `![${alt || basename(source)}](${relative})`, seat);
+  cmdAppend(dir, `![${alt || basename(source)}](${relative})`, seat, { message });
 };

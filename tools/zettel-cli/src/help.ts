@@ -40,7 +40,7 @@ export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE"] as const;
 
 export const VERBS: Record<string, VerbHelp> = {
   init: {
-    usage: "zettel init <dir>",
+    usage: "zettel init [-m <message>] <dir>",
     example: "zettel init thesis.zettel",
     prose:
       "Creates an empty record: a base plus one birth transaction under your seat.\n" +
@@ -78,17 +78,20 @@ export const VERBS: Record<string, VerbHelp> = {
       "platform's opener).",
   },
   append: {
-    usage: "zettel append <dir> <markdown>",
+    usage: "zettel append [--before <handle>] [--after <handle>] [--message <text>] <dir> <markdown>",
     example: `zettel append thesis.zettel "The argument begins **here**."`,
     prose:
       "Appends one or more blocks at the end of the document, as one transaction.\n" +
+      "--before/--after place the new sibling beside a permanent block handle; choose one.\n" +
+      "The inherited parent must accept every inserted block; incompatible placement refuses.\n" +
+      "Beside a list item, matching list markdown (- item or 1. item) adds item siblings.\n" +
       "Subset: paragraphs, # and ## headings, bold, italic, links.\n" +
       "Everything after <dir> is your text, verbatim — a word that looks like a flag,\n" +
       "including --, is written exactly as you typed it. (Use -- before a <dir> whose\n" +
       "own name starts with a dash.)",
   },
   image: {
-    usage: "zettel image <dir> <file> [alt text]",
+    usage: "zettel image [-m <message>] <dir> <file> [alt text]",
     example: `zettel image thesis.zettel diagram.png "Concurrent edits"`,
     prose:
       "Imports a PNG, JPEG, GIF, or WebP into the record's content-addressed assets/\n" +
@@ -113,7 +116,8 @@ export const VERBS: Record<string, VerbHelp> = {
       "--show-deleted also reveals retracted threads and replies.\n" +
       "--block reads one named block plus optional neighbouring blocks; --thread\n" +
       "reads one whole conversation. --handles --json gives you one stable block\n" +
-      "object per line, so a batch never has to parse padded human columns.\n" +
+      "object per line, including one frozen reading token shared by the snapshot,\n" +
+      "so a batch never has to parse padded human columns.\n" +
       "--since compares the current reading with a transaction Lamport sequence.\n" +
       "It is a causal snapshot diff, not the butler's process-local event cursor;\n" +
       "if older offline writes may arrive later, take a full reading instead.\n" +
@@ -132,7 +136,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "a query that contains spaces. --json prints one result object per line.",
   },
   comment: {
-    usage: "zettel comment [--butler <url>] <dir> <block-handle> <text>",
+    usage: "zettel comment [--butler <url>] [-m <message>] <dir> <block-handle> <text>",
     example: `zettel comment thesis.zettel BLOCK-HANDLE "Is this the strongest form?"`,
     prose:
       "Opens a thread anchored to a block. The text becomes the first reply, and the\n" +
@@ -144,18 +148,27 @@ export const VERBS: Record<string, VerbHelp> = {
       "after it is your text, verbatim.",
   },
   revise: {
-    usage: "zettel revise <dir> <block-handle> <new-text>",
+    usage: "zettel revise [--reading <token>] [--old <text>] [--new <text>] [--at <span>] [--expect <text>] [--require-fresh] [--message <text>] <dir> [block-handle] [legacy-new-text]",
     example: `zettel revise thesis.zettel BLOCK-HANDLE "The argument begins here, revised."`,
     prose:
-      "Replaces one block's plain text in place, as one transaction. The block handle\n" +
-      "comes from 'zettel read <dir> --handles' — copy one verbatim.\n" +
+      "For a surgical edit, take the reading token and block handle from 'read\n" +
+      "--handles --json', then pass --reading, --old and --new. The old text is\n" +
+      "matched in that frozen reading and only changed characters get new authorship.\n" +
+      "Duplicates refuse with usable span tokens; retry one with --at and --new.\n" +
+      "Concurrent work merges while the named span remains live; a fully deleted span\n" +
+      "refuses. --require-fresh first checks text and marks, names who touched the span,\n" +
+      "and writes nothing even for an identical peer edit. --expect optionally checks\n" +
+      "a span's frozen text. Successful merges report the bytes live inside the named\n" +
+      "boundaries immediately before writing.\n" +
+      "The legacy positional form remains for whole-block/structural replacement.\n" +
       "The new text is parsed through the same markdown grammar as append. Compatible\n" +
       "single-block revisions preserve the block marker; structural revisions say their\n" +
-      "blast radius and print the old text they replaced.\n" +
-      "Everything after the block handle is your new text, verbatim.",
+      "blast radius and print the old text they replaced. Structured options must come\n" +
+      "before <dir>; an option immediately after the handle refuses instead of becoming\n" +
+      "replacement prose. Otherwise everything after the handle is new text, verbatim.",
   },
   remove: {
-    usage: "zettel remove <dir> <block-handle>",
+    usage: "zettel remove [-m <message>] <dir> <block-handle>",
     example: "zettel remove thesis.zettel BLOCK-HANDLE",
     prose:
       "Removes one live body block as a new attributed tombstone transaction.\n" +
@@ -164,7 +177,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "the record history is never rewritten.",
   },
   reply: {
-    usage: "zettel reply [--butler <url>] <dir> <thread-handle> <markdown>",
+    usage: "zettel reply [--butler <url>] [-m <message>] <dir> <thread-handle> <markdown>",
     example: `zettel reply thesis.zettel THREAD-HANDLE "Agreed — @julian, does that land?"`,
     prose:
       "Replies to a thread. The handle may be thread=... or any reply=... inside it;\n" +
@@ -177,7 +190,7 @@ export const VERBS: Record<string, VerbHelp> = {
       "text, verbatim, so a line of prose containing --butler stays prose.",
   },
   answer: {
-    usage: "zettel answer [--butler <url>] <dir> <thread-handle|reply-handle|wake-file> <markdown>",
+    usage: "zettel answer [--butler <url>] [-m <message>] <dir> <thread-handle|reply-handle|wake-file> <markdown>",
     example: `zettel answer thesis.zettel THREAD-HANDLE "Agreed — @julian, does that land?"`,
     prose:
       "Agent-safe reply. The target may be a thread= handle, a reply= handle, or the\n" +
@@ -187,17 +200,17 @@ export const VERBS: Record<string, VerbHelp> = {
       "verbatim.",
   },
   react: {
-    usage: "zettel react <dir> <thread> <target> <emoji> [--off]",
+    usage: "zettel react [-m <message>] <dir> <thread> <target> <emoji> [--off]",
     example: "zettel react thesis.zettel THREAD-HANDLE THREAD-HANDLE 👍",
     prose: "Adds or removes an emoji reaction. Target == thread reacts to the opening comment.",
   },
   resolve: {
-    usage: "zettel resolve <dir> <thread-handle>",
+    usage: "zettel resolve [-m <message>] <dir> <thread-handle>",
     example: "zettel resolve thesis.zettel THREAD-HANDLE",
     prose: "Marks a thread resolved. Don't resolve threads you did not open.",
   },
   retract: {
-    usage: "zettel retract <dir> <thread> [reply]",
+    usage: "zettel retract [-m <message>] <dir> <thread> [reply]",
     example: "zettel retract thesis.zettel THREAD-HANDLE",
     prose:
       "Retracts a thread, or one reply within it. Nothing is deleted — a retraction is\n" +
@@ -251,6 +264,9 @@ Identity: everything you write is attributed to your seat. 'zettel init' asks
           your global human default. 'zettel seat --global <name>' shows or
           changes it. Override per-command with --agent <name> or ZETTEL_AGENT.
           There is no shared default seat — writes refuse without one.
+
+Intent:   record write verbs accept -m/--message with one line of claimed intent.
+          The message is attributed speech; the transaction ops remain the evidence.
 
 Arguments: options are read up to the point a verb's own free text begins —
           after <dir> for 'append', after the image file for 'image', after the handle for 'comment', 'revise',

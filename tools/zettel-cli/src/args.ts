@@ -148,7 +148,7 @@ export interface ParsedArgv {
   readonly error: string | null;
 }
 
-const ALIAS: Readonly<Record<string, string>> = { h: "help" };
+const ALIAS: Readonly<Record<string, string>> = { h: "help", m: "message" };
 
 /**
  * @param textAfter verb → how many positionals (the verb itself counts as the first) may precede
@@ -219,10 +219,13 @@ export const parseArgv = (
  * whoever added it remembered to extend a hand-written array of names.
  */
 export const CLI_OPTIONS: OptionSpec = {
-  value: ["agent", "butler", "port", "butler-port", "block", "thread", "context", "since"],
+  value: [
+    "agent", "butler", "port", "butler-port", "block", "thread", "context", "since",
+    "message", "before", "after", "reading", "old", "new", "at", "expect",
+  ],
   boolean: [
     "help", "authors", "handles", "comments", "show-deleted", "markdown", "off", "no-browser",
-    "repo", "claude", "user", "check", "wake-on-agents", "next", "json", "global",
+    "repo", "claude", "user", "check", "wake-on-agents", "next", "json", "global", "require-fresh",
   ],
 };
 

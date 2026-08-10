@@ -17,7 +17,7 @@ import { parseArgv, CLI_OPTIONS, TEXT_AFTER } from "./args.ts";
 import { runWatch } from "./watch/index.ts";
 import type { Wake } from "./watch/decide.ts";
 import { fetchRoster } from "./watch/dispatch.ts";
-import { readDir, writeTxn } from "./doc-io.ts";
+import { readDir, withTxnMessage, writeTxn } from "./doc-io.ts";
 import { cmdInit } from "./init.ts";
 import { cmdAppend } from "./append.ts";
 import { cmdImage } from "./image.ts";
@@ -37,6 +37,10 @@ import {
 } from "./reading.ts";
 import { findReadings, renderFindJson, renderFindText } from "./find.ts";
 import { readSince, renderSince } from "./since.ts";
+import {
+  alreadyApplied, currentReading, liveTargetText, quotedTarget, resolveReading, targetFullyDeleted, tokenTarget, touchingAgents,
+  validateMessage,
+} from "./structured-writes.ts";
 
 // The advisor's headless CLI (model + projection only — no DOM, no editor). Consumer-zero
 // for the collaboration core: it reads a doc DIRECTORY from disk, projects it, and appends
@@ -160,8 +164,9 @@ const cmdRead = (dir: string, flags: ReadonlySet<string>, scope: ReadScopeOption
     if (flags.has("comments") || flags.has("markdown") || flags.has("show-deleted") || selected.length > 0) {
       throw new Error("read: --handles --json cannot be mixed with comments, markdown, deleted, or scoped output");
     }
-    const c = clientFor(dir, resolveSeat(dir, ARGV_AGENT)?.seat ?? "anonymous/read");
-    const output = renderBodyJson(bodyReadings(c.doc));
+    const { baseJson, txns } = readDir(dir);
+    const c = new Client(resolveSeat(dir, ARGV_AGENT)?.seat ?? "anonymous/read", baseJson, txns);
+    const output = renderBodyJson(bodyReadings(c.doc), currentReading(baseJson, txns, c.doc).token);
     if (output.length > 0) console.log(output);
     return;
   }
@@ -290,7 +295,13 @@ const shellQuote = (s: string): string => `'${s.split("'").join(`'"'"'`)}'`;
 const resumeWatchCommand = (opts: { dir: string; seat: string; butler: string }): string =>
   `${cliInvocation()} --agent ${shellQuote(opts.seat)} watch ${shellQuote(opts.dir)} --butler ${shellQuote(opts.butler)} --next --json`;
 
-const cmdComment = async (dir: string, handle: string, textArg: string, butler: string | null): Promise<void> => {
+const cmdComment = async (
+  dir: string,
+  handle: string,
+  textArg: string,
+  butler: string | null,
+  message: string | null,
+): Promise<void> => {
   const c = clientFor(dir, requireAgent(dir));
   const range = requireBodyBlock(c.doc, dir, handle, "comment");
   // The listing and this refusal share the same logical block range, so they cannot disagree
@@ -306,16 +317,18 @@ const cmdComment = async (dir: string, handle: string, textArg: string, butler: 
   //
   // Opening a thread and mentioning an agent in one command is the real first-use path for a fresh
   // watcher, so it goes through the same minting set rather than being a second, weaker door.
-  const { file, handle: thread } = c.comment(range.from, range.to, Date.now());
-  const reply = textArg
+  const { file: rawFile, handle: thread } = c.comment(range.from, range.to, Date.now());
+  const rawReply = textArg
     ? c.reply(thread, textArg, Date.now(), await mintableSeats(c.doc, butler))
     : null;
+  const file = withTxnMessage(rawFile, message);
+  const reply = rawReply === null ? null : withTxnMessage(rawReply, message);
   writeTxn(dir, file);
   if (reply) writeTxn(dir, reply);
   console.log(`commented ${handle} → thread ${thread}${reply ? summoned(reply) : ""}${actingSuffix()}`);
 };
 
-const cmdRevise = (dir: string, handle: string, newText: string): void => {
+const cmdRevise = (dir: string, handle: string, newText: string, message: string | null): void => {
   const c = clientFor(dir, requireAgent(dir));
   const range = requireBodyBlock(c.doc, dir, handle, "revise");
   const oldText = materialize(c.doc).slice(range.from, range.to);
@@ -336,7 +349,7 @@ const cmdRevise = (dir: string, handle: string, newText: string): void => {
     newText,
     Date.now(),
   );
-  writeTxn(dir, result.file);
+  writeTxn(dir, withTxnMessage(result.file, message));
   console.log(`revised ${handle}${actingSuffix()}`);
   if (!result.preservedMarker || result.insertedBlocks !== 1) {
     console.log(`blast radius: replaced 1 block with ${result.insertedBlocks} block${result.insertedBlocks === 1 ? "" : "s"}`);
@@ -351,18 +364,92 @@ const cmdRevise = (dir: string, handle: string, newText: string): void => {
   console.log(oldText);
 };
 
-const cmdRemove = (dir: string, handle: string): void => {
+interface SurgicalReviseOptions {
+  readonly handle: string | null;
+  readonly reading: string | null;
+  readonly oldText: string | null;
+  readonly newText: string;
+  readonly at: string | null;
+  readonly expect: string | null;
+  readonly requireFresh: boolean;
+  readonly message: string | null;
+}
+
+const cmdSurgicalRevise = (dir: string, opts: SurgicalReviseOptions): void => {
+  const seat = requireAgent(dir);
+  const { baseJson, txns } = readDir(dir);
+  const target = opts.at !== null
+    ? (() => {
+        if (opts.handle !== null || opts.reading !== null || opts.oldText !== null) {
+          throw new Error("zettel revise: --at replaces the block/--reading/--old address; choose one form. Nothing was written.");
+        }
+        return tokenTarget(baseJson, txns, opts.at, opts.expect);
+      })()
+    : (() => {
+        if (opts.handle === null || opts.reading === null || opts.oldText === null) {
+          throw new Error(
+            "zettel revise: quoted edits need <block-handle>, --reading, --old, and --new. Nothing was written.",
+          );
+        }
+        if (opts.expect !== null) throw new Error("zettel revise: --expect belongs to --at. Nothing was written.");
+        const reading = resolveReading(baseJson, txns, opts.reading);
+        const block = requireBodyBlock(reading.doc, dir, opts.handle, "revise");
+        return quotedTarget(reading, block, opts.oldText);
+      })();
+
+  const client = new Client(seat, baseJson, txns);
+  if (opts.requireFresh) {
+    const agents = touchingAgents(txns, target, client.doc);
+    if (agents.length > 0) {
+      throw new Error(
+        `zettel revise: target span was touched since ${target.reading.token} by ${agents.join(", ")}. ` +
+        `Re-read or omit --require-fresh to merge as peers. Nothing was written.`,
+      );
+    }
+  }
+  if (target.oldText === opts.newText) {
+    console.log(`unchanged span ${target.span}${actingSuffix()}`);
+    return;
+  }
+  if (alreadyApplied(txns, target, opts.newText)) {
+    process.stdout.write(
+      `already applied span ${target.span}${actingSuffix()}\nreplacement bytes follow:\n${opts.newText}`,
+    );
+    return;
+  }
+  if (targetFullyDeleted(client.doc, target)) {
+    throw new Error(
+      `zettel revise: named span ${target.span} is no longer live; every position it named was deleted after ` +
+      `${target.reading.token}. Re-read before writing. Nothing was written.`,
+    );
+  }
+
+  const replacedText = liveTargetText(client.doc, target);
+  const raw = client.replaceTextFromSnapshot(target.reading.doc, target.from, target.oldText, opts.newText, Date.now());
+  writeTxn(dir, withTxnMessage(raw, opts.message));
+  process.stdout.write(
+    `revised span ${target.span}${actingSuffix()}\nreplaced bytes follow:\n${replacedText}`,
+  );
+};
+
+const cmdRemove = (dir: string, handle: string, message: string | null): void => {
   const c = clientFor(dir, requireAgent(dir));
   const block = requireBodyBlock(c.doc, dir, handle, "remove");
   const removed = materialize(c.doc).slice(block.from, block.to);
   const file = c.deleteRange(block.markerOffset, block.to - block.markerOffset, Date.now());
-  writeTxn(dir, file);
+  writeTxn(dir, withTxnMessage(file, message));
   // The payload owns EOF. console.log would append a newline the record did not contain and turn
   // an echo into a near-copy—the exact kind of quiet corruption this command exists to expose.
   process.stdout.write(`removed ${block.handle}${actingSuffix()}\nremoved bytes follow:\n${removed}`);
 };
 
-const cmdReply = async (dir: string, thread: string, textArg: string, butler: string | null): Promise<void> => {
+const cmdReply = async (
+  dir: string,
+  thread: string,
+  textArg: string,
+  butler: string | null,
+  message: string | null,
+): Promise<void> => {
   const c = clientFor(dir, requireAgent(dir));
   const target = resolveThread(c.doc, thread);
   if (target === null) {
@@ -373,12 +460,21 @@ const cmdReply = async (dir: string, thread: string, textArg: string, butler: st
       "or pass any reply= handle inside that thread.",
     );
   }
-  const file = c.reply(target.thread.handle, textArg, Date.now(), await mintableSeats(c.doc, butler));
+  const file = withTxnMessage(
+    c.reply(target.thread.handle, textArg, Date.now(), await mintableSeats(c.doc, butler)),
+    message,
+  );
   writeTxn(dir, file);
   console.log(`replied to ${target.thread.handle}${target.source === "reply" ? ` via ${thread}` : ""}${summoned(file)}${actingSuffix()}`);
 };
 
-const cmdAnswer = async (dir: string, targetArg: string, textArg: string, butler: string | null): Promise<void> => {
+const cmdAnswer = async (
+  dir: string,
+  targetArg: string,
+  textArg: string,
+  butler: string | null,
+  message: string | null,
+): Promise<void> => {
   const self = requireAgent(dir);
   const c = clientFor(dir, self);
   const byHandle = resolveThread(c.doc, targetArg);
@@ -392,7 +488,7 @@ const cmdAnswer = async (dir: string, targetArg: string, textArg: string, butler
       `Pass a thread= handle, a reply= handle, or the wake file printed by 'zettel watch --next --json'.`,
     );
   }
-  const file = c.reply(thread, textArg, Date.now(), await mintableSeats(c.doc, butler));
+  const file = withTxnMessage(c.reply(thread, textArg, Date.now(), await mintableSeats(c.doc, butler)), message);
   writeTxn(dir, file);
   await postWorking(butler, { seat: self, thread, file: wakeContext.thread === null ? null : targetArg }, true);
   console.log(`answered ${targetArg} in ${thread}${summoned(file)}${actingSuffix()}`);
@@ -402,25 +498,32 @@ const cmdAnswer = async (dir: string, targetArg: string, textArg: string, butler
   }
 };
 
-const cmdResolve = (dir: string, thread: string): void => {
+const cmdResolve = (dir: string, thread: string, message: string | null): void => {
   const c = clientFor(dir, requireAgent(dir));
   const target = requireThreadHandle(c.doc, dir, thread);
-  writeTxn(dir, c.resolve(target, Date.now()));
+  writeTxn(dir, withTxnMessage(c.resolve(target, Date.now()), message));
   console.log(`resolved ${target}${actingSuffix()}`);
 };
 
-const cmdReact = (dir: string, thread: string, target: string, emoji: string, off: boolean): void => {
+const cmdReact = (
+  dir: string,
+  thread: string,
+  target: string,
+  emoji: string,
+  off: boolean,
+  message: string | null,
+): void => {
   const c = clientFor(dir, requireAgent(dir));
   const targetThread = requireThreadHandle(c.doc, dir, thread);
-  writeTxn(dir, c.react(targetThread, target, emoji, !off, Date.now()));
+  writeTxn(dir, withTxnMessage(c.react(targetThread, target, emoji, !off, Date.now()), message));
   console.log(`${off ? "unreacted" : "reacted"} ${emoji} on ${target}${actingSuffix()}`);
 };
 
-const cmdRetract = (dir: string, thread: string, reply?: string): void => {
+const cmdRetract = (dir: string, thread: string, reply: string | undefined, message: string | null): void => {
   const c = clientFor(dir, requireAgent(dir));
   const targetThread = requireThreadHandle(c.doc, dir, thread);
   const file = reply ? c.retractReply(targetThread, reply, Date.now()) : c.retractThread(targetThread, Date.now());
-  writeTxn(dir, file);
+  writeTxn(dir, withTxnMessage(file, message));
   console.log((reply ? `retracted reply ${reply} in ${targetThread}` : `retracted thread ${targetThread}`) + actingSuffix());
 };
 
@@ -481,7 +584,19 @@ const READ_BLOCK = PARSED.options["block"] ?? null;
 const READ_THREAD = PARSED.options["thread"] ?? null;
 const READ_CONTEXT = PARSED.options["context"] ?? null;
 const READ_SINCE = PARSED.options["since"] ?? null;
+const APPEND_BEFORE = PARSED.options["before"] ?? null;
+const APPEND_AFTER = PARSED.options["after"] ?? null;
+const REVISE_READING = PARSED.options["reading"] ?? null;
+const REVISE_OLD = PARSED.options["old"] ?? null;
+const REVISE_NEW = PARSED.options["new"] ?? null;
+const REVISE_AT = PARSED.options["at"] ?? null;
+const REVISE_EXPECT = PARSED.options["expect"] ?? null;
+const MESSAGE_ARG = PARSED.options["message"] ?? null;
 const argv = PARSED.positionals;
+
+const SURGICAL_REVISE_OPTIONS = ["--reading", "--old", "--new", "--at", "--expect", "--require-fresh"] as const;
+const isMisplacedSurgicalReviseOption = (value: string): boolean =>
+  SURGICAL_REVISE_OPTIONS.some((option) => value === option || value.startsWith(`${option}=`));
 
 // The seat the current command actually acted as, recorded by requireAgent so the verbs can
 // echo it without each re-deriving it.
@@ -619,6 +734,21 @@ const warnIfUnbootstrapped = (v: string, d: string): void => {
 // shape would have turned every write failure into an unhandled rejection instead of the one-line
 // `zettel: <message>` every other error already produces.
 const main = async (): Promise<void> => {
+  const message = validateMessage(MESSAGE_ARG);
+  const messageVerbs = new Set([
+    "init", "append", "image", "comment", "revise", "remove", "reply", "answer", "resolve", "react", "retract",
+  ]);
+  if (message !== null && !messageVerbs.has(verb ?? "")) {
+    throw new Error(`zettel: -m/--message belongs to a record write verb, not ${verb ?? "this command"}`);
+  }
+  if ((APPEND_BEFORE !== null || APPEND_AFTER !== null) && verb !== "append") {
+    throw new Error(`zettel: --before/--after belong to append, not ${verb ?? "this command"}`);
+  }
+  const hasSurgicalOption = REVISE_READING !== null || REVISE_OLD !== null || REVISE_NEW !== null ||
+    REVISE_AT !== null || REVISE_EXPECT !== null || flags.has("require-fresh");
+  if (hasSurgicalOption && verb !== "revise") {
+    throw new Error(`zettel: --reading/--old/--new/--at/--expect/--require-fresh belong to revise`);
+  }
   if (!verb) usage();
   else if (verb === "bootstrap") {
     if (dir !== undefined || rest.length > 0) usage();
@@ -694,14 +824,36 @@ const main = async (): Promise<void> => {
     if (rest.length !== 1) usage();
     else cmdFind(dir, rest[0]!, flags.has("json"));
   }
-  else if (verb === "comment") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdComment(dir, rest[0], text(1), BUTLER); }
-  else if (verb === "revise") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else cmdRevise(dir, rest[0], text(1)); }
-  else if (verb === "remove") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest.length !== 1) usage(); else cmdRemove(dir, rest[0]); }
-  else if (verb === "reply") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdReply(dir, rest[0], text(1), BUTLER); }
-  else if (verb === "answer") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdAnswer(dir, rest[0], text(1), BUTLER); }
-  else if (verb === "resolve") { warnIfUnbootstrapped(verb, dir); if (!rest[0]) usage(); else cmdResolve(dir, rest[0]); }
-  else if (verb === "react") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || !rest[1] || !rest[2]) usage(); else cmdReact(dir, rest[0], rest[1], rest[2], flags.has("off")); }
-  else if (verb === "retract") { warnIfUnbootstrapped(verb, dir); if (!rest[0]) usage(); else cmdRetract(dir, rest[0], rest[1]); }
+  else if (verb === "comment") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdComment(dir, rest[0], text(1), BUTLER, message); }
+  else if (verb === "revise") {
+    warnIfUnbootstrapped(verb, dir);
+    if (hasSurgicalOption) {
+      const newText: string = REVISE_NEW ?? usage();
+      if (rest.length > 1) usage();
+      cmdSurgicalRevise(dir, {
+        handle: rest[0] ?? null,
+        reading: REVISE_READING,
+        oldText: REVISE_OLD,
+        newText,
+        at: REVISE_AT,
+        expect: REVISE_EXPECT,
+        requireFresh: flags.has("require-fresh"),
+        message,
+      });
+    } else if (!rest[0] || rest[1] === undefined) usage();
+    else if (isMisplacedSurgicalReviseOption(rest[1])) {
+      throw new Error(
+        `zettel revise: structured revise options must precede <dir>; move ${rest[1]} and its ` +
+        "companion options before the record path. Nothing was written.",
+      );
+    } else cmdRevise(dir, rest[0], text(1), message);
+  }
+  else if (verb === "remove") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest.length !== 1) usage(); else cmdRemove(dir, rest[0], message); }
+  else if (verb === "reply") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdReply(dir, rest[0], text(1), BUTLER, message); }
+  else if (verb === "answer") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdAnswer(dir, rest[0], text(1), BUTLER, message); }
+  else if (verb === "resolve") { warnIfUnbootstrapped(verb, dir); if (!rest[0]) usage(); else cmdResolve(dir, rest[0], message); }
+  else if (verb === "react") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || !rest[1] || !rest[2]) usage(); else cmdReact(dir, rest[0], rest[1], rest[2], flags.has("off"), message); }
+  else if (verb === "retract") { warnIfUnbootstrapped(verb, dir); if (!rest[0]) usage(); else cmdRetract(dir, rest[0], rest[1], message); }
   else if (verb === "stat") cmdStat(dir);
   else if (verb === "init") {
     warnIfUnbootstrapped(verb, dir);
@@ -724,18 +876,18 @@ const main = async (): Promise<void> => {
     // ATTRIBUTION is unconditional: this session really did perform the birth, whatever its
     // name came from, and the birth transaction is signed by whoever wrote it. Persisting is a
     // separate act with a stricter test, below. (Do not merge these two.)
-    cmdInit(dir, read.seat);
+    cmdInit(dir, read.seat, message);
     persistSeat(dir, read);
   }
   else if (verb === "append") {
     warnIfUnbootstrapped(verb, dir);
     if (rest.length === 0) usage();
-    else cmdAppend(dir, text(0), requireAgent(dir));
+    else cmdAppend(dir, text(0), requireAgent(dir), { before: APPEND_BEFORE, after: APPEND_AFTER, message });
   }
   else if (verb === "image") {
     warnIfUnbootstrapped(verb, dir);
     if (!rest[0]) usage();
-    else cmdImage(dir, rest[0], text(1), requireAgent(dir));
+    else cmdImage(dir, rest[0], text(1), requireAgent(dir), message);
   }
   else if (verb === "edit") {
     warnIfUnbootstrapped(verb, dir);

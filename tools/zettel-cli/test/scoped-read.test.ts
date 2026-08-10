@@ -83,10 +83,12 @@ test("read --handles --json emits one independent object per logical block", () 
     blockType: "code",
     text: "first line\nsecond line",
     author: "agent/scoped-test",
+    reading: codeRow?.["reading"],
   });
+  assert.match(String(codeRow?.["reading"]), /^r1:\d+:[a-f0-9]{64}$/);
   assert.equal(rows.filter((row) => row["handle"] === code).length, 1);
   for (const row of rows) {
-    assert.deepEqual(Object.keys(row), ["handle", "kind", "blockType", "text", "author"]);
+    assert.deepEqual(Object.keys(row), ["handle", "kind", "blockType", "text", "author", "reading"]);
   }
 });
 

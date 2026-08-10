@@ -1,8 +1,8 @@
 import {
-  authorship, serializePositionId,
+  attributesAt, authorship, serializePositionId,
   type Doc, type PositionId,
 } from "@zettel/model";
-import { project, type BlockNode } from "@zettel/projection";
+import { project, type BlockNode, type ChildNode } from "@zettel/projection";
 import {
   isBodyBlock, readThreads, replyToMarkdown,
   type Thread,
@@ -44,6 +44,8 @@ export interface BlockReading {
   /** The existing human reading of this logical block. May contain newlines. */
   readonly rendered: string;
   readonly author: string;
+  /** True when every displayed code unit maps directly to a record text position. */
+  readonly textOnly: boolean;
   /** Internal live coordinates used by named write verbs. Never serialize these fields. */
   readonly markerOffset: number;
   readonly from: number;
@@ -66,7 +68,11 @@ const blockSpans = (doc: Doc): readonly BlockSpan[] => {
         if (next.kind === "marker") break;
         to += next.kind === "text" ? next.text.length : 1;
       }
-      out.push({ id: run.id, markerOffset, markerType: run.markerType, parent: run.parent, from, to });
+      const parentClaim = attributesAt(doc, markerOffset)["parent"];
+      const parent = parentClaim === "root"
+        ? undefined
+        : (parentClaim as PositionId | undefined) ?? run.parent;
+      out.push({ id: run.id, markerOffset, markerType: run.markerType, parent, from, to });
     }
     offset += run.kind === "text" ? run.text.length : 1;
   }
@@ -77,9 +83,16 @@ export const bodyReadings = (doc: Doc): readonly BlockReading[] => {
   const spans = new Map(blockSpans(doc).map((span) => [serializePositionId(span.id), span]));
   const out: BlockReading[] = [];
 
-  const walk = (blocks: readonly BlockNode[], parentType?: string): void => {
+  const walk = (blocks: readonly ChildNode[], parentType?: string): void => {
     let ordinal = 0;
     for (const block of blocks) {
+      // A shadow is a reading-only container synthesized around structurally stranded
+      // blocks. It has no record identity (and therefore no handle), but its type still
+      // determines how its real children read — notably ordered-list numbering.
+      if (block.kind === "shadow") {
+        walk(block.children, block.blockType);
+        continue;
+      }
       if (block.blockType === "list-item") ordinal += 1;
       if (isBodyBlock(block.blockType)) {
         const handle = serializePositionId(block.id);
@@ -99,6 +112,7 @@ export const bodyReadings = (doc: Doc): readonly BlockReading[] => {
             text: value,
             rendered,
             author: authorship(doc, span.from - 1, span.from)[0]?.agent ?? block.id.agent,
+            textOnly: block.inline.every((node) => node.kind === "text"),
             markerOffset: span.markerOffset,
             from: span.from,
             to: span.to,
@@ -153,13 +167,14 @@ export const renderBody = (
   return rows.map((row) => annotatedRow(row, opts, handleWidth)).join("\n");
 };
 
-export const renderBodyJson = (rows: readonly BlockReading[]): string => rows
+export const renderBodyJson = (rows: readonly BlockReading[], reading?: string): string => rows
   .map((row) => JSON.stringify({
     handle: row.handle,
     kind: "block",
     blockType: row.blockType,
     text: row.text,
     author: row.author,
+    ...(reading === undefined ? {} : { reading }),
   }))
   .join("\n");
 

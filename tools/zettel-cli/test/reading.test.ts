@@ -31,3 +31,21 @@ test("annotated multiline rendering consumes one handle per block, never one per
   assert.match(out, /first\n\s+second\n/);
   assert.match(out, new RegExp(`${serializePositionId(P2)}\\s+omega`));
 });
+
+test("reading traverses an identity-less shadow container and retains ordered-list numbering", () => {
+  const deadList = pid("writer", 90);
+  const repaired = doc(
+    marker(pid("writer", 100), "list-item", {}, deadList), text(pid("writer", 101), "first"),
+    marker(pid("writer", 110), "list-item", {}, deadList), text(pid("writer", 111), "second"),
+    // Projection can recover the shadow's container type through a tombstoned marker.
+    { ...marker(deadList, "ordered-list"), deleted: true },
+  );
+
+  const rows = bodyReadings(repaired);
+  assert.deepEqual(rows.map((row) => row.text), ["first", "second"]);
+  assert.deepEqual(rows.map((row) => row.rendered), ["  1. first", "  2. second"]);
+  assert.deepEqual(rows.map((row) => row.handle), [
+    serializePositionId(pid("writer", 100)),
+    serializePositionId(pid("writer", 110)),
+  ]);
+});
