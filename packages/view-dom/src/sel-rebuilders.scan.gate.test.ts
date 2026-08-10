@@ -57,6 +57,14 @@ const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "mount
 
 // Same discipline as write-selection.gate.test.ts's stripComments -- this file's OWN comments
 // (and mount.ts's, quoting shapes in prose) must not trip the gate they describe.
+//
+// KNOWN LIMITATION (stated, not fixed -- final review, Minor 5): this is a regex, not a lexer.
+// It does not understand string literals, so a `//` or `/* */` sequence INSIDE a string would be
+// treated as the start of a comment and everything after it on that line dropped. Verified
+// non-exploitable against the current tree -- `mount.ts` contains no `//` inside any string
+// literal -- and the failure direction is toward stripping too much (a false PASS), so if that
+// ever changes, this gate weakens quietly. A real tokenizer is the fix if it ever matters; the
+// cheap check is to grep `mount.ts` for `//` inside quotes before trusting a green run here.
 const stripComments = (src: string): string => src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
 
 const stripped = stripComments(source);

@@ -1025,14 +1025,32 @@ that REBUILDS a `Sel` rather than passing one through can drop it with `tsc` sil
 lost as far as the type checker can see. The pin then did what pins are supposed to do: it demanded
 an enumeration of every rebuild site, and it demanded a gate whose input list is that enumeration.
 
-The spec's table listed **5 sites. The tree had 12.**
+The spec's table listed **5 rows, naming 6 sites. The tree held 22.**
 
-Among the seven missing was `onInput`'s native `beforeinput` handler — the highest-traffic path in
-`mount.ts`, the one every keystroke goes through — plus five list-structure commands
-(`toggleList`, `setBlockType`, `setSelectedListItems`, `indentItem`, `outdentItem`). The table was
-not sloppy; it was *written*. Its author grepped, thought about what he had seen, and produced a
-list of what came to mind. Everything on it was real. Its incompleteness was invisible from the
-inside, because a list of true items looks exactly like a complete list.
+Those numbers were themselves re-derived mechanically in the branch's final review, because the
+first version of this entry got them wrong — it said "5 sites … the tree had 12", which mixed rows
+and sites and undercounted the tree. An entry whose moral is *count mechanically* has no business
+being the one place that didn't. The arithmetic, so it can be checked rather than believed
+(units: a **site** is one source expression that rebuilds a `Sel`; a **row** is one table line,
+which occasionally names two sites):
+
+- Pre-implementation spec (`515845e`): **5 rows / 6 sites** — one row, `mount.ts:1355, 1373`,
+  named two.
+- Final state: **19 rows / 20 sites** fixed by the enumerating task, **plus 2** fixed earlier in
+  the branch (the two `Sel` constructions inside `restoreCaretFromAnchor`, which the original
+  table *did* name) = **22 sites**.
+- **16 of the 22 were missing from the spec's own table.** They break down as: five
+  list-structure commands contributing 14 (`toggleList` 2, and `setBlockType`,
+  `setSelectedListItems`, `indentItem`, `outdentItem` 3 each — a live `selAfter` translation, a
+  multi-root/expansion `selAfter`, and an undo `selBefore` apiece), `onInput`'s native
+  `beforeinput` handler (the highest-traffic path in `mount.ts`, the one every keystroke goes
+  through) 1, and `dispatch()`'s *other* `selAfter` arm 1 — the spec had named the clamp arm and
+  not its sibling, which is the `parseMentions` shape appearing inside the very row that cites
+  `parseMentions`.
+
+The table was not sloppy; it was *written*. Its author grepped, thought about what he had seen, and
+produced a list of what came to mind. Everything on it was real. Its incompleteness was invisible
+from the inside, because a list of true items looks exactly like a complete list.
 
 This is the same failure as the reader-enumeration and the surfaces-axis catches, in a third
 costume: **a list derived from what the author thought of, not from what exists.** The three share
@@ -1042,8 +1060,15 @@ a shape, which is why it is worth a rule rather than a third apology.
 step is to **re-derive it mechanically from the tree and diff against the spec's table** — then
 correct the table. Never inherit an enumeration as fact, however careful its author was, and
 however recently it was written. The re-derivation is not a formality to be waved through when the
-list "looks right"; a 5→12 delta with the file's hottest path among the missing is what waving it
+list "looks right"; a 6→22 delta with the file's hottest path among the missing is what waving it
 through would have shipped.
+
+**And the re-derivation has to be re-run at the END, too.** Four more sites (the multi-root/
+expansion `selAfter` branches) were promoted out of "deferred" in a late review round, fixed in the
+tree, and gated — and were still absent from the spec's table when the branch was declared
+complete, with the table's own prose calling itself "the corrected, final state". The enumeration
+had drifted from the tree a second time, in the artifact whose subject is enumerations drifting
+from the tree. A table is only as current as the last time somebody counted.
 
 The corollary already lives in this document under gate physics, and Pin 1 got it right in advance:
 the gate's input list must BE the enumeration, so that a site added later without a row is what

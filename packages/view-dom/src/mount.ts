@@ -3527,6 +3527,18 @@ export const mount = (
   // Restore only when the reconcile actually disturbed the selection. Direction is part of
   // "disturbed": identical lo/hi with a flipped backward flag is a different selection, and
   // comparing offsets alone would skip a restore that was needed.
+  //
+  // NAMED HOLE (final review, Minor 3) -- the no-op guarantee does NOT hold for a selection
+  // inside a nested editing host (a table cell). The two sides of the comparison below use
+  // different foreignness rules: `live` comes from `rootBinding.selectionOffsets()`, which
+  // returns `null` for a cell-interior selection (`isForeign`, the ADR 017 nested-host
+  // limitation), while `want` comes from raw `resolveAnchor`. So `intact` is always false there
+  // and a cell selection reads as "disturbed" on every call -- i.e. it still gets the
+  // UNCONDITIONAL restore, exactly as it did before Task 8. Byte-identical to pre-Task-8
+  // behaviour, so it is not a regression and nothing observable is broken; what is wrong is only
+  // the SCOPE of the invariant, which is why it is named here rather than quietly implied. The
+  // real fix is mapping cell-interior selections through the seam (the same deferred work
+  // `applyExternal`'s root-binding-only caret snapshot is waiting on), not a patch here.
   const restoreCaretIfDisturbed = (
     snap: { lo: Anchor; hi: Anchor; backward?: boolean },
     docAfter: Doc,
@@ -3591,7 +3603,8 @@ export const mount = (
     onCommit: (listener) => loop.onCommit(listener),
     applyExternal: (txn) => applyExternalPublic(txn),
     activeMarks: () => rootBinding.activeMarks(),
-    // The caret snapshot/restore here is the SAME pair `applyExternal` uses, for the same
+    // The caret snapshot/restore here uses the SAME primitives `applyExternal` does
+    // (`debugSnapshotCaretAsAnchor` / `debugRestoreCaretFromAnchor`), for the same
     // reason: `rootBinding.update()` reconciles, and reconcileBlockInto removes and
     // re-appends a block's inline nodes whenever its inline shape changes -- which collapses
     // any live Range anchored inside them. A decoration set is exactly such a shape change,
@@ -3606,6 +3619,19 @@ export const mount = (
     // Contained and reported, per ADR 021 row 29 -- the same rule the applyExternal hooks
     // follow: failing to put a caret back is survivable, provided it is said. A silent
     // `try {} catch {}` here would be the swallowed-repaint bug wearing a `try`.
+    //
+    // WHAT `applyExternal` DOES NOT SHARE (final review, Minor 4). Only TWO of the three write
+    // paths restore conditionally: `refresh` and `setDoc` (both via `restoreCaretIfDisturbed`).
+    // `applyExternalNow` above still restores UNCONDITIONALLY, through `loop.applyExternal`'s own
+    // `restoreCaret` hook. Task 9's ruling was that the invariant belongs to the write path
+    // rather than to each caller, and this is the caller that has not been folded in. It is
+    // defensible and is deliberately left: `applyExternalNow` only ever runs when a real
+    // transaction is being applied, so the reconcile HAS changed the doc and a restore is the
+    // expected case, not a spurious write -- and newsprint's repaint loop, the one that made
+    // unconditional writes expensive (POST -> echo -> repaint -> write -> POST), reaches the
+    // editor through `setDoc`, never through this path. If a third caller of the shared helper
+    // ever appears, or `applyExternal` becomes echo-reachable, fold it in rather than reasoning
+    // about it again.
     refresh: () => loop.runExclusive(() => {
       const snap = rootBinding.debugSnapshotCaretAsAnchor();
       rootBinding.update();

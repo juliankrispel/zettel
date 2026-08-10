@@ -193,6 +193,26 @@ oscillating is the wrong shape. So: after `rootBinding.update()`, re-resolve the
 and write only if it is gone or differs from the snapshot. A clean reconcile becomes a genuine
 no-op, which it is not today.
 
+Two boundaries on that no-op guarantee, both named in the final review rather than left implied:
+
+- **It does not extend into a nested editing host (a table cell)** — Minor 3. The two sides of
+  `restoreCaretIfDisturbed`'s comparison use different foreignness rules: `live` comes from
+  `rootBinding.selectionOffsets()`, which returns `null` for a cell-interior selection (`isForeign`,
+  the ADR 017 nested-host limitation), while `want` comes from raw `resolveAnchor`. A cell
+  selection therefore always reads as "disturbed" and still takes the unconditional restore. This
+  is byte-identical to pre-B2b behaviour — not a regression, and nothing observable is broken — but
+  the invariant's scope is "the root binding's own selection", not "every selection". Fixing it
+  means mapping cell-interior selections through the seam, the same deferred work `applyExternal`'s
+  root-binding-only caret snapshot waits on; deliberately not bundled here.
+- **It covers two of the three write paths** — Minor 4. `refresh` and `setDoc` share
+  `restoreCaretIfDisturbed`; `applyExternalNow` still restores unconditionally through
+  `loop.applyExternal`'s own `restoreCaret` hook. Task 9's ruling was that the invariant belongs to
+  the write path rather than to each caller, and this is the caller not yet folded in. Left as is,
+  with the reasoning stated at the site: that path only runs when a real transaction is being
+  applied (so the reconcile genuinely changed the doc and a restore is the expected case, not a
+  spurious write), and newsprint's repaint loop — the thing that made unconditional writes
+  expensive — reaches the editor through `setDoc`, never through it.
+
 Note the ordering consequence: B2b is what stops the *spurious* direction flips, and B2a is what
 makes the *legitimate* restores faithful. Neither alone is sufficient — B2b still leaves a real
 peer edit flipping direction, and B2a still leaves the surface writing a selection nothing asked
@@ -225,7 +245,31 @@ by Tasks 3–5" list two sections below, which is inherently about function *sig
 declaration lines are what the claim is about. Line numbers are as of this task's second commit;
 re-verify against `git blame`/`grep` before trusting them past another task's edits.
 
-**Rebuilders that DROPPED `backward` and were fixed by Task 6** (line numbers current as of this commit):
+**FINAL-REVIEW CORRECTION (Important 2).** The paragraph above called this table "the corrected,
+final state" while it was still missing the four multi-root/expansion `selAfter` branches promoted
+out of "deferred" in review round 3 (`mount.ts:2021`, `2280`, `2351`, `2401`) — fixed in the tree
+and gated in `sel-rebuilders.gate.test.ts`, enumerated nowhere. That is this branch's own war story
+(*an enumeration in a spec is a claim, not a fact*) reappearing inside the artifact that records it.
+They are rows below now, and the arithmetic is stated so it can be checked rather than trusted.
+
+**Counting convention (so rows and sites are never confused).** A **site** is one source
+expression that rebuilds a `Sel` and could drop `backward`; a **row** is one line of the table
+below, which occasionally covers two sites of one shape (`dispatch()`'s two `selAfter` arms).
+Mechanically re-derived against the tree at this commit:
+
+- **19 rows / 20 sites** in the table below — everything Task 6 fixed, the four promoted expansion
+  branches included.
+- **plus 2 sites fixed earlier, by Tasks 3–5**: the two `Sel` constructions inside
+  `restoreCaretFromAnchor` (`mount.ts:1192` and the `showBlock` clamp at `1205`), enumerated in
+  § 6 (Pin 2) rather than repeated here — they are rebuilders of exactly this class, and Pin 2
+  needs them by name.
+- **22 sites total** in the tree. The pre-implementation version of this spec (commit `515845e`)
+  named **5 rows / 6 sites**, four of which are in the table below and two of which are the Pin 2
+  pair. So **16 of the 22 were missing from the spec's own enumeration** — the delta the war story
+  entry is about.
+
+**Rebuilders that DROPPED `backward` and were fixed by Task 6** (line numbers re-verified against
+`mount.ts` at the final-review commit; the round-2 numbers for the last five rows were stale):
 
 | Site | Shape before the fix | Fix |
 | --- | --- | --- |
@@ -236,14 +280,18 @@ re-verify against `git blame`/`grep` before trusting them past another task's ed
 | `mount.ts:1954` `toggleList()` — `selAfter`, used for BOTH the live `writeSelection` call and the undo unit | `{ lo: r.lo + caretShift, hi: r.hi + caretShift }`, unconditionally (no collapsed guard at all) — **review round 2, Important 1: this flipped a backward selection forward live, in the browser, today**, independent of and in addition to the undo-only fix below. Proven: mount, `setBaseAndExtent(t,6,t,2)` (backward), `toggleList()` → live selection came back forward. The Task-6-first-pass fix only touched the `pushUndo` call (below), leaving this line — the one that actually reaches the screen — untouched. | `{ ...r, lo: r.lo + caretShift, hi: r.hi + caretShift }` |
 | `mount.ts:1956` `toggleList()` (undo's `selBefore`) | `selBefore: { lo: r.lo, hi: r.hi }` where `r` (already a `Sel` from `resolveRange()`) was in scope | `selBefore: r` |
 | `mount.ts:2012` `setBlockType()`'s single-root `selAfter` branch | same shape, but this branch is guarded `roots.length === 1 && r.lo === r.hi` — collapsed-only, so `r` never carries `backward` here in practice | `{ ...r, lo: ..., hi: ... }` anyway — uniform treatment across all five commands per the controller's ruling, not a per-branch reachability argument; costs nothing since the spread is a no-op on an absent field |
-| `mount.ts:2019` `setBlockType()` (undo's `selBefore`) | same shape | `selBefore: r` |
-| `mount.ts:2265` `setSelectedListItems()`'s single-root `selAfter` branch | same collapsed-guarded shape as `setBlockType`'s | `{ ...r, lo: ..., hi: ... }`, same reasoning |
-| `mount.ts:2272` `setSelectedListItems()` (undo's `selBefore`) | same shape, **plus** the second drop channel: parameter typed `{ lo: number; hi: number }` though its only two callers pass a genuine `Sel` | `selBefore: r`; parameter widened to `Sel` |
-| `mount.ts:2325` `indentItem()`'s single-root `selAfter` branch | `{ lo: r.lo + lastCaretShift, hi: r.hi + lastCaretShift }` — **NOT collapsed-guarded** (`if (roots.length === 1)` only): a real non-collapsed single-item selection (e.g. Tab over one fully-selected list item) reaches this. Review round 2, Important 1: a second genuinely-live-broken site, same class as `toggleList`'s. | `{ ...r, lo: ..., hi: ... }` |
-| `mount.ts:2337` `indentItem()` (undo's `selBefore`) | same shape | `selBefore: r` |
-| `mount.ts:2374` `outdentItem()`'s single-root `selAfter` branch | same unguarded shape as `indentItem`'s | `{ ...r, lo: ..., hi: ... }` |
-| `mount.ts:2381` `outdentItem()` (undo's `selBefore`) | same shape | `selBefore: r` |
-| `mount.ts:3013` `onInput`'s native `beforeinput` handler (undo's `selBefore`) | `const selBefore: Sel = { lo, hi };` — **missed by the original enumeration entirely.** This is the single highest-traffic site in the whole class: every real keystroke (not just the `insertText`/`dispatch` programmatic APIs) goes through it. | `selectionBackward() ? { lo, hi, backward: true } : { lo, hi }`, mirroring `resolveRange()`'s own composition. Comment corrected in review round 2 (Minor 6): safe NOT because `lo`/`hi` are provably "the exact" span `selectionBackward()` read (false on the `getTargetRanges()` "target" arm, and on the fallback-degradation arm `lo`/`hi` get synthesized ±1 *after* this line), but because `selectionBackward()` only ever returns `true` for a genuinely non-collapsed live selection, and the one arm whose `lo`/`hi` end up describing a different span (the fallback synthesis) only fires when that live selection is COLLAPSED — so `selectionBackward()` has already returned `false` before synthesis touches anything. |
+| `mount.ts:2021` `setBlockType()`'s multi-root/EXPANSION `selAfter` branch (**promoted from deferred, review round 3 — added to this table in the final review**) | `selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) }` — a FRESH expanded span (content-start of the first root to content-end of the last), not a translation of `r`. Reachable by ANY non-collapsed selection: the sibling branch is guarded `roots.length === 1 && r.lo === r.hi`, so a single-root non-collapsed selection already falls here — no multi-block fixture needed. Live-broken in exactly the way Important 1 found the translation branches to be, differing only in shape; round 2 filed that shape difference as out of scope and the controller overruled it as the identical user-visible defect. | `{ ...r, lo: firstOff + 1, hi: contentEndOf(...) }` — the `firstOff === null` arm stays `{ lo: r.lo, hi: r.lo }`, a caret with no direction to carry. Gated live by `sel-rebuilders.gate.test.ts`'s `setBlockType()` expansion row, which drives exactly that single-root non-collapsed case. |
+| `mount.ts:2025` `setBlockType()` (undo's `selBefore`) | same shape | `selBefore: r` |
+| `mount.ts:2271` `setSelectedListItems()`'s single-root `selAfter` branch | same collapsed-guarded shape as `setBlockType`'s | `{ ...r, lo: ..., hi: ... }`, same reasoning |
+| `mount.ts:2280` `setSelectedListItems()`'s multi-root/EXPANSION `selAfter` branch (**promoted from deferred, review round 3 — added to this table in the final review**) | `selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) }` — a FRESH expanded span (content-start of the first root to content-end of the last), not a translation of `r`. Same guard as `setBlockType`'s (`roots.length === 1 && r.lo === r.hi`), so any non-collapsed selection reaches it. Live-broken in exactly the way Important 1 found the translation branches to be, differing only in shape; round 2 filed that shape difference as out of scope and the controller overruled it as the identical user-visible defect. | `{ ...r, lo: firstOff + 1, hi: contentEndOf(...) }` — the `firstOff === null` arm stays `{ lo: r.lo, hi: r.lo }`, a caret with no direction to carry. Shares the fix shape with `setBlockType`'s row above; covered by that row's gate as one mechanism, per this table's stated one-row-per-mechanism convention. |
+| `mount.ts:2284` `setSelectedListItems()` (undo's `selBefore`) | same shape, **plus** the second drop channel: parameter typed `{ lo: number; hi: number }` though its only two callers pass a genuine `Sel` | `selBefore: r`; parameter widened to `Sel` |
+| `mount.ts:2337` `indentItem()`'s single-root `selAfter` branch | `{ lo: r.lo + lastCaretShift, hi: r.hi + lastCaretShift }` — **NOT collapsed-guarded** (`if (roots.length === 1)` only): a real non-collapsed single-item selection (e.g. Tab over one fully-selected list item) reaches this. Review round 2, Important 1: a second genuinely-live-broken site, same class as `toggleList`'s. | `{ ...r, lo: ..., hi: ... }` |
+| `mount.ts:2351` `indentItem()`'s multi-root/EXPANSION `selAfter` branch (**promoted from deferred, review round 3 — added to this table in the final review**) | `selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) }` — a FRESH expanded span (content-start of the first root to content-end of the last), not a translation of `r`. Guarded `roots.length === 1` only, so this branch is the genuinely MULTI-root case (Tab over several selected items). Live-broken in exactly the way Important 1 found the translation branches to be, differing only in shape; round 2 filed that shape difference as out of scope and the controller overruled it as the identical user-visible defect. | `{ ...r, lo: firstOff + 1, hi: contentEndOf(...) }` — the `firstOff === null` arm stays `{ lo: r.lo, hi: r.lo }`, a caret with no direction to carry. Same mechanism and same gate as `setBlockType`'s expansion row. |
+| `mount.ts:2355` `indentItem()` (undo's `selBefore`) | same shape | `selBefore: r` |
+| `mount.ts:2392` `outdentItem()`'s single-root `selAfter` branch | same unguarded shape as `indentItem`'s | `{ ...r, lo: ..., hi: ... }` |
+| `mount.ts:2401` `outdentItem()`'s multi-root/EXPANSION `selAfter` branch (**promoted from deferred, review round 3 — added to this table in the final review**) | `selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) }` — a FRESH expanded span (content-start of the first root to content-end of the last), not a translation of `r`. Guarded `roots.length === 1` only, so this branch is the genuinely MULTI-root case (Shift+Tab over several selected items). Live-broken in exactly the way Important 1 found the translation branches to be, differing only in shape; round 2 filed that shape difference as out of scope and the controller overruled it as the identical user-visible defect. | `{ ...r, lo: firstOff + 1, hi: contentEndOf(...) }` — the `firstOff === null` arm stays `{ lo: r.lo, hi: r.lo }`, a caret with no direction to carry. Same mechanism and same gate as `setBlockType`'s expansion row. |
+| `mount.ts:2405` `outdentItem()` (undo's `selBefore`) | same shape | `selBefore: r` |
+| `mount.ts:3041` `onInput`'s native `beforeinput` handler (undo's `selBefore`) | `const selBefore: Sel = { lo, hi };` — **missed by the original enumeration entirely.** This is the single highest-traffic site in the whole class: every real keystroke (not just the `insertText`/`dispatch` programmatic APIs) goes through it. | `selectionBackward() ? { lo, hi, backward: true } : { lo, hi }`, mirroring `resolveRange()`'s own composition. Comment corrected in review round 2 (Minor 6): safe NOT because `lo`/`hi` are provably "the exact" span `selectionBackward()` read (false on the `getTargetRanges()` "target" arm, and on the fallback-degradation arm `lo`/`hi` get synthesized ±1 *after* this line), but because `selectionBackward()` only ever returns `true` for a genuinely non-collapsed live selection, and the one arm whose `lo`/`hi` end up describing a different span (the fallback synthesis) only fires when that live selection is COLLAPSED — so `selectionBackward()` has already returned `false` before synthesis touches anything. |
 
 **Sites verified to already PRESERVE (no change needed):** `mount.ts:1219` `pushUndo`
 (`{ ...u, owner: selfWriter }` — a spread); `mount.ts:1555` `dispatch()`'s `before`-passthrough arm
@@ -296,14 +344,28 @@ rows now exist for `toggleList()` specifically (review round 2, Important 1) —
 POST-UNDO state, one checking the LIVE post-gesture write — because the two are genuinely different
 code paths inside `toggleList` and the undo-only row stayed green while the live write was broken.
 The `refresh()` behaviour is now TWO rows in TWO separate `describe` blocks (review round 2,
-Important 2): an ordinary green row locking in Tasks 4+5's direction fix (which had no other green
-assertion anywhere in the suite), and a `test.fails` row, in its own `describe` (not nested under
+Important 2): an ordinary green row for Tasks 4+5's direction fix driven through `refresh()`, and a
+`test.fails` row, in its own `describe` (not nested under
 "every Sel rebuilder preserves direction" — it is not a rebuilder, it is a write-redundancy defect),
 containing ONLY the write-identity assertion. The two were previously bundled in one `test.fails`
 body, which was a defect in its own right: `test.fails` passes when the body throws for ANY reason,
 so a future regression breaking direction would have thrown on the (previously first) direction
 assertion and the row would still have reported "expected fail", masking exactly the regression it
 should have caught.
+
+**FINAL-REVIEW CORRECTION (Critical 1) — that green `refresh()` row could not fail, and neither
+could its sibling in `refresh-selection-safe.test.ts`.** Both drove a BARE `handle.refresh()` over a
+clean doc. Task 8 then made `refresh()`'s restore CONDITIONAL (B2b), so a refresh that disturbs
+nothing writes no selection at all: from that commit on, the two rows passed because the selection
+was never touched, not because direction survived a write. The review proved it by reintroducing
+defect A in full (`writeSelection` → an unconditional forward `setBaseAndExtent`) — 11 rows across
+the two files went red and those two stayed green. Round 2's justification for the row ("locking in
+Tasks 4+5's direction fix, which had no other green assertion anywhere in the suite") was wrong on
+both counts: it locked in nothing, and the fix was never assertion-less — the same file's
+`restoreCaretFromAnchor` round-trip row and `mount.selection-direction.test.ts` both assert it.
+Both rows now drive a **disturbing** refresh (a presence-decoration change, the shape `refresh()`
+exists for), so the restore branch actually executes; under the same defect-A probe they now go
+red. See Testing item 11 for which row carries Pin 2's claim.
 
 **Gate — the cross-product fixture, static shape fence (review round 2's Important 3, INVERTED in
 review round 3, banner language corrected by owner amendment in the same round).** This paragraph
@@ -357,7 +419,10 @@ Pinned now rather than discovered later:
   through from the snapshot. These are the same two sites Pin 1 enumerates; they are called out
   twice on purpose, because Pin 1 catches them as a *class* and Pin 2 needs them specifically.
 - **Gate:** a backward selection survives an echo-triggered refresh *backward* — asserted on
-  `anchorOffset > focusOffset`, not on `lo`/`hi`, which cannot tell the two apart.
+  anchor-vs-focus, not on `lo`/`hi`, which cannot tell the two apart. The refresh must be one that
+  genuinely DISTURBS the DOM: B2b (below) makes a clean refresh write nothing, so a gate driven
+  over a clean doc observes an untouched selection and cannot fail. Testing item 11 names the row
+  and records the probe that proves it can.
 
 ### 7. Pin 3 — composition, and what row 36 this discharges
 
@@ -509,8 +574,22 @@ From the pins:
     pass it (proven by injection; see `task-6-report.md`). Two gates, two different properties,
     neither one delivering the other.
 11. **Pin 2's composition-of-fixes gate.** A backward selection survives an echo-triggered
-    refresh *backward* — asserted on `anchorOffset > focusOffset`, never on `lo`/`hi`, which
-    cannot distinguish the two.
+    refresh *backward* — asserted on anchor-vs-focus, never on `lo`/`hi`, which cannot distinguish
+    the two. **The row that carries this claim is
+    `packages/view-dom/src/refresh-selection-safe.test.ts`'s `"Pin 2: a BACKWARD selection survives
+    a DISTURBING refresh() (a presence-decoration repaint)"`** (with `sel-rebuilders.gate.test.ts`'s
+    `"mount.ts refresh(): a backward selection survives a DISTURBING refresh(), live"` making the
+    same claim inside the Pin 1 class gate, and the file's `setDoc` row making it for the path
+    production actually calls). Two properties of that row are load-bearing, both learned the hard
+    way in the final review (Critical 1): the refresh must **disturb** something — after Task 8's
+    conditional restore (B2b), a clean refresh writes nothing, so a bare `refresh()` row asserts
+    nothing and stays green even with defect A fully reintroduced — and the row therefore also
+    **spies `Selection.prototype.setBaseAndExtent`** to prove the write happened, so it cannot rot
+    back into a no-op silently. It asserts direction through `selectionOffsets()` rather than raw
+    `anchorOffset`/`focusOffset`, because a decoration splits the paragraph's inline nodes and DOM
+    offsets in two different text nodes are not comparable; `selectionOffsets()` resolves both ends
+    to model offsets and reports `backward` explicitly. Verified red-under-defect-A, green-after:
+    see `final-fix-report.md`.
 12. **Pin 3's IME gate (required by row 36, not optional).** In `presence-duel.test.ts`: drive a
     real composition, deliver a peer frame into it, assert the composition survives and that
     `zettel stat` shows no duplicate id in either seat.
@@ -558,9 +637,13 @@ target that corrected mechanism, not reconcile churn.
 (`touched=3`) but does not detach its inline text node or disturb the live selection on the
 fixture measured (`sameTextNode=true isConnected=true rangeCount=1`). No third defect found; no
 board row opened for it.
-`packages/view-dom/src/refresh-churn.measure.test.ts`'s container probe has since been deleted
-(Task 10) rather than graduated — see that task's report for the reasoning; the number above is
-the surviving record of what it measured.
+`packages/view-dom/src/refresh-churn.measure.test.ts`'s container probe was **GRADUATED** (Task 10,
+commit `27abf24`) from a bare measurement into a real assertion — it now pins the same-doc-reference
+no-op case step 0 measured: the reference-skipped container recurses, but its inline text node
+survives and the live selection is undisturbed (`firstText` identity, `isConnected`, `rangeCount`).
+Task 2's expiry rule (promoted or removed, never left green-by-construction) is executed by
+promotion, not deletion. *(This paragraph said "deleted rather than graduated" until the final
+review — the opposite of what the same commit did. Corrected against the code.)*
 
 **Pin 4's omission stands as designed.** Direction is deliberately NOT on the presence wire (§ 8):
 `selection-presence.ts` still normalizes both ends with `min`/`max` at send and receive, and the
@@ -570,9 +653,10 @@ by design — there is nowhere for the value to land until the zero-width bounda
 
 **Final gate numbers, measured 2026-08-10 (not copied forward):**
 
-- `pnpm test`: **244 test files passed, 1 skipped (245); 1857 tests passed, 6 skipped (1863); 0
-  expected-fail.** Matches the branch's running tally exactly (Task 9's close-out recorded the
-  same count).
+- `pnpm test`: **244 test files passed, 1 skipped (245); 1858 tests passed, 6 skipped (1864); 0
+  expected-fail.** Re-measured after the final fix wave, which added exactly one row
+  (`boundary-render.test.ts`'s GATE 5, the swallowed-presence-frame gate — see `docs/task-board.md`
+  row 36): 1857 → 1858. Everything else about the tally is unchanged from Task 9's close-out.
 - `pnpm typecheck`: **exit 0, no output.** Matches Task 1's corrected baseline (0 errors, not the
   3 originally assumed from ADR 021 — see the Global Constraints note in the plan).
 

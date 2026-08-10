@@ -128,6 +128,14 @@ const sameAnchor = (a: Anchor, b: Anchor): boolean =>
 // reference and NOT including `since`: the butler stamps `since` per claim, so a reference
 // compare never matches and a `since` compare makes every frame look new, which would defeat
 // the gate silently rather than loudly.
+//
+// ORDER-SENSITIVE, and that is the assumption to know (named in the final review, Minor 2):
+// this is an index-wise comparison, not a set comparison. Two rosters holding the same frames in
+// a different order compare as DIFFERENT. It relies on the butler emitting the roster in a
+// stable order; if it ever reorders, the gate reports "changed" for a frame that paints
+// identically. That direction is the safe one -- an extra refresh, itself now deferred to the
+// composition boundary by `PeerRenderBoundary` -- so it is a stated assumption rather than a
+// defect. Sort or key by `seat` before comparing if the roster's order ever stops being stable.
 export const sameSelectionFrames = (
   a: readonly RemoteSelection[],
   b: readonly RemoteSelection[],
