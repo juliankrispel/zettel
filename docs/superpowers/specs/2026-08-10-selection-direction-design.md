@@ -77,15 +77,31 @@ Confirmed end to end in source:
    session, changed nothing it will render.
 4. `refresh()` → `reconcileHost()` (`mount.ts:1212`) → re-project and reconcile the DOM.
 
-The hazard is that **`refresh` performs no selection snapshot or restore.** `setDoc`
-(`mount.ts:3426`) wraps its reconcile in `snapshotCaretAsAnchor` / `restoreCaretFromAnchor`;
-`refresh` maps to bare `reconcileHost` (`mount.ts:3082`). `syncDom`'s own comment already
-concedes the risk: *"reconcile may have just collapsed it"* (`mount.ts:1241`).
+**Correction to this spec's first draft.** That draft claimed `refresh` performs no selection
+snapshot or restore. It was read off the *binding*-level `update: reconcileHost`
+(`mount.ts:3082`); the *handle*-level `refresh` (`mount.ts:3410`) already snapshots via
+`debugSnapshotCaretAsAnchor`, reconciles, and restores via `debugRestoreCaretFromAnchor`, with
+ADR 021 `onSkip` reporting on failure. The sandwich exists. Recorded rather than quietly edited,
+because it changes what B2 is.
 
-The damage mechanism, when reconcile does run: `reconcileBlockInto` executes
-`for (const node of staleInlineNodes) node.remove()` (`reconcile.ts:135`) and re-appends via
-`captureInline`. Text node *instances* are reused, but they leave the document and return —
-and detaching a text node destroys any Selection anchored inside it.
+The real hazard is sharper than the one first drafted, and it is a **composition of the two
+defects**:
+
+1. `refresh`'s restore is **unconditional** — `if (snap !== null)` always writes, whether or not
+   the reconcile disturbed anything.
+2. That restore runs `debugRestoreCaretFromAnchor` → `writeSelection` → `addRange`.
+
+So every refresh **actively normalizes the live selection to forward**. Not "fails to protect
+direction" — *destroys* it, on every call, by construction. Combined with defect B's echo loop,
+a right-to-left drag has its anchor flipped to the left end on every presence frame the seat
+emits about its own moving selection.
+
+That is the whole drag symptom, and it needs no appeal to reconcile churn at all. Churn is a
+separate question — `reconcileBlockInto` does execute
+`for (const node of staleInlineNodes) node.remove()` (`reconcile.ts:135`) and re-append via
+`captureInline`, and detaching a text node destroys any Selection inside it, which `syncDom`'s
+own comment concedes at `mount.ts:1241` (*"reconcile may have just collapsed it"*). Step 0 still
+measures it. But it is no longer load-bearing for explaining what Julian saw.
 
 The 80 ms debounce plus a network round-trip is why this lands *between* two keystrokes, or
 repeatedly through a slow drag: intermittent, and worse the slower you go.
@@ -161,16 +177,26 @@ and must be threaded from `resolveRange` so it actually carries it.
 call `editor.refresh()` only when it differs from the previous frame. For a solo session this
 deletes the loop entirely.
 
-**B2 — make `refresh()` selection-safe.** Wrap the binding's `refresh`/`update`
-(`mount.ts:3082`) in the same snapshot → reconcile → restore sandwich `setDoc` already uses,
-with the same `onSkip({ code: "hook-threw" })` guard.
+**B2 — make `refresh()`'s existing restore non-destructive.** The sandwich at `mount.ts:3410`
+stays; two things about it change.
 
-**B2 restores conditionally.** An unconditional `writeSelection` on every refresh fires
-`selectionchange` → `scheduleSelectionPublish` → POST → echo → refresh → …. B1 and the butler's
-`json === lastSelection` guard would damp that, but a fix that depends on two other dampers to
-avoid oscillating is the wrong shape. So: after `reconcileHost()`, re-resolve the live
-selection and write only if it is gone or differs from the snapshot. A clean reconcile stays a
-genuine no-op, and the restore cannot feed itself.
+*B2a — the restore becomes direction-aware.* It already routes through
+`debugRestoreCaretFromAnchor` → `writeSelection`, so once §3 lands and `writeSelection` uses
+`setBaseAndExtent`, this is inherited rather than rebuilt — **provided** the two `Sel`
+constructions inside `restoreCaretFromAnchor` carry `backward` through (Pin 1's table,
+Pin 2's gate). That inheritance is the entire reason A must land before B2.
+
+*B2b — the restore becomes conditional.* Writing on every refresh fires `selectionchange` →
+`scheduleSelectionPublish` → POST → echo → refresh → …. B1 and the butler's
+`json === lastSelection` guard would damp that, but a fix depending on two other dampers to avoid
+oscillating is the wrong shape. So: after `rootBinding.update()`, re-resolve the live selection
+and write only if it is gone or differs from the snapshot. A clean reconcile becomes a genuine
+no-op, which it is not today.
+
+Note the ordering consequence: B2b is what stops the *spurious* direction flips, and B2a is what
+makes the *legitimate* restores faithful. Neither alone is sufficient — B2b still leaves a real
+peer edit flipping direction, and B2a still leaves the surface writing a selection nothing asked
+it to write.
 
 ### 5. Pin 1 — the optional flag gets the instrument-7 treatment
 
@@ -316,6 +342,14 @@ B2 is taken regardless of the result: "a refresh must not disturb the selection"
 invariant whether or not today's reconcile violates it. The measurement exists to reveal whether
 a *third* defect — projection churn on an unchanged doc — is hiding behind B1, which must be
 recorded rather than silently papered over.
+
+**Demoted, and why that is stated rather than acted on.** In the first draft this measurement was
+load-bearing: reconcile churn was the only proposed mechanism for the drag symptom. The
+`mount.ts:3410` correction supplies a complete mechanism that does not need it — an unconditional
+`addRange` restore on every echo. So step 0 is now diagnostic rather than decisive. It still runs,
+because "we stopped needing this answer" is not the same as "this answer is uninteresting", and a
+measurement that finds nothing is still a receipt. What changes is that **no task's design waits
+on its result** — if churn is real it opens a row, it does not reshape this slice.
 
 ## Testing
 
