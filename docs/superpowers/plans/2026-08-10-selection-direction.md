@@ -16,7 +16,8 @@
 - **Never run `pnpm install` from a worktree.** It rewrites the primary's store. Task 1 mirrors symlinks additively instead.
 - **`exactOptionalPropertyTypes: true`** (`tsconfig.base.json:8`). Never write `{ backward: undefined }`; omit the key.
 - **Test runner:** `pnpm vitest run <path>` from the worktree root. Full suite: `pnpm test`. Types: `pnpm typecheck`.
-- **Typecheck baseline:** exactly 3 pre-existing `exactOptionalPropertyTypes` errors at 2 locations (`packages/view-dom/src/mount.ts` ×2, `packages/editor/src/editor.ts` ×1), per ADR 021. A 4th is a regression you introduced.
+- **Typecheck baseline: ZERO errors.** `pnpm typecheck` (`tsc -b`) must exit 0 with no output. **Any** error is a regression you introduced.
+  - *Corrected at Task 1 from measurement.* This plan originally carried "exactly 3 pre-existing `exactOptionalPropertyTypes` errors at 2 locations", copied from ADR 021's recorded gate results of 2026-07-31. Those 3 were fixed sometime in the intervening days. Task 1's implementer measured 0 and flagged the discrepancy rather than assuming; confirmed independently with `tsc -b --force` (exit 0, zero output) at `c363d34`. The measured baseline is stricter than the inherited one — which is exactly why a baseline is observed rather than copied forward.
 - **Never `git add -A` or `git add .`** — stage paths explicitly. `*.zettel/` txn files may appear from other live seats at any moment; they are records, not dirt, and belong in their own commit if they are yours at all.
 - **Do not touch `site/homepage.zettel/`.**
 - **Never push to any remote.** Merging to local main is normal; pushing is Julian's call alone.
