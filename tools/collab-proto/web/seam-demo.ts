@@ -7,7 +7,7 @@ import { loadDoc, nextCounterFor, type TxnFile } from "../src/doc-dir.ts";
 import { txnToJson, txnFromJson, envelopeOf, txnOf, rangeToken, type TxnEnvelope } from "../src/txn-io.ts";
 import {
   buildComment, buildReply, buildResolve, buildRetractThread, buildRetractReply, buildReact, readThreads, type Thread,
-  layoutRail, type Card, timesFromEnvelopes, blockToHtml,
+  layoutRail, type Card, timesFromEnvelopes, blocksToHtml,
 } from "@zettel/marginalia";
 
 // THE SEAM ACCEPTANCE PAGE — a SECOND, SEPARATE consumer from web/main.ts (the newsprint
@@ -336,8 +336,9 @@ const renderPanel = (): void => {
   body.appendChild(head);
 
   // Replies: author · claimed-time (or "retracted by <agent>" if deleted, under showDeleted),
-  // each block rendered via `blockToHtml` (Task 2) — SAFE escaped HTML, assigned to innerHTML
-  // directly (text + href already escaped there; do not escape again or use textContent).
+  // rendered via `blocksToHtml` (Task 7; wraps `blockToHtml`, Task 2) — SAFE escaped HTML,
+  // assigned to innerHTML directly (text + href already escaped there; do not escape again or
+  // use textContent).
   for (const r of thread.replies) {
     const box = document.createElement("div");
     box.className = "panel-reply" + (r.deleted ? " deleted" : "");
@@ -348,12 +349,10 @@ const renderPanel = (): void => {
       ? `${r.author} · retracted by ${r.deletedBy ?? "?"}`
       : t ? `${r.author} · ${new Date(t).toLocaleString()}` : r.author;
     box.appendChild(meta);
-    for (const b of r.blocks) {
-      const p = document.createElement("p");
-      p.className = "panel-para";
-      p.innerHTML = blockToHtml(b);
-      box.appendChild(p);
-    }
+    const bodies = document.createElement("div");
+    bodies.className = "turn-bodies";
+    bodies.innerHTML = blocksToHtml(r.blocks);
+    box.appendChild(bodies);
     box.appendChild(reactionRow(r.handle, r.reactions));
     body.appendChild(box);
   }

@@ -144,16 +144,16 @@ test("Cmd+Enter in the in-turn editor saves the edit and never sends the compose
 // ---- reply blocks back to editable markdown ------------------------------------------------
 
 test("a plain reply round-trips", () => {
-  expect(replyToMarkdown([{ text: "lets do it", marks: [] }])).toBe("lets do it");
+  expect(replyToMarkdown([{ text: "lets do it", marks: [], kind: "paragraph" }])).toBe("lets do it");
 });
 
 test("marks come back as their markdown source", () => {
-  expect(replyToMarkdown([{ text: "make this strong", marks: [{ type: "bold", from: 5, to: 9 }] }]))
+  expect(replyToMarkdown([{ text: "make this strong", marks: [{ type: "bold", from: 5, to: 9 }], kind: "paragraph" }]))
     .toBe("make **this** strong");
 });
 
 test("several blocks come back as several paragraphs", () => {
-  expect(replyToMarkdown([{ text: "one", marks: [] }, { text: "two", marks: [] }]))
+  expect(replyToMarkdown([{ text: "one", marks: [], kind: "paragraph" }, { text: "two", marks: [], kind: "paragraph" }]))
     .toBe("one\n\ntwo");
 });
 
@@ -165,6 +165,7 @@ test("a mention comes back as its @seat source, not as an invisible sentinel", (
   const out = replyToMarkdown([{
     text: "ping ￼ about this",
     marks: [],
+    kind: "paragraph",
     objects: [{ offset: 5, seat: "cc/reviewer" }],
   }]);
   expect(out).toBe("ping @cc/reviewer about this");
@@ -176,6 +177,7 @@ test("marks after a mention are shifted to stay over their own words", () => {
   const out = replyToMarkdown([{
     text: "￼ please look",
     marks: [{ type: "bold", from: 9, to: 13 }], // "look"
+    kind: "paragraph",
     objects: [{ offset: 0, seat: "cc/a" }],
   }]);
   expect(out).toBe("@cc/a please **look**");

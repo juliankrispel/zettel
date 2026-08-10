@@ -13,6 +13,8 @@
 // answers two questions -- "what may this surface do" and "whose keystroke is this" -- and
 // nothing else. That is what makes it cheap to gate.
 import type { Editor } from "@zettel/editor";
+import type { MountCapabilities } from "@zettel/view-dom";
+import type { ReplyBlockKind } from "@zettel/marginalia";
 
 export type BlockFeature =
   | "heading" | "heading-2" | "heading-3"
@@ -28,7 +30,41 @@ export interface SurfaceFeatures {
   readonly comment: boolean;
   /** Paste/drop image ingest. */
   readonly image: boolean;
+  /**
+   * Whether this surface may hold NESTED structure -- a block with a parent.
+   *
+   * It sits beside `blocks` rather than inside it because it is not a block type: no entry in
+   * `BlockFeature` can express "a list-item under a list-item", and an earlier draft that tried
+   * (`blocks.has("indent")`) was VACUOUSLY false -- `indent` was never a member of that union, so
+   * the assertion had no failure mode at all. A separate boolean has one.
+   *
+   * This is the newsprint-side ANSWER to a question view-dom asks in its own vocabulary. It is
+   * not itself a gesture: `capabilitiesFor` below turns it into the plain booleans `mount` takes,
+   * and mount closes the doors. Every door, not just the first one found.
+   */
+  readonly indent: boolean;
 }
+
+/**
+ * The derivation the owner's ruling puts on THIS side of the boundary: newsprint reads its own
+ * feature table and hands `mount` plain booleans. `packages/view-dom` predates `SurfaceFeatures`
+ * and must never learn its name -- so the question stays here and only the answer travels down.
+ *
+ * ALL THREE capabilities come from `indent`, and that is the point rather than a shortcut. They
+ * are three DOORS onto one property ("may this surface hold a parent?"): Tab builds a parent by
+ * gesture, paste's block-context fold inherits one from wherever the caret happens to be standing,
+ * and Enter's split fold turns a leaf blockquote into a container of paragraphs. A surface that
+ * cannot keep a parent must have all three shut, and shutting them from one field is what stops
+ * the next door from being missed the way the first two nearly were.
+ *
+ * Newsprint has ONE fact to state and states it once; mount keeps three options because it has
+ * three branches to close, and no one guard has ever closed another's test.
+ */
+export const capabilitiesFor = (features: SurfaceFeatures): MountCapabilities => ({
+  indent: features.indent,
+  inheritBlockContextOnPaste: features.indent,
+  inheritQuoteContextOnSplit: features.indent,
+});
 
 // `paragraph` is deliberately NOT a BlockFeature. Every surface has paragraphs; it is the
 // ground state, not a grant. `setBlockType("paragraph")` is how any block is turned back into
@@ -45,34 +81,65 @@ export const DOCUMENT_FEATURES: SurfaceFeatures = {
   marks: new Set(ALL_MARKS),
   comment: true,
   image: true,
+  // The document IS the record: whatever it can render, it can keep. Nesting included.
+  indent: true,
 };
 
-// A REPLY CARRIES NO BLOCK VOCABULARY AT ALL, and that is a deliberate cut rather than an
-// oversight -- the composer must advertise only what the record can keep.
+// THE MAPPING FROM UI GESTURE TO RECORD BLOCK, written down ONCE so `REPLY_FEATURES.blocks`
+// (this file's UI vocabulary) and `ReplyBlockKind` (`@zettel/marginalia`'s Task 1, the RECORD
+// vocabulary) cannot drift into two hand-maintained literals that happen to agree.
 //
-// It briefly offered lists, ordered lists, todo lists, blockquotes and code blocks (owner's
-// ruling 2026-08-06 excluded only headings). That shipped a lie in two acts: the input rule
-// converted "- hello" into a real <ul> and showed the author a list, and the write path then
-// flattened it back to the literal characters "- hello", because the reply format is
-// `InlinePara[]` -- paragraphs with inline spans, and nothing else. Nobody chose that text.
+// They are not the same words for the same things -- a UI feature names a GESTURE SET
+// ("offer the bulleted-list toolbar button and the '- ' input rule"), a record kind names ONE
+// BLOCK the format can actually hold. Do not "unify" them into a single enum: `code-block` is a
+// feature you can turn a paragraph INTO from several entry points, `code` is the one shape that
+// results. This constant is the mapping, not a merger -- and `REPLY_FEATURES.blocks` below is
+// its `Object.keys`, so "re-derived from the format" is a mechanical fact about this file rather
+// than a claim that has to be checked by eye against `comments.ts`.
+// The VALUES are `Exclude<ReplyBlockKind, "paragraph">`, not bare `ReplyBlockKind`: paragraph is
+// the ground state of a reply block, not something a toolbar button turns a block INTO, so a
+// mapping that named it would be a UI gesture pointing at the absence of one. The exclusion is
+// derived from the record's own vocabulary (`REPLY_BLOCK_KINDS`), so it tracks a rename.
+export const BLOCK_FEATURE_TO_REPLY_KIND: Readonly<Record<
+  "list" | "ordered-list" | "todo-list" | "blockquote" | "code-block",
+  Exclude<ReplyBlockKind, "paragraph">
+>> = {
+  "list": "list-item",
+  "ordered-list": "ordered-list-item",
+  "todo-list": "task-list-item",
+  "blockquote": "blockquote",
+  "code-block": "code",
+};
+
+// A REPLY'S BLOCK VOCABULARY IS A READING OF WHAT THE FORMAT ACCEPTS, not a judgement about
+// what a composer should offer. That distinction is the whole point: REPLY_FEATURES was first
+// written as a guess (0b3d770 -- "it gains the gestures, and the record cannot hold the
+// result"), and the 2026-08-07 slice made the guess unnecessary. `buildReplyRich` (Task 1) takes
+// `InlinePara.kind: ReplyBlockKind`, so every block `BLOCK_FEATURE_TO_REPLY_KIND` names above is
+// one the record can actually keep -- the set below is that mapping's domain, nothing more.
 //
-// Compare the behaviour with the feature simply ABSENT: the rule is declined, `preventDefault`
-// is never called, and the author's "- " survives as the characters they typed. That is honest.
-// It is the same law as "absence refuses, never substitutes", applied to vocabulary instead of
-// values -- a silently corrupting feature is strictly worse than a missing one.
+// R-1: headings are outline vocabulary, and a reply with an outline is a document pretending to
+// be a turn -- the margin argues, it doesn't structure. IMAGES ARE OUT AS SCOPE, NOT PRINCIPLE:
+// the door reopens without relitigating the ruling.
 //
-// THE CUT IS TEMPORARY AND COUNTED, never quiet (ADR 021's shape): the gap is held by a
-// `test.fail()` gate in tools/newsprint/e2e/composer-vocabulary.e2e.ts, which flips green the
-// day the reply format can carry block types. These features return then, not by anyone
-// remembering to bring them back.
+// R-3: flat lists only in v1. Tab-to-indent is absent rather than declined-with-a-message --
+// honest by absence. Nested input through the CLI refuses; see client-core's parseMarkdownToParas.
 //
 // `comment` is false because a draft is not in the record yet, so there is nothing for a
 // thread to anchor to. `image` is out of scope, not refused on principle.
 export const REPLY_FEATURES: SurfaceFeatures = {
-  blocks: new Set(),
+  blocks: new Set(Object.keys(BLOCK_FEATURE_TO_REPLY_KIND) as BlockFeature[]),
   marks: new Set(ALL_MARKS),
   comment: false,
   image: false,
+  // R-3: flat lists only. The reply format is a FLAT block sequence, so a nested block is
+  // refused on the way in -- and a surface must never be able to build what its own Send would
+  // refuse. That is `0b3d770`'s defect restated ("it gains the gestures, and the record cannot
+  // hold the result"), and it is why this field stays false here even though `blocks` is now
+  // open: granting a block type is not granting nesting. Task 9's doors
+  // (composer-doors.test.ts, turn-editor-doors.test.ts) are what keep that true under the
+  // opened vocabulary; Task 10's own proof of the same fact sits beside them.
+  indent: false,
 };
 
 export interface RegisteredSurface {

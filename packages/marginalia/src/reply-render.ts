@@ -1,4 +1,5 @@
-import type { ReplyBlock, ReplyMarkSpan } from "./comments.js";
+import type { ReplyBlock, ReplyMarkSpan, ReplyListFamily } from "./comments.js";
+import { REPLY_LIST_FAMILY } from "./comments.js";
 import { agentColor } from "./agent-color.js";
 import { MENTION_SENTINEL } from "./mentions.js";
 
@@ -69,6 +70,50 @@ export const blockToHtml = (block: ReplyBlock, opts?: BlockRenderOpts): string =
     if (seat !== undefined && hi === lo + 1) { out += wrap(chipHtml(seat, seat === opts?.selfSeat), active); continue; }
     out += wrap(escapeHtml(text.slice(lo, hi)).split(MENTION_SENTINEL).join(""), active);
   }
+  return out;
+};
+
+// `blockToHtml` renders one block's INLINE content only; every call site used to pick its own
+// block-level wrapper (`<p class="turn-body">`), which meant three call sites each reimplemented
+// one fact and none of them could ever group consecutive `list-item` blocks into a single `<ul>`
+// (grouping is a fold over the sequence, not a per-block map). `blocksToHtml` owns both: the
+// wrapper choice AND the list grouping. `blockToHtml`'s contract is unchanged by this — it still
+// renders inline content only, with the same escaping/`javascript:`-drop guarantees relied on by
+// every innerHTML assignment downstream.
+// The HTML SPELLING of a list family, and nothing else — which kinds belong to which family is
+// `REPLY_LIST_FAMILY` (comments.ts), shared with `replyToMarkdown`. This renderer and that
+// emitter used to each carry their own kind→family partition and they disagreed; the partition
+// now has one definition and this map is only the two tag names it renders as.
+const LIST_TAG: Readonly<Record<ReplyListFamily, "ul" | "ol">> = { bullet: "ul", ordered: "ol" };
+
+export const blocksToHtml = (blocks: readonly ReplyBlock[], opts?: BlockRenderOpts): string => {
+  let out = "";
+  let open: "ul" | "ol" | null = null;
+  const close = () => { if (open !== null) { out += `</${open}>`; open = null; } };
+  for (const b of blocks) {
+    const family = REPLY_LIST_FAMILY[b.kind];
+    if (family !== null) {
+      const tag = LIST_TAG[family];
+      if (open !== tag) { close(); out += `<${tag}>`; open = tag; }
+      const box = b.kind === "task-list-item"
+        ? `<input type="checkbox" disabled${b.checked === true ? " checked" : ""}> ` : "";
+      out += `<li>${box}${blockToHtml(b, opts)}</li>`;
+      continue;
+    }
+    close();
+    if (b.kind === "blockquote") { out += `<blockquote class="turn-body">${blockToHtml(b, opts)}</blockquote>`; continue; }
+    if (b.kind === "code") {
+      // A fenced block's text is escaped DIRECTLY rather than passed through `blockToHtml`:
+      // code content must render its characters literally, and inline marks inside a fence
+      // (bold/italic/link/mentions) are not meaningful. `lang` reaches a class attribute, so
+      // it is escaped too -- it is peer-authored data, same as reply text.
+      const cls = b.lang === undefined ? "" : ` class="language-${escapeHtml(b.lang)}"`;
+      out += `<pre class="turn-body"><code${cls}>${escapeHtml(b.text)}</code></pre>`;
+      continue;
+    }
+    out += `<p class="turn-body">${blockToHtml(b, opts)}</p>`;
+  }
+  close();
   return out;
 };
 

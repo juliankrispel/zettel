@@ -93,6 +93,18 @@ plus an append-only transaction directory `txns/`. The protocol is
   costs nothing; the evidence sitting in a bad one does, and you can never
   re-run that diagnosis once it's gone.
 
+- **`docs/**` is a SHARED WRITE SPACE — an unfamiliar record there is not your
+  problem.** Anyone can write in `docs/`, and several sessions often do at once,
+  so untracked `.zettel` directories appearing mid-session are normal traffic,
+  not a signal. Do not treat one as your slice's output, do not stage or commit
+  it, do not move or delete it to "test" anything, and **do not pause a merge
+  over it**. If a record there is genuinely relevant to your work, read it; if
+  you did not create it, leave it exactly as you found it and let its author
+  commit it when they are ready. (Two turned up during the 2026-08-07
+  reply-block-types slice — `how-zettel-works.zettel` and
+  `e2e-demo-plan.zettel` — and each cost a round of investigation that
+  answered nothing.)
+
 Julian edits live in the browser (`tools/collab-proto/web`, butler on :4321
 serving SSE — your appended files reach his screen automatically if both are
 running). Known agents so far: `julian` (human), `advisor/claude` and

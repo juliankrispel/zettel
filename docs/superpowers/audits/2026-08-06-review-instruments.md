@@ -42,6 +42,56 @@
    instrument-selection rule, not a style preference — pick the layer by what the claim is
    about, not by what is convenient to reach.
 
+## A sixth, added 2026-08-07 (reply-block-types)
+
+6. **Enumerate by SURFACE, not only by gesture.** A sweep asked "which gestures can build
+   structure the reply format cannot keep?" and answered it well — Tab, and paste's
+   block-context inheritance, both found and both gated. It never asked *which surfaces carry
+   the reduced vocabulary*. There were three: the document, the composer, and the in-turn reply
+   editor. The task gated the composer, whose guard was **inert** (its vocabulary was still
+   empty), and missed the reply editor, where the defect was **live** — a stored list reply
+   opened for edit, one Tab, and `editReply` refused with the slice's own error string. The
+   guard landed on the surface that could not open the door and skipped the one that could.
+
+   An audit organised along one axis is complete along that axis and silent about every other.
+   The gesture list was exhaustive and still missed a live defect, because "door" and "surface"
+   are independent dimensions of the same question. When a capability is reduced *somewhere*,
+   enumerate the somewheres — by construction (`git grep` the registration call), never from
+   memory of which ones you have thought about.
+
+   The fix generalises the lesson: rather than passing the option at the missed site, the
+   surfaces were given one birthplace (`reply-editor.ts`), so a reply surface **cannot be born
+   unguarded**. Proven a mechanism rather than a convenience by deleting its single
+   `capabilities:` line and watching six door tests redden across both surfaces. That is
+   ADR 024's shape — make the wrong call unconstructible rather than merely guarded — applied
+   to a surface instead of a signature.
+
+## A seventh, added 2026-08-08 (reply-block-types, whole-branch pass)
+
+7. **When two features flow through one data shape, at least one fixture must CROSS them.** A
+   suite that tests features only in isolation is covered feature-many times and composed zero.
+
+   The reply slice gated block kinds thoroughly and gated mentions thoroughly. `parseMentions`
+   sat between them on both write paths, rebuilt the `InlinePara` from scratch, and silently
+   dropped `kind`, `lang` and `checked`. Every gate stayed green for one exact reason: **mention
+   fixtures used paragraphs, and block-kind fixtures had no mentions.** Neither suite was wrong;
+   the product of the two was simply never observed. The result was the slice's own founding
+   defect — a list reply demoted to prose — restored by a function no task in the slice touched.
+
+   This is the sixth member of the blind-suite family and a new species. The others were gates
+   that could not see a failure mode *within* one feature (first-match lookups hiding duplicates,
+   an unreachable assertion, a fixture that passed without the code under test). This one is
+   different: each feature was observable, and the *composition* was not. Ask of any pair of
+   features that share a data shape: is there one fixture where both are true at once?
+
+   **And note what made it invisible to the type system: `kind` was optional.** An optional field
+   dropped in a rebuild type-checks perfectly — `{ text, spans }` satisfies a type whose fourth
+   field is `kind?`. **Where a field is load-bearing, optionality is a decision, not a default.**
+   The slice had already reasoned about this correctly in one direction (`kind` is optional on
+   `InlinePara` because paragraph is the ground state, required on `ReplyBlock` because a reader
+   may not ignore it) — what it missed is that optionality on the *producer* side is exactly what
+   lets an intermediary substitute absence for a value, which is the house law's own failure shape.
+
 ## Corollary
 
 Instruments are not ranked; they are non-overlapping. The gates found what the gates could

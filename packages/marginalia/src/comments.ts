@@ -1,8 +1,9 @@
 import {
   marker, text, inlineObject, spliceAt, tx, arrayStore, positionCount, serializePositionId, parsePositionId,
   anchorAt, resolveAnchor, materialize, offsetOf, apply, addMark, attributesAt, retiredSet, isLiveClaim, retireMark,
-  pidCompare,
+  pidCompare, turnInto, blockTypeAt,
   type Doc, type Transaction, type PositionId, type Allocator, type AgentId, type Run, type MarkOp, type MarkChange,
+  type Path,
 } from "@zettel/model";
 import { commentThreadIsland, setResolved, react, summarizeReactions } from "@zettel/island-comment";
 import { MENTION_OBJECT, MENTION_SENTINEL } from "./mentions.js";
@@ -18,6 +19,27 @@ export const MARGINALIA = "marginalia"; // markerType of the end-of-doc comment 
 export const COMMENT_MARK = "comment"; // mark type whose value is a thread handle
 const REPLY_FIRST = "reply";       // markerType of a reply's FIRST block — the boundary signal
 const REPLY_CONT = "paragraph";    // continuation blocks within a reply
+
+// THE BLOCK-LEVEL MARK VOCABULARY — the marks that live on a reply block's MARKER (there is no
+// attrs slot on a marker run) rather than over its text.
+//
+// ONE LIST, because three sites must agree about it and nothing but agreement makes them correct:
+// `blockKindMarks` EMITS them, `buildEditReply` RETIRES them from the marker it preserves, and
+// `readReplies` READS them back. Add a fourth type to the emit site alone and the edit path
+// silently stops retiring it — a stale claim surviving on the surviving marker, which is the exact
+// defect this slice was opened to fix, walking back in through the back door.
+//
+// Agreement is enforced by the TYPE, not by this comment: `blockKindMarks` emits through a seam
+// that only accepts a `BlockMarkType`, so a fourth mark cannot be emitted until it is in this
+// list — and being in this list is what makes `buildEditReply` retire it. Drift is a `tsc` error.
+//
+// `blockType` is named here for the list's sake, but the model owns its emission (`turnInto`) and
+// its reading (`blockTypeAt`); the other two are this package's to write and read.
+const BLOCK_TYPE_MARK = "blockType";
+const LANG_MARK = "lang";
+const CHECKED_MARK = "checked";
+export const BLOCK_MARK_TYPES = [BLOCK_TYPE_MARK, LANG_MARK, CHECKED_MARK] as const;
+export type BlockMarkType = (typeof BLOCK_MARK_TYPES)[number];
 
 // THE ONE DEFINITION OF "WHAT COUNTS AS BODY TEXT", shared by every reader of a record.
 //
@@ -85,10 +107,62 @@ export const buildReply = (doc: Doc, agent: AgentId, alloc: Allocator, handle: s
 // A mention contributes exactly ONE `U+FFFC` character to `text` and one entry to `objects`,
 // whose `offset` indexes that character. One object = one position = one char, which is why
 // `spans` (offset-based) need no special handling anywhere downstream. See mentions.ts.
+// THE ACCEPTED BLOCK VOCABULARY OF A REPLY — R-1's set, and the ONE definition of it.
+//
+// Spec § 4.4's claim is that "the accepted set has one definition, and both the composer's
+// vocabulary and the CLI's refusal derive from it". A `type` alone could not deliver that: the
+// CLI's refusal message needs the VALUES, so it grew a second `as const` list that agreed with
+// this one only by hand. Two hand-maintained literals that happen to agree is the defect class
+// this slice exists to remove, and it had re-entered inside the mechanism built to prevent it.
+//
+// The const is the source; the type is `[number]` of it. Consumers:
+//   - `REPLY_LIST_FAMILY` (below) — a TOTAL record, so a new kind is a compile error there;
+//   - `replyToMarkdown`'s switch — exhaustive, so a new kind is a compile error there;
+//   - `client-core`'s refusal message — the VALUES, minus `paragraph`, which the message names
+//     separately because paragraph is the ground state rather than a grant;
+//   - `BLOCK_FEATURE_TO_REPLY_KIND` (newsprint's `surfaces.ts`) — its values are constrained by
+//     this type, and `REPLY_FEATURES.blocks` is that mapping's `Object.keys`.
+//
+// `paragraph` is IN the list because it is a block kind a reply can hold. It is not a grant: an
+// absent `InlinePara.kind` means paragraph, and no UI feature maps to it.
+export const REPLY_BLOCK_KINDS = [
+  "paragraph", "list-item", "ordered-list-item", "task-list-item", "blockquote", "code",
+] as const;
+export type ReplyBlockKind = (typeof REPLY_BLOCK_KINDS)[number];
+
+// WHICH LIST A BLOCK KIND BELONGS TO — `null` for a kind that is not a list item at all.
+// One partition, two readers: `replyToMarkdown` (two items of the SAME list stay tight, two
+// items of DIFFERENT lists need the blank line that keeps them two lists) and `blocksToHtml`
+// (a `<ul>`/`<ol>` is closed and reopened on a family change). Both had it privately and they
+// DISAGREED: the markdown emitter treated all three list kinds as one family, so a `list-item`
+// followed by an `ordered-list-item` was emitted tight and the parser read the second as a
+// continuation of the first list — an untouched save retyped it. Two mechanisms for one fact,
+// which is the defect class this slice exists to remove; this is the one mechanism.
+//
+// A bullet list holds task items too (`- [x] done` is an item of a `<ul>`), which is why
+// `task-list-item` is "bullet" and not a family of its own — the checkbox is a property of the
+// item, not a different container. `@zettel/markdown`'s own `serialize` makes the same split.
+//
+// TOTAL over `ReplyBlockKind` by construction: a new kind is a compile error here, and the two
+// readers below inherit that check for free rather than each needing their own.
+export type ReplyListFamily = "bullet" | "ordered";
+export const REPLY_LIST_FAMILY: Readonly<Record<ReplyBlockKind, ReplyListFamily | null>> = {
+  "paragraph": null,
+  "list-item": "bullet",
+  "task-list-item": "bullet",
+  "ordered-list-item": "ordered",
+  "blockquote": null,
+  "code": null,
+};
+
 export interface InlinePara {
   readonly text: string;
   readonly spans: readonly ReplyMarkSpan[];
   readonly objects?: readonly { readonly offset: number; readonly seat: string }[];
+  // ABSENT = paragraph. Paragraph is the ground state, not a grant.
+  readonly kind?: ReplyBlockKind;
+  readonly lang?: string;        // `code` only
+  readonly checked?: boolean;    // `task-list-item` only
 }
 
 export const buildReplyRich = (doc: Doc, agent: AgentId, alloc: Allocator, handle: string, paras: readonly InlinePara[]): Transaction => {
@@ -99,9 +173,12 @@ export const buildReplyRich = (doc: Doc, agent: AgentId, alloc: Allocator, handl
   const base = positionCount(slot);
   const content: Run[] = [];
   const markSpecs: { from: number; to: number; type: string; value?: string | undefined }[] = []; // exactOptionalPropertyTypes: allow explicit `undefined` writes below
+  const markerIds: PositionId[] = [];
   let off = base;
   source.forEach((para, i) => {
-    content.push(marker(alloc.alloc(1)[0]!, i === 0 ? REPLY_FIRST : REPLY_CONT));
+    const mid = alloc.alloc(1)[0]!;
+    markerIds.push(mid);
+    content.push(marker(mid, i === 0 ? REPLY_FIRST : REPLY_CONT));
     off += 1;
     for (const sp of para.spans) markSpecs.push({ from: off + sp.from, to: off + sp.to, type: sp.type, value: sp.value });
     // Each mention object replaces exactly ONE sentinel character, so the positions this
@@ -123,7 +200,57 @@ export const buildReplyRich = (doc: Doc, agent: AgentId, alloc: Allocator, handl
   const splice = spliceAt(slot, base, 0, content, undefined, path);
   const postSlot = applyToSlot(doc, threadId, splice);
   const markOps: MarkChange[] = markSpecs.map((m) => addMark(postSlot, m.from, m.to, m.type, alloc.alloc(1)[0]!, m.value, path));
+
+  markOps.push(...blockKindMarks(postSlot, markerIds, source, alloc, path));
+
   return tx(meta("reply", agent), splice, ...markOps);
+};
+
+// THE BLOCK KIND, for EVERY block a builder writes. markerType keeps saying "a reply starts here";
+// this says what the block IS.
+//
+// ONE function, shared by `buildReplyRich` (a fresh reply, every marker newly minted) and
+// `buildEditReply` (an edit, whose first marker survives and whose continuations are newly minted).
+// It was a loop inside buildReplyRich until the edit path needed the same emission; copying the
+// loop is how the two drift, and two mechanisms for one fact is precisely the defect this slice
+// exists to remove. The caller supplies `markerIds` — one per entry of `source`, in order —
+// because only the caller knows which markers it minted and which it preserved. This function
+// does not care: a marker is a marker.
+//
+// PARAGRAPH IS THE GROUND STATE and claims nothing, so an absent `kind` emits no mark at all. That
+// is what makes a reply written before block types existed read back as prose rather than as a
+// missing value.
+const blockKindMarks = (
+  postSlot: Doc, markerIds: readonly PositionId[], source: readonly InlinePara[],
+  alloc: Allocator, path: Path,
+): MarkChange[] => {
+  const out: MarkChange[] = [];
+  source.forEach((para, i) => {
+    const kind = para.kind ?? "paragraph";
+    if (kind === "paragraph") return;
+    const mid = markerIds[i];
+    // The caller's two arrays must line up index-for-index. Refusing here beats reading a marker
+    // from the wrong block: `markerIds[i]!` would have written this block's kind onto `undefined`.
+    if (mid === undefined) throw new Error(`block kind: no marker for block ${i}`);
+    out.push(turnInto(postSlot, mid, kind, alloc.alloc(1)[0]!, path)); // REFUSES if the marker is gone
+    // `turnInto` resolved this exact (doc, id) pair one line above and threw when it came back
+    // null, so this cannot be null. `!` rather than a second `if`: a guard that can never fire is
+    // a gate that cannot go red, and this slice has caught several of those already. The refusal
+    // is real, it is just one line up and inside the model.
+    const off = offsetOf(postSlot, mid)!;
+    // SECOND MARK on the SAME marker -- there is no attrs slot on a marker run. `lang` and
+    // `checked` are established mark types (marks.ts, input-rule-ops.ts, from-doc.ts), not
+    // inventions of this codepath.
+    //
+    // THE SEAM: `type` is a `BlockMarkType`, so this is where a fourth block-level mark would have
+    // to be declared in BLOCK_MARK_TYPES before it could be written — and that same list is what
+    // `buildEditReply` retires. Emitting a mark the edit path would not retire is a type error.
+    const emit = (type: BlockMarkType, value: unknown) =>
+      out.push(addMark(postSlot, off, off + 1, type, alloc.alloc(1)[0]!, value, path));
+    if (kind === "code" && para.lang !== undefined) emit(LANG_MARK, para.lang);
+    if (kind === "task-list-item" && para.checked !== undefined) emit(CHECKED_MARK, para.checked);
+  });
+  return out;
 };
 
 // Resolve `splice` (a path-scoped, not-yet-applied Splice op on the thread's body slot) against
@@ -261,7 +388,8 @@ export const buildEditReply = (
 ): Transaction => {
   const threadId = parsePositionId(thread);
   const body = bodyDocOf(doc, threadId);
-  const { start, len } = replyBlockRange(body, parsePositionId(replyHandle)); // fresh, every time
+  const firstMarkerId = parsePositionId(replyHandle);
+  const { start, len } = replyBlockRange(body, firstMarkerId); // fresh, every time
   const path = [{ islandId: threadId, slotId: "body" }];
   const source = paras.length > 0 ? paras : [{ text: "", spans: [] as readonly ReplyMarkSpan[] }];
 
@@ -270,9 +398,19 @@ export const buildEditReply = (
   // starts at the first paragraph's text, with REPLY_CONT markers opening each subsequent one.
   const content: Run[] = [];
   const markSpecs: { from: number; to: number; type: string; value?: string | undefined }[] = [];
+  // One marker id per block of `source`, in order — the contract `blockKindMarks` reads. Index 0
+  // is the SURVIVING marker (not minted here); every later entry is minted by this loop. That
+  // asymmetry is the whole difference between this builder and buildReplyRich, and it is confined
+  // to this one array.
+  const markerIds: PositionId[] = [firstMarkerId];
   let off = start + 1; // just past the surviving marker
   source.forEach((para, i) => {
-    if (i > 0) { content.push(marker(alloc.alloc(1)[0]!, REPLY_CONT)); off += 1; }
+    if (i > 0) {
+      const mid = alloc.alloc(1)[0]!;
+      markerIds.push(mid);
+      content.push(marker(mid, REPLY_CONT));
+      off += 1;
+    }
     for (const sp of para.spans) markSpecs.push({ from: off + sp.from, to: off + sp.to, type: sp.type, value: sp.value });
     let cursor = 0;
     for (const o of [...(para.objects ?? [])].sort((a, b) => a.offset - b.offset)) {
@@ -292,7 +430,50 @@ export const buildEditReply = (
   const postSlot = applyToSlot(doc, threadId, splice);
   const markOps: MarkChange[] = markSpecs.map((m) =>
     addMark(postSlot, m.from, m.to, m.type, alloc.alloc(1)[0]!, m.value, path));
-  return tx(meta("edit-reply", agent), splice, ...markOps);
+
+  // RETIREMENT IS THE FIRST MARKER'S PROBLEM ALONE. Every continuation marker is replaced by the
+  // splice, so the claims anchored to it go unreachable with it. The FIRST marker is the exception:
+  // it is deliberately preserved (that is what makes this an edit), and so are its claims. Left
+  // alone, a list reply edited into prose stays a list item.
+  //
+  // ADR 019, and NOT a competing claim: among live adds of one type the winner is pidCompare-max,
+  // which compares agent name first — so "just write a newer one" means "hope you outrank the
+  // original author". Retire the old claim by NAME, then add the new one.
+  const staleClaims = liveMarkClaimsOn(body, start, BLOCK_MARK_TYPES);
+  const retirements: MarkChange[] = staleClaims.map((op) => retireMark(op, alloc.alloc(1)[0]!, path));
+
+  // EMISSION IS EVERY BLOCK'S. The same call buildReplyRich makes, over the same contract: one
+  // marker id per block. Restricting this to `source[0]` is what left an untouched save of a
+  // two-item list reading ["list-item", "paragraph"] — the surviving marker was re-typed and the
+  // freshly minted continuation was not.
+  const kindMarks = blockKindMarks(postSlot, markerIds, source, alloc, path);
+
+  return tx(meta("edit-reply", agent), splice, ...retirements, ...markOps, ...kindMarks);
+};
+
+// EVERY live mark claim of `types` covering `markerOffset` in the thread's body slot — not the
+// pidCompare winner. The caller retires all of them, so "which one currently wins" is the wrong
+// question: leaving a loser live means it wins the moment the winner is retired.
+//
+// Modelled on `anchorAddOp` (below) and `resolveLiveMarks` (further down): one `retiredSet` over
+// the slot's own `markOps`, then `isLiveClaim` per op. ADR 019: an id-form remove is a retirement,
+// never a claim, and a claim a remove has NAMED is already dead — retiring it a second time would
+// be aimed at a corpse while a genuinely live re-claim stood untouched (the exact bug `anchorAddOp`
+// documents for a second retract).
+//
+// Returns the OPS, not their ids: `retireMark` reuses the target's exact anchors and type, and
+// re-deriving anchors from offsets is the drift hazard it exists to remove. The coverage test is
+// `attributesAt`'s, half-open [start, end), so this sees precisely what the reader sees.
+const liveMarkClaimsOn = (body: Doc, markerOffset: number, types: readonly string[]): MarkOp[] => {
+  const retired = retiredSet(body.markOps);
+  const out: MarkOp[] = [];
+  for (const op of body.markOps) {
+    if (op.action !== "add" || !types.includes(op.type)) continue;
+    if (!isLiveClaim(op, retired)) continue;
+    if (markerOffset < resolveAnchor(body, op.start) || markerOffset >= resolveAnchor(body, op.end)) continue;
+    out.push(op);
+  }
+  return out;
 };
 
 // The winning `comment` add op for `handle` (the anchor), or undefined. Same lookup readThreads
@@ -342,6 +523,9 @@ export interface ReplyBlock {
   readonly text: string;
   readonly marks: readonly ReplyMarkSpan[];
   readonly objects?: readonly { readonly offset: number; readonly seat: string }[];
+  readonly kind: ReplyBlockKind;   // REQUIRED: a reader may not ignore it
+  readonly lang?: string;
+  readonly checked?: boolean;
 }
 export interface Reply {
   readonly author: AgentId;
@@ -517,18 +701,50 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
   const replies: Reply[] = [];
   let current: {
     author: AgentId; markerId: PositionId; text: string; deleted: boolean; deletedBy?: AgentId | undefined; // exactOptionalPropertyTypes: allow explicit `undefined` writes below
-    blocks: { text: string; start: number; end: number; objects: { offset: number; seat: string }[] }[];
+    // `markerOffset` is `null` for a TOMBSTONED marker — see `blockClaims`.
+    blocks: { text: string; start: number; end: number; objects: { offset: number; seat: string }[]; markerOffset: number | null }[];
   } | null = null;
   let offset = 0; // live-offset cursor into the body slot (Task 1 convention: skip tombstones)
+  // WHAT A BLOCK'S MARKER CLAIMS ABOUT IT — the three BLOCK_MARK_TYPES, read back at the marker's
+  // own live offset.
+  //
+  // A TOMBSTONED MARKER HAS NO LIVE OFFSET, and that is not a technicality. `offset` never
+  // advances past a dead run, so whatever number was current when the dead marker was seen is the
+  // live offset of the first LIVE position after the tombstoned region — the NEXT reply's marker.
+  // Reading marks there returns THAT block's claims, so a retracted plain-prose reply rendered as
+  // a fenced `python` block it never was, borrowed wholesale from the reply below it. Reachable
+  // today from `zettel read --comments --show-deleted`, the seam demo, and the homepage panel.
+  //
+  // So the absence is represented as absence: `null`, never a number that would be a lie, which
+  // makes the wrong read unconstructible rather than merely discouraged. A dead block is a
+  // `paragraph` with no attributes — `paragraph` because it is the ground state (`InlinePara.kind`
+  // absent means paragraph), not because it is a safe-looking default.
+  const blockClaims = (markerOffset: number | null): { kind: ReplyBlockKind; lang?: string; checked?: boolean } => {
+    if (markerOffset === null) return { kind: "paragraph" };
+    const attrs = attributesAt(body, markerOffset);
+    return {
+      // ?? "paragraph", NEVER ?? markerType -- the first block's raw type is "reply", a boundary
+      // signal, and falling back to it would leak the delimiter into the reading API.
+      // The mark TYPES come from the shared list (the model owns `blockType`'s reader,
+      // `blockTypeAt`); the field names are ReplyBlock's own and deliberately stay literal — a
+      // mark type and an API field are two namespaces that happen to spell two of these the same.
+      kind: (blockTypeAt(body, markerOffset) ?? "paragraph") as ReplyBlockKind,
+      ...(typeof attrs[LANG_MARK] === "string" ? { lang: attrs[LANG_MARK] } : {}),
+      ...(typeof attrs[CHECKED_MARK] === "boolean" ? { checked: attrs[CHECKED_MARK] } : {}),
+    };
+  };
   const flush = () => {
     if (!current) return;
     replies.push({
       author: current.author,
       handle: serializePositionId(current.markerId),
       text: current.text,
-      blocks: current.blocks.map((b) => (b.objects.length > 0
-        ? { text: b.text, marks: blockMarks(body, b.start, b.end), objects: b.objects }
-        : { text: b.text, marks: blockMarks(body, b.start, b.end) })),
+      blocks: current.blocks.map((b) => ({
+        text: b.text,
+        marks: blockMarks(body, b.start, b.end),
+        ...(b.objects.length > 0 ? { objects: b.objects } : {}),
+        ...blockClaims(b.markerOffset),
+      })),
       reactions: summarizeReactions(props, current.markerId),
       deleted: current.deleted,
       deletedBy: current.deletedBy,
@@ -539,6 +755,18 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
     const live = !r.deleted;                             // Task 1 convention: live-offset space skips tombstones
     if (r.kind === "marker") {
       const start = live ? offset + 1 : offset;           // the block's text starts just after a LIVE marker
+      // The marker's OWN offset, captured before `offset` advances past it. `blockTypeAt` reads
+      // the `blockType` mark at exactly this offset. Deliberately NOT `start - 1`: `start` is
+      // `live ? offset + 1 : offset`, so that derivation is off by one for a live marker's
+      // arithmetic once the dead case is taken out of it.
+      //
+      // A DEAD MARKER GETS `null`, NOT A NUMBER. `offset` does not advance past a tombstone, so
+      // the number in hand here belongs to the next LIVE position — the following reply's marker —
+      // and reading marks at it returns that reply's claims. This used to be `const markerOffset =
+      // offset` for both cases, under a comment calling the dead case "harmless rather than
+      // wrong"; it was wrong, and a retracted prose reply rendered as its neighbour's code fence.
+      // `blockClaims` cannot make that mistake now because there is no offset for it to make it at.
+      const markerOffset = live ? offset : null;
       // `opensNewReply` (above `replyBlockRange`) is the ONE boundary rule, shared with the
       // retract lookup: REPLY_FIRST, or nothing open yet, or a change of minting agent — never
       // the marker's raw type alone, which is what used to fold a second author's paragraph into
@@ -547,13 +775,13 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
       if (opensNewReply(r, current?.author ?? null)) {
         flush();
         current = { author: r.id.agent, markerId: r.id, text: "", deleted: r.deleted === true, deletedBy: r.deleted ? r.livenessId?.agent : undefined, blocks: [] };
-        current.blocks.push({ text: "", start, end: start, objects: [] });
+        current.blocks.push({ text: "", start, end: start, objects: [], markerOffset });
       } else if (current) {                               // a continuation paragraph of the current reply
         // `opensNewReply` returning false already implies `current` is non-null (its second arm
         // is `openAuthor === null`, which is always true otherwise) -- this check is for the
         // type-checker, which cannot see through the function call, not a new failure mode.
         current.text += "\n";
-        current.blocks.push({ text: "", start, end: start, objects: [] });
+        current.blocks.push({ text: "", start, end: start, objects: [], markerOffset });
       }
       if (live) offset += 1;
       continue;

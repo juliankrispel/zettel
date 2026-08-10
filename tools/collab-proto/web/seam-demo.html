@@ -56,9 +56,16 @@
       .panel-excerpt { font-style: italic; color: #555; border-left: 3px solid var(--hair); padding-left: .6rem; margin-bottom: 1rem; }
       .panel-excerpt.orphan { color: #b06; text-decoration: line-through; }
       .panel-reply { margin: .8rem 0; padding-bottom: .6rem; border-bottom: 1px solid var(--hair); }
-      .panel-reply.deleted .panel-para { text-decoration: line-through; opacity: .6; }
+      .panel-reply.deleted .turn-body,
+      .panel-reply.deleted .turn-bodies ul, .panel-reply.deleted .turn-bodies ol { text-decoration: line-through; opacity: .6; }
       .panel-meta { font-size: 12px; color: #888; margin-bottom: .2rem; }
-      .panel-para { margin: .2rem 0; }
+      .turn-body { margin: .2rem 0; }
+      /* blocksToHtml (Task 7) groups consecutive list-item blocks into one <ul>/<ol> and wraps
+         paragraph/blockquote/code blocks in `.turn-body`; ul/ol/pre carry no class of their own. */
+      .turn-bodies ul, .turn-bodies ol { margin: .2rem 0; padding-left: 1.2rem; }
+      .turn-bodies > * + * { margin-top: .2rem; }
+      .turn-bodies blockquote { padding-left: .6rem; border-left: 2px solid var(--hair); color: #777; }
+      .turn-bodies pre { padding: .3rem .5rem; background: rgba(0,0,0,.04); border-radius: 3px; overflow-x: auto; font-size: 0.75rem; }
       .rx-row { display: flex; gap: 4px; margin-top: .3rem; align-items: center; flex-wrap: wrap; }
       .chip.mine { background: #efe9d6; border-color: #cbb; }
       .chip.ghost { color: #999; }

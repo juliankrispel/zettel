@@ -15,48 +15,25 @@
 // location.search at module top level and cannot be imported by a test, so anything that only
 // exists there is ungated by construction. The same reason composer.ts, writes.ts and
 // floating-toolbar.tsx are siblings rather than inhabitants of main.ts.
-import { createEditor, type Editor } from "@zettel/editor";
+import type { Editor } from "@zettel/editor";
 import { fromDoc, serialize } from "@zettel/markdown";
 import { deserialize } from "@zettel/model";
 import { importMarkdown } from "../../md-import/src/import.ts";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
 import { REPLY_FEATURES, registerSurface } from "./surfaces.ts";
+import { createReplyEditor } from "./reply-editor.ts";
 
-/** The `{text, marks, objects?}` shape `readThreads` hands back per reply block. */
-export interface ReplyBlockLike {
-  readonly text: string;
-  readonly marks: readonly { readonly type: string; readonly from: number; readonly to: number; readonly value?: string | undefined }[];
-  readonly objects?: readonly { readonly offset: number; readonly seat: string }[];
-}
-
-// A reply's blocks, back to the markdown an author edits.
-//
-// THE MENTION ROUND TRIP is the part that needs care. A mention is stored as an inline OBJECT
-// occupying one position, and the block's `text` carries a U+FFFC sentinel where it sits.
-// Serializing that sentinel straight through would put an invisible character in the edit box,
-// and saving would file a reply whose mention had become a glyph nobody typed. So each
-// sentinel is expanded back to its `@seat` source text -- which `Client.editReply`'s own
-// `parseMentions` re-mints into a real object on the way back in. Source in, source out.
-// `.trimEnd()` matches `composer.ts`'s `markdownOf`: `serialize` ends every document with a
-// newline, and a trailing blank line is not something the author typed.
-export const replyToMarkdown = (blocks: readonly ReplyBlockLike[]): string =>
-  serialize(blocks.map((b) => {
-    const objects = [...(b.objects ?? [])].sort((x, y) => x.offset - y.offset);
-    let text = b.text;
-    let spans = b.marks.map((m) => ({ ...m })) as { type: string; from: number; to: number; value?: string | undefined }[];
-    // Right to left, so an earlier offset is still valid after a later expansion.
-    for (const o of [...objects].reverse()) {
-      const token = `@${o.seat}`;
-      const grew = token.length - 1;
-      text = text.slice(0, o.offset) + token + text.slice(o.offset + 1);
-      spans = spans.map((s) => ({
-        ...s,
-        from: s.from > o.offset ? s.from + grew : s.from,
-        to: s.to > o.offset ? s.to + grew : s.to,
-      }));
-    }
-    return { kind: "paragraph" as const, inline: { text, spans: spans as never } };
-  })).trimEnd();
+// The block-spelling logic itself now lives in ONE place, `@zettel/marginalia`'s
+// `reply-markdown.ts` -- moved there so the CLI's thread renderer (Task 8) reads a saved
+// reply's block kinds through the SAME function rather than growing a second copy. Two
+// implementations of one fact is exactly the bug class this slice exists to remove: this
+// file's own local copy used to hardcode every block to `kind: "paragraph"`, so opening a list
+// reply for edit and saving it UNCHANGED silently retyped every block to a paragraph.
+// `ReplyBlock.kind` (comments.ts) is REQUIRED precisely so a *reader* can no longer make that
+// mistake -- "absence refuses; it never substitutes" applies here exactly as it does anywhere
+// else a stored fact is read: no adapter here quietly re-opens a "kind may be missing" door on
+// this side after `comments.ts` closed it on the write-read side.
+export { replyToMarkdown } from "@zettel/marginalia";
 
 export interface TurnEditor {
   /** The reply being edited. */
@@ -92,11 +69,14 @@ export const mountTurnEditor = (opts: {
   // plain text. Typing it would show the author `**bold**` as four literal characters they
   // then have to clean up, which is an edit surface that punishes you for having formatted
   // anything.
-  const editor = createEditor({
-    doc: seedDoc(opts.markdown),
-    registerBuiltinIslands: false,
-    promptFor: (current) => current ?? "https://",
-  }).mount(opts.host);
+  //
+  // Through `createReplyEditor`, never `createEditor` directly. This surface is exactly why that
+  // module exists: it mounted its own editor with no capabilities, so Tab nested a `- one
+  // - two` reply opened for edit and `writer.editReply` then refused the save ("replies take
+  // flat lists today"). Unlike the composer -- whose block vocabulary is still empty, making its
+  // guard inert until Task 10 -- this surface seeds from a SAVED reply, so the door was open on
+  // real content the day it was written. See reply-editor.ts.
+  const editor = createReplyEditor(opts.host, seedDoc(opts.markdown));
 
   const surface = registerSurface({
     host: opts.host,

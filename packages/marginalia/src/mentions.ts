@@ -34,8 +34,15 @@ const mapOffset = (o: number, edits: readonly Edit[], bias: "start" | "end"): nu
   return o + shift;
 };
 
+// A rewritten paragraph is the SAME paragraph with new text/spans/objects — never a fresh one.
+// `text`, `spans` and `objects` are the only fields this pass has any claim on; everything else
+// an `InlinePara` carries (`kind`, `lang`, `checked`, and whatever a later slice adds) is the
+// caller's, and is carried through by REST rather than by an enumerated copy. Rebuilding from
+// scratch is what silently demoted a list item with an `@mention` to a paragraph: `kind` is
+// optional, so dropping it type-checks and reads as "the author wrote prose".
 const applyEdits = (para: InlinePara, edits: readonly Edit[]): InlinePara => {
   if (edits.length === 0) return para;
+  const { text: _text, spans: _spans, objects: _objects, ...carried } = para;
   let text = "";
   let cursor = 0;
   const objects: MentionRef[] = [];
@@ -52,7 +59,7 @@ const applyEdits = (para: InlinePara, edits: readonly Edit[]): InlinePara => {
     const to = mapOffset(sp.to, edits, "end");
     if (to > from) spans.push({ type: sp.type, from, to, value: sp.value });
   }
-  return objects.length > 0 ? { text, spans, objects } : { text, spans };
+  return objects.length > 0 ? { ...carried, text, spans, objects } : { ...carried, text, spans };
 };
 
 // Find every mention token and every stray sentinel in one left-to-right pass. Seats are matched

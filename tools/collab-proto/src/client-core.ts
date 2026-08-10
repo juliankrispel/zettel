@@ -8,9 +8,10 @@ import { docDigest, type TxnFile } from "./doc-dir.ts";
 import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken, rangeEnd } from "./txn-io.ts";
 import {
   buildComment, buildReplyRich, buildEditReply, buildResolve, buildReopen, buildReact, buildRetractThread, buildRetractReply, readThreads, parseMentions,
-  type Thread, type InlinePara,
+  REPLY_BLOCK_KINDS,
+  type Thread, type InlinePara, type ReplyBlockKind,
 } from "@zettel/marginalia";
-import { parseInline, parse as parseMarkdown, type Block as MdBlock } from "@zettel/markdown";
+import { parse as parseMarkdown, type Block as MdBlock, type Inline } from "@zettel/markdown";
 import { canContain } from "@zettel/projection";
 
 // M2.5 § 4: `Client.append` takes the vocabulary -- paragraphs, three heading levels, bullet and
@@ -290,14 +291,64 @@ const inlineForCompatible = (b: MdBlock, markerType: string): InlineSpec | null 
 
 // Markdown parsing is a TOOLS concern (the marginalia package is DOM-free AND tools-free —
 // buildReplyRich takes pre-parsed InlinePara[]). This is the one place client-core turns a
-// reply's raw markdown into paragraphs + inline mark spans, split on blank lines and with
-// single newlines folded to spaces (a reply block is one paragraph).
-const parseMarkdownToParas = (md: string): InlinePara[] =>
-  md.split(/\n{2,}/).map((p) => p.replace(/\n/g, " ").trim()).filter((p) => p.length > 0)
-    .map((p) => {
-      const i = parseInline(p);
-      return { text: i.text, spans: i.spans.map((s) => ({ type: s.type, from: s.from, to: s.to, value: s.value })) };
-    });
+// reply's raw markdown into typed InlinePara[] via the real block parser (parseMarkdown), rather
+// than a private split/parseInline flattening -- that flattening was the measured defect: a
+// two-item bullet list reached the record as one paragraph with markdown syntax literal.
+// DERIVED, never restated. This used to be a private `as const` list that agreed with
+// `ReplyBlockKind` only by hand -- and `ReplyBlockKind` was not even imported here, so nothing
+// checked the agreement. The message's own sentence is the derivation: "paragraphs PLUS" the
+// rest, paragraph being the ground state rather than a grant.
+const ACCEPTED_REPLY_KINDS: readonly ReplyBlockKind[] = REPLY_BLOCK_KINDS.filter((k) => k !== "paragraph");
+
+// Images are out as SCOPE, not principle -- the door reopens without relitigating R-1.
+const refuseBlock = (what: string): never => {
+  throw new Error(
+    `reply: a ${what} cannot be stored in a reply. ` +
+    `Replies accept paragraphs plus: ${ACCEPTED_REPLY_KINDS.join(", ")}. ` +
+    `Nothing was written.`,
+  );
+};
+
+const inlineOf = (i: Inline): Pick<InlinePara, "text" | "spans"> => ({
+  text: i.text,
+  spans: i.spans.map((s) => ({ type: s.type, from: s.from, to: s.to, value: s.value })),
+});
+
+// THE REFUSAL IS WHOLE-WRITE: this runs to completion (or throws) BEFORE any op is minted, so a
+// refused reply leaves the record untouched. Accepting four blocks and dropping the fifth is a
+// silent edit of the author's text -- the same sin at finer grain.
+//
+// EXPORTED so a test that drives `buildReplyRich` directly (marginalia is tools-free, so it takes
+// pre-parsed `InlinePara[]`) can pre-parse the way `Client.reply` does WITHOUT copying this
+// function. rich-reply.test.ts carried a full transcription of it, refusal message strings
+// included -- a second spelling of the write path's parser, sitting in the file whose job is to
+// prove the write path -- which is the class this slice exists to remove, and which drifts
+// silently because a copy that disagrees still compiles and still passes.
+export const parseMarkdownToParas = (md: string): InlinePara[] => {
+  const out: InlinePara[] = [];
+  for (const b of parseMarkdown(md)) {
+    if (b.kind === "heading") refuseBlock("heading");
+    if (b.kind === "image") refuseBlock("image");
+    if (b.kind === "paragraph") { out.push({ ...inlineOf(b.inline) }); continue; }
+    if (b.kind === "blockquote") { out.push({ ...inlineOf(b.inline), kind: "blockquote" }); continue; }
+    if (b.kind === "code") { out.push({ text: b.text, spans: [], kind: "code", ...(b.lang === undefined ? {} : { lang: b.lang }) }); continue; }
+    if (b.kind === "list") {
+      for (const item of b.items) {
+        // R-3: flat only, and nested input REFUSES rather than being silently unindented.
+        if (item.children.length > 0)
+          throw new Error("reply: replies take flat lists today — a nested list cannot be stored. Nothing was written.");
+        const kind = item.checked !== undefined ? "task-list-item" : b.ordered ? "ordered-list-item" : "list-item";
+        out.push({
+          ...inlineOf(item.inline), kind,
+          ...(item.checked === undefined ? {} : { checked: item.checked }),
+        });
+      }
+      continue;
+    }
+    refuseBlock(b.kind);
+  }
+  return out;
+};
 
 const imageMarkdown = (src: string, alt: string): string => {
   if (!/^assets\/[a-f0-9]{64}\.(png|jpg|gif|webp)$/.test(src)) throw new Error("image: invalid asset path");

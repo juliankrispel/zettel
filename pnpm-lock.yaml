@@ -132,6 +132,9 @@ importers:
       '@zettel/island-gloss':
         specifier: workspace:*
         version: link:../island-gloss
+      '@zettel/markdown':
+        specifier: workspace:*
+        version: link:../markdown
       '@zettel/model':
         specifier: workspace:*
         version: link:../model

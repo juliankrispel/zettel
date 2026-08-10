@@ -1,22 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { Client } from "../src/client-core.ts";
-import { readThreads, buildReplyRich, type InlinePara } from "@zettel/marginalia";
+import { Client, parseMarkdownToParas } from "../src/client-core.ts";
+import { readThreads, buildReplyRich } from "@zettel/marginalia";
 import { importMarkdown } from "../../md-import/src/import.ts";
-import { parseInline } from "@zettel/markdown";
 
 registerCommentIsland();
 
-// Mirrors client-core.ts's parseMarkdownToParas — buildReplyRich takes pre-parsed InlinePara[]
-// now (marginalia is tools-free), so direct buildReplyRich calls in this test pre-parse the
-// same way Client.reply does internally.
-const parseMarkdownToParas = (md: string): InlinePara[] =>
-  md.split(/\n{2,}/).map((p) => p.replace(/\n/g, " ").trim()).filter((p) => p.length > 0)
-    .map((p) => {
-      const i = parseInline(p);
-      return { text: i.text, spans: i.spans.map((s) => ({ type: s.type, from: s.from, to: s.to, value: s.value })) };
-    });
+// `buildReplyRich` takes PRE-PARSED `InlinePara[]` (marginalia is DOM-free and tools-free), so the
+// direct-builder gates below pre-parse the same way `Client.reply` does -- by calling the REAL
+// `parseMarkdownToParas`, imported from client-core. This file used to carry a transcription of
+// that function, both refusal message strings included, under a comment promising to keep the copy
+// "in lockstep". A copy that drifts still compiles and still passes, which is the whole problem;
+// and a gate proving the write path must not contain its own private write path.
 
 const seed = () => {
   const base = importMarkdown("Hello world paragraph here.\n", "import/md");

@@ -155,3 +155,58 @@ test("retract refuses a continuation-block marker id, loudly (the pre-round-1 re
   expect(() => buildRetractReply(after, "cc/retractor", retractAlloc, handle, serializePositionId(thirdBlockId)))
     .toThrow(/reply block not found/);
 });
+
+// --- A TOMBSTONED MARKER HAS NO LIVE OFFSET, so it must claim nothing -------------------------
+//
+// `offset` does not advance past a dead run, so the number captured at a tombstoned marker is the
+// live offset of the first LIVE position after the tombstoned region -- the NEXT reply's marker.
+// `blockTypeAt`/`attributesAt` at that offset return THAT block's claims, so a retracted reply
+// wore its neighbour's block type. Reachable from `zettel read --comments --show-deleted`, the
+// seam demo and the homepage panel; measured against a real record before this gate existed, a
+// retracted plain-prose reply rendered as the `python` fence that followed it.
+//
+// The in-source comment at the capture site used to call the dead case "harmless rather than
+// wrong". It was wrong, and a load-bearing comment that is false is a defect in itself.
+const seedRetractedThenTyped = (typed: InlinePara) => {
+  const { doc: seeded, handle } = seedThread();
+  const authorAlloc = createAllocator("julian", 100);
+  let d = apply(seeded, buildReplyRich(seeded, "julian", authorAlloc, handle, [{ text: "just plain prose", spans: [] }]));
+  const proseHandle = readThreads(d).find((t) => t.handle === handle)!.replies[0]!.handle;
+
+  const otherAlloc = createAllocator("cc/other", 0);
+  d = apply(d, buildReplyRich(d, "cc/other", otherAlloc, handle, [typed]));
+
+  const retractAlloc = createAllocator("cc/retractor", 0);
+  d = apply(d, buildRetractReply(d, "cc/retractor", retractAlloc, handle, proseHandle));
+  return { doc: d, handle };
+};
+
+test("a retracted prose reply does not borrow the following reply's code fence", () => {
+  const { doc: d, handle } = seedRetractedThenTyped({ text: "x = 1", spans: [], kind: "code", lang: "python" });
+  const shown = readThreads(d, { showDeleted: true }).find((t) => t.handle === handle)!;
+  expect(shown.replies[0]!.deleted, "fixture: the prose reply is the retracted one").toBe(true);
+  expect(shown.replies[0]!.blocks[0]!.kind, "a dead marker claims nothing; paragraph is the ground state").toBe("paragraph");
+  expect(shown.replies[0]!.blocks[0]!.lang, "and it borrows no lang either").toBeUndefined();
+  // The control: the LIVE reply below still reads its own claims correctly. A fix that simply
+  // stopped reading marks for everyone would pass the assertions above and fail this one.
+  expect(shown.replies[1]!.blocks[0]!.kind).toBe("code");
+  expect(shown.replies[1]!.blocks[0]!.lang).toBe("python");
+});
+
+test("a retracted prose reply does not borrow the following reply's checked state", () => {
+  const { doc: d, handle } = seedRetractedThenTyped({ text: "ship it", spans: [], kind: "task-list-item", checked: true });
+  const shown = readThreads(d, { showDeleted: true }).find((t) => t.handle === handle)!;
+  expect(shown.replies[0]!.blocks[0]!.kind).toBe("paragraph");
+  expect(shown.replies[0]!.blocks[0]!.checked).toBeUndefined();
+  expect(shown.replies[1]!.blocks[0]!).toMatchObject({ kind: "task-list-item", checked: true });
+});
+
+// The DEFAULT reading must be unchanged by any of this -- a tombstoned run never reaches the
+// block loop at all when `showDeleted` is false, so only the live reply is read, with its own
+// claims. This is the reading every surface takes today.
+test("the default reading is untouched: only the live reply, wearing its own kind", () => {
+  const { doc: d, handle } = seedRetractedThenTyped({ text: "x = 1", spans: [], kind: "code", lang: "python" });
+  const thread = readThreads(d).find((t) => t.handle === handle)!;
+  expect(thread.replies).toHaveLength(1);
+  expect(thread.replies[0]!.blocks[0]!).toMatchObject({ kind: "code", lang: "python" });
+});

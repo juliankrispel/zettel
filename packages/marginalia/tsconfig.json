@@ -1,3 +1,4 @@
 { "extends": "../../tsconfig.base.json",
   "compilerOptions": { "outDir": "dist", "rootDir": "src", "types": ["node"], "lib": ["ES2022"] },
+  "references": [{ "path": "../markdown" }],
   "include": ["src"] }

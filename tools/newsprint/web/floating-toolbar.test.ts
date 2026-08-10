@@ -351,7 +351,7 @@ const bareHost = (): HTMLElement => {
   return host;
 };
 
-test("a reply toolbar offers no headings and no comment button", () => {
+test("a reply toolbar offers no headings and no comment button, but the record's five block kinds", () => {
   const detach = attachFloatingToolbar({
     features: REPLY_FEATURES,
     host: bareHost(),
@@ -359,12 +359,17 @@ test("a reply toolbar offers no headings and no comment button", () => {
     getSelection: () => null,
   });
   const labels = labelsOnScreen();
-  // CUT 2026-08-07: no block buttons at all, because the reply format cannot keep a block.
-  // Paragraph goes with them -- it is the ground state, and with nothing to turn INTO there is
-  // nothing to turn back FROM.
-  for (const gone of ["Heading 1", "Heading 2", "Heading 3", "Paragraph",
-                      "Code block", "Todo list", "Bulleted list", "Blockquote"]) {
-    expect(labels, `a reply must not offer ${gone} until the record can keep it`).not.toContain(gone);
+  // OPENED 2026-08-07: headings are held out on principle (R-1 -- an outline is the document's
+  // vocabulary, a reply argues, it doesn't structure), never by the format's capacity. Every
+  // other block button is now offered, because REPLY_FEATURES.blocks is a reading of what
+  // `buildReplyRich`'s `ReplyBlockKind` actually accepts (surfaces.ts's
+  // BLOCK_FEATURE_TO_REPLY_KIND). Paragraph rides along with them -- it is the ground state, and
+  // with something to turn INTO there is now something to turn back FROM.
+  for (const gone of ["Heading 1", "Heading 2", "Heading 3"]) {
+    expect(labels, `a reply must not offer ${gone}`).not.toContain(gone);
+  }
+  for (const present of ["Paragraph", "Code block", "Todo list", "Bulleted list", "Blockquote"]) {
+    expect(labels, `a reply must offer ${present} now that the record can keep it`).toContain(present);
   }
   expect(labels).not.toContain("Comment on selection");
   // Inline marks stay: they ARE representable, and round-trip through the record intact.

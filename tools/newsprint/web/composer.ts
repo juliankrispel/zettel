@@ -22,12 +22,13 @@
 // file's own doc comment. `createComposer` sets `el.id = "pane-composer"` so main.ts's static
 // sibling (mounted once, beside `#pane-body`) is this exact element.
 import { agentColor } from "@zettel/marginalia";
-import { createEditor, type Editor } from "@zettel/editor";
+import type { Editor } from "@zettel/editor";
 import { fromDoc, serialize } from "@zettel/markdown";
 import type { Doc } from "@zettel/model";
 import { initialOf, menuPlacement, type MentionableSeat } from "./mention-menu.ts";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
 import { REPLY_FEATURES, registerSurface } from "./surfaces.ts";
+import { createReplyEditor } from "./reply-editor.ts";
 
 export interface Composer {
   readonly el: HTMLElement;
@@ -54,11 +55,10 @@ const markdownOf = (doc: Doc): string => serialize(fromDoc(doc)).trimEnd();
 
 const createDraft = (host: HTMLElement, onChange: () => void, doc?: Doc): DraftState => {
   host.replaceChildren();
-  const editor = createEditor({
-    ...(doc === undefined ? {} : { doc }),
-    registerBuiltinIslands: false,
-    promptFor: (current) => current ?? "https://",
-  }).mount(host);
+  // Through `createReplyEditor`, never `createEditor` directly: a reply surface that has not
+  // been told what it may BUILD is unconstructible, which is the only form of "don't forget the
+  // other surface" that survives a fourth surface being written. See reply-editor.ts.
+  const editor = createReplyEditor(host, doc);
   const refreshSoon = (): void => { queueMicrotask(onChange); };
   host.addEventListener("beforeinput", refreshSoon);
   host.addEventListener("keydown", refreshSoon);

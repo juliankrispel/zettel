@@ -8,11 +8,13 @@
   "peerDependencies": {
     "@zettel/model": "workspace:*",
     "@zettel/island-comment": "workspace:*",
-    "@zettel/island-gloss": "workspace:*"
+    "@zettel/island-gloss": "workspace:*",
+    "@zettel/markdown": "workspace:*"
   },
   "devDependencies": {
     "@zettel/model": "workspace:*",
     "@zettel/island-comment": "workspace:*",
-    "@zettel/island-gloss": "workspace:*"
+    "@zettel/island-gloss": "workspace:*",
+    "@zettel/markdown": "workspace:*"
   }
 }

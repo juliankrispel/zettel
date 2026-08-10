@@ -1,7 +1,7 @@
 import { test, expect, beforeAll } from "vitest";
 import { doc, marker, text, createAllocator, apply, type Allocator, type Doc } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
-import { buildComment, buildEditReply, buildReply, buildReplyRich, buildReact, readThreads } from "./index.js";
+import { buildComment, buildEditReply, buildReply, buildReplyRich, buildReact, readThreads, type InlinePara } from "./index.js";
 
 // `react` and the reply-slot ops are island changes dispatched through the global island
 // registry; unregistered, `apply` silently no-ops them (ops.ts's `if (!facet) return doc;`) and
@@ -9,6 +9,8 @@ import { buildComment, buildEditReply, buildReply, buildReplyRich, buildReact, r
 beforeAll(() => { registerCommentIsland(); });
 
 const AUTHOR = "julian";
+// Sorts BELOW the author under pidCompare (agent name first) — see the two rank tests below.
+const EDITOR = "cc/peer";
 
 // One thread over "hello", with `bodies` replies filed by `author`. In-memory only -- nothing
 // in this file creates, reads or writes a record directory.
@@ -146,6 +148,230 @@ test("editing a reply that does not exist refuses loudly", () => {
 
 // An empty edit is an emptied reply, not a deleted one -- retraction is a different verb with
 // a different reading (`deleted`), and an edit must not quietly become one.
+// THE EDIT PATH AND THE BLOCK KIND. `buildEditReply` deliberately PRESERVES the reply's first
+// marker (that is what makes it an edit and not a repost), so a `blockType` mark anchored to
+// that marker OUTLIVES the splice: without retiring it, editing a list reply into a paragraph
+// leaves the first block silently still a list item. ADR 019 is the mechanism — the stale claim
+// is retired BY NAME, never overwritten by a competing claim (mark resolution among live adds is
+// pidCompare LWW, so "write a newer one" is a lottery, not an overwrite).
+test("editing a list reply into a paragraph clears the surviving marker's kind", () => {
+  const s = seed([]);
+  const alloc = createAllocator(AUTHOR, 500);
+  let d = apply(s.doc, buildReplyRich(s.doc, AUTHOR, alloc, s.handle,
+    [{ text: "was a list", spans: [], kind: "list-item" }]));
+  const replyHandle = thread(d, s.handle).replies[0]!.handle;
+  expect(thread(d, s.handle).replies[0]!.blocks[0]!.kind, "fixture: it really is a list item")
+    .toBe("list-item");
+
+  d = apply(d, buildEditReply(d, AUTHOR, alloc, s.handle, replyHandle, para("now a paragraph")));
+
+  const block = thread(d, s.handle).replies[0]!.blocks[0]!;
+  expect(block.text).toBe("now a paragraph");
+  expect(block.kind, "the surviving marker must not keep its old kind").toBe("paragraph");
+});
+
+// The other direction: no claim existed on the surviving marker, so one must be ADDED. A
+// retirement pass alone would leave this reading "paragraph" forever.
+test("editing a paragraph reply into a list sets the surviving marker's kind", () => {
+  const s = seed([]);
+  const alloc = createAllocator(AUTHOR, 500);
+  let d = apply(s.doc, buildReplyRich(s.doc, AUTHOR, alloc, s.handle, [{ text: "plain", spans: [] }]));
+  const replyHandle = thread(d, s.handle).replies[0]!.handle;
+  expect(thread(d, s.handle).replies[0]!.blocks[0]!.kind, "fixture: it starts as a paragraph")
+    .toBe("paragraph");
+
+  d = apply(d, buildEditReply(d, AUTHOR, alloc, s.handle, replyHandle,
+    [{ text: "now a list", spans: [], kind: "list-item" }]));
+
+  expect(thread(d, s.handle).replies[0]!.blocks[0]!.kind).toBe("list-item");
+});
+
+// `blockType` is not the only claim anchored to the surviving marker: a fenced block also carries
+// `lang`, and a task item `checked`. Retiring only the kind would leave a paragraph wearing a
+// `lang` of "python" — invisible in `kind`, and read straight back out by `readReplies`.
+test("editing a code reply into a paragraph clears its lang too", () => {
+  const s = seed([]);
+  const alloc = createAllocator(AUTHOR, 500);
+  let d = apply(s.doc, buildReplyRich(s.doc, AUTHOR, alloc, s.handle,
+    [{ text: "x = 1", spans: [], kind: "code", lang: "python" }]));
+  const replyHandle = thread(d, s.handle).replies[0]!.handle;
+  expect(thread(d, s.handle).replies[0]!.blocks[0]!.lang, "fixture: the lang landed").toBe("python");
+
+  d = apply(d, buildEditReply(d, AUTHOR, alloc, s.handle, replyHandle, para("just prose now")));
+
+  const block = thread(d, s.handle).replies[0]!.blocks[0]!;
+  expect(block.kind).toBe("paragraph");
+  expect(block.lang, "a paragraph must not keep the fence's language").toBeUndefined();
+});
+
+// ADR 019's named gate, applied to the edit path: THE EDITOR SORTS BELOW THE AUTHOR. Re-typing
+// within one kind means the new claim competes with the old one at the same offset and type, and
+// among LIVE adds the winner is pidCompare-max — agent name FIRST. So a same-agent fixture (which
+// every other test in this file uses) passes on a competing `addMark` alone and proves nothing.
+// "cc/peer" < "julian", so here the new claim CANNOT outrank the old: only retirement by name
+// makes the edit land. Same construction as retract-honesty.test.ts.
+test("an editor that sorts below the author still flips the task item's checked state", () => {
+  expect(EDITOR < AUTHOR, "fixture: the editor really does sort below the author").toBe(true);
+  const s = seed([]);
+  const alloc = createAllocator(AUTHOR, 500);
+  let d = apply(s.doc, buildReplyRich(s.doc, AUTHOR, alloc, s.handle,
+    [{ text: "ship it", spans: [], kind: "task-list-item", checked: false }]));
+  const replyHandle = thread(d, s.handle).replies[0]!.handle;
+  expect(thread(d, s.handle).replies[0]!.blocks[0]!.checked, "fixture: unchecked").toBe(false);
+
+  const editorAlloc = createAllocator(EDITOR, 900);
+  d = apply(d, buildEditReply(d, EDITOR, editorAlloc, s.handle, replyHandle,
+    [{ text: "ship it", spans: [], kind: "task-list-item", checked: true }]));
+
+  const block = thread(d, s.handle).replies[0]!.blocks[0]!;
+  expect(block.kind).toBe("task-list-item");
+  expect(block.checked).toBe(true);
+});
+
+// The same rank hazard on `blockType` itself: a low-ranking editor re-typing a list item into a
+// blockquote. Without retirement the author's `list-item` claim outranks the editor's new one.
+test("an editor that sorts below the author still re-types the block", () => {
+  const s = seed([]);
+  const alloc = createAllocator(AUTHOR, 500);
+  let d = apply(s.doc, buildReplyRich(s.doc, AUTHOR, alloc, s.handle,
+    [{ text: "a point", spans: [], kind: "list-item" }]));
+  const replyHandle = thread(d, s.handle).replies[0]!.handle;
+
+  const editorAlloc = createAllocator(EDITOR, 900);
+  d = apply(d, buildEditReply(d, EDITOR, editorAlloc, s.handle, replyHandle,
+    [{ text: "a quote", spans: [], kind: "blockquote" }]));
+
+  expect(thread(d, s.handle).replies[0]!.blocks[0]!.kind).toBe("blockquote");
+});
+
+// EMISSION IS EVERY BLOCK'S, not just the surviving marker's. Continuation markers are freshly
+// minted by the splice, so nothing carries their kind unless this path writes one — the edit path
+// re-typed block 0 and left 1..n as prose.
+//
+// WHY THIS ONE IS SAME-AGENT, when the two rank tests above are deliberately cross-agent: rank
+// only decides a contest, and a freshly minted marker has no prior claim to contest. The failure
+// mode here is "no `blockType` mark at all", which no pidCompare ranking can rescue or mask, so a
+// same-agent fixture discriminates perfectly. Cross-agent would also actively measure the wrong
+// thing — see the known-limit pin below, where an editor minting continuations under its own
+// agent splits the reply in two before kinds are ever read.
+//
+// MIXED KINDS on purpose: a fix that stamped one kind across the whole reply would pass a
+// uniform-list fixture.
+test("an edit gives every block its kind, not just the surviving first one", () => {
+  const s = seed([]);
+  const alloc = createAllocator(AUTHOR, 500);
+  let d = apply(s.doc, buildReplyRich(s.doc, AUTHOR, alloc, s.handle, [{ text: "was one paragraph", spans: [] }]));
+  const replyHandle = thread(d, s.handle).replies[0]!.handle;
+
+  d = apply(d, buildEditReply(d, AUTHOR, alloc, s.handle, replyHandle, [
+    { text: "one", spans: [], kind: "list-item" },
+    { text: "two", spans: [], kind: "list-item" },
+    { text: "x = 1", spans: [], kind: "code", lang: "python" },
+    { text: "ship it", spans: [], kind: "task-list-item", checked: true },
+    { text: "and prose", spans: [] },
+  ]));
+
+  const reply = thread(d, s.handle).replies[0]!;
+  expect(thread(d, s.handle).replies, "still ONE reply").toHaveLength(1);
+  expect(reply.handle, "and still the same one").toBe(replyHandle);
+  expect(reply.blocks.map((b) => b.text)).toEqual(["one", "two", "x = 1", "ship it", "and prose"]);
+  expect(reply.blocks.map((b) => b.kind), "EVERY block, not just block 0")
+    .toEqual(["list-item", "list-item", "code", "task-list-item", "paragraph"]);
+  // The second mark on a CONTINUATION marker: the half that would be forgotten first.
+  expect(reply.blocks[2]!.lang, "a continuation code block carries its lang").toBe("python");
+  expect(reply.blocks[3]!.checked, "a continuation task item carries its checked state").toBe(true);
+});
+
+// THE UNTOUCHED SAVE. Task 6's G-9 shape: a reply stored as a two-item list, seeded into an edit
+// box and saved back verbatim. An edit that changes nothing must change nothing — with the
+// continuation gap in place this came back ["list-item", "paragraph"], silently demoting the
+// second item on a save the user did not think of as an edit at all.
+test("saving a two-item list reply back unchanged retypes nothing", () => {
+  const s = seed([]);
+  const alloc = createAllocator(AUTHOR, 500);
+  const items: InlinePara[] = [
+    { text: "one", spans: [], kind: "list-item" },
+    { text: "two", spans: [], kind: "list-item" },
+  ];
+  let d = apply(s.doc, buildReplyRich(s.doc, AUTHOR, alloc, s.handle, items));
+  const replyHandle = thread(d, s.handle).replies[0]!.handle;
+  const before = thread(d, s.handle).replies[0]!.blocks.map((b) => b.kind);
+  expect(before, "fixture: stored as two list items").toEqual(["list-item", "list-item"]);
+
+  d = apply(d, buildEditReply(d, AUTHOR, alloc, s.handle, replyHandle, items)); // saved verbatim
+
+  const after = thread(d, s.handle).replies[0]!;
+  expect(after.blocks.map((b) => b.text)).toEqual(["one", "two"]);
+  expect(after.blocks.map((b) => b.kind), "an untouched save must not retype anything").toEqual(before);
+});
+
+// THE PREMISE THAT LICENSES RETIRING ONLY THE FIRST MARKER, made checkable. buildEditReply's
+// comment asserts "a continuation marker is replaced by the splice, so its claims go unreachable
+// with it" — and the whole asymmetry (retire block 0, merely emit for 1..n) rests on it. If a
+// continuation's old claim could survive its marker, every one of these blocks would come back
+// still wearing its old kind, and nothing else in this file would notice.
+//
+// All three BLOCK_MARK_TYPES at once — `blockType`, `lang` and `checked` — because "the marker is
+// gone" is a claim about the marker, so it must hold for every mark anchored to it or for none.
+test("editing a multi-block reply into plain prose clears EVERY block's kind", () => {
+  const s = seed([]);
+  const alloc = createAllocator(AUTHOR, 500);
+  let d = apply(s.doc, buildReplyRich(s.doc, AUTHOR, alloc, s.handle, [
+    { text: "a point", spans: [], kind: "list-item" },
+    { text: "x = 1", spans: [], kind: "code", lang: "python" },
+    { text: "ship it", spans: [], kind: "task-list-item", checked: true },
+  ]));
+  const replyHandle = thread(d, s.handle).replies[0]!.handle;
+  const seeded = thread(d, s.handle).replies[0]!.blocks;
+  expect(seeded.map((b) => b.kind), "fixture: three typed blocks")
+    .toEqual(["list-item", "code", "task-list-item"]);
+  expect([seeded[1]!.lang, seeded[2]!.checked], "fixture: and both second marks landed")
+    .toEqual(["python", true]);
+
+  d = apply(d, buildEditReply(d, AUTHOR, alloc, s.handle, replyHandle, [
+    { text: "just", spans: [] }, { text: "plain", spans: [] }, { text: "prose", spans: [] },
+  ]));
+
+  const blocks = thread(d, s.handle).replies[0]!.blocks;
+  expect(blocks.map((b) => b.text)).toEqual(["just", "plain", "prose"]);
+  expect(blocks.map((b) => b.kind), "block 0 by retirement, blocks 1..n because their markers died")
+    .toEqual(["paragraph", "paragraph", "paragraph"]);
+  expect(blocks.map((b) => b.lang), "no orphan lang on any block").toEqual([undefined, undefined, undefined]);
+  expect(blocks.map((b) => b.checked), "no orphan checked on any block").toEqual([undefined, undefined, undefined]);
+});
+
+// KNOWN LIMIT, pinned rather than fixed — and NOT introduced by the block-kind work: buildEditReply
+// has always minted continuation markers through the CALLER's allocator, hence under the caller's
+// agent. `opensNewReply`'s third arm ("a block minted by a DIFFERENT agent can never be someone
+// else's continuation") therefore fires on them, and a cross-seat edit that grows a reply past one
+// block reads back as TWO replies.
+//
+// Out of scope here: closing it means either touching `opensNewReply` — which this slice must not,
+// reply segmentation is deliberately unchanged — or minting continuations under the original
+// author's agent, which an allocator cannot do. The kinds themselves are correct on both halves,
+// which is this file's subject; the segmentation is not. This pin exists so the limit is visible
+// and so anyone who fixes it finds out here.
+test("KNOWN LIMIT: a cross-seat edit that grows a reply past one block splits it", () => {
+  const s = seed([]);
+  const alloc = createAllocator(AUTHOR, 500);
+  let d = apply(s.doc, buildReplyRich(s.doc, AUTHOR, alloc, s.handle, [{ text: "was one", spans: [] }]));
+  const replyHandle = thread(d, s.handle).replies[0]!.handle;
+
+  const editorAlloc = createAllocator(EDITOR, 900);
+  d = apply(d, buildEditReply(d, EDITOR, editorAlloc, s.handle, replyHandle, [
+    { text: "one", spans: [], kind: "list-item" },
+    { text: "two", spans: [], kind: "list-item" },
+  ]));
+
+  const replies = thread(d, s.handle).replies;
+  expect(replies, "the continuation is read as a reply of its own").toHaveLength(2);
+  // The kinds are right on BOTH halves — the emission this task fixed is agent-blind, and it is
+  // only the boundary rule that disagrees about where one reply ends.
+  expect(replies.map((r) => r.blocks.map((b) => b.kind))).toEqual([["list-item"], ["list-item"]]);
+  expect(replies[0]!.author).toBe(AUTHOR);
+  expect(replies[1]!.author).toBe(EDITOR);
+});
+
 test("an edit to nothing empties the reply without retracting it", () => {
   const s = seed(["something"]);
   const replyHandle = thread(s.doc, s.handle).replies[0]!.handle;

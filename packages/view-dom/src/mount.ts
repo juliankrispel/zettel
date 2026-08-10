@@ -280,6 +280,55 @@ interface BindingCtx {
 // to txn-loop.ts verbatim -- they are pure `@zettel/model`-only functions with zero DOM
 // surface, so they belong with the loop, not the DOM mount.
 
+// WHAT THIS SURFACE MAY BUILD -- plain booleans, and deliberately nothing richer.
+//
+// A surface whose format cannot KEEP a structure must not be able to BUILD it. That is not a
+// statement about lists or quotes; it is the general shape of a defect this repo has already
+// paid for once ("it gains the gestures, and the record cannot hold the result"): a gesture the
+// surface itself offers manufactures something the write path then refuses, so the refusal fires
+// on the author's behalf against the author's own screen.
+//
+// EVERY FIELD DEFAULTS TO TODAY'S BEHAVIOUR (absent === true). A capability is a way to say LESS
+// than the editor does by default, never more -- so every existing caller is untouched by
+// construction, and the only surfaces that change are the ones that opt out on purpose.
+//
+// These are BOOLEANS, not a vocabulary. view-dom knows nothing of any consumer's feature table
+// (newsprint's `SurfaceFeatures` is a strictly newer concept, and a package that predates it must
+// not learn its name): the consumer derives these booleans from whatever it uses to describe a
+// surface, and hands down the answer, not the question.
+export interface MountCapabilities {
+  // Tab / Shift+Tab. ONE option for the GESTURE PAIR, not one per direction: an outdent on a
+  // surface that cannot indent is dead weight -- there is nothing for it to undo.
+  //
+  // `false` -> the branch DECLINES, without preventDefault. A bare Tab in a contenteditable
+  // moves focus out of the editor, and for a surface with no indent that is the correct browser
+  // behaviour: absence refuses, it never substitutes.
+  readonly indent?: boolean;
+  // Whether a pasted block inherits the CARET'S block context (its parent). `false` -> every
+  // pasted block boundary mints a flat root-level `paragraph` marker (input.ts's own default),
+  // whatever the caret is standing in. This is a SECOND door onto the same nesting: it needs no
+  // Tab at all, because a caret inside a blockquote (or a nested list item) is enough for the
+  // inherited parent to arrive with the paste.
+  readonly inheritBlockContextOnPaste?: boolean;
+  // Whether Enter's split may inherit a BLOCKQUOTE context. `false` -> a split inside a quote
+  // mints a flat root `paragraph` instead of a quoted sibling, and a LEAF quote is no longer
+  // normalized into `blockquote > paragraph, paragraph` (the shape a flat block sequence cannot
+  // hold, and which today's `fromDoc` serializes destructively -- see
+  // docs/blockquote-serialization-finding.md).
+  //
+  // Enter on an EMPTY quoted line still LEAVES the quote under `false`: that arm removes
+  // structure rather than building any, so it is not a door. See the fold itself for why gating
+  // it was both wrong in principle and lossy in practice.
+  //
+  // QUOTE, not "block context", and the narrowness is deliberate: the split fold's OTHER branch
+  // continues a list item, which merely reproduces the parent the caret already stands in. A
+  // surface with flat lists needs that branch, and it can build nothing the surface does not
+  // already hold -- so this option leaves it alone, and the name says which half it takes. (The
+  // paste door has no such split: every one of ITS branches parents the pasted blocks, including
+  // the list one, because a paste arrives from outside the block it lands in.)
+  readonly inheritQuoteContextOnSplit?: boolean;
+}
+
 // The model-authoritative beforeinput loop. Every controlled input event is
 // preventDefault()'d and replayed as a model transaction (planEdit); the DOM
 // is then made to match the new doc via reconcile — the browser's own
@@ -330,6 +379,10 @@ export const mount = (
     // `isBodyBlock`, the one definition of "what counts as body text" that `zettel read`
     // also reads by).
     showBlock?: (blockType: string) => boolean;
+    // What this surface may BUILD -- see MountCapabilities above. Omitted (or any field
+    // omitted) -> today's behaviour, exactly. The document surface passes nothing and is
+    // therefore untouched by this option's existence.
+    capabilities?: MountCapabilities;
   },
 ): MountHandle => {
   // Core view-dom is island-AGNOSTIC: mount() names no island type and registers none.
@@ -2381,6 +2434,17 @@ export const mount = (
         // this guard the branch fired on ANY Tab regardless of modifiers,
         // preventDefault()ing (and indenting/outdenting under) a Ctrl+Tab too
         // (post-Task-1-review finding).
+        //
+        // DOOR 1 of 3 (see MountCapabilities). A surface whose vocabulary has no nesting must
+        // not be able to BUILD nesting -- and absence is real at the layer that OWNS the
+        // gesture, not asserted in a consumer's feature table this package cannot see.
+        // Tab and Shift+Tab fall together: one option, one gesture pair.
+        //
+        // Deliberately BEFORE the preventDefault below, and returning without one. The "ALWAYS
+        // preventDefault" note applies to the branch that OWNS this gesture; a branch that has
+        // DECLINED it owns nothing and must promise nothing. A bare Tab moving focus out of the
+        // editor is the correct browser behaviour for a surface with no indent.
+        if (opts?.capabilities?.indent === false) return;
         e.preventDefault(); // ALWAYS -- a bare Tab in a contenteditable would move focus out of the editor
         // Re-entrancy guard (ADR 017 amendment 1): indentItem/outdentItem are
         // native-keyboard-only (no MountHandle entry wraps them), so the guard
@@ -2704,20 +2768,45 @@ export const mount = (
 
       if (intent.kind === "split") {
         const bi = blockInfo(lo);
+        // DOOR 3 of 3 (see MountCapabilities), and the only one gated in PART. This fold has
+        // three branches and they do not have the same reach:
+        //  - `list-item` (below) REPRODUCES the caret's existing parent, so Enter in a flat item
+        //    makes another flat item. It cannot deepen and cannot mint a container, so it stays
+        //    live on every surface -- a flat list vocabulary NEEDS it.
+        //  - the two BLOCKQUOTE branches manufacture a container: a quoted paragraph gets a
+        //    quoted sibling, and a LEAF quote is normalized into `blockquote > paragraph,
+        //    paragraph` outright. Neither shape survives a flat block sequence.
+        // `inheritQuoteContextOnSplit: false` skips exactly those two OUTCOMES -- not the whole
+        // branches, and the difference is the `emptyExit` arms.
+        //
+        // `emptyExit` IS NOT A DOOR. planEdit spells it `turnInto(markerId, "paragraph")` +
+        // `indent(markerId, "root")` (input.ts:119-133): it mints no marker, splices nothing, and
+        // leaves a FLAT ROOT PARAGRAPH where a quoted line was. It REMOVES structure. Gating it
+        // would be gating the one arm that cannot possibly build what a flat format refuses --
+        // and it is not free to gate: an empty blockquote left standing is exported by
+        // `from-doc.ts`'s blockquote case, which (unlike its `paragraph` case) has no
+        // empty-inline drop, so a stray `"> "` line the author never typed is PERSISTED into the
+        // markdown. Both arms below therefore stay live whatever this capability says.
+        const quoteFold = opts?.capabilities?.inheritQuoteContextOnSplit !== false;
         if (bi && bi.type === "list-item" && bi.parent !== "root") {
           intent = isBlockEmpty(bi)
             ? { ...intent, emptyExit: { markerId: bi.markerId } }
             : { ...intent, sibling: { type: "list-item", parent: bi.parent } };
         } else if (bi && bi.type === "paragraph" && bi.parent !== "root" && infoForMarker(bi.parent)?.type === "blockquote") {
-          intent = isBlockEmpty(bi)
-            ? { ...intent, emptyExit: { markerId: bi.markerId } }
-            : { ...intent, sibling: { type: "paragraph", parent: bi.parent } };
+          if (isBlockEmpty(bi)) intent = { ...intent, emptyExit: { markerId: bi.markerId } };
+          else if (quoteFold) intent = { ...intent, sibling: { type: "paragraph", parent: bi.parent } };
         } else if (bi && bi.type === "blockquote") {
-          intent = hasChildBlocks(bi.markerId)
-            ? { ...intent, sibling: { type: "paragraph", parent: bi.markerId } }
-            : isBlockEmpty(bi)
-              ? { ...intent, emptyExit: { markerId: bi.markerId } }
+          // The three arms keep their ORIGINAL precedence -- has-children before is-empty --
+          // because a CONTAINER quote is `isBlockEmpty` too (its marker is immediately followed
+          // by its first child's marker), so testing emptiness first would turn a quoted Enter
+          // into an exit on the document surface. Only the gating is new.
+          const hasKids = hasChildBlocks(bi.markerId);
+          if (!hasKids && isBlockEmpty(bi)) intent = { ...intent, emptyExit: { markerId: bi.markerId } };
+          else if (quoteFold) {
+            intent = hasKids
+              ? { ...intent, sibling: { type: "paragraph", parent: bi.markerId } }
               : { ...intent, container: { markerId: bi.markerId, contentStart: bi.off + 1, childType: "paragraph" } };
+          }
         }
       }
 
@@ -2731,7 +2820,14 @@ export const mount = (
       // There is deliberately no `emptyExit` counterpart: that gesture means "an
       // Enter on an EMPTY item leaves the list", and a paste is not empty -- it
       // has text to place, and the item it lands in stops being empty.
-      if (intent.kind === "paste") {
+      //
+      // DOOR 2 of 3 (see MountCapabilities). Every branch below hands planEdit a `sibling` with
+      // a PARENT, so this fold -- not Tab -- is how a paste manufactures parented structure, and
+      // two of the three branches need only a blockquote to get there. `inheritBlockContextOnPaste:
+      // false` skips the whole fold, leaving input.ts's own default: a flat root `paragraph`
+      // marker per line. It is a SEPARATE option from `indent` because it is a separate door:
+      // closing one has never closed the other.
+      if (intent.kind === "paste" && opts?.capabilities?.inheritBlockContextOnPaste !== false) {
         const bi = blockInfo(lo);
         if (bi && bi.type === "list-item" && bi.parent !== "root") {
           intent = { ...intent, sibling: { type: "list-item", parent: bi.parent } };

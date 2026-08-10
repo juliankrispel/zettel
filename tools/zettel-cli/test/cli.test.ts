@@ -143,3 +143,45 @@ test("--agent \"\" (blank) refuses a write and writes nothing, same as no identi
   );
   assert.deepEqual(readdirSync(join(dir, "txns")), [], "nothing was appended");
 });
+
+// --- `zettel comment` IS ONE WRITE, and its refusal is whole-write too -------------------------
+//
+// R-2 makes an unacceptable reply block refuse the WHOLE write, and G-4
+// (tools/collab-proto/test/reply-block-parse.test.ts) verifies that at the `Client` layer -- where
+// `Client.comment` takes no text at all. Bundling a thread and its first reply into one command is
+// this VERB's own invention, so the verb had to establish the property for itself, and it did not:
+// it wrote the thread's txn, THEN called reply, which now THROWS where it used to merely flatten.
+// The command exited 1 saying "Nothing was written" having written a txn and left a permanent
+// empty orphan thread -- in an APPEND-ONLY record, where nothing can be taken back.
+//
+// Asserted on the RECORD, the way G-4 is: the txn directory and the thread listing, never on the
+// console. The message already said the right thing while the record said otherwise; that is the
+// whole finding.
+const commentRefusalLeavesNothing = (prose: string, expected: RegExp): void => {
+  const dir = seed();
+  const r = captureAs(["comment", dir, serializePositionId(PARA), prose]);
+  assert.equal(r.status, 1, "the command failed");
+  assert.match(r.stderr, expected, "and said why");
+  assert.match(r.stderr, /Nothing was written/, "and claimed nothing was written");
+  assert.deepEqual(readdirSync(join(dir, "txns")), [], "no txn file was appended");
+  assert.match(runAs(["read", dir, "--comments"]), /\(no comments\)/, "no orphan thread was left behind");
+};
+
+test("a refused nested list in `comment` writes NO txn and leaves NO orphan thread", () => {
+  commentRefusalLeavesNothing("- a\n  - nested\n", /nested list/);
+});
+
+test("a refused heading in `comment` writes NO txn and leaves NO orphan thread", () => {
+  commentRefusalLeavesNothing("# a heading", /heading/);
+});
+
+// The control: the accepted path must still file BOTH txns and open a real thread carrying the
+// reply. A "refuse everything" mutation passes both tests above and fails this one.
+test("an accepted `comment` still files the thread AND its first reply", () => {
+  const dir = seed();
+  const out = runAs(["comment", dir, serializePositionId(PARA), "- a\n- b\n"]);
+  assert.match(out, /thread /);
+  const listing = runAs(["read", dir, "--comments"]);
+  assert.match(listing, /- a/);
+  assert.match(listing, /- b/);
+});
