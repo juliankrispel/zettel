@@ -6,7 +6,7 @@
 // undo unit, and does a key that matches no rule get left alone for the editor to type.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { createEditor, type Editor } from "@zettel/editor";
-import { attributesAt, createAllocator, spliceAt, positionCount, marker, text, pid } from "@zettel/model";
+import { attributesAt, createAllocator, doc, spliceAt, positionCount, marker, text, pid } from "@zettel/model";
 import { handleVocabularyKeydown, type InputRuleDeps } from "./input-rules-wiring.ts";
 import { DOCUMENT_FEATURES, REPLY_FEATURES, type SurfaceFeatures } from "./surfaces.ts";
 
@@ -81,6 +81,45 @@ test("typing the space of '- ' converts the block and swallows the keystroke", (
   expect(e.defaultPrevented).toBe(true);
   expect(el.querySelector("ul > li")).not.toBeNull();
   expect(el.textContent).toBe(""); // the dash was consumed, nothing else typed
+});
+
+test("a structural trigger inside an existing list item is left as literal input", () => {
+  const { deps } = setup("-");
+  expect(handleVocabularyKeydown(key(" "), deps)).toBe(true);
+  editor!.type("-");
+  const beforeRefusal = editor!.doc;
+  const e = key(" ");
+
+  expect(handleVocabularyKeydown(e, deps)).toBe(false);
+  expect(e.defaultPrevented).toBe(false);
+  expect(editor!.doc).toBe(beforeRefusal);
+  expect(el.querySelectorAll("ul")).toHaveLength(1);
+  expect(el.querySelectorAll("li")).toHaveLength(1);
+
+  editor!.type(" ");
+  expect(el.textContent).toBe("- ");
+});
+
+test("a list conversion inside a blockquote stays nested at the mounted seam", () => {
+  const { deps } = setup("");
+  const quoteId = pid("source", 0);
+  const paragraphId = pid("source", 1);
+  editor!.setDoc(doc(
+    marker(quoteId, "blockquote"),
+    marker(paragraphId, "paragraph", {}, quoteId),
+    text(pid("source", 2), "-"),
+  ));
+  const trigger = el.querySelector("blockquote p")!.firstChild as Text;
+  const range = document.createRange();
+  range.setStart(trigger, 1);
+  range.collapse(true);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+
+  expect(handleVocabularyKeydown(key(" "), deps)).toBe(true);
+  expect(el.querySelector("blockquote > ul > li")).not.toBeNull();
+  expect(Array.from(el.children).filter((child) => child.tagName === "UL")).toHaveLength(0);
 });
 
 test("'1. ' converts to an ordered list", () => {
