@@ -19,6 +19,7 @@ import { createComposer } from "./composer.ts";
 import { deriveAgentWork, mandateFromTxn, type AgentWorkClaim } from "./agent-work.ts";
 import { createWriter, MintRefusedError, type Writer } from "./writes.ts";
 import { createPaneShell, type PaneShell } from "./pane-shell.ts";
+import { createLayoutRefreshScheduler, LAYOUT_CHANGE_EVENT } from "./layout-refresh.ts";
 import { mentionableFrom, type MentionableSeat } from "./mention-menu.ts";
 import { DOCUMENT_FEATURES, registerSurface, surfaceAt, type SurfaceHandle } from "./surfaces.ts";
 import { mountTurnEditor, replyToMarkdown, type TurnEditor } from "./turn-editor.ts";
@@ -437,6 +438,13 @@ let workingClaims: readonly WorkingClaim[] = [];
 // reasoning boot.ts's doc comment gives for why it doesn't own this either.
 let activeHandle: string | null = null;
 let paneShell: PaneShell | null = null;
+let conversationLayoutRefresh: (() => void) | null = null;
+const scheduleConversationLayoutRefresh = createLayoutRefreshScheduler(() => {
+  // Rail geometry and body-mounted floating tools share one frame-coalesced, presentation-only
+  // seam. The toolbar remeasures its live DOM range; neither path touches Store or editor state.
+  conversationLayoutRefresh?.();
+  window.dispatchEvent(new Event(LAYOUT_CHANGE_EVENT));
+});
 let commentsSidebarVisible = true;
 let lastPaneHandle: string | null = null;
 
@@ -492,6 +500,7 @@ const installMastheadMeasure = (): void => {
   } else {
     addEventListener("resize", syncMastheadHeight);
   }
+  addEventListener("resize", scheduleConversationLayoutRefresh);
 };
 
 const syncCommentsSidebarVisibility = (): void => {
@@ -1032,8 +1041,8 @@ const load = async (): Promise<void> => {
   // nothing after this line ever re-appends or replaces it.
   paneShell = createPaneShell({
     paneEl: $("pane"),
-    scrimEl: $("pane-scrim"),
     onClose: () => { activeHandle = null; paintPane(); },
+    onLayoutChange: scheduleConversationLayoutRefresh,
     restoreFocus: () => {
       if (lastPaneHandle !== null && commentsSidebarVisible) {
         const card = [...$("rail").querySelectorAll<HTMLElement>(".rail-card")]
@@ -1072,6 +1081,7 @@ const load = async (): Promise<void> => {
     // separate repaint call belongs here; see `onRepaint`'s own comment for why NOT wiring a
     // second `editor.subscribe` matters (round-1 review, Important).
     registerOpenThread: (open) => { openThreadInMount = open; },
+    registerLayoutRefresh: (refresh) => { conversationLayoutRefresh = refresh; },
     onOpen: (handle) => {
       activeHandle = handle;
       lastPaneHandle = handle;

@@ -126,6 +126,18 @@ export const mountConversation = (opts: {
   // a half-opened thread, which reads as a bug. Registration, rather than a changed return
   // type, keeps `mountConversation`'s contract (it returns an `Editor`) intact.
   readonly registerOpenThread?: (open: (handle: string) => void) => void;
+  // A CSS-only layout change (opening/resizing the dock, or crossing its breakpoint) moves
+  // anchor rectangles without changing `Doc`. Hand the caller THIS assembly's rail render
+  // rather than growing a second subscription or a second rail-render path.
+  //
+  // It is deliberately the rail render ALONE, not the full `paint()`. `onRepaint` redraws
+  // doc-derived DOM -- for main.ts that reaches `renderPane`, which rebuilds `.pane-head`
+  // wholesale -- and a layout change is triggered by a window resize, a zoom, and every frame
+  // of a pane-resize drag. Routing those through `onRepaint` replaces whatever pane control
+  // the reader has focused, once per frame, and drops the caret to `<body>` mid-interaction.
+  // Nothing behind `onRepaint` is measured: the rail is the only thing here a CSS-only change
+  // can invalidate.
+  readonly registerLayoutRefresh?: (refresh: () => void) => void;
   // THE ONE REPAINT SEAM for anything else this surface needs redrawn when the doc changes --
   // Task 6's Study pane, today; whatever Task 7's composer needs repainted around it,
   // tomorrow. `paint()` below is already the surface's single "the doc changed, redraw"
@@ -166,7 +178,7 @@ export const mountConversation = (opts: {
     paint();
   };
   opts.registerOpenThread?.(openThread);
-  const paint = (): void => {
+  const paintRail = (): void => {
     renderMarginalia({
       doc: editor.doc,
       railEl: opts.railEl,
@@ -174,8 +186,12 @@ export const mountConversation = (opts: {
       activeHandle,
       onOpen: openThread,
     });
+  };
+  const paint = (): void => {
+    paintRail();
     opts.onRepaint?.();
   };
+  opts.registerLayoutRefresh?.(paintRail);
   const onAnchorClick = (event: MouseEvent): void => {
     const selected = window.getSelection();
     if (selected && !selected.isCollapsed) return;
