@@ -1,6 +1,14 @@
 # Selection direction — implementation spec
 
-- **Status:** Approved by Julian on 2026-08-10, brainstormed from a live newsprint report.
+- **Status:** Approved by Julian on 2026-08-10 pending four pins, all folded in below
+  (§ "Pin 1" … § "Pin 4"). Brainstormed from a live newsprint report.
+- **Branch:** `claude/selection-direction`, worktree `.worktrees/selection-direction`.
+- **Claims board row 36** — "Presence under composition — the repaint that ignores the boundary."
+  Julian referred to it as row 35, its number on its own branch; it was **renumbered to 36 at the
+  merge** because `504bdf0` had already taken 35 for the Android/Gboard gap. Row 35 is the
+  platform gap (`cancelable`, Gboard); row 36 is a peer's frame reconciling the DOM under an
+  otherwise-working composition. This slice claims **36**, and § "Pin 3" states exactly what it
+  discharges and what residue it leaves.
 - **Scope:** `packages/view-dom` (the selection read/write seam) and `tools/newsprint/web` (the
   selection-echo render loop). No model change, no wire-format change, no butler change.
 
@@ -164,7 +172,136 @@ avoid oscillating is the wrong shape. So: after `reconcileHost()`, re-resolve th
 selection and write only if it is gone or differs from the snapshot. A clean reconcile stays a
 genuine no-op, and the restore cannot feed itself.
 
-### 5. Step 0 — the measurement
+### 5. Pin 1 — the optional flag gets the instrument-7 treatment
+
+`backward?: boolean` with absence-means-forward is the right additive shape, but optionality on
+the producer side is exactly what lets an intermediary substitute absence for a value, and `tsc`
+stays silent when a rebuilder drops an optional field. That is how `kind` died in
+`parseMentions`. Direction silently reverting to forward through one forgotten spread is this
+slice's version of the list that became prose.
+
+So the enumeration is a task, not an assumption. Done once here; the plan re-runs it against the
+tree as it stands at implementation time, because these line numbers move.
+
+**Rebuilders that DROP `backward` (each needs a gate or a fix):**
+
+| Site | Shape | Note |
+| --- | --- | --- |
+| `mount.ts:1468` | `(before.lo <= count && before.hi <= count) ? before : { lo: clamp(before.lo), hi: clamp(before.hi) }` | **The `parseMentions` shape exactly** — one arm passes `before` through and preserves, the other reconstructs and drops. A conditional where only one branch is lossy is the hardest kind to see. |
+| `mount.ts:1162` | `const clamped: Sel = { lo, hi }` | `restoreCaretFromAnchor`'s `showBlock` clamping path. Also Pin 2's hazard — see below. |
+| `mount.ts:1151` | `const sel: Sel = { lo: resolveAnchor(...), hi: resolveAnchor(...) }` | Must take `backward` from the snapshot. |
+| `mount.ts:1331` | `selBefore: { lo: intent.lo, hi: intent.hi }` | Rebuilt from `intent`, not from the resolved range. |
+| `mount.ts:1355`, `1373` | `selBefore: { lo, hi }` | Rebuilt from loose scalars. |
+
+**Sites that already PRESERVE (verified, no change needed):** `mount.ts:1176`
+(`{ ...u, owner: selfWriter }` — a spread) and `mount.ts:1470` (`selBefore: before` — passed by
+reference). Collapsed constructions (`{ lo: caret, hi: caret }` at `1373`, the `??` fallbacks at
+`1328`/`1353`) are correct by definition: a caret has no direction.
+
+**A second, subtler drop channel — type annotations that are not `Sel`.** These four declare the
+shape structurally rather than by name:
+
+- `mount.ts:762` — `resolveRange(): { lo: number; hi: number } | null`
+- `mount.ts:229` — `debugSnapshotCaretAsAnchor(): { lo: Anchor; hi: Anchor } | null`
+- `mount.ts:230` — `debugRestoreCaretFromAnchor(...): { lo: number; hi: number }`
+- `mount.ts:119` — `dispatch(op, opts?: { select?: { lo: number; hi: number } })`
+
+If `resolveRange` keeps its inline annotation, the returned object carries `backward` **at
+runtime** while the **type hides it** — downstream cannot read the field, and `tsc` reports
+nothing lost, because nothing was lost as far as it can see. That is a silent drop with no
+assignment to blame it on. Every one of these must be widened to the named `Sel` type (or its
+`Anchor` sibling) so the field is visible wherever the value flows.
+
+**Gate — the cross-product fixture.** One table-driven test: for every enumerated rebuilder, a
+backward `Sel` in produces a backward `Sel` out. The enumeration itself is the fixture's input
+list, so adding a rebuilder without adding a row is what fails, rather than being what silently
+passes.
+
+Note that `exactOptionalPropertyTypes: true` (`tsconfig.base.json:8`) is already on. It forbids
+writing `{ backward: undefined }` where the key should be absent, which helps at assignment — but
+it does **not** flag a reconstruction that never mentions the key. It narrows the hazard; it does
+not close it.
+
+### 6. Pin 2 — the restore must be direction-aware, or B undoes A
+
+B2 writes a selection back after every refresh. If it writes through anything with `addRange`
+normalization semantics, then every echo-triggered restore flips a backward selection forward —
+**defect A resurrected by defect B's own fix**, a composition-of-fixes bug of the kind the
+whole-branch pass keeps finding after the fact rather than before.
+
+Pinned now rather than discovered later:
+
+- B2's restore goes through `restoreCaretFromAnchor` → `writeSelection`, i.e. the new
+  direction-carrying `setBaseAndExtent` path, never a locally-built `Range`.
+- Both `Sel` constructions inside `restoreCaretFromAnchor` (`mount.ts:1151` and the `showBlock`
+  clamp at `1162`) carry `backward` through from the snapshot. These are the same two sites Pin 1
+  enumerates; they are called out twice on purpose, because Pin 1 catches them as a *class* and
+  Pin 2 needs them specifically.
+- **Gate:** a backward selection survives an echo-triggered refresh *backward* — asserted on
+  `anchorOffset > focusOffset`, not on `lo`/`hi`, which cannot tell the two apart.
+
+### 7. Pin 3 — composition, and what row 36 this discharges
+
+B1 and B2 sit on row 36's ground and this spec says so rather than letting it read as
+adjacent-and-unmentioned.
+
+**B1 narrows the trigger but does not remove it.** "Only refresh on an actual change" deletes the
+self-echo, which is the solo-session case. A *genuine* peer change arriving mid-composition still
+refreshes — and a selection restore mid-IME is precisely the disturbance IME cannot tolerate.
+This is the hazard class that minted a duplicate `PositionId` (`war-stories.md`, 2026-08-04).
+
+**So B2 reads the composition authority and defers.** There is exactly one, by ADR 023's
+amendment: mount's `isComposing()` (`mount.ts`, `gate.composing()`), which `liveSync` already
+consumes as `PeerRenderBoundary`'s `composing` source. A presence refresh arriving mid-composition
+is routed through `liveSync.boundary` and drained at `compositionend`, exactly as
+`boundary.writeArrived()` already does for the write door — which is what makes the unconditional
+repaint beside it read as an oversight rather than a decision.
+
+**Which of row 36's three acceptable paths this takes:** the first (defer to the boundary), plus
+B1's narrowing and B2's safety. It does **not** take the third path — decorations re-derived
+without a full reconcile — because that is a projection change of its own size, and B2 makes the
+full reconcile selection-safe, which subsumes the need. Naming the road not taken so the next
+walker does not re-litigate it.
+
+**Gate:** the row's own required IME gate, in the home it already names —
+`tools/newsprint/web/presence-duel.test.ts`, which stands up two seats with a real
+`createLiveSync` and a real composition flag. Drive a real composition, deliver a peer frame into
+it, assert the composition survives and that `zettel stat` shows no duplicate id in either seat.
+
+**Residue, named rather than absorbed.** Row 36 carries a rider this slice does **not**
+discharge: the end-of-block remote caret is invisible, because a caret is painted as a left-edge
+bar on the character it precedes, and at a block end that character is the next block's marker,
+which has no text node (`selection-presence.ts:156-161`). Fixing it needs `Decoration` to learn a
+zero-width boundary shape — a projection design decision, not a patch. It stays open on row 36
+and at `marginalia-ux-brief.md` § 7. See Pin 4: it is the same blocked dependency.
+
+### 8. Pin 4 — what the presence wire does with direction
+
+**It discards it, at both ends, today.** Receipts:
+
+- **Sender**, `selection-presence.ts:70-76`: `const lo = Math.min(from, to); const hi = Math.max(from, to);`
+  — direction is normalized away *before* the endpoints are named as `Anchor`s. The frame
+  (`RemoteSelection { seat, from, to, since }`) has no field that could carry it.
+- **Receiver**, `selection-presence.ts:152-153`: normalizes again with the same `min`/`max`.
+- **Painter**, `selection-presence.ts:156-166`: a caret bar is emitted **only** in the collapsed
+  branch. A non-collapsed remote selection is painted as one flat `remote-selection` band with no
+  bar at either end.
+
+**v1 knowingly does not put direction on the wire.** This is a counted, stated omission under
+ADR 021, not a quiet one. The reason is not cost — it is that there is currently nowhere for the
+value to land: a remote *range* paints no caret at either end, so a `backward` field on the frame
+would change nothing on screen. Adding the field without the paint would be a wire that claims a
+capability it does not have.
+
+**What it would take, and why it is the same dependency as Pin 3's residue.** Making a remote drag
+look alive means painting the caret at the *active* end. At a block end that caret is exactly the
+invisible one row 36's rider describes, needing the same zero-width boundary `Decoration`. So
+"presence learns direction" is blocked behind the same projection decision as "the end-of-block
+remote caret becomes visible" — one design change unblocks both, and neither should be attempted
+piecemeal. Recorded here so the next stress-sheet walk finds it stated rather than rediscovers it
+as a bug.
+
+### 9. Step 0 — the measurement
 
 Before B2 is written, measure on real newsprint content: call `refresh()` with a live
 non-collapsed selection over (a) a plain paragraph and (b) a nested list item, recording
@@ -204,6 +341,22 @@ For defect B:
 9. A `refresh()` over an unchanged doc leaves a non-collapsed selection byte-identical,
    including its direction.
 
+From the pins:
+
+10. **Pin 1's cross-product fixture.** Table-driven over the enumerated rebuilder list: backward
+    `Sel` in, backward `Sel` out, one row per site. The enumeration is the input list, so a new
+    rebuilder added without a row fails rather than silently passing.
+11. **Pin 2's composition-of-fixes gate.** A backward selection survives an echo-triggered
+    refresh *backward* — asserted on `anchorOffset > focusOffset`, never on `lo`/`hi`, which
+    cannot distinguish the two.
+12. **Pin 3's IME gate (required by row 36, not optional).** In `presence-duel.test.ts`: drive a
+    real composition, deliver a peer frame into it, assert the composition survives and that
+    `zettel stat` shows no duplicate id in either seat.
+
+Gates 7, 10 and 11 are the three that can observe *only* the failure they guard. Gate 10 is the
+one this slice would most plausibly ship without, and is therefore the one most worth writing
+first.
+
 ## Out of scope
 
 - **B3 — a gesture-aware render boundary.** `PeerRenderBoundary`'s only unsafe-window signal is
@@ -214,3 +367,10 @@ For defect B:
 - **Renaming `selAnchor()`** (`mount.ts:711`), which returns the range *start*, not the DOM
   anchor. `isForeign` routing genuinely wants the start, so this is a clarity-only rename and is
   deliberately not bundled with a behavioral slice.
+- **Direction on the presence wire** — Pin 4, a counted omission with its reason stated there.
+- **The end-of-block remote caret** — row 36's rider, blocked on the same zero-width boundary
+  `Decoration` as Pin 4, and left open on row 36 rather than absorbed here.
+
+Three of these four are blocked on or deferred behind a decision this slice deliberately does not
+make. The fourth (`selAnchor`) is free and is still not taken, because a clarity rename inside the
+one file this slice rewrites is how a behavioral diff becomes unreviewable.
