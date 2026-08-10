@@ -32,17 +32,24 @@ const textNode = (): Text => {
   return n as Text;
 };
 
-test("a clean refresh() fires NO selectionchange -- the restore is conditional", async () => {
+// Fix round 1: the original version of this test asserted on `selectionchange` firing --
+// but jsdom does not dispatch `selectionchange` for a `setBaseAndExtent` call whose values are
+// identical to the current selection (confirmed by direct probe), so that assertion passed
+// whether or not the restore was conditional. It could not fail for the reason its name claimed
+// to guard. Rewritten to observe the write itself: `writeSelection`'s non-collapsed branch
+// (mount.ts) calls `Selection.prototype.setBaseAndExtent` directly, so spying on THAT is a
+// direct observation of "did refresh() perform a selection write", not a jsdom-event proxy for
+// it. Proven to discriminate by reverting mount.ts's conditional restore and watching this row
+// go red (task-8-report.md, Fix round 1 section).
+test("a clean refresh() writes no selection -- the restore is conditional", async () => {
   handle = mount(root, baseDoc(), { agent: "a" });
   const t = textNode();
   window.getSelection()!.setBaseAndExtent(t, 2, t, 6);
-  await new Promise((r) => setTimeout(r, 0)); // let the setup's own selectionchange settle
-  const spy = vi.fn();
-  document.addEventListener("selectionchange", spy);
+  await new Promise((r) => setTimeout(r, 0)); // let the setup's own async settle before spying
+  const spy = vi.spyOn(Selection.prototype, "setBaseAndExtent");
   handle.refresh();
-  await new Promise((r) => setTimeout(r, 0));
-  document.removeEventListener("selectionchange", spy);
   expect(spy).not.toHaveBeenCalled();
+  spy.mockRestore();
 });
 
 test("a BACKWARD selection survives a refresh backward (Pin 2's composition gate)", () => {
