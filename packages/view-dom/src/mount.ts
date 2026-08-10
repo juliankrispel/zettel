@@ -18,9 +18,16 @@ export type { CommitOrigin } from "@zettel/editor-core";
 // A model-offset span -- lo===hi is a collapsed caret, hi>lo a real
 // selection. This is the ONLY place a caret lives: view-side, never on the
 // model (Doc-purity, pin 2 -- see the DOC-PURITY test in mount.undo.test.ts).
-interface Sel {
+//
+// `backward` names DIRECTION -- which end the user's focus is on -- and is meaningful only when
+// hi > lo. ABSENCE MEANS FORWARD, which makes every programmatically-computed Sel correct by
+// construction: an edit applies to an interval and has no opinion about which end you started
+// from. Only selections that originated in a human gesture ever carry it. See the spec's Pin 1
+// for the enumerated list of sites that rebuild a Sel and must preserve this field.
+export interface Sel {
   lo: number;
   hi: number;
+  backward?: boolean;
 }
 // A binding's caret-restoration seam: the ONE host + writeSelection an undo
 // unit's selection offsets belong to. `selBefore`/`selAfter` on an UndoUnit are
@@ -116,7 +123,7 @@ export interface MountHandle {
   // This is what retires the spans demo's destroy()+remount(apply(...))
   // hack -- a structural table op (mergeCells/unmergeCells) is now a real,
   // undoable, rendering `dispatch` call instead of a full re-mount.
-  dispatch(op: Op | readonly Op[], opts?: { select?: { lo: number; hi: number } }): void;
+  dispatch(op: Op | readonly Op[], opts?: { select?: Sel }): void;
   // Transactions OUT (ADR 017, the mount transaction seam): fires once per LOCAL commit
   // -- edit, dispatch, undo, or redo -- with the EXACT `Transaction` just committed to
   // history and its `origin`. This is the collab client's broadcast/persist channel;
@@ -193,7 +200,7 @@ export interface MountHandle {
   // applyExternal's root-binding-only caret snapshot; cell-interior selections aren't mapped
   // through the seam yet. The seam a consumer building a comment op (buildComment's
   // `[from, to)`) reads instead of re-implementing DOM->offset plumbing.
-  selectionOffsets(): { from: number; to: number } | null;
+  selectionOffsets(): { from: number; to: number; backward?: boolean } | null;
   subscribe(listener: () => void): () => void;
   destroy(): void;
   // TEST/DEBUG ONLY -- not part of the editing API surface. Real Chromium
@@ -226,8 +233,8 @@ export interface MountHandle {
   // drive the three-row gate (an edit landing before/inside/after the
   // caret/selection) without needing `applyExternal` (Task 4, which is what
   // actually calls these in production) to exist yet.
-  debugSnapshotCaretAsAnchor(): { lo: Anchor; hi: Anchor } | null;
-  debugRestoreCaretFromAnchor(snap: { lo: Anchor; hi: Anchor }, doc: Doc): { lo: number; hi: number };
+  debugSnapshotCaretAsAnchor(): { lo: Anchor; hi: Anchor; backward?: boolean } | null;
+  debugRestoreCaretFromAnchor(snap: { lo: Anchor; hi: Anchor; backward?: boolean }, doc: Doc): Sel;
   // TEST/DEBUG ONLY (Task 2) -- not part of the editing API surface. Exposes the
   // composition gate's own state (composition.ts) so mount.composition.test.ts can
   // assert the buffered/drained counts directly, separately from the doc content --
@@ -702,6 +709,20 @@ export const mount = (
       return { startContainer: r.startContainer, startOffset: r.startOffset, endContainer: r.endContainer, endOffset: r.endOffset };
     };
 
+    // The live Selection's DIRECTION. Exact, not heuristic: getRangeAt(0)'s start IS
+    // min(anchor, focus) by spec, so anchor-equals-start is precisely "forward". A collapsed
+    // selection has no direction and reports false.
+    //
+    // Deliberately NOT folded into readSelectionRange: that returns a StaticRangeLike, modelling a
+    // browser type which genuinely has no direction, and getTargetRanges() cannot supply one either.
+    // Direction can only come from the live Selection, so it is read from there and nowhere else.
+    const selectionBackward = (): boolean => {
+      const s = window.getSelection();
+      if (!s || s.rangeCount === 0 || s.isCollapsed) return false;
+      const r = s.getRangeAt(0);
+      return s.anchorNode !== r.startContainer || s.anchorOffset !== r.startOffset;
+    };
+
     // The live selection's anchor node, or null when there's no selection. The
     // node a routing decision (below) is made against -- NOT the event target,
     // which in a real browser is the ce=true editing host but in jsdom tests is
@@ -759,12 +780,14 @@ export const mount = (
     // selection. Shared by the programmatic API and the keydown link path. Collapsed
     // selections resolve to lo === hi (NOT null) so activeMarks can report at-caret marks.
     // Resolves against THIS binding's doc-view (ctx.getDoc()) + its OffsetMap.
-    const resolveRange = (): { lo: number; hi: number } | null => {
+    const resolveRange = (): Sel | null => {
       const doc = ctx.getDoc();
       const { range } = chooseRange([], readSelectionRange());
       if (range === null) return null;
       try {
-        return targetRangeToModel(range, doc, map);
+        const { lo, hi } = targetRangeToModel(range, doc, map);
+        // exactOptionalPropertyTypes: omit the key rather than writing `backward: false`.
+        return selectionBackward() ? { lo, hi, backward: true } : { lo, hi };
       } catch {
         return null;
       }
@@ -783,10 +806,11 @@ export const mount = (
     // root-delegated selectionOffsets() returns null for it rather than a bogus root offset
     // -- the SAME nested-host limitation the verdict files as Minor for applyExternal's
     // root-binding-only caret snapshot (a cell selection isn't mapped through the seam yet).
-    const selectionOffsets = (): { from: number; to: number } | null => {
+    const selectionOffsets = (): { from: number; to: number; backward?: boolean } | null => {
       if (isForeign(selAnchor())) return null;
       const r = resolveRange();
-      return r === null ? null : { from: r.lo, to: r.hi };
+      if (r === null) return null;
+      return r.backward === true ? { from: r.lo, to: r.hi, backward: true } : { from: r.lo, to: r.hi };
     };
 
     // ── THE PROBE CHAIN (Task 9) ────────────────────────────────────────────

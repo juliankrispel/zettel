@@ -88,7 +88,7 @@ export interface Editor {
   // could not reach (createEditor keeps its MountHandle private). A collapsed caret resolves
   // to from === to (never null). A selection inside a table cell returns null -- the same
   // Minor nested-host limitation as applyExternal's caret snapshot (see mount.ts).
-  selectionOffsets(): { from: number; to: number } | null;
+  selectionOffsets(): { from: number; to: number; backward?: boolean } | null;
   destroy(): void;
   // A URL-safe handle for the block whose marker most closely precedes
   // `offset` (the nearest STRICTLY preceding marker -- see @zettel/model's
