@@ -89,6 +89,21 @@ test("G-8: '- ' becomes a bullet, and what the author types next lands INSIDE th
   } finally { s.stop(); }
 });
 
+test("G-8: a second list trigger inside an existing item remains literal text", async ({ page }) => {
+  const s = await open(page);
+  try {
+    await type(page, "- ");
+    await expect(page.locator("#editor ul > li")).toHaveCount(1);
+
+    await type(page, "- ");
+    await type(page, "literal");
+
+    await expect(page.locator("#editor ul")).toHaveCount(1);
+    await expect(page.locator("#editor li")).toHaveCount(1);
+    await expect(page.locator("#editor li")).toHaveText("- literal");
+  } finally { s.stop(); }
+});
+
 test("G-8: ONE undo takes the bullet back to the literal text that was typed", async ({ page }) => {
   const s = await open(page);
   try {
@@ -190,6 +205,39 @@ test("G-8: Enter inside a blockquote keeps the empty line and continuation insid
     await expect(paragraphs).toHaveCount(2);
     await expect.poll(() => paragraphs.evaluateAll((els) => els.map((el) => el.textContent))).toEqual(["quoted", "continued"]);
     await expect(page.locator("#editor > p")).toHaveCount(0);
+  } finally { s.stop(); }
+});
+
+test("G-8: a list created in a blockquote remains inside the quote", async ({ page }) => {
+  const s = await open(page);
+  try {
+    await type(page, "> quoted");
+    await page.keyboard.press("Enter");
+    await type(page, "- nested");
+
+    await expect(page.locator("#editor blockquote")).toHaveCount(1);
+    await expect(page.locator("#editor blockquote > p")).toHaveCount(1);
+    await expect(page.locator("#editor blockquote > p")).toHaveText("quoted");
+    await expect(page.locator("#editor blockquote > ul > li")).toHaveText("nested");
+    await expect(page.locator("#editor > ul")).toHaveCount(0);
+  } finally { s.stop(); }
+});
+
+test("G-8: one undo restores a nested list trigger inside its blockquote", async ({ page }) => {
+  const s = await open(page);
+  try {
+    await type(page, "> quoted");
+    await page.keyboard.press("Enter");
+    await type(page, "- ");
+    await expect(page.locator("#editor blockquote > ul > li")).toHaveCount(1);
+
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+
+    await expect(page.locator("#editor blockquote > ul")).toHaveCount(0);
+    const paragraphs = page.locator("#editor blockquote > p");
+    await expect(paragraphs).toHaveCount(2);
+    await expect.poll(() => paragraphs.evaluateAll((els) => els.map((el) => el.textContent))).toEqual(["quoted", "-"]);
+    await expect(page.locator("#editor > p, #editor > ul")).toHaveCount(0);
   } finally { s.stop(); }
 });
 
