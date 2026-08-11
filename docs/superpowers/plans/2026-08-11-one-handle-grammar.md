@@ -27,7 +27,11 @@
 
 ## Flagged for Julian — not silently decided
 
-**`FindResult`'s `thread` arm loses its only producer.** Today `find` searches block text and reply text. After Task 5 every conversation match is emitted as a `reply` row, so nothing constructs `kind: "thread"` any more. The spec says to *add* the `reply` arm rather than repurpose the `thread` arm, which this plan follows — but the consequence is a union arm with no producer. This plan **keeps the arm in the exported type** so a `--json` consumer switching on `kind` still typechecks, and Task 8 records the question in the spec's follow-ups. Deleting it is a one-line change whenever Julian says so; making that call silently inside this slice is not this slice's business.
+**`FindResult`'s `thread` arm loses its only producer.** Today `find` searches block text and reply text. After Task 5 every conversation match is emitted as a `reply` row, so nothing constructs `kind: "thread"` any more. The spec says to *add* the `reply` arm rather than repurpose the `thread` arm, which this plan follows — but the consequence is a union arm with no producer.
+
+**Ruled by Julian, 2026-08-11 — keep it.** Add-don't-repurpose holds *even when the arm loses its last producer*: a consumer switching on `kind` today keeps working, and an arm that produces nothing is a far smaller sin than an arm that changed meaning. Deletion happens later, announced, as its own tiny act, and scheduling it is Julian's.
+
+**The one obligation that lands in this slice:** wherever `find --json`'s shape is documented, the `thread` arm is marked **historical** — so a new consumer does not build against a value that never arrives. That is Task 5 Step 3 (the type's own comment) and Task 7 Step 3 (`find`'s help prose). An undocumented dead arm is a trap for the next reader; a documented one is a dated fact.
 
 ---
 
@@ -641,9 +645,44 @@ test("read --thread accepts a reply handle and prints its owning thread", () => 
   const out = zettel(["read", DIR, "--thread", `reply=${REPLY}`]);
   assert.match(out, new RegExp(`thread=${THREAD.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}`));
 });
+
+// ---- THE NAMED EXCEPTION, GATED (Julian, 2026-08-11) ----------------------------------------
+// `answer` takes a thread handle, a reply handle, OR the wake file printed by
+// `watch --next --json`. A wake file is NOT a handle — it is a txn FILENAME under <dir>/txns/ —
+// so routing this slot through requireHandle would refuse it and break watch → answer.
+//
+// A sentence in a plan is a warning; this is the door. A named, tested exception is how a
+// uniformity sweep avoids becoming a flattening. No butler is needed: the wake file is already
+// on disk the moment the thread's txn is written.
+test("answer still accepts a wake FILE, which is not a handle at all", () => {
+  const fresh = join(ROOT, "wake.zettel");
+  zettel(["init", fresh]);
+  zettel(["append", fresh, "Anchor."]);
+  const b = /^(\d+\.[A-Za-z0-9_-]+)/m.exec(zettel(["read", fresh, "--handles"]))![1]!;
+
+  const before = new Set(readdirSync(join(fresh, "txns")));
+  zettel(["comment", fresh, b, "Opening a thread."]);
+  const wakeFile = readdirSync(join(fresh, "txns")).find((f) => !before.has(f) && f.endsWith(".json"))!;
+  assert.ok(wakeFile, "the comment must have written a txn to answer against");
+
+  const out = zettel(["answer", fresh, wakeFile, "answered via the wake file"]);
+  assert.match(out, /answered/);
+
+  const t = /thread=(\S+)/.exec(zettel(["read", fresh, "--comments"]))![1]!;
+  assert.match(zettel(["read", fresh, "--thread", t]), /answered via the wake file/,
+    "the answer must land in the thread the wake file names");
+});
+
+test("answer refuses a string that is neither a handle nor a wake file, legibly", () => {
+  const r = spawnSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "answer", DIR, "not-a-thing.json", "x"],
+    { cwd: ROOT, env: ENV, encoding: "utf8" });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /wake file|thread=|reply=/, "the refusal names all three things this slot takes");
+  assert.doesNotMatch(r.stderr, /parsePositionId/);
+});
 ```
 
-Add `readFileSync` and `spawnSync` to the preamble's imports.
+Add `readFileSync`, `readdirSync` and `spawnSync` to the preamble's imports.
 
 - [ ] **Step 2: Run to verify it fails**
 
@@ -679,14 +718,14 @@ const requireBodyBlock = (doc: Doc, dir: string, handle: string, door: string): 
 
 - In `cmdReply` (`:482`) and `cmdAnswer` (`:505`), replace `resolveThread(c.doc, …)` with `requireHandle(c.doc, dir, …, { accept: ["thread", "reply"], door: "reply" })` and read the thread as `target.thread.handle`. Two details that must not be lost:
   - `cmdReply`'s success line already announces the courtesy (`replied to <thread> via <handle>`); keep that, driven off `target.kind === "reply"` instead of the old `source === "reply"`.
-  - `cmdAnswer`'s **wake-file fallback stays exactly as it is**. `answer` accepts a wake file, which is not a handle at all, so its argument cannot go straight into `requireHandle` — resolve with `resolveHandle` (nullable) first, fall back to `wakeContextFromFile`, and only refuse when both come back empty. Routing this one through `requireHandle` would break `watch --next` → `answer`, which `test/watch-verb.test.ts` covers.
+  - `cmdAnswer`'s **wake-file fallback stays exactly as it is, and is now gated** (Step 1's two wake tests). `answer` accepts a wake file — a txn *filename*, not a handle — so its argument cannot go straight into `requireHandle`: resolve with `resolveHandle` (nullable) first, fall back to `wakeContextFromFile`, and only refuse when both come back empty. Routing this one through `requireHandle` would break `watch --next` → `answer`. Write the exception into the code as a comment naming *why* it is exempt, not merely *that* it is: the next uniformity sweep will meet this line too, and a rule without its reason gets flattened by the person enforcing the rule.
 
 In `src/reading.ts`: delete `resolveThread`, `threadHandleExists`, and the `ResolvedThread` interface. Fix the resulting import errors in `src/index.ts`.
 
 - [ ] **Step 4: Run to verify it passes**
 
 Run: `cd tools/zettel-cli && node --import tsx --test test/handles.test.ts`
-Expected: PASS, 10 tests.
+Expected: PASS, 12 tests (6 from Task 1, 4 uniformity, 2 wake-file exception).
 
 - [ ] **Step 5: Run the whole suite — this is the task most likely to move something else**
 
@@ -761,7 +800,7 @@ Expected: FAIL — one row where two are expected, and `thread=` where `reply=` 
 
 - [ ] **Step 3: Change `find.ts`**
 
-Add the arm to the union:
+Add the arm to the union, and mark the `thread` arm historical **in the type itself** — this is where a consumer reads the shape, so this is where the fact belongs:
 
 ```ts
   | {
@@ -769,6 +808,17 @@ Add the arm to the union:
       readonly kind: "reply";
       readonly snippet: string;
     }
+```
+
+Immediately above the existing `thread` arm, add:
+
+```ts
+  // HISTORICAL as of 2026-08-11 (board row 37): nothing produces this arm any more. Conversation
+  // matches are emitted as `reply` rows, which carry the handle of the beat that actually
+  // matched. The arm is KEPT so a consumer switching on `kind` still typechecks — an arm that
+  // produces nothing is a smaller sin than an arm that changed meaning — but do not build
+  // against it: no `find` invocation will ever hand you one. Its removal is a separate,
+  // announced change.
 ```
 
 Replace the thread loop (`:47-56`):
@@ -826,7 +876,11 @@ The per-verb tests above each prove one cell. This is the spec's promise stated 
 The spec names `watch --next --json`'s `thread`/`reply` fields among the doors whose output must be accepted. Read `test/watch-verb.test.ts:1-60` and determine whether it stands up a butler.
 
 - If it drives `watch` **without a live server**, harvest from it too.
-- If it needs a butler, **do not** — `docs/cli-roster-flake-finding.md` records that this cluster asserts on a wall clock and flakes differently every run, and importing that flake into the slice's own gate would make the gate untrustworthy. Instead assert that the strings `watch` would emit are *the same strings* `read --comments` prints, and **say so in the file's header comment**, naming the substitution and why. A silent narrowing of coverage is the thing this repo's board calls a decorative gate.
+- If it needs a butler, **do not** — `docs/cli-roster-flake-finding.md` records that this cluster asserts on a wall clock and flakes differently every run, and importing that flake into the slice's own gate would make the gate untrustworthy. Substitute an equality assertion instead: the strings `watch` would emit are *the same strings* `read --comments` prints.
+
+**Constraint on the substitution (Julian, 2026-08-11) — non-negotiable.** If you substitute, the expected form **must still come from the real printed form**: harvested from the serializer function directly (import the function that builds the `thread` / `reply` fields and call it), or from a fixture run. **Never hand-typed.** A hand-typed expected form is exactly the drift this gate exists to kill, wearing the gate's own uniform — it would pass forever while the product's output moved out from under it.
+
+**The file's header comment states which source the form came from** — live `watch` run, serializer call, or fixture run — and why. A silent narrowing of coverage is the thing this repo's board calls a decorative gate; a narrowing that names itself is a measurement.
 
 - [ ] **Step 2: Write the gate**
 
@@ -1110,7 +1164,7 @@ Replace the promise at `src/help.ts:353` (`Copy the labeled value verbatim — i
 
 - [ ] **Step 3: Update the three verb entries**
 
-- `find`: its prose names the reply grain — a match inside a conversation returns one row per matching beat, carrying that beat's `reply=` handle.
+- `find`: its prose names the reply grain — a match inside a conversation returns one row per matching beat, carrying that beat's `reply=` handle. Where the prose describes `--json`, say that `kind` is `block` or `reply`, **and that `thread` is historical and no longer emitted** (Julian's ruling: a new consumer must not build against a value that never arrives).
 - `retract`: document the one-positional reply form alongside the existing two-positional one.
 - `react`: document the three-argument form; keep the four-argument form documented as-is.
 
