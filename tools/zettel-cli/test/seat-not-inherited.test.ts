@@ -5,15 +5,16 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync, renameSyn
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { GLOBAL_SEAT_CONDITION, SCRIPTED_SEAT_ESCAPES } from "../src/seat.ts";
 
 // A NAME NOBODY CHOSE MUST NOT OUTLIVE THE SESSION THAT MADE IT UP,
 // AND A NAME SOMEBODY DID CHOOSE MUST NOT TRAVEL WITH THE RECORD.
 //
-// Half one — what may be STORED. Only a choice about the RECORD: the init prompt's answer, or an
-// explicit `--agent`. A worktree derivation is a session's claim about itself. So is
-// ZETTEL_AGENT, and that one is worse: it is precisely how tooling hands a session its identity.
-// An agent session running `init` would otherwise write its session name in as the record's
-// permanent default.
+// Half one — what may be STORED. Only a choice made where a human is demonstrably present: the
+// init prompt's answer, or an explicit `--agent` while stdin is a TTY. A headless `--agent`
+// still names the transaction author, but its spelling cannot prove a human supplied it: a name
+// is not self-describing. Worktree derivations and ZETTEL_AGENT are likewise session claims, not
+// permission to replace the machine's global human default.
 //
 // Half two — WHERE it is stored. Not in the record. A seat inside the record directory travelled
 // by every transport: git carried it until a .gitignore was added, then `cp -r` and `tar` carried
@@ -78,14 +79,24 @@ const txnCount = (rec: string): number =>
 
 // ---- which sources may be persisted ----------------------------------------
 
-test("an explicit human --agent is stored as the global identity — outside the record", () => {
+test("a non-TTY --agent attributes init but does not become the global human identity", () => {
   const h = home();
   const rec = join(h, "r.zettel");
   try {
-    const out = cli(["init", rec, "--agent", "julian"], h);
-    assert.match(out, /seat stored : .*identity\.json/, `must store a global human identity, got: ${out}`);
-    assert.equal(globalSeatFor(h), "julian");
+    const out = cli(["init", rec, "--agent", "claude"], h);
+
+    // The old assertion called this an "explicit human --agent", but cli() ignores stdin: there
+    // is no TTY and therefore no evidence that a human supplied the flag. Explicit syntax is not
+    // human presence, whatever the seat happens to be called.
+    assert.equal(globalSeatFor(h), null, "a headless flag must not replace the global human default");
+    assert.match(
+      out,
+      /seat stored : no — from --agent, which cannot be confirmed as a human's choice when stdin is not a terminal/,
+      `must explain why the explicit seat was not stored, got: ${out}`,
+    );
     assert.equal(storedSeatFor(h, rec), null);
+    assert.equal(txnCount(rec), 1, "the explicitly attributed birth txn must still exist");
+    assert.match(out, /seat\s+: claude/, `the birth must still be attributed, got: ${out}`);
 
     // The record directory carries the record and nothing else. This is the whole move.
     assert.deepEqual(
@@ -143,6 +154,85 @@ test("a worktree-derived seat is a claim about the session, and is NOT stored", 
   }
 });
 
+// ---- a refusal says which identity state caused it -------------------------
+
+test("a non-TTY write with no global identity closes the store-a-default trap", () => {
+  const h = home();
+  const rec = join(h, "r.zettel");
+  try {
+    cli(["init", rec, "--agent", "claude"], h);
+
+    const err = cliFails(["append", rec, "a line with no author"], h);
+    assert.ok(
+      err.includes(`no agent identity for a write; ${SCRIPTED_SEAT_ESCAPES}.`),
+      `must give the explicit-seat escapes, got: ${err}`,
+    );
+    // It must NOT name a stored seat, because there is none to name...
+    assert.doesNotMatch(
+      err,
+      /a global seat '/,
+      `with nothing stored there is no seat to name, got: ${err}`,
+    );
+    // ...but it MUST still say why storing one would not help. The obvious next move for a
+    // refused caller is 'zettel seat --global <name>', and that leaves them exactly as refused,
+    // because storing works anywhere and it is the reading back that is gated. Naming the
+    // condition here is what stops the wasted round-trip.
+    assert.match(err, /stdin is a terminal/, `must name the condition on reading a default back, got: ${err}`);
+    assert.doesNotMatch(
+      err,
+      /zettel edit/,
+      `an append refusal must not end by recommending a verb the caller never ran, got: ${err}`,
+    );
+  } finally {
+    rmSync(h, { recursive: true, force: true });
+  }
+});
+
+test("a non-TTY write names the stored global identity that does not apply", () => {
+  const h = home();
+  const rec = join(h, "r.zettel");
+  try {
+    cli(["init", rec, "--agent", "claude"], h);
+    cli(["seat", "--global", "julian"], h);
+
+    const err = cliFails(["append", rec, "a line from a headless caller"], h);
+    assert.ok(
+      err.includes(`a global seat 'julian' is stored, but it is ${GLOBAL_SEAT_CONDITION}.`),
+      `must name the stored seat and why it does not apply, got: ${err}`,
+    );
+    assert.ok(
+      err.includes(`For this invocation, ${SCRIPTED_SEAT_ESCAPES}.`),
+      `must give the explicit-seat escapes, got: ${err}`,
+    );
+  } finally {
+    rmSync(h, { recursive: true, force: true });
+  }
+});
+
+// The TTY gate is a good invariant whose CONSEQUENCE was unstated: a new user tried to launch the
+// editor headless, was correctly refused, and had no way to learn that the answer is "a human runs
+// it from their own terminal". The hint is scoped to `edit` because that is the only verb it
+// answers — the sibling gates above pin its absence everywhere else.
+//
+// This refuses inside requireAgent, before edit.ts binds a port or spawns anything, so the test
+// starts no servers.
+test("an edit refusal names the one exit a human has: their own terminal", () => {
+  const h = home();
+  const rec = join(h, "r.zettel");
+  try {
+    cli(["init", rec, "--agent", "claude"], h);
+
+    const err = cliFails(["edit", rec], h);
+    assert.match(
+      err,
+      /If you are launching the editor as a human, run 'zettel edit' from your own terminal\./,
+      `must tell a human how to launch the editor, got: ${err}`,
+    );
+  } finally {
+    rmSync(h, { recursive: true, force: true });
+  }
+});
+
 // ---- THE GATE THAT CAN STILL FAIL: a dead .seat must stay dead --------------
 //
 // `.seat` files exist in every record created before this change, and in every directory ever
@@ -179,6 +269,9 @@ test("a MOVED record forgets its seat and refuses rather than guessing", () => {
   const h = home();
   const rec = join(h, "r.zettel");
   try {
+    // This test needs a global-default fixture, so create it through the verb that explicitly
+    // owns that decision. Headless init --agent no longer doubles as an implicit global setter.
+    cli(["seat", "--global", "julian"], h);
     cli(["init", rec, "--agent", "julian"], h);
     cli(["--agent", "julian", "append", rec, "the argument begins here"], h);
     assert.equal(globalSeatFor(h), "julian", "the fixture must have a human global default");
@@ -186,7 +279,7 @@ test("a MOVED record forgets its seat and refuses rather than guessing", () => {
     const moved = join(h, "elsewhere.zettel");
     renameSync(rec, moved);
     const err = cliFails(["append", moved, "a line after the move"], h);
-    assert.match(err, /no agent identity for a write/, `must refuse after a move, got: ${err}`);
+    assert.match(err, /a global seat 'julian' is stored/, `must refuse and explain the gated global seat, got: ${err}`);
   } finally {
     rmSync(h, { recursive: true, force: true });
   }
@@ -207,6 +300,9 @@ test("a cloned record does not carry its origin's seat: a write with no identity
     git(["config", "user.name", "T"], origin);
 
     const rec = join(origin, "r.zettel");
+    // Seed the local human identity deliberately; the clone gate is about what travels, not
+    // about asking a headless --agent flag to prove human presence.
+    cli(["seat", "--global", "julian"], h);
     cli(["init", rec, "--agent", "julian"], h);
     cli(["--agent", "julian", "append", rec, "the argument begins here"], h);
     assert.equal(globalSeatFor(h), "julian", "the fixture must have a human identity that stays local");
@@ -222,12 +318,12 @@ test("a cloned record does not carry its origin's seat: a write with no identity
 
     // THE GATE, asserted as BEHAVIOUR first: a regression fails at "the colleague wrote as
     // Julian" rather than at a filesystem detail that only implies it. The command is non-TTY,
-    // so even the same machine's global human identity is not silently borrowed by automation.
+    // so even the same machine's global human identity is not silently borrowed by automation;
+    // naming Julian in the refusal reports local config, not an identity carried by the record.
     const err = cliFails(["append", cloned, "a line from the colleague"], clone, {
       XDG_CONFIG_HOME: join(h, "xdg"),
     });
-    assert.match(err, /no agent identity for a write/, `must refuse, got: ${err}`);
-    assert.doesNotMatch(err, /julian/, "the refusal must not name the origin's seat");
+    assert.match(err, /a global seat 'julian' is stored/, `must refuse and explain the gated global seat, got: ${err}`);
     assert.equal(txnCount(cloned), txnCount(rec), "a refused write must append nothing");
     assert.ok(!existsSync(join(cloned, ".seat")), "nothing seat-shaped may exist in the record to travel");
   } finally {

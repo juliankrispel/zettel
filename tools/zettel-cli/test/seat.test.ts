@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   resolveSeat, readStoredSeat, writeStoredSeat, seatsPath, readGlobalSeat, writeGlobalSeat, identityPath, describeSource,
-  type SeatRead, type SeatSource,
+  mayPersistGlobalSeat, type SeatRead, type SeatSource,
 } from "../src/seat.ts";
 
 const tmp = () => {
@@ -38,6 +38,12 @@ test("writeGlobalSeat then readGlobalSeat round-trips the human default and a ch
   assert.match(got?.chosen ?? "", /^\d{4}-\d{2}-\d{2}$/, "a chosen date makes 'whose seat is this?' answerable");
   assert.deepEqual(readdirSync(c.configDir), ["identity.json"]);
   rmSync(c.configDir, { recursive: true, force: true });
+});
+
+test("an explicit --agent may become the global human default only when stdin is a TTY", () => {
+  const read = { seat: "claude", source: "flag" } satisfies SeatRead;
+  assert.equal(mayPersistGlobalSeat(read, true), true, "a person at a TTY may choose a default with --agent");
+  assert.equal(mayPersistGlobalSeat(read, false), false, "a headless flag must not become the human default");
 });
 
 // THE POINT OF THE WHOLE MOVE. A seat inside the record travels by every transport there is:
