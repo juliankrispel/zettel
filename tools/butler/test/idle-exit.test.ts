@@ -2,6 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { idleWatch } from "../src/idle.ts";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AddressInfo } from "node:net";
+import type { Server } from "node:http";
+import { createButler } from "../src/server.ts";
 
 // Unit gates on the countdown itself. Real timers at tiny values rather than mocked ones: the
 // thing under test IS a timer, and a mocked clock would gate the arithmetic around an
@@ -128,13 +134,6 @@ test("a membership change after stop() must not re-arm -- the real shutdown path
   assert.equal(exited, 0, "stop() must be final, not merely a pause");
 });
 
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import type { AddressInfo } from "node:net";
-import type { Server } from "node:http";
-import { createButler } from "../src/server.ts";
-
 // In-process gates through the real server. These are the acceptance walk's items 1, 2, 4 and 5
 // at unit speed; item 3 (the hand-started butler) is Task 5's process-level gate.
 
@@ -148,10 +147,20 @@ const bootDoc = (): string => {
 const listen = (srv: Server): Promise<number> =>
   new Promise((res) => srv.listen(0, "127.0.0.1", () => res((srv.address() as AddressInfo).port)));
 
-/** An SSE client held open exactly the way a browser or `zettel watch` holds one. */
-const connect = async (port: number, as?: string): Promise<{ close: () => void }> => {
+/**
+ * An SSE client held open exactly the way a browser or `zettel watch` holds one.
+ *
+ * `docDir`, when given, is what makes a seat claim REAL (`claimsSeat` in server.ts requires
+ * `?doc=` to resolve to the served directory, per `sameDoc`) -- most callers here only need a
+ * connection to count against the idle watch, which happens regardless of `?as=` or `?doc=`, so
+ * this stays optional rather than forcing every call site to plumb a directory it doesn't need.
+ */
+const connect = async (port: number, as?: string, docDir?: string): Promise<{ close: () => void }> => {
   const ac = new AbortController();
-  const qs = as === undefined ? "" : `?as=${encodeURIComponent(as)}`;
+  const params = new URLSearchParams();
+  if (as !== undefined) params.set("as", as);
+  if (docDir !== undefined) params.set("doc", docDir);
+  const qs = params.size === 0 ? "" : `?${params.toString()}`;
   const res = await fetch(`http://127.0.0.1:${port}/events${qs}`, { signal: ac.signal });
   // Drain in the background; without a reader the socket can stay unestablished.
   void res.body?.getReader().read().catch(() => {});
@@ -221,6 +230,74 @@ test("server.close() stops an armed countdown -- it must not outlive the server 
   }
 });
 
+// Nothing structural stops a future edit from moving registerClient above the seat check --
+// nothing FAILS if that happens, it just silently leaves a refused connection's `res` in
+// `clients` forever, with no close handler ever attached to remove it. The client set then never
+// reaches zero, so the countdown never arms: an immortal butler.
+test("a refused second claim on a live seat must not be registered -- an immortal butler otherwise", { timeout: 15_000 }, async () => {
+  const dir = bootDoc();
+  let exits = 0;
+  const server = createButler(dir, { idleExit: { afterMs: 200, onExit: () => { exits++; } } });
+  let client: { close: () => void } | undefined;
+  try {
+    const port = await listen(server);
+    client = await connect(port, "cc/incumbent", dir); // ?doc= is what makes claimsSeat true
+    const refused = await fetch(
+      `http://127.0.0.1:${port}/events?as=${encodeURIComponent("cc/incumbent")}&doc=${encodeURIComponent(dir)}`,
+    );
+    assert.equal(refused.status, 423, "a duplicate seat claim must be refused");
+    await refused.text(); // drain the completed error response -- it was never a held-open stream
+    client.close();
+    client = undefined;
+    await delay(500); // past afterMs
+    assert.equal(
+      exits,
+      1,
+      "the incumbent leaving must still start the countdown -- if the refused connection had " +
+        "been registered, the client set would never reach zero and this butler would never " +
+        "idle-exit (an immortal butler)",
+    );
+  } finally {
+    client?.close();
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Idle means NO CONNECTED SSE CLIENTS -- never "no recent requests". /working and /working/clear
+// are fire-and-forget, exactly like /txn and /selection; letting any of them extend a life would
+// keep a butler alive for a writer who is not reading (idle.ts's own header comment). This is
+// structurally true today because nothing in these handlers touches `idle` -- this test is what
+// keeps it true if someone later wires one of them to reset the countdown as a "liveness" signal.
+test("one-shot POST traffic with no SSE client never extends the idle window", { timeout: 15_000 }, async () => {
+  const dir = bootDoc();
+  let exits = 0;
+  const server = createButler(dir, { idleExit: { afterMs: 300, onExit: () => { exits++; } } });
+  try {
+    const port = await listen(server);
+    const seat = "cc/no-sse-writer";
+    for (let i = 0; i < 4; i++) {
+      await fetch(`http://127.0.0.1:${port}/working`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ seat, thread: "t", file: "f" }),
+      });
+      await fetch(`http://127.0.0.1:${port}/working/clear`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ seat }),
+      });
+      await delay(80); // spacing tighter than afterMs -- if POSTs reset the countdown like a
+      // heartbeat would, this spacing keeps re-arming it and it would never fire during the loop
+    }
+    await delay(200); // give the (real) countdown, armed since listen(), time to have long fired
+    assert.equal(exits, 1, "one-shot POST traffic with no SSE client must not keep this butler alive");
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("an anonymous client (no ?as=) also counts as a reason to exist", { timeout: 15_000 }, async () => {
   const dir = bootDoc();
   let exits = 0;
@@ -242,15 +319,22 @@ test("the last client leaving starts the countdown", { timeout: 15_000 }, async 
   const dir = bootDoc();
   let exits = 0;
   const server = createButler(dir, { idleExit: { afterMs: 200, onExit: () => { exits++; } } });
+  // Declared OUTSIDE try, closed in finally alongside the server -- an assertion failure below
+  // must not leak a live socket and its uncleared heartbeat interval. A finally that closes only
+  // the server does not: server.close() does not destroy live connections, so a client held in a
+  // try-scoped const that never runs its close() line turns a red assertion into a hang.
+  let client: { close: () => void } | undefined;
   try {
     const port = await listen(server);
-    const client = await connect(port, "cc/leaving");
+    client = await connect(port, "cc/leaving");
     await delay(300);
     assert.equal(exits, 0);
     client.close();
+    client = undefined;
     await delay(700);
     assert.equal(exits, 1);
   } finally {
+    client?.close();
     server.close();
     rmSync(dir, { recursive: true, force: true });
   }
@@ -261,18 +345,21 @@ test("a client that disconnects and returns inside the window finds the butler s
   const dir = bootDoc();
   let exits = 0;
   const server = createButler(dir, { idleExit: { afterMs: 1000, onExit: () => { exits++; } } });
+  // Same reasoning as "the last client leaving" above: declared outside try, closed in finally.
+  let client: { close: () => void } | undefined;
   try {
     const port = await listen(server);
-    const first = await connect(port, "cc/refresher");
-    first.close();
+    client = await connect(port, "cc/refresher");
+    client.close();
+    client = undefined;
     await delay(200); // well inside the 1000ms window -- a page reload's gap
-    const second = await connect(port, "cc/refresher");
+    client = await connect(port, "cc/refresher");
     await delay(1200); // past the ORIGINAL deadline
     assert.equal(exits, 0, "the reconnect renews the reason to exist");
     const res = await fetch(`http://127.0.0.1:${port}/doc`);
     assert.equal(res.ok, true, "and the butler is still serving, not merely un-exited");
-    second.close();
   } finally {
+    client?.close();
     server.close();
     rmSync(dir, { recursive: true, force: true });
   }
