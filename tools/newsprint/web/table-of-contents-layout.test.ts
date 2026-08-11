@@ -29,7 +29,9 @@ test("native contents links suppress browser link chrome", () => {
 
 test("wide contents is only the serif title list, with compact chrome removed", () => {
   const wideRules = css.slice(css.indexOf("@media (min-width: 72rem)"));
-  expect(wideRules).toMatch(/\.contents-list\s*\{[^}]*display:\s*block;/s);
+  expect(wideRules).toMatch(
+    /\.contents-list\s*\{[^}]*display:\s*block;[^}]*line-height:\s*1em;/s,
+  );
   expect(wideRules).toMatch(/\.contents-link\s*\{[^}]*padding:\s*0\.24rem 0\.3rem;/s);
   expect(wideRules).toMatch(/body:not\(\.is-margin-open\) \.contents-link-label\s*\{[^}]*position: static;[^}]*font-size:/s);
   expect(wideRules).toMatch(/\.contents-link-label\s*\{[^}]*font-size:\s*0\.62rem;[^}]*line-height:\s*1;/s);
