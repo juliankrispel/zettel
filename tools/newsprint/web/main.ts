@@ -55,6 +55,7 @@ import {
   timestampedCommitLocal,
 } from "./attribution.ts";
 import { createTableOfContents, type TableOfContents } from "./table-of-contents.ts";
+import { mountAttentionMotionPrototype } from "./attention-motion-prototype.ts";
 
 // The newsprint surface: doc-agnostic, ONE continuous @zettel/editor mount over the WHOLE
 // record -- no data-pos regions, no comments/glosses/marginalia/publish
@@ -1365,6 +1366,27 @@ const load = async (): Promise<void> => {
       composing: () => current.isComposing(),
       features: surface.features,
     });
+  });
+
+  let attentionPrototypeTargetIndex = 0;
+  mountAttentionMotionPrototype((delta) => {
+    const seenText = new Set<string>();
+    const targets = [...$("editor").querySelectorAll<HTMLElement>("[data-z]")]
+      .filter((candidate) => {
+        const text = candidate.textContent?.replace(/\s+/g, " ").trim();
+        if (!text || candidate.getClientRects().length === 0 || seenText.has(text)) return false;
+        seenText.add(text);
+        return true;
+      });
+    if (targets.length === 0) return null;
+    attentionPrototypeTargetIndex = (attentionPrototypeTargetIndex + delta + targets.length)
+      % targets.length;
+    const target = targets[attentionPrototypeTargetIndex]!;
+    for (const candidate of targets) candidate.classList.remove("attention-read-target");
+    if (delta !== 0) target.scrollIntoView({ behavior: "auto", block: "center" });
+    target.classList.remove("attention-read-target");
+    requestAnimationFrame(() => highlightAttentionTarget(target));
+    return { element: target, index: attentionPrototypeTargetIndex, total: targets.length };
   });
 };
 
