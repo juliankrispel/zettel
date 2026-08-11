@@ -18,9 +18,16 @@ export type { CommitOrigin } from "@zettel/editor-core";
 // A model-offset span -- lo===hi is a collapsed caret, hi>lo a real
 // selection. This is the ONLY place a caret lives: view-side, never on the
 // model (Doc-purity, pin 2 -- see the DOC-PURITY test in mount.undo.test.ts).
-interface Sel {
+//
+// `backward` names DIRECTION -- which end the user's focus is on -- and is meaningful only when
+// hi > lo. ABSENCE MEANS FORWARD, which makes every programmatically-computed Sel correct by
+// construction: an edit applies to an interval and has no opinion about which end you started
+// from. Only selections that originated in a human gesture ever carry it. See the spec's Pin 1
+// for the enumerated list of sites that rebuild a Sel and must preserve this field.
+export interface Sel {
   lo: number;
   hi: number;
+  backward?: boolean;
 }
 // A binding's caret-restoration seam: the ONE host + writeSelection an undo
 // unit's selection offsets belong to. `selBefore`/`selAfter` on an UndoUnit are
@@ -116,7 +123,7 @@ export interface MountHandle {
   // This is what retires the spans demo's destroy()+remount(apply(...))
   // hack -- a structural table op (mergeCells/unmergeCells) is now a real,
   // undoable, rendering `dispatch` call instead of a full re-mount.
-  dispatch(op: Op | readonly Op[], opts?: { select?: { lo: number; hi: number } }): void;
+  dispatch(op: Op | readonly Op[], opts?: { select?: Sel }): void;
   // Transactions OUT (ADR 017, the mount transaction seam): fires once per LOCAL commit
   // -- edit, dispatch, undo, or redo -- with the EXACT `Transaction` just committed to
   // history and its `origin`. This is the collab client's broadcast/persist channel;
@@ -193,7 +200,7 @@ export interface MountHandle {
   // applyExternal's root-binding-only caret snapshot; cell-interior selections aren't mapped
   // through the seam yet. The seam a consumer building a comment op (buildComment's
   // `[from, to)`) reads instead of re-implementing DOM->offset plumbing.
-  selectionOffsets(): { from: number; to: number } | null;
+  selectionOffsets(): { from: number; to: number; backward?: boolean } | null;
   subscribe(listener: () => void): () => void;
   destroy(): void;
   // TEST/DEBUG ONLY -- not part of the editing API surface. Real Chromium
@@ -226,8 +233,18 @@ export interface MountHandle {
   // drive the three-row gate (an edit landing before/inside/after the
   // caret/selection) without needing `applyExternal` (Task 4, which is what
   // actually calls these in production) to exist yet.
-  debugSnapshotCaretAsAnchor(): { lo: Anchor; hi: Anchor } | null;
-  debugRestoreCaretFromAnchor(snap: { lo: Anchor; hi: Anchor }, doc: Doc): { lo: number; hi: number };
+  debugSnapshotCaretAsAnchor(): { lo: Anchor; hi: Anchor; backward?: boolean } | null;
+  debugRestoreCaretFromAnchor(snap: { lo: Anchor; hi: Anchor; backward?: boolean }, doc: Doc): Sel;
+  // TEST/DEBUG ONLY (Task 4, selection-direction). Drives `writeSelection` directly with a
+  // caller-built `Sel`, bypassing every rebuilder between a gesture and the write seam.
+  // Exists because, at Task 4, `writeSelection` is the only place `backward` is HONOURED, but
+  // no production caller yet THREADS a backward-carrying `Sel` this far in -- `dispatch`'s
+  // `opts.select` and `debugRestoreCaretFromAnchor`'s anchor round-trip both still rebuild a
+  // flag-less `Sel` (Pin 1's enumerated rebuilders, Task 6). Without this seam a test proving
+  // "writeSelection preserves direction" would have to route through one of those rebuilders
+  // and therefore couldn't pass until they carry the flag too -- conflating two different
+  // defects into one test. This isolates the write seam itself.
+  debugWriteSelection(sel: Sel): void;
   // TEST/DEBUG ONLY (Task 2) -- not part of the editing API surface. Exposes the
   // composition gate's own state (composition.ts) so mount.composition.test.ts can
   // assert the buffered/drained counts directly, separately from the doc content --
@@ -702,6 +719,20 @@ export const mount = (
       return { startContainer: r.startContainer, startOffset: r.startOffset, endContainer: r.endContainer, endOffset: r.endOffset };
     };
 
+    // The live Selection's DIRECTION. Exact, not heuristic: getRangeAt(0)'s start IS
+    // min(anchor, focus) by spec, so anchor-equals-start is precisely "forward". A collapsed
+    // selection has no direction and reports false.
+    //
+    // Deliberately NOT folded into readSelectionRange: that returns a StaticRangeLike, modelling a
+    // browser type which genuinely has no direction, and getTargetRanges() cannot supply one either.
+    // Direction can only come from the live Selection, so it is read from there and nowhere else.
+    const selectionBackward = (): boolean => {
+      const s = window.getSelection();
+      if (!s || s.rangeCount === 0 || s.isCollapsed) return false;
+      const r = s.getRangeAt(0);
+      return s.anchorNode !== r.startContainer || s.anchorOffset !== r.startOffset;
+    };
+
     // The live selection's anchor node, or null when there's no selection. The
     // node a routing decision (below) is made against -- NOT the event target,
     // which in a real browser is the ce=true editing host but in jsdom tests is
@@ -759,12 +790,14 @@ export const mount = (
     // selection. Shared by the programmatic API and the keydown link path. Collapsed
     // selections resolve to lo === hi (NOT null) so activeMarks can report at-caret marks.
     // Resolves against THIS binding's doc-view (ctx.getDoc()) + its OffsetMap.
-    const resolveRange = (): { lo: number; hi: number } | null => {
+    const resolveRange = (): Sel | null => {
       const doc = ctx.getDoc();
       const { range } = chooseRange([], readSelectionRange());
       if (range === null) return null;
       try {
-        return targetRangeToModel(range, doc, map);
+        const { lo, hi } = targetRangeToModel(range, doc, map);
+        // exactOptionalPropertyTypes: omit the key rather than writing `backward: false`.
+        return selectionBackward() ? { lo, hi, backward: true } : { lo, hi };
       } catch {
         return null;
       }
@@ -783,10 +816,11 @@ export const mount = (
     // root-delegated selectionOffsets() returns null for it rather than a bogus root offset
     // -- the SAME nested-host limitation the verdict files as Minor for applyExternal's
     // root-binding-only caret snapshot (a cell selection isn't mapped through the seam yet).
-    const selectionOffsets = (): { from: number; to: number } | null => {
+    const selectionOffsets = (): { from: number; to: number; backward?: boolean } | null => {
       if (isForeign(selAnchor())) return null;
       const r = resolveRange();
-      return r === null ? null : { from: r.lo, to: r.hi };
+      if (r === null) return null;
+      return r.backward === true ? { from: r.lo, to: r.hi, backward: true } : { from: r.lo, to: r.hi };
     };
 
     // ── THE PROBE CHAIN (Task 9) ────────────────────────────────────────────
@@ -1080,11 +1114,12 @@ export const mount = (
       const b = offsetToDomPoint(doc, map, sel.hi);
       const s = window.getSelection();
       if (!s) return;
-      const r = document.createRange();
-      r.setStart(a.node, a.offset);
-      r.setEnd(b.node, b.offset);
-      s.removeAllRanges();
-      s.addRange(r);
+      // setBaseAndExtent, NOT createRange + addRange. A Range is normalized start<=end by spec, so
+      // addRange can only ever produce anchor=start/focus=end -- it FORCES a backward selection
+      // forward, which is defect A. setBaseAndExtent names anchor and focus separately, and
+      // replaces the selection outright (no removeAllRanges needed).
+      if (sel.backward === true) s.setBaseAndExtent(b.node, b.offset, a.node, a.offset);
+      else s.setBaseAndExtent(a.node, a.offset, b.node, b.offset);
     };
 
     // Anchor-based caret snapshot across an edit (mount-transaction-seam design
@@ -1113,13 +1148,15 @@ export const mount = (
     // resolves back to lo === hi -- resolveAnchor is a pure function of
     // (doc, anchor), so two IDENTICAL anchors always resolve identically,
     // guaranteeing a caret can never come back as a spurious range.
-    const snapshotCaretAsAnchor = (): { lo: Anchor; hi: Anchor } | null => {
+    const snapshotCaretAsAnchor = (): { lo: Anchor; hi: Anchor; backward?: boolean } | null => {
       const r = resolveRange();
       if (r === null) return null;
       const d = ctx.getDoc();
       const lo = anchorAt(d, r.lo, "before");
       const hi = r.hi === r.lo ? lo : anchorAt(d, r.hi, "after");
-      return { lo, hi };
+      // Direction rides the snapshot. Without this the flag dies HERE -- before the anchors
+      // exist -- and no amount of care in writeSelection can recover it (Pin 1, Pin 2).
+      return r.backward === true ? { lo, hi, backward: true } : { lo, hi };
     };
 
     // Re-resolves a snapshot taken by `snapshotCaretAsAnchor` against `doc` (the
@@ -1147,8 +1184,12 @@ export const mount = (
     // With NO filter installed every model offset is renderable by construction, so the
     // raw resolve is used verbatim and offsetToDomPoint keeps its strictness: an
     // unaddressable offset there is a genuine defect and must still be loud.
-    const restoreCaretFromAnchor = (snap: { lo: Anchor; hi: Anchor }, doc: Doc): Sel => {
-      const sel: Sel = { lo: resolveAnchor(doc, snap.lo), hi: resolveAnchor(doc, snap.hi) };
+    const restoreCaretFromAnchor = (
+      snap: { lo: Anchor; hi: Anchor; backward?: boolean },
+      doc: Doc,
+    ): Sel => {
+      const resolved = { lo: resolveAnchor(doc, snap.lo), hi: resolveAnchor(doc, snap.hi) };
+      const sel: Sel = snap.backward === true ? { ...resolved, backward: true } : resolved;
       if (opts?.showBlock === undefined) {
         writeSelection(sel);
         return sel;
@@ -1159,7 +1200,9 @@ export const mount = (
       // caret could occupy, so leave the live Selection untouched and report the offsets
       // the anchors named -- the alternative, writing a caret, has nowhere to write it.
       if (lo === null || hi === null) return sel;
-      const clamped: Sel = { lo, hi };
+      // Pin 1's table names this line: the showBlock clamp REBUILDS the Sel, and a rebuild
+      // that forgets `backward` is exactly how an optional field dies silently.
+      const clamped: Sel = snap.backward === true ? { lo, hi, backward: true } : { lo, hi };
       writeSelection(clamped);
       return clamped;
     };
@@ -1307,6 +1350,32 @@ export const mount = (
     // no coalescing.
     const doMark = (intent: Extract<Intent, { kind: "mark" }>): void => {
       const doc = ctx.getDoc();
+      // Pin 1: captured HERE, before anything below mutates the doc/DOM -- the same instant
+      // intent.lo/intent.hi were derived from in three of doMark's four callers (tryFormat/
+      // toggleMark/link resolve synchronously with no gap). `intent` itself carries no
+      // direction (Intent is a MODEL edit shape, lo<hi only), so this is the ONLY place
+      // selBefore's `backward` can come from.
+      //
+      // Takes ONLY the flag from `resolveRange()`, not the whole range (review round 2,
+      // Important 4) -- an earlier version of this line used `resolveRange() ?? { lo:
+      // intent.lo, hi: intent.hi }` wholesale, which changes WHAT undo restores, not merely
+      // whether it is backward, and that is unsafe for two of the four callers:
+      //  - tryFormat derives lo/hi via `chooseRange(targetRanges, selRange)`; on the
+      //    "target" arm those come from the browser's own `getTargetRanges()`, which is not
+      //    guaranteed to be byte-identical to what `resolveRange()` (live-Selection-only,
+      //    `chooseRange([], readSelectionRange())`) reads at doMark's own top.
+      //  - tryLink calls `promptFor`, which defaults to a BLOCKING `window.prompt` -- between
+      //    the range resolve and this call there is a real gap (a modal dialog, an injectable
+      //    callback), so the live selection at doMark's top is not provably the one `intent`
+      //    was built from.
+      // Same principle `commitInsertAt` already follows ("re-resolving would silently
+      // substitute the wrong offset") -- only `intent.lo`/`intent.hi` are trustworthy as the
+      // OFFSETS; `resolveRange()` here is trustworthy only as the DIRECTION source, since a
+      // collapsed-vs-backward flag is far less sensitive to exactly which live-selection read
+      // produced it than an absolute offset pair is.
+      const selBefore: Sel = resolveRange()?.backward === true
+        ? { lo: intent.lo, hi: intent.hi, backward: true }
+        : { lo: intent.lo, hi: intent.hi };
       // Spec §B/§D: applying a mark to a real, non-collapsed range explicitly
       // ends any pending toggle, regardless of where it's armed. doMark is
       // reached ONLY from the two non-collapsed apply paths -- tryFormat's
@@ -1328,7 +1397,7 @@ export const mount = (
       const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
       writeSelection(selAfter);
 
-      pushUndo({ group, selBefore: { lo: intent.lo, hi: intent.hi }, selAfter });
+      pushUndo({ group, selBefore, selAfter });
       redoStack = [];
       resetBurst(); // a format op breaks any typing burst, both before and after it
     };
@@ -1339,12 +1408,21 @@ export const mount = (
     // insertText (below) so compositionend (G-A1) can reuse the exact same
     // plan/commit/syncDom/writeSelection/pushUndo/resetBurst tail instead of
     // duplicating it -- the only difference between the two call sites is
-    // WHERE `lo`/`hi` come from (the live resolved selection for insertText;
+    // WHERE `range` comes from (the live resolved selection for insertText;
     // the composed run's start offset, computed from the post-composition
-    // caret, for compositionend).
-    const commitInsertAt = (lo: number, hi: number, str: string): boolean => {
+    // caret, for compositionend -- always collapsed there, so it carries no
+    // direction to lose).
+    //
+    // Pin 1: takes the full `Sel`, not loose `lo`/`hi` numbers, so `backward` rides along
+    // by construction. This is deliberately NOT "call resolveRange() again inside here" (the
+    // shape doMark uses) -- compositionend computes `lo` as the composed run's START, offset
+    // BACK from the post-composition caret resolveRange() would report at this point; re-
+    // resolving here would silently substitute the wrong offset, not just the wrong
+    // direction. Only a caller who already knows which selection this edit targets can name
+    // it, so the caller passes it in whole.
+    const commitInsertAt = (range: Sel, str: string): boolean => {
       const doc = ctx.getDoc();
-      const intent: Intent = { kind: "replace", lo, hi, text: str };
+      const intent: Intent = { kind: "replace", lo: range.lo, hi: range.hi, text: str };
       const group = `group-${groupSeq++}`;
       const plan = planEdit(doc, alloc, intent, group);
       if (!plan) return false;
@@ -1352,7 +1430,7 @@ export const mount = (
       syncDom();
       const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
       writeSelection(selAfter);
-      pushUndo({ group, selBefore: { lo, hi }, selAfter });
+      pushUndo({ group, selBefore: range, selAfter });
       redoStack = [];
       resetBurst();
       return true;
@@ -1361,16 +1439,19 @@ export const mount = (
     // A focused ce=false island does not reliably produce beforeinput after a Delete or
     // Backspace keydown. Commit its already-resolved atomic selection directly while keeping
     // ordinary text selections on the browser's authoritative beforeinput path.
-    const commitAtomicDelete = (lo: number, hi: number): boolean => {
+    // Pin 1: takes the full `Sel` (its one caller already holds the `resolveRange()` result
+    // synchronously, see onKeyDown's Backspace/Delete branch below) rather than loose
+    // `lo`/`hi`, so a backward-selected atomic island's direction survives into `selBefore`.
+    const commitAtomicDelete = (range: Sel): boolean => {
       const doc = ctx.getDoc();
       const group = `group-${groupSeq++}`;
-      const plan = planEdit(doc, alloc, { kind: "delete", lo, hi }, group);
+      const plan = planEdit(doc, alloc, { kind: "delete", lo: range.lo, hi: range.hi }, group);
       if (!plan) return false;
       ctx.commit(plan.txn, "edit");
       syncDom();
       const caret = Math.max(0, Math.min(plan.caretAfter, positionCount(ctx.getDoc())));
       writeCaret(caret);
-      pushUndo({ group, selBefore: { lo, hi }, selAfter: { lo: caret, hi: caret } });
+      pushUndo({ group, selBefore: range, selAfter: { lo: caret, hi: caret } });
       redoStack = [];
       resetBurst();
       return true;
@@ -1415,7 +1496,7 @@ export const mount = (
       const doc = ctx.getDoc();
       if (str.length === 0) return;
       const r = resolveRange() ?? contentFallback(doc);
-      commitInsertAt(r.lo, r.hi, str);
+      commitInsertAt(r, str);
     };
 
     // Commands IN (ADR 017): commit a caller-built op (or ops) through the exact
@@ -1463,9 +1544,13 @@ export const mount = (
       // real record 2026-08-01 — a `> ` conversion left the caret one position past
       // where the author was typing, a ```fence five. A caller composing a
       // structural op knows where the caret belongs; nothing in here can.
+      // Pin 1's headline site: a conditional where only ONE arm was lossy is the hardest
+      // shape to see. `opts.select` and the clamp fallback both reconstruct from scalars;
+      // spread the source Sel instead so `backward` rides along in every arm, not just the
+      // "preserve `before` verbatim" one that already happened to pass it through.
       const selAfter: Sel = opts?.select
-        ? { lo: clamp(opts.select.lo), hi: clamp(opts.select.hi) }
-        : (before.lo <= count && before.hi <= count) ? before : { lo: clamp(before.lo), hi: clamp(before.hi) };
+        ? { ...opts.select, lo: clamp(opts.select.lo), hi: clamp(opts.select.hi) }
+        : (before.lo <= count && before.hi <= count) ? before : { ...before, lo: clamp(before.lo), hi: clamp(before.hi) };
       writeSelection(selAfter);
       pushUndo({ group, selBefore: before, selAfter });
       redoStack = [];
@@ -1859,8 +1944,16 @@ export const mount = (
       const txn = tx(meta, ...ops);
       ctx.commit(txn, "edit");
       syncDom();
-      writeSelection({ lo: r.lo + caretShift, hi: r.hi + caretShift });
-      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter: { lo: r.lo + caretShift, hi: r.hi + caretShift } });
+      // Pin 1 (review round 2, Important 1): this is a pure TRANSLATION of `r` -- same width,
+      // same which-end-is-anchor, just shifted by the structural caretShift -- so `backward`
+      // must ride along into the LIVE write, not just into the undo unit. Spreading `r` first
+      // means the override only ever touches `lo`/`hi`. Proven live-broken before this fix:
+      // mount a doc, `setBaseAndExtent(t,6,t,2)` (backward [2,6)), call toggleList() -> the live
+      // selection came back forward (anchorOffset < focusOffset), even though undo/redo already
+      // round-tripped `backward` correctly through `pushUndo`'s `selBefore: r`.
+      const selAfter: Sel = { ...r, lo: r.lo + caretShift, hi: r.hi + caretShift };
+      writeSelection(selAfter);
+      pushUndo({ group, selBefore: r, selAfter });
       redoStack = [];
       resetBurst();
     };
@@ -1912,13 +2005,24 @@ export const mount = (
       syncDom();
       let selAfter: Sel;
       if (roots.length === 1 && r.lo === r.hi) {
-        selAfter = { lo: r.lo + caretShift, hi: r.hi + caretShift };
+        // This branch is collapsed-only (`r.lo === r.hi`), so `r` never carries `backward`
+        // here today -- spread anyway (Important 1, review round 2): uniform treatment across
+        // all five list-structure commands, not a per-branch reachability argument, and it
+        // costs nothing since the spread is a no-op when the field is absent.
+        selAfter = { ...r, lo: r.lo + caretShift, hi: r.hi + caretShift };
       } else {
+        // Promoted from deferred (review round 3): this EXPANDS to a fresh span (content-start
+        // of the first root to content-end of the last), not a translation of `r` -- but it is
+        // still the same user gesture, re-anchored after a structural batch, so `backward`
+        // still belongs to it. Spreading `r` first (same idiom as the single-root branch above)
+        // means the override only ever touches `lo`/`hi`; the `firstOff === null` fallback is a
+        // caret (`r.lo` for both ends), correctly left without it.
         const firstOff = offsetOf(ctx.getDoc(), roots[0]!);
-        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
+        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { ...r, lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
       }
       writeSelection(selAfter);
-      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter });
+      // Pin 1: `r` already carries `backward` (from resolveRange()); pass it through.
+      pushUndo({ group, selBefore: r, selAfter });
       redoStack = [];
       resetBurst();
     };
@@ -2113,7 +2217,11 @@ export const mount = (
       return next ? next.off : positionCount(doc);
     };
 
-    const setSelectedListItems = (r: { lo: number; hi: number }, checked?: boolean): void => {
+    // Pin 1 (second drop channel): typed `Sel`, not the structural `{ lo, hi }` its only two
+    // callers (setBlockType, todoList) used to pass -- both pass their own `resolveRange()`
+    // result straight through, so `r` already carries `backward` at runtime; the old
+    // structural type just hid it from anyone reading this signature.
+    const setSelectedListItems = (r: Sel, checked?: boolean): void => {
       const roots = selectedBlocks(r.lo, r.hi);
       if (roots.length === 0) { bailed++; return; }
       let probe = ctx.getDoc();
@@ -2159,13 +2267,21 @@ export const mount = (
       syncDom();
       let selAfter: Sel;
       if (roots.length === 1 && r.lo === r.hi) {
-        selAfter = { lo: r.lo + caretShift, hi: r.hi + caretShift };
+        // Collapsed-only branch (`r.lo === r.hi`); see setBlockType's identical comment above.
+        selAfter = { ...r, lo: r.lo + caretShift, hi: r.hi + caretShift };
       } else {
+        // Promoted from deferred (review round 3): this EXPANDS to a fresh span (content-start
+        // of the first root to content-end of the last), not a translation of `r` -- but it is
+        // still the same user gesture, re-anchored after a structural batch, so `backward`
+        // still belongs to it. Spreading `r` first (same idiom as the single-root branch above)
+        // means the override only ever touches `lo`/`hi`; the `firstOff === null` fallback is a
+        // caret (`r.lo` for both ends), correctly left without it.
         const firstOff = offsetOf(ctx.getDoc(), roots[0]!);
-        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
+        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { ...r, lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
       }
       writeSelection(selAfter);
-      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter });
+      // Pin 1: `r` already carries `backward` (from resolveRange()); pass it through.
+      pushUndo({ group, selBefore: r, selAfter });
       redoStack = [];
       resetBurst();
     };
@@ -2212,19 +2328,31 @@ export const mount = (
       let selAfter: Sel;
       if (roots.length === 1) {
         // degenerate 1-root batch: byte-identical to the pre-batch single-item
-        // path (r.lo/r.hi shifted by the ONE item's own caretShift).
-        selAfter = { lo: r.lo + lastCaretShift, hi: r.hi + lastCaretShift };
+        // path (r.lo/r.hi shifted by the ONE item's own caretShift). UNLIKE
+        // setBlockType/setSelectedListItems's sibling branch, this one is NOT
+        // collapsed-guarded -- a real non-collapsed single-item selection (e.g.
+        // Tab over one fully-selected list item) reaches it, so `r`'s `backward`
+        // is live here (Important 1, review round 2: proven flipping forward
+        // pre-fix, the same way toggleList's unconditional write did).
+        selAfter = { ...r, lo: r.lo + lastCaretShift, hi: r.hi + lastCaretShift };
       } else {
         // multi-root: span the same root items post-batch -- content-start of
         // the first root to content-end of the last (both ids resolved fresh
         // via offsetOf/contentEndOf now that the batch has committed; ops are
         // id-anchored so the roots' own marker ids are still live). Falls back
         // to a caret at r.lo if a root id somehow no longer resolves.
+        // Promoted from deferred (review round 3): this EXPANDS to a fresh span (content-start
+        // of the first root to content-end of the last), not a translation of `r` -- but it is
+        // still the same user gesture, re-anchored after a structural batch, so `backward`
+        // still belongs to it. Spreading `r` first (same idiom as the single-root branch above)
+        // means the override only ever touches `lo`/`hi`; the `firstOff === null` fallback is a
+        // caret (`r.lo` for both ends), correctly left without it.
         const firstOff = offsetOf(ctx.getDoc(), roots[0]!);
-        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
+        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { ...r, lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
       }
       writeSelection(selAfter);
-      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter });
+      // Pin 1: `r` already carries `backward` (from resolveRange()); pass it through.
+      pushUndo({ group, selBefore: r, selAfter });
       redoStack = []; resetBurst();
     };
 
@@ -2259,13 +2387,22 @@ export const mount = (
       ctx.commit(txn, "edit"); syncDom();
       let selAfter: Sel;
       if (roots.length === 1) {
-        selAfter = { lo: r.lo + lastCaretShift, hi: r.hi + lastCaretShift };
+        // Not collapsed-guarded, same as indentItem's identical branch above -- a real
+        // non-collapsed single-item selection reaches this translation (Important 1).
+        selAfter = { ...r, lo: r.lo + lastCaretShift, hi: r.hi + lastCaretShift };
       } else {
+        // Promoted from deferred (review round 3): this EXPANDS to a fresh span (content-start
+        // of the first root to content-end of the last), not a translation of `r` -- but it is
+        // still the same user gesture, re-anchored after a structural batch, so `backward`
+        // still belongs to it. Spreading `r` first (same idiom as the single-root branch above)
+        // means the override only ever touches `lo`/`hi`; the `firstOff === null` fallback is a
+        // caret (`r.lo` for both ends), correctly left without it.
         const firstOff = offsetOf(ctx.getDoc(), roots[0]!);
-        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
+        selAfter = firstOff === null ? { lo: r.lo, hi: r.lo } : { ...r, lo: firstOff + 1, hi: contentEndOf(roots[roots.length - 1]!) };
       }
       writeSelection(selAfter);
-      pushUndo({ group, selBefore: { lo: r.lo, hi: r.hi }, selAfter });
+      // Pin 1: `r` already carries `backward` (from resolveRange()); pass it through.
+      pushUndo({ group, selBefore: r, selAfter });
       redoStack = []; resetBurst();
     };
 
@@ -2398,7 +2535,7 @@ export const mount = (
         if (range !== null && range.lo < range.hi) {
           e.preventDefault();
           markHandled();
-          loop.runExclusive(() => commitAtomicDelete(range.lo, range.hi));
+          loop.runExclusive(() => commitAtomicDelete(range));
           return;
         }
       }
@@ -2875,7 +3012,33 @@ export const mount = (
       const tailOwnedByMe = undoStack.length > 0 && undoStack[undoStack.length - 1]!.owner === selfWriter;
       const continues = lastGroup !== null && curBlock !== null && curBlock === lastBlock && caretAdjacent && tailOwnedByMe;
       const group = continues ? lastGroup! : `group-${groupSeq++}`;
-      const selBefore: Sel = { lo, hi }; // the DOM-reported span THIS edit affects, pre-edit -- exactly what undo must restore
+      // The DOM-reported span THIS edit affects, pre-edit -- exactly what undo must restore.
+      // Pin 1 (a site the original enumeration missed entirely): this is the NATIVE
+      // beforeinput path -- every real keystroke, not just the programmatic insertText/
+      // dispatch APIs -- so a dropped `backward` here is the single highest-traffic instance
+      // of the whole defect class.
+      //
+      // Review round 2 (Minor 6): the reason stated here previously -- that `selectionBackward()`
+      // reads "the exact" selection `lo`/`hi` were resolved from -- overclaims. It is not true on
+      // two of this function's own paths: `lo`/`hi` can come from the browser's own
+      // `getTargetRanges()` (the "target" arm above), which is a different object than the live
+      // Selection `selectionBackward()` reads and is not byte-identical by API contract, only
+      // conventionally so for an ordinary edit; and on the fallback-degradation arm (`source ===
+      // "fallback" && lo === hi`, ABOVE -- see FALLBACK-ARM DEGRADATION, pin 5) `lo`/`hi` were
+      // ALREADY synthesized +-1 BEFORE this line runs (review round 3: the previous wording of
+      // this paragraph had the ordering backwards -- "below"/"AFTER this line runs" -- the
+      // synthesis is earlier in this same function, this `selBefore` line is later), so by the
+      // time they reach `planEdit` they no longer describe the same span `selectionBackward()`
+      // looked at when THIS line reads it.
+      //
+      // The real reason this is safe: `selectionBackward()` returns `true` ONLY when the live
+      // Selection is genuinely non-collapsed. The one arm whose `lo`/`hi` end up describing a
+      // DIFFERENT span than the live selection (the fallback-degradation synthesis) only ever
+      // fires when that live selection is COLLAPSED -- so `selectionBackward()` returns `false`
+      // for it regardless of when its own read happens to land relative to that earlier
+      // synthesis. A bogus flag on a synthesized span is structurally unreachable, not merely
+      // untested.
+      const selBefore: Sel = selectionBackward() ? { lo, hi, backward: true } : { lo, hi };
 
       const plan = planEdit(doc, alloc, intent, group);
       if (!plan) {
@@ -3057,7 +3220,7 @@ export const mount = (
         const r = resolveRange();
         const lo = r === null ? -1 : r.lo - composed.length;
         if (r !== null && lo >= 0) {
-          loop.runExclusive(() => { commitInsertAt(lo, lo, composed); });
+          loop.runExclusive(() => { commitInsertAt({ lo, hi: lo }, composed); });
         } else {
           bailed++; // no resolvable caret -- swallow, don't throw
         }
@@ -3104,6 +3267,7 @@ export const mount = (
       debugResolveDomPoint: (node: Node, offset: number): number => domPointToOffset(ctx.getDoc(), map, node, offset),
       debugSnapshotCaretAsAnchor: snapshotCaretAsAnchor,
       debugRestoreCaretFromAnchor: restoreCaretFromAnchor,
+      debugWriteSelection: writeSelection,
       destroy: (): void => {
         hostEl.removeEventListener("beforeinput", onInput as EventListener);
         hostEl.removeEventListener("keydown", onKeyDown);
@@ -3351,6 +3515,50 @@ export const mount = (
     }
   };
 
+  // CONDITIONAL RESTORE, shared by `refresh` and `setDoc` below (Task 9 fix round 1: `setDoc`
+  // was restoring UNCONDITIONALLY -- the exact defect `refresh`'s own restore was fixed for,
+  // Task 8/task-8-report.md -- which reopened it for any `setDoc` caller, including a presence
+  // repaint that disturbs nothing). A reconcile removes and re-appends a block's inline nodes
+  // whenever its inline shape changes, which collapses any live Range anchored inside them, so
+  // a restore is still needed when a reconcile genuinely moved the caret -- but writing on
+  // EVERY call fires a spurious `selectionchange` that newsprint's presence publisher listens
+  // to (POST, echo, repaint, write, POST). A fix that depends on two OTHER dampers (B1's echo
+  // gate, the butler's `json === lastSelection` guard) to avoid oscillating is the wrong shape.
+  // Restore only when the reconcile actually disturbed the selection. Direction is part of
+  // "disturbed": identical lo/hi with a flipped backward flag is a different selection, and
+  // comparing offsets alone would skip a restore that was needed.
+  //
+  // NAMED HOLE (final review, Minor 3) -- the no-op guarantee does NOT hold for a selection
+  // inside a nested editing host (a table cell). The two sides of the comparison below use
+  // different foreignness rules: `live` comes from `rootBinding.selectionOffsets()`, which
+  // returns `null` for a cell-interior selection (`isForeign`, the ADR 017 nested-host
+  // limitation), while `want` comes from raw `resolveAnchor`. So `intact` is always false there
+  // and a cell selection reads as "disturbed" on every call -- i.e. it still gets the
+  // UNCONDITIONAL restore, exactly as it did before Task 8. Byte-identical to pre-Task-8
+  // behaviour, so it is not a regression and nothing observable is broken; what is wrong is only
+  // the SCOPE of the invariant, which is why it is named here rather than quietly implied. The
+  // real fix is mapping cell-interior selections through the seam (the same deferred work
+  // `applyExternal`'s root-binding-only caret snapshot is waiting on), not a patch here.
+  const restoreCaretIfDisturbed = (
+    snap: { lo: Anchor; hi: Anchor; backward?: boolean },
+    docAfter: Doc,
+    label: "refresh" | "setDoc",
+  ): void => {
+    try {
+      const want = { lo: resolveAnchor(docAfter, snap.lo), hi: resolveAnchor(docAfter, snap.hi) };
+      const live = rootBinding.selectionOffsets();
+      const intact = live !== null
+        && live.from === want.lo && live.to === want.hi
+        && (live.backward === true) === (snap.backward === true);
+      if (!intact) rootBinding.debugRestoreCaretFromAnchor(snap, docAfter);
+    } catch (e) {
+      opts?.onSkip?.({
+        code: "hook-threw",
+        detail: `${label} restoreCaret: ${e instanceof Error ? e.message : String(e)}`,
+      });
+    }
+  };
+
   // Initial cell bindings for the table(s) the root binding just rendered.
   // BEFORE observer.observe so the cell bindings' first reconcile (which merely
   // reconciles the interior render.ts already built into each `<td>`) is not
@@ -3395,32 +3603,40 @@ export const mount = (
     onCommit: (listener) => loop.onCommit(listener),
     applyExternal: (txn) => applyExternalPublic(txn),
     activeMarks: () => rootBinding.activeMarks(),
-    // The caret snapshot/restore here is the SAME pair `applyExternal` uses, for the same
+    // The caret snapshot/restore here uses the SAME primitives `applyExternal` does
+    // (`debugSnapshotCaretAsAnchor` / `debugRestoreCaretFromAnchor`), for the same
     // reason: `rootBinding.update()` reconciles, and reconcileBlockInto removes and
     // re-appends a block's inline nodes whenever its inline shape changes -- which collapses
     // any live Range anchored inside them. A decoration set is exactly such a shape change,
     // and remote cursor/selection presence frames repaint decorations on every peer
     // keystroke, so without this a peer merely MOVING THEIR CURSOR through the paragraph you
-    // are typing in drops your caret. The doc does not change across a refresh, so the
-    // anchors re-resolve to the offsets they were taken at.
+    // are typing in drops your caret. `refresh` doesn't change the doc, so the anchors
+    // re-resolve to the offsets they were taken at; `setDoc` DOES (it is how a peer
+    // transaction reaches the screen), so its anchors can legitimately resolve somewhere new
+    // -- `restoreCaretIfDisturbed` (above) handles both: it restores only when the live
+    // selection no longer matches where the snapshot resolves, in EITHER case.
     //
     // Contained and reported, per ADR 021 row 29 -- the same rule the applyExternal hooks
     // follow: failing to put a caret back is survivable, provided it is said. A silent
     // `try {} catch {}` here would be the swallowed-repaint bug wearing a `try`.
+    //
+    // WHAT `applyExternal` DOES NOT SHARE (final review, Minor 4). Only TWO of the three write
+    // paths restore conditionally: `refresh` and `setDoc` (both via `restoreCaretIfDisturbed`).
+    // `applyExternalNow` above still restores UNCONDITIONALLY, through `loop.applyExternal`'s own
+    // `restoreCaret` hook. Task 9's ruling was that the invariant belongs to the write path
+    // rather than to each caller, and this is the caller that has not been folded in. It is
+    // defensible and is deliberately left: `applyExternalNow` only ever runs when a real
+    // transaction is being applied, so the reconcile HAS changed the doc and a restore is the
+    // expected case, not a spurious write -- and newsprint's repaint loop, the one that made
+    // unconditional writes expensive (POST -> echo -> repaint -> write -> POST), reaches the
+    // editor through `setDoc`, never through this path. If a third caller of the shared helper
+    // ever appears, or `applyExternal` becomes echo-reachable, fold it in rather than reasoning
+    // about it again.
     refresh: () => loop.runExclusive(() => {
       const snap = rootBinding.debugSnapshotCaretAsAnchor();
       rootBinding.update();
       refreshCellLayer();
-      if (snap !== null) {
-        try {
-          rootBinding.debugRestoreCaretFromAnchor(snap, loop.getDoc());
-        } catch (e) {
-          opts?.onSkip?.({
-            code: "hook-threw",
-            detail: `refresh restoreCaret: ${e instanceof Error ? e.message : String(e)}`,
-          });
-        }
-      }
+      if (snap !== null) restoreCaretIfDisturbed(snap, loop.getDoc(), "refresh");
       notify();
     }),
     setDoc: (next) => loop.runExclusive(() => {
@@ -3428,13 +3644,7 @@ export const mount = (
       loop.setDoc(next);
       rootBinding.update();
       refreshCellLayer();
-      if (snap !== null) {
-        try {
-          rootBinding.debugRestoreCaretFromAnchor(snap, next);
-        } catch (e) {
-          opts?.onSkip?.({ code: "hook-threw", detail: `setDoc restoreCaret: ${e instanceof Error ? e.message : String(e)}` });
-        }
-      }
+      if (snap !== null) restoreCaretIfDisturbed(snap, next, "setDoc");
       notify();
     }),
     // ADR 023 amendment, refinement 1: the `alloc.observe` half of `applyExternal`, with no
@@ -3454,6 +3664,7 @@ export const mount = (
     debugResolveDomPoint: (node, offset) => rootBinding.debugResolveDomPoint(node, offset),
     debugSnapshotCaretAsAnchor: () => rootBinding.debugSnapshotCaretAsAnchor(),
     debugRestoreCaretFromAnchor: (snap, doc) => rootBinding.debugRestoreCaretFromAnchor(snap, doc),
+    debugWriteSelection: (sel) => rootBinding.debugWriteSelection(sel),
     debugCell: (key) => {
       const entry = cellBindings.get(key);
       return entry ? { touched: entry.binding.touched, removed: entry.binding.removed, host: entry.binding.host } : undefined;

@@ -16,7 +16,7 @@
 // selection after an undo) is observed rather than invented, which is where the first two
 // attempts at reproducing the ghost went wrong.
 import { test, expect } from "vitest";
-import { doc, marker, materialize, pid, text, type Doc } from "@zettel/model";
+import { apply, doc, marker, materialize, pid, text, tx, type Doc, type Transaction } from "@zettel/model";
 import { mount, type MountHandle } from "@zettel/view-dom";
 import { mountConversation } from "./boot.ts";
 import { createLiveSync } from "./live-sync.ts";
@@ -250,5 +250,183 @@ test("ghost selection: after the reader's own three-block backspace and undo, ea
   } finally {
     b.destroy();
     bHost.remove(); bRail.remove();
+  }
+});
+
+// ---------------------------------------------------------------------------------------
+// Row 36 -- the composition seam. B1 (the echo gate wired to `sameSelectionFrames`, tested
+// above `main.ts`'s SSE `selection` handler) narrows the refresh trigger; it does not remove
+// it: a GENUINE peer selection change (one that changed) still repainted unconditionally, and a
+// repaint mid-IME-composition is the hazard class that once minted a duplicate `PositionId`
+// (war-stories.md, 2026-08-04). The fix routes that repaint through the SAME
+// `PeerRenderBoundary` `peerArrived`/`writeArrived` already share, under a new name
+// (`presenceArrived`) on the same `owed` state.
+//
+// This drives a REAL composition -- compositionstart, then the browser's own uncontrolled DOM
+// mutation spliced in by hand (mount deliberately does not intercept composing input; jsdom
+// does not simulate an IME -- this is `mount.composition.test.ts`'s own recipe, G-A1/G-A2/G-A3,
+// reused here rather than invented) -- delivers a genuine (changed) presence frame through
+// `liveSync.boundary.presenceArrived()`, the exact call `main.ts`'s SSE handler now makes, and
+// checks the three things row 36 actually requires: the composition survives untouched, the
+// owed repaint DRAINS (not drops) at compositionend, and the doc that results carries no
+// duplicate PositionId in either seat.
+test("row 36: a presence frame arriving mid-composition defers to the boundary, drains at compositionend, and mints no duplicate id", () => {
+  const aHost = document.createElement("div");
+  const bHost = document.createElement("div");
+  const bRail = document.createElement("aside");
+  document.body.append(aHost, bHost, bRail);
+
+  const d0 = threeBlocks();
+  const a: MountHandle = mount(aHost, d0, { agent: "seat-a" });
+  const wire = channel();
+  let selections: readonly RemoteSelection[] = [];
+  let renderCount = 0;
+  let storeDoc = d0;
+
+  const b = mountConversation({
+    agent: "seat-b", doc: d0, editorHost: bHost, railEl: bRail,
+    extraDecorations: (dd) => remoteSelectionDecorations(dd, selections, "seat-b"),
+  });
+
+  // A minimal stand-in for main.ts's commit-scheduler: both `storeDoc` (the Store head) and
+  // `pendingTxns` (seat B's own uncommitted-to-the-Store edits) are advanced by REPLAYING each
+  // committed Transaction via `apply()` -- the same "integrate the specific op" shape
+  // `client.commitLocal` uses in production -- rather than by substituting `a.getDoc()` or
+  // `b.doc` wholesale. That distinction is load-bearing here (fix round 1, Important 2): a
+  // whole-doc substitution from ONE seat's local view would silently discard whatever the
+  // OTHER seat already landed, which is exactly the concurrency this test needs to survive
+  // (seat A's real edit lands in the Store WHILE seat B is composing; both must still be
+  // present after the drain).
+  let pendingTxns: Transaction[] = [];
+  b.onCommit((txn) => { pendingTxns.push(txn); });
+
+  // The real assembly `main.ts` builds (live-sync.ts), not a stub: `b.isComposing()` is mount's
+  // own composition gate (the ONE composition authority), and `presenceArrived` below is the
+  // exact entry point main.ts's SSE `selection` handler now calls.
+  const liveSync = createLiveSync({
+    editor: { isComposing: () => b.isComposing(), setDoc: (d) => { renderCount++; b.setDoc(d); } },
+    client: { get doc() { return storeDoc; } },
+    scheduler: {
+      pendingCount: () => pendingTxns.length,
+      flush: () => { for (const t of pendingTxns) storeDoc = apply(storeDoc, t); pendingTxns = []; },
+    },
+  });
+  a.onCommit((txn) => { storeDoc = apply(storeDoc, txn); liveSync.boundary.peerArrived(); });
+
+  const putCaret = (node: Node, at: number): void => {
+    const r = document.createRange();
+    r.setStart(node, at);
+    r.collapse(true);
+    const s = window.getSelection()!;
+    s.removeAllRanges();
+    s.addRange(r);
+  };
+
+  try {
+    // Seat B starts a REAL composition in block 1 ("alpha"), caret after "al".
+    const textNode = firstTextNode(bHost.querySelectorAll("p")[0]!);
+    putCaret(textNode, 2);
+    bHost.dispatchEvent(new Event("compositionstart"));
+    expect(b.isComposing(), "compositionstart must flip the ONE composition authority").toBe(true);
+
+    // The browser writes the composed glyphs into the DOM itself -- mount deliberately does
+    // not intercept composing input (onInput bails on isComposition); jsdom does not simulate
+    // an IME, so this is spliced in by hand, exactly as mount.composition.test.ts's G-A1 does.
+    textNode.textContent = "alPQpha";
+    putCaret(textNode, 4);
+
+    // A REAL peer transaction lands in the Store WHILE seat B is composing (correctly deferred
+    // by the untouched `peerArrived` path -- already covered by "clairvoyant cursor" above --
+    // so `renderCount` stays 0 here too). This is what gives the render below actual content to
+    // reconcile: `storeDoc` now genuinely differs from what seat B's screen shows. Without this,
+    // `client.doc` would still be the SAME doc reference seat B was mounted with, and `setDoc`
+    // on an unchanged reference is a proven no-op regardless of the composition gate (probed by
+    // hand in packages/view-dom/src/refresh-selection-safe.test.ts's "clean setDoc" case) --
+    // which is exactly why the ORIGINAL version of this test could not tell a correctly-deferred
+    // repaint from one that would have been a no-op anyway.
+    const charlieText = aHost.querySelectorAll("p")[2]!.firstChild!;
+    const rangeA = document.createRange();
+    rangeA.setStart(charlieText, 7); // end of "charlie"
+    rangeA.collapse(true);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(rangeA);
+    aHost.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "!", cancelable: true, bubbles: true }));
+    expect(materialize(a.getDoc()), "seat A's own edit committed").toBe(" alpha bravo charlie!");
+    expect(renderCount, "a genuine peer txn arriving mid-composition must also defer").toBe(0);
+
+    // Move the shared jsdom Selection back onto seat B's own composed run -- seat A's insert
+    // above moved it away, and seat B's own compositionend (below) needs it back at the
+    // composed run's end to resolve correctly, exactly as a real browser would leave it.
+    putCaret(textNode, 4);
+
+    // A genuine peer presence frame: seat-a selects "bravo" -- a frame seat-b has never seen,
+    // so `sameSelectionFrames` (main.ts's echo gate, upstream of this call) would already have
+    // let it through as a real change.
+    wire.post("seat-a", selectionFrame(a.getDoc(), 7, 12));
+    selections = wire.latest();
+    liveSync.boundary.presenceArrived();
+
+    // REQUIREMENT 1 -- the composition SURVIVES. No repaint fired; one is owed instead. And,
+    // concretely rather than only by callback count: the live, uncommitted glyphs the "browser"
+    // wrote are still exactly where they were. A repaint reconciles every block against the
+    // model (which has no idea the glyphs exist yet, but DOES now know about seat A's "!") and
+    // would have erased them -- this is no longer a vacuous claim (fix round 1, Important 2):
+    // `storeDoc` genuinely differs from seat B's screen at this point, so an unconditional
+    // repaint has real content to reconcile against, and really would stomp the composed glyphs.
+    expect(renderCount, "a presence frame repainted under an open composition").toBe(0);
+    expect(liveSync.boundary.pending(), "a render must be owed, not silently skipped").toBe(true);
+    expect(
+      firstTextNode(bHost.querySelectorAll("p")[0]!).textContent,
+      "the reconcile must not stomp the live IME session",
+    ).toBe("alPQpha");
+
+    // compositionend: the browser reports the final composed string, mount commits it as one
+    // transaction. In production, `main.ts`'s own listener calls `scheduler.setComposing(false)`
+    // FIRST -- which is what actually flushes the composed run into the Store -- THEN
+    // `liveSync.compositionEnded()` drains any owed render. This fixture has no such scheduler
+    // (its `flush` is the `pendingTxns`/`apply()` stand-in above, invoked from INSIDE
+    // `compositionEnded()`'s own `drain()`), so it reaches the same end state -- composed run
+    // folded before the render -- by a different, but equally legal, route: not a no-op, a
+    // different mechanism for the same ordering guarantee.
+    bHost.dispatchEvent(new CompositionEvent("compositionend", { data: "PQ" }));
+    liveSync.compositionEnded();
+
+    // REQUIREMENT 2 -- the deferred repaint is DRAINED, not dropped, and shows BOTH edits: seat
+    // B's own just-composed run (flushed into the Store first, per `drain()`'s existing
+    // pendingLocalEdits()/flush() contract) and seat A's earlier "!" (already in `storeDoc`).
+    expect(renderCount, "the owed repaint must fire exactly once at compositionend").toBe(1);
+    expect(liveSync.boundary.pending()).toBe(false);
+    expect(materialize(b.doc), "both the composed run and the peer's edit reached the model").toBe(" alPQpha bravo charlie!");
+    expect(painted(bHost), "the deferred presence frame is now on screen").toEqual(["bravo"]);
+
+    // REQUIREMENT 3 -- row 36's actual damage is a duplicate PositionId, not a visual glitch.
+    // `materialize` (packages/model/src/doc.ts) only ever returns text; the ids live on the
+    // runs themselves (`doc.store.runs()`), which is what `zettel stat` reports on structurally.
+    // A `TextRun` carries one `startId` for its WHOLE run (packages/model/src/runs.ts) -- each
+    // character's id is `startId.counter + i` (the same derivation `ops.ts`/`sumtree.ts` use
+    // internally) -- so a per-run id would silently miss a duplicate hiding inside a run; expand
+    // to one id per character to check the same granularity `PositionId` itself is minted at.
+    // RECURSES into an `IslandRun`'s slot Docs (each slot is itself a full Doc, e.g. a
+    // comment-thread's body) so a duplicate minted inside a slot is not missed either --
+    // `threeBlocks()` has no islands, so this fixture cannot exercise that branch, but the
+    // helper's own claim ("no duplicate PositionId anywhere in the doc") should not be narrower
+    // than what it actually checks.
+    const ids = (d: Doc): string[] => {
+      const out: string[] = [];
+      for (const r of d.store.runs()) {
+        if (r.kind === "text") {
+          for (let i = 0; i < r.text.length; i++) out.push(`${r.startId.agent}:${r.startId.counter + i}`);
+        } else {
+          out.push(`${r.id.agent}:${r.id.counter}`);
+          if (r.kind === "island") for (const slot of Object.values(r.slots)) out.push(...ids(slot));
+        }
+      }
+      return out;
+    };
+    expect(new Set(ids(b.doc)).size, "no duplicate PositionId in the seat that composed").toBe(ids(b.doc).length);
+    expect(new Set(ids(a.getDoc())).size, "no duplicate PositionId in the peer seat either").toBe(ids(a.getDoc()).length);
+  } finally {
+    a.destroy(); b.destroy();
+    aHost.remove(); bHost.remove(); bRail.remove();
   }
 });

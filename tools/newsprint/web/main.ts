@@ -42,7 +42,7 @@ import { renderCommentControls } from "./comment-controls.tsx";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
 import { installImageIngest } from "./image-ingest.ts";
 import { createImageUploadPresenter } from "./image-upload-ui.ts";
-import { parseRemoteSelections, remoteSelectionDecorations, selectionFrame, type RemoteSelection } from "./selection-presence.ts";
+import { parseRemoteSelections, remoteSelectionDecorations, sameSelectionFrames, selectionFrame, type RemoteSelection } from "./selection-presence.ts";
 import { createEphemeralPost } from "./ephemeral-post.ts";
 import { createReliablePoster, type ReliablePoster, type WireFile } from "../../collab-proto/web/reliable-post.ts";
 import {
@@ -976,8 +976,18 @@ const connect = (): void => {
   });
   es.addEventListener("selection", (e) => {
     try {
-      remoteSelections = parseRemoteSelections(JSON.parse((e as MessageEvent).data)).filter((s) => s.seat !== AGENT);
-      editor?.refresh();
+      const next = parseRemoteSelections(JSON.parse((e as MessageEvent).data)).filter((s) => s.seat !== AGENT);
+      // THE ECHO GATE (board row 36). Refresh only when the frames that actually reach the paint
+      // changed. Without this, this seat's own caret movement round-trips through the butler
+      // (server.ts's broadcastSelection sends to every client, including the poster) and
+      // reconciles its own document on every selectionchange -- see selection-presence.ts's
+      // sameSelectionFrames.
+      if (sameSelectionFrames(remoteSelections, next)) return;
+      remoteSelections = next;
+      // Board row 36: a GENUINE peer frame (one that changed) still must not reconcile the DOM
+      // out from under a live IME composition. Route through the same boundary peerArrived/
+      // writeArrived already share, rather than calling editor.refresh() directly.
+      peerBoundary?.presenceArrived();
     } catch {
       // Selection presence is advisory; malformed frames cost only remote cursors.
     }

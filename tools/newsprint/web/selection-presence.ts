@@ -39,7 +39,7 @@
 // document version this screen has not rendered yet, and "fail to the end of the reader's
 // document" is this bug with a different costume. `resolveOnScreen` below returns `null`
 // instead, and a `null` endpoint paints nothing.
-import { isDeleted, offsetOf, positionCount, anchorAt, type Anchor, type Doc } from "@zettel/model";
+import { isDeleted, offsetOf, positionCount, anchorAt, pidEquals, type Anchor, type AnchorRef, type Doc } from "@zettel/model";
 import type { Decoration } from "@zettel/projection";
 
 // One frame per seat. `from`/`to` are names; `since` is the butler's claimed arrival time, used
@@ -105,6 +105,46 @@ export const parseRemoteSelections = (value: unknown): readonly RemoteSelection[
     out.push({ seat: s.seat, from, to, since: s.since });
   }
   return out;
+};
+
+// `AnchorRef` is `PositionId | "doc-start" | "doc-end"` -- a `PositionId` is an object
+// (`{ agent, counter }`), and `parseAnchor` mints a fresh one on every parse, so `===` on two
+// refs from two separate SSE payloads is a reference compare that never matches even when the
+// agent+counter are identical. Route object refs through `pidEquals`; the two sentinel strings
+// are still fine under `===` (string primitives).
+const sameRef = (a: AnchorRef, b: AnchorRef): boolean =>
+  typeof a === "string" || typeof b === "string" ? a === b : pidEquals(a, b);
+
+const sameAnchor = (a: Anchor, b: Anchor): boolean =>
+  a.bias === b.bias && sameRef(a.ref, b.ref);
+
+// Frame-set equality for the ECHO GATE (main.ts's SSE `selection` handler). The butler
+// broadcasts the whole roster to every client including the seat that just posted, so a seat
+// moving its own caret receives a frame back. That frame changes nothing this screen renders --
+// the seat's own entry is filtered out before it is used -- and refreshing on it reconciles the
+// document under the user's live gesture.
+//
+// Compared BY VALUE over the fields that reach the paint (`seat`, both anchors), NOT by
+// reference and NOT including `since`: the butler stamps `since` per claim, so a reference
+// compare never matches and a `since` compare makes every frame look new, which would defeat
+// the gate silently rather than loudly.
+//
+// ORDER-SENSITIVE, and that is the assumption to know (named in the final review, Minor 2):
+// this is an index-wise comparison, not a set comparison. Two rosters holding the same frames in
+// a different order compare as DIFFERENT. It relies on the butler emitting the roster in a
+// stable order; if it ever reorders, the gate reports "changed" for a frame that paints
+// identically. That direction is the safe one -- an extra refresh, itself now deferred to the
+// composition boundary by `PeerRenderBoundary` -- so it is a stated assumption rather than a
+// defect. Sort or key by `seat` before comparing if the roster's order ever stops being stable.
+export const sameSelectionFrames = (
+  a: readonly RemoteSelection[],
+  b: readonly RemoteSelection[],
+): boolean => {
+  if (a.length !== b.length) return false;
+  return a.every((x, i) => {
+    const y = b[i]!;
+    return x.seat === y.seat && sameAnchor(x.from, y.from) && sameAnchor(x.to, y.to);
+  });
 };
 
 // RECEIVER SIDE. Resolve a name against the doc THIS SCREEN IS SHOWING -- the caller hands in
