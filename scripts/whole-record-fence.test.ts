@@ -1,26 +1,46 @@
 // THE WHOLE-RECORD FENCE -- a shrinking DENYLIST with a known hole, not a proof of boundedness.
 //
-// WHAT IT IS: 44 grandfathered call sites of 4 receipted banned names (`store.runs()`,
-// `store.chunks()`, `x.markOps`, `effectiveBlockTypes`) across 4 fenced directories, each row
-// (file, callee, count) in `whole-record-allowlist.ts`. New sites are refused. Existing counts
-// may only shrink, and a shrink must be BANKED into the row -- tightening it is how the ratchet
-// records that someone paid it, rather than leaving slack a later offender can hide in.
+// WHAT IT IS: 44 grandfathered call sites of 6 banned names (`store.runs()`, `store.chunks()`,
+// `x.markOps`, `effectiveBlockTypes`, `allRuns()`, `allMarkOps()`) across 4 fenced directories,
+// each grandfathered row (file, callee, count) in `whole-record-allowlist.ts`. The last two names
+// are the sanctioned whole-record door itself (`@zettel/model`'s `allRuns`/`allMarkOps`), banned
+// HERE because calling the door FROM a fenced layer is the same O(record) read wearing a new
+// name -- see the BANNED comment in whole-record-scan.ts. They grandfather zero sites; every call
+// site of either name inside the fence is refused as new. New sites of any banned name are
+// refused. Existing counts may only shrink, and a shrink must be BANKED into the row -- tightening
+// it is how the ratchet records that someone paid it, rather than leaving slack a later offender
+// can hide in.
+//
+// EXTENSIONS SCANNED: `*.ts` and `*.tsx` (excluding `*.test.ts`/`*.test.tsx`). The `.tsx` half of
+// that was a REAL, CLOSED hole, not a from-the-start property: an earlier version of this scanner
+// globbed `*.ts` only, which is silently blind to `.tsx` -- five files in
+// `tools/newsprint/web` (attention-panel.tsx, comment-controls.tsx, floating-toolbar.tsx,
+// record-tools.tsx, ui.tsx) were inside `FENCED_DIRS` but never read by the scan. Measured after
+// the fix: those five files contain zero banned call sites today, so the fix changed no counts --
+// but it closes the hole before something is written into one of them, which is the whole point of
+// fencing a directory rather than a file list (D2). `attention-panel.tsx` matters specifically: the
+// design doc names it as this project's own next consumer.
 //
 // WHAT IT CANNOT SEE, stated as real holes, not hypotheticals:
 //
 //   1. A NEW HELPER THAT WRAPS A DOOR is invisible until someone names it. Enumerate-the-bad
 //      leaks by nature: `const peek = (d: Doc) => [...d.store.runs()]` written inside
 //      packages/model, then called from a fenced file, passes this gate completely -- the call
-//      site the scanner sees is `peek(doc)`, not `store.runs()`.
+//      site the scanner sees is `peek(doc)`, not `store.runs()`. This is narrower than it was:
+//      the door's OWN names (`allRuns`, `allMarkOps`) are now banned directly, so re-exporting a
+//      fenced read as a call to the door itself is caught. An UNNAMED wrapper -- any new helper
+//      that is neither a banned name nor a call to one -- is still invisible until someone names
+//      it, same as before.
 //   2. A NEW DIRECTORY is outside the fence until added to `FENCED_DIRS`. The first known future
 //      arrival is named rather than left as an abstract duty: the workspace-shelf slice will
 //      create read-side surface code, and that directory joins `FENCED_DIRS` at birth, not after
 //      someone notices it was missing.
 //   3. A regex is not a lexer. `stripComments` does not parse string literals, so a string
 //      LITERAL containing a banned name's text counts as a call site -- a false POSITIVE, refusing
-//      something that was never a read. And a `//` inside a string literal is treated as a comment
-//      start, dropping the rest of the line -- a false PASS, hiding a real call site. Both
-//      directions are real; the module comment on `stripComments` states which one is silent.
+//      something that was never a read. That direction is still open. A `//` that is part of a URL
+//      scheme (`https://...`) no longer opens a line comment -- that was a false PASS, the
+//      dangerous direction, and is now closed; see the module comment on `stripComments` for what
+//      remains open (a `//` inside a non-URL string literal is still misread as a comment start).
 //
 // WHAT ACTUALLY CLOSES THOSE: the C-flip. When a banned name's fenced count reaches zero it
 // graduates to an import rule; when every name has graduated, the fence inverts -- fenced paths
@@ -86,6 +106,32 @@ test("markOps.push() is a local write, not a read with a receiver", () => {
   expect(countIn("markOps.push(op);", "doc.markOps")).toBe(0);
 });
 
+test("a URL scheme's // does not open a line comment and swallow a real call site after it", () => {
+  // Before the fix, `stripComments` treated the `//` in `https://` as a line-comment start and
+  // dropped everything after it on the line -- including a real banned call site. That is a false
+  // PASS: the gate would report zero sites on a line that has one. Verified red on the pre-fix
+  // pattern (`/\/\/[^\n]*/g` with no lookbehind), green after adding the `(?<!:)` guard.
+  expect(countIn('const url = "https://example.com"; doc.store.runs();', "store.runs()")).toBe(1);
+});
+
+test("a genuine line comment after other code is still stripped", () => {
+  // The URL fix must not stop stripping ordinary trailing comments -- only a `//` immediately
+  // preceded by `:` is spared.
+  expect(countIn("doc.store.runs(); // trailing comment mentions store.runs() again", "store.runs()")).toBe(1);
+});
+
+test("allRuns() call is counted -- the door's own name is banned inside the fence", () => {
+  expect(countIn("const runs = allRuns(doc);", "allRuns()")).toBe(1);
+});
+
+test("allMarkOps() call is counted -- same door, the mark-log half", () => {
+  expect(countIn("const ops = allMarkOps(doc);", "allMarkOps()")).toBe(1);
+});
+
+test("a local binding merely named allRuns, uncalled, is not a call site", () => {
+  expect(countIn("const allRuns = 3;", "allRuns()")).toBe(0);
+});
+
 const key = (r: { file: string; callee: string }) => `${r.file} :: ${r.callee}`;
 
 test("no unbounded read exists in the fence that the allowlist does not already grandfather", () => {
@@ -94,8 +140,12 @@ test("no unbounded read exists in the fence that the allowlist does not already 
   expect(
     unlisted.map(key),
     "A NEW unbounded read entered a fenced directory. The allowlist grandfathers what already " +
-      "existed; it does not accept new entries. Use a bounded Reading method, or if this read is " +
-      "O(record) BY INTENT, move it behind the whole-record door in @zettel/model.",
+      "existed; it does not accept new entries. A read on this layer must become BOUNDED -- use a " +
+      "Reading method. The whole-record door in @zettel/model (`allRuns`/`allMarkOps`) is NOT an " +
+      "escape hatch for this fence: those names are themselves banned here, because this layer is " +
+      "keypress-reachable and the door is sanctioned only for callers that are not (find, export, " +
+      "fsck, stat, audits). Moving a fenced read behind the door is correct only when the CALLER " +
+      "itself is moving off this keypress-reachable layer, not as a rename in place.",
   ).toEqual([]);
 });
 
@@ -106,7 +156,10 @@ test("the ratchet turns one way: every row's count matches, and a SMALLER count 
   for (const row of ALLOWLIST) {
     const now = measured.get(key(row)) ?? 0;
     if (now > row.count) grew.push(`${key(row)}: allowed ${row.count}, found ${now}`);
-    if (now < row.count) shrank.push(`${key(row)}: allowed ${row.count}, found ${now} -- PAID, tighten the row to ${now}`);
+    if (now < row.count) {
+      const action = now === 0 ? "delete the row" : `tighten the row to ${now}`;
+      shrank.push(`${key(row)}: allowed ${row.count}, found ${now} -- PAID, ${action}`);
+    }
   }
   expect(grew, "An allowlisted site GREW. The ratchet only shrinks.").toEqual([]);
   expect(
@@ -125,8 +178,8 @@ test("every by-design justification still resolves -- the referent's death is th
       if (!src.includes(anchor.needle)) {
         dead.push(
           `justification \`${row.expiresWith}\` no longer resolves (${anchor.file} no longer ` +
-            `contains ${anchor.needle}) -> reclassify ${row.count} rows in ${row.file} from ` +
-            `by-design to migrate`,
+            `contains ${anchor.needle}) -> reclassify this row's ${row.count} call sites in ` +
+            `${row.file} :: ${row.callee} from by-design to migrate`,
         );
       }
     }
