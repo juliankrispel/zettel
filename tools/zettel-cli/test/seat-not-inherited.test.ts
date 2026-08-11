@@ -9,11 +9,11 @@ import { fileURLToPath } from "node:url";
 // A NAME NOBODY CHOSE MUST NOT OUTLIVE THE SESSION THAT MADE IT UP,
 // AND A NAME SOMEBODY DID CHOOSE MUST NOT TRAVEL WITH THE RECORD.
 //
-// Half one — what may be STORED. Only a choice about the RECORD: the init prompt's answer, or an
-// explicit `--agent`. A worktree derivation is a session's claim about itself. So is
-// ZETTEL_AGENT, and that one is worse: it is precisely how tooling hands a session its identity.
-// An agent session running `init` would otherwise write its session name in as the record's
-// permanent default.
+// Half one — what may be STORED. Only a choice made where a human is demonstrably present: the
+// init prompt's answer, or an explicit `--agent` while stdin is a TTY. A headless `--agent`
+// still names the transaction author, but its spelling cannot prove a human supplied it: a name
+// is not self-describing. Worktree derivations and ZETTEL_AGENT are likewise session claims, not
+// permission to replace the machine's global human default.
 //
 // Half two — WHERE it is stored. Not in the record. A seat inside the record directory travelled
 // by every transport: git carried it until a .gitignore was added, then `cp -r` and `tar` carried
@@ -78,14 +78,24 @@ const txnCount = (rec: string): number =>
 
 // ---- which sources may be persisted ----------------------------------------
 
-test("an explicit human --agent is stored as the global identity — outside the record", () => {
+test("a non-TTY --agent attributes init but does not become the global human identity", () => {
   const h = home();
   const rec = join(h, "r.zettel");
   try {
-    const out = cli(["init", rec, "--agent", "julian"], h);
-    assert.match(out, /seat stored : .*identity\.json/, `must store a global human identity, got: ${out}`);
-    assert.equal(globalSeatFor(h), "julian");
+    const out = cli(["init", rec, "--agent", "claude"], h);
+
+    // The old assertion called this an "explicit human --agent", but cli() ignores stdin: there
+    // is no TTY and therefore no evidence that a human supplied the flag. Explicit syntax is not
+    // human presence, whatever the seat happens to be called.
+    assert.equal(globalSeatFor(h), null, "a headless flag must not replace the global human default");
+    assert.match(
+      out,
+      /seat stored : no — from --agent, which cannot be confirmed as a human's choice when stdin is not a terminal/,
+      `must explain why the explicit seat was not stored, got: ${out}`,
+    );
     assert.equal(storedSeatFor(h, rec), null);
+    assert.equal(txnCount(rec), 1, "the explicitly attributed birth txn must still exist");
+    assert.match(out, /seat\s+: claude/, `the birth must still be attributed, got: ${out}`);
 
     // The record directory carries the record and nothing else. This is the whole move.
     assert.deepEqual(
@@ -179,6 +189,9 @@ test("a MOVED record forgets its seat and refuses rather than guessing", () => {
   const h = home();
   const rec = join(h, "r.zettel");
   try {
+    // This test needs a global-default fixture, so create it through the verb that explicitly
+    // owns that decision. Headless init --agent no longer doubles as an implicit global setter.
+    cli(["seat", "--global", "julian"], h);
     cli(["init", rec, "--agent", "julian"], h);
     cli(["--agent", "julian", "append", rec, "the argument begins here"], h);
     assert.equal(globalSeatFor(h), "julian", "the fixture must have a human global default");
@@ -207,6 +220,9 @@ test("a cloned record does not carry its origin's seat: a write with no identity
     git(["config", "user.name", "T"], origin);
 
     const rec = join(origin, "r.zettel");
+    // Seed the local human identity deliberately; the clone gate is about what travels, not
+    // about asking a headless --agent flag to prove human presence.
+    cli(["seat", "--global", "julian"], h);
     cli(["init", rec, "--agent", "julian"], h);
     cli(["--agent", "julian", "append", rec, "the argument begins here"], h);
     assert.equal(globalSeatFor(h), "julian", "the fixture must have a human identity that stays local");
