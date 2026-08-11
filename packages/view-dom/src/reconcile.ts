@@ -1,6 +1,6 @@
 import type { ProjTree, BlockNode, ChildNode as ProjChild } from "@zettel/projection";
 import type { Doc } from "@zettel/model";
-import { blockTag, captureInline, renderBlock, renderShadow, shadowKey, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
+import { blockTag, captureInline, renderBlock, renderShadow, setBlockIdentity, shadowKey, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
 
 // Two-generation node map: BlockNode (the projector's own object identity) -> the element +
 // offset entry it produced. `reconcile` builds a FRESH one every call and hands it back; the
@@ -324,7 +324,7 @@ const reconcileChildren = (
         // for the new element's children, same as the normal reconcile path, instead of
         // rendering the whole subtree fresh via renderBlock.
         el = document.createElement(blockTag(b.blockType));
-        el.setAttribute("data-z", key);
+        setBlockIdentity(el, b.id);
         const { blockChildren: oldChildren } = partitionChildren(existing);
         // `existing` is being detached here (mid-loop, after the cursor was already
         // established), so if it WAS the cursor, the cursor reference must be advanced

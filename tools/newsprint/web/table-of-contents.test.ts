@@ -9,6 +9,7 @@ afterEach(() => {
 const heading = (tag: "h1" | "h2" | "h3", key: string, text: string): HTMLElement => {
   const el = document.createElement(tag);
   el.dataset["z"] = key;
+  el.id = key;
   el.textContent = text;
   return el;
 };
@@ -62,7 +63,7 @@ test("the apparatus stays absent without headings and renders a navigable outlin
   expect([...host.querySelectorAll(".contents-item")].map((el) => (el as HTMLElement).dataset["level"]))
     .toEqual(["1", "2"]);
 
-  (host.querySelectorAll<HTMLButtonElement>(".contents-link")[1]!).click();
+  (host.querySelectorAll<HTMLAnchorElement>(".contents-link")[1]!).click();
   expect(onNavigate).toHaveBeenCalledWith(section);
 });
 
@@ -84,9 +85,36 @@ test("every entry carries one visible title for expanded and compact presentatio
   contents.refresh();
   frames.shift()!(0);
 
-  const link = host.querySelector<HTMLButtonElement>(".contents-link")!;
+  const link = host.querySelector<HTMLAnchorElement>(".contents-link")!;
   expect(link.querySelectorAll(".contents-link-label")).toHaveLength(1);
   expect(link.textContent).toBe("First section");
+  link.click();
+  expect(onNavigate).toHaveBeenCalledWith(section);
+});
+
+test("section navigation is a native hash link and still reports a deliberate arrival", () => {
+  const editor = document.createElement("div");
+  const host = document.createElement("nav");
+  const frames: FrameRequestCallback[] = [];
+  const section = heading("h2", "writer:9", "First section");
+  section.id = "9.d3JpdGVy";
+  editor.append(section);
+  document.body.append(host, editor);
+
+  const onNavigate = vi.fn();
+  const contents = createTableOfContents({
+    editorHost: editor,
+    host,
+    requestFrame: (callback) => frames.push(callback) - 1,
+    onNavigate,
+  });
+  contents.refresh();
+  frames.shift()!(0);
+
+  const link = host.querySelector<HTMLAnchorElement>(".contents-link")!;
+  expect(link.tagName).toBe("A");
+  expect(link.getAttribute("href")).toBe("#9.d3JpdGVy");
+
   link.click();
   expect(onNavigate).toHaveBeenCalledWith(section);
 });

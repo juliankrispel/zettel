@@ -113,7 +113,7 @@ test("the sticky header contains the quoted prose and collapses it once the pane
   expect(sticky?.classList.contains("is-collapsed")).toBe(false);
 });
 
-test("the sticky header can reveal a live quote and explains why an orphan cannot", () => {
+test("the sticky header can reveal a live quote and revisit an orphan's collapse point", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   const { handle } = c.comment(1, 7, 1_785_000_000_000);
@@ -139,8 +139,10 @@ test("the sticky header can reveal a live quote and explains why an orphan canno
     onResolve: () => {}, onReopen: () => {}, onClose: () => {},
   });
   const orphanLocate = el.querySelector<HTMLButtonElement>(".pane-locate")!;
-  expect(orphanLocate.disabled).toBe(true);
-  expect(orphanLocate.title).toBe("Quoted text is no longer in the document");
+  expect(orphanLocate.disabled).toBe(false);
+  expect(orphanLocate.title).toBe("Go to where the quoted text was removed");
+  orphanLocate.click();
+  expect(located).toEqual([handle, handle]);
 });
 
 // A retracted reply must not render. `readThreads` hides deleted THREADS by default, but a

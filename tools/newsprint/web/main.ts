@@ -1,4 +1,4 @@
-import { runLength, type Allocator, type Doc } from "@zettel/model";
+import { runLength, serializePositionId, type Allocator, type Doc } from "@zettel/model";
 import { blockKeyAt, boundaryAfterBlock, type Editor } from "@zettel/editor";
 import {
   mentionedSeats,
@@ -55,7 +55,18 @@ import {
   timestampedCommitLocal,
 } from "./attribution.ts";
 import { createTableOfContents, type TableOfContents } from "./table-of-contents.ts";
-import { mountAttentionMotionPrototype } from "./attention-motion-prototype.ts";
+import { createPassageMarker, type PassageMarker } from "./passage-marker.ts";
+import {
+  createPassageArrivalController,
+  type PassageArrivalController,
+  type PassageArrivalSource,
+  type PassageResolution,
+} from "./passage-arrival.ts";
+import {
+  createPassageHashCoordinator,
+  type PassageHashCoordinator,
+} from "./passage-hash.ts";
+import { createRemovedPassagePresenter } from "./removed-passage.ts";
 
 // The newsprint surface: doc-agnostic, ONE continuous @zettel/editor mount over the WHOLE
 // record -- no data-pos regions, no comments/glosses/marginalia/publish
@@ -119,6 +130,10 @@ installKeyboardNavigation();
 let peerBoundary: PeerRenderBoundary | null = null;
 let attributionPainter: AttributionPainter | null = null;
 let tableOfContents: TableOfContents | null = null;
+let passageMarker: PassageMarker | null = null;
+let passageArrival: PassageArrivalController | null = null;
+let passageHash: PassageHashCoordinator | null = null;
+let removedPassage: ReturnType<typeof createRemovedPassagePresenter> | null = null;
 const attributionIndexFor = createAttributionIndexCache();
 let rosterSeats: readonly string[] = [];
 let rosterPresence: readonly PresenceSeat[] = [];
@@ -226,24 +241,80 @@ const goToThread = (handle: string, scrollAnchor = true): void => {
 };
 
 /**
- * The block that owns a position, as the `data-z` key the DOM is addressed by.
+ * The block that owns a position, carrying both its internal render key and permanent handle.
  *
  * Walks the live doc once. That is O(record), which is exactly what the keypress ADR forbids
  * downstream of a keystroke — and this is downstream of a CLICK on a feed entry, which happens
  * when a human decides to go somewhere. Keep it that way: do not call this from a paint.
  */
-const blockIdContaining = (anchorKey: string): string | null => {
+const blockContaining = (anchorKey: string): { readonly key: string; readonly handle: string } | null => {
   if (client === null) return null;
-  let current: string | null = null;
+  let current: { readonly key: string; readonly handle: string } | null = null;
   for (const run of client.doc.store.runs()) {
     if (run.deleted === true) continue;
-    if (run.kind === "marker") current = idKey(run.id);
+    if (run.kind === "marker") {
+      current = { key: idKey(run.id), handle: serializePositionId(run.id) };
+    }
     const keys = run.kind === "text"
       ? Array.from({ length: runLength(run) }, (_, i) => `${run.startId.agent}:${run.startId.counter + i}`)
       : [idKey(run.id)];
     if (keys.includes(anchorKey)) return current;
   }
   return null;
+};
+
+const resolvePassage = (handle: string): PassageResolution => {
+  if (editor === null) return { kind: "unknown", handle };
+  let resolved: { readonly position: number; readonly exact: boolean } | null;
+  try {
+    resolved = editor.resolveBlockHandle(handle);
+  } catch {
+    return { kind: "unknown", handle };
+  }
+  if (resolved === null) return { kind: "unknown", handle };
+  if (!resolved.exact) return { kind: "removed", handle, position: resolved.position };
+  const element = document.getElementById(handle);
+  const blockKey = element?.dataset["z"] ?? blockKeyAt(editor.doc, resolved.position);
+  if (element === null || blockKey === null) return { kind: "unknown", handle };
+  return { kind: "live", handle, blockKey, element };
+};
+
+const elementAtCollapsePoint = (position: number): HTMLElement | null => {
+  if (editor === null) return null;
+  const offsets = [...new Set([position, Math.max(0, position - 1), position + 1])];
+  for (const offset of offsets) {
+    try {
+      const handle = editor.blockHandleAt(offset);
+      if (handle === null) continue;
+      const element = document.getElementById(handle);
+      if (element !== null) return element;
+    } catch {
+      // The collapse point may sit immediately outside the surviving live range. Try its neighbour.
+    }
+  }
+  return $("editor");
+};
+
+const navigateToPassage = (
+  target: Exclude<PassageResolution, { readonly kind: "unknown" }>,
+  cause: PassageArrivalSource | "history-restore",
+): void => {
+  if (cause === "notification") {
+    const url = new URL(location.href);
+    url.hash = target.handle;
+    history.pushState(null, "", url);
+  }
+  if (target.kind === "removed") {
+    removedPassage?.show(target.position);
+    return;
+  }
+  removedPassage?.clear();
+  const scroll = (): void => target.element.scrollIntoView({
+    block: "center",
+    behavior: cause === "history-restore" ? "auto" : "smooth",
+  });
+  if (cause === "in-page-link") requestAnimationFrame(scroll);
+  else scroll();
 };
 
 const attentionModel = () => buildAttention(arrivals.events(), {
@@ -265,22 +336,22 @@ const markAttentionRead = (files: readonly string[]): boolean => {
   return changed;
 };
 
-const attentionHighlightTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
-
-const highlightAttentionTarget = (target: HTMLElement): void => {
-  const previous = attentionHighlightTimers.get(target);
-  if (previous !== undefined) clearTimeout(previous);
-  target.classList.add("attention-read-target");
-  attentionHighlightTimers.set(target, setTimeout(() => {
-    target.classList.remove("attention-read-target");
-    attentionHighlightTimers.delete(target);
-  }, 4_500));
-};
-
-const revealThreadAnchor = (handle: string): void => {
+const revealThreadAnchor = (
+  handle: string,
+  source: PassageArrivalSource = "in-page-link",
+): void => {
   const anchors = [...$("editor").querySelectorAll<HTMLElement>(selectorFor(handle))];
-  if (anchors.length === 0) return;
-  for (const anchor of anchors) highlightAttentionTarget(anchor);
+  if (anchors.length === 0) {
+    const view = editor === null ? null : viewFor(editor.doc, handle);
+    const collapsePoint = view?.orphaned === true ? view.thread.anchor?.from : undefined;
+    if (collapsePoint !== undefined) removedPassage?.show(collapsePoint);
+    return;
+  }
+  const block = anchors[0]!.closest<HTMLElement>("[data-z][id]");
+  if (block !== null && passageArrival !== null) {
+    passageArrival.arrive(block.id, source);
+    return;
+  }
   anchors[0]!.scrollIntoView({ block: "center", behavior: "smooth" });
 };
 
@@ -308,10 +379,8 @@ const attentionTargetElement = (entry: FeedEntry): HTMLElement | null => {
 
   const editorEl = $("editor");
   if (entry.anchor === undefined) return editorEl;
-  const blockId = blockIdContaining(entry.anchor);
-  return blockId === null
-    ? null
-    : editorEl.querySelector<HTMLElement>(`[data-z="${CSS.escape(blockId)}"]`);
+  const block = blockContaining(entry.anchor);
+  return block === null ? null : document.getElementById(block.handle);
 };
 
 /**
@@ -336,12 +405,11 @@ const watchAttentionItem = (item: AttentionItem, scrollToFirst: boolean): boolea
     filesByElement.set(element, files);
   }
 
-  for (const [element, files] of filesByElement) {
-    highlightAttentionTarget(element);
-    visibleReadTracker.watch(element, files);
-  }
+  for (const [element, files] of filesByElement) visibleReadTracker.watch(element, files);
   if (scrollToFirst && first !== null) {
-    first.scrollIntoView({ block: "center", behavior: "smooth" });
+    const block = first.closest<HTMLElement>("[data-z][id]");
+    if (block !== null && passageArrival !== null) passageArrival.arrive(block.id, "notification");
+    else first.scrollIntoView({ block: "center", behavior: "smooth" });
   }
   return filesByElement.size > 0;
 };
@@ -356,7 +424,10 @@ const goToAttentionItem = (item: AttentionItem): void => {
     pendingAttentionThreads.delete(item.thread);
     goToThread(item.thread, false);
   }
-  requestAnimationFrame(() => watchAttentionItem(item, true));
+  requestAnimationFrame(() => {
+    watchAttentionItem(item, item.thread === undefined);
+    if (item.thread !== undefined) revealThreadAnchor(item.thread, "notification");
+  });
 };
 
 const paintThreadUnread = (): void => {
@@ -1108,6 +1179,7 @@ const load = async (): Promise<void> => {
   tableOfContents = createTableOfContents({
     editorHost: $("editor"),
     host: $("contents"),
+    onNavigate: (heading) => passageHash?.followLink(heading.id),
   });
   // `mountConversation` (boot.ts) owns the whole editor+rail assembly: `showBlock:
   // isBodyBlock` hides the comment region's own raw block (a `comment-thread` island under
@@ -1157,6 +1229,25 @@ const load = async (): Promise<void> => {
     // `!editor` guard is load-bearing here (this callback fires once, synchronously, from
     // INSIDE `mountConversation`, before this very `editor = ...` assignment completes).
     onRepaint: paintSurface,
+  });
+  const removedPassageHost = document.createElement("div");
+  removedPassageHost.className = "removed-passage-arrival";
+  removedPassageHost.hidden = true;
+  $("editor").before(removedPassageHost);
+  removedPassage = createRemovedPassagePresenter({
+    host: removedPassageHost,
+    locate: elementAtCollapsePoint,
+  });
+  passageMarker = createPassageMarker();
+  passageArrival = createPassageArrivalController({
+    resolve: resolvePassage,
+    navigate: navigateToPassage,
+    marker: passageMarker,
+  });
+  passageHash = createPassageHashCoordinator({
+    browser: window,
+    arrive: (handle, source) => { passageArrival?.arrive(handle, source); },
+    restore: (handle) => { passageArrival?.restore(handle); },
   });
   attributionPainter = createAttributionPainter({
     editorEl: $("editor"),
@@ -1312,6 +1403,7 @@ const load = async (): Promise<void> => {
   // deliver a keystroke into the gap. "Editable" and "wired to the record" are therefore one
   // event-loop turn, not two, which is the property that makes the attribute an honest promise.
   $("booting").hidden = true;
+  passageHash.start();
 
   // Heading keybindings (Task 20's matchHeadingBinding): Cmd/Ctrl+Alt+0/1/2, and the
   // M2.5 vocabulary gestures: "- "/"* "/"+ ", "1. ", "> ", a ``` fence on Enter, and
@@ -1368,26 +1460,6 @@ const load = async (): Promise<void> => {
     });
   });
 
-  let attentionPrototypeTargetIndex = 0;
-  mountAttentionMotionPrototype((delta) => {
-    const seenText = new Set<string>();
-    const targets = [...$("editor").querySelectorAll<HTMLElement>("[data-z]")]
-      .filter((candidate) => {
-        const text = candidate.textContent?.replace(/\s+/g, " ").trim();
-        if (!text || candidate.getClientRects().length === 0 || seenText.has(text)) return false;
-        seenText.add(text);
-        return true;
-      });
-    if (targets.length === 0) return null;
-    attentionPrototypeTargetIndex = (attentionPrototypeTargetIndex + delta + targets.length)
-      % targets.length;
-    const target = targets[attentionPrototypeTargetIndex]!;
-    for (const candidate of targets) candidate.classList.remove("attention-read-target");
-    if (delta !== 0) target.scrollIntoView({ behavior: "auto", block: "center" });
-    target.classList.remove("attention-read-target");
-    requestAnimationFrame(() => highlightAttentionTarget(target));
-    return { element: target, index: attentionPrototypeTargetIndex, total: targets.length };
-  });
 };
 
 // A bootstrap failure gets the SAME visible surface rather than a blank page and a console

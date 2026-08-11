@@ -1,4 +1,4 @@
-import { canonicalJson, type Doc, type PositionId, type Attrs } from "@zettel/model";
+import { canonicalJson, serializePositionId, type Doc, type PositionId, type Attrs } from "@zettel/model";
 import type { ProjTree, BlockNode, ChildNode, ShadowNode } from "@zettel/projection";
 import { getIslandView } from "./islands/island-registry.js";
 import type { IslandRenderCtx } from "./islands/island-registry.js";
@@ -14,6 +14,14 @@ export const blockTag = (blockType: string): string => TAGS[blockType] ?? "p";
 // The single source of truth for the `data-z` key format, shared by render.ts (which writes
 // it) and reconcile.ts (which both writes and reads it to match blocks across reconciles).
 export const zid = (id: PositionId): string => `${id.agent}:${id.counter}`;
+
+// Blocks carry two names for two boundaries: data-z remains the view's compact internal
+// reconciliation key, while id is the canonical handle accepted and emitted by the CLI.
+// Keeping both writes together prevents fresh render and replacement paths from drifting.
+export const setBlockIdentity = (el: HTMLElement, id: PositionId): void => {
+  el.setAttribute("data-z", zid(id));
+  el.id = serializePositionId(id);
+};
 
 // Canonical inline-mark nesting: OUTER first. strong wraps em wraps code. `code` is LAST,
 // and that position is load-bearing: markdown's code span is literal — nothing formats
@@ -302,7 +310,7 @@ export const captureInline = (
 // keeping the two code paths identical.
 export const renderBlock = (b: BlockNode, map: OffsetMap, doc?: Doc): HTMLElement => {
   const el = document.createElement(blockTag(b.blockType));
-  el.setAttribute("data-z", zid(b.id));
+  setBlockIdentity(el, b.id);
   const inlines = captureInline(el, b, doc);
   for (const child of b.children) el.appendChild(renderBlock(child, map, doc));
   map.blocks.set(el, { markerId: b.id, inlines });
