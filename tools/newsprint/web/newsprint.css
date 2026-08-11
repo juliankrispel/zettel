@@ -1717,7 +1717,7 @@ body.is-resizing-pane {
    property provide the bounded manual height. */
 #pane-composer {
   --composer-collapsed-height: 4.25rem;
-  --composer-expanded-height: 10rem;
+  --composer-expanded-height: 8rem;
   position: sticky;
   bottom: 0;
   z-index: 3;
@@ -1729,7 +1729,10 @@ body.is-resizing-pane {
   margin-top: 1.2rem;
   padding: 0.72rem 0 max(0.8rem, env(safe-area-inset-bottom));
   background: #f7f3e9;
-  transition: height 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    height 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 140ms ease,
+    box-shadow 140ms ease;
 }
 #pane-composer::before {
   content: "";
@@ -1742,6 +1745,17 @@ body.is-resizing-pane {
   box-shadow: 0 -0.45rem 0.8rem rgba(26, 23, 18, 0.035);
   transform: translateX(-50%);
   pointer-events: none;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+#pane-composer.is-editing {
+  background: #fffdf8;
+  box-shadow: 0 -0.8rem 1.6rem rgba(26, 23, 18, 0.1);
+}
+#pane-composer.is-editing::before {
+  background: #fffdf8;
+  box-shadow:
+    0 -2px 0 rgba(26, 23, 18, 0.72),
+    0 -0.8rem 1.6rem rgba(26, 23, 18, 0.1);
 }
 #pane-composer:focus-within,
 #pane-composer.is-expanded,
@@ -1750,7 +1764,10 @@ body.is-resizing-pane {
   max-height: min(58vh, 22rem);
 }
 @media (prefers-reduced-motion: reduce) {
-  #pane-composer { transition: none; }
+  #pane-composer,
+  #pane-composer::before,
+  .composer-input,
+  .composer-send { transition: none; }
 }
 /* The static `.composer-tools` row and its four `.composer-tool` buttons are GONE, markup and
    rules together — the composer's tools float now, like the document's. */
@@ -1781,6 +1798,9 @@ body.is-resizing-pane {
   height: 2px;
   background: rgba(122, 74, 31, 0.48);
 }
+#pane-composer.is-editing .composer-resize::after {
+  background: rgba(26, 23, 18, 0.72);
+}
 .composer-resize:focus-visible { outline: none; }
 body.is-resizing-composer {
   cursor: row-resize;
@@ -1797,7 +1817,7 @@ body.is-resizing-composer {
   font-family: inherit;
   font-size: 0.94rem;
   line-height: 1.5;
-  color: #1a1712;
+  color: #4a4137;
   /* No box. The composer sits INSIDE the pane's own paper and had been wearing a second,
      paler sheet of its own — the only surface on the page to do so. The pane's top rule
      (`#pane-composer`) is enough to say where the replies end and the writing starts. */
@@ -1817,6 +1837,10 @@ body.is-resizing-composer {
      without it from c39c931 — the commit that turned it from a <textarea>, which never had
      the problem, into a mounted editor, which does. */
   white-space: pre-wrap;
+  transition: color 140ms ease;
+}
+#pane-composer.is-editing .composer-input {
+  color: #0e0c09;
 }
 #pane-composer:not(:focus-within):not(.is-expanded) .composer-mentions {
   display: none;
@@ -1825,10 +1849,16 @@ body.is-resizing-composer {
    pre-mount field; the `p:only-child:empty` arm covers the mounted editor's single empty
    paragraph, which is what is actually on screen once a draft editor exists. */
 .composer-input:empty::before,
-.composer-input p:only-child:empty::before {
-  content: "Reply…";
-  color: #8d867a;
+.composer-input p:only-child:empty::before,
+.composer-input p:only-child:has(> br:only-child)::before {
+  content: "Write a reply…";
+  color: #6f675c;
   pointer-events: none;
+}
+#pane-composer.is-editing .composer-input:empty::before,
+#pane-composer.is-editing .composer-input p:only-child:empty::before,
+#pane-composer.is-editing .composer-input p:only-child:has(> br:only-child)::before {
+  color: #4a4137;
 }
 .composer-input > :last-child {
   margin-bottom: 0;
@@ -1951,18 +1981,32 @@ body.is-resizing-composer {
 }
 .composer-send {
   align-self: flex-end;
-  border: none;
-  background: none;
+  visibility: hidden;
+  border: 1px solid #1a1712;
+  border-radius: 2px;
+  background: #1a1712;
   font-family: inherit;
   font-size: 0.72rem;
   letter-spacing: 0.05em;
   text-transform: uppercase;
-  color: #7a4a1f;
+  color: #fffdf8;
   cursor: pointer;
-  padding: 0;
+  opacity: 0;
+  padding: 0.28rem 0.58rem;
+  pointer-events: none;
+  transform: translateY(0.15rem);
+  transition: opacity 120ms ease, transform 120ms ease, background-color 120ms ease;
+}
+#pane-composer.is-editing .composer-send {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
 }
 .composer-send:hover,
-.composer-send:focus-visible { text-decoration: underline; }
+.composer-send:focus-visible {
+  background: #4a4137;
+}
 .composer-send:focus-visible {
   outline: 2px solid rgba(122, 74, 31, 0.42);
   outline-offset: 3px;

@@ -140,7 +140,7 @@ test("G3: an anchor split into >=3 spans positions the rail indicator at the uni
 // the textarea after Send. This is the version that means something: a real mousedown/mouseup/
 // click on `.composer-send` in real Chromium, then REAL keystrokes (`page.keyboard.type`, which
 // goes wherever the OS says focus currently is -- it does not target an element the test names).
-test("G5-ii: after clicking Send, real keystrokes land in the composer, not the document", async ({ page }) => {
+test("G5-ii: after clicking Reply, real keystrokes land in the composer, not the document", async ({ page }) => {
   const s = await startSession();
   try {
     await page.goto(s.url);
@@ -660,8 +660,10 @@ test("FINDING 2: a refused write shows a visible banner and leaves the composer'
     await page.locator("#editor").evaluate((el) => el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })));
     await expect(page.locator("#pane")).toBeVisible();
     await expect(composerInput).toHaveText("a draft that must not be lost");
+    await expect(page.locator(".composer-send")).toBeHidden();
 
     await expect(page.locator("#alarm")).toBeHidden();
+    await composerInput.click();
     await page.locator(".composer-send").click();
 
     await expect(page.locator("#alarm")).toBeVisible({ timeout: 2_000 });

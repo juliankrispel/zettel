@@ -3,9 +3,9 @@ import { expect, test } from "vitest";
 import { caretScrollTarget, composerHeightBounds } from "./composer-layout.ts";
 
 test("composer height bounds reserve reading room and respect the rem caps", () => {
-  expect(composerHeightBounds(900, 16)).toEqual({ min: 128, max: 352, initial: 160 });
+  expect(composerHeightBounds(900, 16)).toEqual({ min: 128, max: 352, initial: 128 });
   const medium = composerHeightBounds(400, 16);
-  expect(medium).toMatchObject({ min: 128, initial: 160 });
+  expect(medium).toMatchObject({ min: 128, initial: 128 });
   expect(medium.max).toBeCloseTo(232);
 
   // A very short viewport cannot manufacture the ordinary 8rem minimum; it yields to the

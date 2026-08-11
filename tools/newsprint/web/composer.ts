@@ -177,16 +177,16 @@ export const createComposer = (opts: {
   // change only when the active thread changes or a sent draft is cleared.
   const editorHost = document.createElement("div");
   editorHost.className = "composer-input";
-  editorHost.setAttribute("aria-label", "reply");
+  editorHost.setAttribute("aria-label", "Write a reply");
 
   const send = document.createElement("button");
   send.type = "button";
   send.className = "composer-send";
   // Keep the shortcut visible at the point of action. Cmd is the conventional display
   // on this surface; the handler below also accepts Ctrl for non-macOS keyboards.
-  send.textContent = "Send \u2318\u21b5";
-  send.setAttribute("aria-label", "Send reply (Cmd or Ctrl+Enter)");
-  send.title = "Send reply (Cmd or Ctrl+Enter)";
+  send.textContent = "Reply \u2318\u21b5";
+  send.setAttribute("aria-label", "Reply (Cmd or Ctrl+Enter)");
+  send.title = "Reply (Cmd or Ctrl+Enter)";
 
   const preview = document.createElement("div");
   preview.className = "composer-mentions";
@@ -333,6 +333,11 @@ export const createComposer = (opts: {
     editorHost.focus();
   };
 
+  // Keep the field focused through a pointer activation. On platforms where buttons do not
+  // take focus on mousedown there is otherwise a brief <body> focus gap: the editing-only
+  // action hides before `click` arrives, so the click never sends. Keyboard focus can still
+  // reach the button normally via Tab.
+  send.addEventListener("mousedown", (event) => { event.preventDefault(); });
   send.addEventListener("click", () => doSend());
 
   // ONE registration for the composer's whole life, and one toolbar. Both close over the LIVE

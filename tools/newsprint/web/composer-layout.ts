@@ -1,7 +1,6 @@
 import { LAYOUT_CHANGE_EVENT } from "./layout-refresh.ts";
 
 const MIN_EXPANDED_REM = 8;
-const DEFAULT_EXPANDED_REM = 10;
 const MAX_EXPANDED_REM = 22;
 const MAX_PANE_SHARE = 0.58;
 const CARET_GUTTER_PX = 10;
@@ -32,7 +31,7 @@ export const composerHeightBounds = (paneHeight: number, rootSize: number): Heig
   return {
     min,
     max,
-    initial: clamp(rootSize * DEFAULT_EXPANDED_REM, min, max),
+    initial: min,
   };
 };
 
@@ -176,6 +175,8 @@ export const attachComposerLayout = (el: HTMLElement, editorHost: HTMLElement): 
 
   let expandedHeight = 0;
   let layoutFrame: number | null = null;
+  let fitFrame: number | null = null;
+  let manuallySized = false;
   const bounds = (): HeightBounds => composerHeightBounds(paneHeight(el), rootSize(doc));
   const announceLayout = (): void => {
     if (!win || layoutFrame !== null) return;
@@ -196,25 +197,83 @@ export const attachComposerLayout = (el: HTMLElement, editorHost: HTMLElement): 
   };
   applyHeight(bounds().initial, false);
 
+  // Measure the editor at its natural content height, then return to an explicit pixel height
+  // before the browser paints. That lets the shell transition between real heights, while the
+  // contenteditable grows until the same cap the separator uses. Once the reader explicitly
+  // resizes, their chosen height wins and the editor scrolls internally instead.
+  const fitContent = (): void => {
+    fitFrame = null;
+    if (!win || manuallySized || !el.classList.contains("is-expanded")) return;
+    const range = bounds();
+    const current = el.getBoundingClientRect().height || expandedHeight;
+    const previousTransition = el.style.transition;
+    const previousHeight = el.style.height;
+    const previousMinHeight = el.style.minHeight;
+    const previousMaxHeight = el.style.maxHeight;
+    const previousHostFlex = editorHost.style.flex;
+    const previousHostHeight = editorHost.style.height;
+    const previousHostOverflow = editorHost.style.overflowY;
+
+    el.style.transition = "none";
+    el.style.height = "auto";
+    el.style.minHeight = `${range.min}px`;
+    el.style.maxHeight = "none";
+    editorHost.style.flex = "0 0 auto";
+    editorHost.style.height = "auto";
+    editorHost.style.overflowY = "visible";
+    const natural = clamp(el.getBoundingClientRect().height, range.min, range.max);
+
+    editorHost.style.flex = previousHostFlex;
+    editorHost.style.height = previousHostHeight;
+    editorHost.style.overflowY = previousHostOverflow;
+    el.style.minHeight = previousMinHeight;
+    el.style.maxHeight = previousMaxHeight;
+    if (Math.abs(natural - expandedHeight) < 1) {
+      el.style.height = previousHeight;
+      el.style.transition = previousTransition;
+      return;
+    }
+    el.style.height = `${current}px`;
+    el.getBoundingClientRect(); // establish the explicit transition start before restoring CSS
+    applyHeight(natural, false);
+    el.style.transition = previousTransition;
+    el.style.height = previousHeight;
+    announceLayout();
+  };
+  const scheduleFit = (): void => {
+    if (!win || fitFrame !== null || manuallySized) return;
+    fitFrame = win.requestAnimationFrame(fitContent);
+  };
+
   const expand = (): void => {
     el.classList.add("is-expanded");
     applyHeight(expandedHeight);
+  };
+  const beginEditing = (): void => {
+    el.classList.add("is-editing");
+    scheduleFit();
   };
   const maybeContract = (): void => {
     queueMicrotask(() => {
       if (!el.contains(doc.activeElement) && !el.classList.contains("is-resizing")) {
         el.classList.remove("is-expanded");
+        el.classList.remove("is-editing");
         announceLayout();
       }
     });
   };
   el.addEventListener("focusin", expand);
   el.addEventListener("focusout", maybeContract);
+  editorHost.addEventListener("focusin", beginEditing);
+  editorHost.addEventListener("input", scheduleFit);
+  const contentObserver = new MutationObserver(scheduleFit);
+  contentObserver.observe(editorHost, { childList: true, characterData: true, subtree: true });
 
   let stopDrag: (() => void) | null = null;
   const onMouseDown = (down: MouseEvent): void => {
     if (down.button !== 0 || !win) return;
     down.preventDefault();
+    manuallySized = true;
     expand();
     editorHost.focus({ preventScroll: true });
     el.classList.add("is-resizing");
@@ -249,6 +308,7 @@ export const attachComposerLayout = (el: HTMLElement, editorHost: HTMLElement): 
     else if (event.key === "End") next = range.max;
     if (next === null) return;
     event.preventDefault();
+    manuallySized = true;
     expand();
     applyHeight(next);
   };
@@ -261,9 +321,13 @@ export const attachComposerLayout = (el: HTMLElement, editorHost: HTMLElement): 
     destroy() {
       stopDrag?.();
       if (layoutFrame !== null && win) win.cancelAnimationFrame(layoutFrame);
+      if (fitFrame !== null && win) win.cancelAnimationFrame(fitFrame);
+      contentObserver.disconnect();
       detachCaretVisibility();
       el.removeEventListener("focusin", expand);
       el.removeEventListener("focusout", maybeContract);
+      editorHost.removeEventListener("focusin", beginEditing);
+      editorHost.removeEventListener("input", scheduleFit);
       separator.removeEventListener("mousedown", onMouseDown);
       separator.removeEventListener("keydown", onSeparatorKeyDown);
       separator.remove();

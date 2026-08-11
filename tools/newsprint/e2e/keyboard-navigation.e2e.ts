@@ -44,7 +44,7 @@ test("the record, selection tools, comments, pane resize, and reply flow are key
     await expect.poll(() => txnNames(s.rec).length).toBeGreaterThan(beforeComment.length);
 
     // F6 reaches the thread index and then the pane. Local Tab order exposes its header actions,
-    // keyboard separator, composer, and send path in that order.
+    // keyboard separator, and composer; entering the composer reveals its Reply shortcut.
     await page.keyboard.press("F6");
     await expect(page.locator(".rail-card").first()).toBeFocused();
     await page.keyboard.press("F6");
@@ -61,9 +61,8 @@ test("the record, selection tools, comments, pane resize, and reply flow are key
     await expect.poll(async () => Number(await separator.getAttribute("aria-valuenow"))).toBeGreaterThan(widthBefore);
 
     await page.keyboard.press("Shift+Tab");
-    await expect(page.getByRole("button", { name: "Send reply" })).toBeFocused();
-    await page.keyboard.press("Shift+Tab");
     await expect(page.locator(".composer-input")).toBeFocused();
+    await expect(page.getByRole("button", { name: "Reply" })).toBeVisible();
     await page.keyboard.type("reply without a pointer");
     await page.keyboard.press("ControlOrMeta+Enter");
     await expect(page.locator(".pane-replies")).toContainText("reply without a pointer");
