@@ -32,19 +32,25 @@ const createdBlockHandles = (doc: Doc, fileJson: string): readonly string[] => {
 
 const MAX_PRINTED_HANDLES = 10;
 
-const appendConfirmation = (doc: Doc, fileJson: string, seat: string, placed: string): string => {
+// The txn FILENAME stays, LABELLED. The reported defect was an unexplained `1-1132` that a
+// reader reasonably guessed was a byte count — not the filename itself, which is the one
+// actionable thing on this line: it names the file to stage, in a repo where records are
+// committed on their own (AGENTS.md). Dropping it to remove the confusing number would trade a
+// wrong mental model for a missing fact. `txn=` supplies the missing noun, and the range needs
+// no further gloss once the reader knows they are looking at a filename.
+const appendConfirmation = (doc: Doc, fileJson: string, fileName: string, seat: string, placed: string): string => {
   try {
     const handles = createdBlockHandles(doc, fileJson);
     const noun = handles.length === 1 ? "block" : "blocks";
     const shown = handles.slice(0, MAX_PRINTED_HANDLES);
     const omitted = handles.length - shown.length;
     return [
-      `appended ${handles.length} ${noun} as ${seat}${placed}`,
+      `appended ${handles.length} ${noun} as ${seat}${placed}  txn=${fileName}`,
       ...shown.map((handle) => `  block=${handle}`),
       ...(omitted === 0 ? [] : [`  … ${omitted} more block handles (read --handles shows all)`]),
     ].join("\n");
   } catch {
-    return `appended as ${seat}${placed}\n  block handles unavailable (append succeeded)`;
+    return `appended as ${seat}${placed}  txn=${fileName}\n  block handles unavailable (append succeeded)`;
   }
 };
 
@@ -63,7 +69,7 @@ export const cmdAppend = (dir: string, markdown: string, seat: string, opts: App
   // Derive every fallible display detail before the durable write and reduce failure to a useful
   // fallback. Once writeTxn succeeds, the only remaining operation is printing this inert string:
   // a reading/projection failure can never turn a completed append into silent output.
-  const confirmation = appendConfirmation(client.doc, file.json, seat, placed);
+  const confirmation = appendConfirmation(client.doc, file.json, file.name, seat, placed);
   writeTxn(dir, file);
   console.log(confirmation);
 };

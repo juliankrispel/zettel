@@ -52,7 +52,10 @@ test("append prints every block handle created by a multi-block call", () => {
       { env: seat("advisor/cli"), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
     );
     const lines = output.trimEnd().split("\n");
-    assert.equal(lines[0], "appended 2 blocks as advisor/cli");
+    // The txn filename is matched by SHAPE, not spelled out: its counter range depends on how
+    // many positions this markdown mints, so an exact literal here would pin an unrelated
+    // implementation detail and go red the next time the allocator's arithmetic changes.
+    assert.match(lines[0]!, /^appended 2 blocks as advisor\/cli {2}txn=\S+\.json$/, output);
 
     const printedHandles = lines.slice(1).map((line) => line.trim());
     assert.equal(printedHandles.length, 2, `expected two handles in:\n${output}`);
@@ -84,7 +87,7 @@ test("append visibly caps handle output for a forty-block call", () => {
       { env: seat("advisor/cli"), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
     );
     const lines = output.trimEnd().split("\n");
-    assert.equal(lines[0], "appended 40 blocks as advisor/cli");
+    assert.match(lines[0]!, /^appended 40 blocks as advisor\/cli {2}txn=\S+\.json$/, output);
     assert.equal(lines.length, 12, `expected one summary, ten handles, and one visible cap:\n${output}`);
     assert.ok(lines.slice(1, 11).every((line) => line.startsWith("  block=")), output);
     assert.equal(lines[11], "  … 30 more block handles (read --handles shows all)");
@@ -106,10 +109,12 @@ test("append still writes and reports success when block-handle derivation fails
       ["--import", TSX_LOADER, CLI_ENTRY, "append", dir, "Still lands"],
       { env: seat("advisor/cli"), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
     );
-    assert.equal(
-      output,
-      "appended as advisor/cli\n  block handles unavailable (append succeeded)\n",
-    );
+    // Even on the fallback the caller keeps the one actionable fact — which file was written —
+    // because that is what they stage. Only the handles are lost.
+    const fallbackLines = output.trimEnd().split("\n");
+    assert.match(fallbackLines[0]!, /^appended as advisor\/cli {2}txn=\S+\.json$/, output);
+    assert.equal(fallbackLines[1], "  block handles unavailable (append succeeded)", output);
+    assert.equal(fallbackLines.length, 2, output);
     const written = (readdirSync(join(dir, "txns"), { recursive: true }) as string[])
       .filter((name) => name.endsWith(".json"));
     assert.equal(written.length, 1, "the append txn must exist despite the display failure");
@@ -139,7 +144,11 @@ test("append keeps placement on the summary line and prints the placed block han
       { env: seat("advisor/cli"), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
     );
     const lines = output.trimEnd().split("\n");
-    assert.equal(lines[0], `appended 1 block as advisor/cli after ${target.replace("block=", "")}`);
+    assert.match(
+      lines[0]!,
+      new RegExp(`^appended 1 block as advisor/cli after ${target.replace("block=", "")}  txn=\\S+\\.json$`),
+      output,
+    );
     assert.match(lines[1]!, /^  block=\S+$/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
