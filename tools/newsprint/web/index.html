@@ -28,6 +28,10 @@
     <div id="alarm" role="alert" aria-live="assertive" hidden></div>
     <div class="measure">
       <div id="masthead-attribution"></div>
+      <!-- Reader-local navigation, derived live from the rendered H1-H3 blocks. It stays
+           outside #editor so opening the outline or following an entry can never become a
+           collaborative document edit. Hidden until at least one heading exists. -->
+      <nav id="contents" aria-label="Table of contents" hidden></nav>
       <!-- The boot notice. Visible in the STATIC page and hidden by main.ts only once the
            editor is mounted over the record and its commits are wired to the butler. A page
            that has not booted must look like one; the alternative is a surface that looks
@@ -69,7 +73,13 @@
     <aside id="pane" aria-label="thread" hidden></aside>
     <!-- Keep the resize edge outside the pane's scroll container so it always spans the
          viewport below the masthead, even when the conversation itself is scrolled. -->
-    <div id="pane-resize" role="separator" aria-orientation="vertical" aria-label="resize thread pane"></div>
+    <div
+      id="pane-resize"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize thread pane"
+      tabindex="0"
+    ></div>
     <!-- The scrub strip (task 9): empty, and therefore invisible, until main.ts renders into it
          from inside a scrub session (`renderStrip`, scrub-strip.ts). A sticky bottom bar, body-
          level like #rail/#pane rather than nested in `.measure`, so it spans the full width the

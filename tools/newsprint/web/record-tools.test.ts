@@ -57,8 +57,8 @@ describe("record tools", () => {
     const path = host.querySelector(".record-path")!;
     expect(host.querySelector(`#${path.getAttribute("aria-describedby")}`)?.getAttribute("data-label")).toBe("/tmp/r.zettel");
     expect(host.textContent).not.toContain("Editing");
-    expect(host.querySelectorAll("button")).toHaveLength(1);
-    expect(host.querySelectorAll("[title]")).toHaveLength(0);
+    expect(host.querySelectorAll("button")).toHaveLength(2);
+    expect(path.getAttribute("title")).toBe("/tmp/r.zettel");
   });
 
   test("an unavailable record path never offers a placeholder agent command", () => {
@@ -80,6 +80,36 @@ describe("record tools", () => {
       .toContain("reopen with zettel edit");
   });
 
+  test("keyboard guidance is focusable, complete, and dismissible with Escape", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    renderRecordTools(host, { docDir: "/tmp/r.zettel", butler: "http://127.0.0.1:4321" });
+    const trigger = host.querySelector<HTMLButtonElement>("[aria-label='Keyboard shortcuts']")!;
+
+    trigger.focus();
+    trigger.click();
+    await vi.waitFor(() => expect(host.querySelector("[aria-label='Keyboard shortcuts']")?.getAttribute("aria-expanded")).toBe("true"));
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("F6 / Shift+F6");
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Alt+F10");
+    expect(host.querySelector("[role=dialog]")?.textContent).toContain("Cmd/Ctrl+Shift+M");
+
+    let escapedToDocument = false;
+    const onDocumentKeyDown = (): void => { escapedToDocument = true; };
+    document.addEventListener("keydown", onDocumentKeyDown);
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    trigger.dispatchEvent(escape);
+    document.removeEventListener("keydown", onDocumentKeyDown);
+    await vi.waitFor(() => expect(host.querySelector("[role=dialog]")).toBeNull());
+    expect(escape.defaultPrevented).toBe(true);
+    expect(escapedToDocument).toBe(false);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Keyboard shortcuts");
+
+    document.activeElement?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await vi.waitFor(() => expect(host.querySelector("[role=dialog]")).not.toBeNull());
+    host.querySelector<HTMLButtonElement>("[aria-label='Invite agent']")?.focus();
+    await vi.waitFor(() => expect(host.querySelector("[role=dialog]")).toBeNull());
+  });
+
   test("presence renders active seats as avatars", () => {
     const host = document.createElement("div");
     renderRecordTools(host, { docDir: "/tmp/r.zettel", butler: "http://127.0.0.1:4321" });
@@ -94,7 +124,7 @@ describe("record tools", () => {
     const firstSeat = host.querySelector<HTMLElement>(".record-seat-avatar [aria-describedby]");
     expect(host.querySelector(`#${firstSeat?.getAttribute("aria-describedby")}`)?.getAttribute("role")).toBe("tooltip");
     expect(host.querySelector(`#${firstSeat?.getAttribute("aria-describedby")}`)?.getAttribute("data-label")).toContain("julian-krispel");
-    expect(host.querySelectorAll("[title]")).toHaveLength(0);
+    expect(host.querySelectorAll(".record-presence [title]")).toHaveLength(0);
     expect(host.querySelector(".record-presence-empty")).toBeNull();
   });
 

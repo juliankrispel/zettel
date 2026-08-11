@@ -135,13 +135,13 @@ const locateAction = (view: ThreadView, onGoToAnchor?: RenderPaneOpts["onGoToAnc
   const button = document.createElement("button");
   button.type = "button";
   button.className = "pane-locate";
-  button.disabled = view.orphaned || onGoToAnchor === undefined;
-  if (!view.orphaned && onGoToAnchor !== undefined) {
+  button.disabled = onGoToAnchor === undefined;
+  if (onGoToAnchor !== undefined) {
     button.addEventListener("click", () => onGoToAnchor(view.thread.handle));
   }
   return describeIconButton(
     button,
-    view.orphaned ? "Quoted text is no longer in the document" : "Go to quoted text",
+    view.orphaned ? "Go to where the quoted text was removed" : "Go to quoted text",
     "locate",
   );
 };

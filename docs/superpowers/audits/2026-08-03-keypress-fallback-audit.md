@@ -154,6 +154,14 @@ candidate grep matched its `lineage` doc comment. `packages/fuzz/src/invert-benc
 decoration provider on the paint path but is O(remote selections) with no doc walk beyond
 one `liveLength()` — nothing to rank.
 
+> ### Enforcement 2026-08-11 — the fence
+>
+> The rows above are now machine-checked. `scripts/whole-record-fence.test.ts` grandfathers 44 call
+> sites across the fenced directories and refuses new ones; the allowlist in
+> `scripts/whole-record-allowlist.ts` IS this table's migration backlog, and each migration turns
+> the ratchet by a measured amount. Spec:
+> `docs/superpowers/specs/2026-08-11-whole-record-door-design.md`.
+
 ## The external-apply row, and when it collapses
 
 **Row 6 is a separate row today.** The external-apply path is a genuinely distinct route

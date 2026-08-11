@@ -2,7 +2,7 @@
 import { expect, test, vi } from "vitest";
 import {
   doc, marker, text, pid, applyOp, addMark, removeMark,
-  sumTree, spliceAt, createAllocator, offsetOf, type Doc,
+  sumTree, spliceAt, createAllocator, offsetOf, serializePositionId, type Doc,
 } from "@zettel/model";
 import { tableIsland, registerBuiltinIslandsForTest, cellKey } from "@zettel/test-islands";
 import { project, projector } from "@zettel/projection";
@@ -331,6 +331,26 @@ test("a block whose blockType changed keeps the same data-z but gets a new eleme
   expect(newEl.textContent).toBe("hi");
   expect(newMap.blocks.get(newEl as HTMLElement)).toBeDefined();
   expect(newMap.blocks.has(originalEl as HTMLElement)).toBe(false);
+});
+
+test("a block's canonical CLI handle is its native anchor id through initial render and tag replacement", () => {
+  const blockId = pid("writer@example.com", 42);
+  const handle = serializePositionId(blockId);
+  const d1 = doc(marker(blockId, "paragraph"), text(pid("writer@example.com", 43), "hi"));
+  const { root } = render(d1, project(d1));
+  const originalEl = root.children[0] as HTMLElement;
+
+  expect(originalEl.id).toBe(handle);
+  expect(originalEl.getAttribute("data-z")).toBe("writer@example.com:42");
+
+  const d2 = doc(marker(blockId, "heading"), text(pid("writer@example.com", 43), "hi"));
+  reconcile(root, project(d2));
+  const replacementEl = root.children[0] as HTMLElement;
+
+  expect(replacementEl).not.toBe(originalEl);
+  expect(replacementEl.tagName).toBe("H1");
+  expect(replacementEl.id).toBe(handle);
+  expect(replacementEl.getAttribute("data-z")).toBe("writer@example.com:42");
 });
 
 test("reconcile on an empty block adds and removes the <br> filler consistently with render", () => {

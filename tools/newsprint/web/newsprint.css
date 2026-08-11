@@ -118,6 +118,163 @@ header#masthead {
   white-space: nowrap;
 }
 
+/* The record's outline is presentation, never document content, and it always occupies the left
+   gutter. Its compact form is a literal miniature outline: one horizontal rule per heading. A
+   rule reveals its title on hover/focus and follows the same link on activation. Enough gutter
+   space promotes the SAME list into readable titles below -- no second widget, count, or heading. */
+#contents[hidden] { display: none; }
+#contents {
+  --contents-compact-width: 1.5rem;
+  position: sticky;
+  top: calc(var(--masthead-height, 3.25rem) + 0.45rem);
+  z-index: 14;
+  width: var(--contents-compact-width);
+  max-width: none;
+  height: 0;
+  margin: 0;
+  transform: translateX(calc(-100% - var(--zattrib-gap) - 1.4rem));
+}
+.contents-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.34rem;
+  width: 100%;
+  overflow: visible;
+  margin: 0;
+  padding: 0.35rem 0;
+  list-style: none;
+}
+.contents-item {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+}
+.contents-link {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 0.62rem;
+  overflow: visible;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  cursor: pointer;
+  font-family: inherit;
+  text-decoration: none;
+}
+.contents-link::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 0;
+  width: 100%;
+  height: 2px;
+  background: rgba(74, 65, 55, 0.38);
+  transform: translateY(-50%);
+  transition: background-color 120ms ease, width 120ms ease, box-shadow 120ms ease;
+}
+.contents-item[data-level="2"] .contents-link::before { width: 78%; }
+.contents-item[data-level="3"] .contents-link::before { width: 56%; }
+.contents-link-label {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 0.65rem);
+  z-index: 1;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(22rem, calc(100vw - 5rem));
+  overflow: hidden;
+  border: 1px solid rgba(74, 65, 55, 0.16);
+  border-radius: 2px;
+  background: rgba(255, 253, 248, 0.97);
+  box-shadow: 0 0.35rem 1rem rgba(26, 23, 18, 0.12);
+  color: #4a4137;
+  opacity: 0;
+  padding: 0.28rem 0.45rem;
+  pointer-events: none;
+  font-family: inherit;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform: translate(0.2rem, -50%);
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+.contents-link:hover::before,
+.contents-link:focus-visible::before {
+  background: #1a1712;
+  box-shadow: 0 0 0 2px rgba(26, 23, 18, 0.1);
+}
+.contents-link:hover .contents-link-label,
+.contents-link:focus-visible .contents-link-label {
+  opacity: 1;
+  transform: translate(0, -50%);
+}
+.contents-link:focus-visible { outline: none; }
+
+/* The initial-font-size `rem` used by media queries makes this a stable 1152px threshold even
+   though Newsprint's document type scales fluidly. At that width the measure's attribution lane
+   can hold full titles to the LEFT of its avatars. The Margin moves the conversation rail into
+   that lane, so `body:not(.is-margin-open)` is as much an available-space condition as the
+   viewport query: when either condition fails, the section-line outline remains in place. */
+@media (min-width: 72rem) {
+  body:not(.is-margin-open) #contents {
+    width: clamp(7.5rem, 9vw, 10rem);
+    transform: translateX(calc(-100% - var(--zattrib-gap) - 1.4rem));
+  }
+  body:not(.is-margin-open) .contents-list {
+    display: block;
+    max-height: calc(100dvh - var(--masthead-height, 3.25rem) - 4rem);
+    overflow-y: auto;
+    padding: 0;
+  }
+  body:not(.is-margin-open) .contents-item[data-level="2"] { padding-left: 0.55rem; }
+  body:not(.is-margin-open) .contents-item[data-level="3"] { padding-left: 1.1rem; }
+  body:not(.is-margin-open) .contents-link {
+    height: auto;
+    border-left: 1px solid transparent;
+    padding: 0.24rem 0.3rem;
+    text-align: left;
+  }
+  body:not(.is-margin-open) .contents-link::before { display: none; }
+  body:not(.is-margin-open) .contents-link-label {
+    position: static;
+    width: auto;
+    max-width: none;
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    color: #6f6258;
+    opacity: 1;
+    padding: 0;
+    font-size: 0.62rem;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+    white-space: normal;
+    transform: none;
+    transition: color 120ms ease;
+  }
+  body:not(.is-margin-open) .contents-item[data-level="1"] .contents-link-label {
+    color: #4a4137;
+    font-weight: 600;
+  }
+  body:not(.is-margin-open) .contents-link:hover,
+  body:not(.is-margin-open) .contents-link:focus-visible {
+    border-left-color: rgba(122, 74, 31, 0.52);
+  }
+  body:not(.is-margin-open) .contents-link:hover .contents-link-label,
+  body:not(.is-margin-open) .contents-link:focus-visible .contents-link-label {
+    color: #1a1712;
+    transform: none;
+  }
+}
+
 .record-toolbar {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
@@ -146,6 +303,11 @@ header#masthead {
   letter-spacing: 0;
   text-transform: none;
   color: #4a4137;
+}
+.record-path:focus-visible {
+  border-radius: 2px;
+  outline: 2px solid rgba(122, 74, 31, 0.42);
+  outline-offset: 3px;
 }
 .record-presence {
   display: flex;
@@ -231,8 +393,13 @@ header#masthead {
   padding: 0.18rem 0.35rem;
   cursor: pointer;
 }
-.record-command button:hover {
+.record-command button:hover,
+.record-command button:focus-visible {
   background: rgba(122, 74, 31, 0.08);
+}
+.record-command button:focus-visible {
+  outline: 2px solid rgba(122, 74, 31, 0.42);
+  outline-offset: 2px;
 }
 .record-command button:disabled {
   opacity: 0.46;
@@ -246,6 +413,57 @@ header#masthead {
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: #3f7160;
+}
+.keyboard-help { position: relative; }
+.keyboard-help-trigger {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.75rem;
+}
+.keyboard-help-popover {
+  position: absolute;
+  top: calc(100% + 0.45rem);
+  right: 0;
+  z-index: 42;
+  box-sizing: border-box;
+  width: min(26rem, calc(100vw - 1rem));
+  max-height: min(32rem, calc(100dvh - var(--masthead-height, 3.25rem) - 1rem));
+  overflow-y: auto;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid rgba(74, 65, 55, 0.22);
+  border-radius: 3px;
+  background: #fffdf8;
+  color: #1a1712;
+  box-shadow: 0 6px 22px rgba(26, 23, 18, 0.14);
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.keyboard-help-popover h2 {
+  margin: 0 0 0.55rem;
+  font: inherit;
+  font-weight: 600;
+}
+.keyboard-help-popover dl { margin: 0; }
+.keyboard-help-popover dl > div {
+  display: grid;
+  grid-template-columns: minmax(8.5rem, 0.9fr) minmax(10rem, 1.2fr);
+  gap: 0.7rem;
+  padding: 0.28rem 0;
+  border-top: 1px solid rgba(74, 65, 55, 0.08);
+}
+.keyboard-help-popover dt,
+.keyboard-help-popover dd { margin: 0; }
+.keyboard-help-popover kbd {
+  color: #7a4a1f;
+  font: inherit;
+  font-weight: 600;
+}
+.keyboard-help-popover p {
+  margin: 0.65rem 0 0;
+  color: #6f6258;
+  font-size: 0.58rem;
+  line-height: 1.45;
 }
 .comment-controls {
   display: flex;
@@ -265,8 +483,13 @@ header#masthead {
   padding: 0;
   cursor: pointer;
 }
-.comment-control-button:hover {
+.comment-control-button:hover,
+.comment-control-button:focus-visible {
   background: rgba(122, 74, 31, 0.08);
+}
+.comment-control-button:focus-visible {
+  outline: 2px solid rgba(122, 74, 31, 0.42);
+  outline-offset: 2px;
 }
 .comment-control-button[aria-pressed="true"] {
   border-color: rgba(122, 74, 31, 0.45);
@@ -369,6 +592,15 @@ header#masthead .ui-tooltip {
     padding: 0.45rem 0.6rem;
     white-space: nowrap;
   }
+  .keyboard-help-popover {
+    position: fixed;
+    top: var(--masthead-height, 66px);
+    right: 0.5rem;
+  }
+  .keyboard-help-popover dl > div {
+    grid-template-columns: 1fr;
+    gap: 0.05rem;
+  }
 }
 
 /* headings and paragraphs, generic — no homepage numbering or apparatus */
@@ -376,7 +608,7 @@ header#masthead .ui-tooltip {
   font-weight: 600;
   font-size: clamp(1.8rem, 2.6vw, 2.3rem);
   letter-spacing: 0.004em;
-  margin: 0 0 0.4rem;
+  margin: 2rem 0 0.4rem;
   line-height: 1.2;
 }
 #editor h2 {
@@ -392,6 +624,16 @@ header#masthead .ui-tooltip {
   letter-spacing: 0.004em;
   margin: 1.25rem 0 0.65rem;
   line-height: 1.4;
+}
+#editor h1,
+#editor h2,
+#editor h3 {
+  scroll-margin-top: calc(var(--masthead-height, 3.25rem) + 3rem);
+}
+#editor h1:first-child,
+#editor h2:first-child,
+#editor h3:first-child {
+  margin-top: 0;
 }
 #editor p {
   margin: 0;
@@ -488,6 +730,17 @@ header#masthead .ui-tooltip {
   line-height: 28px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+a.floating-link-target {
+  cursor: pointer;
+  text-decoration: none;
+}
+a.floating-link-target:hover,
+a.floating-link-target:focus-visible {
+  color: #1a1712;
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+  outline: none;
 }
 .floating-link-input {
   box-sizing: border-box;
@@ -740,7 +993,10 @@ header#masthead .ui-tooltip {
   outline-offset: 8px;
 }
 
-#editor figure { margin: 1.5rem 0; }
+#editor figure {
+  position: relative;
+  margin: 1.5rem 0;
+}
 #editor figure:focus {
   outline: 2px solid rgba(122, 74, 31, 0.5);
   outline-offset: 0.35rem;
@@ -772,10 +1028,47 @@ header#masthead .ui-tooltip {
 #editor figure figcaption:has(> p:only-child > br:only-child) {
   display: none;
 }
-#editor figure:hover > figcaption:has(> p:only-child > br:only-child),
-#editor figure:focus > figcaption:has(> p:only-child > br:only-child),
-#editor figure:focus-within > figcaption:has(> p:only-child > br:only-child) {
+#editor figure.is-caption-intent > figcaption:has(> p:only-child > br:only-child) {
   display: block;
+}
+#editor .figure-caption-door {
+  position: absolute;
+  right: 0.45rem;
+  bottom: 0.45rem;
+  z-index: 2;
+  display: none;
+  border: 1px solid rgba(74, 65, 55, 0.28);
+  border-radius: 2px;
+  background: rgba(255, 253, 248, 0.94);
+  box-shadow: 0 0.18rem 0.55rem rgba(26, 23, 18, 0.1);
+  color: #4a4137;
+  opacity: 0;
+  padding: 0.18rem 0.38rem;
+  pointer-events: none;
+  cursor: pointer;
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.54rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+#editor figure > figcaption:has(> p:only-child > br:only-child) + .figure-caption-door {
+  display: block;
+}
+#editor figure:hover > figcaption:has(> p:only-child > br:only-child) + .figure-caption-door,
+#editor .figure-caption-door:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+#editor figure.is-caption-intent > .figure-caption-door {
+  opacity: 0;
+  pointer-events: none;
+}
+#editor .figure-caption-door:hover,
+#editor .figure-caption-door:focus-visible {
+  background: #fffdf8;
+  outline: 2px solid rgba(26, 23, 18, 0.22);
+  outline-offset: 2px;
 }
 #editor figure figcaption:has(> p:only-child > br:only-child)::before {
   content: attr(data-placeholder);
@@ -1044,12 +1337,15 @@ body[data-writes="failing"] #editor { opacity: 0.72; }
   .rail-meta { font-size: 0.52rem; }
 }
 @media (max-width: 759px) {
-  /* Spend a narrow right margin on touch-sized thread markers. The former six-rem LEFT rail
-     occupied the same pixels as the title and prose after the attribution lane disappeared. */
+  /* Spend the right margin on touch-sized thread markers and reserve a slim left strip for the
+     compact outline. Both stay beside the prose rather than covering its first characters. */
   .measure {
     --measure-xpad: 1rem;
-    padding-left: var(--measure-xpad);
+    padding-left: 3.25rem;
     padding-right: 4.5rem;
+  }
+  #contents {
+    transform: translateX(calc(-100% - 0.55rem));
   }
   #rail {
     left: auto;
@@ -1107,7 +1403,12 @@ body[data-comments-sidebar="hidden"] #rail {
   text-align: left;
   cursor: pointer;
 }
-.rail-card:hover { background: rgba(122, 74, 31, 0.12); }
+.rail-card:hover,
+.rail-card:focus-visible { background: rgba(122, 74, 31, 0.12); }
+.rail-card:focus-visible {
+  outline: 2px solid rgba(122, 74, 31, 0.42);
+  outline-offset: 2px;
+}
 .rail-card.is-active {
   border-left-color: #7a4a1f;
   background: rgba(122, 74, 31, 0.16);
@@ -1208,6 +1509,8 @@ body[data-comments-sidebar="hidden"] #rail {
   bottom: 0;
   z-index: 21;
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
   width: min(var(--pane-effective-width), 100vw);
   max-width: 100vw;
   overflow-y: auto;
@@ -1219,6 +1522,12 @@ body[data-comments-sidebar="hidden"] #rail {
   visibility: hidden;
   transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 280ms;
   will-change: transform;
+}
+#pane-body {
+  /* Short conversations must still spend the pane's spare height before the composer. With a
+     tall conversation this flex item keeps its natural height and #pane remains the one scroll
+     container, so the sticky header/composer behavior does not fork by thread length. */
+  flex: 1 0 auto;
 }
 #pane.is-open {
   transform: translate3d(0, 0, 0);
@@ -1295,9 +1604,12 @@ body.is-margin-open #pane-resize {
   background: rgba(122, 74, 31, 0);
   transition: background 160ms ease;
 }
-#pane-resize:hover::after, body.is-resizing-pane #pane-resize::after {
+#pane-resize:hover::after,
+#pane-resize:focus-visible::after,
+body.is-resizing-pane #pane-resize::after {
   background: rgba(122, 74, 31, 0.42);
 }
+#pane-resize:focus-visible { outline: none; }
 body.is-resizing-pane {
   cursor: col-resize;
   user-select: none;
@@ -1640,20 +1952,57 @@ body.is-resizing-pane {
   white-space: pre-wrap;
 }
 
-/* A notification lands on its concrete reading target, not merely the surrounding pane.
-   Outline avoids layout shift; the warm wash remains legible on prose, replies, and headers. */
-.attention-read-target {
-  outline: 2px solid rgba(166, 94, 34, 0.58);
-  outline-offset: 4px;
-  background-color: rgba(196, 132, 65, 0.12);
-  animation: attention-read-target-pulse 1.35s ease-out 2;
+/* A passage arrival is one broad marker swish laid over the glyph geometry. The layer lives
+   in document space because passage-marker.ts records page coordinates; multiply keeps dark
+   type crisp through the translucent pigment without making the mark interactive. */
+.passage-marker-layer {
+  position: absolute;
+  z-index: 90;
+  inset: 0;
+  width: 100%;
+  min-height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  mix-blend-mode: multiply;
 }
-@keyframes attention-read-target-pulse {
-  0%, 45% { outline-color: rgba(166, 94, 34, 0.72); background-color: rgba(196, 132, 65, 0.18); }
-  100% { outline-color: rgba(166, 94, 34, 0.3); background-color: rgba(196, 132, 65, 0.08); }
+.passage-marker-line {
+  position: absolute;
+  display: block;
 }
+.passage-marker-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.passage-marker-ribbon {
+  fill: rgba(224, 175, 76, 0.4);
+}
+
+.removed-passage-arrival[hidden] { display: none; }
+.removed-passage-arrival {
+  position: fixed;
+  top: calc(var(--masthead-height, 3.25rem) + 0.8rem);
+  left: 50%;
+  z-index: 91;
+  max-width: min(32rem, calc(100vw - 2rem));
+  border: 1px solid rgba(122, 74, 31, 0.28);
+  border-radius: 2px;
+  background: rgba(255, 249, 224, 0.97);
+  box-shadow: 0 0.45rem 1.3rem rgba(56, 45, 27, 0.12);
+  color: #4f4031;
+  padding: 0.48rem 0.72rem;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  transform: translateX(-50%);
+}
+.removed-passage-arrival p { margin: 0; }
+
 @media (prefers-reduced-motion: reduce) {
-  .attention-read-target { animation: none; }
+  .passage-marker-svg {
+    clip-path: none !important;
+    animation: none !important;
+  }
 }
 
 /* The composer (Task 7): a static sibling of `#pane-body`, appended once by main.ts and never
@@ -1663,7 +2012,7 @@ body.is-resizing-pane {
    property provide the bounded manual height. */
 #pane-composer {
   --composer-collapsed-height: 4.25rem;
-  --composer-expanded-height: 10rem;
+  --composer-expanded-height: 8rem;
   position: sticky;
   bottom: 0;
   z-index: 3;
@@ -1675,7 +2024,10 @@ body.is-resizing-pane {
   margin-top: 1.2rem;
   padding: 0.72rem 0 max(0.8rem, env(safe-area-inset-bottom));
   background: #f7f3e9;
-  transition: height 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    height 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 140ms ease,
+    box-shadow 140ms ease;
 }
 #pane-composer::before {
   content: "";
@@ -1688,6 +2040,17 @@ body.is-resizing-pane {
   box-shadow: 0 -0.45rem 0.8rem rgba(26, 23, 18, 0.035);
   transform: translateX(-50%);
   pointer-events: none;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+#pane-composer.is-editing {
+  background: #fffdf8;
+  box-shadow: 0 -0.8rem 1.6rem rgba(26, 23, 18, 0.1);
+}
+#pane-composer.is-editing::before {
+  background: #fffdf8;
+  box-shadow:
+    0 -2px 0 rgba(26, 23, 18, 0.72),
+    0 -0.8rem 1.6rem rgba(26, 23, 18, 0.1);
 }
 #pane-composer:focus-within,
 #pane-composer.is-expanded,
@@ -1696,7 +2059,10 @@ body.is-resizing-pane {
   max-height: min(58vh, 22rem);
 }
 @media (prefers-reduced-motion: reduce) {
-  #pane-composer { transition: none; }
+  #pane-composer,
+  #pane-composer::before,
+  .composer-input,
+  .composer-send { transition: none; }
 }
 /* The static `.composer-tools` row and its four `.composer-tool` buttons are GONE, markup and
    rules together — the composer's tools float now, like the document's. */
@@ -1727,12 +2093,16 @@ body.is-resizing-pane {
   height: 2px;
   background: rgba(122, 74, 31, 0.48);
 }
+#pane-composer.is-editing .composer-resize::after {
+  background: rgba(26, 23, 18, 0.72);
+}
 .composer-resize:focus-visible { outline: none; }
 body.is-resizing-composer {
   cursor: row-resize;
   user-select: none;
 }
 .composer-input {
+  position: relative;
   box-sizing: border-box;
   flex: 1 1 auto;
   min-height: 1.45rem;
@@ -1743,7 +2113,7 @@ body.is-resizing-composer {
   font-family: inherit;
   font-size: 0.94rem;
   line-height: 1.5;
-  color: #1a1712;
+  color: #4a4137;
   /* No box. The composer sits INSIDE the pane's own paper and had been wearing a second,
      paler sheet of its own — the only surface on the page to do so. The pane's top rule
      (`#pane-composer`) is enough to say where the replies end and the writing starts. */
@@ -1763,18 +2133,48 @@ body.is-resizing-composer {
      without it from c39c931 — the commit that turned it from a <textarea>, which never had
      the problem, into a mounted editor, which does. */
   white-space: pre-wrap;
+  transition: color 140ms ease;
+  cursor: text;
+}
+#pane-composer.is-editing .composer-input {
+  color: #0e0c09;
 }
 #pane-composer:not(:focus-within):not(.is-expanded) .composer-mentions {
   display: none;
 }
-/* With the box gone, emptiness needs a word rather than an outline. `:empty` covers the
-   pre-mount field; the `p:only-child:empty` arm covers the mounted editor's single empty
-   paragraph, which is what is actually on screen once a draft editor exists. */
+/* The ACTIVE editor stays unboxed, but its resting state must read as a door rather than loose
+   placeholder copy. The full-width field supplies a click target, a vertical centre, and a
+   visible hover response; focus removes this resting furniture as the composer expands. */
+#pane-composer:not(.is-editing) .composer-input {
+  min-height: 2.55rem;
+  border: none;
+  border-radius: 3px;
+  background: rgba(141, 134, 122, 0.1);
+  padding: 0.5rem 0.72rem;
+  box-shadow: none;
+  transition:
+    color 140ms ease,
+    background-color 140ms ease;
+}
+#pane-composer:not(.is-editing) .composer-input:hover {
+  background: rgba(141, 134, 122, 0.16);
+}
+/* The generated label belongs to the HOST and is absolutely overlaid: putting ::before on the
+   editable paragraph makes it part of the caret's inline flow and displaces the first insert. */
 .composer-input:empty::before,
-.composer-input p:only-child:empty::before {
-  content: "Reply…";
-  color: #8d867a;
+.composer-input:has(> p:only-child:empty)::before,
+.composer-input:has(> p:only-child > br:only-child)::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  top: 50%;
+  left: 0.72rem;
+  color: #4a4137;
+  font-weight: 500;
   pointer-events: none;
+  transform: translateY(-50%);
+}
+#pane-composer.is-editing .composer-input::before {
+  content: none;
 }
 .composer-input > :last-child {
   margin-bottom: 0;
@@ -1810,11 +2210,12 @@ body.is-resizing-composer {
 .mention-menu {
   position: absolute;
   left: 0;
-  right: 0;
+  right: auto;
   bottom: calc(100% - 0.1rem);
   z-index: 5;
   box-sizing: border-box;
-  min-width: 14rem;
+  width: min(20rem, 100%);
+  min-width: min(14rem, 100%);
   max-width: 100%;
   max-height: 40vh;
   overflow-y: auto;
@@ -1897,17 +2298,36 @@ body.is-resizing-composer {
 }
 .composer-send {
   align-self: flex-end;
-  border: none;
-  background: none;
+  display: none;
+  border: 1px solid #1a1712;
+  border-radius: 2px;
+  background: #1a1712;
   font-family: inherit;
   font-size: 0.72rem;
   letter-spacing: 0.05em;
   text-transform: uppercase;
-  color: #7a4a1f;
+  color: #fffdf8;
   cursor: pointer;
-  padding: 0;
+  opacity: 0;
+  padding: 0.28rem 0.58rem;
+  pointer-events: none;
+  transform: translateY(0.15rem);
+  transition: opacity 120ms ease, transform 120ms ease, background-color 120ms ease;
 }
-.composer-send:hover { text-decoration: underline; }
+#pane-composer.is-editing .composer-send {
+  display: block;
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+.composer-send:hover,
+.composer-send:focus-visible {
+  background: #4a4137;
+}
+.composer-send:focus-visible {
+  outline: 2px solid rgba(122, 74, 31, 0.42);
+  outline-offset: 3px;
+}
 
 /* ── attention panel ────────────────────────────────────────────────────────
    Bell + triage popover in the masthead. The roster's two groups are deliberately
@@ -1932,6 +2352,10 @@ body.is-resizing-composer {
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+.attention-bell:focus-visible {
+  outline: 2px solid rgba(122, 74, 31, 0.42);
+  outline-offset: 2px;
 }
 .attention-badge {
   position: absolute;

@@ -45,6 +45,7 @@ Default flow:
    - Always report progress, blockers, and completion back on the same wake thread via \`zettel answer\` or \`zettel reply\` — do not only finish in chat.
    - Resume watch only while idle or waiting on a human. Do not treat \`resume watch\` as the next action when work was assigned.
 6. Write only through \`zettel append\`, \`zettel comment\`, \`zettel reply\`, or \`zettel answer\`.
+7. A reply is a turn, and a turn is one point. When an answer has depth, send it as several turns rather than one slab: separate the beats with a line of exactly \`---\` and one \`reply\`/\`answer\` invocation files one reply per beat. Each beat gets its own handle, so a human can answer the third point without addressing the other three.
 
 Do not run \`zettel edit\`, start the browser editor, or use browser automation unless the user explicitly asks for the visual editor/browser.
 Do not manually edit transaction JSON except for low-level diagnostics.
@@ -88,7 +89,7 @@ const upsertBlock = (path: string): BootstrapResult => {
   const end = existing.indexOf(BOOTSTRAP_END);
   if (start >= 0 && end >= start) {
     const after = end + BOOTSTRAP_END.length;
-    const next = `${existing.slice(0, start).replace(/\s*$/, "\n\n")}${nextBlock}${existing.slice(after).replace(/^\s*/, "\n")}`;
+    const next = `${existing.slice(0, start).replace(/\s*$/, "\n\n")}${nextBlock}${existing.slice(after).replace(/^\s*/, "\n\n")}`;
     if (next === existing) return { path, action: "already-present" };
     writeFileSync(path, next);
     return { path, action: "updated" };

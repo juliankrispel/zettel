@@ -1,0 +1,95 @@
+import { expect, test } from "@playwright/test";
+import { startSession, txnNames, waitUntilReady } from "./harness.ts";
+
+// This is deliberately one continuous, pointer-free journey. Unit tests can prove event routing,
+// but only Chromium can prove native focus traversal around a contenteditable whose plain Tab is
+// reserved for list depth.
+test("the record, selection tools, comments, pane resize, and reply flow are keyboard-only", async ({ page }) => {
+  const s = await startSession({ prefix: "newsprint-keyboard-e2e-", seat: "agent" });
+  try {
+    await page.goto(s.url);
+    await waitUntilReady(page);
+
+    // F6 enters the masthead, then the document. No click is needed to begin writing.
+    await page.keyboard.press("F6");
+    await expect(page.locator(".record-path")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Invite agent" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    const shortcutHelp = page.getByRole("button", { name: "Keyboard shortcuts" });
+    await expect(shortcutHelp).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toContainText("F6 / Shift+F6");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Keyboard shortcuts" })).toHaveCount(0);
+    await expect(shortcutHelp).toBeFocused();
+    await page.keyboard.press("F6");
+    await expect(page.locator("#editor")).toBeFocused();
+    await page.keyboard.type("keyboard only text");
+
+    // A keyboard selection summons the same floating tools as a drag; Alt+F10 enters them and
+    // Shift+F6 returns to the owning editor without surrendering the range.
+    await page.keyboard.press("ControlOrMeta+a");
+    await expect(page.locator(".floating-toolbar.is-open")).toBeVisible();
+    await page.keyboard.press("Alt+F10");
+    await expect(page.getByRole("button", { name: "Paragraph" })).toBeFocused();
+    await page.keyboard.press("Shift+F6");
+    await expect(page.locator("#editor")).toBeFocused();
+
+    // The comment chord consumes that selection, files the thread, and opens the pane.
+    const beforeComment = txnNames(s.rec);
+    await page.keyboard.press("ControlOrMeta+Shift+m");
+    await expect(page.locator("#pane")).toHaveClass(/is-open/);
+    await expect(page.locator(".floating-toolbar.is-open")).toHaveCount(0);
+    await expect.poll(() => txnNames(s.rec).length).toBeGreaterThan(beforeComment.length);
+
+    // F6 reaches the thread index and then the pane. Local Tab order exposes its header actions,
+    // keyboard separator, and composer; entering the composer reveals its Reply shortcut.
+    await page.keyboard.press("F6");
+    await expect(page.locator(".rail-card").first()).toBeFocused();
+    await page.keyboard.press("F6");
+    await expect(page.getByRole("button", { name: "Go to quoted text" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Resolve thread" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Close thread" })).toBeFocused();
+    await page.keyboard.press("F6");
+    const separator = page.getByRole("separator", { name: "Resize thread pane" });
+    await expect(separator).toBeFocused();
+    const widthBefore = Number(await separator.getAttribute("aria-valuenow"));
+    await page.keyboard.press("ArrowLeft");
+    await expect.poll(async () => Number(await separator.getAttribute("aria-valuenow"))).toBeGreaterThan(widthBefore);
+
+    await page.keyboard.press("Shift+Tab");
+    await expect(page.locator(".composer-input")).toBeFocused();
+    await expect(page.getByRole("button", { name: "Reply" })).toBeVisible();
+    await page.keyboard.type("reply without a pointer");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(page.locator(".pane-replies")).toContainText("reply without a pointer");
+
+    // Escape closes the thread and restores the document that opened it through the comment
+    // shortcut (a rail-opened thread analogously restores its rail card).
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#pane")).not.toHaveClass(/is-open/);
+    await expect(page.locator("#editor")).toBeFocused();
+
+    // Embedded document controls join the same cycle. Turn the paragraph into a task using only
+    // the selection toolbar. The command returns focus to the document, then F6 enters the new
+    // checkbox and Space toggles it.
+    await page.keyboard.press("ControlOrMeta+a");
+    await expect(page.locator(".floating-toolbar.is-open")).toBeVisible();
+    await page.keyboard.press("Alt+F10");
+    for (let i = 0; i < 6; i++) await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Todo list" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    const task = page.locator("#editor input[data-z-task-checkbox='true']").first();
+    await expect(task).toBeVisible();
+    await expect(page.locator("#editor")).toBeFocused();
+    await page.keyboard.press("F6");
+    await expect(task).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(task).toBeChecked();
+  } finally {
+    s.stop();
+  }
+});

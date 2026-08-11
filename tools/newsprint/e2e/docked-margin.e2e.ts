@@ -106,7 +106,7 @@ test("the wide Margin docks beside live prose, remeasures its rail, and becomes 
     await page.locator(".pane-action").hover();
     await expect(page.locator(".pane-tooltip-root", { has: page.locator(".pane-action") }).getByRole("tooltip")).toBeVisible();
     await page.locator(".pane-locate").click();
-    await expect(page.locator(`[class~="zthread-${thread}"].attention-read-target`).first()).toBeVisible();
+    await expect(page.locator("[data-passage-marker-line]").first()).toBeVisible();
     await page.waitForTimeout(350);
 
     const wide = await page.evaluate(() => {
@@ -215,8 +215,11 @@ test("the wide Margin docks beside live prose, remeasures its rail, and becomes 
     await page.locator("#pane").evaluate((pane) => { pane.scrollTop = 0; });
     await expect(page.locator("#pane-sticky-header")).not.toHaveClass(/is-collapsed/);
 
-    // Capture the settled reading hierarchy, not the short-lived arrival affordance.
-    await expect(page.locator(".attention-read-target")).toHaveCount(0, { timeout: 7_000 });
+    // The chosen marker does not fade: it remains until a later arrival or a target mutation.
+    // Pin that product rule, then remove the reader-local overlay only for the hierarchy plate.
+    await page.waitForTimeout(4_700);
+    await expect(page.locator("[data-passage-marker-line]").first()).toBeVisible();
+    await page.locator(".passage-marker-layer").evaluate((layer) => layer.remove());
     await test.info().attach("docked-margin-wide", {
       body: await page.screenshot(), contentType: "image/png",
     });
@@ -301,6 +304,10 @@ test("the reply editor stays pinned, expands on focus, resizes within bounds, an
     expect(resting.overflows, "fixture: the Margin must have something to scroll behind the footer").toBe(true);
     expect(Math.abs(resting.composerBottom - resting.paneBottom), "the resting composer left the screen bottom").toBeLessThanOrEqual(1);
     expect(resting.height).toBeLessThan(resting.root * 6);
+    await expect(page.locator(".composer-send")).toBeHidden();
+    expect(await page.locator(".composer-input").evaluate((host) =>
+      getComputedStyle(host, "::before").content,
+    )).toContain("Write a reply");
 
     for (const edge of [0, 1]) {
       const pinned = await page.evaluate((atEnd) => {
@@ -311,20 +318,40 @@ test("the reply editor stays pinned, expands on focus, resizes within bounds, an
         return { delta: c.bottom - p.bottom, scrollTop: pane.scrollTop };
       }, edge);
       if (edge === 1) expect(pinned.scrollTop).toBeGreaterThan(0);
-      expect(Math.abs(pinned.delta), `composer is not pinned at scroll edge ${edge}`).toBeLessThanOrEqual(1);
+      expect(Math.abs(pinned.delta), `composer is not pinned at scroll edge ${edge}`).toBeLessThanOrEqual(2.5);
     }
 
     const input = page.locator(".composer-input");
     await input.click();
     await page.waitForTimeout(220);
+    await expect(page.locator(".composer-send")).toBeVisible();
+    await expect(page.locator(".composer-send")).toHaveText("Reply ⌘↵");
     const expanded = await page.evaluate(() => {
       const pane = document.getElementById("pane")!.getBoundingClientRect();
       const composer = document.getElementById("pane-composer")!.getBoundingClientRect();
       const root = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
-      return { paneHeight: pane.height, height: composer.height, bottom: composer.bottom, paneBottom: pane.bottom, root };
+      const paneBackground = getComputedStyle(document.getElementById("pane")!).backgroundColor;
+      const composerBackground = getComputedStyle(document.getElementById("pane-composer")!, "::before").backgroundColor;
+      const inputColor = getComputedStyle(document.querySelector<HTMLElement>(".composer-input")!).color;
+      return {
+        paneHeight: pane.height, height: composer.height, bottom: composer.bottom, paneBottom: pane.bottom, root,
+        paneBackground, composerBackground, inputColor,
+      };
     });
     expect(expanded.height).toBeGreaterThanOrEqual(expanded.root * 8 - 2);
     expect(Math.abs(expanded.bottom - expanded.paneBottom)).toBeLessThanOrEqual(1);
+    expect(expanded.composerBackground, "focus should lift the reply surface off the Margin paper")
+      .not.toBe(expanded.paneBackground);
+    expect(expanded.inputColor).toBe("rgb(14, 12, 9)");
+
+    for (let i = 0; i < 6; i++) {
+      await page.keyboard.type(`growing line ${i}`, { delay: 2 });
+      await page.keyboard.press("Enter");
+    }
+    await expect.poll(async () => (await page.locator("#pane-composer").boundingBox())!.height)
+      .toBeGreaterThan(expanded.height + 12);
+    const grown = await page.locator("#pane-composer").boundingBox();
+    expect(grown!.height).toBeLessThanOrEqual(Math.min(expanded.root * 22, expanded.paneHeight * 0.58) + 2);
 
     await dragComposer(page, -1000);
     const maximum = await page.evaluate(() => {

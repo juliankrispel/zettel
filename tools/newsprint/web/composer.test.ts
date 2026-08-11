@@ -60,12 +60,14 @@ test("the reply shell rests contracted, expands on focus, and exposes an accessi
 
   input.focus();
   expect(c.el.classList.contains("is-expanded")).toBe(true);
+  expect(c.el.classList.contains("is-editing")).toBe(true);
 
   const outside = document.createElement("button");
   document.body.append(outside);
   outside.focus();
   await Promise.resolve();
   expect(c.el.classList.contains("is-expanded")).toBe(false);
+  expect(c.el.classList.contains("is-editing")).toBe(false);
 });
 
 test("the reply separator resizes by keyboard and clamps at both ends", () => {
@@ -120,13 +122,13 @@ test("after Send the caret is still in the composer and the field is empty", () 
   expect(document.activeElement, "the next reply costs a word, not a click").toBe(input);
 });
 
-test("Send exposes its Cmd/Ctrl+Enter shortcut", () => {
+test("Reply exposes its Cmd/Ctrl+Enter shortcut", () => {
   const { c } = mounted();
   const send = c.el.querySelector<HTMLButtonElement>(".composer-send")!;
 
-  expect(send.textContent).toBe("Send \u2318\u21b5");
-  expect(send.getAttribute("aria-label")).toBe("Send reply (Cmd or Ctrl+Enter)");
-  expect(send.title).toBe("Send reply (Cmd or Ctrl+Enter)");
+  expect(send.textContent).toBe("Reply \u2318\u21b5");
+  expect(send.getAttribute("aria-label")).toBe("Reply (Cmd or Ctrl+Enter)");
+  expect(send.title).toBe("Reply (Cmd or Ctrl+Enter)");
 });
 
 test("a refused send keeps the draft for button and Cmd/Ctrl+Enter retry", () => {
@@ -362,10 +364,9 @@ test("the composer sets white-space: pre-wrap, like the document surface", () =>
   expect(composerRule()).toMatch(/white-space:\s*pre-wrap/);
 });
 
-test("the composer is transparent and unboxed", () => {
+test("the active composer stays transparent and unboxed", () => {
   const rule = composerRule();
   expect(rule).toMatch(/background:\s*transparent/);
-  expect(rule, "the cream box was the thing that made it look foreign").not.toMatch(/#fffdf8/);
   expect(rule).toMatch(/border:\s*none/);
 });
 
@@ -389,9 +390,29 @@ test("the in-turn editor carries pre-wrap and joins the shared block typography"
   expect(css).toMatch(/\.turn-edit-host pre/);
 });
 
-// The box is gone, so emptiness needs a word instead of an outline.
-test("an empty composer still says it is a place to type", () => {
-  expect(css).toMatch(/\.composer-input:empty::before/);
+// Resting emptiness is a full-width reply DOOR, not loose placeholder copy. The label belongs
+// to the host's overlay, not the editable paragraph's inline flow: generated inline content in
+// the paragraph becomes the caret's visual predecessor and makes the first insertion jump.
+test("an empty resting composer is a vertically centred interactive door", () => {
+  const { input } = mounted();
+  expect(input.dataset["placeholder"]).toBe("Write a reply…");
+  expect(input.getAttribute("aria-placeholder")).toBe("Write a reply…");
+  expect(css).toMatch(/#pane-composer:not\(\.is-editing\) \.composer-input\s*\{[^}]*min-height:\s*2\.55rem/s);
+  expect(css).toMatch(/#pane-composer:not\(\.is-editing\) \.composer-input\s*\{[^}]*border:\s*(?:0|none)/s);
+  expect(css).toMatch(/#pane-composer:not\(\.is-editing\) \.composer-input\s*\{[^}]*background:\s*rgba\(141, 134, 122,/s);
+  expect(css).toMatch(/#pane-composer:not\(\.is-editing\) \.composer-input\s*\{[^}]*box-shadow:\s*none/s);
+  expect(css).toMatch(/#pane-composer:not\(\.is-editing\) \.composer-input:hover\s*\{[^}]*background:\s*rgba\(141, 134, 122,/s);
+  expect(css).toMatch(/\.composer-input:has\(> p:only-child[^}]+::before/s);
+  expect(css).toMatch(/\.composer-input[^}]*::before\s*\{[^}]*top:\s*50%[^}]*transform:\s*translateY\(-50%\)/s);
+  expect(css).toMatch(/#pane-composer\.is-editing \.composer-input[^}]*::before\s*\{[^}]*content:\s*none/s);
+  expect(css).not.toMatch(/\.composer-input p:only-child[^,{]*::before/);
+});
+
+test("the Reply action and strongest contrast arrive only after editing begins", () => {
+  expect(css).toMatch(/#pane-composer\.is-editing \.composer-send\s*\{/);
+  expect(css).toMatch(/\.composer-send\s*\{[^}]*display:\s*none/s);
+  expect(css).toMatch(/#pane-composer\.is-editing \.composer-send\s*\{[^}]*display:\s*block/s);
+  expect(css).toMatch(/#pane-composer\.is-editing::before\s*\{[^}]*#fffdf8/s);
 });
 
 // The deleted markup must not leave orphaned rules behind.

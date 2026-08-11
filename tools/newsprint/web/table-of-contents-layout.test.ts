@@ -1,0 +1,38 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { expect, test } from "vitest";
+
+const css = readFileSync(resolve(process.cwd(), "tools/newsprint/web/newsprint.css"), "utf8");
+
+test("contents always occupies the sticky left gutter", () => {
+  expect(css).toMatch(/#contents\s*\{[^}]*position: sticky;[^}]*height: 0;[^}]*transform: translateX\(calc\(-100%/s);
+  expect(css).toMatch(/@media \(max-width: 759px\)[\s\S]*#contents\s*\{[^}]*transform: translateX\(calc\(-100%/);
+});
+
+test("compact contents is one section line per accessible native link", () => {
+  const wideStart = css.indexOf("@media (min-width: 72rem)");
+  const compactRules = css.slice(0, wideStart);
+  expect(compactRules).toMatch(/\.contents-link::before\s*\{[^}]*height: 2px;/s);
+  expect(compactRules).toMatch(/\.contents-link-label\s*\{[^}]*opacity: 0;/s);
+  expect(compactRules).toMatch(/\.contents-link:(?:hover|focus-visible)[^}]*\.contents-link-label[^}]*\{[^}]*opacity: 1;/s);
+  const lineRule = /\.contents-link::before\s*\{([^}]*)\}/s.exec(compactRules)?.[1] ?? "";
+  expect(lineRule).toMatch(/background:\s*rgba\(74, 65, 55,/);
+  expect(lineRule).not.toMatch(/122, 74, 31/);
+  expect(compactRules).toMatch(/\.contents-link:(?:hover|focus-visible)::before\s*\{[^}]*background:\s*#1a1712/s);
+});
+
+test("native contents links suppress browser link chrome", () => {
+  const linkRule = /\.contents-link\s*\{([^}]*)\}/s.exec(css)?.[1] ?? "";
+  expect(linkRule).toMatch(/color:\s*inherit;/);
+  expect(linkRule).toMatch(/text-decoration:\s*none;/);
+});
+
+test("wide contents is only the serif title list, with compact chrome removed", () => {
+  const wideRules = css.slice(css.indexOf("@media (min-width: 72rem)"));
+  expect(wideRules).toMatch(/\.contents-list\s*\{[^}]*display:\s*block;/s);
+  expect(wideRules).toMatch(/\.contents-link\s*\{[^}]*padding:\s*0\.24rem 0\.3rem;/s);
+  expect(wideRules).toMatch(/body:not\(\.is-margin-open\) \.contents-link-label\s*\{[^}]*position: static;[^}]*font-size:/s);
+  expect(wideRules).toMatch(/\.contents-link-label\s*\{[^}]*font-size:\s*0\.62rem;[^}]*line-height:\s*1\.35;/s);
+  expect(wideRules).toMatch(/body:not\(\.is-margin-open\) \.contents-link::before\s*\{ display: none; \}/);
+  expect(css).not.toMatch(/\.contents-(?:summary|count|sidebar-heading)/);
+});

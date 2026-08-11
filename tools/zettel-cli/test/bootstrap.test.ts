@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BOOTSTRAP_START } from "../src/bootstrap.ts";
+import { BOOTSTRAP_START, BOOTSTRAP_END } from "../src/bootstrap.ts";
 
 const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
@@ -102,4 +102,25 @@ test("bootstrap --check reports setup state without writing", () => {
   assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
   assert.match(r.stdout, /repo instructions: missing/);
   assert.equal(existsSync(join(repo, "AGENTS.md")), false);
+});
+
+// Refreshing the block REPLACES it, and the paragraph break after the end marker belongs to the
+// text that follows -- not to the block. Losing it welds an unrelated section onto the marker,
+// so a file that has been bootstrapped twice reads differently from one bootstrapped once. The
+// separation had to survive an upsert, and it did not.
+test("refreshing the block keeps the blank line between the end marker and what follows", () => {
+  const repo = gitRepo();
+  writeFileSync(
+    join(repo, "AGENTS.md"),
+    `# Agent Instructions\n\n${BOOTSTRAP_START}\nstale instructions\n${BOOTSTRAP_END}\n\n## House Rules\n\nStage paths explicitly.\n`,
+  );
+
+  assert.equal(run(["bootstrap", "--repo"], repo).status, 0);
+
+  const after = readFileSync(join(repo, "AGENTS.md"), "utf8");
+  assert.ok(!after.includes("stale instructions"), "the stale block must be replaced");
+  assert.ok(
+    after.includes(`${BOOTSTRAP_END}\n\n## House Rules`),
+    `the end marker must stay separated from the next section by a blank line, got:\n${after.slice(after.indexOf(BOOTSTRAP_END))}`,
+  );
 });

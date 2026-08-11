@@ -212,6 +212,40 @@ test("dragging the pane edge resizes it and remembers the width", () => {
   expect(document.body.style.getPropertyValue("--pane-width")).toBe("380px");
 });
 
+test("the pane edge is a real keyboard separator with persisted Arrow and Home/End resizing", () => {
+  const { paneEl } = shellEls();
+  document.documentElement.style.fontSize = "16px";
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
+  const values = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => { values.set(key, value); },
+  };
+  let changes = 0;
+  createPaneShell({ paneEl, onClose: () => {}, onLayoutChange: () => { changes += 1; }, storage });
+  const resize = document.getElementById("pane-resize")!;
+
+  expect(resize.tabIndex).toBe(0);
+  expect(resize.getAttribute("role")).toBe("separator");
+  expect(resize.getAttribute("aria-orientation")).toBe("vertical");
+  expect(resize.getAttribute("aria-valuemin")).toBe("320");
+  expect(resize.getAttribute("aria-valuemax")).toBe("448");
+  expect(resize.getAttribute("aria-valuenow")).toBe("352");
+
+  resize.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
+  expect(document.body.style.getPropertyValue("--pane-width")).toBe("368px");
+  expect(resize.getAttribute("aria-valuenow")).toBe("368");
+  expect(values.get("newsprint:pane-width")).toBe("368px");
+
+  resize.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true, cancelable: true }));
+  expect(document.body.style.getPropertyValue("--pane-width")).toBe("320px");
+  resize.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }));
+  expect(document.body.style.getPropertyValue("--pane-width")).toBe("448px");
+  resize.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));
+  expect(document.body.style.getPropertyValue("--pane-width")).toBe("320px");
+  expect(changes).toBe(4);
+});
+
 test("an oversized saved width is clamped to 28rem at the live root size", () => {
   const { paneEl } = shellEls();
   document.documentElement.style.fontSize = "16px";

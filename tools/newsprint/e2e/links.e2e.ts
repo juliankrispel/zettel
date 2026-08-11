@@ -3,7 +3,7 @@ import { startSession as start, txnNames, waitUntilReady, zettel, type Session }
 
 const startSession = (): Promise<Session> => start({ prefix: "newsprint-links-e2e-", seat: "agent" });
 
-test("a linked phrase previews its destination, opens it in a new tab, and can be edited", async ({ page }) => {
+test("a linked phrase reveals a preview whose URL opens in a new tab and can be edited", async ({ page }) => {
   const s = await startSession();
   try {
     const initialUrl = new URL("/index.html?link-preview=initial", s.url).href;
@@ -14,20 +14,32 @@ test("a linked phrase previews its destination, opens it in a new tab, and can b
     await page.goto(s.url);
     await waitUntilReady(page);
 
-    await page.locator("#editor a", { hasText: "linked phrase" }).click();
+    const linked = page.locator("#editor a", { hasText: "linked phrase" });
+    await linked.hover();
     const preview = page.locator(".floating-link-preview");
     await expect(preview).toBeVisible();
     await expect(preview).toContainText(initialUrl);
 
-    const [opened] = await Promise.all([
+    const previewTarget = preview.locator(".floating-link-target");
+    await expect(previewTarget).toHaveCSS("cursor", "pointer");
+    const [previewOpened] = await Promise.all([
       page.waitForEvent("popup"),
-      preview.locator("a[aria-label='Open link in new tab']").click(),
+      previewTarget.click(),
     ]);
-    await opened.waitForLoadState("domcontentloaded");
-    expect(opened.url()).toBe(initialUrl);
+    await previewOpened.waitForLoadState("domcontentloaded");
+    expect(previewOpened.url()).toBe(initialUrl);
     expect(page.url()).toBe(s.url);
-    await opened.close();
+    await previewOpened.close();
 
+    await page.mouse.move(2, 2);
+    await linked.click();
+    await expect(preview).toBeVisible();
+    expect(page.context().pages()).toHaveLength(1);
+    expect(page.url()).toBe(s.url);
+
+    await page.mouse.move(2, 2);
+    await linked.hover();
+    await expect(preview).toBeVisible();
     preview.locator("button[aria-label='Edit link']").click();
     const input = page.locator(".floating-link-input");
     await expect(input).toHaveValue(initialUrl);

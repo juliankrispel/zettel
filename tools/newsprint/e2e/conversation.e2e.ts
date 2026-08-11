@@ -140,7 +140,7 @@ test("G3: an anchor split into >=3 spans positions the rail indicator at the uni
 // the textarea after Send. This is the version that means something: a real mousedown/mouseup/
 // click on `.composer-send` in real Chromium, then REAL keystrokes (`page.keyboard.type`, which
 // goes wherever the OS says focus currently is -- it does not target an element the test names).
-test("G5-ii: after clicking Send, real keystrokes land in the composer, not the document", async ({ page }) => {
+test("G5-ii: after clicking Reply, real keystrokes land in the composer, not the document", async ({ page }) => {
   const s = await startSession();
   try {
     await page.goto(s.url);
@@ -266,6 +266,19 @@ test("mentions UX: a never-written watcher appears in the menu, mints visibly, a
     await page.keyboard.type("@cc/news", { delay: 10 });
     const menuRow = page.locator(".mention-menu button", { hasText: watcherSeat });
     await expect(menuRow).toBeVisible({ timeout: 10_000 });
+    const popupGap = await page.evaluate(() => {
+      const selection = window.getSelection()!;
+      const focus = selection.focusNode as Text;
+      const caret = document.createRange();
+      caret.setStart(focus, Math.max(0, selection.focusOffset - 1));
+      caret.setEnd(focus, selection.focusOffset);
+      const character = caret.getBoundingClientRect();
+      const menu = document.querySelector<HTMLElement>(".mention-menu")!.getBoundingClientRect();
+      return character.top - menu.bottom;
+    });
+    expect(popupGap, "the reply mention popover is stranded above the whole editor, not the caret")
+      .toBeGreaterThanOrEqual(0);
+    expect(popupGap).toBeLessThanOrEqual(8);
     await menuRow.click();
     // toHaveText, not toHaveValue -- contenteditable since c39c931. See the note at the
     // G5-ii assertion above.
@@ -660,8 +673,10 @@ test("FINDING 2: a refused write shows a visible banner and leaves the composer'
     await page.locator("#editor").evaluate((el) => el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })));
     await expect(page.locator("#pane")).toBeVisible();
     await expect(composerInput).toHaveText("a draft that must not be lost");
+    await expect(page.locator(".composer-send")).toBeHidden();
 
     await expect(page.locator("#alarm")).toBeHidden();
+    await composerInput.click();
     await page.locator(".composer-send").click();
 
     await expect(page.locator("#alarm")).toBeVisible({ timeout: 2_000 });

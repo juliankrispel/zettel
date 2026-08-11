@@ -1,8 +1,15 @@
-import { runLength, type Allocator, type Doc, type Transaction } from "@zettel/model";
+import {
+  runLength,
+  serializePositionId,
+  type Allocator,
+  type Doc,
+  type Transaction,
+} from "@zettel/model";
 import { blockKeyAt, boundaryAfterBlock, type Editor } from "@zettel/editor";
 import {
   mentionedSeats,
   seatsFromEnvelopes,
+  footprintOf,
   ticksFrom,
   stepPosition,
 } from "@zettel/marginalia";
@@ -46,6 +53,7 @@ import { selectorFor } from "./thread-class.ts";
 import { renderThreadUnread } from "./marginalia.ts";
 import { renderCommentControls } from "./comment-controls.tsx";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
+import { installKeyboardNavigation, isCommentSelectionShortcut } from "./keyboard-navigation.ts";
 import { installImageIngest } from "./image-ingest.ts";
 import { createImageUploadPresenter } from "./image-upload-ui.ts";
 import { installImageZoom } from "./image-zoom.ts";
@@ -59,6 +67,22 @@ import {
   type AttributionPainter,
   timestampedCommitLocal,
 } from "./attribution.ts";
+import { createTableOfContents, type TableOfContents } from "./table-of-contents.ts";
+import { createPassageMarker, type PassageMarker } from "./passage-marker.ts";
+import {
+  createPassageArrivalController,
+  runAfterScrubAtHead,
+  type PassageArrivalController,
+  type PassageArrivalSource,
+  type PassageResolution,
+} from "./passage-arrival.ts";
+import {
+  createPassageHashCoordinator,
+  type PassageHashCoordinator,
+} from "./passage-hash.ts";
+import { scrollPassageIntoView } from "./passage-scroll.ts";
+import { createRemovedPassagePresenter } from "./removed-passage.ts";
+import { createFigureCaptionDoors, type FigureCaptionDoors } from "./figure-caption.ts";
 
 // The newsprint surface: doc-agnostic, ONE continuous @zettel/editor mount over the WHOLE
 // record -- no data-pos regions, no comments/glosses/marginalia/publish
@@ -114,12 +138,25 @@ let documentSurface: SurfaceHandle | null = null;
 let writer: Writer | null = null;
 let poster: ReliablePoster | null = null;
 let flushLocalEdits: (() => void) | null = null;
+installKeyboardNavigation();
 // ADR 023 amendment: the peer-render boundary rule (boundary-render.ts). Created in `load()`
 // alongside the commit scheduler it wraps; `refresh()` (module scope, called from `connect()`
 // only after `load()` has fully resolved) reaches it through this variable rather than a
 // closure, same discipline `editor`/`client` already follow.
 let peerBoundary: PeerRenderBoundary | null = null;
 let attributionPainter: AttributionPainter | null = null;
+let tableOfContents: TableOfContents | null = null;
+let passageMarker: PassageMarker | null = null;
+let passageArrival: PassageArrivalController | null = null;
+let passageHash: PassageHashCoordinator | null = null;
+let removedPassage: ReturnType<typeof createRemovedPassagePresenter> | null = null;
+let figureCaptionDoors: FigureCaptionDoors | null = null;
+let requestPassageArrival = (handle: string, source: PassageArrivalSource): void => {
+  passageArrival?.arrive(handle, source);
+};
+let requestPassageRestore = (handle: string): void => {
+  passageArrival?.restore(handle);
+};
 const attributionIndexFor = createAttributionIndexCache();
 let rosterSeats: readonly string[] = [];
 let rosterPresence: readonly PresenceSeat[] = [];
@@ -227,24 +264,81 @@ const goToThread = (handle: string, scrollAnchor = true): void => {
 };
 
 /**
- * The block that owns a position, as the `data-z` key the DOM is addressed by.
+ * The block that owns a position, carrying both its internal render key and permanent handle.
  *
  * Walks the live doc once. That is O(record), which is exactly what the keypress ADR forbids
  * downstream of a keystroke — and this is downstream of a CLICK on a feed entry, which happens
  * when a human decides to go somewhere. Keep it that way: do not call this from a paint.
  */
-const blockIdContaining = (anchorKey: string): string | null => {
+const blockContaining = (anchorKey: string): { readonly key: string; readonly handle: string } | null => {
   if (client === null) return null;
-  let current: string | null = null;
+  let current: { readonly key: string; readonly handle: string } | null = null;
   for (const run of client.doc.store.runs()) {
     if (run.deleted === true) continue;
-    if (run.kind === "marker") current = idKey(run.id);
+    if (run.kind === "marker") {
+      current = { key: idKey(run.id), handle: serializePositionId(run.id) };
+    }
     const keys = run.kind === "text"
       ? Array.from({ length: runLength(run) }, (_, i) => `${run.startId.agent}:${run.startId.counter + i}`)
       : [idKey(run.id)];
     if (keys.includes(anchorKey)) return current;
   }
   return null;
+};
+
+const resolvePassage = (handle: string): PassageResolution => {
+  if (editor === null) return { kind: "unknown", handle };
+  let resolved: { readonly position: number; readonly exact: boolean } | null;
+  try {
+    resolved = editor.resolveBlockHandle(handle);
+  } catch {
+    return { kind: "unknown", handle };
+  }
+  if (resolved === null) return { kind: "unknown", handle };
+  if (!resolved.exact) return { kind: "removed", handle, position: resolved.position };
+  const element = document.getElementById(handle);
+  const blockKey = element?.dataset["z"] ?? blockKeyAt(editor.doc, resolved.position);
+  if (element === null || blockKey === null) return { kind: "unknown", handle };
+  return { kind: "live", handle, blockKey, element };
+};
+
+const elementAtCollapsePoint = (position: number): HTMLElement | null => {
+  if (editor === null) return null;
+  const offsets = [...new Set([position, Math.max(0, position - 1), position + 1])];
+  for (const offset of offsets) {
+    try {
+      const handle = editor.blockHandleAt(offset);
+      if (handle === null) continue;
+      const element = document.getElementById(handle);
+      if (element !== null) return element;
+    } catch {
+      // The collapse point may sit immediately outside the surviving live range. Try its neighbour.
+    }
+  }
+  return $("editor");
+};
+
+const navigateToPassage = (
+  target: Exclude<PassageResolution, { readonly kind: "unknown" }>,
+  cause: PassageArrivalSource | "history-restore",
+  onArrived: () => void,
+): void => {
+  if (cause === "notification") {
+    const url = new URL(location.href);
+    url.hash = target.handle;
+    history.pushState(null, "", url);
+  }
+  if (target.kind === "removed") {
+    removedPassage?.show(target.position);
+    onArrived();
+    return;
+  }
+  removedPassage?.clear();
+  scrollPassageIntoView(
+    target.element,
+    cause === "history-restore" ? "auto" : "smooth",
+    onArrived,
+  );
 };
 
 const attentionModel = () => buildAttention(arrivals.events(), {
@@ -266,22 +360,22 @@ const markAttentionRead = (files: readonly string[]): boolean => {
   return changed;
 };
 
-const attentionHighlightTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
-
-const highlightAttentionTarget = (target: HTMLElement): void => {
-  const previous = attentionHighlightTimers.get(target);
-  if (previous !== undefined) clearTimeout(previous);
-  target.classList.add("attention-read-target");
-  attentionHighlightTimers.set(target, setTimeout(() => {
-    target.classList.remove("attention-read-target");
-    attentionHighlightTimers.delete(target);
-  }, 4_500));
-};
-
-const revealThreadAnchor = (handle: string): void => {
+const revealThreadAnchor = (
+  handle: string,
+  source: PassageArrivalSource = "in-page-link",
+): void => {
   const anchors = [...$("editor").querySelectorAll<HTMLElement>(selectorFor(handle))];
-  if (anchors.length === 0) return;
-  for (const anchor of anchors) highlightAttentionTarget(anchor);
+  if (anchors.length === 0) {
+    const view = editor === null ? null : viewFor(editor.doc, handle);
+    const collapsePoint = view?.orphaned === true ? view.thread.anchor?.from : undefined;
+    if (collapsePoint !== undefined) removedPassage?.show(collapsePoint);
+    return;
+  }
+  const block = anchors[0]!.closest<HTMLElement>("[data-z][id]");
+  if (block !== null) {
+    requestPassageArrival(block.id, source);
+    return;
+  }
   anchors[0]!.scrollIntoView({ block: "center", behavior: "smooth" });
 };
 
@@ -309,10 +403,8 @@ const attentionTargetElement = (entry: FeedEntry): HTMLElement | null => {
 
   const editorEl = $("editor");
   if (entry.anchor === undefined) return editorEl;
-  const blockId = blockIdContaining(entry.anchor);
-  return blockId === null
-    ? null
-    : editorEl.querySelector<HTMLElement>(`[data-z="${CSS.escape(blockId)}"]`);
+  const block = blockContaining(entry.anchor);
+  return block === null ? null : document.getElementById(block.handle);
 };
 
 /**
@@ -337,12 +429,11 @@ const watchAttentionItem = (item: AttentionItem, scrollToFirst: boolean): boolea
     filesByElement.set(element, files);
   }
 
-  for (const [element, files] of filesByElement) {
-    highlightAttentionTarget(element);
-    visibleReadTracker.watch(element, files);
-  }
+  for (const [element, files] of filesByElement) visibleReadTracker.watch(element, files);
   if (scrollToFirst && first !== null) {
-    first.scrollIntoView({ block: "center", behavior: "smooth" });
+    const block = first.closest<HTMLElement>("[data-z][id]");
+    if (block !== null) requestPassageArrival(block.id, "notification");
+    else first.scrollIntoView({ block: "center", behavior: "smooth" });
   }
   return filesByElement.size > 0;
 };
@@ -357,7 +448,10 @@ const goToAttentionItem = (item: AttentionItem): void => {
     pendingAttentionThreads.delete(item.thread);
     goToThread(item.thread, false);
   }
-  requestAnimationFrame(() => watchAttentionItem(item, true));
+  requestAnimationFrame(() => {
+    watchAttentionItem(item, item.thread === undefined);
+    if (item.thread !== undefined) revealThreadAnchor(item.thread, "notification");
+  });
 };
 
 const paintThreadUnread = (): void => {
@@ -785,6 +879,10 @@ const paintSurface = (): void => {
   scheduleAttribution();
   paintCommentControls();
   paintThreadUnread();
+  // Derived navigation is deliberately off the synchronous editor repaint seam: refresh()
+  // only queues a frame-coalesced DOM derivation, so a keypress never walks the record here.
+  tableOfContents?.refresh();
+  figureCaptionDoors?.refresh();
   // Only an arriving notification can populate this set. Deferring the history scan keeps the
   // synchronous editor repaint seam constant-time while still catching a reply whose render
   // waited for compositionend.
@@ -904,6 +1002,7 @@ const refresh = async (): Promise<void> => {
   client.integrate(fresh);
   rememberWorkMandates(fresh);
   const arriving = fresh.map((f) => txnOf(txnFromJson(f.json)));
+  passageArrival?.clearIfAffected(footprintOf(client.doc, arriving));
   // `resolveAgainst: client.doc` (C1): `client.integrate` ran on the line above, so the Store's
   // doc already contains every one of these transactions. Resolving island types against IT --
   // rather than against the editor's doc, which ADR 023's boundary rule deliberately leaves
@@ -1103,6 +1202,12 @@ const load = async (): Promise<void> => {
   $("pane").append(composer.el);
 
   const alloc = seatAllocator(AGENT, client.files().map((f) => f.name));
+  tableOfContents = createTableOfContents({
+    editorHost: $("editor"),
+    host: $("contents"),
+    onNavigate: (heading) => passageHash?.followLink(heading.id),
+  });
+  figureCaptionDoors = createFigureCaptionDoors({ host: $("editor") });
   // `mountConversation` (boot.ts) owns the whole editor+rail assembly: `showBlock:
   // isBodyBlock` hides the comment region's own raw block (a `comment-thread` island under
   // the writer's prose -- this surface carries no marginalia organs of its own), while
@@ -1191,7 +1296,10 @@ const load = async (): Promise<void> => {
       // INSIDE `mountConversation`, before this very `editor = ...` assignment completes).
       onRepaint: paintSurface,
     });
-    editor.onCommit((txn, meta) => scheduler.onCommit(txn, meta));
+    editor.onCommit((txn, meta) => {
+      passageArrival?.clearIfAffected(footprintOf(editor!.doc, [txn]));
+      scheduler.onCommit(txn, meta);
+    });
     // A scrub session may have left the fade's whole-surface marker on `#editor` itself
     // (scrub-fade.ts's own doc comment: `data-changed-all` sits on the surface, not a child,
     // so `renderScrub`'s per-position `replaceChildren` never clears it). Harmless on the very
@@ -1227,13 +1335,36 @@ const load = async (): Promise<void> => {
     // txn's ids to THIS editor's allocator (`observeIds`) and hands the render to
     // `liveSync.boundary` -- closing both the two-allocators-one-seat gate AND (Finding 1) the
     // composition gate a direct `setDoc` used to skip entirely.
+    // `onApplied` arrives from the passage-arrival work that landed on `main` while this slice
+    // was in review. It is wired HERE, inside `mountEditor`, rather than at the module scope it
+    // originally occupied: this task deleted the `Proxy` live-handle that made a once-built
+    // `writer` survive a scrub teardown, and rebuilds the writer per mount instead. Its body is
+    // unchanged -- it still clears any arrival marker the freshly-minted txn's footprint covers,
+    // against the Client's post-write doc rather than the editor's, which is the point of the
+    // `postDoc` parameter.
     writer = createWriter({
       client: client!, editor, scheduler, boundary: liveSync.boundary, post, mentionableSeats,
       editorReady: () => editor !== null,
+      onApplied: (txn, postDoc) => {
+        passageArrival?.clearIfAffected(footprintOf(postDoc, [txn]));
+      },
     });
   };
   mountEditor();
-
+  const removedPassageHost = document.createElement("div");
+  removedPassageHost.className = "removed-passage-arrival";
+  removedPassageHost.hidden = true;
+  $("editor").before(removedPassageHost);
+  removedPassage = createRemovedPassagePresenter({
+    host: removedPassageHost,
+    locate: elementAtCollapsePoint,
+  });
+  passageMarker = createPassageMarker();
+  passageArrival = createPassageArrivalController({
+    resolve: resolvePassage,
+    navigate: navigateToPassage,
+    marker: passageMarker,
+  });
   attributionPainter = createAttributionPainter({
     editorEl: $("editor"),
     mastheadEl: $("masthead-attribution"),
@@ -1251,6 +1382,10 @@ const load = async (): Promise<void> => {
     editor: () => editor,
     features: DOCUMENT_FEATURES,
   });
+  $("editor").setAttribute(
+    "aria-keyshortcuts",
+    "F6 Shift+F6 Alt+F10 Meta+Shift+M Control+Shift+M",
+  );
 
   const imageUploads = createImageUploadPresenter($("image-uploads"));
   installImageIngest({
@@ -1280,6 +1415,25 @@ const load = async (): Promise<void> => {
   // Selection tools: one floating toolbar outside the editor's owned DOM. Formatting actions
   // call the editor API directly; comments still enter through Task 8's one write door and open
   // the Study pane on the newly minted thread.
+  const commentOnSelection = (from: number, to: number): void => {
+    try {
+      const handle = writer?.comment(from, to);
+      if (handle) {
+        activeHandle = handle;
+        paintPane();
+        // Both toolbar and keyboard comment paths consume the document selection immediately
+        // after this callback returns. Focus on the next frame so the fresh reply editor receives
+        // the real caret after that cleanup, not a focus ring with its selection removed.
+        requestAnimationFrame(() => {
+          if (activeHandle === handle) composer.focus();
+        });
+      }
+    } catch (err) {
+      if (!(err instanceof MintRefusedError)) throw err;
+      reportRefusal();
+    }
+  };
+
   attachFloatingToolbar({
     host: $("editor"),
     features: DOCUMENT_FEATURES,
@@ -1288,15 +1442,7 @@ const load = async (): Promise<void> => {
     ...(documentSurface !== null ? { surfaceId: documentSurface.id } : {}),
     editor: () => editor,
     getSelection: () => editor?.selectionOffsets() ?? null,
-    onComment: (from, to) => {
-      try {
-        const handle = writer?.comment(from, to);
-        if (handle) { activeHandle = handle; paintPane(); }
-      } catch (err) {
-        if (!(err instanceof MintRefusedError)) throw err;
-        reportRefusal();
-      }
-    },
+    onComment: commentOnSelection,
   });
 
   // Composition safety (gate 4): compositionstart/compositionend BUBBLE (unlike blur), so
@@ -1376,6 +1522,18 @@ const load = async (): Promise<void> => {
     if (!surface) return;
     const current = surface.editor();
     if (!current) return;
+    if (isCommentSelectionShortcut(e) && surface.features.comment) {
+      const range = current.selectionOffsets();
+      if (range !== null && range.from !== range.to) {
+        e.preventDefault();
+        commentOnSelection(range.from, range.to);
+        // The range is now a durable anchor. Consume the native selection just as the toolbar's
+        // comment button does, so its floating controls do not immediately reopen over prose
+        // whose next action has moved to the thread pane.
+        window.getSelection()?.removeAllRanges();
+      }
+      return;
+    }
     const b = matchHeadingBinding(e, surface.features.blocks);
     if (b) {
       e.preventDefault();
@@ -1499,6 +1657,7 @@ const load = async (): Promise<void> => {
     pendingLocalEdits: () => scheduler.pendingCount(),
     flush: () => { scheduler.flush(); },
     destroyEditor: () => {
+      passageMarker?.clear();
       editor?.destroy();
       editor = null;
       // Fix round 1, Critical: "prefer ALSO disabling the pane/composer/ingest controls on
@@ -1598,6 +1757,27 @@ const load = async (): Promise<void> => {
     if (at === null) return;
     scrub.positionTo(stepPosition(at, intent.delta, client!.logKeys().length));
   });
+
+  requestPassageArrival = (handle, source) => {
+    runAfterScrubAtHead({
+      active: scrub.active,
+      exit: exitScrub,
+      requestFrame: requestAnimationFrame,
+    }, () => { passageArrival?.arrive(handle, source); });
+  };
+  requestPassageRestore = (handle) => {
+    runAfterScrubAtHead({
+      active: scrub.active,
+      exit: exitScrub,
+      requestFrame: requestAnimationFrame,
+    }, () => { passageArrival?.restore(handle); });
+  };
+  passageHash = createPassageHashCoordinator({
+    browser: window,
+    arrive: requestPassageArrival,
+    restore: requestPassageRestore,
+  });
+  passageHash.start();
 };
 
 // A bootstrap failure gets the SAME visible surface rather than a blank page and a console
@@ -1621,6 +1801,8 @@ void load().then(connect).catch((err: unknown) => {
 });
 
 const flushForPageExit = (): void => {
+  passageMarker?.clear();
+  removedPassage?.clear();
   flushLocalEdits?.();
   poster?.flushForUnload();
 };

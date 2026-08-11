@@ -1,4 +1,4 @@
-import { apply, positionCount, attributesAt, addMark, tx, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, readingOf, recordHint, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink } from "@zettel/model";
+import { apply, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, readingOf, recordHint, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink } from "@zettel/model";
 import { project, projector, type Decoration, type ProjTree } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset } from "./selection.js";
@@ -759,6 +759,24 @@ export const mount = (
       return node instanceof HTMLElement && node.hasAttribute("data-z-island") ? node : null;
     };
 
+    const renderedIsland = (id: PositionId): HTMLElement | null => {
+      const key = `${id.agent}:${id.counter}`;
+      return [...hostEl.querySelectorAll<HTMLElement>("[data-z-island]")]
+        .find((candidate) => candidate.getAttribute("data-z-island") === key) ?? null;
+    };
+
+    // The registered, rendered island occupying the position immediately before a block
+    // marker. Unregistered islands paint as a text placeholder and are ordinary inline content;
+    // only a real ce=false shell is a void the keyboard can select atomically.
+    const islandImmediatelyBefore = (block: { off: number }): PositionId | null => {
+      if (block.off <= 0) return null;
+      const doc = ctx.getDoc();
+      const id = positionIdAt(doc, block.off - 1);
+      const first = doc.store.runsFrom(id)[Symbol.iterator]().next().value;
+      if (first === undefined || first.deleted === true || first.kind !== "island") return null;
+      return renderedIsland(first.id) === null ? null : first.id;
+    };
+
     // ROUTING (Task 6, carry-in 3): a cell `<td>` host is ce=true INSIDE the
     // ce=false table shell, itself under rootEl -- so a beforeinput/keydown fired
     // at a cell BUBBLES to rootEl and reaches the ROOT binding's listener too.
@@ -1455,6 +1473,31 @@ export const mount = (
       redoStack = [];
       resetBurst();
       return true;
+    };
+
+    // Backspace from the empty leaf immediately after a void is a two-step deletion: retire
+    // the empty block now and select the void, so a SECOND Backspace is the explicit gesture
+    // that removes it. Letting the browser own this boundary makes getTargetRanges() select the
+    // ce=false island itself, skipping that intermediate state and deleting content too early.
+    const commitEmptyBlockBeforeIsland = (
+      block: { markerId: PositionId; off: number },
+      range: Sel,
+      islandId: PositionId,
+    ): void => {
+      const doc = ctx.getDoc();
+      const group = `group-${groupSeq++}`;
+      const meta = { origin: "user", agent: alloc.agent, undoGroup: group };
+      const txn = tx(meta, spliceAt(doc, block.off, 1, [], undefined, undefined, alloc.alloc(1)[0]!));
+      ctx.commit(txn, "edit");
+      syncDom();
+
+      const islandOffset = block.off - 1;
+      const selectedIsland: Sel = { lo: islandOffset, hi: islandOffset + 1 };
+      renderedIsland(islandId)?.focus({ preventScroll: true });
+      writeSelection(selectedIsland);
+      pushUndo({ group, selBefore: range, selAfter: selectedIsland });
+      redoStack = [];
+      resetBurst();
     };
 
     // The no-selection fallback, split by what the caller is about to do with it (ADR 021).
@@ -2591,18 +2634,26 @@ export const mount = (
         return;
       }
       if (key === "backspace" && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        // Structural Backspace at a list-item's content start. The FIRST item
-        // outdents (identical to Shift+Tab); a LATER item merges into the block
-        // above (delete its own marker). Fires ONLY for a COLLAPSED caret at
-        // content-start of a list-item -- every other Backspace (mid-item, a
-        // range, a non-list block) returns WITHOUT preventDefault so onInput's
-        // delete path (or the browser) handles it. Ctrl/Cmd/Alt+Backspace
-        // (word/line delete) is likewise not captured.
+        // Structural Backspace has two content-start cases. An empty leaf immediately after a
+        // rendered island retires its OWN marker and selects that void; a SECOND Backspace may
+        // then delete the selected island. A list-item keeps its existing outdent/merge rules.
+        // Every other Backspace falls through to beforeinput/browser handling unchanged.
         const r = resolveRange();
         if (r === null || r.lo !== r.hi) return; // a real range -> normal delete path
         const bi = blockInfo(r.lo);
-        if (bi === null || bi.type !== "list-item") return; // non-list -> unchanged
-        if (r.lo !== bi.off + 1) return; // not at content-start -> ordinary char delete
+        if (bi === null || r.lo !== bi.off + 1) return; // not at content-start -> ordinary char delete
+
+        if (bi.type !== "list-item" && isBlockEmpty(bi) && !hasChildBlocks(bi.markerId)) {
+          const precedingIslandId = islandImmediatelyBefore(bi);
+          if (precedingIslandId !== null) {
+            e.preventDefault();
+            markHandled();
+            loop.runExclusive(() => commitEmptyBlockBeforeIsland(bi, r, precedingIslandId));
+            return;
+          }
+        }
+
+        if (bi.type !== "list-item") return; // non-list without the void boundary -> unchanged
         // This IS a structural Backspace.
         e.preventDefault();
         markHandled(); // defensive: suppress a residual native deleteContentBackward beforeinput (the Ctrl+K precedent)
