@@ -80,3 +80,53 @@ is measured. A fix slice should confirm it before building on it.
 - A contention repro is the gate: a green idle run is worthless evidence for a load-dependent
   flake. Saturate the cores, then prove the knob you turned is actually wired.
 - Confirm or refute the sync-spawn-starves-the-stub mechanism before designing around it.
+
+---
+
+## Addendum, 2026-08-11 (butler idle-exit slice) — finding STANDS, mechanism REFUTED, filed set incomplete
+
+This slice measured this file's flake directly, as a side effect of Task 7 changing
+`fetchRoster`'s failure classification in `tools/zettel-cli/src/watch/dispatch.ts`. This is an
+addendum, not a correction to the finding above — **the finding stands**, and this doc is **NOT
+closed**.
+
+**The flake itself: confirmed, still live.** Measured under 40 busy loops on 16 cores, 8 runs per
+arm: "a slow roster does not hold up a reply" failed **8/8 on both `main` and this branch**,
+always on the same assertion — `Date.now() - started < 750` (the wall-clock elapsed-time check
+quoted at the top of this file). Contention makes it fail reliably, on both arms alike; this slice
+did not introduce or fix it.
+
+**The proposed mechanism (sync-spawn starving the in-process stub server) is REFUTED.** `run()` in
+`tools/zettel-cli/test/*.test.ts`'s harness is `execFileAsync`, not a synchronous spawn — it never
+parks the event loop hosting the stub. The observed failure is exactly what it looks like: the
+`Date.now() - started < 750` elapsed-time assertion losing its race under load, not a starved
+stub. The "recorded failure of exactly that shape" cited above as the likely mechanism does not
+apply to this file's harness.
+
+**The flake set is larger than filed.** Beyond the two assertions quoted in "The defect" above,
+`--butler=<url> is consumed…` also fails, on the same 100ms roster budget this file's tests all
+race against.
+
+**Two fixture bugs found and fixed by this slice, separate from the flake itself** (both in
+`tools/zettel-cli/test/reply-mentions.test.ts`, both pre-existing, neither the wall-clock flake):
+
+1. `"an unreachable butler"` used `http://127.0.0.1:1`. Port 1 is on undici's Fetch-spec bad-port
+   blocklist, so the request never reaches a listener and never produces `ECONNREFUSED` — it was
+   never actually testing a refused connection. Fixed with a `closedPort()` helper (bind an
+   ephemeral port, then free it) in place of the literal port.
+2. `"a slow roster"` appended `?slow` to the base `--butler` URL. `fetchRoster` builds its request
+   as `` `${butler}/roster` ``, so `http://host:port?slow` + `/roster` parses to pathname `/` with
+   search `?slow/roster` — a 404 in ~30ms, never `/roster?slow`. The stub server's slow branch was
+   unreachable dead code; the test was exercising a fast 404, not a slow roster. Fixed by giving
+   this test its own dedicated server that always delays on `/roster`.
+
+**Fixing the second one costs margin, deliberately spent and recorded rather than hidden.** Once
+the fixture genuinely reaches the stub's slow branch, the test burns the full 100ms roster timeout
+before falling back, instead of the ~30ms the broken fixture cost — roughly 85ms more of an
+unchanged 750ms budget. Measured no change in failure counts across 16 runs (8 busy-loop runs ×
+2 arms) from this alone; it narrows the flake's margin without being its cause, since the
+attribution above already ruled `?slow` out as cause on both `main` and this branch before the fix
+existed.
+
+This addendum does not propose a fix for the underlying wall-clock flake — that remains exactly
+the ask in "What a fix slice needs" above, unchanged and still open.
