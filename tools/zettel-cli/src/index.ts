@@ -603,8 +603,20 @@ const isMisplacedSurgicalReviseOption = (value: string): boolean =>
 // echo it without each re-deriving it.
 let ACTING: SeatRead | null = null;
 
-const EDIT_FROM_TERMINAL_HINT =
-  "If you are launching the editor as a human, run 'zettel edit' from your own terminal.";
+// THE EXIT FROM THE WALL, and it belongs to ONE verb.
+//
+// The TTY gate is right — a headless process must not wear a human seat — but its consequence
+// was stated nowhere, so the invariant read as a dead end. The exit is that a human runs the
+// editor from their own terminal.
+//
+// Said only for `edit`, because that is the only verb it answers. Appended to every refusal it
+// becomes a non-sequitur: `zettel append` fails and the last thing the caller is told is to go
+// and run a different command they never asked for. A hint that fires where it does not apply
+// teaches the reader to stop reading the hint.
+const editFromTerminalHint = (): string =>
+  verb === "edit"
+    ? " If you are launching the editor as a human, run 'zettel edit' from your own terminal."
+    : "";
 
 // Read verbs attribute nothing, so an unnamed session may still read (cmdRead falls back to
 // "anonymous/read" itself). Every write path demands an identity through THIS one accessor
@@ -622,7 +634,7 @@ const requireAgent = (dir: string | null): string => {
       ? `no agent identity for a write; ${SCRIPTED_SEAT_ESCAPES}.`
       : `a global seat '${global.seat}' is stored, but it is ${GLOBAL_SEAT_CONDITION}. ` +
         `For this invocation, ${SCRIPTED_SEAT_ESCAPES}.`;
-    throw new Error(`${refusal} ${EDIT_FROM_TERMINAL_HINT}`);
+    throw new Error(`${refusal}${editFromTerminalHint()}`);
   }
   // The SAME accessor that makes an identity mandatory makes it WELL-FORMED, for the same
   // structural reason: a verb list has to be remembered, and a check every door performs for

@@ -168,10 +168,10 @@ test("a non-TTY write with no global identity gives only explicit-seat escapes a
       `must give the explicit-seat escapes, got: ${err}`,
     );
     assert.doesNotMatch(err, /global|seat --global/, "with no global identity there is no global state to explain");
-    assert.match(
+    assert.doesNotMatch(
       err,
-      /If you are launching the editor as a human, run 'zettel edit' from your own terminal\./,
-      `must tell a human how to launch the editor, got: ${err}`,
+      /zettel edit/,
+      `an append refusal must not end by recommending a verb the caller never ran, got: ${err}`,
     );
   } finally {
     rmSync(h, { recursive: true, force: true });
@@ -194,6 +194,25 @@ test("a non-TTY write names the stored global identity that does not apply", () 
       err.includes(`For this invocation, ${SCRIPTED_SEAT_ESCAPES}.`),
       `must give the explicit-seat escapes, got: ${err}`,
     );
+  } finally {
+    rmSync(h, { recursive: true, force: true });
+  }
+});
+
+// The TTY gate is a good invariant whose CONSEQUENCE was unstated: a new user tried to launch the
+// editor headless, was correctly refused, and had no way to learn that the answer is "a human runs
+// it from their own terminal". The hint is scoped to `edit` because that is the only verb it
+// answers — the sibling gates above pin its absence everywhere else.
+//
+// This refuses inside requireAgent, before edit.ts binds a port or spawns anything, so the test
+// starts no servers.
+test("an edit refusal names the one exit a human has: their own terminal", () => {
+  const h = home();
+  const rec = join(h, "r.zettel");
+  try {
+    cli(["init", rec, "--agent", "claude"], h);
+
+    const err = cliFails(["edit", rec], h);
     assert.match(
       err,
       /If you are launching the editor as a human, run 'zettel edit' from your own terminal\./,
