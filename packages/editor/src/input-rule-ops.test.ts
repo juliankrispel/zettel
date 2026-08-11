@@ -95,11 +95,12 @@ test("'- ' makes a bullet list containing one item, and the dash is gone", () =>
   expect(materialize(after).replace(/ /g, "")).toBe(""); // no text left: the "-" was consumed
 });
 
-test("'1. ' makes an ORDERED list — the container type is what makes it ordered", () => {
-  const { after } = fire("1.", " ");
+test("'2. ' makes an ORDERED list whose container preserves the typed start", () => {
+  const { after } = fire("2.", " ");
   const tree = project(after);
   expect(tree.children[0]!.blockType).toBe("ordered-list");
   expect(tree.children[0]!.children[0]!.blockType).toBe("list-item");
+  expect(attributesAt(after, 0)["start"]).toBe(2);
 });
 
 test("a list rule inside a blockquote keeps the new list inside that blockquote", () => {

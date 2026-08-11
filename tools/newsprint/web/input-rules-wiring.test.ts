@@ -129,6 +129,21 @@ test("'1. ' converts to an ordered list", () => {
   expect(el.querySelector("ul")).toBeNull();
 });
 
+test("'2. ' preserves the typed start on the ordered-list record and its mounted DOM", () => {
+  const { deps } = setup("2.");
+  expect(handleVocabularyKeydown(key(" "), deps)).toBe(true);
+
+  const list = el.querySelector<HTMLOListElement>("ol");
+  expect(list).not.toBeNull();
+  expect(list!.start).toBe(2);
+  expect(list!.getAttribute("start")).toBe("2");
+  expect(attributesAt(editor!.doc, 0)["start"]).toBe(2);
+
+  editor!.undo();
+  expect(el.querySelector("ol")).toBeNull();
+  expect(el.textContent).toBe("2.");
+});
+
 test("'[ ] ' converts to an unchecked task list item", () => {
   const { deps } = setup("[ ]");
   expect(handleVocabularyKeydown(key(" "), deps)).toBe(true);

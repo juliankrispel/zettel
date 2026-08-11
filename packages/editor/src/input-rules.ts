@@ -9,13 +9,14 @@
 // build; applying it (container marker + indent + turnInto, as one dispatch) is the
 // surface's job.
 export type InputRule =
-  | { readonly kind: "block"; readonly blockType: "list-item" | "ordered-list-item" | "task-list-item" | "blockquote" | "heading" | "heading-2" | "heading-3"; readonly consume: number; readonly checked?: boolean }
+  | { readonly kind: "block"; readonly blockType: "list-item" | "ordered-list-item" | "task-list-item" | "blockquote" | "heading" | "heading-2" | "heading-3"; readonly consume: number; readonly checked?: boolean; readonly start?: number }
   | { readonly kind: "code"; readonly lang: string | undefined; readonly consume: number }
   | { readonly kind: "inline-code"; readonly open: number; readonly close: number };
 
-// The typed start number is deliberately NOT captured: G-3 renumbers on export
-// (`3. 7. 9.` exits as `1. 2. 3.`), so storing it would store something no reader sees.
-const ORDERED = /^\d+\.$/;
+// An ordered list has one semantic start, distinct from the spelling of every later marker.
+// Preserve that first typed number so `2. ` creates a real list beginning at two; subsequent
+// items still follow the browser's ordinary consecutive numbering.
+const ORDERED = /^(\d+)\.$/;
 
 const FENCE = "```";
 
@@ -81,8 +82,13 @@ export const matchInputRule = (
   if (textBeforeCaret === "[ ]") return { kind: "block", blockType: "task-list-item", consume: 3, checked: false };
   if (textBeforeCaret === "[x]" || textBeforeCaret === "[X]") return { kind: "block", blockType: "task-list-item", consume: 3, checked: true };
   if (textBeforeCaret === ">") return { kind: "block", blockType: "blockquote", consume: 1 };
-  if (ORDERED.test(textBeforeCaret)) {
-    return { kind: "block", blockType: "ordered-list-item", consume: textBeforeCaret.length };
+  const ordered = ORDERED.exec(textBeforeCaret);
+  if (ordered !== null) {
+    const start = Number(ordered[1]);
+    // Refuse an integer JavaScript cannot persist exactly. Leaving the trigger literal is
+    // preferable to silently starting a list at a different number.
+    if (!Number.isSafeInteger(start)) return null;
+    return { kind: "block", blockType: "ordered-list-item", consume: textBeforeCaret.length, start };
   }
   return null;
 };

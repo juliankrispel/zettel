@@ -14,18 +14,18 @@ test("'* ' and '+ ' are the same rule", () => {
 });
 
 test("'1. ' becomes an ordered list item; any digits work, and consume covers them all", () => {
-  expect(matchInputRule("1.", "paragraph", " ", false)).toEqual({ kind: "block", blockType: "ordered-list-item", consume: 2 });
-  expect(matchInputRule("42.", "paragraph", " ", false)).toEqual({ kind: "block", blockType: "ordered-list-item", consume: 3 });
-  expect(matchInputRule("0.", "paragraph", " ", false)).toEqual({ kind: "block", blockType: "ordered-list-item", consume: 2 });
+  expect(matchInputRule("1.", "paragraph", " ", false)).toEqual({ kind: "block", blockType: "ordered-list-item", consume: 2, start: 1 });
+  expect(matchInputRule("42.", "paragraph", " ", false)).toEqual({ kind: "block", blockType: "ordered-list-item", consume: 3, start: 42 });
+  expect(matchInputRule("0.", "paragraph", " ", false)).toEqual({ kind: "block", blockType: "ordered-list-item", consume: 2, start: 0 });
 });
 
-test("the typed START NUMBER is not carried — G-3 renumbers on export anyway", () => {
-  // `3. 7. 9.` exits as `1. 2. 3.` (spec G-3), so a rule that preserved the typed
-  // number would be storing something no reader ever sees. The digits are consumed
-  // and discarded; the ONLY thing the rule reports is "this is an ordered item".
-  const three = matchInputRule("3.", "paragraph", " ", false);
-  expect(three).toEqual(matchInputRule("7.", "paragraph", " ", false)); // indistinguishable
-  expect(JSON.stringify(three)).not.toContain("3");
+test("the typed start number is carried as ordered-list container state", () => {
+  expect(matchInputRule("3.", "paragraph", " ", false)).toMatchObject({ start: 3 });
+  expect(matchInputRule("7.", "paragraph", " ", false)).toMatchObject({ start: 7 });
+});
+
+test("an ordered-list trigger too large to persist exactly stays literal", () => {
+  expect(matchInputRule("999999999999999999999.", "paragraph", " ", false)).toBeNull();
 });
 
 test("'1)' is NOT a trigger — period form only", () => {

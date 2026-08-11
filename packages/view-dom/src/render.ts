@@ -1,4 +1,4 @@
-import { canonicalJson, serializePositionId, type Doc, type PositionId, type Attrs } from "@zettel/model";
+import { attributesAt, canonicalJson, offsetOf, serializePositionId, type Doc, type PositionId, type Attrs } from "@zettel/model";
 import type { ProjTree, BlockNode, ChildNode, ShadowNode } from "@zettel/projection";
 import { getIslandView } from "./islands/island-registry.js";
 import type { IslandRenderCtx } from "./islands/island-registry.js";
@@ -21,6 +21,20 @@ export const zid = (id: PositionId): string => `${id.agent}:${id.counter}`;
 export const setBlockIdentity = (el: HTMLElement, id: PositionId): void => {
   el.setAttribute("data-z", zid(id));
   el.id = serializePositionId(id);
+};
+
+// Ordered-list numbering is container state, stored on the container marker. Read it from
+// the record rather than inferring it from the first item: the item text no longer contains
+// the trigger after the input rule consumes `2.`.
+export const syncOrderedListStart = (el: HTMLElement, b: BlockNode, doc?: Doc): void => {
+  if (b.blockType !== "ordered-list") return;
+  const off = doc === undefined ? null : offsetOf(doc, b.id);
+  const start = off === null || doc === undefined ? undefined : attributesAt(doc, off)["start"];
+  if (typeof start === "number" && Number.isSafeInteger(start)) {
+    el.setAttribute("start", String(start));
+  } else {
+    el.removeAttribute("start");
+  }
 };
 
 // Canonical inline-mark nesting: OUTER first. strong wraps em wraps code. `code` is LAST,
@@ -311,6 +325,7 @@ export const captureInline = (
 export const renderBlock = (b: BlockNode, map: OffsetMap, doc?: Doc): HTMLElement => {
   const el = document.createElement(blockTag(b.blockType));
   setBlockIdentity(el, b.id);
+  syncOrderedListStart(el, b, doc);
   const inlines = captureInline(el, b, doc);
   for (const child of b.children) el.appendChild(renderBlock(child, map, doc));
   map.blocks.set(el, { markerId: b.id, inlines });

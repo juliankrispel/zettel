@@ -148,6 +148,22 @@ export const inputRuleOps = (
   ]));
   ops.push(turnInto(doc, markerId, "list-item", alloc.alloc(1)[0]!));
   ops.push(indent(doc, markerId, listId, alloc.alloc(1)[0]!));
+  if (rule.blockType === "ordered-list-item" && rule.start !== undefined) {
+    // The container is minted by this same compound transaction, so addMark(doc, ...)
+    // cannot address it by a pre-transaction offset. Exact id anchors can: once the splice
+    // lands they cover precisely the new marker, independent of its eventual offset.
+    ops.push({
+      op: "mark",
+      markOp: {
+        id: alloc.alloc(1)[0]!,
+        type: "start",
+        action: "add",
+        start: { ref: listId, bias: "before" },
+        end: { ref: listId, bias: "after" },
+        value: rule.start,
+      },
+    });
+  }
   if (checked !== undefined) ops.push(addMark(doc, markerOffset, markerOffset + 1, "checked", alloc.alloc(1)[0]!, checked));
   return { ops, select: caretAt(1) }; // +1 for the container marker inserted before
 };

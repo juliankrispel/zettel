@@ -1,6 +1,6 @@
 import type { ProjTree, BlockNode, ChildNode as ProjChild } from "@zettel/projection";
 import type { Doc } from "@zettel/model";
-import { blockTag, captureInline, renderBlock, renderShadow, setBlockIdentity, shadowKey, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
+import { blockTag, captureInline, renderBlock, renderShadow, setBlockIdentity, shadowKey, syncOrderedListStart, zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
 
 // Two-generation node map: BlockNode (the projector's own object identity) -> the element +
 // offset entry it produced. `reconcile` builds a FRESH one every call and hands it back; the
@@ -126,6 +126,7 @@ const reconcileBlockInto = (
   counters: { touched: number; removed: number },
   doc?: Doc,
 ): void => {
+  syncOrderedListStart(el, b, doc);
   const { blockChildren: ownBlockChildren, textNodes, br, staleInlineNodes, islands } = partitionChildren(el);
   const blockChildren = existingBlockChildren ?? ownBlockChildren;
 
