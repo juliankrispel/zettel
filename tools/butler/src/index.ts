@@ -4,12 +4,45 @@ import { resolve } from "node:path";
 import { createButler } from "./server.ts";
 import { claimButlerLock } from "./lock.ts";
 
-// CLI: `butler <docDir> [port]`. docDir must contain (or will grow) `base.json`
-// and a `txns/` directory. Fails loud on a missing directory — no silent default.
-const [, , docArg, portArg] = process.argv;
+// CLI: `butler <docDir> [port] [--idle-exit <secs>]`. docDir must contain (or will grow)
+// `base.json` and a `txns/` directory. Fails loud on a missing directory — no silent default.
+
+// FLAGS BEFORE POSITIONALS. `--idle-exit` is stripped out first so that `<docDir> [port]` keeps
+// meaning exactly what it meant before this flag existed -- including `PORT` in the environment
+// beating the positional.
+const argv = process.argv.slice(2);
+const positional: string[] = [];
+let idleExitSecs: number | null = null;
+
+for (let i = 0; i < argv.length; i++) {
+  const arg = argv[i]!;
+  const inline = arg.startsWith("--idle-exit=");
+  if (arg === "--idle-exit" || inline) {
+    const raw = inline ? arg.slice("--idle-exit=".length) : argv[++i];
+    const secs = Number(raw);
+    // Refuse rather than guess: a mistyped budget that silently became a default would be a
+    // lifetime nobody chose, which is the whole defect this flag exists to remove.
+    if (raw === undefined || raw === "" || !Number.isFinite(secs) || secs <= 0) {
+      console.error(
+        `butler: --idle-exit wants a positive number of seconds, got ${JSON.stringify(raw ?? "")}`,
+      );
+      process.exit(1);
+    }
+    idleExitSecs = secs;
+    continue;
+  }
+  positional.push(arg);
+}
+
+const [docArg, portArg] = positional;
 
 if (!docArg || docArg === "-h" || docArg === "--help") {
-  console.error("usage: butler <docDir> [port]   (env PORT overrides [port]; default 4321)");
+  console.error(
+    "usage: butler <docDir> [port] [--idle-exit <secs>]\n" +
+    "  env PORT overrides [port]; default 4321\n" +
+    "  --idle-exit <secs>  exit 0 after <secs> with no connected client. `zettel edit` passes\n" +
+    "                      this; a butler you start by hand runs until you stop it.",
+  );
   process.exit(docArg ? 0 : 1);
 }
 
@@ -42,7 +75,22 @@ if (!claim.ok) {
   process.exit(1);
 }
 
-const server = createButler(docDir);
+const server = createButler(docDir, {
+  idleExit: idleExitSecs === null ? undefined : {
+    afterMs: idleExitSecs * 1000,
+    onExit: () => {
+      // Say it, and say the way back. An absence a reader has to infer is the failure mode this
+      // whole slice is fixing -- a butler that vanishes without a word is a butler whose absence
+      // gets diagnosed as something else.
+      console.error(
+        `butler: nobody has been connected for ${idleExitSecs}s — exiting. ` +
+        `Nothing was lost; the record is on disk at ${docDir}. ` +
+        `Start another with 'zettel edit ${docDir}'.`,
+      );
+      process.exit(0); // 'exit' releases the lock -- see the process.on("exit") handler above.
+    },
+  },
+});
 
 // A bind failure is the ONE startup error that must not arrive as a Node stack trace: it is the
 // error a human is most likely to cause (a second `zettel edit`, a stale process) and the one

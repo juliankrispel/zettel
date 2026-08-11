@@ -2,12 +2,16 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { idleWatch } from "../src/idle.ts";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { createButler } from "../src/server.ts";
+import { spawn } from "node:child_process";
+import * as net from "node:net";
+import { butlerLockPath } from "../src/lock.ts";
 
 // Unit gates on the countdown itself. Real timers at tiny values rather than mocked ones: the
 // thing under test IS a timer, and a mocked clock would gate the arithmetic around an
@@ -377,4 +381,89 @@ test("without idleExit, createButler arms nothing at all", { timeout: 15_000 }, 
     server.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// Process-level gates. The flag parse and the exit live in index.ts's startup sequence, which
+// createButler-based tests never reach -- the same reason single-instance.test.ts exists.
+
+const CLI_HERE = dirname(fileURLToPath(import.meta.url));
+const BUTLER_ENTRY = join(CLI_HERE, "..", "src", "index.ts");
+const TSX = fileURLToPath(import.meta.resolve("tsx"));
+
+const freePort = (): Promise<number> =>
+  new Promise((res) => {
+    const srv = net.createServer();
+    srv.listen(0, "127.0.0.1", () => {
+      const { port } = srv.address() as AddressInfo;
+      srv.close(() => res(port));
+    });
+  });
+
+const exitOf = (proc: ReturnType<typeof spawn>): Promise<{ code: number | null; stderr: string }> =>
+  new Promise((res) => {
+    let stderr = "";
+    proc.stderr?.on("data", (b) => { stderr += String(b); });
+    proc.on("exit", (code) => res({ code, stderr }));
+  });
+
+const startButler = async (dir: string, port: number, args: string[] = []) => {
+  const proc = spawn("node", ["--import", TSX, BUTLER_ENTRY, dir, String(port), ...args], {
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const done = exitOf(proc);
+  for (let i = 0; i < 100; i++) {
+    try {
+      if ((await fetch(`http://127.0.0.1:${port}/doc`)).ok) break;
+    } catch { /* not up yet */ }
+    await delay(100);
+  }
+  return { proc, done };
+};
+
+test("a spawned butler with --idle-exit exits 0 when nobody ever connects", { timeout: 30_000 }, async () => {
+  const dir = bootDoc();
+  const port = await freePort();
+  const { proc, done } = await startButler(dir, port, ["--idle-exit", "1"]);
+  try {
+    const { code, stderr } = await Promise.race([
+      done,
+      delay(10_000).then(() => { throw new Error("butler never exited"); }),
+    ]);
+    assert.equal(code, 0, "an idle-exit is an ordinary end, not a failure");
+    assert.match(stderr, /idle/i, "the exit must say why it happened");
+    assert.match(stderr, /zettel edit/, "and must name the way back");
+    // The lock is released on the way out, so the next butler need not wait to discover it.
+    assert.equal(existsSync(butlerLockPath(dir)), false);
+  } finally {
+    proc.kill("SIGKILL");
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a hand-started butler (no flag) is still running after two idle windows", { timeout: 30_000 }, async () => {
+  const dir = bootDoc();
+  const port = await freePort();
+  const { proc } = await startButler(dir, port);
+  try {
+    await delay(3000); // 2N against the 1s used above, and 25x the largest value in these tests
+    assert.equal(proc.exitCode, null, "nothing armed a countdown, so nothing may end it");
+    assert.equal((await fetch(`http://127.0.0.1:${port}/doc`)).ok, true);
+  } finally {
+    proc.kill("SIGKILL");
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--idle-exit refuses a value that is not a positive number, loudly and non-zero", { timeout: 30_000 }, async () => {
+  const dir = bootDoc();
+  const port = await freePort();
+  for (const bad of ["0", "-5", "soon", ""]) {
+    const proc = spawn("node", ["--import", TSX, BUTLER_ENTRY, dir, String(port), "--idle-exit", bad], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const { code, stderr } = await exitOf(proc);
+    assert.equal(code, 1, `--idle-exit ${JSON.stringify(bad)} must refuse, not guess`);
+    assert.match(stderr, /--idle-exit/);
+  }
+  rmSync(dir, { recursive: true, force: true });
 });
