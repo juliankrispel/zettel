@@ -106,7 +106,7 @@ test("the wide Margin docks beside live prose, remeasures its rail, and becomes 
     await page.locator(".pane-action").hover();
     await expect(page.locator(".pane-tooltip-root", { has: page.locator(".pane-action") }).getByRole("tooltip")).toBeVisible();
     await page.locator(".pane-locate").click();
-    await expect(page.locator(`[class~="zthread-${thread}"].attention-read-target`).first()).toBeVisible();
+    await expect(page.locator("[data-passage-marker-line]").first()).toBeVisible();
     await page.waitForTimeout(350);
 
     const wide = await page.evaluate(() => {
@@ -215,8 +215,11 @@ test("the wide Margin docks beside live prose, remeasures its rail, and becomes 
     await page.locator("#pane").evaluate((pane) => { pane.scrollTop = 0; });
     await expect(page.locator("#pane-sticky-header")).not.toHaveClass(/is-collapsed/);
 
-    // Capture the settled reading hierarchy, not the short-lived arrival affordance.
-    await expect(page.locator(".attention-read-target")).toHaveCount(0, { timeout: 7_000 });
+    // The chosen marker does not fade: it remains until a later arrival or a target mutation.
+    // Pin that product rule, then remove the reader-local overlay only for the hierarchy plate.
+    await page.waitForTimeout(4_700);
+    await expect(page.locator("[data-passage-marker-line]").first()).toBeVisible();
+    await page.locator(".passage-marker-layer").evaluate((layer) => layer.remove());
     await test.info().attach("docked-margin-wide", {
       body: await page.screenshot(), contentType: "image/png",
     });

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
-import { createPassageArrivalController } from "./passage-arrival.ts";
+import { createPassageArrivalController, runAfterScrubAtHead } from "./passage-arrival.ts";
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -97,6 +97,25 @@ test("a transaction footprint clears only when it touches the marked block", () 
   expect(clear).toHaveBeenCalledTimes(1);
 });
 
+test("deleting the marked block clears even when its footprint names the collapse neighbour", () => {
+  const element = document.createElement("p");
+  const clear = vi.fn();
+  let deleted = false;
+  const controller = createPassageArrivalController({
+    resolve: (handle) => deleted
+      ? { kind: "removed", handle, position: 4 }
+      : { kind: "live", handle, blockKey: "writer:9", element },
+    navigate: vi.fn(),
+    marker: { mark: vi.fn(), clear },
+  });
+
+  controller.arrive("9.d3JpdGVy", "notification");
+  deleted = true;
+
+  expect(controller.clearIfAffected(["writer:1"])).toBe(true);
+  expect(clear).toHaveBeenCalledTimes(1);
+});
+
 test("a removed passage clears the old mark and navigates to its collapse point", () => {
   const live = document.createElement("p");
   const clear = vi.fn();
@@ -117,4 +136,25 @@ test("a removed passage clears the old mark and navigates to its collapse point"
     { kind: "removed", handle: "removed", position: 17 },
     "hash",
   );
+});
+
+test("an arrival during scrub exits to head and waits for remounted geometry", () => {
+  const steps: string[] = [];
+  const frames: FrameRequestCallback[] = [];
+  let active = true;
+  let frameReceiver: unknown = "not called";
+
+  runAfterScrubAtHead({
+    active: () => active,
+    exit: () => { steps.push("exit-to-head"); active = false; },
+    requestFrame: function (this: unknown, callback) {
+      frameReceiver = this;
+      return frames.push(callback) - 1;
+    },
+  }, () => { steps.push("arrive"); });
+
+  expect(steps).toEqual(["exit-to-head"]);
+  expect(frameReceiver, "native requestAnimationFrame must not receive the adapter as `this`").toBeUndefined();
+  frames.shift()!(0);
+  expect(steps).toEqual(["exit-to-head", "arrive"]);
 });

@@ -40,6 +40,7 @@
 //      session.
 import type { Editor } from "@zettel/editor";
 import { boundaryAfterBlock } from "@zettel/editor";
+import type { Doc, Transaction } from "@zettel/model";
 import type { Client } from "../../collab-proto/src/client-core.ts";
 import type { CommitScheduler } from "./commit-scheduler.ts";
 import type { PeerRenderBoundary } from "./boundary-render.ts";
@@ -63,6 +64,8 @@ export interface WriteDeps {
   // same window into one owed render.
   readonly boundary: PeerRenderBoundary;
   readonly mentionableSeats?: () => readonly string[];
+  /** Observe the exact minted transaction against the Client's post-write document. */
+  readonly onApplied?: (txn: Transaction, postDoc: Doc) => void;
   post(file: { name: string; json: string }): void;
 }
 
@@ -125,7 +128,9 @@ export const createWriter = (deps: WriteDeps): Writer => {
   // from rendering".
   const postAndApply = (file: { name: string; json: string }): void => {
     post(file);
-    editor.observeIds(txnOf(txnFromJson(file.json)), { resolveAgainst: client.doc });
+    const txn = txnOf(txnFromJson(file.json));
+    editor.observeIds(txn, { resolveAgainst: client.doc });
+    deps.onApplied?.(txn, client.doc);
     deps.boundary.writeArrived();
   };
 

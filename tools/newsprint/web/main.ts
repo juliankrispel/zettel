@@ -71,6 +71,7 @@ import { createTableOfContents, type TableOfContents } from "./table-of-contents
 import { createPassageMarker, type PassageMarker } from "./passage-marker.ts";
 import {
   createPassageArrivalController,
+  runAfterScrubAtHead,
   type PassageArrivalController,
   type PassageArrivalSource,
   type PassageResolution,
@@ -1379,7 +1380,17 @@ const load = async (): Promise<void> => {
   // then feeds the Client's freshly-minted txn's ids to THIS editor's allocator (`observeIds`)
   // and hands the render to `liveSync.boundary` -- closing both the two-allocators-one-seat
   // gate AND (Finding 1) the composition gate a direct `setDoc` used to skip entirely.
-  writer = createWriter({ client: client!, editor: liveEditor, scheduler, boundary: liveSync.boundary, post, mentionableSeats });
+  writer = createWriter({
+    client: client!,
+    editor: liveEditor,
+    scheduler,
+    boundary: liveSync.boundary,
+    post,
+    mentionableSeats,
+    onApplied: (txn, postDoc) => {
+      passageArrival?.clearIfAffected(footprintOf(postDoc, [txn]));
+    },
+  });
 
   const imageUploads = createImageUploadPresenter($("image-uploads"));
   installImageIngest({
@@ -1663,20 +1674,19 @@ const load = async (): Promise<void> => {
     scrub.positionTo(stepPosition(scrub.position() ?? 0, intent.delta, client!.logKeys().length));
   });
 
-  const afterScrubAtHead = (callback: () => void): void => {
-    if (!scrub.active()) {
-      callback();
-      return;
-    }
-    exitScrub();
-    // `exit()` remounts synchronously, but geometry belongs to the next rendered frame.
-    requestAnimationFrame(callback);
-  };
   requestPassageArrival = (handle, source) => {
-    afterScrubAtHead(() => { passageArrival?.arrive(handle, source); });
+    runAfterScrubAtHead({
+      active: scrub.active,
+      exit: exitScrub,
+      requestFrame: requestAnimationFrame,
+    }, () => { passageArrival?.arrive(handle, source); });
   };
   requestPassageRestore = (handle) => {
-    afterScrubAtHead(() => { passageArrival?.restore(handle); });
+    runAfterScrubAtHead({
+      active: scrub.active,
+      exit: exitScrub,
+      requestFrame: requestAnimationFrame,
+    }, () => { passageArrival?.restore(handle); });
   };
   passageHash = createPassageHashCoordinator({
     browser: window,
@@ -1707,6 +1717,8 @@ void load().then(connect).catch((err: unknown) => {
 });
 
 const flushForPageExit = (): void => {
+  passageMarker?.clear();
+  removedPassage?.clear();
   flushLocalEdits?.();
   poster?.flushForUnload();
 };

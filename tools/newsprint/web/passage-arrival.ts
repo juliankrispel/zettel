@@ -28,6 +28,21 @@ interface ArrivalMarker {
   clear(): void;
 }
 
+/** Exit a historical rendering before resolving an arrival against the remounted live DOM. */
+export const runAfterScrubAtHead = (scrub: {
+  readonly active: () => boolean;
+  readonly exit: () => void;
+  readonly requestFrame: (callback: FrameRequestCallback) => number;
+}, arrive: () => void): void => {
+  const { active, exit, requestFrame } = scrub;
+  if (!active()) {
+    arrive();
+    return;
+  }
+  exit();
+  requestFrame(() => { arrive(); });
+};
+
 export interface PassageArrivalController {
   arrive(handle: string, source: PassageArrivalSource): PassageArrivalOutcome;
   restore(handle: string): PassageArrivalOutcome;
@@ -47,12 +62,14 @@ export const createPassageArrivalController = (opts: {
   readonly marker: ArrivalMarker;
 }): PassageArrivalController => {
   let activeBlockKey: string | null = null;
+  let activeHandle: string | null = null;
 
   const clearFor = (target: PassageResolution): void => {
     if (activeBlockKey === null) return;
     if (target.kind === "live" && target.blockKey === activeBlockKey) return;
     opts.marker.clear();
     activeBlockKey = null;
+    activeHandle = null;
   };
 
   return {
@@ -64,6 +81,7 @@ export const createPassageArrivalController = (opts: {
       if (target.kind === "live") {
         opts.marker.mark(target.element);
         activeBlockKey = target.blockKey;
+        activeHandle = target.handle;
       }
       return target.kind;
     },
@@ -75,9 +93,13 @@ export const createPassageArrivalController = (opts: {
       return target.kind;
     },
     clearIfAffected: (blockKeys) => {
-      if (activeBlockKey === null || !blockKeys.includes(activeBlockKey)) return false;
+      if (activeBlockKey === null || activeHandle === null) return false;
+      const current = opts.resolve(activeHandle);
+      const targetWasRemoved = current.kind !== "live" || current.blockKey !== activeBlockKey;
+      if (!targetWasRemoved && !blockKeys.includes(activeBlockKey)) return false;
       opts.marker.clear();
       activeBlockKey = null;
+      activeHandle = null;
       return true;
     },
   };
