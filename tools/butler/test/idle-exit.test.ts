@@ -174,7 +174,7 @@ test("a butler with no client exits after the idle window, and says why", { time
   }
 });
 
-test("a connected client keeps the butler alive indefinitely", { timeout: 15_000 }, async () => {
+test("a connected client keeps the butler alive indefinitely -- and proves the mechanism was live", { timeout: 15_000 }, async () => {
   const dir = bootDoc();
   let exits = 0;
   const server = createButler(dir, { idleExit: { afterMs: 150, onExit: () => { exits++; } } });
@@ -184,9 +184,39 @@ test("a connected client keeps the butler alive indefinitely", { timeout: 15_000
     client = await connect(port, "cc/resident");
     await delay(700); // several windows
     assert.equal(exits, 0, "a resident agent must never be reaped out from under its doorbell");
+    // Proof the mechanism was actually live, not merely absent: an unwired createButler would
+    // pass the assertion above trivially, because exits never increments regardless of who is
+    // connected. Disconnecting now and requiring the SAME countdown to fire converts "nothing
+    // happened" into "nothing happened, and here is proof something could have."
+    client.close();
+    client = undefined;
+    await delay(400); // past afterMs, now that nobody is connected
+    assert.equal(exits, 1, "the resident leaving must re-arm the very countdown its presence disarmed");
   } finally {
     client?.close();
     server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("server.close() stops an armed countdown -- it must not outlive the server it belonged to", { timeout: 15_000 }, async () => {
+  const dir = bootDoc();
+  let exits = 0;
+  const server = createButler(dir, { idleExit: { afterMs: 300, onExit: () => { exits++; } } });
+  try {
+    await listen(server);
+    assert.equal(exits, 0);
+    await delay(50); // nobody ever connects: the countdown arms and is running
+    server.close();
+    await delay(600); // past the ORIGINAL afterMs window
+    assert.equal(
+      exits,
+      0,
+      "closing the server must stop its countdown, not merely stop noticing it -- an " +
+        "unstopped timer outlives the server it belonged to, firing later on a process with " +
+        "nothing left to be idle from (and keeping the event loop alive to do it)",
+    );
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
