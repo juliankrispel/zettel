@@ -19,26 +19,33 @@
 - **Never `git add -A` or `git add .`.** Stage the paths named in each Commit step, and only those.
 - **Existing assertions must keep passing.** `seat-verb.test.ts:133` and `seat-not-inherited.test.ts:86` match `/seat stored : .*identity\.json/`. The new wording goes on its **own line**, so those regexes are unaffected. Do not rewrite the existing line.
 
-## Prerequisite: a working tree that can run the suites
+## Where the work happens, and how to run things
 
-**`pnpm` cannot run non-interactively in `/Users/juliankrispel/projects/zettel` right now.** Any pnpm command there (including `pnpm exec playwright test` and `pnpm --dir tools/zettel-cli test`) fails its deps-status check with:
+**Workspace:** `/Users/juliankrispel/projects/zettel/.worktrees/cli-seat-tty-gate`, branch
+`agent/cli-seat-tty-gate` off `4469ed2`. All commands below assume that directory as cwd.
 
-```
-[ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY] Aborted removal of modules directory due to no TTY
-```
+**Do not run `pnpm install` from inside the worktree.** On 2026-08-11 the primary tree's
+`node_modules/.modules.yaml` was found recording
+`virtualStoreDir: ../.worktrees/selection-direction/node_modules/.pnpm` — a previous install run
+from inside a worktree had repointed the primary's virtual store at that worktree. Every pnpm
+command in the primary then aborted with `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`. Julian
+repaired it by installing from the primary; do not recreate the damage.
 
-pnpm wants to purge and rebuild `node_modules` and refuses to do it unattended. **Do not set `CI=true` or `confirmModulesPurge=false` to force it** — that authorises a destructive removal nobody confirmed. Two ways forward, in order of preference:
+The worktree's `node_modules` is instead **mirrored entry-by-entry** from the primary: real
+directories holding one symlink per entry, with relative `@zettel/*` links recreated rather than
+followed, so they resolve to the *worktree's* packages. Verified: `@zettel/editor` →
+`.worktrees/cli-seat-tty-gate/packages/editor`. Nothing was copied and the primary was not touched.
 
-1. **Ask Julian to run `! pnpm install` from his prompt** (it has a TTY, so pnpm can ask its question). This is the fix, not a workaround.
-2. **Work in a worktree whose `node_modules` is already healthy.** `.worktrees/docked-margin-v1` ran the full Playwright and Vitest suites on 2026-08-10. If you create a fresh worktree instead, see the "Worktree stale node_modules" hazard: a new worktree needs its per-package `node_modules` symlinks mirrored additively from the primary — never run `pnpm install` from inside a worktree.
+**The commands, all verified in the worktree on 2026-08-11:**
 
-The CLI tests in Task 1 do **not** need pnpm and run anywhere:
+| Purpose | Command |
+|---|---|
+| CLI tests (Task 1) | `node --import tsx --test tools/zettel-cli/test/seat-verb.test.ts` |
+| All CLI tests | `node --import tsx --test tools/zettel-cli/test/*.test.ts` — 350 pass at baseline |
+| Typecheck | `pnpm --config.verifyDepsBeforeRun=false typecheck` — the flag is required; plain `pnpm typecheck` aborts on the deps check in a mirrored worktree |
+| e2e | `./node_modules/.bin/playwright test <file> --reporter=line` — use the binary directly, not `pnpm exec` |
 
-```sh
-node --import tsx --test tools/zettel-cli/test/seat-verb.test.ts
-```
-
-Verified working in the primary tree on 2026-08-11 (13 pass).
+Where a step below says `pnpm typecheck` or `pnpm exec playwright test`, use the table's form.
 
 ## File Structure
 
@@ -176,13 +183,13 @@ grep -rn 'zettel(\[' tools/newsprint/e2e/{conversation,surface}.e2e.ts \
   | grep -v '\-\-agent'
 ```
 
-Expected: 13 lines at `main` = `6e5bc21`. **If PR #139 has merged you will see 12** — its fix removes `conversation.e2e.ts:625`, and every line number below 625 is unchanged either way. Work from what this grep returns, not from the numbers in this plan.
+Expected: **12 lines.** PR #139 merged on 2026-08-11 (`39eca07`), so `conversation.e2e.ts:625` already carries `--agent "julian-krispel"` and no longer appears here. Measured in the worktree at `4469ed2`. Work from what this grep returns, not from the numbers in this plan.
 
 - [ ] **Step 2: Run the suite and record the baseline**
 
 Run: `pnpm exec playwright test tools/newsprint/e2e/conversation.e2e.ts --reporter=line`
 
-Expected: `8 failed, 2 passed`. Record the eight failing test titles — Step 8 checks the same eight, not merely the same count.
+Expected: `7 failed, 3 passed` — measured in the worktree at `4469ed2` on 2026-08-11. (It was 8/2 before PR #139 merged; that branch fixed the `FINDING 2:` test's own call site.) Record the seven failing test titles — Step 8 checks the same seven, not merely the same count.
 
 - [ ] **Step 3: Add `seat` to the returned `Session`**
 
@@ -275,7 +282,7 @@ Line 462 (test at 455):
     expect(appended.status, appended.stderr || appended.stdout).toBe(0);
 ```
 
-Line 625 (test `FINDING 2:` at 616) — **only if PR #139 has not merged.** If it has, this line already reads `["--agent", "julian-krispel", "comment", …]`; change the literal to `s.seat` and give it the message:
+Line 625 (test `FINDING 2:` at 616) — #139 has merged, so this line already reads `["--agent", "julian-krispel", "comment", …]` and currently passes. It still needs the literal replaced by `s.seat` (Global Constraints: one name for the seat) and the message added:
 ```ts
     const commented = zettel(["--agent", s.seat, "comment", s.rec, handle, "opening note"], s.home);
     expect(commented.status, commented.stderr || commented.stdout).toBe(0);
@@ -311,7 +318,7 @@ Expected: it fails, and the failure text contains `no agent identity for a write
 
 Run: `pnpm exec playwright test tools/newsprint/e2e/conversation.e2e.ts --reporter=line`
 
-Expected: `10 passed`, `0 failed` — and specifically the eight titles recorded in Step 2 now pass. A different count means something outside this cause moved; report it rather than adjusting the bar.
+Expected: `10 passed`, `0 failed` — and specifically the seven titles recorded in Step 2 now pass. A different count means something outside this cause moved; report it rather than adjusting the bar.
 
 - [ ] **Step 9: Commit**
 
@@ -513,7 +520,7 @@ Expected: `# fail 0`; `17 passed, 2 failed` with the two being `surface.e2e.ts:1
 | Acceptance §1, §2 | Task 1 Steps 1–5 |
 | Acceptance §3 (grep, bar) | Task 3 Step 4 |
 | Acceptance §4 | Tasks 2, 3 |
-| Acceptance §5 (8 → 0) | Task 2 Step 8 |
+| Acceptance §5 (7 → 0, was 8 pre-#139) | Task 2 Step 8 |
 | Acceptance §6 (4 → 2, exact pair) | Task 3 Step 5 |
 | Acceptance §7 | Task 4 Step 2 |
 | Acceptance §8 (roadmap row) | Task 4 Step 3 |
