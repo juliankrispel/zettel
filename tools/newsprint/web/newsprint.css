@@ -89,9 +89,10 @@ header#masthead {
   white-space: nowrap;
 }
 
-/* The record's outline is presentation, never document content. Its disclosure stays close to
-   the top of the reading measure while the list itself opens as a paper slip over the prose,
-   so even a long contents list does not permanently push the first heading down the page. */
+/* The record's outline is presentation, never document content. The base layout is the compact
+   form: a sticky disclosure whose list opens as a paper slip over the prose. A wide desk promotes
+   it into the left gutter below; opening the Margin returns it here because the thread rail then
+   owns that gutter. */
 #contents[hidden] { display: none; }
 #contents {
   position: sticky;
@@ -103,6 +104,7 @@ header#masthead {
   font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
   font-variant-numeric: tabular-nums;
 }
+.contents-sidebar-heading { display: none; }
 .contents-disclosure { position: relative; }
 .contents-summary {
   display: flex;
@@ -185,6 +187,58 @@ header#masthead {
   color: #1a1712;
 }
 .contents-link:focus-visible { outline: 2px solid rgba(122, 74, 31, 0.32); }
+
+/* The initial-font-size `rem` used by media queries makes this a stable 1152px threshold even
+   though Newsprint's document type scales fluidly. At that width the measure's attribution lane
+   can hold a slim outline to the LEFT of its avatars. The Margin moves the conversation rail into
+   the same lane, so `body:not(.is-margin-open)` is as much an available-space condition as the
+   viewport query: when either condition fails, the compact disclosure above remains in force. */
+@media (min-width: 72rem) {
+  body:not(.is-margin-open) #contents {
+    width: clamp(7.5rem, 9vw, 10rem);
+    max-width: none;
+    height: 0;
+    margin: 0;
+    transform: translateX(calc(-100% - var(--zattrib-gap) - 1.4rem));
+  }
+  body:not(.is-margin-open) .contents-sidebar-heading {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.45rem;
+    margin: 0 0 0.45rem;
+    color: #7a4a1f;
+    font-size: 0.62rem;
+    line-height: 1.35;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+  body:not(.is-margin-open) .contents-summary { display: none; }
+  body:not(.is-margin-open) .contents-disclosure { position: static; }
+  body:not(.is-margin-open) .contents-list,
+  body:not(.is-margin-open) .contents-disclosure:not([open]) > .contents-list {
+    display: block;
+    position: static;
+    width: 100%;
+    max-height: calc(100dvh - var(--masthead-height, 3.25rem) - 4rem);
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  body:not(.is-margin-open) .contents-item[data-level="2"] { padding-left: 0.55rem; }
+  body:not(.is-margin-open) .contents-item[data-level="3"] { padding-left: 1.1rem; }
+  body:not(.is-margin-open) .contents-link {
+    padding: 0.24rem 0.3rem;
+    font-size: 0.62rem;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+    white-space: normal;
+  }
+}
 
 .record-toolbar {
   display: grid;
@@ -1949,6 +2003,7 @@ body.is-resizing-composer {
      the problem, into a mounted editor, which does. */
   white-space: pre-wrap;
   transition: color 140ms ease;
+  cursor: text;
 }
 #pane-composer.is-editing .composer-input {
   color: #0e0c09;
@@ -1956,18 +2011,42 @@ body.is-resizing-composer {
 #pane-composer:not(:focus-within):not(.is-expanded) .composer-mentions {
   display: none;
 }
-/* With the box gone, resting emptiness needs a word rather than an outline. The generated word
-   belongs to the HOST and is absolutely overlaid: putting ::before on the editable paragraph
-   makes it part of the caret's inline flow and visually displaces the first insertion. */
+/* The ACTIVE editor stays unboxed, but its resting state must read as a door rather than loose
+   placeholder copy. The full-width field supplies a click target, a vertical centre, and a
+   visible hover response; focus removes this resting furniture as the composer expands. */
+#pane-composer:not(.is-editing) .composer-input {
+  min-height: 2.55rem;
+  border: 1px solid rgba(122, 74, 31, 0.3);
+  border-radius: 4px;
+  background: rgba(255, 253, 248, 0.54);
+  padding: 0.5rem 0.72rem;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  transition:
+    color 140ms ease,
+    border-color 140ms ease,
+    background-color 140ms ease,
+    box-shadow 140ms ease;
+}
+#pane-composer:not(.is-editing) .composer-input:hover {
+  border-color: rgba(122, 74, 31, 0.55);
+  background: #fffdf8;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 0.18rem 0.55rem rgba(26, 23, 18, 0.07);
+}
+/* The generated label belongs to the HOST and is absolutely overlaid: putting ::before on the
+   editable paragraph makes it part of the caret's inline flow and displaces the first insert. */
 .composer-input:empty::before,
 .composer-input:has(> p:only-child:empty)::before,
 .composer-input:has(> p:only-child > br:only-child)::before {
   content: attr(data-placeholder);
   position: absolute;
-  top: 0.25rem;
-  left: 0;
-  color: #6f675c;
+  top: 50%;
+  left: 0.72rem;
+  color: #4a4137;
+  font-weight: 500;
   pointer-events: none;
+  transform: translateY(-50%);
 }
 #pane-composer.is-editing .composer-input::before {
   content: none;
@@ -2094,7 +2173,7 @@ body.is-resizing-composer {
 }
 .composer-send {
   align-self: flex-end;
-  visibility: hidden;
+  display: none;
   border: 1px solid #1a1712;
   border-radius: 2px;
   background: #1a1712;
@@ -2111,7 +2190,7 @@ body.is-resizing-composer {
   transition: opacity 120ms ease, transform 120ms ease, background-color 120ms ease;
 }
 #pane-composer.is-editing .composer-send {
-  visibility: visible;
+  display: block;
   opacity: 1;
   pointer-events: auto;
   transform: translateY(0);
