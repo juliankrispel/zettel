@@ -1,6 +1,7 @@
 # Reading islands — the first whole-record ratchet turn
 
-**Status:** implemented and verified, 2026-08-11. Branch `codex/reading-islands`.
+**Status:** implemented and verified, 2026-08-11; first review's proof gap closed, re-review pending.
+Branch `codex/reading-islands`.
 **Milestone:** Reading API — safe reads by construction.
 **Predecessor:** the whole-record door and grandfather ratchet.
 
@@ -96,9 +97,19 @@ paid debt. From this commit onward the allowance is also a progress counter.
 
 This turn establishes the form every later migration inherits: replace the unbounded read with a
 summary-guided query, decrement the allowance in the same commit, and add differential coverage
-showing that the bounded walk agrees with the unbounded implementation it replaces. The ArrayStore
-linear walk is `liveIslands`'s oracle for the SumTree walk across all 22 backend-differential tests;
-the old read keeps that role until its last consumer dies.
+showing that the bounded walk agrees with the unbounded implementation it replaces. The old
+`runs()`-and-filter read remains the explicit oracle for both backends at every differential step;
+it keeps that role until its last consumer dies.
+
+The first dispatch made the history sharper. The differential file was 22/22 green, but only one
+test contained an island and that fixture stayed in one leaf. The idiom was right; its reach was
+not. Review therefore returned NOT READY with one Important proof gap. The closure made the old
+unbounded read explicit in `conformance.ts` and added three adversarial differential gates: a live
+island inside the shadow container created by a tombstoned parent; a 512-block aged tree whose
+island insertion splits a full leaf and then passes sole-island delete → zero leaf entries → revive
+→ serialize/reload; and marker → island → marker `replaceRun` across aged ancestors. The expanded
+differential file is 25/25. That review correction is part of the pattern future turns inherit:
+output parity alone cannot catch a stale-positive summary, so the last-island delete also pins cost.
 
 ## Verification
 
@@ -110,6 +121,6 @@ the old read keeps that role until its last consumer dies.
 - Mutation 2: restoring `loop.getDoc().store.runs()` in `enumerateHostBindings` failed the
   successor-wrapping gate at that exact stack frame.
 - Focused Reading, island lifecycle and fence verification: 48/48.
-- ArrayStore/SumTree differential, including island delete/revive: 22/22.
+- ArrayStore/SumTree differential, including the adversarial review closure above: 25/25.
 - Repository suite: 271 files passed, 1 skipped; 2,047 tests passed, 6 skipped.
 - `tsc -b` and `git diff --check`: clean.

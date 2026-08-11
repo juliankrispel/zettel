@@ -5,7 +5,7 @@
 // packages/fuzz/src/regressions/README.md for the write-up; ArrayStore is never deleted.
 import {
   arrayStore, pid, text, materialize, positionCount, positionIdAt, offsetOf, applyOp, spliceAt, revive,
-  type Doc, type Op, type PositionId, type Run, type RunStore,
+  type Doc, type IslandRun, type Op, type PositionId, type Run, type RunStore,
 } from "@zettel/model";
 import { project } from "@zettel/projection";
 
@@ -221,13 +221,22 @@ const checkStep = (docA: Doc, docB: Doc, seenIds: ReadonlyMap<string, PositionId
   const pA = stableStringify(project(docA)), pB = stableStringify(project(docB));
   if (pA !== pB) diff("project", step, pA, pB);
 
-  // The output-sensitive store query is still a backend contract: ArrayStore's linear oracle
-  // and SumTree's summary-guided implementation must return the same live islands in the same
-  // order after every liveness transition.
+  // The output-sensitive store query is still a backend contract. Keep the exact unbounded
+  // read it replaces as the oracle until that door dies: each backend's bounded query must
+  // agree with its own runs()-and-filter answer, then ArrayStore's linear implementation and
+  // SumTree's summary-guided implementation must agree with each other.
   const islandsOf = (doc: Doc): string => stableStringify(
     [...doc.store.liveIslands()].map((run) => ({ id: run.id, islandType: run.islandType })),
   );
+  const islandOracleOf = (doc: Doc): string => stableStringify(
+    [...doc.store.runs()]
+      .filter((run): run is IslandRun => run.kind === "island" && run.deleted !== true)
+      .map((run) => ({ id: run.id, islandType: run.islandType })),
+  );
   const islandsA = islandsOf(docA), islandsB = islandsOf(docB);
+  const islandOracleA = islandOracleOf(docA), islandOracleB = islandOracleOf(docB);
+  if (islandsA !== islandOracleA) diff("liveIslands(ArrayStore)-runs-oracle", step, islandsA, islandOracleA);
+  if (islandsB !== islandOracleB) diff("liveIslands(SumTree)-runs-oracle", step, islandsB, islandOracleB);
   if (islandsA !== islandsB) diff("liveIslands", step, islandsA, islandsB);
 
   // Corpus-wide id-uniqueness (Task 6, pin d): no PositionId — live OR tombstoned —

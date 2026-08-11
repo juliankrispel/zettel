@@ -5,10 +5,12 @@ import { test, expect } from "vitest";
 import fc from "fast-check";
 import {
   arrayStore, sumTree, pid, text, marker, island, materialize, applyOp, spliceAt, liveLength, hashKeyForTest,
-  type Doc, type PositionId, type Run, type RunStore, type IdMap,
+  debugLiveIslandLeafVisits, debugResetLiveIslandLeafVisits, deserialize, serialize,
+  type Doc, type IslandRun, type PositionId, type Run, type RunStore, type IdMap,
 } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { differential, makeDoc, specToOp, stableStringify, type SpliceSpec, type StoreFactory } from "./conformance.js";
+import { buildAgedRecord } from "./aged-record.js";
 
 // A random base run-list: alternating paragraph markers and short text runs, ids
 // allocated from agent "base". May be empty — the harness must handle that too.
@@ -417,6 +419,97 @@ test("liveIslands agrees with the ArrayStore oracle across delete and revive", (
       { at: 0, del: 0, insText: "", reviveCount: 1 },
     ],
   );
+});
+
+const islandFingerprint = (store: RunStore): string => stableStringify(
+  [...store.liveIslands()].map((run) => ({ id: run.id, islandType: run.islandType })),
+);
+
+const islandRunsOracle = (store: RunStore): string => stableStringify(
+  [...store.runs()]
+    .filter((run): run is IslandRun => run.kind === "island" && run.deleted !== true)
+    .map((run) => ({ id: run.id, islandType: run.islandType })),
+);
+
+const expectIslandParity = (oracle: RunStore, tree: RunStore): void => {
+  expect(islandFingerprint(oracle)).toBe(islandRunsOracle(oracle));
+  expect(islandFingerprint(tree)).toBe(islandRunsOracle(tree));
+  expect(islandFingerprint(tree)).toBe(islandFingerprint(oracle));
+};
+
+const expectTreeIslandCost = (tree: RunStore, expected: string, leafVisits: number): void => {
+  debugResetLiveIslandLeafVisits();
+  expect(islandFingerprint(tree)).toBe(expected);
+  expect(debugLiveIslandLeafVisits()).toBe(leafVisits);
+};
+
+test("liveIslands agrees through a tombstoned parent and the resulting shadow container", () => {
+  const parent = pid("shadow", 0);
+  const islandId = pid("shadow-island", 0);
+  const base: Run[] = [
+    marker(parent, "ordered-list"),
+    marker(pid("shadow", 1), "list-item", {}, parent),
+    island(islandId, "figure"),
+  ];
+  const del: SpliceSpec = { at: 0, del: 1, insText: "" };
+  const reviveParent: SpliceSpec = { at: 0, del: 0, insText: "", reviveCount: 1 };
+
+  const plan = makeDoc(base, arrayStore);
+  const damaged = applyOp(makeDoc(base, sumTree), specToOp(plan, del, 0));
+  const shadow = project(damaged).children[0];
+  expect(shadow?.kind).toBe("shadow");
+  expect(shadow?.children[0]?.inline.find((node) => node.kind === "island"))
+    .toMatchObject({ kind: "island", id: islandId });
+
+  differential(arrayStore, sumTree, base, [del, reviveParent]);
+});
+
+test("liveIslands refolds an aged split tree across sole-island delete, revive, and reload", () => {
+  const baseRuns = [...buildAgedRecord(512).store.runs()];
+  const islandId = pid("ratchet-island", 0);
+  const inserted = island(islandId, "figure");
+  const insertionPoint = pid("aged", 256 * 64 + 31);
+  let oracle = arrayStore(baseRuns);
+  let tree = sumTree(baseRuns);
+  const chunksBefore = [...tree.chunks()].length;
+
+  oracle = oracle.applySplice([], [], undefined, insertionPoint, [inserted]);
+  tree = tree.applySplice([], [], undefined, insertionPoint, [inserted]);
+  expect([...tree.chunks()].length).toBe(chunksBefore + 1); // insertion split one full aged leaf
+  expectIslandParity(oracle, tree);
+  const oneIsland = islandFingerprint(oracle);
+  expectTreeIslandCost(tree, oneIsland, 1);
+
+  oracle = oracle.applySplice([islandId], [], pid("ratchet-liveness", 0), "doc-start", []);
+  tree = tree.applySplice([islandId], [], pid("ratchet-liveness", 0), "doc-start", []);
+  expectIslandParity(oracle, tree);
+  expectTreeIslandCost(tree, "[]", 0); // stale-positive ancestors would enter a leaf here
+
+  oracle = oracle.applySplice([], [islandId], pid("ratchet-liveness", 1), "doc-start", []);
+  tree = tree.applySplice([], [islandId], pid("ratchet-liveness", 1), "doc-start", []);
+  expectIslandParity(oracle, tree);
+  expectTreeIslandCost(tree, oneIsland, 1);
+
+  const reloaded = deserialize(serialize({ store: tree, markOps: [] }));
+  expect(islandFingerprint(reloaded.store)).toBe(oneIsland);
+  expectTreeIslandCost(reloaded.store, oneIsland, 1);
+});
+
+test("liveIslands refolds aged ancestors when replaceRun changes the island count", () => {
+  const baseRuns = [...buildAgedRecord(512).store.runs()];
+  const id = pid("aged", 256 * 64); // an existing marker in the middle of the aged tree
+  let oracle = arrayStore(baseRuns);
+  let tree = sumTree(baseRuns);
+
+  oracle = oracle.replaceRun(id, island(id, "figure"));
+  tree = tree.replaceRun(id, island(id, "figure"));
+  expectIslandParity(oracle, tree);
+  expectTreeIslandCost(tree, islandFingerprint(oracle), 1);
+
+  oracle = oracle.replaceRun(id, marker(id, "paragraph"));
+  tree = tree.replaceRun(id, marker(id, "paragraph"));
+  expectIslandParity(oracle, tree);
+  expectTreeIslandCost(tree, "[]", 0);
 });
 
 // Proof the harness is genuine, not vacuously green: a backend that is deliberately
