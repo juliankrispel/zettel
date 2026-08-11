@@ -266,11 +266,11 @@ const cmdFind = (dir: string, query: string, json: boolean): void => {
 // addressable, and refusing to mint until the seat writes is the chicken-and-egg being abolished.
 //
 // Roster failure is NOT silent. `fetchRoster` now classifies WHY a read failed
-// (RosterFailure: no-butler / refused / timeout / unusable) instead of folding every cause into
-// one unreachable bit, and mintableSeats reports the classification rather than a single generic
-// line — a dead butler still costs a mention rather than a crash (the pre-row-19 behaviour), but
-// an operator who passed `--butler` and got no mention now sees WHICH of the four happened,
-// because "unavailable" alone looks identical to "that seat isn't connected".
+// (RosterFailure: no-butler / refused / vanished / timeout / unusable) instead of folding every
+// cause into one unreachable bit, and mintableSeats reports the classification rather than a
+// single generic line — a dead butler still costs a mention rather than a crash (the pre-row-19
+// behaviour), but an operator who passed `--butler` and got no mention now sees WHICH of the
+// five happened, because "unavailable" alone looks identical to "that seat isn't connected".
 
 // Writing a comment/reply must not sit behind a degraded presence service. A roster is an
 // enhancement: it lets a just-connected (and therefore not-yet-authored) seat be mentioned. Give
@@ -297,6 +297,11 @@ type SpokenFailure = Exclude<RosterFailure, "no-butler">;
 const rosterAbsenceLines = (butler: string, failure: SpokenFailure): readonly string[] => {
   const cause =
     failure === "refused" ? `no butler at ${butler} (connection refused) — it may have idle-exited`
+    // Same practical fact as `refused` (nothing is there any more, and `zettel edit <dir>` is the
+    // way back), but a DIFFERENT wire-level fact: the connection was accepted and then torn down,
+    // not refused at connect time. Saying "connection refused" here would be a wrong claim about
+    // what was observed, which is exactly the misdiagnosis this classification exists to end.
+    : failure === "vanished" ? `butler at ${butler} was there and then wasn't — it may have idle-exited mid-request`
     : failure === "timeout" ? `butler at ${butler} did not answer within ${MINT_ROSTER_TIMEOUT_MS}ms`
     : `butler at ${butler} answered, but its roster was unreadable`;
   return [

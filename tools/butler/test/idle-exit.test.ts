@@ -18,13 +18,32 @@ import { butlerLockPath } from "../src/lock.ts";
 // abstraction instead of the behaviour that keeps a butler alive.
 
 test("an absent idle-exit option arms nothing -- the bare butler's contract", async () => {
-  let exited = false;
-  const w = idleWatch(undefined);
-  w.ready();
-  w.clientsChanged(0);
-  assert.equal(w.armed(), false);
-  await delay(60);
-  assert.equal(exited, false);
+  // `exited` used to be declared and never reassigned, so `assert.equal(exited, false)` below
+  // was a tautology -- it could not have failed no matter what idleWatch(undefined) did, because
+  // nothing in the NEVER path (idle.ts's short-circuit for `exit === undefined`) has an onExit
+  // to wire it to. Instrumenting the real mechanism arming USES -- setTimeout -- makes the
+  // assertion actually reach idleWatch(undefined)'s behaviour: if a future edit ever lets the
+  // undefined path fall through into the real countdown branch, that branch calls setTimeout to
+  // arm, and this counter would move off zero. Proven red by temporarily bypassing the NEVER
+  // short-circuit in idle.ts (see idle-exit-tautology-mutation-red.txt in the task report) --
+  // both this assertion and `w.armed()` below caught it; restored afterward.
+  const realSetTimeout = globalThis.setTimeout;
+  let timersArmed = 0;
+  // @ts-expect-error -- instrumenting a global for the duration of this test only, restored below
+  globalThis.setTimeout = (...args: Parameters<typeof setTimeout>) => {
+    timersArmed++;
+    return realSetTimeout(...args);
+  };
+  try {
+    const w = idleWatch(undefined);
+    w.ready();
+    w.clientsChanged(0);
+    assert.equal(w.armed(), false);
+    await delay(60);
+    assert.equal(timersArmed, 0, "idleWatch(undefined) must never schedule a countdown timer");
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
 });
 
 test("the countdown arms at readiness, not at construction", async () => {

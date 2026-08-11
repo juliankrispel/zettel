@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -13,6 +13,25 @@ const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
 const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 const seat = (s: string) => ({ ...process.env, ZETTEL_AGENT: s, ZETTEL_NO_BROWSER: "1" });
+
+// ASYNC spawn, never spawnSync, when an in-process stub server has to answer the child while it
+// runs. `spawnSync` blocks the calling process's event loop for the child's ENTIRE lifetime --
+// including any in-process `http.Server` the same test created -- so a stub server can never
+// service a request from a synchronously-spawned child no matter how fast it would otherwise
+// respond. Measured while building the test below: with `spawnSync`, `fetchRoster`'s 100ms budget
+// failed 3/3 with "did not answer within 100ms" and the stub's own request handler never even
+// fired, because the parent's loop was parked for the whole ~220-260ms child lifetime. This is
+// the mechanism `docs/cli-roster-flake-finding.md` names as a hypothesis ("a synchronous child
+// spawn parks the event loop hosting the stub") -- confirmed here, not by that file's tests.
+const spawnCli = (args: readonly string[], env: NodeJS.ProcessEnv): Promise<{ status: number | null; stdout: string; stderr: string }> =>
+  new Promise((resolve) => {
+    const proc = spawn("node", [...args], { env, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    proc.stdout.on("data", (b) => { stdout += String(b); });
+    proc.stderr.on("data", (b) => { stderr += String(b); });
+    proc.on("exit", (code) => resolve({ status: code, stdout, stderr }));
+  });
 
 const closedPort = (): Promise<number> =>
   new Promise((res) => {
@@ -68,6 +87,42 @@ test("a butler that answers with something unusable is neither refused nor slow"
       const read = await fetchRoster(`http://127.0.0.1:${port}`, 500);
       assert.equal(read.reachable, false, label);
       assert.equal(read.failure, "unusable", label);
+    } finally {
+      srv.close();
+    }
+  }
+});
+
+test("a connection torn down mid-request is reported as vanished, not as unusable", async () => {
+  // MEASURED (whole-branch review, 30 trials aimed at the idle-exit deadline ±8ms): ECONNREFUSED
+  // 15, ECONNRESET 12, UND_ERR_SOCKET 1, live 2. A connection already in the kernel's accept queue
+  // at the moment the butler exits gets torn down AFTER accept, which is a different error shape
+  // from a refusal at connect time (dispatch.ts's ECONNREFUSED branch) -- but the same user-facing
+  // fact: nothing is there any more. Two server shapes cover both measured codes: destroying the
+  // socket immediately after accept (ECONNRESET), and destroying it mid-response after headers are
+  // already sent (UND_ERR_SOCKET, undici's "other side closed").
+  for (const [label, mkServer] of [
+    [
+      "ECONNRESET (destroyed immediately after accept)",
+      () => net.createServer((sock) => { sock.destroy(); }),
+    ],
+    [
+      "UND_ERR_SOCKET (destroyed mid-response)",
+      () =>
+        createServer((_req: unknown, res: any) => {
+          res.writeHead(200, { "content-type": "application/json", "content-length": "100" });
+          res.write('{"partial":');
+          setTimeout(() => res.destroy(), 20);
+        }),
+    ],
+  ] as const) {
+    const srv = mkServer();
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+    const { port } = srv.address() as net.AddressInfo;
+    try {
+      const read = await fetchRoster(`http://127.0.0.1:${port}`, 1500);
+      assert.equal(read.reachable, false, label);
+      assert.equal(read.failure, "vanished", label);
     } finally {
       srv.close();
     }
@@ -131,6 +186,54 @@ test("a reply against an idle-exited butler is still written, and says what was 
     assert.match(run.stderr, /NOT be minted/, "state what was lost, rather than leaving an absence to infer");
     assert.doesNotMatch(run.stderr, /within 100ms/, "a refused connection never approached the budget");
   } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+// The "unreadable roster" wording (index.ts's rosterAbsenceLines, `failure === "unusable"`) was
+// only ever pinned at fetchRoster's own classification level (the "answers with something
+// unusable" test above) -- never through the CLI, the way `refused` is pinned end-to-end just
+// above and `timeout` is in reply-mentions.test.ts. This closes that gap: a real butler process
+// that answers 200 with a body that parses as JSON but is not an array of seats.
+test("a butler that answers with an unreadable roster still writes, and says so end-to-end", async () => {
+  const home = mkdtempSync(join(tmpdir(), "roster-absence-"));
+  const rec = join(home, "r.zettel");
+  const srv = createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end('{"seats":[]}'); // 200 and valid JSON, but not itself an array -- fetchRoster's
+    // own "unusable" fallthrough (dispatch.ts's `!Array.isArray(seats)` check), the same shape
+    // exercised at the unit level by "a butler that answers with something unusable" above.
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+  const { port } = srv.address() as net.AddressInfo;
+  try {
+    execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", rec], { env: seat("julian") });
+    const appended = execFileSync(
+      "node",
+      ["--import", TSX_LOADER, CLI_ENTRY, "append", rec, "Hello world"],
+      { env: seat("julian"), encoding: "utf8" },
+    );
+    const before = readdirSync(join(rec, "txns")).length;
+    const handle = appended.match(/block=(\S+)/)?.[1];
+    assert.ok(handle, "the fixture must actually produce a block handle before it is used");
+
+    // spawnCli, not spawnSync: this test's own `srv` is an in-process http.Server on THIS event
+    // loop, and only an async spawn leaves that loop free to service it while the child waits on
+    // fetchRoster's 100ms budget -- see spawnCli's own comment for what spawnSync did here.
+    const run = await spawnCli(
+      ["--import", TSX_LOADER, CLI_ENTRY, "--agent", "cc/writer", "--butler", `http://127.0.0.1:${port}`,
+       "comment", rec, handle, "hello @cc/never-written"],
+      seat("cc/writer"),
+    );
+
+    assert.equal(run.status, 0, "an unreadable roster costs a mention, never the write");
+    assert.ok(readdirSync(join(rec, "txns")).length > before, "the comment must be on disk");
+
+    assert.match(run.stderr, /answered, but its roster was unreadable/, "name the cause end-to-end");
+    assert.match(run.stderr, /zettel edit/, "name the escape");
+    assert.match(run.stderr, /NOT be minted/, "state what was lost, rather than leaving an absence to infer");
+  } finally {
+    srv.close();
     rmSync(home, { recursive: true, force: true });
   }
 });
