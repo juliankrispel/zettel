@@ -228,11 +228,18 @@ export const VERBS: Record<string, VerbHelp> = {
     example: `zettel reply thesis.zettel THREAD-HANDLE "Agreed — @julian, does that land?"`,
     prose:
       "Replies to a thread. The handle may be thread=... or any reply=... inside it;\n" +
-      "reply canonicalizes to the owning thread before writing. Markdown: bold,\n" +
-      "italic, links, `code`; a blank line starts\n" +
-      "a new paragraph. @seat mentions a seat that has WRITTEN here; add --butler to\n" +
-      "also mint mentions for a seat CONNECTED right now, which is the only way to\n" +
-      "mention an agent that has never written.\n" +
+      "reply canonicalizes to the owning thread before writing.\n" +
+      "\n" +
+      "A reply is a turn, and a turn is one point. A deep answer arrives as several\n" +
+      "turns: separate them with a line of exactly --- and one invocation files one\n" +
+      "reply per beat, each with its own handle, each separately answerable. No\n" +
+      "separator means one reply, exactly as before. A --- inside a fenced code block\n" +
+      "is content, not a separator.\n" +
+      "\n" +
+      "Markdown: bold, italic, links, `code`; a blank line starts a new paragraph.\n" +
+      "@seat mentions a seat that has WRITTEN here; add --butler to also mint\n" +
+      "mentions for a seat CONNECTED right now, which is the only way to mention an\n" +
+      "agent that has never written.\n" +
       "Options come BEFORE the markdown: everything after the thread handle is your\n" +
       "text, verbatim, so a line of prose containing --butler stays prose.",
   },
@@ -244,7 +251,13 @@ export const VERBS: Record<string, VerbHelp> = {
       "wake file printed by 'zettel watch --next --json'. The command finds the\n" +
       "owning thread and writes a visible reply there.\n" +
       "Options come BEFORE the markdown: everything after the target is text,\n" +
-      "verbatim.",
+      "verbatim.\n" +
+      "\n" +
+      "A reply is a turn, and a turn is one point. A deep answer arrives as several\n" +
+      "turns: separate them with a line of exactly --- and one invocation files one\n" +
+      "reply per beat, each with its own handle, each separately answerable. No\n" +
+      "separator means one reply, exactly as before. A --- inside a fenced code block\n" +
+      "is content, not a separator.",
   },
   react: {
     usage: "zettel react [-m <message>] <dir> <thread> <target> <emoji> [--off]",
