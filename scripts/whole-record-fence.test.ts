@@ -4,10 +4,9 @@ import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripComments, scanFence, BANNED, BANNED_NAMES } from "./whole-record-scan.js";
 import { ALLOWLIST, EXPIRY_ANCHORS, type RowClass } from "./whole-record-allowlist.js";
-// BANNED / BANNED_NAMES are unused until Task 5's injection proofs. Imported here so the import
-// line is written once; if your linter objects to unused imports, add them in Task 5 instead.
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const FIXTURE = join(REPO, "scripts/fixtures/whole-record-injection");
 
 // A REGEX IS AN IMPLEMENTATION; THE CORPUS IS THE CONTRACT. These assert what the module's own
 // entry point does to known lines -- never what its pattern text looks like. An earlier draft of
@@ -121,4 +120,44 @@ test("migrate progress is REPORTED, never pinned -- by-design rows cannot hold t
   console.log(`[whole-record fence] outstanding migrate sites: ${outstanding}; by-design: ${sum("by-design")}`);
   expect(outstanding).toBeGreaterThanOrEqual(0);
   // The flip to an import rule happens at outstanding === 0 -- NOT at allowlist-empty.
+});
+
+// INJECTION PROOFS -- run the WHOLE gate against a certified fixture tree, not just its regexes
+// in isolation. `scanFence(root)` takes its root as a parameter, which is what makes this
+// possible: point it at scripts/fixtures/whole-record-injection instead of the repo, and prove
+// both directions -- an offender is caught, a non-offender is not miscounted. See
+// scripts/fixtures/whole-record-injection/README.md for why these files must never be "cleaned
+// up", imported, run, or compiled.
+
+test("INJECTION, red: the WHOLE gate catches a planted offender, not just the regexes", () => {
+  const rows = scanFence(FIXTURE);
+  const byCallee = new Map(rows.map((r) => [r.callee, r.count]));
+  expect(rows.map((r) => r.file)).toContain("packages/view-dom/src/planted-offender.ts");
+  expect(byCallee.get("store.runs()")).toBe(1);
+  expect(byCallee.get("store.chunks()")).toBe(1);
+  expect(byCallee.get("doc.markOps")).toBe(1);
+  // And the gate's own refusal predicate fires: none of these are in the real allowlist.
+  const allowed = new Set(ALLOWLIST.map(key));
+  expect(rows.filter((r) => !allowed.has(key(r))).length).toBeGreaterThan(0);
+});
+
+test("INJECTION, green: the planted WRITE corpus contributes nothing -- false positives are a failure", () => {
+  const rows = scanFence(FIXTURE);
+  const fromNonOffender = rows.filter((r) => r.file.endsWith("planted-non-offender.ts"));
+  expect(
+    fromNonOffender,
+    "counted a markOps CONSTRUCTION site as a read -- the allowlist would inflate and a moved " +
+      "write site would steal migration credit",
+  ).toEqual([]);
+});
+
+test("the fixture tree does not leak into the real scan -- scripts/ is not a fenced dir", () => {
+  const realRows = scanFence(REPO);
+  expect(realRows.map((r) => r.file)).not.toContain("packages/view-dom/src/planted-offender.ts");
+  expect(realRows.some((r) => r.file.includes("whole-record-injection"))).toBe(false);
+  // And the count this whole slice is pinned to (44 sites, 8 files, 13 rows) is unmoved by the
+  // fixture's presence on disk.
+  expect(realRows.reduce((n, r) => n + r.count, 0)).toBe(44);
+  expect(new Set(realRows.map((r) => r.file)).size).toBe(8);
+  expect(realRows.length).toBe(13);
 });
