@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
 // tools/newsprint/web/pane.test.ts
 import { test, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { doc, marker, pid, text, serialize } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
 import { Client } from "../../collab-proto/src/client-core.ts";
 import { classify, ORPHAN_SENTENCE } from "./threads.ts";
 import { renderPane } from "./pane.ts";
+
+const css = readFileSync(resolve(process.cwd(), "tools/newsprint/web/newsprint.css"), "utf8");
 
 // `resolve()` is a `setResolved` island-change op, dispatched through the global island
 // registry (packages/model/src/island-registry.ts's `getIslandModel`). Unregistered, `apply`
@@ -248,6 +252,38 @@ test("agent work is legible as mandate, state, next move, and a durable follow-u
   expect(work.textContent).toContain("cc/codex has the next move.");
   el.querySelector<HTMLButtonElement>(".pane-agent-work-action")?.click();
   expect(addressed).toEqual(["cc/codex"]);
+
+  const headerWork = el.querySelector<HTMLElement>(".pane-header-work");
+  expect(headerWork, "the live worker must remain visible in the sticky header").not.toBeNull();
+  expect(headerWork?.getAttribute("data-state")).toBe("working");
+  expect(headerWork?.textContent).toContain("cc/codex is working");
+});
+
+test("only a live worker is promoted into the sticky header", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const c = new Client("julian", base);
+  const { handle } = c.comment(1, 7, 1_785_000_000_000);
+  const view = classify(c.doc).open.find((candidate) => candidate.thread.handle === handle)!;
+  const el = paneEl();
+
+  renderPane({
+    view,
+    paneEl: el,
+    agentWork: {
+      state: "waiting",
+      seats: ["cc/codex"],
+      title: "Waiting for cc/codex",
+      detail: "Audit the collaboration states.",
+      nextMove: "cc/codex has the next move.",
+      action: "Follow up",
+    },
+    onResolve: () => {},
+    onReopen: () => {},
+    onClose: () => {},
+  });
+
+  expect(el.querySelector(".pane-agent-work"), "the full workflow card still explains waiting").not.toBeNull();
+  expect(el.querySelector(".pane-header-work"), "waiting is not falsely presented as active work").toBeNull();
 });
 
 // RULE 1 (owner ruling): the pane must NEVER own or rebuild the composer. A render landing
@@ -334,6 +370,28 @@ test("a peer's new reply is inserted without rebuilding the existing turns", () 
   expect(turns).toHaveLength(2);
   expect(turns[0], "the existing turn must survive a peer arrival").toBe(first);
   expect(turns[1]!.textContent).toContain("a peer's arrival");
+});
+
+test("a newly posted reply receives the house arrival transition without replaying it on existing turns", () => {
+  const t = threadWith(["already here"]);
+  const el = paneEl();
+  renderPane({ view: t.view(), paneEl: el, ...noop });
+  const existing = el.querySelector<HTMLElement>(".turn")!;
+  expect(existing.classList.contains("is-arriving"), "opening a thread is not a new-message event").toBe(false);
+
+  t.c.reply(t.handle, "just posted", 1_785_000_000_050);
+  renderPane({ view: t.view(), paneEl: el, ...noop });
+
+  const turns = [...el.querySelectorAll<HTMLElement>(".turn")];
+  expect(turns[0]).toBe(existing);
+  expect(turns[0]!.classList.contains("is-arriving"), "old prose must remain visually still").toBe(false);
+  expect(turns[1]!.classList.contains("is-arriving")).toBe(true);
+});
+
+test("reply arrival uses the house fade and removes it for reduced motion", () => {
+  expect(css).toMatch(/\.turn\.is-arriving\s*\{[^}]*animation:\s*turn-arrival\s+160ms\s+ease-out/s);
+  expect(css).toMatch(/@keyframes\s+turn-arrival\s*\{[\s\S]*?from\s*\{[^}]*opacity:\s*0[^}]*\}[\s\S]*?to\s*\{[^}]*opacity:\s*1/);
+  expect(css).toMatch(/prefers-reduced-motion:\s*reduce[\s\S]*\.turn\.is-arriving\s*\{[^}]*animation:\s*none/s);
 });
 
 test("turns stay in reply order after an insertion", () => {
