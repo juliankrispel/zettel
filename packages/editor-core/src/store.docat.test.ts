@@ -1,7 +1,7 @@
 import { test, expect } from "vitest";
 import {
-  doc, marker, text, pid, tx, spliceAt, materialize,
-  type Doc,
+  doc, marker, text, island, pid, tx, spliceAt, materialize,
+  type Doc, type IslandChange,
 } from "@zettel/model";
 import { createStore, type ExternalEntry, type OrderKey } from "./store.js";
 
@@ -78,13 +78,38 @@ test("docAt resumes from a checkpoint rather than from base", () => {
   expect(store.debugScrubApplyCount() - before).toBe(8);
 });
 
+// A path-scoped op targeting an UNREGISTERED island type -- the fixture `store.skips.test.ts`
+// uses to prove the Store's replay reports skips at all (ADR 021). A plain-text splice (the
+// `ext()` fixture above) never touches ops.ts's skip conditions (ops.ts:52,68,71: island-absent
+// or unregistered-island-type), so it could never distinguish "docAt forwards onSkip" from
+// "docAt doesn't" -- both read as zero skips either way. This fixture actually trips the
+// unregistered-island-type branch, so the two behaviours diverge and the test can tell them apart.
+const UNREGISTERED = "no-such-island-type/v1";
+
+const islandBase = (): Doc => doc(
+  marker(pid("julian", 0), "paragraph"),
+  text(pid("julian", 1), "hello"),
+  island(pid("julian", 2), UNREGISTERED),
+);
+
+const islandOp: IslandChange =
+  { op: "island", islandId: pid("julian", 2), change: { kind: "setResolved", value: true } };
+
 test("a scrub reports no skips, because the live derivation already did", () => {
   const seen: unknown[] = [];
-  const base = seed();
-  const store = createStore(base, { agent: "local", onSkip: (s) => seen.push(s) });
-  store.applyExternal(Array.from({ length: 3 }, (_, i) => ext(base, "peer", { seq: i + 1, agent: "peer", counter: i + 1 })));
+  const store = createStore(islandBase(), { agent: "obs", onSkip: (s) => seen.push(s) });
+  store.applyExternal([{
+    txn: tx({ origin: "user", agent: "julian" }, islandOp),
+    order: { seq: 1, agent: "julian", counter: 10 },
+    consumed: 10,
+  }]);
   store.getDoc();
+  // Half 1: the fixture actually provokes a skip on the LIVE path -- otherwise "docAt adds none"
+  // would be true vacuously, in the other direction, the same failure mode being fixed here.
+  expect(seen.length).toBeGreaterThan(0);
   const after = seen.length;
-  store.docAt(1); store.docAt(2);
+  // Half 2: replaying the SAME range through docAt must add nothing -- the live derivation
+  // already reported this skip once; docAt must not report it again.
+  store.docAt(1); store.docAt(1);
   expect(seen.length).toBe(after);
 });
