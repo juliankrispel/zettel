@@ -103,6 +103,19 @@ parks the event loop hosting the stub. The observed failure is exactly what it l
 stub. The "recorded failure of exactly that shape" cited above as the likely mechanism does not
 apply to this file's harness.
 
+**The mechanism itself is real, though — confirmed independently, in this same slice, just not
+here.** Writing the end-to-end "unreadable roster" test in `tools/zettel-cli/test/roster-absence.test.ts`
+(the "a butler that answers with an unreadable roster still writes, and says so end-to-end" test,
+part of this slice's final fix wave) hit it directly: the test's own in-process stub `http.Server`
+never received the request at all, and `fetchRoster`'s 100ms budget expired every time — 3/3,
+deterministic, not a race — because the child CLI was launched with `spawnSync`, which parks the
+parent's event loop (the one hosting the stub) for the child's entire lifetime. Switching that one
+spawn to async `spawn` (with the exit awaited via a promise) fixed it outright, 3/3 clean afterward.
+So: refuted as the cause of *this file's* flake, because `run()` here already uses `execFileAsync`
+— but real, and load-bearing, wherever a test pairs an in-process stub server with a synchronous
+child spawn. A future reader hunting a similar starved-stub symptom elsewhere in this codebase
+should treat that pairing as the first suspect, not a closed question.
+
 **The flake set is larger than filed.** Beyond the two assertions quoted in "The defect" above,
 `--butler=<url> is consumed…` also fails, on the same 100ms roster budget this file's tests all
 race against.
