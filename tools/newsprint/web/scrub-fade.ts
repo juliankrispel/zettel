@@ -50,14 +50,26 @@ export const applyFootprintFade = (
   // real browser. A plain equality scan needs no escaping at all and costs the same O(rendered
   // blocks) either way.
   const rendered = [...surface.querySelectorAll<HTMLElement>("[data-z]")];
-  const totalBlocks = rendered.length;
-  if (totalBlocks > 0 && keys.length / totalBlocks >= FADE_THRESHOLD) {
+  const wanted = new Set(keys);
+  // ⚠️ THE RATIO IS MATCHED-OVER-RENDERED, AND BOTH TERMS MUST COUNT THE SAME POPULATION (final
+  // whole-branch review, Important-2). `keys` is the footprint over the WHOLE doc; `rendered` is
+  // body blocks ONLY, because `renderScrub` filters the `marginalia` region out (scrub-render.ts's
+  // `visibleTree`). An earlier fix corrected the DENOMINATOR and left the NUMERATOR, so every
+  // footprint key landing in the hidden comment region -- a PHANTOM, pointing at a block the reader
+  // cannot see -- still inflated the fraction. On five paragraphs plus a thread region, one
+  // transaction touching two paragraphs AND the region scored 3/5 = 0.6 and pulsed the WHOLE
+  // surface, when 2 of 5 visible blocks had changed. That inverts spec § 5.0's headline property
+  // ("the change points at itself") on exactly the transaction shape a comment-heavy record
+  // produces most: every reply and every resolve tick contributes a phantom key. Intersecting FIRST
+  // is what keeps the two terms commensurable by construction rather than by a matching pair of
+  // filters that can drift apart again.
+  const matched = rendered.filter((el) => {
+    const key = el.getAttribute("data-z");
+    return key !== null && wanted.has(key);
+  });
+  if (rendered.length > 0 && matched.length / rendered.length >= FADE_THRESHOLD) {
     surface.setAttribute("data-changed-all", "");
     return;
   }
-  const wanted = new Set(keys);
-  for (const el of rendered) {
-    const key = el.getAttribute("data-z");
-    if (key !== null && wanted.has(key)) el.setAttribute("data-changed", "");
-  }
+  for (const el of matched) el.setAttribute("data-changed", "");
 };
