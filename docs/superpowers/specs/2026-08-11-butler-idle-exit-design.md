@@ -70,6 +70,12 @@ it. That completes the existing doctrine's own sentence — a hand-started butle
 owner is a human who knows it exists, so it may outlive anything; a spawned
 butler's owner is a process that can die by SIGKILL, so **it must own itself**.
 
+The bare butler's contract is **preserved**, not endorsed: whether anyone
+actually works that way is unconfirmed, and nothing in this design depends on the
+answer. The justification is the design's own logic above, which stands either
+way. If a future slice invests in the bare path (auth, discovery), that is when
+the usage question gets answered with evidence rather than recollection.
+
 Exit runs through `process.on("exit", () => claim.release())`, which already
 exists, so the lock is released on the way out with no new code.
 
@@ -105,36 +111,62 @@ steady state — no separate initial grace, no second constant to get wrong.
 If the browser never arrives because the launch failed, the butler still exits N
 after readiness. That is the correct outcome for exactly that failure.
 
-### Pin 3 — the absence must refuse, not substitute
+### Pin 3 — the absence must name its cause and its escape
 
-Idle-exit creates a **new** way for a butler to be absent, and today's absence
-path is silent. Verified current behaviour against a dead butler:
+Idle-exit creates a **new** way for a butler to be absent, so the absence path
+must be honest before it gets more traffic.
 
-- `postWorking` swallows the error deliberately ("a dead butler must not block a
-  real answer") — `index.ts:138`.
-- `mintableSeats` waits 100 ms, prints one stderr line, and **substitutes record
-  authors for the live roster** — `index.ts:282`.
+**Correction to an earlier draft of this spec, which overclaimed.** It said a
+vanished butler fails *silently* and that an agent "believes it summoned someone
+and did not". That is wrong, and task-board **row 19** ("A brand-new agent seat
+cannot be summoned from the CLI", DONE, `e99844b`) is why: it already closed the
+silent half, on exactly this defect, with exactly this reasoning —
 
-So `zettel answer --butler <dead-url>` **succeeds**, and an `@newcomer` mention
-for a seat that has never written silently becomes plain text. The agent believes
-it summoned someone and did not. That is `docs/first-principles.md`'s house law
-inverted: absence substituted instead of refusing.
+> an `@token` that did not mint was indistinguishable from one that did, which is
+> exactly how the defect hid.
 
-The deliberate part stays — the write must not sit behind presence. What changes
-is the reporting, and only for a butler that was **named and is gone**, which is
-a different fact from no butler configured:
+Row 19 added the stderr warning *and* made every write report what it actually
+summoned, read back through `mentionedSeats` — the `summoned(...)` helper in
+`index.ts`. Measured behaviour today, `--butler` pointed at a dead port, naming a
+seat that has never written:
 
 ```
-zettel: no butler at http://127.0.0.1:51667 — it may have idle-exited.
-zettel: restart with `zettel edit <dir>`, or `zettel butler <dir> <port>` for a
-zettel: butler that outlives the session. The reply was written; the @mention
-zettel: for a not-yet-authored seat was NOT minted.
+zettel: roster unavailable within 100ms at http://127.0.0.1:51667 — minting from record authors only
+replied to 9.YWR2aXNvci9jbGF1ZGU as advisor/claude
 ```
 
-R-2 standard: the refused caller is usually an agent, which can retry correctly
-if told and cannot if not. **This ships with idle-exit, not after it** — turning
-on a new way to vanish while absence still substitutes would make a silent
-failure more frequent.
+The warning fires and the ` · summoned` suffix is correctly absent. **This slice
+inherits a working mechanism and must not claim otherwise.**
+
+What genuinely remains is narrower, and idle-exit makes it the common case rather
+than the rare one:
+
+1. **The message misattributes the cause.** *"unavailable within 100ms"* frames
+   absence as *slowness*. A connection to a dead port is refused near-instantly —
+   it never approached the budget. An agent reading that line reasonably concludes
+   "slow, maybe retry", when the truth is "nothing is listening there". Under
+   idle-exit, "nothing is listening" stops being the unusual case.
+2. **It names no escape.** Nothing tells the caller how to get a butler back.
+3. **What was lost is signalled by an absence.** The missing ` · summoned` suffix
+   is the real evidence that `@cc/newcomer` did not mint. Absence-as-signal is
+   weaker than a statement, and weakest exactly where the reader is an agent
+   scanning output.
+
+So the change is to distinguish *refused* from *slow*, and to name the escape:
+
+```
+zettel: no butler at http://127.0.0.1:51667 (connection refused) — it may have
+zettel: idle-exited. Restart with `zettel edit <dir>`, or `zettel butler <dir>
+zettel: <port>` for one that outlives the session. The reply WAS written; the
+zettel: @mention for a not-yet-authored seat was NOT minted.
+```
+
+The deliberate part of row 19's ruling stands untouched: a dead butler costs a
+mention, not the reply. Only the reporting changes. R-2 standard — the caller is
+usually an agent, which can retry correctly if told and cannot if not.
+
+**This ships with idle-exit, not after it.** Arming a new way to vanish while the
+absence message still blames slowness would make a misleading diagnosis common.
 
 ### Pin 4 — N ships with a receipt and a gate
 
