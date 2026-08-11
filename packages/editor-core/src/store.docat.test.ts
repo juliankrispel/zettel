@@ -76,6 +76,51 @@ test("docAt resumes from a checkpoint rather than from base", () => {
   store.docAt(200);
   // From the checkpoint at 192, not from base: 8 applies, not 200.
   expect(store.debugScrubApplyCount() - before).toBe(8);
+  // And AGAIN, at the same count: still 8. A `docAt` that pushed a checkpoint of its own would
+  // not change this number (192 is already the resume point), which is exactly why the real
+  // checkpoint-purity gate is the next test, on a store whose ladder is EMPTY.
+  const between = store.debugScrubApplyCount();
+  store.docAt(200);
+  expect(store.debugScrubApplyCount() - between).toBe(8);
+});
+
+// ── THE PURITY CLAIM, BOTH HALVES ───────────────────────────────────────────────────────────
+//
+// `docAt`'s docstring claims it "writes NOTHING -- not `docMemo`, not `memoCount`, not `hints`,
+// not `checkpoints`". The two tests above pin the docMemo/memoCount half (the live apply budget is
+// untouched) and the counter split. The `hints`/`checkpoints` half was pinned by NOTHING: the final
+// whole-branch review PROVED it by adding both writes inside `docAt`'s replay loop -- a
+// `hints.push(recordHint(...))` with the HINT_CHAIN_LIMIT drop, and a `checkpoints.push(...)` at the
+// stride -- and the FULL SUITE stayed green (256 files / 1955 tests). These two close that.
+
+test("docAt writes no checkpoints: an un-derived store pays the same price every time", () => {
+  // NEVER derived, so the ladder is EMPTY and `docAt` walks from base -- the O(count) cost class
+  // the docstring states rather than hides. If `docAt` pushed a checkpoint at the stride, the
+  // SECOND identical call would resume from the one at 192 and cost 8 instead of 200. Equal
+  // prices are what makes "writes no checkpoints" observable; a store whose ladder is already
+  // populated by `getDoc` cannot see the difference, because the resume point is the same either way.
+  const store = storeOf(200);
+  const a = store.debugScrubApplyCount();
+  store.docAt(200);
+  const first = store.debugScrubApplyCount() - a;
+  const b = store.debugScrubApplyCount();
+  store.docAt(200);
+  const second = store.debugScrubApplyCount() - b;
+  expect(first).toBe(200);
+  expect(second).toBe(200);
+});
+
+test("docAt writes no hint links, and cannot drop the chain a reader is owed", () => {
+  // 60 < HINT_CHAIN_LIMIT (64), so the LIVE derivation's own chain survives intact and is
+  // observable. Three scrubs across it would contribute 20 + 40 + 60 = 120 more links if `docAt`
+  // recorded hints -- past the limit, so the chain would be DROPPED and `takeHints` would answer
+  // `undefined`. Both failure directions (a longer chain, or no chain at all) are covered here.
+  const store = storeOf(60);
+  store.getDoc();
+  store.docAt(20); store.docAt(40); store.docAt(60);
+  const chain = store.takeHints();
+  expect(chain).toBeDefined();
+  expect(chain?.length).toBe(60);   // the 60 LIVE applies, and not one more
 });
 
 // A path-scoped op targeting an UNREGISTERED island type -- the fixture `store.skips.test.ts`
@@ -114,8 +159,15 @@ test("a scrub reports no skips, because the live derivation already did", () => 
   expect(seen.length).toBe(after);
 });
 
-test("logKeys returns one key per log entry, in canonical order", () => {
-  const store = storeOf(3);
+// Final whole-branch review, Minor-A: this test USED to build its fixture with `storeOf(3)`, which
+// hands `applyExternal` seqs 1, 2, 3 ALREADY ASCENDING -- arrival order and canonical order
+// coincide, so the assertion held whether or not the Store sorted anything at all. A test that
+// cannot fail is not a gate. The seqs are handed over DESCENDING here, so `[1, 2, 3]` comes back
+// only if the log is genuinely canonically ordered.
+test("logKeys returns one key per log entry, in canonical order -- not arrival order", () => {
+  const base = seed();
+  const store = createStore(base, { agent: "local" });
+  store.applyExternal([3, 2, 1].map((n) => ext(base, "peer", { seq: n, agent: "peer", counter: n })));
   const keys = store.logKeys();
   expect(keys.length).toBe(3);
   expect(keys.map((k) => k.seq)).toEqual([1, 2, 3]);

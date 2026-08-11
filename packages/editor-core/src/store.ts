@@ -110,6 +110,12 @@ export interface Store {
   // The live editor reads `getDoc()` at every flush-safe boundary and the hint chain is rooted in
   // docs a reader actually read; rewinding either for a reading of the past would regress the
   // live path to pay for a UI. Deriving into a local is what makes that structural.
+  //
+  // ALL FOUR halves are GATED, in `store.docat.test.ts`: docMemo/memoCount by the apply-budget
+  // tests, `checkpoints` by "an un-derived store pays the same price every time", `hints` by "docAt
+  // writes no hint links". The last two were added only after the final whole-branch review proved
+  // the claim unpinned -- it injected both writes into the loop below and the whole suite stayed
+  // green. A purity claim nothing can falsify is a comment, not a contract.
   docAt(count: number): Doc;
   // The canonical order of the log, as keys only -- what the scrubber's strip draws one tick per.
   // O(log length), which is intrinsic: a strip that draws N ticks reads N entries. Keys only, so a
