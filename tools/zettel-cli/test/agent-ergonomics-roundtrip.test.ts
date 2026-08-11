@@ -39,12 +39,13 @@ test("find -> scoped read -> comment -> find -> scoped thread -> reply runs verb
 
   run(["comment", record, block, "Does the round trip stay named?"]);
   const threadResult = run(["find", record, "round trip stay named"]).trim();
-  const thread = threadResult.split("\t")[0]!;
-  assert.match(thread, /^thread=/);
-  assert.match(run(["read", record, "--thread", thread]), /Does the round trip stay named/);
+  // find names the beat that matched — the comment's own opening reply — not its thread.
+  const reply = threadResult.split("\t")[0]!;
+  assert.match(reply, /^reply=/);
+  assert.match(run(["read", record, "--thread", reply]), /Does the round trip stay named/);
 
-  run(["reply", record, thread, "Yes — no position was reconstructed."]);
-  const final = run(["read", record, "--thread", thread]);
+  run(["reply", record, reply, "Yes — no position was reconstructed."]);
+  const final = run(["read", record, "--thread", reply]);
   assert.match(final, /no position was reconstructed/);
 });
 

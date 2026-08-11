@@ -11,6 +11,17 @@ export type FindResult =
     }
   | {
       readonly handle: string;
+      readonly kind: "reply";
+      readonly snippet: string;
+    }
+  // HISTORICAL as of 2026-08-11 (board row 37): nothing produces this arm any more. Conversation
+  // matches are emitted as `reply` rows, which carry the handle of the beat that actually
+  // matched. The arm is KEPT so a consumer switching on `kind` still typechecks — an arm that
+  // produces nothing is a smaller sin than an arm that changed meaning — but do not build
+  // against it: no `find` invocation will ever hand you one. Its removal is a separate,
+  // announced change.
+  | {
+      readonly handle: string;
       readonly kind: "thread";
       readonly snippet: string;
     };
@@ -45,14 +56,17 @@ export const findReadings = (doc: Doc, rawQuery: string): readonly FindResult[] 
   }
 
   for (const thread of readThreads(doc)) {
-    const reply = thread.replies.find((candidate) =>
-      foldWhitespace(candidate.text).toLocaleLowerCase().includes(needle));
-    if (reply === undefined) continue;
-    results.push({
-      handle: `thread=${thread.handle}`,
-      kind: "thread",
-      snippet: snippetAround(`${reply.author}: ${reply.text}`, query),
-    });
+    // .filter, not .find: ONE ROW PER MATCHING BEAT. The old .find() collapsed every match in a
+    // thread to one row showing the OLDEST, under a thread= handle that named neither — and
+    // multi-beat replies (51a4b57) turned that from a corner case into the routine one.
+    for (const reply of thread.replies) {
+      if (!foldWhitespace(reply.text).toLocaleLowerCase().includes(needle)) continue;
+      results.push({
+        handle: `reply=${reply.handle}`,
+        kind: "reply",
+        snippet: snippetAround(`${reply.author}: ${reply.text}`, query),
+      });
+    }
   }
 
   return results;
