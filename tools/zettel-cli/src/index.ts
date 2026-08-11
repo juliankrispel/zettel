@@ -5,6 +5,7 @@ import { performance } from "node:perf_hooks";
 import {
   serialize, serializePositionId,
   materialize, type Doc, type PositionId, type Skip,
+  allRuns, allMarkOps,
 } from "@zettel/model";
 import { fromDoc, serialize as toMarkdown } from "@zettel/markdown";
 import { registerCommentIsland } from "@zettel/island-comment";
@@ -536,14 +537,14 @@ const cmdStat = (dir: string): void => {
   const doc = loadDoc(baseJson, txns);
   const loadMs = +(performance.now() - t0).toFixed(2);
   const bytes = serialize(doc).length;
-  const runs = [...doc.store.runs()];
+  const runs = [...allRuns(doc)];
   const atoms = runs.reduce((n, r) => n + (r.kind === "text" ? r.text.length : 1), 0);
   const stat = {
     docBytes: bytes,
     runs: runs.length,
     atoms,
     runsPer1000Atoms: atoms ? +((runs.length * 1000) / atoms).toFixed(2) : 0,
-    markOps: doc.markOps.length,
+    markOps: allMarkOps(doc).length,
     txnFiles: txns.length,
     loadMs,
   };
