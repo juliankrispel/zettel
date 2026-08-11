@@ -80,6 +80,21 @@ test("requireHandle refuses a grain the door does not take, naming both grains a
   assert.doesNotMatch(err.message, /parsePositionId/, "the position parser's vocabulary must never reach a user");
 });
 
+test("requireHandle refuses a handle that names nothing, naming the door and where to get a real one", () => {
+  // A distinctive door string ("splice-frobnicate") so the assertion fails loudly if the wrong
+  // variable is interpolated in place of it (e.g. the raw handle swapped in for the door).
+  let err: Error | undefined;
+  try {
+    requireHandle(doc(), DIR, "999.bm9ib2R5", { accept: ["block"], door: "splice-frobnicate" });
+  } catch (e) {
+    err = e as Error;
+  }
+  assert.ok(err, "requireHandle should have thrown for a handle that names nothing");
+  assert.match(err.message, /splice-frobnicate/, "names the door it was given");
+  assert.match(err.message, /read .*--handles/, "names where the accepted grain is printed, not a dead end");
+  assert.doesNotMatch(err.message, /parsePositionId/, "the position parser's vocabulary must never reach a user");
+});
+
 test("requireHandle returns the resolution unchanged when the grain is accepted", () => {
   const found = requireHandle(doc(), DIR, `reply=${REPLY}`, { accept: ["thread", "reply"], door: "retract" });
   assert.equal(found.kind, "reply");
