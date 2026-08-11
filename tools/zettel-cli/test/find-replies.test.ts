@@ -43,10 +43,38 @@ test("every matching beat is its own row, carrying its own handle", () => {
   assert.deepEqual([...handles].sort(), BEATS.slice(-2).sort(), "the two beats that contain the needle");
 });
 
-test("the handle find prints is accepted by retract, and retracts that beat", () => {
+test("the handle find prints is accepted by retract, and retracts only that beat", () => {
+  // "narwhals again" uniquely matches beat three; "narwhals" alone also matches beat two — the
+  // sibling that a wrong-beat retraction (e.g. always retracting the thread's FIRST live reply)
+  // would leave untouched by exit code and success message alike, but would never actually take.
+  // So this test reads the RECORD back rather than trusting `retract`'s own claim (spec's Global
+  // Constraints: "A retract test that only asserts exit 0 passes on the silent widening the law
+  // forbids. Read the record back.") — the handle is taken verbatim from find's stdout either way.
   const handle = zettel(["find", DIR, "narwhals again"]).split("\t")[0]!;
+  const target = handle.replace("reply=", "");
+  const sibling = BEATS[BEATS.length - 2]!; // "Beat two: narwhals." — the other beat matching "narwhals"
+  assert.notEqual(target, sibling, "sanity: find named the searched-for beat, not its neighbour");
+
   const out = zettel(["retract", DIR, handle]);
   assert.match(out, /retracted reply/);
+
+  const after = zettel(["read", DIR, "--comments", "--show-deleted"]);
+  const targetLine = after.split("\n").find((l) => l.includes(`reply=${target}`));
+  const siblingLine = after.split("\n").find((l) => l.includes(`reply=${sibling}`));
+  assert.ok(targetLine, "the retracted beat must still be visible under --show-deleted");
+  assert.match(targetLine!, /\[retracted by julian\]/, "the beat the handle named is the one retracted");
+  assert.ok(siblingLine, "the sibling matching beat must still be present");
+  assert.doesNotMatch(
+    siblingLine!,
+    /\[retracted/,
+    "the sibling matching beat must survive — a wrong-beat retraction would silently take it instead",
+  );
+
+  // The cheapest, sharpest check: this task's own instrument, re-applied. Only the retracted
+  // beat should have dropped out of the live search.
+  const remaining = zettel(["find", DIR, "narwhals"]).split("\n").filter((l) => l.length > 0);
+  assert.equal(remaining.length, 1, "one matching beat remains live");
+  assert.equal(remaining[0]!.split("\t")[0], `reply=${sibling}`, "the survivor is the sibling beat, not the retracted one");
 });
 
 test("--json carries kind: reply", () => {
