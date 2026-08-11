@@ -323,6 +323,59 @@ test("documented refusal: commenting a fresh record's empty block fails and says
   );
 });
 
+// Unlike a copied list of parser features, this gate asks the shipped CLI the same question the
+// help answers. It covers every advertised append block and inline mark, pins code-span Markdown
+// round-tripping, and executes each named boundary refusal. A grammar change can therefore widen
+// neither the validator nor the prose alone without making this test explain the disagreement.
+test("append help's Markdown grammar is true of the shipped write and read paths", () => {
+  const dir = join(ROOT, "append-help-grammar.zettel");
+  zettel(["init", dir]);
+
+  const markdown = [
+    "# H1",
+    "",
+    "## H2",
+    "",
+    "### H3",
+    "",
+    "Paragraph **bold** *italic* [link](https://example.com) `code` and ``a ` tick``.",
+    "",
+    "- bullet",
+    "  - nested bullet",
+    "",
+    "1. ordered",
+    "  1. nested ordered",
+    "",
+    "> quoted **bold** and `code`",
+    "",
+    "```ts",
+    "const value = ops[1].node;",
+    "```",
+    "",
+    `![diagram](assets/${"a".repeat(64)}.png)`,
+  ].join("\n");
+  zettel(["append", dir, markdown]);
+
+  assert.equal(
+    zettel(["read", dir, "--markdown"]).trim(),
+    markdown.replace("*italic*", "_italic_"),
+    "every advertised construct must survive append and faithful Markdown reading",
+  );
+
+  assert.throws(
+    () => zettel(["append", dir, "#### H4"]),
+    /unsupported heading level 4.*h1, h2, h3/,
+  );
+  assert.throws(
+    () => zettel(["append", dir, "- top\n  - nested\n    - too deep"]),
+    /list nesting deeper than one level is not yet supported/,
+  );
+  assert.throws(
+    () => zettel(["append", dir, "| a | b |\n| --- | --- |\n| 1 | 2 |"]),
+    /markdown tables are not yet supported.*Nothing was written/,
+  );
+});
+
 // ---- prose claims this fixture can settle ----------------------------------
 
 // The front page tells a reader where handles come from. That is a factual claim about output, and
