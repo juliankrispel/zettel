@@ -40,6 +40,7 @@ import { selectorFor } from "./thread-class.ts";
 import { renderThreadUnread } from "./marginalia.ts";
 import { renderCommentControls } from "./comment-controls.tsx";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
+import { installKeyboardNavigation, isCommentSelectionShortcut } from "./keyboard-navigation.ts";
 import { installImageIngest } from "./image-ingest.ts";
 import { createImageUploadPresenter } from "./image-upload-ui.ts";
 import { installImageZoom } from "./image-zoom.ts";
@@ -108,6 +109,7 @@ let documentSurface: SurfaceHandle | null = null;
 let writer: Writer | null = null;
 let poster: ReliablePoster | null = null;
 let flushLocalEdits: (() => void) | null = null;
+installKeyboardNavigation();
 // ADR 023 amendment: the peer-render boundary rule (boundary-render.ts). Created in `load()`
 // alongside the commit scheduler it wraps; `refresh()` (module scope, called from `connect()`
 // only after `load()` has fully resolved) reaches it through this variable rather than a
@@ -1163,6 +1165,10 @@ const load = async (): Promise<void> => {
     editor: () => editor,
     features: DOCUMENT_FEATURES,
   });
+  $("editor").setAttribute(
+    "aria-keyshortcuts",
+    "F6 Shift+F6 Alt+F10 Meta+Shift+M Control+Shift+M",
+  );
 
   // Local commits -> fold into the client's own doc/wire ledger, then POST -- coalesced by
   // the commit-scheduler (M1 acceptance amendment; see commit-scheduler.ts's own doc
@@ -1226,6 +1232,16 @@ const load = async (): Promise<void> => {
   // Selection tools: one floating toolbar outside the editor's owned DOM. Formatting actions
   // call the editor API directly; comments still enter through Task 8's one write door and open
   // the Study pane on the newly minted thread.
+  const commentOnSelection = (from: number, to: number): void => {
+    try {
+      const handle = writer?.comment(from, to);
+      if (handle) { activeHandle = handle; paintPane(); }
+    } catch (err) {
+      if (!(err instanceof MintRefusedError)) throw err;
+      reportRefusal();
+    }
+  };
+
   attachFloatingToolbar({
     host: $("editor"),
     features: DOCUMENT_FEATURES,
@@ -1234,15 +1250,7 @@ const load = async (): Promise<void> => {
     ...(documentSurface !== null ? { surfaceId: documentSurface.id } : {}),
     editor: () => editor,
     getSelection: () => editor?.selectionOffsets() ?? null,
-    onComment: (from, to) => {
-      try {
-        const handle = writer?.comment(from, to);
-        if (handle) { activeHandle = handle; paintPane(); }
-      } catch (err) {
-        if (!(err instanceof MintRefusedError)) throw err;
-        reportRefusal();
-      }
-    },
+    onComment: commentOnSelection,
   });
 
   // Composition safety (gate 4): compositionstart/compositionend BUBBLE (unlike blur), so
@@ -1312,6 +1320,18 @@ const load = async (): Promise<void> => {
     if (!surface) return;
     const current = surface.editor();
     if (!current) return;
+    if (isCommentSelectionShortcut(e) && surface.features.comment) {
+      const range = current.selectionOffsets();
+      if (range !== null && range.from !== range.to) {
+        e.preventDefault();
+        commentOnSelection(range.from, range.to);
+        // The range is now a durable anchor. Consume the native selection just as the toolbar's
+        // comment button does, so its floating controls do not immediately reopen over prose
+        // whose next action has moved to the thread pane.
+        window.getSelection()?.removeAllRanges();
+      }
+      return;
+    }
     const b = matchHeadingBinding(e, surface.features.blocks);
     if (b) {
       e.preventDefault();

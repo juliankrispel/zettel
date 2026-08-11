@@ -172,6 +172,19 @@ test("formatting buttons run editor commands against the preserved selection", (
   expect(editor.code).toHaveBeenCalledOnce();
 });
 
+test("a keyboard formatting command returns focus to the editor when its toolbar rerenders", () => {
+  const { host, toolbar, mouseup } = setup();
+  host.tabIndex = 0;
+  selectText(host, rect(200, 100, 80, 16));
+  mouseup();
+  const todo = toolbar()!.querySelector<HTMLButtonElement>("[aria-label='Todo list']")!;
+  todo.focus();
+
+  todo.click();
+
+  expect(document.activeElement).toBe(host);
+});
+
 test("todo button turns a multi-block selection into task list items", () => {
   const root = document.createElement("div");
   document.body.append(root);

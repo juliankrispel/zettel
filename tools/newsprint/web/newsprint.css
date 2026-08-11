@@ -118,6 +118,11 @@ header#masthead {
   text-transform: none;
   color: #4a4137;
 }
+.record-path:focus-visible {
+  border-radius: 2px;
+  outline: 2px solid rgba(122, 74, 31, 0.42);
+  outline-offset: 3px;
+}
 .record-presence {
   display: flex;
   align-items: center;
@@ -202,8 +207,13 @@ header#masthead {
   padding: 0.18rem 0.35rem;
   cursor: pointer;
 }
-.record-command button:hover {
+.record-command button:hover,
+.record-command button:focus-visible {
   background: rgba(122, 74, 31, 0.08);
+}
+.record-command button:focus-visible {
+  outline: 2px solid rgba(122, 74, 31, 0.42);
+  outline-offset: 2px;
 }
 .record-command button:disabled {
   opacity: 0.46;
@@ -217,6 +227,57 @@ header#masthead {
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: #3f7160;
+}
+.keyboard-help { position: relative; }
+.keyboard-help-trigger {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.75rem;
+}
+.keyboard-help-popover {
+  position: absolute;
+  top: calc(100% + 0.45rem);
+  right: 0;
+  z-index: 42;
+  box-sizing: border-box;
+  width: min(26rem, calc(100vw - 1rem));
+  max-height: min(32rem, calc(100dvh - var(--masthead-height, 3.25rem) - 1rem));
+  overflow-y: auto;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid rgba(74, 65, 55, 0.22);
+  border-radius: 3px;
+  background: #fffdf8;
+  color: #1a1712;
+  box-shadow: 0 6px 22px rgba(26, 23, 18, 0.14);
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.keyboard-help-popover h2 {
+  margin: 0 0 0.55rem;
+  font: inherit;
+  font-weight: 600;
+}
+.keyboard-help-popover dl { margin: 0; }
+.keyboard-help-popover dl > div {
+  display: grid;
+  grid-template-columns: minmax(8.5rem, 0.9fr) minmax(10rem, 1.2fr);
+  gap: 0.7rem;
+  padding: 0.28rem 0;
+  border-top: 1px solid rgba(74, 65, 55, 0.08);
+}
+.keyboard-help-popover dt,
+.keyboard-help-popover dd { margin: 0; }
+.keyboard-help-popover kbd {
+  color: #7a4a1f;
+  font: inherit;
+  font-weight: 600;
+}
+.keyboard-help-popover p {
+  margin: 0.65rem 0 0;
+  color: #6f6258;
+  font-size: 0.58rem;
+  line-height: 1.45;
 }
 .comment-controls {
   display: flex;
@@ -236,8 +297,13 @@ header#masthead {
   padding: 0;
   cursor: pointer;
 }
-.comment-control-button:hover {
+.comment-control-button:hover,
+.comment-control-button:focus-visible {
   background: rgba(122, 74, 31, 0.08);
+}
+.comment-control-button:focus-visible {
+  outline: 2px solid rgba(122, 74, 31, 0.42);
+  outline-offset: 2px;
 }
 .comment-control-button[aria-pressed="true"] {
   border-color: rgba(122, 74, 31, 0.45);
@@ -339,6 +405,15 @@ header#masthead .ui-tooltip {
   .record-command button {
     padding: 0.45rem 0.6rem;
     white-space: nowrap;
+  }
+  .keyboard-help-popover {
+    position: fixed;
+    top: var(--masthead-height, 66px);
+    right: 0.5rem;
+  }
+  .keyboard-help-popover dl > div {
+    grid-template-columns: 1fr;
+    gap: 0.05rem;
   }
 }
 
@@ -1078,7 +1153,12 @@ body[data-comments-sidebar="hidden"] #rail {
   text-align: left;
   cursor: pointer;
 }
-.rail-card:hover { background: rgba(122, 74, 31, 0.12); }
+.rail-card:hover,
+.rail-card:focus-visible { background: rgba(122, 74, 31, 0.12); }
+.rail-card:focus-visible {
+  outline: 2px solid rgba(122, 74, 31, 0.42);
+  outline-offset: 2px;
+}
 .rail-card.is-active {
   border-left-color: #7a4a1f;
   background: rgba(122, 74, 31, 0.16);
@@ -1266,9 +1346,12 @@ body.is-margin-open #pane-resize {
   background: rgba(122, 74, 31, 0);
   transition: background 160ms ease;
 }
-#pane-resize:hover::after, body.is-resizing-pane #pane-resize::after {
+#pane-resize:hover::after,
+#pane-resize:focus-visible::after,
+body.is-resizing-pane #pane-resize::after {
   background: rgba(122, 74, 31, 0.42);
 }
+#pane-resize:focus-visible { outline: none; }
 body.is-resizing-pane {
   cursor: col-resize;
   user-select: none;
@@ -1878,7 +1961,12 @@ body.is-resizing-composer {
   cursor: pointer;
   padding: 0;
 }
-.composer-send:hover { text-decoration: underline; }
+.composer-send:hover,
+.composer-send:focus-visible { text-decoration: underline; }
+.composer-send:focus-visible {
+  outline: 2px solid rgba(122, 74, 31, 0.42);
+  outline-offset: 3px;
+}
 
 /* ── attention panel ────────────────────────────────────────────────────────
    Bell + triage popover in the masthead. The roster's two groups are deliberately
@@ -1903,6 +1991,10 @@ body.is-resizing-composer {
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+.attention-bell:focus-visible {
+  outline: 2px solid rgba(122, 74, 31, 0.42);
+  outline-offset: 2px;
 }
 .attention-badge {
   position: absolute;
