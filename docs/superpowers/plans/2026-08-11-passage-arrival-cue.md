@@ -9,8 +9,10 @@ It won because it reads as one human gesture, remains legible across wrapped lin
 personality without making the reader decode a second navigation symbol. The zigzag fill
 (prototype B), the variant switcher, and all prototype-only controls are deleted.
 
-The marker never fades. A new arrival replaces it; it clears only when the marked block changes
-or is removed, when scrub mode takes over the document surface, or when the page is left.
+The marker begins only after navigation settles, lingers long enough to identify the arrived
+passage, then leaves through a short pigment fade. Reduced-motion presentation remains static.
+A new arrival replaces it immediately; it also clears when the marked block changes or is removed,
+when scrub mode takes over the document surface, or when the page is left.
 
 ## Arrival contract
 
@@ -36,7 +38,7 @@ also expose the canonical handle as their native HTML `id`; no second spelling i
 
 - canonical handle survives initial render and reconcile retagging while `data-z` stays unchanged
 - native TOC links carry `href="#<canonical-handle>"`
-- source-invariant marker and one active mark
+- source-invariant marker, one active mark, and a single post-arrival fade
 - no replay on history restoration; deliberate visible-link replay is deduplicated from hashchange
 - footprint clear for local, peer, write-door, unrelated, and removed-target cases
 - scrub arrival exits to head before resolving geometry

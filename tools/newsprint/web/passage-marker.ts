@@ -180,8 +180,10 @@ export const createPassageMarker = (): PassageMarker => {
   layer.className = "passage-marker-layer";
   layer.setAttribute("aria-hidden", "true");
   let animations: Animation[] = [];
+  let generation = 0;
 
   const clear = (): void => {
+    generation += 1;
     for (const animation of animations) animation.cancel();
     animations = [];
     layer.replaceChildren();
@@ -189,8 +191,10 @@ export const createPassageMarker = (): PassageMarker => {
 
   const mark = (target: HTMLElement): void => {
     clear();
+    const markGeneration = generation;
     if (!layer.isConnected) document.body.append(layer);
     const replaySeed = Math.floor(performance.now() * 10) ^ Math.floor(Math.random() * 0x7fff_ffff);
+    let entranceEnd = 0;
 
     textLines(target).forEach((line, lineIndex) => {
       const lineHeight = line.bottom - line.top;
@@ -223,17 +227,45 @@ export const createPassageMarker = (): PassageMarker => {
       layer.append(host);
 
       if (!prefersReducedMotion() && typeof svg.animate === "function") {
+        const duration = Math.max(150, Math.min(300, gesture.duration * 0.27));
+        const delay = Math.min(lineIndex * 90, 280);
         animations.push(svg.animate([
           { clipPath: "inset(0 100% 0 0)" },
           { clipPath: "inset(0 0 0 0)" },
         ], {
-          duration: Math.max(150, Math.min(300, gesture.duration * 0.27)),
-          delay: Math.min(lineIndex * 90, 280),
+          duration,
+          delay,
           easing: "cubic-bezier(0.2, 0.72, 0.25, 1)",
           fill: "both",
         }));
+        entranceEnd = Math.max(entranceEnd, delay + duration);
       }
     });
+
+    if (
+      layer.childElementCount > 0
+      && !prefersReducedMotion()
+      && typeof layer.animate === "function"
+    ) {
+      const linger = 1_800;
+      const exitDuration = 420;
+      const totalDuration = entranceEnd + linger + exitDuration;
+      const fade = layer.animate([
+        { opacity: 1, offset: 0 },
+        { opacity: 1, offset: (entranceEnd + linger) / totalDuration },
+        { opacity: 0, offset: 1 },
+      ], {
+        duration: totalDuration,
+        easing: "linear",
+        fill: "forwards",
+      });
+      fade.onfinish = () => {
+        if (generation !== markGeneration) return;
+        animations = [];
+        layer.replaceChildren();
+      };
+      animations.push(fade);
+    }
   };
 
   return {

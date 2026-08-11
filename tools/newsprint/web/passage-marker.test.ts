@@ -31,3 +31,45 @@ test("marking a second passage removes the first passage's mark", () => {
     Range.prototype.getClientRects = originalGetClientRects;
   }
 });
+
+test("the completed swish lingers, then fades out and removes its geometry", () => {
+  const target = document.createElement("p");
+  target.textContent = "A marked passage";
+  document.body.append(target);
+
+  const originalGetClientRects = Range.prototype.getClientRects;
+  const originalAnimate = HTMLElement.prototype.animate;
+  const layerAnimations: Array<{
+    readonly keyframes: Keyframe[];
+    readonly animation: Animation;
+  }> = [];
+  Range.prototype.getClientRects = () => [new DOMRect(24, 40, 120, 24)] as unknown as DOMRectList;
+  Object.defineProperty(HTMLElement.prototype, "animate", {
+    configurable: true,
+    writable: true,
+    value: function (keyframes: Keyframe[] | PropertyIndexedKeyframes | null): Animation {
+      const animation = { cancel() {}, onfinish: null } as unknown as Animation;
+      if ((this as HTMLElement).classList.contains("passage-marker-layer")) {
+        layerAnimations.push({ keyframes: keyframes as Keyframe[], animation });
+      }
+      return animation;
+    },
+  });
+
+  try {
+    const marker = createPassageMarker();
+    marker.mark(target);
+
+    expect(layerAnimations).toHaveLength(1);
+    expect(layerAnimations[0]!.keyframes.at(-1)).toMatchObject({ opacity: 0 });
+    expect(document.querySelectorAll("[data-passage-marker-line]")).toHaveLength(1);
+
+    (layerAnimations[0]!.animation.onfinish as unknown as () => void)();
+    expect(document.querySelectorAll("[data-passage-marker-line]")).toHaveLength(0);
+    marker.destroy();
+  } finally {
+    Range.prototype.getClientRects = originalGetClientRects;
+    if (originalAnimate === undefined) delete (HTMLElement.prototype as Partial<HTMLElement>)["animate"];
+    else HTMLElement.prototype.animate = originalAnimate;
+  }
+});
