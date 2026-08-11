@@ -25,6 +25,36 @@ test("the front page carries the append-only covenant and the identity rule", ()
   assert.match(front, /zettel edit/);
 });
 
+test("the front page discovers Markdown reading and glosses its first-contact vocabulary", () => {
+  const quickStart = FRONT_PAGE.split(/\n\s*\n/).find((paragraph) => paragraph.startsWith("QUICK START"));
+  assert.ok(quickStart, "the front page must have a QUICK START block");
+  assert.match(
+    quickStart!,
+    /zettel init <dir>\s+create a record: a document base plus its transaction history/,
+    "record must be defined where QUICK START first uses it",
+  );
+  assert.match(
+    quickStart!,
+    /zettel read <dir>\s+read it; add --markdown for blank-line-separated Markdown/,
+    "the faithful Markdown reader must be discoverable without opening read --help",
+  );
+  assert.match(
+    quickStart!,
+    /zettel watch <dir> --butler <url>\s+hold a doorbell that wakes this seat on mentions from the butler event server at <url>/,
+    "doorbell and butler must be defined where QUICK START first uses them",
+  );
+});
+
+test("append help states the complete Markdown grammar and its explicit refusals", () => {
+  const prose = VERBS["append"]!.prose;
+  assert.match(
+    prose,
+    /Markdown blocks: paragraphs, h1\/h2\/h3 headings, blockquotes, fenced code blocks, images, and bullet and ordered lists with one level of nesting\./,
+  );
+  assert.match(prose, /Inline marks: bold, italic, links, and `code`\./);
+  assert.match(prose, /Tables and list nesting deeper than one level are not supported\./);
+});
+
 test("every verb's help has a usage line and a concrete example", () => {
   for (const [verb, v] of Object.entries(VERBS)) {
     const help = renderHelp(verb);
