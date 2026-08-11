@@ -1248,3 +1248,76 @@ proportional to how confident the plan sounds; an implementer that runs the snip
 signature, and reports the divergence is what makes a detailed plan safe to write at all. Brief
 them to expect defects and to report them, and put the running tally in front of each one — by the
 tenth task the tally was doing more work than any individual instruction.
+
+## The gate the harness scrolled into view (2026-08-11, time-machine scrubber)
+
+The scrubber shipped nine tasks, twelve reviews and two fix rounds. Every review was adversarial,
+several mutations were re-run independently by the reviewer rather than accepted, and the final
+whole-branch pass called it ready to merge. Then Julian opened it in a browser, pressed the button,
+and could not edit. Not one gate had noticed.
+
+The document did not break. **The exit control rendered four screens below the fold**, so the only
+way out of a read-only reading was Escape (never shown on screen) or a reload. `.scrub-strip`
+carried `position: sticky; bottom: 0`, but sticky only moves an element within its containing
+block, and its host was a static div that hugged its single child: zero slack, sticky a no-op.
+Measured on a forty-paragraph document at 1280x720, `scrollY: 0` — exit button at `y=3978`.
+
+**Why seven browser tests missed it.** They clicked `[data-scrub-exit]` by selector, and Playwright
+**auto-scrolls an element into view before clicking it**. Every test therefore proved the button
+*worked* while being structurally incapable of asking whether a human could ever *reach* it. Board
+row 17's standing lesson was "jsdom cannot see geometry"; this is its sequel, and the sharper form:
+**a real browser cannot see geometry either if your harness silently fixes the thing you failed to
+ask about.** The convenience that makes Playwright pleasant is the same convenience that made the
+suite blind.
+
+There is a second reason it survived: **the fixtures were too short**. Every scrubber e2e seeded a
+document that fit on one screen, where a below-the-fold control is on the fold. A gate can only
+observe a defect the fixture can express.
+
+The fix is a question, not an assertion: *is this control's bounding box inside the viewport,
+without scrolling?* Asked at 1280, 1024 and 768, on a document taller than the screen, plus
+`scrollY` unchanged across entry. Eight rows, each proved red by reverting its own fix. The
+`scrollY === 0` clause was earned rather than designed — the first version of the gates went green
+with the defect reverted, because a stray `focus()` scrolled the page and dragged the exit into
+view. The harness was helping again.
+
+**The generalisation worth carrying: name the affordance, not the element.** `click(selector)`
+answers "does this element work". Reachability, focus order, visibility and overlap are separate
+questions, and a tool that quietly satisfies a precondition on your behalf will never fail for its
+absence.
+
+## Asserting the callback fired, not that the thing happened (2026-08-11, time-machine scrubber)
+
+Entering the scrubber must pause presence: a caret anchored in a past document resolves, for every
+peer reading at head, to text that is not there. The spec named it as a boundary. `scrub-mode.ts`
+documented it. `scrub-mode.test.ts` asserted it, and passed:
+
+```ts
+test("entering scrub clears this seat's presence frame", () => {
+  mode.enter();
+  expect(calls.clearSelection).toBe(1);
+});
+```
+
+The callback fired. The callback was:
+
+```ts
+clearPresence: () => { void fetch(`${BUTLER}/selection/clear`, { method: "POST" }); },
+```
+
+which returns **HTTP 400 `{"error":"selection clear requires seat"}`** — the correct call,
+`postEphemeral("/selection/clear", { seat: AGENT })`, sat one seam away in the same file. So the
+documented boundary never happened, the `void` swallowed the rejection, and peers kept watching a
+stale caret point at nothing. Three reviews read that test and saw a boundary being enforced.
+
+**A dependency-injected state machine can only be gated on the shape of its own calls.** That is
+what makes it cheap to test and what makes this failure mode structural rather than careless: the
+seam that made `scrub-mode.ts` pure is exactly the seam across which "called" stops meaning
+"happened". The unit test was not wrong; it was complete about the wrong side of the boundary.
+
+The gate that closes it asserts the butler's own selection roster after entry — outside the seam,
+where the effect is either real or absent. It goes red on the 400.
+
+**The rule: a test that asserts an effect must observe the effect's own evidence**, not the
+instruction that requested it. "Called with the right arguments" is a claim about your code;
+"the roster no longer lists this seat" is a claim about the world.
