@@ -10,6 +10,7 @@ import * as net from "node:net";
 // http, not net: the stand-in for the stale process must be able to SERVE a page, so that
 // "a browser was opened onto a stranger's server" is a thing this fixture could actually observe.
 import { createServer } from "node:http";
+import { butlerSpawnArgs, BUTLER_IDLE_EXIT_SECS } from "../src/edit.ts";
 
 // node:test, not vitest -- vitest imports won't collect here (Tasks 9-17's pattern).
 //
@@ -26,6 +27,7 @@ import { createServer } from "node:http";
 const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
 const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
+const BUTLER_ENTRY = join(CLI_DIR, "..", "butler", "src", "index.ts");
 
 // ZETTEL_NO_BROWSER is set on every spawn in this file, not just the `edit` ones: `edit.ts`
 // only acts on it when the verb is `edit`, so it's harmless noise for `init` calls, and
@@ -474,3 +476,51 @@ test(
     }
   },
 );
+
+// The spawn ARGUMENTS are the testable seam. Whether a butler `zettel edit` started actually
+// dies N seconds later is butler's own gate (idle-exit.test.ts); what belongs here is that this
+// spawn site is the one that decides the lifetime, and never forgets to.
+test("zettel edit spawns its butler with an idle-exit budget", () => {
+  const args = butlerSpawnArgs("/tmp/some.zettel", 4321);
+  assert.ok(args.includes("--idle-exit"), "a spawned butler must own its own lifetime");
+  const value = args[args.indexOf("--idle-exit") + 1];
+  assert.equal(value, String(BUTLER_IDLE_EXIT_SECS));
+  assert.ok(Number(value) > 0);
+  // The positional grammar butler still parses, in order, after the entry args.
+  assert.deepEqual(args.slice(-4, -2), ["/tmp/some.zettel", "4321"]);
+});
+
+// ACCEPTANCE WALK ITEM 4, with the real client rather than a stand-in. The doorbell dying
+// silently is the worst thing idle-exit could do, so the gate uses `zettel watch` itself --
+// the spec's Pin 1 verified that watch holds a real SSE connection, and this is that
+// verification made executable.
+test("a resident `zettel watch --butler` keeps a butler alive past its idle window", { timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "watch-keeps-alive-"));
+  const rec = join(dir, "r.zettel");
+  const port = 14322;
+  execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", rec], { env: seat("julian") });
+  const butler = spawn(
+    "node",
+    ["--import", TSX_LOADER, BUTLER_ENTRY, rec, String(port), "--idle-exit", "2"],
+    { stdio: "ignore" },
+  );
+  const watcher = spawn(
+    "node",
+    ["--import", TSX_LOADER, CLI_ENTRY, "--agent", "cc/resident", "watch", rec, "--butler", `http://127.0.0.1:${port}`, "--next", "--json"],
+    { stdio: "ignore", env: seat("cc/resident") },
+  );
+  try {
+    await delay(1500);            // let the watcher connect
+    await delay(6000);            // 3x the idle window
+    assert.equal(butler.exitCode, null, "the butler must not have exited under a live watcher");
+    const roster = await (await fetch(`http://127.0.0.1:${port}/roster`)).json();
+    assert.ok(
+      (roster as { agent: string }[]).some((s) => s.agent === "cc/resident"),
+      "and the watcher must still be holding its seat",
+    );
+  } finally {
+    watcher.kill("SIGKILL");
+    butler.kill("SIGKILL");
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
