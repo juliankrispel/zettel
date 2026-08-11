@@ -4,6 +4,8 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, watch,
 import { join, dirname, resolve, sep } from "node:path";
 import { mentionedSeats } from "../../../packages/marginalia/src/mentions.ts";
 import { isMintableTxnName } from "../../collab-proto/src/seat-grammar.ts";
+import { idleWatch, type IdleExit, type IdleWatch } from "./idle.ts";
+import { registerClient, unregisterClient } from "./clients.ts";
 
 // The file butler — a server with no opinions. It serves a doc directory
 // (`base.json` + `txns/**.json`) and accepts append-only txn writes. It NEVER
@@ -225,6 +227,9 @@ interface ButlerOptions {
   readonly eventWatch?: boolean;
   readonly eventRetentionLimit?: number;
   readonly eventHeartbeatMs?: number;
+  // Absent means "runs until killed" -- see idle.ts. The CLI decides what exiting means;
+  // the server only decides when there is no longer a reason not to.
+  readonly idleExit?: IdleExit;
 }
 
 const DEFAULT_EVENT_RETENTION_LIMIT = 1024;
@@ -297,6 +302,7 @@ const handleEvents = (
   headSeq: number,
   clients: Set<ServerResponse>,
   seats: Map<ServerResponse, string>,
+  idle: IdleWatch,
   since: Map<string, number>,
   eventLog: readonly ButlerReplayEvent[],
   heartbeatMs: number,
@@ -319,11 +325,8 @@ const handleEvents = (
   });
   res.write(eventFrame({ event: "hello", seq: headSeq, epoch }));
   res.write(": connected\n\n"); // a comment frame flushes headers immediately
-  clients.add(res);
-  if (claimsSeat) {
-    seats.set(res, as);
-    if (!since.has(as)) since.set(as, Date.now());
-  }
+  registerClient(clients, seats, res, claimsSeat ? as : null, idle);
+  if (claimsSeat && !since.has(as)) since.set(as, Date.now());
   if (sinceSeq !== null) {
     for (const e of eventLog) if (e.seq > sinceSeq) res.write(eventFrame(e));
   }
@@ -335,10 +338,8 @@ const handleEvents = (
     }
   }, heartbeatMs);
   req.on("close", () => {
-    const agent = seats.get(res);
     clearInterval(heartbeat);
-    clients.delete(res);
-    seats.delete(res);
+    const agent = unregisterClient(clients, seats, res, idle);
     if (agent !== undefined) since.delete(agent);
     if (agent !== undefined) clearSelectionForSeat(agent);
     broadcastPresence();
@@ -356,6 +357,7 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
   const txnsDir = join(servedDocDir, "txns");
   const clients = new Set<ServerResponse>();
   const seats = new Map<ServerResponse, string>();
+  const idle = idleWatch(opts.idleExit);
   const since = new Map<string, number>();
   const eventLog: ButlerReplayEvent[] = [];
   const eventRetentionLimit = eventRetentionLimitOf(opts);
@@ -609,7 +611,7 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
     broadcastSelection();
   };
 
-  return createServer((req, res) => {
+  const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const path = url.pathname;
     if (req.method === "OPTIONS") { res.writeHead(204, CORS); return void res.end(); } // CORS preflight
@@ -656,6 +658,7 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
         nextEventSeq - 1,
         clients,
         seats,
+        idle,
         since,
         eventLog,
         eventHeartbeatMs,
@@ -678,8 +681,15 @@ export const createButler = (docDir: string, opts: ButlerOptions = {}): Server =
     if (req.method === "POST" && path === "/asset")
       return void handlePostAsset(req, res, servedDocDir).catch(() => sendError(res, 500, "asset write failed"));
     sendError(res, 404, `no route for ${req.method} ${path}`);
-  }).on("close", () => {
+  });
+  // PIN 2: the countdown starts when the socket is SERVING, not when the process started. Cold
+  // tsx compilation and the esbuild bundle happen before this fires, so one N covers both first
+  // spawn and steady state -- there is no separate initial grace period to get wrong.
+  server.on("listening", () => idle.ready());
+  server.on("close", () => {
     eventWatcher?.close();
     if (eventTimer) clearInterval(eventTimer);
+    idle.stop();
   });
+  return server;
 };

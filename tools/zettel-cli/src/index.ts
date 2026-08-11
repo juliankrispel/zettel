@@ -17,7 +17,7 @@ import { readThreads, seatsInDoc, mentionedSeats } from "@zettel/marginalia";
 import { parseArgv, CLI_OPTIONS, TEXT_AFTER } from "./args.ts";
 import { runWatch } from "./watch/index.ts";
 import type { Wake } from "./watch/decide.ts";
-import { fetchRoster } from "./watch/dispatch.ts";
+import { fetchRoster, type RosterFailure } from "./watch/dispatch.ts";
 import { readDir, withTxnMessage, writeTxn } from "./doc-io.ts";
 import { cmdInit } from "./init.ts";
 import { cmdAppend } from "./append.ts";
@@ -265,21 +265,70 @@ const cmdFind = (dir: string, query: string, json: boolean): void => {
 // never seen. That is correct rather than incidental — presence is exactly what makes a newcomer
 // addressable, and refusing to mint until the seat writes is the chicken-and-egg being abolished.
 //
-// Roster failure is NOT silent. `fetchRoster` folds "no butler / unreachable / slow / malformed"
-// into one unreachable read, which degrades to the record half — the pre-row-19 behaviour, so a
-// dead butler costs a mention rather than a crash. But an operator who passed `--butler` and got
-// no mention needs to know which of the two happened, because the failure otherwise looks
-// identical to "that seat isn't connected".
+// Roster failure is NOT silent. `fetchRoster` now classifies WHY a read failed
+// (RosterFailure: no-butler / refused / vanished / timeout / unusable) instead of folding every
+// cause into one unreachable bit, and mintableSeats reports the classification rather than a
+// single generic line — a dead butler still costs a mention rather than a crash (the pre-row-19
+// behaviour), but an operator who passed `--butler` and got no mention now sees WHICH of the
+// five happened, because "unavailable" alone looks identical to "that seat isn't connected".
+
+// Writing a comment/reply must not sit behind a degraded presence service. A roster is an
+// enhancement: it lets a just-connected (and therefore not-yet-authored) seat be mentioned. Give
+// the local snapshot a small optimistic budget, then publish from the record's known seats. The
+// longer default remains for `watch`, where roster accuracy is its whole job. Named so
+// `rosterAbsenceLines`'s timeout message below can quote the SAME number rather than a copy of it.
+const MINT_ROSTER_TIMEOUT_MS = 100;
+
+// The two `RosterFailure` states this function can never legitimately be handed: `null` (only a
+// SUCCESSFUL read carries that) and `"no-butler"` (mintableSeats's own `butler === null` guard,
+// below, already returns before `fetchRoster` could take that branch). Narrowing the parameter
+// type to exclude them, rather than accepting `RosterFailure | null` and falling through to the
+// "unusable" wording for whatever's left over, makes both states UNCONSTRUCTIBLE here instead of
+// silently mis-rendered as "answered, but its roster was unreadable" for a state that cannot
+// happen. House law: absence refuses; it never substitutes.
+type SpokenFailure = Exclude<RosterFailure, "no-butler">;
+
+// The absence, spoken. Three properties, in order of how often each is what the reader needed:
+// the CAUSE (a refused connection is not a slow one -- it never approached the budget), the
+// ESCAPE (there is exactly one supported way to get a butler back, and it is `zettel edit`),
+// and the CONSEQUENCE stated rather than left as a missing ` · summoned` suffix to notice.
+//
+// Tense matters here: this runs BEFORE the write, so it says what will happen, not what did.
+const rosterAbsenceLines = (butler: string, failure: SpokenFailure): readonly string[] => {
+  const cause =
+    failure === "refused" ? `no butler at ${butler} (connection refused) — it may have idle-exited`
+    // Same practical fact as `refused` (nothing is there any more, and `zettel edit <dir>` is the
+    // way back), but a DIFFERENT wire-level fact: the connection was accepted and then torn down,
+    // not refused at connect time. Saying "connection refused" here would be a wrong claim about
+    // what was observed, which is exactly the misdiagnosis this classification exists to end.
+    : failure === "vanished" ? `butler at ${butler} was there and then wasn't — it may have idle-exited mid-request`
+    : failure === "timeout" ? `butler at ${butler} did not answer within ${MINT_ROSTER_TIMEOUT_MS}ms`
+    : `butler at ${butler} answered, but its roster was unreadable`;
+  return [
+    `zettel: ${cause}.`,
+    `zettel: Start one with 'zettel edit <dir>'.`,
+    `zettel: This write proceeds. An @mention naming a seat that has never written here will`,
+    `zettel: NOT be minted — only seats already in the record can be addressed without a roster.`,
+  ];
+};
+
+// REFUSES rather than substitutes: called only from the one call site below, after that site has
+// already confirmed `butler !== null` (so fetchRoster's own no-butler branch is unreachable) and
+// `!roster.reachable` (so a successful read's `failure: null` cannot appear). If either ever does
+// turn up here regardless, that is this function's OWN invariant broken, not a rendering choice —
+// so it throws loudly instead of quietly becoming the wrong sentence.
+const requireSpokenFailure = (failure: RosterFailure | null): SpokenFailure => {
+  if (failure === null) throw new Error("rosterAbsenceLines: called with failure: null (a successful read)");
+  if (failure === "no-butler") throw new Error("rosterAbsenceLines: called with no-butler, which mintableSeats's own butler !== null check already excludes here");
+  return failure;
+};
+
 const mintableSeats = async (doc: Doc, butler: string | null): Promise<readonly string[]> => {
   const inDoc = seatsInDoc(doc);
   if (butler === null) return inDoc;
-  // Writing a comment/reply must not sit behind a degraded presence service.  A roster is an
-  // enhancement: it lets a just-connected (and therefore not-yet-authored) seat be mentioned.
-  // Give the local snapshot a small optimistic budget, then publish from the record's known
-  // seats.  The longer default remains for `watch`, where roster accuracy is its whole job.
-  const roster = await fetchRoster(butler, 100);
+  const roster = await fetchRoster(butler, MINT_ROSTER_TIMEOUT_MS);
   if (!roster.reachable) {
-    console.error(`zettel: roster unavailable within 100ms at ${butler} — minting from record authors only`);
+    for (const line of rosterAbsenceLines(butler, requireSpokenFailure(roster.failure))) console.error(line);
     return inDoc;
   }
   return [...new Set([...inDoc, ...roster.seats])].sort();
