@@ -85,7 +85,10 @@ interface Fixture {
   readonly dir: string;
   readonly block: string;
   readonly thread: string;
+  /** The LAST beat — the reply every cell is aimed at. */
   readonly reply: string;
+  /** Its nearest live neighbour, so a cell can prove the neighbour was NOT the one acted on. */
+  readonly sibling: string;
 }
 let n = 0;
 const fixture = (): Fixture => {
@@ -95,11 +98,37 @@ const fixture = (): Fixture => {
   const block = BLOCK_ROW.exec(zettel(["read", dir, "--handles"]))![1]!;
   const thread = / thread (\S+)/.exec(zettel(["comment", dir, block, "Is this the strongest form?"]))![1]!;
   zettel(["reply", dir, thread, "Beat one: zebras.\n---\nBeat two: narwhals."]);
-  const reply = [...zettel(["read", dir, "--thread", thread]).matchAll(/reply=(\S+)/g)].map((m) => m[1]!).at(-1)!;
-  return { dir, block, thread, reply };
+  const replies = [...zettel(["read", dir, "--thread", thread]).matchAll(/reply=(\S+)/g)].map((m) => m[1]!);
+  return { dir, block, thread, reply: replies.at(-1)!, sibling: replies.at(-2)! };
 };
 const handleOf = (f: Fixture, grain: Grain): string =>
   grain === "block" ? f.block : grain === "thread" ? f.thread : f.reply;
+
+// ---- reading the record back AT A NAMED TARGET --------------------------------------------------
+//
+// "It acted" is not the claim this gate makes; the claim is "it acted at the named grain ON THE
+// NAMED TARGET". Those come apart exactly where a silent widening lives — a `react` that took a
+// reply handle and reacted on the owning thread renders a chip either way, and a bare
+// `.includes("👍1")` over the whole thread cannot tell the two apart.
+
+/** The rendered `read --handles` rows, with the row index of a given block handle. */
+const handleRows = (dir: string): readonly string[] => zettel(["read", dir, "--handles"]).split("\n");
+const rowOfBlock = (rows: readonly string[], handle: string): number =>
+  rows.findIndex((line) => new RegExp(`^${esc(handle)}(?:\\s|$)`, "u").test(line));
+
+/** The `read --thread` line that names a given reply handle, or the thread's own head line. */
+const threadLines = (f: Fixture): readonly string[] => zettel(["read", f.dir, "--thread", f.thread]).split("\n");
+const lineFor = (lines: readonly string[], grain: Grain, replyHandle: string): string | undefined =>
+  grain === "thread" ? lines[0] : lines.find((line) => line.includes(`reply=${replyHandle}`));
+
+/** A reaction chip must land on the target's OWN line, and on no other line. */
+const chipOnTarget = (f: Fixture, grain: Grain, chip: string): boolean => {
+  const lines = threadLines(f);
+  const target = lineFor(lines, grain, f.reply);
+  return target !== undefined &&
+    target.includes(chip) &&
+    lines.filter((line) => line.includes(chip)).length === 1;
+};
 
 // ---- THE HARVEST: read the SPELLINGS back out of what every printing door prints ---------------
 //
@@ -244,8 +273,25 @@ interface Slot {
 const takesOf = (slot: Slot): string =>
   GRAINS.filter((g) => slot.accepts[g] === "act").map((g) => GRAIN_NAME[g]).join(" or ");
 
-// The retraction tag on the thread's ANCHOR line — present only when the THREAD itself is gone.
+// The retraction tag on the thread's ANCHOR line — the trailing `“` is what makes it match the
+// head line ONLY, never a retracted reply's line.
 const THREAD_RETRACTED = /\[retracted by [^\]]*\] “/;
+const retractionView = (f: Fixture): string => zettel(["read", f.dir, "--comments", "--show-deleted"]);
+
+/**
+ * THE LAW, at the named target: the THREAD stays live, the beat whose handle was pasted is gone,
+ * and its nearest neighbour is untouched. `/\[retracted by julian\]/` over the whole rendering
+ * says only "something was retracted" — it cannot tell the named beat from its sibling.
+ */
+const onlyThatBeatRetracted = (f: Fixture): boolean => {
+  const out = retractionView(f);
+  const lines = out.split("\n");
+  const target = lines.find((l) => l.includes(`reply=${f.reply}`));
+  const sibling = lines.find((l) => l.includes(`reply=${f.sibling}`));
+  return !THREAD_RETRACTED.test(out) &&
+    target !== undefined && /\[retracted by julian\]/.test(target) &&
+    sibling !== undefined && !/\[retracted/.test(sibling);
+};
 
 const SLOTS: readonly Slot[] = [
   {
@@ -253,8 +299,13 @@ const SLOTS: readonly Slot[] = [
     argv: (f, h) => ["read", f.dir, "--block", h],
     accepts: { block: "act", thread: "refuse", reply: "refuse" },
     // A reader writes nothing, so the only state it can be held to is the reading it printed:
-    // the block asked for, with its text beside it.
-    acted: (f, _g, r) => r.stdout.includes(f.block) && r.stdout.includes("The argument begins here."),
+    // ONE row, the one asked for. The line COUNT is the load-bearing half — "contains the handle
+    // and the text" is satisfied by a whole-document listing, so a widening of `--block` into
+    // "print every block" would pass without it.
+    acted: (f, _g, r) => {
+      const lines = r.stdout.split("\n").filter((l) => l.length > 0);
+      return lines.length === 1 && new RegExp(`^${esc(f.block)} +The argument begins here\\.$`, "u").test(lines[0]!);
+    },
     sibling: {
       thread: (dir, h) => `Try 'zettel read ${dir} --thread ${h}' instead.`,
       reply: (dir, h) => `Try 'zettel read ${dir} --thread ${h}' instead.`,
@@ -278,25 +329,52 @@ const SLOTS: readonly Slot[] = [
     verb: "append", label: "append --before", door: "append --before",
     argv: (f, h) => ["append", "--before", h, f.dir, "Inserted before."],
     accepts: { block: "act", thread: "refuse", reply: "refuse" },
-    acted: (f) => zettel(["read", f.dir]).includes("Inserted before."),
+    // ORDER, not mere presence: `--before` and `--after` differ solely in where the new block
+    // lands, so "the text is somewhere in the document" is a claim `--before` satisfies while
+    // behaving as `--after`. The new row must sit IMMEDIATELY before the block it named.
+    acted: (f) => {
+      const rows = handleRows(f.dir);
+      const at = rowOfBlock(rows, f.block);
+      const inserted = rows.findIndex((l) => l.includes("Inserted before."));
+      return at >= 0 && inserted >= 0 && inserted === at - 1;
+    },
   },
   {
     verb: "append", label: "append --after", door: "append --after",
     argv: (f, h) => ["append", "--after", h, f.dir, "Inserted after."],
     accepts: { block: "act", thread: "refuse", reply: "refuse" },
-    acted: (f) => zettel(["read", f.dir]).includes("Inserted after."),
+    acted: (f) => {
+      const rows = handleRows(f.dir);
+      const at = rowOfBlock(rows, f.block);
+      const inserted = rows.findIndex((l) => l.includes("Inserted after."));
+      return at >= 0 && inserted >= 0 && inserted === at + 1;
+    },
   },
   {
     verb: "comment", label: "comment", door: "comment",
     argv: (f, h) => ["comment", f.dir, h, "a new thread"],
     accepts: { block: "act", thread: "refuse", reply: "refuse" },
-    acted: (f) => (zettel(["read", f.dir, "--comments"]).match(/thread=/gu) ?? []).length >= 2,
+    // WHICH block: a count of threads passes if the thread was anchored to the birth block. The
+    // new thread's own line must carry the anchor TEXT of the block whose handle was pasted.
+    acted: (f, _g, r) => {
+      const opened = / thread (\S+)/.exec(r.stdout)?.[1];
+      if (opened === undefined) return false;
+      const line = zettel(["read", f.dir, "--comments"]).split("\n").find((l) => l.includes(`thread=${opened}`));
+      return line !== undefined && line.includes("“The argument begins here.”");
+    },
   },
   {
     verb: "revise", label: "revise", door: "revise",
     argv: (f, h) => ["revise", f.dir, h, "The argument is revised."],
     accepts: { block: "act", thread: "refuse", reply: "refuse" },
-    acted: (f) => zettel(["read", f.dir]).includes("The argument is revised."),
+    // WHICH block: `revise` keeps the block's handle, so the revised text must be readable AT
+    // that handle — a revision that landed on the birth block would leave this row untouched.
+    acted: (f) => {
+      const rows = handleRows(f.dir);
+      const at = rowOfBlock(rows, f.block);
+      return at >= 0 && rows[at]!.includes("The argument is revised.") &&
+        !zettel(["read", f.dir]).includes("The argument begins here.");
+    },
   },
   {
     verb: "remove", label: "remove", door: "remove",
@@ -326,13 +404,17 @@ const SLOTS: readonly Slot[] = [
     verb: "react", label: "react (3-arg)", door: "react",
     argv: (f, h) => ["react", f.dir, h, "\u{1F44D}"],
     accepts: { block: "refuse", thread: "act", reply: "act" },
-    acted: (f) => zettel(["read", f.dir, "--thread", f.thread]).includes("\u{1F44D}1"),
+    // THE GRAIN GOVERNS, asserted on the TARGET's own line. Both renderings carry the chip —
+    // `● “…”  thread=…  👍1` and `julian: Beat two…  👍1   reply=…` — so a whole-output
+    // `.includes("👍1")` stays green if a reply handle silently reacted on the owning THREAD.
+    // That is the same widening class `retract (1-arg)` forbids, one verb over.
+    acted: (f, grain) => chipOnTarget(f, grain, "\u{1F44D}1"),
   },
   {
     verb: "react", label: "react (4-arg target slot)", door: "react",
     argv: (f, h) => ["react", f.dir, f.thread, h, "\u{1F3AF}"],
     accepts: { block: "refuse", thread: "act", reply: "act" },
-    acted: (f) => zettel(["read", f.dir, "--thread", f.thread]).includes("\u{1F3AF}1"),
+    acted: (f, grain) => chipOnTarget(f, grain, "\u{1F3AF}1"),
   },
   {
     verb: "retract", label: "retract (1-arg)", door: "retract",
@@ -340,22 +422,14 @@ const SLOTS: readonly Slot[] = [
     accepts: { block: "refuse", thread: "act", reply: "act" },
     // THE LAW, asserted on state: a reply handle leaves the THREAD live. An exit-code assertion
     // here would pass on exactly the silent widening the law forbids.
-    acted: (f, grain) => {
-      const out = zettel(["read", f.dir, "--comments", "--show-deleted"]);
-      return grain === "reply"
-        ? !THREAD_RETRACTED.test(out) && /\[retracted by julian\]/.test(out)
-        : THREAD_RETRACTED.test(out);
-    },
+    acted: (f, grain) => (grain === "reply" ? onlyThatBeatRetracted(f) : THREAD_RETRACTED.test(retractionView(f))),
     sibling: { block: (dir, h) => `Try 'zettel remove ${dir} ${h}' instead.` },
   },
   {
     verb: "retract", label: "retract (2nd slot)", door: "retract",
     argv: (f, h) => ["retract", f.dir, f.thread, h],
     accepts: { block: "refuse", thread: "refuse", reply: "act" },
-    acted: (f) => {
-      const out = zettel(["read", f.dir, "--comments", "--show-deleted"]);
-      return !THREAD_RETRACTED.test(out) && /\[retracted by julian\]/.test(out);
-    },
+    acted: (f) => onlyThatBeatRetracted(f),
     // Both retract slots resolve under the door name "retract", so the BLOCK cell of this slot
     // inherits the same pointer the one-argument slot gets. Declared, not discovered by surprise.
     sibling: { block: (dir, h) => `Try 'zettel remove ${dir} ${h}' instead.` },
