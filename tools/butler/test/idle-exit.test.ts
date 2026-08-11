@@ -75,12 +75,25 @@ test("stop() disarms, so a closed server cannot exit a process that outlived it"
   assert.equal(exited, 0);
 });
 
-test("onExit fires exactly once", async () => {
+test("onExit fires exactly once, even under traffic that would re-arm an unlatched countdown", async () => {
   let exited = 0;
   const w = idleWatch({ afterMs: 30, onExit: () => { exited++; } });
   w.ready();
-  await delay(200);
-  assert.equal(exited, 1);
+  await delay(80);
+  assert.equal(exited, 1, "the natural firing");
+
+  // Drive exactly the traffic an unlatched reassess() would treat as a fresh reason to arm:
+  // another "nobody's here" report, and a reconnect-then-leave cycle (the same shape as the
+  // reconnection test above, just arriving after the countdown already fired once).
+  w.clientsChanged(0);
+  await delay(80);
+  assert.equal(exited, 1, "a second firing would mean exiting a process that already exited");
+
+  w.clientsChanged(1);
+  w.clientsChanged(0);
+  await delay(80);
+  assert.equal(exited, 1, "a second firing would mean exiting a process that already exited");
+
   w.stop();
 });
 

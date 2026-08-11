@@ -47,6 +47,15 @@ export const idleWatch = (exit: IdleExit | undefined): IdleWatch => {
   let timer: NodeJS.Timeout | null = null;
   let serving = false;
   let clients = 0;
+  // Once true, no call to reassess() ever arms again -- see below. The contract is "onExit is
+  // called at most once, ever," and that guarantee has to live HERE, not in whatever onExit is
+  // wired to. A caller who wires onExit to process.exit gets away with a second firing by
+  // accident (the process is already gone), but Task 4's tests wire it to a plain spy, and any
+  // future caller might too -- the module cannot assume its own side effect will save it from
+  // its own bug. So firing is a one-way transition checked at the single place arming happens,
+  // not a flag re-checked at each call site (ready/clientsChanged/stop), which would leave as
+  // many chances to forget the check as there are call sites.
+  let fired = false;
 
   const disarm = (): void => {
     if (timer !== null) {
@@ -60,9 +69,10 @@ export const idleWatch = (exit: IdleExit | undefined): IdleWatch => {
   // present, and must buy a full new window rather than one second of grace.
   const reassess = (): void => {
     disarm();
-    if (!serving || clients > 0) return;
+    if (fired || !serving || clients > 0) return;
     timer = setTimeout(() => {
       timer = null;
+      fired = true;
       exit.onExit();
     }, exit.afterMs);
   };
