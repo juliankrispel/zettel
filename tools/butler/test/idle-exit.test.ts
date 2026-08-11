@@ -83,3 +83,34 @@ test("onExit fires exactly once", async () => {
   assert.equal(exited, 1);
   w.stop();
 });
+
+// Pin 2's readiness guard exists for a call ordering that is not hypothetical: a membership
+// change can arrive before the socket is ever bound (a stale/duplicate report) or, on the real
+// shutdown path, arrive AFTER stop() -- req.on("close") firing for still-connected clients as
+// the server closes, wired by Task 4 to call clientsChanged(0). Without "!serving" in the
+// reassess() guard, either ordering arms a fresh countdown that ends in process.exit() on a
+// butler with no socket to be idle from.
+
+test("a membership change before readiness must not arm -- nothing has been bound yet", async () => {
+  let exited = 0;
+  const w = idleWatch({ afterMs: 40, onExit: () => { exited++; } });
+  w.clientsChanged(0);
+  assert.equal(w.armed(), false, "a butler that has not bound a socket has nothing to be idle from");
+  await delay(80);
+  assert.equal(exited, 0, "no socket, no countdown, no exit");
+  w.ready();
+  assert.equal(w.armed(), true, "readiness is what opens the window");
+  w.stop();
+});
+
+test("a membership change after stop() must not re-arm -- the real shutdown path", async () => {
+  let exited = 0;
+  const w = idleWatch({ afterMs: 40, onExit: () => { exited++; } });
+  w.ready();
+  w.clientsChanged(1);
+  w.stop();
+  w.clientsChanged(0);          // the closing server's clients disconnecting, arriving late
+  assert.equal(w.armed(), false, "a closed server must not schedule an exit");
+  await delay(80);
+  assert.equal(exited, 0, "stop() must be final, not merely a pause");
+});
