@@ -85,18 +85,23 @@ header#masthead {
    `.masthead-inner` rather than inside its fixed three-track grid (see that grid's own comment). */
 #scrub-open {
   flex: none;
+  display: inline-grid;
+  place-items: center;
+  /* Square, and sized like `.keyboard-help-trigger` -- the masthead's other glyph button -- so the
+     two read as one family rather than as a tool and an afterthought. The uppercase/letter-spacing
+     rules that used to live here were typography for the word "Time machine"; a glyph needs none
+     of it, and `text-transform` on an arrow is a no-op that only confuses the next reader. */
+  min-width: 1.75rem;
+  min-height: 1.75rem;
   margin-right: max(1rem, 2vw);
   border: 1px solid rgba(122, 74, 31, 0.25);
   border-radius: 2px;
-  padding: 0.2rem 0.5rem;
   background: none;
   font: inherit;
-  font-size: 0.62rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 0.95rem;
+  line-height: 1;
   color: #7a4a1f;
   cursor: pointer;
-  white-space: nowrap;
 }
 #scrub-open:hover { background: rgba(122, 74, 31, 0.06); }
 #scrub-open:focus-visible { outline: 1px solid rgba(122, 74, 31, 0.45); outline-offset: 3px; }

@@ -19,7 +19,16 @@
            chrome beside it. This button is positioned by `newsprint.css` to sit at the masthead's
            trailing edge instead. main.ts wires its click to `ScrubMode.enter()` (task 9); the
            `data-scrub-open` marker is what the browser test (scrubber.e2e.ts) clicks it by. -->
-      <button type="button" id="scrub-open" data-scrub-open>Time machine</button>
+      <!-- ICON, NOT A WORD. This surface labels its chrome with a glyph and carries the words in
+           `aria-label` + `title` -- `record-tools.tsx`'s keyboard-shortcuts trigger is the pattern
+           (a `<span aria-hidden="true">` holding the glyph inside a button whose accessible name
+           is the sentence). This button shipped as the literal text "Time machine", which is the
+           only worded button in the masthead and read as a foreign object beside the others.
+           The glyph is U+21BA, an anticlockwise arrow: going back, not a clock face (the emoji
+           clocks render in colour on most platforms and would be the only colour in the ink
+           register). The accessible name stays a full phrase, because a lone arrow is not
+           self-describing to a screen reader. -->
+      <button type="button" id="scrub-open" data-scrub-open aria-label="Time machine — read the record as it was" title="Time machine — read the record as it was"><span aria-hidden="true">↺</span></button>
     </header>
     <!-- The write-failure surface. Empty and `hidden` until a POST is refused or the record
          server cannot be reached; see main.ts's `setFailing`. It sits ABOVE the editor, in the
