@@ -3,7 +3,7 @@ import { startSession as start, txnNames, waitUntilReady, zettel, type Session }
 
 const startSession = (): Promise<Session> => start({ prefix: "newsprint-links-e2e-", seat: "agent" });
 
-test("a linked phrase previews on hover, opens from the text itself, and can be edited", async ({ page }) => {
+test("a linked phrase reveals a preview whose URL opens in a new tab and can be edited", async ({ page }) => {
   const s = await startSession();
   try {
     const initialUrl = new URL("/index.html?link-preview=initial", s.url).href;
@@ -32,15 +32,10 @@ test("a linked phrase previews on hover, opens from the text itself, and can be 
     await previewOpened.close();
 
     await page.mouse.move(2, 2);
-    await linked.hover();
-    const [opened] = await Promise.all([
-      page.waitForEvent("popup"),
-      linked.click(),
-    ]);
-    await opened.waitForLoadState("domcontentloaded");
-    expect(opened.url()).toBe(initialUrl);
+    await linked.click();
+    await expect(preview).toBeVisible();
+    expect(page.context().pages()).toHaveLength(1);
     expect(page.url()).toBe(s.url);
-    await opened.close();
 
     await page.mouse.move(2, 2);
     await linked.hover();
