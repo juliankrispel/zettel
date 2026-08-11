@@ -1,7 +1,7 @@
 # Reading islands — the first whole-record ratchet turn
 
-**Status:** implemented and verified, 2026-08-11; first review's proof gap closed, re-review pending.
-Branch `codex/reading-islands`.
+**Status:** implemented, verified, and independently approved **READY TO MERGE**, 2026-08-11.
+Re-review found zero Critical, Important, or Minor findings. Branch `codex/reading-islands`.
 **Milestone:** Reading API — safe reads by construction.
 **Predecessor:** the whole-record door and grandfather ratchet.
 
