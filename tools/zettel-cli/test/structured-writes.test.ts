@@ -398,7 +398,9 @@ test("structured writes refuse identity-less display placeholders and shadow par
   );
   const stranded = bodyReadings(shadowDoc)[0]!;
   assert.throws(
-    () => appendPlacement(shadowDoc, null, stranded.handle),
+    // `dir` is only ever interpolated into a refusal message; this in-memory fixture doc has no
+    // real directory, and the shadow-parentage refusal below fires before any door needs one.
+    () => appendPlacement(shadowDoc, "unused", null, stranded.handle),
     /reading-only shadow/,
   );
 });

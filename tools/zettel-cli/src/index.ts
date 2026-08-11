@@ -192,14 +192,20 @@ const cmdRead = (dir: string, flags: ReadonlySet<string>, scope: ReadScopeOption
     if (flags.has("markdown") || flags.has("comments") || flags.has("show-deleted") || flags.has("handles") || flags.has("authors")) {
       throw new Error("read --thread: print one thread by itself; remove the other read-format flags");
     }
-    // Both grains carry the owning thread, so the courtesy needs no branch: a reply handle
-    // prints the thread it lives in, which is what the spec's table calls the courtesy cell.
     const target = requireHandle(c.doc, dir, scope.thread, { accept: ["thread", "reply"], door: "read --thread" });
     // requireHandle's `accept` already enforces these grains at runtime; this re-check exists
     // only so the compiler narrows `Resolved`'s discriminated union (it cannot see `accept`'s
     // effect on the return type) and lets `target.thread` typecheck below.
     if (target.kind !== "thread" && target.kind !== "reply") {
       throw new Error(`read --thread: unreachable — requireHandle's accept guarantees the grain`);
+    }
+    // THE LAW IS EXCEPTIONLESS: a courtesy is announced (R5, review round 2). But `read`'s
+    // stdout IS the document — a reader pipes it to a file — so, exactly like the markdown
+    // exit's unrepresentable-content notice a few lines below (ADR 021), the announcement goes
+    // to stderr, never stdout. Naming both the reply handle given and the thread actually read
+    // is what makes this a courtesy rather than a silent grain change.
+    if (target.kind === "reply") {
+      console.error(`zettel: read --thread: reply=${target.handle} is a courtesy — reading its owning thread=${target.thread.handle}`);
     }
     console.log(renderThread(target.thread));
     return;

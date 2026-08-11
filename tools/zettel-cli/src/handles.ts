@@ -41,9 +41,10 @@ export const resolveHandle = (doc: Doc, raw: string): Resolved | null => {
 };
 
 /**
- * The ONLY path from a user-supplied argument to a position. No verb calls parsePositionId on
- * user input, so the parser's private vocabulary cannot reach a user — that leak is the finding
- * this module exists to close, and is asserted against by name in test/handles.test.ts.
+ * The ONLY path from a user-supplied argument to a position. No verb calls the model's raw
+ * position parser on user input, so its private vocabulary cannot reach a user — that leak is
+ * the finding this module exists to close, and is asserted against by construction (a
+ * source-text scan across every file in src/, not just this one) in test/handles.test.ts.
  */
 export const requireHandle = (
   doc: Doc,
@@ -65,7 +66,11 @@ export const requireHandle = (
 
   throw new Error(
     `${opts.door}: ${handle} names a ${GRAIN[found.kind]}, and ${opts.door} takes a ${takes}. ` +
-    `${VERB_FOR[found.kind]} takes a ${GRAIN[found.kind]}; ` +
+    // Names BOTH doors (R7, review round 2, BINDING ruling): the verb that takes the grain the
+    // caller HAS, and where a handle of that grain is printed. Naming only the verb told a
+    // caller "use retract" without telling them where a reply= handle actually comes from, if
+    // the one that just got refused is the only one they had.
+    `${VERB_FOR[found.kind]} takes a ${GRAIN[found.kind]} — ${PRINTED_BY[found.kind](dir)}; ` +
     opts.accept.map((kind) => PRINTED_BY[kind](dir)).join("; "),
   );
 };

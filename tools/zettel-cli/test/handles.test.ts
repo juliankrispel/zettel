@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
+import { join, dirname, basename, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
 import { readDir } from "../src/doc-io.ts";
@@ -80,6 +80,25 @@ test("requireHandle refuses a grain the door does not take, naming both grains a
   assert.doesNotMatch(err.message, /parsePositionId/, "the position parser's vocabulary must never reach a user");
 });
 
+// R7 (review round 2, BINDING ruling): the wrong-grain refusal must name BOTH doors — the verb
+// that takes the grain the caller HAS, and where a handle of that grain is printed. Naming only
+// the verb told a caller "use retract" without telling them where a reply= handle actually
+// comes from, if this particular refused one is the only one they had.
+test("requireHandle's wrong-grain refusal names where the grain the caller HAS is printed, not just the verb for it", () => {
+  let err: Error | undefined;
+  try {
+    requireHandle(doc(), DIR, `reply=${REPLY}`, { accept: ["block"], door: "comment" });
+  } catch (e) {
+    err = e as Error;
+  }
+  assert.ok(err, "requireHandle should have thrown");
+  // Already covered elsewhere: names the grain it got (REPLY), the grain the door takes (BLOCK),
+  // and the verb for the grain it got ('zettel reply' / 'zettel retract'). NEW here: also names
+  // where a REPLY handle is printed (--comments), distinct from the accepted grain's own
+  // printed-by clause (--handles), which the message already carried.
+  assert.match(err.message, /--comments' prints them as reply=/, "names where the grain the caller HAS is printed");
+});
+
 test("requireHandle refuses a handle that names nothing, naming the door and where to get a real one", () => {
   // A distinctive door string ("splice-frobnicate") so the assertion fails loudly if the wrong
   // variable is interpolated in place of it (e.g. the raw handle swapped in for the door).
@@ -101,9 +120,41 @@ test("requireHandle returns the resolution unchanged when the grain is accepted"
   assert.equal(found.handle, REPLY);
 });
 
-test("no verb reaches parsePositionId with user input — the leak is closed by construction", () => {
-  const src = readFileSync(join(CLI_DIR, "src", "index.ts"), "utf8");
-  assert.doesNotMatch(src, /parsePositionId/, "index.ts must route every argument through requireHandle");
+// R8 (review round 2, BINDING ruling): the one-file gate (index.ts only) could not see R6's gap
+// in structured-writes.ts at all — that file called `blockReading` directly, bypassing the
+// resolver entirely, and nothing noticed because nothing was scanning it. Widened to every .ts
+// file under src/ (recursively, so watch/ is covered too), so a NEW call site anywhere in this
+// package fails this gate rather than silently shipping a fourth spelling.
+//
+// SHARP EDGE (hit in round 1, hit again preparing this widening): this gate bans the SYMBOL,
+// including in PROSE. A comment inside a guarded file that merely EXPLAINS why the parser must
+// not appear trips the very gate it is explaining (round 1: a comment in index.ts's cmdRetract
+// naming "parsePositionId" as the thing no longer reached; this round: src/handles.ts's own
+// docstring did the same, once the gate could see it). That is why this explanation, and any
+// other, lives HERE, beside the gate, and not inside a guarded src file: an explanatory comment
+// about the parser belongs beside the mechanism that enforces the rule, never inside a file the
+// mechanism scans, or the file becomes unable to explain its own guarantee.
+const SRC_DIR = join(CLI_DIR, "src");
+// The one legitimate caller. `tokenTarget`/`parseSpan` (src/structured-writes.ts) parse a
+// `span=` TOKEN's `s`/`e` fields (`payload.s` / `payload.e`) — values this module itself minted
+// and round-tripped through base64url, never a raw string a user typed as a handle argument.
+const PARSE_POSITION_ID_ALLOWLIST = new Set(["structured-writes.ts"]);
+
+const walkSrcFiles = (dir: string): string[] =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) return walkSrcFiles(full);
+    return entry.name.endsWith(".ts") ? [full] : [];
+  });
+
+test("no src file outside the allowlist reaches parsePositionId with user input — the leak is closed by construction, everywhere", () => {
+  const files = walkSrcFiles(SRC_DIR);
+  assert.ok(files.length > 5, "the walk must actually find src files, or this gate proves nothing");
+  for (const file of files) {
+    if (PARSE_POSITION_ID_ALLOWLIST.has(basename(file))) continue;
+    const src = readFileSync(file, "utf8");
+    assert.doesNotMatch(src, /parsePositionId/, `${relative(SRC_DIR, file)} must route every argument through requireHandle`);
+  }
 });
 
 test("reading.ts no longer exports a second resolver", async () => {
@@ -120,9 +171,28 @@ test("comment refuses a thread handle by naming the block door", () => {
   assert.doesNotMatch(r.stderr, /parsePositionId/);
 });
 
-test("read --thread accepts a reply handle and prints its owning thread", () => {
-  const out = zettel(["read", DIR, "--thread", `reply=${REPLY}`]);
-  assert.match(out, new RegExp(`thread=${THREAD.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}`));
+// R5 (review round 2, BINDING ruling): the law is exceptionless — a courtesy is announced —
+// but `read`'s stdout IS the document, so the announcement is on stderr. Only the PAIR of
+// assertions below states the property: stderr carries the notice (so the courtesy is not
+// silent), and stdout is BYTE-IDENTICAL to the direct thread-handle read (so the notice does
+// not leak into, or otherwise alter, the document a piped reader would capture).
+test("read --thread <reply-handle> announces the courtesy on stderr, and stdout is byte-identical to the thread form", () => {
+  const viaThread = spawnSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "read", DIR, "--thread", THREAD],
+    { cwd: ROOT, env: ENV, encoding: "utf8" });
+  const viaReply = spawnSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "read", DIR, "--thread", `reply=${REPLY}`],
+    { cwd: ROOT, env: ENV, encoding: "utf8" });
+  assert.equal(viaThread.status, 0, viaThread.stderr);
+  assert.equal(viaReply.status, 0, viaReply.stderr);
+
+  // (a) the announcement — names the reply handle given AND the thread actually read.
+  const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  assert.match(viaReply.stderr, new RegExp(`reply=${esc(REPLY)}`), "names the reply handle the caller gave");
+  assert.match(viaReply.stderr, new RegExp(`thread=${esc(THREAD)}`), "names the thread actually read");
+  assert.doesNotMatch(viaThread.stderr, /courtesy/, "reading via the thread handle directly needs no courtesy notice");
+
+  // (b) the document itself is untouched by the courtesy — strict equality, not a regex, is
+  // the only assertion that can prove nothing leaked into stdout.
+  assert.equal(viaReply.stdout, viaThread.stdout, "stdout IS the document; the courtesy must not pollute it");
 });
 
 // ---- THE NAMED EXCEPTION, GATED (Julian, 2026-08-11) ----------------------------------------
