@@ -28,7 +28,12 @@
            clocks render in colour on most platforms and would be the only colour in the ink
            register). The accessible name stays a full phrase, because a lone arrow is not
            self-describing to a screen reader. -->
-      <button type="button" id="scrub-open" data-scrub-open aria-label="Time machine — read the record as it was" title="Time machine — read the record as it was"><span aria-hidden="true">↺</span></button>
+      <!-- A TOGGLE, NOT A DOOR THAT ONLY OPENS. `aria-pressed` is here rather than assumed,
+           because a button that changes what a second press does must announce which press it is
+           about to be; main.ts rewrites it, `aria-label` and `title` together on every state
+           change (see `syncScrubButton`). The starting values are the OFF state, matching the
+           `false` below -- markup and behaviour agreeing at rest, not merely at runtime. -->
+      <button type="button" id="scrub-open" data-scrub-open aria-pressed="false" aria-label="Time machine — read the record as it was" title="Time machine — read the record as it was"><span aria-hidden="true">↺</span></button>
     </header>
     <!-- The write-failure surface. Empty and `hidden` until a POST is refused or the record
          server cannot be reached; see main.ts's `setFailing`. It sits ABOVE the editor, in the
@@ -90,9 +95,12 @@
       tabindex="0"
     ></div>
     <!-- The scrub strip (task 9): empty, and therefore invisible, until main.ts renders into it
-         from inside a scrub session (`renderStrip`, scrub-strip.ts). A sticky bottom bar, body-
-         level like #rail/#pane rather than nested in `.measure`, so it spans the full width the
-         way `.scrub-strip`'s own CSS (newsprint.css) assumes. -->
+         from inside a scrub session (`renderStrip`, scrub-strip.ts). Body-level like #rail/#pane
+         rather than nested in `.measure`, so it spans the full width the way `.scrub-strip`'s own
+         CSS (newsprint.css) assumes. THIS HOST is what carries the pinning -- `position: fixed`
+         while it has content -- not the strip inside it: a sticky child of a host that hugs it has
+         zero slack to slide along, which is how the exit control came to render four screens below
+         the fold. See the `#scrub-strip-host:not(:empty)` rule's comment in newsprint.css. -->
     <div id="scrub-strip-host"></div>
     <script type="module" src="./dist/bundle.js"></script>
   </body>
