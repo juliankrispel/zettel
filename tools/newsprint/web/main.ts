@@ -1,9 +1,15 @@
-import { runLength, type Allocator, type Doc } from "@zettel/model";
+import { runLength, type Allocator, type Doc, type Transaction } from "@zettel/model";
 import { blockKeyAt, boundaryAfterBlock, type Editor } from "@zettel/editor";
 import {
   mentionedSeats,
   seatsFromEnvelopes,
+  ticksFrom,
+  stepPosition,
 } from "@zettel/marginalia";
+import { createScrubMode } from "./scrub-mode.ts";
+import { renderScrub } from "./scrub-render.ts";
+import { renderStrip, scrubKeyIntent, type SlipDetail } from "./scrub-strip.ts";
+import { applyFootprintFade } from "./scrub-fade.ts";
 import { matchHeadingBinding } from "../../../packages/editor/src/keybindings.ts";
 import { handleVocabularyKeydown } from "./input-rules-wiring.ts";
 import { Client } from "../../collab-proto/src/client-core.ts";
@@ -1109,43 +1115,92 @@ const load = async (): Promise<void> => {
   // Extracted to boot.ts (not inlined here) so a test can call the exact same assembly this
   // page mounts with -- main.ts itself cannot be imported by a test (fetch/EventSource/
   // location.search all run at its module top level).
-  editor = mountConversation({
-    agent: AGENT, doc: client.doc, alloc,
-    editorHost: $("editor"), railEl: $("rail"),
-    // The SAME collector `client` was constructed with, above -- one place, not two, per
-    // the doc comment on `skips` (round-1 review: two collectors would just be two black
-    // holes instead of one).
-    onSkip: skips.sink,
-    extraDecorations: (doc) => remoteSelectionDecorations(doc, remoteSelections, AGENT),
-    // Task 6: a click on a rail card opens the Study pane. Setting `activeHandle` here is
-    // enough -- `mountConversation`'s own `onOpen` wrapper (boot.ts) calls its `paint()` right
-    // after this returns, and `paint()` calls `onRepaint` (below), which is `paintPane`. No
-    // separate repaint call belongs here; see `onRepaint`'s own comment for why NOT wiring a
-    // second `editor.subscribe` matters (round-1 review, Important).
-    registerOpenThread: (open) => { openThreadInMount = open; },
-    registerCloseThread: (close) => { closeThreadInMount = close; },
-    registerLayoutRefresh: (refresh) => { conversationLayoutRefresh = refresh; },
-    onOpen: (handle) => {
-      activeHandle = handle;
-      lastPaneHandle = handle;
-      recomputeMentionSeats(); // composer opened: refresh the @ menu from current roster ∪ authors
-      // The mount paints immediately after this callback. Observe on the next frame so a rail
-      // click counts only replies that are genuinely on-screen, never the act of opening.
-      requestAnimationFrame(() => {
-        if (watchUnreadThread(handle)) pendingAttentionThreads.delete(handle);
-      });
-    },
-    // THE ONE REPAINT SEAM (round-1 review, Important): boot.ts's `editor.subscribe(paint)` is
-    // already this surface's single "the doc changed, redraw" signal for the rail; the pane
-    // rides that SAME signal via `onRepaint` rather than a second, independent
-    // `editor.subscribe(paintPane)` of this module's own. Two subscriptions repainting
-    // overlapping DOM (the pane can show the same reply the rail's excerpt is built from) is
-    // how a surface starts double-firing and how one of them quietly loses -- see boot.ts's
-    // own `onRepaint` doc comment for the full reasoning, including why `paintPane`'s
-    // `!editor` guard is load-bearing here (this callback fires once, synchronously, from
-    // INSIDE `mountConversation`, before this very `editor = ...` assignment completes).
-    onRepaint: paintSurface,
+  // Local commits -> fold into the client's own doc/wire ledger, then POST -- coalesced by
+  // the commit-scheduler (M1 acceptance amendment; see commit-scheduler.ts's own doc
+  // comment for the full rationale/verification). `client` is captured non-null here (this
+  // closure only runs after `client = new Client(...)` above). Hoisted ABOVE the first editor
+  // mount (Task 9): `mountEditor` below needs `scheduler` to already exist so it can wire
+  // `onCommit` on EVERY mount, not only the first.
+  const scheduler = createCommitScheduler({
+    commitLocal: timestampedCommitLocal((txn, time) => {
+      const file = client!.commitLocal(txn, time);
+      scheduleAttribution();
+      return file;
+    }),
+    post,
   });
+  poster = createReliablePoster({ butler: BUTLER, onFailing: setFailing, onHealthy: setHealthy });
+  flushLocalEdits = () => scheduler.flush();
+
+  // `mountConversation` (boot.ts) owns the whole editor+rail assembly: `showBlock:
+  // isBodyBlock` hides the comment region's own raw block (a `comment-thread` island under
+  // the writer's prose -- this surface carries no marginalia organs of its own), while
+  // `decorations: decorationsFor` (Task 3) paints the conversation anchored INSIDE the body,
+  // and the rail paints on mount and repaints on every subsequent doc change. `isBodyBlock`'s
+  // rule is IMPORTED there, not restated: `@zettel/marginalia`'s predicate is the same one
+  // `zettel read` skips the region by, so the two readers of one record cannot drift about
+  // what the document says. The region's own block stays reachable only through
+  // `zettel read --comments`; this hides the block, not the thread anchored inside the body.
+  // Extracted to boot.ts (not inlined here) so a test can call the exact same assembly this
+  // page mounts with -- main.ts itself cannot be imported by a test (fetch/EventSource/
+  // location.search all run at its module top level).
+  //
+  // Task 9: pulled out of the boot sequence into a NAMED function -- this is the boot-time
+  // mount path the plan's scrub wiring calls `remountEditor`. `scrub-mode.ts`'s own header
+  // ("teardown, not hiding") means entering scrub calls `editor.destroy()` for real, so
+  // leaving scrub needs a real second mount, not a visibility toggle -- and it needs the
+  // SAME assembly the boot path used, not a second, drifting copy. Re-registering
+  // `editor.onCommit` on every call matters: `onCommit` is a listener on the ONE `Editor`
+  // instance `mountConversation` just built, and a fresh instance starts with no listeners
+  // of its own.
+  const mountEditor = (): void => {
+    editor = mountConversation({
+      agent: AGENT, doc: client!.doc, alloc,
+      editorHost: $("editor"), railEl: $("rail"),
+      // The SAME collector `client` was constructed with, above -- one place, not two, per
+      // the doc comment on `skips` (round-1 review: two collectors would just be two black
+      // holes instead of one).
+      onSkip: skips.sink,
+      extraDecorations: (doc) => remoteSelectionDecorations(doc, remoteSelections, AGENT),
+      // Task 6: a click on a rail card opens the Study pane. Setting `activeHandle` here is
+      // enough -- `mountConversation`'s own `onOpen` wrapper (boot.ts) calls its `paint()` right
+      // after this returns, and `paint()` calls `onRepaint` (below), which is `paintPane`. No
+      // separate repaint call belongs here; see `onRepaint`'s own comment for why NOT wiring a
+      // second `editor.subscribe` matters (round-1 review, Important).
+      registerOpenThread: (open) => { openThreadInMount = open; },
+      registerCloseThread: (close) => { closeThreadInMount = close; },
+      registerLayoutRefresh: (refresh) => { conversationLayoutRefresh = refresh; },
+      onOpen: (handle) => {
+        activeHandle = handle;
+        lastPaneHandle = handle;
+        recomputeMentionSeats(); // composer opened: refresh the @ menu from current roster ∪ authors
+        // The mount paints immediately after this callback. Observe on the next frame so a rail
+        // click counts only replies that are genuinely on-screen, never the act of opening.
+        requestAnimationFrame(() => {
+          if (watchUnreadThread(handle)) pendingAttentionThreads.delete(handle);
+        });
+      },
+      // THE ONE REPAINT SEAM (round-1 review, Important): boot.ts's `editor.subscribe(paint)` is
+      // already this surface's single "the doc changed, redraw" signal for the rail; the pane
+      // rides that SAME signal via `onRepaint` rather than a second, independent
+      // `editor.subscribe(paintPane)` of this module's own. Two subscriptions repainting
+      // overlapping DOM (the pane can show the same reply the rail's excerpt is built from) is
+      // how a surface starts double-firing and how one of them quietly loses -- see boot.ts's
+      // own `onRepaint` doc comment for the full reasoning, including why `paintPane`'s
+      // `!editor` guard is load-bearing here (this callback fires once, synchronously, from
+      // INSIDE `mountConversation`, before this very `editor = ...` assignment completes).
+      onRepaint: paintSurface,
+    });
+    editor.onCommit((txn, meta) => scheduler.onCommit(txn, meta));
+    // A scrub session may have left the fade's whole-surface marker on `#editor` itself
+    // (scrub-fade.ts's own doc comment: `data-changed-all` sits on the surface, not a child,
+    // so `renderScrub`'s per-position `replaceChildren` never clears it). Harmless on the very
+    // first (boot-time) call -- there is nothing to clear yet -- and load-bearing on every
+    // later one (scrub exit): a stale marker here would leave the live editor fading forever.
+    $("editor").removeAttribute("data-changed-all");
+  };
+  mountEditor();
+
   attributionPainter = createAttributionPainter({
     editorEl: $("editor"),
     mastheadEl: $("masthead-attribution"),
@@ -1164,30 +1219,36 @@ const load = async (): Promise<void> => {
     features: DOCUMENT_FEATURES,
   });
 
-  // Local commits -> fold into the client's own doc/wire ledger, then POST -- coalesced by
-  // the commit-scheduler (M1 acceptance amendment; see commit-scheduler.ts's own doc
-  // comment for the full rationale/verification). `client` is captured non-null here (this
-  // closure only runs after `client = new Client(...)` above).
-  const scheduler = createCommitScheduler({
-    commitLocal: timestampedCommitLocal((txn, time) => {
-      const file = client!.commitLocal(txn, time);
-      scheduleAttribution();
-      return file;
-    }),
-    post,
+  // A LIVE handle onto the module `editor` variable, not the value captured once -- `liveSync`
+  // and `writer` are built ONCE, below, but Task 9's scrub mode DESTROYS and REMOUNTS the
+  // document editor on every entry/exit (`mountEditor`'s own doc comment: "teardown, not
+  // hiding"). A value captured at construction time would go stale the FIRST time scrub ran:
+  // `Editor.destroy()` nulls the mount's internal handle (`packages/editor/src/editor.ts`'s
+  // `need()`), so any later call through a stale reference throws "call editor.mount(el)
+  // before editing" -- reachable on the very next peer arrival after any scrub session, since
+  // `liveSync`'s boundary calls `editor.setDoc(...)` on every peer render. Every property
+  // access here forwards to whatever `editor` currently is; `refresh()`'s own `!editor` guard
+  // (below) is what keeps this proxy's null-check from ever firing while scrub is actually
+  // active, by skipping peer integration entirely until the editor is real again.
+  const liveEditor = new Proxy({} as Editor, {
+    get: (_target, prop) => {
+      if (editor === null) {
+        throw new Error("newsprint: the document editor is not mounted (scrub mode is active)");
+      }
+      const value = Reflect.get(editor, prop, editor);
+      return typeof value === "function" ? value.bind(editor) : value;
+    },
   });
-  poster = createReliablePoster({ butler: BUTLER, onFailing: setFailing, onHealthy: setHealthy });
-  flushLocalEdits = () => scheduler.flush();
-  editor.onCommit((txn, meta) => scheduler.onCommit(txn, meta));
 
   // ADR 023 amendment: the scheduler+boundary assembly (live-sync.ts), extracted so Finding 3
   // (Task 8 fix round 1) can be covered by a test -- this file's own `load()` cannot be
   // imported by one. `liveSync.boundary` is the ONE peer-render boundary instance: `refresh()`
   // (module scope, below) hands it every peer arrival, and `writer` (next) hands it every
   // write-door mint (Finding 1) -- sharing the instance is what coalesces the two into one
-  // owed render when they race the same open composition. `client`/`editor` are captured
-  // non-null here for the same reason `scheduler` above is.
-  const liveSync = createLiveSync({ editor, client: client!, scheduler });
+  // owed render when they race the same open composition. `client` is captured non-null here
+  // for the same reason `scheduler` above is; `editor` is the LIVE handle just above, not a
+  // captured value, so this assembly survives a scrub session unmodified.
+  const liveSync = createLiveSync({ editor: liveEditor, client: client!, scheduler });
   peerBoundary = liveSync.boundary;
 
   // Task 8: the one write door. Every verb flushes the scheduler first (so the Client's own
@@ -1196,7 +1257,7 @@ const load = async (): Promise<void> => {
   // then feeds the Client's freshly-minted txn's ids to THIS editor's allocator (`observeIds`)
   // and hands the render to `liveSync.boundary` -- closing both the two-allocators-one-seat
   // gate AND (Finding 1) the composition gate a direct `setDoc` used to skip entirely.
-  writer = createWriter({ client: client!, editor, scheduler, boundary: liveSync.boundary, post, mentionableSeats });
+  writer = createWriter({ client: client!, editor: liveEditor, scheduler, boundary: liveSync.boundary, post, mentionableSeats });
 
   const imageUploads = createImageUploadPresenter($("image-uploads"));
   installImageIngest({
@@ -1327,6 +1388,133 @@ const load = async (): Promise<void> => {
       composing: () => current.isComposing(),
       features: surface.features,
     });
+  });
+
+  // ---- the time machine (Task 9) -------------------------------------------------------
+  //
+  // Scrub mode is a DIFFERENT rendering path, not the live editor with writes disabled (spec
+  // §4): `renderScrub` never constructs an editable node, so entering scrub TEARS DOWN the
+  // live mount (`destroyEditor`, below) rather than merely hiding it -- `scrub-mode.ts`'s own
+  // header states why hiding is not enough (a hidden editable root is still an editable root
+  // to everything but the eye).
+  //
+  // `#editor` is REUSED as the scrub render target, not a second `#scrub-surface` element as
+  // the plan's illustrative snippet showed: dozens of `#editor …` typography rules in
+  // newsprint.css key off that one id (headings, paragraphs, lists — `grep -c '#editor\b'`
+  // finds 61 of them), and duplicating them onto a sibling element is exactly what would make
+  // the past render untypeset relative to the present -- the opposite of what `renderScrub`'s
+  // own doc comment says the shared block renderers are for. `index.html`'s `.scrub-surface`
+  // class lives on `#editor` itself so the fade CSS hooks apply to whichever content -- live or
+  // past -- is currently inside it.
+  //
+  // `destroyEditor` also strips `contenteditable` by hand: `Editor.destroy()`
+  // (packages/editor/src/editor.ts) only removes DOM event listeners, it does NOT clear the
+  // attribute `mount()` set -- so without this line, `#editor` would sit there LOOKING
+  // editable (and, with no `beforeinput` handler left to intercept it, actually accepting raw
+  // browser-native text mutation) the moment the live mount tears down. That is precisely the
+  // hazard `index.html`'s own doctrine names: "an editable surface is a PROMISE THE JAVASCRIPT
+  // MAKES" -- unmaking the promise means removing the attribute, not just discarding the object
+  // that used to keep it.
+  let scrubPrevPosition: number | null = null;
+
+  const txnsBetween = (from: number, to: number): Transaction[] => {
+    const lo = Math.min(from, to), hi = Math.max(from, to);
+    const out: Transaction[] = [];
+    for (let i = lo; i < hi; i++) {
+      const t = client!.logTxnAt(i);
+      if (t !== null) out.push(t);
+    }
+    return out;
+  };
+
+  // The hover/focus slip's detail for one tick. `logTxnAt(index).meta` is typed as the MODEL's
+  // `TxMeta` (`packages/model/src/transaction.ts`) -- `{ origin, agent, undoGroup? }`, no
+  // `time` field -- so a claimed time cannot be read off it directly (the brief's snippet
+  // implied it could; `tsc -b` rejects `.meta.time` there). The claimed time lives on the WIRE
+  // ENVELOPE (`TxnEnvelope`, collab-proto/txn-io.ts) instead, so this resolves the tick's
+  // `OrderKey` back to its envelope by the same `{seq, agent, counterStart}` triple
+  // `compareOrder`/`entryOf` already use as the causal key, and reads `.meta.time` off THAT.
+  const slipDetailsFor = (index: number): SlipDetail => {
+    const key = client!.logKeys()[index];
+    const txn = client!.logTxnAt(index);
+    const activity = txn === null ? null : classifyTxnActivity(txn.ops);
+    let claimedTime: number | undefined;
+    if (key !== undefined) {
+      for (const f of client!.files()) {
+        let env;
+        try { env = txnFromJson(f.json); } catch { continue; } // an undecodable file costs a slip, not the strip
+        if (env.seq === key.seq && env.agent === key.agent && rangeStart(env.range) === key.counter) {
+          claimedTime = env.meta.time;
+          break;
+        }
+      }
+    }
+    return { agent: key?.agent ?? "", kind: activity?.kind ?? "revision", claimedTime };
+  };
+
+  const paintScrubStrip = (position: number): void => {
+    renderStrip($("scrub-strip-host"), ticksFrom(client!.logKeys()), position, {
+      onScrubTo: (count) => scrub.positionTo(count),
+      onExit: exitScrub,
+      slipFor: slipDetailsFor,
+    });
+  };
+
+  // Shared by the strip's own "Return to now" button AND the Escape key below, so the rail's
+  // dimming and the strip's teardown happen exactly once, from one place, on every exit path.
+  const exitScrub = (): void => {
+    scrub.exit();
+    $("rail").removeAttribute("data-scrubbing");
+    $("scrub-strip-host").replaceChildren();
+    scrubPrevPosition = null;
+  };
+
+  const scrub = createScrubMode({
+    // The SAME predicate `boundary-render.ts` consumes via `liveSync` above (`() =>
+    // deps.editor.isComposing()`, live-sync.ts:50) -- reached through the SAME live handle,
+    // not a second one, per the brief's own instruction not to introduce a second source of
+    // composition truth. Never reachable with `editor === null`: the click/keydown listeners
+    // below are registered only once `load()` (and therefore the first `mountEditor()` call)
+    // has already run.
+    composing: () => liveEditor.isComposing(),
+    pendingLocalEdits: () => scheduler.pendingCount(),
+    flush: () => { scheduler.flush(); },
+    destroyEditor: () => {
+      editor?.destroy();
+      editor = null;
+      $("editor").removeAttribute("contenteditable");
+    },
+    remountEditor: () => { mountEditor(); },
+    clearPresence: () => { void fetch(`${BUTLER}/selection/clear`, { method: "POST" }); },
+    renderAt: (count: number) => {
+      const doc = client!.docAt(count);
+      renderScrub(doc, $("editor"));
+      $("rail").setAttribute("data-scrubbing", "");
+      // The footprint fade (Task 9, item 2): the blocks touched by the transactions CROSSED
+      // between the previous position and this one, resolved against the doc being SHOWN (the
+      // position moved TO). `scrubPrevPosition === null` covers the first frame of a session
+      // (entry lands at head with no "previous" to diff against) -- nothing crossed, nothing
+      // fades, matching "the first frame is 'now'" (scrub-mode.ts).
+      const from = scrubPrevPosition;
+      scrubPrevPosition = count;
+      applyFootprintFade($("editor"), doc, from === null || from === count ? [] : txnsBetween(from, count));
+      paintScrubStrip(count);
+    },
+    logLength: () => client!.logKeys().length,
+  });
+
+  $("scrub-open").addEventListener("click", () => { scrub.enter(); });
+
+  // Routed through the pure table, and ONLY while scrubbing -- a document editor keydown (the
+  // heading-binding listener just above) never sees these keys reinterpreted, because scrub
+  // mode has already torn the editable surface down by the time this fires.
+  document.addEventListener("keydown", (e) => {
+    if (!scrub.active()) return;
+    const intent = scrubKeyIntent(e.key);
+    if (intent === null) return;
+    e.preventDefault();
+    if (intent.kind === "exit") { exitScrub(); return; }
+    scrub.positionTo(stepPosition(scrub.position() ?? 0, intent.delta, client!.logKeys().length));
   });
 };
 
