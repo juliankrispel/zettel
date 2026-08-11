@@ -208,6 +208,25 @@ test("a pending local burst is flushed before a thread is minted", () => {
   editor.destroy();
 });
 
+test("the write door reports its exact transaction against the post-write document", () => {
+  const client = seedRecord("Zettel is different.");
+  const editor = mountSeeded(client);
+  const applied: Array<{ readonly opCount: number; readonly doc: Doc }> = [];
+  const writer = createWriter({
+    client, editor, post: () => {},
+    scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+    boundary: immediateBoundary(editor, client),
+    onApplied: (txn, postDoc) => applied.push({ opCount: txn.ops.length, doc: postDoc }),
+  });
+
+  writer.image(`assets/${"a".repeat(64)}.png`, "marker sample");
+
+  expect(applied).toHaveLength(1);
+  expect(applied[0]!.opCount).toBeGreaterThan(0);
+  expect(applied[0]!.doc).toBe(client.doc);
+  editor.destroy();
+});
+
 test("a mint is refused while an IME composition is open, rather than anchored against a stale doc", () => {
   const client = seedRecord("Zettel is different.");
   const editor = mountSeeded(client);

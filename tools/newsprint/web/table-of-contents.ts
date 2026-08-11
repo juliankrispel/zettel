@@ -66,21 +66,21 @@ export const createTableOfContents = (opts: {
       item.className = "contents-item";
       item.dataset["level"] = String(entry.level);
 
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "contents-link";
-      button.dataset["target"] = entry.key;
+      const heading = headingFor(opts.editorHost, entry.key);
+      const link = document.createElement("a");
+      link.className = "contents-link";
+      link.dataset["target"] = entry.key;
+      link.setAttribute("href", `#${heading?.id ?? ""}`);
       const title = document.createElement("span");
       title.className = "contents-link-label";
       title.textContent = entry.title;
-      button.append(title);
-      button.addEventListener("click", () => {
+      link.append(title);
+      link.addEventListener("click", () => {
         const heading = headingFor(opts.editorHost, entry.key);
         if (heading === null) return;
         if (opts.onNavigate !== undefined) opts.onNavigate(heading);
-        else heading.scrollIntoView({ block: "start", behavior: "smooth" });
       });
-      item.append(button);
+      item.append(link);
       return item;
     });
     list.replaceChildren(...items);

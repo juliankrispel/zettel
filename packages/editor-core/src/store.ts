@@ -98,6 +98,26 @@ export interface Store {
   // The authoritative doc: canonical-order replay of base + every logged txn. Memoized; every
   // mutation invalidates the memo, so this is O(log size) only on the first read after a change.
   getDoc(): Doc;
+  // THE TIME MACHINE'S DOOR: the doc after the first `count` entries of the canonical log.
+  //
+  // BOUNDED, not a whole-record read: it resumes from the newest checkpoint at or before `count`,
+  // so it costs at most `count mod CHECKPOINT_STRIDE` applies GIVEN a populated ladder -- which
+  // holds on any surface whose editor has derived (`getDoc`'s own loop is what pushes
+  // checkpoints). On a Store that has NEVER derived, the ladder is empty and this is O(count)
+  // applies from base. That cost class is stated rather than hidden; see the scrubber spec § 3.3.
+  //
+  // PURE. It writes NOTHING -- not `docMemo`, not `memoCount`, not `hints`, not `checkpoints`.
+  // The live editor reads `getDoc()` at every flush-safe boundary and the hint chain is rooted in
+  // docs a reader actually read; rewinding either for a reading of the past would regress the
+  // live path to pay for a UI. Deriving into a local is what makes that structural.
+  docAt(count: number): Doc;
+  // The canonical order of the log, as keys only -- what the scrubber's strip draws one tick per.
+  // O(log length), which is intrinsic: a strip that draws N ticks reads N entries. Keys only, so a
+  // caller cannot accidentally hold the whole transaction set alive to colour some pixels.
+  logKeys(): readonly OrderKey[];
+  // One transaction, by log index -- the hover slip's detail (its kind, its claimed time). Indexed
+  // rather than bulk so hovering one tick costs one entry, never the log.
+  logTxnAt(index: number): Transaction | null;
   // Commands IN: build a LOCAL transaction against the current doc with a session allocator, then
   // record it (history + log + clock + re-derive), fire onCommit, and report the txn + id range.
   // `seq` is the caller's Lamport rank for this txn's OrderKey; `build` mirrors the client's own
@@ -127,6 +147,9 @@ export interface Store {
   // call-count gates (spy on calls, never wall time) -- the same role `projector()`'s
   // `recomputes()` plays for projection. Not part of the convergence contract.
   debugApplyCount(): number;
+  // Total `apply()` calls `docAt` has made since construction -- the scrub-side counterpart to
+  // `debugApplyCount`, kept separate so a scrubber's traffic never inflates the ADR 022 budget.
+  debugScrubApplyCount(): number;
   // THE HINT CHAIN, drained. Every txn this Store has APPLIED since the last drain, in apply
   // order, as `HintLink`s -- hand it straight to `readingOf(store.getDoc(), store.takeHints())`
   // and a Reading miss is repaired by folding those txns instead of re-walking the record.
@@ -325,6 +348,33 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     return docMemo;
   };
 
+  // Scrub applies are counted SEPARATELY from `applyCount`. `applyCount` is the ADR 022 keypress
+  // budget instrument that `packages/fuzz/src/store-scaling.test.ts` bounds; folding scrub traffic
+  // into it would make that gate report a budget nobody spent on a keypress -- quietly wrong in
+  // the permissive direction, in the counter whose whole job is to be believed.
+  let scrubApplyCount = 0;
+
+  const docAt = (count: number): Doc => {
+    const n = Math.max(0, Math.min(count, log.length));
+    let doc = base;
+    let i = 0;
+    // Newest checkpoint at or before `n` -- the same resume rule `invalidateFrom` uses (:345).
+    for (let c = checkpoints.length - 1; c >= 0; c--) {
+      const cp = checkpoints[c]!;
+      if (cp.count <= n) { doc = cp.doc; i = cp.count; break; }
+    }
+    // Skips are deliberately NOT forwarded. Every transaction here already derived once on the
+    // live path and reported its skips there; re-reporting them on every scrub frame is the
+    // "a thousand identical lines is a way of being silent" failure `loadDoc`'s own `warnSkips`
+    // exists to avoid. The information is not lost -- it is not duplicated.
+    for (; i < n; i++) { scrubApplyCount++; doc = apply(doc, log[i]!.txn); }
+    return doc;
+  };
+
+  const logKeys = (): readonly OrderKey[] => log.map((e) => e.order);
+  const logTxnAt = (index: number): Transaction | null =>
+    index >= 0 && index < log.length ? log[index]!.txn : null;
+
   const takeHints = (): readonly HintLink[] | undefined => {
     getDoc(); // derive first, so the chain handed back ends at the doc a caller is about to read
     const chain = hints;
@@ -478,5 +528,5 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     return true;
   };
 
-  return { agent, getDoc, commit, undo, redo, applyExternal, onCommit, subscribe, takeHints, debugApplyCount: () => applyCount };
+  return { agent, getDoc, docAt, logKeys, logTxnAt, commit, undo, redo, applyExternal, onCommit, subscribe, takeHints, debugApplyCount: () => applyCount, debugScrubApplyCount: () => scrubApplyCount };
 };

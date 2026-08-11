@@ -1,4 +1,4 @@
-import { canonicalJson, type Doc, type PositionId, type Attrs } from "@zettel/model";
+import { canonicalJson, serializePositionId, type Doc, type PositionId, type Attrs } from "@zettel/model";
 import type { ProjTree, BlockNode, ChildNode, ShadowNode } from "@zettel/projection";
 import { getIslandView } from "./islands/island-registry.js";
 import type { IslandRenderCtx } from "./islands/island-registry.js";
@@ -14,6 +14,14 @@ export const blockTag = (blockType: string): string => TAGS[blockType] ?? "p";
 // The single source of truth for the `data-z` key format, shared by render.ts (which writes
 // it) and reconcile.ts (which both writes and reads it to match blocks across reconciles).
 export const zid = (id: PositionId): string => `${id.agent}:${id.counter}`;
+
+// Blocks carry two names for two boundaries: data-z remains the view's compact internal
+// reconciliation key, while id is the canonical handle accepted and emitted by the CLI.
+// Keeping both writes together prevents fresh render and replacement paths from drifting.
+export const setBlockIdentity = (el: HTMLElement, id: PositionId): void => {
+  el.setAttribute("data-z", zid(id));
+  el.id = serializePositionId(id);
+};
 
 // Canonical inline-mark nesting: OUTER first. strong wraps em wraps code. `code` is LAST,
 // and that position is load-bearing: markdown's code span is literal — nothing formats
@@ -302,7 +310,7 @@ export const captureInline = (
 // keeping the two code paths identical.
 export const renderBlock = (b: BlockNode, map: OffsetMap, doc?: Doc): HTMLElement => {
   const el = document.createElement(blockTag(b.blockType));
-  el.setAttribute("data-z", zid(b.id));
+  setBlockIdentity(el, b.id);
   const inlines = captureInline(el, b, doc);
   for (const child of b.children) el.appendChild(renderBlock(child, map, doc));
   map.blocks.set(el, { markerId: b.id, inlines });
@@ -336,4 +344,28 @@ export const render = (_doc: Doc, tree: ProjTree): { root: HTMLElement; map: Off
   const map: OffsetMap = { blocks: new Map() };
   tree.children.forEach((b, i) => root.appendChild(renderChild(b, map, i, _doc)));
   return { root, map };
+};
+
+// The INERT sibling of `render()` -- same block composition, no editable promise. Exists so a
+// read-only surface (the time-machine scrubber, tools/newsprint/web/scrub-render.ts) can render
+// a past Doc through the SAME block renderers the live editor uses -- identical typography,
+// which is what makes a cross-fade between a scrub position and the live document honest --
+// without ever constructing the one thing that makes a DOM subtree editable. `render()` above
+// sets `contenteditable="true"` on its root; that line IS the promise `tools/newsprint/web/
+// index.html`'s doctrine comment names ("an editable surface is a PROMISE THE JAVASCRIPT MAKES,
+// and it can only make it once it can keep it"). `renderInert` is everything `render()` does
+// MINUS that one line -- deliberately kept as a sibling in this same file, immediately below
+// `render()`, rather than left for a caller to hand-compose from `renderChild`/`renderBlock`:
+// keeping them adjacent is what stops the two from drifting apart (e.g. `render()` growing a
+// second attribute that also implies editability, with no corresponding update here). No
+// `OffsetMap` is returned: an inert surface has no selection to resolve and no reconcile pass to
+// key against, so the map that `render()`'s live callers need has no reader here -- returning
+// one anyway would be public surface with no purpose, and callers that construct their own
+// throwaway map internally (as this function does) already get the caret-filler/list-shadow
+// behaviour `renderChild` provides without exposing that map outward.
+export const renderInert = (doc: Doc, tree: ProjTree): HTMLElement => {
+  const root = document.createElement("div");
+  const map: OffsetMap = { blocks: new Map() };
+  tree.children.forEach((b, i) => root.appendChild(renderChild(b, map, i, doc)));
+  return root;
 };

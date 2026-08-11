@@ -13,6 +13,13 @@
         <div id="attention"></div>
         <div id="comment-controls"></div>
       </div>
+      <!-- Enters the time machine (scrub mode). Deliberately OUTSIDE `.masthead-inner`: that grid
+           is fixed at three tracks for its three registered tools (see the grid comment above),
+           so a fourth child dropped in there becomes an unplanned fourth track rather than
+           chrome beside it. This button is positioned by `newsprint.css` to sit at the masthead's
+           trailing edge instead. main.ts wires its click to `ScrubMode.enter()` (task 9); the
+           `data-scrub-open` marker is what the browser test (scrubber.e2e.ts) clicks it by. -->
+      <button type="button" id="scrub-open" data-scrub-open>Time machine</button>
     </header>
     <!-- The write-failure surface. Empty and `hidden` until a POST is refused or the record
          server cannot be reached; see main.ts's `setFailing`. It sits ABOVE the editor, in the
@@ -40,7 +47,15 @@
            script that failed to load, so that failure was not merely unreported but
            unreportable. An editable surface is now a PROMISE THE JAVASCRIPT MAKES, and it can
            only make it once it can keep it. -->
-      <div id="editor"></div>
+      <!-- `scrub-surface` (task 9): the SAME element renders both the live editor and the past.
+           `newsprint.css` keys dozens of typography rules off the `#editor` id itself (headings,
+           paragraphs, lists) -- a separate `#scrub-surface` sibling, as an earlier draft of this
+           wiring sketched, would render the past untypeset relative to the present, which is
+           exactly what `renderScrub`'s shared block renderers exist to prevent. The class is
+           what the footprint-fade CSS hooks (`[data-changed]`/`[data-changed-all]`,
+           newsprint.css) key off instead -- harmless while live, since main.ts only ever sets
+           those attributes from inside a scrub session. -->
+      <div id="editor" class="scrub-surface"></div>
       <!-- Upload state is view-local and must never enter the collaborative editor DOM. Images
            are appended to the record, so their temporary placeholders sit immediately after
            the editor at the same visual destination until the durable figure appears. -->
@@ -65,6 +80,11 @@
       aria-label="Resize thread pane"
       tabindex="0"
     ></div>
+    <!-- The scrub strip (task 9): empty, and therefore invisible, until main.ts renders into it
+         from inside a scrub session (`renderStrip`, scrub-strip.ts). A sticky bottom bar, body-
+         level like #rail/#pane rather than nested in `.measure`, so it spans the full width the
+         way `.scrub-strip`'s own CSS (newsprint.css) assumes. -->
+    <div id="scrub-strip-host"></div>
     <script type="module" src="./dist/bundle.js"></script>
   </body>
 </html>

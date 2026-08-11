@@ -44,6 +44,7 @@ When a change is confined to `tools/newsprint/` and does not modify core package
 
 Rules that follow:
 
+- **Always do repository work in a dedicated worktree.** Before modifying code, documentation, or configuration, create or resume a feature worktree for that exact task. The primary checkout is for coordination and merges, not implementation — this applies even when the primary is already on a feature branch.
 - **Never check `main` out into a worktree.** It strands the primary on whatever branch is left over, and it makes every other session's merge impossible without touching your tree. If you need main's content in a worktree, branch from it: `git worktree add .worktrees/<name> -b <branch> main`.
 - **Never work uncommitted on `main`, anywhere.** Substantial work always sits on a branch. If you find yourself with dirty files on `main`, run `git switch -c <branch>` where you stand — it is non-destructive and takes your dirty files with it.
 - **Never move another session's HEAD.** A worktree with uncommitted changes belongs to a live session; merging, checking out, or resetting inside it — however safe the content — pulls the floor out from under a running task. If their tree blocks you, report the block and wait or route around it; the fix belongs to that session or the owner.

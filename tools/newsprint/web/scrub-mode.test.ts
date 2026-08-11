@@ -1,0 +1,72 @@
+import { test, expect, vi } from "vitest";
+import { createScrubMode } from "./scrub-mode.ts";
+
+const harness = (over: Partial<Parameters<typeof createScrubMode>[0]> = {}) => {
+  const calls = { flush: 0, destroy: 0, remount: 0, clearSelection: 0, render: [] as number[] };
+  const mode = createScrubMode({
+    composing: () => false,
+    pendingLocalEdits: () => 0,
+    flush: () => { calls.flush++; },
+    destroyEditor: () => { calls.destroy++; },
+    remountEditor: () => { calls.remount++; },
+    clearPresence: () => { calls.clearSelection++; },
+    renderAt: (n: number) => { calls.render.push(n); },
+    logLength: () => 10,
+    ...over,
+  });
+  return { mode, calls };
+};
+
+test("entering scrub flushes pending work BEFORE tearing the editor down", () => {
+  const order: string[] = [];
+  const { mode } = harness({
+    pendingLocalEdits: () => 1,
+    flush: () => order.push("flush"),
+    destroyEditor: () => order.push("destroy"),
+  });
+  mode.enter();
+  expect(order).toEqual(["flush", "destroy"]);
+});
+
+test("entering scrub while composing is refused, and nothing is torn down", () => {
+  const { mode, calls } = harness({ composing: () => true });
+  expect(mode.enter()).toBe(false);
+  expect(mode.active()).toBe(false);
+  expect(calls.destroy).toBe(0);
+  expect(calls.flush).toBe(0);
+});
+
+test("entering scrub clears this seat's presence frame", () => {
+  const { mode, calls } = harness();
+  mode.enter();
+  expect(calls.clearSelection).toBe(1);
+});
+
+test("entering scrub renders at head first", () => {
+  const { mode, calls } = harness();
+  mode.enter();
+  expect(calls.render).toEqual([10]);
+});
+
+test("positionTo renders the requested prefix and clamps to the log", () => {
+  const { mode, calls } = harness();
+  mode.enter();
+  mode.positionTo(3);
+  mode.positionTo(999);
+  mode.positionTo(-1);
+  expect(calls.render).toEqual([10, 3, 10, 0]);
+});
+
+test("exiting re-mounts the editor at head", () => {
+  const { mode, calls } = harness();
+  mode.enter();
+  mode.exit();
+  expect(calls.remount).toBe(1);
+  expect(mode.active()).toBe(false);
+});
+
+test("positionTo does nothing when scrub is not active", () => {
+  const { mode, calls } = harness();
+  mode.positionTo(3);
+  expect(calls.render).toEqual([]);
+});
