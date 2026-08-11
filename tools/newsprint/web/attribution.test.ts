@@ -300,3 +300,47 @@ test("generic newsprint typing adapter stamps a fresh meta.time claim", () => {
   expect(commit(txn)).toEqual({ name: "julian.1.json", json: "{}" });
   expect(seen).toEqual([1234]);
 });
+
+// A DEFERRED PAINT THAT LANDS AFTER THE EDITOR IS GONE (the reachability round, defect E).
+//
+// `schedule()` defers, and newsprint tears the live editor down for the whole of a scrub session
+// (`scrub-mode.ts`: teardown, not hiding). So a paint scheduled just before the reader pressed the
+// time machine runs with `editor === null`, and main.ts's accessor -- `() => editor!.doc`, a
+// non-null assertion over a variable that is legitimately null -- threw
+// `TypeError: Cannot read properties of null (reading 'doc')` on EVERY scrub entry. The type is
+// `() => Doc | null` now: absence refuses rather than being asserted away, and the honest paint for
+// "there is no document mounted" is no paint at all.
+test("a paint scheduled before the editor was torn down skips rather than throwing", () => {
+  const d = doc(marker(pid("m", 0), "paragraph"), text(pid("julian", 0), "hello"));
+  const editorEl = document.createElement("div");
+  const block = document.createElement("p");
+  block.dataset["z"] = "m:0";
+  editorEl.append(block);
+  const mastheadEl = document.createElement("header");
+  const deferred: (() => void)[] = [];
+  // The mount is real when the paint is SCHEDULED and gone by the time it FIRES -- the exact
+  // sequence scrub entry produces, rather than a painter that was born without a document.
+  let mounted = true;
+  const painter = createAttributionPainter({
+    editorEl,
+    mastheadEl,
+    doc: () => (mounted ? d : null),
+    index: () => claims({ agent: "julian", range: "0-4", time: 1_000 }),
+    defer: (fn) => { deferred.push(fn); },
+  });
+
+  painter.schedule();
+  mounted = false;                       // scrub entry: destroyEditor() ran, editor = null
+  expect(() => deferred[0]!()).not.toThrow();
+  expect(block.hasAttribute("data-attribution-caption")).toBe(false);
+  expect(mastheadEl.textContent).toBe("");
+
+  // And the skip is not a latch: the paint that follows the remount still lands. `pending` is
+  // cleared before the absence check precisely so a scrub session cannot swallow the first real
+  // repaint after the editor comes back.
+  mounted = true;
+  painter.schedule();
+  expect(deferred).toHaveLength(2);
+  deferred[1]!();
+  expect(block.getAttribute("data-attribution-caption")).toContain("julian");
+});

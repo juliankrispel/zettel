@@ -23,6 +23,91 @@ const seedTxns = (s: Session, lines: readonly string[]): number => {
   return txnNames(s.rec).length;
 };
 
+// A DOCUMENT TALLER THAN THE WINDOW, in one transaction.
+//
+// Every fixture above this line is three short paragraphs, and that is exactly why the strip
+// shipped four screens below the fold: on a document shorter than the viewport, an element in
+// normal flow at the very end of `<body>` is on screen anyway, so "is the exit reachable" and
+// "does the exit exist" gave the same answer for every gate in this file. `zettel append` takes a
+// markdown SUBSET and splits on blank lines (`cmdAppend` → `Client.append`), so forty paragraphs
+// cost one CLI spawn and one tick, not forty of each.
+const seedTallDoc = (s: Session, paragraphs = 40): void => {
+  const filler = "The record runs on past the bottom of the window, which is the whole point of "
+    + "this fixture: a reader on a long document cannot see the foot of the page without scrolling "
+    + "to it, and neither can a control parked there. ";
+  const body = Array.from(
+    { length: paragraphs },
+    (_, i) => `Paragraph ${i + 1}. ${filler.repeat(2)}`,
+  ).join("\n\n");
+  const r = zettel(["--agent", s.seat, "append", s.rec, body], s.home);
+  expect(r.status, r.stderr).toBe(0);
+};
+
+interface ExitGeometry {
+  readonly top: number;
+  readonly left: number;
+  readonly bottom: number;
+  readonly right: number;
+  readonly width: number;
+  readonly height: number;
+  readonly viewportW: number;
+  readonly viewportH: number;
+  readonly scrollY: number;
+}
+
+// MEASURED IN THE PAGE, DELIBERATELY NOT VIA `locator.boundingBox()`. The point of these gates is
+// that no scrolling happens; a Playwright API that may scroll an element into view before
+// measuring it would answer a question nobody asked, which is the same blindness the click-by-
+// selector gates already had (see the header block below).
+const exitGeometry = async (page: Page): Promise<ExitGeometry> => {
+  const m = await page.evaluate(() => {
+    const el = document.querySelector("[data-scrub-exit]");
+    if (el === null) return null;
+    const r = el.getBoundingClientRect();
+    return {
+      top: r.top, left: r.left, bottom: r.bottom, right: r.right, width: r.width, height: r.height,
+      viewportW: window.innerWidth, viewportH: window.innerHeight, scrollY: window.scrollY,
+    };
+  });
+  expect(m, "no [data-scrub-exit] in the DOM at all").not.toBeNull();
+  return m as ExitGeometry;
+};
+
+/**
+ * The exit control's box lies entirely inside the viewport, with NO SCROLLING OF ANY KIND — and
+ * the second clause is not decoration. Measured while building these gates: with the pinning fix
+ * reverted but the entry focus left scrolling (the state this branch shipped), the box assertions
+ * alone go GREEN, because `focus()` scrolls the strip's flow position into view and the exit
+ * genuinely is on screen once the reader has been thrown 3299px down a document they had not read.
+ * "Reachable only after moving the reader" is not reachable; a gate that cannot tell those apart
+ * is the same blindness as clicking by selector, one layer up. Every caller enters scrub from the
+ * top of the document and never scrolls, so `scrollY === 0` is the exact statement of "without
+ * scrolling" here.
+ */
+const expectExitReachable = async (page: Page, where: string): Promise<ExitGeometry> => {
+  const g = await exitGeometry(page);
+  const at = `${where} [box ${g.left},${g.top} → ${g.right},${g.bottom} in ${g.viewportW}x${g.viewportH}, scrollY ${g.scrollY}]`;
+  // A zero-sized box is inside every viewport and reachable by nobody; assert it is real first.
+  expect(g.width, `${at}: exit has no width`).toBeGreaterThan(0);
+  expect(g.height, `${at}: exit has no height`).toBeGreaterThan(0);
+  expect(g.scrollY, `${at}: the page had to scroll for the exit to be on screen`).toBe(0);
+  expect(g.top, `${at}: exit is above the viewport`).toBeGreaterThanOrEqual(0);
+  expect(g.left, `${at}: exit is left of the viewport`).toBeGreaterThanOrEqual(0);
+  expect(g.bottom, `${at}: exit is below the fold`).toBeLessThanOrEqual(g.viewportH);
+  expect(g.right, `${at}: exit is off the right edge`).toBeLessThanOrEqual(g.viewportW);
+  return g;
+};
+
+/** The fixture's own precondition: this document really is taller than the window. */
+const expectTallerThanViewport = async (page: Page): Promise<void> => {
+  const m = await page.evaluate(() => ({
+    scrollHeight: document.documentElement.scrollHeight,
+    viewportH: window.innerHeight,
+  }));
+  expect(m.scrollHeight, `fixture is not taller than the viewport (${m.scrollHeight} vs ${m.viewportH}) — these gates would prove nothing`)
+    .toBeGreaterThan(m.viewportH * 2);
+};
+
 const open = async (page: Page, s: Session): Promise<void> => {
   await page.goto(s.url);
   await waitUntilReady(page);
@@ -233,4 +318,205 @@ test("exiting scrub remounts a genuinely editable, working surface", async ({ pa
     await page.keyboard.type("after scrub", { delay: 30 });
     await expect(page.locator("#editor")).toContainText("after scrub");
   } finally { s.stop(); }
+});
+
+// ─── REACHABILITY ────────────────────────────────────────────────────────────────────────────
+//
+// THE GATE FAILURE THIS SECTION EXISTS FOR. Every scrubber gate above clicks `[data-scrub-exit]`
+// by selector, and Playwright SCROLLS AN ELEMENT INTO VIEW before it clicks it. So the suite
+// proved, seven times over, that the exit control works — while being structurally incapable of
+// noticing that a human could never see it. The reported symptom was "I pressed Time machine and
+// things break, I can no longer edit": the remount was fine, the way out was four screens down
+// (`position: sticky` on a child of a host that hugs it is a no-op) and, once the slip painted,
+// 218px past the right edge of a 1280px window as well.
+//
+// Board row 17's standing lesson was "jsdom cannot see geometry". This is its sequel: a REAL
+// browser cannot see geometry either if the test never asks about the viewport. So these gates
+// ask, explicitly — `getBoundingClientRect()` against `window.innerWidth/innerHeight`, on a
+// document deliberately taller than the window, with no scrolling and no `boundingBox()` helper
+// that might scroll on the test's behalf. The short fixtures above are why this shipped: on a
+// three-paragraph record the end of `<body>` is on screen regardless.
+test("entering scrub puts the way out on screen, and does not move the reader", async ({ page }) => {
+  const s = await startSession();
+  try {
+    seedTallDoc(s);
+    await open(page, s);
+    await expectTallerThanViewport(page);
+    const before = await page.evaluate(() => window.scrollY);
+    expect(before, "fixture precondition: the reader starts at the top").toBe(0);
+
+    await page.click("[data-scrub-open]");
+    await expect(page.locator("[data-scrub-exit]")).toBeVisible();
+
+    const g = await expectExitReachable(page, "on entry");
+    // DEFECT C, asserted as its own property rather than inferred from the box above: the entry
+    // focus used to throw the reader from scrollY 0 to scrollY 3299 — the end of a document they
+    // had not read — because focusing the tick scrolled its BODY-FLOW position into view. With
+    // the strip pinned, that scroll bought nothing and cost the reader their place.
+    expect(g.scrollY, "entering scrub teleported the reader").toBe(before);
+  } finally { s.stop(); }
+});
+
+test("the way out stays on screen once the slip is populated, by focus and by hover", async ({ page }) => {
+  const s = await startSession();
+  try {
+    seedTallDoc(s);
+    // A second and third transaction, so there is a tick to hover that is not the one entry
+    // focuses — the hover path needs somewhere else to go.
+    expect(zettel(["--agent", s.seat, "append", s.rec, "a later paragraph"], s.home).status).toBe(0);
+    expect(zettel(["--agent", s.seat, "append", s.rec, "a later paragraph still"], s.home).status).toBe(0);
+    await open(page, s);
+    await expectTallerThanViewport(page);
+
+    await page.click("[data-scrub-open]");
+
+    // THE FOCUS PATH is not a hypothetical here: main.ts focuses the current tick on entry, which
+    // fires the tick's own `focus` listener, which shows the slip. That is why the exit was off
+    // screen from the very first frame on this branch rather than only after a hover.
+    const slip = page.locator("[data-scrub-slip]");
+    await expect(slip).toBeVisible();
+    await expect(slip).not.toBeEmpty();
+    await expectExitReachable(page, "with the slip shown by entry focus");
+
+    // THE HOVER PATH, over a different tick, so the slip repaints with different content.
+    await page.locator("[data-tick]").first().hover();
+    await expect(slip).toBeVisible();
+    await expect(slip).not.toBeEmpty();
+    await expectExitReachable(page, "with the slip shown by hover");
+  } finally { s.stop(); }
+});
+
+// Three widths, one session: the strip is CSS-reflowed chrome, so resizing under a live scrub is
+// the honest way to ask "does this row still put the exit on screen at this width" — and it also
+// covers a reader who resizes mid-session, which no other gate does. 1280 is the suite's default
+// desk, 1024 a small laptop, 768 a tablet in portrait.
+for (const width of [1280, 1024, 768]) {
+  test(`the way out is fully on screen at ${width}px wide`, async ({ page }) => {
+    const s = await startSession();
+    try {
+      seedTallDoc(s);
+      await open(page, s);
+      await page.setViewportSize({ width, height: 720 });
+      await expectTallerThanViewport(page);
+
+      await page.click("[data-scrub-open]");
+      // Measured with the slip SHOWING (entry focus populates it), because an empty slip is
+      // exactly the state in which the shipped row happened to fit — the overflow arrives with
+      // the content.
+      await expect(page.locator("[data-scrub-slip]")).toBeVisible();
+      await expectExitReachable(page, `at ${width}px`);
+    } finally { s.stop(); }
+  });
+}
+
+// DEFECT D. `enter()` answers `true` for "already scrubbing" (scrub-mode.ts), so the click handler's
+// `if (scrub.enter()) return;` made the second press of the masthead control a silent no-op — the
+// first gesture anyone tries to get out of a mode they got into by pressing that same thing. The
+// state has to be ANNOUNCED as well as honoured: a toggle whose only tell is the document behind it
+// is not a toggle to a screen reader.
+test("the masthead control is a toggle: a second press leaves the time machine", async ({ page }) => {
+  const s = await startSession();
+  try {
+    seedTallDoc(s);
+    await open(page, s);
+    const button = page.locator("[data-scrub-open]");
+    await expect(button).toHaveAttribute("aria-pressed", "false");
+
+    await page.click("[data-scrub-open]");
+    await expect(page.locator("#rail")).toHaveAttribute("data-scrubbing", "");
+    await expect(button).toHaveAttribute("aria-pressed", "true");
+    await expect(button).toHaveAttribute("aria-label", /Return to now/);
+
+    // The same button again — no Escape, no "Return to now", no reload.
+    await page.click("[data-scrub-open]");
+    await expect(page.locator("#rail")).not.toHaveAttribute("data-scrubbing", "");
+    await expect(button).toHaveAttribute("aria-pressed", "false");
+    await expect(button).toHaveAttribute("aria-label", /Time machine/);
+    await expect.poll(() => page.locator("#editor").evaluate((el) => el.isContentEditable)).toBe(true);
+  } finally { s.stop(); }
+});
+
+// DEFECT E. `attributionPainter` was built with `doc: () => editor!.doc`, and a deferred
+// `schedule()` fires after `destroyEditor()` has nulled `editor` — so EVERY scrub entry threw an
+// uncaught `TypeError: Cannot read properties of null (reading 'doc')`. Non-fatal, and therefore
+// invisible to every gate in this file, all of which only ever asked about the DOM.
+test("entering scrub raises no uncaught error", async ({ page }) => {
+  const s = await startSession();
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(`${e.name}: ${e.message}`));
+  try {
+    seedTallDoc(s);
+    await open(page, s);
+    // A real edit first, so there is genuinely a deferred attribution paint in flight when the
+    // teardown lands — entering scrub on an untouched page does not schedule one.
+    await typeInto(page, "a paragraph that schedules an attribution paint", 10);
+
+    await page.click("[data-scrub-open]");
+    await expect(page.locator("[data-scrub-exit]")).toBeVisible();
+    // The paint is deferred by `setTimeout(fn, 0)`; give it a real window to fire and throw.
+    await page.waitForTimeout(500);
+
+    expect(errors, `uncaught error(s) during scrub entry:\n${errors.join("\n")}`).toEqual([]);
+  } finally { s.stop(); }
+});
+
+// DEFECT F, AND THE GATE THAT DID NOT CATCH IT. `scrub-mode.test.ts` asserts the `clearPresence`
+// CALLBACK FIRES — which it always did. What it could not see is that the callback POSTed
+// `/selection/clear` with no body, and the butler answers that with `400 {"error":"selection clear
+// requires seat"}`: it cannot delete an entry from a seat-keyed map without being told the seat. So
+// `scrub-mode.ts`'s documented boundary (3), "PRESENCE PAUSES, AND SAYS SO", silently did not
+// happen, and peers went on painting this seat's caret at a position in a document this screen was
+// no longer showing. A green test that means something other than what it claims.
+//
+// This gate asks the BUTLER instead of the caller: it watches the same `event: selection` frames
+// every peer window consumes, proves this seat's frame is published first (a clear that clears
+// nothing already-empty proves nothing), and then requires it to be gone.
+const watchSelections = async (butlerUrl: string): Promise<{
+  readonly seats: () => readonly string[];
+  readonly stop: () => void;
+}> => {
+  const control = new AbortController();
+  // No `?as=`, deliberately: an anonymous observer is not a seat, so it neither shows up in the
+  // roster nor collides with the browser tab's own connection. It still receives the selection
+  // snapshot on connect and every broadcast after (butler/src/server.ts `handleEvents`).
+  const res = await fetch(`${butlerUrl}/events`, { signal: control.signal });
+  let seats: readonly string[] = [];
+  const reader = res.body!.getReader();
+  const decoder = new TextDecoder();
+  let buffered = "";
+  void (async () => {
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        buffered += decoder.decode(value, { stream: true });
+        for (let end = buffered.indexOf("\n\n"); end !== -1; end = buffered.indexOf("\n\n")) {
+          const frame = buffered.slice(0, end);
+          buffered = buffered.slice(end + 2);
+          if (!frame.startsWith("event: selection\n")) continue;
+          const data = /^data: (.*)$/m.exec(frame)?.[1];
+          if (data === undefined) continue;
+          seats = (JSON.parse(data) as { seat: string }[]).map((e) => e.seat);
+        }
+      }
+    } catch { /* the abort below lands here; nothing to say about it */ }
+  })();
+  return { seats: () => seats, stop: () => { control.abort(); } };
+};
+
+test("entering scrub actually clears this seat's presence at the butler", async ({ page }) => {
+  const s = await startSession();
+  const watch = await watchSelections(s.butlerUrl);
+  try {
+    await open(page, s);
+    await typeInto(page, "a paragraph, and a caret sitting in it", 10);
+
+    // FIXTURE FIRST: presence must genuinely be published before "it was cleared" can mean
+    // anything. This is the assertion whose absence let the 400 through.
+    await expect.poll(() => watch.seats(), { timeout: 10_000 }).toContain(s.seat);
+
+    await page.click("[data-scrub-open]");
+
+    await expect.poll(() => watch.seats(), { timeout: 10_000 }).not.toContain(s.seat);
+  } finally { watch.stop(); s.stop(); }
 });

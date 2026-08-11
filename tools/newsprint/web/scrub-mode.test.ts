@@ -36,6 +36,23 @@ test("entering scrub while composing is refused, and nothing is torn down", () =
   expect(calls.flush).toBe(0);
 });
 
+// WHAT THIS TEST DOES AND DOES NOT SAY -- and the correction is the point of the comment.
+//
+// It says the ORDER OF OPERATIONS is right: entering calls the clear-presence callback exactly
+// once, which is this module's contract and all this module can be responsible for. It was for a
+// long time read as saying presence was cleared, and it never said that: main.ts's callback POSTed
+// `/selection/clear` with no body, the butler answered `400 {"error":"selection clear requires
+// seat"}`, and boundary (3) of this file's own header -- "PRESENCE PAUSES, AND SAYS SO" -- silently
+// did not happen for the whole life of the feature. Peers kept painting the scrubber's caret at a
+// position in a document that screen was no longer showing, and this test stayed green throughout,
+// because "the function was called" and "the thing the function is for happened" are different
+// claims and only the first one was ever being made.
+//
+// The second claim is now gated where it can actually be observed: `e2e/scrubber.e2e.ts`'s
+// "entering scrub actually clears this seat's presence at the butler" watches the same
+// `event: selection` frames peers consume, proves this seat's frame is published FIRST, and then
+// requires it gone. Keep both -- the unit pins the sequence, the e2e pins the effect. Deleting
+// either leaves half the claim untested.
 test("entering scrub clears this seat's presence frame", () => {
   const { mode, calls } = harness();
   mode.enter();
