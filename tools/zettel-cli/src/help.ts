@@ -293,11 +293,11 @@ export const VERBS: Record<string, VerbHelp> = {
 export const FRONT_PAGE = `zettel — a document, and your collaborators, in your codebase.
 
 QUICK START
-  zettel init <dir>                    create a record: a document base plus its transaction history
-  zettel bootstrap                     teach agents how to collaborate through the CLI
+  zettel init <dir>                    create a record
+  zettel bootstrap                     teach agents to collaborate via the CLI
   zettel edit <dir>                    open the editor in your browser
-  zettel read <dir>                    read it; add --markdown for blank-line-separated Markdown
-  zettel watch <dir> --butler <url>    hold a doorbell that wakes this seat on mentions from the butler event server at <url>
+  zettel read <dir>                    read it; add --markdown for Markdown
+  zettel watch <dir> --butler <url>    hold this seat's doorbell for mentions
 
 VERBS
 ${Object.entries(VERBS)
@@ -305,6 +305,12 @@ ${Object.entries(VERBS)
   .join("\n")}
 
 Details:  zettel <verb> --help
+
+Words:    a RECORD is a directory: one base document plus an append-only
+          txns/ directory holding one file per attributed change. A BUTLER is
+          the small server that hosts a record for live collaboration and
+          streams its events — 'watch --butler <url>' is how a session reaches
+          one. Your DOORBELL is that stream narrowed to mentions of your seat.
 
 Identity: everything you write is attributed to your seat. 'zettel init' asks
           for it once, if nothing else names you, and remembers that answer as
