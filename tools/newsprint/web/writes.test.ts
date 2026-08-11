@@ -245,6 +245,50 @@ test("the refusal is a MintRefusedError, not a bare Error -- callers can catch i
   editor.destroy();
 });
 
+// TIME MACHINE FIX ROUND 1, CRITICAL: the newsprint scrub mode tears the `Editor` down entirely
+// while scrubbing (`scrub-mode.ts`'s "teardown, not hiding" -- there is no editor object to
+// hand ids to at all, not merely a busy one). Reachable in three clicks in the real surface:
+// open a thread in the pane, enter scrub, click Resolve. Before this gate, that write reached
+// `postAndApply`: `client.<verb>()` minted AND `post()` wrote the txn to the wire, and only
+// THEN did `editor.observeIds` throw on the destroyed `MountHandle` -- a HALF-COMPLETED write,
+// the record having learned something the local allocator never would. `editorReady` must
+// refuse BEFORE any of that runs, atomically: nothing minted (client.files() unchanged), and
+// nothing posted (the wire never sees a file).
+test("editorReady() === false refuses BEFORE minting: nothing is minted, nothing is posted", () => {
+  const client = seedRecord("Zettel is different.");
+  const editor = mountSeeded(client);
+  const posted: { name: string }[] = [];
+  const writer = createWriter({
+    client, editor, post: (f) => posted.push(f),
+    scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+    boundary: immediateBoundary(editor, client),
+    editorReady: () => false,
+  });
+
+  const filesBefore = client.files().length;
+  expect(() => writer.comment(1, 7)).toThrow(MintRefusedError);
+  expect(client.files().length, "the client minted a comment despite editorReady() === false").toBe(filesBefore);
+  expect(posted.length, "a txn reached the wire despite editorReady() === false").toBe(0);
+  editor.destroy();
+});
+
+// `editorReady` is OPTIONAL (backward compatibility: every OTHER test in this file constructs a
+// writer without it, and must keep behaving exactly as before). Omitting it must not silently
+// refuse everything -- that would be a worse defect than the one this gate exists to catch.
+test("omitting editorReady mints normally -- the guard is opt-in, not a hidden default refusal", () => {
+  const client = seedRecord("Zettel is different.");
+  const editor = mountSeeded(client);
+  const posted: { name: string }[] = [];
+  const writer = createWriter({
+    client, editor, post: (f) => posted.push(f),
+    scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
+    boundary: immediateBoundary(editor, client),
+  });
+  expect(() => writer.comment(1, 7)).not.toThrow();
+  expect(posted.length).toBe(1);
+  editor.destroy();
+});
+
 // FINDING 5 (final whole-branch review, M2): `buildReopen` was gated in marginalia.test.ts, but
 // `Client.reopen`/`writer.reopen` -- the write-door verb main.ts's own Study pane calls when a
 // resolved thread's action button reads "Reopen" -- had no test at any level. Same shape as

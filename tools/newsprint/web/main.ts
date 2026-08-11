@@ -1198,6 +1198,39 @@ const load = async (): Promise<void> => {
     // first (boot-time) call -- there is nothing to clear yet -- and load-bearing on every
     // later one (scrub exit): a stale marker here would leave the live editor fading forever.
     $("editor").removeAttribute("data-changed-all");
+
+    // Fix round 1 (Critical / Minor-5): `liveSync`/`writer`/`peerBoundary` are rebuilt HERE,
+    // fresh, on EVERY mount (boot, and every scrub exit) -- not constructed once and handed a
+    // `Proxy` that forwards to whatever `editor` currently is. The Proxy this replaced only had
+    // a `get` trap: `in`, `set`, `Object.keys`, and `instanceof` all fell through to the empty
+    // target object and LIED, and it re-bound a fresh function on every single property access
+    // (`liveEditor.f !== liveEditor.f`). Worse, it did not remove the actual hazard by itself --
+    // a captured value goes stale, and a forwarding proxy just relabels the crash it produces
+    // once accessed. Rebuilding these three objects against THIS mount's real, freshly-live
+    // `editor` closes the hazard structurally: nothing downstream ever holds a reference to an
+    // editor this function did not just construct. The DURING-scrub window (no mount exists at
+    // all) is closed separately, atomically, by `editorReady` below -- see `writes.ts`'s
+    // `ensureFlushed` for why a live reference alone is not sufficient to close that half.
+    //
+    // ADR 023 amendment: `liveSync.boundary` is the ONE peer-render boundary instance for this
+    // mount's lifetime: `refresh()` (module scope, below) hands it every peer arrival, and
+    // `writer` hands it every write-door mint (Task 8 fix round 1, Finding 1) -- sharing the
+    // instance is what coalesces the two into one owed render when they race the same open
+    // composition.
+    const liveSync = createLiveSync({ editor, client: client!, scheduler });
+    peerBoundary = liveSync.boundary;
+    // Task 8: the one write door. Every verb flushes the scheduler first (so the Client's own
+    // doc, which the write anchors against, never lags a burst the editor already committed),
+    // refuses to mint while pending work survives that flush OR the editor is absent
+    // (writes.ts's own `ensureFlushed` -- `editorReady` is this task's addition, checked FIRST,
+    // before either the flush or any Client verb runs), then feeds the Client's freshly-minted
+    // txn's ids to THIS editor's allocator (`observeIds`) and hands the render to
+    // `liveSync.boundary` -- closing both the two-allocators-one-seat gate AND (Finding 1) the
+    // composition gate a direct `setDoc` used to skip entirely.
+    writer = createWriter({
+      client: client!, editor, scheduler, boundary: liveSync.boundary, post, mentionableSeats,
+      editorReady: () => editor !== null,
+    });
   };
   mountEditor();
 
@@ -1218,46 +1251,6 @@ const load = async (): Promise<void> => {
     editor: () => editor,
     features: DOCUMENT_FEATURES,
   });
-
-  // A LIVE handle onto the module `editor` variable, not the value captured once -- `liveSync`
-  // and `writer` are built ONCE, below, but Task 9's scrub mode DESTROYS and REMOUNTS the
-  // document editor on every entry/exit (`mountEditor`'s own doc comment: "teardown, not
-  // hiding"). A value captured at construction time would go stale the FIRST time scrub ran:
-  // `Editor.destroy()` nulls the mount's internal handle (`packages/editor/src/editor.ts`'s
-  // `need()`), so any later call through a stale reference throws "call editor.mount(el)
-  // before editing" -- reachable on the very next peer arrival after any scrub session, since
-  // `liveSync`'s boundary calls `editor.setDoc(...)` on every peer render. Every property
-  // access here forwards to whatever `editor` currently is; `refresh()`'s own `!editor` guard
-  // (below) is what keeps this proxy's null-check from ever firing while scrub is actually
-  // active, by skipping peer integration entirely until the editor is real again.
-  const liveEditor = new Proxy({} as Editor, {
-    get: (_target, prop) => {
-      if (editor === null) {
-        throw new Error("newsprint: the document editor is not mounted (scrub mode is active)");
-      }
-      const value = Reflect.get(editor, prop, editor);
-      return typeof value === "function" ? value.bind(editor) : value;
-    },
-  });
-
-  // ADR 023 amendment: the scheduler+boundary assembly (live-sync.ts), extracted so Finding 3
-  // (Task 8 fix round 1) can be covered by a test -- this file's own `load()` cannot be
-  // imported by one. `liveSync.boundary` is the ONE peer-render boundary instance: `refresh()`
-  // (module scope, below) hands it every peer arrival, and `writer` (next) hands it every
-  // write-door mint (Finding 1) -- sharing the instance is what coalesces the two into one
-  // owed render when they race the same open composition. `client` is captured non-null here
-  // for the same reason `scheduler` above is; `editor` is the LIVE handle just above, not a
-  // captured value, so this assembly survives a scrub session unmodified.
-  const liveSync = createLiveSync({ editor: liveEditor, client: client!, scheduler });
-  peerBoundary = liveSync.boundary;
-
-  // Task 8: the one write door. Every verb flushes the scheduler first (so the Client's own
-  // doc, which the write anchors against, never lags a burst the editor already committed),
-  // refuses to mint while pending work survives that flush (writes.ts's own `ensureFlushed`),
-  // then feeds the Client's freshly-minted txn's ids to THIS editor's allocator (`observeIds`)
-  // and hands the render to `liveSync.boundary` -- closing both the two-allocators-one-seat
-  // gate AND (Finding 1) the composition gate a direct `setDoc` used to skip entirely.
-  writer = createWriter({ client: client!, editor: liveEditor, scheduler, boundary: liveSync.boundary, post, mentionableSeats });
 
   const imageUploads = createImageUploadPresenter($("image-uploads"));
   installImageIngest({
@@ -1322,7 +1315,17 @@ const load = async (): Promise<void> => {
   $("editor").addEventListener("compositionstart", () => { scheduler.setComposing(true); });
   $("editor").addEventListener("compositionend", () => {
     scheduler.setComposing(false); // flushes the composed run
-    liveSync.compositionEnded();   // then any peer/write render owed while composing
+    // Reached through the module-level `peerBoundary` (reassigned fresh on every `mountEditor`
+    // call), not a `const liveSync` captured at `load()` time -- `liveSync` is now LOCAL to
+    // `mountEditor` (fix round 1, Critical/Minor-5: rebuilt per mount rather than proxied), so
+    // this listener -- registered ONCE, here, and never re-registered -- must reach whichever
+    // boundary is current through the same module variable `refresh()` and `writer` already do.
+    peerBoundary?.compositionEnded(); // then any peer/write render owed while composing
+    // Fix round 1, Important-3: scrub-mode.ts's own contract -- "Refusal is the honest answer
+    // -- the caller re-offers at compositionend" -- named a caller obligation this file was not
+    // meeting. See the flag's own declaration (below, in the scrub wiring block) for the other
+    // half.
+    retryScrubEntryIfPending();
   });
 
   // blur does not bubble -- capture on `document` catches it on its way down to whatever
@@ -1407,15 +1410,18 @@ const load = async (): Promise<void> => {
   // class lives on `#editor` itself so the fade CSS hooks apply to whichever content -- live or
   // past -- is currently inside it.
   //
-  // `destroyEditor` also strips `contenteditable` by hand: `Editor.destroy()`
-  // (packages/editor/src/editor.ts) only removes DOM event listeners, it does NOT clear the
-  // attribute `mount()` set -- so without this line, `#editor` would sit there LOOKING
-  // editable (and, with no `beforeinput` handler left to intercept it, actually accepting raw
-  // browser-native text mutation) the moment the live mount tears down. That is precisely the
-  // hazard `index.html`'s own doctrine names: "an editable surface is a PROMISE THE JAVASCRIPT
-  // MAKES" -- unmaking the promise means removing the attribute, not just discarding the object
-  // that used to keep it.
+  // `renderScrub` (scrub-render.ts) strips a pre-existing `contenteditable` off its own render
+  // target itself now (fix round 1, Important-1) -- `Editor.destroy()`
+  // (packages/editor/src/editor.ts) only removes DOM event listeners, it does not clear the
+  // attribute `mount()` set, so the property has to be restored by the function that OWNS the
+  // "the past is unconstructible" doctrine, not remembered by a caller here.
   let scrubPrevPosition: number | null = null;
+  // Fix round 1, Important-3: `scrub.enter()`'s boolean used to be discarded outright --
+  // scrub-mode.ts's own contract ("Refusal is the honest answer -- the caller re-offers at
+  // compositionend") named an obligation this file was not meeting, so a click on "Time
+  // machine" with an IME composition open did nothing, silently. Set the moment entry is
+  // refused; cleared either by a successful retry or by a later click succeeding on its own.
+  let scrubEntryPending = false;
 
   const txnsBetween = (from: number, to: number): Transaction[] => {
     const lo = Math.min(from, to), hi = Math.max(from, to);
@@ -1427,62 +1433,86 @@ const load = async (): Promise<void> => {
     return out;
   };
 
-  // The hover/focus slip's detail for one tick. `logTxnAt(index).meta` is typed as the MODEL's
-  // `TxMeta` (`packages/model/src/transaction.ts`) -- `{ origin, agent, undoGroup? }`, no
-  // `time` field -- so a claimed time cannot be read off it directly (the brief's snippet
-  // implied it could; `tsc -b` rejects `.meta.time` there). The claimed time lives on the WIRE
-  // ENVELOPE (`TxnEnvelope`, collab-proto/txn-io.ts) instead, so this resolves the tick's
-  // `OrderKey` back to its envelope by the same `{seq, agent, counterStart}` triple
-  // `compareOrder`/`entryOf` already use as the causal key, and reads `.meta.time` off THAT.
-  const slipDetailsFor = (index: number): SlipDetail => {
-    const key = client!.logKeys()[index];
-    const txn = client!.logTxnAt(index);
-    const activity = txn === null ? null : classifyTxnActivity(txn.ops);
-    let claimedTime: number | undefined;
-    if (key !== undefined) {
-      for (const f of client!.files()) {
-        let env;
-        try { env = txnFromJson(f.json); } catch { continue; } // an undecodable file costs a slip, not the strip
-        if (env.seq === key.seq && env.agent === key.agent && rangeStart(env.range) === key.counter) {
-          claimedTime = env.meta.time;
-          break;
-        }
-      }
+  // The hover/focus slip's detail for every tick, built ONCE per strip paint rather than once
+  // PER HOVER (fix round 1, Important-5: main.ts's own O(record)-off-the-keypress-seam doctrine
+  // applies here too -- a hover/hover/hover burst while scrubbing must not each pay a fresh
+  // `client.files()` scan + `txnFromJson` decode of the whole ledger). `logTxnAt(index).meta` is
+  // typed as the MODEL's `TxMeta` (`packages/model/src/transaction.ts`) -- `{origin, agent,
+  // undoGroup?}`, no `time` field -- so a claimed time cannot be read off it directly (the
+  // brief's snippet implied it could; `tsc -b` rejects `.meta.time` there). The claimed time
+  // lives on the WIRE ENVELOPE (`TxnEnvelope`, collab-proto/txn-io.ts) instead, so this
+  // resolves every tick's `OrderKey` back to its envelope by the same `{seq, agent,
+  // counterStart}` triple `compareOrder`/`entryOf` already use as the causal key, in one pass.
+  const buildClaimedTimeIndex = (): ReadonlyMap<string, number | undefined> => {
+    const index = new Map<string, number | undefined>();
+    for (const f of client!.files()) {
+      let env;
+      try { env = txnFromJson(f.json); } catch { continue; } // an undecodable file costs a slip, not the strip
+      index.set(`${env.seq}:${env.agent}:${rangeStart(env.range)}`, env.meta.time);
     }
-    return { agent: key?.agent ?? "", kind: activity?.kind ?? "revision", claimedTime };
+    return index;
   };
 
   const paintScrubStrip = (position: number): void => {
-    renderStrip($("scrub-strip-host"), ticksFrom(client!.logKeys()), position, {
+    const keys = client!.logKeys();
+    const claimedTimeByKey = buildClaimedTimeIndex();
+    const slipFor = (index: number): SlipDetail => {
+      const key = keys[index];
+      const txn = client!.logTxnAt(index);
+      const activity = txn === null ? null : classifyTxnActivity(txn.ops);
+      return {
+        agent: key?.agent ?? "",
+        kind: activity?.kind ?? "revision",
+        claimedTime: key === undefined ? undefined : claimedTimeByKey.get(`${key.seq}:${key.agent}:${key.counter}`),
+      };
+    };
+    renderStrip($("scrub-strip-host"), ticksFrom(keys), position, {
       onScrubTo: (count) => scrub.positionTo(count),
       onExit: exitScrub,
-      slipFor: slipDetailsFor,
+      slipFor,
     });
   };
 
   // Shared by the strip's own "Return to now" button AND the Escape key below, so the rail's
   // dimming and the strip's teardown happen exactly once, from one place, on every exit path.
   const exitScrub = (): void => {
-    scrub.exit();
+    scrub.exit(); // remounts synchronously (mountEditor -- rebuilds liveSync/writer too)
     $("rail").removeAttribute("data-scrubbing");
     $("scrub-strip-host").replaceChildren();
     scrubPrevPosition = null;
+    $("pane").inert = false; // paired with destroyEditor's inert = true, below
+    // Fix round 1, Important-4: `refresh()`'s own `!editor` guard (unavoidably, since there is
+    // no editor to hand ids to while scrub is active) skips peer integration for the WHOLE
+    // scrub session -- so a peer's paragraph landing mid-scrub is missing from `client.doc`
+    // until the next SSE frame, which on a quiet record may be never. Catching up explicitly
+    // the moment the editor is real again closes that window instead of leaving it open-ended.
+    void refresh();
   };
 
   const scrub = createScrubMode({
-    // The SAME predicate `boundary-render.ts` consumes via `liveSync` above (`() =>
-    // deps.editor.isComposing()`, live-sync.ts:50) -- reached through the SAME live handle,
-    // not a second one, per the brief's own instruction not to introduce a second source of
-    // composition truth. Never reachable with `editor === null`: the click/keydown listeners
-    // below are registered only once `load()` (and therefore the first `mountEditor()` call)
-    // has already run.
-    composing: () => liveEditor.isComposing(),
+    // The SAME predicate `boundary-render.ts` consumes via `liveSync` inside `mountEditor`
+    // (`() => deps.editor.isComposing()`, live-sync.ts:50) -- reached through the module's own
+    // `editor` variable directly, not a second source of composition truth. Never reachable
+    // with `editor === null`: the click/keydown listeners below are registered only once
+    // `load()` (and therefore the first `mountEditor()` call) has already run.
+    composing: () => editor!.isComposing(),
     pendingLocalEdits: () => scheduler.pendingCount(),
     flush: () => { scheduler.flush(); },
     destroyEditor: () => {
       editor?.destroy();
       editor = null;
-      $("editor").removeAttribute("contenteditable");
+      // Fix round 1, Critical: "prefer ALSO disabling the pane/composer/ingest controls on
+      // scrub entry, so the refusal is a last line rather than the only one." `inert` (a plain
+      // DOM property, not a class the rest of this file has to remember to style around) makes
+      // every control inside the pane -- Resolve, React, Reply, the in-turn editor -- genuinely
+      // unfocusable and unclickable for the duration of the scrub session, and force-blurs
+      // whatever draft happened to hold focus the moment scrub was entered (closing the same
+      // door Important-6 names: a reply draft can no longer keep the caret once this runs, so
+      // the scrub keyboard listener's own target check, below, never has to referee it). The
+      // atomic `editorReady` refusal inside `writes.ts` (see `mountEditor`) is what makes this
+      // "prefer also", not "only": a control reachable by some path this survey missed still
+      // refuses cleanly rather than half-completing a write.
+      $("pane").inert = true;
     },
     remountEditor: () => { mountEditor(); },
     clearPresence: () => { void fetch(`${BUTLER}/selection/clear`, { method: "POST" }); },
@@ -1503,13 +1533,43 @@ const load = async (): Promise<void> => {
     logLength: () => client!.logKeys().length,
   });
 
-  $("scrub-open").addEventListener("click", () => { scrub.enter(); });
+  // Fix round 1, Important-3, other half: retried from the `compositionend` listener above.
+  const retryScrubEntryIfPending = (): void => {
+    if (!scrubEntryPending) return;
+    scrubEntryPending = false;
+    scrub.enter(); // the composition that refused entry just ended, so this succeeds
+  };
+
+  $("scrub-open").addEventListener("click", () => {
+    if (scrub.enter()) return;
+    // Refused (an IME composition is open). Loud, not silent -- the SAME `#alarm` element
+    // every other refusal in this file uses -- and remembered, so the session does not require
+    // the reader to notice nothing happened and click again by hand.
+    scrubEntryPending = true;
+    reportRefusal("an edit looks still in progress -- finish it, then click Time machine again");
+  });
+
+  // A typing surface (the composer, an in-turn editor, or any future text input this page
+  // grows) getting ArrowLeft/ArrowRight/Escape reinterpreted as a scrub command is wrong
+  // regardless of WHY it still has focus -- `$("pane").inert = true` above should already make
+  // this unreachable through the pane, but the check is what makes that true by construction
+  // rather than by audit (fix round 1, Important-6).
+  const isTypingSurface = (target: EventTarget | null): boolean => {
+    if (!(target instanceof HTMLElement)) return false;
+    return target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA";
+  };
 
   // Routed through the pure table, and ONLY while scrubbing -- a document editor keydown (the
-  // heading-binding listener just above) never sees these keys reinterpreted, because scrub
-  // mode has already torn the editable surface down by the time this fires.
+  // heading-binding listener above) never sees these keys reinterpreted, because scrub mode has
+  // already torn the editable surface down by the time this fires. `e.defaultPrevented` (fix
+  // round 1, Minor-2) matters because `pane-shell.ts`'s own Escape handler checks it the same
+  // way -- this listener is registered once, during `load()`, strictly before any pane-shell
+  // listener (which attaches only when a pane actually opens, always later), so on an ordinary
+  // Escape this one runs first and its own `preventDefault()` already stands pane-shell down;
+  // this guard is the other direction, so THIS listener never acts twice on an event some other
+  // handler already claimed.
   document.addEventListener("keydown", (e) => {
-    if (!scrub.active()) return;
+    if (!scrub.active() || e.defaultPrevented || isTypingSurface(e.target)) return;
     const intent = scrubKeyIntent(e.key);
     if (intent === null) return;
     e.preventDefault();

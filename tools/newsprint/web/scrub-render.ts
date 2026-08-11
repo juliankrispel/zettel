@@ -19,11 +19,37 @@
 // mutated to call `render()`.
 import type { Doc } from "@zettel/model";
 import { project } from "@zettel/projection";
+import type { ProjTree } from "@zettel/projection";
 import { renderInert } from "@zettel/view-dom";
+import { isBodyBlock } from "@zettel/marginalia";
+
+// Fix round 1, Important-2: the live mount hides the comment-thread region with `showBlock:
+// isBodyBlock` (boot.ts's `mountConversation` -> `@zettel/editor`'s `createEditor` ->
+// `packages/view-dom/src/mount.ts`'s `visibleTree`) -- but that filter lives INSIDE mount,
+// applied to a freshly projected tree, not inside `project()` itself. A bare `project(doc)`
+// here therefore rendered BOTH the body and the raw `marginalia` region (plus its thread
+// islands) on any record carrying a comment thread, both widening the reading past what the
+// live surface ever shows and inflating the fade denominator in `scrub-fade.ts`. This mirrors
+// mount.ts's own `visibleTree` exactly (filter the root's children by `blockType`, keep
+// everything else structurally untouched) so the two readers of "what counts as body text"
+// cannot drift.
+const visibleTree = (tree: ProjTree): ProjTree => {
+  const kept = tree.children.filter((b) => isBodyBlock(b.blockType));
+  return kept.length === tree.children.length ? tree : { kind: "root", children: kept };
+};
 
 export const renderScrub = (doc: Doc, into: HTMLElement): void => {
-  const tree = project(doc);
+  const tree = visibleTree(project(doc));
   const root = renderInert(doc, tree);
+  // Fix round 1, Important-1: `Editor.destroy()` (packages/editor/src/editor.ts) only removes
+  // DOM event listeners -- it does NOT clear the `contenteditable` attribute `mount()` set, so
+  // without this line the torn-down live host would sit there LOOKING editable (and, with no
+  // `beforeinput` handler left to intercept it, actually accepting raw browser-native text
+  // mutation) the moment scrub reuses it as its render target. Belongs HERE, not in a main.ts
+  // callback: this is the doctrine comment's own file (see the header above), and the
+  // property is "by construction" only if the function that MAKES the past unconstructible is
+  // the same one that un-makes the live promise, rather than a caller remembering to.
+  into.removeAttribute("contenteditable");
   // `renderInert` returns its own throwaway root div (it needs one to build against); this
   // surface's contract is to populate the CALLER's `into` element directly, so only the built
   // children move over -- `into` itself stays the container, exactly as if this file had built

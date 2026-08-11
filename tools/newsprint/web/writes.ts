@@ -63,6 +63,21 @@ export interface WriteDeps {
   // same window into one owed render.
   readonly boundary: PeerRenderBoundary;
   readonly mentionableSeats?: () => readonly string[];
+  // Time machine fix round 1, CRITICAL: OPTIONAL, so every existing caller (the 18 construction
+  // sites in writes.test.ts, none of which have ever needed to represent "no editor") keeps
+  // compiling and behaving exactly as before. When a caller DOES supply it, `ensureFlushed`
+  // consults it as the very FIRST thing every verb does -- before `client.<verb>()` mints
+  // anything, before `post()` writes a single byte to the wire. Without this, the newsprint
+  // time machine's scrub mode (which tears the `Editor` down entirely, per its own "teardown,
+  // not hiding" doctrine) let a write reach `postAndApply`: `client.<verb>()` mints, `post()`
+  // WRITES THE TXN TO THE RECORD, and only THEN does `editor.observeIds(...)` throw on the
+  // destroyed `MountHandle` -- a half-completed write where the record has learned something
+  // the local allocator never will, reachable in three clicks (open a thread in the pane, enter
+  // scrub, click Resolve). Refusing here, atomically, before the mint, is what the existing
+  // `catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }` blocks
+  // at every one of this writer's seven call sites (main.ts) already handle correctly --
+  // "unreachable or refused atomically", never "reachable and half-completes".
+  readonly editorReady?: () => boolean;
   post(file: { name: string; json: string }): void;
 }
 
@@ -97,6 +112,15 @@ export const createWriter = (deps: WriteDeps): Writer => {
   // case is `postAndApply`'s `boundary.writeArrived()` to catch (Finding 1), via the real
   // composition gate (`editor.isComposing()`), not this proxy.
   const ensureFlushed = (): void => {
+    // The atomic refusal (fix round 1, Critical). Checked FIRST, before the flush and before
+    // any Client verb runs -- an absent editor is not a "flush left work pending" situation,
+    // it is "there is nothing for this write to feed its ids to", and the two must not be
+    // conflated into one message or one code path.
+    if (deps.editorReady !== undefined && !deps.editorReady()) {
+      throw new MintRefusedError(
+        "newsprint: refusing to mint -- the document editor is not mounted",
+      );
+    }
     scheduler.flush();
     if (scheduler.pendingCount() > 0) {
       throw new MintRefusedError(

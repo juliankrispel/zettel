@@ -87,6 +87,46 @@ test("the slip labels the time as claimed, never as fact", () => {
   expect(slipTextFor("comment", "julian", undefined)).not.toMatch(/claimed/i);
 });
 
+// Fix round 1, Minor-1 (elevated): a position change rebuilds the whole strip
+// (`replaceChildren`), which destroys whichever `<button data-tick>` currently holds focus.
+// Without restoring focus onto the tick now marked `data-current`, the keyboard slip path (the
+// owner's explicit ruling: focus must be real, not decorative) survives exactly one arrow press.
+test("re-rendering the strip while a tick is focused moves focus to the NEW current tick", () => {
+  const into = document.createElement("div");
+  document.body.appendChild(into);
+  renderStrip(into, ticks, 1, H());
+  const firstTick = into.querySelector('[data-tick="0"]') as HTMLElement;
+  firstTick.focus();
+  expect(document.activeElement).toBe(firstTick);
+
+  // A position change: index 1's tick is now current (`onScrubTo(t.index + 1)` scrubs to
+  // position 2), exactly what an ArrowRight press in main.ts would trigger.
+  renderStrip(into, ticks, 2, H());
+
+  const newCurrentTick = into.querySelector('[data-tick="1"]') as HTMLElement;
+  expect(document.activeElement).toBe(newCurrentTick);
+  // The OLD element is gone -- proof this is a real rebuild, not a no-op that left the original
+  // node (and therefore its focus) untouched by coincidence.
+  expect(into.contains(firstTick)).toBe(false);
+  into.remove();
+});
+
+test("re-rendering the strip when nothing was tick-focused does not steal focus", () => {
+  const into = document.createElement("div");
+  document.body.appendChild(into);
+  const input = document.createElement("input");
+  document.body.appendChild(input);
+  renderStrip(into, ticks, 1, H());
+  input.focus();
+  expect(document.activeElement).toBe(input);
+
+  renderStrip(into, ticks, 2, H());
+
+  expect(document.activeElement).toBe(input);
+  into.remove();
+  input.remove();
+});
+
 test("arrow keys step one transaction; Escape exits; other keys are inert", () => {
   expect(scrubKeyIntent("ArrowLeft")).toEqual({ kind: "step", delta: -1 });
   expect(scrubKeyIntent("ArrowRight")).toEqual({ kind: "step", delta: +1 });

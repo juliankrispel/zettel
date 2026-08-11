@@ -36,6 +36,18 @@ export const renderStrip = (
   position: number,
   handlers: StripHandlers,
 ): void => {
+  // Fix round 1, Minor-1 (elevated): every position change used to rebuild the WHOLE strip via
+  // `replaceChildren`, which destroys and recreates every `<button data-tick>` -- including
+  // whichever one currently holds focus. The owner's explicit ruling was that focus is a REAL
+  // entry path, not a decorative one ("the scrubber is keyboard-driven by design, and a hover-
+  // only slip makes the keyboard user scrub blind") -- as shipped, that path survived exactly
+  // one arrow press: the very keystroke that moves the position also unfocuses the tick the
+  // keyboard user was just reading. Captured BEFORE the rebuild, restored AFTER it, onto
+  // whichever tick now matches `position` -- the same tick a hover would have shown next.
+  const hadTickFocus = document.activeElement instanceof HTMLElement
+    && into.contains(document.activeElement)
+    && document.activeElement.hasAttribute("data-tick");
+
   const strip = document.createElement("div");
   strip.className = "scrub-strip";
 
@@ -81,6 +93,12 @@ export const renderStrip = (
 
   strip.append(rail, slip, notice, exit);
   into.replaceChildren(strip);
+
+  // Restore focus to the tick now marked `data-current` (the one matching the NEW position) --
+  // never the one at the OLD index, which no longer exists after the rebuild above. Falls back
+  // to nothing when there is no current tick (an empty log) or the reader was not focused on a
+  // tick in the first place (a mouse-driven session gets no unsolicited focus change).
+  if (hadTickFocus) rail.querySelector<HTMLElement>("[data-current]")?.focus();
 };
 
 export type ScrubKeyIntent = { kind: "step"; delta: number } | { kind: "exit" };
