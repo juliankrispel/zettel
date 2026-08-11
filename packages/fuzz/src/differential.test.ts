@@ -407,6 +407,18 @@ test("the differential harness: ArrayStore vs SumTree is bit-identical over rand
   );
 });
 
+test("liveIslands agrees with the ArrayStore oracle across delete and revive", () => {
+  differential(
+    arrayStore,
+    sumTree,
+    [marker(pid("base", 0), "paragraph"), island(pid("base", 1), "figure"), text(pid("base", 2), "x")],
+    [
+      { at: 1, del: 1, insText: "" },
+      { at: 0, del: 0, insText: "", reviveCount: 1 },
+    ],
+  );
+});
+
 // Proof the harness is genuine, not vacuously green: a backend that is deliberately
 // wrong (offsetOf off-by-one) must be caught. Without this, "storeA === storeB ==
 // arrayStore always passes" would be indistinguishable from a harness that never

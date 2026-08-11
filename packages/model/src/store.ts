@@ -1,5 +1,5 @@
 import type { PositionId } from "./ids.js";
-import type { Run } from "./runs.js";
+import type { IslandRun, Run } from "./runs.js";
 import type { InsertRef } from "./ops.js";
 
 export type ChunkId = string;
@@ -18,6 +18,10 @@ export interface RunStore {
   // O(log n) via idIndex, so a caller reading ONE block pays block length, not record length.
   // Reading (reading.ts) is built on this; `runs()` is the unbounded door and is not on Reading.
   runsFrom(id: PositionId): Iterable<Run>;
+  // Every LIVE top-level island in document order. SumTree is output-sensitive: it prunes
+  // subtrees whose islandCount summary is zero, so an island-free outer doc is O(1) and enters
+  // no leaves. ArrayStore remains O(n) by design as the oracle/slot-doc backend.
+  liveIslands(): Iterable<IslandRun>;
   positionIdAt(liveOffset: number): PositionId;    // LIVE
   offsetOf(id: PositionId): number | null;         // LIVE, collapse-point for a dead id
   isDeleted(id: PositionId): boolean;              // FULL

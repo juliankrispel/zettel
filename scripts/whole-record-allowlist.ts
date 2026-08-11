@@ -89,7 +89,7 @@ export const ALLOWLIST: readonly AllowRow[] = [
   { file: "packages/marginalia/src/comments.ts", callee: "store.runs()", count: 5, rowClass: "by-design", receipt: RUNS_SPLIT, expiresWith: "audit-row-1-fallback" },
   { file: "packages/marginalia/src/mentions.ts", callee: "doc.markOps", count: 1, rowClass: "migrate", receipt: "swept in by the directory fence; mentionableSeats is ADR 022's own named exemplar" },
   { file: "packages/marginalia/src/mentions.ts", callee: "store.runs()", count: 1, rowClass: "migrate", receipt: "swept in by the directory fence; see above" },
-  { file: "packages/view-dom/src/mount.ts", callee: "store.runs()", count: 10, rowClass: "migrate", receipt: "audit row 5 -- enumerateHostBindings is the NEXT slice; erratum (c) refuted its deferral ground" },
+  { file: "packages/view-dom/src/mount.ts", callee: "store.runs()", count: 9, rowClass: "migrate", receipt: "audit row 5 -- enumerateHostBindings paid one site via IslandReading.topLevelIslands; the remaining mount reads stay separately migratable" },
   { file: "tools/newsprint/web/attribution.ts", callee: "store.runs()", count: 2, rowClass: "migrate", receipt: "audit row 4" },
   { file: "tools/newsprint/web/main.ts", callee: "store.runs()", count: 1, rowClass: "migrate", receipt: "audit row 6 -- half-paid, remaining half owned by ADR 023 as an amendment to itself" },
   { file: "tools/newsprint/web/threads.ts", callee: "doc.markOps", count: 7, rowClass: "migrate", receipt: "audit row 1 -- the layer whose fallback comments.ts is; migrating this is what expires the by-design rows" },

@@ -221,6 +221,15 @@ const checkStep = (docA: Doc, docB: Doc, seenIds: ReadonlyMap<string, PositionId
   const pA = stableStringify(project(docA)), pB = stableStringify(project(docB));
   if (pA !== pB) diff("project", step, pA, pB);
 
+  // The output-sensitive store query is still a backend contract: ArrayStore's linear oracle
+  // and SumTree's summary-guided implementation must return the same live islands in the same
+  // order after every liveness transition.
+  const islandsOf = (doc: Doc): string => stableStringify(
+    [...doc.store.liveIslands()].map((run) => ({ id: run.id, islandType: run.islandType })),
+  );
+  const islandsA = islandsOf(docA), islandsB = islandsOf(docB);
+  if (islandsA !== islandsB) diff("liveIslands", step, islandsA, islandsB);
+
   // Corpus-wide id-uniqueness (Task 6, pin d): no PositionId — live OR tombstoned —
   // may occur twice on either backend. With revive in the op mix this is the gate that
   // would catch an insert re-minting a tombstoned id (the original delete→undo bug).
