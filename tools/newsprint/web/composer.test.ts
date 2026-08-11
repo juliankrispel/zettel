@@ -46,6 +46,44 @@ test("composer mounts a Zettel editor rather than a textarea", () => {
   expect(input.getAttribute("contenteditable")).toBe("true");
 });
 
+test("the reply shell rests contracted, expands on focus, and exposes an accessible separator", async () => {
+  const { c, input } = mounted();
+  const separator = c.el.querySelector<HTMLElement>(".composer-resize")!;
+
+  expect(c.el.classList.contains("is-expanded")).toBe(false);
+  expect(separator.getAttribute("role")).toBe("separator");
+  expect(separator.getAttribute("aria-orientation")).toBe("horizontal");
+  expect(separator.getAttribute("aria-controls")).toBe(input.id);
+  expect(Number(separator.getAttribute("aria-valuemin"))).toBeLessThan(
+    Number(separator.getAttribute("aria-valuemax")),
+  );
+
+  input.focus();
+  expect(c.el.classList.contains("is-expanded")).toBe(true);
+
+  const outside = document.createElement("button");
+  document.body.append(outside);
+  outside.focus();
+  await Promise.resolve();
+  expect(c.el.classList.contains("is-expanded")).toBe(false);
+});
+
+test("the reply separator resizes by keyboard and clamps at both ends", () => {
+  const { c } = mounted();
+  const separator = c.el.querySelector<HTMLElement>(".composer-resize")!;
+  separator.focus();
+
+  separator.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }));
+  expect(separator.getAttribute("aria-valuenow")).toBe(separator.getAttribute("aria-valuemax"));
+
+  separator.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+  expect(separator.getAttribute("aria-valuenow"), "ArrowUp must not escape the maximum")
+    .toBe(separator.getAttribute("aria-valuemax"));
+
+  separator.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));
+  expect(separator.getAttribute("aria-valuenow")).toBe(separator.getAttribute("aria-valuemin"));
+});
+
 // THE ONE THAT MATTERS. A remote txn arriving mid-compose triggers a full repaint of the
 // surface; the composer subtree must be untouched by it, because the draft lives in that node
 // and nowhere else. Shape (a) -- refocus after rebuild -- would not have saved the text.
