@@ -158,9 +158,11 @@ header#masthead {
   overflow: visible;
   border: 0;
   background: transparent;
+  color: inherit;
   padding: 0;
   cursor: pointer;
   font-family: inherit;
+  text-decoration: none;
 }
 .contents-link::before {
   content: "";

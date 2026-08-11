@@ -9,7 +9,7 @@ test("contents always occupies the sticky left gutter", () => {
   expect(css).toMatch(/@media \(max-width: 759px\)[\s\S]*#contents\s*\{[^}]*transform: translateX\(calc\(-100%/);
 });
 
-test("compact contents is one section line per accessible list button", () => {
+test("compact contents is one section line per accessible native link", () => {
   const wideStart = css.indexOf("@media (min-width: 72rem)");
   const compactRules = css.slice(0, wideStart);
   expect(compactRules).toMatch(/\.contents-link::before\s*\{[^}]*height: 2px;/s);
@@ -19,6 +19,12 @@ test("compact contents is one section line per accessible list button", () => {
   expect(lineRule).toMatch(/background:\s*rgba\(74, 65, 55,/);
   expect(lineRule).not.toMatch(/122, 74, 31/);
   expect(compactRules).toMatch(/\.contents-link:(?:hover|focus-visible)::before\s*\{[^}]*background:\s*#1a1712/s);
+});
+
+test("native contents links suppress browser link chrome", () => {
+  const linkRule = /\.contents-link\s*\{([^}]*)\}/s.exec(css)?.[1] ?? "";
+  expect(linkRule).toMatch(/color:\s*inherit;/);
+  expect(linkRule).toMatch(/text-decoration:\s*none;/);
 });
 
 test("wide contents is only the serif title list, with compact chrome removed", () => {
