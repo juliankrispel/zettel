@@ -127,6 +127,42 @@ test("re-rendering the strip when nothing was tick-focused does not steal focus"
   input.remove();
 });
 
+// ⚠️ THE WHOLE POSITION RANGE, NOT ONE PRESS (final whole-branch review, Important-3 -- the THIRD
+// miss on the same owner ruling). Round 1 fixed "focus does not survive the rebuild"; round 2 fixed
+// "entry never focuses anything"; both were verified with SINGLE-press tests, and a single press is
+// exactly what let this one through: reaching POSITION 0 (the base document, one ArrowLeft from
+// position 1) used to leave the rail with NO `[data-current]`, so the refocus no-opped, focus fell
+// to `<body>`, and `hadTickFocus` read false for the rest of the session -- the slip never came
+// back, at ANY position. Walking the range end to end and asserting at EVERY step is the only
+// shape of test that could have caught it.
+test("the slip survives arrowing to position 0 and back -- every step of the range", () => {
+  const into = document.createElement("div");
+  document.body.appendChild(into);
+
+  // The keyboard journey, exactly as main.ts drives it: enter at head (position 2 for two ticks),
+  // focus the current tick, then step down to 0 and back up to 2.
+  const walk = [2, 1, 0, 1, 2];
+  renderStrip(into, ticks, walk[0]!, H());
+  into.querySelector<HTMLElement>("[data-current]")!.focus();
+
+  for (const position of walk) {
+    renderStrip(into, ticks, position, H());
+    const current = into.querySelector<HTMLElement>("[data-tick][data-current]");
+    // Every position in [0, ticks.length] has a current tick -- including 0, which names no
+    // transaction of its own.
+    expect(current, `no [data-current] at position ${position}`).not.toBeNull();
+    // ...and exactly one, so "current" still means something on the rail.
+    expect(into.querySelectorAll("[data-tick][data-current]")).toHaveLength(1);
+    // Focus followed the rebuild, which is what fires the `focus` listener that fills the slip.
+    expect(document.activeElement, `focus lost at position ${position}`).toBe(current);
+    const slip = into.querySelector("[data-scrub-slip]") as HTMLElement;
+    expect(slip.hidden, `slip hidden at position ${position}`).toBe(false);
+    expect(slip.textContent).not.toBe("");
+  }
+
+  into.remove();
+});
+
 test("arrow keys step one transaction; Escape exits; other keys are inert", () => {
   expect(scrubKeyIntent("ArrowLeft")).toEqual({ kind: "step", delta: -1 });
   expect(scrubKeyIntent("ArrowRight")).toEqual({ kind: "step", delta: +1 });

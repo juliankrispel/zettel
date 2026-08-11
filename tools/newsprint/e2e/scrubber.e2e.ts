@@ -80,6 +80,41 @@ test("the keyboard journey is not blind: entering scrub then arrowing shows the 
   } finally { s.stop(); }
 });
 
+// FINAL WHOLE-BRANCH REVIEW, IMPORTANT-3 -- the THIRD miss on the owner's one ruling, and the
+// reason this test covers a RANGE rather than a press. Rounds 1 and 2 each fixed a real half of
+// "keyboard scrubbing must surface the slip" and each was verified with a SINGLE arrow press, which
+// is precisely the shape of test both misses slipped through. Reaching POSITION 0 (the base
+// document, one ArrowLeft from position 1) left the rail with no `[data-current]` at all: the
+// refocus no-opped, focus fell to `<body>`, and `hadTickFocus` read false for the rest of the
+// session -- so coming BACK to position 1 did not restore it either and the slip stayed hidden
+// forever. Walk all the way down and all the way back, asserting at every step.
+test("arrowing to the base document and back keeps the slip visible at every position", async ({ page }) => {
+  const s = await startSession();
+  try {
+    const total = seedTxns(s, ["alpha paragraph", "bravo paragraph"]);
+    await open(page, s);
+
+    await page.click("[data-scrub-open]");
+    const slip = page.locator("[data-scrub-slip]");
+    await expect(page.locator("[data-tick][data-current]")).toBeFocused();
+
+    // All the way down to position 0, then all the way back up to head. One extra press at each
+    // end proves the clamp does not lose the slip either.
+    const presses = [
+      ...Array<string>(total + 1).fill("ArrowLeft"),
+      ...Array<string>(total + 1).fill("ArrowRight"),
+    ];
+    for (const [i, key] of presses.entries()) {
+      await page.keyboard.press(key);
+      // The slip is the thing the ruling is about; the focused current tick is the mechanism that
+      // keeps it alive across the rebuild, so both are asserted at every single step.
+      await expect(page.locator("[data-tick][data-current]"), `press ${i} (${key})`).toBeFocused();
+      await expect(slip, `press ${i} (${key})`).toBeVisible();
+      await expect(slip, `press ${i} (${key})`).not.toBeEmpty();
+    }
+  } finally { s.stop(); }
+});
+
 test("the past is not editable in a real browser", async ({ page }) => {
   const s = await startSession();
   try {

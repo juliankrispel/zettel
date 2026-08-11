@@ -66,6 +66,8 @@ export const renderStrip = (
 
   const rail = document.createElement("div");
   rail.className = "scrub-strip__ticks";
+  let current: HTMLElement | null = null;
+  let first: HTMLElement | null = null;
   for (const t of ticks) {
     const el = document.createElement("button");
     el.type = "button";
@@ -76,9 +78,25 @@ export const renderStrip = (
     el.addEventListener("click", () => handlers.onScrubTo(t.index + 1));
     el.addEventListener("mouseenter", () => showSlip(t.index));
     el.addEventListener("focus", () => showSlip(t.index));
-    if (t.index + 1 === position) el.setAttribute("data-current", "");
+    if (t.index + 1 === position) current = el;
+    first ??= el;
     rail.appendChild(el);
   }
+  // ⚠️ POSITION 0 IS THE BASE DOCUMENT, AND NO TICK "IS" IT (final whole-branch review,
+  // Important-3 -- the THIRD miss on one owner ruling). A tick marks the transaction it applies,
+  // so `t.index + 1 === position` leaves position 0 with NO `[data-current]` at all. That is not a
+  // cosmetic gap: the refocus below then no-ops, focus falls to `<body>`, and `hadTickFocus` reads
+  // false for the REST OF THE SESSION -- so returning to position 1 does not restore focus either,
+  // and the slip stays hidden forever after. Position 0 is one ArrowLeft from position 1; a
+  // keyboard reader reaches it constantly and is scrubbing blind from that moment on.
+  //
+  // Falling back to the FIRST tick keeps a focus target -- and therefore the slip -- alive across
+  // the WHOLE position range, which is the property the owner's ruling actually asks for ("a
+  // hover-only slip makes the keyboard user scrub blind"). It reads honestly too: at position 0 the
+  // reader stands just BEFORE the first transaction, and that transaction is the one an ArrowRight
+  // will apply, so the slip already describes what happens next.
+  current ??= first;
+  current?.setAttribute("data-current", "");
 
   const notice = document.createElement("p");
   notice.className = "scrub-strip__notice";
@@ -96,8 +114,10 @@ export const renderStrip = (
 
   // Restore focus to the tick now marked `data-current` (the one matching the NEW position) --
   // never the one at the OLD index, which no longer exists after the rebuild above. Falls back
-  // to nothing when there is no current tick (an empty log) or the reader was not focused on a
-  // tick in the first place (a mouse-driven session gets no unsolicited focus change).
+  // to nothing only when the rail is EMPTY (a log with no transactions) or the reader was not
+  // focused on a tick in the first place (a mouse-driven session gets no unsolicited focus
+  // change). Every non-empty rail has a `[data-current]` at every position in [0, ticks.length],
+  // including 0 -- see the fallback above, and the range walk in `scrub-strip.test.ts`.
   if (hadTickFocus) rail.querySelector<HTMLElement>("[data-current]")?.focus();
 };
 
