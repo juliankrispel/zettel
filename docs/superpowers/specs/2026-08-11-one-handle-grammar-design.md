@@ -354,3 +354,37 @@ law requires the announcement; it does not yet fix its form.
 **(m) `resolve --help` and `read --help` never mention the reply-handle courtesy**, though
 `retract` and `react` both had their verb prose updated in this slice. The two doors that most
 need it — a reply handle is *only* a courtesy there — are the two that do not say so.
+
+**(n) `react`'s FOUR-argument form still writes a handle into the record as an emoji.** (g) closed
+the three-argument form's emoji slot. The four-argument form's was left alone, and it is open
+today:
+
+```
+$ zettel react <dir> 9.anVsaWFu 9.anVsaWFu reply=20.anVsaWFu
+reacted reply=20.anVsaWFu on 9.anVsaWFu as julian
+[exit 0]
+
+$ zettel read <dir> --comments
+● “Anchor.”  thread=9.anVsaWFu  reply=20.anVsaWFu1
+```
+
+The chip `reply=20.anVsaWFu1` is the handle string, permanent in an append-only record, removable
+only by `--off` with the same literal string. **Same failure class as (g)** — a handle written as
+an emoji, reported as a success — reached through the other arity.
+
+**Pre-existing, not a residue of this slice's arity change.** Verified against `main`'s `cmdReact`,
+which passes both `target` and `emoji` to `c.react()` raw and unvalidated: the four-argument form
+has never checked either one, so this argv behaved identically before the branch existed. That is
+the opposite of (g), whose whole weight was that `main` refused the argv and the branch did not.
+
+**The fix is one line**: put the four-argument form's emoji argument through `resolveHandle` the
+way (g) already does for the three-argument form, and refuse before the write. It was left out of
+the fix wave because the wave's mandate named the branch-introduced regressions and instructed that
+a further defect be reported rather than folded in — **not** because writing a handle into a record
+as an emoji is acceptable in one arity and not the other.
+
+**The root the guard works around: emoji are validated nowhere.** Neither the CLI nor
+`@zettel/island-comment` constrains the reaction string, so *any* argument in that slot is written
+verbatim. `resolveHandle` in the emoji slot is a guard against the one wrong value we can name, not
+a definition of what an emoji is. Whoever takes emoji validation as its own change subsumes both
+(g)'s guard and this one.
