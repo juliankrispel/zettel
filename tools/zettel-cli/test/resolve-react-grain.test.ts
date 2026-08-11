@@ -65,6 +65,25 @@ test("react's four-argument form is unchanged, and no longer leaks the parser", 
   assert.match(line, /🔥1/);
 });
 
+test("react's four-argument form refuses a reply handle in the first slot, naming the three-argument alternative, and writes nothing", () => {
+  const before = zettel(["read", DIR, "--thread", THREAD]);
+  const r = spawnSync(
+    "node", ["--import", TSX_LOADER, CLI_ENTRY, "react", DIR, `reply=${REPLY}`, `thread=${THREAD}`, "⭐"],
+    { cwd: ROOT, env: ENV, encoding: "utf8" },
+  );
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /names a REPLY/, "names the grain it actually got");
+  assert.match(r.stderr, /four-argument form takes a THREAD first/, "says why that grain doesn't fit here");
+  assert.match(
+    r.stderr,
+    new RegExp(`zettel react ${DIR.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")} ${REPLY.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")} ⭐`),
+    "names the working three-argument alternative — the reader's next command",
+  );
+  assert.doesNotMatch(r.stderr, /parsePositionId/);
+  const after = zettel(["read", DIR, "--thread", THREAD]);
+  assert.equal(after, before, "a refusal must write NO reaction — a txn after a throw is worse than the defect this branch prevents");
+});
+
 test("resolve refuses a block handle without the parser's vocabulary", () => {
   const r = spawnSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "resolve", DIR, BLOCK],
     { cwd: ROOT, env: ENV, encoding: "utf8" });
