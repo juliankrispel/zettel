@@ -364,10 +364,9 @@ test("the composer sets white-space: pre-wrap, like the document surface", () =>
   expect(composerRule()).toMatch(/white-space:\s*pre-wrap/);
 });
 
-test("the composer is transparent and unboxed", () => {
+test("the active composer stays transparent and unboxed", () => {
   const rule = composerRule();
   expect(rule).toMatch(/background:\s*transparent/);
-  expect(rule, "the cream box was the thing that made it look foreign").not.toMatch(/#fffdf8/);
   expect(rule).toMatch(/border:\s*none/);
 });
 
@@ -391,22 +390,26 @@ test("the in-turn editor carries pre-wrap and joins the shared block typography"
   expect(css).toMatch(/\.turn-edit-host pre/);
 });
 
-// The box is gone, so emptiness needs a word instead of an outline. The placeholder belongs to
-// the host's overlay, not the editable paragraph's inline flow: generated inline content in the
-// paragraph becomes the caret's visual predecessor and makes the first insertion look displaced.
-test("an empty resting composer overlays a placeholder that leaves when the caret arrives", () => {
+// Resting emptiness is a full-width reply DOOR, not loose placeholder copy. The label belongs
+// to the host's overlay, not the editable paragraph's inline flow: generated inline content in
+// the paragraph becomes the caret's visual predecessor and makes the first insertion jump.
+test("an empty resting composer is a vertically centred interactive door", () => {
   const { input } = mounted();
   expect(input.dataset["placeholder"]).toBe("Write a reply…");
   expect(input.getAttribute("aria-placeholder")).toBe("Write a reply…");
+  expect(css).toMatch(/#pane-composer:not\(\.is-editing\) \.composer-input\s*\{[^}]*min-height:\s*2\.55rem/s);
+  expect(css).toMatch(/#pane-composer:not\(\.is-editing\) \.composer-input\s*\{[^}]*border:\s*1px solid/s);
+  expect(css).toMatch(/#pane-composer:not\(\.is-editing\) \.composer-input:hover\s*\{[^}]*background:\s*#fffdf8/s);
   expect(css).toMatch(/\.composer-input:has\(> p:only-child[^}]+::before/s);
-  expect(css).toMatch(/\.composer-input[^}]*::before\s*\{[^}]*position:\s*absolute/s);
+  expect(css).toMatch(/\.composer-input[^}]*::before\s*\{[^}]*top:\s*50%[^}]*transform:\s*translateY\(-50%\)/s);
   expect(css).toMatch(/#pane-composer\.is-editing \.composer-input[^}]*::before\s*\{[^}]*content:\s*none/s);
   expect(css).not.toMatch(/\.composer-input p:only-child[^,{]*::before/);
 });
 
 test("the Reply action and strongest contrast arrive only after editing begins", () => {
   expect(css).toMatch(/#pane-composer\.is-editing \.composer-send\s*\{/);
-  expect(css).toMatch(/\.composer-send\s*\{[^}]*visibility:\s*hidden/s);
+  expect(css).toMatch(/\.composer-send\s*\{[^}]*display:\s*none/s);
+  expect(css).toMatch(/#pane-composer\.is-editing \.composer-send\s*\{[^}]*display:\s*block/s);
   expect(css).toMatch(/#pane-composer\.is-editing::before\s*\{[^}]*#fffdf8/s);
 });
 

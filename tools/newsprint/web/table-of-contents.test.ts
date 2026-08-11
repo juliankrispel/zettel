@@ -54,7 +54,8 @@ test("the apparatus stays absent without headings and renders a navigable outlin
   frames.shift()!(1);
 
   expect(host.hidden).toBe(false);
-  expect(host.querySelector(".contents-count")?.textContent).toBe("2 headings");
+  expect([...host.querySelectorAll(".contents-count")].map((el) => el.textContent))
+    .toEqual(["2 headings", "2 headings"]);
   expect([...host.querySelectorAll(".contents-link")].map((el) => el.textContent))
     .toEqual(["Working title", "First section"]);
   expect([...host.querySelectorAll(".contents-item")].map((el) => (el as HTMLElement).dataset["level"]))
@@ -66,6 +67,35 @@ test("the apparatus stays absent without headings and renders a navigable outlin
   expect(onNavigate).toHaveBeenCalledWith(section);
   expect(disclosure.open).toBe(false);
   expect(document.activeElement).toBe(host.querySelector("summary"));
+});
+
+test("wide sidebar navigation does not close or focus the hidden compact disclosure", () => {
+  const editor = document.createElement("div");
+  const host = document.createElement("nav");
+  const frames: FrameRequestCallback[] = [];
+  const section = heading("h2", "writer:9", "First section");
+  editor.append(section);
+  document.body.append(host, editor);
+
+  const onNavigate = vi.fn();
+  const contents = createTableOfContents({
+    editorHost: editor,
+    host,
+    requestFrame: (callback) => frames.push(callback) - 1,
+    onNavigate,
+  });
+  contents.refresh();
+  frames.shift()!(0);
+
+  const disclosure = host.querySelector("details")!;
+  const summary = host.querySelector<HTMLElement>("summary")!;
+  disclosure.open = true;
+  summary.style.display = "none";
+  host.querySelector<HTMLButtonElement>(".contents-link")!.click();
+
+  expect(onNavigate).toHaveBeenCalledWith(section);
+  expect(disclosure.open).toBe(true);
+  expect(document.activeElement).not.toBe(summary);
 });
 
 test("refresh coalesces a burst and preserves disclosure state when a title changes", () => {
