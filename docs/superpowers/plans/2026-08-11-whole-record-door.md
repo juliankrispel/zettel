@@ -98,16 +98,25 @@ import { stripComments, scanFence, BANNED, BANNED_NAMES } from "./whole-record-s
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-test("the scanner counts call SITES, not lines -- a line carrying two is two", () => {
-  const src = "for (const op of doc.markOps) out.push(other.markOps.length);";
-  expect(stripComments(src)).toBe(src);
-  // Two occurrences on one line. `grep -c` would say 1; this must say 2.
-  expect(src.match(/[A-Za-z_$][\w$]*\.markOps\b/g)?.length).toBe(2);
+// A REGEX IS AN IMPLEMENTATION; THE CORPUS IS THE CONTRACT. These assert what the module's own
+// entry point does to known lines -- never what its pattern text looks like. An earlier draft of
+// this plan re-typed the regex inside the test, which verifies the author's memory rather than
+// the module: change BANNED["doc.markOps"] to something wrong and that test stayed green.
+const countIn = (line: string, callee: BannedName): number =>
+  stripComments(line).match(new RegExp(BANNED[callee].source, "g"))?.length ?? 0;
+
+test("a line carrying two sites counts as two -- grep -c would say one", () => {
+  expect(countIn("for (const op of doc.markOps) out.push(other.markOps.length);", "doc.markOps")).toBe(2);
 });
 
-test("the scanner does not count what a comment merely mentions", () => {
-  const src = "// doc.store.runs() is the door\nconst x = 1;";
-  expect(stripComments(src)).not.toContain("runs()");
+test("a comment that merely mentions a door is not a call site", () => {
+  expect(countIn("// doc.store.runs() is the door", "store.runs()")).toBe(0);
+});
+
+test("markOps CONSTRUCTION is a write, and the scanner must not count it", () => {
+  // Verbatim from packages/marginalia/src/comments.ts -- the exact line an earlier looser scan
+  // wrongly counted, which is where this slice's 15-vs-13 correction came from.
+  expect(countIn("const markOps: MarkChange[] = markSpecs.map((m) => addMark(postSlot, m.from, m.to, m.type, alloc.alloc(1)[0]!, m.value, path));", "doc.markOps")).toBe(0);
 });
 
 test("the fence's measured baseline is 44 sites across 8 files in 13 rows", () => {
@@ -450,9 +459,13 @@ export const ALLOWLIST: readonly AllowRow[] = [
 
 - [ ] **Step 2: Verify the allowlist matches reality before trusting it**
 
-Run unpiped: `pnpm -C /Users/juliankrispel/projects/zettel/.worktrees/whole-record-door exec tsc -b` — expect exit 0.
+**`tsc -b` does NOT check this file.** `scripts/` appears in no tsconfig — the root is
+`"files": []` with references only — and vitest type-strips rather than typechecks. So the typed
+row shape is documentation until something asserts it, which is why Task 4 carries a row-shape
+test. Do not report "tsc clean" as evidence that the allowlist is well-formed; it is evidence
+about the packages, and nothing about `scripts/`.
 
-Then sanity-check the arithmetic by hand: the `count` fields must sum to **44**, with **13** rows
+Sanity-check the arithmetic by hand: the `count` fields must sum to **44**, with **13** rows
 and **8** distinct files. If your classification differs from this plan's, that is fine and
 expected — the *counts* must not.
 
@@ -537,14 +550,33 @@ test("every by-design justification still resolves -- the referent's death is th
   expect(dead, "ADR 024: a reference that cannot be resolved is refused, never repaired.").toEqual([]);
 });
 
-test("the reported metric counts MIGRATE progress only -- by-design rows cannot hold the flip hostage", () => {
-  const migrate = ALLOWLIST.filter((r) => r.rowClass === "migrate");
-  const byDesign = ALLOWLIST.filter((r) => r.rowClass === "by-design");
-  const outstanding = migrate.reduce((n, r) => n + r.count, 0);
-  // Not a threshold -- a ledger. The flip to an import rule happens at outstanding === 0,
-  // NOT at allowlist-empty, or the by-design rows block it forever.
-  expect(outstanding).toBe(31);
-  expect(byDesign.reduce((n, r) => n + r.count, 0)).toBe(13);
+test("every row's shape is valid -- scripts/ is typechecked by NOTHING, so the gate checks it", () => {
+  // `scripts/` appears in no tsconfig (the root is `files: []` with references only), and vitest
+  // TYPE-STRIPS rather than typechecks. So the allowlist's types are documentation until asserted.
+  for (const row of ALLOWLIST) {
+    expect(BANNED_NAMES, `unknown callee in ${row.file}`).toContain(row.callee);
+    expect(["migrate", "by-design"], `bad class in ${row.file}`).toContain(row.rowClass);
+    expect(row.count, `non-positive count in ${row.file}`).toBeGreaterThan(0);
+    expect(row.receipt.length, `empty receipt in ${row.file}`).toBeGreaterThan(0);
+    if (row.rowClass === "by-design") {
+      expect(row.expiresWith ?? null, `by-design row with no expiry token in ${row.file}`).not.toBeNull();
+    }
+  }
+});
+
+test("migrate progress is REPORTED, never pinned -- by-design rows cannot hold the flip hostage", () => {
+  const sum = (c: RowClass) =>
+    ALLOWLIST.filter((r) => r.rowClass === c).reduce((n, r) => n + r.count, 0);
+  const outstanding = sum("migrate");
+  // DELIBERATELY NOT `expect(outstanding).toBe(31)`, and deliberately not a pinned grand total
+  // either -- BOTH rot, one level apart. Pinning 31 reds on a reclassification this plan invites;
+  // pinning `migrate + byDesign === 44` reds on the FIRST COMPLETED MIGRATION, which is the most
+  // legitimate event in the whole slice. The ratchet is the PER-ROW equality above: every number
+  // in the allowlist must track reality, in both directions. There is no global total left for
+  // anyone to edit until green.
+  console.log(`[whole-record fence] outstanding migrate sites: ${outstanding}; by-design: ${sum("by-design")}`);
+  expect(outstanding).toBeGreaterThanOrEqual(0);
+  // The flip to an import rule happens at outstanding === 0 -- NOT at allowlist-empty.
 });
 ```
 
@@ -574,76 +606,115 @@ re-admits an offender later without anyone editing a number."
 
 A gate verified by reading its regex has been wrong twice this month. These prove it by running it.
 
-- [ ] **Step 1: Write the red-direction proof**
+- [ ] **Step 1: Build the certified injection corpus**
+
+The by-hand proof an earlier draft specified (append to `mount.ts`, run, revert) exercises the gate
+**once, at implementation time, and never again**. A fixture tree pointed at by `scanFence` makes
+the same proof CI-resident and end-to-end — the whole gate, not its regexes in isolation.
+
+`scanFence(root)` already takes its root, so the fixture only has to mirror one fenced path.
+
+Create `scripts/fixtures/whole-record-injection/README.md`:
+
+```markdown
+# Certified offender / non-offender corpus — do not "clean up"
+
+These files exist to be SCANNED, never imported, never run, never compiled. They are the
+permanent injection proof for `scripts/whole-record-fence.test.ts`: the offender file must be
+caught, the non-offender file must not be. Deleting them turns the fence into a gate that has
+never been observed failing.
+
+The non-offender lines are verbatim from `packages/marginalia/src/comments.ts` — they are the
+exact `markOps` CONSTRUCTION sites an earlier looser scan wrongly counted as reads (this slice's
+15-vs-13 correction). They are writes. If the scanner ever counts them, it is over-reporting, the
+allowlist inflates, and a moved write site silently steals migration credit.
+```
+
+Create `scripts/fixtures/whole-record-injection/packages/view-dom/src/planted-offender.ts`:
 
 ```ts
-test("INJECTION, red direction: a fresh offender in a fenced file is caught", () => {
-  // The offender is not written to disk -- it is fed to the same counter the gate uses, which is
-  // the part under test. A disk-mutating proof risks leaving the tree dirty on a failed run.
-  const offender = "const all = [...doc.store.runs()]; for (const op of doc.markOps) use(op);";
-  const counts = BANNED_NAMES.map((n) => ({
-    n,
-    c: stripComments(offender).match(new RegExp(BANNED[n].source, "g"))?.length ?? 0,
-  }));
-  expect(counts.find((x) => x.n === "store.runs()")?.c).toBe(1);
-  expect(counts.find((x) => x.n === "doc.markOps")?.c).toBe(1);
+// PLANTED OFFENDER -- scanned, never imported. Two banned names, three sites, one line carrying two.
+declare const doc: { store: { runs(): Iterable<unknown>; chunks(): Iterable<unknown> }; markOps: readonly unknown[] };
+export const planted = (): number =>
+  [...doc.store.runs()].length + doc.markOps.length + [...doc.store.chunks()].length;
+```
+
+Create `scripts/fixtures/whole-record-injection/packages/marginalia/src/planted-non-offender.ts`:
+
+```ts
+// PLANTED NON-OFFENDER -- markOps CONSTRUCTION, verbatim in shape from comments.ts. These are
+// WRITES. The scanner must count ZERO here.
+declare const markSpecs: readonly { from: number }[];
+declare const blockKindMarks: (...a: unknown[]) => unknown[];
+type MarkChange = { readonly from: number };
+export const build = (): unknown[] => {
+  const markOps: MarkChange[] = markSpecs.map((m) => ({ from: m.from }));
+  markOps.push(...(blockKindMarks() as MarkChange[]));
+  // the slot's own `markOps`, then isLiveClaim per op -- prose, not a read
+  return markOps;
+};
+```
+
+These are valid standalone TypeScript, and `scripts/` is in no tsconfig, so `tsc -b` never compiles
+them. That is deliberate on both counts: they must parse like real code to be a fair test, and they
+must not join any compile unit.
+
+- [ ] **Step 2: Write both injection proofs against the corpus**
+
+```ts
+const FIXTURE = join(REPO, "scripts/fixtures/whole-record-injection");
+
+test("INJECTION, red: the WHOLE gate catches a planted offender, not just the regexes", () => {
+  const rows = scanFence(FIXTURE);
+  const byCallee = new Map(rows.map((r) => [r.callee, r.count]));
+  expect(rows.map((r) => r.file)).toContain("packages/view-dom/src/planted-offender.ts");
+  expect(byCallee.get("store.runs()")).toBe(1);
+  expect(byCallee.get("store.chunks()")).toBe(1);
+  expect(byCallee.get("doc.markOps")).toBe(1);
+  // And the gate's own refusal predicate fires: none of these are in the real allowlist.
+  const allowed = new Set(ALLOWLIST.map(key));
+  expect(rows.filter((r) => !allowed.has(key(r))).length).toBeGreaterThan(0);
+});
+
+test("INJECTION, green: the planted WRITE corpus contributes nothing -- false positives are a failure", () => {
+  const rows = scanFence(FIXTURE);
+  const fromNonOffender = rows.filter((r) => r.file.endsWith("planted-non-offender.ts"));
+  expect(
+    fromNonOffender,
+    "counted a markOps CONSTRUCTION site as a read -- the allowlist would inflate and a moved " +
+      "write site would steal migration credit",
+  ).toEqual([]);
 });
 ```
 
-- [ ] **Step 2: Write the green-direction proof, from the certified corpus**
+- [ ] **Step 3: Prove the fixture itself is load-bearing**
 
-```ts
-test("INJECTION, green direction: markOps CONSTRUCTION is a write and must not be counted", () => {
-  // This corpus is not invented. It is verbatim from packages/marginalia/src/comments.ts, and it
-  // is exactly what an earlier looser scan wrongly counted -- the 15-vs-13 error that produced
-  // this test. A ratchet with false positives inflates its own allowlist, steals credit when a
-  // write site merely moves, and erodes the trust that makes shrink-only numbers worth reporting.
-  const nonOffenders = [
-    "const markOps: MarkChange[] = markSpecs.map((m) => addMark(postSlot, m.from, m.to, m.type, alloc.alloc(1)[0]!, m.value, path));",
-    "markOps.push(...blockKindMarks(postSlot, markerIds, source, alloc, path));",
-    "const emptyBody = (): Doc => ({ store: arrayStore([]), markOps: [] });",
-    "// the slot's own `markOps`, then `isLiveClaim` per op -- prose, not a read",
-  ];
-  for (const line of nonOffenders) {
-    const hits = stripComments(line).match(BANNED["doc.markOps"])?.length ?? 0;
-    expect(hits, `counted a WRITE as a read: ${line}`).toBe(0);
-  }
-});
-```
-
-- [ ] **Step 3: Write the anchor-death proof**
-
-```ts
-test("INJECTION, anchor death: a justification that stops resolving reds with a reclassify order", () => {
-  const anchors = EXPIRY_ANCHORS["audit-row-1-fallback"];
-  const rows = ALLOWLIST.filter((r) => r.expiresWith === "audit-row-1-fallback");
-  expect(rows.length).toBeGreaterThan(0);
-  for (const anchor of anchors) {
-    const src = readFileSync(join(REPO, anchor.file), "utf8");
-    // Alive today...
-    expect(src.includes(anchor.needle), `${anchor.file} lost ${anchor.needle}`).toBe(true);
-    // ...and its death is detectable: the same predicate against a source with the needle removed.
-    expect(src.replace(anchor.needle, "").includes(anchor.needle)).toBe(false);
-  }
-});
-```
-
-- [ ] **Step 4: Run all three, and prove the gate reds for the RIGHT reason**
-
-Run: `pnpm -C /Users/juliankrispel/projects/zettel/.worktrees/whole-record-door exec vitest run scripts/whole-record-fence.test.ts`
-Expected: PASS, 10 tests.
-
-Then prove the *whole gate* actually fails on a real offender, by hand and reverted immediately:
+A fixture that would pass even if empty proves nothing. Verify by deleting the offender file and
+confirming the red-direction test fails, then restore it:
 
 ```bash
 W=/Users/juliankrispel/projects/zettel/.worktrees/whole-record-door
-printf '\nconst __probe = (d: Doc) => [...d.store.runs()].length;\n' >> $W/packages/view-dom/src/mount.ts
-pnpm -C $W exec vitest run scripts/whole-record-fence.test.ts   # MUST be red, naming mount.ts
-git -C $W checkout -- packages/view-dom/src/mount.ts
+mv $W/scripts/fixtures/whole-record-injection/packages/view-dom/src/planted-offender.ts /tmp/po.ts
+pnpm -C $W exec vitest run scripts/whole-record-fence.test.ts   # MUST be red
+mv /tmp/po.ts $W/scripts/fixtures/whole-record-injection/packages/view-dom/src/planted-offender.ts
 pnpm -C $W exec vitest run scripts/whole-record-fence.test.ts   # green again
 ```
 
-Quote both runs verbatim in the task report. A gate never observed failing is not a gate.
+Quote both runs verbatim in the task report.
+
+- [ ] **Step 4: Confirm the real fence still reads the real tree**
+
+Run: `pnpm -C /Users/juliankrispel/projects/zettel/.worktrees/whole-record-door exec vitest run scripts/whole-record-fence.test.ts`
+Expected: all tests pass. State the count in the report.
+
+The fixture tree lives under `scripts/`, which is NOT in `FENCED_DIRS`, so the planted offender must
+NOT appear in the real scan. Confirm that explicitly — a fixture that leaks into the real count
+would inflate the allowlist permanently:
+
+```bash
+pnpm -C /Users/juliankrispel/projects/zettel/.worktrees/whole-record-door exec vitest run scripts/whole-record-fence.test.ts -t "no unbounded read exists in the fence"
+```
+Expected: PASS — the real scan is unchanged at 44 sites and never sees `planted-offender.ts`.
 
 - [ ] **Step 5: Commit**
 
