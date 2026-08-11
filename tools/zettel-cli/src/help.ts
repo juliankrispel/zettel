@@ -13,6 +13,15 @@
 // -- because the front page is what a cold agent operates from. The usage lines and the prose are
 // gated too, as far as a machine can check them (test/help.test.ts).
 
+import {
+  APPEND_ALLOWED_BLOCKS,
+  APPEND_ALLOWED_MARKS,
+  APPEND_MAX_HEADING_LEVEL,
+  APPEND_MAX_LIST_NESTING,
+  type AppendAllowedBlock,
+  type AppendAllowedMark,
+} from "../../collab-proto/src/client-core.ts";
+
 export interface VerbHelp {
   readonly usage: string;
   readonly example: string;
@@ -37,6 +46,43 @@ export interface VerbHelp {
 // replaced. A new placeholder that is not listed here fails the gate rather than quietly becoming
 // un-executed text, and the front page must say what each one is.
 export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE"] as const;
+
+const listInProse = (items: readonly string[]): string => {
+  if (items.length < 2) return items[0] ?? "";
+  if (items.length === 2) return items.join(" and ");
+  return `${items.slice(0, -1).join(", ")}, and ${items.at(-1)}`;
+};
+
+const headingNames = Array.from(
+  { length: APPEND_MAX_HEADING_LEVEL },
+  (_, index) => `h${index + 1}`,
+).join("/");
+const listNesting = APPEND_MAX_LIST_NESTING === 1
+  ? "one level"
+  : `${APPEND_MAX_LIST_NESTING} levels`;
+
+// These records are deliberately exhaustive over the validation sets in client-core. Adding a
+// grammar member there without teaching help how to name it is a type error, while ordering and
+// membership come from the live sets rather than a second prose list.
+const APPEND_BLOCK_HELP: Record<AppendAllowedBlock, string> = {
+  paragraph: "paragraphs",
+  heading: `${headingNames} headings`,
+  blockquote: "blockquotes",
+  code: "fenced code blocks",
+  image: "images",
+  list: `bullet and ordered lists with ${listNesting} of nesting`,
+};
+const APPEND_MARK_HELP: Record<AppendAllowedMark, string> = {
+  bold: "bold",
+  italic: "italic",
+  link: "links",
+  code: "`code`",
+};
+
+const APPEND_MARKDOWN_HELP =
+  `Markdown blocks: ${listInProse([...APPEND_ALLOWED_BLOCKS].map((block) => APPEND_BLOCK_HELP[block]))}.\n` +
+  `Inline marks: ${listInProse([...APPEND_ALLOWED_MARKS].map((mark) => APPEND_MARK_HELP[mark]))}. ` +
+  `Tables and list nesting deeper than ${listNesting} are not supported.\n`;
 
 export const VERBS: Record<string, VerbHelp> = {
   init: {
@@ -82,10 +128,11 @@ export const VERBS: Record<string, VerbHelp> = {
     example: `zettel append thesis.zettel "The argument begins **here**."`,
     prose:
       "Appends one or more blocks at the end of the document, as one transaction.\n" +
+      "Success prints up to ten new block handles and visibly counts any omitted handles.\n" +
       "--before/--after place the new sibling beside a permanent block handle; choose one.\n" +
       "The inherited parent must accept every inserted block; incompatible placement refuses.\n" +
       "Beside a list item, matching list markdown (- item or 1. item) adds item siblings.\n" +
-      "Subset: paragraphs, # and ## headings, bold, italic, links.\n" +
+      APPEND_MARKDOWN_HELP +
       "Everything after <dir> is your text, verbatim — a word that looks like a flag,\n" +
       "including --, is written exactly as you typed it. (Use -- before a <dir> whose\n" +
       "own name starts with a dash.)",
@@ -247,10 +294,11 @@ export const VERBS: Record<string, VerbHelp> = {
 export const FRONT_PAGE = `zettel — a document, and your collaborators, in your codebase.
 
 QUICK START
-  zettel init <dir>                    create an empty record
-  zettel bootstrap                     teach agents how to collaborate through the CLI
+  zettel init <dir>                    create a record
+  zettel bootstrap                     teach agents to collaborate via the CLI
   zettel edit <dir>                    open the editor in your browser
-  zettel watch <dir> --butler <url>    hold an agent session's mention doorbell
+  zettel read <dir>                    read it; add --markdown for Markdown
+  zettel watch <dir> --butler <url>    hold this seat's doorbell for mentions
 
 VERBS
 ${Object.entries(VERBS)
@@ -258,6 +306,12 @@ ${Object.entries(VERBS)
   .join("\n")}
 
 Details:  zettel <verb> --help
+
+Words:    a RECORD is a directory: one base document plus an append-only
+          txns/ directory holding one file per attributed change. A BUTLER is
+          the small server that hosts a record for live collaboration and
+          streams its events — 'watch --butler <url>' is how a session reaches
+          one. Your DOORBELL is that stream narrowed to mentions of your seat.
 
 Identity: everything you write is attributed to your seat. 'zettel init' asks
           for it once, if nothing else names you, and remembers that answer as

@@ -115,13 +115,13 @@ test("a write verb with no derivable identity refuses and writes nothing", () =>
   const dir = seed();
   const env = { ...process.env };
   delete env["ZETTEL_AGENT"];
-  // Run with cwd outside any git repo (os.tmpdir(), not CLI_DIR) so there is truly nothing to
-  // derive from — this session's own checkout is itself a worktree, so cwd: CLI_DIR would derive
-  // an identity rather than refuse.
+  // Run with cwd outside any git repo (os.tmpdir(), not CLI_DIR) and an isolated config so there
+  // is truly no identity. This session's checkout would derive one, and the developer's real XDG
+  // config may contain a global human seat whose distinct refusal is tested elsewhere.
   const noRepoDir = mkdtempSync(join(tmpdir(), "no-agent-"));
   assert.throws(
     () => execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "comment", dir, serializePositionId(PARA), "hi"],
-      { cwd: noRepoDir, encoding: "utf8", env, stdio: "pipe" }),
+      { cwd: noRepoDir, encoding: "utf8", env: { ...env, XDG_CONFIG_HOME: join(noRepoDir, "xdg") }, stdio: "pipe" }),
     /no agent identity for a write/,
   );
   assert.deepEqual(readdirSync(join(dir, "txns")), [], "nothing was appended");
@@ -138,7 +138,7 @@ test("--agent \"\" (blank) refuses a write and writes nothing, same as no identi
   const noRepoDir = mkdtempSync(join(tmpdir(), "no-agent-"));
   assert.throws(
     () => execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "--agent", "", "comment", dir, serializePositionId(PARA), "hi"],
-      { cwd: noRepoDir, encoding: "utf8", env, stdio: "pipe" }),
+      { cwd: noRepoDir, encoding: "utf8", env: { ...env, XDG_CONFIG_HOME: join(noRepoDir, "xdg") }, stdio: "pipe" }),
     /no agent identity for a write/,
   );
   assert.deepEqual(readdirSync(join(dir, "txns")), [], "nothing was appended");

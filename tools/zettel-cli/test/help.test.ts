@@ -25,6 +25,54 @@ test("the front page carries the append-only covenant and the identity rule", ()
   assert.match(front, /zettel edit/);
 });
 
+// PROPERTIES, not wording. The first draft of this gate matched each line's prose verbatim,
+// which pins the sentence rather than the promise: it would go red on a pure rewording and stay
+// green if the gloss were moved somewhere no reader looks. What has to hold is that the faithful
+// reader is discoverable, that every word QUICK START uses on a stranger is defined somewhere on
+// the same page, and that the block stays a two-column table.
+test("the front page discovers Markdown reading and glosses its first-contact vocabulary", () => {
+  const quickStart = FRONT_PAGE.split(/\n\s*\n/).find((paragraph) => paragraph.startsWith("QUICK START"));
+  assert.ok(quickStart, "the front page must have a QUICK START block");
+
+  assert.match(
+    FRONT_PAGE,
+    /--markdown/,
+    "the faithful Markdown reader must be discoverable without opening 'read --help'",
+  );
+
+  // Glossed BELOW QUICK START, not inside it: a definition long enough to be useful does not fit
+  // in a table cell, and the front page already keeps its definitions in labeled paragraphs
+  // (Words, Identity, Intent, Handles).
+  const body = FRONT_PAGE.slice(FRONT_PAGE.indexOf(quickStart!) + quickStart!.length);
+  for (const word of ["record", "butler", "doorbell", "seat"]) {
+    assert.match(
+      body,
+      new RegExp(`\\b${word}\\b`, "i"),
+      `QUICK START uses '${word}' on a stranger, so the front page must define it below`,
+    );
+  }
+
+  // The regression this gate exists to stop: a gloss written INTO the table pushed one row to 125
+  // columns, so it hard-wrapped in an 80-column terminal and destroyed the column alignment that
+  // makes the block readable at all.
+  for (const line of quickStart!.split("\n")) {
+    assert.ok(
+      line.length <= 80,
+      `QUICK START must survive an 80-column terminal; this line is ${line.length}:\n${line}`,
+    );
+  }
+});
+
+test("append help states the complete Markdown grammar and its explicit refusals", () => {
+  const prose = VERBS["append"]!.prose;
+  assert.match(
+    prose,
+    /Markdown blocks: paragraphs, h1\/h2\/h3 headings, blockquotes, fenced code blocks, images, and bullet and ordered lists with one level of nesting\./,
+  );
+  assert.match(prose, /Inline marks: bold, italic, links, and `code`\./);
+  assert.match(prose, /Tables and list nesting deeper than one level are not supported\./);
+});
+
 test("every verb's help has a usage line and a concrete example", () => {
   for (const [verb, v] of Object.entries(VERBS)) {
     const help = renderHelp(verb);

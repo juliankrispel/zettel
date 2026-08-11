@@ -22,8 +22,16 @@ import { canContain } from "@zettel/projection";
 // half-written -- see `Client.append` below, which calls this first and only then starts
 // allocating ids. In an append-only record a half-written refusal is not a failed write, it is
 // a permanent one.
-const APPEND_ALLOWED_MARKS = new Set(["bold", "italic", "link", "code"]);
-const APPEND_ALLOWED_BLOCKS = new Set(["paragraph", "heading", "blockquote", "code", "image", "list"]);
+export const APPEND_ALLOWED_MARKS = new Set(["bold", "italic", "link", "code"] as const);
+export type AppendAllowedMark = typeof APPEND_ALLOWED_MARKS extends ReadonlySet<infer Mark> ? Mark : never;
+
+export const APPEND_ALLOWED_BLOCKS = new Set(["paragraph", "heading", "blockquote", "code", "image", "list"] as const);
+export type AppendAllowedBlock = typeof APPEND_ALLOWED_BLOCKS extends ReadonlySet<infer Block> ? Block : never;
+
+export const APPEND_MAX_HEADING_LEVEL = 3;
+export const APPEND_MAX_LIST_NESTING = 1;
+
+const includes = (allowed: ReadonlySet<string>, value: string): boolean => allowed.has(value);
 
 // A GFM table is refused BEFORE parsing, on the raw text, and that is not squeamishness about
 // where validation lives: the parser has no table construct, so `| a | b |` reaches
@@ -45,7 +53,7 @@ const refuseTables = (markdown: string): void => {
 
 const validateInline = (inline: { spans: readonly { type: string }[] }): void => {
   for (const s of inline.spans) {
-    if (!APPEND_ALLOWED_MARKS.has(s.type)) {
+    if (!includes(APPEND_ALLOWED_MARKS, s.type)) {
       throw new Error(`zettel append: unsupported inline mark '${s.type}' (M2.5 subset: bold, italic, link, code)`);
     }
   }
@@ -53,7 +61,7 @@ const validateInline = (inline: { spans: readonly { type: string }[] }): void =>
 
 const validateForAppend = (blocks: readonly MdBlock[], depth = 0): void => {
   for (const b of blocks) {
-    if (!APPEND_ALLOWED_BLOCKS.has(b.kind)) {
+    if (!includes(APPEND_ALLOWED_BLOCKS, b.kind)) {
       // Named refusal. A table is the construct a reader is most likely to try -- 11 of this
       // project's own 59 spec files use one -- and the one M2.5 deliberately left out. Saying
       // "table" is the difference between a reader who reformats and a reader who guesses.
@@ -62,14 +70,14 @@ const validateForAppend = (blocks: readonly MdBlock[], depth = 0): void => {
         "(M2.5 subset: paragraphs, headings, lists, code, blockquote -- tables are not yet supported)",
       );
     }
-    if (b.kind === "heading" && (b.level < 1 || b.level > 3)) {
+    if (b.kind === "heading" && (b.level < 1 || b.level > APPEND_MAX_HEADING_LEVEL)) {
       throw new Error(`zettel append: unsupported heading level ${b.level} (M2.5 subset: h1, h2, h3)`);
     }
     if (b.kind === "list") {
       // depth 0 = a top-level list, depth 1 = the ONE level of nesting M2.5 § 4 promises,
       // depth 2 = deeper than the slice supports. (The plan's snippet refused at >= 1, which
       // would have refused the nesting the slice exists to add.)
-      if (depth >= 2) throw new Error("zettel append: list nesting deeper than one level is not yet supported");
+      if (depth > APPEND_MAX_LIST_NESTING) throw new Error("zettel append: list nesting deeper than one level is not yet supported");
       for (const item of b.items) { validateInline(item.inline); validateForAppend(item.children, depth + 1); }
       continue;
     }
@@ -635,10 +643,10 @@ export class Client {
   }
 
   // M1 § G: the append-only prose write path -- the CLI's `zettel append` verb (Task 15) is a
-  // thin wrapper over this. Parses `markdown` through md-import's block parser, refuses anything
-  // outside the M1 subset (paragraphs, h1/h2 headings; bold/italic/link inline) BEFORE any op is
-  // minted, then appends every block at doc END in ONE transaction -- ids come from the same
-  // seat/allocator/commit seam every other verb here uses, never a hand-forged txn.
+  // thin wrapper over this. Parses `markdown` through md-import's block parser, validates it
+  // against the shared append grammar above BEFORE any op is minted, then appends every block at
+  // doc END in ONE transaction -- ids come from the same seat/allocator/commit seam every other
+  // verb here uses, never a hand-forged txn.
   append(markdown: string, time?: number): TxnFile {
     return this.appendAt(markdown, undefined, undefined, time);
   }
@@ -782,7 +790,7 @@ export class Client {
       });
       const retired = retiredSet(doc.markOps);
       const retireOps = doc.markOps
-        .filter((m) => APPEND_ALLOWED_MARKS.has(m.type) && isLiveClaim(m, retired))
+        .filter((m) => includes(APPEND_ALLOWED_MARKS, m.type) && isLiveClaim(m, retired))
         .filter((m) => {
           const from = resolveAnchor(doc, m.start);
           const to = resolveAnchor(doc, m.end);

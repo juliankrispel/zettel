@@ -159,6 +159,29 @@ test("the wide Margin docks beside live prose, remeasures its rail, and becomes 
     expect(type.codeScrolls).toBe(true);
     expect(type.bylines).toBe(3);
 
+    // The pane owns the scroll container. Pin the header against that real container at a
+    // deliberately short height, then scroll through replies and the static composer sibling:
+    // a sticky node nested inside `#pane-body` would be bounded by that shorter parent and leave
+    // with it, while this header must remain available through the entire Margin.
+    const shortPane = await page.addStyleTag({ content: "#pane { bottom: auto !important; height: 16rem !important; }" });
+    const sticky = await page.evaluate(() => {
+      const pane = document.getElementById("pane")!;
+      const head = document.getElementById("pane-sticky-header")!;
+      pane.scrollTop = pane.scrollHeight;
+      const paneTop = pane.getBoundingClientRect().top;
+      const headTop = head.getBoundingClientRect().top;
+      return {
+        position: getComputedStyle(head).position,
+        scrollTop: pane.scrollTop,
+        topDelta: headTop - paneTop,
+      };
+    });
+    expect(sticky.position).toBe("sticky");
+    expect(sticky.scrollTop, "fixture: the shortened Margin did not overflow").toBeGreaterThan(0);
+    expect(Math.abs(sticky.topDelta), "the Margin header scrolled away from the pane top").toBeLessThanOrEqual(1);
+    await shortPane.evaluate((element) => element.remove());
+    await page.locator("#pane").evaluate((pane) => { pane.scrollTop = 0; });
+
     // Capture the settled reading hierarchy, not the short-lived arrival affordance.
     await expect(page.locator(".attention-read-target")).toHaveCount(0, { timeout: 7_000 });
     await test.info().attach("docked-margin-wide", {

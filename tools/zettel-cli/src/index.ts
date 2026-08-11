@@ -26,10 +26,10 @@ import { cmdEdit } from "./edit.ts";
 import { cliInvocation } from "./paths.ts";
 import { bootstrapCheck, bootstrapWarning, cmdBootstrap, promptBootstrapTargets } from "./bootstrap.ts";
 import {
-  resolveSeat, promptForSeat, writeGlobalSeat, cmdSeat, cmdGlobalSeat, describeSource, identityPath,
+  resolveSeat, promptForSeat, readGlobalSeat, writeGlobalSeat, cmdSeat, cmdGlobalSeat, describeSource, identityPath,
   globalSeatIsReadable, GLOBAL_SEAT_CONDITION, SCRIPTED_SEAT_ESCAPES,
-  assertMintableSeat, isHumanSeat,
-  type SeatRead, type SeatSource,
+  assertMintableSeat, mayPersistGlobalSeat,
+  type SeatRead,
 } from "./seat.ts";
 import { renderHelp, VERBS } from "./help.ts";
 import {
@@ -604,6 +604,21 @@ const isMisplacedSurgicalReviseOption = (value: string): boolean =>
 // echo it without each re-deriving it.
 let ACTING: SeatRead | null = null;
 
+// THE EXIT FROM THE WALL, and it belongs to ONE verb.
+//
+// The TTY gate is right — a headless process must not wear a human seat — but its consequence
+// was stated nowhere, so the invariant read as a dead end. The exit is that a human runs the
+// editor from their own terminal.
+//
+// Said only for `edit`, because that is the only verb it answers. Appended to every refusal it
+// becomes a non-sequitur: `zettel append` fails and the last thing the caller is told is to go
+// and run a different command they never asked for. A hint that fires where it does not apply
+// teaches the reader to stop reading the hint.
+const editFromTerminalHint = (): string =>
+  verb === "edit"
+    ? " If you are launching the editor as a human, run 'zettel edit' from your own terminal."
+    : "";
+
 // Read verbs attribute nothing, so an unnamed session may still read (cmdRead falls back to
 // "anonymous/read" itself). Every write path demands an identity through THIS one accessor
 // instead of a hand-maintained verb allowlist: a verb list has to be remembered and updated
@@ -615,12 +630,21 @@ let ACTING: SeatRead | null = null;
 const requireAgent = (dir: string | null): string => {
   const read = resolveSeat(dir, ARGV_AGENT, { allowGlobal: globalSeatIsReadable() });
   if (read === null) {
-    throw new Error(
-      "no agent identity for a write. Pass --agent <name> or set ZETTEL_AGENT. " +
-      `A human default stored by 'zettel seat --global <name>' is ${GLOBAL_SEAT_CONDITION}; ` +
-      "storing it works anywhere, and it is the reading back that is gated — which is why this " +
-      "refusal names the condition rather than telling you to run the command again.",
-    );
+    const global = readGlobalSeat();
+    // BOTH branches name the stdin condition, for the same reason but to different readers.
+    //
+    // With a seat stored, it explains why the name they have does not apply here. With NO seat
+    // stored it closes the trap the old message existed to close: the obvious next move is "then
+    // I will store a global default", and that would not help either, because storing works
+    // anywhere and it is the READING BACK that is gated. A refusal that omits this sends the
+    // caller to do a thing that leaves them exactly as refused, one command later.
+    const refusal = global === null
+      ? `no agent identity for a write; ${SCRIPTED_SEAT_ESCAPES}. Storing a human default with ` +
+        `'zettel seat --global <name>' would not rescue this invocation either: such a default is ` +
+        `${GLOBAL_SEAT_CONDITION}.`
+      : `a global seat '${global.seat}' is stored, but it is ${GLOBAL_SEAT_CONDITION}. ` +
+        `For this invocation, ${SCRIPTED_SEAT_ESCAPES}.`;
+    throw new Error(`${refusal}${editFromTerminalHint()}`);
   }
   // The SAME accessor that makes an identity mandatory makes it WELL-FORMED, for the same
   // structural reason: a verb list has to be remembered, and a check every door performs for
@@ -642,7 +666,8 @@ const actingSuffix = (): string => (ACTING ? ` as ${ACTING.seat}` : "");
 // This falls out of the row-14 house rule — a wrong identity is worse than no identity, and
 // blank is absent, never a name. A default outlives the session that wrote it, so the only
 // things allowed into it are human choices: the init prompt's answer, an explicit human
-// `--agent`, or an already-stored global identity. Never a claim that was about the SESSION.
+// `--agent` at a TTY, or an already-stored global identity. Never a claim that was about the
+// SESSION.
 //
 // A worktree derivation is obviously a session's claim about itself. `ZETTEL_AGENT` is less
 // obviously one, and is the more dangerous of the two: it is how tooling hands a session its
@@ -652,20 +677,21 @@ const actingSuffix = (): string => (ACTING ? ` as ${ACTING.seat}` : "");
 // The test is the SOURCE, taken from resolveSeat, which already knows. Do not re-derive "did a
 // human choose this" from the shape of the string: a name is not self-describing, and a
 // heuristic over spellings is how `cc/`-prefixed derivations got mistaken for decisions before.
-const GLOBAL_HUMAN_SOURCES: readonly SeatSource[] = ["prompt", "flag", "global"];
-
 const persistSeat = (dir: string, read: SeatRead): void => {
-  if (!GLOBAL_HUMAN_SOURCES.includes(read.source) || !isHumanSeat(read.seat)) {
+  const tty = globalSeatIsReadable();
+  if (!mayPersistGlobalSeat(read, tty)) {
     // Not an error — the record is born and correctly attributed. It simply has no default, and
     // saying so is the point: silence here reads as "stored", and the next person would only
     // find out when a write refused.
-    console.log(`  seat stored : no — ${describeSource(read)}, which is this session's claim about itself, not a choice about this record`);
+    const reason = read.source === "flag" && !tty
+      ? `${describeSource(read)}, which cannot be confirmed as a human's choice when stdin is not a terminal`
+      : `${describeSource(read)}, which is this session's claim about itself, not a choice about this record`;
+    console.log(`  seat stored : no — ${reason}`);
     console.error("zettel: set your human default with 'zettel seat --global <name>' (agent/session seats are never remembered).");
-    // THE ADVICE CARRIES ITS OWN CONDITION, because of who is standing here: this branch is
-    // reached only by a session seat, and a session is non-TTY by construction. Advising the
-    // store without the gate tells the one caller who can never read it back to go and write to
-    // it — the same promise/refusal gap as the stored branch below, aimed at a narrower audience
-    // and therefore easier to leave standing.
+    // THE ADVICE CARRIES ITS OWN CONDITION, because every source reaching this branch failed to
+    // establish a human choice here. Advising the store without the gate tells a non-TTY caller
+    // who can never read it back to go and write to it — the same promise/refusal gap as the
+    // stored branch below, aimed at a narrower audience and therefore easier to leave standing.
     console.error(`        that default is ${GLOBAL_SEAT_CONDITION}, so ${SCRIPTED_SEAT_ESCAPES}.`);
     return;
   }
