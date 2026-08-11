@@ -2156,9 +2156,13 @@ body.is-resizing-composer {
 /* THE CHANGED BLOCKS fade -- not the surface. A whole-page pulse on every tick says "something
    changed somewhere", which the tick you just moved already said; forty ticks of that hides the
    very information scrubbing exists to show. The block that changed points at itself.
-   `.scrub-surface` and `[data-changed]`/`[data-changed-all]` are hooks for the wiring task (Task
-   9 per the ledger): nothing in this repo sets them yet -- this file only declares what they mean
-   once main.ts starts applying them around `renderScrub`'s output and `footprintOf`'s result. */
+   `.scrub-surface` and `[data-changed]`/`[data-changed-all]` are WIRED (Task 9): `scrub-fade.ts`'s
+   `applyFootprintFade` sets them on every scrub move, from `footprintOf`'s result resolved against
+   `renderScrub`'s output, and main.ts's `renderAt` is the one caller. `[data-changed]` marks the
+   individual blocks the crossed transactions touched; `[data-changed-all]` is set on the surface
+   itself when the MATCHED share of the RENDERED blocks reaches FADE_THRESHOLD -- both terms over
+   the blocks a reader can actually see, which is what keeps this rule from firing on a change
+   hidden in the comment region. */
 .scrub-surface [data-changed] { animation: scrub-fade 160ms ease-out; }
 /* The deliberate degradation: past FADE_THRESHOLD (marginalia/footprint.ts), "everything changed"
    IS the accurate message. */

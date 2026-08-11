@@ -13,10 +13,22 @@
 // package-internal composition primitives, not designed for an outside caller -- see
 // `packages/view-dom/src/index.ts`'s barrel comment): calling `render()` here would make the
 // editable promise by accident. `store-is-the-materializer.test.ts`'s ADR 023 gate lives beside
-// this file for the SAME class of reason (a second write path is a regression, not an option)
-// -- this file's own gate is `scrub-render.test.ts`'s contenteditable walk, proven in Task 5
-// Step 5 (and re-proven after the `renderInert` refactor) to go RED the moment this function is
-// mutated to call `render()`.
+// this file for the SAME class of reason (a second write path is a regression, not an option).
+//
+// WHAT PINS THAT, PRECISELY (final whole-branch review, C -- this comment used to claim more than
+// it could deliver). It said `scrub-render.test.ts`'s contenteditable walk goes RED "the moment
+// this function is mutated to call `render()`", and that stopped being true when the move to
+// `into` below became `...root.childNodes`: the spread DISCARDS the render root, and `render()`
+// puts `contenteditable="true"` on exactly that root, so the walk over the PRODUCED SUBTREE would
+// no longer see it. The property is still pinned, in two places that are true today:
+//   * `packages/view-dom/src/render.test.ts`'s "renderInert produces no contenteditable node, at
+//     any depth" pins `renderInert` AT SOURCE, root included, directly beside the "render root is
+//     a contenteditable div" test it deliberately contrasts with -- so the difference between the
+//     two functions is asserted where it is written, not assumed here;
+//   * `scrub-render.test.ts`'s walk covers the produced subtree, so a `contenteditable="true"`
+//     anywhere INSIDE the rendering (a nested editable node, the composition hazard) is caught,
+//     and its host-stripping test covers `into` itself.
+// The gap is the render ROOT specifically, which this function deliberately never adopts.
 import type { Doc } from "@zettel/model";
 import { project } from "@zettel/projection";
 import type { ProjTree } from "@zettel/projection";

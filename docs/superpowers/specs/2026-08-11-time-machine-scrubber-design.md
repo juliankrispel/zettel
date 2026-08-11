@@ -298,3 +298,31 @@ nothing from the door.
    name.
 3. **Cold-scrub checkpoint population.** Admission trigger: a consumer that actually scrubs cold
    records.
+4. **A pasted image during scrub still uploads a blob to the butler's asset store.** The one
+   surviving hole in § 4's "read-only by construction", named here rather than left to be
+   discovered, and deliberately NOT fixed in this slice.
+
+   `installImageIngest` binds `drop`/`paste` listeners to `$("editor")` once during `load()`
+   (`main.ts`), and nothing tears them down for a scrub session — scrub reuses `#editor` as its
+   render target, so those listeners are still live over the rendering of the past. `image-ingest.ts`
+   then `await`s `uploadImage(...)` **before** calling `onInsert`, and `onInsert` is what reaches
+   `writer.image` → `ensureFlushed` → the `editorReady` refusal. So the order is: **the blob lands
+   in the butler's asset store, and only then does the mint refuse.**
+
+   What is and is not true, precisely:
+
+   * **The RECORD is safe.** No transaction is minted, nothing is posted, no txn file is written,
+     and the local allocator learns nothing. The refusal is still atomic with respect to the thing
+     `editorReady` was added to protect — `scrubber.e2e.ts`'s "scrubbing writes nothing to the
+     record" gate holds, and it holds for the right reason.
+   * **"Read-only by construction" is not true at the MEDIA STORE.** Scrubbing can leave an orphaned
+     asset behind: a blob with no block referencing it, uploaded by a reader who was only looking.
+     That is a storage smell and a (small) unauthenticated-write surface, not a correctness break.
+
+   The honest fix is not another refusal inside `writes.ts` — by then the upload has already
+   happened. It is to make the ingest **unconstructible for the duration of a scrub session**, the
+   same doctrine § 4 applies to the editable node: destroy the ingest handle in `destroyEditor`
+   (`installImageIngest` already returns a `destroy()` that removes every listener) and re-install
+   it in `mountEditor`, so a scrub session has no paste target at all rather than one that uploads
+   and then declines. Admission trigger: the next slice that touches either the ingest wiring or the
+   scrub entry/exit pair — they should be made to share one lifetime.
