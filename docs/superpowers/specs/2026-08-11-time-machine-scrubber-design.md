@@ -1,6 +1,7 @@
 # The time machine — history as a reading — design
 
-**Status:** design agreed 2026-08-11. Branch `worktree-keen-brewing-iverson`, off `origin/main` at `e08f336`.
+**Status:** design agreed 2026-08-11. Branch `worktree-keen-brewing-iverson`, based at `e08f336`
+and merged up to local `main` `047206e` (all line receipts below re-verified at that merge).
 **Board row:** 11 ("Readings in motion"), claimed `cc/readings-in-motion`.
 **Origin:** [`docs/readings-in-motion.md`](../../readings-in-motion.md) (advisor-authored 2026-07-26,
 from a design session with Julian). That document is the *origin*, not the specification: it
@@ -23,8 +24,8 @@ section is the re-grounding, each item verified in the tree at `e08f336` rather 
    complete document — the origin's central claim, and it holds. The module is pure and
    browser-safe (no `node:fs`), and the butler already serves both halves (`GET /doc`,
    `GET /txns?since=`, `tools/butler/src/server.ts:616-617`).
-3. **The data is already client-side.** `main.ts:847` fetches `/txns`, and the Client retains the
-   ordered set in `files()` (`tools/collab-proto/src/client-core.ts:558`). No new network plumbing.
+3. **The data is already client-side.** `main.ts:878` fetches `/txns`, and the Client retains the
+   ordered set in `files()` (`tools/collab-proto/src/client-core.ts:566`). No new network plumbing.
 4. **Tick metadata is already written.** `tools/newsprint/web/activity.ts` classifies each
    transaction as `comment` / `reply` / `resolve` / `revision` and carries its thread and anchor.
    The origin's hover slip is nearly free.
