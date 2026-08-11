@@ -20,6 +20,19 @@ test("a linked phrase previews on hover, opens from the text itself, and can be 
     await expect(preview).toBeVisible();
     await expect(preview).toContainText(initialUrl);
 
+    const previewTarget = preview.locator(".floating-link-target");
+    await expect(previewTarget).toHaveCSS("cursor", "pointer");
+    const [previewOpened] = await Promise.all([
+      page.waitForEvent("popup"),
+      previewTarget.click(),
+    ]);
+    await previewOpened.waitForLoadState("domcontentloaded");
+    expect(previewOpened.url()).toBe(initialUrl);
+    expect(page.url()).toBe(s.url);
+    await previewOpened.close();
+
+    await page.mouse.move(2, 2);
+    await linked.hover();
     const [opened] = await Promise.all([
       page.waitForEvent("popup"),
       linked.click(),

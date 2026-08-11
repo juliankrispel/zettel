@@ -140,7 +140,7 @@ header#masthead {
   right: 0;
   width: 100%;
   height: 2px;
-  background: rgba(122, 74, 31, 0.42);
+  background: rgba(74, 65, 55, 0.38);
   transform: translateY(-50%);
   transition: background-color 120ms ease, width 120ms ease, box-shadow 120ms ease;
 }
@@ -174,8 +174,8 @@ header#masthead {
 }
 .contents-link:hover::before,
 .contents-link:focus-visible::before {
-  background: #7a4a1f;
-  box-shadow: 0 0 0 2px rgba(122, 74, 31, 0.1);
+  background: #1a1712;
+  box-shadow: 0 0 0 2px rgba(26, 23, 18, 0.1);
 }
 .contents-link:hover .contents-link-label,
 .contents-link:focus-visible .contents-link-label {
@@ -695,6 +695,17 @@ header#masthead .ui-tooltip {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+a.floating-link-target {
+  cursor: pointer;
+  text-decoration: none;
+}
+a.floating-link-target:hover,
+a.floating-link-target:focus-visible {
+  color: #1a1712;
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+  outline: none;
+}
 .floating-link-input {
   box-sizing: border-box;
   flex: 1 1 10rem;
@@ -946,7 +957,10 @@ header#masthead .ui-tooltip {
   outline-offset: 8px;
 }
 
-#editor figure { margin: 1.5rem 0; }
+#editor figure {
+  position: relative;
+  margin: 1.5rem 0;
+}
 #editor figure:focus {
   outline: 2px solid rgba(122, 74, 31, 0.5);
   outline-offset: 0.35rem;
@@ -978,10 +992,47 @@ header#masthead .ui-tooltip {
 #editor figure figcaption:has(> p:only-child > br:only-child) {
   display: none;
 }
-#editor figure:hover > figcaption:has(> p:only-child > br:only-child),
-#editor figure:focus > figcaption:has(> p:only-child > br:only-child),
-#editor figure:focus-within > figcaption:has(> p:only-child > br:only-child) {
+#editor figure.is-caption-intent > figcaption:has(> p:only-child > br:only-child) {
   display: block;
+}
+#editor .figure-caption-door {
+  position: absolute;
+  right: 0.45rem;
+  bottom: 0.45rem;
+  z-index: 2;
+  display: none;
+  border: 1px solid rgba(74, 65, 55, 0.28);
+  border-radius: 2px;
+  background: rgba(255, 253, 248, 0.94);
+  box-shadow: 0 0.18rem 0.55rem rgba(26, 23, 18, 0.1);
+  color: #4a4137;
+  opacity: 0;
+  padding: 0.18rem 0.38rem;
+  pointer-events: none;
+  cursor: pointer;
+  font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+  font-size: 0.54rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+#editor figure > figcaption:has(> p:only-child > br:only-child) + .figure-caption-door {
+  display: block;
+}
+#editor figure:hover > figcaption:has(> p:only-child > br:only-child) + .figure-caption-door,
+#editor .figure-caption-door:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+#editor figure.is-caption-intent > .figure-caption-door {
+  opacity: 0;
+  pointer-events: none;
+}
+#editor .figure-caption-door:hover,
+#editor .figure-caption-door:focus-visible {
+  background: #fffdf8;
+  outline: 2px solid rgba(26, 23, 18, 0.22);
+  outline-offset: 2px;
 }
 #editor figure figcaption:has(> p:only-child > br:only-child)::before {
   content: attr(data-placeholder);
@@ -2060,23 +2111,17 @@ body.is-resizing-composer {
    visible hover response; focus removes this resting furniture as the composer expands. */
 #pane-composer:not(.is-editing) .composer-input {
   min-height: 2.55rem;
-  border: 1px solid rgba(122, 74, 31, 0.3);
-  border-radius: 4px;
-  background: rgba(255, 253, 248, 0.54);
+  border: none;
+  border-radius: 3px;
+  background: rgba(141, 134, 122, 0.1);
   padding: 0.5rem 0.72rem;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  box-shadow: none;
   transition:
     color 140ms ease,
-    border-color 140ms ease,
-    background-color 140ms ease,
-    box-shadow 140ms ease;
+    background-color 140ms ease;
 }
 #pane-composer:not(.is-editing) .composer-input:hover {
-  border-color: rgba(122, 74, 31, 0.55);
-  background: #fffdf8;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.72),
-    0 0.18rem 0.55rem rgba(26, 23, 18, 0.07);
+  background: rgba(141, 134, 122, 0.16);
 }
 /* The generated label belongs to the HOST and is absolutely overlaid: putting ::before on the
    editable paragraph makes it part of the caret's inline flow and displaces the first insert. */
