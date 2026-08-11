@@ -42,4 +42,3 @@ also expose the canonical handle as their native HTML `id`; no second spelling i
 - scrub arrival exits to head before resolving geometry
 - removed quote/deep link collapse-point fallback
 - real Chromium: one snug swish per wrapped glyph line and replay removes the old generated nodes
-
