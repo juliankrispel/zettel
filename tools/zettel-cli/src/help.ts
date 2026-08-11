@@ -31,13 +31,14 @@ export interface VerbHelp {
 
 // THE PLACEHOLDER VOCABULARY, and the substitution seam the example gate runs on.
 //
-// Two arguments cannot be executed as written, and no amount of care makes them so: a block handle
-// and a thread handle name a position inside ONE record (`<counter>.<base64url-agent>`), minted by
-// that record's own writes. A "realistic" literal like `24.Y2MvdGFyYmFsbC10ZXN0` is the worst of
-// both worlds -- it looks copyable, it parses, and then it fails with "block handle not found" in
-// the reader's record. That is precisely the defect class this file is trying to abolish: an
-// example that pretends to be executable. (The one that shipped was worse still --
-// `zettel comment thesis.zettel julian.12` had the handle's two components INVERTED.)
+// Three arguments cannot be executed as written, and no amount of care makes them so: a block
+// handle, a thread handle, and a reply handle each name a position inside ONE record
+// (`<counter>.<base64url-agent>`), minted by that record's own writes. A "realistic" literal like
+// `24.Y2MvdGFyYmFsbC10ZXN0` is the worst of both worlds -- it looks copyable, it parses, and then
+// it fails with "block handle not found" in the reader's record. That is precisely the defect
+// class this file is trying to abolish: an example that pretends to be executable. (The one that
+// shipped was worse still -- `zettel comment thesis.zettel julian.12` had the handle's two
+// components INVERTED.)
 //
 // So they are named, in caps, unmistakably not literal. NOT `<block-handle>`: angle brackets are
 // shell redirection, and a front page whose examples are meant to be pasted into a terminal must
@@ -45,7 +46,12 @@ export interface VerbHelp {
 // discovered from its fixture at runtime, so what runs is the reader's line with one word
 // replaced. A new placeholder that is not listed here fails the gate rather than quietly becoming
 // un-executed text, and the front page must say what each one is.
-export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE"] as const;
+//
+// REPLY-HANDLE (Task 8) closes the one gap that mattered most: the one-positional REPLY form of
+// `retract` -- `zettel retract <dir> <reply-handle>` -- is the whole reason this slice exists (see
+// docs/cli-reply-handle-grammar-finding.md), and until this token existed it was the only
+// documented form of that promise the gate could not run.
+export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE", "REPLY-HANDLE"] as const;
 
 const listInProse = (items: readonly string[]): string => {
   if (items.length < 2) return items[0] ?? "";
@@ -283,6 +289,7 @@ export const VERBS: Record<string, VerbHelp> = {
   retract: {
     usage: "zettel retract [-m <message>] <dir> <handle> [reply]",
     example: "zettel retract thesis.zettel THREAD-HANDLE",
+    additionalExamples: ["zettel retract thesis.zettel REPLY-HANDLE"],
     prose:
       "Retracts a thread, or one reply within it. One handle alone: the GRAIN\n" +
       "governs — a thread handle retracts the whole thread, a reply handle retracts\n" +
@@ -358,8 +365,8 @@ Arguments: options are read up to the point a verb's own free text begins —
           Use -- before a positional that begins with a dash.
 
 Handles:  a handle names a position inside ONE record, so no example can carry
-          a real one: they appear as BLOCK-HANDLE and THREAD-HANDLE, for you to
-          substitute. Find prose with 'zettel find', then pass its first field
+          a real one: they appear as BLOCK-HANDLE, THREAD-HANDLE, and
+          REPLY-HANDLE, for you to substitute. Find prose with 'zettel find', then pass its first field
           straight to 'read --block', 'read --thread', or the matching write verb.
           'zettel read <dir> --handles' prints a BLOCK-HANDLE for every block;
           'zettel read <dir> --comments' prints THREAD-HANDLEs as thread=... and
