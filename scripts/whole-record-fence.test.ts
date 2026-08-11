@@ -1,3 +1,44 @@
+// THE WHOLE-RECORD FENCE -- a shrinking DENYLIST with a known hole, not a proof of boundedness.
+//
+// WHAT IT IS: 44 grandfathered call sites of 4 receipted banned names (`store.runs()`,
+// `store.chunks()`, `x.markOps`, `effectiveBlockTypes`) across 4 fenced directories, each row
+// (file, callee, count) in `whole-record-allowlist.ts`. New sites are refused. Existing counts
+// may only shrink, and a shrink must be BANKED into the row -- tightening it is how the ratchet
+// records that someone paid it, rather than leaving slack a later offender can hide in.
+//
+// WHAT IT CANNOT SEE, stated as real holes, not hypotheticals:
+//
+//   1. A NEW HELPER THAT WRAPS A DOOR is invisible until someone names it. Enumerate-the-bad
+//      leaks by nature: `const peek = (d: Doc) => [...d.store.runs()]` written inside
+//      packages/model, then called from a fenced file, passes this gate completely -- the call
+//      site the scanner sees is `peek(doc)`, not `store.runs()`.
+//   2. A NEW DIRECTORY is outside the fence until added to `FENCED_DIRS`. The first known future
+//      arrival is named rather than left as an abstract duty: the workspace-shelf slice will
+//      create read-side surface code, and that directory joins `FENCED_DIRS` at birth, not after
+//      someone notices it was missing.
+//   3. A regex is not a lexer. `stripComments` does not parse string literals, so a string
+//      LITERAL containing a banned name's text counts as a call site -- a false POSITIVE, refusing
+//      something that was never a read. And a `//` inside a string literal is treated as a comment
+//      start, dropping the rest of the line -- a false PASS, hiding a real call site. Both
+//      directions are real; the module comment on `stripComments` states which one is silent.
+//
+// WHAT ACTUALLY CLOSES THOSE: the C-flip. When a banned name's fenced count reaches zero it
+// graduates to an import rule; when every name has graduated, the fence inverts -- fenced paths
+// import from a bounded set and everything else is unwritable, which fails CLOSED where this
+// fails open. This gate is the ratchet that gets there; it is not the destination. Do not read
+// this file as making unbounded reads "impossible" -- they are COUNTED, REFUSED WHEN NEW, and
+// SHRINKING. Nothing more.
+//
+// THIS GATE'S OWN CONSTRUCTION PRODUCED EIGHT DEFECTS OF THE CLASS IT EXISTS TO CATCH --
+// verifications whose green did not mean what they claimed. None was found by reading code; every
+// one was found by running the check with intent to break it (stubbing a function to `[]`,
+// loosening a pattern, deleting an offender, simulating a migration). The most instructive: a
+// pinned-totals assertion (`toBe(44)` / `toBe(8)` / `toBe(13)`) was deleted for reddening on the
+// first completed migration -- correct, since a global total pins a number that is SUPPOSED to
+// change -- and then REINTRODUCED one commit later, in this same file, by an implementer whose own
+// history contained that deletion. That is why the injection corpus below is CI-resident rather
+// than a one-time ceremony: a proof that ran once and is trusted from memory is exactly the shape
+// that grew back.
 import { test, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
