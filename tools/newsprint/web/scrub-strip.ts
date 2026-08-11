@@ -1,0 +1,99 @@
+// THE STRIP -- one tick per transaction, along the bottom of the reading.
+//
+// Colour is the agent, everywhere (agent-color.ts): the week reads as a braid. The strip states
+// two absences rather than leaving them to be discovered (ADR 021): presence is paused while
+// scrubbing, and the rail is showing threads at now rather than as they stood then.
+import type { Tick } from "@zettel/marginalia";
+import { formatClaimedTime } from "./attribution.ts";
+
+export interface SlipDetail {
+  readonly agent: string;
+  readonly kind: string;
+  readonly claimedTime: number | undefined;
+}
+
+export interface StripHandlers {
+  readonly onScrubTo: (count: number) => void;
+  readonly onExit: () => void;
+  /** The slip's content for a tick, by log index. Wired to `logTxnAt` + `classifyTxnActivity`. */
+  readonly slipFor: (index: number) => SlipDetail;
+}
+
+/**
+ * The hover slip's text. The claimed time is LABELLED as claimed: `meta.time` is an unverified
+ * assertion by whoever wrote the transaction (sneakernet-collab.md; attention.ts pin 1), so it may
+ * describe and may never be presented as established fact.
+ */
+export const slipTextFor = (kind: string, agent: string, claimedTime: number | undefined): string =>
+  claimedTime === undefined
+    ? `${agent} — ${kind}`
+    // `formatClaimedTime` returns `{ text, exact }` (attribution.ts:151), NOT a string.
+    : `${agent} — ${kind} — claimed ${formatClaimedTime(claimedTime).text}`;
+
+export const renderStrip = (
+  into: HTMLElement,
+  ticks: readonly Tick[],
+  position: number,
+  handlers: StripHandlers,
+): void => {
+  const strip = document.createElement("div");
+  strip.className = "scrub-strip";
+
+  // The slip has TWO entry paths and both are real. Hover serves the pointer; FOCUS serves the
+  // keyboard, because ←/→ scrubbing is the design's primary gesture and a hover-only slip makes the
+  // keyboard user scrub blind.
+  const slip = document.createElement("div");
+  slip.className = "scrub-strip__slip";
+  slip.setAttribute("data-scrub-slip", "");
+  slip.hidden = true;
+  const showSlip = (index: number): void => {
+    const d = handlers.slipFor(index);
+    slip.textContent = slipTextFor(d.kind, d.agent, d.claimedTime);
+    slip.hidden = false;
+  };
+
+  const rail = document.createElement("div");
+  rail.className = "scrub-strip__ticks";
+  for (const t of ticks) {
+    const el = document.createElement("button");
+    el.type = "button";
+    el.className = "scrub-strip__tick";
+    el.setAttribute("data-tick", String(t.index));
+    el.style.setProperty("--tick-color", t.color);
+    // Scrubbing "to" a tick means seeing the document WITH that transaction applied.
+    el.addEventListener("click", () => handlers.onScrubTo(t.index + 1));
+    el.addEventListener("mouseenter", () => showSlip(t.index));
+    el.addEventListener("focus", () => showSlip(t.index));
+    if (t.index + 1 === position) el.setAttribute("data-current", "");
+    rail.appendChild(el);
+  }
+
+  const notice = document.createElement("p");
+  notice.className = "scrub-strip__notice";
+  notice.textContent = "Viewing the past — presence paused, threads shown at now.";
+
+  const exit = document.createElement("button");
+  exit.type = "button";
+  exit.setAttribute("data-scrub-exit", "");
+  exit.className = "scrub-strip__exit";
+  exit.textContent = "Return to now";
+  exit.addEventListener("click", () => handlers.onExit());
+
+  strip.append(rail, slip, notice, exit);
+  into.replaceChildren(strip);
+};
+
+export type ScrubKeyIntent = { kind: "step"; delta: number } | { kind: "exit" };
+
+/**
+ * The keyboard, as a pure table -- the matrix IS the supported set, so an unlisted key is inert by
+ * construction rather than by a forgotten branch.
+ */
+export const scrubKeyIntent = (key: string): ScrubKeyIntent | null => {
+  switch (key) {
+    case "ArrowLeft": return { kind: "step", delta: -1 };
+    case "ArrowRight": return { kind: "step", delta: +1 };
+    case "Escape": return { kind: "exit" };
+    default: return null;
+  }
+};

@@ -13,6 +13,14 @@
         <div id="attention"></div>
         <div id="comment-controls"></div>
       </div>
+      <!-- Enters the time machine (scrub mode). Deliberately OUTSIDE `.masthead-inner`: that grid
+           is fixed at three tracks for its three registered tools (see the grid comment above),
+           so a fourth child dropped in there becomes an unplanned fourth track rather than
+           chrome beside it. This button is positioned by `newsprint.css` to sit at the masthead's
+           trailing edge instead. It carries only the marker attribute `data-scrub-open` for now
+           -- a later task wires its click to `ScrubMode.enter()`, and a browser test (Task 9)
+           clicks it by that attribute. -->
+      <button type="button" id="scrub-open" data-scrub-open>Time machine</button>
     </header>
     <!-- The write-failure surface. Empty and `hidden` until a POST is refused or the record
          server cannot be reached; see main.ts's `setFailing`. It sits ABOVE the editor, in the

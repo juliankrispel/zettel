@@ -56,6 +56,12 @@ header#masthead {
   backdrop-filter: blur(8px);
   font-size: 0.72rem;
   color: #8d867a;
+  /* `header#masthead` now has TWO children: `.masthead-inner`'s three-track grid, and
+     `#scrub-open` beside it. Flex, not absolute positioning, so the button claims real space
+     from the header's own box instead of floating over whatever `.masthead-inner`'s own
+     right-aligned children (#comment-controls) happen to be occupying at that same offset. */
+  display: flex;
+  align-items: center;
 }
 .masthead-inner {
   display: grid;
@@ -68,9 +74,32 @@ header#masthead {
   align-items: center;
   gap: 0.7rem;
   box-sizing: border-box;
-  width: 100%;
+  /* Was `width: 100%` when this was the header's only child; now a flex item sharing the header
+     with `#scrub-open`, so it takes the SPACE `#scrub-open` doesn't, not the whole row. */
+  flex: 1;
+  min-width: 0;
   padding: 0 max(1rem, 2vw);
 }
+
+/* The scrub-mode entry point (index.html) -- `header#masthead`'s second flex child, beside
+   `.masthead-inner` rather than inside its fixed three-track grid (see that grid's own comment). */
+#scrub-open {
+  flex: none;
+  margin-right: max(1rem, 2vw);
+  border: 1px solid rgba(122, 74, 31, 0.25);
+  border-radius: 2px;
+  padding: 0.2rem 0.5rem;
+  background: none;
+  font: inherit;
+  font-size: 0.62rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #7a4a1f;
+  cursor: pointer;
+  white-space: nowrap;
+}
+#scrub-open:hover { background: rgba(122, 74, 31, 0.06); }
+#scrub-open:focus-visible { outline: 1px solid rgba(122, 74, 31, 0.45); outline-offset: 3px; }
 
 #masthead-attribution {
   padding: 0.75rem 0 1rem;
@@ -2100,4 +2129,49 @@ body.is-resizing-composer {
     right: 0.5rem;
     max-height: calc(100dvh - var(--masthead-height, 66px) - 0.5rem);
   }
+}
+
+/* THE SCRUBBER. The house fade (160ms) is the only entrance; nothing bounces, nothing pulses.
+   Colours are lifted from the surrounding chrome (masthead, attention) rather than a `--rule` /
+   `--paper` token pair -- this file defines no such custom properties, so the plan's snippet was
+   corrected to the palette actually in force: `#efebe0` is `body`'s own background, and
+   `rgba(122, 74, 31, 0.14)` is the same hairline the masthead's own border-bottom uses. */
+.scrub-strip { position: sticky; bottom: 0; z-index: 25; display: flex; align-items: center; gap: 0.75rem;
+  padding: 0.5rem 1rem; border-top: 1px solid rgba(122, 74, 31, 0.14); background: #efebe0; }
+.scrub-strip__ticks { display: flex; gap: 1px; flex: 1; }
+.scrub-strip__tick { width: 3px; height: 18px; border: 0; padding: 0; cursor: pointer;
+  background: var(--tick-color); opacity: 0.55; }
+.scrub-strip__tick[data-current] { opacity: 1; height: 24px; }
+.scrub-strip__tick:hover { opacity: 0.85; }
+.scrub-strip__tick:focus-visible { outline: 1px solid rgba(122, 74, 31, 0.45); outline-offset: 2px; }
+.scrub-strip__notice { font-variant-caps: small-caps; letter-spacing: 0.06em; opacity: 0.75; margin: 0;
+  color: #8d867a; white-space: nowrap; }
+.scrub-strip__slip { font-variant-caps: small-caps; letter-spacing: 0.06em; opacity: 0.85; margin: 0;
+  color: #4a4137; white-space: nowrap; }
+.scrub-strip__exit { border: 0; padding: 0.1rem 0.2rem; background: none; font: inherit; color: #7a4a1f;
+  font-size: 0.62rem; letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer; }
+.scrub-strip__exit:hover { text-decoration: underline; }
+.scrub-strip__exit:focus-visible { outline: 1px solid rgba(122, 74, 31, 0.45); outline-offset: 3px; }
+
+/* THE CHANGED BLOCKS fade -- not the surface. A whole-page pulse on every tick says "something
+   changed somewhere", which the tick you just moved already said; forty ticks of that hides the
+   very information scrubbing exists to show. The block that changed points at itself.
+   `.scrub-surface` and `[data-changed]`/`[data-changed-all]` are hooks for the wiring task (Task
+   9 per the ledger): nothing in this repo sets them yet -- this file only declares what they mean
+   once main.ts starts applying them around `renderScrub`'s output and `footprintOf`'s result. */
+.scrub-surface [data-changed] { animation: scrub-fade 160ms ease-out; }
+/* The deliberate degradation: past FADE_THRESHOLD (marginalia/footprint.ts), "everything changed"
+   IS the accurate message. */
+.scrub-surface[data-changed-all] { animation: scrub-fade 160ms ease-out; }
+@keyframes scrub-fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* The rail keeps its geometry and states what it is showing, rather than lying or vanishing.
+   `#rail`, not `.rail` -- index.html's conversation rail is `<aside id="rail">`; it carries no
+   `rail` class, so a class selector here would silently never match. */
+#rail[data-scrubbing] { opacity: 0.4; pointer-events: none; }
+
+/* Reduced motion is the ACCESSIBILITY PATH, never the design: no fade at all, either scope. */
+@media (prefers-reduced-motion: reduce) {
+  .scrub-surface [data-changed],
+  .scrub-surface[data-changed-all] { animation: none; }
 }
