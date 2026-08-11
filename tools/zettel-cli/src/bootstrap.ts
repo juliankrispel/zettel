@@ -88,7 +88,7 @@ const upsertBlock = (path: string): BootstrapResult => {
   const end = existing.indexOf(BOOTSTRAP_END);
   if (start >= 0 && end >= start) {
     const after = end + BOOTSTRAP_END.length;
-    const next = `${existing.slice(0, start).replace(/\s*$/, "\n\n")}${nextBlock}${existing.slice(after).replace(/^\s*/, "\n")}`;
+    const next = `${existing.slice(0, start).replace(/\s*$/, "\n\n")}${nextBlock}${existing.slice(after).replace(/^\s*/, "\n\n")}`;
     if (next === existing) return { path, action: "already-present" };
     writeFileSync(path, next);
     return { path, action: "updated" };
