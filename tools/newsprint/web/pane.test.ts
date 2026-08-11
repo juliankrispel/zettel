@@ -64,6 +64,7 @@ test("thread lifecycle and close controls are accessible icon buttons", () => {
   expect(resolve.getAttribute("aria-label")).toBe("Resolve thread");
   expect(resolve.title).toBe("Resolve thread");
   expect(resolve.querySelector("svg[aria-hidden='true']")).not.toBeNull();
+  expect(resolve.parentElement?.querySelector("[role='tooltip']")?.textContent).toBe("Resolve thread");
   resolve.click();
   expect(resolved).toEqual([handle]);
 
@@ -72,6 +73,7 @@ test("thread lifecycle and close controls are accessible icon buttons", () => {
   expect(close.getAttribute("aria-label")).toBe("Close thread");
   expect(close.title).toBe("Close thread");
   expect(close.querySelector("svg[aria-hidden='true']")).not.toBeNull();
+  expect(close.parentElement?.querySelector("[role='tooltip']")?.textContent).toBe("Close thread");
   close.click();
   expect(closes).toBe(1);
 
@@ -88,7 +90,7 @@ test("thread lifecycle and close controls are accessible icon buttons", () => {
   expect(reopened).toEqual([handle]);
 });
 
-test("the sticky header is a direct pane child, outside the scrolling thread body", () => {
+test("the sticky header contains the quoted prose and collapses it once the pane scrolls", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   c.comment(1, 7, 1_785_000_000_000);
@@ -99,8 +101,46 @@ test("the sticky header is a direct pane child, outside the scrolling thread bod
   const sticky = el.querySelector<HTMLElement>(":scope > #pane-sticky-header");
   expect(sticky).not.toBeNull();
   expect(sticky?.querySelector(":scope > .pane-header")).not.toBeNull();
-  expect(el.querySelector("#pane-body > .pane-context .pane-excerpt")).not.toBeNull();
+  expect(sticky?.querySelector(":scope > .pane-excerpt")?.textContent).toBe("“Zettel”");
+  expect(el.querySelector("#pane-body > .pane-context .pane-excerpt")).toBeNull();
   expect(el.querySelector("#pane-body .pane-header")).toBeNull();
+
+  el.scrollTop = 20;
+  el.dispatchEvent(new Event("scroll"));
+  expect(sticky?.classList.contains("is-collapsed")).toBe(true);
+  el.scrollTop = 0;
+  el.dispatchEvent(new Event("scroll"));
+  expect(sticky?.classList.contains("is-collapsed")).toBe(false);
+});
+
+test("the sticky header can reveal a live quote and explains why an orphan cannot", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const c = new Client("julian", base);
+  const { handle } = c.comment(1, 7, 1_785_000_000_000);
+  const el = paneEl();
+  const located: string[] = [];
+
+  renderPane({
+    view: classify(c.doc).open[0]!, paneEl: el,
+    onGoToAnchor: (thread) => located.push(thread),
+    onResolve: () => {}, onReopen: () => {}, onClose: () => {},
+  });
+  const locate = el.querySelector<HTMLButtonElement>(".pane-locate")!;
+  expect(locate.disabled).toBe(false);
+  expect(locate.title).toBe("Go to quoted text");
+  expect(locate.querySelector("svg[aria-hidden='true']")).not.toBeNull();
+  locate.click();
+  expect(located).toEqual([handle]);
+
+  c.deleteRange(1, 6, 1_785_000_000_001);
+  renderPane({
+    view: classify(c.doc).group.find((v) => v.thread.handle === handle)!, paneEl: el,
+    onGoToAnchor: (thread) => located.push(thread),
+    onResolve: () => {}, onReopen: () => {}, onClose: () => {},
+  });
+  const orphanLocate = el.querySelector<HTMLButtonElement>(".pane-locate")!;
+  expect(orphanLocate.disabled).toBe(true);
+  expect(orphanLocate.title).toBe("Quoted text is no longer in the document");
 });
 
 // A retracted reply must not render. `readThreads` hides deleted THREADS by default, but a
@@ -397,6 +437,10 @@ test("my own reply offers edit and retract; someone else's offers neither", () =
   const own = el.querySelector(".turn")!;
   expect(own.querySelector("[aria-label='Edit reply']")).not.toBe(null);
   expect(own.querySelector("[aria-label='Retract reply']")).not.toBe(null);
+  expect(own.querySelector("[aria-label='Edit reply']")?.textContent).toBe("");
+  expect(own.querySelector("[aria-label='Retract reply']")?.textContent).toBe("");
+  expect(own.querySelector("[aria-label='Edit reply'] svg")).not.toBe(null);
+  expect(own.querySelector("[aria-label='Retract reply'] svg")).not.toBe(null);
 
   // The same reply, read by somebody else: authorship is the gate, not presence of the row.
   const otherEl = paneEl();

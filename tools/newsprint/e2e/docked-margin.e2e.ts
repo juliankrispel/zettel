@@ -12,7 +12,7 @@ const seedWrappingThread = async (page: Page, s: Session): Promise<string> => {
   await page.goto(s.url);
   await waitUntilReady(page);
 
-  // Short equal-width words make the pane's 22rem -> 24rem drag change words-per-line, not
+  // Short equal-width words make the pane's 24rem -> 28rem drag change words-per-line, not
   // merely shave unused whitespace off lines. The gate below still proves the resulting Y move.
   const prelude = Array.from({ length: 240 }, () => "wrap").join(" ");
   await typeInto(page, prelude, 1);
@@ -76,6 +76,27 @@ test("the wide Margin docks beside live prose, remeasures its rail, and becomes 
     await expect(page.locator("body")).toHaveClass(/is-margin-open/);
     await expect(page.locator("#pane")).toBeVisible();
     await expect(page.locator("#pane-scrim")).toHaveCount(0);
+    await expect(page.locator(`.rail-card[data-thread="${thread}"]`)).toHaveClass(/is-active/);
+    await expect(page.locator(`[class~="zthread-${thread}"]`).first()).toHaveClass(/zthread-active/);
+    await expect(page.locator("#pane-sticky-header > .pane-excerpt")).toBeVisible();
+
+    const resizeChrome = await page.evaluate(() => {
+      const pane = document.getElementById("pane")!.getBoundingClientRect();
+      const handle = document.getElementById("pane-resize")!.getBoundingClientRect();
+      return {
+        paneTop: pane.top,
+        handleTop: handle.top,
+        handleBottom: handle.bottom,
+        viewportBottom: window.innerHeight,
+      };
+    });
+    expect(Math.abs(resizeChrome.handleTop - resizeChrome.paneTop), "resize edge does not begin below the masthead").toBeLessThanOrEqual(1);
+    expect(Math.abs(resizeChrome.handleBottom - resizeChrome.viewportBottom), "resize edge does not reach the screen bottom").toBeLessThanOrEqual(1);
+
+    await page.locator(".pane-action").hover();
+    await expect(page.locator(".pane-tooltip-root", { has: page.locator(".pane-action") }).getByRole("tooltip")).toBeVisible();
+    await page.locator(".pane-locate").click();
+    await expect(page.locator(`[class~="zthread-${thread}"].attention-read-target`).first()).toBeVisible();
     await page.waitForTimeout(350);
 
     const wide = await page.evaluate(() => {
@@ -94,7 +115,7 @@ test("the wide Margin docks beside live prose, remeasures its rail, and becomes 
       };
     });
     expect(wide.pane.width).toBeGreaterThanOrEqual(wide.root * 20 - 1);
-    expect(wide.pane.width).toBeLessThanOrEqual(wide.root * 24 + 1);
+    expect(wide.pane.width).toBeLessThanOrEqual(wide.root * 28 + 1);
     expect(Math.abs(wide.paddingRight - wide.pane.width), "page reservation and pane width diverged").toBeLessThan(1);
     expect(wide.measure.right).toBeLessThanOrEqual(wide.pane.left + 1);
     expect(wide.rail.right).toBeLessThanOrEqual(wide.editor.left + 1);
@@ -111,7 +132,7 @@ test("the wide Margin docks beside live prose, remeasures its rail, and becomes 
       anchor: Math.min(...[...document.querySelectorAll<HTMLElement>(`[class~="zthread-${handle}"]`)]
         .map((element) => element.getBoundingClientRect().top)),
     }), thread);
-    // Exercise the full 20rem -> 24rem range so the fixture crosses a real line boundary.
+    // Exercise the wider resize range so the fixture crosses a real line boundary.
     await dragPaneNarrower(page);
     await expectCardOnAnchor(page, thread);
     const beforeDrag = await layoutSnapshot();
@@ -179,8 +200,10 @@ test("the wide Margin docks beside live prose, remeasures its rail, and becomes 
     expect(sticky.position).toBe("sticky");
     expect(sticky.scrollTop, "fixture: the shortened Margin did not overflow").toBeGreaterThan(0);
     expect(Math.abs(sticky.topDelta), "the Margin header scrolled away from the pane top").toBeLessThanOrEqual(1);
+    await expect(page.locator("#pane-sticky-header")).toHaveClass(/is-collapsed/);
     await shortPane.evaluate((element) => element.remove());
     await page.locator("#pane").evaluate((pane) => { pane.scrollTop = 0; });
+    await expect(page.locator("#pane-sticky-header")).not.toHaveClass(/is-collapsed/);
 
     // Capture the settled reading hierarchy, not the short-lived arrival affordance.
     await expect(page.locator(".attention-read-target")).toHaveCount(0, { timeout: 7_000 });

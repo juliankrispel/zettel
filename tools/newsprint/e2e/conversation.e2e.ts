@@ -595,6 +595,9 @@ test("carried: the whole scene end to end -- select, comment, reply, resolve, th
     await expect(resolveButton).toBeVisible();
     await resolveButton.click();
 
+    await expect(page.locator("#pane")).not.toHaveClass(/is-open/);
+    await expect(page.locator(".zthread-active")).toHaveCount(0);
+
     // The rail's group line reads with the counts that follow: one resolved, zero orphaned --
     // this thread is the only one, and it was resolved, not orphaned.
     await expect(page.locator(".rail-group summary")).toHaveText("1 resolved · 0 orphaned", { timeout: 10_000 });

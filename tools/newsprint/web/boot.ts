@@ -126,6 +126,8 @@ export const mountConversation = (opts: {
   // a half-opened thread, which reads as a bug. Registration, rather than a changed return
   // type, keeps `mountConversation`'s contract (it returns an `Editor`) intact.
   readonly registerOpenThread?: (open: (handle: string) => void) => void;
+  /** Hands the caller the matching path that clears active document + rail thread state. */
+  readonly registerCloseThread?: (close: () => void) => void;
   // A CSS-only layout change (opening/resizing the dock, or crossing its breakpoint) moves
   // anchor rectangles without changing `Doc`. Hand the caller THIS assembly's rail render
   // rather than growing a second subscription or a second rail-render path.
@@ -178,6 +180,11 @@ export const mountConversation = (opts: {
     paint();
   };
   opts.registerOpenThread?.(openThread);
+  const closeThread = (): void => {
+    activeHandle = null;
+    paint();
+  };
+  opts.registerCloseThread?.(closeThread);
   const paintRail = (): void => {
     renderMarginalia({
       doc: editor.doc,

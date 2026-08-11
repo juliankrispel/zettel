@@ -32,3 +32,7 @@ Rules that follow:
 - Commit record files in their **own commit**, never mixed into a code commit, so code reverts never have to decide what happens to a conversation. A message like `records: docs/margin.zettel (+6 txns)` is enough.
 - Never `git add -A` or `git add .` in this repo — stage paths explicitly. Record files may appear at any moment from other live seats, and sweeping them into an unrelated commit misattributes them.
 - Never delete, rewrite, or "clean up" txn files. The record is append-only; there is nothing to tidy.
+
+## Newsprint-Only Delivery
+
+When a change is confined to `tools/newsprint/` and does not modify core packages, use proportionate focused verification and merge the completed branch into local `main` directly. It does not require a rigorous review cycle unless the user explicitly asks for one or the focused checks expose broader risk.

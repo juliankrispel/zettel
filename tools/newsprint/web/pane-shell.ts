@@ -1,6 +1,6 @@
 const STORAGE_KEY = "newsprint:pane-width";
 const MIN_WIDTH_REM = 20;
-const MAX_WIDTH_REM = 24;
+const MAX_WIDTH_REM = 28;
 
 interface PaneStorage {
   getItem(key: string): string | null;
@@ -94,7 +94,9 @@ export const createPaneShell = (opts: {
     opts.onClose();
   };
 
-  const handle = paneEl.querySelector<HTMLElement>("#pane-resize");
+  // The handle is viewport chrome rather than pane content: keeping it outside the pane's
+  // scrolling box lets the drag target reach the bottom of the screen at every scroll offset.
+  const handle = paneEl.ownerDocument.getElementById("pane-resize");
   handle?.addEventListener("mousedown", (down) => {
     down.preventDefault();
     document.body.classList.add("is-resizing-pane");

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, test, vi } from "vitest";
-import { recordCommands, recordDisplayName, renderRecordPresence, renderRecordTools, shellQuote } from "./record-tools.tsx";
+import { presenceWithWorking, recordCommands, recordDisplayName, renderRecordPresence, renderRecordTools, shellQuote } from "./record-tools.tsx";
 
 describe("record tools", () => {
   test("shellQuote preserves spaces and single quotes", () => {
@@ -96,5 +96,33 @@ describe("record tools", () => {
     expect(host.querySelector(`#${firstSeat?.getAttribute("aria-describedby")}`)?.getAttribute("data-label")).toContain("julian-krispel");
     expect(host.querySelectorAll("[title]")).toHaveLength(0);
     expect(host.querySelector(".record-presence-empty")).toBeNull();
+  });
+
+  test("a working seat remains in the masthead and opens the thread where it is working", () => {
+    const host = document.createElement("div");
+    renderRecordTools(host, { docDir: "/tmp/r.zettel", butler: "http://127.0.0.1:4321" });
+    const selected: string[] = [];
+    const seats = presenceWithWorking(
+      [{ agent: "connected/peer", since: 1_785_000_000_000 }],
+      [
+        { seat: "connected/peer", thread: "12.cGVlcg", since: 1_785_000_010_000 },
+        { seat: "agent/doing-work", thread: "34.d29yaw", since: 1_785_000_020_000 },
+      ],
+    );
+
+    expect(seats).toEqual([
+      { agent: "connected/peer", since: 1_785_000_000_000, connected: true, workingThread: "12.cGVlcg" },
+      { agent: "agent/doing-work", since: 1_785_000_020_000, connected: false, workingThread: "34.d29yaw" },
+    ]);
+    renderRecordPresence(host, seats, 1_785_000_030_000, (thread) => selected.push(thread));
+
+    const controls = [...host.querySelectorAll<HTMLButtonElement>(".record-seat-presence-action")];
+    expect(controls).toHaveLength(2);
+    expect(host.querySelectorAll(".record-seat-working-marker")).toHaveLength(2);
+    expect(controls[1]?.getAttribute("aria-label")).toContain("agent/doing-work");
+    controls[1]?.click();
+    expect(selected).toEqual(["34.d29yaw"]);
+    const tooltip = host.querySelector(`[id='${controls[1]?.getAttribute("aria-describedby")}']`);
+    expect(tooltip?.getAttribute("data-label")).toContain("watcher not connected");
   });
 });

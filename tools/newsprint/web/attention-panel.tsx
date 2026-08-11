@@ -121,6 +121,13 @@ const SeatChip = ({ seat }: { readonly seat: string }) => {
   );
 };
 
+const AttentionIcon = () => (
+  <svg className="attention-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+    <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" />
+    <path d="M10 21h4" />
+  </svg>
+);
+
 /**
  * A roster row: avatar, full seat name, and its status as TEXT.
  *
@@ -277,7 +284,7 @@ const Panel = ({ state, handlers, now }: {
         tooltip={bellLabel(model)}
         onClick={handlers.onToggle}
       >
-        <span aria-hidden="true">🔔</span>
+        <AttentionIcon />
         {model.unreadCount > 0 && (
           <span className={`attention-badge${model.unreadMentions > 0 ? " attention-badge-mention" : ""}`}>
             {model.unreadCount}
