@@ -113,3 +113,17 @@ test("a scrub reports no skips, because the live derivation already did", () => 
   store.docAt(1); store.docAt(1);
   expect(seen.length).toBe(after);
 });
+
+test("logKeys returns one key per log entry, in canonical order", () => {
+  const store = storeOf(3);
+  const keys = store.logKeys();
+  expect(keys.length).toBe(3);
+  expect(keys.map((k) => k.seq)).toEqual([1, 2, 3]);
+});
+
+test("logTxnAt returns the transaction at an index, and null outside the log", () => {
+  const store = storeOf(3);
+  expect(store.logTxnAt(0)).not.toBeNull();
+  expect(store.logTxnAt(3)).toBeNull();
+  expect(store.logTxnAt(-1)).toBeNull();
+});

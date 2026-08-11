@@ -4,7 +4,7 @@ import {
   indent, attributesAt, pidEquals,
   type Doc, type Transaction, type Allocator, type Op, type Run, type SkipSink, type PositionId,
 } from "@zettel/model";
-import { createStore, type Store, type ExternalEntry } from "@zettel/editor-core";
+import { createStore, type Store, type ExternalEntry, type OrderKey } from "@zettel/editor-core";
 import { docDigest, type TxnFile } from "./doc-dir.ts";
 import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken, rangeEnd } from "./txn-io.ts";
 import {
@@ -564,6 +564,18 @@ export class Client {
   positionCount(): number { return positionCount(this.store.getDoc()); }
   threads(): Thread[] { return readThreads(this.store.getDoc()); }
   files(): readonly TxnFile[] { return this.txns; }
+
+  // Three passthroughs onto the Store's scrub reads -- newsprint's time-machine scrubber drives
+  // a Client, not a Store, and `store` stays `private` on purpose (below): these are exactly the
+  // reads the scrubber needs, not the whole Store, so `applyExternal` remains unreachable from the
+  // newsprint surface -- ADR 023's "no code outside the Store may place a run" holding by
+  // construction rather than only by the grep gate.
+  /** The doc as of the first `count` canonical-order transactions -- the scrubber's reading. */
+  docAt(count: number): Doc { return this.store.docAt(count); }
+  /** One key per logged transaction, canonical order -- the scrub strip's ticks. */
+  logKeys(): readonly OrderKey[] { return this.store.logKeys(); }
+  /** One transaction by log index -- the hover slip's detail. */
+  logTxnAt(index: number): Transaction | null { return this.store.logTxnAt(index); }
 
   // Decode a txn file into the Store's ExternalEntry: the transaction plus the causal key
   // (seq, agent, from-counter) the Store sorts its replay by.

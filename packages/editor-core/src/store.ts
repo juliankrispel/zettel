@@ -111,6 +111,13 @@ export interface Store {
   // docs a reader actually read; rewinding either for a reading of the past would regress the
   // live path to pay for a UI. Deriving into a local is what makes that structural.
   docAt(count: number): Doc;
+  // The canonical order of the log, as keys only -- what the scrubber's strip draws one tick per.
+  // O(log length), which is intrinsic: a strip that draws N ticks reads N entries. Keys only, so a
+  // caller cannot accidentally hold the whole transaction set alive to colour some pixels.
+  logKeys(): readonly OrderKey[];
+  // One transaction, by log index -- the hover slip's detail (its kind, its claimed time). Indexed
+  // rather than bulk so hovering one tick costs one entry, never the log.
+  logTxnAt(index: number): Transaction | null;
   // Commands IN: build a LOCAL transaction against the current doc with a session allocator, then
   // record it (history + log + clock + re-derive), fire onCommit, and report the txn + id range.
   // `seq` is the caller's Lamport rank for this txn's OrderKey; `build` mirrors the client's own
@@ -364,6 +371,10 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     return doc;
   };
 
+  const logKeys = (): readonly OrderKey[] => log.map((e) => e.order);
+  const logTxnAt = (index: number): Transaction | null =>
+    index >= 0 && index < log.length ? log[index]!.txn : null;
+
   const takeHints = (): readonly HintLink[] | undefined => {
     getDoc(); // derive first, so the chain handed back ends at the doc a caller is about to read
     const chain = hints;
@@ -517,5 +528,5 @@ export const createStore = (base: Doc, opts: StoreOptions): Store => {
     return true;
   };
 
-  return { agent, getDoc, docAt, commit, undo, redo, applyExternal, onCommit, subscribe, takeHints, debugApplyCount: () => applyCount, debugScrubApplyCount: () => scrubApplyCount };
+  return { agent, getDoc, docAt, logKeys, logTxnAt, commit, undo, redo, applyExternal, onCommit, subscribe, takeHints, debugApplyCount: () => applyCount, debugScrubApplyCount: () => scrubApplyCount };
 };
