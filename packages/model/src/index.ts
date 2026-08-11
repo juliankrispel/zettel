@@ -26,3 +26,4 @@ export * from "./history.js";
 export * from "./attribution.js";
 export * from "./canonical-json.js";
 export * from "./serialize.js";
+export * from "./whole-record.js";
