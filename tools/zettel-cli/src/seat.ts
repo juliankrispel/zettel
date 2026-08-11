@@ -420,4 +420,6 @@ export const cmdGlobalSeat = (
   if (!isMintableSeat(next)) throw new Error(seatRefusal(next, "zettel seat --global"));
   writeGlobalSeat(next, opts);
   console.log(`global seat is now ${next}${before && before.seat !== next ? `  (was ${before.seat})` : ""}`);
+  // Same promise as init's `seat stored` line, so it carries the same condition. See persistSeat.
+  console.log("  read from a terminal only — a script, CI step, or test passes --agent <name> or sets ZETTEL_AGENT");
 };

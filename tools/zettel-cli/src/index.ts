@@ -663,6 +663,11 @@ const persistSeat = (dir: string, read: SeatRead): void => {
   // or by any transport yet invented. See seat.ts.
   writeGlobalSeat(read.seat);
   console.log(`  seat stored : ${identityPath()}  (global human default — never inside the record, so it cannot travel with it)`);
+  // The other half of the same fact. Storing the seat and reading it are gated differently:
+  // requireAgent passes `allowGlobal: process.stdin.isTTY`, so this file is consulted only from
+  // an interactive terminal. Saying only that it was stored is a promise at one boundary that
+  // the next command breaks at another -- ADR 021's shape, and the reason this line exists.
+  console.log("                read from a terminal only — a script, CI step, or test passes --agent <name> or sets ZETTEL_AGENT");
 };
 
 // `positionals` already has every option removed AND stops being option-scanned at the free-text

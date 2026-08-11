@@ -147,6 +147,30 @@ test("zettel seat --global works through the CLI", () => {
   rmSync(d, { recursive: true, force: true });
 });
 
+test("init says the stored default is read only from a terminal, and names both escapes", () => {
+  const d = tmp();
+  const rec = `${d}/r.zettel`;
+  const init = cli(["init", rec, "--agent", "julian"], d);
+  // The store is real and already asserted below. What init never said is the condition on
+  // READING it: a reader of this output must be able to predict the next write verb, which in
+  // a non-TTY context refuses -- and then advises the very command whose result it declined.
+  assert.match(init, /seat stored : .*identity\.json/, init);
+  assert.match(init, /terminal/, `init must say the default is read from a terminal, got: ${init}`);
+  assert.match(init, /--agent/, `init must name the --agent escape, got: ${init}`);
+  assert.match(init, /ZETTEL_AGENT/, `init must name the ZETTEL_AGENT escape, got: ${init}`);
+  rmSync(d, { recursive: true, force: true });
+});
+
+test("seat --global makes the same promise, with the same condition attached", () => {
+  const d = tmp();
+  const out = cli(["seat", "--global", "julian-krispel"], d);
+  assert.match(out, /global seat is now julian-krispel/, out);
+  assert.match(out, /terminal/, `seat --global must say the default is read from a terminal, got: ${out}`);
+  assert.match(out, /--agent/, `seat --global must name the --agent escape, got: ${out}`);
+  assert.match(out, /ZETTEL_AGENT/, `seat --global must name the ZETTEL_AGENT escape, got: ${out}`);
+  rmSync(d, { recursive: true, force: true });
+});
+
 test("--help prints the front page and runs no verb", () => {
   const d = tmp();
   const out = cli(["--help"], d);
