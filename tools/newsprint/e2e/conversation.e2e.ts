@@ -199,7 +199,19 @@ test("G5-ii: after clicking Reply, real keystrokes land in the composer, not the
   }
 });
 
-test("clicking a text anchor opens its comment thread without duplicating the quote in the rail", async ({ page }) => {
+// The anchor click SELECTS; the rail card OPENS. That split is deliberate (boot.ts's
+// `selectThread`, carved out of `openThread` in 7f38d97: "they mark the text as active but do not
+// summon the pane just because a reader clicked commented prose") and is pinned in jsdom by
+// marginalia-visible.test.ts's "clicking the anchored text selects its thread without opening the
+// pane". This gate was written the day BEFORE that split and went on asserting the old contract —
+// it clicked the anchor and waited for `#pane` — which is a stale gate, not a defect: the surface
+// really does what its own tests say, and the pane really does hold the one quote.
+//
+// It is still worth asserting HERE, in real Chromium, and not only in jsdom: a real click on
+// commented prose also moves the caret, and `onAnchorClick` returns early on a non-collapsed
+// selection, so a jsdom `element.click()` (which moves no focus and leaves no selection) cannot
+// tell "deliberately declined to open the pane" from "the handler never ran at all".
+test("clicking a text anchor selects its thread, and the pane it opens from the rail holds the only quote", async ({ page }) => {
   const s = await startSession();
   try {
     await page.goto(s.url);
@@ -219,7 +231,14 @@ test("clicking a text anchor opens its comment thread without duplicating the qu
     const threadHandle = await card.getAttribute("data-thread");
     expect(threadHandle).toBeTruthy();
 
-    await page.locator(`[class~="zthread-${threadHandle}"]`).first().click();
+    const anchor = page.locator(`[class~="zthread-${threadHandle}"]`).first();
+    await anchor.click();
+    await expect(anchor, "the click did not reach the anchor's own thread").toHaveClass(/zthread-active/);
+    await expect(page.locator("#pane"), "reading commented prose summoned the Margin uninvited")
+      .toHaveAttribute("aria-hidden", "true");
+
+    // The quote lives in the pane, exactly once, and the rail card is what summons it.
+    await card.click();
     await expect(page.locator("#pane")).toBeVisible();
     await expect(page.locator(".pane-excerpt")).toContainText(sentence);
   } finally {
@@ -379,7 +398,16 @@ test("carried (Task 5 review): the resolved/orphaned group is never absolutely p
     const resolved = zettel(["--agent", s.seat, "resolve", s.rec, threadHandle!], s.home);
     expect(resolved.status, resolved.stderr || resolved.stdout).toBe(0);
 
-    await expect(page.locator(".rail-group")).toBeVisible({ timeout: 10_000 });
+    // THE GROUP IS OPENED FROM THE MASTHEAD, not from its own summary. 5ba9957 moved the count
+    // line into the fixed comment controls (`aria-controls="rail-resolved-group"`) and made the
+    // `<details>`'s native summary screen-reader-only (`.rail-group summary` is the 1px clip in
+    // newsprint.css). A collapsed group is therefore a real element with a ZERO-height box, which
+    // is what this line's original `toBeVisible()` has been reporting as "hidden" ever since —
+    // the group was always there, and the geometry below was always true; nothing ever expanded
+    // it. Drive the affordance a reader actually has, then measure.
+    await expect(page.locator(".rail-group")).toHaveCount(1, { timeout: 10_000 });
+    await page.getByRole("button", { name: /^Show resolved comments/ }).click();
+    await expect(page.locator(".rail-group")).toBeVisible();
 
     // In normal flow, not absolutely positioned: neither the `<details>` nor its `.rail-card`
     // children ever receive a `top`/`position:absolute` from the rail's placement pass (only the

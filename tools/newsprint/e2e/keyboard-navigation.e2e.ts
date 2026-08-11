@@ -43,9 +43,23 @@ test("the record, selection tools, comments, pane resize, and reply flow are key
     await expect(page.locator(".floating-toolbar.is-open")).toHaveCount(0);
     await expect.poll(() => txnNames(s.rec).length).toBeGreaterThan(beforeComment.length);
 
+    // ...and it hands the caret to the fresh reply editor, one frame later (main.ts's
+    // `commentOnSelection`; b487122, "focus new-comment replies", gated in composer-toolbar.e2e.ts
+    // by "a new comment pins and focuses an unobstructed reply editor at the bottom"). Assert that
+    // landing rather than assuming it: it is the fact that decides which direction the walk below
+    // has to travel, and this gate silently assumed the pre-b487122 answer (focus left in the
+    // document) until the day that changed.
+    await expect(page.locator(".composer-input")).toBeFocused();
+
     // F6 reaches the thread index and then the pane. Local Tab order exposes its header actions,
     // keyboard separator, and composer; entering the composer reveals its Reply shortcut.
-    await page.keyboard.press("F6");
+    //
+    // Shift+F6, because the caret is already inside the pane: the regions run masthead → document
+    // → rail → pane → separator (keyboard-navigation.ts's `keyboardRegions`), so ONE step back
+    // from the pane is the thread index. Plain F6 from here would walk forward to the separator
+    // and take three more presses to arrive at the same card — the same journey, spelled as if
+    // nobody knew where they were standing.
+    await page.keyboard.press("Shift+F6");
     await expect(page.locator(".rail-card").first()).toBeFocused();
     await page.keyboard.press("F6");
     await expect(page.getByRole("button", { name: "Go to quoted text" })).toBeFocused();

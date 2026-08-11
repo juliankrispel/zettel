@@ -130,8 +130,16 @@ test("`zettel edit` itself opens a surface that writes", async () => {
   expect(initialized.status, initialized.stderr || initialized.stdout).toBe(0);
   const bport = await freePort();
   const sport = await freePort();
+  // `--agent` on the EDIT invocation too, and not because a seat is merely convenient here: this
+  // spawn is the third of the four seatless-write failures dbc59df fixed in this file, and it was
+  // left behind because its symptom looked like a hung server ("nothing came up at …/index.html")
+  // rather than a refusal. It is the same cause. `init --agent` deliberately does NOT store the
+  // seat — "cannot be confirmed as a human's choice when stdin is not a terminal" — so the seat a
+  // stranger's terminal would supply from the stored default has to be named here, exactly as the
+  // CLI's own refusal instructs ("a script, CI step, or test passes --agent <name>"). Without it
+  // `zettel edit` exits before spawning either child, and nothing this test asserts can run.
   const edit = spawn("node", [
-    "--import", TSX_LOADER, CLI_ENTRY, "edit", rec,
+    "--import", TSX_LOADER, CLI_ENTRY, "--agent", "julian-krispel", "edit", rec,
     "--port", String(sport), "--butler-port", String(bport), "--no-browser",
   ], {
     cwd: home, stdio: ["ignore", "pipe", "pipe"],
@@ -218,7 +226,13 @@ test("with the bundle loaded, the surface becomes editable and says it is ready"
     await expect(page.locator("#booting")).toBeHidden();
     await expect(page.locator("#record-tools")).toContainText(basename(s.rec));
     await expect(page.locator(".record-path")).toHaveAttribute("title", s.rec);
-    await expect(page.locator(".record-command button")).toHaveText("Invite agent");
+    // Named by its accessible name, not by position. `.record-command` stopped being one command
+    // per element when record-tools.tsx gave `KeyboardHelp`'s root the same class to inherit the
+    // command styling (`className="record-command keyboard-help"`), so the bare descendant
+    // selector now resolves to two buttons and strict mode refuses it. The property is unchanged —
+    // the invite-agent command shows its own label — and `aria-label` is the one spelling of it
+    // that cannot be captured by a neighbour that happens to share a class.
+    await expect(page.locator('.record-command button[aria-label="Invite agent"]')).toHaveText("Invite agent");
   } finally {
     s.stop();
   }

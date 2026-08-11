@@ -215,10 +215,18 @@ test("the wide Margin docks beside live prose, remeasures its rail, and becomes 
     await page.locator("#pane").evaluate((pane) => { pane.scrollTop = 0; });
     await expect(page.locator("#pane-sticky-header")).not.toHaveClass(/is-collapsed/);
 
-    // The chosen marker does not fade: it remains until a later arrival or a target mutation.
-    // Pin that product rule, then remove the reader-local overlay only for the hierarchy plate.
-    await page.waitForTimeout(4_700);
-    await expect(page.locator("[data-passage-marker-line]").first()).toBeVisible();
+    // The marker LEAVES on its own. It enters, lingers long enough to identify the passage a
+    // reader was sent to, and exits through a short pigment fade (passage-marker.ts's `linger` +
+    // `exitDuration`, ~2.5s all told). These three lines used to pin the opposite — "the chosen
+    // marker does not fade" — and they were not wrong when written (c9a7fa2, 15:25) : the plan
+    // said so. An hour later, on a branch that merged alongside this one, fe9ab3a amended the
+    // plan's own sentence to the fade and shipped the unit gate for it. Two true statements, a
+    // semantic merge conflict, and this assertion is the loser. The screenshot below wants the
+    // settled reading hierarchy either way, which is what the line before c9a7fa2 waited for.
+    //
+    // Not vacuous: the `.pane-locate` click above already proved this arrival DREW a marker, so
+    // the only way to reach zero here is the exit that fe9ab3a installed.
+    await expect(page.locator("[data-passage-marker-line]")).toHaveCount(0, { timeout: 10_000 });
     await page.locator(".passage-marker-layer").evaluate((layer) => layer.remove());
     await test.info().attach("docked-margin-wide", {
       body: await page.screenshot(), contentType: "image/png",
