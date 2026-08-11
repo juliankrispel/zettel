@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { cmdSeat, cmdGlobalSeat, writeStoredSeat, readStoredSeat, readGlobalSeat } from "../src/seat.ts";
+import { cmdSeat, cmdGlobalSeat, writeStoredSeat, readStoredSeat, readGlobalSeat, writeGlobalSeat } from "../src/seat.ts";
 
 const tmp = () => {
   const d = `/tmp/zettel-seatverb-test-${Math.random().toString(36).slice(2)}`;
@@ -147,7 +147,7 @@ test("zettel seat --global works through the CLI", () => {
   rmSync(d, { recursive: true, force: true });
 });
 
-test("init says the stored default is read only from a terminal, and names both escapes", () => {
+test("init says the stored default is read back only when stdin is a terminal, and names both escapes", () => {
   const d = tmp();
   const rec = `${d}/r.zettel`;
   const init = cli(["init", rec, "--agent", "julian"], d);
@@ -155,7 +155,7 @@ test("init says the stored default is read only from a terminal, and names both 
   // READING it: a reader of this output must be able to predict the next write verb, which in
   // a non-TTY context refuses -- and then advises the very command whose result it declined.
   assert.match(init, /seat stored : .*identity\.json/, init);
-  assert.match(init, /terminal/, `init must say the default is read from a terminal, got: ${init}`);
+  assert.match(init, /stdin is a terminal/, `init must say the default is read back only when stdin is a terminal, got: ${init}`);
   assert.match(init, /--agent/, `init must name the --agent escape, got: ${init}`);
   assert.match(init, /ZETTEL_AGENT/, `init must name the ZETTEL_AGENT escape, got: ${init}`);
   rmSync(d, { recursive: true, force: true });
@@ -165,7 +165,7 @@ test("seat --global makes the same promise, with the same condition attached", (
   const d = tmp();
   const out = cli(["seat", "--global", "julian-krispel"], d);
   assert.match(out, /global seat is now julian-krispel/, out);
-  assert.match(out, /terminal/, `seat --global must say the default is read from a terminal, got: ${out}`);
+  assert.match(out, /stdin is a terminal/, `seat --global must say the default is read back only when stdin is a terminal, got: ${out}`);
   assert.match(out, /--agent/, `seat --global must name the --agent escape, got: ${out}`);
   assert.match(out, /ZETTEL_AGENT/, `seat --global must name the ZETTEL_AGENT escape, got: ${out}`);
   rmSync(d, { recursive: true, force: true });
@@ -243,4 +243,97 @@ test("a multi-token seat name refuses and stores nothing", () => {
   } finally {
     rmSync(d, { recursive: true, force: true });
   }
+});
+
+// A raw spawn, because the cases below are about commands that REFUSE: `cli` throws on a
+// non-zero exit and would swallow the very output under test.
+const cliRaw = (args: string[], cwd: string, env: NodeJS.ProcessEnv = {}) =>
+  spawnSync("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args], {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, ZETTEL_AGENT: "", XDG_CONFIG_HOME: join(cwd, "xdg"), ...env },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+// ---- the seat verb answers for the NEXT write, not for the store --------------------------
+//
+// `zettel seat` is the one verb whose whole job is "who will I write as?", so it is the door a
+// scripted caller consults first. Resolving it with `allowGlobal: true` while every write
+// resolves with `allowGlobal: process.stdin.isTTY` makes it answer a question nobody asked: what
+// a DIFFERENT process, at a terminal, would write as. That is ADR 021's shape — a promise at one
+// boundary the next command breaks at another — which is the defect this branch exists to close
+// at `init`, still standing at the door most likely to be asked.
+test("zettel seat does not name a seat the very next write refuses", () => {
+  const d = tmp();
+  const rec = `${d}/r.zettel`;
+  cli(["init", rec, "--agent", "julian"], d);
+
+  const shown = cliRaw(["seat", rec], d);
+  const wrote = cliRaw(["append", rec, "hello"], d);
+  const said = `${shown.stdout}${shown.stderr}`;
+
+  // The precondition, asserted rather than assumed: this harness is non-TTY, so the write really
+  // does refuse. If this ever passes, the pairing below is measuring nothing.
+  assert.notEqual(wrote.status, 0, `precondition: a non-TTY write must refuse, got: ${wrote.stdout}${wrote.stderr}`);
+  // It must still SHOW the stored default -- hiding it would trade one wrong answer for another,
+  // and `seat` is also how you find out what is on disk.
+  assert.match(said, /julian/, said);
+  assert.match(said, /stdin is a terminal/, `seat must say the name it printed is not what this context writes as, got: ${said}`);
+  assert.match(said, /--agent/, `seat must name the --agent escape, got: ${said}`);
+  assert.match(said, /ZETTEL_AGENT/, `seat must name the ZETTEL_AGENT escape, got: ${said}`);
+  rmSync(d, { recursive: true, force: true });
+});
+
+test("zettel seat --global carries the condition when it SHOWS the default, not only when it sets one", () => {
+  const d = tmp();
+  cli(["seat", "--global", "julian-krispel"], d);
+  const shown = cliRaw(["seat", "--global"], d);
+  const said = `${shown.stdout}${shown.stderr}`;
+  assert.match(said, /julian-krispel/, said);
+  assert.match(said, /stdin is a terminal/, `the show branch must carry the same condition as the set branch, got: ${said}`);
+  rmSync(d, { recursive: true, force: true });
+});
+
+// The sibling branch of the function this branch fixed. A session seat is never stored, so init
+// advises `zettel seat --global` -- to a caller that, being a session, is non-TTY by
+// construction and will never be allowed to read the result back.
+test("init's advice to a session seat carries the condition on reading it back", () => {
+  const d = tmp();
+  const rec = `${d}/r.zettel`;
+  const born = cliRaw(["init", rec], d, { ZETTEL_AGENT: "agent/session-abc" });
+  const said = `${born.stdout}${born.stderr}`;
+  assert.equal(born.status, 0, said);
+  assert.match(said, /seat stored : no/, said);
+  assert.match(said, /zettel seat --global/, said);
+  assert.match(said, /stdin is a terminal/, `advice a script cannot use must say so where it is given, got: ${said}`);
+  rmSync(d, { recursive: true, force: true });
+});
+
+// The gate is `process.stdin.isTTY`, so "from a terminal" is only approximately true: a human at
+// a real terminal, piping handles into a loop, has a non-TTY stdin and is refused despite
+// satisfying every word of the message. The whole point of these lines is that a reader can
+// predict the next write, so they are worded against the thing actually tested.
+test("the write refusal names the condition the gate actually applies", () => {
+  const d = tmp();
+  const rec = `${d}/r.zettel`;
+  cli(["init", rec, "--agent", "julian"], d);
+  const wrote = cliRaw(["append", rec, "hello"], d);
+  const said = `${wrote.stdout}${wrote.stderr}`;
+  assert.notEqual(wrote.status, 0, said);
+  assert.match(said, /stdin is a terminal/, `the refusal must name stdin, which is what is tested, got: ${said}`);
+  rmSync(d, { recursive: true, force: true });
+});
+
+// The global default ranks BELOW a record seat in resolveSeat, so storing a record seat over one
+// makes the record seat win. Announcing the opposite sends a person off to unset an override
+// that was never in their way.
+test("storing a record seat over a global default does not claim the global still wins", () => {
+  const d = tmp();
+  const c = cfg();
+  writeGlobalSeat("julian", c);
+  const { err } = capture(() => cmdSeat(d, "julian-laptop", null, { ...c, env: null, derived: null, allowGlobal: true }));
+  assert.equal(readStoredSeat(d, c)?.seat, "julian-laptop");
+  assert.doesNotMatch(err, /takes priority/, `the record seat outranks the global default, got: ${err}`);
+  rmSync(d, { recursive: true, force: true });
+  rmSync(c.configDir, { recursive: true, force: true });
 });

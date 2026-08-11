@@ -224,6 +224,42 @@ export const resolveSeat = (
   return null;
 };
 
+/**
+ * THE CONDITION on reading a stored human default, as one function every door calls.
+ *
+ * It used to be spelled `process.stdin.isTTY` at the write doors and hard-coded `true` at the
+ * seat verb, and that drift is exactly how `zettel seat` came to answer for a process other than
+ * the one asking: it reported the name a DIFFERENT run, at a terminal, would write as. Two
+ * spellings of one rule is one spelling too many — the same reason `requireAgent` exists instead
+ * of a per-verb allowlist.
+ *
+ * `isTTY` AND NOT "is a terminal": the two part company constantly. `zettel seat rec | less`,
+ * `cat handles.txt | while read h; do zettel comment …; done`, and every `spawnSync` in a test
+ * are all run by a person at a terminal whose stdin is a pipe. The gate refuses all three, so
+ * every message about it is worded against stdin rather than against the terminal.
+ */
+export const globalSeatIsReadable = (): boolean => process.stdin.isTTY === true;
+
+/**
+ * The words that condition is said in, in ONE place, because it is printed at five doors (init's
+ * `seat stored` line, init's advice when nothing was stored, both branches of `seat --global`,
+ * `seat <dir>`, and the write refusal) and five copies of a promise drift into four promises and
+ * a lie.
+ *
+ * TWO CLAUSES, not one sentence, because the doors need different sentences. Some state the
+ * condition as a standing fact ("this is how it is read"), some report it as failing right now
+ * ("...and not here"), and one has to fit inside a thrown Error. A single pre-baked sentence made
+ * every one of them read like two sentences collided — which is its own kind of untrue, in a
+ * message whose entire job is to be understood on the first read. Callers own the sentence and
+ * their own indentation; they do not own the words.
+ */
+export const GLOBAL_SEAT_CONDITION =
+  "read back only when stdin is a terminal (never a pipe, a redirect, or a spawned process)";
+
+/** What to do instead, wherever the condition does not hold. */
+export const SCRIPTED_SEAT_ESCAPES =
+  "a script, CI step, or test passes --agent <name> or sets ZETTEL_AGENT instead";
+
 // ---- the grammar, at every non-interactive door ----------------------------
 //
 // NORMALIZATION SPLITS BY DOOR, and the split is the whole ruling in one line:
@@ -368,17 +404,37 @@ export const cmdSeat = (
   dir: string,
   next: string | undefined,
   fromArgv: string | null,
-  opts?: { env?: string | null; derived?: string | null; configDir?: string | null },
+  opts?: { env?: string | null; derived?: string | null; configDir?: string | null; allowGlobal?: boolean },
 ): void => {
-  const before = resolveSeat(dir, fromArgv, { ...opts, allowGlobal: true });
+  const allowGlobal = opts?.allowGlobal ?? globalSeatIsReadable();
+  // TWO resolutions, and the difference between them is the whole point of this verb.
+  //
+  // `shown` is what is ON DISK — resolved ungated, because "what is stored?" is a fair question
+  // and hiding the answer would trade one wrong reply for another. `acting` is what the NEXT
+  // WRITE VERB will actually get, which is the question a caller is really asking when they run
+  // `zettel seat`. They diverge in exactly one case (a stored global default, gate closed), and
+  // that case used to be reported as the first with no mention of the second.
+  const shown = resolveSeat(dir, fromArgv, { ...opts, allowGlobal: true });
+  const acting = allowGlobal ? shown : resolveSeat(dir, fromArgv, { ...opts, allowGlobal: false });
 
   if (next === undefined) {
-    if (before === null) {
+    if (shown === null) {
       console.log(`no seat set for ${dir}`);
       console.error(`zettel: set one with 'zettel seat ${dir} <name>' (or run 'zettel init' in a new record, which asks).`);
       return;
     }
-    console.log(`${before.seat}  (${describeSource(before, opts)})`);
+    console.log(`${shown.seat}  (${describeSource(shown, opts)})`);
+    // Only reachable when `shown` came from the global default, since every other source is
+    // ungated. Saying nothing here is ADR 021's shape at the door most likely to be consulted:
+    // a name promised by the verb whose entire job is "who will I write as?", refused by the
+    // very next command.
+    if (acting === null) {
+      console.error(
+        `zettel: heads up — that is your stored human default, ${GLOBAL_SEAT_CONDITION}. ` +
+        `Not so here, so a write from this context refuses rather than using it — ` +
+        `pass --agent <name> or set ZETTEL_AGENT.`,
+      );
+    }
     return;
   }
 
@@ -393,9 +449,24 @@ export const cmdSeat = (
 
   // A shadowing override means the seat we just stored will not be what the next command uses.
   // Saying nothing here would make the write look successful and behave like a no-op.
-  if (before !== null && before.source !== "config" && before.seat !== next) {
+  //
+  // ASK THE RESOLVER, rather than restating its precedence table here. The old form tested
+  // `before.source !== "config"`, which is true of the GLOBAL default too — and the global ranks
+  // BELOW a record seat, so storing one over a global announced that the write it had just won
+  // would still be lost, and sent the reader off to unset an override that was never in the way.
+  // A copy of a precedence order is a copy that can be wrong; a call cannot be.
+  const after = resolveSeat(dir, fromArgv, { ...opts, allowGlobal });
+  if (after === null) {
+    // Reachable only for a seat resolveSeat declines to read back: a stored record seat is
+    // honoured only when it names a human (no `/`), so an agent seat stored here is written to
+    // disk and never consulted. Storing it silently is the same no-op-reported-as-success.
     console.error(
-      `zettel: heads up — writes will still use ${before.seat} (${describeSource(before, opts)}), ` +
+      `zettel: heads up — nothing will read that back. A record seat is used only when it names ` +
+      `a human (no '/'), and there is no other identity here, so the next write refuses.`,
+    );
+  } else if (after.seat !== next) {
+    console.error(
+      `zettel: heads up — writes will still use ${after.seat} (${describeSource(after, opts)}), ` +
       `which takes priority over the stored seat.`,
     );
   }
@@ -403,7 +474,7 @@ export const cmdSeat = (
 
 export const cmdGlobalSeat = (
   next: string | undefined,
-  opts?: { configDir?: string | null },
+  opts?: { configDir?: string | null; allowGlobal?: boolean },
 ): void => {
   const before = readGlobalSeat(opts);
 
@@ -414,6 +485,15 @@ export const cmdGlobalSeat = (
       return;
     }
     console.log(`${before.seat}  (${describeSource({ seat: before.seat, source: "global", chosen: before.chosen }, opts)})`);
+    // SHOWING the default makes the same promise SETTING it does, so it carries the same
+    // condition. The set branch said so and the show branch did not, which left the cheaper,
+    // likelier command — the one you run when you are asking rather than deciding — as the one
+    // that told you least.
+    console.log(`  ${GLOBAL_SEAT_CONDITION}`);
+    console.log(`  ${SCRIPTED_SEAT_ESCAPES}`);
+    if (!(opts?.allowGlobal ?? globalSeatIsReadable())) {
+      console.error("zettel: stdin is not a terminal here, so a write from this context refuses rather than using this default.");
+    }
     return;
   }
 
@@ -421,5 +501,6 @@ export const cmdGlobalSeat = (
   writeGlobalSeat(next, opts);
   console.log(`global seat is now ${next}${before && before.seat !== next ? `  (was ${before.seat})` : ""}`);
   // Same promise as init's `seat stored` line, so it carries the same condition. See persistSeat.
-  console.log("  read from a terminal only — a script, CI step, or test passes --agent <name> or sets ZETTEL_AGENT");
+  console.log(`  ${GLOBAL_SEAT_CONDITION}`);
+  console.log(`  ${SCRIPTED_SEAT_ESCAPES}`);
 };
