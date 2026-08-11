@@ -1,0 +1,87 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
+import { readDir } from "../src/doc-io.ts";
+import { resolveHandle, requireHandle } from "../src/handles.ts";
+
+// THE RESOLVER'S OWN GATE. What is on trial here is the ANSWER TO "what is this string",
+// separately from any verb — because the defect this slice fixes was three verbs each
+// answering that question differently, and a resolver that is only tested through verbs
+// can drift back into three answers without any test noticing.
+
+const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
+const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
+const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
+const ROOT = mkdtempSync(join(tmpdir(), "zettel-handles-"));
+const ENV = { ...process.env, ZETTEL_AGENT: "julian", XDG_CONFIG_HOME: join(ROOT, "config"), ZETTEL_NO_BROWSER: "1" };
+
+const zettel = (args: string[]): string =>
+  execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args], {
+    cwd: ROOT, env: ENV, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  });
+
+const DIR = join(ROOT, "r.zettel");
+zettel(["init", DIR]);
+zettel(["append", DIR, "The argument begins here."]);
+// `zettel init` leaves one deliberately-empty "birth block" (see test/read-handles.test.ts) that
+// --handles prints ahead of the appended block, so a bare `/^(\d+\.[A-Za-z0-9_-]+)/m` grabs the
+// empty one — `comment` then refuses it, correctly, for a reason unrelated to this file. Requiring
+// a space + non-space after the handle selects the row that actually has text.
+const BLOCK = /^(\d+\.[A-Za-z0-9_-]+) \S/m.exec(zettel(["read", DIR, "--handles"]))![1]!;
+zettel(["comment", DIR, BLOCK, "Is this the strongest form?"]);
+const THREAD = /thread=(\S+)/.exec(zettel(["read", DIR, "--comments"]))![1]!;
+zettel(["reply", DIR, THREAD, "Beat one: zebras.\n---\nBeat two: narwhals."]);
+const REPLIES = [...zettel(["read", DIR, "--thread", THREAD]).matchAll(/reply=(\S+)/g)].map((m) => m[1]!);
+const REPLY = REPLIES.at(-1)!;
+
+const doc = () => { const { baseJson, txns } = readDir(DIR); return loadDoc(baseJson, txns); };
+
+test("resolveHandle names the grain of a block handle", () => {
+  const found = resolveHandle(doc(), BLOCK);
+  assert.equal(found?.kind, "block");
+  assert.equal(found?.handle, BLOCK);
+});
+
+test("resolveHandle names the grain of a thread handle, labelled or bare", () => {
+  assert.equal(resolveHandle(doc(), THREAD)?.kind, "thread");
+  assert.equal(resolveHandle(doc(), `thread=${THREAD}`)?.kind, "thread");
+  assert.equal(resolveHandle(doc(), `thread=${THREAD}`)?.handle, THREAD, "the label is stripped, never load-bearing");
+});
+
+test("resolveHandle names the grain of a reply handle, and carries its owning thread", () => {
+  const found = resolveHandle(doc(), `reply=${REPLY}`);
+  assert.equal(found?.kind, "reply");
+  assert.equal(found?.handle, REPLY);
+  assert.equal(found?.kind === "reply" ? found.thread.handle : null, THREAD);
+});
+
+test("resolveHandle returns null for a string that names nothing", () => {
+  assert.equal(resolveHandle(doc(), "999.bm9ib2R5"), null);
+});
+
+test("requireHandle refuses a grain the door does not take, naming both grains and the door that works", () => {
+  // node:assert's throws() does not return the caught error (it returns undefined), so capturing
+  // it for message assertions below needs a try/catch rather than `const err = assert.throws(...)`.
+  let err: Error | undefined;
+  try {
+    requireHandle(doc(), DIR, `reply=${REPLY}`, { accept: ["block"], door: "comment" });
+  } catch (e) {
+    err = e as Error;
+  }
+  assert.ok(err, "requireHandle should have thrown");
+  assert.match(err.message, /reply/i, "says what it got");
+  assert.match(err.message, /block/i, "says what the slot takes");
+  assert.match(err.message, /read .*--handles/, "names where the grain it takes is printed");
+  assert.doesNotMatch(err.message, /parsePositionId/, "the position parser's vocabulary must never reach a user");
+});
+
+test("requireHandle returns the resolution unchanged when the grain is accepted", () => {
+  const found = requireHandle(doc(), DIR, `reply=${REPLY}`, { accept: ["thread", "reply"], door: "retract" });
+  assert.equal(found.kind, "reply");
+  assert.equal(found.handle, REPLY);
+});
