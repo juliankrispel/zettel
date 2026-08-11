@@ -4,7 +4,7 @@ import { doc, marker, text, pid, applyOp, addMark, island } from "@zettel/model"
 import { tableIsland, registerBuiltinIslandsForTest, cellKey } from "@zettel/test-islands";
 import { project } from "@zettel/projection";
 import type { ProjTree } from "@zettel/projection";
-import { render, blockTag, safeHref } from "./render.js";
+import { render, renderInert, blockTag, safeHref } from "./render.js";
 import { getIslandView } from "./islands/island-registry.js";
 
 registerBuiltinIslandsForTest();
@@ -63,6 +63,23 @@ test("render root is a contenteditable div", () => {
   const { root } = render(d, project(d));
   expect(root.tagName).toBe("DIV");
   expect(root.getAttribute("contenteditable")).toBe("true");
+});
+
+// The property `renderInert` exists to guarantee -- no editable node, at any depth -- is a
+// view-dom property first, not only a tools/newsprint/web one: `renderScrub` (the time-machine
+// scrub consumer) just calls this function and trusts it. Pinning it HERE, beside `renderInert`
+// itself, catches a regression (someone adding a `contenteditable` line to this function, or to
+// a block renderer it calls) at the source, in the same file review that would touch the
+// function -- rather than relying solely on a downstream consumer's test to notice. Mirrors the
+// "render root is a contenteditable div" test directly above it, for the deliberate contrast:
+// same doc, same project() call, opposite promise.
+test("renderInert produces no contenteditable node, at any depth, and still renders the doc's text", () => {
+  const d = doc(marker(pid("base", 0), "paragraph"), text(pid("base", 1), "hi"));
+  const root = renderInert(d, project(d));
+  expect(root.tagName).toBe("DIV");
+  expect(root.getAttribute("contenteditable")).toBeNull();
+  expect(root.querySelectorAll("[contenteditable]").length).toBe(0);
+  expect(root.textContent).toBe("hi");
 });
 
 test("OffsetMap records marker id and ordered inline (node,len) per block", () => {

@@ -6,28 +6,32 @@
 // it. In scrub mode the promise is not made at all -- a keystroke has nowhere to land because
 // there is no editable node, unconstructible rather than merely refused.
 //
-// It reuses `renderChild` -- the SAME block renderers the live editor uses -- so the past and
-// the present are typographically identical, which is what makes a cross-fade between them
-// honest. It must never call `render()`: that function hardcodes `contenteditable="true"` on
-// its root (packages/view-dom/src/render.ts:335), and calling it here would make the promise by
-// accident. `store-is-the-materializer.test.ts`'s ADR 023 gate lives beside this file for the
-// SAME class of reason (a second write path is a regression, not an option) -- this file's own
-// gate is `scrub-render.test.ts`'s contenteditable walk, proven in Task 5 Step 5 to go RED the
-// moment this function is mutated to call `render()`.
+// It renders through `@zettel/view-dom`'s `renderInert` -- the SAME block composition
+// `render()` uses, minus `render()`'s one `contenteditable="true"` line -- so the past and the
+// present are typographically identical, which is what makes a cross-fade between them honest.
+// It must never call `render()` itself, nor hand-compose `renderChild`/`renderBlock` (those are
+// package-internal composition primitives, not designed for an outside caller -- see
+// `packages/view-dom/src/index.ts`'s barrel comment): calling `render()` here would make the
+// editable promise by accident. `store-is-the-materializer.test.ts`'s ADR 023 gate lives beside
+// this file for the SAME class of reason (a second write path is a regression, not an option)
+// -- this file's own gate is `scrub-render.test.ts`'s contenteditable walk, proven in Task 5
+// Step 5 (and re-proven after the `renderInert` refactor) to go RED the moment this function is
+// mutated to call `render()`.
 import type { Doc } from "@zettel/model";
 import { project } from "@zettel/projection";
-import { renderChild, type OffsetMap } from "@zettel/view-dom";
+import { renderInert } from "@zettel/view-dom";
 
 export const renderScrub = (doc: Doc, into: HTMLElement): void => {
   const tree = project(doc);
-  // A throwaway map: `renderChild` requires one, and nothing reads it here. The scrub surface
-  // has no selection to resolve and no reconcile pass -- it is rebuilt wholesale per position,
-  // so there is no prior generation's map to carry forward.
-  const map: OffsetMap = { blocks: new Map() };
-  const next = document.createDocumentFragment();
-  tree.children.forEach((child, i) => next.appendChild(renderChild(child, map, i, doc)));
+  const root = renderInert(doc, tree);
+  // `renderInert` returns its own throwaway root div (it needs one to build against); this
+  // surface's contract is to populate the CALLER's `into` element directly, so only the built
+  // children move over -- `into` itself stays the container, exactly as if this file had built
+  // the fragment by hand. `[...root.childNodes]` snapshots the live NodeList into a plain array
+  // BEFORE any node is moved, so the move (each node is reparented, not cloned) can't skip
+  // entries out from under an in-progress iteration.
   // `replaceChildren`, not `appendChild`: a scrub position replaces the entire prior rendering
   // rather than accumulating alongside it -- there is no reconcile pass to diff against, so
   // each call must be idempotent per position, not additive across positions.
-  into.replaceChildren(next);
+  into.replaceChildren(...root.childNodes);
 };
