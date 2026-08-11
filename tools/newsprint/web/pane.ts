@@ -5,10 +5,10 @@
 // it must never touch `#pane-composer` (Task 7's draft-then-submit composer, whose subtree
 // is never rebuilt: a render landing mid-compose once ate a half-typed draft on this
 // project's other surface, tools/homepage/web). To make that safe by construction rather
-// than by discipline, this module never calls `paneEl.replaceChildren()` -- it owns a single
-// `#pane-body` child of `paneEl` (creating it once, on first render, ahead of any composer
-// the caller may already have appended) and rebuilds only THAT child's children. Any other
-// child of `paneEl` -- today, only ever `#pane-composer` -- is never read, written, or moved.
+// than by discipline, this module never calls `paneEl.replaceChildren()` -- it owns a sticky
+// `#pane-sticky-header` plus one `#pane-body` child (creating them once, on first render, ahead
+// of any composer the caller may already have appended). Any other child of `paneEl` -- today,
+// only ever `#pane-composer` and the resize handle -- is never written or moved.
 // `blocksToHtml`, not `blockToHtml`: a reply's blocks now carry a kind, and consecutive list
 // items must group into ONE <ul> -- a fold over the sequence, which a per-block call cannot do.
 import { blocksToHtml } from "@zettel/marginalia";
@@ -58,15 +58,57 @@ const bodyHost = (paneEl: HTMLElement): HTMLElement => {
   return body;
 };
 
+// A sticky element is bounded by its containing block. Keeping the header inside the short
+// context wrapper made it leave as soon as the replies reached the top of the pane, and keeping
+// it inside `#pane-body` would still make it leave while the sibling composer scrolled. This
+// host is therefore a DIRECT child of the pane's scroll container and precedes every surface it
+// must remain available over.
+const stickyHeaderHost = (paneEl: HTMLElement, body: HTMLElement): HTMLElement => {
+  const existing = paneEl.querySelector<HTMLElement>(":scope > #pane-sticky-header");
+  if (existing) return existing;
+  const el = document.createElement("div");
+  el.id = "pane-sticky-header";
+  paneEl.insertBefore(el, body);
+  return el;
+};
+
+type PaneIconName = "close" | "reopen" | "resolve";
+
+const iconPaths: Record<PaneIconName, readonly string[]> = {
+  close: ["M18 6 6 18", "M6 6l12 12"],
+  reopen: ["M3 12a9 9 0 1 0 3-6.7", "M3 3v5h5"],
+  resolve: ["M20 11.4v.6a8 8 0 1 1-4.7-7.3", "m8.8 11.8 2.3 2.3 7-7"],
+};
+
+const paneIcon = (name: PaneIconName): SVGSVGElement => {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.classList.add("pane-control-icon");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  for (const d of iconPaths[name]) {
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
+  return svg;
+};
+
+const describeIconButton = (button: HTMLButtonElement, label: string, icon: PaneIconName): void => {
+  button.setAttribute("aria-label", label);
+  button.title = label;
+  button.append(paneIcon(icon));
+};
+
 const lifecycleAction = (view: ThreadView, onResolve: RenderPaneOpts["onResolve"], onReopen: RenderPaneOpts["onReopen"]): HTMLButtonElement => {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "pane-action";
   if (view.resolved) {
-    button.textContent = "Reopen";
+    describeIconButton(button, "Reopen thread", "reopen");
     button.addEventListener("click", () => onReopen(view.thread.handle));
   } else {
-    button.textContent = "Resolve";
+    describeIconButton(button, "Resolve thread", "resolve");
     button.addEventListener("click", () => onResolve(view.thread.handle));
   }
   return button;
@@ -81,8 +123,7 @@ const header = (view: ThreadView, opts: RenderPaneOpts): HTMLElement => {
   const close = document.createElement("button");
   close.type = "button";
   close.className = "pane-close";
-  close.textContent = "Close";
-  close.setAttribute("aria-label", "close thread");
+  describeIconButton(close, "Close thread", "close");
   close.addEventListener("click", () => opts.onClose());
   el.append(title, lifecycleAction(view, opts.onResolve, opts.onReopen), close);
   return el;
@@ -247,13 +288,13 @@ const repliesHost = (body: HTMLElement): HTMLElement => {
   return el;
 };
 
-// The header region has nothing that can hold a caret, so it keeps its rebuild-everything
-// behaviour -- in its own child, so it cannot reach the replies list.
-const headHost = (body: HTMLElement): HTMLElement => {
-  const existing = body.querySelector<HTMLElement>(".pane-head");
+// The context region has nothing that can hold a caret, so it keeps its rebuild-everything
+// behaviour -- in its own child, so it cannot reach the replies list or sticky chrome.
+const contextHost = (body: HTMLElement): HTMLElement => {
+  const existing = body.querySelector<HTMLElement>(".pane-context");
   if (existing) return existing;
   const el = document.createElement("div");
-  el.className = "pane-head";
+  el.className = "pane-context";
   body.prepend(el);
   return el;
 };
@@ -325,19 +366,22 @@ const syncTurns = (host: HTMLElement, replies: readonly Reply[], opts: RenderPan
 export const renderPane = (opts: RenderPaneOpts): void => {
   const { view, paneEl } = opts;
   const body = bodyHost(paneEl);
+  const sticky = stickyHeaderHost(paneEl, body);
 
   if (view === null) {
     // Closing empties both regions -- there is no thread to hold state for. `replaceChildren`
     // on `body` itself is still avoided so `#pane-body`'s own children survive as containers.
-    headHost(body).replaceChildren();
+    sticky.replaceChildren();
+    contextHost(body).replaceChildren();
     repliesHost(body).replaceChildren();
     return;
   }
 
-  const head = headHost(body);
-  head.replaceChildren(header(view, opts), excerpt(view));
-  if (view.orphaned) head.append(orphanNote());
-  if (opts.agentWork != null) head.append(agentWork(opts.agentWork, opts.onAgentWorkAction));
+  sticky.replaceChildren(header(view, opts));
+  const context = contextHost(body);
+  context.replaceChildren(excerpt(view));
+  if (view.orphaned) context.append(orphanNote());
+  if (opts.agentWork != null) context.append(agentWork(opts.agentWork, opts.onAgentWorkAction));
 
   syncTurns(repliesHost(body), view.thread.replies, opts);
 };

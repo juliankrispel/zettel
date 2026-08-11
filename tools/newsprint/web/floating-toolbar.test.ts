@@ -266,6 +266,74 @@ test("link editor preserves the document selection while its input is focused", 
   editor.destroy();
 });
 
+test("clicking linked text previews its destination and edits the whole link", () => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const editor = createEditor({ agent: "julian" }).mount(root);
+  editor.type("linked phrase");
+  editor.selectAll();
+  editor.link("https://example.com/initial");
+
+  const detach = attachFloatingToolbar({
+    features: DOCUMENT_FEATURES,
+    host: root,
+    editor: () => editor,
+    getSelection: () => editor.selectionOffsets(),
+    onComment: () => {},
+  });
+
+  const linkedText = root.querySelector("a")!.firstChild!;
+  window.getSelection()!.collapse(linkedText, 3);
+  root.querySelector("a")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+
+  const preview = document.querySelector<HTMLElement>(".floating-link-preview")!;
+  expect(preview.textContent).toContain("https://example.com/initial");
+  const open = preview.querySelector<HTMLAnchorElement>("[aria-label='Open link in new tab']")!;
+  expect(open.getAttribute("href")).toBe("https://example.com/initial");
+  expect(open.getAttribute("target")).toBe("_blank");
+  expect(open.getAttribute("rel")).toBe("noopener noreferrer");
+
+  preview.querySelector<HTMLButtonElement>("[aria-label='Edit link']")!.click();
+  const input = document.querySelector<HTMLInputElement>(".floating-link-input")!;
+  expect(input.value).toBe("https://example.com/initial");
+  input.value = "https://example.com/edited";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  document.querySelector<HTMLButtonElement>("[aria-label='Apply link']")!.click();
+
+  expect(root.querySelector("a")?.getAttribute("href")).toBe("https://example.com/edited");
+
+  detach();
+  editor.destroy();
+});
+
+test("a blocked link can be previewed for editing but cannot be opened", () => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const editor = createEditor({ agent: "julian" }).mount(root);
+  editor.type("unsafe link");
+  editor.selectAll();
+  editor.link("javascript:alert(1)");
+
+  const detach = attachFloatingToolbar({
+    features: DOCUMENT_FEATURES,
+    host: root,
+    editor: () => editor,
+    getSelection: () => editor.selectionOffsets(),
+    onComment: () => {},
+  });
+
+  const anchor = root.querySelector("a")!;
+  expect(anchor.hasAttribute("href"), "fixture: the renderer must have blocked this scheme").toBe(false);
+  window.getSelection()!.collapse(anchor.firstChild!, 2);
+  anchor.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+
+  expect(document.querySelector(".floating-link-preview")?.textContent).toContain("javascript:alert(1)");
+  expect(document.querySelector("[aria-label='Open link in new tab']")).toBeNull();
+
+  detach();
+  editor.destroy();
+});
+
 test("detach removes the toolbar shell and stops later mouseups", () => {
   const { parent, host, toolbar, mouseup, detach } = setup();
   selectText(host, rect(200, 100, 80, 16));
