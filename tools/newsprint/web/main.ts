@@ -1588,7 +1588,15 @@ const load = async (): Promise<void> => {
     if (intent === null) return;
     e.preventDefault();
     if (intent.kind === "exit") { exitScrub(); return; }
-    scrub.positionTo(stepPosition(scrub.position() ?? 0, intent.delta, client!.logKeys().length));
+    // ABSENCE REFUSES; IT NEVER SUBSTITUTES (house law; final whole-branch review, Minor-B). This
+    // read used to be `scrub.position() ?? 0` -- and `null` means "not scrubbing", while `0` means
+    // "the base document", so the substitution turned "I don't know where you are" into a jump to
+    // the very start of the record: the loudest possible wrong answer to an arrow key. The
+    // `scrub.active()` guard above already makes `null` unreachable here; doing nothing is the
+    // honest response if that ever stops being true.
+    const at = scrub.position();
+    if (at === null) return;
+    scrub.positionTo(stepPosition(at, intent.delta, client!.logKeys().length));
   });
 };
 

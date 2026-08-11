@@ -139,6 +139,7 @@ test("minting a thread advances the editor's own allocator past every id the cli
   const editor = mountSeeded(client);
   const posted: { name: string }[] = [];
   const writer = createWriter({
+    editorReady: () => true,
     client, editor, post: (f) => posted.push(f),
     scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
     boundary: immediateBoundary(editor, client),
@@ -199,6 +200,7 @@ test("a pending local burst is flushed before a thread is minted", () => {
   const editor = mountSeeded(client);
   let flushed = 0;
   const writer = createWriter({
+    editorReady: () => true,
     client, editor, post: () => {},
     scheduler: { flush: () => { flushed++; }, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
     boundary: immediateBoundary(editor, client),
@@ -212,6 +214,7 @@ test("a mint is refused while an IME composition is open, rather than anchored a
   const client = seedRecord("Zettel is different.");
   const editor = mountSeeded(client);
   const writer = createWriter({
+    editorReady: () => true,
     client, editor, post: () => {},
     // flush() is a deliberate no-op while composing (commit-scheduler.ts), so pending work
     // survives the flush -- which is exactly the signal that the doc is not safe to anchor to.
@@ -231,6 +234,7 @@ test("the refusal is a MintRefusedError, not a bare Error -- callers can catch i
   const client = seedRecord("Zettel is different.");
   const editor = mountSeeded(client);
   const writer = createWriter({
+    editorReady: () => true,
     client, editor, post: () => {},
     scheduler: { flush: () => {}, pendingCount: () => 1, onCommit: () => {}, setComposing: () => {} },
     boundary: immediateBoundary(editor, client),
@@ -272,10 +276,13 @@ test("editorReady() === false refuses BEFORE minting: nothing is minted, nothing
   editor.destroy();
 });
 
-// `editorReady` is OPTIONAL (backward compatibility: every OTHER test in this file constructs a
-// writer without it, and must keep behaving exactly as before). Omitting it must not silently
-// refuse everything -- that would be a worse defect than the one this gate exists to catch.
-test("omitting editorReady mints normally -- the guard is opt-in, not a hidden default refusal", () => {
+// The OTHER direction of the same gate, and the reason it is still worth a test of its own now
+// that `editorReady` is REQUIRED (final whole-branch review, F -- it shipped optional, so a second
+// production site that forgot it would have got no refusal and no compiler complaint; forgetting is
+// now a `tsc` error). The refusal must be genuinely CONDITIONAL: a guard that refuses whatever the
+// predicate answers would pass the test above while breaking every write in the surface, which is
+// a worse defect than the one it exists to catch.
+test("editorReady() === true mints normally -- the guard refuses on the predicate, not on principle", () => {
   const client = seedRecord("Zettel is different.");
   const editor = mountSeeded(client);
   const posted: { name: string }[] = [];
@@ -283,6 +290,7 @@ test("omitting editorReady mints normally -- the guard is opt-in, not a hidden d
     client, editor, post: (f) => posted.push(f),
     scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
     boundary: immediateBoundary(editor, client),
+    editorReady: () => true,
   });
   expect(() => writer.comment(1, 7)).not.toThrow();
   expect(posted.length).toBe(1);
@@ -302,6 +310,7 @@ test("writer.reopen flushes, mints through the write door, posts, applies extern
   let flushed = 0;
   const posted: { name: string }[] = [];
   const writer = createWriter({
+    editorReady: () => true,
     client, editor, post: (f) => posted.push(f),
     scheduler: { flush: () => { flushed++; }, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
     boundary: immediateBoundary(editor, client),
@@ -365,6 +374,7 @@ const mintDuringComposition = (open: boolean): { editorNextMint: number; spentBy
     render: () => { editor.setDoc(client.doc); },
   });
   const writer = createWriter({
+    editorReady: () => true,
     client, editor, post: () => {},
     scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
     boundary,
@@ -404,6 +414,7 @@ test("writer.reply computes the mentionable set at send time and mints real ment
   let seats: readonly string[] = [];
   const posted: { name: string; json: string }[] = [];
   const writer = createWriter({
+    editorReady: () => true,
     client, editor,
     post: (f) => posted.push(f),
     mentionableSeats: () => seats,
@@ -446,6 +457,7 @@ test("a mid-IME Resolve click does not interrupt composition -- the render defer
     render: () => { editor.setDoc(client.doc); },
   });
   const writer = createWriter({
+    editorReady: () => true,
     client, editor, post: () => {},
     // A clean scheduler throughout: the defect this gate proves is NOT "pending work survived
     // a flush" (writes.test.ts's separate IME-refusal gate already covers that) -- it is that
@@ -492,6 +504,7 @@ test("writer.reply shows the new reply locally before the wire post settles", ()
   const editor = mountSeeded(client);
   let posted = 0;
   const writer = createWriter({
+    editorReady: () => true,
     client, editor,
     // Production posting is asynchronous. This deliberately does not acknowledge anything:
     // the local editor must still receive the reply during this synchronous write call.
@@ -514,6 +527,7 @@ test("writer.image inserts after the active block and preserves multi-image orde
   client.append("Second block.");
   const editor = mountSeeded(client);
   const writer = createWriter({
+    editorReady: () => true,
     client, editor, post: () => {},
     scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
     boundary: immediateBoundary(editor, client),
@@ -550,6 +564,7 @@ test("writer.react flushes, mints, posts, and the reaction reads back on the thr
   let flushed = 0;
   const posted: { name: string }[] = [];
   const writer = createWriter({
+    editorReady: () => true,
     client, editor, post: (f) => posted.push(f),
     scheduler: { flush: () => { flushed++; }, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
     boundary: immediateBoundary(editor, client),
@@ -578,6 +593,7 @@ test("writer.react with value false retracts the reaction entirely", () => {
   const client = seedRecord("Zettel is different.");
   const editor = mountSeeded(client);
   const writer = createWriter({
+    editorReady: () => true,
     client, editor, post: () => {},
     scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
     boundary: immediateBoundary(editor, client),
@@ -598,6 +614,7 @@ test("writer.react targets a reply independently of the thread", () => {
   const client = seedRecord("Zettel is different.");
   const editor = mountSeeded(client);
   const writer = createWriter({
+    editorReady: () => true,
     client, editor, post: () => {},
     scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
     boundary: immediateBoundary(editor, client),
@@ -622,6 +639,7 @@ test("writer.retractReply flushes, mints, posts, and the reply reads deleted", (
   let flushed = 0;
   const posted: { name: string }[] = [];
   const writer = createWriter({
+    editorReady: () => true,
     client, editor, post: (f) => posted.push(f),
     scheduler: { flush: () => { flushed++; }, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
     boundary: immediateBoundary(editor, client),
@@ -654,6 +672,7 @@ test("writer.editReply rewrites a reply in place, through the write door", () =>
   let flushed = 0;
   const posted: { name: string }[] = [];
   const writer = createWriter({
+    editorReady: () => true,
     client, editor, post: (f) => posted.push(f),
     scheduler: { flush: () => { flushed++; }, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
     boundary: immediateBoundary(editor, client),
@@ -694,6 +713,7 @@ test("a mention survives an edit round trip as a mention, not as a glyph", () =>
   const client = seedRecord("Zettel is different.");
   const editor = mountSeeded(client);
   const writer = createWriter({
+    editorReady: () => true,
     client, editor, post: () => {},
     scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
     boundary: immediateBoundary(editor, client),
@@ -760,6 +780,7 @@ test("an edit can add and remove mentions", () => {
   const client = seedRecord("Zettel is different.");
   const editor = mountSeeded(client);
   const writer = createWriter({
+    editorReady: () => true,
     client, editor, post: () => {},
     scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
     boundary: immediateBoundary(editor, client),
@@ -784,6 +805,7 @@ test("both new verbs refuse to mint while a composition is open, like every othe
   const client = seedRecord("Zettel is different.");
   const editor = mountSeeded(client);
   const writer = createWriter({
+    editorReady: () => true,
     client, editor, post: () => {},
     scheduler: { flush: () => {}, pendingCount: () => 1, onCommit: () => {}, setComposing: () => {} },
     boundary: immediateBoundary(editor, client),

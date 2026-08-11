@@ -65,6 +65,25 @@ test("exiting re-mounts the editor at head", () => {
   expect(mode.active()).toBe(false);
 });
 
+// Final whole-branch review, Minor-B: `position()` shipped with NO test at all, while its one
+// consumer (main.ts's arrow-key listener) substituted on absence -- `scrub.position() ?? 0`, which
+// would have teleported the reader to the base document rather than refusing. Both halves are
+// closed: the consumer now refuses, and the contract it refuses on is pinned here.
+test("position is null when not scrubbing, and the live count while it is", () => {
+  const { mode } = harness();
+  expect(mode.position()).toBeNull();       // before entry -- "not scrubbing", not "position 0"
+  mode.enter();
+  expect(mode.position()).toBe(10);         // entry lands at head (logLength)
+  mode.positionTo(3);
+  expect(mode.position()).toBe(3);
+  mode.positionTo(0);
+  // 0 is a REAL position (the base document) and is reported as such -- which is exactly why null
+  // must never be silently read as 0: the two mean opposite things.
+  expect(mode.position()).toBe(0);
+  mode.exit();
+  expect(mode.position()).toBeNull();
+});
+
 test("positionTo does nothing when scrub is not active", () => {
   const { mode, calls } = harness();
   mode.positionTo(3);

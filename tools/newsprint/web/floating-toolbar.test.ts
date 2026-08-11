@@ -369,6 +369,7 @@ test("a real DOM selection's toolbar comment anchors a thread to exactly the sel
   }).mount(root);
 
   const writer = createWriter({
+    editorReady: () => true,
     client, editor, post: () => {},
     scheduler: { flush: () => {}, pendingCount: () => 0, onCommit: () => {}, setComposing: () => {} },
     // Task 8 fix round 1, Finding 1: writes.ts's render now goes through the shared boundary

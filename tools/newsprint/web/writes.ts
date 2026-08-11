@@ -63,11 +63,19 @@ export interface WriteDeps {
   // same window into one owed render.
   readonly boundary: PeerRenderBoundary;
   readonly mentionableSeats?: () => readonly string[];
-  // Time machine fix round 1, CRITICAL: OPTIONAL, so every existing caller (the 18 construction
-  // sites in writes.test.ts, none of which have ever needed to represent "no editor") keeps
-  // compiling and behaving exactly as before. When a caller DOES supply it, `ensureFlushed`
-  // consults it as the very FIRST thing every verb does -- before `client.<verb>()` mints
-  // anything, before `post()` writes a single byte to the wire. Without this, the newsprint
+  // Time machine fix round 1, CRITICAL -- made REQUIRED by the final whole-branch review (F).
+  //
+  // It shipped OPTIONAL, so that the existing construction sites in the tests kept compiling
+  // unchanged. That convenience was a reopened door: ONE production site supplies it, and a future
+  // second that simply forgot would get NO refusal and no compiler complaint -- silently restoring
+  // the exact half-completed write this branch closed, in the surface's newest and least-walked
+  // code path. Required makes forgetting a `tsc` error instead of a latent record corruption, and
+  // the price is one explicit `() => true` at each test construction site, which also states what
+  // those fixtures were tacitly assuming all along.
+  //
+  // `ensureFlushed` consults it as the very FIRST thing every verb does -- before
+  // `client.<verb>()` mints anything, before `post()` writes a single byte to the wire. Without
+  // this, the newsprint
   // time machine's scrub mode (which tears the `Editor` down entirely, per its own "teardown,
   // not hiding" doctrine) let a write reach `postAndApply`: `client.<verb>()` mints, `post()`
   // WRITES THE TXN TO THE RECORD, and only THEN does `editor.observeIds(...)` throw on the
@@ -77,7 +85,7 @@ export interface WriteDeps {
   // `catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }` blocks
   // at every one of this writer's seven call sites (main.ts) already handle correctly --
   // "unreachable or refused atomically", never "reachable and half-completes".
-  readonly editorReady?: () => boolean;
+  readonly editorReady: () => boolean;
   post(file: { name: string; json: string }): void;
 }
 
@@ -116,7 +124,7 @@ export const createWriter = (deps: WriteDeps): Writer => {
     // any Client verb runs -- an absent editor is not a "flush left work pending" situation,
     // it is "there is nothing for this write to feed its ids to", and the two must not be
     // conflated into one message or one code path.
-    if (deps.editorReady !== undefined && !deps.editorReady()) {
+    if (!deps.editorReady()) {
       throw new MintRefusedError(
         "newsprint: refusing to mint -- the document editor is not mounted",
       );

@@ -19,6 +19,12 @@
 //     to be discovered.
 //
 // Teardown, not hiding: a hidden editable root is still an editable root to everything but the eye.
+//
+// `clampPosition` is IMPORTED, not re-derived (final whole-branch review, E): this file used to
+// hand-copy its two-line body, while `main.ts` -- this module's only caller -- already imports
+// `stepPosition` from the very same module. The dependency existed; only the agreement was
+// optional. "A scrub position is a count in [0, count]" now has exactly one definition.
+import { clampPosition } from "@zettel/marginalia";
 
 export interface ScrubModeOptions {
   readonly composing: () => boolean;
@@ -68,7 +74,7 @@ export const createScrubMode = (opts: ScrubModeOptions): ScrubMode => {
 
   const positionTo = (count: number): void => {
     if (!on) return;
-    pos = Math.max(0, Math.min(Math.trunc(count), opts.logLength()));
+    pos = clampPosition(count, opts.logLength());
     opts.renderAt(pos);
   };
 
