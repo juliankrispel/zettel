@@ -84,21 +84,11 @@ test("thread verbs diagnose a block handle as the other namespace, not as missin
   const block = serializePositionId(PARA);
   const thread = runAs(["comment", dir, block, "x"]).match(/thread (\S+)/)![1]!;
 
-  const cases: [string, string[]][] = [
-    ["reply", ["reply", dir, block, "wrong namespace"]],
-  ];
-
-  for (const [verb, args] of cases) {
-    const r = captureAs(args);
-    assert.notEqual(r.status, 0, `${verb} must refuse a block handle`);
-    assert.match(r.stderr, new RegExp(`no thread ${block}.*names a BLOCK`, "s"), r.stderr);
-    assert.match(r.stderr, /threads are printed by 'zettel read .* --comments'/s, r.stderr);
-  }
-
-  // `retract`, `resolve`, and `react` now go through the shared resolver (src/handles.ts), whose
-  // refusal names both grains and the verb that takes the one the caller actually has — a
-  // different wording from `reply` above, but the same "other namespace, not missing" diagnosis.
+  // `reply`, `retract`, `resolve`, and `react` all go through the shared resolver
+  // (src/handles.ts), whose refusal names both grains and the verb that takes the one the
+  // caller actually has — the "other namespace, not missing" diagnosis, in one wording.
   const sharedResolverCases: [string, string[]][] = [
+    ["reply", ["reply", dir, block, "wrong namespace"]],
     ["retract", ["retract", dir, block]],
     ["resolve", ["resolve", dir, block]],
     ["react", ["react", dir, block, thread, "👍"]],
@@ -119,9 +109,13 @@ test("comment diagnoses a thread handle as the other namespace, not as a missing
 
   const r = captureAs(["comment", dir, thread, "wrong namespace"]);
 
+  // `comment` now diagnoses through the same shared resolver (src/handles.ts) as
+  // reply/retract/resolve/react above, so its wording matches theirs rather than the bespoke
+  // "no block X — that names a THREAD" phrasing this test used to pin.
   assert.notEqual(r.status, 0, "comment must refuse a thread handle");
-  assert.match(r.stderr, new RegExp(`comment: no block ${thread}.*names a THREAD`, "s"), r.stderr);
-  assert.match(r.stderr, /blocks are printed by 'zettel read .* --handles'/s, r.stderr);
+  assert.match(r.stderr, new RegExp(`comment: ${thread} names a THREAD`), r.stderr);
+  assert.doesNotMatch(r.stderr, /not found/, r.stderr);
+  assert.match(r.stderr, /'zettel read .* --handles' prints one for every block/s, r.stderr);
 });
 
 test("a write verb with no derivable identity refuses and writes nothing", () => {

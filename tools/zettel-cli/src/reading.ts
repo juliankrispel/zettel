@@ -4,7 +4,7 @@ import {
 } from "@zettel/model";
 import { project, type BlockNode, type ChildNode } from "@zettel/projection";
 import {
-  isBodyBlock, readThreads, replyToMarkdown,
+  isBodyBlock, replyToMarkdown,
   type Thread,
 } from "@zettel/marginalia";
 import type { ReactionSummary } from "@zettel/island-comment";
@@ -207,22 +207,3 @@ export const renderThread = (thread: Thread): string => {
 
 export const renderThreads = (threads: readonly Thread[]): string =>
   threads.length === 0 ? "(no comments)" : threads.map(renderThread).join("\n\n");
-
-export interface ResolvedThread {
-  readonly thread: Thread;
-  readonly source: "thread" | "reply";
-}
-
-export const resolveThread = (doc: Doc, handle: string): ResolvedThread | null => {
-  const target = unlabeledHandle(handle);
-  for (const thread of readThreads(doc)) {
-    if (thread.handle === target) return { thread, source: "thread" };
-    if (thread.replies.some((reply) => reply.handle === target)) return { thread, source: "reply" };
-  }
-  return null;
-};
-
-export const threadHandleExists = (doc: Doc, handle: string): boolean => {
-  const target = unlabeledHandle(handle);
-  return readThreads(doc).some((thread) => thread.handle === target);
-};

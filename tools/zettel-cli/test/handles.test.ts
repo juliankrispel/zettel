@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -99,4 +99,63 @@ test("requireHandle returns the resolution unchanged when the grain is accepted"
   const found = requireHandle(doc(), DIR, `reply=${REPLY}`, { accept: ["thread", "reply"], door: "retract" });
   assert.equal(found.kind, "reply");
   assert.equal(found.handle, REPLY);
+});
+
+test("no verb reaches parsePositionId with user input — the leak is closed by construction", () => {
+  const src = readFileSync(join(CLI_DIR, "src", "index.ts"), "utf8");
+  assert.doesNotMatch(src, /parsePositionId/, "index.ts must route every argument through requireHandle");
+});
+
+test("reading.ts no longer exports a second resolver", async () => {
+  const reading = await import("../src/reading.ts");
+  assert.equal("resolveThread" in reading, false, "absorbed by handles.ts");
+  assert.equal("threadHandleExists" in reading, false, "absorbed by handles.ts");
+});
+
+test("comment refuses a thread handle by naming the block door", () => {
+  const r = spawnSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "comment", DIR, `thread=${THREAD}`, "x"],
+    { cwd: ROOT, env: ENV, encoding: "utf8" });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /--handles/);
+  assert.doesNotMatch(r.stderr, /parsePositionId/);
+});
+
+test("read --thread accepts a reply handle and prints its owning thread", () => {
+  const out = zettel(["read", DIR, "--thread", `reply=${REPLY}`]);
+  assert.match(out, new RegExp(`thread=${THREAD.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}`));
+});
+
+// ---- THE NAMED EXCEPTION, GATED (Julian, 2026-08-11) ----------------------------------------
+// `answer` takes a thread handle, a reply handle, OR the wake file printed by
+// `watch --next --json`. A wake file is NOT a handle — it is a txn FILENAME under <dir>/txns/ —
+// so routing this slot through requireHandle would refuse it and break watch → answer.
+//
+// A sentence in a plan is a warning; this is the door. A named, tested exception is how a
+// uniformity sweep avoids becoming a flattening. No butler is needed: the wake file is already
+// on disk the moment the thread's txn is written.
+test("answer still accepts a wake FILE, which is not a handle at all", () => {
+  const fresh = join(ROOT, "wake.zettel");
+  zettel(["init", fresh]);
+  zettel(["append", fresh, "Anchor."]);
+  const b = /^(\d+\.[A-Za-z0-9_-]+) \S/m.exec(zettel(["read", fresh, "--handles"]))![1]!;
+
+  const before = new Set(readdirSync(join(fresh, "txns")));
+  zettel(["comment", fresh, b, "Opening a thread."]);
+  const wakeFile = readdirSync(join(fresh, "txns")).find((f) => !before.has(f) && f.endsWith(".json"))!;
+  assert.ok(wakeFile, "the comment must have written a txn to answer against");
+
+  const out = zettel(["answer", fresh, wakeFile, "answered via the wake file"]);
+  assert.match(out, /answered/);
+
+  const t = /thread=(\S+)/.exec(zettel(["read", fresh, "--comments"]))![1]!;
+  assert.match(zettel(["read", fresh, "--thread", t]), /answered via the wake file/,
+    "the answer must land in the thread the wake file names");
+});
+
+test("answer refuses a string that is neither a handle nor a wake file, legibly", () => {
+  const r = spawnSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "answer", DIR, "not-a-thing.json", "x"],
+    { cwd: ROOT, env: ENV, encoding: "utf8" });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /wake file|thread=|reply=/, "the refusal names all three things this slot takes");
+  assert.doesNotMatch(r.stderr, /parsePositionId/);
 });

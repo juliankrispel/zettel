@@ -33,14 +33,14 @@ import {
 } from "./seat.ts";
 import { renderHelp, VERBS } from "./help.ts";
 import {
-  blockHandleExists, blockReading, bodyReadings, renderBody, renderBodyJson, renderThread,
-  renderThreads, resolveThread, unlabeledHandle,
+  blockReading, bodyReadings, renderBody, renderBodyJson, renderThread,
+  renderThreads, unlabeledHandle,
   type BlockReading,
 } from "./reading.ts";
 import { splitBeats } from "./beats.ts";
 import { findReadings, renderFindJson, renderFindText } from "./find.ts";
 import { readSince, renderSince } from "./since.ts";
-import { requireHandle } from "./handles.ts";
+import { requireHandle, resolveHandle } from "./handles.ts";
 import {
   alreadyApplied, currentReading, liveTargetText, quotedTarget, resolveReading, targetFullyDeleted, tokenTarget, touchingAgents,
   validateMessage,
@@ -68,24 +68,11 @@ const positionLike = (v: unknown): v is PositionId =>
   typeof (v as Partial<PositionId>).agent === "string" &&
   typeof (v as Partial<PositionId>).counter === "number";
 
-const blockAsThreadError = (dir: string, handle: string): Error =>
-  new Error(
-    `no thread ${unlabeledHandle(handle)} — that names a BLOCK; ` +
-    `threads are printed by 'zettel read ${dir} --comments'`,
-  );
-
-const threadAsBlockError = (dir: string, handle: string, door: string): Error =>
-  new Error(
-    `${door}: no block ${unlabeledHandle(handle)} — that names a THREAD; ` +
-    `blocks are printed by 'zettel read ${dir} --handles'`,
-  );
-
 const requireBodyBlock = (doc: Doc, dir: string, handle: string, door: string): BlockReading => {
-  const target = unlabeledHandle(handle);
-  const block = blockReading(doc, target);
-  if (block !== null) return block;
-  if (resolveThread(doc, target) !== null) throw threadAsBlockError(dir, target, door);
-  throw new Error(`${door}: block handle not found: ${target}`);
+  const found = requireHandle(doc, dir, handle, { accept: ["block"], door });
+  // `accept: ["block"]` means every other grain has already thrown; this narrows the union.
+  if (found.kind !== "block") throw new Error(`${door}: ${found.handle} is not a block`);
+  return found.reading;
 };
 
 interface WakeContext {
@@ -205,10 +192,14 @@ const cmdRead = (dir: string, flags: ReadonlySet<string>, scope: ReadScopeOption
     if (flags.has("markdown") || flags.has("comments") || flags.has("show-deleted") || flags.has("handles") || flags.has("authors")) {
       throw new Error("read --thread: print one thread by itself; remove the other read-format flags");
     }
-    const target = resolveThread(c.doc, scope.thread);
-    if (target === null) {
-      if (blockHandleExists(c.doc, scope.thread)) throw blockAsThreadError(dir, scope.thread);
-      throw new Error(`thread handle not found: ${unlabeledHandle(scope.thread)}`);
+    // Both grains carry the owning thread, so the courtesy needs no branch: a reply handle
+    // prints the thread it lives in, which is what the spec's table calls the courtesy cell.
+    const target = requireHandle(c.doc, dir, scope.thread, { accept: ["thread", "reply"], door: "read --thread" });
+    // requireHandle's `accept` already enforces these grains at runtime; this re-check exists
+    // only so the compiler narrows `Resolved`'s discriminated union (it cannot see `accept`'s
+    // effect on the return type) and lets `target.thread` typecheck below.
+    if (target.kind !== "thread" && target.kind !== "reply") {
+      throw new Error(`read --thread: unreachable — requireHandle's accept guarantees the grain`);
     }
     console.log(renderThread(target.thread));
     return;
@@ -473,18 +464,16 @@ const cmdReply = async (
   message: string | null,
 ): Promise<void> => {
   const c = clientFor(dir, requireAgent(dir));
-  const target = resolveThread(c.doc, thread);
-  if (target === null) {
-    if (blockHandleExists(c.doc, thread)) throw blockAsThreadError(dir, thread);
-    throw new Error(
-      `thread handle not found: ${thread}. ` +
-      `Copy a thread= handle from 'zettel read ${dir} --comments', ` +
-      "or pass any reply= handle inside that thread.",
-    );
+  const target = requireHandle(c.doc, dir, thread, { accept: ["thread", "reply"], door: "reply" });
+  // requireHandle's `accept` already enforces these grains at runtime; this re-check exists
+  // only so the compiler narrows `Resolved`'s discriminated union (it cannot see `accept`'s
+  // effect on the return type) and lets `target.thread` typecheck below.
+  if (target.kind !== "thread" && target.kind !== "reply") {
+    throw new Error(`reply: unreachable — requireHandle's accept guarantees the grain`);
   }
   const files = buildBeats(c, target.thread.handle, textArg, await mintableSeats(c.doc, butler), message);
   for (const file of files) writeTxn(dir, file);
-  console.log(`replied to ${target.thread.handle}${target.source === "reply" ? ` via ${thread}` : ""}${beatCount(files.length)}${summoned(...files)}${actingSuffix()}`);
+  console.log(`replied to ${target.thread.handle}${target.kind === "reply" ? ` via ${thread}` : ""}${beatCount(files.length)}${summoned(...files)}${actingSuffix()}`);
 };
 
 const cmdAnswer = async (
@@ -496,11 +485,20 @@ const cmdAnswer = async (
 ): Promise<void> => {
   const self = requireAgent(dir);
   const c = clientFor(dir, self);
-  const byHandle = resolveThread(c.doc, targetArg);
+  // THE NAMED EXCEPTION (Julian, 2026-08-11): `answer` is the one slot in this grammar that is
+  // NOT purely a handle. It takes a thread handle, a reply handle, OR the wake FILE printed by
+  // `zettel watch --next --json` — and a wake file is a txn FILENAME under <dir>/txns/, not a
+  // handle at all. `requireHandle` refuses anything it cannot resolve, so routing this argument
+  // through it would refuse a wake file outright and break watch → answer. Resolve nullable
+  // first (`resolveHandle` never throws), fall back to the file-based wake lookup, and refuse
+  // only when BOTH come back empty. A future uniformity sweep that reaches this line should find
+  // the reason it is exempt, not just the fact of it.
+  const byHandle = resolveHandle(c.doc, targetArg);
   const wakeContext = wakeContextFromFile(dir, targetArg, c.doc);
   const thread =
-    byHandle?.thread.handle ??
-    wakeContext.thread;
+    byHandle !== null && (byHandle.kind === "thread" || byHandle.kind === "reply")
+      ? byHandle.thread.handle
+      : wakeContext.thread;
   if (thread === null) {
     throw new Error(
       `cannot find a comment thread for ${targetArg}. ` +
@@ -562,8 +560,8 @@ const cmdRetract = (dir: string, first: string, second: string | undefined, mess
   const c = clientFor(dir, requireAgent(dir));
 
   // Two positionals: unchanged behaviour, byte for byte — thread then reply. What IS new is that
-  // both are resolved rather than passed through, so a labelled handle no longer reaches
-  // parsePositionId (the finding's fourth transcript line).
+  // both are resolved rather than passed through, so a labelled handle no longer reaches the
+  // model's raw position parser (the finding's fourth transcript line).
   if (second !== undefined) {
     const thread = requireHandle(c.doc, dir, first, { accept: ["thread"], door: "retract" });
     const reply = requireHandle(c.doc, dir, second, { accept: ["reply"], door: "retract" });
