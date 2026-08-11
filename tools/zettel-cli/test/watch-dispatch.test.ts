@@ -1,15 +1,29 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as net from "node:net";
 import { CLI, fetchRoster, routeWake, type RosterRead } from "../src/watch/dispatch.ts";
 import type { Wake } from "../src/watch/decide.ts";
+
+// A GENUINELY refused port: bind an ephemeral port, then free it. `http://127.0.0.1:1` looks
+// closed but is not -- port 1 is on undici's Fetch-spec "bad port" blocklist, so a request to it
+// is rejected client-side (no ECONNREFUSED, `failure` comes back "unusable") rather than actually
+// refused. Same fixture bug, same fix, as tools/zettel-cli/test/reply-mentions.test.ts's twin.
+const closedPort = (): Promise<number> =>
+  new Promise((res) => {
+    const srv = net.createServer();
+    srv.listen(0, "127.0.0.1", () => {
+      const { port } = srv.address() as net.AddressInfo;
+      srv.close(() => res(port));
+    });
+  });
 
 // The presence roster IS the dispatch table (spec Part B): roster-present → the holder answers,
 // roster-absent → unheld. This makes two-writers-on-one-seat structurally unreachable rather than
 // guarded against — watch never starts a second session on an occupied seat.
 
 const SELF = "cc/confident-pasteur-d734d6";
-const held = (...seats: string[]): RosterRead => ({ reachable: true, seats: new Set(seats) });
-const noButler: RosterRead = { reachable: false, seats: new Set() };
+const held = (...seats: string[]): RosterRead => ({ reachable: true, seats: new Set(seats), failure: null });
+const noButler: RosterRead = { reachable: false, seats: new Set(), failure: "no-butler" };
 
 const wakes: Wake[] = [
   { file: "julian.800-817.json", from: "julian" },
@@ -89,9 +103,14 @@ test("fetchRoster returns an empty set when no butler is configured", async () =
 });
 
 test("fetchRoster returns an empty set when the butler is unreachable", async () => {
-  // Port 1 is reliably closed; the point is that failure is DEFINED, not thrown.
-  const r = await fetchRoster("http://127.0.0.1:1", 200);
+  // A bound-then-freed port: nothing is listening, so the connection is genuinely refused, and
+  // the point -- failure is DEFINED, not thrown -- is made precisely by checking WHICH defined
+  // failure it is, not just that reachable is false (a "refused" bug that regressed to "unusable"
+  // would pass this test if it only checked `reachable`).
+  const port = await closedPort();
+  const r = await fetchRoster(`http://127.0.0.1:${port}`, 200);
   assert.equal(r.reachable, false);
+  assert.equal(r.failure, "refused");
   assert.deepEqual([...r.seats], []);
 });
 

@@ -49,9 +49,17 @@ test("a butler that accepts but never answers is reported as a timeout", async (
 });
 
 test("a butler that answers with something unusable is neither refused nor slow", async () => {
+  // The first two cases return early inside the `try` (`!res.ok`, `!Array.isArray`) -- neither
+  // ever reaches the `catch` block's own `failed("unusable")` fallthrough at dispatch.ts:71. That
+  // line was unguarded: mutating it to `failed("no-butler")` left 24/24 green, because nothing in
+  // this file's first two cases routes there. "malformed json body" does: a non-JSON body makes
+  // `res.json()` THROW inside the try, which is caught, and which is neither a TimeoutError nor an
+  // ECONNREFUSED cause -- the one route to the catch's own default branch other than a network-
+  // level refusal or timeout.
   for (const [label, handler] of [
     ["500", (_: unknown, res: any) => { res.writeHead(500); res.end("no"); }],
     ["not an array", (_: unknown, res: any) => { res.writeHead(200, { "content-type": "application/json" }); res.end('{"seats":[]}'); }],
+    ["malformed json body", (_: unknown, res: any) => { res.writeHead(200, { "content-type": "application/json" }); res.end("not json at all {"); }],
   ] as const) {
     const srv = createServer(handler as never);
     await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
@@ -64,6 +72,17 @@ test("a butler that answers with something unusable is neither refused nor slow"
       srv.close();
     }
   }
+});
+
+test("a refused connection at a dual-stack localhost is still reported as refused", async () => {
+  // localhost resolves to BOTH ::1 and 127.0.0.1, so a refusal there arrives wrapped in an
+  // AggregateError rather than a plain Error -- measured: the AggregateError's own `.code` is
+  // still ECONNREFUSED, which is why fetchRoster's check does not need to unwrap it. This is the
+  // one code path the header comment's dual-stack claim describes but no test, until now, ran.
+  const port = await closedPort();
+  const read = await fetchRoster(`http://localhost:${port}`, 100);
+  assert.equal(read.reachable, false);
+  assert.equal(read.failure, "refused");
 });
 
 test("no butler configured is its own answer, not a failed read", async () => {
