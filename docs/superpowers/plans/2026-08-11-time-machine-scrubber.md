@@ -49,6 +49,8 @@ chrome only).
 | `scripts/docat-equivalence.test.ts` (create) | Gate 1 — `docAt` ≡ `loadDoc` over the live record, sampled |
 | `packages/marginalia/src/scrub.ts` (create) | DOM-free tick + scrub-position model |
 | `packages/marginalia/src/scrub.test.ts` (create) | the model's behaviour |
+| `packages/marginalia/src/footprint.ts` (create) | which blocks a transaction touched — by lookup, not diff |
+| `packages/marginalia/src/footprint.test.ts` (create) | one-block / two-block / union / threshold |
 | `tools/newsprint/web/scrub-render.ts` (create) | the inert render path (`project` → `renderChild`) |
 | `tools/newsprint/web/scrub-render.test.ts` (create) | unconstructibility — no `contenteditable`, no dispatch |
 | `tools/newsprint/web/scrub-mode.ts` (create) | entry/exit: boundary, flush, presence pause, teardown |
@@ -940,7 +942,186 @@ git commit -m "feat(newsprint): scrub entry obeys the flush, composition and pre
 
 ---
 
-## Task 7: The strip, the slip, the keyboard, and the chrome
+## Task 7: The arrival footprint — which blocks fade
+
+**Files:**
+- Create: `packages/marginalia/src/footprint.ts`
+- Create: `packages/marginalia/src/footprint.test.ts`
+- Modify: `packages/marginalia/src/index.ts` (export)
+
+**Interfaces:**
+- Consumes: `logTxnAt` (Task 3), and a `Doc`'s `Reading` — `blockSpanAt(offset)` and `offsetOf(id)`.
+- Produces: `footprintOf(doc, txns): readonly string[]` — the `agent:counter` block-marker keys the
+  given transactions touched, and `FADE_THRESHOLD`.
+
+**The mechanism is a LOOKUP, not a diff.** Scrubbing one tick applies one transaction, and that
+transaction's ops already name the positions it minted, tombstoned and marked. The changed blocks
+are the transaction's own footprint, resolved through `blockSpanAt`. Cost is bounded by **the ops in
+the range**, never by the record — which is what makes per-block fading cheap enough to be the
+default rather than an optimisation.
+
+**⚠️ `offsetOf` hazard — read before implementing.** `offsetOf(id) === null` means *never seen*, NOT
+*deleted*; a tombstoned id returns a live collapse point. For a footprint that collapse point is
+exactly what you want (a deletion's footprint is where the text used to be), so **do not** filter on
+`isDeleted` here — but do not mistake `null` for "this id was removed" either. Treat `null` as "not
+in this document version" and skip it.
+
+- [ ] **Step 1: Write the failing test**
+
+Create `packages/marginalia/src/footprint.test.ts`:
+
+```ts
+import { test, expect } from "vitest";
+import { footprintOf, FADE_THRESHOLD } from "./footprint.js";
+import { doc, marker, text, pid, tx, spliceAt, type Doc } from "@zettel/model";
+
+// Two paragraphs, so a one-block change is distinguishable from a two-block one.
+const twoBlocks = (): Doc => doc(
+  marker(pid("seed", 0), "paragraph"), text(pid("seed", 1), "first"),
+  marker(pid("seed", 10), "paragraph"), text(pid("seed", 11), "second"),
+);
+
+test("a transaction touching one block yields exactly that block's key", () => {
+  const d = twoBlocks();
+  const t = tx({ origin: "insert", agent: "peer" }, spliceAt(d, 2, 0, [text(pid("peer", 1), "X")]));
+  expect(footprintOf(d, [t])).toEqual(["seed:0"]);
+});
+
+test("a transaction touching two blocks yields both keys, without duplicates", () => {
+  const d = twoBlocks();
+  const t = tx({ origin: "insert", agent: "peer" },
+    ...spliceAt(d, 2, 0, [text(pid("peer", 1), "X")]),
+    ...spliceAt(d, 9, 0, [text(pid("peer", 2), "Y")]));
+  const keys = footprintOf(d, [t]);
+  expect(new Set(keys).size).toBe(keys.length);
+  expect(keys.length).toBe(2);
+});
+
+test("the union across several transactions is deduplicated", () => {
+  const d = twoBlocks();
+  const t1 = tx({ origin: "insert", agent: "peer" }, spliceAt(d, 2, 0, [text(pid("peer", 1), "X")]));
+  const t2 = tx({ origin: "insert", agent: "peer" }, spliceAt(d, 3, 0, [text(pid("peer", 2), "Y")]));
+  expect(footprintOf(d, [t1, t2])).toEqual(["seed:0"]);
+});
+
+test("an empty transaction list has an empty footprint", () => {
+  expect(footprintOf(twoBlocks(), [])).toEqual([]);
+});
+
+test("FADE_THRESHOLD is a fraction of the visible blocks, not a magic count", () => {
+  expect(FADE_THRESHOLD).toBeGreaterThan(0);
+  expect(FADE_THRESHOLD).toBeLessThanOrEqual(1);
+});
+```
+
+- [ ] **Step 2: Run to verify it fails**
+
+Run: `pnpm --config.verifyDepsBeforeRun=false exec vitest run packages/marginalia/src/footprint.test.ts`
+Expected: FAIL — cannot resolve `./footprint.js`.
+
+- [ ] **Step 3: Implement**
+
+Create `packages/marginalia/src/footprint.ts`:
+
+```ts
+// WHICH BLOCKS CHANGED -- answered by lookup, never by diffing two projections.
+//
+// Scrubbing one tick APPLIES ONE TRANSACTION, and that transaction's ops already name the positions
+// it minted, tombstoned and marked. So the changed blocks are the transaction's own FOOTPRINT,
+// resolved to block markers through `blockSpanAt`. This is the same move the memoir makes -- the ids
+// are still in the text, so it is a lookup -- and it is what makes per-block fading cheap enough to
+// be the default. Cost is bounded by the OPS IN THE RANGE, never by the record.
+//
+// `offsetOf` returns null for an id this document version has NEVER SEEN -- it is not a liveness
+// test, and a tombstoned id returns a live collapse point instead. That collapse point is precisely
+// what a footprint wants (a deletion's footprint is where the text used to be), so a deleted id is
+// KEPT. A null is skipped, because it names nothing in this version.
+import { blockLinkKey, offsetOf, readingOf, type Doc, type PositionId, type Transaction } from "@zettel/model";
+
+/**
+ * When the footprint covers at least this FRACTION of the document's blocks, the caller should fade
+ * the whole surface instead: at that scale "everything changed" is the accurate message, not a
+ * shortcut. A fraction rather than a count, so it means the same thing in a short note and a long
+ * spec.
+ */
+export const FADE_THRESHOLD = 0.6;
+
+// Every PositionId an op names, whatever the op's shape. Read STRUCTURALLY rather than through the
+// Op union: a transaction arriving off the wire is untrusted input, and an unrecognized shape must
+// contribute nothing to a fade rather than throw. A fade that crashes the reading is worse than a
+// fade that misses a block.
+const idsOf = (op: unknown): PositionId[] => {
+  const out: PositionId[] = [];
+  const visit = (v: unknown): void => {
+    if (Array.isArray(v)) { for (const x of v) visit(x); return; }
+    if (typeof v !== "object" || v === null) return;
+    const rec = v as Record<string, unknown>;
+    if (typeof rec["agent"] === "string" && typeof rec["counter"] === "number") {
+      out.push({ agent: rec["agent"], counter: rec["counter"] });
+      return;
+    }
+    for (const x of Object.values(rec)) visit(x);
+  };
+  visit(op);
+  return out;
+};
+
+export const footprintOf = (doc: Doc, txns: readonly Transaction[]): readonly string[] => {
+  const reading = readingOf(doc);
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  for (const txn of txns) {
+    for (const op of txn.ops) {
+      for (const id of idsOf(op)) {
+        const offset = offsetOf(doc, id);
+        if (offset === null) continue;                 // never seen in this version
+        const span = reading.blockSpanAt(offset);
+        if (span === null) continue;
+        const key = blockLinkKey(span.markerId);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        keys.push(key);
+      }
+    }
+  }
+  return keys;
+};
+```
+
+**Before writing this, verify three names against the tree** and adapt if they differ — do not guess:
+`readingOf` (the constructor for a `Reading` over a `Doc`), `offsetOf`'s exact argument order, and
+`blockLinkKey` (the `agent:counter` serializer — `serializePositionId` may be the actual name, and
+`packages/view-dom/src/render.ts:17`'s `zid` is the same format). Report in your task report which
+names you used and why.
+
+- [ ] **Step 4: Run to verify it passes**
+
+Run: `pnpm --config.verifyDepsBeforeRun=false exec vitest run packages/marginalia/src/footprint.test.ts`
+Expected: PASS, 5 tests.
+
+- [ ] **Step 5: Prove the one-block gate can fail**
+
+Temporarily make `footprintOf` return every block marker in the document. Re-run.
+Expected: the "exactly that block's key" test goes RED (2 keys, not 1). Restore.
+This is the gate that matters: it is what distinguishes per-block fading from the whole-surface fade
+the spec rejected, and it must be able to observe that difference.
+
+- [ ] **Step 6: Export and commit**
+
+Add to `packages/marginalia/src/index.ts`:
+
+```ts
+export { footprintOf, FADE_THRESHOLD } from "./footprint.js";
+```
+
+```bash
+git add packages/marginalia/src/footprint.ts packages/marginalia/src/footprint.test.ts packages/marginalia/src/index.ts
+git commit -m "feat(marginalia): the arrival footprint -- changed blocks by lookup, not by diff"
+```
+
+---
+
+## Task 8: The strip, the slip, the keyboard, and the chrome
 
 **Files:**
 - Create: `tools/newsprint/web/scrub-strip.ts`
@@ -967,9 +1148,18 @@ const ticks = [
   { index: 1, agent: "cc/one", color: "#4a6a5a", seq: 2 },
 ];
 
+// Default handlers; each test overrides only what it asserts on. `slipFor` is REQUIRED by
+// StripHandlers, so every call site supplies one.
+const H = (over: Partial<Parameters<typeof renderStrip>[3]> = {}) => ({
+  onScrubTo: () => {},
+  onExit: () => {},
+  slipFor: (index: number) => ({ agent: ticks[index]!.agent, kind: "comment", claimedTime: undefined }),
+  ...over,
+});
+
 test("one tick element per transaction, carrying its agent's colour", () => {
   const into = document.createElement("div");
-  renderStrip(into, ticks, 2, { onScrubTo: () => {}, onExit: () => {} });
+  renderStrip(into, ticks, 2, H());
   const els = into.querySelectorAll("[data-tick]");
   expect(els.length).toBe(2);
   expect((els[0] as HTMLElement).style.getPropertyValue("--tick-color")).toBe("#7a5a2e");
@@ -978,7 +1168,7 @@ test("one tick element per transaction, carrying its agent's colour", () => {
 test("clicking a tick scrubs to the position just after it", () => {
   const into = document.createElement("div");
   const onScrubTo = vi.fn();
-  renderStrip(into, ticks, 2, { onScrubTo, onExit: () => {} });
+  renderStrip(into, ticks, 2, H({ onScrubTo }));
   (into.querySelector('[data-tick="0"]') as HTMLElement).click();
   expect(onScrubTo).toHaveBeenCalledWith(1);
 });
@@ -986,7 +1176,7 @@ test("clicking a tick scrubs to the position just after it", () => {
 test("the strip carries an unambiguous exit", () => {
   const into = document.createElement("div");
   const onExit = vi.fn();
-  renderStrip(into, ticks, 1, { onScrubTo: () => {}, onExit });
+  renderStrip(into, ticks, 1, H({ onExit }));
   const exit = into.querySelector("[data-scrub-exit]") as HTMLElement;
   expect(exit.textContent).toMatch(/return to now/i);
   exit.click();
@@ -995,9 +1185,42 @@ test("the strip carries an unambiguous exit", () => {
 
 test("the strip states that presence is paused and the rail is showing now", () => {
   const into = document.createElement("div");
-  renderStrip(into, ticks, 1, { onScrubTo: () => {}, onExit: () => {} });
+  renderStrip(into, ticks, 1, H());
   expect(into.textContent).toMatch(/presence paused/i);
   expect(into.textContent).toMatch(/threads shown at now/i);
+});
+
+// THE SLIP IS GATED AT THE RENDERED SURFACE, ON BOTH ENTRY PATHS.
+//
+// Asserting only that `slipTextFor` returns the right string is the layer-local green that lets a
+// tested-but-unreachable helper exist -- a suite certifying a function the product never runs. Both
+// gates below hover/focus a real tick and read the slip out of the DOM.
+
+test("hovering a tick shows a slip carrying agent, kind, and the time labelled as claimed", () => {
+  const into = document.createElement("div");
+  renderStrip(into, ticks, 2, {
+    onScrubTo: () => {}, onExit: () => {},
+    slipFor: (index) => ({ agent: ticks[index]!.agent, kind: "comment", claimedTime: 1754900000000 }),
+  });
+  const tick = into.querySelector('[data-tick="0"]') as HTMLElement;
+  tick.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
+  const slip = into.querySelector("[data-scrub-slip]") as HTMLElement;
+  expect(slip.textContent).toContain("julian");
+  expect(slip.textContent).toContain("comment");
+  expect(slip.textContent).toMatch(/claimed/i);
+});
+
+test("focusing a tick shows the same slip, so keyboard scrubbing is not blind", () => {
+  const into = document.createElement("div");
+  renderStrip(into, ticks, 2, {
+    onScrubTo: () => {}, onExit: () => {},
+    slipFor: (index) => ({ agent: ticks[index]!.agent, kind: "reply", claimedTime: undefined }),
+  });
+  const tick = into.querySelector('[data-tick="1"]') as HTMLElement;
+  tick.dispatchEvent(new FocusEvent("focus", { bubbles: true }));
+  const slip = into.querySelector("[data-scrub-slip]") as HTMLElement;
+  expect(slip.textContent).toContain("cc/one");
+  expect(slip.textContent).toContain("reply");
 });
 
 test("the slip labels the time as claimed, never as fact", () => {
@@ -1024,9 +1247,17 @@ Create `tools/newsprint/web/scrub-strip.ts`:
 import type { Tick } from "@zettel/marginalia";
 import { formatClaimedTime } from "./attribution.ts";
 
+export interface SlipDetail {
+  readonly agent: string;
+  readonly kind: string;
+  readonly claimedTime: number | undefined;
+}
+
 export interface StripHandlers {
   readonly onScrubTo: (count: number) => void;
   readonly onExit: () => void;
+  /** The slip's content for a tick, by log index. Wired to `logTxnAt` + `classifyTxnActivity`. */
+  readonly slipFor: (index: number) => SlipDetail;
 }
 
 /**
@@ -1049,6 +1280,19 @@ export const renderStrip = (
   const strip = document.createElement("div");
   strip.className = "scrub-strip";
 
+  // The slip has TWO entry paths and both are real. Hover serves the pointer; FOCUS serves the
+  // keyboard, because ←/→ scrubbing is the design's primary gesture and a hover-only slip makes the
+  // keyboard user scrub blind.
+  const slip = document.createElement("div");
+  slip.className = "scrub-strip__slip";
+  slip.setAttribute("data-scrub-slip", "");
+  slip.hidden = true;
+  const showSlip = (index: number): void => {
+    const d = handlers.slipFor(index);
+    slip.textContent = slipTextFor(d.kind, d.agent, d.claimedTime);
+    slip.hidden = false;
+  };
+
   const rail = document.createElement("div");
   rail.className = "scrub-strip__ticks";
   for (const t of ticks) {
@@ -1059,6 +1303,8 @@ export const renderStrip = (
     el.style.setProperty("--tick-color", t.color);
     // Scrubbing "to" a tick means seeing the document WITH that transaction applied.
     el.addEventListener("click", () => handlers.onScrubTo(t.index + 1));
+    el.addEventListener("mouseenter", () => showSlip(t.index));
+    el.addEventListener("focus", () => showSlip(t.index));
     if (t.index + 1 === position) el.setAttribute("data-current", "");
     rail.appendChild(el);
   }
@@ -1074,7 +1320,7 @@ export const renderStrip = (
   exit.textContent = "Return to now";
   exit.addEventListener("click", () => handlers.onExit());
 
-  strip.append(rail, notice, exit);
+  strip.append(rail, slip, notice, exit);
   into.replaceChildren(strip);
 };
 ```
@@ -1137,15 +1383,23 @@ Append to `tools/newsprint/web/newsprint.css`:
 .scrub-strip__tick[data-current] { opacity: 1; height: 24px; }
 .scrub-strip__notice { font-variant-caps: small-caps; opacity: 0.75; margin: 0; }
 
-/* The past cross-fades in. Blocks that differ arrive with the house fade, and nothing else moves. */
-.scrub-surface { animation: scrub-fade 160ms ease-out; }
+/* THE CHANGED BLOCKS fade -- not the surface. A whole-page pulse on every tick says "something
+   changed somewhere", which the tick you just moved already said; forty ticks of that hides the
+   very information scrubbing exists to show. The block that changed points at itself. */
+.scrub-surface [data-changed] { animation: scrub-fade 160ms ease-out; }
+/* The deliberate degradation: past the threshold, "everything changed" IS the accurate message. */
+.scrub-surface[data-changed-all] { animation: scrub-fade 160ms ease-out; }
 @keyframes scrub-fade { from { opacity: 0; } to { opacity: 1; } }
+
+.scrub-strip__slip { font-variant-caps: small-caps; opacity: 0.85; margin: 0; }
 
 /* The rail keeps its geometry and states what it is showing, rather than lying or vanishing. */
 .rail[data-scrubbing] { opacity: 0.4; pointer-events: none; }
 
+/* Reduced motion is the ACCESSIBILITY PATH, never the design: no fade at all, either scope. */
 @media (prefers-reduced-motion: reduce) {
-  .scrub-surface { animation: none; }
+  .scrub-surface [data-changed],
+  .scrub-surface[data-changed-all] { animation: none; }
 }
 ```
 
@@ -1163,7 +1417,7 @@ git commit -m "feat(newsprint): the scrub strip, its slip, its keyboard and its 
 
 ---
 
-## Task 8: Wire it into the surface, and gate it in a real browser
+## Task 9: Wire it into the surface, and gate it in a real browser
 
 **Files:**
 - Modify: `tools/newsprint/web/main.ts` (construct the scrub mode; mount the strip; route keys)
@@ -1287,28 +1541,41 @@ git commit -m "feat(newsprint): wire the time machine into the surface, gated in
 | § 4 read-only by construction | 5 |
 | § 4.1 flush / composition / presence | 6 |
 | § 4.2 exit, selection not preserved | 6 |
-| § 5 strip, slip, keyboard, fade | 7 |
-| § 5.1 rail dimmed and labelled | 7 (CSS + notice), 8 (wiring) |
+| § 5 strip, slip, keyboard | 8 |
+| § 5.0 footprint fade + threshold + reduced motion | 7 (model), 8 (CSS), 9 (wiring) |
+| § 5.1 rail dimmed and labelled | 8 (CSS + notice), 9 (wiring) |
 | § 6 gate 1 equivalence | 2 |
 | § 6 gate 2 purity | 1 (step 5) |
-| § 6 gate 3 unconstructibility | 5 (step 5), 8 (step 4) |
-| § 6 gate 4 boundaries + txn count | 6, 8 (step 4) |
-| § 6 gate 5 real Chromium | 8 |
+| § 6 gate 3 unconstructibility | 5 (step 5), 9 (step 4) |
+| § 6 gate 4 boundaries + txn count | 6, 9 (step 4) |
+| § 6 gate 5 footprint fade | 7 (step 5), 8 |
+| § 6 gate 6 slip on both entry paths | 8 |
+| § 6 gate 7 real Chromium | 9 |
+
+**Rulings taken before execution (Julian, 2026-08-11):**
+
+- **Per-block fading governs, and it is a LOOKUP.** The earlier draft accepted a whole-surface fade
+  because per-block looked like projection diffing. It is not: scrubbing one tick applies one
+  transaction, whose ops already name what it touched, so the changed blocks are its **footprint**
+  resolved through `blockSpanAt` — bounded by the ops in the range, never by the record. Task 7 now
+  builds this, and the spec's § 5.0 records the cheaper mechanism. A jump whose footprint covers
+  most of the visible blocks degrades to the whole-surface fade **deliberately** (at that scale
+  "everything changed" is accurate); reduced motion remains no fade at all — the accessibility path,
+  never the design.
+- **The slip is wired, and gated at the rendered surface on BOTH entry paths.** A tested-but-
+  unreachable helper is the worst green there is. Hover serves the pointer; **focus** serves the
+  keyboard, because ←/→ is the primary gesture and a hover-only slip makes the keyboard user scrub
+  blind. Neither gate may settle for asserting `slipTextFor`'s return value.
 
 **Known gaps, named rather than hidden:**
 
-- **The cross-fade is styled but not gated.** Task 7 ships `@keyframes scrub-fade` and the
-  reduced-motion branch, but no test asserts that a *changed block* fades while an unchanged one
-  does not — that needs per-block diffing between two projections, which this plan does not build.
-  As written, the whole surface fades on every position change. **This is a deliberate v1
-  simplification and the spec's § 5 wording ("blocks that differ cross-fade") is not fully
-  honoured.** Ruling needed before Task 7: accept whole-surface fade for v1, or add a diffing task.
-- **`data-scrub-open`** (the control that enters scrub) is referenced in Task 8's e2e but never
-  built — it belongs in Task 7's strip or in main.ts's chrome. Add it to Task 7 step 3 when
-  implementing, as a button beside the masthead.
-- **`classifyActivity`'s exact export name** is unverified; Task 7 says to read `activity.ts` before
-  wiring rather than guessing, and the slip currently takes `kind` as a plain string so the strip
-  compiles before that wiring exists.
+- **`data-scrub-open`** (the control that *enters* scrub) is referenced in Task 9's e2e. **Ruling:
+  it belongs in Task 8**, rendered beside the masthead as a button carrying that attribute, since
+  Task 8 already owns the strip's chrome. Task 8's implementer builds it.
+- **Three `@zettel/model` names in Task 7 are unverified** — `readingOf`, `offsetOf`'s argument
+  order, and the `agent:counter` serializer (`blockLinkKey` vs `serializePositionId`; `render.ts:17`'s
+  `zid` is the same format). Task 7 instructs the implementer to verify them against the tree and
+  report which were used, rather than guess.
 
 **Type consistency:** `Tick` is defined once (Task 4) and consumed by name in Task 7. `docAt`,
 `logKeys`, `logTxnAt`, `debugScrubApplyCount` are declared in Tasks 1 and 3 and used with the same

@@ -182,11 +182,37 @@ gate rather than a conditional. What this may never be is undefined.
 
 - **The strip** — one tick per log entry, coloured by `agentColor(agent)`. The log is already
   canonically ordered, so tick order *is* replay order, re-derived from nothing.
-- **The hover slip** — agent, claimed time, and the transaction's kind from `activity.ts`'s
-  existing classifier. The time is rendered as a **claimed** time, per `attention.ts`'s pin (1):
-  `meta.time` is an unverified writer assertion and may label but never sort.
+- **The slip** — agent, claimed time, and the transaction's kind from `activity.ts`'s existing
+  classifier. The time is rendered as a **claimed** time, per `attention.ts`'s pin (1): `meta.time`
+  is an unverified writer assertion and may label but never sort. **It has two entry paths, and both
+  are real:** hover, and *focus* — ←/→ scrubbing surfaces the current tick's slip without a pointer.
+  The scrubber is keyboard-driven by design, and a hover-only slip makes the keyboard user scrub
+  blind. Each path carries its own gate, and both assert **the visible slip on the rendered
+  surface** — never that a formatting helper returns the right string, which is the layer-local
+  green that lets a tested-but-unreachable helper exist.
 - **Drag, ←/→ one transaction.** Scrub position is UI state and never record content.
-- **Cross-fade at the house 160 ms**, disabled under `prefers-reduced-motion`.
+- **Cross-fade at the house 160 ms** — on the blocks that CHANGED, not on the surface.
+
+### 5.0 · The changed blocks are a lookup, not a diff
+
+Scrubbing one tick is *applying one transaction*, and that transaction's ops already name the
+positions it minted, tombstoned and marked. So "which blocks changed" is the transaction's own
+**footprint**, resolved to block ids through `blockSpanAt` — the same trick the attribution mockups
+describe for the memoir: *the ids are still in the text; hovering a row is a lookup, not a diff.*
+The scrubber is the memoir animated and inherits it.
+
+- **Single step:** resolve the tick's op footprint to block ids; fade those nodes.
+- **Multi-step jump:** union the footprints across the range. Bounded by **the ops in the range**,
+  never by the record.
+- **Threshold degradation, deliberate:** when the union covers most of the visible blocks, fall back
+  to fading the whole surface. At that scale "everything changed" is the accurate message, not a
+  shortcut.
+- **Reduced motion:** no fade at all. That branch is the accessibility path, never the design.
+
+**Why this is not polish.** A whole-surface fade on every position change says "something changed
+somewhere" — which the tick you just moved already said. Dragging across forty ticks becomes forty
+full-page pulses that hide the very information scrubbing exists to show. The scrubber's whole value
+over a slideshow is that **the change points at itself**.
 - **"Viewing the past — return to now"** — an unambiguous, always-visible exit.
 
 ### 5.1 · The rail during scrub
@@ -232,7 +258,13 @@ Each is written so that green means what it claims.
 4. **The three boundaries.** Type-then-immediately-scrub lands the transaction (flush); scrub entry
    defers while composing; entering scrub emits exactly one `selection/clear` and zero selection
    frames thereafter. The record's txn count is unchanged by any amount of scrubbing.
-5. **Real Chromium.** The strip and the fade are geometry, and jsdom has been wrong about geometry
+5. **The footprint fade.** A tick whose transaction touched one block fades exactly that block's
+   node and **no sibling**; a two-block transaction fades two; a jump past the threshold fades the
+   surface. Red-first: the single-block case must fail when the implementation fades everything.
+6. **The slip, on both entry paths.** Hovering a tick shows a slip carrying agent, kind, and the
+   time labelled as claimed; ←/→ scrubbing shows the current tick's slip with no pointer involved.
+   Both assert the rendered surface.
+7. **Real Chromium.** The strip and the fade are geometry, and jsdom has been wrong about geometry
    five slices running (board row 17).
 
 ---
