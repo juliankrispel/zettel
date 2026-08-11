@@ -136,10 +136,50 @@ The ratchet's reported metric counts **`migrate` progress only**. The flip crite
 *migratable rows zero*, not *allowlist empty* — otherwise the by-design rows hold the inversion
 hostage forever.
 
-**Named expiry, mechanically.** Where a `by-design` row's justification has a known death — these
-thirteen are by-design *because* row 1's fallback exists — the row carries that as a named expiry
-condition. When the fallback retires, the class flips from `by-design` to `migrate` mechanically,
-not because someone remembered. This is ADR 019's retirement-by-name applied to allowlist rows.
+**Named expiry, mechanically — ADR 024 applied to allowlist rows.** Where a `by-design` row's
+justification has a known death — these thirteen are by-design *because* row 1's fallback exists —
+the row does **not** carry that as prose. Prose is a comment wearing a checksum. It carries a
+**resolvable anchor**, and the scan gate resolves every anchor on every run.
+
+The row shape gains a field: `(file, callee, count, class, expiresWith?)`, where `expiresWith` is a
+token the gate maps to a **source observable**. The gate goes red, loudly, on the first run after
+that observable dies:
+
+```
+justification `audit-row-1-fallback` no longer resolves
+  -> reclassify 13 rows in packages/marginalia/src/comments.ts from by-design to migrate
+```
+
+Nobody remembers anything. **The referent's death is the notification.** Unresolvable ⇒ refused,
+never repaired — ADR 024's corollary verbatim: *"A reference that cannot be resolved is refused or
+dropped - never repaired."*
+
+**What to anchor to, ranked.** An anchor that can rot without dying is worthless, so take the most
+*functional* observable available:
+
+1. **Best — the pin test that asserts the fallback fires.** Pins already carry expiry discipline;
+   anchoring to the pin's title means a rename or a retirement fails resolution in the loud
+   direction.
+2. **Next — the fallback's own `FallbackSink` layer registration.** ADR 022 requires the fallback
+   to be counted, so its layer name is a string the vocabulary discipline removes when the fallback
+   dies.
+3. **Worst — a comment or a symbol name.** These survive refactors that kill the functionality.
+   Not admissible.
+
+**`audit-row-1-fallback` therefore resolves against two observables, and red if either fails:**
+
+| # | observable | site (verified present 2026-08-11) |
+|---|---|---|
+| 1 | pin title `"cold start: the first classify of a session reports cold-start, on the threads layer"` | `tools/newsprint/web/thread-cache.test.ts:430` |
+| 2 | sink registration `fallbackSink({ layer: "threads"` | `tools/newsprint/web/threads.ts:393` |
+
+The linkage the expiry rests on is verified, not assumed: `threads.ts:3` imports `readThreads` from
+`@zettel/marginalia` and binds it at `:21` as the full-read path behind that sink. `comments.ts` is
+row 1's fallback body in fact, not by reputation.
+
+**Residual, stated:** an anchor can outlive its meaning if the fallback is *kept but bypassed* — the
+pin still passes, the layer still registers, and nothing calls it on the hot path any more. That
+hole closes only at the C-flip, the same place D1's does. Both gates' banners say so.
 
 ### D5 — Flip criterion: per-name graduation, then wholesale inversion
 
@@ -195,8 +235,22 @@ it weakens.*
 Both gates are **injection-proofed on arrival**, per standing doctrine — a scan verified by reading
 its regex has been wrong twice this month:
 
-- **B-scan:** paste a known offender back into a fenced file; the gate must go red. Verified by
-  running, quoted in the task report.
+- **B-scan, red direction:** paste a known offender back into a fenced file; the gate must go red.
+  Verified by running, quoted in the task report.
+- **B-scan, green direction (false positives are a failure, not a safe default):** paste a known
+  *non*-offender — a `markOps` **construction** site, taken verbatim from the corpus below — and the
+  gate must **not** count it. A ratchet with false positives inflates the allowlist, steals credit
+  when a write site merely moves, and erodes exactly the trust that makes shrink-only numbers worth
+  reporting.
+
+  The false-red corpus is already certified: it is this spec's own 15→13 correction. The two sites
+  the looser grep wrongly counted are **writes** —
+  `const markOps: MarkChange[] = markSpecs.map(...)` and `markOps.push(...)` in `comments.ts` — and
+  they are the green-direction fixture. An error found while writing the spec becomes the test that
+  prevents it; that is the cheapest fixture this slice will ever get.
+- **Anchor resolution:** delete each `expiresWith` observable in turn (in a scratch copy) and prove
+  the gate reds with the reclassify message naming the right row count and file. An expiry
+  mechanism that has never been observed firing is a mechanism that has never been tested.
 - **C-rule (when it arrives):** plant a fresh helper that wraps a door; the import rule must catch
   it where B could not.
 
