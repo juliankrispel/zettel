@@ -345,3 +345,27 @@ export const render = (_doc: Doc, tree: ProjTree): { root: HTMLElement; map: Off
   tree.children.forEach((b, i) => root.appendChild(renderChild(b, map, i, _doc)));
   return { root, map };
 };
+
+// The INERT sibling of `render()` -- same block composition, no editable promise. Exists so a
+// read-only surface (the time-machine scrubber, tools/newsprint/web/scrub-render.ts) can render
+// a past Doc through the SAME block renderers the live editor uses -- identical typography,
+// which is what makes a cross-fade between a scrub position and the live document honest --
+// without ever constructing the one thing that makes a DOM subtree editable. `render()` above
+// sets `contenteditable="true"` on its root; that line IS the promise `tools/newsprint/web/
+// index.html`'s doctrine comment names ("an editable surface is a PROMISE THE JAVASCRIPT MAKES,
+// and it can only make it once it can keep it"). `renderInert` is everything `render()` does
+// MINUS that one line -- deliberately kept as a sibling in this same file, immediately below
+// `render()`, rather than left for a caller to hand-compose from `renderChild`/`renderBlock`:
+// keeping them adjacent is what stops the two from drifting apart (e.g. `render()` growing a
+// second attribute that also implies editability, with no corresponding update here). No
+// `OffsetMap` is returned: an inert surface has no selection to resolve and no reconcile pass to
+// key against, so the map that `render()`'s live callers need has no reader here -- returning
+// one anyway would be public surface with no purpose, and callers that construct their own
+// throwaway map internally (as this function does) already get the caret-filler/list-shadow
+// behaviour `renderChild` provides without exposing that map outward.
+export const renderInert = (doc: Doc, tree: ProjTree): HTMLElement => {
+  const root = document.createElement("div");
+  const map: OffsetMap = { blocks: new Map() };
+  tree.children.forEach((b, i) => root.appendChild(renderChild(b, map, i, doc)));
+  return root;
+};
