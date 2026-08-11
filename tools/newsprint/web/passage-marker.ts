@@ -227,15 +227,15 @@ export const createPassageMarker = (): PassageMarker => {
       layer.append(host);
 
       if (!prefersReducedMotion() && typeof svg.animate === "function") {
-        const duration = Math.max(150, Math.min(300, gesture.duration * 0.27));
-        const delay = Math.min(lineIndex * 90, 280);
+        const duration = Math.max(240, Math.min(420, gesture.duration * 0.38));
+        const delay = Math.min(lineIndex * 72, 216);
         animations.push(svg.animate([
           { clipPath: "inset(0 100% 0 0)" },
           { clipPath: "inset(0 0 0 0)" },
         ], {
           duration,
           delay,
-          easing: "cubic-bezier(0.2, 0.72, 0.25, 1)",
+          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
           fill: "both",
         }));
         entranceEnd = Math.max(entranceEnd, delay + duration);

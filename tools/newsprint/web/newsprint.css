@@ -253,7 +253,7 @@ header#masthead {
     opacity: 1;
     padding: 0;
     font-size: 0.62rem;
-    line-height: 1.35;
+    line-height: 1;
     overflow-wrap: anywhere;
     text-overflow: clip;
     white-space: normal;
@@ -1976,7 +1976,7 @@ body.is-resizing-pane {
   overflow: visible;
 }
 .passage-marker-ribbon {
-  fill: rgba(224, 175, 76, 0.4);
+  fill: rgba(241, 188, 38, 0.58);
 }
 
 .removed-passage-arrival[hidden] { display: none; }
