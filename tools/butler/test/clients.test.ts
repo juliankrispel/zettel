@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ServerResponse } from "node:http";
 import { registerClient, unregisterClient } from "../src/clients.ts";
-import { idleWatch } from "../src/idle.ts";
+import { idleWatch, type IdleWatch } from "../src/idle.ts";
 
 // THE INVARIANT: every seat in the roster belongs to a connection in the client set.
 //
@@ -18,6 +18,19 @@ const OFF = idleWatch(undefined);
 
 const seatsSubsetOfClients = (clients: Set<ServerResponse>, seats: Map<ServerResponse, string>): boolean =>
   [...seats.keys()].every((r) => clients.has(r));
+
+// A recording stand-in for IdleWatch: `clientsChanged` appends every count it receives, in
+// order, so a test can assert the exact sequence rather than merely "was called."
+const recordingIdleWatch = (): { readonly idle: IdleWatch; readonly calls: number[] } => {
+  const calls: number[] = [];
+  const idle: IdleWatch = {
+    ready: () => {},
+    clientsChanged: (count: number) => { calls.push(count); },
+    stop: () => {},
+    armed: () => false,
+  };
+  return { idle, calls };
+};
 
 test("a seated client is in the client set, and the roster is never larger than it", () => {
   const clients = new Set<ServerResponse>();
@@ -61,4 +74,34 @@ test("unregisterClient returns the seat it removed, and undefined for an anonymo
 
   assert.equal(unregisterClient(clients, seats, named, OFF), "cc/named");
   assert.equal(unregisterClient(clients, seats, anon, OFF), undefined);
+});
+
+test("idle.clientsChanged is notified with the live count on every membership change, in order", () => {
+  // This is the module's SECOND load-bearing property, alongside seats-subset-of-clients: the
+  // idle countdown must be re-evaluated on every add and every remove, with the exact live
+  // count -- not merely "called at least once." A wrong-but-nonzero count is the failure mode
+  // that would let a butler with two live readers believe it has one and arm a countdown early;
+  // only asserting the full sequence (not just the final value) catches that, because the final
+  // value in this script is 0 either way.
+  const clients = new Set<ServerResponse>();
+  const seats = new Map<ServerResponse, string>();
+  const { idle, calls } = recordingIdleWatch();
+  const handles = [res(1), res(2), res(3)];
+
+  registerClient(clients, seats, handles[0]!, "cc/a", idle);
+  registerClient(clients, seats, handles[1]!, null, idle);
+  registerClient(clients, seats, handles[2]!, "cc/c", idle);
+
+  unregisterClient(clients, seats, handles[2]!, idle);
+  unregisterClient(clients, seats, handles[1]!, idle);
+  unregisterClient(clients, seats, handles[0]!, idle);
+
+  assert.deepEqual(
+    calls,
+    [1, 2, 3, 2, 1, 0],
+    "idle.clientsChanged must fire with the exact live count on every membership change -- " +
+      "a dropped or miscounted notification here means the countdown either arms on a still-" +
+      "occupied butler or never arms on a truly idle one, and the final 0 is the exact " +
+      "condition the countdown is defined to arm on",
+  );
 });
