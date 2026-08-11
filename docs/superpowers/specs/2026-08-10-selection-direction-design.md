@@ -269,7 +269,8 @@ Mechanically re-derived against the tree at this commit:
   entry is about.
 
 **Rebuilders that DROPPED `backward` and were fixed by Task 6** (line numbers re-verified against
-`mount.ts` at the final-review commit; the round-2 numbers for the last five rows were stale):
+`mount.ts` at the final-review commit; the round-2 numbers for **eight** rows were stale —
+`2019`, `2265`, `2272`, `2325`, `2337`, `2374`, `2381`, `3013`):
 
 | Site | Shape before the fix | Fix |
 | --- | --- | --- |
@@ -301,7 +302,7 @@ constructions are correct by definition (a caret has no direction to carry): `mo
 `mount.ts:1531` (`before = positionCount(doc) === 0 ? { lo: 0, hi: 0 } : ...`), the `??` fallbacks
 inside `doMark`/`commitInsertAt` (`plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter }`),
 `onInput`'s sibling `selAfter: Sel = { lo: clamped, hi: clamped }` in its own tail, and
-`mount.ts:2393`/`2414`/`2436` (declaration lines — see the convention note above) —
+`mount.ts:2417`/`2438`/`2460` (declaration lines — see the convention note above) —
 `mergeIntoPrevious`/`mergeWithChildren`/`mergeForward` all take an `r` that is `r.lo === r.hi`
 **by construction** at every call site (`onKeyDown`'s Backspace/Delete branches guard on `r.lo !==
 r.hi` before ever reaching them), so their `selBefore: { lo: r.lo, hi: r.hi }` reconstructions are

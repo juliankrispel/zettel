@@ -1036,9 +1036,13 @@ which occasionally names two sites):
 
 - Pre-implementation spec (`515845e`): **5 rows / 6 sites** — one row, `mount.ts:1355, 1373`,
   named two.
-- Final state: **19 rows / 20 sites** fixed by the enumerating task, **plus 2** fixed earlier in
+- Final state: **19 rows / 20 sites** in the corrected table, **plus 2** fixed earlier in
   the branch (the two `Sel` constructions inside `restoreCaretFromAnchor`, which the original
-  table *did* name) = **22 sites**.
+  table *did* name) = **22 sites**. Not all 20 came from the enumerating task's own sweep:
+  **4 of them — the multi-root/expansion `selAfter` branches — were promoted out of a reviewer's
+  deferred list two review rounds later.** Worth stating rather than rounding off, because it is
+  the same lesson one level down: even the task whose entire job was mechanical re-derivation did
+  not get there in a single pass, and it took an adversarial reader to close the gap.
 - **16 of the 22 were missing from the spec's own table.** They break down as: five
   list-structure commands contributing 14 (`toggleList` 2, and `setBlockType`,
   `setSelectedListItems`, `indentItem`, `outdentItem` 3 each — a live `selAfter` translation, a
