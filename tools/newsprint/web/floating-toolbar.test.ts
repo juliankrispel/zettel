@@ -306,7 +306,7 @@ test("link editor preserves the document selection while its input is focused", 
   editor.destroy();
 });
 
-test("hovering linked text previews its destination, while clicking opens the link itself", () => {
+test("editor links reveal their preview without opening, while the preview URL remains navigable", () => {
   const style = document.createElement("style");
   style.textContent = css;
   document.head.append(style);
@@ -336,7 +336,7 @@ test("hovering linked text previews its destination, while clicking opens the li
     clientY: 108,
   }));
 
-  const preview = document.querySelector<HTMLElement>(".floating-link-preview")!;
+  let preview = document.querySelector<HTMLElement>(".floating-link-preview")!;
   expect(preview.textContent).toContain("https://example.com/initial");
   const open = preview.querySelector<HTMLAnchorElement>(".floating-link-target")!;
   expect(open.tagName).toBe("A");
@@ -345,15 +345,20 @@ test("hovering linked text previews its destination, while clicking opens the li
   expect(open.getAttribute("rel")).toBe("noopener noreferrer");
   expect(getComputedStyle(open).cursor).toBe("pointer");
 
+  preview.querySelector<HTMLButtonElement>("[aria-label='Close link preview']")!.click();
+  expect(document.querySelector(".floating-link-preview")).toBeNull();
+
   const openWindow = vi.spyOn(window, "open").mockImplementation(() => null);
   const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
   anchor.dispatchEvent(click);
   expect(click.defaultPrevented).toBe(true);
-  expect(openWindow).toHaveBeenCalledWith(
-    "https://example.com/initial",
-    "_blank",
-    "noopener,noreferrer",
-  );
+  expect(openWindow).not.toHaveBeenCalled();
+
+  preview = document.querySelector<HTMLElement>(".floating-link-preview")!;
+  expect(preview).not.toBeNull();
+  const reopenedTarget = preview.querySelector<HTMLAnchorElement>(".floating-link-target")!;
+  expect(reopenedTarget.getAttribute("href")).toBe("https://example.com/initial");
+  expect(reopenedTarget.getAttribute("target")).toBe("_blank");
 
   preview.querySelector<HTMLButtonElement>("[aria-label='Edit link']")!.click();
   const input = document.querySelector<HTMLInputElement>(".floating-link-input")!;

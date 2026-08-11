@@ -554,7 +554,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
     const href = link.getAttribute("href");
     event.preventDefault();
     if (href !== null) {
-      window.open(href, "_blank", "noopener,noreferrer");
+      showLinkPreview(event, link);
       return;
     }
 
