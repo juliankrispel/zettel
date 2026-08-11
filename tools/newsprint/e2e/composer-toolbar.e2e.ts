@@ -54,6 +54,44 @@ const openThread = async (page: Page, s: Session): Promise<void> => {
   await expect(page.locator("#pane")).toBeVisible();
 };
 
+test("a new comment pins and focuses an unobstructed reply editor at the bottom", async ({ page }) => {
+  const s = await startSession();
+  try {
+    await page.setViewportSize({ width: 1200, height: 640 });
+    await openThread(page, s);
+
+    const input = page.locator(".composer-input");
+    await expect(page.locator(".turn")).toHaveCount(0);
+    await expect(input).toBeFocused();
+
+    const focused = await page.evaluate(() => {
+      const pane = document.getElementById("pane")!.getBoundingClientRect();
+      const composer = document.getElementById("pane-composer")!.getBoundingClientRect();
+      const host = document.querySelector<HTMLElement>(".composer-input")!;
+      const paragraph = host.querySelector("p:only-child")!;
+      return {
+        bottomGap: Math.abs(pane.bottom - composer.bottom),
+        hostPlaceholder: getComputedStyle(host, "::before").content,
+        paragraphPlaceholder: getComputedStyle(paragraph, "::before").content,
+        selectionInside: host.contains(window.getSelection()?.anchorNode ?? null),
+      };
+    });
+    expect(focused.bottomGap, "an empty thread pulled its composer away from the viewport bottom").toBeLessThanOrEqual(1);
+    expect(focused.hostPlaceholder, "the placeholder must leave before the caret arrives").toBe("none");
+    expect(focused.paragraphPlaceholder, "generated paragraph content interferes with the caret").toBe("none");
+    expect(focused.selectionInside, "focus arrived without a live caret in the reply editor").toBe(true);
+
+    await page.locator(".pane-locate").focus();
+    await expect(input).not.toBeFocused();
+    const resting = await input.evaluate((host) => ({
+      content: getComputedStyle(host, "::before").content,
+      position: getComputedStyle(host, "::before").position,
+    }));
+    expect(resting.content).toContain("Write a reply");
+    expect(resting.position, "the placeholder must be out of the editable paragraph's flow").toBe("absolute");
+  } finally { s.stop(); }
+});
+
 test("the composer's floating toolbar is placed on its selection in the dock and follows a pane resize", async ({ page }) => {
   const s = await startSession();
   try {

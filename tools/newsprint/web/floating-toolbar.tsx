@@ -36,6 +36,8 @@ export interface FloatingToolbarOpts {
   getSelection(): { from: number; to: number } | null;
   /** Omitted on surfaces without `features.comment` — a draft has nothing to anchor to. */
   onComment?(from: number, to: number): void;
+  /** A denser surface can keep its tools closer to the selected text. Defaults to 8px. */
+  readonly gap?: number;
 }
 
 export const FLOATING_TOOLBAR_CLASS = "floating-toolbar";
@@ -46,7 +48,7 @@ interface ModelRange {
 }
 
 interface Snapshot {
-  readonly model: ModelRange;
+  readonly model: ModelRange | null;
   readonly domRange: Range | null;
   readonly anchor: DOMRect;
 }
@@ -112,15 +114,15 @@ const linkAtSelection = (editor: Editor | null, range: ModelRange | null): strin
 export const placeToolbar = (anchor: DOMRect, toolbar: DOMRect, viewport: {
   readonly width: number;
   readonly height: number;
-}): Placement => {
+}, gap = GAP): Placement => {
   const width = toolbar.width > 0 ? toolbar.width : FALLBACK_WIDTH;
   const height = toolbar.height > 0 ? toolbar.height : FALLBACK_HEIGHT;
   const maxLeft = Math.max(VIEWPORT_MARGIN, viewport.width - width - VIEWPORT_MARGIN);
   const left = clamp(anchor.left + anchor.width / 2 - width / 2, VIEWPORT_MARGIN, maxLeft);
-  const above = anchor.top - height - GAP;
+  const above = anchor.top - height - gap;
   if (above >= VIEWPORT_MARGIN) return { left, top: above, side: "above" };
 
-  const below = anchor.bottom + GAP;
+  const below = anchor.bottom + gap;
   const maxTop = Math.max(VIEWPORT_MARGIN, viewport.height - height - VIEWPORT_MARGIN);
   return { left, top: clamp(below, VIEWPORT_MARGIN, maxTop), side: "below" };
 };
@@ -129,15 +131,16 @@ interface IconButtonProps {
   readonly label: string;
   readonly children: ComponentChildren;
   readonly keyShortcuts?: string;
+  readonly shortcut?: string;
   onClick(): void;
 }
 
-const IconButton = ({ label, children, keyShortcuts, onClick }: IconButtonProps) => (
+const IconButton = ({ label, children, keyShortcuts, shortcut, onClick }: IconButtonProps) => (
   <Button
     className="floating-toolbar-btn"
     aria-label={label}
     aria-keyshortcuts={keyShortcuts}
-    tooltip={label}
+    tooltip={shortcut === undefined ? label : `${label}\n${shortcut}`}
     onMouseDown={(event) => event.preventDefault()}
     onClick={onClick}
   >
@@ -200,40 +203,41 @@ const FloatingToolbar = (props: ToolbarProps) => {
           {/* Paragraph is not gated on a feature of its own: it is the ground state, and how a
               block gets turned BACK into prose. Offered wherever ANY block feature is. */}
           {props.features.blocks.size > 0 ? (
-            <IconButton label="Paragraph" onClick={() => props.onFormat("paragraph")}><Pilcrow {...iconProps} /></IconButton>
+            <IconButton label="Paragraph" keyShortcuts="Meta+Alt+0 Control+Alt+0" shortcut="Cmd/Ctrl+Alt+0" onClick={() => props.onFormat("paragraph")}><Pilcrow {...iconProps} /></IconButton>
           ) : null}
           {props.features.blocks.has("heading") ? (
-            <IconButton label="Heading 1" onClick={() => props.onFormat("heading")}><Heading1 {...iconProps} /></IconButton>
+            <IconButton label="Heading 1" keyShortcuts="Meta+Alt+1 Control+Alt+1" shortcut="Cmd/Ctrl+Alt+1" onClick={() => props.onFormat("heading")}><Heading1 {...iconProps} /></IconButton>
           ) : null}
           {props.features.blocks.has("heading-2") ? (
-            <IconButton label="Heading 2" onClick={() => props.onFormat("heading-2")}><Heading2 {...iconProps} /></IconButton>
+            <IconButton label="Heading 2" keyShortcuts="Meta+Alt+2 Control+Alt+2" shortcut="Cmd/Ctrl+Alt+2" onClick={() => props.onFormat("heading-2")}><Heading2 {...iconProps} /></IconButton>
           ) : null}
           {props.features.blocks.has("heading-3") ? (
-            <IconButton label="Heading 3" onClick={() => props.onFormat("heading-3")}><Heading3 {...iconProps} /></IconButton>
+            <IconButton label="Heading 3" keyShortcuts="Meta+Alt+3 Control+Alt+3" shortcut="Cmd/Ctrl+Alt+3" onClick={() => props.onFormat("heading-3")}><Heading3 {...iconProps} /></IconButton>
           ) : null}
           {props.features.blocks.has("code-block") ? (
-            <IconButton label="Code block" onClick={() => props.onFormat("code")}><SquareCode {...iconProps} /></IconButton>
+            <IconButton label="Code block" shortcut="``` + Enter" onClick={() => props.onFormat("code")}><SquareCode {...iconProps} /></IconButton>
           ) : null}
           {props.features.blocks.has("list") ? (
-            <IconButton label="Bulleted list" onClick={props.onList}><List {...iconProps} /></IconButton>
+            <IconButton label="Bulleted list" shortcut="- + Space" onClick={props.onList}><List {...iconProps} /></IconButton>
           ) : null}
           {props.features.blocks.has("todo-list") ? (
-            <IconButton label="Todo list" onClick={props.onTodoList}><Check {...iconProps} /></IconButton>
+            <IconButton label="Todo list" shortcut="[ ] + Space" onClick={props.onTodoList}><Check {...iconProps} /></IconButton>
           ) : null}
           {props.features.blocks.has("blockquote") ? (
-            <IconButton label="Blockquote" onClick={() => props.onFormat("blockquote")}><Quote {...iconProps} /></IconButton>
+            <IconButton label="Blockquote" shortcut="> + Space" onClick={() => props.onFormat("blockquote")}><Quote {...iconProps} /></IconButton>
           ) : null}
           {props.features.marks.has("code") ? (
-            <IconButton label="Inline code" onClick={props.onInlineCode}><Code {...iconProps} /></IconButton>
+            <IconButton label="Inline code" keyShortcuts="Meta+E Control+E" shortcut="Cmd/Ctrl+E" onClick={props.onInlineCode}><Code {...iconProps} /></IconButton>
           ) : null}
           <span className="floating-toolbar-separator" aria-hidden="true" />
           {props.features.marks.has("link") ? (
-            <IconButton label="Edit link" onClick={props.onOpenLink}><Link {...iconProps} /></IconButton>
+            <IconButton label="Edit link" keyShortcuts="Meta+K Control+K" shortcut="Cmd/Ctrl+K" onClick={props.onOpenLink}><Link {...iconProps} /></IconButton>
           ) : null}
           {props.features.comment ? (
             <IconButton
               label="Comment on selection"
               keyShortcuts="Meta+Shift+M Control+Shift+M"
+              shortcut="Cmd/Ctrl+Shift+M"
               onClick={props.onComment}
             ><MessageSquarePlus {...iconProps} /></IconButton>
           ) : null}
@@ -309,7 +313,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
     const placement = placeToolbar(anchor, shell.getBoundingClientRect(), {
       width: window.innerWidth || 1024,
       height: window.innerHeight || 768,
-    });
+    }, opts.gap);
     shell.style.left = `${placement.left}px`;
     shell.style.top = `${placement.top}px`;
     state = { ...state, placement };
@@ -348,7 +352,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
           runEditorCommand((editor) => editor.code());
         }}
         onComment={() => {
-          const model = current?.model;
+          const model = current?.model ?? activateCurrentSelection();
           if (!model) return;
           opts.onComment?.(model.from, model.to);
           // The range has now been consumed as the thread's durable anchor. Leaving the native
@@ -358,17 +362,19 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
           hide();
         }}
         onOpenLink={() => {
+          const model = current?.model ?? activateCurrentSelection();
           state = {
             ...state,
             linkOpen: true,
             linkPreview: false,
-            linkValue: linkAtSelection(opts.editor(), current?.model ?? null),
+            linkValue: linkAtSelection(opts.editor(), model) || state.linkValue,
             linkHref: null,
           };
           paint();
           if (current) applyPlacement(current.anchor);
         }}
         onCloseLink={() => {
+          if (state.linkPreview) { hide(); return; }
           state = { ...state, linkOpen: false, linkPreview: false, linkValue: "", linkHref: null };
           paint();
           if (current) applyPlacement(current.anchor);
@@ -393,6 +399,8 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
   };
 
   const hide = (): void => {
+    cancelLinkHide();
+    hoveredLink = null;
     current = null;
     state = closedState();
     paint();
@@ -404,6 +412,18 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
     if (!sel) return;
     sel.removeAllRanges();
     sel.addRange(current.domRange.cloneRange());
+  };
+
+  // Hover can describe a link without moving the author's caret. Editing is the moment the
+  // whole link legitimately becomes the live selection; only then do we ask the editor to map
+  // that DOM range into model offsets and retain it for Apply/Remove.
+  const activateCurrentSelection = (): ModelRange | null => {
+    if (!current?.domRange) return current?.model ?? null;
+    restoreSelection();
+    const model = opts.getSelection();
+    if (!model || model.from === model.to) return null;
+    current = { ...current, model };
+    return model;
   };
 
   const readSnapshot = (): Snapshot | null => {
@@ -419,7 +439,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
     if (document.activeElement && shell.contains(document.activeElement)) return;
 
     const next = readSnapshot();
-    if (!next) {
+    if (!next || next.model === null) {
       hide();
       return;
     }
@@ -427,7 +447,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
     // opened it. The selected model range is the authority: if it is unchanged, repainting may
     // move the toolbar but must not throw away either link mode (the preview or its editor).
     const preservesLinkUi = (state.linkPreview || state.linkOpen)
-      && current?.model.from === next.model.from
+      && current?.model?.from === next.model.from
       && current.model.to === next.model.to;
     current = next;
     state = preservesLinkUi
@@ -457,19 +477,89 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
     selectingWithPointer = false;
     refresh();
   };
-  const onLinkClick = (event: MouseEvent): void => {
-    if (!opts.features.marks.has("link")) return;
-    const start = event.target instanceof Element
-      ? event.target
-      : event.target instanceof Node ? event.target.parentElement : null;
+  const linkFrom = (target: EventTarget | null): HTMLAnchorElement | null => {
+    if (!opts.features.marks.has("link")) return null;
+    const start = target instanceof Element
+      ? target
+      : target instanceof Node ? target.parentElement : null;
     const link = start?.closest<HTMLAnchorElement>("a");
-    if (!link || !host.contains(link)) return;
+    return link && host.contains(link) ? link : null;
+  };
 
-    // A plain click in contenteditable collapses to a caret, which makes the selection toolbar
-    // disappear and leaves an existing link with no action surface. Treat clicking linked text
-    // as selecting that valued mark: the preview can then inspect/open it, and Edit reuses the
-    // exact range-based editor.link command used by an ordinary drag selection.
+  let hoveredLink: HTMLAnchorElement | null = null;
+  let linkHideTimer: number | null = null;
+  const cancelLinkHide = (): void => {
+    if (linkHideTimer === null) return;
+    window.clearTimeout(linkHideTimer);
+    linkHideTimer = null;
+  };
+  const scheduleLinkHide = (): void => {
+    cancelLinkHide();
+    linkHideTimer = window.setTimeout(() => {
+      linkHideTimer = null;
+      if (state.linkPreview) hide();
+    }, 120);
+  };
+  const hoverAnchor = (event: MouseEvent, link: HTMLAnchorElement): DOMRect => {
+    const measured = link.getBoundingClientRect();
+    const fallback = measured.width > 0 || measured.height > 0 ? measured : host.getBoundingClientRect();
+    const x = event.clientX > 0 ? clamp(event.clientX, fallback.left, fallback.right) : fallback.left + fallback.width / 2;
+    return {
+      left: x,
+      right: x,
+      top: fallback.top,
+      bottom: fallback.bottom,
+      x,
+      y: fallback.y,
+      width: 0,
+      height: fallback.height,
+      toJSON: () => ({}),
+    } as DOMRect;
+  };
+  const showLinkPreview = (event: MouseEvent, link: HTMLAnchorElement): void => {
+    cancelLinkHide();
+    hoveredLink = link;
+    const domRange = document.createRange();
+    domRange.selectNodeContents(link);
+    const anchor = hoverAnchor(event, link);
+    const href = link.getAttribute("href");
+    current = { model: null, domRange, anchor };
+    state = {
+      ...state,
+      open: true,
+      linkOpen: false,
+      linkPreview: true,
+      linkValue: href ?? link.textContent ?? "Link",
+      linkHref: href,
+    };
+    paint();
+    applyPlacement(anchor);
+    paint();
+  };
+  const onLinkMouseOver = (event: MouseEvent): void => {
+    const link = linkFrom(event.target);
+    if (link === null || link === hoveredLink) return;
+    showLinkPreview(event, link);
+  };
+  const onLinkMouseOut = (event: MouseEvent): void => {
+    const link = linkFrom(event.target);
+    if (link === null || link !== hoveredLink) return;
+    if (event.relatedTarget instanceof Node && link.contains(event.relatedTarget)) return;
+    scheduleLinkHide();
+  };
+  const onLinkClick = (event: MouseEvent): void => {
+    const link = linkFrom(event.target);
+    if (link === null || event.button !== 0) return;
+
+    const href = link.getAttribute("href");
     event.preventDefault();
+    if (href !== null) {
+      window.open(href, "_blank", "noopener,noreferrer");
+      return;
+    }
+
+    // A blocked scheme has deliberately rendered without href, so it cannot be opened. Keep its
+    // editing door available: activation selects the valued mark and reveals its raw stored URL.
     const domRange = document.createRange();
     domRange.selectNodeContents(link);
     const selection = window.getSelection();
@@ -539,7 +629,11 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
   };
 
   host.addEventListener("mousedown", onMouseDown);
+  host.addEventListener("mouseover", onLinkMouseOver);
+  host.addEventListener("mouseout", onLinkMouseOut);
   host.addEventListener("click", onLinkClick);
+  shell.addEventListener("mouseenter", cancelLinkHide);
+  shell.addEventListener("mouseleave", scheduleLinkHide);
   document.addEventListener("mouseup", onMouseUp);
   document.addEventListener("pointercancel", resetPointerSelection);
   window.addEventListener("blur", resetPointerSelection);
@@ -555,7 +649,12 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
   return () => {
     disposed = true;
     host.removeEventListener("mousedown", onMouseDown);
+    host.removeEventListener("mouseover", onLinkMouseOver);
+    host.removeEventListener("mouseout", onLinkMouseOut);
     host.removeEventListener("click", onLinkClick);
+    shell.removeEventListener("mouseenter", cancelLinkHide);
+    shell.removeEventListener("mouseleave", scheduleLinkHide);
+    cancelLinkHide();
     document.removeEventListener("mouseup", onMouseUp);
     document.removeEventListener("pointercancel", resetPointerSelection);
     window.removeEventListener("blur", resetPointerSelection);

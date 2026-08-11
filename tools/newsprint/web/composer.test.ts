@@ -391,10 +391,17 @@ test("the in-turn editor carries pre-wrap and joins the shared block typography"
   expect(css).toMatch(/\.turn-edit-host pre/);
 });
 
-// The box is gone, so emptiness needs a word instead of an outline.
-test("an empty composer still says it is a place to type", () => {
-  expect(css).toMatch(/\.composer-input:empty::before/);
-  expect(css).toMatch(/content:\s*"Write a reply…"/);
+// The box is gone, so emptiness needs a word instead of an outline. The placeholder belongs to
+// the host's overlay, not the editable paragraph's inline flow: generated inline content in the
+// paragraph becomes the caret's visual predecessor and makes the first insertion look displaced.
+test("an empty resting composer overlays a placeholder that leaves when the caret arrives", () => {
+  const { input } = mounted();
+  expect(input.dataset["placeholder"]).toBe("Write a reply…");
+  expect(input.getAttribute("aria-placeholder")).toBe("Write a reply…");
+  expect(css).toMatch(/\.composer-input:has\(> p:only-child[^}]+::before/s);
+  expect(css).toMatch(/\.composer-input[^}]*::before\s*\{[^}]*position:\s*absolute/s);
+  expect(css).toMatch(/#pane-composer\.is-editing \.composer-input[^}]*::before\s*\{[^}]*content:\s*none/s);
+  expect(css).not.toMatch(/\.composer-input p:only-child[^,{]*::before/);
 });
 
 test("the Reply action and strongest contrast arrive only after editing begins", () => {

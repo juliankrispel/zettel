@@ -1235,7 +1235,16 @@ const load = async (): Promise<void> => {
   const commentOnSelection = (from: number, to: number): void => {
     try {
       const handle = writer?.comment(from, to);
-      if (handle) { activeHandle = handle; paintPane(); }
+      if (handle) {
+        activeHandle = handle;
+        paintPane();
+        // Both toolbar and keyboard comment paths consume the document selection immediately
+        // after this callback returns. Focus on the next frame so the fresh reply editor receives
+        // the real caret after that cleanup, not a focus ring with its selection removed.
+        requestAnimationFrame(() => {
+          if (activeHandle === handle) composer.focus();
+        });
+      }
     } catch (err) {
       if (!(err instanceof MintRefusedError)) throw err;
       reportRefusal();

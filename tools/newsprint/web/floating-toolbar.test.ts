@@ -88,6 +88,8 @@ test("placeToolbar centers above the selection, flips below near the viewport to
     .toEqual({ left: 170, top: 32, side: "below" });
   expect(placeToolbar(rect(2, 120, 10, 12), rect(0, 0, 100, 32), { width: 500, height: 500 }).left)
     .toBe(8);
+  expect(placeToolbar(rect(200, 120, 40, 12), rect(0, 0, 100, 32), { width: 500, height: 500 }, 4))
+    .toEqual({ left: 170, top: 84, side: "above" });
 });
 
 test("a real selection shows the toolbar and a collapsed selection hides it", () => {
@@ -170,6 +172,27 @@ test("formatting buttons run editor commands against the preserved selection", (
   expect(editor.setBlockType).toHaveBeenCalledWith("heading");
   expect(editor.todoList).toHaveBeenCalledOnce();
   expect(editor.code).toHaveBeenCalledOnce();
+});
+
+test("formatting tooltips show the keyboard gesture beside the action", () => {
+  const { toolbar } = setup();
+  const tooltipFor = (label: string): string | null => {
+    const button = toolbar()?.querySelector<HTMLButtonElement>(`[aria-label='${label}']`);
+    const describedBy = button?.getAttribute("aria-describedby");
+    return describedBy === null || describedBy === undefined
+      ? null
+      : document.getElementById(describedBy)?.getAttribute("data-label") ?? null;
+  };
+
+  expect(tooltipFor("Paragraph")).toBe("Paragraph\nCmd/Ctrl+Alt+0");
+  expect(tooltipFor("Heading 2")).toBe("Heading 2\nCmd/Ctrl+Alt+2");
+  expect(tooltipFor("Code block")).toBe("Code block\n``` + Enter");
+  expect(tooltipFor("Bulleted list")).toBe("Bulleted list\n- + Space");
+  expect(tooltipFor("Todo list")).toBe("Todo list\n[ ] + Space");
+  expect(tooltipFor("Blockquote")).toBe("Blockquote\n> + Space");
+  expect(tooltipFor("Inline code")).toBe("Inline code\nCmd/Ctrl+E");
+  expect(tooltipFor("Edit link")).toBe("Edit link\nCmd/Ctrl+K");
+  expect(tooltipFor("Comment on selection")).toBe("Comment on selection\nCmd/Ctrl+Shift+M");
 });
 
 test("a keyboard formatting command returns focus to the editor when its toolbar rerenders", () => {
@@ -279,7 +302,7 @@ test("link editor preserves the document selection while its input is focused", 
   editor.destroy();
 });
 
-test("clicking linked text previews its destination and edits the whole link", () => {
+test("hovering linked text previews its destination, while clicking opens the link itself", () => {
   const root = document.createElement("div");
   document.body.append(root);
   const editor = createEditor({ agent: "julian" }).mount(root);
@@ -295,9 +318,16 @@ test("clicking linked text previews its destination and edits the whole link", (
     onComment: () => {},
   });
 
-  const linkedText = root.querySelector("a")!.firstChild!;
+  const anchor = root.querySelector("a")!;
+  Object.defineProperty(anchor, "getBoundingClientRect", { value: () => rect(180, 100, 90, 18) });
+  const linkedText = anchor.firstChild!;
   window.getSelection()!.collapse(linkedText, 3);
-  root.querySelector("a")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  anchor.dispatchEvent(new MouseEvent("mouseover", {
+    bubbles: true,
+    relatedTarget: root,
+    clientX: 224,
+    clientY: 108,
+  }));
 
   const preview = document.querySelector<HTMLElement>(".floating-link-preview")!;
   expect(preview.textContent).toContain("https://example.com/initial");
@@ -305,6 +335,16 @@ test("clicking linked text previews its destination and edits the whole link", (
   expect(open.getAttribute("href")).toBe("https://example.com/initial");
   expect(open.getAttribute("target")).toBe("_blank");
   expect(open.getAttribute("rel")).toBe("noopener noreferrer");
+
+  const openWindow = vi.spyOn(window, "open").mockImplementation(() => null);
+  const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+  anchor.dispatchEvent(click);
+  expect(click.defaultPrevented).toBe(true);
+  expect(openWindow).toHaveBeenCalledWith(
+    "https://example.com/initial",
+    "_blank",
+    "noopener,noreferrer",
+  );
 
   preview.querySelector<HTMLButtonElement>("[aria-label='Edit link']")!.click();
   const input = document.querySelector<HTMLInputElement>(".floating-link-input")!;
@@ -315,6 +355,7 @@ test("clicking linked text previews its destination and edits the whole link", (
 
   expect(root.querySelector("a")?.getAttribute("href")).toBe("https://example.com/edited");
 
+  openWindow.mockRestore();
   detach();
   editor.destroy();
 });
@@ -338,10 +379,13 @@ test("a blocked link can be previewed for editing but cannot be opened", () => {
   const anchor = root.querySelector("a")!;
   expect(anchor.hasAttribute("href"), "fixture: the renderer must have blocked this scheme").toBe(false);
   window.getSelection()!.collapse(anchor.firstChild!, 2);
-  anchor.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  anchor.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, relatedTarget: root }));
 
-  expect(document.querySelector(".floating-link-preview")?.textContent).toContain("javascript:alert(1)");
+  expect(document.querySelector(".floating-link-preview")).not.toBeNull();
   expect(document.querySelector("[aria-label='Open link in new tab']")).toBeNull();
+
+  document.querySelector<HTMLButtonElement>("[aria-label='Edit link']")!.click();
+  expect(document.querySelector<HTMLInputElement>(".floating-link-input")?.value).toBe("javascript:alert(1)");
 
   detach();
   editor.destroy();

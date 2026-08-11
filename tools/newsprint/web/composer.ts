@@ -121,6 +121,35 @@ const activeEditorQuery = (host: HTMLElement): { at: number; query: string; care
   return { at, query, caret };
 };
 
+const caretAnchorRect = (host: HTMLElement): DOMRect | null => {
+  const selection = host.ownerDocument.defaultView?.getSelection();
+  if (!selection || selection.rangeCount === 0 || !selection.isCollapsed || !host.contains(selection.focusNode)) return null;
+  const range = selection.getRangeAt(0).cloneRange();
+  if (typeof range.getBoundingClientRect !== "function") return null;
+  const collapsed = range.getBoundingClientRect();
+  if (collapsed.width > 0 || collapsed.height > 0) return collapsed;
+
+  // Blink commonly gives a collapsed range no box. The character immediately before it has a
+  // real line box; its right edge is the same visual caret position.
+  if (!(selection.focusNode instanceof Text) || selection.focusOffset === 0) return null;
+  const previous = host.ownerDocument.createRange();
+  previous.setStart(selection.focusNode, selection.focusOffset - 1);
+  previous.setEnd(selection.focusNode, selection.focusOffset);
+  const box = previous.getBoundingClientRect();
+  if (box.width === 0 && box.height === 0) return null;
+  return {
+    left: box.right,
+    right: box.right,
+    top: box.top,
+    bottom: box.bottom,
+    x: box.right,
+    y: box.y,
+    width: 0,
+    height: box.height,
+    toJSON: () => ({}),
+  } as DOMRect;
+};
+
 const seatTail = (seat: string): string => seat.split("/").at(-1) ?? seat;
 
 const rankMatch = (seat: string, query: string): number | null => {
@@ -178,6 +207,8 @@ export const createComposer = (opts: {
   const editorHost = document.createElement("div");
   editorHost.className = "composer-input";
   editorHost.setAttribute("aria-label", "Write a reply");
+  editorHost.setAttribute("aria-placeholder", "Write a reply…");
+  editorHost.dataset["placeholder"] = "Write a reply…";
 
   const send = document.createElement("button");
   send.type = "button";
@@ -271,13 +302,29 @@ export const createComposer = (opts: {
       menuEl!.appendChild(b);
     });
     const fieldRect = editorHost.getBoundingClientRect();
-    const menuHeight = menuEl.getBoundingClientRect().height;
+    const composerRect = el.getBoundingClientRect();
+    const anchor = caretAnchorRect(editorHost) ?? fieldRect;
+    const menuRect = menuEl.getBoundingClientRect();
+    const menuHeight = menuRect.height;
     const viewportHeight = editorHost.ownerDocument.defaultView?.innerHeight ?? 0;
-    const place = menuPlacement(fieldRect.top, fieldRect.bottom, menuHeight, viewportHeight);
+    const place = menuPlacement(anchor.top, anchor.bottom, menuHeight, viewportHeight);
     menuEl.classList.toggle("below", place === "below");
+    const left = Math.min(
+      Math.max(0, anchor.left - composerRect.left - 12),
+      Math.max(0, composerRect.width - menuRect.width),
+    );
+    menuEl.style.left = `${left}px`;
+    menuEl.style.right = "auto";
+    if (place === "above") {
+      menuEl.style.top = "auto";
+      menuEl.style.bottom = `${composerRect.bottom - anchor.top + 4}px`;
+    } else {
+      menuEl.style.top = `${anchor.bottom - composerRect.top + 4}px`;
+      menuEl.style.bottom = "auto";
+    }
     const available = place === "above"
-      ? fieldRect.top - 4
-      : viewportHeight - fieldRect.bottom - 4;
+      ? anchor.top - 4
+      : viewportHeight - anchor.bottom - 4;
     menuEl.style.maxHeight = `${Math.max(0, Math.min(viewportHeight * 0.4, available))}px`;
   };
 
@@ -360,6 +407,7 @@ export const createComposer = (opts: {
     surfaceId: surfaceHandle.id,
     editor: () => draft.editor,
     getSelection: () => draft.editor.selectionOffsets(),
+    gap: 4,
   });
 
   // Enter belongs to the mounted editor now. Cmd/Ctrl+Enter keeps a keyboard send path without

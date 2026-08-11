@@ -303,7 +303,7 @@ test("the reply editor stays pinned, expands on focus, resizes within bounds, an
     expect(resting.height).toBeLessThan(resting.root * 6);
     await expect(page.locator(".composer-send")).toBeHidden();
     expect(await page.locator(".composer-input").evaluate((host) =>
-      getComputedStyle(host.querySelector("p:only-child") ?? host, "::before").content,
+      getComputedStyle(host, "::before").content,
     )).toContain("Write a reply");
 
     for (const edge of [0, 1]) {

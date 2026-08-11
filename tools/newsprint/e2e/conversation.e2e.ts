@@ -266,6 +266,19 @@ test("mentions UX: a never-written watcher appears in the menu, mints visibly, a
     await page.keyboard.type("@cc/news", { delay: 10 });
     const menuRow = page.locator(".mention-menu button", { hasText: watcherSeat });
     await expect(menuRow).toBeVisible({ timeout: 10_000 });
+    const popupGap = await page.evaluate(() => {
+      const selection = window.getSelection()!;
+      const focus = selection.focusNode as Text;
+      const caret = document.createRange();
+      caret.setStart(focus, Math.max(0, selection.focusOffset - 1));
+      caret.setEnd(focus, selection.focusOffset);
+      const character = caret.getBoundingClientRect();
+      const menu = document.querySelector<HTMLElement>(".mention-menu")!.getBoundingClientRect();
+      return character.top - menu.bottom;
+    });
+    expect(popupGap, "the reply mention popover is stranded above the whole editor, not the caret")
+      .toBeGreaterThanOrEqual(0);
+    expect(popupGap).toBeLessThanOrEqual(8);
     await menuRow.click();
     // toHaveText, not toHaveValue -- contenteditable since c39c931. See the note at the
     // G5-ii assertion above.
