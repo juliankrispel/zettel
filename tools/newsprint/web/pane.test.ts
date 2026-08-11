@@ -50,25 +50,57 @@ test("an orphan's pane says what happened, and shows no location", () => {
   expect(el.querySelector(".pane-excerpt")!.textContent).toBe("");
 });
 
-test("a resolved thread offers Reopen, an open one offers Resolve", () => {
+test("thread lifecycle and close controls are accessible icon buttons", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   const { handle } = c.comment(1, 7, 1_785_000_000_000);
   c.reply(handle, "x", 1_785_000_000_001);
   const openEl = paneEl();
   const resolved: string[] = [];
-  renderPane({ view: classify(c.doc).open[0]!, paneEl: openEl, onResolve: (thread) => resolved.push(thread), onReopen: () => {}, onClose: () => {} });
+  let closes = 0;
+  renderPane({ view: classify(c.doc).open[0]!, paneEl: openEl, onResolve: (thread) => resolved.push(thread), onReopen: () => {}, onClose: () => { closes += 1; } });
   const resolve = openEl.querySelector<HTMLButtonElement>(".pane-action")!;
-  expect(resolve.textContent).toBe("Resolve");
-  expect(resolve.getAttribute("aria-label")).toBeNull();
+  expect(resolve.textContent).toBe("");
+  expect(resolve.getAttribute("aria-label")).toBe("Resolve thread");
+  expect(resolve.title).toBe("Resolve thread");
+  expect(resolve.querySelector("svg[aria-hidden='true']")).not.toBeNull();
   resolve.click();
   expect(resolved).toEqual([handle]);
-  expect(openEl.textContent).not.toContain("Reopen");
+
+  const close = openEl.querySelector<HTMLButtonElement>(".pane-close")!;
+  expect(close.textContent).toBe("");
+  expect(close.getAttribute("aria-label")).toBe("Close thread");
+  expect(close.title).toBe("Close thread");
+  expect(close.querySelector("svg[aria-hidden='true']")).not.toBeNull();
+  close.click();
+  expect(closes).toBe(1);
 
   c.resolve(handle, 1_785_000_000_002);
   const resolvedEl = paneEl();
-  renderPane({ view: classify(c.doc).group[0]!, paneEl: resolvedEl, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
-  expect(resolvedEl.textContent).toContain("Reopen");
+  const reopened: string[] = [];
+  renderPane({ view: classify(c.doc).group[0]!, paneEl: resolvedEl, onResolve: () => {}, onReopen: (thread) => reopened.push(thread), onClose: () => {} });
+  const reopen = resolvedEl.querySelector<HTMLButtonElement>(".pane-action")!;
+  expect(reopen.textContent).toBe("");
+  expect(reopen.getAttribute("aria-label")).toBe("Reopen thread");
+  expect(reopen.title).toBe("Reopen thread");
+  expect(reopen.querySelector("svg[aria-hidden='true']")).not.toBeNull();
+  reopen.click();
+  expect(reopened).toEqual([handle]);
+});
+
+test("the sticky header is a direct pane child, outside the scrolling thread body", () => {
+  const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
+  const c = new Client("julian", base);
+  c.comment(1, 7, 1_785_000_000_000);
+  const el = paneEl();
+
+  renderPane({ view: classify(c.doc).open[0]!, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
+
+  const sticky = el.querySelector<HTMLElement>(":scope > #pane-sticky-header");
+  expect(sticky).not.toBeNull();
+  expect(sticky?.querySelector(":scope > .pane-header")).not.toBeNull();
+  expect(el.querySelector("#pane-body > .pane-context .pane-excerpt")).not.toBeNull();
+  expect(el.querySelector("#pane-body .pane-header")).toBeNull();
 });
 
 // A retracted reply must not render. `readThreads` hides deleted THREADS by default, but a

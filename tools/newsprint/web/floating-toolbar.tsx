@@ -4,6 +4,7 @@ import { attributesAt } from "@zettel/model";
 import {
   Check,
   Code,
+  ExternalLink,
   Heading1,
   Heading2,
   Heading3,
@@ -59,7 +60,9 @@ interface Placement {
 interface ToolbarState {
   readonly open: boolean;
   readonly linkOpen: boolean;
+  readonly linkPreview: boolean;
   readonly linkValue: string;
+  readonly linkHref: string | null;
   readonly placement: Placement;
 }
 
@@ -71,7 +74,9 @@ const FALLBACK_HEIGHT = 36;
 const closedState = (): ToolbarState => ({
   open: false,
   linkOpen: false,
+  linkPreview: false,
   linkValue: "",
+  linkHref: null,
   placement: { left: 0, top: 0, side: "above" },
 });
 
@@ -168,45 +173,66 @@ const FloatingToolbar = (props: ToolbarProps) => {
       aria-label="Selection tools"
       aria-hidden={props.open ? "false" : "true"}
     >
-      <div className="floating-toolbar-buttons">
-        {/* Paragraph is not gated on a feature of its own: it is the ground state, and how a
-            block gets turned BACK into prose. Offered wherever ANY block feature is. */}
-        {props.features.blocks.size > 0 ? (
-          <IconButton label="Paragraph" onClick={() => props.onFormat("paragraph")}><Pilcrow {...iconProps} /></IconButton>
-        ) : null}
-        {props.features.blocks.has("heading") ? (
-          <IconButton label="Heading 1" onClick={() => props.onFormat("heading")}><Heading1 {...iconProps} /></IconButton>
-        ) : null}
-        {props.features.blocks.has("heading-2") ? (
-          <IconButton label="Heading 2" onClick={() => props.onFormat("heading-2")}><Heading2 {...iconProps} /></IconButton>
-        ) : null}
-        {props.features.blocks.has("heading-3") ? (
-          <IconButton label="Heading 3" onClick={() => props.onFormat("heading-3")}><Heading3 {...iconProps} /></IconButton>
-        ) : null}
-        {props.features.blocks.has("code-block") ? (
-          <IconButton label="Code block" onClick={() => props.onFormat("code")}><SquareCode {...iconProps} /></IconButton>
-        ) : null}
-        {props.features.blocks.has("list") ? (
-          <IconButton label="Bulleted list" onClick={props.onList}><List {...iconProps} /></IconButton>
-        ) : null}
-        {props.features.blocks.has("todo-list") ? (
-          <IconButton label="Todo list" onClick={props.onTodoList}><Check {...iconProps} /></IconButton>
-        ) : null}
-        {props.features.blocks.has("blockquote") ? (
-          <IconButton label="Blockquote" onClick={() => props.onFormat("blockquote")}><Quote {...iconProps} /></IconButton>
-        ) : null}
-        {props.features.marks.has("code") ? (
-          <IconButton label="Inline code" onClick={props.onInlineCode}><Code {...iconProps} /></IconButton>
-        ) : null}
-        <span className="floating-toolbar-separator" aria-hidden="true" />
-        {props.features.marks.has("link") ? (
+      {props.linkPreview ? (
+        <div className="floating-link-preview" role="group" aria-label="Link preview">
+          <span className="floating-link-target" title={props.linkValue}>{props.linkValue}</span>
+          {props.linkHref !== null ? (
+            <a
+              className="floating-toolbar-btn"
+              href={props.linkHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Open link in new tab"
+              title="Open link in new tab"
+              onMouseDown={(event) => event.preventDefault()}
+            >
+              <ExternalLink {...iconProps} />
+            </a>
+          ) : null}
           <IconButton label="Edit link" onClick={props.onOpenLink}><Link {...iconProps} /></IconButton>
-        ) : null}
-        {props.features.comment ? (
-          <IconButton label="Comment on selection" onClick={props.onComment}><MessageSquarePlus {...iconProps} /></IconButton>
-        ) : null}
-      </div>
-      {props.linkOpen ? (
+          <IconButton label="Close link preview" onClick={props.onCloseLink}><X {...iconProps} /></IconButton>
+        </div>
+      ) : (
+        <div className="floating-toolbar-buttons">
+          {/* Paragraph is not gated on a feature of its own: it is the ground state, and how a
+              block gets turned BACK into prose. Offered wherever ANY block feature is. */}
+          {props.features.blocks.size > 0 ? (
+            <IconButton label="Paragraph" onClick={() => props.onFormat("paragraph")}><Pilcrow {...iconProps} /></IconButton>
+          ) : null}
+          {props.features.blocks.has("heading") ? (
+            <IconButton label="Heading 1" onClick={() => props.onFormat("heading")}><Heading1 {...iconProps} /></IconButton>
+          ) : null}
+          {props.features.blocks.has("heading-2") ? (
+            <IconButton label="Heading 2" onClick={() => props.onFormat("heading-2")}><Heading2 {...iconProps} /></IconButton>
+          ) : null}
+          {props.features.blocks.has("heading-3") ? (
+            <IconButton label="Heading 3" onClick={() => props.onFormat("heading-3")}><Heading3 {...iconProps} /></IconButton>
+          ) : null}
+          {props.features.blocks.has("code-block") ? (
+            <IconButton label="Code block" onClick={() => props.onFormat("code")}><SquareCode {...iconProps} /></IconButton>
+          ) : null}
+          {props.features.blocks.has("list") ? (
+            <IconButton label="Bulleted list" onClick={props.onList}><List {...iconProps} /></IconButton>
+          ) : null}
+          {props.features.blocks.has("todo-list") ? (
+            <IconButton label="Todo list" onClick={props.onTodoList}><Check {...iconProps} /></IconButton>
+          ) : null}
+          {props.features.blocks.has("blockquote") ? (
+            <IconButton label="Blockquote" onClick={() => props.onFormat("blockquote")}><Quote {...iconProps} /></IconButton>
+          ) : null}
+          {props.features.marks.has("code") ? (
+            <IconButton label="Inline code" onClick={props.onInlineCode}><Code {...iconProps} /></IconButton>
+          ) : null}
+          <span className="floating-toolbar-separator" aria-hidden="true" />
+          {props.features.marks.has("link") ? (
+            <IconButton label="Edit link" onClick={props.onOpenLink}><Link {...iconProps} /></IconButton>
+          ) : null}
+          {props.features.comment ? (
+            <IconButton label="Comment on selection" onClick={props.onComment}><MessageSquarePlus {...iconProps} /></IconButton>
+          ) : null}
+        </div>
+      )}
+      {!props.linkPreview && props.linkOpen ? (
         <form
           className="floating-link-form"
           aria-label="Edit link"
@@ -318,12 +344,18 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
           hide();
         }}
         onOpenLink={() => {
-          state = { ...state, linkOpen: true, linkValue: linkAtSelection(opts.editor(), current?.model ?? null) };
+          state = {
+            ...state,
+            linkOpen: true,
+            linkPreview: false,
+            linkValue: linkAtSelection(opts.editor(), current?.model ?? null),
+            linkHref: null,
+          };
           paint();
           if (current) applyPlacement(current.anchor);
         }}
         onCloseLink={() => {
-          state = { ...state, linkOpen: false, linkValue: "" };
+          state = { ...state, linkOpen: false, linkPreview: false, linkValue: "", linkHref: null };
           paint();
           if (current) applyPlacement(current.anchor);
         }}
@@ -334,14 +366,14 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
         onApplyLink={() => {
           restoreSelection();
           opts.editor()?.link(state.linkValue.trim() || null);
-          state = { ...state, linkOpen: false, linkValue: "" };
+          state = { ...state, linkOpen: false, linkPreview: false, linkValue: "", linkHref: null };
           paint();
           scheduleRefresh();
         }}
         onRemoveLink={() => {
           restoreSelection();
           opts.editor()?.link(null);
-          state = { ...state, linkOpen: false, linkValue: "" };
+          state = { ...state, linkOpen: false, linkPreview: false, linkValue: "", linkHref: null };
           paint();
           scheduleRefresh();
         }}
@@ -381,8 +413,16 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
       hide();
       return;
     }
+    // Focusing the real URL input can race a trailing selectionchange from the click that
+    // opened it. The selected model range is the authority: if it is unchanged, repainting may
+    // move the toolbar but must not throw away either link mode (the preview or its editor).
+    const preservesLinkUi = (state.linkPreview || state.linkOpen)
+      && current?.model.from === next.model.from
+      && current.model.to === next.model.to;
     current = next;
-    state = { ...state, open: true, linkOpen: false, linkValue: "" };
+    state = preservesLinkUi
+      ? { ...state, open: true }
+      : { ...state, open: true, linkOpen: false, linkPreview: false, linkValue: "", linkHref: null };
     paint();
     applyPlacement(next.anchor);
     paint();
@@ -406,6 +446,45 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
     }
     selectingWithPointer = false;
     refresh();
+  };
+  const onLinkClick = (event: MouseEvent): void => {
+    if (!opts.features.marks.has("link")) return;
+    const start = event.target instanceof Element
+      ? event.target
+      : event.target instanceof Node ? event.target.parentElement : null;
+    const link = start?.closest<HTMLAnchorElement>("a");
+    if (!link || !host.contains(link)) return;
+
+    // A plain click in contenteditable collapses to a caret, which makes the selection toolbar
+    // disappear and leaves an existing link with no action surface. Treat clicking linked text
+    // as selecting that valued mark: the preview can then inspect/open it, and Edit reuses the
+    // exact range-based editor.link command used by an ordinary drag selection.
+    event.preventDefault();
+    const domRange = document.createRange();
+    domRange.selectNodeContents(link);
+    const selection = window.getSelection();
+    if (!selection) return;
+    selection.removeAllRanges();
+    selection.addRange(domRange);
+
+    const model = opts.getSelection();
+    if (!model || model.from === model.to) return;
+    const measured = link.getBoundingClientRect();
+    const anchor = measured.width > 0 || measured.height > 0 ? measured : host.getBoundingClientRect();
+    current = { model, domRange: domRange.cloneRange(), anchor };
+    state = {
+      ...state,
+      open: true,
+      linkOpen: false,
+      linkPreview: true,
+      linkValue: linkAtSelection(opts.editor(), model) || link.getAttribute("href") || "",
+      // The renderer omits href for a blocked scheme. Keeping that distinction here means an
+      // unsafe valued mark can still be edited, but never gains an open-in-new-tab door.
+      linkHref: link.getAttribute("href"),
+    };
+    paint();
+    applyPlacement(anchor);
+    paint();
   };
   // A drag can end outside the page (browser chrome, another app) without delivering mouseup.
   // Clear the gesture guard at the platform cancellation boundaries or every later
@@ -450,6 +529,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
   };
 
   host.addEventListener("mousedown", onMouseDown);
+  host.addEventListener("click", onLinkClick);
   document.addEventListener("mouseup", onMouseUp);
   document.addEventListener("pointercancel", resetPointerSelection);
   window.addEventListener("blur", resetPointerSelection);
@@ -465,6 +545,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
   return () => {
     disposed = true;
     host.removeEventListener("mousedown", onMouseDown);
+    host.removeEventListener("click", onLinkClick);
     document.removeEventListener("mouseup", onMouseUp);
     document.removeEventListener("pointercancel", resetPointerSelection);
     window.removeEventListener("blur", resetPointerSelection);
