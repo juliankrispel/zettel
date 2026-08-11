@@ -87,7 +87,6 @@ test("thread verbs diagnose a block handle as the other namespace, not as missin
   const cases: [string, string[]][] = [
     ["reply", ["reply", dir, block, "wrong namespace"]],
     ["resolve", ["resolve", dir, block]],
-    ["retract", ["retract", dir, block]],
     ["react", ["react", dir, block, thread, "👍"]],
   ];
 
@@ -97,6 +96,15 @@ test("thread verbs diagnose a block handle as the other namespace, not as missin
     assert.match(r.stderr, new RegExp(`no thread ${block}.*names a BLOCK`, "s"), r.stderr);
     assert.match(r.stderr, /threads are printed by 'zettel read .* --comments'/s, r.stderr);
   }
+
+  // `retract` now goes through the shared resolver (src/handles.ts), whose refusal names both
+  // grains and the verb that takes the one the caller actually has — a different wording from
+  // the three verbs above, but the same "other namespace, not missing" diagnosis.
+  const retract = captureAs(["retract", dir, block]);
+  assert.notEqual(retract.status, 0, "retract must refuse a block handle");
+  assert.match(retract.stderr, new RegExp(`${block} names a BLOCK`), retract.stderr);
+  assert.doesNotMatch(retract.stderr, /not found/, retract.stderr);
+  assert.match(retract.stderr, /'zettel comment' takes a BLOCK/, retract.stderr);
 });
 
 test("comment diagnoses a thread handle as the other namespace, not as a missing block", () => {

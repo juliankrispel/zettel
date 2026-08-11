@@ -40,6 +40,7 @@ import {
 import { splitBeats } from "./beats.ts";
 import { findReadings, renderFindJson, renderFindText } from "./find.ts";
 import { readSince, renderSince } from "./since.ts";
+import { requireHandle } from "./handles.ts";
 import {
   alreadyApplied, currentReading, liveTargetText, quotedTarget, resolveReading, targetFullyDeleted, tokenTarget, touchingAgents,
   validateMessage,
@@ -544,12 +545,43 @@ const cmdReact = (
   console.log(`${off ? "unreacted" : "reacted"} ${emoji} on ${target}${actingSuffix()}`);
 };
 
-const cmdRetract = (dir: string, thread: string, reply: string | undefined, message: string | null): void => {
+const cmdRetract = (dir: string, first: string, second: string | undefined, message: string | null): void => {
   const c = clientFor(dir, requireAgent(dir));
-  const targetThread = requireThreadHandle(c.doc, dir, thread);
-  const file = reply ? c.retractReply(targetThread, reply, Date.now()) : c.retractThread(targetThread, Date.now());
-  writeTxn(dir, withTxnMessage(file, message));
-  console.log((reply ? `retracted reply ${reply} in ${targetThread}` : `retracted thread ${targetThread}`) + actingSuffix());
+
+  // Two positionals: unchanged behaviour, byte for byte — thread then reply. What IS new is that
+  // both are resolved rather than passed through, so a labelled handle no longer reaches
+  // parsePositionId (the finding's fourth transcript line).
+  if (second !== undefined) {
+    const thread = requireHandle(c.doc, dir, first, { accept: ["thread"], door: "retract" });
+    const reply = requireHandle(c.doc, dir, second, { accept: ["reply"], door: "retract" });
+    // requireHandle's `accept` already enforces these grains at runtime; this re-check exists
+    // only so the compiler narrows `Resolved`'s discriminated union (it cannot see `accept`'s
+    // effect on the return type) and lets `reply.thread` typecheck below.
+    if (thread.kind !== "thread" || reply.kind !== "reply") {
+      throw new Error(`retract: unreachable — requireHandle's accept guarantees the grain`);
+    }
+    if (reply.thread.handle !== thread.handle) {
+      throw new Error(
+        `retract: ${reply.handle} is a REPLY in thread ${reply.thread.handle}, not in ${thread.handle}. ` +
+        `Pass 'zettel retract ${dir} ${reply.handle}' to retract it where it lives.`,
+      );
+    }
+    writeTxn(dir, withTxnMessage(c.retractReply(thread.handle, reply.handle, Date.now()), message));
+    console.log(`retracted reply ${reply.handle} in ${thread.handle}${actingSuffix()}`);
+    return;
+  }
+
+  // One positional: THE GRAIN GOVERNS. A reply handle retracts that reply. Widening this to the
+  // owning thread would hand a thread-wide retraction to the person hunting a reply handle in
+  // order to retract that reply, and report success — see the spec's Law section.
+  const target = requireHandle(c.doc, dir, first, { accept: ["thread", "reply"], door: "retract" });
+  if (target.kind === "reply") {
+    writeTxn(dir, withTxnMessage(c.retractReply(target.thread.handle, target.handle, Date.now()), message));
+    console.log(`retracted reply ${target.handle} in ${target.thread.handle}${actingSuffix()}`);
+    return;
+  }
+  writeTxn(dir, withTxnMessage(c.retractThread(target.handle, Date.now()), message));
+  console.log(`retracted thread ${target.handle}${actingSuffix()}`);
 };
 
 // Growth instrumentation — stable, parseable JSON (one object per run → a longitudinal
