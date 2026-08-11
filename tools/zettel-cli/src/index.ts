@@ -34,7 +34,7 @@ import {
 import { renderHelp, VERBS } from "./help.ts";
 import {
   blockHandleExists, blockReading, bodyReadings, renderBody, renderBodyJson, renderThread,
-  renderThreads, resolveThread, threadHandleExists, unlabeledHandle,
+  renderThreads, resolveThread, unlabeledHandle,
   type BlockReading,
 } from "./reading.ts";
 import { splitBeats } from "./beats.ts";
@@ -79,13 +79,6 @@ const threadAsBlockError = (dir: string, handle: string, door: string): Error =>
     `${door}: no block ${unlabeledHandle(handle)} — that names a THREAD; ` +
     `blocks are printed by 'zettel read ${dir} --handles'`,
   );
-
-const requireThreadHandle = (doc: Doc, dir: string, handle: string): string => {
-  const target = unlabeledHandle(handle);
-  if (threadHandleExists(doc, target)) return target;
-  if (blockHandleExists(doc, target)) throw blockAsThreadError(dir, target);
-  throw new Error(`thread handle not found: ${target}`);
-};
 
 const requireBodyBlock = (doc: Doc, dir: string, handle: string, door: string): BlockReading => {
   const target = unlabeledHandle(handle);
@@ -524,25 +517,45 @@ const cmdAnswer = async (
   }
 };
 
-const cmdResolve = (dir: string, thread: string, message: string | null): void => {
+const cmdResolve = (dir: string, handle: string, message: string | null): void => {
   const c = clientFor(dir, requireAgent(dir));
-  const target = requireThreadHandle(c.doc, dir, thread);
-  writeTxn(dir, withTxnMessage(c.resolve(target, Date.now()), message));
-  console.log(`resolved ${target}${actingSuffix()}`);
+  // A reply handle is a COURTESY here: only a thread can be resolved, so the grain cannot govern.
+  // The courtesy is announced — an unannounced grain change is the defect the law forbids.
+  const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "resolve" });
+  const thread = target.kind === "reply" ? target.thread.handle : target.handle;
+  writeTxn(dir, withTxnMessage(c.resolve(thread, Date.now()), message));
+  console.log(`resolved ${thread}${target.kind === "reply" ? ` via reply=${target.handle}` : ""}${actingSuffix()}`);
 };
 
 const cmdReact = (
   dir: string,
-  thread: string,
-  target: string,
+  handle: string,
+  target: string | null,
   emoji: string,
   off: boolean,
   message: string | null,
 ): void => {
   const c = clientFor(dir, requireAgent(dir));
-  const targetThread = requireThreadHandle(c.doc, dir, thread);
-  writeTxn(dir, withTxnMessage(c.react(targetThread, target, emoji, !off, Date.now()), message));
-  console.log(`${off ? "unreacted" : "reacted"} ${emoji} on ${target}${actingSuffix()}`);
+  const first = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "react" });
+
+  // Three-argument form: the handle's grain governs. A reply handle already names its thread, so
+  // the fourth argument is redundant — this is additive, and the four-argument form is unchanged.
+  if (target === null) {
+    const thread = first.kind === "reply" ? first.thread.handle : first.handle;
+    writeTxn(dir, withTxnMessage(c.react(thread, first.handle, emoji, !off, Date.now()), message));
+    console.log(`${off ? "unreacted" : "reacted"} ${emoji} on ${first.handle}${actingSuffix()}`);
+    return;
+  }
+
+  if (first.kind !== "thread") {
+    throw new Error(
+      `react: ${first.handle} names a REPLY, and the four-argument form takes a THREAD first. ` +
+      `Use 'zettel react ${dir} ${first.handle} ${emoji}' — a reply handle already names its thread.`,
+    );
+  }
+  const inner = requireHandle(c.doc, dir, target, { accept: ["thread", "reply"], door: "react" });
+  writeTxn(dir, withTxnMessage(c.react(first.handle, inner.handle, emoji, !off, Date.now()), message));
+  console.log(`${off ? "unreacted" : "reacted"} ${emoji} on ${inner.handle}${actingSuffix()}`);
 };
 
 const cmdRetract = (dir: string, first: string, second: string | undefined, message: string | null): void => {
@@ -949,7 +962,12 @@ const main = async (): Promise<void> => {
   else if (verb === "reply") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdReply(dir, rest[0], text(1), BUTLER, message); }
   else if (verb === "answer") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdAnswer(dir, rest[0], text(1), BUTLER, message); }
   else if (verb === "resolve") { warnIfUnbootstrapped(verb, dir); if (!rest[0]) usage(); else cmdResolve(dir, rest[0], message); }
-  else if (verb === "react") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || !rest[1] || !rest[2]) usage(); else cmdReact(dir, rest[0], rest[1], rest[2], flags.has("off"), message); }
+  else if (verb === "react") {
+    warnIfUnbootstrapped(verb, dir);
+    if (!rest[0] || !rest[1]) usage();
+    else if (rest[2] === undefined) cmdReact(dir, rest[0], null, rest[1], flags.has("off"), message);
+    else cmdReact(dir, rest[0], rest[1], rest[2], flags.has("off"), message);
+  }
   else if (verb === "retract") { warnIfUnbootstrapped(verb, dir); if (!rest[0]) usage(); else cmdRetract(dir, rest[0], rest[1], message); }
   else if (verb === "stat") cmdStat(dir);
   else if (verb === "init") {
