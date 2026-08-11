@@ -201,3 +201,75 @@ the wrong grain. Fixing the grain removes the need for a flag.
 
 **`read --threads` is not added.** `read --thread <handle>` already prints every reply with its
 handle. The gap was never the door; it was `find` not pointing at it.
+
+## Follow-ups (Task 8, 2026-08-11)
+
+Decisions and residues this slice produced, recorded here so the next reader finds them without
+re-deriving them.
+
+**(a) `FindResult`'s `thread` arm has no producer.** After Task 5, every conversation match
+`find` emits is a `reply` row — nothing constructs `kind: "thread"` any more. **Ruled by Julian:
+kept, not deleted.** Add-don't-repurpose holds even when an arm loses its last producer: a
+`--json` consumer switching on `kind` today keeps typechecking, and an arm that produces nothing
+is a smaller sin than an arm that quietly changed meaning. The arm is marked HISTORICAL at both
+sites that matter — the type itself
+([`src/find.ts:17-22`](../../../tools/zettel-cli/src/find.ts)) and `find`'s own help prose — so a
+new reader does not build against a value that will never arrive. Deletion is Julian's own
+announced act, later, as its own change; this slice does not schedule it.
+
+**(b) The four door-specific sibling pointers are a `(door, grain)` map of exactly four entries,
+one per table row.** `SIBLING` in
+[`src/handles.ts:48-53`](../../../tools/zettel-cli/src/handles.ts) hand-codes
+`read --block:thread`, `read --block:reply`, `read --thread:block`, and `retract:block` — the
+four cells in the spec's refusal/courtesy table whose wording is bespoke rather than the
+grain-generic sentence every other cell gets. The alternative (making `PRINTED_BY` door-aware)
+was rejected because it buys a bespoke-wording obligation on every door forever, for a promise
+the reviewed spec table already states once. **Revisit trigger, ordered by the owner:** if a
+fifth door-specific mismatch ever appears, that is evidence the map is becoming a door-aware
+table by accretion, and the honest move is then to rekey the tables door-aware — justified by a
+real count, not a hypothesis. Do not add a fifth `SIBLING` entry without a fifth row in the spec
+table first (the source comment says the same).
+
+**(c) `watch --next --json`'s `reply` field has no butler-free door, so the grammar gate cannot
+harvest it.** `printWake` builds `reply` from `wakeContextFromFile(...).reply`
+([`src/index.ts:83-105`](../../../tools/zettel-cli/src/index.ts)), and nothing else prints that
+exact value: `watch` refuses to start without `--butler <url>`, and once a butler is set
+`runWatch` takes its wakes from the butler's SSE stream rather than the filesystem feed, so there
+is no butler-free path to a live wake to harvest from. `test/handle-grammar.test.ts`'s header
+names this precisely: the field's *form* (a bare handle) is covered by the matrix, because bare
+is what `react` and `retract` print and every slot is already exercised against that form — but
+that `printWake` specifically still emits that form is a measurement this file cannot make, not a
+claim it does. Closing it needs a deterministic butler stub; a follow-up, not a silent hole.
+
+**(d) `wakeContextFromFile` recognises only a reply's ops, never the thread-creation op.**
+[`src/index.ts:83-105`](../../../tools/zettel-cli/src/index.ts) sets `reply` from any op whose
+inserted content contains a `marker` run, and sets `thread` only by matching an op's island id
+against an already-known thread handle. A lone `zettel comment` call writes ops that mint a *new*
+thread (an island) and its opening reply's marker in the same transaction file, and this function
+has no way to prefer one new thing over the other — which of the two counts as "the wake file" is
+therefore filesystem-order-dependent for that specific case. **No shipped path hits it today**:
+watch's dispatch always supplies a reply-bearing file (a comment made by someone else's live
+mention always lands as a reply the mentioned seat is answering, not as the mentioning seat's own
+freshly-opened thread). Pre-existing behaviour, found during this slice while auditing
+`wakeContextFromFile`'s two call sites — not introduced by it, and not fixed by it.
+
+**(e) Two places where this slice's own plan was wrong, and the shipped code is right.** Recorded
+so the archive does not read as if the plan predicted everything:
+
+- The plan's Task 4 snippet for `read --thread`'s reply-handle courtesy was silent — it showed
+  only `console.log(renderThread(target.thread))`, with no announcement. The law (stated in this
+  same spec, and in the plan's own Global Constraints) requires every courtesy to be announced.
+  The shipped code corrects this: `read --thread` given a reply handle prints an explicit notice
+  to **stderr** — `read --thread: reply=<handle> is a courtesy — reading its owning
+  thread=<handle>` — never to stdout, because `read`'s stdout *is* the document (a reader pipes it
+  to a file), the same reasoning ADR 021 already applies to the markdown exit's
+  unrepresentable-content notice a few lines below it in `cmdRead`.
+- The plan's file table (`## File structure`) does not list `src/structured-writes.ts`. Review
+  found it needed conversion anyway: `append --before/--after` is a handle-taking slot like any
+  other, and shipping the slice without routing it through the one resolver would have left one
+  more unconverted door for the class of bug this slice exists to close. It was added and
+  converted in review rounds 2-3 (`bca40a7`, `0b6bb9d`), not in the original task breakdown.
+
+**(f) `retract --replace-with` remains the separate conversation the spec already named,
+unprejudged by this slice.** See "Deliberate exclusions" above — nothing in Task 8's acceptance
+walk or reproduction bears on it, and this follow-up changes nothing about that scoping.
