@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createServer, type Server } from "node:http";
+import * as net from "node:net";
 import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -80,20 +81,34 @@ const txnNames = (dir: string): string[] => {
   return out.sort();
 };
 
+// A GENUINELY refused port: bind an ephemeral port, then free it. `http://127.0.0.1:1` looks
+// unreachable but is not -- port 1 is on undici's "bad port" blocklist (the Fetch spec's
+// forbidden-port list), so a request to it never leaves the client and fails as an unclassified
+// error, not ECONNREFUSED. This is the same real-refusal shape `fetchRoster` measures a
+// connection refusal against.
+const closedPort = (): Promise<number> =>
+  new Promise((res) => {
+    const srv = net.createServer();
+    srv.listen(0, "127.0.0.1", () => {
+      const { port } = srv.address() as net.AddressInfo;
+      srv.close(() => res(port));
+    });
+  });
+
 // A stub butler: exactly the `/roster` shape `fetchRoster` already parses (an array of objects
 // with an `agent` field), and nothing else.
 let server: Server;
 let ROSTER_URL = "";
 
 before(async () => {
+  // The former `|| req.url === "/roster?slow"` branch here was unreachable dead code: fetchRoster
+  // builds its request as `${butler}/roster`, so a `?slow` suffix on `butler` lands BEFORE that
+  // append and never produces that path (see the dedicated-server comment on "a slow roster does
+  // not hold up a reply", which now tests the real thing on its own server).
   server = createServer((req, res) => {
-    if (req.url === "/roster" || req.url === "/roster?slow") {
-      const reply = () => {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify([{ agent: NEWCOMER }, { agent: "julian" }]));
-      };
-      if (req.url === "/roster?slow") setTimeout(reply, 1_000);
-      else reply();
+    if (req.url === "/roster") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify([{ agent: NEWCOMER }, { agent: "julian" }]));
       return;
     }
     res.writeHead(404).end();
@@ -138,14 +153,34 @@ test("comment's inline first reply mints from the roster too — the actual firs
 });
 
 test("a slow roster does not hold up a reply", async () => {
-  const dir = seed();
-  const started = Date.now();
-  const r = await run(["--agent", "advisor/cli", "--butler", `${ROSTER_URL}?slow`, "reply", dir, await openThread(dir), `@${NEWCOMER} please look`]);
+  // A DEDICATED server, not `?slow` appended to ROSTER_URL: `fetchRoster` builds its request as
+  // `${butler}/roster`, so a query string tacked onto `butler` lands BEFORE that suffix --
+  // `http://host:port?slow` + `/roster` parses to path "/" with search "?slow/roster", which
+  // never matches this suite's stub `/roster` handler at all. That earlier construction was
+  // landing on the stub's 404 branch (fast, not slow) and passing only because the old blanket
+  // "roster unavailable within 100ms" message could not tell a genuine timeout from a fast
+  // "unusable" answer -- exactly the conflation this task's classification exists to end. A
+  // private server that always delays, on its own port, tests what the title claims.
+  const slow = createServer((_req, res) => {
+    setTimeout(() => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify([{ agent: NEWCOMER }, { agent: "julian" }]));
+    }, 1_000);
+  });
+  await new Promise<void>((resolve) => slow.listen(0, "127.0.0.1", resolve));
+  const { port } = slow.address() as { port: number };
+  try {
+    const dir = seed();
+    const started = Date.now();
+    const r = await run(["--agent", "advisor/cli", "--butler", `http://127.0.0.1:${port}`, "reply", dir, await openThread(dir), `@${NEWCOMER} please look`]);
 
-  assert.ok(Date.now() - started < 750, "the 1 s roster response must not delay publishing");
-  assert.match(r.stdout, /replied to/);
-  assert.match(r.stderr, /roster unavailable within 100ms/);
-  assert.deepEqual(seatsSummoned(dir), [], "a roster that missed the send budget cannot mint a fresh-seat mention");
+    assert.ok(Date.now() - started < 750, "the 1 s roster response must not delay publishing");
+    assert.match(r.stdout, /replied to/);
+    assert.match(r.stderr, /did not answer within 100ms/, "a genuine timeout, not a refused or unusable roster");
+    assert.deepEqual(seatsSummoned(dir), [], "a roster that missed the send budget cannot mint a fresh-seat mention");
+  } finally {
+    slow.close();
+  }
 });
 
 // ---- the trap: an option VALUE is not a positional --------------------------
@@ -169,10 +204,18 @@ test("--butler=<url> is consumed the same way as the two-token form", async () =
 test("an unreachable butler warns on stderr and still writes the reply", async () => {
   const dir = seed();
   const thread = await openThread(dir);
-  // Port 1 is not listening; fetchRoster's own catch turns that into an unreachable roster.
-  const r = await run(["--agent", "advisor/cli", "--butler", "http://127.0.0.1:1", "reply", dir, thread, `@${NEWCOMER} hi`]);
+  // A bound-then-freed port: nothing is listening, so the connection is genuinely refused --
+  // fetchRoster's own catch turns that into failure: "refused".
+  const port = await closedPort();
+  const r = await run(["--agent", "advisor/cli", "--butler", `http://127.0.0.1:${port}`, "reply", dir, thread, `@${NEWCOMER} hi`]);
   assert.match(r.stdout, /replied to/, "a dead butler costs a mention, not the reply");
-  assert.match(r.stderr, /roster unavailable within 100ms/, "silent degradation is the failure mode this row was found in");
+  // The wording changed (task 7, pin 3): "unavailable within 100ms" framed a connection refused
+  // in under a millisecond as slowness. Idle-exit makes a dead butler the common case, so the
+  // message now names the cause (refused, not slow) and the escape -- the degradation is still
+  // reported on stderr rather than passing silently, which is what this row was found in for.
+  assert.match(r.stderr, /connection refused/, "silent degradation is the failure mode this row was found in");
+  assert.match(r.stderr, /zettel edit/, "names the escape back to a live butler");
+  assert.doesNotMatch(r.stderr, /within 100ms/, "a refused connection never approached the budget");
   assert.deepEqual(seatsSummoned(dir), [], "an unreachable roster degrades to the record half — it does not invent seats");
 });
 

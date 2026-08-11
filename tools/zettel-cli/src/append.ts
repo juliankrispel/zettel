@@ -58,7 +58,7 @@ export const cmdAppend = (dir: string, markdown: string, seat: string, opts: App
   if (!markdown || !markdown.trim()) throw new Error("zettel append: empty markdown");
   const { baseJson, txns } = readDir(dir);
   const client = new Client(seat, baseJson, txns);
-  const placement = appendPlacement(client.doc, opts.before ?? null, opts.after ?? null);
+  const placement = appendPlacement(client.doc, dir, opts.before ?? null, opts.after ?? null);
   const minted = placement.at === undefined
     ? client.append(markdown, Date.now())
     : client.appendAt(markdown, placement.at, placement.parent, Date.now());

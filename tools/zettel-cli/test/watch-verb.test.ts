@@ -87,7 +87,7 @@ const eventFrame = (event: string, payload: unknown): string =>
 test("a mention arriving after start is reported, naming the file and the seat", async () => {
   const lines: string[] = [];
   w = runWatch(dir, SELF, {
-    rosterOf: async () => ({ reachable: true, seats: new Set<string>() }), // nobody holds the seat
+    rosterOf: async () => ({ reachable: true, seats: new Set<string>(), failure: null }), // nobody holds the seat
     debounceMs: 10,
     sweepMs: 20,
     log: (l) => lines.push(l),
@@ -106,7 +106,7 @@ test("mentions ALREADY in the record when the watcher starts wake nothing", asyn
   write("cc/other.2.json", mention("cc/other", [SELF]));
   const lines: string[] = [];
   w = runWatch(dir, SELF, {
-    rosterOf: async () => ({ reachable: true, seats: new Set<string>() }),
+    rosterOf: async () => ({ reachable: true, seats: new Set<string>(), failure: null }),
     debounceMs: 10,
     sweepMs: 20,
     log: (l) => lines.push(l),
@@ -370,7 +370,7 @@ test("onNext also works through the directory feed when no SSE transport is inje
   const wakes: { file: string; from: string }[] = [];
   const lines: string[] = [];
   w = runWatch(dir, SELF, {
-    rosterOf: async () => ({ reachable: true, seats: new Set<string>() }),
+    rosterOf: async () => ({ reachable: true, seats: new Set<string>(), failure: null }),
     debounceMs: 10,
     sweepMs: 20,
     log: (l) => lines.push(l),
@@ -432,7 +432,7 @@ test("without --butler, watch does not announce presence anywhere", () => {
 test("a txn this seat wrote itself never wakes it, even mentioning itself", async () => {
   const lines: string[] = [];
   w = runWatch(dir, SELF, {
-    rosterOf: async () => ({ reachable: true, seats: new Set<string>() }),
+    rosterOf: async () => ({ reachable: true, seats: new Set<string>(), failure: null }),
     debounceMs: 10,
     sweepMs: 20,
     log: (l) => lines.push(l),
@@ -447,7 +447,7 @@ test("a txn this seat wrote itself never wakes it, even mentioning itself", asyn
 test("when the seat is HELD, the log defers to the holder and does not claim delivery", async () => {
   const lines: string[] = [];
   w = runWatch(dir, SELF, {
-    rosterOf: async () => ({ reachable: true, seats: new Set([SELF]) }), // a live session holds it
+    rosterOf: async () => ({ reachable: true, seats: new Set([SELF]), failure: null }), // a live session holds it
     log: (l) => lines.push(l),
     debounceMs: 10,
     sweepMs: 20,
@@ -470,7 +470,7 @@ test("when the seat is HELD, the log defers to the holder and does not claim del
 test("a burst of five mentions loses none of them, and reports none of them twice", async () => {
   const prompts: string[] = [];
   w = runWatch(dir, SELF, {
-    rosterOf: async () => ({ reachable: true, seats: new Set<string>() }),
+    rosterOf: async () => ({ reachable: true, seats: new Set<string>(), failure: null }),
     debounceMs: 60,
     sweepMs: 100,
     log: (l) => { if (l.includes("no holder")) prompts.push(l); },

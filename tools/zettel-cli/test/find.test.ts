@@ -30,6 +30,7 @@ const bodyHandle = run(["read", RECORD, "--handles"])
   .split("\n").find((line) => line.includes("QUICK Brown"))!.split(/\s+/)[0]!;
 const thread = run(["comment", RECORD, bodyHandle, "Agent ERGONOMICS matters."]).match(/thread (\S+)/)![1]!;
 run(["reply", RECORD, thread, "A second ergonomics observation."]);
+const ergonomicsReplies = [...run(["read", RECORD, "--thread", thread]).matchAll(/reply=(\S+)/g)].map((m) => m[1]!);
 const vanishing = run(["comment", RECORD, bodyHandle, "This VANISHING reply is temporary."]).match(/thread (\S+)/)![1]!;
 const comments = run(["read", RECORD, "--comments"]);
 const vanishingReply = comments.match(new RegExp(`VANISHING[^\n]+reply=(\\S+)`))![1]!;
@@ -42,13 +43,18 @@ test("find is case-insensitive over live body blocks", () => {
   assert.match(out[2] ?? "", /QUICK Brown/);
 });
 
-test("find searches live comment replies and emits one actionable row per thread", () => {
+test("find searches live comment replies and emits one row per matching beat, each under its own reply handle", () => {
   const lines = run(["find", RECORD, "ErGoNoMiCs"]).trim().split("\n").filter(Boolean);
-  assert.equal(lines.length, 1, `the two matching replies belong to one thread:\n${lines.join("\n")}`);
-  const fields = lines[0]!.split("\t");
-  assert.equal(fields[0], `thread=${thread}`);
-  assert.equal(fields[1], "thread");
-  assert.match(fields[2] ?? "", /agent\/find-test: Agent ERGONOMICS matters/);
+  assert.equal(lines.length, 2, `each matching beat is its own row:\n${lines.join("\n")}`);
+  const handles = lines.map((line) => line.split("\t")[0]!.replace("reply=", ""));
+  assert.deepEqual([...handles].sort(), [...ergonomicsReplies].sort());
+  for (const line of lines) {
+    const fields = line.split("\t");
+    assert.match(fields[0] ?? "", /^reply=/, "the handle names the beat displayed, not its thread");
+    assert.equal(fields[1], "reply");
+  }
+  assert.match(lines.join("\n"), /agent\/find-test: Agent ERGONOMICS matters/);
+  assert.match(lines.join("\n"), /agent\/find-test: A second ergonomics observation/);
 });
 
 test("find excludes retracted replies", () => {

@@ -39,6 +39,9 @@ Default flow:
    \`--next\` is intentionally one-shot: after it wakes, read the document and comments, then \`zettel --agent <seat> answer --butler <url> <dir> <wake-file> <reply>\`. Use the \`file\` field from the wake JSON as \`<wake-file>\`; do not guess a thread handle.
 3. Read the document with \`zettel read <dir>\` and comments with \`zettel read <dir> --comments\`.
 4. Read block handles with \`zettel read <dir> --handles\` when anchoring a comment.
+   Handles are copy-paste, everywhere, always — the handle's grain decides what a verb
+   acts on, and a verb that cannot take the grain you have refuses by naming the verb
+   that can.
 5. Treat a wake as the start of a turn, not the end. \`answer\` acknowledges the mention; it is not completion.
    - If the mention asks for a plan or opinion, propose in the reply before writing.
    - If the mention assigns work (do / implement / tackle / fix / take this on), do that work in this session after answering. Use a worktree when asked.

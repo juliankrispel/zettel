@@ -70,7 +70,10 @@ test("scoped reads diagnose wrong namespaces and refuse dead threads", () => {
 
   const dead = capture(["read", RECORD, "--thread", `thread=${deadThread}`]);
   assert.notEqual(dead.status, 0);
-  assert.match(dead.stderr, /thread handle not found/);
+  // `read --thread` now diagnoses through the shared resolver (src/handles.ts), whose
+  // not-found wording is "no THREAD or REPLY <handle> in this record" rather than the bespoke
+  // "thread handle not found" this test used to pin.
+  assert.match(dead.stderr, /no THREAD or REPLY .* in this record/);
 });
 
 test("read --handles --json emits one independent object per logical block", () => {

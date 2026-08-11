@@ -97,7 +97,10 @@ test("revise parses multiline markdown into real blocks and reports blast radius
       cwd: root, env: env(root, "advisor/cli"), encoding: "utf8",
     });
     assert.notEqual(stale.status, 0);
-    assert.match(stale.stderr, /block handle not found/);
+    // `requireBodyBlock` now diagnoses through the shared resolver (src/handles.ts), whose
+    // not-found wording is "no BLOCK <handle> in this record" rather than the bespoke
+    // "block handle not found" this test used to pin.
+    assert.match(stale.stderr, /no BLOCK .* in this record/);
     assert.equal(txnCount(dir), afterStructural, "a dead handle must refuse before writing");
   } finally {
     rmSync(root, { recursive: true, force: true });

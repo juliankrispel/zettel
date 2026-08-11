@@ -185,6 +185,16 @@ Measured constants in the tree today:
 real newsprint surface, including bundle parse. The table above is the floor, not
 the answer — a slow reload is the realistic worst case and it is not in it.
 
+**PAID, 2026-08-11.** N = 120 seconds. The measured disconnect-to-reconnect gap is
+**bounded at ≤14ms** — the method's poll-quantization floor (`POLL_MS = 10`) — not a
+resolved physical reading. Across all 6 runs performed for this task (3 pre-fix + 3
+post-fix, 30 reloads total), worst-of-5 readings were 12, 14, 12, 11, 12, 12 ms; the
+single worst reading observed anywhere was **14ms**. The honest statement is that the
+butler never observed more than ~14ms without a client, and probably far less. N=120s
+is roughly 8,571× that bound. The measurement is kept as a gate rather than discarded:
+`tools/newsprint/e2e/reconnect-gap.e2e.ts` fails if the gap ever exceeds 15 s, which is
+still an enormous margin below N.
+
 **Gate:** a test that disconnects the only SSE client and reconnects inside the
 margin, asserting the butler is still alive and serving. Red-first — with
 idle-exit armed at a deliberately tiny N, the same test must kill the butler, so
@@ -223,3 +233,12 @@ Signal handlers enumerate; idle-exit removes.
 - **Idle-exit for the surface server** (`newsprint-server.ts`) is out of scope
   here; it holds no clients set and leaked alongside the butler. Same shape,
   separate slice.
+- **Pin 3's escape names one command, not two — deviation from this spec's own draft text.**
+  The message drafted above offers `zettel butler <dir> <port>` "for one that outlives the
+  session". No such verb exists: `zettel --help` lists 20 verbs and `butler` is not among them,
+  and `tools/zettel-cli/package.json` publishes exactly one bin (`zettel`) with the butler as an
+  internal bundled entry (`paths.ts:40`). Shipping a message naming an unrunnable command would
+  be a new instance of the class this pin exists to close, so the implemented message names
+  `zettel edit <dir>` alone. **If a long-lived butler should be reachable from the published
+  CLI, that is a `zettel edit --keep-butler` (or `--butler-idle-exit 0`) slice** — named here so
+  the absence is a decision rather than an oversight.

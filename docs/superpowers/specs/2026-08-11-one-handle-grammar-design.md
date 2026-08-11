@@ -201,3 +201,190 @@ the wrong grain. Fixing the grain removes the need for a flag.
 
 **`read --threads` is not added.** `read --thread <handle>` already prints every reply with its
 handle. The gap was never the door; it was `find` not pointing at it.
+
+## Follow-ups (Task 8, 2026-08-11)
+
+Decisions and residues this slice produced, recorded here so the next reader finds them without
+re-deriving them.
+
+**(a) `FindResult`'s `thread` arm has no producer.** After Task 5, every conversation match
+`find` emits is a `reply` row — nothing constructs `kind: "thread"` any more. **Ruled by Julian:
+kept, not deleted.** Add-don't-repurpose holds even when an arm loses its last producer: a
+`--json` consumer switching on `kind` today keeps typechecking, and an arm that produces nothing
+is a smaller sin than an arm that quietly changed meaning. The arm is marked HISTORICAL at both
+sites that matter — the type itself
+([`src/find.ts:17-22`](../../../tools/zettel-cli/src/find.ts)) and `find`'s own help prose — so a
+new reader does not build against a value that will never arrive. Deletion is Julian's own
+announced act, later, as its own change; this slice does not schedule it.
+
+**(b) The four door-specific sibling pointers are a `(door, grain)` map of exactly four entries,
+one per table row.** `SIBLING` in
+[`src/handles.ts:48-53`](../../../tools/zettel-cli/src/handles.ts) hand-codes
+`read --block:thread`, `read --block:reply`, `read --thread:block`, and `retract:block` — the
+four cells in the spec's refusal/courtesy table whose wording is bespoke rather than the
+grain-generic sentence every other cell gets. The alternative (making `PRINTED_BY` door-aware)
+was rejected because it buys a bespoke-wording obligation on every door forever, for a promise
+the reviewed spec table already states once. **Revisit trigger, ordered by the owner:** if a
+fifth door-specific mismatch ever appears, that is evidence the map is becoming a door-aware
+table by accretion, and the honest move is then to rekey the tables door-aware — justified by a
+real count, not a hypothesis. Do not add a fifth `SIBLING` entry without a fifth row in the spec
+table first (the source comment says the same).
+
+**(c) `watch --next --json`'s `reply` field has no butler-free door, so the grammar gate cannot
+harvest it.** `printWake` builds `reply` from `wakeContextFromFile(...).reply`
+([`src/index.ts:83-105`](../../../tools/zettel-cli/src/index.ts)), and nothing else prints that
+exact value: `watch` refuses to start without `--butler <url>`, and once a butler is set
+`runWatch` takes its wakes from the butler's SSE stream rather than the filesystem feed, so there
+is no butler-free path to a live wake to harvest from. `test/handle-grammar.test.ts`'s header
+names this precisely: the field's *form* (a bare handle) is covered by the matrix, because bare
+is what `react` and `retract` print and every slot is already exercised against that form — but
+that `printWake` specifically still emits that form is a measurement this file cannot make, not a
+claim it does. Closing it needs a deterministic butler stub; a follow-up, not a silent hole.
+
+**(d) `wakeContextFromFile` recognises only a reply's ops, never the thread-creation op.**
+[`src/index.ts:83-105`](../../../tools/zettel-cli/src/index.ts) sets `reply` from any op whose
+inserted content contains a `marker` run, and sets `thread` only by matching an op's island id
+against an already-known thread handle. A lone `zettel comment` call writes ops that mint a *new*
+thread (an island) and its opening reply's marker in the same transaction file, and this function
+has no way to prefer one new thing over the other — which of the two counts as "the wake file" is
+therefore filesystem-order-dependent for that specific case. **No shipped path hits it today**:
+watch's dispatch always supplies a reply-bearing file (a comment made by someone else's live
+mention always lands as a reply the mentioned seat is answering, not as the mentioning seat's own
+freshly-opened thread). Pre-existing behaviour, found during this slice while auditing
+`wakeContextFromFile`'s two call sites — not introduced by it, and not fixed by it.
+
+**(e) Two places where this slice's own plan was wrong, and the shipped code is right.** Recorded
+so the archive does not read as if the plan predicted everything:
+
+- The plan's Task 4 snippet for `read --thread`'s reply-handle courtesy was silent — it showed
+  only `console.log(renderThread(target.thread))`, with no announcement. The law (stated in this
+  same spec, and in the plan's own Global Constraints) requires every courtesy to be announced.
+  The shipped code corrects this: `read --thread` given a reply handle prints an explicit notice
+  to **stderr** — `read --thread: reply=<handle> is a courtesy — reading its owning
+  thread=<handle>` — never to stdout, because `read`'s stdout *is* the document (a reader pipes it
+  to a file), the same reasoning ADR 021 already applies to the markdown exit's
+  unrepresentable-content notice a few lines below it in `cmdRead`.
+- The plan's file table (`## File structure`) does not list `src/structured-writes.ts`. Review
+  found it needed conversion anyway: `append --before/--after` is a handle-taking slot like any
+  other, and shipping the slice without routing it through the one resolver would have left one
+  more unconverted door for the class of bug this slice exists to close. It was added and
+  converted in review rounds 2-3 (`bca40a7`, `0b6bb9d`), not in the original task breakdown.
+
+**(f) `retract --replace-with` remains the separate conversation the spec already named,
+unprejudged by this slice.** See "Deliberate exclusions" above — nothing in Task 8's acceptance
+walk or reproduction bears on it, and this follow-up changes nothing about that scoping.
+
+## The whole-branch review found two silent-success paths in `react`, and they are closed (2026-08-11)
+
+Read as one diff rather than commit by commit, the branch showed a residue its own gate could not
+see: **the arity change that bought `react`'s three-argument form removed the arity check that had
+been standing behind it.** Both paths were in the strikeable feature; both reported success; one of
+them wrote into an append-only record. Recorded here because the section above, written at Task 8,
+reads as if that change left no residue.
+
+**(g) `react` swallowed a handle as an emoji and wrote it into the record.** With the emoji last,
+`zettel react <dir> <thread> reply=<handle>` is a well-formed three-argument call: the target slid
+into the emoji slot, and an emoji is validated neither in the CLI nor in `island-comment`, so the
+literal string `reply=20.anVsaWFu` became a permanent reaction chip — reported as
+`reacted reply=20.anVsaWFu on 9.anVsaWFu`, exit 0, recoverable only by `--off` with the same
+literal string. **On `main` this exact argv hit `usage()` and wrote nothing.** That is this slice's
+own named failure class — a success message as the receipt — reintroduced by the slice.
+**Closed:** the three-argument branch of `cmdReact` ([`src/index.ts`](../../../tools/zettel-cli/src/index.ts))
+now resolves the emoji argument through the same resolver every other slot uses, and refuses
+*before any write* when it names a BLOCK, THREAD or REPLY, showing both forms.
+
+**(h) `react`'s four-argument form accepted a target from another thread.** The second positional
+was resolved but never checked against the first, so `react <dir> <thread-A> reply=<beat-of-B> 🎯`
+wrote a reaction against a thread that does not contain its target: it renders nowhere, and the
+caller is told it worked. `retract`'s two-positional form got exactly this check during this slice;
+`react`'s own help already promised it ("name the thread first and a separate target **within
+it**"), so the code contradicted the documented behaviour. **Closed:** the target's owner (its
+thread, or itself when it *is* a thread) must equal the first positional, and the refusal names
+where the target actually lives plus the command that works — the same shape as `retract`'s. The
+documented `target == thread` case is unaffected and is pinned by its own test.
+
+Attribution, stated precisely: the BARE-handle spelling of (h) is older than this branch. What the
+branch changed is that the LABELLED spelling — the exact spelling this slice exists to make work —
+went from a loud refusal to a silent false success.
+
+**Where the tests live, and why there.** Both went into
+[`test/resolve-react-grain.test.ts`](../../../tools/zettel-cli/test/resolve-react-grain.test.ts),
+alongside `react`'s other arity rules, rather than into the 47-cell matrix. The matrix varies the
+SPELLING of a handle across every slot; neither of these is a spelling — one OMITS an argument, the
+other varies `react`'s FIRST positional — so neither is a cell that matrix can hold, and adding
+them there would have made its shape mean two things. Five tests, asserting on RECORD STATE (the
+whole record's reaction rendering, before and after) rather than on exit codes: four refusals, each
+run against BOTH the bare and the labelled spelling, and one positive test pinning the documented
+`target == thread` case so the two containment refusals cannot be satisfied by refusing
+everything. Each guard was then mutated away: deleting the emoji-slot
+guard reds exactly the two omission tests, on "accepted an argv it must refuse"; deleting the
+containment check reds exactly the two cross-thread tests; nothing else moves in either case.
+
+**(i) The refusal's sibling clause had no sentence terminator, and the gate could not see it.**
+`'…--handles' prints one for every block Try 'zettel read <dir> --thread 27.x' instead.` — one
+run-on, because `requireHandle`'s base ended in a `PRINTED_BY` fragment and the R9 clause was
+joined with a bare space. Task 4 had patched the SYMPTOM downstream in `src/structured-writes.ts`
+with an `endsWith(".")` test; the base sentence is now terminated at the source and that local
+patch is deleted. The gate was blind because it asserted the sentence and the clause with two
+independent `.includes()` calls, which cannot see what sits between them; it now asserts
+`". " + clause`, and reverting the terminator reds exactly the five sibling cells.
+
+## Carried follow-ups (final fix wave, 2026-08-11)
+
+Recorded here because the ledger they were first written in is deleted at the end of this process.
+
+**(j) Five copies of a dead type-narrowing throw.** `src/index.ts` at `requireBodyBlock` (:72-73),
+`cmdRead --thread` (:199-200), `cmdReply` (:477-478) and `cmdRetract`'s two-positional form
+(:616-617), plus `src/structured-writes.ts:330-331`, each re-check a grain that `requireHandle`'s
+`accept` has already enforced, solely because the return type does not depend on `accept`. A
+generic signature — `requireHandle<K extends HandleKind>(…, { accept: readonly K[] }):
+Extract<Resolved, { kind: K }>` — deletes all five. Five spellings of one fact, in the slice whose
+thesis is that two spellings of one fact is a defect.
+
+**(k) The R9 revisit trigger counts the wrong population.** (b) above says "a fifth door-specific
+mismatch ⇒ rekey door-aware", and counts `SIBLING`'s entries — but two door-specific refusals
+already live OUTSIDE that map, hand-written in `src/index.ts`: `react`'s four-argument reply-first
+refusal, and `retract`'s cross-thread refusal (now three, with (h)'s). The guard is real; its
+accounting is evadable by writing the message in `index.ts` instead of the map.
+
+**(l) Three dialects of the courtesy announcement.** `resolve` normalises to `via reply=<handle>`,
+`reply` echoes the caller's raw spelling, and `read --thread` uses a third shape on stderr. The
+law requires the announcement; it does not yet fix its form.
+
+**(m) `resolve --help` and `read --help` never mention the reply-handle courtesy**, though
+`retract` and `react` both had their verb prose updated in this slice. The two doors that most
+need it — a reply handle is *only* a courtesy there — are the two that do not say so.
+
+**(n) `react`'s FOUR-argument form still writes a handle into the record as an emoji.** (g) closed
+the three-argument form's emoji slot. The four-argument form's was left alone, and it is open
+today:
+
+```
+$ zettel react <dir> 9.anVsaWFu 9.anVsaWFu reply=20.anVsaWFu
+reacted reply=20.anVsaWFu on 9.anVsaWFu as julian
+[exit 0]
+
+$ zettel read <dir> --comments
+● “Anchor.”  thread=9.anVsaWFu  reply=20.anVsaWFu1
+```
+
+The chip `reply=20.anVsaWFu1` is the handle string, permanent in an append-only record, removable
+only by `--off` with the same literal string. **Same failure class as (g)** — a handle written as
+an emoji, reported as a success — reached through the other arity.
+
+**Pre-existing, not a residue of this slice's arity change.** Verified against `main`'s `cmdReact`,
+which passes both `target` and `emoji` to `c.react()` raw and unvalidated: the four-argument form
+has never checked either one, so this argv behaved identically before the branch existed. That is
+the opposite of (g), whose whole weight was that `main` refused the argv and the branch did not.
+
+**The fix is one line**: put the four-argument form's emoji argument through `resolveHandle` the
+way (g) already does for the three-argument form, and refuse before the write. It was left out of
+the fix wave because the wave's mandate named the branch-introduced regressions and instructed that
+a further defect be reported rather than folded in — **not** because writing a handle into a record
+as an emoji is acceptable in one arity and not the other.
+
+**The root the guard works around: emoji are validated nowhere.** Neither the CLI nor
+`@zettel/island-comment` constrains the reaction string, so *any* argument in that slot is written
+verbatim. `resolveHandle` in the emoji slot is a guard against the one wrong value we can name, not
+a definition of what an emoji is. Whoever takes emoji validation as its own change subsumes both
+(g)'s guard and this one.
