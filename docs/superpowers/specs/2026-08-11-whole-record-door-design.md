@@ -104,6 +104,34 @@ wrongly counted):
 | `tools/newsprint/web/main.ts` | 1 |
 | **total** | **46** |
 
+> **Correction, 2026-08-11 (final whole-branch review).** The table above is wrong. It was drawn
+> from an earlier draft's count that measured LINES, not call sites, and did not strip comments
+> before counting — the same class of error the scanner itself was later built to avoid (see the
+> "tightened to reads" note above, which was aspirational when this table was written, not yet
+> true of it). `scripts/whole-record-scan.ts`'s `scanFence`, run against the shipped tree — and
+> re-verified after closing the scanner's `.tsx`-blindness hole found in the branch's final review
+> (the fence globbed `*.ts` only; `tools/newsprint/web`'s five `.tsx` files, including
+> `attention-panel.tsx`, were never scanned; fixed, and they carry zero banned call sites, so the
+> fix changed no count) — measures:
+>
+> | file | sites |
+> |---|---|
+> | `packages/marginalia/src/comments.ts` | 13 |
+> | `packages/view-dom/src/mount.ts` | 10 |
+> | `packages/editor/src/editor.ts` | 5 |
+> | `tools/newsprint/web/threads.ts` | 7 |
+> | `packages/marginalia/src/annotations.ts` | 4 |
+> | `packages/marginalia/src/mentions.ts` | 2 |
+> | `tools/newsprint/web/attribution.ts` | 2 |
+> | `tools/newsprint/web/main.ts` | 1 |
+> | **total** | **44** |
+>
+> This is the table `whole-record-allowlist.ts` and the gate actually carry. The two tables
+> disagree on `mount.ts` (11 vs 10), `editor.ts` (7 vs 5), `threads.ts` (6 vs 7), and the total (46
+> vs 44); where they disagree, this correction is the one a running scan reproduces. The paragraph
+> below (`annotations.ts` and `mentions.ts` swept in by the directory rule) still stands as
+> written.
+
 `annotations.ts` and `mentions.ts` were swept in by the directory rule and were not part of the
 audit's keypress-reachable discussion. That is the cost of D2, paid deliberately. **They are
 classified during implementation from their own receipts, never assumed.**
@@ -149,6 +177,19 @@ that observable dies:
 justification `audit-row-1-fallback` no longer resolves
   -> reclassify 13 rows in packages/marginalia/src/comments.ts from by-design to migrate
 ```
+
+> **Correction, 2026-08-11 (final whole-branch review).** This illustration was never quite what
+> ships. `comments.ts`'s by-design reads are TWO allowlist rows (`doc.markOps` count 8,
+> `store.runs()` count 5 — 13 sites total, per D2's corrected table above), not one, so the gate
+> emits two separate messages, each about its own row's call sites -- and "rows" was the wrong
+> noun regardless: `row.count` is a count of CALL SITES within one row, not a count of rows. The
+> shipped wording (`scripts/whole-record-fence.test.ts`) reads:
+> ```
+> justification `audit-row-1-fallback` no longer resolves (...) -> reclassify this row's 8 call
+>   sites in packages/marginalia/src/comments.ts :: doc.markOps from by-design to migrate
+> justification `audit-row-1-fallback` no longer resolves (...) -> reclassify this row's 5 call
+>   sites in packages/marginalia/src/comments.ts :: store.runs() from by-design to migrate
+> ```
 
 Nobody remembers anything. **The referent's death is the notification.** Unresolvable ⇒ refused,
 never repaired — ADR 024's corollary verbatim: *"A reference that cannot be resolved is refused or
