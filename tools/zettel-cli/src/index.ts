@@ -17,7 +17,7 @@ import { readThreads, seatsInDoc, mentionedSeats } from "@zettel/marginalia";
 import { parseArgv, CLI_OPTIONS, TEXT_AFTER } from "./args.ts";
 import { runWatch } from "./watch/index.ts";
 import type { Wake } from "./watch/decide.ts";
-import { fetchRoster } from "./watch/dispatch.ts";
+import { fetchRoster, type RosterFailure } from "./watch/dispatch.ts";
 import { readDir, withTxnMessage, writeTxn } from "./doc-io.ts";
 import { cmdInit } from "./init.ts";
 import { cmdAppend } from "./append.ts";
@@ -270,6 +270,25 @@ const cmdFind = (dir: string, query: string, json: boolean): void => {
 // dead butler costs a mention rather than a crash. But an operator who passed `--butler` and got
 // no mention needs to know which of the two happened, because the failure otherwise looks
 // identical to "that seat isn't connected".
+// The absence, spoken. Three properties, in order of how often each is what the reader needed:
+// the CAUSE (a refused connection is not a slow one -- it never approached the budget), the
+// ESCAPE (there is exactly one supported way to get a butler back, and it is `zettel edit`),
+// and the CONSEQUENCE stated rather than left as a missing ` · summoned` suffix to notice.
+//
+// Tense matters here: this runs BEFORE the write, so it says what will happen, not what did.
+const rosterAbsenceLines = (butler: string, failure: RosterFailure | null): readonly string[] => {
+  const cause =
+    failure === "refused" ? `no butler at ${butler} (connection refused) — it may have idle-exited`
+    : failure === "timeout" ? `butler at ${butler} did not answer within 100ms`
+    : `butler at ${butler} answered, but its roster was unreadable`;
+  return [
+    `zettel: ${cause}.`,
+    `zettel: Start one with 'zettel edit <dir>'.`,
+    `zettel: This write proceeds. An @mention naming a seat that has never written here will`,
+    `zettel: NOT be minted — only seats already in the record can be addressed without a roster.`,
+  ];
+};
+
 const mintableSeats = async (doc: Doc, butler: string | null): Promise<readonly string[]> => {
   const inDoc = seatsInDoc(doc);
   if (butler === null) return inDoc;
@@ -279,7 +298,7 @@ const mintableSeats = async (doc: Doc, butler: string | null): Promise<readonly 
   // seats.  The longer default remains for `watch`, where roster accuracy is its whole job.
   const roster = await fetchRoster(butler, 100);
   if (!roster.reachable) {
-    console.error(`zettel: roster unavailable within 100ms at ${butler} — minting from record authors only`);
+    for (const line of rosterAbsenceLines(butler, roster.failure)) console.error(line);
     return inDoc;
   }
   return [...new Set([...inDoc, ...roster.seats])].sort();

@@ -1,0 +1,117 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createServer } from "node:http";
+import * as net from "node:net";
+import { fetchRoster } from "../src/watch/dispatch.ts";
+
+const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
+const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
+const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
+const seat = (s: string) => ({ ...process.env, ZETTEL_AGENT: s, ZETTEL_NO_BROWSER: "1" });
+
+const closedPort = (): Promise<number> =>
+  new Promise((res) => {
+    const srv = net.createServer();
+    srv.listen(0, "127.0.0.1", () => {
+      const { port } = srv.address() as net.AddressInfo;
+      srv.close(() => res(port)); // free it again: nothing is listening there now
+    });
+  });
+
+// WHY THE CAUSE MATTERS. Under idle-exit, "no butler at that address" stops being unusual, and
+// an agent reading "unavailable within 100ms" reasonably concludes "slow, maybe retry" when the
+// truth is "nothing is listening, and here is how to get one back". A wrong diagnosis that
+// arrives promptly is still a wrong diagnosis.
+
+test("a refused connection is reported as refused, not as slow", async () => {
+  const port = await closedPort();
+  const read = await fetchRoster(`http://127.0.0.1:${port}`, 100);
+  assert.equal(read.reachable, false);
+  assert.equal(read.failure, "refused");
+});
+
+test("a butler that accepts but never answers is reported as a timeout", async () => {
+  const srv = net.createServer(() => { /* accept, never respond */ });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+  const { port } = srv.address() as net.AddressInfo;
+  try {
+    const read = await fetchRoster(`http://127.0.0.1:${port}`, 100);
+    assert.equal(read.reachable, false);
+    assert.equal(read.failure, "timeout");
+  } finally {
+    srv.close();
+  }
+});
+
+test("a butler that answers with something unusable is neither refused nor slow", async () => {
+  for (const [label, handler] of [
+    ["500", (_: unknown, res: any) => { res.writeHead(500); res.end("no"); }],
+    ["not an array", (_: unknown, res: any) => { res.writeHead(200, { "content-type": "application/json" }); res.end('{"seats":[]}'); }],
+  ] as const) {
+    const srv = createServer(handler as never);
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+    const { port } = srv.address() as net.AddressInfo;
+    try {
+      const read = await fetchRoster(`http://127.0.0.1:${port}`, 500);
+      assert.equal(read.reachable, false, label);
+      assert.equal(read.failure, "unusable", label);
+    } finally {
+      srv.close();
+    }
+  }
+});
+
+test("no butler configured is its own answer, not a failed read", async () => {
+  const read = await fetchRoster(null, 100);
+  assert.equal(read.reachable, false);
+  assert.equal(read.failure, "no-butler");
+});
+
+test("a reply against an idle-exited butler is still written, and says what was not minted", async () => {
+  const home = mkdtempSync(join(tmpdir(), "roster-absence-"));
+  const rec = join(home, "r.zettel");
+  const port = await closedPort();
+  try {
+    execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", rec], { env: seat("julian") });
+    // `init` alone leaves one EMPTY paragraph block, and `comment` refuses those ("cannot comment
+    // an empty block") -- so the fixture needs real content on disk before it has anything
+    // commentable. `append` is the door that gives us both text and, on its own stdout, a
+    // `block=<handle>` line to grab.
+    const appended = execFileSync(
+      "node",
+      ["--import", TSX_LOADER, CLI_ENTRY, "append", rec, "Hello world"],
+      { env: seat("julian"), encoding: "utf8" },
+    );
+    const before = readdirSync(join(rec, "txns")).length;
+    const handle = appended.match(/block=(\S+)/)?.[1];
+    assert.ok(handle, "the fixture must actually produce a block handle before it is used");
+
+    // Options are legal only BEFORE a free-text verb's prose (args.ts's `TEXT_AFTER`: `comment`
+    // stops option-scanning once verb+dir+handle are seen), so `--butler` has to sit ahead of
+    // "comment", not trail after the text -- trailing there makes it literal prose, not a flag,
+    // and the roster read silently never happens. Same class the CLI's own parser calls out by
+    // name: "a silently-dropped --butlr http://... is a command that did something other than
+    // what was asked while reporting success."
+    const run = spawnSync(
+      "node",
+      ["--import", TSX_LOADER, CLI_ENTRY, "--agent", "cc/writer", "--butler", `http://127.0.0.1:${port}`,
+       "comment", rec, handle, "hello @cc/never-written"],
+      { env: seat("cc/writer"), encoding: "utf8" },
+    );
+
+    assert.equal(run.status, 0, "a dead butler costs a mention, never the write");
+    assert.ok(readdirSync(join(rec, "txns")).length > before, "the comment must be on disk");
+
+    assert.match(run.stderr, /connection refused/, "name the cause");
+    assert.match(run.stderr, /zettel edit/, "name the escape");
+    assert.match(run.stderr, /NOT be minted/, "state what was lost, rather than leaving an absence to infer");
+    assert.doesNotMatch(run.stderr, /within 100ms/, "a refused connection never approached the budget");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

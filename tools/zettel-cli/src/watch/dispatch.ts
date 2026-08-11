@@ -26,29 +26,49 @@ export const CLI = cliInvocation();
 export interface RosterRead {
   readonly reachable: boolean;
   readonly seats: ReadonlySet<string>;
+  readonly failure: RosterFailure | null;
 }
 
-const unreachable: RosterRead = { reachable: false, seats: new Set() };
+/**
+ * WHY the roster could not be read, kept separate from the fact that it could not.
+ *
+ * `reachable: false` alone was enough while a missing butler was unusual. Idle-exit makes
+ * "nothing is listening" the ordinary case, and the three ways to fail want three different
+ * things from the caller: `refused` wants a butler started, `timeout` wants patience or a look
+ * at the server, `unusable` wants a bug report. Folding them together hands an agent one
+ * sentence that is wrong for two of the three.
+ */
+export type RosterFailure = "no-butler" | "refused" | "timeout" | "unusable";
+
+const failed = (failure: RosterFailure): RosterRead => ({ reachable: false, seats: new Set(), failure });
 
 export const fetchRoster = async (butler: string | null, timeoutMs = 1500): Promise<RosterRead> => {
-  if (butler === null) return unreachable; // no butler configured: we never got to ask
+  if (butler === null) return failed("no-butler"); // we never got to ask
   try {
     const res = await fetch(`${butler.replace(/\/$/, "")}/roster`, {
       signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!res.ok) return unreachable;
+    if (!res.ok) return failed("unusable");
     const seats = (await res.json()) as unknown;
-    if (!Array.isArray(seats)) return unreachable;
+    if (!Array.isArray(seats)) return failed("unusable");
     return {
       reachable: true,
+      failure: null,
       seats: new Set(
         seats
           .map((s) => (s as { agent?: unknown } | null)?.agent)
           .filter((a): a is string => typeof a === "string"),
       ),
     };
-  } catch {
-    return unreachable;
+  } catch (err) {
+    // MEASURED on Node v22.22.2, not assumed: a refused connection arrives as
+    // TypeError("fetch failed") whose `cause.code` is ECONNREFUSED -- for a 127.0.0.1 host
+    // (cause: Error) and for a dual-stack `localhost` (cause: AggregateError) alike. A timeout
+    // from AbortSignal.timeout arrives as a TimeoutError with no cause.
+    if ((err as Error)?.name === "TimeoutError") return failed("timeout");
+    const code = (err as { cause?: { code?: unknown } })?.cause?.code;
+    if (code === "ECONNREFUSED") return failed("refused");
+    return failed("unusable");
   }
 };
 
