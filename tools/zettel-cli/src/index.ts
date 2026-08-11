@@ -40,7 +40,7 @@ import {
 import { splitBeats } from "./beats.ts";
 import { findReadings, renderFindJson, renderFindText } from "./find.ts";
 import { readSince, renderSince } from "./since.ts";
-import { requireHandle, resolveHandle } from "./handles.ts";
+import { GRAIN_NAME, requireHandle, resolveHandle } from "./handles.ts";
 import {
   alreadyApplied, currentReading, liveTargetText, quotedTarget, resolveReading, targetFullyDeleted, tokenTarget, touchingAgents,
   validateMessage,
@@ -552,6 +552,23 @@ const cmdReact = (
   // Three-argument form: the handle's grain governs. A reply handle already names its thread, so
   // the fourth argument is redundant — this is additive, and the four-argument form is unchanged.
   if (target === null) {
+    // THE COST OF MAKING THE EMOJI THE LAST ARGUMENT. Dropping it no longer shortens the argv
+    // into a usage error — it slides the TARGET handle into the emoji slot, and an emoji is
+    // unvalidated all the way down, so the handle would be written into an append-only record as
+    // a permanent reaction chip and reported as a success. A handle is never an emoji: refuse,
+    // before anything is written, naming both forms so the caller can see which one they meant.
+    const misplaced = resolveHandle(c.doc, emoji);
+    if (misplaced !== null) {
+      // The two forms are shown as SHAPES, with this record's own dir but not its handles: which
+      // of the two handles now in play was meant as the target is exactly what is unknowable
+      // here, and a concrete command built on the wrong guess is a refusal that lies.
+      throw new Error(
+        `react: ${emoji} names a ${GRAIN_NAME[misplaced.kind]}, and react's last argument is the EMOJI — ` +
+        `this call has none, so nothing was written. Three arguments react to the handle itself: ` +
+        `'zettel react ${dir} <handle> 👍'. Four name a thread and a separate target within it: ` +
+        `'zettel react ${dir} <thread-handle> <target-handle> 👍'.`,
+      );
+    }
     const thread = first.kind === "reply" ? first.thread.handle : first.handle;
     writeTxn(dir, withTxnMessage(c.react(thread, first.handle, emoji, !off, Date.now()), message));
     console.log(`${off ? "unreacted" : "reacted"} ${emoji} on ${first.handle}${actingSuffix()}`);
@@ -560,11 +577,26 @@ const cmdReact = (
 
   if (first.kind !== "thread") {
     throw new Error(
-      `react: ${first.handle} names a REPLY, and the four-argument form takes a THREAD first. ` +
+      `react: ${first.handle} names a ${GRAIN_NAME[first.kind]}, and the four-argument form takes a THREAD first. ` +
       `Use 'zettel react ${dir} ${first.handle} ${emoji}' — a reply handle already names its thread.`,
     );
   }
   const inner = requireHandle(c.doc, dir, target, { accept: ["thread", "reply"], door: "react" });
+  // The four-argument form's own help promises "a separate target WITHIN it" (src/help.ts), and
+  // `retract`'s two-positional form enforces exactly this. Without the check, a target from
+  // another thread is written against a thread that does not contain it: the reaction renders
+  // nowhere, and the caller is told it worked. `retract` names both handles and points at the
+  // form that works; so does this.
+  const owner = inner.kind === "reply" ? inner.thread.handle : inner.handle;
+  if (owner !== first.handle) {
+    const where = inner.kind === "reply"
+      ? `is a ${GRAIN_NAME[inner.kind]} in thread ${owner}`
+      : `is a different ${GRAIN_NAME[inner.kind]}`;
+    throw new Error(
+      `react: ${inner.handle} ${where}, not a target in ${first.handle}. ` +
+      `Pass 'zettel react ${dir} ${inner.handle} ${emoji}' to react to it where it lives.`,
+    );
+  }
   writeTxn(dir, withTxnMessage(c.react(first.handle, inner.handle, emoji, !off, Date.now()), message));
   console.log(`${off ? "unreacted" : "reacted"} ${emoji} on ${inner.handle}${actingSuffix()}`);
 };

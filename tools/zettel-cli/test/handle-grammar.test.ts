@@ -546,9 +546,14 @@ for (const slot of SLOTS) {
         if (clause === undefined) {
           assert.doesNotMatch(r.stderr, /Try 'zettel/, `${where}: a sibling pointer on a cell the spec table does not name`);
         } else {
+          // ". " — the JOIN, not just the clause. Asserting the sentence and the clause with two
+          // independent `.includes()` calls cannot see what sits between them, and what sat there
+          // was a bare space: "…prints one for every block Try 'zettel read … --thread …'
+          // instead." One run-on sentence, invisible to a gate that only asks whether both halves
+          // are present.
           assert.ok(
-            r.stderr.includes(clause(f.dir, bare)),
-            `${where}: expected the sibling clause\n  ${clause(f.dir, bare)}\ngot\n  ${r.stderr}`,
+            r.stderr.includes(`. ${clause(f.dir, bare)}`),
+            `${where}: expected the sibling clause, preceded by a full stop\n  . ${clause(f.dir, bare)}\ngot\n  ${r.stderr}`,
           );
         }
       }

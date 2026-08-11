@@ -10,7 +10,12 @@ export type Resolved =
   | { readonly kind: "thread"; readonly handle: string; readonly thread: Thread }
   | { readonly kind: "reply"; readonly handle: string; readonly thread: Thread };
 
-const GRAIN: Record<HandleKind, string> = { block: "BLOCK", thread: "THREAD", reply: "REPLY" };
+/**
+ * The one spelling of each grain's user-facing name. Exported because the two door-specific
+ * refusals hand-written in src/index.ts (react's, retract's) name a grain too, and a second
+ * spelling of "REPLY" is exactly the drift this module exists to prevent.
+ */
+export const GRAIN_NAME: Record<HandleKind, string> = { block: "BLOCK", thread: "THREAD", reply: "REPLY" };
 
 // Where a reader can SEE a handle of each grain. A refusal that names a grain without naming
 // where to get one leaves the reader exactly where the guest was: grepping txn JSON.
@@ -78,7 +83,7 @@ export const requireHandle = (
 ): Resolved => {
   const handle = unlabeledHandle(raw);
   const found = resolveHandle(doc, handle);
-  const takes = opts.accept.map((kind) => GRAIN[kind]).join(" or ");
+  const takes = opts.accept.map((kind) => GRAIN_NAME[kind]).join(" or ");
 
   if (found === null) {
     throw new Error(
@@ -91,13 +96,18 @@ export const requireHandle = (
   // The grain-generic base (R7) is the WHOLE refusal for every door outside the four SIBLING
   // cells (binding condition 1: this line never shrinks or changes shape because of SIBLING).
   const base =
-    `${opts.door}: ${handle} names a ${GRAIN[found.kind]}, and ${opts.door} takes a ${takes}. ` +
+    `${opts.door}: ${handle} names a ${GRAIN_NAME[found.kind]}, and ${opts.door} takes a ${takes}. ` +
     // Names BOTH doors (R7, review round 2, BINDING ruling): the verb that takes the grain the
     // caller HAS, and where a handle of that grain is printed. Naming only the verb told a
     // caller "use retract" without telling them where a reply= handle actually comes from, if
     // the one that just got refused is the only one they had.
-    `${VERB_FOR[found.kind]} takes a ${GRAIN[found.kind]} — ${PRINTED_BY[found.kind](dir)}; ` +
-    opts.accept.map((kind) => PRINTED_BY[kind](dir)).join("; ");
+    `${VERB_FOR[found.kind]} takes a ${GRAIN_NAME[found.kind]} — ${PRINTED_BY[found.kind](dir)}; ` +
+    // TERMINATED HERE, upstream: the last clause is a PRINTED_BY fragment with no stop of its
+    // own, so every caller that appends a sentence — the SIBLING clause below, `append`'s
+    // "Nothing was written." — ran two sentences together. That was patched downstream once
+    // (structured-writes.ts, with an endsWith(".") test); one full stop at the source is the
+    // whole fix, and it belongs to the sentence that is missing it.
+    `${opts.accept.map((kind) => PRINTED_BY[kind](dir)).join("; ")}.`;
 
   // ADDITION, never a replacement (R9, binding condition 1): only the four cells in SIBLING gain
   // this clause, appended after the grain-generic base above stays intact.
