@@ -128,6 +128,7 @@ export const VERBS: Record<string, VerbHelp> = {
     example: `zettel append thesis.zettel "The argument begins **here**."`,
     prose:
       "Appends one or more blocks at the end of the document, as one transaction.\n" +
+      "Success prints up to ten new block handles and visibly counts any omitted handles.\n" +
       "--before/--after place the new sibling beside a permanent block handle; choose one.\n" +
       "The inherited parent must accept every inserted block; incompatible placement refuses.\n" +
       "Beside a list item, matching list markdown (- item or 1. item) adds item siblings.\n" +
