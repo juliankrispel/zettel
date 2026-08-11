@@ -19,6 +19,7 @@ import { createComposer } from "./composer.ts";
 import { deriveAgentWork, mandateFromTxn, type AgentWorkClaim } from "./agent-work.ts";
 import { createWriter, MintRefusedError, type Writer } from "./writes.ts";
 import { createPaneShell, type PaneShell } from "./pane-shell.ts";
+import { createLayoutRefreshScheduler, LAYOUT_CHANGE_EVENT } from "./layout-refresh.ts";
 import { mentionableFrom, type MentionableSeat } from "./mention-menu.ts";
 import { DOCUMENT_FEATURES, registerSurface, surfaceAt, type SurfaceHandle } from "./surfaces.ts";
 import { mountTurnEditor, replyToMarkdown, type TurnEditor } from "./turn-editor.ts";
@@ -41,7 +42,7 @@ import { renderCommentControls } from "./comment-controls.tsx";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
 import { installImageIngest } from "./image-ingest.ts";
 import { createImageUploadPresenter } from "./image-upload-ui.ts";
-import { parseRemoteSelections, remoteSelectionDecorations, selectionFrame, type RemoteSelection } from "./selection-presence.ts";
+import { parseRemoteSelections, remoteSelectionDecorations, sameSelectionFrames, selectionFrame, type RemoteSelection } from "./selection-presence.ts";
 import { createEphemeralPost } from "./ephemeral-post.ts";
 import { createReliablePoster, type ReliablePoster, type WireFile } from "../../collab-proto/web/reliable-post.ts";
 import {
@@ -437,6 +438,13 @@ let workingClaims: readonly WorkingClaim[] = [];
 // reasoning boot.ts's doc comment gives for why it doesn't own this either.
 let activeHandle: string | null = null;
 let paneShell: PaneShell | null = null;
+let conversationLayoutRefresh: (() => void) | null = null;
+const scheduleConversationLayoutRefresh = createLayoutRefreshScheduler(() => {
+  // Rail geometry and body-mounted floating tools share one frame-coalesced, presentation-only
+  // seam. The toolbar remeasures its live DOM range; neither path touches Store or editor state.
+  conversationLayoutRefresh?.();
+  window.dispatchEvent(new Event(LAYOUT_CHANGE_EVENT));
+});
 let commentsSidebarVisible = true;
 let lastPaneHandle: string | null = null;
 
@@ -492,6 +500,7 @@ const installMastheadMeasure = (): void => {
   } else {
     addEventListener("resize", syncMastheadHeight);
   }
+  addEventListener("resize", scheduleConversationLayoutRefresh);
 };
 
 const syncCommentsSidebarVisibility = (): void => {
@@ -967,8 +976,18 @@ const connect = (): void => {
   });
   es.addEventListener("selection", (e) => {
     try {
-      remoteSelections = parseRemoteSelections(JSON.parse((e as MessageEvent).data)).filter((s) => s.seat !== AGENT);
-      editor?.refresh();
+      const next = parseRemoteSelections(JSON.parse((e as MessageEvent).data)).filter((s) => s.seat !== AGENT);
+      // THE ECHO GATE (board row 36). Refresh only when the frames that actually reach the paint
+      // changed. Without this, this seat's own caret movement round-trips through the butler
+      // (server.ts's broadcastSelection sends to every client, including the poster) and
+      // reconciles its own document on every selectionchange -- see selection-presence.ts's
+      // sameSelectionFrames.
+      if (sameSelectionFrames(remoteSelections, next)) return;
+      remoteSelections = next;
+      // Board row 36: a GENUINE peer frame (one that changed) still must not reconcile the DOM
+      // out from under a live IME composition. Route through the same boundary peerArrived/
+      // writeArrived already share, rather than calling editor.refresh() directly.
+      peerBoundary?.presenceArrived();
     } catch {
       // Selection presence is advisory; malformed frames cost only remote cursors.
     }
@@ -1032,8 +1051,8 @@ const load = async (): Promise<void> => {
   // nothing after this line ever re-appends or replaces it.
   paneShell = createPaneShell({
     paneEl: $("pane"),
-    scrimEl: $("pane-scrim"),
     onClose: () => { activeHandle = null; paintPane(); },
+    onLayoutChange: scheduleConversationLayoutRefresh,
     restoreFocus: () => {
       if (lastPaneHandle !== null && commentsSidebarVisible) {
         const card = [...$("rail").querySelectorAll<HTMLElement>(".rail-card")]
@@ -1072,6 +1091,7 @@ const load = async (): Promise<void> => {
     // separate repaint call belongs here; see `onRepaint`'s own comment for why NOT wiring a
     // second `editor.subscribe` matters (round-1 review, Important).
     registerOpenThread: (open) => { openThreadInMount = open; },
+    registerLayoutRefresh: (refresh) => { conversationLayoutRefresh = refresh; },
     onOpen: (handle) => {
       activeHandle = handle;
       lastPaneHandle = handle;

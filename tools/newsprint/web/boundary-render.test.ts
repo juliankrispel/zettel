@@ -19,6 +19,8 @@ const harness = () => {
     startComposing: () => { composing = true; },
     endComposing: () => { composing = false; boundary.compositionEnded(); },
     peerArrived: () => boundary.peerArrived(),
+    presenceArrived: () => boundary.presenceArrived(),
+    pending: () => boundary.pending(),
   };
 };
 
@@ -62,4 +64,21 @@ test("a peer arriving with nothing pending renders without forcing a flush", () 
   const h = harness();
   h.peerArrived();
   expect(h.calls).toEqual(["render"]);
+});
+
+// GATE 5 (final review, Important 1) -- a PRESENCE frame is a real arrival, not decoration.
+// `presence-duel.test.ts`'s row-36 gate cannot see this: a peer TRANSACTION arrives earlier in
+// that fixture and has already set `owed`, so a presenceArrived that does nothing at all is
+// masked -- the drain fires and the peer selection paints anyway. Probed and confirmed during the
+// final review: stubbing `presenceArrived: () => {}` left the whole row-36 test GREEN. Here the
+// presence frame is the ONLY arrival, so swallowing it is observable: nothing is owed, and
+// compositionend renders nothing.
+test("a presence frame arriving mid-composition is OWED, and drains at compositionend", () => {
+  const h = harness();
+  h.startComposing();
+  h.presenceArrived();
+  expect(h.calls, "a presence repaint must not reconcile the DOM under a live composition").toEqual([]);
+  expect(h.pending(), "a swallowed presence frame is indistinguishable from a deferred one without this").toBe(true);
+  h.endComposing();
+  expect(h.calls, "the deferred presence repaint must drain at the boundary, not be dropped").toEqual(["render"]);
 });

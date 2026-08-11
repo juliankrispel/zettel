@@ -1017,3 +1017,230 @@ green throughout, and are green now. The suite could not have found it: no gate 
 because the presence layer predates every house law and was under none of them. What the suite did
 was make the fix cheap to prove, and what the stress sheet did was make the *observation* filable —
 two sentences, written before the walk, waiting in the margin for the day they failed.
+
+## An enumeration in a spec is a claim, not a fact (2026-08-10, selection-direction Pin 1)
+
+The spec's Pin 1 named the hazard exactly right: `Sel.backward` is an *optional* field, so any code
+that REBUILDS a `Sel` rather than passing one through can drop it with `tsc` silent — nothing was
+lost as far as the type checker can see. The pin then did what pins are supposed to do: it demanded
+an enumeration of every rebuild site, and it demanded a gate whose input list is that enumeration.
+
+The spec's table listed **5 rows, naming 6 sites. The tree held 22.**
+
+Those numbers were themselves re-derived mechanically in the branch's final review, because the
+first version of this entry got them wrong — it said "5 sites … the tree had 12", which mixed rows
+and sites and undercounted the tree. An entry whose moral is *count mechanically* has no business
+being the one place that didn't. The arithmetic, so it can be checked rather than believed
+(units: a **site** is one source expression that rebuilds a `Sel`; a **row** is one table line,
+which occasionally names two sites):
+
+- Pre-implementation spec (`515845e`): **5 rows / 6 sites** — one row, `mount.ts:1355, 1373`,
+  named two.
+- Final state: **19 rows / 20 sites** fixed by the enumerating task, **plus 2** fixed earlier in
+  the branch (the two `Sel` constructions inside `restoreCaretFromAnchor`, which the original
+  table *did* name) = **22 sites**.
+- **16 of the 22 were missing from the spec's own table.** They break down as: five
+  list-structure commands contributing 14 (`toggleList` 2, and `setBlockType`,
+  `setSelectedListItems`, `indentItem`, `outdentItem` 3 each — a live `selAfter` translation, a
+  multi-root/expansion `selAfter`, and an undo `selBefore` apiece), `onInput`'s native
+  `beforeinput` handler (the highest-traffic path in `mount.ts`, the one every keystroke goes
+  through) 1, and `dispatch()`'s *other* `selAfter` arm 1 — the spec had named the clamp arm and
+  not its sibling, which is the `parseMentions` shape appearing inside the very row that cites
+  `parseMentions`.
+
+The table was not sloppy; it was *written*. Its author grepped, thought about what he had seen, and
+produced a list of what came to mind. Everything on it was real. Its incompleteness was invisible
+from the inside, because a list of true items looks exactly like a complete list.
+
+This is the same failure as the reader-enumeration and the surfaces-axis catches, in a third
+costume: **a list derived from what the author thought of, not from what exists.** The three share
+a shape, which is why it is worth a rule rather than a third apology.
+
+**The standing rule:** an enumeration in a spec is a **claim**, and the implementing task's first
+step is to **re-derive it mechanically from the tree and diff against the spec's table** — then
+correct the table. Never inherit an enumeration as fact, however careful its author was, and
+however recently it was written. The re-derivation is not a formality to be waved through when the
+list "looks right"; a 6→22 delta with the file's hottest path among the missing is what waving it
+through would have shipped.
+
+**And the re-derivation has to be re-run at the END, too.** Four more sites (the multi-root/
+expansion `selAfter` branches) were promoted out of "deferred" in a late review round, fixed in the
+tree, and gated — and were still absent from the spec's table when the branch was declared
+complete, with the table's own prose calling itself "the corrected, final state". The enumeration
+had drifted from the tree a second time, in the artifact whose subject is enumerations drifting
+from the tree. A table is only as current as the last time somebody counted.
+
+The corollary already lives in this document under gate physics, and Pin 1 got it right in advance:
+the gate's input list must BE the enumeration, so that a site added later without a row is what
+fails rather than what silently passes. Worth noting that the first cut of that gate did *not* have
+that property — it was six hand-written closures, and the spec sentence claiming self-enforcement
+was false until a review caught it. A property claim about an artifact is checkable against the
+artifact; check it.
+
+## A counted-red test holds exactly one claim (2026-08-10, selection-direction Task 6)
+
+`test.fails` is the counted form of a known-red gate, and this repo prefers it to `test.skip` for
+the reason recorded at `tools/newsprint/e2e/empty-document.e2e.ts`: a skipped test runs nothing and
+guards nothing, so when the fix lands, nothing alarms — somebody must *remember* to un-skip it.
+`test.fails` runs the row, expects it red, and reports "expected to fail but passed" at exactly the
+commit that fixes it. The flip enforces itself.
+
+The form has its own vacuity mode, and this slice walked into it.
+
+A `test.fails` row was written holding **two** assertions: one about direction surviving a refresh
+(which passed) and one about Range-object identity (which failed). `test.fails` passes when the
+body throws **for any reason**. So the row was green, and looked correct, while the first assertion
+was doing nothing at all — worse than untested, because a future regression in it would throw
+*first*, the row would still report "expected fail", and the regression would be **inverted into
+expected behaviour**. A green counted-red row would have been reporting the breakage as success.
+
+**Amendment to the counted-red instrument:** a counted-red test holds **exactly one claim**. The
+form's own vacuity mode is the second claim smuggled in beside the first. If you need to assert
+something that passes today alongside something that fails today, they are two rows — an ordinary
+green one and a counted-red one — never one body.
+
+**The sweep that closed the class rather than the instance.** Every `test.fail`/`test.fails`/
+`it.fails` in the repo, checked the same day the rule was written:
+
+- `packages/fuzz/src/projection-differential.test.ts:301` — comment only; the row was pinned green.
+- `tools/newsprint/e2e/composer-vocabulary.e2e.ts:39` — comment only; pinned green 2026-08-07.
+- `tools/newsprint/e2e/empty-document.e2e.ts:47` — comment only; pinned green 2026-08-07.
+
+**Zero live counted-red rows exist in the repo** outside the one this slice introduced, which now
+holds a single claim. (`assert.fail(...)` in the node:assert tests is a different construct — an
+explicit failure call inside an ordinary test body — and is not in this class.) The class is closed
+prospectively rather than one instance at a time, which cost about two minutes.
+
+## A text-scan gate is verified by injection, never by reading its pattern (2026-08-10, selection-direction Task 6)
+
+Two rounds of authorship produced a source-scan gate meant to catch any `Sel` rebuild that drops
+the optional `backward` field. Both rounds read the regex, reasoned about it, and pronounced it
+sound. It was not. What found the hole was a re-reviewer who did not read the pattern at all — it
+pasted known-bad text into `mount.ts` and watched the gate:
+
+```
+selBefore: { lo, hi }              → scan green
+const selBefore: Sel = { lo, hi }  → scan green
+```
+
+The pattern was `/selBefore:\s*\{\s*lo\s*:/`, which demands a literal `lo:`. Object shorthand has
+no colon. Every reading of that regex had been a reading of what its author meant.
+
+**What makes the method decisive is the choice of corpus.** Those two lines are not invented lossy
+shapes — they are the **exact pre-fix text** of `commitInsertAt`, `commitAtomicDelete` and
+`onInput`, the very sites the slice had just fixed, recoverable verbatim from `ab2b573`. So the
+test was not "can I imagine something this misses"; it was "can the three certified defects this
+task just removed be pasted back in undetected", and the answer was yes for all three. A gate that
+stays green while the bug it was built for is restored word-for-word has failed the only exam that
+matters.
+
+**The standing rule:** a gate that scans source text is verified by **injecting known-bad text and
+observing the gate**, never by reading its pattern and reasoning about coverage. The canonical
+corpus is the pre-fix text of the sites the slice fixed — `git show` the parent commit and paste.
+This is [gate physics](#gate-physics-a-gate-must-be-able-to-observe-the-failure-mode-it-guards)
+extended to lint-shaped gates: red-first proves the gate *can* fire, and injection of the certified
+corpus proves it fires for the *class*, not just for the one shape its author had in mind.
+
+### The corollary: enumerate the good, not the bad — and say so honestly
+
+The fix was to invert the gate. Enumerating lossy shapes is unbounded — every new literal syntax is
+a fresh hole, demonstrated twice. Enumerating the *preserving* shape is bounded: an object literal
+assigned to `selBefore`/`selAfter` must contain a spread or the identifier `backward`, and anything
+that does neither is lossy by construction. That is **absence refuses** applied to static shape,
+and it fails closed instead of open.
+
+But the inverted gate has its own false-greens, and this is where the third over-claim was stopped
+before it shipped: `{ ...someSel, lo, hi }` contains a spread and is still lossy if the spread's
+source carries no direction, and `{ lo, hi, backward: false }` contains the identifier while
+destroying the value (`exactOptionalPropertyTypes` bans `undefined`, not `false`). A static shape
+check cannot see through either.
+
+So the gate's banner names them, and the claim sentence says what the artifact is: **a shape fence
+that narrows the hole, defense-in-depth** — with the runtime cross-product fixtures, which mount a
+real editor and assert on `anchorOffset` vs `focusOffset`, remaining the actual proof that
+direction survives. A gate whose banner says "shape check, defense-in-depth" and means it is worth
+two gates whose banners say "self-enforcing" and don't.
+
+## Vacuous-by-success: a gate killed by a fix (2026-08-10, selection-direction final review)
+
+Task 6 added two rows asserting a backward selection survives `refresh()`. Both drove
+`handle.refresh()` over a clean document and asserted `anchorOffset > focusOffset`. They were
+real gates, correctly written, and they passed.
+
+Task 8 then made `refresh()`'s caret restore **conditional** — a good fix, reviewed and proven,
+closing a spurious-write loop. And in doing so it killed both rows. On a clean refresh the restore
+branch no longer executes, so nothing is written; the rows kept passing **because the guarded path
+never ran**, not because the property held. Two commits later, the spec's named Pin 2 gate had no
+way to fail.
+
+This is a third species in the composition family, and it deserves its own name. The doubled turns
+were a defect **invisible to gates**. The `?? ""` was a defect **between two correct halves**. This
+is a gate **killed by a fix** — nobody wrote anything wrong, and the guarantee evaporated anyway.
+Call it **vacuous-by-success**: the assertion still describes the right property, and the path it
+describes is no longer travelled.
+
+**The proof method is the entry: the LIVENESS SWEEP.** Reintroduce the slice's founding defect
+*wholesale* — not a subtle variant, the original bug in full — and count which rows redden. Here:
+`writeSelection`'s direction branch reverted to an unconditional forward `setBaseAndExtent`.
+
+```
+baseline                       117 files / 926 passed
+defect A reintroduced          13 failed / 913 passed
+reverted                       117 files / 926 passed
+```
+
+Eleven red in the two files under suspicion, two green. That two-green is the autopsy: **any gate
+that stays green under wholesale reintroduction of the defect it guards is dead, whatever its
+assertion says.** The sweep also has to be exhaustive to be worth anything — every file mentioning
+the property, each surviving green row inspected and explained (read-side rows and
+deliberately-forward cases correctly stay green under a forward-only defect), or "no dead gate
+found" is just "I did not look".
+
+**The corollary, which is the actionable half: conditionality is gate poison, silently.** Whenever
+a fix makes a guarded path conditional — an early return, a dirty check, a "only if actually
+changed" — every gate downstream of that path must be re-proven red-capable. The fix's own review
+will verify what the conditional *added*. Nothing in the ordinary loop verifies what it *disabled*.
+
+**And the repair shape matters, or the fix is politeness.** A repaired row must **arrange** the
+failure mode it observes, not merely invoke a path and trust the world to route through it. The
+old rows called `refresh()` and hoped the restore would fire; the new ones stage a genuinely
+disturbed selection (a decoration change that forces the inline shape to re-appear) so the restore
+*must* run, then assert direction survived it — and one spies the write itself, so it cannot rot
+back into a no-op. A gate arranges its own failure mode. Trusting the caller to produce it is
+exactly the trust the conditional legitimately withdrew.
+
+## A plan's prose is structure; a plan's code is a claim (2026-08-10, selection-direction)
+
+Across ten tasks, **eleven real defects were found in the implementation plan's own code
+snippets** — the plan I wrote, reviewed, and self-reviewed before execution began. A partial list,
+because the shapes matter more than the count:
+
+- A test fixture that did not construct the structure it claimed (a "container" document whose
+  items never nested, so the measurement it was built for would have run against the wrong shape
+  and passed).
+- A grep gate whose regex matched its own explanatory comment.
+- A comparator using `===` on an object identity, in a gate whose entire job was value comparison
+  — it would have been present, green, and **never fired**.
+- A test fixture whose frames the parser silently dropped, so the assertion compared two empty
+  arrays and passed vacuously. **This one and the previous one were in the same task**, and each
+  would have concealed the other: a dead gate beneath a green suite.
+- A cleanup step that would have folded a specialised assertion into a shared helper that does not
+  make it — **silently reverting a fix from two review rounds earlier**.
+- A central enumeration that named 6 sites where the tree held 22.
+
+Every one was caught the same way: an implementer treated its brief as a **claim to verify**
+rather than instructions to transcribe. Not one was caught by the plan's own self-review, which
+had been run and had found other things.
+
+**The rule:** a plan's prose — the decomposition, the ordering, the interfaces, the constraints —
+is structure, and structure is what a plan is *for*. A plan's **code** is a claim about a codebase
+that was read at planning time and has been moving ever since. Snippets go stale against the very
+commits the plan produces, and the plan's author is the person least able to see it, having just
+convinced themselves.
+
+So the load-bearing element of the whole process turns out not to be the plan's quality. It is the
+implementer's posture toward it. An implementer that transcribes faithfully is a liability
+proportional to how confident the plan sounds; an implementer that runs the snippet, checks the
+signature, and reports the divergence is what makes a detailed plan safe to write at all. Brief
+them to expect defects and to report them, and put the running tally in front of each one — by the
+tenth task the tally was doing more work than any individual instruction.

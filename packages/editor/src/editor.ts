@@ -1,5 +1,5 @@
 import { marker, sumTree, serializePositionId, parsePositionId, resolveBlock, isLiveClaim, pidCompare, resolveAnchor, retiredSet, positionCount, type Doc, type MarkOp, type Op, type Transaction, type Allocator, type SkipSink } from "@zettel/model";
-import { mount, type MountHandle, type CommitOrigin, type MountCapabilities } from "@zettel/view-dom";
+import { mount, type MountHandle, type CommitOrigin, type MountCapabilities, type Sel } from "@zettel/view-dom";
 import type { Decoration } from "@zettel/projection";
 import { registerTableIsland } from "@zettel/island-table";
 import { registerFigureIsland } from "@zettel/island-figure";
@@ -46,7 +46,16 @@ export interface Editor {
   // Omit it only when the op leaves the positions before the caret untouched: without
   // it the mount preserves the caret's stale NUMBER, which after a structural op lands
   // in whatever now occupies that offset (see mount.ts's dispatch).
-  dispatch(op: Op | readonly Op[], opts?: { select?: { lo: number; hi: number } }): void;
+  //
+  // Typed `Sel` (Pin 1, closing the KNOWN CARRY-IN this slice's Task 3 deliberately left
+  // open): this was an inline `{ lo, hi }` -- a TYPE-level instance of the same drop channel
+  // as mount.ts's old `resolveRange()`/`debugSnapshotCaretAsAnchor` annotations, since this
+  // method is a pure pass-through (`dispatch(op, opts) { need().dispatch(op, opts); }`,
+  // below) to MountHandle.dispatch, which already accepts `{ select?: Sel }`. No caller
+  // passes a `backward`-carrying Sel through this seam today, so this is a widening with no
+  // behavioral diff -- but the old narrower type would silently strip `backward` off a
+  // caller that started supplying it, exactly the hazard Pin 1 exists to close.
+  dispatch(op: Op | readonly Op[], opts?: { select?: Sel }): void;
   // Transactions OUT (ADR 017, the mount transaction seam): re-exposes
   // MountHandle.onCommit -- fires once per LOCAL commit (edit/dispatch/undo/redo)
   // with the exact committed Transaction + its origin. See mount.ts's onCommit doc
@@ -88,7 +97,7 @@ export interface Editor {
   // could not reach (createEditor keeps its MountHandle private). A collapsed caret resolves
   // to from === to (never null). A selection inside a table cell returns null -- the same
   // Minor nested-host limitation as applyExternal's caret snapshot (see mount.ts).
-  selectionOffsets(): { from: number; to: number } | null;
+  selectionOffsets(): { from: number; to: number; backward?: boolean } | null;
   destroy(): void;
   // A URL-safe handle for the block whose marker most closely precedes
   // `offset` (the nearest STRICTLY preceding marker -- see @zettel/model's
