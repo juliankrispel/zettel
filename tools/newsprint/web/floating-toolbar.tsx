@@ -4,7 +4,6 @@ import { attributesAt } from "@zettel/model";
 import {
   Check,
   Code,
-  ExternalLink,
   Heading1,
   Heading2,
   Heading3,
@@ -181,20 +180,21 @@ const FloatingToolbar = (props: ToolbarProps) => {
     >
       {props.linkPreview ? (
         <div className="floating-link-preview" role="group" aria-label="Link preview">
-          <span className="floating-link-target" title={props.linkValue}>{props.linkValue}</span>
           {props.linkHref !== null ? (
             <a
-              className="floating-toolbar-btn"
+              className="floating-link-target"
               href={props.linkHref}
               target="_blank"
               rel="noopener noreferrer"
               aria-label="Open link in new tab"
-              title="Open link in new tab"
+              title={props.linkValue}
               onMouseDown={(event) => event.preventDefault()}
             >
-              <ExternalLink {...iconProps} />
+              {props.linkValue}
             </a>
-          ) : null}
+          ) : (
+            <span className="floating-link-target" title={props.linkValue}>{props.linkValue}</span>
+          )}
           <IconButton label="Edit link" onClick={props.onOpenLink}><Link {...iconProps} /></IconButton>
           <IconButton label="Close link preview" onClick={props.onCloseLink}><X {...iconProps} /></IconButton>
         </div>
@@ -559,7 +559,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
     }
 
     // A blocked scheme has deliberately rendered without href, so it cannot be opened. Keep its
-    // editing door available: activation selects the valued mark and reveals its raw stored URL.
+    // editing path available: activation selects the valued mark and reveals its raw stored URL.
     const domRange = document.createRange();
     domRange.selectNodeContents(link);
     const selection = window.getSelection();
@@ -579,7 +579,7 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
       linkPreview: true,
       linkValue: linkAtSelection(opts.editor(), model) || link.getAttribute("href") || "",
       // The renderer omits href for a blocked scheme. Keeping that distinction here means an
-      // unsafe valued mark can still be edited, but never gains an open-in-new-tab door.
+      // unsafe valued mark can still be edited, but never turns its preview text into a link.
       linkHref: link.getAttribute("href"),
     };
     paint();

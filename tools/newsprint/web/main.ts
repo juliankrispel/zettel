@@ -55,6 +55,7 @@ import {
   timestampedCommitLocal,
 } from "./attribution.ts";
 import { createTableOfContents, type TableOfContents } from "./table-of-contents.ts";
+import { createFigureCaptionDoors, type FigureCaptionDoors } from "./figure-caption.ts";
 
 // The newsprint surface: doc-agnostic, ONE continuous @zettel/editor mount over the WHOLE
 // record -- no data-pos regions, no comments/glosses/marginalia/publish
@@ -118,6 +119,7 @@ installKeyboardNavigation();
 let peerBoundary: PeerRenderBoundary | null = null;
 let attributionPainter: AttributionPainter | null = null;
 let tableOfContents: TableOfContents | null = null;
+let figureCaptionDoors: FigureCaptionDoors | null = null;
 const attributionIndexFor = createAttributionIndexCache();
 let rosterSeats: readonly string[] = [];
 let rosterPresence: readonly PresenceSeat[] = [];
@@ -786,6 +788,7 @@ const paintSurface = (): void => {
   // Derived navigation is deliberately off the synchronous editor repaint seam: refresh()
   // only queues a frame-coalesced DOM derivation, so a keypress never walks the record here.
   tableOfContents?.refresh();
+  figureCaptionDoors?.refresh();
   // Only an arriving notification can populate this set. Deferring the history scan keeps the
   // synchronous editor repaint seam constant-time while still catching a reply whose render
   // waited for compositionend.
@@ -1108,6 +1111,7 @@ const load = async (): Promise<void> => {
     editorHost: $("editor"),
     host: $("contents"),
   });
+  figureCaptionDoors = createFigureCaptionDoors({ host: $("editor") });
   // `mountConversation` (boot.ts) owns the whole editor+rail assembly: `showBlock:
   // isBodyBlock` hides the comment region's own raw block (a `comment-thread` island under
   // the writer's prose -- this surface carries no marginalia organs of its own), while

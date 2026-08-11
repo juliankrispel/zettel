@@ -9,23 +9,38 @@ test("optional figure captions collapse idle, reveal for intent, and persist whe
         <div class="fig-media">Image</div>
         <figcaption contenteditable="true" tabindex="0" data-placeholder="Add caption"
           aria-label="Figure caption" aria-placeholder="Add caption"><p><br></p></figcaption>
+        <button type="button" class="figure-caption-door" contenteditable="false"
+          aria-label="Add figure caption">+ Caption</button>
       </figure>
     </main>
     <button type="button">After figure</button>
   `);
   await page.addStyleTag({ path: resolve(process.cwd(), "tools/newsprint/web/newsprint.css") });
+  await page.locator("figure").evaluate((figure) => {
+    const caption = figure.querySelector<HTMLElement>("figcaption")!;
+    const door = figure.querySelector<HTMLButtonElement>(".figure-caption-door")!;
+    door.addEventListener("click", () => {
+      figure.classList.add("is-caption-intent");
+      caption.focus();
+    });
+    caption.addEventListener("blur", () => figure.classList.remove("is-caption-intent"));
+  });
 
   const figure = page.locator("figure");
   const caption = page.locator("figcaption");
+  const door = page.getByRole("button", { name: "Add figure caption" });
   const after = page.getByRole("button", { name: "After figure" });
 
   await expect(caption).toBeHidden();
+  const idleBox = await figure.boundingBox();
 
   await figure.hover();
-  await expect(caption).toBeVisible();
+  await expect(door).toBeVisible();
+  await expect(caption).toBeHidden();
+  expect((await figure.boundingBox())!.height).toBe(idleBox!.height);
   await expect(caption).toHaveAttribute("data-placeholder", "Add caption");
 
-  await caption.click();
+  await door.click();
   await expect(caption).toBeFocused();
   await page.keyboard.type("A useful caption");
   await after.focus();

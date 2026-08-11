@@ -398,8 +398,10 @@ test("an empty resting composer is a vertically centred interactive door", () =>
   expect(input.dataset["placeholder"]).toBe("Write a reply…");
   expect(input.getAttribute("aria-placeholder")).toBe("Write a reply…");
   expect(css).toMatch(/#pane-composer:not\(\.is-editing\) \.composer-input\s*\{[^}]*min-height:\s*2\.55rem/s);
-  expect(css).toMatch(/#pane-composer:not\(\.is-editing\) \.composer-input\s*\{[^}]*border:\s*1px solid/s);
-  expect(css).toMatch(/#pane-composer:not\(\.is-editing\) \.composer-input:hover\s*\{[^}]*background:\s*#fffdf8/s);
+  expect(css).toMatch(/#pane-composer:not\(\.is-editing\) \.composer-input\s*\{[^}]*border:\s*(?:0|none)/s);
+  expect(css).toMatch(/#pane-composer:not\(\.is-editing\) \.composer-input\s*\{[^}]*background:\s*rgba\(141, 134, 122,/s);
+  expect(css).toMatch(/#pane-composer:not\(\.is-editing\) \.composer-input\s*\{[^}]*box-shadow:\s*none/s);
+  expect(css).toMatch(/#pane-composer:not\(\.is-editing\) \.composer-input:hover\s*\{[^}]*background:\s*rgba\(141, 134, 122,/s);
   expect(css).toMatch(/\.composer-input:has\(> p:only-child[^}]+::before/s);
   expect(css).toMatch(/\.composer-input[^}]*::before\s*\{[^}]*top:\s*50%[^}]*transform:\s*translateY\(-50%\)/s);
   expect(css).toMatch(/#pane-composer\.is-editing \.composer-input[^}]*::before\s*\{[^}]*content:\s*none/s);

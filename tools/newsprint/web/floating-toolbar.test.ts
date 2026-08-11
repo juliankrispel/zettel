@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { doc, marker, pid, positionCount, serialize, spliceAt, text } from "@zettel/model";
 import type { Allocator } from "@zettel/model";
@@ -14,6 +16,7 @@ import {
 } from "./surfaces.ts";
 
 const TOOLBAR = `.${FLOATING_TOOLBAR_CLASS}`;
+const css = readFileSync(resolve(process.cwd(), "tools/newsprint/web/newsprint.css"), "utf8");
 
 const rect = (left: number, top: number, width: number, height: number): DOMRect => ({
   left,
@@ -29,6 +32,7 @@ const rect = (left: number, top: number, width: number, height: number): DOMRect
 
 afterEach(() => {
   window.getSelection()?.removeAllRanges();
+  document.head.replaceChildren();
   document.body.replaceChildren();
 });
 
@@ -303,6 +307,9 @@ test("link editor preserves the document selection while its input is focused", 
 });
 
 test("hovering linked text previews its destination, while clicking opens the link itself", () => {
+  const style = document.createElement("style");
+  style.textContent = css;
+  document.head.append(style);
   const root = document.createElement("div");
   document.body.append(root);
   const editor = createEditor({ agent: "julian" }).mount(root);
@@ -331,10 +338,12 @@ test("hovering linked text previews its destination, while clicking opens the li
 
   const preview = document.querySelector<HTMLElement>(".floating-link-preview")!;
   expect(preview.textContent).toContain("https://example.com/initial");
-  const open = preview.querySelector<HTMLAnchorElement>("[aria-label='Open link in new tab']")!;
+  const open = preview.querySelector<HTMLAnchorElement>(".floating-link-target")!;
+  expect(open.tagName).toBe("A");
   expect(open.getAttribute("href")).toBe("https://example.com/initial");
   expect(open.getAttribute("target")).toBe("_blank");
   expect(open.getAttribute("rel")).toBe("noopener noreferrer");
+  expect(getComputedStyle(open).cursor).toBe("pointer");
 
   const openWindow = vi.spyOn(window, "open").mockImplementation(() => null);
   const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
@@ -383,6 +392,7 @@ test("a blocked link can be previewed for editing but cannot be opened", () => {
 
   expect(document.querySelector(".floating-link-preview")).not.toBeNull();
   expect(document.querySelector("[aria-label='Open link in new tab']")).toBeNull();
+  expect(document.querySelector(".floating-link-target")?.tagName).toBe("SPAN");
 
   document.querySelector<HTMLButtonElement>("[aria-label='Edit link']")!.click();
   expect(document.querySelector<HTMLInputElement>(".floating-link-input")?.value).toBe("javascript:alert(1)");
