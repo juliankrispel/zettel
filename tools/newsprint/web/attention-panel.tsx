@@ -269,7 +269,13 @@ const Panel = ({ state, handlers, now }: {
   const { model } = state;
   const triage = triageAttention(model);
   return (
-    <div className="attention">
+    <div
+      className="attention"
+      onFocusOut={(event) => {
+        const next = event.relatedTarget;
+        if (state.open && (!(next instanceof Node) || !event.currentTarget.contains(next))) handlers.onDismiss();
+      }}
+    >
       <Button
         className="attention-bell"
         aria-expanded={state.open}

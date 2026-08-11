@@ -349,6 +349,18 @@ describe("attention is triage, not an event log", () => {
 });
 
 describe("dismissing the popover", () => {
+  test("moving keyboard focus out dismisses the popover", () => {
+    let dismissed = 0;
+    const host = paint({ open: true }, () => {}, () => {}, () => { dismissed++; });
+    const bell = host.querySelector<HTMLButtonElement>(".attention-bell")!;
+    const outside = document.createElement("button");
+    document.body.append(outside);
+
+    bell.focus();
+    outside.focus();
+    expect(dismissed).toBe(1);
+  });
+
   test("a pointerdown outside dismisses, and one inside does not", () => {
     let dismissed = 0;
     const host = paint({ open: true }, () => {}, () => {}, () => { dismissed++; });

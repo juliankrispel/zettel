@@ -128,13 +128,15 @@ export const placeToolbar = (anchor: DOMRect, toolbar: DOMRect, viewport: {
 interface IconButtonProps {
   readonly label: string;
   readonly children: ComponentChildren;
+  readonly keyShortcuts?: string;
   onClick(): void;
 }
 
-const IconButton = ({ label, children, onClick }: IconButtonProps) => (
+const IconButton = ({ label, children, keyShortcuts, onClick }: IconButtonProps) => (
   <Button
     className="floating-toolbar-btn"
     aria-label={label}
+    aria-keyshortcuts={keyShortcuts}
     tooltip={label}
     onMouseDown={(event) => event.preventDefault()}
     onClick={onClick}
@@ -171,6 +173,7 @@ const FloatingToolbar = (props: ToolbarProps) => {
       className={`${FLOATING_TOOLBAR_CLASS} ${props.open ? "is-open" : ""} is-${props.placement.side}`}
       role="toolbar"
       aria-label="Selection tools"
+      aria-keyshortcuts="Alt+F10"
       aria-hidden={props.open ? "false" : "true"}
     >
       {props.linkPreview ? (
@@ -228,7 +231,11 @@ const FloatingToolbar = (props: ToolbarProps) => {
             <IconButton label="Edit link" onClick={props.onOpenLink}><Link {...iconProps} /></IconButton>
           ) : null}
           {props.features.comment ? (
-            <IconButton label="Comment on selection" onClick={props.onComment}><MessageSquarePlus {...iconProps} /></IconButton>
+            <IconButton
+              label="Comment on selection"
+              keyShortcuts="Meta+Shift+M Control+Shift+M"
+              onClick={props.onComment}
+            ><MessageSquarePlus {...iconProps} /></IconButton>
           ) : null}
         </div>
       )}
@@ -308,30 +315,37 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
     state = { ...state, placement };
   };
 
+  const runEditorCommand = (command: (editor: Editor) => void): void => {
+    const returnFocus = document.activeElement !== null && shell.contains(document.activeElement);
+    restoreSelection();
+    const editor = opts.editor();
+    if (editor !== null) command(editor);
+    // Keyboard activation gives the button real focus. A block transform may then invalidate
+    // the selection and remove that button with the toolbar, which would strand focus on body.
+    // Pointer activation never enters the shell (mousedown is prevented), so its caret stays put.
+    if (returnFocus) {
+      try { host.focus({ preventScroll: true }); }
+      catch { host.focus(); }
+    }
+    scheduleRefresh();
+  };
+
   const paint = (): void => {
     render(
       <FloatingToolbar
         {...state}
         features={opts.features}
         onFormat={(type) => {
-          restoreSelection();
-          opts.editor()?.setBlockType(type);
-          scheduleRefresh();
+          runEditorCommand((editor) => editor.setBlockType(type));
         }}
         onTodoList={() => {
-          restoreSelection();
-          opts.editor()?.todoList();
-          scheduleRefresh();
+          runEditorCommand((editor) => editor.todoList());
         }}
         onList={() => {
-          restoreSelection();
-          opts.editor()?.toggleList();
-          scheduleRefresh();
+          runEditorCommand((editor) => editor.toggleList());
         }}
         onInlineCode={() => {
-          restoreSelection();
-          opts.editor()?.code();
-          scheduleRefresh();
+          runEditorCommand((editor) => editor.code());
         }}
         onComment={() => {
           const model = current?.model;
@@ -364,18 +378,14 @@ export const attachFloatingToolbar = (opts: FloatingToolbarOpts): (() => void) =
           paint();
         }}
         onApplyLink={() => {
-          restoreSelection();
-          opts.editor()?.link(state.linkValue.trim() || null);
+          runEditorCommand((editor) => editor.link(state.linkValue.trim() || null));
           state = { ...state, linkOpen: false, linkPreview: false, linkValue: "", linkHref: null };
           paint();
-          scheduleRefresh();
         }}
         onRemoveLink={() => {
-          restoreSelection();
-          opts.editor()?.link(null);
+          runEditorCommand((editor) => editor.link(null));
           state = { ...state, linkOpen: false, linkPreview: false, linkValue: "", linkHref: null };
           paint();
-          scheduleRefresh();
         }}
       />,
       shell,

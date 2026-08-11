@@ -20,10 +20,15 @@ const safeStorage = (): PaneStorage | null => {
 };
 
 const clampWidth = (width: number): number => {
+  const { min, max } = widthBounds();
+  return Math.round(Math.min(max, Math.max(min, width)));
+};
+
+const widthBounds = (): { readonly min: number; readonly max: number } => {
   const rootSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
   const max = Math.min(window.innerWidth, rootSize * MAX_WIDTH_REM);
   const min = Math.min(max, rootSize * MIN_WIDTH_REM);
-  return Math.round(Math.min(max, Math.max(min, width)));
+  return { min: Math.round(min), max: Math.round(max) };
 };
 
 const applyWidth = (width: number): number => {
@@ -70,6 +75,36 @@ export const createPaneShell = (opts: {
   let open = false;
   let returnFocus: HTMLElement | null = null;
 
+  const handle = paneEl.querySelector<HTMLElement>("#pane-resize");
+  const currentWidth = (): number => {
+    const set = Number.parseFloat(document.body.style.getPropertyValue("--pane-width"));
+    if (Number.isFinite(set)) return clampWidth(set);
+    const rendered = paneEl.getBoundingClientRect().width;
+    if (rendered > 0) return clampWidth(rendered);
+    const rootSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    return clampWidth(rootSize * 22);
+  };
+  const describeWidth = (width: number): void => {
+    if (handle === null) return;
+    const { min, max } = widthBounds();
+    handle.tabIndex = 0;
+    handle.setAttribute("role", "separator");
+    handle.setAttribute("aria-orientation", "vertical");
+    if (!handle.hasAttribute("aria-label")) handle.setAttribute("aria-label", "Resize thread pane");
+    handle.setAttribute("aria-valuemin", String(min));
+    handle.setAttribute("aria-valuemax", String(max));
+    handle.setAttribute("aria-valuenow", String(width));
+    handle.setAttribute("aria-valuetext", `${width} pixels wide`);
+  };
+  const setWidth = (width: number): number => {
+    const next = applyWidth(width);
+    rememberWidth(storage, next);
+    describeWidth(next);
+    opts.onLayoutChange?.();
+    return next;
+  };
+  describeWidth(currentWidth());
+
   // Whether the caret is inside the pane, tracked as focus MOVES rather than read at close time.
   // Reading `document.activeElement` inside `setOpen(false)` is too late to be true: `paintPane`
   // renders the pane and only then flips this shell, so `renderPane`'s
@@ -94,15 +129,12 @@ export const createPaneShell = (opts: {
     opts.onClose();
   };
 
-  const handle = paneEl.querySelector<HTMLElement>("#pane-resize");
   handle?.addEventListener("mousedown", (down) => {
     down.preventDefault();
     document.body.classList.add("is-resizing-pane");
 
     const move = (e: MouseEvent): void => {
-      const width = applyWidth(window.innerWidth - e.clientX);
-      rememberWidth(storage, width);
-      opts.onLayoutChange?.();
+      setWidth(window.innerWidth - e.clientX);
     };
     const up = (): void => {
       document.body.classList.remove("is-resizing-pane");
@@ -112,6 +144,22 @@ export const createPaneShell = (opts: {
 
     document.addEventListener("mousemove", move);
     document.addEventListener("mouseup", up);
+  });
+
+  handle?.addEventListener("keydown", (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const { min, max } = widthBounds();
+    const step = event.shiftKey ? 64 : 16;
+    let next: number | null = null;
+    // The separator is the pane's LEFT edge: moving it left widens the pane, and moving it
+    // right narrows it. The Arrow names therefore describe the edge's motion, not a number.
+    if (event.key === "ArrowLeft") next = currentWidth() + step;
+    else if (event.key === "ArrowRight") next = currentWidth() - step;
+    else if (event.key === "Home") next = min;
+    else if (event.key === "End") next = max;
+    if (next === null) return;
+    event.preventDefault();
+    setWidth(next);
   });
 
   return {

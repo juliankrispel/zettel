@@ -52,7 +52,13 @@
          non-modal: on a wide desk the document remains visible and editable beside it. Starts
          `hidden`; pane-shell.ts unhides the chrome only after it is wired. -->
     <aside id="pane" aria-label="thread" hidden>
-      <div id="pane-resize" role="separator" aria-orientation="vertical" aria-label="resize thread pane"></div>
+      <div
+        id="pane-resize"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize thread pane"
+        tabindex="0"
+      ></div>
     </aside>
     <script type="module" src="./dist/bundle.js"></script>
   </body>

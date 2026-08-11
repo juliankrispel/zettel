@@ -1,6 +1,7 @@
 /** @jsxImportSource preact */
 import { agentColor } from "@zettel/marginalia";
 import { render } from "preact";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { initialOf } from "./mention-menu.ts";
 import { Button, Tooltip } from "./ui.tsx";
 
@@ -145,12 +146,86 @@ interface RecordToolsProps {
   readonly win: Window;
 }
 
+const SHORTCUTS: readonly { readonly keys: string; readonly action: string }[] = [
+  { keys: "F6 / Shift+F6", action: "next / previous app region or embedded control" },
+  { keys: "Alt+F10", action: "focus tools for selected text" },
+  { keys: "Cmd/Ctrl+Shift+M", action: "comment on selected document text" },
+  { keys: "Cmd/Ctrl+Enter", action: "send a reply or save an edit" },
+  { keys: "Cmd/Ctrl+B / I / K / E", action: "bold, italic, link, or inline code" },
+  { keys: "Cmd/Ctrl+Alt+0–3", action: "paragraph or heading level" },
+  { keys: "Escape", action: "close the active menu or thread" },
+];
+
+const KeyboardHelp = () => {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const panelId = "newsprint-keyboard-shortcuts";
+
+  useEffect(() => {
+    if (!open || root.current === null) return;
+    const doc = root.current.ownerDocument;
+    const onPointerDown = (event: Event): void => {
+      if (event.target instanceof Node && root.current?.contains(event.target)) return;
+      setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      // Capture makes this the innermost open layer. Preventing default tells the pane's later
+      // document listener not to close the thread underneath the shortcut card as well.
+      event.preventDefault();
+      setOpen(false);
+    };
+    doc.addEventListener("pointerdown", onPointerDown, true);
+    doc.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      doc.removeEventListener("pointerdown", onPointerDown, true);
+      doc.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [open]);
+
+  return (
+    <div
+      className="record-command keyboard-help"
+      ref={root}
+      onFocusOut={(event) => {
+        const next = event.relatedTarget;
+        if (open && (!(next instanceof Node) || !event.currentTarget.contains(next))) setOpen(false);
+      }}
+    >
+      <Button
+        className="keyboard-help-trigger"
+        aria-label="Keyboard shortcuts"
+        aria-expanded={open}
+        aria-controls={panelId}
+        tooltip="Keyboard shortcuts"
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span aria-hidden="true">⌨</span>
+      </Button>
+      {open && (
+        <div id={panelId} className="keyboard-help-popover" role="dialog" aria-label="Keyboard shortcuts">
+          <h2>Keyboard shortcuts</h2>
+          <dl>
+            {SHORTCUTS.map(({ keys, action }) => (
+              <div key={keys}>
+                <dt><kbd>{keys}</kbd></dt>
+                <dd>{action}</dd>
+              </div>
+            ))}
+          </dl>
+          <p>Within a region, use Tab normally. In the document, Tab keeps its editing meaning: list depth.</p>
+        </div>
+      )}
+    </div>
+  );
+};
+
 const RecordTools = ({ opts, win }: RecordToolsProps) => (
   <div className="record-toolbar">
     <div className="record-summary">
       <Tooltip label={opts.docDir ?? `Loaded from ${opts.butler}; reopen with zettel edit to copy path-specific commands.`}>
         {(tooltipProps) => (
-          <code className="record-path" {...tooltipProps}>
+          <code className="record-path" tabIndex={0} title={opts.docDir ?? undefined} {...tooltipProps}>
             {recordDisplayName(opts.docDir)}
           </code>
         )}
@@ -178,6 +253,7 @@ const RecordTools = ({ opts, win }: RecordToolsProps) => (
           </Button>
         </div>
       ))}
+      <KeyboardHelp />
       <span className="record-copy-status" role="status" />
     </div>
   </div>
