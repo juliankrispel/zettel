@@ -377,7 +377,12 @@ export const createComposer = (opts: {
     drafts.delete(current);
     replaceDraft();
     refreshMentions();
-    editorHost.focus();
+    // Sending completes this editing turn. Yield focus so the expanded editor contracts while
+    // the newly materialised `.turn` takes its place above it; beginning another reply is then
+    // an explicit return to the quiet Reply door. Blur whichever composer control owns focus --
+    // Cmd/Ctrl+Enter leaves it on the host, while keyboard activation may leave it on Send.
+    const active = el.ownerDocument.activeElement;
+    if (active instanceof HTMLElement && el.contains(active)) active.blur();
   };
 
   // Keep the field focused through a pointer activation. On platforms where buttons do not

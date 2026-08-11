@@ -146,18 +146,43 @@ const locateAction = (view: ThreadView, onGoToAnchor?: RenderPaneOpts["onGoToAnc
   );
 };
 
+// The full work card below explains mandate and next move. The sticky header answers the
+// narrower question that must survive scrolling: is somebody actively working this thread,
+// and who? Waiting/needs-input are conversation states, not live work, so promoting either here
+// would make the persistent chrome claim more than the ephemeral working roster proves.
+const headerWork = (work?: AgentWorkView | null): HTMLElement | null => {
+  if (work?.state !== "working") return null;
+  const el = document.createElement("div");
+  el.className = "pane-header-work";
+  el.dataset["state"] = work.state;
+
+  const dot = document.createElement("span");
+  dot.className = "pane-header-work-dot";
+  dot.setAttribute("aria-hidden", "true");
+  const label = document.createElement("span");
+  label.className = "pane-header-work-label";
+  label.textContent = work.title;
+  el.append(dot, label);
+  return el;
+};
+
 const header = (view: ThreadView, opts: RenderPaneOpts): HTMLElement => {
   const el = document.createElement("div");
   el.className = "pane-header";
+  const heading = document.createElement("div");
+  heading.className = "pane-heading";
   const title = document.createElement("h2");
   title.className = "pane-title";
   title.textContent = "Thread";
+  heading.append(title);
+  const work = headerWork(opts.agentWork);
+  if (work !== null) heading.append(work);
   const close = document.createElement("button");
   close.type = "button";
   close.className = "pane-close";
   close.addEventListener("click", () => opts.onClose());
   el.append(
-    title,
+    heading,
     locateAction(view, opts.onGoToAnchor),
     lifecycleAction(view, opts.onResolve, opts.onReopen),
     describeIconButton(close, "Close thread", "close"),
@@ -364,7 +389,12 @@ const contextHost = (body: HTMLElement): HTMLElement => {
 // content says -- a peer editing the same reply must not yank the node out from under the
 // author's caret. That is the one case where showing slightly stale content is the correct
 // trade: the edit is about to overwrite it anyway (Task 9's last-writer-wins).
-const syncTurns = (host: HTMLElement, replies: readonly Reply[], opts: RenderPaneOpts): void => {
+const syncTurns = (
+  host: HTMLElement,
+  replies: readonly Reply[],
+  opts: RenderPaneOpts,
+  animateNew: boolean,
+): void => {
   const live = replies.filter((r) => !r.deleted);
   const wanted = new Set(live.map((r) => r.handle));
 
@@ -410,6 +440,7 @@ const syncTurns = (host: HTMLElement, replies: readonly Reply[], opts: RenderPan
     );
     if (keep) return existing;
     const fresh = turn(reply, opts);
+    if (existing === null && animateNew) fresh.classList.add("is-arriving");
     existing?.replaceWith(fresh);
     if (existing !== null) opts.onTurnReplaced?.(reply.handle);
     return fresh;
@@ -431,7 +462,9 @@ export const renderPane = (opts: RenderPaneOpts): void => {
     // on `body` itself is still avoided so `#pane-body`'s own children survive as containers.
     sticky.replaceChildren();
     contextHost(body).replaceChildren();
-    repliesHost(body).replaceChildren();
+    const replies = repliesHost(body);
+    replies.replaceChildren();
+    delete replies.dataset["thread"];
     sticky.classList.remove("is-collapsed");
     return;
   }
@@ -443,5 +476,8 @@ export const renderPane = (opts: RenderPaneOpts): void => {
   if (view.orphaned) context.append(orphanNote());
   if (opts.agentWork != null) context.append(agentWork(opts.agentWork, opts.onAgentWorkAction));
 
-  syncTurns(repliesHost(body), view.thread.replies, opts);
+  const replies = repliesHost(body);
+  const sameThread = replies.dataset["thread"] === view.thread.handle;
+  syncTurns(replies, view.thread.replies, opts, sameThread);
+  replies.dataset["thread"] = view.thread.handle;
 };

@@ -102,24 +102,32 @@ test("a repaint mid-compose does not touch the draft or the caret", () => {
   expect(document.activeElement).toBe(input);
 });
 
-// This gate was vacuous once (round-1 review, Important): jsdom's synthetic `button.click()`
-// does not move focus the way a real browser's click does, so if `ta.focus()` is the last focus
-// call before the click, the textarea is STILL focused afterward no matter what `doSend` does --
-// deleting `textarea.focus()` from composer.ts left this test green. Fixed by putting focus
-// somewhere else (the send button itself) and blurring the textarea BEFORE clicking, so the DOM
-// is in the state a real browser would actually produce at the moment of click -- the final
-// assertion can then only pass if `doSend` itself moves focus back.
-test("after Send the caret is still in the composer and the field is empty", () => {
+// Cmd/Ctrl+Enter is the sharp focus path: the editable host owns focus before and during Send.
+// A successful submit must deliberately release it; merely deleting the old refocus call would
+// leave the same durable host active and the empty composer expanded.
+test("after Send the posted reply yields focus and the empty composer contracts until refocused", async () => {
   const { c, sent, input } = mounted();
   c.insertText("a reply");
-  const send = c.el.querySelector(".composer-send") as HTMLElement;
-  send.focus();
-  input.blur();
-  expect(document.activeElement, "fixture: the editor must not already hold focus before Send").not.toBe(input);
-  send.click();
+  input.focus();
+  expect(c.el.classList.contains("is-editing"), "fixture: the composer is active before Send").toBe(true);
+
+  input.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "Enter",
+    metaKey: true,
+    bubbles: true,
+    cancelable: true,
+  }));
+  await Promise.resolve();
+
   expect(sent).toEqual([{ handle: "149.anVsaWFu", text: "a reply" }]);
   expect(c.draftOf("149.anVsaWFu")).toBe("");
-  expect(document.activeElement, "the next reply costs a word, not a click").toBe(input);
+  expect(document.activeElement, "the posted turn, not an empty editor, owns the moment").not.toBe(input);
+  expect(c.el.classList.contains("is-expanded")).toBe(false);
+  expect(c.el.classList.contains("is-editing")).toBe(false);
+
+  input.focus();
+  expect(document.activeElement, "starting another reply is one deliberate focus gesture").toBe(input);
+  expect(c.el.classList.contains("is-editing")).toBe(true);
 });
 
 test("Reply exposes its Cmd/Ctrl+Enter shortcut", () => {
