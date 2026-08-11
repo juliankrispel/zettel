@@ -127,3 +127,137 @@ test("a membership change after stop() must not re-arm -- the real shutdown path
   await delay(80);
   assert.equal(exited, 0, "stop() must be final, not merely a pause");
 });
+
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AddressInfo } from "node:net";
+import type { Server } from "node:http";
+import { createButler } from "../src/server.ts";
+
+// In-process gates through the real server. These are the acceptance walk's items 1, 2, 4 and 5
+// at unit speed; item 3 (the hand-started butler) is Task 5's process-level gate.
+
+const bootDoc = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), "butler-idle-"));
+  mkdirSync(join(dir, "txns"), { recursive: true });
+  writeFileSync(join(dir, "base.json"), '{"markOps":[],"runs":[],"v":1}');
+  return dir;
+};
+
+const listen = (srv: Server): Promise<number> =>
+  new Promise((res) => srv.listen(0, "127.0.0.1", () => res((srv.address() as AddressInfo).port)));
+
+/** An SSE client held open exactly the way a browser or `zettel watch` holds one. */
+const connect = async (port: number, as?: string): Promise<{ close: () => void }> => {
+  const ac = new AbortController();
+  const qs = as === undefined ? "" : `?as=${encodeURIComponent(as)}`;
+  const res = await fetch(`http://127.0.0.1:${port}/events${qs}`, { signal: ac.signal });
+  // Drain in the background; without a reader the socket can stay unestablished.
+  void res.body?.getReader().read().catch(() => {});
+  await delay(50); // let the server register the connection before anyone asserts on it
+  return { close: () => ac.abort() };
+};
+
+test("a butler with no client exits after the idle window, and says why", { timeout: 15_000 }, async () => {
+  const dir = bootDoc();
+  let exits = 0;
+  const server = createButler(dir, { idleExit: { afterMs: 200, onExit: () => { exits++; } } });
+  try {
+    await listen(server);
+    assert.equal(exits, 0);
+    await delay(600);
+    assert.equal(exits, 1, "nobody ever connected: this butler has no reason to exist");
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a connected client keeps the butler alive indefinitely", { timeout: 15_000 }, async () => {
+  const dir = bootDoc();
+  let exits = 0;
+  const server = createButler(dir, { idleExit: { afterMs: 150, onExit: () => { exits++; } } });
+  let client: { close: () => void } | undefined;
+  try {
+    const port = await listen(server);
+    client = await connect(port, "cc/resident");
+    await delay(700); // several windows
+    assert.equal(exits, 0, "a resident agent must never be reaped out from under its doorbell");
+  } finally {
+    client?.close();
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an anonymous client (no ?as=) also counts as a reason to exist", { timeout: 15_000 }, async () => {
+  const dir = bootDoc();
+  let exits = 0;
+  const server = createButler(dir, { idleExit: { afterMs: 150, onExit: () => { exits++; } } });
+  let client: { close: () => void } | undefined;
+  try {
+    const port = await listen(server);
+    client = await connect(port); // a reader that never claimed a seat is still a reader
+    await delay(500);
+    assert.equal(exits, 0);
+  } finally {
+    client?.close();
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the last client leaving starts the countdown", { timeout: 15_000 }, async () => {
+  const dir = bootDoc();
+  let exits = 0;
+  const server = createButler(dir, { idleExit: { afterMs: 200, onExit: () => { exits++; } } });
+  try {
+    const port = await listen(server);
+    const client = await connect(port, "cc/leaving");
+    await delay(300);
+    assert.equal(exits, 0);
+    client.close();
+    await delay(700);
+    assert.equal(exits, 1);
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// PIN 4's GATE, at unit scale: a reconnect inside the window must not cost the butler its life.
+test("a client that disconnects and returns inside the window finds the butler serving", { timeout: 15_000 }, async () => {
+  const dir = bootDoc();
+  let exits = 0;
+  const server = createButler(dir, { idleExit: { afterMs: 1000, onExit: () => { exits++; } } });
+  try {
+    const port = await listen(server);
+    const first = await connect(port, "cc/refresher");
+    first.close();
+    await delay(200); // well inside the 1000ms window -- a page reload's gap
+    const second = await connect(port, "cc/refresher");
+    await delay(1200); // past the ORIGINAL deadline
+    assert.equal(exits, 0, "the reconnect renews the reason to exist");
+    const res = await fetch(`http://127.0.0.1:${port}/doc`);
+    assert.equal(res.ok, true, "and the butler is still serving, not merely un-exited");
+    second.close();
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("without idleExit, createButler arms nothing at all", { timeout: 15_000 }, async () => {
+  const dir = bootDoc();
+  const server = createButler(dir);
+  try {
+    const port = await listen(server);
+    await delay(400);
+    const res = await fetch(`http://127.0.0.1:${port}/doc`);
+    assert.equal(res.ok, true, "the bare butler's contract is unchanged");
+  } finally {
+    server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
