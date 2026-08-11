@@ -36,7 +36,14 @@ const THREAD = /thread=(\S+)/.exec(zettel(["read", DIR, "--comments"]))![1]!;
 zettel(["reply", DIR, THREAD, "A reply."]);
 const REPLY = [...zettel(["read", DIR, "--thread", THREAD]).matchAll(/reply=(\S+)/g)].map((m) => m[1]!).at(-1)!;
 
-const txnCount = (dir: string): number => readdirSync(join(dir, "txns"), { recursive: true }).length;
+// `withFileTypes` + `isFile()`, not a bare `{ recursive: true }` length: a seat containing `/`
+// (e.g. `agent/session-x`) makes `writeTxn` nest its file under a subdirectory, and a flat
+// recursive listing counts that subdirectory itself as an extra entry -- inflating the count by
+// one per nested level. Not a live risk for this file's `julian` fixture (no `/` in the seat, so
+// nothing nests), but counting only real files is what makes this assertion robust regardless of
+// which seat a future fixture uses.
+const txnCount = (dir: string): number =>
+  readdirSync(join(dir, "txns"), { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).length;
 
 test("append --before/--after accepts a bare AND a labelled block handle", () => {
   const out1 = zettel(["append", "--before", BLOCK, DIR, "Bare handle sibling."]);

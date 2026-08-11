@@ -321,7 +321,13 @@ export const appendPlacement = (doc: Doc, dir: string, before: string | null, af
     try {
       return requireHandle(doc, dir, handle, { accept: ["block"], door: `append --${before !== null ? "before" : "after"}` });
     } catch (e) {
-      throw new Error(`${(e as Error).message} Nothing was written.`);
+      const message = (e as Error).message;
+      // `requireHandle`'s message doesn't reliably end in a period: the grain-generic base ends
+      // in a PRINTED_BY clause ("...prints one for every block"), but the four R9 sibling cells
+      // append "...instead." — so a bare `${message} Nothing was written.` either ran two
+      // sentences together with no stop, or (for a sibling cell) double-punctuated. Supply the
+      // separator only when the message doesn't already end with one.
+      throw new Error(`${message}${message.endsWith(".") ? "" : "."} Nothing was written.`);
     }
   })();
   // `accept: ["block"]` means every other grain has already thrown; this narrows the union the
