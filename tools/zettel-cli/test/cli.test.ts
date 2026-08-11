@@ -97,8 +97,16 @@ test("thread verbs diagnose a block handle as the other namespace, not as missin
     const r = captureAs(args);
     assert.notEqual(r.status, 0, `${verb} must refuse a block handle`);
     assert.match(r.stderr, new RegExp(`${block} names a BLOCK`), r.stderr);
-    assert.doesNotMatch(r.stderr, /not found/, r.stderr);
+    // Retargeted from `doesNotMatch(/not found/)`: the not-found branch's actual wording is
+    // "no THREAD or REPLY … in this record", which never contains "not found" either — so the
+    // old guard could never fire for real. This checks the thing that actually distinguishes
+    // a wrong-grain refusal from a not-found one.
+    assert.doesNotMatch(r.stderr, /no THREAD or REPLY .* in this record/, r.stderr);
     assert.match(r.stderr, /'zettel comment' takes a BLOCK/, r.stderr);
+    // PRINTED_BY.thread and PRINTED_BY.reply (src/handles.ts) were otherwise unguarded by any
+    // test in the package — nothing pinned the "where to find one" half of this refusal.
+    assert.match(r.stderr, /--comments' prints them as thread=/, r.stderr);
+    assert.match(r.stderr, /--comments' prints them as reply=/, r.stderr);
   }
 });
 
@@ -114,7 +122,9 @@ test("comment diagnoses a thread handle as the other namespace, not as a missing
   // "no block X — that names a THREAD" phrasing this test used to pin.
   assert.notEqual(r.status, 0, "comment must refuse a thread handle");
   assert.match(r.stderr, new RegExp(`comment: ${thread} names a THREAD`), r.stderr);
-  assert.doesNotMatch(r.stderr, /not found/, r.stderr);
+  // Retargeted for the same reason as above: the not-found branch here would say
+  // "no BLOCK … in this record", which is what this negative assertion must actually rule out.
+  assert.doesNotMatch(r.stderr, /no BLOCK .* in this record/, r.stderr);
   assert.match(r.stderr, /'zettel read .* --handles' prints one for every block/s, r.stderr);
 });
 

@@ -136,20 +136,44 @@ test("read --thread accepts a reply handle and prints its owning thread", () => 
 test("answer still accepts a wake FILE, which is not a handle at all", () => {
   const fresh = join(ROOT, "wake.zettel");
   zettel(["init", fresh]);
-  zettel(["append", fresh, "Anchor."]);
-  const b = /^(\d+\.[A-Za-z0-9_-]+) \S/m.exec(zettel(["read", fresh, "--handles"]))![1]!;
+  zettel(["append", fresh, "Anchor one."]);
+  zettel(["append", fresh, "Anchor two."]);
+  // `renderBody` pads every handle to the widest one in the listing (annotatedRow's
+  // `handleWidth`), so once a second, longer handle exists the shorter one is followed by MORE
+  // than one space. A single required space (this file's usual fixture regex) then fails to
+  // match it at all, and a bare `\s+` overshoots across the newline into the next row (the same
+  // "birth block" trap this file's header comment already warns about, one line different) — so
+  // this needs literal spaces, one or more, never a newline.
+  const handles = [...zettel(["read", fresh, "--handles"]).matchAll(/^(\d+\.[A-Za-z0-9_-]+) +\S/gm)].map((m) => m[1]!);
+  const [b1, b2] = handles.slice(-2);
 
+  // TWO threads, deliberately (M-2, review round 1): a fixture holding only one thread cannot
+  // distinguish "the answer landed in the thread the wake file names" from "the answer landed
+  // in the only thread there is" — the assertion below would pass even if the wake file's
+  // thread lookup were broken.
+  //
+  // Both threads are opened BARE (empty comment text, so `comment` writes only the
+  // thread-creation txn, no reply), and the reply that becomes the wake file comes from its own
+  // `reply` call afterward. `wakeContextFromFile` only recognizes a REPLY's ops (they nest
+  // inside the island via `path[0].islandId`) — the thread-creation op itself is invisible to
+  // it. A single `comment <text>` call writes BOTH files in one shot, and which one
+  // `readdirSync` lists first is a filesystem order, not a guarantee, so picking "whichever new
+  // file turns up first" was a race that happened to resolve on this machine. Isolating the
+  // reply into its own call makes it the only new file, deterministically.
+  const t1 = /thread (\S+)/.exec(zettel(["comment", fresh, b1!, ""]))![1]!;
+  const t2 = /thread (\S+)/.exec(zettel(["comment", fresh, b2!, ""]))![1]!;
   const before = new Set(readdirSync(join(fresh, "txns")));
-  zettel(["comment", fresh, b, "Opening a thread."]);
+  zettel(["reply", fresh, t2, "Opening thread two."]);
   const wakeFile = readdirSync(join(fresh, "txns")).find((f) => !before.has(f) && f.endsWith(".json"))!;
-  assert.ok(wakeFile, "the comment must have written a txn to answer against");
+  assert.ok(wakeFile, "the reply must have written a txn to answer against");
 
   const out = zettel(["answer", fresh, wakeFile, "answered via the wake file"]);
   assert.match(out, /answered/);
 
-  const t = /thread=(\S+)/.exec(zettel(["read", fresh, "--comments"]))![1]!;
-  assert.match(zettel(["read", fresh, "--thread", t]), /answered via the wake file/,
+  assert.match(zettel(["read", fresh, "--thread", t2]), /answered via the wake file/,
     "the answer must land in the thread the wake file names");
+  assert.doesNotMatch(zettel(["read", fresh, "--thread", t1]), /answered via the wake file/,
+    "and not spill into the sibling thread the fixture also holds");
 });
 
 test("answer refuses a string that is neither a handle nor a wake file, legibly", () => {
@@ -157,5 +181,19 @@ test("answer refuses a string that is neither a handle nor a wake file, legibly"
     { cwd: ROOT, env: ENV, encoding: "utf8" });
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /wake file|thread=|reply=/, "the refusal names all three things this slot takes");
+  assert.doesNotMatch(r.stderr, /parsePositionId/);
+});
+
+// I-2 (review round 1): the wake-file exemption above was wider than its justification — it was
+// granted for FILES, but silently also let wrong-grain HANDLES (e.g. a block handle) fall
+// through to the generic "cannot find a comment thread" refusal instead of being diagnosed.
+// `answer` × BLOCK must refuse the same way `reply` × BLOCK does: naming the grain and the door.
+test("answer refuses a block handle, diagnosing the grain rather than reporting a generic miss", () => {
+  const r = spawnSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "answer", DIR, BLOCK, "x"],
+    { cwd: ROOT, env: ENV, encoding: "utf8" });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, new RegExp(`${BLOCK} names a BLOCK`), "names the grain the caller actually passed");
+  assert.match(r.stderr, /answer takes a THREAD or REPLY/, "names what this door takes");
+  assert.doesNotMatch(r.stderr, /cannot find a comment thread/, "must not fall back to the generic miss for a real handle");
   assert.doesNotMatch(r.stderr, /parsePositionId/);
 });

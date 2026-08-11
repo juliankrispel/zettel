@@ -138,8 +138,6 @@ export const blockReading = (doc: Doc, handle: string): BlockReading | null => {
   return bodyReadings(doc).find((row) => row.handle === target) ?? null;
 };
 
-export const blockHandleExists = (doc: Doc, handle: string): boolean => blockReading(doc, handle) !== null;
-
 const annotatedRow = (
   row: BlockReading,
   opts: { readonly handles?: boolean; readonly authors?: boolean },

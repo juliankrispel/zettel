@@ -500,6 +500,13 @@ const cmdAnswer = async (
       ? byHandle.thread.handle
       : wakeContext.thread;
   if (thread === null) {
+    // The exemption above is for WAKE FILES, not for wrong-grain handles: if `targetArg`
+    // resolved to something (a block, say) it IS a handle, just not one this door takes. Let
+    // the shared resolver produce that diagnosis — it always throws here, since `byHandle`
+    // already failed the `thread`/`reply` check above — rather than reporting the generic
+    // "cannot find" refusal below, which is for strings that are neither a handle nor a wake
+    // file at all.
+    if (byHandle !== null) requireHandle(c.doc, dir, targetArg, { accept: ["thread", "reply"], door: "answer" });
     throw new Error(
       `cannot find a comment thread for ${targetArg}. ` +
       `Pass a thread= handle, a reply= handle, or the wake file printed by 'zettel watch --next --json'.`,
