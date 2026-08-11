@@ -74,7 +74,10 @@ test("the removed handle is stale and refuses without writing", () => {
   ]) {
     const result = capture(args);
     assert.notEqual(result.status, 0, `${args.join(" ")} must refuse`);
-    assert.match(result.stderr.toString("utf8"), /block handle not found/);
+    // `requireBodyBlock` now diagnoses through the shared resolver (src/handles.ts), whose
+    // not-found wording is "no BLOCK <handle> in this record" rather than the bespoke
+    // "block handle not found" this test used to pin.
+    assert.match(result.stderr.toString("utf8"), /no BLOCK .* in this record/);
   }
   assert.equal(txnCount(), count);
 });
@@ -95,7 +98,8 @@ test("remove diagnoses a thread handle and malformed handles without writing", (
   assert.match(wrong.stderr.toString("utf8"), /names a THREAD/);
   const malformed = capture(["remove", RECORD, "not-a-handle"]);
   assert.notEqual(malformed.status, 0);
-  assert.match(malformed.stderr.toString("utf8"), /block handle not found/);
+  // Same resolver-wording change as the stale-handle test above.
+  assert.match(malformed.stderr.toString("utf8"), /no BLOCK .* in this record/);
   assert.equal(txnCount(), count);
 });
 

@@ -31,13 +31,14 @@ export interface VerbHelp {
 
 // THE PLACEHOLDER VOCABULARY, and the substitution seam the example gate runs on.
 //
-// Two arguments cannot be executed as written, and no amount of care makes them so: a block handle
-// and a thread handle name a position inside ONE record (`<counter>.<base64url-agent>`), minted by
-// that record's own writes. A "realistic" literal like `24.Y2MvdGFyYmFsbC10ZXN0` is the worst of
-// both worlds -- it looks copyable, it parses, and then it fails with "block handle not found" in
-// the reader's record. That is precisely the defect class this file is trying to abolish: an
-// example that pretends to be executable. (The one that shipped was worse still --
-// `zettel comment thesis.zettel julian.12` had the handle's two components INVERTED.)
+// Three arguments cannot be executed as written, and no amount of care makes them so: a block
+// handle, a thread handle, and a reply handle each name a position inside ONE record
+// (`<counter>.<base64url-agent>`), minted by that record's own writes. A "realistic" literal like
+// `24.Y2MvdGFyYmFsbC10ZXN0` is the worst of both worlds -- it looks copyable, it parses, and then
+// it fails with "block handle not found" in the reader's record. That is precisely the defect
+// class this file is trying to abolish: an example that pretends to be executable. (The one that
+// shipped was worse still -- `zettel comment thesis.zettel julian.12` had the handle's two
+// components INVERTED.)
 //
 // So they are named, in caps, unmistakably not literal. NOT `<block-handle>`: angle brackets are
 // shell redirection, and a front page whose examples are meant to be pasted into a terminal must
@@ -45,7 +46,12 @@ export interface VerbHelp {
 // discovered from its fixture at runtime, so what runs is the reader's line with one word
 // replaced. A new placeholder that is not listed here fails the gate rather than quietly becoming
 // un-executed text, and the front page must say what each one is.
-export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE"] as const;
+//
+// REPLY-HANDLE (Task 8) closes the one gap that mattered most: the one-positional REPLY form of
+// `retract` -- `zettel retract <dir> <reply-handle>` -- is the whole reason this slice exists (see
+// docs/cli-reply-handle-grammar-finding.md), and until this token existed it was the only
+// documented form of that promise the gate could not run.
+export const EXAMPLE_PLACEHOLDERS = ["BLOCK-HANDLE", "THREAD-HANDLE", "REPLY-HANDLE"] as const;
 
 const listInProse = (items: readonly string[]): string => {
   if (items.length < 2) return items[0] ?? "";
@@ -178,9 +184,13 @@ export const VERBS: Record<string, VerbHelp> = {
     additionalExamples: [`zettel find thesis.zettel "argument" --json`],
     prose:
       "Finds live prose in the document and its comments without making you page\n" +
-      "through the whole record. Each result starts with a stable block or thread\n" +
-      "handle you can pass straight to the next command. Search ignores case; quote\n" +
-      "a query that contains spaces. --json prints one result object per line.",
+      "through the whole record. A match in the body starts with its block handle;\n" +
+      "a match inside a conversation returns one row per matching beat, each\n" +
+      "carrying that beat's own reply= handle — a thread with three matching\n" +
+      "replies is three rows, not one. Pass either straight to the next command.\n" +
+      "Search ignores case; quote a query that contains spaces. --json prints one\n" +
+      "result object per line; kind is block or reply — a thread kind remains in\n" +
+      "the type for compatibility, but nothing emits it any more.",
   },
   comment: {
     usage: "zettel comment [--butler <url>] [-m <message>] <dir> <block-handle> <text>",
@@ -260,9 +270,16 @@ export const VERBS: Record<string, VerbHelp> = {
       "is content, not a separator.",
   },
   react: {
-    usage: "zettel react [-m <message>] <dir> <thread> <target> <emoji> [--off]",
+    usage: "zettel react [-m <message>] <dir> <handle> [<target>] <emoji> [--off]",
     example: "zettel react thesis.zettel THREAD-HANDLE THREAD-HANDLE 👍",
-    prose: "Adds or removes an emoji reaction. Target == thread reacts to the opening comment.",
+    additionalExamples: ["zettel react thesis.zettel THREAD-HANDLE 👍"],
+    prose:
+      "Adds or removes an emoji reaction. Three arguments — <handle> <emoji> —\n" +
+      "react to the handle itself: a thread handle reacts to its opening comment,\n" +
+      "a reply handle reacts to that reply. Four arguments — <thread> <target>\n" +
+      "<emoji> — name the thread first and a separate target within it; target ==\n" +
+      "thread reacts to the opening comment. --off removes the reaction instead\n" +
+      "of adding it.",
   },
   resolve: {
     usage: "zettel resolve [-m <message>] <dir> <thread-handle>",
@@ -270,11 +287,16 @@ export const VERBS: Record<string, VerbHelp> = {
     prose: "Marks a thread resolved. Don't resolve threads you did not open.",
   },
   retract: {
-    usage: "zettel retract [-m <message>] <dir> <thread> [reply]",
+    usage: "zettel retract [-m <message>] <dir> <handle> [reply]",
     example: "zettel retract thesis.zettel THREAD-HANDLE",
+    additionalExamples: ["zettel retract thesis.zettel REPLY-HANDLE"],
     prose:
-      "Retracts a thread, or one reply within it. Nothing is deleted — a retraction is\n" +
-      "itself a new write, and --show-deleted still reveals it.",
+      "Retracts a thread, or one reply within it. One handle alone: the GRAIN\n" +
+      "governs — a thread handle retracts the whole thread, a reply handle retracts\n" +
+      "just that reply, and never widens to its thread. Two positionals (thread\n" +
+      "then reply) name both explicitly, and refuse if the reply is not actually\n" +
+      "inside that thread. Nothing is deleted — a retraction is itself a new write,\n" +
+      "and --show-deleted still reveals it.",
   },
   seat: {
     usage: "zettel seat [--global] <dir-or-name> [name]",
@@ -343,15 +365,20 @@ Arguments: options are read up to the point a verb's own free text begins —
           Use -- before a positional that begins with a dash.
 
 Handles:  a handle names a position inside ONE record, so no example can carry
-          a real one: they appear as BLOCK-HANDLE and THREAD-HANDLE, for you to
-          substitute. Find prose with 'zettel find', then pass its first field
+          a real one: they appear as BLOCK-HANDLE, THREAD-HANDLE, and
+          REPLY-HANDLE, for you to substitute. Find prose with 'zettel find', then pass its first field
           straight to 'read --block', 'read --thread', or the matching write verb.
           'zettel read <dir> --handles' prints a BLOCK-HANDLE for every block;
-          'zettel read <dir> --comments' prints
-          THREAD-HANDLEs as thread=... and reply handles as reply=...; 'reply'
-          accepts either, and 'answer' also accepts the wake file printed by
-          'watch --next --json'. Copy the labeled value verbatim — it is the whole
-          argument. 'comment' starts a thread here, in the CLI, anchored to a
+          'zettel read <dir> --comments' prints THREAD-HANDLEs as thread=... and
+          reply handles as reply=...; 'zettel find' prints the handle of the thing
+          it shows. Copy any of them verbatim into any verb: the label is stripped,
+          and the handle's GRAIN decides what the verb acts on — a reply handle
+          retracts that reply, never its thread. Where only one grain is possible
+          ('resolve' resolves threads), a reply handle is accepted and the success
+          line says which thread it resolved. A verb that cannot take the grain you
+          have refuses by naming the verb that can. 'answer' also accepts the wake
+          file printed by 'watch --next --json' — a third kind of argument, not a
+          handle at all. 'comment' starts a thread here, in the CLI, anchored to a
           whole block; the editor's comment margin can start one too — select
           a phrase and click Comment — and is where every thread is read,
           answered, and resolved. For a batch, take one '--handles --json' snapshot

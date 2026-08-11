@@ -33,13 +33,14 @@ import {
 } from "./seat.ts";
 import { renderHelp, VERBS } from "./help.ts";
 import {
-  blockHandleExists, blockReading, bodyReadings, renderBody, renderBodyJson, renderThread,
-  renderThreads, resolveThread, threadHandleExists, unlabeledHandle,
+  blockReading, bodyReadings, renderBody, renderBodyJson, renderThread,
+  renderThreads, unlabeledHandle,
   type BlockReading,
 } from "./reading.ts";
 import { splitBeats } from "./beats.ts";
 import { findReadings, renderFindJson, renderFindText } from "./find.ts";
 import { readSince, renderSince } from "./since.ts";
+import { GRAIN_NAME, requireHandle, resolveHandle } from "./handles.ts";
 import {
   alreadyApplied, currentReading, liveTargetText, quotedTarget, resolveReading, targetFullyDeleted, tokenTarget, touchingAgents,
   validateMessage,
@@ -67,31 +68,11 @@ const positionLike = (v: unknown): v is PositionId =>
   typeof (v as Partial<PositionId>).agent === "string" &&
   typeof (v as Partial<PositionId>).counter === "number";
 
-const blockAsThreadError = (dir: string, handle: string): Error =>
-  new Error(
-    `no thread ${unlabeledHandle(handle)} — that names a BLOCK; ` +
-    `threads are printed by 'zettel read ${dir} --comments'`,
-  );
-
-const threadAsBlockError = (dir: string, handle: string, door: string): Error =>
-  new Error(
-    `${door}: no block ${unlabeledHandle(handle)} — that names a THREAD; ` +
-    `blocks are printed by 'zettel read ${dir} --handles'`,
-  );
-
-const requireThreadHandle = (doc: Doc, dir: string, handle: string): string => {
-  const target = unlabeledHandle(handle);
-  if (threadHandleExists(doc, target)) return target;
-  if (blockHandleExists(doc, target)) throw blockAsThreadError(dir, target);
-  throw new Error(`thread handle not found: ${target}`);
-};
-
 const requireBodyBlock = (doc: Doc, dir: string, handle: string, door: string): BlockReading => {
-  const target = unlabeledHandle(handle);
-  const block = blockReading(doc, target);
-  if (block !== null) return block;
-  if (resolveThread(doc, target) !== null) throw threadAsBlockError(dir, target, door);
-  throw new Error(`${door}: block handle not found: ${target}`);
+  const found = requireHandle(doc, dir, handle, { accept: ["block"], door });
+  // `accept: ["block"]` means every other grain has already thrown; this narrows the union.
+  if (found.kind !== "block") throw new Error(`${door}: ${found.handle} is not a block`);
+  return found.reading;
 };
 
 interface WakeContext {
@@ -211,10 +192,20 @@ const cmdRead = (dir: string, flags: ReadonlySet<string>, scope: ReadScopeOption
     if (flags.has("markdown") || flags.has("comments") || flags.has("show-deleted") || flags.has("handles") || flags.has("authors")) {
       throw new Error("read --thread: print one thread by itself; remove the other read-format flags");
     }
-    const target = resolveThread(c.doc, scope.thread);
-    if (target === null) {
-      if (blockHandleExists(c.doc, scope.thread)) throw blockAsThreadError(dir, scope.thread);
-      throw new Error(`thread handle not found: ${unlabeledHandle(scope.thread)}`);
+    const target = requireHandle(c.doc, dir, scope.thread, { accept: ["thread", "reply"], door: "read --thread" });
+    // requireHandle's `accept` already enforces these grains at runtime; this re-check exists
+    // only so the compiler narrows `Resolved`'s discriminated union (it cannot see `accept`'s
+    // effect on the return type) and lets `target.thread` typecheck below.
+    if (target.kind !== "thread" && target.kind !== "reply") {
+      throw new Error(`read --thread: unreachable — requireHandle's accept guarantees the grain`);
+    }
+    // THE LAW IS EXCEPTIONLESS: a courtesy is announced (R5, review round 2). But `read`'s
+    // stdout IS the document — a reader pipes it to a file — so, exactly like the markdown
+    // exit's unrepresentable-content notice a few lines below (ADR 021), the announcement goes
+    // to stderr, never stdout. Naming both the reply handle given and the thread actually read
+    // is what makes this a courtesy rather than a silent grain change.
+    if (target.kind === "reply") {
+      console.error(`zettel: read --thread: reply=${target.handle} is a courtesy — reading its owning thread=${target.thread.handle}`);
     }
     console.log(renderThread(target.thread));
     return;
@@ -528,18 +519,16 @@ const cmdReply = async (
   message: string | null,
 ): Promise<void> => {
   const c = clientFor(dir, requireAgent(dir));
-  const target = resolveThread(c.doc, thread);
-  if (target === null) {
-    if (blockHandleExists(c.doc, thread)) throw blockAsThreadError(dir, thread);
-    throw new Error(
-      `thread handle not found: ${thread}. ` +
-      `Copy a thread= handle from 'zettel read ${dir} --comments', ` +
-      "or pass any reply= handle inside that thread.",
-    );
+  const target = requireHandle(c.doc, dir, thread, { accept: ["thread", "reply"], door: "reply" });
+  // requireHandle's `accept` already enforces these grains at runtime; this re-check exists
+  // only so the compiler narrows `Resolved`'s discriminated union (it cannot see `accept`'s
+  // effect on the return type) and lets `target.thread` typecheck below.
+  if (target.kind !== "thread" && target.kind !== "reply") {
+    throw new Error(`reply: unreachable — requireHandle's accept guarantees the grain`);
   }
   const files = buildBeats(c, target.thread.handle, textArg, await mintableSeats(c.doc, butler), message);
   for (const file of files) writeTxn(dir, file);
-  console.log(`replied to ${target.thread.handle}${target.source === "reply" ? ` via ${thread}` : ""}${beatCount(files.length)}${summoned(...files)}${actingSuffix()}`);
+  console.log(`replied to ${target.thread.handle}${target.kind === "reply" ? ` via ${thread}` : ""}${beatCount(files.length)}${summoned(...files)}${actingSuffix()}`);
 };
 
 const cmdAnswer = async (
@@ -551,12 +540,28 @@ const cmdAnswer = async (
 ): Promise<void> => {
   const self = requireAgent(dir);
   const c = clientFor(dir, self);
-  const byHandle = resolveThread(c.doc, targetArg);
+  // THE NAMED EXCEPTION (Julian, 2026-08-11): `answer` is the one slot in this grammar that is
+  // NOT purely a handle. It takes a thread handle, a reply handle, OR the wake FILE printed by
+  // `zettel watch --next --json` — and a wake file is a txn FILENAME under <dir>/txns/, not a
+  // handle at all. `requireHandle` refuses anything it cannot resolve, so routing this argument
+  // through it would refuse a wake file outright and break watch → answer. Resolve nullable
+  // first (`resolveHandle` never throws), fall back to the file-based wake lookup, and refuse
+  // only when BOTH come back empty. A future uniformity sweep that reaches this line should find
+  // the reason it is exempt, not just the fact of it.
+  const byHandle = resolveHandle(c.doc, targetArg);
   const wakeContext = wakeContextFromFile(dir, targetArg, c.doc);
   const thread =
-    byHandle?.thread.handle ??
-    wakeContext.thread;
+    byHandle !== null && (byHandle.kind === "thread" || byHandle.kind === "reply")
+      ? byHandle.thread.handle
+      : wakeContext.thread;
   if (thread === null) {
+    // The exemption above is for WAKE FILES, not for wrong-grain handles: if `targetArg`
+    // resolved to something (a block, say) it IS a handle, just not one this door takes. Let
+    // the shared resolver produce that diagnosis — it always throws here, since `byHandle`
+    // already failed the `thread`/`reply` check above — rather than reporting the generic
+    // "cannot find" refusal below, which is for strings that are neither a handle nor a wake
+    // file at all.
+    if (byHandle !== null) requireHandle(c.doc, dir, targetArg, { accept: ["thread", "reply"], door: "answer" });
     throw new Error(
       `cannot find a comment thread for ${targetArg}. ` +
       `Pass a thread= handle, a reply= handle, or the wake file printed by 'zettel watch --next --json'.`,
@@ -572,33 +577,116 @@ const cmdAnswer = async (
   }
 };
 
-const cmdResolve = (dir: string, thread: string, message: string | null): void => {
+const cmdResolve = (dir: string, handle: string, message: string | null): void => {
   const c = clientFor(dir, requireAgent(dir));
-  const target = requireThreadHandle(c.doc, dir, thread);
-  writeTxn(dir, withTxnMessage(c.resolve(target, Date.now()), message));
-  console.log(`resolved ${target}${actingSuffix()}`);
+  // A reply handle is a COURTESY here: only a thread can be resolved, so the grain cannot govern.
+  // The courtesy is announced — an unannounced grain change is the defect the law forbids.
+  const target = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "resolve" });
+  const thread = target.kind === "reply" ? target.thread.handle : target.handle;
+  writeTxn(dir, withTxnMessage(c.resolve(thread, Date.now()), message));
+  console.log(`resolved ${thread}${target.kind === "reply" ? ` via reply=${target.handle}` : ""}${actingSuffix()}`);
 };
 
 const cmdReact = (
   dir: string,
-  thread: string,
-  target: string,
+  handle: string,
+  target: string | null,
   emoji: string,
   off: boolean,
   message: string | null,
 ): void => {
   const c = clientFor(dir, requireAgent(dir));
-  const targetThread = requireThreadHandle(c.doc, dir, thread);
-  writeTxn(dir, withTxnMessage(c.react(targetThread, target, emoji, !off, Date.now()), message));
-  console.log(`${off ? "unreacted" : "reacted"} ${emoji} on ${target}${actingSuffix()}`);
+  const first = requireHandle(c.doc, dir, handle, { accept: ["thread", "reply"], door: "react" });
+
+  // Three-argument form: the handle's grain governs. A reply handle already names its thread, so
+  // the fourth argument is redundant — this is additive, and the four-argument form is unchanged.
+  if (target === null) {
+    // THE COST OF MAKING THE EMOJI THE LAST ARGUMENT. Dropping it no longer shortens the argv
+    // into a usage error — it slides the TARGET handle into the emoji slot, and an emoji is
+    // unvalidated all the way down, so the handle would be written into an append-only record as
+    // a permanent reaction chip and reported as a success. A handle is never an emoji: refuse,
+    // before anything is written, naming both forms so the caller can see which one they meant.
+    const misplaced = resolveHandle(c.doc, emoji);
+    if (misplaced !== null) {
+      // The two forms are shown as SHAPES, with this record's own dir but not its handles: which
+      // of the two handles now in play was meant as the target is exactly what is unknowable
+      // here, and a concrete command built on the wrong guess is a refusal that lies.
+      throw new Error(
+        `react: ${emoji} names a ${GRAIN_NAME[misplaced.kind]}, and react's last argument is the EMOJI — ` +
+        `this call has none, so nothing was written. Three arguments react to the handle itself: ` +
+        `'zettel react ${dir} <handle> 👍'. Four name a thread and a separate target within it: ` +
+        `'zettel react ${dir} <thread-handle> <target-handle> 👍'.`,
+      );
+    }
+    const thread = first.kind === "reply" ? first.thread.handle : first.handle;
+    writeTxn(dir, withTxnMessage(c.react(thread, first.handle, emoji, !off, Date.now()), message));
+    console.log(`${off ? "unreacted" : "reacted"} ${emoji} on ${first.handle}${actingSuffix()}`);
+    return;
+  }
+
+  if (first.kind !== "thread") {
+    throw new Error(
+      `react: ${first.handle} names a ${GRAIN_NAME[first.kind]}, and the four-argument form takes a THREAD first. ` +
+      `Use 'zettel react ${dir} ${first.handle} ${emoji}' — a reply handle already names its thread.`,
+    );
+  }
+  const inner = requireHandle(c.doc, dir, target, { accept: ["thread", "reply"], door: "react" });
+  // The four-argument form's own help promises "a separate target WITHIN it" (src/help.ts), and
+  // `retract`'s two-positional form enforces exactly this. Without the check, a target from
+  // another thread is written against a thread that does not contain it: the reaction renders
+  // nowhere, and the caller is told it worked. `retract` names both handles and points at the
+  // form that works; so does this.
+  const owner = inner.kind === "reply" ? inner.thread.handle : inner.handle;
+  if (owner !== first.handle) {
+    const where = inner.kind === "reply"
+      ? `is a ${GRAIN_NAME[inner.kind]} in thread ${owner}`
+      : `is a different ${GRAIN_NAME[inner.kind]}`;
+    throw new Error(
+      `react: ${inner.handle} ${where}, not a target in ${first.handle}. ` +
+      `Pass 'zettel react ${dir} ${inner.handle} ${emoji}' to react to it where it lives.`,
+    );
+  }
+  writeTxn(dir, withTxnMessage(c.react(first.handle, inner.handle, emoji, !off, Date.now()), message));
+  console.log(`${off ? "unreacted" : "reacted"} ${emoji} on ${inner.handle}${actingSuffix()}`);
 };
 
-const cmdRetract = (dir: string, thread: string, reply: string | undefined, message: string | null): void => {
+const cmdRetract = (dir: string, first: string, second: string | undefined, message: string | null): void => {
   const c = clientFor(dir, requireAgent(dir));
-  const targetThread = requireThreadHandle(c.doc, dir, thread);
-  const file = reply ? c.retractReply(targetThread, reply, Date.now()) : c.retractThread(targetThread, Date.now());
-  writeTxn(dir, withTxnMessage(file, message));
-  console.log((reply ? `retracted reply ${reply} in ${targetThread}` : `retracted thread ${targetThread}`) + actingSuffix());
+
+  // Two positionals: unchanged behaviour, byte for byte — thread then reply. What IS new is that
+  // both are resolved rather than passed through, so a labelled handle no longer reaches the
+  // model's raw position parser (the finding's fourth transcript line).
+  if (second !== undefined) {
+    const thread = requireHandle(c.doc, dir, first, { accept: ["thread"], door: "retract" });
+    const reply = requireHandle(c.doc, dir, second, { accept: ["reply"], door: "retract" });
+    // requireHandle's `accept` already enforces these grains at runtime; this re-check exists
+    // only so the compiler narrows `Resolved`'s discriminated union (it cannot see `accept`'s
+    // effect on the return type) and lets `reply.thread` typecheck below.
+    if (thread.kind !== "thread" || reply.kind !== "reply") {
+      throw new Error(`retract: unreachable — requireHandle's accept guarantees the grain`);
+    }
+    if (reply.thread.handle !== thread.handle) {
+      throw new Error(
+        `retract: ${reply.handle} is a REPLY in thread ${reply.thread.handle}, not in ${thread.handle}. ` +
+        `Pass 'zettel retract ${dir} ${reply.handle}' to retract it where it lives.`,
+      );
+    }
+    writeTxn(dir, withTxnMessage(c.retractReply(thread.handle, reply.handle, Date.now()), message));
+    console.log(`retracted reply ${reply.handle} in ${thread.handle}${actingSuffix()}`);
+    return;
+  }
+
+  // One positional: THE GRAIN GOVERNS. A reply handle retracts that reply. Widening this to the
+  // owning thread would hand a thread-wide retraction to the person hunting a reply handle in
+  // order to retract that reply, and report success — see the spec's Law section.
+  const target = requireHandle(c.doc, dir, first, { accept: ["thread", "reply"], door: "retract" });
+  if (target.kind === "reply") {
+    writeTxn(dir, withTxnMessage(c.retractReply(target.thread.handle, target.handle, Date.now()), message));
+    console.log(`retracted reply ${target.handle} in ${target.thread.handle}${actingSuffix()}`);
+    return;
+  }
+  writeTxn(dir, withTxnMessage(c.retractThread(target.handle, Date.now()), message));
+  console.log(`retracted thread ${target.handle}${actingSuffix()}`);
 };
 
 // Growth instrumentation — stable, parseable JSON (one object per run → a longitudinal
@@ -966,7 +1054,12 @@ const main = async (): Promise<void> => {
   else if (verb === "reply") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdReply(dir, rest[0], text(1), BUTLER, message); }
   else if (verb === "answer") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdAnswer(dir, rest[0], text(1), BUTLER, message); }
   else if (verb === "resolve") { warnIfUnbootstrapped(verb, dir); if (!rest[0]) usage(); else cmdResolve(dir, rest[0], message); }
-  else if (verb === "react") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || !rest[1] || !rest[2]) usage(); else cmdReact(dir, rest[0], rest[1], rest[2], flags.has("off"), message); }
+  else if (verb === "react") {
+    warnIfUnbootstrapped(verb, dir);
+    if (!rest[0] || !rest[1]) usage();
+    else if (rest[2] === undefined) cmdReact(dir, rest[0], null, rest[1], flags.has("off"), message);
+    else cmdReact(dir, rest[0], rest[1], rest[2], flags.has("off"), message);
+  }
   else if (verb === "retract") { warnIfUnbootstrapped(verb, dir); if (!rest[0]) usage(); else cmdRetract(dir, rest[0], rest[1], message); }
   else if (verb === "stat") cmdStat(dir);
   else if (verb === "init") {

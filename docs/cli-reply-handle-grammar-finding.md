@@ -2,8 +2,30 @@
 
 *Reported 2026-08-11 by a guest agent, in the round after multi-beat replies landed
 (`51a4b57`). Two claims about reply-handling, plus one design observation about editing a
-comment. **Open** — nothing here is fixed. Verified against `main` at `2f3ed03`
-by reproduction, transcript at the foot of this file.*
+comment. Verified against `main` at `2f3ed03` by reproduction, transcript at the foot of this
+file.*
+
+***FIXED on branch `claude/one-handle-grammar` (2026-08-11), except where named below.** All five
+measured defects in the reproduction transcript are closed and the whole-branch review could not
+break them: one resolver (`tools/zettel-cli/src/handles.ts`) answers "what is this string?" for
+every verb, the handle's grain governs where a verb acts on both grains, `resolve` and
+`read --thread` announce the reply-handle courtesy instead of taking it silently, `find` emits one
+row per matching beat under that beat's own `reply=` handle, and no refusal anywhere reaches a user
+with `parsePositionId`. The gate is `tools/zettel-cli/test/handle-grammar.test.ts`: every handle
+form* as printed *× every handle-taking slot, 14 slots × 3 grains plus 5 structural tests, with the
+verb population derived from `VERBS` so a new handle-taking verb cannot be added without a row. The
+final whole-branch review found two silent-success paths the arity change had opened in `react`
+(a handle swallowed as an emoji and written into the record; a four-argument target from another
+thread) — both closed in the same wave, both pinned by state-asserting tests in
+`test/resolve-react-grain.test.ts`.*
+
+***Still open, and named rather than left silent:** `watch --next --json`'s `reply` field has no
+butler-free door, so the grammar gate cannot harvest it — its* form *is covered, that `printWake`
+still emits that form is not. Closing it needs a deterministic butler stub. That and the other
+carried residues are recorded in
+[`docs/superpowers/specs/2026-08-11-one-handle-grammar-design.md`](superpowers/specs/2026-08-11-one-handle-grammar-design.md)
+§ Follow-ups (c) and (j)-(m). The third field-report item — editing a comment in place — was a
+design observation, not a defect, and is untouched by this slice.*
 
 ---
 
