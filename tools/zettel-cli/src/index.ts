@@ -25,7 +25,7 @@ import { cmdEdit } from "./edit.ts";
 import { cliInvocation } from "./paths.ts";
 import { bootstrapCheck, bootstrapWarning, cmdBootstrap, promptBootstrapTargets } from "./bootstrap.ts";
 import {
-  resolveSeat, promptForSeat, writeGlobalSeat, cmdSeat, cmdGlobalSeat, describeSource, identityPath,
+  resolveSeat, promptForSeat, readGlobalSeat, writeGlobalSeat, cmdSeat, cmdGlobalSeat, describeSource, identityPath,
   globalSeatIsReadable, GLOBAL_SEAT_CONDITION, SCRIPTED_SEAT_ESCAPES,
   assertMintableSeat, mayPersistGlobalSeat,
   type SeatRead,
@@ -603,6 +603,9 @@ const isMisplacedSurgicalReviseOption = (value: string): boolean =>
 // echo it without each re-deriving it.
 let ACTING: SeatRead | null = null;
 
+const EDIT_FROM_TERMINAL_HINT =
+  "If you are launching the editor as a human, run 'zettel edit' from your own terminal.";
+
 // Read verbs attribute nothing, so an unnamed session may still read (cmdRead falls back to
 // "anonymous/read" itself). Every write path demands an identity through THIS one accessor
 // instead of a hand-maintained verb allowlist: a verb list has to be remembered and updated
@@ -614,12 +617,12 @@ let ACTING: SeatRead | null = null;
 const requireAgent = (dir: string | null): string => {
   const read = resolveSeat(dir, ARGV_AGENT, { allowGlobal: globalSeatIsReadable() });
   if (read === null) {
-    throw new Error(
-      "no agent identity for a write. Pass --agent <name> or set ZETTEL_AGENT. " +
-      `A human default stored by 'zettel seat --global <name>' is ${GLOBAL_SEAT_CONDITION}; ` +
-      "storing it works anywhere, and it is the reading back that is gated — which is why this " +
-      "refusal names the condition rather than telling you to run the command again.",
-    );
+    const global = readGlobalSeat();
+    const refusal = global === null
+      ? `no agent identity for a write; ${SCRIPTED_SEAT_ESCAPES}.`
+      : `a global seat '${global.seat}' is stored, but it is ${GLOBAL_SEAT_CONDITION}. ` +
+        `For this invocation, ${SCRIPTED_SEAT_ESCAPES}.`;
+    throw new Error(`${refusal} ${EDIT_FROM_TERMINAL_HINT}`);
   }
   // The SAME accessor that makes an identity mandatory makes it WELL-FORMED, for the same
   // structural reason: a verb list has to be remembered, and a check every door performs for

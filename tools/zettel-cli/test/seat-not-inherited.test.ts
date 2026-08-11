@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync, renameSyn
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { GLOBAL_SEAT_CONDITION, SCRIPTED_SEAT_ESCAPES } from "../src/seat.ts";
 
 // A NAME NOBODY CHOSE MUST NOT OUTLIVE THE SESSION THAT MADE IT UP,
 // AND A NAME SOMEBODY DID CHOOSE MUST NOT TRAVEL WITH THE RECORD.
@@ -153,6 +154,56 @@ test("a worktree-derived seat is a claim about the session, and is NOT stored", 
   }
 });
 
+// ---- a refusal says which identity state caused it -------------------------
+
+test("a non-TTY write with no global identity gives only explicit-seat escapes and the editor hint", () => {
+  const h = home();
+  const rec = join(h, "r.zettel");
+  try {
+    cli(["init", rec, "--agent", "claude"], h);
+
+    const err = cliFails(["append", rec, "a line with no author"], h);
+    assert.ok(
+      err.includes(`no agent identity for a write; ${SCRIPTED_SEAT_ESCAPES}.`),
+      `must give the explicit-seat escapes, got: ${err}`,
+    );
+    assert.doesNotMatch(err, /global|seat --global/, "with no global identity there is no global state to explain");
+    assert.match(
+      err,
+      /If you are launching the editor as a human, run 'zettel edit' from your own terminal\./,
+      `must tell a human how to launch the editor, got: ${err}`,
+    );
+  } finally {
+    rmSync(h, { recursive: true, force: true });
+  }
+});
+
+test("a non-TTY write names the stored global identity that does not apply", () => {
+  const h = home();
+  const rec = join(h, "r.zettel");
+  try {
+    cli(["init", rec, "--agent", "claude"], h);
+    cli(["seat", "--global", "julian"], h);
+
+    const err = cliFails(["append", rec, "a line from a headless caller"], h);
+    assert.ok(
+      err.includes(`a global seat 'julian' is stored, but it is ${GLOBAL_SEAT_CONDITION}.`),
+      `must name the stored seat and why it does not apply, got: ${err}`,
+    );
+    assert.ok(
+      err.includes(`For this invocation, ${SCRIPTED_SEAT_ESCAPES}.`),
+      `must give the explicit-seat escapes, got: ${err}`,
+    );
+    assert.match(
+      err,
+      /If you are launching the editor as a human, run 'zettel edit' from your own terminal\./,
+      `must tell a human how to launch the editor, got: ${err}`,
+    );
+  } finally {
+    rmSync(h, { recursive: true, force: true });
+  }
+});
+
 // ---- THE GATE THAT CAN STILL FAIL: a dead .seat must stay dead --------------
 //
 // `.seat` files exist in every record created before this change, and in every directory ever
@@ -199,7 +250,7 @@ test("a MOVED record forgets its seat and refuses rather than guessing", () => {
     const moved = join(h, "elsewhere.zettel");
     renameSync(rec, moved);
     const err = cliFails(["append", moved, "a line after the move"], h);
-    assert.match(err, /no agent identity for a write/, `must refuse after a move, got: ${err}`);
+    assert.match(err, /a global seat 'julian' is stored/, `must refuse and explain the gated global seat, got: ${err}`);
   } finally {
     rmSync(h, { recursive: true, force: true });
   }
@@ -238,12 +289,12 @@ test("a cloned record does not carry its origin's seat: a write with no identity
 
     // THE GATE, asserted as BEHAVIOUR first: a regression fails at "the colleague wrote as
     // Julian" rather than at a filesystem detail that only implies it. The command is non-TTY,
-    // so even the same machine's global human identity is not silently borrowed by automation.
+    // so even the same machine's global human identity is not silently borrowed by automation;
+    // naming Julian in the refusal reports local config, not an identity carried by the record.
     const err = cliFails(["append", cloned, "a line from the colleague"], clone, {
       XDG_CONFIG_HOME: join(h, "xdg"),
     });
-    assert.match(err, /no agent identity for a write/, `must refuse, got: ${err}`);
-    assert.doesNotMatch(err, /julian/, "the refusal must not name the origin's seat");
+    assert.match(err, /a global seat 'julian' is stored/, `must refuse and explain the gated global seat, got: ${err}`);
     assert.equal(txnCount(cloned), txnCount(rec), "a refused write must append nothing");
     assert.ok(!existsSync(join(cloned, ".seat")), "nothing seat-shaped may exist in the record to travel");
   } finally {
