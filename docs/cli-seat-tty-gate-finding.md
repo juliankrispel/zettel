@@ -38,11 +38,13 @@ declining to read.
 
 `resolveSeat`'s global-identity arm is gated on the process having a terminal:
 
-- `tools/zettel-cli/src/index.ts:614` — `resolveSeat(dir, ARGV_AGENT, { allowGlobal: process.stdin.isTTY })`
+- `tools/zettel-cli/src/index.ts:615` — `resolveSeat(dir, ARGV_AGENT, { allowGlobal: globalSeatIsReadable() })`
 - `tools/zettel-cli/src/seat.ts:220` — `if (opts?.allowGlobal === true) { … }`
+- `tools/zettel-cli/src/seat.ts:241` — `globalSeatIsReadable = () => process.stdin.isTTY === true`
 
 The first reference moved from `:493` as the file grew; the call and its behaviour did not
-change.
+change. The gate was spelled `process.stdin.isTTY` inline at both write doors until the
+follow-up pass below gave it the one name it is now called by.
 
 So the stored global default is consulted **only from an interactive terminal**. A non-TTY
 invocation — a script, a CI step, a test harness, anything driving the CLI through
@@ -86,15 +88,31 @@ it works).
 Re-measured on 2026-08-11 after PRs #139 and #140 merged. The merged baseline contained twelve
 bare write call sites and **nine tests failing from this cause**:
 
-| Suite | Before | Seat cause | After naming seats | Survivors not caused by seats |
-|---|---:|---:|---:|---|
-| `conversation.e2e.ts` | 7 failed, 3 passed | 7 | 2 failed, 8 passed | text-anchor click leaves `#pane` hidden; resolved group stays hidden |
-| `surface.e2e.ts` | 4 failed, 5 passed | 2 | 2 failed, 7 passed | `zettel edit` surface does not start; `.record-path` has no `title` |
+| Suite | Before | Blocked at a seatless write | Turned green | After | Survivors, other causes |
+|---|---:|---:|---:|---:|---|
+| `conversation.e2e.ts` | 7 failed, 3 passed | 7 | 5 | 2 failed, 8 passed | text-anchor click leaves `#pane` hidden; resolved group stays hidden |
+| `surface.e2e.ts` | 4 failed, 5 passed | 2 | 2 | 2 failed, 7 passed | `zettel edit` surface does not start; `.record-path` has no `title` |
 
-The plan's earlier 10-test count predated #139, which had already repaired the refused-write
-gate's setup call by merge time. The seat cause is now **nine failures to zero**. The two newly
-reachable conversation failures reproduce independently after their CLI writes succeed; they
-are recorded here rather than misreported as seat failures or silently absorbed by this slice.
+**Read the two middle columns separately; they are not the same number.** Nine tests were
+blocked at a seatless write (7 + 2); seven of the nine turned green (5 + 2). The four survivors
+reached that state by two different routes, and the table would lie if it merged them:
+
+- **`conversation.e2e.ts`, two tests** — blocked at the setup write *and* independently broken
+  underneath it. They appear in the "blocked" column and in the "survivors" column, which is why
+  that row does not subtract: 7 blocked, 5 green, 2 still red.
+- **`surface.e2e.ts`, two tests** — never seat-blocked at all. They were 2 of that file's 4
+  failures all along, and this slice never touched them: 2 blocked, 2 green, 2 still red.
+
+An earlier version of this table published the "blocked" column directly beside the "after"
+column with nothing between them, which invited the subtraction 7 − 7 = 0 and contradicted the
+`2 failed` printed in the same row.
+
+So **the seat cause goes from nine to zero, and the suite goes from eleven failures to four** —
+those are different measurements of the same run, and only the first is this slice's claim. The
+plan's earlier 10-test count predated #139, which had already repaired the refused-write gate's
+setup call by merge time. The four survivors reproduce independently after their CLI writes
+succeed; they are recorded here rather than misreported as seat failures or silently absorbed by
+this slice.
 
 Every CLI setup assertion now carries `stderr || stdout`. A deliberate one-call proof—removing
 `--agent` from the G3 append, running that test, then restoring it—printed `no agent identity for
@@ -124,6 +142,33 @@ TTY gate stays. Commit `e3887c7` makes `init` and `seat --global` say that the d
 from a terminal only and names both scripted escapes; commits `3e23ab9` and `dbc59df` make the
 Newsprint setup calls name their session seat. The design record is
 `docs/superpowers/specs/2026-08-10-cli-seat-tty-gate-design.md`.
+
+### The same shape, at three more doors (follow-up pass)
+
+Review of the branch found the defect still standing wherever `e3887c7` had not looked. Fixing
+`init` fixed the door the finding was written from, not the class:
+
+1. **`zettel seat` — the worst of the three, because of which verb it is.** `cmdSeat` and
+   `cmdGlobalSeat`'s show branch resolved with `allowGlobal: true` unconditionally, so the one
+   verb whose entire job is answering *"who will I write as?"* answered for a different process:
+   the one at a terminal. Reproduced non-TTY with a stored default — `zettel seat <rec>` printed
+   `julian (from …/identity.json)`, and the very next `zettel append` exited 1. A CI script that
+   logs its identity before writing was told a name it would not be allowed to use. It now
+   resolves twice — ungated to report what is stored, gated to predict the next write — and says
+   so on stderr when the two differ.
+2. **`init`'s advice when nothing was stored.** The sibling branch of the fixed function told a
+   session seat to run `zettel seat --global`, with no caveat, to a caller that is non-TTY by
+   construction and can never read the result back.
+3. **The word "terminal".** The gate is `process.stdin.isTTY`, which a human at a real terminal
+   fails the moment stdin is a pipe (`cat handles.txt | while read h; do zettel comment …; done`).
+   Every message is now worded against stdin, from one exported sentence
+   (`GLOBAL_SEAT_CONDITION`) rather than four copies, and the gate from one exported predicate
+   (`globalSeatIsReadable`) rather than two inline spellings and a hard-coded `true`.
+
+The same pass fixed an unrelated false claim in `cmdSeat`'s write branch: storing a record seat
+over a global default announced that the global "takes priority over the stored seat", which is
+backwards — `resolveSeat` ranks a record seat above the global. The warning now asks the
+resolver what the next write will get instead of restating its precedence table.
 
 ## The roadmap row this deserves — unblocked and filed
 
