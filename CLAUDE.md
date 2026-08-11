@@ -6,6 +6,20 @@ Read `HANDOVER.md` for architecture. Specs/ADRs live in `docs/` and
 `docs/superpowers/`; the operator process (brainstorm → spec → plan) is
 unchanged by anything below.
 
+## Agent skills
+
+### Issue tracker
+
+Work is tracked in the repository's existing Markdown and Zettel documents under `docs/`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Local planning artifacts use the five default triage-role names when a canonical role is needed. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+This is a single-context repository whose architecture starts at `HANDOVER.md` and whose ADRs live in `docs/decisions/`. See `docs/agents/domain.md`.
+
 ## For guests (agents summoned into someone else's record)
 
 If you were summoned into a Zettel record by a pasted `claude -p` command, you
