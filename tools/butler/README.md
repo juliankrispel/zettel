@@ -40,6 +40,20 @@ PORT=8080 node src/index.ts ./doc.zettel
 
 No dependencies. Requires Node ≥ 22.18 (native TypeScript type-stripping).
 
+### `--idle-exit <secs>`
+
+Exit 0 once `<secs>` have passed with no connected SSE client. `zettel edit` always passes it;
+a butler you start by hand gets no flag and runs until you stop it.
+
+The asymmetry is the point. A spawned butler's parent can die by SIGKILL, which no signal
+handler can catch, so it must own its own lifetime — otherwise it reparents to init and runs
+forever (measured 2026-08-11: 38 butlers alive, 35 serving directories that no longer existed).
+A hand-started butler's owner is a human who knows it exists.
+
+"Idle" means no connected clients, not no recent requests: one-shot POSTs like `/working` are
+fire-and-forget and must not extend a life. A resident `zettel watch --butler` holds a real SSE
+connection and therefore keeps its butler alive.
+
 ## Test
 
 ```sh

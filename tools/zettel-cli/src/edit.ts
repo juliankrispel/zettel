@@ -18,6 +18,19 @@ import { liveButlerLock } from "../../butler/src/lock.ts";
 const DEFAULT_BUTLER_PORT = 4321;
 const DEFAULT_SURFACE_PORT = 5174;
 
+// N, chosen in the butler idle-exit slice against a measured page-reload reconnect gap -- see
+// docs/superpowers/specs/2026-08-11-butler-idle-exit-design.md Pin 4 for the reading and the
+// ratio. It is deliberately enormous relative to any honest reconnect: the cost of being too
+// large is one stale butler for a few minutes, and the cost of being too small is a butler
+// dying under a reader who never left.
+export const BUTLER_IDLE_EXIT_SECS = 120;
+
+// A SPAWNED butler owns its own lifetime, because the process that spawned it can die by
+// SIGKILL and no signal handler can catch that. A butler someone starts BY HAND gets no flag
+// and runs until they stop it -- its owner is a human who knows it exists.
+export const butlerSpawnArgs = (docDir: string, port: number): string[] =>
+  [...spawnArgsFor(butlerEntry()), docDir, String(port), "--idle-exit", String(BUTLER_IDLE_EXIT_SECS)];
+
 // How long to wait for a child to say it is serving before giving up on it. Generous: in SOURCE
 // mode the first spawn cold-compiles the CLI's import graph through tsx AND esbuild-bundles the
 // browser surface, which can run into many seconds on a cold cache.
@@ -139,7 +152,7 @@ export const cmdEdit = async (
     ? { proc: null, serving: Promise.resolve(reused.port) }
     : spawnChild(
         "butler",
-        [...spawnArgsFor(butlerEntry()), docDir, String(bport)],
+        butlerSpawnArgs(docDir, bport),
         { ...process.env, PORT: String(bport) },
       );
   // In SOURCE mode newsprint's serve.mjs resolves its static files as join("web", p) relative

@@ -123,17 +123,40 @@ const freshThread = (label: string): string => {
   return m![1]!;
 };
 
+// One FRESH reply per example that needs one (REPLY-HANDLE, Task 8). `retract`'s one-positional
+// REPLY form retracts the specific reply named — the whole reason this slice exists
+// (docs/cli-reply-handle-grammar-finding.md) — so sharing a reply across examples would make
+// THAT example's gate order-dependent, exactly the reason freshThread above is per-example.
+//
+// `reply`'s own success line never prints the reply IT JUST MINTED — only the thread handle, plus
+// (courtesy case only) an echo of whatever handle the caller passed in. So the newly minted
+// handle is read back the way a real user would find it: `read --thread` prints `reply=` on
+// every reply, and the one just written is the last one on a thread this helper owns exclusively.
+const freshReply = (label: string): string => {
+  const thread = freshThread(`${label}-reply`);
+  zettel(["reply", RECORD, thread, `reply seed for the ${label} example`]);
+  const out = zettel(["read", RECORD, "--thread", thread]);
+  const handles = [...out.matchAll(/reply=(\S+)/g)].map((m) => m[1]!);
+  assert.ok(handles.length > 0, `fixture: read --thread must print the new reply's handle, got: ${out}`);
+  return handles[handles.length - 1]!;
+};
+
 // ---- the substitution seam -------------------------------------------------
 //
 // An example carries exactly two kinds of token the gate must replace: the record's name, whose
 // spelling is fixed by a gate in help.test.ts, and a handle placeholder from EXAMPLE_PLACEHOLDERS.
 // Everything else is executed byte-for-byte as a reader would paste it.
-const substitute = (argv: readonly string[], ctx: { dir: string; thread: () => string; block?: string }): string[] => {
+const substitute = (
+  argv: readonly string[],
+  ctx: { dir: string; thread: () => string; reply: () => string; block?: string },
+): string[] => {
   let thread: string | null = null;
+  let reply: string | null = null;
   return argv.map((tok) => {
     if (tok === "thesis.zettel") return ctx.dir;
     if (tok === "BLOCK-HANDLE") return ctx.block ?? BLOCK;
     if (tok === "THREAD-HANDLE") return (thread ??= ctx.thread());
+    if (tok === "REPLY-HANDLE") return (reply ??= ctx.reply());
     return tok;
   });
 };
@@ -141,7 +164,7 @@ const substitute = (argv: readonly string[], ctx: { dir: string; thread: () => s
 // A placeholder with no substitution above would silently execute as the literal string and the
 // verb would refuse — a green-looking gate that never ran the example. Fail loudly instead.
 test("the gate substitutes every placeholder the vocabulary declares", () => {
-  const substituted = substitute([...EXAMPLE_PLACEHOLDERS], { dir: "d", thread: () => "T" });
+  const substituted = substitute([...EXAMPLE_PLACEHOLDERS], { dir: "d", thread: () => "T", reply: () => "R" });
   for (let i = 0; i < EXAMPLE_PLACEHOLDERS.length; i++) {
     assert.notEqual(
       substituted[i], EXAMPLE_PLACEHOLDERS[i],
@@ -203,7 +226,7 @@ const spawnVerb = (args: string[]): { child: ChildProcess; out: () => string; ex
 // everything else are the reader's line. What is asserted is the claim the prose makes — both
 // servers come up, and Ctrl+C stops both.
 test("example: zettel edit brings up butler + surface, and SIGINT stops both", async () => {
-  const argv = substitute(shellWords(VERBS["edit"]!.example).slice(1), { dir: RECORD, thread: () => "" });
+  const argv = substitute(shellWords(VERBS["edit"]!.example).slice(1), { dir: RECORD, thread: () => "", reply: () => "" });
   const { child, out, exited } = spawnVerb([...argv, "--no-browser", "--port", "0", "--butler-port", "0"]);
   let ports: number[] = [];
   try {
@@ -243,7 +266,7 @@ test("example: zettel edit brings up butler + surface, and SIGINT stops both", a
 // which contacts nothing: the roster is fetched only when a mention arrives, and this gate
 // delivers none), waits for the line watch prints when the feed is live, and interrupts it.
 test("example: zettel watch starts watching the record, then stops on SIGINT", async () => {
-  const argv = substitute(shellWords(VERBS["watch"]!.example).slice(1), { dir: RECORD, thread: () => "" });
+  const argv = substitute(shellWords(VERBS["watch"]!.example).slice(1), { dir: RECORD, thread: () => "", reply: () => "" });
   const { child, out, exited } = spawnVerb(argv);
   try {
     const up = await waitFor(() => (/watching .*txns/.test(out()) ? true : null), 60_000);
@@ -273,6 +296,7 @@ for (const [verb, v] of Object.entries(VERBS)) {
       const argv = substitute(shellWords(example).slice(1), {
         dir,
         thread: () => freshThread(`${verb}-${exampleIndex}`),
+        reply: () => freshReply(`${verb}-${exampleIndex}`),
         block: verb === "remove" ? REMOVE_BLOCK : BLOCK,
       });
       const out = zettel(argv); // execFileSync throws on a non-zero exit
@@ -302,7 +326,7 @@ test("every command in the package README runs, too", () => {
     assert.ok(VERBS[verb], `README runs '${verb}', which is not a verb`);
     if (LONG_RUNNING.has(verb)) continue;
     const dir = verb === "init" ? join(ROOT, `readme-${verb}.zettel`) : RECORD;
-    zettel(substitute(argv, { dir, thread: () => freshThread(`readme ${verb}`) }));
+    zettel(substitute(argv, { dir, thread: () => freshThread(`readme ${verb}`), reply: () => freshReply(`readme ${verb}`) }));
   }
 });
 
