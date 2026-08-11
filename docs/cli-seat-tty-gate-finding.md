@@ -1,7 +1,8 @@
 # `zettel init` promises a seat the next command refuses to honour
 
 *Found 2026-08-06 during the margin-editor slice. **Not fixed there** — this is a CLI identity
-question, not a margin-editor one. Filed so it stops living in another slice's spec section.*
+question, not a margin-editor one. Filed so it stops living in another slice's spec section.
+Closed 2026-08-11 by the keep-the-gate, tell-the-truth slice described below.*
 
 ---
 
@@ -37,8 +38,13 @@ declining to read.
 
 `resolveSeat`'s global-identity arm is gated on the process having a terminal:
 
-- `tools/zettel-cli/src/index.ts:493` — `resolveSeat(dir, ARGV_AGENT, { allowGlobal: process.stdin.isTTY })`
+- `tools/zettel-cli/src/index.ts:615` — `resolveSeat(dir, ARGV_AGENT, { allowGlobal: globalSeatIsReadable() })`
 - `tools/zettel-cli/src/seat.ts:220` — `if (opts?.allowGlobal === true) { … }`
+- `tools/zettel-cli/src/seat.ts:241` — `globalSeatIsReadable = () => process.stdin.isTTY === true`
+
+The first reference moved from `:493` as the file grew; the call and its behaviour did not
+change. The gate was spelled `process.stdin.isTTY` inline at both write doors until the
+follow-up pass below gave it the one name it is now called by.
 
 So the stored global default is consulted **only from an interactive terminal**. A non-TTY
 invocation — a script, a CI step, a test harness, anything driving the CLI through
@@ -79,45 +85,95 @@ it works).
 
 ## The cost, measured
 
-**10 of the 13 newsprint e2e failures** are this, and nothing else. Each dies at a `zettel
-append` / `zettel comment` setup line returning status 1, before its own subject is reached:
+Re-measured on 2026-08-11 after PRs #139 and #140 merged. The merged baseline contained twelve
+bare write call sites and **nine tests failing from this cause**:
 
-| File | Line | Verb |
-|---|---|---|
-| `conversation.e2e.ts` | 81, 394, 455 | `zettel append` |
-| `conversation.e2e.ts` | 160, 205, 250, 351, 595 | `zettel comment` |
-| `surface.e2e.ts` | 258, 311 | `zettel comment` |
+Columns and counts follow the corrected table in
+`docs/superpowers/specs/2026-08-10-cli-seat-tty-gate-design.md` § *Measured cost — corrected
+2026-08-11*, which is the owning record for this measurement:
 
-Only `surface.e2e.ts:258` prints the message (it passes stdout/stderr as its assertion
-message); the other nine assert a bare `.status`, which is why the mechanism had to be
-confirmed by the repro above rather than read off nine stack traces.
+| Suite | Before | Died at a seat line | Now pass | Still fail, own defect |
+|---|---|---:|---:|---|
+| `conversation.e2e.ts` | 7 failed, 3 passed | 7 | 5 | 2 — `:202` text-anchor click leaves `#pane` hidden; `:353` resolved group stays hidden |
+| `surface.e2e.ts` | 4 failed, 5 passed | 2 | 2 | 0 (its other 2 never reached a seat line) |
+
+So **nine tests died at a seat line; seven now pass; two reveal a defect the refusal was
+hiding.** The plan's earlier 10-test count predated #139, which had already repaired the
+refused-write gate's setup call by merge time.
+
+**"Nine to zero" is the overclaim to avoid, and an earlier version of this table invited it.**
+It published a "seat cause" column of 7 directly beside an "after" column of `2 failed`, with
+nothing between them to absorb the difference — so the row asked to be read as 7 − 7 = 0 while
+printing the 2 that contradicts it. The missing column is *Now pass*: of conversation's seven,
+five turned green and two had their own defect underneath the refusal, so they are counted in
+*Died at a seat line* and in *Still fail* both. Surface never had that overlap — its other two
+failures never reached a seat line at all, which is why that row's last cell is 0 and not 2.
+
+Read as a suite rather than as a cause, the same run goes from eleven failures to four. That is
+a different measurement, and only the cause figure is this slice's claim. The four still-red
+tests reproduce independently once their CLI writes succeed; they are recorded here rather than
+misreported as seat failures or silently absorbed by this slice.
+
+Every CLI setup assertion now carries `stderr || stdout`. A deliberate one-call proof—removing
+`--agent` from the G3 append, running that test, then restoring it—printed `no agent identity for
+a write` at the assertion instead of only `expected 0, received 1`.
 
 The harness cannot work around it: `tools/newsprint/e2e/harness.ts:67-71` deliberately blanks
 `ZETTEL_AGENT` and isolates `XDG_CONFIG_HOME`, which is correct for hermetic tests, and calls
 the CLI through `spawnSync`, which is inherently non-TTY.
 
-**This is a fixture-coverage hole, not just a red suite.** Those ten gates cover the rail, the
-mentions menu, the refusal banner and the object-replacement-glyph regression. While they
-cannot run, a green `--project=newsprint` says little about the pane. The margin-editor slice's
-own headline gate (`conversation.e2e.ts` whole-scene) is unaffected only because it comments
-through the *browser* rather than the CLI.
+**This was a fixture-coverage hole, not just a red suite.** The repaired gates now reach the rail,
+mentions menu, refusal banner and object-replacement-glyph assertions they were written to
+exercise. The remaining four failures are visible as their own behaviours rather than being
+hidden behind an identity refusal.
 
-## Not fixed here, and why
+## Decision and implementation
 
-Out of scope for the margin-editor slice. Two directions, both cheap, both someone's call:
+The original finding left two directions open:
 
 1. **Honour the stored seat when it exists**, TTY or not — the file was written by a human
    answering a prompt, and that is a decision a person made.
 2. **Keep the gate and tell the truth at `init`** — say the seat will be used from a terminal
    and that scripted invocations need `--agent` or `ZETTEL_AGENT`.
 
-Either closes the promise/refusal gap. Choosing between them is an identity decision, not a
-margin-editor one.
+Julian ratified direction 2 on 2026-08-10. A stored human default flowing into unattended
+automation would recreate the shared-seat failure the identity gate exists to prevent, so the
+TTY gate stays. Commit `e3887c7` makes `init` and `seat --global` say that the default is read
+from a terminal only and names both scripted escapes; commits `3e23ab9` and `dbc59df` make the
+Newsprint setup calls name their session seat. The design record is
+`docs/superpowers/specs/2026-08-10-cli-seat-tty-gate-design.md`.
 
-## The roadmap row this deserves — BLOCKED
+### The same shape, at three more doors (follow-up pass)
 
-Filing it as a roadmap row is blocked, and re-verified on 2026-08-06 at the end of the slice
-rather than assumed: `zettel read docs/roadmap.zettel` still fails with
+Review of the branch found the defect still standing wherever `e3887c7` had not looked. Fixing
+`init` fixed the door the finding was written from, not the class:
+
+1. **`zettel seat` — the worst of the three, because of which verb it is.** `cmdSeat` and
+   `cmdGlobalSeat`'s show branch resolved with `allowGlobal: true` unconditionally, so the one
+   verb whose entire job is answering *"who will I write as?"* answered for a different process:
+   the one at a terminal. Reproduced non-TTY with a stored default — `zettel seat <rec>` printed
+   `julian (from …/identity.json)`, and the very next `zettel append` exited 1. A CI script that
+   logs its identity before writing was told a name it would not be allowed to use. It now
+   resolves twice — ungated to report what is stored, gated to predict the next write — and says
+   so on stderr when the two differ.
+2. **`init`'s advice when nothing was stored.** The sibling branch of the fixed function told a
+   session seat to run `zettel seat --global`, with no caveat, to a caller that is non-TTY by
+   construction and can never read the result back.
+3. **The word "terminal".** The gate is `process.stdin.isTTY`, which a human at a real terminal
+   fails the moment stdin is a pipe (`cat handles.txt | while read h; do zettel comment …; done`).
+   Every message is now worded against stdin, from one exported sentence
+   (`GLOBAL_SEAT_CONDITION`) rather than four copies, and the gate from one exported predicate
+   (`globalSeatIsReadable`) rather than two inline spellings and a hard-coded `true`.
+
+The same pass fixed an unrelated false claim in `cmdSeat`'s write branch: storing a record seat
+over a global default announced that the global "takes priority over the stored seat", which is
+backwards — `resolveSeat` ranks a record seat above the global. The warning now asks the
+resolver what the next write will get instead of restating its precedence table.
+
+## The roadmap row this deserves — unblocked and filed
+
+Filing it as a roadmap row was blocked, and re-verified on 2026-08-06 at the end of the margin
+slice rather than assumed: `zettel read docs/roadmap.zettel` failed with
 
 ```
 TypeError: Cannot read properties of undefined (reading 'agent')
@@ -133,8 +189,17 @@ the record that crashes. `read`, `find` and `since` all route through `bodyReadi
 agent can read any record containing a stranded container**, and the CLI is the agents' only
 door.
 
-That fix belongs to the shadow slice's ledger. This row lands the moment it does; it is not
-worked around here, because absorbing another slice's defect to unblock this slice's paperwork
-would hide both.
+That fix belonged to the shadow slice's ledger and was not worked around here, because absorbing
+another slice's defect to unblock this slice's paperwork would have hidden both. The historical
+block was verified at `main` = `831a1cc`, with no shadow handling in
+`tools/zettel-cli/src/reading.ts`.
 
-Verified blocked at `main` = `831a1cc`, with no shadow handling in `tools/zettel-cli/src/reading.ts`.
+Re-verified 2026-08-10 at `main` = `6e5bc21`: `zettel read docs/roadmap.zettel` returns `rc=0`
+and prints the roadmap. This slice therefore files the completed-work comment on the Milestone B
+block instead of leaving a stale task bullet.
+
+## Newsprint write-call estate survey
+
+The report-only survey on 2026-08-11 found no remaining bare write call in
+`tools/newsprint/e2e/*.e2e.ts`. The harness still supplies no implicit seat, deliberately: a test
+can continue to exercise the CLI refusal by omitting `--agent` at its own call site.

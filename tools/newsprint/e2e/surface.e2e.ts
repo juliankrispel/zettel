@@ -60,7 +60,7 @@ test("a keystroke typed under the prompt-confirmed seat reaches the record and c
     // OUT: a new txn file, named for the confirmed seat, on disk.
     await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(before.length);
     const fresh = txnNames(s.rec).filter((n) => !before.includes(n));
-    expect(fresh.every((n) => n.startsWith("julian-krispel.")), fresh.join(",")).toBe(true);
+    expect(fresh.every((n) => n.startsWith(`${s.seat}.`)), fresh.join(",")).toBe(true);
 
     // ...and the CLI — a different reader entirely — sees the text.
     const read = zettel(["read", s.rec], s.home);
@@ -126,7 +126,8 @@ test("`zettel edit` itself opens a surface that writes", async () => {
   // into the URL, and that URL must be one the record server will accept writes from.
   const home = mkdtempSync(join(tmpdir(), "newsprint-edit-"));
   const rec = join(home, "r.zettel");
-  expect(zettel(["init", rec, "--agent", "julian-krispel"], home).status).toBe(0);
+  const initialized = zettel(["init", rec, "--agent", "julian-krispel"], home);
+  expect(initialized.status, initialized.stderr || initialized.stdout).toBe(0);
   const bport = await freePort();
   const sport = await freePort();
   const edit = spawn("node", [
@@ -254,8 +255,8 @@ test("a record commented from the CLI renders in the browser with no object-repl
     const line = handles.stdout.split("\n").find((l) => l.includes("Zettel"));
     expect(line, `no handle line in:\n${handles.stdout}${handles.stderr}`).toBeTruthy();
     const handle = line!.trim().split(/\s+/)[0]!;
-    const commented = zettel(["comment", s.rec, handle, "ein", "Kommentar"], s.home);
-    expect(commented.status, `${commented.stdout}${commented.stderr}`).toBe(0);
+    const commented = zettel(["--agent", s.seat, "comment", s.rec, handle, "ein", "Kommentar"], s.home);
+    expect(commented.status, commented.stderr || commented.stdout).toBe(0);
 
     // THE CLI'S READING IS THE CONTROL: it was always clean, and stays clean.
     const read = zettel(["read", s.rec], s.home);
@@ -308,7 +309,8 @@ test("forward-delete at the end of the visible document cannot reach the hidden 
     await typeInto(page, "Das ist ein schoener Zettel");
     await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);
     const line = zettel(["read", s.rec, "--handles"], s.home).stdout.split("\n").find((l) => l.includes("Zettel"))!;
-    expect(zettel(["comment", s.rec, line.trim().split(/\s+/)[0]!, "ein", "Kommentar"], s.home).status).toBe(0);
+    const commented = zettel(["--agent", s.seat, "comment", s.rec, line.trim().split(/\s+/)[0]!, "ein", "Kommentar"], s.home);
+    expect(commented.status, commented.stderr || commented.stdout).toBe(0);
 
     await page.goto(s.url);
     await expect(page.locator("#editor")).toContainText("Das ist ein schoener Zettel");

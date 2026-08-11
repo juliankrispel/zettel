@@ -22,7 +22,7 @@ const seedWrappingThread = async (page: Page, s: Session): Promise<string> => {
 
   const block = blockHandleFor(s, "second paragraph carries");
   const filed = zettel([
-    "--agent", "julian-krispel", "comment", s.rec, block,
+    "--agent", s.seat, "comment", s.rec, block,
     "The opening voice asks whether this remains readable.",
   ], s.home);
   expect(filed.status, filed.stderr || filed.stdout).toBe(0);
@@ -136,7 +136,7 @@ test("the wide Margin docks beside live prose, remeasures its rail, and becomes 
       "A second voice answers in a separate paragraph.\n\n```ts\nconst deliberatelyWideLine = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';\n```",
     ], s.home);
     expect(peer.status, peer.stderr || peer.stdout).toBe(0);
-    const third = zettel(["--agent", "julian-krispel", "reply", s.rec, thread, "The first voice returns with a short conclusion."], s.home);
+    const third = zettel(["--agent", s.seat, "reply", s.rec, thread, "The first voice returns with a short conclusion."], s.home);
     expect(third.status, third.stderr || third.stdout).toBe(0);
     await expect(page.locator(".turn")).toHaveCount(3, { timeout: 10_000 });
 

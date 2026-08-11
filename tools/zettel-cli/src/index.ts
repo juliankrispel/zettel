@@ -26,6 +26,7 @@ import { cliInvocation } from "./paths.ts";
 import { bootstrapCheck, bootstrapWarning, cmdBootstrap, promptBootstrapTargets } from "./bootstrap.ts";
 import {
   resolveSeat, promptForSeat, writeGlobalSeat, cmdSeat, cmdGlobalSeat, describeSource, identityPath,
+  globalSeatIsReadable, GLOBAL_SEAT_CONDITION, SCRIPTED_SEAT_ESCAPES,
   assertMintableSeat, isHumanSeat,
   type SeatRead, type SeatSource,
 } from "./seat.ts";
@@ -611,11 +612,13 @@ let ACTING: SeatRead | null = null;
 // this before it can construct a Client) means a new write verb inherits the refusal for
 // free; there is nothing to remember to add it to.
 const requireAgent = (dir: string | null): string => {
-  const read = resolveSeat(dir, ARGV_AGENT, { allowGlobal: process.stdin.isTTY });
+  const read = resolveSeat(dir, ARGV_AGENT, { allowGlobal: globalSeatIsReadable() });
   if (read === null) {
     throw new Error(
-      "no agent identity for a write. Pass --agent <name>, set ZETTEL_AGENT, or run " +
-      "'zettel seat --global <name>' from a terminal to store your human default.",
+      "no agent identity for a write. Pass --agent <name> or set ZETTEL_AGENT. " +
+      `A human default stored by 'zettel seat --global <name>' is ${GLOBAL_SEAT_CONDITION}; ` +
+      "storing it works anywhere, and it is the reading back that is gated — which is why this " +
+      "refusal names the condition rather than telling you to run the command again.",
     );
   }
   // The SAME accessor that makes an identity mandatory makes it WELL-FORMED, for the same
@@ -657,12 +660,24 @@ const persistSeat = (dir: string, read: SeatRead): void => {
     // find out when a write refused.
     console.log(`  seat stored : no — ${describeSource(read)}, which is this session's claim about itself, not a choice about this record`);
     console.error("zettel: set your human default with 'zettel seat --global <name>' (agent/session seats are never remembered).");
+    // THE ADVICE CARRIES ITS OWN CONDITION, because of who is standing here: this branch is
+    // reached only by a session seat, and a session is non-TTY by construction. Advising the
+    // store without the gate tells the one caller who can never read it back to go and write to
+    // it — the same promise/refusal gap as the stored branch below, aimed at a narrower audience
+    // and therefore easier to leave standing.
+    console.error(`        that default is ${GLOBAL_SEAT_CONDITION}, so ${SCRIPTED_SEAT_ESCAPES}.`);
     return;
   }
   // Stored in per-user config OUTSIDE the record, so it cannot travel by git, by `cp -r`, by tar,
   // or by any transport yet invented. See seat.ts.
   writeGlobalSeat(read.seat);
   console.log(`  seat stored : ${identityPath()}  (global human default — never inside the record, so it cannot travel with it)`);
+  // The other half of the same fact. Storing the seat and reading it are gated differently:
+  // requireAgent passes `allowGlobal: globalSeatIsReadable()`, so this file is consulted only
+  // when stdin is a TTY. Saying only that it was stored is a promise at one boundary that the
+  // next command breaks at another -- ADR 021's shape, and the reason this line exists.
+  console.log(`                ${GLOBAL_SEAT_CONDITION}`);
+  console.log(`                ${SCRIPTED_SEAT_ESCAPES}`);
 };
 
 // `positionals` already has every option removed AND stops being option-scanned at the free-text
@@ -862,7 +877,7 @@ const main = async (): Promise<void> => {
     //
     // `resolveSeat(null, ...)` is passed null for the dir DELIBERATELY: the record does not
     // exist yet, so there is no .seat to consult.
-    const resolved = resolveSeat(null, ARGV_AGENT, { allowGlobal: process.stdin.isTTY });
+    const resolved = resolveSeat(null, ARGV_AGENT, { allowGlobal: globalSeatIsReadable() });
     const read: SeatRead = resolved ?? {
       seat: await promptForSeat(dir), // throws (does not hang) when stdin is not a TTY
       source: "prompt",

@@ -152,7 +152,37 @@ will say instead of `received 1`.
   returns `rc=0` and prints the roadmap. **That blocker is resolved.** The row it was waiting on
   can be filed with this slice.
 
-## Measured cost, 2026-08-10
+## Measured cost — corrected 2026-08-11
+
+**The 2026-08-10 table below this paragraph was wrong, and the error propagated into
+Acceptance §5.** It read `conversation.e2e.ts | 8 failing | 8 this cause | — not this cause`.
+That column was not measured: `surface.e2e.ts`'s four failures were each opened and their errors
+read individually, and conversation's eight were not — they were assumed to share the cause
+because they all died at a seat line. Two of them die at a seat line *and* have their own defect
+underneath. Assuming a shared cause from a shared symptom is the whole mistake, and it is the one
+this document spent a section warning against for `surface.e2e.ts`.
+
+Corrected, measured on `main` at `a5e3fda` on 2026-08-11 (after PRs #139 and #140 merged, which
+reduced conversation's baseline from 8 to 7 by repairing one call site):
+
+| Suite | Before | Died at a seat line | Now pass | Still fail, own defect |
+|---|---|---:|---:|---|
+| `conversation.e2e.ts` | 7 failed, 3 passed | 7 | 5 | 2 — `:202` text-anchor click leaves `#pane` hidden; `:353` resolved group stays hidden |
+| `surface.e2e.ts` | 4 failed, 5 passed | 2 | 2 | 0 (its other 2 never reached a seat line) |
+
+So **nine tests died at a seat line; seven now pass; two reveal a defect the refusal was hiding.**
+"Nine to zero" would be the overclaim this spec exists to prevent.
+
+The two conversation survivors are **pre-existing and not caused by PR #139**, which is not an
+assumption either: `conversation.e2e.ts` from `main` (seats named) was run against
+`tools/newsprint/web` checked out at `6e5bc21`, the commit before #139 merged. Both fail there
+identically, on the same `toBeVisible()`.
+
+`surface.e2e.ts`'s two non-seat failures are unchanged in cause: `:124` (the surface process does
+not start) and `:208`, now at `:209` after the edits shifted the line (`.record-path` has no
+`title` attribute).
+
+### The original, uncorrected table
 
 At `main` = `6e5bc21`, `--project=newsprint`:
 
@@ -161,13 +191,7 @@ At `main` = `6e5bc21`, `--project=newsprint`:
 | `conversation.e2e.ts` | 8 | 8 | — |
 | `surface.e2e.ts` | 4 | 2 (`:243`, `:304`) | 2 (`:124`, `:208`) |
 
-Ten of the twelve failing tests — a count of TESTS, not of the thirteen call sites above; several tests carry more than one. The two that are not: `surface.e2e.ts:124` fails with `nothing came up at
-http://127.0.0.1:…/index.html` (the surface process did not start), and `:208` fails a
-`toHaveAttribute` assertion. Both are out of scope here and neither is diagnosed by this spec —
-naming them is how this slice avoids claiming a green suite it will not deliver.
-
-These gates cover the rail, the mentions menu, the refusal banner, and the object-replacement-glyph
-regression. While they cannot run, a green `--project=newsprint` says little about the pane.
+Kept because a corrected number teaches nothing about how the wrong one was produced.
 
 ## Acceptance
 
@@ -184,7 +208,9 @@ regression. While they cannot run, a green `--project=newsprint` says little abo
      | grep -v '\-\-agent'
    ```
 4. Every CLI-setup assertion in both files carries `r.stderr || r.stdout` as its message.
-5. `conversation.e2e.ts`: 8 failing → 0.
+5. `conversation.e2e.ts`: 7 failing → 2, and the 2 that remain are `:202` and `:353`, failing on
+   `toBeVisible()` rather than on a seat. **Amended 2026-08-11** — this bar read "8 failing → 0",
+   which was unmeetable: it rested on the uncorrected table above.
 6. `surface.e2e.ts`: 4 failing → 2, and the 2 that remain are `:124` and `:208`, unchanged in
    cause. A run that leaves a different pair standing has not met this bar.
 7. `docs/cli-seat-tty-gate-finding.md` carries the corrections in Part 4, including the resolved

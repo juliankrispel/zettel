@@ -87,6 +87,12 @@ export const txnNames = (rec: string): string[] => {
 export interface Session {
   readonly rec: string;
   readonly home: string;
+  // The seat this record was born with, and the seat its browser surface writes as (`?agent=`
+  // in `url` below). A CLI write in a test must name a seat: the stored global default is read
+  // back only when stdin is a terminal, and this harness drives the CLI through `spawnSync`,
+  // whose stdin never is. Exposed here rather than by exporting `SEAT` so there is exactly one
+  // name for it — every session-scoped CLI write in the suite passes `s.seat`, never a literal.
+  readonly seat: string;
   readonly url: string;
   readonly butlerUrl: string;
   readonly butler: ChildProcess;
@@ -128,8 +134,11 @@ const initByPrompt = (home: string, rec: string): string => {
     env: { ...process.env, ZETTEL_AGENT: "", XDG_CONFIG_HOME: join(home, "xdg") },
   });
   const both = `${r.stdout ?? ""}${r.stderr ?? ""}`;
-  expect(both, both).toMatch(/Write as "julian-krispel"\?/);
-  expect(both, both).toMatch(/seat {8}: julian-krispel/);
+  // Spelled from SEAT, not repeated: these assert that the prompt's normalization of the fed
+  // answer LANDS on the seat the rest of the suite writes as. A literal here would let the two
+  // drift apart silently, which is the same leak the call sites had.
+  expect(both, both).toMatch(new RegExp(`Write as "${SEAT}"\\?`));
+  expect(both, both).toMatch(new RegExp(`seat {8}: ${SEAT}`));
   return SEAT;
 };
 
@@ -183,7 +192,7 @@ export const startSession = async (opts: SessionOptions = {}): Promise<Session> 
   await waitFor(`http://127.0.0.1:${sport}/index.html`);
 
   return {
-    rec, home, butlerUrl,
+    rec, home, seat, butlerUrl,
     url:
       `http://127.0.0.1:${sport}/?butler=${encodeURIComponent(butlerUrl)}` +
       `&agent=${encodeURIComponent(seat)}&doc=${encodeURIComponent(rec)}`,
