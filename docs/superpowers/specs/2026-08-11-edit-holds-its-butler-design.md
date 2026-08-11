@@ -103,10 +103,18 @@ Row 38's property survives without anyone remembering to release.
 **The wait for `hello` is bounded.** A butler that accepts the TCP connection and then never speaks
 — wedged mid-startup, or serving something that is not a butler on that port — must not convert this
 row's silent-death-in-seconds into a silent hang forever. `holdButler` gives up after
-`HOLD_TIMEOUT_MS` (5s, generous: on the spawned path the butler has already announced its bound
-port, and on the reused path it is by definition already serving) and returns
-`{ok: false, reason: "no hello frame within 5s"}`, which flows into the same branch as a refused
-connection. A fix that replaces one absence with another is not a fix.
+`HOLD_TIMEOUT_MS` (5s) and returns `{ok: false, reason: "no hello frame within 5s"}`, which flows
+into the same branch as a refused connection. A fix that replaces one absence with another is not a
+fix.
+
+**Why 5s is justified rather than picked.** `hello` is written synchronously with registration;
+healthy latency is the local round-trip. 5s is margin over a mechanism-bounded quantity — three
+orders of magnitude — not a tuning guess about a variable load, and the injectable timeout makes the
+default a backstop, not a knob. This is a receipt by construction, and it is stronger than a bench
+number because it cannot drift with the machine that ran it. The one case the timeout actually
+serves — a process wedged mid-startup, or a non-butler squatting the port — routes into the live-pid
+refusal, whose "wait for it to finish starting and try again" clause covers the honest half of that
+ambiguity.
 
 ### 2. The branch after a failed hold, extracted as a pure function
 
