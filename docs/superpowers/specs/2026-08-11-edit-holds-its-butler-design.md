@@ -1,0 +1,250 @@
+# `zettel edit` holds its own butler
+
+**Date:** 2026-08-11
+**Status:** accepted
+**Scope:** `tools/zettel-cli` (`edit.ts` plus one new module). **No butler-side changes.** No model changes.
+**Board row:** 39, claimed `cc/edit-holds-its-butler`.
+**Parent:** [Butler idle-exit](2026-08-11-butler-idle-exit-design.md) (row 38) — this defect is that
+slice's own creation, found by its whole-branch review.
+
+## Problem
+
+`liveButlerLock` (`tools/zettel-cli/src/edit.ts:136`) is a **PID-only** liveness check. On a hit,
+`edit` never spawns — and then seconds pass before anything opens an SSE connection: the newsprint
+surface is spawned, esbuild bundles the browser surface, a browser launches, the page loads, and
+only then does a client reach the butler.
+
+Row 38 gave a butler a shelf life. A live PID used to mean a durable butler; now it means a butler
+that may be part-way through a 120-second countdown that nothing in this invocation has reset.
+
+Reproduced with `--idle-exit 3`: reuse decided at t=2.6s, port dead 1.5s later, butler exit 0.
+`edit` prints `(reusing running butler, pid N)` and a URL, the page never connects, and recovery is
+Ctrl+C and rerun. Exposure is roughly Δ/120 of reruns, where Δ is the seconds between the lock read
+and the first client — a few percent, and unpinned by any test.
+
+**It is also the one absence in this family with no message.** The exiting butler's stderr is
+relayed to its ORIGINAL spawner (`edit.ts:96`), not to the invocation that just decided to reuse it.
+The reusing invocation reports success and then goes quiet.
+
+## Root cause: the decision and the claim are two separate acts
+
+`edit` decides *which butler it will use* at one instant, and something else establishes *a reason
+for that butler to keep existing* at a later instant. Between those two instants there is a window,
+and the window is where the defect lives. Any fix that keeps the two acts separate can only make the
+window smaller.
+
+## The design, in one sentence
+
+**The reuse decision becomes the connection.**
+
+This is the unconstructibility idiom applied to a race — not narrowed, not probed, **removed**,
+because the window between choosing and holding no longer exists as a place. `edit` learns which
+butler it is using by successfully holding a client against it; there is no earlier moment at which
+it could have "decided" and no later moment at which the holding begins.
+
+## Two designs rejected, and why
+
+**A liveness probe before reuse** (TCP connect, or `GET /roster`, then proceed as today) narrows the
+window from seconds to milliseconds and does not close it: the butler can still exit between the
+probe and the browser's first connect. Worse than the smaller number suggests — **a narrowed race is
+a race you stop being able to reproduce, which is worse than one you can.** The reproduction above
+is the most valuable thing this row owns; a fix whose success criterion is "we could no longer
+trigger it" spends that asset and returns a maybe.
+
+**Butler-side: don't arm the countdown until a first client has ever connected.** Tempting, and it
+resurrects the exact leak row 38 removed. The 35 orphaned butlers were `newsprint-edit-*` temp
+records from `--no-browser` runs — butlers nothing ever connected to, which is precisely the set a
+never-armed-until-first-client rule would exempt forever. It is also only a partial fix: a butler
+whose last reader has left, reused mid-countdown, still dies.
+
+## Design
+
+### 1. `tools/zettel-cli/src/butler-hold.ts` — the hold
+
+One job: hold a client against a butler, and report when it goes away.
+
+```ts
+export interface Held {
+  /** Close the connection. Idempotent. */
+  readonly release: () => void;
+  /** Fires at most once, if the stream ends before release() was called. */
+  readonly onLost: (cb: (reason: string) => void) => void;
+}
+export type Hold =
+  | { readonly ok: true; readonly held: Held }
+  | { readonly ok: false; readonly reason: string };
+
+/** `timeoutMs` defaults to HOLD_TIMEOUT_MS; it is a parameter so G-5 can drive it, not sleep it. */
+export const holdButler = (butlerUrl: string, timeoutMs?: number): Promise<Hold>;
+```
+
+Three properties carry the design, and each is a decision rather than an implementation detail:
+
+**Seatless.** The request is `GET /events` with **no `as=` parameter**. `handleEvents` passes
+`claimsSeat ? as : null` to `registerClient` (`tools/butler/src/server.ts:328`), so a seatless
+connection counts toward the client set that gates idle-exit while taking no roster seat. That is
+what keeps `zettel watch`'s dispatch rule intact: the rule routes on the presence roster, so a seat
+held by something that will never read is a black hole that reports success (CLAUDE.md; measured
+cost 11m08s on 2026-07-26). `edit`'s hold must never become a presence. The seat in `edit`'s URL
+belongs to the browser page, and continues to.
+
+**`ok` is a receipt of being counted, not of being connected.** The promise resolves `ok` on the
+`hello` **frame**, not on TCP connect and not on response headers alone. Butler writes `writeHead` →
+`hello` → `": connected"` → `registerClient` in one synchronous block with no `await` between, so
+receiving `hello` proves `registerClient` has run and the idle countdown has been re-assessed. A TCP
+connect proves only that a socket exists — which, per `edit.test.ts`'s own note on `isListening`, is
+a question with known blind spots.
+
+**The socket is `unref`'d.** This is what makes G-2 true *by construction* rather than by cleanup
+code: the hold can never be the thing keeping `edit` alive, so a SIGKILLed `edit` takes the socket
+down with the process, butler sees the close, `clientsChanged(0)` fires, and the countdown resumes.
+Row 38's property survives without anyone remembering to release.
+
+**The wait for `hello` is bounded.** A butler that accepts the TCP connection and then never speaks
+— wedged mid-startup, or serving something that is not a butler on that port — must not convert this
+row's silent-death-in-seconds into a silent hang forever. `holdButler` gives up after
+`HOLD_TIMEOUT_MS` (5s, generous: on the spawned path the butler has already announced its bound
+port, and on the reused path it is by definition already serving) and returns
+`{ok: false, reason: "no hello frame within 5s"}`, which flows into the same branch as a refused
+connection. A fix that replaces one absence with another is not a fix.
+
+### 2. The branch after a failed hold, extracted as a pure function
+
+```ts
+export type ReuseOutcome =
+  | { readonly kind: "spawn"; readonly note: string }
+  | { readonly kind: "refuse"; readonly message: string };
+
+export const decideAfterFailedHold = (
+  docDir: string,
+  lock: ButlerLockInfo,          // what liveButlerLock returned before we tried
+  reread: ButlerLockInfo | null, // what it returns now
+  reason: string,                // why the hold failed
+): ReuseOutcome;
+```
+
+- **`reread === null` (the pid is dead) → `spawn`.** The butler exited in the gap. This is the row's
+  own race, and it self-heals: the lock is stale or already released, `claimButlerLock` reclaims it,
+  and `edit` starts its own butler after saying so.
+- **`reread !== null` (the pid is alive) → `refuse`.** Something claims this record and is not
+  accepting connections — a butler mid-startup (the lock is written *before* the socket binds; see
+  `index.ts:65` vs `:142`), or one that is wedged. Refuse in one line naming pid, port and the
+  connect error, and start nothing.
+
+**The dead-pid branch is narrow, deliberately documented as such.** A cleanly idle-exiting butler
+releases its own lock on the way out (`process.on("exit", () => claim.release())`), so `liveButlerLock`
+would have returned `null` and there would have been no reuse decision at all. The branch is
+reachable only when the exit lands *between* our lock read and our hold — which is exactly the race
+this spec exists to close, and exactly why it needs a named outcome rather than a fallthrough.
+
+The judgment is extracted from the I/O so the judgment can be gated: G-4 drives both its arms with
+no process and no timing.
+
+### 3. `cmdEdit` sequencing
+
+Both paths end in a hold. **One rule: the butler `zettel edit` is using stays alive for the life of
+the invocation** — there is no second case to remember, and no reader has to work out which lifetime
+regime a given butler is under.
+
+*Reused:* `liveButlerLock` → `holdButler("http://127.0.0.1:" + reused.port)` → on `ok`, proceed with the existing
+`ReusedButler` shape; on failure, `decideAfterFailedHold`, then either fall through to spawn or
+throw the refusal.
+
+*Spawned:* spawn as today → `serving` resolves with the child's own bound port → `holdButler` on it.
+A failure here is fatal and goes through the existing "nothing was opened" cleanup: we started this
+process a moment ago and it will not talk to us.
+
+Then, on both paths: register `onLost`, and add `release()` to the existing SIGINT/SIGTERM `kill`
+handler. `release()` on a reused butler closes *our* client and nothing else — it remains the case
+that this invocation never stops a butler it did not start.
+
+### 4. Error handling — four messages where there are currently zero
+
+| When | Where | What it says |
+|---|---|---|
+| Locked butler exited in the gap | stderr, then spawn | the lock named pid N on port P; it had exited before this invocation could connect; starting a fresh one |
+| A live pid not accepting | throw, nothing started | a butler (pid N) claims this record on port P but is not accepting connections (reason); stop it, or wait for it to finish starting and try again |
+| Hold on a just-spawned butler fails | throw, children killed | the existing "Nothing was opened" refusal, extended to this cause |
+| The butler vanished mid-invocation | stderr, `edit` keeps running | the butler on port P is gone (reason); the surface is still up but cannot reach the record; the record itself is safe on disk at `<docDir>`; Ctrl+C and rerun |
+
+On the fourth: `edit` deliberately does **not** exit. Tearing down the surface port under an open
+browser tab is a larger act than the one that provoked it, and the human's Ctrl+C is one keystroke
+away. Reconnect-and-respawn is rejected outright — it fights the human who just killed the butler
+deliberately, and puts a respawn decision behind a timer nobody watches.
+
+**A pre-existing silence, fixed here and counted.** `edit.ts:103` reports a child exit only when the
+code is non-zero, and an idle-exit is `exit 0` — so today a *spawned* butler idle-exiting under a
+running `edit` prints nothing at all, on the same terminal that is still showing its URL. The fourth
+message covers both paths and closes that silence too. It is [ADR
+021](../../decisions/021-silence-at-a-boundary.md) discharge riding along at zero marginal cost, and
+it is named here so it is counted rather than absorbed.
+
+## Gates
+
+Five. **G-2 and G-3 exist to stop the fix from passing for the wrong reason** — one asks whether the
+butler still dies when it should, the other whether the hold stayed anonymous.
+
+**G-1 — the row's repro, red-first.** Hand-started butler with `--idle-exit 2` on a temp record;
+`zettel edit --no-browser` against it; at 3× the idle window assert the butler is still alive *and*
+that `edit` printed `reusing running butler`. Without the hold this is red at ~2s. Mirrors the
+existing `a resident zettel watch --butler keeps a butler alive past its idle window`
+(`edit.test.ts:497`), which is the same gate for the same mechanism from the other client.
+
+**G-2 — the fix is not a leak, and the butler dies for the right reason.** `kill -9` the `edit`
+process (call that instant t0 — the socket drops with it); the butler's countdown resumes and it
+exits 0. **The exit must land no earlier than a full idle window after t0.** Without that clause the
+gate goes green if killing `edit` somehow crashes the butler instantly — a different defect wearing
+this gate's colour. The assertion is therefore two-sided: not still alive at t0 + window + margin,
+and not dead before t0 + window.
+
+**G-3 — the hold takes no seat.** With `edit` running and holding, `/roster` lists nothing for
+`edit` itself. **With a positive control in the same fixture**: a second connection that *does* pass
+`?as=` appears in that same roster read. Without the control the gate is structurally blind — an
+empty roster is what a broken roster endpoint returns too, and a gate that cannot tell "nobody
+claimed a seat" from "this API shows nothing" is asserting nothing. It pins the CLAUDE.md presence
+constraint against a future refactor that "helpfully" adds `?as=` to the hold.
+
+**G-4 — `decideAfterFailedHold`'s arms, as a unit.** Dead-pid → spawn with a note naming pid and
+port; live-pid → refuse naming pid, port and reason; and the refusal message never leaks a raw
+exception shape. No processes, no timing, no sleeps.
+
+**G-5 — a lost hold reports itself, and a mute butler is not a hang.** Against an in-process stub
+HTTP server: (a) serve an SSE stream and then close it — `onLost` fires exactly **once** with a
+reason, and does not fire after `release()`; (b) accept the connection and never write a byte —
+`holdButler` resolves `{ok: false}` within the timeout budget rather than hanging, with the reason
+naming the missing `hello`. The stub's timeout budget is injected, not slept through.
+
+> **G-5's plumbing note, cited both ways.** The stub must be driven with async `spawn`, never
+> `execFileSync`/`spawnSync`: a synchronous child spawn parks the parent's event loop — the loop
+> hosting the stub — for the child's entire lifetime, so the stub never receives the request and the
+> symptom is a clean, lying timeout while raw TCP still "connects". This is not a hypothesis. It was
+> **observed** during row 38, deterministically, 3/3, in `tools/zettel-cli/test/roster-absence.test.ts`,
+> and switching that one spawn to async `spawn` fixed it outright — see
+> [`docs/cli-roster-flake-finding.md`](../../cli-roster-flake-finding.md) § Addendum, 2026-08-11.
+> Note what that addendum actually settles, because the two halves are easy to merge by mistake: the
+> mechanism is **confirmed**, and it is **refuted as the cause of that file's flake** (whose harness
+> already uses `execFileAsync`; the real cause there is a `Date.now() - started < 750` wall-clock
+> assertion losing under load, 8/8 on both arms under 40 busy loops on 16 cores). G-5 therefore
+> designs around a known mechanism rather than confirming one. If it recurs here anyway, that is a
+> **second independent instance** worth appending to the finding — not a graduation, which already
+> happened.
+
+## Out of scope, stated
+
+- **Butler-side changes of any kind.** The defect and the fix are both client-side. `idle.ts`,
+  `clients.ts` and `handleEvents` are read, not edited.
+- **`handleEvents`'s 18 positional parameters** (`tools/butler/src/server.ts:294`), where
+  transposing two same-typed positionals fails silently. Named by row 39 as "smaller and not this
+  row's subject", and it stays that way: this slice does not touch that file, and folding in a large
+  mechanical signature change would make the whole-branch review read two unrelated things. It wants
+  its own row.
+- **Reconnect / respawn on a lost hold.** Rejected above, on its merits.
+- **Row 37 follow-up (c)'s deterministic butler stub.** G-5's stub may turn out reusable for it.
+  That is a note, not a dependency, and this spec promises nothing about it.
+
+## Acceptance
+
+The reproduction from the row, re-run: butler by hand with a short `--idle-exit`, `zettel edit`
+against the same record, and the page loads and stays connected — no Ctrl+C, no rerun. Plus G-1
+through G-5 green, with G-1 and G-2 each demonstrated red before the fix and each shown to fail for
+the reason it names.
