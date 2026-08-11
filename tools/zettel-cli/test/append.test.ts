@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { doc, marker, pid, serialize } from "@zettel/model";
 
 // Absolute paths to the entry script and the tsx loader (same pattern as init-cli.test.ts), so both
 // resolve correctly regardless of the invoking process's cwd — `pnpm test` runs from
@@ -33,6 +34,122 @@ test("G-G1: init then append 'hello' produces readable text", () => {
     }).toString();
     // Reading strips block prefixes for paragraph but the marker + "hello" both show.
     assert.match(out, /hello/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("append prints every block handle created by a multi-block call", () => {
+  const dir = join(mkdtempSync(join(tmpdir(), "zettel-append-handles-")), "record");
+  try {
+    execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", dir], {
+      env: seat("julian"),
+      stdio: "pipe",
+    });
+    const output = execFileSync(
+      "node",
+      ["--import", TSX_LOADER, CLI_ENTRY, "append", dir, "# First\n\nSecond"],
+      { env: seat("advisor/cli"), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+    );
+    const lines = output.trimEnd().split("\n");
+    // The txn filename is matched by SHAPE, not spelled out: its counter range depends on how
+    // many positions this markdown mints, so an exact literal here would pin an unrelated
+    // implementation detail and go red the next time the allocator's arithmetic changes.
+    assert.match(lines[0]!, /^appended 2 blocks as advisor\/cli {2}txn=\S+\.json$/, output);
+
+    const printedHandles = lines.slice(1).map((line) => line.trim());
+    assert.equal(printedHandles.length, 2, `expected two handles in:\n${output}`);
+    assert.ok(printedHandles.every((handle) => handle.startsWith("block=")), output);
+
+    const readings = printedHandles.map((handle) => execFileSync(
+      "node",
+      ["--import", TSX_LOADER, CLI_ENTRY, "read", dir, "--block", handle],
+      { env: seat("julian"), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+    ));
+    assert.match(readings[0]!, /# First/);
+    assert.match(readings[1]!, /Second/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("append visibly caps handle output for a forty-block call", () => {
+  const dir = join(mkdtempSync(join(tmpdir(), "zettel-append-many-handles-")), "record");
+  try {
+    execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", dir], {
+      env: seat("julian"),
+      stdio: "pipe",
+    });
+    const markdown = Array.from({ length: 40 }, (_, index) => `Block ${index + 1}`).join("\n\n");
+    const output = execFileSync(
+      "node",
+      ["--import", TSX_LOADER, CLI_ENTRY, "append", dir, markdown],
+      { env: seat("advisor/cli"), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+    );
+    const lines = output.trimEnd().split("\n");
+    assert.match(lines[0]!, /^appended 40 blocks as advisor\/cli {2}txn=\S+\.json$/, output);
+    assert.equal(lines.length, 12, `expected one summary, ten handles, and one visible cap:\n${output}`);
+    assert.ok(lines.slice(1, 11).every((line) => line.startsWith("  block=")), output);
+    assert.equal(lines[11], "  … 30 more block handles (read --handles shows all)");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("append still writes and reports success when block-handle derivation fails", () => {
+  const dir = join(mkdtempSync(join(tmpdir(), "zettel-append-handle-fallback-")), "record");
+  try {
+    mkdirSync(join(dir, "txns"), { recursive: true });
+    // A lone surrogate is faithful record data but has no canonical PositionId serialization.
+    // It makes bodyReadings throw while leaving Client.append and the new seat's txn valid.
+    writeFileSync(join(dir, "base.json"), serialize(doc(marker(pid("\uD800", 0), "paragraph"))));
+
+    const output = execFileSync(
+      "node",
+      ["--import", TSX_LOADER, CLI_ENTRY, "append", dir, "Still lands"],
+      { env: seat("advisor/cli"), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+    );
+    // Even on the fallback the caller keeps the one actionable fact — which file was written —
+    // because that is what they stage. Only the handles are lost.
+    const fallbackLines = output.trimEnd().split("\n");
+    assert.match(fallbackLines[0]!, /^appended as advisor\/cli {2}txn=\S+\.json$/, output);
+    assert.equal(fallbackLines[1], "  block handles unavailable (append succeeded)", output);
+    assert.equal(fallbackLines.length, 2, output);
+    const written = (readdirSync(join(dir, "txns"), { recursive: true }) as string[])
+      .filter((name) => name.endsWith(".json"));
+    assert.equal(written.length, 1, "the append txn must exist despite the display failure");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("append keeps placement on the summary line and prints the placed block handle", () => {
+  const dir = join(mkdtempSync(join(tmpdir(), "zettel-append-handle-placement-")), "record");
+  try {
+    execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", dir], {
+      env: seat("julian"),
+      stdio: "pipe",
+    });
+    const targetOutput = execFileSync(
+      "node",
+      ["--import", TSX_LOADER, CLI_ENTRY, "append", dir, "Target"],
+      { env: seat("julian"), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+    );
+    const target = targetOutput.match(/^  (block=\S+)$/m)?.[1];
+    assert.ok(target, `first append printed no target handle:\n${targetOutput}`);
+
+    const output = execFileSync(
+      "node",
+      ["--import", TSX_LOADER, CLI_ENTRY, "append", "--after", target, dir, "Placed"],
+      { env: seat("advisor/cli"), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+    );
+    const lines = output.trimEnd().split("\n");
+    assert.match(
+      lines[0]!,
+      new RegExp(`^appended 1 block as advisor/cli after ${target.replace("block=", "")}  txn=\\S+\\.json$`),
+      output,
+    );
+    assert.match(lines[1]!, /^  block=\S+$/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

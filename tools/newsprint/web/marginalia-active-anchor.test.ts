@@ -61,6 +61,8 @@ test("opening a thread marks its own anchor span with the active class", () => {
     const activeEls = [...editorHost.querySelectorAll(`.${THREAD_ACTIVE_CLASS}`)];
     expect(activeEls.length, "the opened thread's own anchor carries the active class").toBeGreaterThan(0);
     for (const el of activeEls) expect(el.matches(selectorFor(first))).toBe(true);
+    expect(cardFor(first).classList.contains("is-active"), "the matching rail card carries the same active state").toBe(true);
+    expect(cardFor(first).getAttribute("aria-current")).toBe("true");
   } finally {
     ed.destroy();
     editorHost.remove();
@@ -81,6 +83,35 @@ test("opening a different thread MOVES the active class, never accumulates it", 
     expect(activeEls.length, "only the newly-opened thread's anchor is active").toBeGreaterThan(0);
     for (const el of activeEls) expect(el.matches(selectorFor(second)), "the FIRST thread's span must no longer carry the active class").toBe(true);
     expect(editorHost.querySelectorAll(`${selectorFor(first)}.${THREAD_ACTIVE_CLASS}`).length, "the previous active thread was cleared, not accumulated onto").toBe(0);
+    expect(cardFor(first).classList.contains("is-active")).toBe(false);
+    expect(cardFor(first).hasAttribute("aria-current")).toBe(false);
+    expect(cardFor(second).classList.contains("is-active")).toBe(true);
+  } finally {
+    ed.destroy();
+    editorHost.remove();
+    railEl.remove();
+  }
+});
+
+test("the registered close path clears active state from both prose and rail", () => {
+  const { c, first } = twoThreads();
+  const { editorHost, railEl } = mountedPair();
+  let closeThread: (() => void) | null = null;
+  const ed = mountConversation({
+    agent: "julian", doc: c.doc, editorHost, railEl,
+    registerCloseThread: (close) => { closeThread = close; },
+  });
+  try {
+    const card = () => railEl.querySelector<HTMLElement>(`.rail-card[data-thread="${first}"]`)!;
+    card().click();
+    expect(card().classList.contains("is-active")).toBe(true);
+    expect(editorHost.querySelectorAll(`.${THREAD_ACTIVE_CLASS}`).length).toBeGreaterThan(0);
+
+    closeThread!();
+
+    expect(card().classList.contains("is-active")).toBe(false);
+    expect(card().hasAttribute("aria-current")).toBe(false);
+    expect(editorHost.querySelectorAll(`.${THREAD_ACTIVE_CLASS}`)).toHaveLength(0);
   } finally {
     ed.destroy();
     editorHost.remove();

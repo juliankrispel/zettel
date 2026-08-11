@@ -240,6 +240,20 @@ export const resolveSeat = (
  */
 export const globalSeatIsReadable = (): boolean => process.stdin.isTTY === true;
 
+// PERSIST ONLY A HUMAN SEAT A HUMAN CHOSE.
+//
+// Keep the source list and the decision together: callers must not each grow their own idea of
+// which doors count as a human choice. In particular, a name is not self-describing; its shape
+// can reject an agent/session seat from a human-default store, but cannot prove who supplied an
+// otherwise human-shaped name.
+const GLOBAL_HUMAN_SOURCES: readonly SeatSource[] = ["prompt", "flag", "global"];
+
+/** Pure persistence decision; `tty` is injected so CLI entry-point I/O never enters unit tests. */
+export const mayPersistGlobalSeat = (read: SeatRead, tty: boolean): boolean =>
+  GLOBAL_HUMAN_SOURCES.includes(read.source) &&
+  isHumanSeat(read.seat) &&
+  (read.source !== "flag" || tty);
+
 /**
  * The words that condition is said in, in ONE place, because it is printed at five doors (init's
  * `seat stored` line, init's advice when nothing was stored, both branches of `seat --global`,

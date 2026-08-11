@@ -591,9 +591,12 @@ test("carried: the whole scene end to end -- select, comment, reply, resolve, th
 
     // RESOLVE through the pane's own lifecycle action (Task 6), not the CLI -- the point of
     // "once, end to end" is that every step goes through the surface a reader actually uses.
-    const resolveButton = page.locator(".pane-action", { hasText: "Resolve" });
+    const resolveButton = page.getByRole("button", { name: "Resolve thread" });
     await expect(resolveButton).toBeVisible();
     await resolveButton.click();
+
+    await expect(page.locator("#pane")).not.toHaveClass(/is-open/);
+    await expect(page.locator(".zthread-active")).toHaveCount(0);
 
     // The rail's group line reads with the counts that follow: one resolved, zero orphaned --
     // this thread is the only one, and it was resolved, not orphaned.

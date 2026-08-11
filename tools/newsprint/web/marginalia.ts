@@ -106,6 +106,15 @@ const refreshGroupHandlers = (details: HTMLDetailsElement, group: readonly Threa
   }
 };
 
+const renderActiveThread = (railEl: HTMLElement, activeHandle: string | null): void => {
+  for (const card of railEl.querySelectorAll<HTMLElement>(".rail-card[data-thread]")) {
+    const active = card.dataset["thread"] === activeHandle;
+    card.classList.toggle("is-active", active);
+    if (active) card.setAttribute("aria-current", "true");
+    else card.removeAttribute("aria-current");
+  }
+};
+
 export const renderMarginalia = (opts: {
   doc: Doc;
   railEl: HTMLElement;
@@ -152,6 +161,7 @@ export const renderMarginalia = (opts: {
 
   if (group.length === 0) {
     cache.delete(opts.railEl);
+    renderActiveThread(opts.railEl, opts.activeHandle);
     return;
   }
 
@@ -179,4 +189,5 @@ export const renderMarginalia = (opts: {
   }
   details.open = wasOpen;
   opts.railEl.append(details);
+  renderActiveThread(opts.railEl, opts.activeHandle);
 };

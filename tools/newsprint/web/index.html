@@ -51,9 +51,10 @@
          -- the rail is the index, this is the complementary reading surface. It is deliberately
          non-modal: on a wide desk the document remains visible and editable beside it. Starts
          `hidden`; pane-shell.ts unhides the chrome only after it is wired. -->
-    <aside id="pane" aria-label="thread" hidden>
-      <div id="pane-resize" role="separator" aria-orientation="vertical" aria-label="resize thread pane"></div>
-    </aside>
+    <aside id="pane" aria-label="thread" hidden></aside>
+    <!-- Keep the resize edge outside the pane's scroll container so it always spans the
+         viewport below the masthead, even when the conversation itself is scrolled. -->
+    <div id="pane-resize" role="separator" aria-orientation="vertical" aria-label="resize thread pane"></div>
     <script type="module" src="./dist/bundle.js"></script>
   </body>
 </html>

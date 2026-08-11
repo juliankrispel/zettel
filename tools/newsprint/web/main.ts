@@ -24,7 +24,7 @@ import { mentionableFrom, type MentionableSeat } from "./mention-menu.ts";
 import { DOCUMENT_FEATURES, registerSurface, surfaceAt, type SurfaceHandle } from "./surfaces.ts";
 import { mountTurnEditor, replyToMarkdown, type TurnEditor } from "./turn-editor.ts";
 import { TURN_EDIT_HOST_CLASS } from "./pane.ts";
-import { renderRecordPresence, renderRecordTools, type PresenceSeat } from "./record-tools.tsx";
+import { presenceWithWorking, renderRecordPresence, renderRecordTools, type PresenceSeat } from "./record-tools.tsx";
 import {
   buildAttention,
   createArrivalLog,
@@ -42,6 +42,7 @@ import { renderCommentControls } from "./comment-controls.tsx";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
 import { installImageIngest } from "./image-ingest.ts";
 import { createImageUploadPresenter } from "./image-upload-ui.ts";
+import { installImageZoom } from "./image-zoom.ts";
 import { parseRemoteSelections, remoteSelectionDecorations, sameSelectionFrames, selectionFrame, type RemoteSelection } from "./selection-presence.ts";
 import { createEphemeralPost } from "./ephemeral-post.ts";
 import { createReliablePoster, type ReliablePoster, type WireFile } from "../../collab-proto/web/reliable-post.ts";
@@ -133,6 +134,7 @@ let lastSelectionPayload = "";
 const arrivals = createArrivalLog();
 // The mount's own thread opener, handed over by `mountConversation` once it exists.
 let openThreadInMount: ((handle: string) => void) | null = null;
+let closeThreadInMount: (() => void) | null = null;
 let attentionOpen = false;
 // Before `load()` hydrates IndexedDB the empty set only paints the empty arrival log. Afterwards
 // every acknowledgement goes through `markAttentionRead`, which updates this set synchronously
@@ -268,6 +270,13 @@ const highlightAttentionTarget = (target: HTMLElement): void => {
     target.classList.remove("attention-read-target");
     attentionHighlightTimers.delete(target);
   }, 4_500));
+};
+
+const revealThreadAnchor = (handle: string): void => {
+  const anchors = [...$("editor").querySelectorAll<HTMLElement>(selectorFor(handle))];
+  if (anchors.length === 0) return;
+  for (const anchor of anchors) highlightAttentionTarget(anchor);
+  anchors[0]!.scrollIntoView({ block: "center", behavior: "smooth" });
 };
 
 const visibleReadTracker = createVisibleReadTracker({
@@ -431,6 +440,15 @@ interface WorkingClaim {
   readonly since: number;
 }
 let workingClaims: readonly WorkingClaim[] = [];
+
+const paintMastheadPresence = (): void => {
+  renderRecordPresence(
+    $("record-tools"),
+    presenceWithWorking(rosterPresence, workingClaims),
+    undefined,
+    (thread) => goToThread(thread),
+  );
+};
 
 // The Study pane's own state: which thread (by handle) is open, if any. Lives here (not
 // inside boot.ts's `mountConversation`, which tracks its OWN `activeHandle` for the rail's
@@ -619,6 +637,14 @@ const closeTurnEditor = (): void => {
   turnEditor = null;
 };
 
+const closeActiveThread = (): void => {
+  closeTurnEditor();
+  editingHandle = null;
+  activeHandle = null;
+  if (closeThreadInMount !== null) closeThreadInMount();
+  else paintPane();
+};
+
 const paintPane = (): void => {
   if (!editor) return;
   composer.setThread(activeHandle);
@@ -633,6 +659,7 @@ const paintPane = (): void => {
     ),
     agent: AGENT,
     editingHandle,
+    onGoToAnchor: revealThreadAnchor,
     onReact: (target, emoji, value) => {
       if (activeHandle === null) return;
       try { writer?.react(activeHandle, target, emoji, value); }
@@ -672,7 +699,11 @@ const paintPane = (): void => {
       if (thread !== null) requestAnimationFrame(() => { watchUnreadThread(thread); });
     },
     onResolve: (handle) => {
-      try { writer?.resolve(handle); } catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
+      try {
+        if (writer === null) return;
+        writer.resolve(handle);
+        closeActiveThread();
+      } catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
     },
     onReopen: (handle) => {
       try { writer?.reopen(handle); } catch (err) { if (!(err instanceof MintRefusedError)) throw err; reportRefusal(); }
@@ -685,7 +716,7 @@ const paintPane = (): void => {
       composer.focus();
       requestAnimationFrame(() => composer.el.scrollIntoView({ block: "nearest", behavior: "smooth" }));
     },
-    onClose: () => { closeTurnEditor(); editingHandle = null; activeHandle = null; paintPane(); },
+    onClose: closeActiveThread,
   });
   // Focus can only enter the pane after renderPane has created its controls. Keeping the shell
   // transition after the render also lets it restore the opener on close without a timer.
@@ -948,7 +979,7 @@ const connect = (): void => {
         .filter((s): s is PresenceSeat => typeof s.agent === "string" && typeof s.since === "number")
         .sort((a, b) => a.since - b.since || a.agent.localeCompare(b.agent));
       rosterSeats = rosterPresence.map((s) => s.agent);
-      renderRecordPresence($("record-tools"), rosterPresence);
+      paintMastheadPresence();
       recomputeMentionSeats();
       paintAttention();
     } catch {
@@ -968,6 +999,7 @@ const connect = (): void => {
         typeof c.thread === "string" &&
         typeof c.file === "string" &&
         typeof c.since === "number");
+      paintMastheadPresence();
       paintPane();
       paintAttention();
     } catch {
@@ -1051,7 +1083,7 @@ const load = async (): Promise<void> => {
   // nothing after this line ever re-appends or replaces it.
   paneShell = createPaneShell({
     paneEl: $("pane"),
-    onClose: () => { activeHandle = null; paintPane(); },
+    onClose: closeActiveThread,
     onLayoutChange: scheduleConversationLayoutRefresh,
     restoreFocus: () => {
       if (lastPaneHandle !== null && commentsSidebarVisible) {
@@ -1091,6 +1123,7 @@ const load = async (): Promise<void> => {
     // separate repaint call belongs here; see `onRepaint`'s own comment for why NOT wiring a
     // second `editor.subscribe` matters (round-1 review, Important).
     registerOpenThread: (open) => { openThreadInMount = open; },
+    registerCloseThread: (close) => { closeThreadInMount = close; },
     registerLayoutRefresh: (refresh) => { conversationLayoutRefresh = refresh; },
     onOpen: (handle) => {
       activeHandle = handle;
@@ -1188,6 +1221,7 @@ const load = async (): Promise<void> => {
     },
     onError: (error) => error instanceof MintRefusedError ? reportRefusal() : reportImageFailure(error),
   });
+  installImageZoom($("editor"));
 
   // Selection tools: one floating toolbar outside the editor's owned DOM. Formatting actions
   // call the editor API directly; comments still enter through Task 8's one write door and open
