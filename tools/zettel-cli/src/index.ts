@@ -630,8 +630,17 @@ const requireAgent = (dir: string | null): string => {
   const read = resolveSeat(dir, ARGV_AGENT, { allowGlobal: globalSeatIsReadable() });
   if (read === null) {
     const global = readGlobalSeat();
+    // BOTH branches name the stdin condition, for the same reason but to different readers.
+    //
+    // With a seat stored, it explains why the name they have does not apply here. With NO seat
+    // stored it closes the trap the old message existed to close: the obvious next move is "then
+    // I will store a global default", and that would not help either, because storing works
+    // anywhere and it is the READING BACK that is gated. A refusal that omits this sends the
+    // caller to do a thing that leaves them exactly as refused, one command later.
     const refusal = global === null
-      ? `no agent identity for a write; ${SCRIPTED_SEAT_ESCAPES}.`
+      ? `no agent identity for a write; ${SCRIPTED_SEAT_ESCAPES}. Storing a human default with ` +
+        `'zettel seat --global <name>' would not rescue this invocation either: such a default is ` +
+        `${GLOBAL_SEAT_CONDITION}.`
       : `a global seat '${global.seat}' is stored, but it is ${GLOBAL_SEAT_CONDITION}. ` +
         `For this invocation, ${SCRIPTED_SEAT_ESCAPES}.`;
     throw new Error(`${refusal}${editFromTerminalHint()}`);

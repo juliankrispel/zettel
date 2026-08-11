@@ -156,7 +156,7 @@ test("a worktree-derived seat is a claim about the session, and is NOT stored", 
 
 // ---- a refusal says which identity state caused it -------------------------
 
-test("a non-TTY write with no global identity gives only explicit-seat escapes and the editor hint", () => {
+test("a non-TTY write with no global identity closes the store-a-default trap", () => {
   const h = home();
   const rec = join(h, "r.zettel");
   try {
@@ -167,7 +167,17 @@ test("a non-TTY write with no global identity gives only explicit-seat escapes a
       err.includes(`no agent identity for a write; ${SCRIPTED_SEAT_ESCAPES}.`),
       `must give the explicit-seat escapes, got: ${err}`,
     );
-    assert.doesNotMatch(err, /global|seat --global/, "with no global identity there is no global state to explain");
+    // It must NOT name a stored seat, because there is none to name...
+    assert.doesNotMatch(
+      err,
+      /a global seat '/,
+      `with nothing stored there is no seat to name, got: ${err}`,
+    );
+    // ...but it MUST still say why storing one would not help. The obvious next move for a
+    // refused caller is 'zettel seat --global <name>', and that leaves them exactly as refused,
+    // because storing works anywhere and it is the reading back that is gated. Naming the
+    // condition here is what stops the wasted round-trip.
+    assert.match(err, /stdin is a terminal/, `must name the condition on reading a default back, got: ${err}`);
     assert.doesNotMatch(
       err,
       /zettel edit/,

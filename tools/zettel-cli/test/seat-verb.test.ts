@@ -124,13 +124,25 @@ const cli = (args: string[], cwd: string, env: NodeJS.ProcessEnv = {}): string =
     stdio: ["ignore", "pipe", "pipe"],
   });
 
-test("init with a human --agent stores the global identity, not a record override", () => {
+test("a stored human default is global, not a record override", () => {
   const d = tmp();
   const rec = `${d}/r.zettel`;
-  // `init --agent julian` is a human default, so it stores globally rather than keying the
-  // identity to this one record path.
-  const init = cli(["init", rec, "--agent", "julian"], d);
-  assert.match(init, /seat stored : .*identity\.json/, `init must store a human default, got: ${init}`);
+  // This test used to establish its state with `init --agent julian`, on the premise that an
+  // explicit flag is a human's choice. It is not: `cli()` spawns with a piped stdin, so no human
+  // was present to type it, and a name cannot prove its own provenance -- `claude` is as
+  // human-shaped as `julian`. That door now refuses, so the state comes from the verb a person
+  // actually uses to make this decision.
+  cli(["init", rec, "--agent", "julian"], d);
+  assert.equal(
+    readGlobalSeat({ configDir: join(d, "xdg", "zettel") }),
+    null,
+    "a headless --agent must not install a machine-wide human default",
+  );
+
+  const stored = cli(["seat", "--global", "julian"], d);
+  assert.match(stored, /global seat is now julian/, stored);
+  // The subject this test has always had: a human default is keyed to the PERSON, not to one
+  // record path, so it lands in identity.json and leaves the record override empty.
   assert.equal(readGlobalSeat({ configDir: join(d, "xdg", "zettel") })?.seat, "julian");
   assert.equal(readStoredSeat(rec, { configDir: join(d, "xdg", "zettel") }), null);
   rmSync(d, { recursive: true, force: true });
@@ -147,15 +159,26 @@ test("zettel seat --global works through the CLI", () => {
   rmSync(d, { recursive: true, force: true });
 });
 
-test("init says the stored default is read back only when stdin is a terminal, and names both escapes", () => {
+// This test used to assert init's STORED branch. That branch is now unreachable from any spawned
+// process: every source permitted into the human default requires a TTY (`prompt` by
+// construction, `flag` by the gate this slice added, `global` because reading it back is gated
+// too). So a spawn harness can no longer produce it, and the promise it made is asserted instead
+// on `seat --global` -- the twin gate below, which a person reaches from a real terminal.
+//
+// What is asserted here is the branch a non-TTY caller DOES reach, entered through `--agent`.
+// That is a different door from the session-seat test further down (ZETTEL_AGENT), and the doors
+// have drifted apart before: the condition belongs on every one of them, not on the ones someone
+// remembered.
+test("init's refusal to store an unconfirmable seat carries the condition and both escapes", () => {
   const d = tmp();
   const rec = `${d}/r.zettel`;
-  const init = cli(["init", rec, "--agent", "julian"], d);
-  // The store is real and already asserted below. What init never said is the condition on
-  // READING it: a reader of this output must be able to predict the next write verb, which in
-  // a non-TTY context refuses -- and then advises the very command whose result it declined.
-  assert.match(init, /seat stored : .*identity\.json/, init);
-  assert.match(init, /stdin is a terminal/, `init must say the default is read back only when stdin is a terminal, got: ${init}`);
+  const born = cliRaw(["init", rec, "--agent", "julian"], d);
+  const init = `${born.stdout}${born.stderr}`;
+  assert.equal(born.status, 0, `the record is still born and attributed, got: ${init}`);
+  assert.match(init, /seat stored : no/, init);
+  assert.match(init, /stdin is not a terminal/, `init must say why the explicit seat could not be confirmed, got: ${init}`);
+  assert.match(init, /zettel seat --global/, `init must name the verb that does store a default, got: ${init}`);
+  assert.match(init, /stdin is a terminal/, `the advice must carry its own condition, got: ${init}`);
   assert.match(init, /--agent/, `init must name the --agent escape, got: ${init}`);
   assert.match(init, /ZETTEL_AGENT/, `init must name the ZETTEL_AGENT escape, got: ${init}`);
   rmSync(d, { recursive: true, force: true });
@@ -267,6 +290,10 @@ test("zettel seat does not name a seat the very next write refuses", () => {
   const d = tmp();
   const rec = `${d}/r.zettel`;
   cli(["init", rec, "--agent", "julian"], d);
+  // The stored default now comes from the verb a person uses to decide it. `init --agent` no
+  // longer installs one (a piped stdin is not a human), and this test needs a seat that IS on
+  // disk to have anything to say about the gap between showing it and writing as it.
+  cli(["seat", "--global", "julian"], d);
 
   const shown = cliRaw(["seat", rec], d);
   const wrote = cliRaw(["append", rec, "hello"], d);
