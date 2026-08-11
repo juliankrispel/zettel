@@ -46,33 +46,9 @@ export const createTableOfContents = (opts: {
   readonly onNavigate?: (heading: HTMLElement) => void;
 }): TableOfContents => {
   const requestFrame = opts.requestFrame ?? requestAnimationFrame;
-  const details = document.createElement("details");
-  details.className = "contents-disclosure";
-
-  const summary = document.createElement("summary");
-  summary.className = "contents-summary";
-  const label = document.createElement("span");
-  label.textContent = "Contents";
-  const count = document.createElement("span");
-  count.className = "contents-count";
-  summary.append(label, count);
-
-  // Wide layouts replace the interactive disclosure label with a quiet sidebar heading.
-  // Keeping both in the DOM lets CSS switch modes immediately when the viewport or Margin
-  // changes, without rebuilding the outline or duplicating navigation controls.
-  const sidebarHeading = document.createElement("div");
-  sidebarHeading.className = "contents-sidebar-heading";
-  sidebarHeading.setAttribute("aria-hidden", "true");
-  const sidebarLabel = document.createElement("span");
-  sidebarLabel.textContent = "Contents";
-  const sidebarCount = document.createElement("span");
-  sidebarCount.className = "contents-count";
-  sidebarHeading.append(sidebarLabel, sidebarCount);
-
   const list = document.createElement("ol");
   list.className = "contents-list";
-  details.append(summary, list);
-  opts.host.replaceChildren(sidebarHeading, details);
+  opts.host.replaceChildren(list);
 
   let pending = false;
   let signature = "";
@@ -84,9 +60,6 @@ export const createTableOfContents = (opts: {
     signature = nextSignature;
 
     opts.host.hidden = entries.length === 0;
-    const countText = `${entries.length} ${entries.length === 1 ? "heading" : "headings"}`;
-    count.textContent = countText;
-    sidebarCount.textContent = countText;
 
     const items = entries.map((entry) => {
       const item = document.createElement("li");
@@ -97,17 +70,13 @@ export const createTableOfContents = (opts: {
       button.type = "button";
       button.className = "contents-link";
       button.dataset["target"] = entry.key;
-      button.textContent = entry.title;
+      const title = document.createElement("span");
+      title.className = "contents-link-label";
+      title.textContent = entry.title;
+      button.append(title);
       button.addEventListener("click", () => {
         const heading = headingFor(opts.editorHost, entry.key);
         if (heading === null) return;
-        // In compact mode the list is an overlay. Close it before moving the page so it cannot
-        // cover the destination, and return focus to the still-visible disclosure control. On
-        // a wide desk the summary is absent and the persistent sidebar must remain untouched.
-        if (getComputedStyle(summary).display !== "none") {
-          details.open = false;
-          summary.focus({ preventScroll: true });
-        }
         if (opts.onNavigate !== undefined) opts.onNavigate(heading);
         else heading.scrollIntoView({ block: "start", behavior: "smooth" });
       });

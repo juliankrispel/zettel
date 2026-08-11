@@ -4,16 +4,22 @@ import { expect, test } from "vitest";
 
 const css = readFileSync(resolve(process.cwd(), "tools/newsprint/web/newsprint.css"), "utf8");
 
-test("a wide page promotes contents into the document's left gutter", () => {
-  expect(css).toMatch(/@media \(min-width: 72rem\)[\s\S]*body:not\(\.is-margin-open\) #contents\s*\{[\s\S]*transform: translateX\(calc\(-100%/);
-  expect(css).toMatch(/body:not\(\.is-margin-open\) \.contents-summary\s*\{ display: none; \}/);
-  expect(css).toMatch(/\.contents-disclosure:not\(\[open\]\) > \.contents-list\s*\{[\s\S]*display: block;/);
+test("contents always occupies the sticky left gutter", () => {
+  expect(css).toMatch(/#contents\s*\{[^}]*position: sticky;[^}]*height: 0;[^}]*transform: translateX\(calc\(-100%/s);
+  expect(css).toMatch(/@media \(max-width: 759px\)[\s\S]*#contents\s*\{[^}]*transform: translateX\(calc\(-100%/);
 });
 
-test("compact contents remains the base layout when width or gutter space is unavailable", () => {
+test("compact contents is one section line per accessible list button", () => {
   const wideStart = css.indexOf("@media (min-width: 72rem)");
   const compactRules = css.slice(0, wideStart);
-  expect(compactRules).toMatch(/#contents\s*\{[\s\S]*position: sticky;/);
-  expect(compactRules).toMatch(/\.contents-summary\s*\{[\s\S]*display: flex;/);
-  expect(compactRules).toMatch(/\.contents-list\s*\{[\s\S]*position: absolute;/);
+  expect(compactRules).toMatch(/\.contents-link::before\s*\{[^}]*height: 2px;/s);
+  expect(compactRules).toMatch(/\.contents-link-label\s*\{[^}]*opacity: 0;/s);
+  expect(compactRules).toMatch(/\.contents-link:(?:hover|focus-visible)[^}]*\.contents-link-label[^}]*\{[^}]*opacity: 1;/s);
+});
+
+test("wide contents is only the serif title list, with compact chrome removed", () => {
+  const wideRules = css.slice(css.indexOf("@media (min-width: 72rem)"));
+  expect(wideRules).toMatch(/body:not\(\.is-margin-open\) \.contents-link-label\s*\{[^}]*position: static;[^}]*font-size:/s);
+  expect(wideRules).toMatch(/body:not\(\.is-margin-open\) \.contents-link::before\s*\{ display: none; \}/);
+  expect(css).not.toMatch(/\.contents-(?:summary|count|sidebar-heading)/);
 });

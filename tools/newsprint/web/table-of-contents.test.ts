@@ -54,22 +54,19 @@ test("the apparatus stays absent without headings and renders a navigable outlin
   frames.shift()!(1);
 
   expect(host.hidden).toBe(false);
-  expect([...host.querySelectorAll(".contents-count")].map((el) => el.textContent))
-    .toEqual(["2 headings", "2 headings"]);
+  expect(host.children).toHaveLength(1);
+  expect(host.firstElementChild?.tagName).toBe("OL");
+  expect(host.querySelector("summary, details, .contents-count")).toBeNull();
   expect([...host.querySelectorAll(".contents-link")].map((el) => el.textContent))
     .toEqual(["Working title", "First section"]);
   expect([...host.querySelectorAll(".contents-item")].map((el) => (el as HTMLElement).dataset["level"]))
     .toEqual(["1", "2"]);
 
-  const disclosure = host.querySelector("details")!;
-  disclosure.open = true;
   (host.querySelectorAll<HTMLButtonElement>(".contents-link")[1]!).click();
   expect(onNavigate).toHaveBeenCalledWith(section);
-  expect(disclosure.open).toBe(false);
-  expect(document.activeElement).toBe(host.querySelector("summary"));
 });
 
-test("wide sidebar navigation does not close or focus the hidden compact disclosure", () => {
+test("every entry carries one visible title for expanded and compact presentations", () => {
   const editor = document.createElement("div");
   const host = document.createElement("nav");
   const frames: FrameRequestCallback[] = [];
@@ -87,18 +84,14 @@ test("wide sidebar navigation does not close or focus the hidden compact disclos
   contents.refresh();
   frames.shift()!(0);
 
-  const disclosure = host.querySelector("details")!;
-  const summary = host.querySelector<HTMLElement>("summary")!;
-  disclosure.open = true;
-  summary.style.display = "none";
-  host.querySelector<HTMLButtonElement>(".contents-link")!.click();
-
+  const link = host.querySelector<HTMLButtonElement>(".contents-link")!;
+  expect(link.querySelectorAll(".contents-link-label")).toHaveLength(1);
+  expect(link.textContent).toBe("First section");
+  link.click();
   expect(onNavigate).toHaveBeenCalledWith(section);
-  expect(disclosure.open).toBe(true);
-  expect(document.activeElement).not.toBe(summary);
 });
 
-test("refresh coalesces a burst and preserves disclosure state when a title changes", () => {
+test("refresh coalesces a burst and preserves the list shell when a title changes", () => {
   const editor = document.createElement("div");
   const host = document.createElement("nav");
   const frames: FrameRequestCallback[] = [];
@@ -116,12 +109,11 @@ test("refresh coalesces a burst and preserves disclosure state when a title chan
   expect(frames).toHaveLength(1);
   frames.shift()!(0);
 
-  const disclosure = host.querySelector("details")!;
-  disclosure.open = true;
+  const list = host.querySelector(".contents-list");
   title.textContent = "After";
   contents.refresh();
   frames.shift()!(1);
 
-  expect(disclosure.open).toBe(true);
+  expect(host.querySelector(".contents-list")).toBe(list);
   expect(host.querySelector(".contents-link")?.textContent).toBe("After");
 });
