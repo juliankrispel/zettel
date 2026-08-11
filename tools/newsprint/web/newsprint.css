@@ -606,7 +606,7 @@ header#masthead .ui-tooltip {
   font-weight: 600;
   font-size: clamp(1.8rem, 2.6vw, 2.3rem);
   letter-spacing: 0.004em;
-  margin: 0 0 0.4rem;
+  margin: 2rem 0 0.4rem;
   line-height: 1.2;
 }
 #editor h2 {
@@ -627,6 +627,11 @@ header#masthead .ui-tooltip {
 #editor h2,
 #editor h3 {
   scroll-margin-top: calc(var(--masthead-height, 3.25rem) + 3rem);
+}
+#editor h1:first-child,
+#editor h2:first-child,
+#editor h3:first-child {
+  margin-top: 0;
 }
 #editor p {
   margin: 0;
