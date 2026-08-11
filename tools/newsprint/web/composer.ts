@@ -29,6 +29,7 @@ import { initialOf, menuPlacement, type MentionableSeat } from "./mention-menu.t
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
 import { REPLY_FEATURES, registerSurface } from "./surfaces.ts";
 import { createReplyEditor } from "./reply-editor.ts";
+import { attachComposerLayout } from "./composer-layout.ts";
 
 export interface Composer {
   readonly el: HTMLElement;
@@ -192,6 +193,11 @@ export const createComposer = (opts: {
   preview.hidden = true;
 
   el.append(editorHost, preview, send);
+
+  // The shell stays mounted for the composer's whole lifetime, so its focus expansion,
+  // separator, and caret-visibility controller do too. Like the editor itself, this is wired
+  // once rather than reattached on every thread switch.
+  const composerLayout = attachComposerLayout(el, editorHost);
 
   // Per-thread drafts, keyed by handle. `current` is the thread the draft editor's live Doc
   // currently belongs to (or `null` before the first `setThread` call) -- NOT necessarily the
@@ -405,6 +411,7 @@ export const createComposer = (opts: {
     // points at. Neither is reachable from `el.remove()`.
     destroy() {
       closeMenu();
+      composerLayout.destroy();
       detachToolbar();
       surfaceHandle.unregister();
       draft.destroy();

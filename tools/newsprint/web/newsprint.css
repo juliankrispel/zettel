@@ -1182,7 +1182,7 @@ body[data-comments-sidebar="hidden"] #rail {
   width: min(var(--pane-effective-width), 100vw);
   max-width: 100vw;
   overflow-y: auto;
-  padding: 0 2rem 4vh;
+  padding: 0 2rem;
   background: #f7f3e9;
   border-left: 1px solid rgba(122, 74, 31, 0.25);
   box-shadow: -0.5rem 0 1.5rem rgba(26, 23, 18, 0.08);
@@ -1232,7 +1232,7 @@ body[data-comments-sidebar="hidden"] #rail {
   #pane {
     width: 100vw;
     max-width: 100vw;
-    padding: 0 1rem 2rem;
+    padding: 0 1rem;
     border-left: none;
   }
   #pane-resize { display: none; }
@@ -1628,26 +1628,89 @@ body.is-resizing-pane {
 }
 
 /* The composer (Task 7): a static sibling of `#pane-body`, appended once by main.ts and never
-   rebuilt (composer.ts). Laid out below the replies, pinned to the bottom of the reading
-   measure by `#pane`'s own flex-independence -- `#pane` scrolls as a whole, so this is a normal
-   flow child, not `position: sticky`, which would need a second scroll container to matter. */
+   rebuilt (composer.ts). It is the Margin's sticky footer: the conversation keeps the pane's
+   one established scroll container, while the place to write remains on screen at every
+   reading offset. Focus expands the compact resting strip; the separator and JS-owned custom
+   property provide the bounded manual height. */
 #pane-composer {
-  position: relative;
+  --composer-collapsed-height: 4.25rem;
+  --composer-expanded-height: 10rem;
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
   display: flex;
+  flex: none;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 0.35rem;
+  height: var(--composer-collapsed-height);
   margin-top: 1.2rem;
-  padding-top: 0.8rem;
-  border-top: 1px solid rgba(122, 74, 31, 0.15);
+  padding: 0.72rem 0 max(0.8rem, env(safe-area-inset-bottom));
+  background: #f7f3e9;
+  transition: height 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+#pane-composer::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset-block: 0;
+  left: 50%;
+  width: min(var(--pane-effective-width), 100vw);
+  background: #f7f3e9;
+  box-shadow: 0 -0.45rem 0.8rem rgba(26, 23, 18, 0.035);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+#pane-composer:focus-within,
+#pane-composer.is-expanded,
+#pane-composer.is-resizing {
+  height: var(--composer-expanded-height);
+  max-height: min(58vh, 22rem);
+}
+@media (prefers-reduced-motion: reduce) {
+  #pane-composer { transition: none; }
 }
 /* The static `.composer-tools` row and its four `.composer-tool` buttons are GONE, markup and
    rules together — the composer's tools float now, like the document's. */
 #pane-composer[hidden] { display: none; }
+.composer-resize {
+  position: absolute;
+  top: -0.45rem;
+  left: 50%;
+  width: min(var(--pane-effective-width), 100vw);
+  height: 0.9rem;
+  cursor: row-resize;
+  touch-action: none;
+  transform: translateX(-50%);
+}
+.composer-resize::after {
+  content: "";
+  position: absolute;
+  top: 0.45rem;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: rgba(122, 74, 31, 0.18);
+  transition: background 140ms ease, height 140ms ease;
+}
+.composer-resize:hover::after,
+.composer-resize:focus-visible::after,
+#pane-composer.is-resizing .composer-resize::after {
+  height: 2px;
+  background: rgba(122, 74, 31, 0.48);
+}
+.composer-resize:focus-visible { outline: none; }
+body.is-resizing-composer {
+  cursor: row-resize;
+  user-select: none;
+}
 .composer-input {
   box-sizing: border-box;
-  min-height: 4.8rem;
-  max-height: 15rem;
+  flex: 1 1 auto;
+  min-height: 1.45rem;
+  max-height: none;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 0.65rem;
   font-family: inherit;
   font-size: 0.94rem;
   line-height: 1.5;
@@ -1671,6 +1734,9 @@ body.is-resizing-pane {
      without it from c39c931 — the commit that turned it from a <textarea>, which never had
      the problem, into a mounted editor, which does. */
   white-space: pre-wrap;
+}
+#pane-composer:not(:focus-within):not(.is-expanded) .composer-mentions {
+  display: none;
 }
 /* With the box gone, emptiness needs a word rather than an outline. `:empty` covers the
    pre-mount field; the `p:only-child:empty` arm covers the mounted editor's single empty

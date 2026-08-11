@@ -65,6 +65,16 @@ const dragPane = async (page: Page, deltaX: number): Promise<void> => {
 const dragPaneWider = (page: Page): Promise<void> => dragPane(page, -120);
 const dragPaneNarrower = (page: Page): Promise<void> => dragPane(page, 120);
 
+const dragComposer = async (page: Page, deltaY: number): Promise<void> => {
+  const resize = await page.locator(".composer-resize").boundingBox();
+  expect(resize, "the reply editor exposes its horizontal separator").not.toBeNull();
+  await page.mouse.move(resize!.x + resize!.width / 2, resize!.y + resize!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(resize!.x + resize!.width / 2, resize!.y + deltaY, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForTimeout(220);
+};
+
 test("the wide Margin docks beside live prose, remeasures its rail, and becomes a handset overlay", async ({ page }) => {
   const s = await startSession({ prefix: "docked-margin-e2e-", seat: "agent" });
   try {
@@ -255,6 +265,137 @@ test("the wide Margin docks beside live prose, remeasures its rail, and becomes 
     await test.info().attach("docked-margin-handset", {
       body: await page.screenshot(), contentType: "image/png",
     });
+  } finally {
+    s.stop();
+  }
+});
+
+test("the reply editor stays pinned, expands on focus, resizes within bounds, and gently reveals an offscreen caret", async ({ page }) => {
+  const s = await startSession({ prefix: "docked-composer-e2e-", seat: "agent" });
+  try {
+    await page.setViewportSize({ width: 1200, height: 640 });
+    const thread = await seedWrappingThread(page, s);
+    for (let i = 0; i < 11; i++) {
+      const reply = zettel([
+        "--agent", `agent/reader-${i}`, "reply", s.rec, thread,
+        `Reply ${i} makes the conversation tall enough to read behind the pinned editor.`,
+      ], s.home);
+      expect(reply.status, reply.stderr || reply.stdout).toBe(0);
+    }
+
+    await page.locator(`.rail-card[data-thread="${thread}"]`).click();
+    await expect(page.locator(".turn")).toHaveCount(12, { timeout: 10_000 });
+    const resting = await page.evaluate(() => {
+      const pane = document.getElementById("pane")!;
+      const composer = document.getElementById("pane-composer")!;
+      const p = pane.getBoundingClientRect();
+      const c = composer.getBoundingClientRect();
+      return {
+        paneBottom: p.bottom,
+        composerBottom: c.bottom,
+        height: c.height,
+        root: Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+        overflows: pane.scrollHeight > pane.clientHeight,
+      };
+    });
+    expect(resting.overflows, "fixture: the Margin must have something to scroll behind the footer").toBe(true);
+    expect(Math.abs(resting.composerBottom - resting.paneBottom), "the resting composer left the screen bottom").toBeLessThanOrEqual(1);
+    expect(resting.height).toBeLessThan(resting.root * 6);
+
+    for (const edge of [0, 1]) {
+      const pinned = await page.evaluate((atEnd) => {
+        const pane = document.getElementById("pane")!;
+        pane.scrollTop = atEnd ? pane.scrollHeight : 0;
+        const p = pane.getBoundingClientRect();
+        const c = document.getElementById("pane-composer")!.getBoundingClientRect();
+        return { delta: c.bottom - p.bottom, scrollTop: pane.scrollTop };
+      }, edge);
+      if (edge === 1) expect(pinned.scrollTop).toBeGreaterThan(0);
+      expect(Math.abs(pinned.delta), `composer is not pinned at scroll edge ${edge}`).toBeLessThanOrEqual(1);
+    }
+
+    const input = page.locator(".composer-input");
+    await input.click();
+    await page.waitForTimeout(220);
+    const expanded = await page.evaluate(() => {
+      const pane = document.getElementById("pane")!.getBoundingClientRect();
+      const composer = document.getElementById("pane-composer")!.getBoundingClientRect();
+      const root = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+      return { paneHeight: pane.height, height: composer.height, bottom: composer.bottom, paneBottom: pane.bottom, root };
+    });
+    expect(expanded.height).toBeGreaterThanOrEqual(expanded.root * 8 - 2);
+    expect(Math.abs(expanded.bottom - expanded.paneBottom)).toBeLessThanOrEqual(1);
+
+    await dragComposer(page, -1000);
+    const maximum = await page.evaluate(() => {
+      const pane = document.getElementById("pane")!.getBoundingClientRect();
+      const composer = document.getElementById("pane-composer")!.getBoundingClientRect();
+      const root = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+      return { paneHeight: pane.height, height: composer.height, root };
+    });
+    expect(maximum.height).toBeLessThanOrEqual(Math.min(maximum.root * 22, maximum.paneHeight * 0.58) + 2);
+
+    await dragComposer(page, 1000);
+    const minimum = await page.evaluate(() => {
+      const composer = document.getElementById("pane-composer")!.getBoundingClientRect();
+      const root = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+      return { height: composer.height, root };
+    });
+    expect(minimum.height).toBeGreaterThanOrEqual(minimum.root * 8 - 2);
+
+    await page.locator(".pane-locate").focus();
+    await page.waitForTimeout(220);
+    const contracted = await page.locator("#pane-composer").boundingBox();
+    expect(contracted!.height).toBeLessThan(minimum.root * 6);
+
+    await input.click();
+    for (let i = 0; i < 18; i++) {
+      await page.keyboard.type(`caret line ${i}`, { delay: 2 });
+      await page.keyboard.press("Enter");
+    }
+    await page.evaluate(() => {
+      const host = document.querySelector<HTMLElement>(".composer-input")!;
+      const original = host.scrollTo.bind(host);
+      const probe = { calls: 0, behaviors: [] as string[] };
+      (window as unknown as { __caretScrollProbe: typeof probe }).__caretScrollProbe = probe;
+      host.scrollTo = ((options: ScrollToOptions) => {
+        probe.calls += 1;
+        probe.behaviors.push(options.behavior ?? "auto");
+        original(options);
+      }) as typeof host.scrollTo;
+      host.scrollTop = host.scrollHeight;
+      const first = document.createTreeWalker(host, NodeFilter.SHOW_TEXT).nextNode() as Text;
+      const range = document.createRange();
+      range.setStart(first, 0);
+      range.collapse(true);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+    });
+
+    await expect.poll(() => page.evaluate(() =>
+      (window as unknown as { __caretScrollProbe: { calls: number } }).__caretScrollProbe.calls,
+    )).toBeGreaterThan(0);
+    await expect.poll(() => page.evaluate(() => {
+      const host = document.querySelector<HTMLElement>(".composer-input")!;
+      const selection = window.getSelection()!;
+      const caret = selection.getRangeAt(0).getBoundingClientRect();
+      const rect = host.getBoundingClientRect();
+      return caret.top >= rect.top + 8 && caret.bottom <= rect.bottom - 8;
+    }), { timeout: 3_000 }).toBe(true);
+
+    const corrected = await page.evaluate(() => {
+      const probe = (window as unknown as { __caretScrollProbe: { calls: number; behaviors: string[] } }).__caretScrollProbe;
+      return { calls: probe.calls, behaviors: probe.behaviors };
+    });
+    expect(corrected.behaviors[0]).toBe("smooth");
+    await page.evaluate(() => {
+      for (let i = 0; i < 6; i++) document.dispatchEvent(new Event("selectionchange"));
+    });
+    await page.waitForTimeout(120);
+    expect(await page.evaluate(() =>
+      (window as unknown as { __caretScrollProbe: { calls: number } }).__caretScrollProbe.calls,
+    ), "an already-visible caret must not retrigger scrolling").toBe(corrected.calls);
   } finally {
     s.stop();
   }
