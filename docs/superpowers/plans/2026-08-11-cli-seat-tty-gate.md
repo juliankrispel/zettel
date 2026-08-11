@@ -15,7 +15,7 @@
 - **The TTY gate is not touched.** `resolveSeat`, `requireAgent`, and `allowGlobal: process.stdin.isTTY` are out of scope. Ratified by Julian on 2026-08-10; a change there is a different slice.
 - **The harness's `zettel()` helper gains no seat.** It must remain able to express a write with no seat, because the CLI's refusal path is a real behaviour something has to be able to reach. Name the seat at the call site.
 - **Do not export `SEAT` from `harness.ts`.** The seat reaches call sites as `Session.seat`. Two ways to name one seat is how one of them drifts.
-- **No record writes.** This slice appends no transaction to any `.zettel` directory. If a `*.zettel/txns/` file appears in `git status`, it came from another live session — leave it, do not stage it (AGENTS.md).
+- **Exactly one record write, in Task 4 Step 3.** Tasks 1–3 append no transaction to any `.zettel` directory; Task 4 files the roadmap row through `zettel comment`, which is a record write and is the point of Acceptance §8. Outside that one step, a `*.zettel/txns/` file appearing in `git status` came from another live session — leave it, do not stage it, do not pause over it (AGENTS.md). Record files commit alone, never mixed into a code or docs commit.
 - **Never `git add -A` or `git add .`.** Stage the paths named in each Commit step, and only those.
 - **Existing assertions must keep passing.** `seat-verb.test.ts:133` and `seat-not-inherited.test.ts:86` match `/seat stored : .*identity\.json/`. The new wording goes on its **own line**, so those regexes are unaffected. Do not rewrite the existing line.
 
