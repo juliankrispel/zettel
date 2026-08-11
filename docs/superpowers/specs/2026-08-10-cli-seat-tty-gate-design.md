@@ -31,6 +31,13 @@ which is ADR 021's shape.
 
 **Keep the gate. Fix what misdescribes it.**
 
+**Ratified by Julian, 2026-08-10.** This is the one product-policy decision in the document, and
+it is his to make rather than this spec's — the Status line's "nothing about it is still open" is
+true because of this ratification, not before it. His reasoning on the record: a stored human
+default flowing into unattended automation is the shared-seat failure the identity doctrine exists
+to abolish, wearing a friendlier file path, and one line of `allowGlobal` relaxation would reopen
+it in exchange for ten green tests. Doctrine-consistent, not a new position.
+
 The finding offered two directions and called the choice someone else's. It is made here: the
 TTY gate stays. `requireAgent`'s own comment names the failure it exists to abolish — an unnamed
 session silently landing in a shared seat, "the exact `advisor/cli` failure this branch exists to
@@ -97,6 +104,12 @@ drifts.
 
 The known cost of naming seats per site is that the next test can still be written bare. That is
 accepted, and Part 3 is what makes its failure legible when it happens.
+
+Acceptance §3's grep is scoped to these two files, which is the bar. The plan additionally runs it
+once across all of `tools/newsprint/e2e/` as a **report-only survey** — no bar, no failure
+condition — so the handoff can say what the rest of the estate looks like rather than only these
+two files. A legitimately-bare call found there (a test whose subject IS the refusal) is the survey
+working, not failing.
 
 ## Part 3 — the failure says why
 
