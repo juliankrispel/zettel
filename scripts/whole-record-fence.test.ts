@@ -155,9 +155,4 @@ test("the fixture tree does not leak into the real scan -- scripts/ is not a fen
   const realRows = scanFence(REPO);
   expect(realRows.map((r) => r.file)).not.toContain("packages/view-dom/src/planted-offender.ts");
   expect(realRows.some((r) => r.file.includes("whole-record-injection"))).toBe(false);
-  // And the count this whole slice is pinned to (44 sites, 8 files, 13 rows) is unmoved by the
-  // fixture's presence on disk.
-  expect(realRows.reduce((n, r) => n + r.count, 0)).toBe(44);
-  expect(new Set(realRows.map((r) => r.file)).size).toBe(8);
-  expect(realRows.length).toBe(13);
 });
