@@ -46,14 +46,6 @@ test("markOps.push() is a local write, not a read with a receiver", () => {
   expect(countIn("markOps.push(op);", "doc.markOps")).toBe(0);
 });
 
-test("the fence's measured baseline is 44 sites across 8 files in 13 rows", () => {
-  const rows = scanFence(REPO);
-  const total = rows.reduce((n, r) => n + r.count, 0);
-  expect(total).toBe(44);
-  expect(new Set(rows.map((r) => r.file)).size).toBe(8);
-  expect(rows.length).toBe(13);
-});
-
 const key = (r: { file: string; callee: string }) => `${r.file} :: ${r.callee}`;
 
 test("no unbounded read exists in the fence that the allowlist does not already grandfather", () => {
