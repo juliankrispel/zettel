@@ -11,6 +11,7 @@ import {
   Link2Off,
   List,
   MessageSquarePlus,
+  Pencil,
   Pilcrow,
   Quote,
   SquareCode,
@@ -195,7 +196,7 @@ const FloatingToolbar = (props: ToolbarProps) => {
           ) : (
             <span className="floating-link-target" title={props.linkValue}>{props.linkValue}</span>
           )}
-          <IconButton label="Edit link" onClick={props.onOpenLink}><Link {...iconProps} /></IconButton>
+          <IconButton label="Edit link" onClick={props.onOpenLink}><Pencil {...iconProps} /></IconButton>
           <IconButton label="Close link preview" onClick={props.onCloseLink}><X {...iconProps} /></IconButton>
         </div>
       ) : (

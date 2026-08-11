@@ -344,6 +344,7 @@ test("editor links reveal their preview without opening, while the preview URL r
   expect(open.getAttribute("target")).toBe("_blank");
   expect(open.getAttribute("rel")).toBe("noopener noreferrer");
   expect(getComputedStyle(open).cursor).toBe("pointer");
+  expect(preview.querySelector("button[aria-label='Edit link'] svg.lucide-pencil")).not.toBeNull();
 
   preview.querySelector<HTMLButtonElement>("[aria-label='Close link preview']")!.click();
   expect(document.querySelector(".floating-link-preview")).toBeNull();
