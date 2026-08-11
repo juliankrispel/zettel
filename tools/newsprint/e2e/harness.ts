@@ -87,6 +87,11 @@ export const txnNames = (rec: string): string[] => {
 export interface Session {
   readonly rec: string;
   readonly home: string;
+  // The seat this record was born with, and the seat its browser surface writes as (`?agent=`
+  // in `url` below). A CLI write in a test must name a seat: the stored global default is read
+  // only from a terminal, and this harness drives the CLI through `spawnSync`, which is never
+  // one. Exposed here rather than by exporting `SEAT` so there is exactly one name for it.
+  readonly seat: string;
   readonly url: string;
   readonly butlerUrl: string;
   readonly butler: ChildProcess;
@@ -183,7 +188,7 @@ export const startSession = async (opts: SessionOptions = {}): Promise<Session> 
   await waitFor(`http://127.0.0.1:${sport}/index.html`);
 
   return {
-    rec, home, butlerUrl,
+    rec, home, seat, butlerUrl,
     url:
       `http://127.0.0.1:${sport}/?butler=${encodeURIComponent(butlerUrl)}` +
       `&agent=${encodeURIComponent(seat)}&doc=${encodeURIComponent(rec)}`,

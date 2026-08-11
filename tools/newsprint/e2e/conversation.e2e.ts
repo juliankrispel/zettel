@@ -78,7 +78,8 @@ test("G3: an anchor split into >=3 spans positions the rail indicator at the uni
       "uniform", "victor", "whiskey", "xray", "yankee", "zulu", "alphatwo", "bravotwo", "charlietwo", "deltatwo"];
     const para = [...words, linked, ...tail].join(" ");
     const before = txnNames(s.rec);
-    expect(zettel(["append", s.rec, para], s.home).status).toBe(0);
+    const appended = zettel(["--agent", s.seat, "append", s.rec, para], s.home);
+    expect(appended.status, appended.stderr || appended.stdout).toBe(0);
 
     // The page was already booted BEFORE this txn landed -- the SSE `/events` connection
     // (main.ts's `connect()`) delivers it live, so the paint this gate measures is a fresh
@@ -90,7 +91,8 @@ test("G3: an anchor split into >=3 spans positions the rail indicator at the uni
     await expect(page.locator("#editor")).toContainText("juliet kilo lima", { timeout: 10_000 });
 
     const handle = blockHandleFor(s.rec, s.home, "alpha bravo charlie");
-    expect(zettel(["comment", s.rec, handle, "note"], s.home).status).toBe(0);
+    const commented = zettel(["--agent", s.seat, "comment", s.rec, handle, "note"], s.home);
+    expect(commented.status, commented.stderr || commented.stdout).toBe(0);
 
     await expect(page.locator(".rail-card")).toHaveCount(1, { timeout: 10_000 });
     const threadHandle = await page.locator(".rail-card").first().getAttribute("data-thread");
@@ -157,7 +159,8 @@ test("G5-ii: after clicking Send, real keystrokes land in the composer, not the 
     // parked is therefore no longer a workaround to avoid -- it is the real-Chromium half of
     // that fix's proof, and the `.rail-card` assertion below is what would go red without it.
     const handle = blockHandleFor(s.rec, s.home, "a paragraph a thread");
-    expect(zettel(["comment", s.rec, handle, "opening note"], s.home).status).toBe(0);
+    const commented = zettel(["--agent", s.seat, "comment", s.rec, handle, "opening note"], s.home);
+    expect(commented.status, commented.stderr || commented.stdout).toBe(0);
 
     await expect(page.locator(".rail-card")).toHaveCount(1, { timeout: 10_000 });
     await page.locator(".rail-card").first().click();
@@ -207,7 +210,8 @@ test("clicking a text anchor opens its comment thread without duplicating the qu
     await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);
 
     const handle = blockHandleFor(s.rec, s.home, "anchored text should");
-    expect(zettel(["comment", s.rec, handle, "opening note"], s.home).status).toBe(0);
+    const commented = zettel(["--agent", s.seat, "comment", s.rec, handle, "opening note"], s.home);
+    expect(commented.status, commented.stderr || commented.stdout).toBe(0);
 
     const card = page.locator(".rail-card").first();
     await expect(card).toHaveCount(1, { timeout: 10_000 });
@@ -252,7 +256,8 @@ test("mentions UX: a never-written watcher appears in the menu, mints visibly, a
     await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);
 
     const handle = blockHandleFor(s.rec, s.home, "a paragraph that needs");
-    expect(zettel(["comment", s.rec, handle, "opening note"], s.home).status).toBe(0);
+    const commented = zettel(["--agent", s.seat, "comment", s.rec, handle, "opening note"], s.home);
+    expect(commented.status, commented.stderr || commented.stdout).toBe(0);
     await expect(page.locator(".rail-card")).toHaveCount(1, { timeout: 10_000 });
     await page.locator(".rail-card").first().click();
 
@@ -354,11 +359,12 @@ test("carried (Task 5 review): the resolved/orphaned group is never absolutely p
     await typeInto(page, "a paragraph whose thread will be resolved into the group");
     await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);
     const handle = blockHandleFor(s.rec, s.home, "a paragraph whose thread");
-    const commented = zettel(["comment", s.rec, handle, "note"], s.home);
-    expect(commented.status).toBe(0);
+    const commented = zettel(["--agent", s.seat, "comment", s.rec, handle, "note"], s.home);
+    expect(commented.status, commented.stderr || commented.stdout).toBe(0);
     const threadHandle = /thread (\S+)/.exec(commented.stdout)?.[1];
     expect(threadHandle).toBeTruthy();
-    expect(zettel(["resolve", s.rec, threadHandle!], s.home).status).toBe(0);
+    const resolved = zettel(["--agent", s.seat, "resolve", s.rec, threadHandle!], s.home);
+    expect(resolved.status, resolved.stderr || resolved.stdout).toBe(0);
 
     await expect(page.locator(".rail-group")).toBeVisible({ timeout: 10_000 });
 
@@ -398,12 +404,14 @@ test("carried (Task 5 review): a late anchor on a tall record is reached by page
     // 40 short, distinct paragraphs -- comfortably taller than any one viewport.
     const paras = Array.from({ length: 40 }, (_, i) => `paragraph number ${i} of the tall record`);
     const before = txnNames(s.rec);
-    expect(zettel(["append", s.rec, paras.join("\n\n")], s.home).status).toBe(0);
+    const appended = zettel(["--agent", s.seat, "append", s.rec, paras.join("\n\n")], s.home);
+    expect(appended.status, appended.stderr || appended.stdout).toBe(0);
     await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(before.length);
     await expect(page.locator("#editor")).toContainText("paragraph number 35 of the tall record", { timeout: 10_000 });
 
     const handle = blockHandleFor(s.rec, s.home, "paragraph number 35 of the tall record");
-    expect(zettel(["comment", s.rec, handle, "note"], s.home).status).toBe(0);
+    const commented = zettel(["--agent", s.seat, "comment", s.rec, handle, "note"], s.home);
+    expect(commented.status, commented.stderr || commented.stdout).toBe(0);
     await expect(page.locator(".rail-card")).toHaveCount(1, { timeout: 10_000 });
 
     // Scroll the late anchor's own paragraph into view (ordinary page scroll -- there is no
@@ -459,7 +467,8 @@ test("carried (Task 9 review): could not reproduce a genuinely all-zero Range re
     await page.goto(s.url);
     await waitUntilReady(page);
 
-    expect(zettel(["append", s.rec, "aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd eeeeeeeeee ffffffffff"], s.home).status).toBe(0);
+    const appended = zettel(["--agent", s.seat, "append", s.rec, "aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd eeeeeeeeee ffffffffff"], s.home);
+    expect(appended.status, appended.stderr || appended.stdout).toBe(0);
     await expect(page.locator("#editor")).toContainText("aaaaaaaaaa", { timeout: 10_000 });
 
     // Attempt 1: every space in a wrapped paragraph under `white-space: pre-wrap`.
@@ -622,7 +631,8 @@ test("FINDING 2: a refused write shows a visible banner and leaves the composer'
     await typeInto(page, "a paragraph a thread will anchor to");
     await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);
     const handle = blockHandleFor(s.rec, s.home, "a paragraph a thread");
-    expect(zettel(["--agent", "julian-krispel", "comment", s.rec, handle, "opening note"], s.home).status).toBe(0);
+    const commented = zettel(["--agent", s.seat, "comment", s.rec, handle, "opening note"], s.home);
+    expect(commented.status, commented.stderr || commented.stdout).toBe(0);
 
     await expect(page.locator(".rail-card")).toHaveCount(1, { timeout: 10_000 });
     await page.locator(".rail-card").first().click();
