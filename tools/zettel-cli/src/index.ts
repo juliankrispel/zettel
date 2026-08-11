@@ -11,7 +11,7 @@ import { registerCommentIsland } from "@zettel/island-comment";
 import { registerGlossIsland } from "@zettel/island-gloss";
 import { registerFigureIsland } from "@zettel/island-figure";
 import { Client } from "../../collab-proto/src/client-core.ts";
-import { loadDoc } from "../../collab-proto/src/doc-dir.ts";
+import { loadDoc, type TxnFile } from "../../collab-proto/src/doc-dir.ts";
 import { readThreads, seatsInDoc, mentionedSeats } from "@zettel/marginalia";
 import { parseArgv, CLI_OPTIONS, TEXT_AFTER } from "./args.ts";
 import { runWatch } from "./watch/index.ts";
@@ -36,6 +36,7 @@ import {
   renderThreads, resolveThread, threadHandleExists, unlabeledHandle,
   type BlockReading,
 } from "./reading.ts";
+import { splitBeats } from "./beats.ts";
 import { findReadings, renderFindJson, renderFindText } from "./find.ts";
 import { readSince, renderSince } from "./since.ts";
 import {
@@ -286,9 +287,34 @@ const mintableSeats = async (doc: Doc, butler: string | null): Promise<readonly 
 // Read back what the txn ACTUALLY summons, through the same function `zettel watch` routes on,
 // rather than reporting what we hoped to mint. An `@token` that did not become a mention object
 // is otherwise indistinguishable on screen from one that did — the silence row 19 was found in.
-const summoned = (file: { json: string }): string => {
-  const seats = mentionedSeats(JSON.parse(file.json));
+const summoned = (...files: readonly { json: string }[]): string => {
+  const seats = [...new Set(files.flatMap((f) => mentionedSeats(JSON.parse(f.json))))];
   return seats.length > 0 ? ` · summoned ${seats.join(", ")}` : "";
+};
+
+// Silent when there is one beat, so the ordinary reply's line is exactly what it always was.
+const beatCount = (n: number): string => (n > 1 ? ` · ${n} beats` : "");
+
+// ONE INVOCATION, SEVERAL TURNS.
+//
+// `splitBeats` decides where the turns are; this decides that a beat which cannot be built
+// writes NOTHING. Every file is built first -- and building is what commits each beat to the
+// in-memory doc and allocates its counters -- so a throw on beat 3 cannot leave beats 1 and 2
+// on disk as a half-delivered answer. The disk writes happen only once all of them exist.
+const buildBeats = (
+  c: Client,
+  thread: string,
+  markdown: string,
+  seats: readonly string[],
+  message: string | null,
+): TxnFile[] => {
+  const beats = splitBeats(markdown);
+  if (beats.length === 0) {
+    throw new Error(
+      "the reply has no text -- only `---` separators. Nothing was written.",
+    );
+  }
+  return beats.map((beat) => withTxnMessage(c.reply(thread, beat, Date.now(), seats), message));
 };
 
 const shellQuote = (s: string): string => `'${s.split("'").join(`'"'"'`)}'`;
@@ -461,12 +487,9 @@ const cmdReply = async (
       "or pass any reply= handle inside that thread.",
     );
   }
-  const file = withTxnMessage(
-    c.reply(target.thread.handle, textArg, Date.now(), await mintableSeats(c.doc, butler)),
-    message,
-  );
-  writeTxn(dir, file);
-  console.log(`replied to ${target.thread.handle}${target.source === "reply" ? ` via ${thread}` : ""}${summoned(file)}${actingSuffix()}`);
+  const files = buildBeats(c, target.thread.handle, textArg, await mintableSeats(c.doc, butler), message);
+  for (const file of files) writeTxn(dir, file);
+  console.log(`replied to ${target.thread.handle}${target.source === "reply" ? ` via ${thread}` : ""}${beatCount(files.length)}${summoned(...files)}${actingSuffix()}`);
 };
 
 const cmdAnswer = async (
@@ -489,10 +512,10 @@ const cmdAnswer = async (
       `Pass a thread= handle, a reply= handle, or the wake file printed by 'zettel watch --next --json'.`,
     );
   }
-  const file = withTxnMessage(c.reply(thread, textArg, Date.now(), await mintableSeats(c.doc, butler)), message);
-  writeTxn(dir, file);
+  const files = buildBeats(c, thread, textArg, await mintableSeats(c.doc, butler), message);
+  for (const file of files) writeTxn(dir, file);
   await postWorking(butler, { seat: self, thread, file: wakeContext.thread === null ? null : targetArg }, true);
-  console.log(`answered ${targetArg} in ${thread}${summoned(file)}${actingSuffix()}`);
+  console.log(`answered ${targetArg} in ${thread}${beatCount(files.length)}${summoned(...files)}${actingSuffix()}`);
   if (butler !== null && wakeContext.thread !== null) {
     console.log(`resume watch: ${resumeWatchCommand({ dir, seat: self, butler })}`);
     console.log(`If the wake assigned work, do that work next and report progress on this thread; resume watch when idle.`);

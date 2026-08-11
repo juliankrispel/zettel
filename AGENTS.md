@@ -17,6 +17,7 @@ Default flow:
    - Always report progress, blockers, and completion back on the same wake thread via `zettel answer` or `zettel reply` — do not only finish in chat.
    - Resume watch only while idle or waiting on a human. Do not treat `resume watch` as the next action when work was assigned.
 6. Write only through `zettel append`, `zettel comment`, `zettel reply`, or `zettel answer`.
+7. A reply is a turn, and a turn is one point. When an answer has depth, send it as several turns rather than one slab: separate the beats with a line of exactly `---` and one `reply`/`answer` invocation files one reply per beat. Each beat gets its own handle, so a human can answer the third point without addressing the other three.
 
 Do not run `zettel edit`, start the browser editor, or use browser automation unless the user explicitly asks for the visual editor/browser.
 Do not manually edit transaction JSON except for low-level diagnostics.
@@ -36,3 +37,15 @@ Rules that follow:
 ## Newsprint-Only Delivery
 
 When a change is confined to `tools/newsprint/` and does not modify core packages, use proportionate focused verification and merge the completed branch into local `main` directly. It does not require a rigorous review cycle unless the user explicitly asks for one or the focused checks expose broader risk.
+
+## Worktrees And Branches — Where Main Lives
+
+`main` lives in the primary checkout. Worktrees hold feature branches, never `main` itself.
+
+Rules that follow:
+
+- **Never check `main` out into a worktree.** It strands the primary on whatever branch is left over, and it makes every other session's merge impossible without touching your tree. If you need main's content in a worktree, branch from it: `git worktree add .worktrees/<name> -b <branch> main`.
+- **Never work uncommitted on `main`, anywhere.** Substantial work always sits on a branch. If you find yourself with dirty files on `main`, run `git switch -c <branch>` where you stand — it is non-destructive and takes your dirty files with it.
+- **Never move another session's HEAD.** A worktree with uncommitted changes belongs to a live session; merging, checking out, or resetting inside it — however safe the content — pulls the floor out from under a running task. If their tree blocks you, report the block and wait or route around it; the fix belongs to that session or the owner.
+- **Leave the primary on `main` when you finish.** A primary checkout resting on a feature branch is a landmine for the next session that assumes it is standing on main.
+- **Symlinked `node_modules` in a fresh worktree resolves into the primary's packages.** Before trusting any test result from a worktree, verify with `realpath` that the workspace packages under test resolve inside the worktree, not the primary. Green from the wrong tree is not green.
