@@ -115,8 +115,29 @@ test("section navigation is a native hash link and still reports a deliberate ar
   expect(link.tagName).toBe("A");
   expect(link.getAttribute("href")).toBe("#9.d3JpdGVy");
 
-  link.click();
+  const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+  link.dispatchEvent(click);
+  expect(click.defaultPrevented, "Newsprint owns the scroll; the anchor must not jump first").toBe(true);
   expect(onNavigate).toHaveBeenCalledWith(section);
+});
+
+test("a contents hash remains a native fallback when no navigation controller is mounted", () => {
+  const editor = document.createElement("div");
+  const host = document.createElement("nav");
+  const frames: FrameRequestCallback[] = [];
+  editor.append(heading("h2", "writer:9", "First section"));
+
+  const contents = createTableOfContents({
+    editorHost: editor,
+    host,
+    requestFrame: (callback) => frames.push(callback) - 1,
+  });
+  contents.refresh();
+  frames.shift()!(0);
+
+  const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+  host.querySelector<HTMLAnchorElement>(".contents-link")!.dispatchEvent(click);
+  expect(click.defaultPrevented).toBe(false);
 });
 
 test("refresh coalesces a burst and preserves the list shell when a title changes", () => {

@@ -75,10 +75,15 @@ export const createTableOfContents = (opts: {
       title.className = "contents-link-label";
       title.textContent = entry.title;
       link.append(title);
-      link.addEventListener("click", () => {
+      link.addEventListener("click", (event) => {
         const heading = headingFor(opts.editorHost, entry.key);
         if (heading === null) return;
-        if (opts.onNavigate !== undefined) opts.onNavigate(heading);
+        if (opts.onNavigate !== undefined) {
+          // Keep the native href as a no-script fallback, but do not let its immediate fragment
+          // jump race Newsprint's centred smooth arrival when the controller is present.
+          event.preventDefault();
+          opts.onNavigate(heading);
+        }
       });
       item.append(link);
       return item;

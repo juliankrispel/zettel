@@ -37,7 +37,7 @@ test("a changed hash is a new deliberate arrival", () => {
   coordinator.destroy();
 });
 
-test("an instrumented link replays immediately and its native hashchange is not duplicated", () => {
+test("an instrumented link owns history and arrival without a native hashchange", () => {
   const arrivals: string[] = [];
   const coordinator = createPassageHashCoordinator({
     browser: window,
@@ -48,10 +48,11 @@ test("an instrumented link replays immediately and its native hashchange is not 
 
   coordinator.followLink("23.bG9jYWw");
   expect(arrivals).toEqual(["in-page-link:23.bG9jYWw"]);
+  expect(location.hash, "controlled links still create a native history entry").toBe("#23.bG9jYWw");
 
-  history.replaceState(null, "", "/#23.bG9jYWw");
+  history.replaceState(null, "", "/#29.cGVlcg");
   window.dispatchEvent(new HashChangeEvent("hashchange"));
-  expect(arrivals).toEqual(["in-page-link:23.bG9jYWw"]);
+  expect(arrivals).toEqual(["in-page-link:23.bG9jYWw", "hash:29.cGVlcg"]);
   coordinator.destroy();
 });
 

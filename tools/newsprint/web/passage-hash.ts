@@ -52,7 +52,12 @@ export const createPassageHashCoordinator = (
       if (handle !== null) options.arrive(handle, "hash");
     },
     followLink(handle) {
-      suppressedHashChange = handle;
+      // pushState updates history without dispatching hashchange or invoking the browser's
+      // competing fragment scroll. The controlled arrival below owns that one movement.
+      suppressedHashChange = null;
+      const url = new URL(options.browser.location.href);
+      url.hash = handle;
+      options.browser.history.pushState(null, "", url);
       options.arrive(handle, "in-page-link");
     },
     destroy() {

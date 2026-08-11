@@ -80,6 +80,7 @@ import {
   createPassageHashCoordinator,
   type PassageHashCoordinator,
 } from "./passage-hash.ts";
+import { scrollPassageIntoView } from "./passage-scroll.ts";
 import { createRemovedPassagePresenter } from "./removed-passage.ts";
 import { createFigureCaptionDoors, type FigureCaptionDoors } from "./figure-caption.ts";
 
@@ -320,6 +321,7 @@ const elementAtCollapsePoint = (position: number): HTMLElement | null => {
 const navigateToPassage = (
   target: Exclude<PassageResolution, { readonly kind: "unknown" }>,
   cause: PassageArrivalSource | "history-restore",
+  onArrived: () => void,
 ): void => {
   if (cause === "notification") {
     const url = new URL(location.href);
@@ -328,15 +330,15 @@ const navigateToPassage = (
   }
   if (target.kind === "removed") {
     removedPassage?.show(target.position);
+    onArrived();
     return;
   }
   removedPassage?.clear();
-  const scroll = (): void => target.element.scrollIntoView({
-    block: "center",
-    behavior: cause === "history-restore" ? "auto" : "smooth",
-  });
-  if (cause === "in-page-link") requestAnimationFrame(scroll);
-  else scroll();
+  scrollPassageIntoView(
+    target.element,
+    cause === "history-restore" ? "auto" : "smooth",
+    onArrived,
+  );
 };
 
 const attentionModel = () => buildAttention(arrivals.events(), {

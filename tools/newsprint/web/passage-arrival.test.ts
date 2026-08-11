@@ -24,14 +24,17 @@ test("a deliberate hash arrival navigates to and marks the resolved passage", ()
   expect(navigate).toHaveBeenCalledWith(
     { kind: "live", handle: element.id, blockKey: "writer:9", element },
     "hash",
+    expect.any(Function),
   );
+  expect(mark, "the marker waits for the navigation to settle").not.toHaveBeenCalled();
+  navigate.mock.calls[0]![2]();
   expect(mark).toHaveBeenCalledWith(element);
 });
 
 test("arrival source affects navigation but never the marker", () => {
   const element = document.createElement("p");
   const mark = vi.fn();
-  const navigate = vi.fn();
+  const navigate = vi.fn((...args: unknown[]) => { (args[2] as () => void)(); });
   const controller = createPassageArrivalController({
     resolve: (handle) => ({ kind: "live", handle, blockKey: "writer:9", element }),
     navigate,
@@ -50,12 +53,38 @@ test("arrival source affects navigation but never the marker", () => {
   expect(mark.mock.calls).toEqual([[element], [element], [element]]);
 });
 
+test("a superseded scroll cannot mark after a newer passage arrives", () => {
+  const first = document.createElement("p");
+  const second = document.createElement("p");
+  const completions: Array<() => void> = [];
+  const mark = vi.fn();
+  const controller = createPassageArrivalController({
+    resolve: (handle) => ({
+      kind: "live",
+      handle,
+      blockKey: handle,
+      element: handle === "first" ? first : second,
+    }),
+    navigate: (...args: unknown[]) => { completions.push(args[2] as () => void); },
+    marker: { mark, clear: vi.fn() },
+  });
+
+  controller.arrive("first", "hash");
+  controller.arrive("second", "hash");
+  completions[0]!();
+  expect(mark).not.toHaveBeenCalled();
+
+  completions[1]!();
+  expect(mark).toHaveBeenCalledOnce();
+  expect(mark).toHaveBeenCalledWith(second);
+});
+
 test("history restoration navigates without replaying the arrival marker", () => {
   const first = document.createElement("p");
   const restored = document.createElement("p");
   const mark = vi.fn();
   const clear = vi.fn();
-  const navigate = vi.fn();
+  const navigate = vi.fn((...args: unknown[]) => { (args[2] as () => void)(); });
   const controller = createPassageArrivalController({
     resolve: (handle) => ({
       kind: "live",
@@ -73,6 +102,7 @@ test("history restoration navigates without replaying the arrival marker", () =>
   expect(navigate).toHaveBeenLastCalledWith(
     { kind: "live", handle: "second", blockKey: "writer:2", element: restored },
     "history-restore",
+    expect.any(Function),
   );
   expect(mark).toHaveBeenCalledTimes(1);
   expect(clear).toHaveBeenCalledTimes(1);
@@ -135,6 +165,7 @@ test("a removed passage clears the old mark and navigates to its collapse point"
   expect(navigate).toHaveBeenLastCalledWith(
     { kind: "removed", handle: "removed", position: 17 },
     "hash",
+    expect.any(Function),
   );
 });
 

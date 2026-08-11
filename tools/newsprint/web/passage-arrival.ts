@@ -28,6 +28,12 @@ interface ArrivalMarker {
   clear(): void;
 }
 
+type PassageNavigator = (
+  target: LivePassage | RemovedPassage,
+  cause: PassageNavigationCause,
+  onArrived: () => void,
+) => void;
+
 /** Exit a historical rendering before resolving an arrival against the remounted live DOM. */
 export const runAfterScrubAtHead = (scrub: {
   readonly active: () => boolean;
@@ -58,11 +64,12 @@ export interface PassageArrivalController {
  */
 export const createPassageArrivalController = (opts: {
   readonly resolve: (handle: string) => PassageResolution;
-  readonly navigate: (target: LivePassage | RemovedPassage, cause: PassageNavigationCause) => void;
+  readonly navigate: PassageNavigator;
   readonly marker: ArrivalMarker;
 }): PassageArrivalController => {
   let activeBlockKey: string | null = null;
   let activeHandle: string | null = null;
+  let navigationGeneration = 0;
 
   const clearFor = (target: PassageResolution): void => {
     if (activeBlockKey === null) return;
@@ -74,22 +81,28 @@ export const createPassageArrivalController = (opts: {
 
   return {
     arrive: (handle, source) => {
+      const generation = ++navigationGeneration;
       const target = opts.resolve(handle);
       clearFor(target);
       if (target.kind === "unknown") return target.kind;
-      opts.navigate(target, source);
       if (target.kind === "live") {
-        opts.marker.mark(target.element);
         activeBlockKey = target.blockKey;
         activeHandle = target.handle;
       }
+      opts.navigate(target, source, () => {
+        if (generation !== navigationGeneration || target.kind !== "live") return;
+        const current = opts.resolve(target.handle);
+        if (current.kind !== "live" || current.blockKey !== target.blockKey) return;
+        opts.marker.mark(current.element);
+      });
       return target.kind;
     },
     restore: (handle) => {
+      navigationGeneration += 1;
       const target = opts.resolve(handle);
       clearFor(target);
       if (target.kind === "unknown") return target.kind;
-      opts.navigate(target, "history-restore");
+      opts.navigate(target, "history-restore", () => {});
       return target.kind;
     },
     clearIfAffected: (blockKeys) => {
@@ -97,6 +110,7 @@ export const createPassageArrivalController = (opts: {
       const current = opts.resolve(activeHandle);
       const targetWasRemoved = current.kind !== "live" || current.blockKey !== activeBlockKey;
       if (!targetWasRemoved && !blockKeys.includes(activeBlockKey)) return false;
+      navigationGeneration += 1;
       opts.marker.clear();
       activeBlockKey = null;
       activeHandle = null;
