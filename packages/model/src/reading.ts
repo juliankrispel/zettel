@@ -83,7 +83,25 @@ export interface BlockInfo {
   readonly parent: PositionId | "root";
 }
 
-export interface Reading {
+// Plain identity/type data only. In particular this is NOT an IslandRun: props and slot Docs
+// would reopen a path from Reading back into record-bearing objects.
+export interface TopLevelIsland {
+  readonly id: PositionId;
+  readonly islandType: string;
+}
+
+export interface IslandReading {
+  /**
+   * Every LIVE top-level island in document order. Output-sensitive on the production SumTree:
+   * O(1) for an island-free record, otherwise proportional to the island-bearing tree frontier
+   * and returned islands. Nested slot islands are deliberately excluded.
+   *
+   * Returns frozen PLAIN DATA -- no Run, props, slots, Doc or store reference crosses Reading.
+   */
+  topLevelIslands(): readonly TopLevelIsland[];
+}
+
+export interface Reading extends IslandReading {
   /**
    * The nearest STRICTLY PRECEDING block marker, for a CARET offset. O(log n), summary-guided.
    *
@@ -149,6 +167,23 @@ export interface Reading {
    */
   hasChildren(parentId: PositionId): boolean;
 }
+
+const topLevelIslandsIn = (doc: Doc): readonly TopLevelIsland[] => Object.freeze(
+  [...doc.store.liveIslands()].map((run) => Object.freeze({
+    // Clone as well as freeze: a plain PositionId is mutable at runtime despite its readonly
+    // TypeScript fields. Returning the run's own object would let a cast mutate store content
+    // through an API whose central promise is that no record-bearing reference escapes.
+    id: Object.freeze({ ...run.id }),
+    islandType: run.islandType,
+  })),
+);
+
+// The island query needs the SumTree's structural summary, not Reading's marker/mark index.
+// Keeping this constructor narrow prevents an island-free mount from eagerly recomputing that
+// unrelated index just to discover an empty result. Ordinary Reading composes the same facet.
+export const islandReadingOf = (doc: Doc): IslandReading => Object.freeze({
+  topLevelIslands: () => topLevelIslandsIn(doc),
+});
 
 // ── THE MEMO ──────────────────────────────────────────────────────────────────────────────────
 //
@@ -564,5 +599,6 @@ export const readingOf = (doc: Doc, hint?: readonly HintLink[]): Reading => {
       if (entry === undefined || entry.run === null || entry.run.deleted) return false;
       return (state.children.get(key) ?? 0) > 0;
     },
+    topLevelIslands: () => topLevelIslandsIn(doc),
   });
 };

@@ -1,4 +1,4 @@
-import { apply, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, readingOf, recordHint, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink } from "@zettel/model";
+import { apply, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink } from "@zettel/model";
 import { project, projector, type Decoration, type ProjTree } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
 import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset } from "./selection.js";
@@ -3446,8 +3446,7 @@ export const mount = (
   // single-step slot prefixes these bindings address. Empty for a table-less doc.
   const enumerateHostBindings = (): { key: string; host: HTMLElement; prefix: Path }[] => {
     const out: { key: string; host: HTMLElement; prefix: Path }[] = [];
-    for (const run of loop.getDoc().store.runs()) {
-      if (run.kind !== "island") continue;
+    for (const run of islandReadingOf(loop.getDoc()).topLevelIslands()) {
       const facet = getIslandView(run.islandType);
       if (facet?.binding === undefined) continue;
       const islandEl = rootEl.querySelector<HTMLElement>(`[data-z-island="${run.id.agent}:${run.id.counter}"]`);

@@ -146,6 +146,11 @@ export const arrayStore = (runs: readonly Run[], version = 0, changed: readonly 
         yield r;
       }
     },
+    // O(n), BY DESIGN -- arrayStore is the oracle/slot-doc backend. The production outer-doc
+    // SumTree implementation prunes island-free subtrees by summary.
+    liveIslands: function* () {
+      for (const r of runs) if (r.kind === "island" && r.deleted !== true) yield r;
+    },
     positionIdAt: (o) => positionIdAt(runs, o),
     offsetOf: (id) => offsetOf(runs, id),
     isDeleted: (id) => isDeleted(runs, id),

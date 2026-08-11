@@ -1,5 +1,5 @@
 import { pid, pidEquals, type PositionId } from "./ids.js";
-import { runLength, liveLength as runLiveLength, type Run, type TextRun } from "./runs.js";
+import { runLength, liveLength as runLiveLength, type IslandRun, type Run, type TextRun } from "./runs.js";
 import { spliceRuns, type InsertRef } from "./ops.js";
 import type { RunStore, Chunk, ChunkId } from "./store.js";
 import { idMapFromEntries, type IdMap } from "./id-hamt.js";
@@ -246,6 +246,16 @@ export const debugResetRunsFromLeafVisits = (): void => {
   runsFromLeafVisits = 0;
 };
 
+// Test-only instrumentation for the output-sensitive island walk. A content assertion cannot
+// distinguish summary-guided descent from flatten-and-filter: both return the same islands. The
+// leaf count makes the cost claim observable, including its sharpest case -- zero leaves entered
+// for an island-free tree.
+let liveIslandLeafVisits = 0;
+export const debugLiveIslandLeafVisits = (): number => liveIslandLeafVisits;
+export const debugResetLiveIslandLeafVisits = (): void => {
+  liveIslandLeafVisits = 0;
+};
+
 // Incremental idIndex update (M2 Task 3, Step B — the win): start from the
 // PREVIOUS version's HAMT and `.set` only the atoms belonging to `changedLeaves`
 // (the leaves in a path-copy edit's `replacements` map, flattened — i.e. new
@@ -381,6 +391,24 @@ const blockAt = (root: Node, offset: number): PositionId | null => {
   };
   walk(root);
   return last;
+};
+
+// Every LIVE top-level island in document order. Output-sensitive via islandCount: a zero root
+// returns without entering a leaf; otherwise only positive branches are descended. A positive
+// leaf may contain neighbouring non-island runs, bounded by LEAF_TARGET, so work is proportional
+// to the island-bearing tree frontier rather than the surrounding record.
+const liveIslands = function* (node: Node): Generator<IslandRun> {
+  if (node.summary.islandCount === 0) return;
+  if (node.kind === "leaf") {
+    liveIslandLeafVisits++;
+    for (const r of leafRuns(node)) {
+      if (r.kind === "island" && r.deleted !== true) yield r;
+    }
+    return;
+  }
+  for (const child of node.children) {
+    if (child.summary.islandCount > 0) yield* liveIslands(child);
+  }
 };
 
 // LIVE offset for a live id; collapse-point (live count before it) for a dead id.
@@ -1053,6 +1081,7 @@ const makeStore = (built: Built, epoch: number, changed: readonly ChunkId[], pre
         }
       }
     },
+    liveIslands: () => liveIslands(root),
     positionIdAt: (o) => positionIdAt(root, o),
     offsetOf: (id) => offsetOf(idIndex, leafIndex, leafStart, id),
     isDeleted: (id) => isDeleted(idIndex, id),
