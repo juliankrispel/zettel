@@ -60,7 +60,7 @@ test("a keystroke typed under the prompt-confirmed seat reaches the record and c
     // OUT: a new txn file, named for the confirmed seat, on disk.
     await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(before.length);
     const fresh = txnNames(s.rec).filter((n) => !before.includes(n));
-    expect(fresh.every((n) => n.startsWith("julian-krispel.")), fresh.join(",")).toBe(true);
+    expect(fresh.every((n) => n.startsWith(`${s.seat}.`)), fresh.join(",")).toBe(true);
 
     // ...and the CLI — a different reader entirely — sees the text.
     const read = zettel(["read", s.rec], s.home);
