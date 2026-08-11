@@ -1529,6 +1529,20 @@ const load = async (): Promise<void> => {
       scrubPrevPosition = count;
       applyFootprintFade($("editor"), doc, from === null || from === count ? [] : txnsBetween(from, count));
       paintScrubStrip(count);
+      // Fix round 2, Minor-1 (still elevated after round 1's partial fix): `from === null` is
+      // the SAME "first frame of this session" signal the footprint fade above uses. Round 1
+      // made `renderStrip` restore focus onto the new current tick ACROSS a rebuild, but that
+      // only fires when a tick ALREADY held focus before the rebuild -- on ENTRY nothing has,
+      // because focus is still on the "Time machine" button the reader just clicked. Without
+      // this, a keyboard user who enters scrub and arrows straight from that button sees no
+      // slip at any position: `hadTickFocus` reads false forever, the refocus never triggers,
+      // and the owner's ruling ("the scrubber is keyboard-driven by design... a hover-only slip
+      // makes the keyboard user scrub blind") is only half met -- entering IS the start of that
+      // keyboard journey, not a moment before it. Focusing the current tick here is what gives
+      // the FIRST arrow press something focused to move from.
+      if (from === null) {
+        $("scrub-strip-host").querySelector<HTMLElement>("[data-current]")?.focus();
+      }
     },
     logLength: () => client!.logKeys().length,
   });

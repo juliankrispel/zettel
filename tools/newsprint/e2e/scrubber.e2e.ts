@@ -49,6 +49,37 @@ test("the strip renders one tick per transaction, and scrubbing changes the read
   } finally { s.stop(); }
 });
 
+// FIX ROUND 2, MINOR-1 (STILL ELEVATED): the owner's ruling was that the focus path must be
+// real "because the scrubber is keyboard-driven by design and a hover-only slip makes the
+// keyboard user scrub blind." Round 1 made a tick's focus SURVIVE a rebuild once something was
+// already tick-focused -- but nothing moved focus onto a tick in the first place, so a keyboard
+// user's actual primary journey (click "Time machine", then arrow) started blind and stayed
+// blind through every arrow press. This is that journey, exactly, tested end to end rather than
+// unit-testing refocus in isolation: enter scrub, press ArrowLeft ONCE, and the slip must
+// already be showing real content.
+test("the keyboard journey is not blind: entering scrub then arrowing shows the slip immediately", async ({ page }) => {
+  const s = await startSession();
+  try {
+    seedTxns(s, ["alpha paragraph", "bravo paragraph", "charlie paragraph"]);
+    await open(page, s);
+
+    await page.click("[data-scrub-open]");
+    // Entry itself must focus the current tick -- otherwise the FIRST arrow press has nothing
+    // focused to move from, and `renderStrip`'s own refocus-across-rebuild (round 1) never gets
+    // a chance to fire at all.
+    await expect(page.locator("[data-tick][data-current]")).toBeFocused();
+
+    await page.keyboard.press("ArrowLeft");
+
+    const slip = page.locator("[data-scrub-slip]");
+    await expect(slip).toBeVisible();
+    await expect(slip).not.toBeEmpty();
+    // The slip names the agent who authored the tick just scrubbed to -- real content, not
+    // merely "some element became visible".
+    await expect(slip).toContainText(s.seat);
+  } finally { s.stop(); }
+});
+
 test("the past is not editable in a real browser", async ({ page }) => {
   const s = await startSession();
   try {
@@ -87,15 +118,20 @@ test("scrubbing writes nothing to the record", async ({ page }) => {
     for (const _ of [0, 1, 2]) await page.keyboard.press("ArrowLeft");
     await page.click("[data-scrub-exit]");
 
-    // Fix round 1, Minor-4: reading the record synchronously right after the exit click races
-    // the assertion toward green -- a txn minted by scrubbing (if this regressed) would be
-    // written by `post`'s own fire-and-forget POST, not necessarily landed on disk before this
-    // line runs. `expect.poll` gives any such write a real window to show up before the
-    // comparison is trusted.
+    // Fix round 1/2, Minor-4: reading the record synchronously right after the exit click races
+    // the assertion toward green. `expect.poll` is the WRONG tool here and was tried first --
+    // `expect.poll` retries only UNTIL the assertion PASSES, and this one already passes on its
+    // very first evaluation (`before` already equals the current, unchanged record), so it
+    // returns immediately and buys ZERO settle window -- a gate that cannot observe the failure
+    // it guards. A real wait, THEN a plain assertion (the same shape the write-during-scrub test
+    // below uses at its own `waitForTimeout` + `expect`) is what actually gives a wrongly-minted
+    // write a window to land before the comparison is trusted. Proved red/green by injection --
+    // see the fix round 2 report.
     //
     // The record never learns what you looked at: same file SET, not just the same count (a
     // count match alone would miss "one file written, one file quarantined elsewhere").
-    await expect.poll(() => txnNames(s.rec)).toEqual(before);
+    await page.waitForTimeout(500);
+    expect(txnNames(s.rec)).toEqual(before);
   } finally { s.stop(); }
 });
 
