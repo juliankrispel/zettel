@@ -28,6 +28,22 @@ test("markOps CONSTRUCTION is a write, and the scanner must not count it", () =>
   expect(countIn("const markOps: MarkChange[] = markSpecs.map((m) => addMark(postSlot, m.from, m.to, m.type, alloc.alloc(1)[0]!, m.value, path));", "doc.markOps")).toBe(0);
 });
 
+test("optional-chaining markOps read is a call site", () => {
+  expect(countIn("const ops = doc?.markOps;", "doc.markOps")).toBe(1);
+});
+
+test("optional-chaining store.runs() read is a call site", () => {
+  expect(countIn("const count = doc?.store?.runs().length;", "store.runs()")).toBe(1);
+});
+
+test("optional-chaining store.chunks() read is a call site", () => {
+  expect(countIn("const chunks = doc?.store?.chunks();", "store.chunks()")).toBe(1);
+});
+
+test("markOps.push() is a local write, not a read with a receiver", () => {
+  expect(countIn("markOps.push(op);", "doc.markOps")).toBe(0);
+});
+
 test("the fence's measured baseline is 44 sites across 8 files in 13 rows", () => {
   const rows = scanFence(REPO);
   const total = rows.reduce((n, r) => n + r.count, 0);

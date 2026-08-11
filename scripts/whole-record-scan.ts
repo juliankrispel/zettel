@@ -14,11 +14,16 @@ import { join, relative, sep } from "node:path";
  * NOT banned as a local identifier: `const markOps: MarkChange[] = ...` and `markOps.push(...)`
  * BUILD a transaction and are writes. An earlier count that missed this over-reported
  * comments.ts by two sites; Task 5 pins that distinction with those exact lines.
+ *
+ * Patterns include optional-chaining access (`?.`) alongside regular property access (`.`) to
+ * close an enforcement gap: `doc?.markOps` is a read of the mark log just like `doc.markOps`,
+ * and both must be banned. The receiver requirement on markOps ensures bare writes like
+ * `const markOps: MarkChange[] = ...` and `markOps.push(...)` are not caught.
  */
 export const BANNED = {
-  "store.runs()": /\.store\.runs\(\)/g,
-  "store.chunks()": /\.store\.chunks\(\)/g,
-  "doc.markOps": /[A-Za-z_$][\w$]*\.markOps\b/g,
+  "store.runs()": /(?:\.|\?\.)store(?:\.|\?\.)runs\(\)/g,
+  "store.chunks()": /(?:\.|\?\.)store(?:\.|\?\.)chunks\(\)/g,
+  "doc.markOps": /[A-Za-z_$][\w$]*(?:\.|\?\.)markOps\b/g,
   effectiveBlockTypes: /\beffectiveBlockTypes\b/g,
 } as const;
 
