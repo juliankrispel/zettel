@@ -178,9 +178,13 @@ export const VERBS: Record<string, VerbHelp> = {
     additionalExamples: [`zettel find thesis.zettel "argument" --json`],
     prose:
       "Finds live prose in the document and its comments without making you page\n" +
-      "through the whole record. Each result starts with a stable block or thread\n" +
-      "handle you can pass straight to the next command. Search ignores case; quote\n" +
-      "a query that contains spaces. --json prints one result object per line.",
+      "through the whole record. A match in the body starts with its block handle;\n" +
+      "a match inside a conversation returns one row per matching beat, each\n" +
+      "carrying that beat's own reply= handle — a thread with three matching\n" +
+      "replies is three rows, not one. Pass either straight to the next command.\n" +
+      "Search ignores case; quote a query that contains spaces. --json prints one\n" +
+      "result object per line; kind is block or reply — a thread kind remains in\n" +
+      "the type for compatibility, but nothing emits it any more.",
   },
   comment: {
     usage: "zettel comment [--butler <url>] [-m <message>] <dir> <block-handle> <text>",
@@ -260,9 +264,16 @@ export const VERBS: Record<string, VerbHelp> = {
       "is content, not a separator.",
   },
   react: {
-    usage: "zettel react [-m <message>] <dir> <thread> <target> <emoji> [--off]",
+    usage: "zettel react [-m <message>] <dir> <handle> [<target>] <emoji> [--off]",
     example: "zettel react thesis.zettel THREAD-HANDLE THREAD-HANDLE 👍",
-    prose: "Adds or removes an emoji reaction. Target == thread reacts to the opening comment.",
+    additionalExamples: ["zettel react thesis.zettel THREAD-HANDLE 👍"],
+    prose:
+      "Adds or removes an emoji reaction. Three arguments — <handle> <emoji> —\n" +
+      "react to the handle itself: a thread handle reacts to its opening comment,\n" +
+      "a reply handle reacts to that reply. Four arguments — <thread> <target>\n" +
+      "<emoji> — name the thread first and a separate target within it; target ==\n" +
+      "thread reacts to the opening comment. --off removes the reaction instead\n" +
+      "of adding it.",
   },
   resolve: {
     usage: "zettel resolve [-m <message>] <dir> <thread-handle>",
@@ -270,11 +281,15 @@ export const VERBS: Record<string, VerbHelp> = {
     prose: "Marks a thread resolved. Don't resolve threads you did not open.",
   },
   retract: {
-    usage: "zettel retract [-m <message>] <dir> <thread> [reply]",
+    usage: "zettel retract [-m <message>] <dir> <handle> [reply]",
     example: "zettel retract thesis.zettel THREAD-HANDLE",
     prose:
-      "Retracts a thread, or one reply within it. Nothing is deleted — a retraction is\n" +
-      "itself a new write, and --show-deleted still reveals it.",
+      "Retracts a thread, or one reply within it. One handle alone: the GRAIN\n" +
+      "governs — a thread handle retracts the whole thread, a reply handle retracts\n" +
+      "just that reply, and never widens to its thread. Two positionals (thread\n" +
+      "then reply) name both explicitly, and refuse if the reply is not actually\n" +
+      "inside that thread. Nothing is deleted — a retraction is itself a new write,\n" +
+      "and --show-deleted still reveals it.",
   },
   seat: {
     usage: "zettel seat [--global] <dir-or-name> [name]",
@@ -347,11 +362,16 @@ Handles:  a handle names a position inside ONE record, so no example can carry
           substitute. Find prose with 'zettel find', then pass its first field
           straight to 'read --block', 'read --thread', or the matching write verb.
           'zettel read <dir> --handles' prints a BLOCK-HANDLE for every block;
-          'zettel read <dir> --comments' prints
-          THREAD-HANDLEs as thread=... and reply handles as reply=...; 'reply'
-          accepts either, and 'answer' also accepts the wake file printed by
-          'watch --next --json'. Copy the labeled value verbatim — it is the whole
-          argument. 'comment' starts a thread here, in the CLI, anchored to a
+          'zettel read <dir> --comments' prints THREAD-HANDLEs as thread=... and
+          reply handles as reply=...; 'zettel find' prints the handle of the thing
+          it shows. Copy any of them verbatim into any verb: the label is stripped,
+          and the handle's GRAIN decides what the verb acts on — a reply handle
+          retracts that reply, never its thread. Where only one grain is possible
+          ('resolve' resolves threads), a reply handle is accepted and the success
+          line says which thread it resolved. A verb that cannot take the grain you
+          have refuses by naming the verb that can. 'answer' also accepts the wake
+          file printed by 'watch --next --json' — a third kind of argument, not a
+          handle at all. 'comment' starts a thread here, in the CLI, anchored to a
           whole block; the editor's comment margin can start one too — select
           a phrase and click Comment — and is where every thread is read,
           answered, and resolved. For a batch, take one '--handles --json' snapshot
