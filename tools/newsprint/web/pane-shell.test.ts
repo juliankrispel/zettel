@@ -14,8 +14,7 @@ const shellEls = (): { paneEl: HTMLElement } => {
   paneEl.hidden = true;
   const resize = document.createElement("div");
   resize.id = "pane-resize";
-  paneEl.append(resize);
-  document.body.append(paneEl);
+  document.body.append(paneEl, resize);
   return { paneEl };
 };
 
@@ -201,7 +200,7 @@ test("dragging the pane edge resizes it and remembers the width", () => {
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1000 });
   createPaneShell({ paneEl, onClose: () => {}, storage });
 
-  paneEl.querySelector<HTMLElement>("#pane-resize")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: 740 }));
+  document.getElementById("pane-resize")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: 740 }));
   document.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: 620 }));
   document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
 
@@ -213,7 +212,7 @@ test("dragging the pane edge resizes it and remembers the width", () => {
   expect(document.body.style.getPropertyValue("--pane-width")).toBe("380px");
 });
 
-test("an oversized saved width is clamped to 24rem at the live root size", () => {
+test("an oversized saved width is clamped to 28rem at the live root size", () => {
   const { paneEl } = shellEls();
   document.documentElement.style.fontSize = "16px";
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
@@ -225,7 +224,7 @@ test("an oversized saved width is clamped to 24rem at the live root size", () =>
 
   createPaneShell({ paneEl, onClose: () => {}, storage });
 
-  expect(document.body.style.getPropertyValue("--pane-width")).toBe("384px");
+  expect(document.body.style.getPropertyValue("--pane-width")).toBe("448px");
 });
 
 test("the saved-width clamp follows a non-16px live root size", () => {
@@ -240,7 +239,7 @@ test("the saved-width clamp follows a non-16px live root size", () => {
 
   createPaneShell({ paneEl, onClose: () => {}, storage });
 
-  expect(document.body.style.getPropertyValue("--pane-width")).toBe("480px");
+  expect(document.body.style.getPropertyValue("--pane-width")).toBe("560px");
 });
 
 test("open, close, and drag announce layout changes exactly when geometry changes", () => {
@@ -259,7 +258,7 @@ test("open, close, and drag announce layout changes exactly when geometry change
   shell.setOpen(true);
   expect(changes).toBe(1);
 
-  paneEl.querySelector<HTMLElement>("#pane-resize")!
+  document.getElementById("pane-resize")!
     .dispatchEvent(new MouseEvent("mousedown", { bubbles: true, clientX: 700 }));
   document.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: 620 }));
   document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));

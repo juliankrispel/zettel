@@ -116,6 +116,8 @@ describe("the bell", () => {
     const host = paint({ model: model([txn("a.1.json", "julian")], null, -1) });
     expect(host.querySelector(".attention-badge")?.textContent).toBe("1");
     expect(host.querySelector(".attention-bell")?.getAttribute("aria-label")).toBe("attention: 1 unread");
+    expect(host.querySelector(".attention-bell .attention-icon")).not.toBeNull();
+    expect(host.querySelector(".attention-bell")?.textContent).not.toContain("🔔");
   });
 
   test("clicking the bell calls the toggle handler", () => {

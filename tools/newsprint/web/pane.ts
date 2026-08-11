@@ -24,6 +24,8 @@ export interface RenderPaneOpts {
   readonly onResolve: (handle: string) => void;
   readonly onReopen: (handle: string) => void;
   readonly onAgentWorkAction?: (seat: string) => void;
+  /** Reveal the thread's live anchor in the document and briefly call attention to it. */
+  readonly onGoToAnchor?: (handle: string) => void;
   readonly onClose: () => void;
   // The reader's own seat. Needed to tell "two people reacted" from "two people including me",
   // so the reaction row is rendered only when it and `onReact` are both supplied.
@@ -72,12 +74,15 @@ const stickyHeaderHost = (paneEl: HTMLElement, body: HTMLElement): HTMLElement =
   return el;
 };
 
-type PaneIconName = "close" | "reopen" | "resolve";
+type PaneIconName = "close" | "edit" | "locate" | "reopen" | "resolve" | "retract";
 
 const iconPaths: Record<PaneIconName, readonly string[]> = {
   close: ["M18 6 6 18", "M6 6l12 12"],
+  edit: ["M12 20h9", "M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"],
+  locate: ["M3 7V5a2 2 0 0 1 2-2h2", "M17 3h2a2 2 0 0 1 2 2v2", "M21 17v2a2 2 0 0 1-2 2h-2", "M7 21H5a2 2 0 0 1-2-2v-2", "M7 8h10", "M7 12h7", "M7 16h10"],
   reopen: ["M3 12a9 9 0 1 0 3-6.7", "M3 3v5h5"],
   resolve: ["M20 11.4v.6a8 8 0 1 1-4.7-7.3", "m8.8 11.8 2.3 2.3 7-7"],
+  retract: ["M3 6h18", "M8 6V4h8v2", "M19 6l-1 14H6L5 6", "M10 11v5", "M14 11v5"],
 };
 
 const paneIcon = (name: PaneIconName): SVGSVGElement => {
@@ -94,24 +99,51 @@ const paneIcon = (name: PaneIconName): SVGSVGElement => {
   return svg;
 };
 
-const describeIconButton = (button: HTMLButtonElement, label: string, icon: PaneIconName): void => {
+let nextTooltipId = 0;
+
+const describeIconButton = (button: HTMLButtonElement, label: string, icon: PaneIconName): HTMLElement => {
+  const id = `pane-tooltip-${++nextTooltipId}`;
   button.setAttribute("aria-label", label);
+  button.setAttribute("aria-describedby", id);
   button.title = label;
   button.append(paneIcon(icon));
+  const tooltip = document.createElement("span");
+  tooltip.id = id;
+  tooltip.className = "pane-control-tooltip";
+  tooltip.setAttribute("role", "tooltip");
+  tooltip.textContent = label;
+  const root = document.createElement("span");
+  root.className = "pane-tooltip-root";
+  root.append(button, tooltip);
+  return root;
 };
 
-const lifecycleAction = (view: ThreadView, onResolve: RenderPaneOpts["onResolve"], onReopen: RenderPaneOpts["onReopen"]): HTMLButtonElement => {
+const lifecycleAction = (view: ThreadView, onResolve: RenderPaneOpts["onResolve"], onReopen: RenderPaneOpts["onReopen"]): HTMLElement => {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "pane-action";
   if (view.resolved) {
-    describeIconButton(button, "Reopen thread", "reopen");
     button.addEventListener("click", () => onReopen(view.thread.handle));
+    return describeIconButton(button, "Reopen thread", "reopen");
   } else {
-    describeIconButton(button, "Resolve thread", "resolve");
     button.addEventListener("click", () => onResolve(view.thread.handle));
+    return describeIconButton(button, "Resolve thread", "resolve");
   }
-  return button;
+};
+
+const locateAction = (view: ThreadView, onGoToAnchor?: RenderPaneOpts["onGoToAnchor"]): HTMLElement => {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "pane-locate";
+  button.disabled = view.orphaned || onGoToAnchor === undefined;
+  if (!view.orphaned && onGoToAnchor !== undefined) {
+    button.addEventListener("click", () => onGoToAnchor(view.thread.handle));
+  }
+  return describeIconButton(
+    button,
+    view.orphaned ? "Quoted text is no longer in the document" : "Go to quoted text",
+    "locate",
+  );
 };
 
 const header = (view: ThreadView, opts: RenderPaneOpts): HTMLElement => {
@@ -123,9 +155,13 @@ const header = (view: ThreadView, opts: RenderPaneOpts): HTMLElement => {
   const close = document.createElement("button");
   close.type = "button";
   close.className = "pane-close";
-  describeIconButton(close, "Close thread", "close");
   close.addEventListener("click", () => opts.onClose());
-  el.append(title, lifecycleAction(view, opts.onResolve, opts.onReopen), close);
+  el.append(
+    title,
+    locateAction(view, opts.onGoToAnchor),
+    lifecycleAction(view, opts.onResolve, opts.onReopen),
+    describeIconButton(close, "Close thread", "close"),
+  );
   return el;
 };
 
@@ -135,10 +171,23 @@ const header = (view: ThreadView, opts: RenderPaneOpts): HTMLElement => {
 // there is nothing honest to show in its place. Never a guessed position, never silence: the
 // orphan sentence below is what fills that silence instead.
 const excerpt = (view: ThreadView): HTMLElement => {
-  const el = document.createElement("div");
+  const el = document.createElement("blockquote");
   el.className = "pane-excerpt";
   el.textContent = view.orphaned ? "" : `“${view.thread.anchorText}”`;
   return el;
+};
+
+// The pane itself is the scroll container. Keep one listener per pane and express its state as
+// a class on the durable sticky host, so repaints can replace the quote without multiplying
+// listeners or holding stale thread views in closures.
+const collapseListeners = new WeakSet<HTMLElement>();
+const installQuoteCollapse = (paneEl: HTMLElement, sticky: HTMLElement): void => {
+  const sync = (): void => { sticky.classList.toggle("is-collapsed", paneEl.scrollTop > 12); };
+  if (!collapseListeners.has(paneEl)) {
+    paneEl.addEventListener("scroll", sync, { passive: true });
+    collapseListeners.add(paneEl);
+  }
+  sync();
 };
 
 const orphanNote = (): HTMLElement => {
@@ -250,18 +299,27 @@ const control = (label: string, text: string, onClick: () => void): HTMLButtonEl
   b.type = "button";
   b.className = "turn-control";
   b.setAttribute("aria-label", label);
+  b.title = label;
   b.textContent = text;
   // The row sits inside a clickable turn; acting on a reply must not also toggle the thread.
   b.onclick = (e) => { e.stopPropagation(); onClick(); };
   return b;
 };
 
+const iconControl = (label: string, icon: PaneIconName, onClick: () => void): HTMLElement => {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "turn-control is-icon";
+  b.onclick = (e) => { e.stopPropagation(); onClick(); };
+  return describeIconButton(b, label, icon);
+};
+
 const authorControls = (handle: string, opts: RenderPaneOpts): HTMLElement => {
   const row = document.createElement("div");
   row.className = "turn-controls";
   row.append(
-    control("Edit reply", "Edit", () => opts.onEdit?.(handle)),
-    control("Retract reply", "Retract", () => opts.onRetractReply?.(handle)),
+    iconControl("Edit reply", "edit", () => opts.onEdit?.(handle)),
+    iconControl("Retract reply", "retract", () => opts.onRetractReply?.(handle)),
   );
   return row;
 };
@@ -374,12 +432,14 @@ export const renderPane = (opts: RenderPaneOpts): void => {
     sticky.replaceChildren();
     contextHost(body).replaceChildren();
     repliesHost(body).replaceChildren();
+    sticky.classList.remove("is-collapsed");
     return;
   }
 
-  sticky.replaceChildren(header(view, opts));
+  sticky.replaceChildren(header(view, opts), excerpt(view));
+  installQuoteCollapse(paneEl, sticky);
   const context = contextHost(body);
-  context.replaceChildren(excerpt(view));
+  context.replaceChildren();
   if (view.orphaned) context.append(orphanNote());
   if (opts.agentWork != null) context.append(agentWork(opts.agentWork, opts.onAgentWorkAction));
 

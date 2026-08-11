@@ -21,7 +21,33 @@ export interface RecordToolsOptions {
 export interface PresenceSeat {
   readonly agent: string;
   readonly since: number;
+  /** False when this seat is represented by a work claim but is not in the live roster. */
+  readonly connected?: boolean;
+  /** The durable thread address this seat currently claims to be working in. */
+  readonly workingThread?: string;
 }
+
+export interface WorkingPresenceClaim {
+  readonly seat: string;
+  readonly thread: string;
+  readonly since: number;
+}
+
+/** Keep work visible even when an agent leaves its watcher connection to do the work. */
+export const presenceWithWorking = (
+  present: readonly PresenceSeat[],
+  working: readonly WorkingPresenceClaim[],
+): readonly PresenceSeat[] => {
+  const seats = new Map(present.map((seat) => [seat.agent, { ...seat, connected: true }]));
+  for (const claim of [...working].sort((a, b) => a.since - b.since || a.seat.localeCompare(b.seat))) {
+    const current = seats.get(claim.seat);
+    if (current?.workingThread !== undefined) continue;
+    seats.set(claim.seat, current === undefined
+      ? { agent: claim.seat, since: claim.since, connected: false, workingThread: claim.thread }
+      : { ...current, workingThread: claim.thread });
+  }
+  return [...seats.values()].sort((a, b) => a.since - b.since || a.agent.localeCompare(b.agent));
+};
 
 export const shellQuote = (s: string): string => `'${s.split("'").join(`'"'"'`)}'`;
 
@@ -102,18 +128,47 @@ const formatPresenceSince = (since: number, now = Date.now()): string => {
 interface PresenceProps {
   readonly seats: readonly PresenceSeat[];
   readonly now?: number;
+  readonly onSelectThread?: (thread: string) => void;
 }
 
-const presenceLabel = (seats: readonly PresenceSeat[]): string =>
-  seats.length === 0 ? "active seats: none" : `active seats: ${seats.map((s) => s.agent).join(", ")}`;
+const presenceLabel = (seats: readonly PresenceSeat[]): string => {
+  if (seats.length === 0) return "active seats: none";
+  return `active seats: ${seats.map((s) =>
+    s.workingThread === undefined ? s.agent : `${s.agent} working in a thread`).join(", ")}`;
+};
 
-const PresenceContents = ({ seats, now }: PresenceProps) => (
+const WorkingMarker = () => (
+  <svg className="record-seat-working-marker" viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+    <path d="M6 10s3-2.5 3-5a3 3 0 1 0-6 0c0 2.5 3 5 3 5Z" />
+    <circle cx="6" cy="5" r="1" />
+  </svg>
+);
+
+const PresenceContents = ({ seats, now, onSelectThread }: PresenceProps) => (
   <>
     {seats.length === 0 ? (
       <span className="record-presence-empty">no active seats</span>
     ) : (
       seats.map((seat) => {
         const color = agentColor(seat.agent);
+        if (seat.workingThread !== undefined) {
+          const connected = seat.connected !== false;
+          const label = `${seat.agent} · working in a thread${connected ? ` · ${formatPresenceSince(seat.since, now)}` : " · watcher not connected"}`;
+          return (
+            <Button
+              key={seat.agent}
+              className="record-seat-presence-action"
+              aria-label={`Open the thread where ${seat.agent} is working`}
+              tooltip={label}
+              onClick={() => onSelectThread?.(seat.workingThread!)}
+            >
+              <span className="record-seat-avatar is-working" style={{ borderColor: color, color }}>
+                <span>{initialOf(seat.agent)}</span>
+                <WorkingMarker />
+              </span>
+            </Button>
+          );
+        }
         return (
           <span
             key={seat.agent}
@@ -183,11 +238,16 @@ const RecordTools = ({ opts, win }: RecordToolsProps) => (
   </div>
 );
 
-export const renderRecordPresence = (host: HTMLElement, seats: readonly PresenceSeat[], now?: number): void => {
+export const renderRecordPresence = (
+  host: HTMLElement,
+  seats: readonly PresenceSeat[],
+  now?: number,
+  onSelectThread?: (thread: string) => void,
+): void => {
   const presence = host.querySelector<HTMLElement>(".record-presence");
   if (!presence) return;
   presence.setAttribute("aria-label", presenceLabel(seats));
-  render(<PresenceContents seats={seats} now={now} />, presence);
+  render(<PresenceContents seats={seats} now={now} onSelectThread={onSelectThread} />, presence);
 };
 
 export const renderRecordTools = (host: HTMLElement, opts: RecordToolsOptions): void => {
