@@ -140,7 +140,7 @@ test("G3: an anchor split into >=3 spans positions the rail indicator at the uni
 // the textarea after Send. This is the version that means something: a real mousedown/mouseup/
 // click on `.composer-send` in real Chromium, then REAL keystrokes (`page.keyboard.type`, which
 // goes wherever the OS says focus currently is -- it does not target an element the test names).
-test("G5-ii: after clicking Reply, real keystrokes land in the composer, not the document", async ({ page }) => {
+test("G5-ii: keystrokes land in the composer and never in the document -- before a send, and after one yields focus", async ({ page }) => {
   const s = await startSession();
   try {
     await page.goto(s.url);
@@ -173,8 +173,7 @@ test("G5-ii: after clicking Reply, real keystrokes land in the composer, not the
     await page.keyboard.type("a real draft, typed with real keystrokes", { delay: 15 });
     await page.locator(".composer-send").click();
 
-    // The draft is sent (the field cleared) -- and, per composer.ts's own contract, focus
-    // returns to it synchronously in the SAME click handler.
+    // The draft is sent, so the field clears.
     //
     // `toHaveText`, not `toHaveValue`: `.composer-input` stopped being a <textarea> in
     // c39c931 and became a contenteditable div, and `toHaveValue` does not apply to one --
@@ -182,13 +181,38 @@ test("G5-ii: after clicking Reply, real keystrokes land in the composer, not the
     // The shape is proven in the whole-scene gate below, which is green.
     await expect(composerInput).toHaveText("");
 
-    // Real further keystrokes, with NO explicit re-focus call of this test's own -- if Send's
-    // click knocked focus out to the document/editor (or nowhere), this is where it would show.
+    // FOCUS IS YIELDED ON SEND, and this gate used to assert the opposite.
+    //
+    // Until abfd10a ("keep thread work visible") composer.ts re-focused the host synchronously in
+    // the send handler, and this test's next keystroke was expected to land back in the field. That
+    // contract was deliberately reversed: sending completes an editing turn, so focus is released
+    // and the expanded editor contracts while the newly materialised `.turn` takes its place --
+    // beginning another reply is an explicit return to the Reply door, not a state you are left
+    // sitting in. composer.ts:380-385 is that decision, and it shipped with its own jsdom pins.
+    //
+    // This browser gate kept asserting the superseded behaviour, which is why it went red rather
+    // than the product. What it MUST still protect is the property in its title -- a keystroke
+    // after a send may not leak into the DOCUMENT -- and that property is unchanged and arguably
+    // more load-bearing now: with the composer no longer holding focus, a stray keystroke has one
+    // more place it could wrongly go.
+    await expect
+      .poll(() => composerInput.evaluate((el) => el.ownerDocument.activeElement === el))
+      .toBe(false);
+
+    // Real further keystrokes, with NO explicit re-focus call of this test's own. They must reach
+    // neither the composer (focus was yielded) nor the document (the leak this gate exists for).
     await page.keyboard.type("x", { delay: 15 });
 
-    await expect(composerInput).toHaveText("x");
+    await expect(composerInput).toHaveText("");
     const editorTextAfter = await page.locator("#editor").evaluate((el) => el.textContent ?? "");
-    expect(editorTextAfter, "the keystroke leaked into the document instead of the composer").toBe(editorTextBefore);
+    expect(editorTextAfter, "the keystroke leaked into the document after the composer yielded focus").toBe(editorTextBefore);
+
+    // ...and the pen comes back on an explicit return, which is the other half of the new
+    // contract. Without this the gate would pass on a composer that could never be typed in
+    // again -- "focus was yielded" is only correct if returning to it works.
+    await composerInput.click();
+    await page.keyboard.type("y", { delay: 15 });
+    await expect(composerInput).toHaveText("y");
 
     await expect.poll(
       () => zettel(["read", s.rec, "--comments"], s.home).stdout.includes("a real draft, typed with real keystrokes"),
