@@ -83,9 +83,22 @@ SumTree already carries `markerCount`. `packages/editor-core/src` is outside the
 fence's current directory set, so this call is neither counted by its allowlist nor caught by its
 injection gate. It is pre-existing and not absorbed here. The follow-up is two-part: give the store
 an O(1) live-marker predicate and decide whether editor-core joins the fence rather than leaving a
-keypress-reachable directory outside the ratchet.
+keypress-reachable directory outside the ratchet. This is the reserved next ratchet turn, to be
+claimed after the current review closes; its expected allowance movement is **9 → 8**.
 
 This is one ratchet turn: one bounded query, one consumer, one counted allowance removed.
+
+## Ratchet history
+
+The allowance moving **10 → 9** is the whole-record ratchet's first real turn. Before this commit,
+the fence was infrastructure: it could stop a new unbounded read, but its number had never recorded
+paid debt. From this commit onward the allowance is also a progress counter.
+
+This turn establishes the form every later migration inherits: replace the unbounded read with a
+summary-guided query, decrement the allowance in the same commit, and add differential coverage
+showing that the bounded walk agrees with the unbounded implementation it replaces. The ArrayStore
+linear walk is `liveIslands`'s oracle for the SumTree walk across all 22 backend-differential tests;
+the old read keeps that role until its last consumer dies.
 
 ## Verification
 
