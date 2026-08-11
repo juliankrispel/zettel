@@ -88,31 +88,31 @@ it works).
 Re-measured on 2026-08-11 after PRs #139 and #140 merged. The merged baseline contained twelve
 bare write call sites and **nine tests failing from this cause**:
 
-| Suite | Before | Blocked at a seatless write | Turned green | After | Survivors, other causes |
-|---|---:|---:|---:|---:|---|
-| `conversation.e2e.ts` | 7 failed, 3 passed | 7 | 5 | 2 failed, 8 passed | text-anchor click leaves `#pane` hidden; resolved group stays hidden |
-| `surface.e2e.ts` | 4 failed, 5 passed | 2 | 2 | 2 failed, 7 passed | `zettel edit` surface does not start; `.record-path` has no `title` |
+Columns and counts follow the corrected table in
+`docs/superpowers/specs/2026-08-10-cli-seat-tty-gate-design.md` § *Measured cost — corrected
+2026-08-11*, which is the owning record for this measurement:
 
-**Read the two middle columns separately; they are not the same number.** Nine tests were
-blocked at a seatless write (7 + 2); seven of the nine turned green (5 + 2). The four survivors
-reached that state by two different routes, and the table would lie if it merged them:
+| Suite | Before | Died at a seat line | Now pass | Still fail, own defect |
+|---|---|---:|---:|---|
+| `conversation.e2e.ts` | 7 failed, 3 passed | 7 | 5 | 2 — `:202` text-anchor click leaves `#pane` hidden; `:353` resolved group stays hidden |
+| `surface.e2e.ts` | 4 failed, 5 passed | 2 | 2 | 0 (its other 2 never reached a seat line) |
 
-- **`conversation.e2e.ts`, two tests** — blocked at the setup write *and* independently broken
-  underneath it. They appear in the "blocked" column and in the "survivors" column, which is why
-  that row does not subtract: 7 blocked, 5 green, 2 still red.
-- **`surface.e2e.ts`, two tests** — never seat-blocked at all. They were 2 of that file's 4
-  failures all along, and this slice never touched them: 2 blocked, 2 green, 2 still red.
+So **nine tests died at a seat line; seven now pass; two reveal a defect the refusal was
+hiding.** The plan's earlier 10-test count predated #139, which had already repaired the
+refused-write gate's setup call by merge time.
 
-An earlier version of this table published the "blocked" column directly beside the "after"
-column with nothing between them, which invited the subtraction 7 − 7 = 0 and contradicted the
-`2 failed` printed in the same row.
+**"Nine to zero" is the overclaim to avoid, and an earlier version of this table invited it.**
+It published a "seat cause" column of 7 directly beside an "after" column of `2 failed`, with
+nothing between them to absorb the difference — so the row asked to be read as 7 − 7 = 0 while
+printing the 2 that contradicts it. The missing column is *Now pass*: of conversation's seven,
+five turned green and two had their own defect underneath the refusal, so they are counted in
+*Died at a seat line* and in *Still fail* both. Surface never had that overlap — its other two
+failures never reached a seat line at all, which is why that row's last cell is 0 and not 2.
 
-So **the seat cause goes from nine to zero, and the suite goes from eleven failures to four** —
-those are different measurements of the same run, and only the first is this slice's claim. The
-plan's earlier 10-test count predated #139, which had already repaired the refused-write gate's
-setup call by merge time. The four survivors reproduce independently after their CLI writes
-succeed; they are recorded here rather than misreported as seat failures or silently absorbed by
-this slice.
+Read as a suite rather than as a cause, the same run goes from eleven failures to four. That is
+a different measurement, and only the cause figure is this slice's claim. The four still-red
+tests reproduce independently once their CLI writes succeed; they are recorded here rather than
+misreported as seat failures or silently absorbed by this slice.
 
 Every CLI setup assertion now carries `stderr || stdout`. A deliberate one-call proof—removing
 `--agent` from the G3 append, running that test, then restoring it—printed `no agent identity for

@@ -520,7 +520,7 @@ Expected: `# fail 0`; `17 passed, 2 failed` with the two being `surface.e2e.ts:1
 | Acceptance §1, §2 | Task 1 Steps 1–5 |
 | Acceptance §3 (grep, bar) | Task 3 Step 4 |
 | Acceptance §4 | Tasks 2, 3 |
-| Acceptance §5 (7 → 2; all 7 blocked at a seatless write, 5 turned green; was 8 pre-#139) | Task 2 Step 8 |
+| Acceptance §5 (7 died at a seat line → 5 now pass, 2 have their own defect; "to zero" was unmeetable as written and is corrected in the spec) | Task 2 Step 8 |
 | Acceptance §6 (4 → 2, exact pair) | Task 3 Step 5 |
 | Acceptance §7 | Task 4 Step 2 |
 | Acceptance §8 (roadmap row) | Task 4 Step 3 |
