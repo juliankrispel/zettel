@@ -95,10 +95,19 @@ receiving `hello` proves `registerClient` has run and the idle countdown has bee
 connect proves only that a socket exists — which, per `edit.test.ts`'s own note on `isListening`, is
 a question with known blind spots.
 
-**The socket is `unref`'d.** This is what makes G-2 true *by construction* rather than by cleanup
-code: the hold can never be the thing keeping `edit` alive, so a SIGKILLed `edit` takes the socket
-down with the process, butler sees the close, `clientsChanged(0)` fires, and the countdown resumes.
-Row 38's property survives without anyone remembering to release.
+**The socket is `unref`'d** — and it is worth being exact about what that does and does not buy,
+because the obvious claim is wrong. It does **not** make G-2 true: G-2 SIGKILLs `edit`, and the OS
+closes the process's descriptors whether or not anything was `unref`'d, so the countdown would
+resume either way. What `unref` removes is a different failure: the hold can never be the reason
+`edit` is still alive **after its children have exited normally**, so a forgotten `release()` cannot
+hang the CLI in the foreground and strand a butler behind it. That is a hang this module would
+otherwise have introduced, and it gets its own gate (see G-5's driver) rather than borrowing G-2's.
+
+Row 38's property survives SIGKILL for the plainer reason: an uncatchable signal still closes
+sockets, butler sees the close, `clientsChanged(0)` fires, and the countdown resumes. **G-2 is
+therefore a property gate, not a code-branch gate** — no mutation of this codebase reds it, because
+what it asserts is butler's behaviour composed with the OS's. It is proved able to fail by injecting
+a fault into its *fixture* instead; the plan spells out how.
 
 **The wait for `hello` is bounded.** A butler that accepts the TCP connection and then never speaks
 — wedged mid-startup, or serving something that is not a butler on that port — must not convert this
@@ -216,7 +225,10 @@ constraint against a future refactor that "helpfully" adds `?as=` to the hold.
 port; live-pid → refuse naming pid, port and reason; and the refusal message never leaks a raw
 exception shape. No processes, no timing, no sleeps.
 
-**G-5 — a lost hold reports itself, and a mute butler is not a hang.** Against an in-process stub
+**G-5 — a lost hold reports itself, a mute butler is not a hang, and the hold does not hang the
+CLI.** The third clause is the `unref` gate: a driver process that takes a hold and then simply
+returns must exit on its own. If the socket were ref'd it would never exit, so "this process exited
+by itself" *is* the assertion. Against an in-process stub
 HTTP server: (a) serve an SSE stream and then close it — `onLost` fires exactly **once** with a
 reason, and does not fire after `release()`; (b) accept the connection and never write a byte —
 `holdButler` resolves `{ok: false}` within the timeout budget rather than hanging, with the reason
