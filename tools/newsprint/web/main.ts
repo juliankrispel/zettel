@@ -1368,7 +1368,13 @@ const load = async (): Promise<void> => {
   attributionPainter = createAttributionPainter({
     editorEl: $("editor"),
     mastheadEl: $("masthead-attribution"),
-    doc: () => editor!.doc,
+    // `editor === null` is a REAL state, not an impossible one: a scrub session tears the editor
+    // down for its whole duration, and `paintAttribution`'s deferred sibling `schedule()` fires
+    // after that teardown. This read used to be `editor!.doc` and threw an uncaught TypeError on
+    // every scrub entry. The painter's own accessor type is `() => Doc | null` now and it skips
+    // the paint on null -- see `createAttributionPainter`'s comment for why the type moved rather
+    // than a cancel-on-teardown hook going in here.
+    doc: () => (editor === null ? null : editor.doc),
     index: () => attributionIndexFor(client!.files()),
   });
   paintAttribution();
@@ -1631,10 +1637,35 @@ const load = async (): Promise<void> => {
     });
   };
 
+  // THE MASTHEAD CONTROL IS A TOGGLE, AND SAYS WHICH WAY IT IS FACING (reachability fix, defect
+  // D). `enter()` returns `true` when a session is ALREADY open (scrub-mode.ts:56), so the click
+  // handler's `if (scrub.enter()) return;` made a second press a no-op -- the one gesture every
+  // reader tries when they want out of a mode they got into by pressing that same thing. With the
+  // strip below the fold (defect A) and "Return to now" off the right edge (defect B), that left
+  // an undocumented Escape and a page reload as the only ways back to an editable document.
+  //
+  // The GLYPH does not change: ↺ reads as "go back" in both directions and a control that swaps
+  // its icon under the pointer is a different control, not the same one in another state. What
+  // changes is the accessible name (screen readers announce the ACTION, so a pressed time machine
+  // must say it will return you), the title (the same sentence for the pointer), and
+  // `aria-pressed`, which is the part that makes "this is a toggle currently on" machine-readable
+  // rather than inferable from prose. One function, called from the two places state flips, so
+  // the button cannot drift out of step with the mode on some third path.
+  const syncScrubButton = (on: boolean): void => {
+    const label = on
+      ? "Return to now — leave the time machine"
+      : "Time machine — read the record as it was";
+    const button = $("scrub-open");
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+    button.setAttribute("aria-label", label);
+    button.setAttribute("title", label);
+  };
+
   // Shared by the strip's own "Return to now" button AND the Escape key below, so the rail's
   // dimming and the strip's teardown happen exactly once, from one place, on every exit path.
   const exitScrub = (): void => {
     scrub.exit(); // remounts synchronously (mountEditor -- rebuilds liveSync/writer too)
+    syncScrubButton(false);
     $("rail").removeAttribute("data-scrubbing");
     $("scrub-strip-host").replaceChildren();
     scrubPrevPosition = null;
@@ -1674,7 +1705,25 @@ const load = async (): Promise<void> => {
       $("pane").inert = true;
     },
     remountEditor: () => { mountEditor(); },
-    clearPresence: () => { void fetch(`${BUTLER}/selection/clear`, { method: "POST" }); },
+    // THE SEAT IS THE WHOLE MESSAGE. This shipped as a bare `fetch(BUTLER + "/selection/clear",
+    // { method: "POST" })` with NO BODY, and the butler answers that with
+    // `400 {"error":"selection clear requires seat"}` (butler/src/server.ts's
+    // `handleClearSelection`) -- it cannot delete an entry from a map keyed by seat without being
+    // told which seat. So boundary (3) of `scrub-mode.ts`'s header, "PRESENCE PAUSES, AND SAYS
+    // SO", did not happen at all: peers went on painting this seat's caret at a position in a
+    // document this screen is no longer showing, which is the exact failure that boundary exists
+    // to prevent. `postEphemeral` is the seam one screen up (`publishSelectionNow`) that has
+    // always sent it correctly; routing through it also buys the ADR-021 whisper on refusal
+    // (ephemeral-post.ts), so the NEXT wire disagreement says so instead of going quiet again.
+    clearPresence: () => {
+      postEphemeral("/selection/clear", { seat: AGENT });
+      // And forget what we believe the butler is holding. `publishSelectionNow`'s dedupe skips a
+      // post whose payload equals the last one sent, so a clear the butler ACTUALLY honours (it
+      // did not, before this line's sibling above) would otherwise leave this tab convinced a
+      // frame is still published that no longer exists -- and a reader who exits scrub and
+      // reselects the very same range would silently never get their caret back to peers.
+      lastSelectionPayload = "";
+    },
     renderAt: (count: number) => {
       const doc = client!.docAt(count);
       renderScrub(doc, $("editor"));
@@ -1699,22 +1748,52 @@ const load = async (): Promise<void> => {
       // makes the keyboard user scrub blind") is only half met -- entering IS the start of that
       // keyboard journey, not a moment before it. Focusing the current tick here is what gives
       // the FIRST arrow press something focused to move from.
+      //
+      // `preventScroll: true` (reachability fix, defect C). The strip host is pinned to the
+      // viewport now, so the browser NEVER needs to scroll to reveal the tick this focuses -- but
+      // until this argument was passed it scrolled anyway, because the host still sits last in
+      // BODY FLOW and the default focus behaviour scrolls the element's flow position into view.
+      // Measured: entering scrub threw the reader from `scrollY: 0` to `scrollY: 3299`, i.e. to
+      // the end of a document they had not read yet, on a keystroke they did not press. With the
+      // strip fixed, that scroll buys nothing and costs the reader their place. It does NOT cost
+      // the slip: the slip is driven by the tick's own `focus` listener (scrub-strip.ts), and
+      // `preventScroll` suppresses the scrolling, not the focus event -- both properties (no
+      // teleport AND a visible slip) are asserted together in scrubber.e2e.ts.
+      //
+      // Kept as belt AND braces, and honestly labelled as such: with the host pinned, removing
+      // this argument no longer reddens anything, because a fixed strip is already on screen and
+      // the browser has nothing to scroll to. The teleport was a CONSEQUENCE of the strip being in
+      // normal flow. `expectExitReachable`'s `scrollY === 0` clause is what keeps that measurable
+      // -- it is the assertion that goes red the moment the pinning stops holding, instead of the
+      // focus scroll quietly rescuing the box test by dragging the reader to the strip.
       if (from === null) {
-        $("scrub-strip-host").querySelector<HTMLElement>("[data-current]")?.focus();
+        $("scrub-strip-host").querySelector<HTMLElement>("[data-current]")?.focus({ preventScroll: true });
       }
     },
     logLength: () => client!.logKeys().length,
   });
 
+  // The one place a session is opened, so the chrome's state can never be updated on some entry
+  // paths and not others. Returns `enter()`'s own refusal boolean unchanged -- the caller still
+  // owns what to do about a refusal.
+  const enterScrub = (): boolean => {
+    const entered = scrub.enter();
+    if (entered) syncScrubButton(true);
+    return entered;
+  };
+
   // Fix round 1, Important-3, other half: retried from the `compositionend` listener above.
   const retryScrubEntryIfPending = (): void => {
     if (!scrubEntryPending) return;
     scrubEntryPending = false;
-    scrub.enter(); // the composition that refused entry just ended, so this succeeds
+    enterScrub(); // the composition that refused entry just ended, so this succeeds
   };
 
   $("scrub-open").addEventListener("click", () => {
-    if (scrub.enter()) return;
+    // The toggle's other half (defect D). Checked BEFORE `enterScrub`, because `enter()` answers
+    // `true` for "already scrubbing" and so cannot distinguish the two presses by itself.
+    if (scrub.active()) { exitScrub(); return; }
+    if (enterScrub()) return;
     // Refused (an IME composition is open). Loud, not silent -- the SAME `#alarm` element
     // every other refusal in this file uses -- and remembered, so the session does not require
     // the reader to notice nothing happened and click again by hand.

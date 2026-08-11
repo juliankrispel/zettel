@@ -118,7 +118,13 @@ export const renderStrip = (
   // focused on a tick in the first place (a mouse-driven session gets no unsolicited focus
   // change). Every non-empty rail has a `[data-current]` at every position in [0, ticks.length],
   // including 0 -- see the fallback above, and the range walk in `scrub-strip.test.ts`.
-  if (hadTickFocus) rail.querySelector<HTMLElement>("[data-current]")?.focus();
+  //
+  // `preventScroll: true` for the same reason main.ts's entry focus takes it: the host this rail
+  // lives in is pinned to the viewport, so there is nothing to scroll to, yet the default focus
+  // behaviour would still scroll the element's BODY-FLOW position (last in the document) into
+  // view -- once per arrow press, which is a page that lurches on every keystroke of the
+  // scrubber's primary gesture. Focus still fires, so the slip still appears.
+  if (hadTickFocus) rail.querySelector<HTMLElement>("[data-current]")?.focus({ preventScroll: true });
 };
 
 export type ScrubKeyIntent = { kind: "step"; delta: number } | { kind: "exit" };
