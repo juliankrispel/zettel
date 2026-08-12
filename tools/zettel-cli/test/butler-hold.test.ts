@@ -1,0 +1,157 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createServer, type ServerResponse } from "node:http";
+import * as net from "node:net";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { holdButler } from "../src/butler-hold.ts";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
+const DRIVER = join(HERE, "hold-unref-driver.ts");
+
+// The frame butler actually writes, byte for byte: `eventFrame` in tools/butler/src/server.ts:282
+// is `event: ${e.event}\ndata: ${JSON.stringify(e)}\n\n`. The stub must not paraphrase it -- a
+// stub that emits a shape butler never emits would let the parser be wrong and the gate be green.
+const HELLO = `event: hello\ndata: {"event":"hello","seq":0,"epoch":"stub"}\n\n`;
+
+/** A stub butler. `onConnect` decides what (if anything) it says on /events. */
+const stub = async (
+  onConnect: (res: ServerResponse) => void,
+): Promise<{ port: number; close: () => Promise<void> }> => {
+  const open = new Set<ServerResponse>();
+  const srv = createServer((_req, res) => {
+    open.add(res);
+    res.on("close", () => open.delete(res));
+    onConnect(res);
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+  const { port } = srv.address() as net.AddressInfo;
+  return {
+    port,
+    close: () => new Promise<void>((r) => {
+      for (const res of open) res.destroy();
+      srv.close(() => r());
+    }),
+  };
+};
+
+const sse = (res: ServerResponse): void => {
+  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+  res.write(HELLO);
+};
+
+/** A port nothing is listening on: bind one, read it, give it back. */
+const closedPort = (): Promise<number> =>
+  new Promise((res) => {
+    const srv = net.createServer();
+    srv.listen(0, "127.0.0.1", () => {
+      const { port } = srv.address() as net.AddressInfo;
+      srv.close(() => res(port));
+    });
+  });
+
+test("a hello frame is what makes the hold ok", async () => {
+  const s = await stub(sse);
+  try {
+    const hold = await holdButler(`http://127.0.0.1:${s.port}`);
+    assert.equal(hold.ok, true, hold.ok ? "" : `${hold.failure}: ${hold.reason}`);
+  } finally {
+    await s.close();
+  }
+});
+
+test("a butler that accepts and never speaks is a bounded timeout, not a hang", async () => {
+  const s = await stub(() => { /* accept, write nothing, ever */ });
+  const started = Date.now();
+  try {
+    const hold = await holdButler(`http://127.0.0.1:${s.port}`, 150);
+    assert.equal(hold.ok, false);
+    if (hold.ok) return;
+    assert.equal(hold.failure, "timeout");
+    assert.match(hold.reason, /hello/, "the reason must name what did not arrive");
+    // The point of the gate is BOUNDED, not fast: the upper bound is loose on purpose so load
+    // cannot make it lie. Without the timeout this test does not fail, it never returns.
+    assert.ok(Date.now() - started < 5_000, `the hold ran ${Date.now() - started}ms past a 150ms budget`);
+  } finally {
+    await s.close();
+  }
+});
+
+test("a refused connection is refused, and never mistaken for slow", async () => {
+  const hold = await holdButler(`http://127.0.0.1:${await closedPort()}`);
+  assert.equal(hold.ok, false);
+  if (hold.ok) return;
+  assert.equal(hold.failure, "refused");
+});
+
+test("a butler that answers with something other than an event stream is unusable", async () => {
+  const s = await stub((res) => { res.writeHead(500); res.end("no"); });
+  try {
+    const hold = await holdButler(`http://127.0.0.1:${s.port}`);
+    assert.equal(hold.ok, false);
+    if (hold.ok) return;
+    assert.equal(hold.failure, "unusable");
+    assert.match(hold.reason, /500/, "the reason must name what it answered");
+  } finally {
+    await s.close();
+  }
+});
+
+test("a stream that ends after hello is a loss, reported exactly once", async () => {
+  let cut: (() => void) | null = null;
+  const s = await stub((res) => { sse(res); cut = () => res.destroy(); });
+  try {
+    const hold = await holdButler(`http://127.0.0.1:${s.port}`);
+    assert.equal(hold.ok, true);
+    if (!hold.ok) return;
+    const reasons: string[] = [];
+    hold.held.onLost((r) => reasons.push(r));
+    cut!();
+    // `end` and `close` can both fire for one dropped stream; the caller must hear one loss.
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(reasons.length, 1, `expected exactly one loss, got ${reasons.length}: ${reasons.join(" | ")}`);
+  } finally {
+    await s.close();
+  }
+});
+
+test("a connection WE closed is not a loss", async () => {
+  const s = await stub(sse);
+  try {
+    const hold = await holdButler(`http://127.0.0.1:${s.port}`);
+    assert.equal(hold.ok, true);
+    if (!hold.ok) return;
+    const reasons: string[] = [];
+    hold.held.onLost((r) => reasons.push(r));
+    hold.held.release();
+    hold.held.release(); // idempotent
+    await new Promise((r) => setTimeout(r, 300));
+    assert.deepEqual(reasons, [], "release() must not be reported to the caller as the butler vanishing");
+  } finally {
+    await s.close();
+  }
+});
+
+test("the hold's socket is unref'd: a process holding one still exits on its own", async () => {
+  const s = await stub(sse);
+  try {
+    const child = spawn("node", ["--import", TSX_LOADER, DRIVER, `http://127.0.0.1:${s.port}`], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let out = "";
+    child.stdout.on("data", (b) => { out += String(b); });
+    child.stderr.on("data", (b) => { out += String(b); });
+    const code = await new Promise<number | null>((r) => {
+      // If the socket were ref'd the child would never exit; kill it so this reports a FAILURE
+      // rather than the suite's own timeout, which says nothing about why.
+      const bomb = setTimeout(() => child.kill("SIGKILL"), 15_000);
+      child.on("exit", (c) => { clearTimeout(bomb); r(c); });
+    });
+    assert.equal(code, 0, `the driver did not exit cleanly on its own (code ${code}):\n${out}`);
+    assert.match(out, /held/);
+  } finally {
+    await s.close();
+  }
+});
