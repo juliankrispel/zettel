@@ -5,7 +5,7 @@ import {
   type Doc, type Transaction, type Allocator, type Op, type Run, type SkipSink, type PositionId,
 } from "@zettel/model";
 import { createStore, type Store, type ExternalEntry, type OrderKey } from "@zettel/editor-core";
-import { textDiffHunks, type TextHunk } from "@zettel/text-diff";
+import { textDiffHunks } from "@zettel/text-diff";
 import { docDigest, type TxnFile } from "./doc-dir.ts";
 import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken, rangeEnd } from "./txn-io.ts";
 import {

@@ -259,7 +259,17 @@ test("composition-window mutations are counted separately from escapes", () => {
 // So this was NOT already safely caught under a misleading counter -- it was a genuine,
 // fully uncaught silent-corruption path.
 // ============================================================================
-test("a composition whose mutations span TWO blocks is declined -- nothing committed, crossBlockDeclines() counts it, the other block's DOM is left for the next reconcile rather than stomped by this commit", () => {
+// FIX ROUND 4 re-pointing: the original version of this gate drove BOTH blocks' mutations
+// synchronously, in one task, before compositionend. That is the shape a JS-driven test
+// (or a paste) produces, but NOT the shape a real keyboard produces: separate DOM mutations
+// dispatched across separate tasks, with microtask checkpoints (where MutationObserver
+// callbacks actually run) in between -- see packages/view-dom/e2e/gboard-composition.e2e.ts's
+// own banner. `await Promise.resolve()` between the two blocks' mutations forces exactly
+// that checkpoint: the observer callback for block1's mutation fires (and, pre-fix, drains
+// itself out of existence) BEFORE block2 is ever touched. Confirmed RED against the
+// pre-fix-round-4 code before implementing the fix (see task-5-report.md's "Fix round 4" --
+// same byte-identical stomp signature fix round 3's own measurement recorded).
+test("a composition whose mutations span TWO blocks, ACROSS a microtask checkpoint, is declined -- nothing committed, crossBlockDeclines() counts it, the other block's DOM is left for the next reconcile rather than stomped by this commit", async () => {
   handle = mount(root, twoParas(), { agent: "v" });
   const p0 = root.querySelectorAll("p")[0]!;
   const p1 = root.querySelectorAll("p")[1]!;
@@ -268,11 +278,17 @@ test("a composition whose mutations span TWO blocks is declined -- nothing commi
   p0.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
   // The "real" composition: block1's own text node mutated in place.
   p0.firstChild!.textContent = "onea";
-  // A SIMULTANEOUS mutation reaching a DIFFERENT block during the SAME composing window --
-  // exactly what a genuine cross-block composition (a merge, a spanning autocorrect, or any
-  // other engine quirk that touches two blocks before compositionend) looks like at the DOM
-  // level, and what the detector must catch via the drained mutation records rather than
-  // via the caret's own (single-block) position.
+  // A microtask checkpoint BETWEEN the two blocks' mutations -- the shape a real keyboard's
+  // separate-task event dispatch produces, and the one the pre-fix-round-4 detector (a
+  // single observer.takeRecords() drain at compositionend) was blind to: the observer
+  // callback for block1's mutation has already fired and drained itself by the time
+  // execution resumes here.
+  await Promise.resolve();
+  // A mutation reaching a DIFFERENT block, in a LATER task -- exactly what a genuine
+  // cross-block composition (a merge, a spanning autocorrect, or any other engine quirk
+  // that touches two blocks before compositionend) looks like at the DOM level across real
+  // event dispatch, and what the detector must catch via mutation records accumulated
+  // across the WHOLE composing window, not just whatever the final drain still holds.
   p1.firstChild!.textContent = "twoX";
   putCaret(p0.firstChild!, 4);
   p0.dispatchEvent(new CompositionEvent("compositionend", { data: "a", bubbles: true }));
@@ -281,8 +297,38 @@ test("a composition whose mutations span TWO blocks is declined -- nothing commi
   expect(materialize(handle.getDoc())).toBe(before);
   expect(handle.crossBlockDeclines()).toBe(1);
   // composedMutations still counts BOTH records -- inspecting them for cross-block evidence
-  // must not change what gets counted as composing-window traffic.
+  // (whether via the running accumulator or the final drain) must not change what gets
+  // counted as composing-window traffic.
   expect(handle.composedMutations()).toBe(2);
+});
+
+// FIX ROUND 4, Important: the companion silent outcome the SAME code path can still produce.
+// EXACTLY ONE block was dirtied (the >1 check above never fires), but it is NOT the block the
+// CARET resolved to -- the composing window mutated block2 while the caret sits in block1
+// (unmutated). Without the guard: onCompositionEnd resolves the caret's block (block1),
+// diffs it against itself (no change), invertBlockText returns null, NOTHING commits, and NO
+// counter moves at all -- not even crossBlockDeclines -- while block2's real edit ("twoX")
+// gets silently stomped back to "two" by the next reconcile, exactly like the >1 case, just
+// with a size of 1 instead of 2 and therefore invisible to anyone checking only for the
+// multi-block symptom.
+test("a composition that dirtied exactly ONE block, but NOT the caret's resolved block, is also declined -- not silently no-op'd with every counter reading 0", () => {
+  handle = mount(root, twoParas(), { agent: "v" });
+  const p0 = root.querySelectorAll("p")[0]!;
+  const p1 = root.querySelectorAll("p")[1]!;
+  const before = materialize(handle.getDoc());
+
+  p0.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  // The caret stays in (and compositionend fires from) block1, but block1's OWN text is
+  // never touched -- only block2's is. A composing window whose only mutation lands
+  // somewhere other than where the caret ends up.
+  p1.firstChild!.textContent = "twoX";
+  putCaret(p0.firstChild!, 3); // caret at the end of block1's UNCHANGED "one"
+  p0.dispatchEvent(new CompositionEvent("compositionend", { data: "X", bubbles: true }));
+
+  // Declined: nothing committed, block2's edit not silently absorbed into a no-op.
+  expect(materialize(handle.getDoc())).toBe(before);
+  expect(handle.crossBlockDeclines()).toBe(1);
+  expect(handle.composedMutations()).toBe(1);
 });
 
 // ============================================================================

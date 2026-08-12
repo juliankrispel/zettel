@@ -60,7 +60,7 @@ export const invertBlockText = (
   // outcome is independent of application order"), the same convergence property
   // `container`-split relies on in input.ts (input.ts:135-147), which composes its two
   // `spliceAt` calls against one shared `doc` in ascending offset order. We follow that
-  // precedent here rather than the reverse order this file used to reason its way into.
+  // precedent here.
   const ops: Op[] = [];
   for (let i = 0; i < hunks.length; i++) {
     const h = hunks[i]!;

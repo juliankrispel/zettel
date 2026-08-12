@@ -145,7 +145,20 @@ results — no paraphrasing, no "looked fine."
   and the inverter declined to commit anything rather than guess. Cross-block
   composition repair is out of scope for this slice by design; a nonzero
   reading here is admission evidence for a future cross-block slice, not a
-  failure of this one.
+  failure of this one. **The converse does not hold: a ZERO reading does not
+  prove no cross-block composition occurred** — it means the detector saw
+  none. As of fix round 4, the detector accumulates dirtied blocks across the
+  WHOLE composing window (not just whatever the final microtask's mutation
+  queue still holds when compositionend fires — a real keyboard dispatches
+  each DOM mutation as a separate task, and an earlier detector that only
+  inspected the final drain was blind to a block already drained-and-counted
+  by an earlier callback invocation), so a zero reading is now a genuinely
+  strong signal rather than an artifact of checkpoint timing. It is still not
+  an absolute proof: a mutation whose target cannot be walked to a
+  `data-z`-bearing block ancestor (a detached node, one outside any known
+  block) is deliberately excluded from the evidence rather than treated as a
+  second block (see `mount.ts`'s `dirtiedDuringComposition` comment for why),
+  so that narrow class of mutation leaves no trace in this counter either.
 
 - **`staleMap`** — nonzero means a composition was declined because the
   recorded node map no longer covered the block's live text (Gboard split a

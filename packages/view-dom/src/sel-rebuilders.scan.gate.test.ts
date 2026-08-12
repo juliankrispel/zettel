@@ -136,12 +136,16 @@ const objectLiterals = (rhs: string): string[] => {
 // BOTH to carry a spread/backward would indict the correct, intentional half.
 const PRESERVING = /\.\.\.|\bbackward\b/;
 
-// The four sites where an object literal legitimately carries neither marker: each one is
+// The five sites where an object literal legitimately carries neither marker: each one is
 // PROVABLY a collapsed caret (both `lo` and `hi` trace to the same source value), which has no
 // direction to lose by definition -- not "no direction preserved", but "no direction exists".
 // One line of reason per entry, per the controller's ruling. Snippets (not line numbers, which
 // drift) are what the allowlist matches on; re-verify with the sanity test below after this file
-// changes.
+// changes. (Fix round 4: was four at the ruling's own time -- commitOps's DERIVED selBefore,
+// fix round 1's Important 2, is the fifth. A gate whose header miscounts its own contents is
+// the exact same defect class this branch keeps finding elsewhere -- see
+// docs/superpowers/audits/2026-08-06-review-instruments.md's eighth entry -- just inside the
+// instrument this time.)
 const ALLOWLIST: readonly { name: "selBefore" | "selAfter"; snippet: string; reason: string }[] = [
   {
     name: "selBefore",

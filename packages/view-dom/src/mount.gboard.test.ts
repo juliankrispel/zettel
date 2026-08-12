@@ -379,7 +379,14 @@ test("§5 duplicate-character delete: \"aa\" -> \"a\" -- text is correct", () =>
 // went stale (no node was added or removed, only textContent mutated in place), so
 // mapIsStaleFor is false for both and blockTextOf reads each block's real live text; it's the
 // MODEL side that's stale, because nothing committed.
-test("REQUIRED (not in the archive): a composition spanning TWO blocks is declined, and divergence() correctly reports BOTH blocks as diverged", () => {
+// FIX ROUND 4 re-pointing: driving both blocks' mutations synchronously (as this test
+// originally did) is the shape a JS-driven test produces, not the shape a real keyboard
+// produces -- see mount.composition.test.ts's own "ACROSS a microtask checkpoint" gate for
+// the full explanation and the measured pre-fix-round-4 stomp this reproduces identically.
+// `await Promise.resolve()` between the two blocks' mutations forces the same microtask
+// checkpoint a real keyboard's separate-task dispatch does. Confirmed RED against the
+// pre-fix-round-4 code before implementing the fix.
+test("REQUIRED (not in the archive): a composition spanning TWO blocks, ACROSS a microtask checkpoint, is declined, and divergence() correctly reports BOTH blocks as diverged", async () => {
   const { host, handle: h } = mountTwoParaWith("one", "two");
   try {
     const p0 = host.querySelectorAll("p")[0]!;
@@ -388,7 +395,8 @@ test("REQUIRED (not in the archive): a composition spanning TWO blocks is declin
 
     p0.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
     p0.firstChild!.textContent = "onea";
-    p1.firstChild!.textContent = "twoX"; // a SIMULTANEOUS mutation reaching the OTHER block
+    await Promise.resolve(); // microtask checkpoint -- block1's observer callback fires here
+    p1.firstChild!.textContent = "twoX"; // a mutation reaching the OTHER block, a LATER task
     putCaret(p0.firstChild!, 4);
     p0.dispatchEvent(new CompositionEvent("compositionend", { data: "a", bubbles: true }));
 

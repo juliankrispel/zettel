@@ -545,8 +545,58 @@ export const mount = (
   // as composedMutations/escapes above.
   let staleMapDeclines = 0;
 
+  // A pure DOM-walk reading a node's nearest ancestor's `data-z` attribute -- the marker
+  // key render.ts stamps onto every block-child element (reconcile.ts's partitionChildren:
+  // "block-child elements are the ONLY elements ever carrying data-z"). MOUNT-LEVEL
+  // (no `hostEl`/`map` closure, unlike the per-binding `blockKeyOf` this mirrors) because
+  // the ONE shared MutationObserver below spans every binding's DOM (root AND cells,
+  // `subtree: true`), and cross-block detection (fix round 4) needs a resolver that works
+  // regardless of which binding a mutation's target belongs to. Returns null when no
+  // ancestor carries `data-z` (a detached node, or one outside any block) -- deliberately
+  // NOT cross-block evidence, see `dirtiedDuringComposition`'s own comment.
+  const dataZKeyOf = (node: Node): string | null => {
+    let cur: Node | null = node;
+    while (cur) {
+      if (cur.nodeType === Node.ELEMENT_NODE && (cur as Element).hasAttribute("data-z")) {
+        return (cur as Element).getAttribute("data-z");
+      }
+      cur = cur.parentNode;
+    }
+    return null;
+  };
+
+  // The distinct block keys (data-z) dirtied SINCE the composing window started -- fix
+  // round 4, Critical. `observer.takeRecords()` at compositionend drains and DISCARDS
+  // everything queued so far (composedMutations's own comment above), so it only ever sees
+  // mutations queued since the LAST microtask checkpoint. A real keyboard's event dispatch
+  // is a SEPARATE TASK per DOM mutation (packages/view-dom/e2e/gboard-composition.e2e.ts's
+  // own banner), meaning a genuine two-block composition's FIRST block can already have
+  // been drained (by the observer callback below, itself, at the microtask checkpoint
+  // between the two tasks) by the time compositionend's OWN drain runs at the end -- which
+  // then sees only the SECOND block, missing the first entirely. Measured, round-3-style
+  // detection stayed blind to this exact shape (fix round 4's own report has the
+  // byte-identical stomp signature, reproduced with an added microtask checkpoint).
+  //
+  // Accumulating HERE, continuously, for the WHOLE composing window (cleared at
+  // `gate.start()`, unioned with the final drain's own records at compositionend) fixes
+  // that regardless of checkpoint timing: no single drain has to see everything, because
+  // this Set already remembers what every PRIOR drain saw.
+  let dirtiedDuringComposition = new Set<string>();
+
   const observer = new MutationObserver((muts) => {
-    if (gate.composing()) { composedMutations += muts.length; return; }
+    if (gate.composing()) {
+      composedMutations += muts.length;
+      // Resolve each record's target's block key WHILE draining -- see
+      // `dirtiedDuringComposition`'s own comment for why this can't wait for
+      // compositionend's own drain. A record whose target resolves to no block (detached,
+      // outside the map) is excluded, not treated as "a second block": see the identical
+      // reasoning at the compositionend-side union, kept in one place there.
+      for (const m of muts) {
+        const key = dataZKeyOf(m.target);
+        if (key !== null) dirtiedDuringComposition.add(key);
+      }
+      return;
+    }
     escapes += muts.length;
   });
 
@@ -3521,7 +3571,12 @@ export const mount = (
     // `applyExternal` call consults, root or nested. Named (not inline) so destroy's
     // removeEventListener below unregisters the SAME reference, same discipline as
     // onInput/onKeyDown.
-    const onCompositionStart = (): void => gate.start();
+    // Clears the mount-wide cross-block accumulator (fix round 4) at the START of every
+    // composing window, not just once at mount() time -- only ONE binding's hostEl ever
+    // gets the REAL compositionstart DOM event for a given composition session (native IME
+    // events are scoped to whichever ce=true element is actually focused), so this fires
+    // exactly once per session regardless of which binding it is.
+    const onCompositionStart = (): void => { dirtiedDuringComposition.clear(); gate.start(); };
     // G-A1/Task 5 (gboard-composition): the composed run must land in the MODEL too, as one
     // transaction/one undo unit, or it only ever exists as an uncommitted DOM mutation the
     // next reconcile would stomp.
@@ -3561,37 +3616,48 @@ export const mount = (
       const records = observer.takeRecords();
       composedMutations += records.length;
 
-      // CROSS-BLOCK DETECTION (fix round 3). Spec §6: a composition whose mutations span
-      // MORE THAN ONE block must decline -- commit nothing -- rather than diff the wrong
-      // region. `crossBlockDeclines` used to fire ONLY when resolving the CARET's own block
-      // threw (see the narrower, still-kept throw-based decline further below); it never
-      // once inspected whether the composing window's mutations actually touched more than
-      // one block. A genuine cross-block composition (a merge, a spanning autocorrect, or
-      // any engine quirk that edits two blocks before compositionend) resolved the caret's
-      // block fine, committed THAT block's diff, and let `syncDom` silently stomp the OTHER
-      // block's DOM edit back to whatever the model still said -- uncounted, unlogged,
-      // invisible (measured pre-fix, mount.composition.test.ts's "span TWO blocks" gate:
-      // materialize ended " onea two", block2's DOM "twoX" silently reverted to "two",
-      // crossBlockDeclines() stayed 0). `mapIsStaleFor` does NOT already catch this under a
-      // different name either -- it was checked, not assumed: the resolved block's own node
-      // set is unchanged by a mutation that happened in a DIFFERENT block, so it correctly
-      // (if uselessly, for this question) reports "not stale".
+      // CROSS-BLOCK DETECTION (fix round 3, corrected fix round 4). Spec §6: a composition
+      // whose mutations span MORE THAN ONE block must decline -- commit nothing -- rather
+      // than diff the wrong region. `crossBlockDeclines` used to fire ONLY when resolving
+      // the CARET's own block threw (see the narrower, still-kept throw-based decline
+      // further below); it never once inspected whether the composing window's mutations
+      // actually touched more than one block.
       //
-      // Resolve each record's `target` to the block it dirtied via the SAME `findBlock`
-      // walker every other block resolution in this function uses, and collect the DISTINCT
-      // resolved elements. A record whose target CANNOT be resolved (a detached node, a node
-      // outside the map, anything `findBlock` refuses) is EXCLUDED, not counted as "a second
-      // block" -- an unresolvable target is not cross-block EVIDENCE, and treating it as one
-      // would flag every stray unresolvable mutation as a false cross-block decline.
-      const dirtiedBlocks = new Set<HTMLElement>();
+      // Fix round 3 tried: resolve THIS drain's own records to blocks and check for >1.
+      // Fix round 4 finding (Critical): that is blind once a microtask checkpoint runs
+      // between two blocks' mutations -- exactly what a real keyboard produces (separate
+      // tasks per DOM mutation, not one synchronous batch) -- because the observer callback
+      // ITSELF drains-and-discards each batch as it arrives (composedMutations's own
+      // comment above), so by the time THIS drain runs, an earlier block's mutation may
+      // already be gone from the queue, drained by a PRIOR callback invocation. Union with
+      // `dirtiedDuringComposition` (declared above `observer`, accumulated continuously by
+      // the SAME callback for the WHOLE composing window, cleared only at `gate.start()`)
+      // fixes that: no single drain has to see everything.
+      //
+      // A genuine cross-block composition (a merge, a spanning autocorrect, or any engine
+      // quirk that edits two blocks before compositionend) used to resolve the caret's
+      // block fine, commit THAT block's diff, and let `syncDom` silently stomp the OTHER
+      // block's DOM edit back to whatever the model still said -- uncounted, unlogged,
+      // invisible (measured pre-fix-round-3: crossBlockDeclines() stayed 0; measured again
+      // pre-fix-round-4 WITH a microtask checkpoint inserted: byte-identical stomp, same
+      // reading of 0 -- see task-5-report.md's "Fix round 4"). `mapIsStaleFor` does NOT
+      // already catch this under a different name either -- checked, not assumed: the
+      // resolved block's own node set is unchanged by a mutation that happened in a
+      // DIFFERENT block, so it correctly (if uselessly, for this question) reports "not
+      // stale".
+      //
+      // Resolve each record's `target`'s block KEY (`dataZKeyOf`, mount-level -- see its own
+      // comment for why this is a string key rather than `findBlock`'s HTMLElement, and why
+      // that doesn't need `map`) and union into the running accumulator. A record whose
+      // target resolves to no key (a detached node, a node outside any block) is EXCLUDED,
+      // not counted as "a second block" -- an unresolvable target is not cross-block
+      // EVIDENCE, and treating it as one would flag every stray unresolvable mutation as a
+      // false cross-block decline.
       for (const record of records) {
-        try {
-          dirtiedBlocks.add(findBlock(map, record.target).el);
-        } catch {
-          // Excluded: an unresolved target contributes no evidence either way.
-        }
+        const key = dataZKeyOf(record.target);
+        if (key !== null) dirtiedDuringComposition.add(key);
       }
-      if (dirtiedBlocks.size > 1) {
+      if (dirtiedDuringComposition.size > 1) {
         // Declining means committing NOTHING at all -- not "the first block's diff,
         // hoping the rest reconciles". Both blocks' DOM edits are left exactly where the
         // browser wrote them, for the next reconcile to resolve against the (unchanged)
@@ -3637,6 +3703,27 @@ export const mount = (
         return;
       }
       const { el, entry } = resolved;
+
+      // COMPANION GUARD (fix round 4, Important). `dirtiedDuringComposition.size > 1` is
+      // caught above; this catches the companion silent outcome the same code path can
+      // still produce: EXACTLY ONE block was dirtied, but it is NOT the block the CARET
+      // resolved to. That happens when the composing window's mutation landed somewhere
+      // other than where the caret ended up (e.g. the browser moved the caret away from the
+      // block it just edited, or the two readings simply disagree for any other reason) --
+      // without this check, the code below would diff the CARET's block (unmutated, so
+      // `blockTextOf(entry) === blockModelTextOf(...)`), `invertBlockText` would return
+      // `null` (its documented "texts are equal, nothing to do" case), nothing would
+      // commit, NO counter would move, and the block that WAS actually mutated gets stomped
+      // by the next reconcile exactly like the >1 case -- just with
+      // `dirtiedDuringComposition.size` reading 1 instead of 2, invisible to a reader
+      // checking only for the multi-block symptom. `el.getAttribute("data-z")` is safe
+      // unchecked: `el` is a block element `findBlock` resolved, and data-z is the SAME
+      // invariant `dataZKeyOf` reads (every block-child element carries it).
+      if (dirtiedDuringComposition.size === 1 && !dirtiedDuringComposition.has(el.getAttribute("data-z") ?? "")) {
+        crossBlockDeclines++;
+        gate.end();
+        return;
+      }
 
       // STALE-MAP GUARD (fix round 1, Critical -- data-loss regression). See mapIsStaleFor's
       // own comment for the predicate and its honest limits. Declining leaves the composed
