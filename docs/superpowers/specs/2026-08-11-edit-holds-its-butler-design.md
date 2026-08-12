@@ -189,6 +189,38 @@ browser tab is a larger act than the one that provoked it, and the human's Ctrl+
 away. Reconnect-and-respawn is rejected outright — it fights the human who just killed the butler
 deliberately, and puts a respawn decision behind a timer nobody watches.
 
+### The temporal law (Julian, 2026-08-12)
+
+**Before anything is opened, absence refuses. After something is opened, absence says so loudly and
+takes the smaller act.**
+
+One family, two tenses. The flip condition is *has anything been opened yet* — the same fact
+`edit.ts`'s existing "Nothing was opened" cleanup already keys on, which is why obeying this law is a
+consultation of a flag rather than a second posture.
+
+The law was extracted after the Task 3 review found the fourth message's posture applied at the
+wrong tense. The hold's `onLost` **replays** a loss that landed before registration (correct, and
+required by an earlier fix round), and `cmdEdit` registers `onLost` only after both children are up
+— so a butler killed during the esbuild bundle produced this sequence: stderr says "the butler on
+:4321 is gone … Ctrl+C and rerun", and then the code prints the success banner and opens a browser
+onto a surface wired to that dead butler. **The terminal's last words were a URL it had already
+declared dead.** That is not a softer instance of this row's defect; it is the defect with a signed
+confession attached, relocated thirty lines downstream of the fix.
+
+The "keep running" ruling does not merely fail to cover that case — it **inverts** there. It weighed
+tearing down an open tab against the provocation, and that weighing only exists because something is
+open. Before the banner the ledger is empty, so refusing costs nothing.
+
+**Therefore:** if a loss has landed at any point before the banner, `edit` prints the loss, prints
+**no** success banner, opens **no** browser, kills the surface, and exits non-zero. Gated — see G-6.
+
+### The pattern this exposed, named so it can be checked for
+
+**A fix that closes a window can reopen it downstream of its own success path.** The check is
+mechanical: re-run the row's founding reproduction against every point where the fixed code declares
+victory. Applied here, that means replaying G-1's repro at each seam where `edit` prints something
+hopeful — not only at the seam the fix was written for.
+
 **A pre-existing silence, fixed here and counted.** `edit.ts:103` reports a child exit only when the
 code is non-zero, and an idle-exit is `exit 0` — so today a *spawned* butler idle-exiting under a
 running `edit` prints nothing at all, on the same terminal that is still showing its URL. The fourth
@@ -248,6 +280,12 @@ naming the missing `hello`. The stub's timeout budget is injected, not slept thr
 > designs around a known mechanism rather than confirming one. If it recurs here anyway, that is a
 > **second independent instance** worth appending to the finding — not a graduation, which already
 > happened.
+
+**G-6 — a loss during startup refuses, and opens nothing.** Kill the reused butler inside the window
+between a successful hold and the success banner. `edit` must exit **non-zero**, print **no** success
+banner, spawn **no** opener, and name the loss on stderr with the rerun instruction. Red-first
+against the pre-ruling ordering, which prints the banner today. This is G-1's founding repro replayed
+at the next seam where the fixed code declares victory — the named pattern above, made executable.
 
 ## Out of scope, stated
 
