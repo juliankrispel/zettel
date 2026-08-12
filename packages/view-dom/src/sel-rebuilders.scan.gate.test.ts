@@ -151,12 +151,12 @@ const ALLOWLIST: readonly { name: "selBefore" | "selAfter"; snippet: string; rea
   {
     name: "selAfter",
     snippet: "{ lo: plan.caretAfter, hi: plan.caretAfter }",
-    reason: "doMark/commitInsertAt (2 call sites, `plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter }`): a caret, both ends the SAME plan.caretAfter value",
+    reason: "doMark (`plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter }`): a caret, both ends the SAME plan.caretAfter value. (commitInsertAt used to have this shape too, pre-fix-round-1 -- it now routes through commitOps, which has its own entries below.)",
   },
   {
     name: "selAfter",
     snippet: "{ lo: clamped, hi: clamped }",
-    reason: "onInput's own tail: a caret, both ends the SAME clamped value",
+    reason: "onInput's own tail, AND (fix round 1) commitOps's tail -- commitInsertAt now routes through it too: both are a caret, both ends the SAME clamped value",
   },
   {
     name: "selAfter",
@@ -165,8 +165,8 @@ const ALLOWLIST: readonly { name: "selBefore" | "selAfter"; snippet: string; rea
   },
   {
     name: "selBefore",
-    snippet: "{ lo: clampedBefore, hi: clampedBefore }",
-    reason: "commitOps (Task 5, gboard-composition): a caret, both ends the SAME clampedBefore value -- see commitOps's own comment for why this can't be resolveRange()-derived",
+    snippet: "{ lo: derived, hi: derived }",
+    reason: "commitOps's DERIVED selBefore (fix round 1, Important 2): a caret, both ends the SAME derived value (caretAfter walked back by the commit's own net position delta, then clamped) -- only computed when the caller passed no explicit selBefore, see commitOps's own comment for the full derivation and why resolveRange() is unsafe here",
   },
 ];
 

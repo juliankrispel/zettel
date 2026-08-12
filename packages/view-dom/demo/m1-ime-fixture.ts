@@ -35,14 +35,20 @@ const handle = mount(host as HTMLElement, start, { agent: "a" });
 // ../e2e/show-deleted.e2e.ts's `escapes()===0` assertion), and (Task 4) the
 // two counters the split introduced: composedMutations() (the composing
 // window's own, expected DOM traffic) and crossBlockDeclines() (Task 5's
-// inverter-decline count). This fixture is minimal on purpose, upgraded to
-// the real newsprint surface once Task 8 lands.
+// inverter-decline count). staleMapDeclines() (Task 5, fix round 1) is a
+// THIRD, distinct decline count: the OffsetMap's recorded inline nodes no
+// longer describe the block's live DOM (Gboard's mid-composition node
+// split) -- a different question from crossBlockDeclines, so its own
+// counter rather than folded into that one. This fixture is minimal on
+// purpose, upgraded to the real newsprint surface once Task 8 lands.
 (window as unknown as { __zettel: {
   materialize(): string; escapes(): number;
   composedMutations(): number; crossBlockDeclines(): number;
+  staleMapDeclines(): number;
 } }).__zettel = {
   materialize: () => materialize(handle.getDoc()),
   escapes: () => handle.escapes(),
   composedMutations: () => handle.composedMutations(),
   crossBlockDeclines: () => handle.crossBlockDeclines(),
+  staleMapDeclines: () => handle.staleMapDeclines(),
 };

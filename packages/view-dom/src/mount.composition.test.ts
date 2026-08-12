@@ -256,6 +256,77 @@ test("a composition that REPLACES existing text does not duplicate it", () => {
   }
 });
 
+// FIX ROUND 1, CRITICAL (reviewer-found data-loss regression): blockTextOf(entry) reads the
+// node REFERENCES render.ts recorded at the LAST render/reconcile. Gboard routinely SPLITS a
+// text node mid-composition -- the original recorded node shrinks in place ("Say helo" ->
+// "Say ") and a NEW sibling text node ("hello") is inserted next to it, a mutation our
+// MutationObserver sees (composedMutations) but that never goes through render.ts's
+// reconcile, so entry.inlines still names only the ORIGINAL (now-shrunk) node.
+// blockTextOf(entry) therefore reads back SHORT ("Say ", 4 chars) against a model that still
+// holds "Say helo" (8 chars) -- the inverter reads the gap as a DELETION, and commits it.
+// syncDom() then reconciles the DOM against the now-truncated model, which wipes the new
+// "hello" node too: the composed word is destroyed, not merely mis-placed, and -- unlike
+// every other case this task guards -- there is no counter, no throw, no trace of it having
+// happened. Worse than the bug this task fixes: the OLD e.data-trusting path BAILED harmlessly
+// on this exact input (no resolvable single-node offset), so this task turned a silent DECLINE
+// into a silent DELETION for node-splitting compositions specifically.
+test("a composition that SPLITS the block's recorded text node does not destroy the composed text (data-loss regression, fix round 1)", () => {
+  const { host, handle: h } = mountOneParaWith("Say helo");
+  try {
+    const p = host.querySelectorAll("p")[0]!;
+    const recorded = p.firstChild as Text; // the node render.ts's OffsetMap actually recorded
+
+    p.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    // Simulate Gboard's node split: shrink the RECORDED node in place, then insert a NEW
+    // sibling text node the map never saw -- not a textContent mutation of the recorded node,
+    // which every earlier fixture in this file used and which cannot see this failure mode.
+    recorded.textContent = "Say ";
+    const newNode = document.createTextNode("hello");
+    p.insertBefore(newNode, recorded.nextSibling);
+    putCaret(newNode, 5);
+    p.dispatchEvent(new CompositionEvent("compositionend", { data: "hello", bubbles: true }));
+
+    // The composed text must SURVIVE -- either in the model (if some future slice teaches the
+    // inverter to re-resolve a split) or, at minimum, left alone in the DOM by a decline. It
+    // must NOT be destroyed from both places at once, which is what "diff a short domText
+    // against the full modelText, then syncDom" produces with no guard.
+    expect(materialize(h.getDoc())).toBe(" Say helo"); // model UNCHANGED -- declined, not corrupted
+    expect(p.textContent).toContain("hello"); // DOM still shows the composed word
+    expect(h.staleMapDeclines()).toBe(1);
+  } finally {
+    h.destroy();
+    host.remove();
+  }
+});
+
+// FIX ROUND 1, IMPORTANT 2: selBefore must be DERIVED (caretAfter walked back by the commit's
+// own net position delta), not merely CLAMPED into range -- a mid-block composition is where
+// the two diverge. Every other undo fixture in this file composes at the END of a block, where
+// the delta happens to vanish (there is no text after the edit for the caret to be "off" past),
+// so none of them could have caught this: this one composes in the MIDDLE of a longer block.
+test("undo after a MID-BLOCK composition restores the caret to where the user actually was, not off by the composition's net length delta", () => {
+  const { host, handle: h } = mountOneParaWith("Say helo world");
+  try {
+    const p = host.querySelectorAll("p")[0]!;
+    p.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    p.firstChild!.textContent = "Say hello world";
+    putCaret(p.firstChild!, 9); // caret right after the composed "hello"
+    p.dispatchEvent(new CompositionEvent("compositionend", { data: "hello", bubbles: true }));
+    expect(materialize(h.getDoc())).toBe(" Say hello world");
+
+    h.undo();
+    expect(materialize(h.getDoc())).toBe(" Say helo world");
+    // Before autocorrect inserted the extra "l", the user's caret sat right after "helo" --
+    // in-block offset 8, absolute offset 9 (block content starts at 1, right after the
+    // marker). NOT 10: a clamp-only selBefore leaves the caret at the POST-composition
+    // in-block offset 9 / absolute 10, off by exactly the composition's +1 net length delta.
+    expect(h.selectionOffsets()).toEqual({ from: 9, to: 9 });
+  } finally {
+    h.destroy();
+    host.remove();
+  }
+});
+
 test("the composed edit is ONE transaction, ONE undo unit, authored by this mount", () => {
   const { host, handle: h } = mountOneParaWith("Say helo");
   try {

@@ -16,6 +16,7 @@ declare global {
       escapes(): number;
       composedMutations(): number;
       crossBlockDeclines(): number;
+      staleMapDeclines(): number;
     };
   }
 }
