@@ -192,6 +192,10 @@ export type ReuseOutcome =
   | { readonly kind: "spawn"; readonly note: string }
   | { readonly kind: "refuse"; readonly message: string };
 
+// A reason is a clause inside somebody's sentence. Anything multi-line arriving here is a stack
+// or a dump, and a human meeting a stack in the middle of an explanation reads it as a crash.
+const asClause = (reason: string): string => reason.split("\n")[0]!.trim();
+
 export const decideAfterFailedHold = (
   docDir: string,
   lock: ButlerLockInfo,
@@ -208,7 +212,7 @@ export const decideAfterFailedHold = (
         kind: "spawn",
         note:
           `zettel edit: the butler holding ${docDir} (pid ${lock.pid}, port ${lock.port}) exited ` +
-          `before this invocation could connect (${reason}). Starting a fresh one.`,
+          `before this invocation could connect (${asClause(reason)}). Starting a fresh one.`,
       }
     // Still alive, and not accepting: mid-startup (the lock is claimed BEFORE the socket binds --
     // butler/src/index.ts:65 vs :142), or wedged. Name the pid the RE-READ found, not the one we
@@ -218,6 +222,6 @@ export const decideAfterFailedHold = (
         kind: "refuse",
         message:
           `zettel edit: a butler (pid ${reread.pid}) claims ${docDir} on port ${reread.port} but is ` +
-          `not accepting connections (${reason}). Nothing was started. Stop that process, or wait ` +
-          `for it to finish starting and try again.`,
+          `not accepting connections (${asClause(reason)}). Nothing was started. Stop that process, ` +
+          `or wait for it to finish starting and try again.`,
       };

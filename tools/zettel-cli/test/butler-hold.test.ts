@@ -5,7 +5,7 @@ import { createServer, type ServerResponse } from "node:http";
 import * as net from "node:net";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { holdButler } from "../src/butler-hold.ts";
+import { holdButler, decideAfterFailedHold } from "../src/butler-hold.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
@@ -194,5 +194,52 @@ test("the hold's socket is unref'd: a process holding one still exits on its own
     assert.match(out, /held/);
   } finally {
     await s.close();
+  }
+});
+
+// G-4. No process, no timing, no sleeps -- the judgment was extracted from the I/O precisely so
+// it could be driven like this.
+const LOCK = { pid: 111, port: 14321, startedAt: 1_700_000_000_000 };
+
+test("a lock whose pid is gone means the butler exited in the gap: spawn, and say so", () => {
+  const out = decideAfterFailedHold("/tmp/r.zettel", LOCK, null, "ECONNREFUSED");
+  assert.equal(out.kind, "spawn");
+  if (out.kind !== "spawn") return;
+  assert.match(out.note, /pid 111/, "name the butler that went away");
+  assert.match(out.note, /14321/, "and the port it was on");
+  assert.match(out.note, /\/tmp\/r\.zettel/, "and the record, since a user may have several open");
+  assert.match(out.note, /ECONNREFUSED/, "and why we could not reach it");
+  assert.match(out.note, /Starting a fresh one/, "and what happens next, in this invocation");
+});
+
+test("a lock whose pid is alive means something is there and mute: refuse, and start nothing", () => {
+  const out = decideAfterFailedHold("/tmp/r.zettel", LOCK, LOCK, "no hello frame within 5000ms");
+  assert.equal(out.kind, "refuse");
+  if (out.kind !== "refuse") return;
+  assert.match(out.message, /pid 111/);
+  assert.match(out.message, /Nothing was started/, "the consequence, stated rather than inferred");
+  assert.match(out.message, /wait for it to finish starting/, "the honest half of the ambiguity");
+});
+
+test("the refusal names the pid that holds the claim NOW, not the one we first read", () => {
+  // Between our lock read and our failed hold, a different butler may have taken the claim.
+  // Sending a human to kill 111 when 222 owns the record is worse than saying nothing.
+  const now = { pid: 222, port: 14999, startedAt: 1_700_000_009_000 };
+  const out = decideAfterFailedHold("/tmp/r.zettel", LOCK, now, "no hello frame within 5000ms");
+  assert.equal(out.kind, "refuse");
+  if (out.kind !== "refuse") return;
+  assert.match(out.message, /pid 222/);
+  assert.match(out.message, /14999/);
+  assert.doesNotMatch(out.message, /pid 111/, "the stale pid must not appear at all");
+});
+
+test("neither message leaks a raw exception shape at a human", () => {
+  const ugly = "Error: connect ECONNREFUSED 127.0.0.1:14321\n    at TCPConnectWrap.afterConnect";
+  for (const out of [
+    decideAfterFailedHold("/tmp/r.zettel", LOCK, null, ugly),
+    decideAfterFailedHold("/tmp/r.zettel", LOCK, LOCK, ugly),
+  ]) {
+    const text = out.kind === "spawn" ? out.note : out.message;
+    assert.doesNotMatch(text, /\n\s+at /, "a stack frame reached a sentence meant for a person");
   }
 });
