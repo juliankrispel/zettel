@@ -1,11 +1,13 @@
 import { apply, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink } from "@zettel/model";
 import { project, projector, type Decoration, type ProjTree } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
-import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset } from "./selection.js";
+import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } from "./selection.js";
 import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, type Intent } from "./input.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
-import type { OffsetMap } from "./render.js";
+import { zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
+import { blockTextOf, blockModelTextOf } from "./block-text.js";
+import { invertBlockText } from "./invert.js";
 import { getIslandView } from "./islands/island-registry.js";
 import { createCompositionGate, type CompositionGate } from "./composition.js";
 // The DOM-free transaction loop (ADR 017, "Teeth for the deferral"): mount.ts calls INTO
@@ -91,9 +93,58 @@ export type { BlockInfo } from "@zettel/model";
 export const blockInfoForMarker = (reading: Reading, markerId: PositionId): BlockInfo | null =>
   reading.blockInfo(markerId);
 
+// ONE ENTRY of `MountHandle.divergence()`'s result, discriminated by `kind` -- REQUIRED, not
+// optional (an optional discriminant that a rebuild drops still type-checks against a two-
+// field object, which is exactly the failure this codebase has already paid for once; see
+// docs/superpowers/audits/2026-08-06-review-instruments.md, instrument 7).
+//
+// "diverged": the block WAS checked -- `blockTextOf` read the DOM, `blockModelTextOf` read
+// the Doc, and they disagree. Both strings are trustworthy; both are reported.
+//
+// "unchecked" (fix round 1): the block's recorded OffsetMap no longer describes its live DOM
+// structure (`mapIsStaleFor` -- Gboard's mid-composition node split), so `blockTextOf` would
+// read the OLD recorded node(s) and come back short/wrong -- not a real DOM/model
+// disagreement, a stale bookkeeping artifact. The FIRST version of this oracle silently
+// SKIPPED such a block from the result entirely, which made `divergence() === []` ambiguous:
+// it could mean "every block agrees" OR "some blocks were never actually checked" -- and the
+// stale-map window is NOT instantaneous (see onCompositionEnd's STALE-MAP GUARD comment: the
+// composed text sits uncommitted in the DOM until the next reconcile), so an owner reading
+// `[]` off a phone during exactly that window would wrongly conclude the edit recovered.
+// "unchecked" makes that window a VISIBLE, distinct answer instead of silence. It carries
+// only `modelText` -- the one honestly-computable side (`blockModelTextOf` reads the Doc
+// directly and is unaffected by DOM staleness) -- and omits `domText` rather than fabricate a
+// string this oracle cannot vouch for.
+export type DivergenceEntry =
+  | { readonly kind: "diverged"; readonly blockId: string; readonly domText: string; readonly modelText: string }
+  | { readonly kind: "unchecked"; readonly blockId: string; readonly modelText: string };
+
 export interface MountHandle {
   getDoc(): Doc;
   escapes(): number;
+  composedMutations(): number;
+  crossBlockDeclines(): number;
+  staleMapDeclines(): number;
+  // THE DIVERGENCE ORACLE (Task 6): does the DOM still say what the model says, per block?
+  // The four counters above answer "did something happen"; this answers "did we end up
+  // right" -- the question the composition inverter actually has to get correct. Empty
+  // means EVERY block was checked and every one agreed -- see DivergenceEntry's own comment
+  // for why that is now a REQUIRED discriminant rather than an assumption: a stale-map block
+  // is reported as "unchecked", never silently dropped, so `[]` stays unambiguous.
+  //
+  // A QUERYABLE CAPABILITY, not a private assertion: docs/roadmap.zettel's "Foreign hands
+  // on the DOM" row (extensions, translation, dictation) inherits this by name and
+  // describes itself as classification rather than construction -- which is only true if
+  // it can call this. Keep it callable and keep its shape stable.
+  //
+  // Names the block and its available strings, not a count: the reading that matters is
+  // taken on a phone by someone who will not be running a debugger, so a nonzero result has
+  // to be self-explanatory when pasted.
+  //
+  // ROOT-BINDING-ONLY (same limitation as selectionOffsets/applyExternal's caret snapshot):
+  // reports the root host's own blocks, not a nested editing host's (a table cell's). A
+  // consumer that inherits this oracle for a nested host's blocks does not yet have that
+  // scope -- this is disclosed, not silently narrowed.
+  divergence(): DivergenceEntry[];
   bailed(): number;
   fallbacks(): number;
   multiRange(): number;
@@ -467,7 +518,85 @@ export const mount = (
   // observer callback below ever sees was queued AFTER that drain, i.e.
   // authored by the browser (or some other actor), not by us — that's what
   // makes a nonzero `escapes` count meaningful.
+  // Mutations observed INSIDE a composing window. The window is deliberately un-intercepted
+  // (onInput bails on isComposition), so a mutation here is expected traffic, not an anomaly:
+  // on Android this is nonzero by construction. INFORMATIONAL -- never a failure gate.
+  //
+  // Kept apart from `escapes` because a counter's meaning is relative to the question it
+  // answers, and these are two questions: "did the browser edit during a composition we let
+  // through" versus "did an edit slip past a preventDefault we intended to hold". One counter
+  // serving both answers neither.
+  let composedMutations = 0;
+
+  // Compositions this slice's inverter declined because they dirtied more than one block.
+  // Counted rather than logged, so a nonzero reading is a discovered fact with a name -- and
+  // the admission evidence for whenever cross-block composition earns its own slice.
+  let crossBlockDeclines = 0;
+
+  // Compositions this slice's inverter declined because the OffsetMap's recorded inline
+  // nodes no longer describe the block's LIVE DOM structure -- distinct from
+  // `crossBlockDeclines` (that's "the composition crossed a block boundary"; this is "the
+  // recorded map is stale even for the ONE block we did resolve"). Fix-round-1 finding
+  // (Critical): Gboard routinely SPLITS a text node mid-composition -- the recorded node
+  // shrinks in place and a NEW sibling node appears that the map never saw -- which made
+  // `blockTextOf(entry)` read back SHORT and the inverter mistake the gap for a deletion,
+  // silently destroying the composed text (see mapIsStaleFor's own comment for the
+  // detection predicate and its honest limits). One counter, one question, same discipline
+  // as composedMutations/escapes above.
+  let staleMapDeclines = 0;
+
+  // A pure DOM-walk reading a node's nearest ancestor's `data-z` attribute -- the marker
+  // key render.ts stamps onto every block-child element (reconcile.ts's partitionChildren:
+  // "block-child elements are the ONLY elements ever carrying data-z"). MOUNT-LEVEL
+  // (no `hostEl`/`map` closure, unlike the per-binding `blockKeyOf` this mirrors) because
+  // the ONE shared MutationObserver below spans every binding's DOM (root AND cells,
+  // `subtree: true`), and cross-block detection (fix round 4) needs a resolver that works
+  // regardless of which binding a mutation's target belongs to. Returns null when no
+  // ancestor carries `data-z` (a detached node, or one outside any block) -- deliberately
+  // NOT cross-block evidence, see `dirtiedDuringComposition`'s own comment.
+  const dataZKeyOf = (node: Node): string | null => {
+    let cur: Node | null = node;
+    while (cur) {
+      if (cur.nodeType === Node.ELEMENT_NODE && (cur as Element).hasAttribute("data-z")) {
+        return (cur as Element).getAttribute("data-z");
+      }
+      cur = cur.parentNode;
+    }
+    return null;
+  };
+
+  // The distinct block keys (data-z) dirtied SINCE the composing window started -- fix
+  // round 4, Critical. `observer.takeRecords()` at compositionend drains and DISCARDS
+  // everything queued so far (composedMutations's own comment above), so it only ever sees
+  // mutations queued since the LAST microtask checkpoint. A real keyboard's event dispatch
+  // is a SEPARATE TASK per DOM mutation (packages/view-dom/e2e/gboard-composition.e2e.ts's
+  // own banner), meaning a genuine two-block composition's FIRST block can already have
+  // been drained (by the observer callback below, itself, at the microtask checkpoint
+  // between the two tasks) by the time compositionend's OWN drain runs at the end -- which
+  // then sees only the SECOND block, missing the first entirely. Measured, round-3-style
+  // detection stayed blind to this exact shape (fix round 4's own report has the
+  // byte-identical stomp signature, reproduced with an added microtask checkpoint).
+  //
+  // Accumulating HERE, continuously, for the WHOLE composing window (cleared at
+  // `gate.start()`, unioned with the final drain's own records at compositionend) fixes
+  // that regardless of checkpoint timing: no single drain has to see everything, because
+  // this Set already remembers what every PRIOR drain saw.
+  let dirtiedDuringComposition = new Set<string>();
+
   const observer = new MutationObserver((muts) => {
+    if (gate.composing()) {
+      composedMutations += muts.length;
+      // Resolve each record's target's block key WHILE draining -- see
+      // `dirtiedDuringComposition`'s own comment for why this can't wait for
+      // compositionend's own drain. A record whose target resolves to no block (detached,
+      // outside the map) is excluded, not treated as "a second block": see the identical
+      // reasoning at the compositionend-side union, kept in one place there.
+      for (const m of muts) {
+        const key = dataZKeyOf(m.target);
+        if (key !== null) dirtiedDuringComposition.add(key);
+      }
+      return;
+    }
     escapes += muts.length;
   });
 
@@ -1420,38 +1549,75 @@ export const mount = (
       resetBurst(); // a format op breaks any typing burst, both before and after it
     };
 
-    // Shared commit tail for a bare `[lo,hi)` text replace as its OWN fresh
-    // undoGroup -- never continues a typing burst, never coalesces with
-    // whatever came before. One transaction, one undo unit. Extracted from
-    // insertText (below) so compositionend (G-A1) can reuse the exact same
-    // plan/commit/syncDom/writeSelection/pushUndo/resetBurst tail instead of
-    // duplicating it -- the only difference between the two call sites is
-    // WHERE `range` comes from (the live resolved selection for insertText;
-    // the composed run's start offset, computed from the post-composition
-    // caret, for compositionend -- always collapsed there, so it carries no
-    // direction to lose).
+    // Shared commit tail for a CALLER-PREPARED Op[] as ONE transaction, ONE undo unit --
+    // never continues a typing burst, never coalesces with whatever came before. The ONE
+    // commit primitive both `commitInsertAt` (below) and `onCompositionEnd` use (fix round 1
+    // merged what were briefly two separate tails: `commitInsertAt` used to build its op via
+    // `planEdit` and run its own copy of this exact commit/syncDom/writeSelection/pushUndo/
+    // resetBurst sequence -- see git history on this file for the pre-merge shape).
     //
-    // Pin 1: takes the full `Sel`, not loose `lo`/`hi` numbers, so `backward` rides along
-    // by construction. This is deliberately NOT "call resolveRange() again inside here" (the
-    // shape doMark uses) -- compositionend computes `lo` as the composed run's START, offset
-    // BACK from the post-composition caret resolveRange() would report at this point; re-
-    // resolving here would silently substitute the wrong offset, not just the wrong
-    // direction. Only a caller who already knows which selection this edit targets can name
-    // it, so the caller passes it in whole.
-    const commitInsertAt = (range: Sel, str: string): boolean => {
-      const doc = ctx.getDoc();
-      const intent: Intent = { kind: "replace", lo: range.lo, hi: range.hi, text: str };
+    // `selBefore` is OPTIONAL: a caller who already knows which selection this edit targeted
+    // (`commitInsertAt`'s caller has the live resolved range in hand) passes it explicitly, so
+    // `backward` rides along by construction -- same Pin-1 discipline `doMark` follows.
+    // A caller with no such range (`onCompositionEnd`'s net-effect commit: there is no single
+    // "the selection this edit targeted", only hunks scattered across a diff) gets a DERIVED
+    // collapsed caret instead. NOT `resolveRange()`: for onCompositionEnd (this primitive's
+    // only selBefore-omitting caller today), the live DOM selection at this instant ALREADY
+    // reflects the post-composition text -- the browser wrote it before compositionend ever
+    // fired -- so resolving that already-mutated DOM against the pre-commit doc/map can
+    // produce an offset past the pre-commit doc's own bounds (composing "helo"->"hello" left
+    // the DOM caret at in-block offset 9 while the pre-commit doc had only 9 live positions,
+    // 0..8), which a later undo()'s writeCaret/offsetToDomPoint threw on ("offset N maps to no
+    // block") -- caught by this file's "ONE transaction, ONE undo unit" gate.
+    //
+    // The DERIVATION (fix round 1, Important 2 -- the earlier clamp-only version was SAFE but
+    // not CORRECT): `caretAfter` is already in the AFTER-commit doc's offset space (once the
+    // diff that produced `ops` is applied, the DOM caret's in-block offset IS a model offset --
+    // no hunk arithmetic needed). Subtracting the commit's own net position delta
+    // (`positionCount(after) - positionCount(before)`) walks that same caret back into the
+    // BEFORE-commit doc's offset space, which is exactly where the user's caret sat when
+    // composition started IF the edit region sat entirely at-or-before the final caret (true
+    // for ordinary typing/composition, where the edit tracks the caret). Measured: a mid-block
+    // composition ("Say helo world" -> "Say hello world", net +1 position) previously left
+    // undo's restored caret off by exactly that delta (in-block 9 instead of 8, silently, on
+    // EVERY mid-block composition -- the end-of-block fixtures in this file's test suite never
+    // exercised it because the delta happens to vanish there). Still clamped into
+    // `[0, positionCount(before)]` as a FLOOR/CEILING, not as the answer -- the clamp is what
+    // keeps a degenerate case safe (never throws), the subtraction is what makes the common
+    // case correct.
+    const commitOps = (ops: readonly Op[], caretAfter: number, selBefore?: Sel): boolean => {
+      if (ops.length === 0) return false;
+      const beforeDoc = ctx.getDoc();
       const group = `group-${groupSeq++}`;
-      const plan = planEdit(doc, alloc, intent, group);
-      if (!plan) return false;
-      ctx.commit(plan.txn, "edit");
+      const meta = { origin: "user" as const, agent: alloc.agent, undoGroup: group };
+      const txn = tx(meta, ...ops);
+      ctx.commit(txn, "edit");
       syncDom();
-      const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
+      const afterDoc = ctx.getDoc();
+      const clamped = Math.max(0, Math.min(caretAfter, positionCount(afterDoc)));
+      const selAfter: Sel = { lo: clamped, hi: clamped };
       writeSelection(selAfter);
-      pushUndo({ group, selBefore: range, selAfter });
+      if (selBefore === undefined) {
+        const netDelta = positionCount(afterDoc) - positionCount(beforeDoc);
+        const derived = Math.max(0, Math.min(caretAfter - netDelta, positionCount(beforeDoc)));
+        selBefore = { lo: derived, hi: derived };
+      }
+      pushUndo({ group, selBefore, selAfter });
       redoStack = [];
       resetBurst();
       return true;
+    };
+
+    // A bare `[lo,hi)` text replace, as its own fresh undoGroup, via the ONE commit tail
+    // above. `range` is passed through as `commitOps`'s explicit `selBefore` -- the live
+    // resolved selection this edit targeted, `backward` and all -- rather than letting
+    // `commitOps` derive one, since this caller (unlike onCompositionEnd) already knows it.
+    const commitInsertAt = (range: Sel, str: string): boolean => {
+      const doc = ctx.getDoc();
+      const intent: Intent = { kind: "replace", lo: range.lo, hi: range.hi, text: str };
+      const plan = planEdit(doc, alloc, intent); // no group: commitOps mints its own
+      if (!plan) return false;
+      return commitOps(plan.txn.ops, plan.caretAfter, range);
     };
 
     // A focused ce=false island does not reliably produce beforeinput after a Delete or
@@ -3238,6 +3404,162 @@ export const mount = (
       loop.runExclusive(() => toggleTaskCheckbox(target));
     };
 
+    // Walks `el`'s DOM subtree collecting the LIVE leaf nodes at the exact granularity
+    // render.ts's captureInline records into entry.inlines: a Text node is a leaf; a
+    // registered island shell (`data-z-island`) is a leaf too, NEVER descended into (its
+    // rendered interior belongs to the island, not this block's own text -- same rule
+    // block-text.ts's blockTextOf follows); a registered NESTED BLOCK element stops the walk
+    // (its content belongs to a different entry); anything else (a mark wrapper like
+    // <strong>/<em>/<a>) is transparent and gets descended into. This is deliberately a walk
+    // over the LIVE DOM, not a read of `entry.inlines` -- it exists to be compared AGAINST
+    // `entry.inlines`, see mapIsStaleFor below.
+    const liveInlineLeaves = (el: HTMLElement): Node[] => {
+      const out: Node[] = [];
+      const walk = (node: Node): void => {
+        if (node !== el && node instanceof HTMLElement && map.blocks.has(node)) return; // nested child block
+        if (node instanceof HTMLElement && node.hasAttribute("data-z-island")) { out.push(node); return; } // opaque leaf
+        if (node.nodeType === Node.TEXT_NODE) { out.push(node); return; }
+        for (const child of Array.from(node.childNodes)) walk(child);
+      };
+      walk(el);
+      return out;
+    };
+
+    // TRUE when `entry`'s recorded inline nodes no longer describe `el`'s LIVE DOM structure.
+    // Fix-round-1 finding (Critical): Gboard routinely SPLITS a text node mid-composition --
+    // the recorded node shrinks in place and a NEW sibling Text node appears next to it, a
+    // mutation the MutationObserver sees (composedMutations) but that never goes through
+    // render.ts's reconcile, so `entry.inlines` still names only the ORIGINAL (now-shrunk)
+    // node. `blockTextOf(entry)` then reads back SHORT against a model that hasn't changed,
+    // the inverter mistakes the gap for a deletion, and commits it -- silent data loss with no
+    // counter, no throw (see the "SPLITS the block's recorded text node" gate in
+    // mount.composition.test.ts for the reproduction).
+    //
+    // NOT `blockTextOf(entry) !== el.textContent` (the reviewer's own cheap first suggestion,
+    // rejected). Precisely: for a REGISTERED island (one with a view facet -- render.ts:238
+    // records its shell element with `len: 1`, "ONE opaque inline position"), that shell's DOM
+    // textContent is the concatenation of everything rendered inside it (a table's cells, say),
+    // which `blockTextOf`'s single `OBJECT_REPLACEMENT` placeholder never includes -- so the two
+    // sides would never agree for any block holding a REGISTERED island, staleness or not, and
+    // this predicate would decline every such composition unconditionally. (An UNREGISTERED
+    // island -- no view facet -- renders as a literal `"￼"` Text node via render.ts's generic
+    // placeholder path, render.ts:246-247, so for THAT case the naive comparison happens to
+    // read identically on both sides and would not misfire; Step 4b's crossed gate uses an
+    // unregistered island for exactly this reason, so it alone would not have caught this.) The
+    // registered-island case is what a REGISTERED-island composition gate below exists to prove
+    // this predicate handles correctly, where the naive one would not. This instead walks the
+    // SAME shape `entry.inlines` was built from (`liveInlineLeaves`, above) and compares that
+    // walk's result, by NODE IDENTITY and ORDER, against what's recorded -- an island shell is
+    // ONE leaf on both sides regardless of what facet.render() put inside it.
+    //
+    // HONEST LIMITS, stated rather than overclaimed: this detects an ADDED or REMOVED leaf
+    // node -- exactly Gboard's node-split (shrink + new sibling). It does NOT detect a
+    // browser reusing/repurposing an EXISTING recorded node's identity for materially
+    // different content without adding or removing any node: render.ts's own construction
+    // gives no signal to distinguish that from an ordinary in-place textContent edit (which
+    // `blockTextOf` already reads correctly), so that case is not attempted here and is not
+    // claimed to be covered.
+    //
+    // A SECOND, NARROWER gap in the same family (fix round 2): this predicate compares node
+    // IDENTITY and COUNT, never `len`. `blockTextOf` reads each recorded node's LIVE
+    // `textContent` (correct, and how the inverter reads the composed text at all), but
+    // `domPointToOffset` (selection.ts) -- the ONE caret reader, used both for
+    // `onCompositionEnd`'s own `caretOffset` and for restoring a caret on undo/redo -- sums
+    // the RECORDED `entry.inlines[].len` whenever a caret is addressed to the BLOCK ELEMENT
+    // itself rather than to a text node directly (the `node === el` branch's own-inline-sum
+    // loop, and the mark-wrapper/fallback branches' identical `acc += inl.len` pattern).
+    // `len` is exactly what the map's staleness (or lack of it) can't speak to: EVERY
+    // composition makes the live text longer (or shorter) than the `len` recorded at the
+    // last render BY CONSTRUCTION -- that gap between recorded and live length is the thing
+    // the inverter exists to reconcile, not a symptom of staleness. So when the caret is
+    // addressed to the block element (not the text node) after an IN-PLACE text change with
+    // NO node added or removed -- e.g. composing "Say helo" -> "Say hello" with the caret
+    // read as `(blockEl, 1)`, "after this one child node", rather than `(textNode, 9)` --
+    // `mapIsStaleFor` correctly reports NOT stale (the node set is unchanged, so it should:
+    // the composed TEXT is real and belongs in the model), the inverter commits the correct
+    // model text, but the caret offset `domPointToOffset` computes for that same DOM point
+    // sums the OLD recorded `len` (8, "helo") instead of the new live length (9, "hello") --
+    // landing the caret one position short of where the composed text actually ends
+    // (absolute 9 instead of 10 for this example), and because `commitOps`'s derived
+    // `selBefore` is built from that same wrong `caretAfter` (see commitOps's own comment),
+    // the pre-composition caret undo restores to is ALSO wrong by the same delta. The TEXT
+    // is unaffected; only the CARET (both the immediate post-composition one and the
+    // derived undo target) is off.
+    //
+    // This predicate CANNOT catch it: a `len`-vs-live-length comparison is indistinguishable
+    // from the normal, expected state of every in-flight composition (see the "would decline
+    // every composition, disabling IME input entirely" reasoning below -- the exact same
+    // argument, one level more specific). Closing it for real means changing
+    // `domPointToOffset`'s block-element-addressed branch to resolve against LIVE text
+    // rather than recorded `len` -- a shared selection seam every caller of that function
+    // relies on, not something scoped to composition -- and is out of scope for this task.
+    // No test is added for this: there is nothing this guard can gate, and a test asserting
+    // the wrong caret would enshrine the defect rather than pin a fix.
+    //
+    // DO NOT "fix" this by extending the check above to compare `inline.len` against live
+    // text length: `len` is the MODEL length recorded at the last render, and every
+    // composition makes the live text longer than that by construction -- adding that
+    // comparison here would make EVERY composition read as stale and decline, which disables
+    // IME input entirely. This paragraph exists so that temptation is refused with the
+    // reasoning attached, not just the conclusion.
+    const mapIsStaleFor = (el: HTMLElement, entry: OffsetMapEntry): boolean => {
+      const live = liveInlineLeaves(el);
+      if (live.length !== entry.inlines.length) return true;
+      for (let i = 0; i < live.length; i++) if (live[i] !== entry.inlines[i]!.node) return true;
+      return false;
+    };
+
+    // THE DIVERGENCE ORACLE (Task 6). See MountHandle.divergence's and DivergenceEntry's own
+    // doc comments for the "why a capability, not an assertion" and "why a required
+    // discriminant" reasoning; this is the implementation.
+    //
+    // Walks THIS binding's own OffsetMap (`map.blocks`, one entry per live block this host
+    // renders) and, for each block, diffs `blockTextOf(entry)` (the DOM read, in model-offset
+    // space -- block-text.ts) against `blockModelTextOf(ctx.getDoc(), entry.markerId)` (the
+    // SAME model-offset space, read from the Doc directly). Never `Reading.blockSpan(...).text`
+    // -- that omits islands entirely (see block-text.ts's header), which would make every
+    // island-bearing block report a permanent false divergence.
+    //
+    // THE STALE-MAP INTERACTION (brief item 5; corrected fix round 1). `mapIsStaleFor` exists
+    // because the recorded node set can stop describing a block's LIVE DOM structure (Gboard's
+    // mid-composition node split -- see mapIsStaleFor's own comment). When that's true,
+    // `blockTextOf(entry)` reads the OLD node(s) and can come back short or wrong even though
+    // nothing is actually wrong between the model and what the user is looking at -- the map is
+    // stale, not necessarily the content. Diffing anyway would conflate two distinct questions
+    // ("does the DOM disagree with the model" vs. "is our bookkeeping of the DOM current")
+    // under one name.
+    //
+    // The FIRST version of this function resolved that by SKIPPING a stale block from the
+    // result entirely -- which fixed the conflation but broke something else: it made
+    // `divergence() === []` ambiguous between "every block agrees" and "some blocks were never
+    // checked", exactly during the unbounded window (until the next reconcile -- see
+    // onCompositionEnd's STALE-MAP GUARD comment) where a stale block's DOM genuinely CAN hold
+    // uncommitted composed text. A silent skip is the same one-instrument-two-questions failure
+    // wearing the opposite face. So a stale block is now REPORTED, as `{ kind: "unchecked",
+    // blockId, modelText }` -- distinct from a `"diverged"` entry, carrying only the side
+    // (`modelText`) this function can honestly vouch for. `staleMapDeclines()` remains the
+    // instrument for "how many times has this happened since mount" (cumulative history); this
+    // is "is THIS block stale RIGHT NOW" (a live gauge) -- two different questions, two
+    // distinct, visible answers, neither one hidden behind the other.
+    const divergence = (): DivergenceEntry[] => {
+      const out: DivergenceEntry[] = [];
+      const doc = ctx.getDoc();
+      for (const [el, entry] of map.blocks) {
+        const modelText = blockModelTextOf(doc, entry.markerId);
+        if (modelText === null) continue; // never seen, or a deleted marker -- no block to report.
+        const blockId = el.getAttribute("data-z") ?? zid(entry.markerId);
+        if (mapIsStaleFor(el, entry)) {
+          out.push({ kind: "unchecked", blockId, modelText });
+          continue;
+        }
+        const domText = blockTextOf(entry);
+        if (domText !== modelText) {
+          out.push({ kind: "diverged", blockId, domText, modelText });
+        }
+      }
+      return out;
+    };
+
     hostEl.addEventListener("beforeinput", onInput as EventListener);
     // capture:true isn't needed -- hostEl IS the target for a Cmd+Z pressed
     // while focus is inside it (keydown bubbles), same as beforeinput above.
@@ -3249,34 +3571,243 @@ export const mount = (
     // `applyExternal` call consults, root or nested. Named (not inline) so destroy's
     // removeEventListener below unregisters the SAME reference, same discipline as
     // onInput/onKeyDown.
-    const onCompositionStart = (): void => gate.start();
-    // G-A1: the composed run itself -- the text the browser just typed into
-    // the DOM while composing, never routed through onInput/beforeinput
-    // (composition is deliberately un-intercepted, see onInput's isComposition
-    // bail above) -- must land in the MODEL too, as one transaction/one undo
-    // unit, or it only ever exists as an uncommitted DOM mutation the next
-    // reconcile would stomp. `event.data` is the browser's own account of the
-    // final composed string (null/empty on a cancelled composition -- nothing
-    // to commit then). The caret at compositionend sits AFTER the composed
-    // run, so resolveRange() -- the SAME DOM-selection -> model-offset seam
-    // onInput/insertText use -- gives the post-composition offset; the run's
-    // own start is `off - composed.length` back from there, since nothing
-    // else has touched the model in between. Order matters (ADR-relevant):
-    // this commit runs BEFORE gate.end() drains any buffered external txns,
-    // so a queued remote insert whose offset falls PAST the composition point
-    // lands relative to the POST-composition doc, not the pre-composition one.
-    const onCompositionEnd = (e: Event): void => {
-      const composed = (e as CompositionEvent).data ?? "";
-      if (composed.length > 0) {
-        const r = resolveRange();
-        const lo = r === null ? -1 : r.lo - composed.length;
-        if (r !== null && lo >= 0) {
-          loop.runExclusive(() => { commitInsertAt({ lo, hi: lo }, composed); });
-        } else {
-          bailed++; // no resolvable caret -- swallow, don't throw
-        }
-      }
+    // Clears the mount-wide cross-block accumulator (fix round 4) at the START of every
+    // composing window -- but ONLY when one isn't already in progress (fix round 5).
+    // `createCompositionGate`'s own `start()` is already idempotent (`composing = true`,
+    // harmless to set twice); this mirrors that SAME "already composing" predicate for the
+    // clear rather than inventing a second notion of it. Some IMEs fire `compositionstart`
+    // TWICE inside one composition -- this repo already knows and tests for it
+    // (composition.test.ts: "nested start() is idempotent"). An UNGUARDED clear here wiped
+    // everything `dirtiedDuringComposition` had accumulated so far the moment that second
+    // `compositionstart` arrived, reopening the exact Critical fix round 4 fixed through a
+    // narrower door: measured, a duplicate compositionstart landing between two blocks'
+    // mutations reproduced the identical silent stomp (crossBlockDeclines() staying 0).
+    // `gate.composing()` is read BEFORE `gate.start()` runs (which would itself flip it to
+    // true), so a genuinely NEW composition (composing() false) still clears normally.
+    const onCompositionStart = (): void => {
+      if (!gate.composing()) dirtiedDuringComposition.clear();
+      gate.start();
+    };
+    // G-A1/Task 5 (gboard-composition): the composed run must land in the MODEL too, as one
+    // transaction/one undo unit, or it only ever exists as an uncommitted DOM mutation the
+    // next reconcile would stomp.
+    //
+    // `event.data` is NOT an input to the edit -- it is the payload the whole scout doctrine
+    // says not to trust. The ORIGINAL approach here trusted it as a pure insertion at the
+    // caret (`lo = caret - data.length`): correct for desktop IME, which only ever composes
+    // fresh text at the caret, but WRONG on Android/Gboard whenever the composition SPANS
+    // text the model already holds (a recomposed word, an autocorrect swap, a mid-word
+    // backspace) -- `data` is the browser's account of the WHOLE composed word while the
+    // model still holds the pre-composition text, so inserting `data` at caret-minus-length
+    // duplicates instead of replacing (measured, pre-fix: composing "helo" -> "hello" produced
+    // " Say hellohelo", not " Say hello" -- see mount.composition.test.ts's "REPLACES existing
+    // text" gate).
+    //
+    // Inverting the NET effect instead covers replacement, autocorrect, and mid-composition
+    // backspace alike with the SAME read-back: diff the composing block's DOM text (via the
+    // hardened caret/text reader, never a second walker) against the model's block text, and
+    // commit whatever hunks that diff produces as ONE transaction. Order matters (ADR-
+    // relevant): this commit runs BEFORE gate.end() drains any buffered external txns, so a
+    // queued remote insert whose offset falls PAST the composition point lands relative to the
+    // POST-composition doc, not the pre-composition one.
+    // Every `onCompositionEnd` exit routes through here (fix round 5), NOT just `gate.end()`
+    // directly: `dirtiedDuringComposition` must ALSO be cleared after the decision is made,
+    // not only guarded at `gate.start()`. A start-only clear leaks whenever a composing
+    // window never cleanly ends (Android supplies exactly that input free of charge -- a
+    // composition abandoned without a matching compositionend, or one this function declines
+    // before ever reaching a real "end" of the SESSION the set was tracking); clearing here
+    // too means the set is provably empty at the top of the NEXT `onCompositionEnd`
+    // regardless of how the PREVIOUS one got there. This is also what dissolves the
+    // "stray compositionend with no preceding start" case: such a call still reads whatever
+    // was left over from the LAST real session, but it always LEAVES the set empty behind
+    // it, so it can never poison a session after itself.
+    const endComposition = (): void => {
+      dirtiedDuringComposition = new Set();
       gate.end();
+    };
+    const onCompositionEnd = (): void => {
+      // SYNCHRONOUS DRAIN, BEFORE THE COMMIT. reconcileHost() calls observer.takeRecords()
+      // unconditionally (it drains and DISCARDS everything queued, not only its own records),
+      // so any composition mutation still pending when our commit reconciles would be wiped
+      // rather than counted. Draining here first is what makes the split correct WITHOUT
+      // surgery on the drain itself -- that seam is what every existing counter test is
+      // written against. gate.composing() is still true at this point (gate.end() runs below),
+      // so every record this drains is composing-window traffic, not an escape.
+      //
+      // Captured into a local (fix round 3), not just summed inline: the SAME drained
+      // records are ALSO the cross-block detection input below. observer.takeRecords()
+      // drains AND DISCARDS its queue -- calling it a second time down there would see
+      // nothing. One drain, two uses, so inspecting the records for cross-block evidence
+      // can never change what `composedMutations` counts.
+      const records = observer.takeRecords();
+      composedMutations += records.length;
+
+      // CROSS-BLOCK DETECTION (fix round 3, corrected fix round 4). Spec §6: a composition
+      // whose mutations span MORE THAN ONE block must decline -- commit nothing -- rather
+      // than diff the wrong region. `crossBlockDeclines` used to fire ONLY when resolving
+      // the CARET's own block threw (see the narrower, still-kept throw-based decline
+      // further below); it never once inspected whether the composing window's mutations
+      // actually touched more than one block.
+      //
+      // Fix round 3 tried: resolve THIS drain's own records to blocks and check for >1.
+      // Fix round 4 finding (Critical): that is blind once a microtask checkpoint runs
+      // between two blocks' mutations -- exactly what a real keyboard produces (separate
+      // tasks per DOM mutation, not one synchronous batch) -- because the observer callback
+      // ITSELF drains-and-discards each batch as it arrives (composedMutations's own
+      // comment above), so by the time THIS drain runs, an earlier block's mutation may
+      // already be gone from the queue, drained by a PRIOR callback invocation. Union with
+      // `dirtiedDuringComposition` (declared above `observer`, accumulated continuously by
+      // the SAME callback for the WHOLE composing window, cleared only at `gate.start()`)
+      // fixes that: no single drain has to see everything.
+      //
+      // A genuine cross-block composition (a merge, a spanning autocorrect, or any engine
+      // quirk that edits two blocks before compositionend) used to resolve the caret's
+      // block fine, commit THAT block's diff, and let `syncDom` silently stomp the OTHER
+      // block's DOM edit back to whatever the model still said -- uncounted, unlogged,
+      // invisible (measured pre-fix-round-3: crossBlockDeclines() stayed 0; measured again
+      // pre-fix-round-4 WITH a microtask checkpoint inserted: byte-identical stomp, same
+      // reading of 0 -- see task-5-report.md's "Fix round 4"). `mapIsStaleFor` does NOT
+      // already catch this under a different name either -- checked, not assumed: the
+      // resolved block's own node set is unchanged by a mutation that happened in a
+      // DIFFERENT block, so it correctly (if uselessly, for this question) reports "not
+      // stale".
+      //
+      // Resolve each record's `target`'s block KEY (`dataZKeyOf`, mount-level -- see its own
+      // comment for why this is a string key rather than `findBlock`'s HTMLElement, and why
+      // that doesn't need `map`) and union into the running accumulator. A record whose
+      // target resolves to no key (a detached node, a node outside any block) is EXCLUDED,
+      // not counted as "a second block" -- an unresolvable target is not cross-block
+      // EVIDENCE, and treating it as one would flag every stray unresolvable mutation as a
+      // false cross-block decline.
+      for (const record of records) {
+        const key = dataZKeyOf(record.target);
+        if (key !== null) dirtiedDuringComposition.add(key);
+      }
+      if (dirtiedDuringComposition.size > 1) {
+        // Declining means committing NOTHING at all -- not "the first block's diff,
+        // hoping the rest reconciles". Both blocks' DOM edits are left exactly where the
+        // browser wrote them, for the next reconcile to resolve against the (unchanged)
+        // model -- the same harmless decline behaviour every other guard in this function
+        // uses, not a partial commit.
+        crossBlockDeclines++;
+        endComposition();
+        return;
+      }
+
+      const sel = readSelectionRange();
+      // No `e`/`e.data` parameter at all (fix round 1) -- "e.data is not an input to the
+      // edit" is now structural (nothing to read it from), not merely a convention nobody
+      // reaches for by accident. `bailed++` here (restored, fix round 1): "no resolvable
+      // selection at compositionend" is exactly as much an unobserved decline as every other
+      // `bailed++` site in this file -- it should not read as a silently-handled zero.
+      if (sel === null) { bailed++; endComposition(); return; }
+
+      // Resolve the composing block via `findBlock` (selection.ts) -- the SAME DOM-node ->
+      // block-element walk `domPointToOffset`/`targetRangeToModel` already use internally, not
+      // a second, parallel walker. `findBlock` THROWS for a node that owns no block (rather
+      // than returning null): caught here and routed to the SAME conservative decline
+      // `entry === null` would have been in a nullable-return design.
+      //
+      // NOT subsumed by the cross-block detection above (fix round 3): that inspects the
+      // MUTATION RECORDS' targets, this resolves the CARET's own position -- a genuinely
+      // different question. The caret can resolve fine even when 2+ blocks were dirtied
+      // (caught above, before this ever runs) or fail to resolve even when only ONE block's
+      // mutation records exist (e.g. the caret itself ends up on a detached/foreign node).
+      // Counted under the SAME `crossBlockDeclines` name deliberately: both conditions are
+      // instances of "cannot safely diff a single well-defined block region", the thing this
+      // counter exists to gate, even though the mutation-record detection is the one that
+      // matches Spec §6's literal wording.
+      let resolved: { el: HTMLElement; entry: ReturnType<typeof findBlock>["entry"] } | null = null;
+      try {
+        resolved = findBlock(map, sel.startContainer);
+      } catch {
+        resolved = null;
+      }
+      if (resolved === null) {
+        crossBlockDeclines++;
+        endComposition();
+        return;
+      }
+      const { el, entry } = resolved;
+
+      // COMPANION GUARD (fix round 4, Important). `dirtiedDuringComposition.size > 1` is
+      // caught above; this catches the companion silent outcome the same code path can
+      // still produce: EXACTLY ONE block was dirtied, but it is NOT the block the CARET
+      // resolved to. That happens when the composing window's mutation landed somewhere
+      // other than where the caret ended up (e.g. the browser moved the caret away from the
+      // block it just edited, or the two readings simply disagree for any other reason) --
+      // without this check, the code below would diff the CARET's block (unmutated, so
+      // `blockTextOf(entry) === blockModelTextOf(...)`), `invertBlockText` would return
+      // `null` (its documented "texts are equal, nothing to do" case), nothing would
+      // commit, NO counter would move, and the block that WAS actually mutated gets stomped
+      // by the next reconcile exactly like the >1 case -- just with
+      // `dirtiedDuringComposition.size` reading 1 instead of 2, invisible to a reader
+      // checking only for the multi-block symptom. `el.getAttribute("data-z")` is safe
+      // unchecked: `el` is a block element `findBlock` resolved, and data-z is the SAME
+      // invariant `dataZKeyOf` reads (every block-child element carries it).
+      if (dirtiedDuringComposition.size === 1 && !dirtiedDuringComposition.has(el.getAttribute("data-z") ?? "")) {
+        crossBlockDeclines++;
+        endComposition();
+        return;
+      }
+
+      // STALE-MAP GUARD (fix round 1, Critical -- data-loss regression). See mapIsStaleFor's
+      // own comment for the predicate and its honest limits. Declining leaves the composed
+      // text sitting in the DOM until the next reconcile overwrites it with whatever the
+      // model still says -- the SAME harmless-decline behaviour the old e.data-trusting path
+      // had for this exact input (it also failed to resolve a usable offset here). Committing
+      // nothing beats diffing a map that no longer describes the live DOM: that diff reads a
+      // real deletion out of a mutation that never happened, and syncDom then erases the
+      // composed text from the DOM too, on top of losing it from the model.
+      if (mapIsStaleFor(el, entry)) {
+        staleMapDeclines++;
+        endComposition();
+        return;
+      }
+
+      // THE CARET COMES FROM domPointToOffset (selection.ts), never a second walker. It sums
+      // the SAME entry.inlines[].len accounting blockTextOf (below) uses -- the same offset
+      // space -- but is the HARDENED form: it also handles points addressed to a mark wrapper,
+      // to the block element itself, and to a container block, none of which a naive same-
+      // module walker resolves. A refusal at compositionend is NOT a safe decline: the composed
+      // text never reaches the model while the DOM keeps it until the next reconcile wipes it
+      // -- visible lost typing, in exactly Gboard's habitat (it ends compositions at word
+      // boundaries, and word boundaries are where marks live). It returns an ABSOLUTE model
+      // offset (it already adds the block's own start) -- never add contentStart to it again.
+      let caretOffset: number;
+      try {
+        caretOffset = domPointToOffset(ctx.getDoc(), map, sel.startContainer, sel.startOffset);
+      } catch {
+        bailed++;
+        endComposition();
+        return;
+      }
+
+      const domText = blockTextOf(entry);
+      // MODEL SIDE IN MODEL OFFSET SPACE -- never `Reading.blockSpan(...).text`, which omits
+      // islands entirely and would shift every hunk offset by the number of preceding islands
+      // (see block-text.ts's own header comment). `span.contentStart` IS still the right value
+      // to splice against -- only its `.text` field is the wrong space.
+      const span = readingFor(ctx.getDoc()).blockSpan(entry.markerId);
+      const modelText = span === null ? null : blockModelTextOf(ctx.getDoc(), entry.markerId);
+
+      if (span === null || modelText === null) {
+        // No resolvable block content -- refuse rather than guess. A guessed offset is the
+        // caret-teleport failure.
+        bailed++;
+      } else {
+        const ops = invertBlockText(ctx.getDoc(), alloc, span.contentStart, modelText, domText);
+        if (ops !== null) {
+          // ONE transaction for the whole net effect, however many hunks: one undo unit, one
+          // authorship stamp. Once the model text equals the DOM text, the DOM caret's offset
+          // within the block IS a model offset -- no hunk arithmetic needed at this point.
+          loop.runExclusive(() => { commitOps(ops, caretOffset); });
+        }
+        // ops === null means modelText === domText already -- composition was a net no-op
+        // (e.g. cancelled), nothing to commit.
+      }
+
+      endComposition();
     };
     hostEl.addEventListener("compositionstart", onCompositionStart);
     hostEl.addEventListener("compositionend", onCompositionEnd);
@@ -3315,6 +3846,7 @@ export const mount = (
       },
       activeMarks,
       selectionOffsets,
+      divergence,
       debugResolveDomPoint: (node: Node, offset: number): number => domPointToOffset(ctx.getDoc(), map, node, offset),
       debugSnapshotCaretAsAnchor: snapshotCaretAsAnchor,
       debugRestoreCaretFromAnchor: restoreCaretFromAnchor,
@@ -3621,6 +4153,9 @@ export const mount = (
   return {
     getDoc: () => loop.getDoc(),
     escapes: () => escapes,
+    composedMutations: () => composedMutations,
+    crossBlockDeclines: () => crossBlockDeclines,
+    staleMapDeclines: () => staleMapDeclines,
     bailed: () => bailed,
     fallbacks: () => fallbacks,
     multiRange: () => multiRange,
@@ -3710,6 +4245,7 @@ export const mount = (
     // inside a table cell is foreign to the root binding, so this returns null for it (the
     // Minor nested-host limitation -- see the interface doc comment).
     selectionOffsets: () => rootBinding.selectionOffsets(),
+    divergence: () => rootBinding.divergence(),
     subscribe: (listener) => subscribe(listener),
     debugResolveDomPoint: (node, offset) => rootBinding.debugResolveDomPoint(node, offset),
     debugSnapshotCaretAsAnchor: () => rootBinding.debugSnapshotCaretAsAnchor(),

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { expect, test } from "vitest";
-import { doc, marker, text, inlineObject, island, pid, applyOp, addMark } from "@zettel/model";
+import { expect, test, describe } from "vitest";
+import { doc, marker, text, inlineObject, island, pid, applyOp, addMark, offsetOf, type Doc } from "@zettel/model";
 import { project } from "@zettel/projection";
 import { render } from "./render.js";
 import { domPointToOffset, offsetToDomPoint } from "./selection.js";
+import type { OffsetMap, OffsetMapEntry } from "./render.js";
 import { registerFigureIsland } from "@zettel/island-figure";
 
 registerFigureIsland();
@@ -549,4 +550,130 @@ test("combined-content (own text AND a nested child block): domPointToOffset deg
     expect(() => domPointToOffset(d, map, outerLi, k)).not.toThrow();
     expect(domPointToOffset(d, map, outerLi, k)).toBe(expectedStart); // bounded, in-block result
   }
+});
+
+// ============================================================================
+// Task 5 (gboard-composition), Step 4a: the retirement gate. block-text.ts used to export
+// a second caret reader, `blockCaretOffset` -- a same-module walker over `entry.inlines`
+// that this file's own `domPointToOffset` PRE-DATES and duplicates for the simple cases.
+// Task 5 retired the export (block-text.ts, block-text.test.ts) because production must
+// end that task with exactly ONE caret reader; this differential gate is what proves the
+// hardened reader (domPointToOffset) still agrees with the retired walker wherever the
+// walker COULD answer, so drift in the entry.inlines[].len accounting is caught the day
+// it happens rather than the day a caret lands in the wrong block.
+// ============================================================================
+describe("differential gate: domPointToOffset agrees with the retired same-module oracle wherever the oracle can answer", () => {
+  // TEST-SIDE ORACLE, NOT PRODUCTION CODE. DO NOT EXPORT.
+  // The naive same-module walker block-text.ts used to export as `blockCaretOffset`. Kept
+  // only here to assert that the hardened reader (domPointToOffset) agrees with it on the
+  // simple cases, so drift in the entry.inlines[].len accounting is caught the day it
+  // happens rather than the day a caret lands in the wrong block. domPointToOffset is the
+  // production reader precisely BECAUSE this one refuses mark wrappers, block-element-
+  // addressed points, and container blocks -- see the null cases below, which this gate
+  // exercises as evidence of the divergence, not as something to paper over.
+  const blockCaretOffsetOracle = (
+    entry: { inlines: { node: Node; len: number }[] },
+    node: Node,
+    nodeOffset: number,
+  ): number | null => {
+    let seen = 0;
+    for (const inline of entry.inlines) {
+      if (inline.node === node) return seen + nodeOffset;
+      seen += inline.len;
+    }
+    return null;
+  };
+
+  // The oracle answers in BLOCK-RELATIVE offset space (same as its retired original);
+  // domPointToOffset answers in ABSOLUTE model-offset space (it adds the block's own
+  // content-start internally -- see domPointToOffset's own doc comment). Derived here via
+  // `offsetOf(doc, entry.markerId) + 1`, mirroring spanFrom's/blockStartOffset's own
+  // "marker occupies one position, content starts immediately after" rule (reading.ts,
+  // selection.ts) -- NOT by calling domPointToOffset itself for some other point in the
+  // block, which would make the comparison circular.
+  const assertAgreesWhereOracleAnswers = (
+    d: Doc, map: OffsetMap, entry: OffsetMapEntry, node: Node, nodeOffset: number,
+  ): void => {
+    const oracle = blockCaretOffsetOracle(entry, node, nodeOffset);
+    if (oracle === null) return; // oracle refuses -- nothing to compare here
+    const contentStart = offsetOf(d, entry.markerId)! + 1;
+    expect(domPointToOffset(d, map, node, nodeOffset)).toBe(contentStart + oracle);
+  };
+
+  test("plain text block: oracle and domPointToOffset agree at the start, middle, and end", () => {
+    const d = twoBlockDoc();
+    const { root, map } = render(d, project(d));
+    const block1El = root.children[0] as HTMLElement;
+    const block1Text = block1El.childNodes[0]!;
+    const entry = map.blocks.get(block1El)!;
+    assertAgreesWhereOracleAnswers(d, map, entry, block1Text, 0);
+    assertAgreesWhereOracleAnswers(d, map, entry, block1Text, 2);
+    assertAgreesWhereOracleAnswers(d, map, entry, block1Text, 3);
+  });
+
+  test("mark-wrapper block: oracle CAN answer for the nested text node directly, but refuses the <strong> wrapper element itself -- domPointToOffset resolves both", () => {
+    const d = marksDoc();
+    const { root, map } = render(d, project(d));
+    const p = root.children[0] as HTMLElement;
+    const entry = map.blocks.get(p)!;
+    const strongBold = p.childNodes[1] as HTMLElement;
+    const boldText = strongBold.childNodes[0]!;
+    assertAgreesWhereOracleAnswers(d, map, entry, boldText, 2);
+    expect(blockCaretOffsetOracle(entry, strongBold, 0)).toBeNull();
+    expect(() => domPointToOffset(d, map, strongBold, 0)).not.toThrow();
+  });
+
+  test("block-element-addressed point: oracle refuses (the block element is not one of its own inlines), domPointToOffset resolves via child-index accounting", () => {
+    const d = twoBlockDoc();
+    const { root, map } = render(d, project(d));
+    const block1El = root.children[0] as HTMLElement;
+    const entry = map.blocks.get(block1El)!;
+    expect(blockCaretOffsetOracle(entry, block1El, 0)).toBeNull();
+    expect(() => domPointToOffset(d, map, block1El, 0)).not.toThrow();
+  });
+
+  test("container block: oracle refuses (the container owns no inlines of its own), domPointToOffset descends into the addressed child", () => {
+    const d = threeItemListDoc();
+    const { root, map } = render(d, project(d));
+    const ul = root.children[0] as HTMLElement;
+    const entry = map.blocks.get(ul)!;
+    expect(entry.inlines.length).toBe(0);
+    expect(blockCaretOffsetOracle(entry, ul, 1)).toBeNull();
+    expect(() => domPointToOffset(d, map, ul, 1)).not.toThrow();
+  });
+
+  // Island-bearing block: a HAND-BUILT entry (mirrors block-text.test.ts's own approach),
+  // not routed through render.ts -- a real registered island view facet's shell renders
+  // through @zettel/test-islands (see islands-integration.test.ts), more machinery than this
+  // gate needs. What matters here is only the (node, len) SHAPE render.ts's captureInline
+  // produces for an island shell: `len: 1` while the shell's own DOM textContent is its
+  // rendered interior, arbitrarily longer. That mismatch is exactly what "prove it" (the
+  // brief's Step 4a) perturbs: swap the oracle's accumulation to sum
+  // `node.textContent.length` instead of `len` and this is the one case among the five in
+  // this file that goes red, because it is the only fixture where a node's textContent
+  // length and its model `len` genuinely diverge.
+  test("island-bearing block: oracle and domPointToOffset agree on the text either side of the island shell", () => {
+    const markerId = pid("isl", 0);
+    const d = doc(
+      marker(markerId, "paragraph"),
+      text(pid("isl", 10), "ab"),
+      island(pid("isl", 20), "table"),
+      text(pid("isl", 30), "c"),
+    );
+    const p = document.createElement("p");
+    const abNode = document.createTextNode("ab");
+    const islandShell = document.createElement("table");
+    islandShell.textContent = "way more interior text than one model position";
+    const cNode = document.createTextNode("c");
+    p.append(abNode, islandShell, cNode);
+    const entry: OffsetMapEntry = {
+      markerId,
+      inlines: [{ node: abNode, len: 2 }, { node: islandShell, len: 1 }, { node: cNode, len: 1 }],
+    };
+    const map: OffsetMap = { blocks: new Map([[p, entry]]) };
+
+    assertAgreesWhereOracleAnswers(d, map, entry, abNode, 0);
+    assertAgreesWhereOracleAnswers(d, map, entry, abNode, 2);
+    assertAgreesWhereOracleAnswers(d, map, entry, cNode, 0);
+  });
 });

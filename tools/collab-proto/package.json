@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@zettel/model": "workspace:*",
+    "@zettel/text-diff": "workspace:*",
     "@zettel/projection": "workspace:*",
     "@zettel/view-dom": "workspace:*",
     "@zettel/editor": "workspace:*",

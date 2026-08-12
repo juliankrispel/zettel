@@ -28,14 +28,41 @@ const host = document.getElementById("editor")!;
 
 const handle = mount(host as HTMLElement, start, { agent: "a" });
 
-// The e2e's only two hooks: materialize() for the model-side read-back, and
-// escapes() -- mount.ts's "DOM mutations that slipped past our
-// preventDefault control" counter -- as the same discipline every other
-// demo (entry.ts, playground.ts, table.ts, figure.ts, spans.ts) exposes
-// (see e.g. ../e2e/show-deleted.e2e.ts's `escapes()===0` assertion). Kept to
-// exactly these two, per the task dispatch: this fixture is minimal on
+// The e2e's hooks: materialize() for the model-side read-back, escapes() --
+// mount.ts's "DOM mutations that slipped past our preventDefault control"
+// counter -- as the same discipline every other demo (entry.ts,
+// playground.ts, table.ts, figure.ts, spans.ts) exposes (see e.g.
+// ../e2e/show-deleted.e2e.ts's `escapes()===0` assertion), and (Task 4) the
+// two counters the split introduced: composedMutations() (the composing
+// window's own, expected DOM traffic) and crossBlockDeclines() (Task 5's
+// inverter-decline count). staleMapDeclines() (Task 5, fix round 1) is a
+// THIRD, distinct decline count: the OffsetMap's recorded inline nodes no
+// longer describe the block's live DOM (Gboard's mid-composition node
+// split) -- a different question from crossBlockDeclines, so its own
+// counter rather than folded into that one. This fixture is minimal on
 // purpose, upgraded to the real newsprint surface once Task 8 lands.
-(window as unknown as { __zettel: { materialize(): string; escapes(): number } }).__zettel = {
+// Task 6: divergence() -- the direct correctness oracle (does the DOM still say what the
+// model says, per block) -- exposed alongside the four counters, same discipline: a
+// device-pass reading taken off this fixture must be able to name it. Fix round 1: each
+// entry carries a REQUIRED `kind` discriminant -- "diverged" (checked, disagree, both
+// strings trustworthy) or "unchecked" (the block's node map is stale -- see mount.ts's
+// DivergenceEntry doc comment -- only `modelText` is honestly computable). Without the
+// discriminant, an empty array is ambiguous between "everything agrees" and "some blocks
+// were never actually checked", exactly during the composed-but-uncommitted window a stale
+// map produces.
+(window as unknown as { __zettel: {
+  materialize(): string; escapes(): number;
+  composedMutations(): number; crossBlockDeclines(): number;
+  staleMapDeclines(): number;
+  divergence(): (
+    | { kind: "diverged"; blockId: string; domText: string; modelText: string }
+    | { kind: "unchecked"; blockId: string; modelText: string }
+  )[];
+} }).__zettel = {
   materialize: () => materialize(handle.getDoc()),
   escapes: () => handle.escapes(),
+  composedMutations: () => handle.composedMutations(),
+  crossBlockDeclines: () => handle.crossBlockDeclines(),
+  staleMapDeclines: () => handle.staleMapDeclines(),
+  divergence: () => handle.divergence(),
 };

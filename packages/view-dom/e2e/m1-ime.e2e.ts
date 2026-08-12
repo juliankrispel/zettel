@@ -14,6 +14,15 @@ declare global {
     __zettel: {
       materialize(): string;
       escapes(): number;
+      composedMutations(): number;
+      crossBlockDeclines(): number;
+      staleMapDeclines(): number;
+      // Fix round 1: REQUIRED `kind` discriminant -- see mount.ts's DivergenceEntry doc
+      // comment for why an optional one would let `[]` mean two different things.
+      divergence(): (
+        | { kind: "diverged"; blockId: string; domText: string; modelText: string }
+        | { kind: "unchecked"; blockId: string; modelText: string }
+      )[];
     };
   }
 }
@@ -51,7 +60,14 @@ test.describe("M1 G-A5: composition in a real browser", () => {
     const materialized = await page.evaluate(() => window.__zettel.materialize());
     expect(materialized).toBe(" oneあ two");
 
+    // Re-dispositioned by the counter split. This used to read 0 for an artifact reason
+    // (same-task shape: no microtask checkpoint ran, and the compositionend drain wiped
+    // the record -- measured in escape-accounting.e2e.ts). It now reads 0 because
+    // composition-window mutations are counted as composedMutations, which is what a
+    // composition is SUPPOSED to produce.
     const escapes = await page.evaluate(() => window.__zettel.escapes());
     expect(escapes).toBe(0);
+    const composed = await page.evaluate(() => window.__zettel.composedMutations());
+    expect(composed).toBeGreaterThan(0);
   });
 });
