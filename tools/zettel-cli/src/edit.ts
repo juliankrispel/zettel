@@ -135,16 +135,6 @@ export const cmdEdit = async (
   // the same normalization butler's own claim uses (see index.ts), so the two agree on
   // "the same record" without string-comparing raw, possibly-relative paths.
   const reused = liveButlerLock(docDir);
-  // An explicit, SPECIFIC --butler-port cannot be honoured once we're reusing someone else's
-  // socket — say so rather than silently act on a different port than the one asked for. `0`
-  // ("any free port") is exempt: it names no port in particular, and the reused butler already
-  // satisfies "some free port was used" without a second process to hold one.
-  if (reused !== null && opts.butlerPort !== undefined && opts.butlerPort !== 0 && opts.butlerPort !== reused.port) {
-    console.log(
-      `  butler  : ignoring --butler-port ${opts.butlerPort} — a butler is already serving ` +
-      `${docDir} on port ${reused.port}; reusing it rather than starting a second one`,
-    );
-  }
 
   const spawnButler = (): Child =>
     spawnChild("butler", butlerSpawnArgs(docDir, bport), { ...process.env, PORT: String(bport) });
@@ -172,6 +162,16 @@ export const cmdEdit = async (
       held = hold.held;
       butler = { proc: null, serving: Promise.resolve(reused.port) };
       butlerNote = ` (reusing running butler, pid ${reused.pid}, started ${new Date(reused.startedAt).toISOString()})`;
+      // Moved here from before the hold attempt: on the fall-through-to-spawn arm below, this
+      // notice would have told a human "ignoring --butler-port 9999" and then the banner would
+      // go on to report `butler : http://127.0.0.1:9999` -- the very port it just said it was
+      // ignoring. It belongs only to the branch where reuse actually happened.
+      if (opts.butlerPort !== undefined && opts.butlerPort !== 0 && opts.butlerPort !== reused.port) {
+        console.log(
+          `  butler  : ignoring --butler-port ${opts.butlerPort} — a butler is already serving ` +
+          `${docDir} on port ${reused.port}; reusing it rather than starting a second one`,
+        );
+      }
     } else {
       const outcome = decideAfterFailedHold(docDir, reused, liveButlerLock(docDir), hold.reason);
       if (outcome.kind === "refuse") throw new Error(outcome.message);
@@ -229,8 +229,8 @@ export const cmdEdit = async (
       butler.proc?.kill("SIGINT");
       surface.proc.kill("SIGINT");
       throw new Error(
-        `zettel edit: the butler this invocation started on ${butlerUrl} did not accept a client ` +
-        `(${hold.reason}). Nothing was opened.`,
+        `zettel edit: the butler this invocation started for ${docDir} on ${butlerUrl} did not ` +
+        `accept a client (${hold.reason}). Nothing was opened — try 'zettel edit ${docDir}' again.`,
       );
     }
     held = hold.held;
@@ -238,23 +238,61 @@ export const cmdEdit = async (
   // Narrowed once, here, so the shutdown closures below read a constant rather than re-deriving
   // "is there a hold?" at every use — from this line on there is always exactly one.
   const heldButler: Held = held;
-  // A butler exiting 0 under a live `edit` printed NOTHING before this: the child-exit relay
-  // below reports non-zero codes only, and an idle-exit is a clean one. So the terminal kept
-  // showing a URL for a record nothing could reach, and the absence had to be inferred.
-  heldButler.onLost((reason) => {
-    console.error(
-      `zettel edit: the butler on ${butlerUrl} is gone (${reason}). The surface is still up but ` +
-      `cannot reach the record. Nothing was lost — the record is on disk at ${docDir}. ` +
-      `Ctrl+C and run 'zettel edit ${docDir}' again.`,
-    );
-  });
-  const url =
-    `http://127.0.0.1:${boundSurface}/?butler=${encodeURIComponent(butlerUrl)}` +
-    `&agent=${encodeURIComponent(seat)}&doc=${encodeURIComponent(docDir)}`;
-  console.log(`zettel edit ${docDir}`);
-  console.log(`  seat    : ${seat}`);
-  console.log(`  butler  : ${butlerUrl}${butlerNote}`);
-  console.log(`  surface : ${url}`);
+
+  // THE TEMPORAL LAW (docs/superpowers/specs/2026-08-11-edit-holds-its-butler-design.md, "The
+  // temporal law"): before anything is opened, absence refuses; after, it says so loudly and
+  // takes the smaller act. `opened` is the one flag the flip is keyed on -- the same fact the
+  // "Nothing was opened" cleanup above already uses.
+  //
+  // `onLost` REPLAYS a loss that landed before registration (Task 1), and nothing async happens
+  // between registering it below and printing the banner -- so a loss that arrives in that gap
+  // can only ever reach this callback SYNCHRONOUSLY, during the `onLost(...)` call itself, while
+  // `opened` is still false. That is exactly the bug this section closes: a butler killed while
+  // newsprint was still esbuild-bundling used to have its loss remembered, then replayed the
+  // instant `onLost` was registered -- stderr said "the butler is gone ... Ctrl+C and rerun",
+  // and the code went on to print the success banner and open a browser onto a surface wired to
+  // a butler it had just declared dead. Throwing here, before `opened` flips true, is what
+  // keeps the banner from being the terminal's next line after its own obituary.
+  let opened = false;
+  let url = "";
+  try {
+    heldButler.onLost((reason) => {
+      if (opened) {
+        // AFTER the banner: something may already be open in front of a human. Tearing it down
+        // over a provocation that costs nothing to announce instead is the wrong trade -- say
+        // it loudly and keep running, unchanged from before.
+        console.error(
+          `zettel edit: the butler on ${butlerUrl} is gone (${reason}). The surface is still up ` +
+          `but cannot reach the record. Nothing was lost — the record is on disk at ${docDir}. ` +
+          `Ctrl+C and run 'zettel edit ${docDir}' again.`,
+        );
+        return;
+      }
+      // BEFORE the banner: the ledger is empty, so refusing costs nothing. Thrown rather than
+      // logged -- this call is still inside the synchronous `onLost(...)` registration below, so
+      // throwing here propagates out of that statement into the try/catch that wraps it.
+      throw new Error(
+        `zettel edit: the butler on ${butlerUrl} is gone (${reason}) before anything was opened. ` +
+        `Nothing was opened. The record is safe on disk at ${docDir} — run 'zettel edit ${docDir}' again.`,
+      );
+    });
+    url =
+      `http://127.0.0.1:${boundSurface}/?butler=${encodeURIComponent(butlerUrl)}` +
+      `&agent=${encodeURIComponent(seat)}&doc=${encodeURIComponent(docDir)}`;
+    console.log(`zettel edit ${docDir}`);
+    console.log(`  seat    : ${seat}`);
+    console.log(`  butler  : ${butlerUrl}${butlerNote}`);
+    console.log(`  surface : ${url}`);
+    opened = true;
+  } catch (err) {
+    heldButler.release();
+    // Both, not just the surface: on the SPAWNED path a butler this invocation started can be
+    // the one that died before the banner too, and `butler.proc` is only null on the reused
+    // path -- where there is nothing here to kill and no claim to kill it anyway.
+    butler.proc?.kill("SIGINT");
+    surface.proc.kill("SIGINT");
+    throw err instanceof Error ? err : new Error(String(err));
+  }
 
   // Open the browser -- macOS 'open', Windows 'start', else 'xdg-open' (Linux and friends).
   // Best-effort: detached + unref so a slow/failed opener never holds the CLI's event loop
