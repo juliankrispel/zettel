@@ -52,7 +52,7 @@ const closedPort = (): Promise<number> =>
     });
   });
 
-test("a hello frame is what makes the hold ok", async () => {
+test("a hello frame is what makes the hold ok", { timeout: 10_000 }, async () => {
   const s = await stub(sse);
   try {
     const hold = await holdButler(`http://127.0.0.1:${s.port}`);
@@ -62,7 +62,7 @@ test("a hello frame is what makes the hold ok", async () => {
   }
 });
 
-test("a butler that accepts and never speaks is a bounded timeout, not a hang", async () => {
+test("a butler that accepts and never speaks is a bounded timeout, not a hang", { timeout: 2_000 }, async () => {
   const s = await stub(() => { /* accept, write nothing, ever */ });
   const started = Date.now();
   try {
@@ -79,14 +79,14 @@ test("a butler that accepts and never speaks is a bounded timeout, not a hang", 
   }
 });
 
-test("a refused connection is refused, and never mistaken for slow", async () => {
+test("a refused connection is refused, and never mistaken for slow", { timeout: 2_000 }, async () => {
   const hold = await holdButler(`http://127.0.0.1:${await closedPort()}`);
   assert.equal(hold.ok, false);
   if (hold.ok) return;
   assert.equal(hold.failure, "refused");
 });
 
-test("a butler that answers with something other than an event stream is unusable", async () => {
+test("a butler that answers with something other than an event stream is unusable", { timeout: 2_000 }, async () => {
   const s = await stub((res) => { res.writeHead(500); res.end("no"); });
   try {
     const hold = await holdButler(`http://127.0.0.1:${s.port}`);
@@ -99,7 +99,7 @@ test("a butler that answers with something other than an event stream is unusabl
   }
 });
 
-test("a stream that ends after hello is a loss, reported exactly once", async () => {
+test("a stream that ends after hello is a loss, reported exactly once", { timeout: 2_000 }, async () => {
   let cut: (() => void) | null = null;
   const s = await stub((res) => { sse(res); cut = () => res.destroy(); });
   try {
@@ -117,7 +117,7 @@ test("a stream that ends after hello is a loss, reported exactly once", async ()
   }
 });
 
-test("a connection WE closed is not a loss", async () => {
+test("a connection WE closed is not a loss", { timeout: 2_000 }, async () => {
   const s = await stub(sse);
   try {
     const hold = await holdButler(`http://127.0.0.1:${s.port}`);
@@ -134,7 +134,34 @@ test("a connection WE closed is not a loss", async () => {
   }
 });
 
-test("the hold's socket is unref'd: a process holding one still exits on its own", async () => {
+// Finding 2 (fix round 1): Task 3 registers onLost only AFTER awaiting Promise.all on an esbuild
+// bundle and a browser launch -- a window of SECONDS, not microseconds. If the loss already landed
+// by the time onLost is called, the old code's `lostFired` latch meant the callback that arrives
+// afterward can never fire: the caller would see silence, not the reason. This must red against
+// the pre-fix source (the callback is registered well after `cut()` and the 300ms settle window).
+test("a loss that lands before onLost is registered is still delivered, exactly once", { timeout: 2_000 }, async () => {
+  let cut: (() => void) | null = null;
+  const s = await stub((res) => { sse(res); cut = () => res.destroy(); });
+  try {
+    const hold = await holdButler(`http://127.0.0.1:${s.port}`);
+    assert.equal(hold.ok, true);
+    if (!hold.ok) return;
+    cut!();
+    // Let the loss land on the wire BEFORE anyone is listening for it -- this is the seconds-long
+    // window Task 3 actually hits (spawn + Promise.all on a bundle and a browser launch), not just
+    // an artificial ordering.
+    await new Promise((r) => setTimeout(r, 300));
+    const reasons: string[] = [];
+    hold.held.onLost((r) => reasons.push(r));
+    // The delivery on a loss that already landed must be synchronous (or at least not require a
+    // second wire event to arrive), since there is no second event coming.
+    assert.equal(reasons.length, 1, `expected exactly one loss delivered on late registration, got ${reasons.length}: ${reasons.join(" | ")}`);
+  } finally {
+    await s.close();
+  }
+});
+
+test("the hold's socket is unref'd: a process holding one still exits on its own", { timeout: 20_000 }, async () => {
   const s = await stub(sse);
   try {
     const child = spawn("node", ["--import", TSX_LOADER, DRIVER, `http://127.0.0.1:${s.port}`], {

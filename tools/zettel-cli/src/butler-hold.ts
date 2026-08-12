@@ -37,7 +37,14 @@ export type HoldFailure = "refused" | "vanished" | "timeout" | "unusable";
 export interface Held {
   /** Close our client. Idempotent, and never reported through `onLost`. */
   readonly release: () => void;
-  /** Register the one callback for "the butler went away". Fires at most once. */
+  /**
+   * Register the one callback for "the butler went away". Fires at most once.
+   *
+   * If the loss already landed before this is called, the callback fires immediately with the
+   * remembered reason -- registration is not a race against the wire. A caller that spawns a
+   * bundler and a browser before it ever calls `onLost` (seconds, not microseconds) must not lose
+   * a loss that arrived during that window.
+   */
   readonly onLost: (cb: (reason: string) => void) => void;
 }
 
@@ -70,6 +77,13 @@ export const holdButler = (butlerUrl: string, timeoutMs: number = HOLD_TIMEOUT_M
     let settled = false;
     let released = false;
     let lostFired = false;
+    // Remembered, not just latched: a loss can land seconds before anyone calls onLost (Task 3
+    // registers it only after awaiting Promise.all on an esbuild bundle and a browser launch), and
+    // there is no second wire event coming to redeliver it. `lostFired` alone answered "has this
+    // already happened", which was enough to enforce at-most-once but not enough to answer WHAT
+    // happened to a caller who asks later -- so onLost must reconstruct the answer, not just the
+    // fact, from what `lose()` leaves behind here.
+    let lostReason: string | null = null;
     let lostCb: ((reason: string) => void) | null = null;
 
     // Nothing on `req` can fire before this executor returns, so every handler below is attached
@@ -114,6 +128,7 @@ export const holdButler = (butlerUrl: string, timeoutMs: number = HOLD_TIMEOUT_M
     const lose = (reason: string): void => {
       if (released || lostFired || !settled) return;
       lostFired = true;
+      lostReason = reason;
       lostCb?.(reason);
     };
 
@@ -123,7 +138,13 @@ export const holdButler = (butlerUrl: string, timeoutMs: number = HOLD_TIMEOUT_M
       req.destroy();
     };
 
-    const onLost = (cb: (reason: string) => void): void => { lostCb = cb; };
+    // A loss that already landed is delivered on registration, not dropped for having missed the
+    // moment: `lostFired` guards `lose()` against firing this cb a second time, so a late
+    // registration replaying the remembered reason here is the only delivery that cb will ever get.
+    const onLost = (cb: (reason: string) => void): void => {
+      lostCb = cb;
+      if (lostFired && lostReason !== null) cb(lostReason);
+    };
 
     const timer = setTimeout(
       () => fail("timeout", `no hello frame from ${url} within ${timeoutMs}ms`),
