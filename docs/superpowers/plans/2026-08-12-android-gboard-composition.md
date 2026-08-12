@@ -15,7 +15,7 @@
 - **Branch/worktree:** all work on `gboard-composition` in `.worktrees/gboard-composition`. Never check out `main` here; leave the primary on `main`.
 - **`@zettel/text-diff` holds `textDiffHunks` and `TextHunk` and nothing else.** Its banner must name the temptation it refuses: *not a home for string utilities in general.*
 - **The move commit is ONLY the move**: no behavior change, test counts identical on both sides, wiring in the same commit.
-- **DOM text and the caret offset are read by the SAME reader**, against the same `inlines` mapping. Never `el.textContent`; never a second bespoke walker.
+- **DOM text and the caret offset are read by the SAME reader**, against the same `inlines` mapping. **Never the block ELEMENT's `textContent`** (it reaches into nested child blocks); the entry's own inline nodes are the only legitimate read. Never a second bespoke walker.
 - **`hint` absence has stated semantics: absent means diff the whole block text.** No producer exists today; say so in the banner.
 - **Never blanket-update an `escapes` assertion to make a suite green.** Each is individually dispositioned. If an assertion outside the composing set moves, that is a leak signal, not a number to edit.
 - **A synthetic composition's green never discharges the activation criterion.** Any scripted-composition test carries that banner in its own file.
