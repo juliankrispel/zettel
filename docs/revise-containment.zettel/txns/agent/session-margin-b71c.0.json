@@ -1,0 +1,1 @@
+{"agent":"agent/session-margin-b71c","meta":{"agent":"agent/session-margin-b71c","origin":"init","time":0},"ops":[{"deleteIds":[],"insert":{"after":"doc-start","content":[{"attrs":{},"id":{"agent":"agent/session-margin-b71c","counter":0},"kind":"marker","markerType":"paragraph"}]},"op":"splice"}],"range":"0","seq":1,"tv":0}
