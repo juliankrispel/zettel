@@ -681,6 +681,8 @@ Both the diff text and the caret offset come from here. A second bespoke DOM wal
   ```ts
   export const blockModelTextOf = (doc: Doc, markerId: PositionId): string | null
   ```
+  > **RETIRED FROM PRODUCTION BY TASK 5.** `blockCaretOffset` ships here, but Task 5 establishes `domPointToOffset` (`packages/view-dom/src/selection.ts`) as the caret reader — same `entry.inlines[].len` accounting, same offset space, but it additionally handles mark wrappers, block-element-addressed points, and container blocks, which a naive walker refuses. Task 5 moves this function into the differential gate's test file as a labeled, non-exported oracle.
+
   `blockCaretOffset` returns `null` when `node` is not one of the entry's own inlines — which is how a caret outside this block (e.g. inside a nested child block) is refused rather than mis-mapped. Tasks 5 and 6 depend on all three names.
 
   **All three reads are in MODEL OFFSET SPACE — one character per model position.** An island or inline-object occupies one offset and is spelled `￼` (U+FFFC) on BOTH sides, matching `materialize` (`packages/model/src/doc.ts:26`). **Do not use `Reading.blockSpan(markerId).text` as the model side**: `spanFrom` (`packages/model/src/reading.ts:534-543`) builds its text from text runs only — its own comment says "islands / inline-objects occupy an offset but contribute no text" — so it is in a *different* space. Measured on `[marker][text "ab"][island][text "c"]`: `materialize` gives `" ab￼c"` while `blockSpan.text` gives `"abc"`, so `contentStart + indexOf('c')` resolves to offset 3 when `'c'` actually lives at offset 4. Every hunk offset would be shifted by the number of preceding islands. `contentStart` from `blockSpan` is still correct and still used — it is a model offset.
@@ -1031,7 +1033,7 @@ escapes assertion was verified unchanged -- they are the containment gate."
 - Modify: `packages/view-dom/src/mount.ts:3268-3280`
 
 **Interfaces:**
-- Consumes: `invertBlockText`, `InvertHint` (Task 2); `blockTextOf`, `blockCaretOffset` (Task 3); `crossBlockDeclines` (Task 4).
+- Consumes: `invertBlockText`, `InvertHint` (Task 2); `blockTextOf`, `blockModelTextOf` (Task 3); `domPointToOffset` (`selection.ts`, pre-existing); `crossBlockDeclines` (Task 4). **`blockCaretOffset` is NOT consumed — this task retires it, see Step 4a.**
 - Produces: the composition commit path the battery (Task 7) and the oracle (Task 6) assert against.
 
 - [ ] **Step 1: Write the failing test**
@@ -1119,15 +1121,24 @@ const onCompositionEnd = (e: Event): void => {
 
   if (entry !== null && entry !== undefined && sel !== null) {
     const domText = blockTextOf(entry);
-    const caretInBlock = blockCaretOffset(entry, sel.startContainer, sel.startOffset);
+    // THE CARET COMES FROM domPointToOffset (selection.ts), never a second walker. It sums
+    // the SAME entry.inlines[].len accounting blockTextOf uses -- the same offset space --
+    // but is the hardened form: it already handles points addressed to a mark wrapper
+    // (<strong>), to the block element itself, and to a container block. A naive same-module
+    // walker refuses all three, and a refusal at compositionend is NOT a safe decline: the
+    // composed text never reaches the model while the DOM keeps it until the next reconcile
+    // wipes it. That is visible lost typing, in exactly Gboard's habitat -- it ends
+    // compositions at word boundaries, and word boundaries are where marks live.
+    // It returns an ABSOLUTE model offset (it adds the block's own start).
+    const caretOffset = domPointToOffset(ctx.getDoc(), map, sel.startContainer, sel.startOffset);
     const span = readingFor(ctx.getDoc()).blockSpan(entry.markerId);
     // MODEL SIDE IN MODEL OFFSET SPACE -- never span.text, which omits islands entirely and
     // would shift every hunk offset by the number of preceding islands. See Task 3.
     const modelText = span === null ? null : blockModelTextOf(ctx.getDoc(), entry.markerId);
 
-    if (span === null || modelText === null || caretInBlock === null) {
-      // No resolvable block or a caret this block does not own -- refuse rather than
-      // guess. A guessed offset is the caret-teleport failure.
+    if (span === null || modelText === null) {
+      // No resolvable block -- refuse rather than guess. A guessed offset is the
+      // caret-teleport failure.
       bailed++;
     } else {
       const ops = invertBlockText(
@@ -1138,7 +1149,7 @@ const onCompositionEnd = (e: Event): void => {
         // one authorship stamp. Once the model text equals the DOM text, the DOM caret's
         // offset within the block IS a model offset -- no hunk arithmetic needed.
         loop.runExclusive(() => {
-          commitOps(ops, span.contentStart + caretInBlock);
+          commitOps(ops, caretOffset); // already absolute -- do NOT add contentStart again
         });
       }
     }
@@ -1165,6 +1176,23 @@ pnpm test packages/view-dom/src/mount.composition.test.ts 2>&1 | tail -25
 ```
 
 Expected: all pass, including the pre-existing G-A1/G-A2/G-A3 tests. **G-A1 asserts the composed text lands as one transaction — if it now fails, the inverter path has broken the desktop-IME case, which is a regression, not an expected cost.**
+
+- [ ] **Step 4a: Retire `blockCaretOffset` into a test-side oracle**
+
+Production must end this slice with exactly ONE caret reader. Move `blockCaretOffset` out of `packages/view-dom/src/block-text.ts` into the test file carrying the differential gate below, as a **non-exported** local labeled for what it is:
+
+```ts
+// TEST-SIDE ORACLE, NOT PRODUCTION CODE. DO NOT EXPORT.
+// The naive same-module walker block-text.ts used to export. Kept only to assert that the
+// hardened reader (domPointToOffset) agrees with it on the simple cases, so drift in the
+// entry.inlines[].len accounting is caught the day it happens rather than the day a caret
+// lands in the wrong block. domPointToOffset is the production reader precisely BECAUSE this
+// one refuses mark wrappers, block-element-addressed points, and container blocks.
+```
+
+Then the differential gate: across a fixture set including a plain text block, a block with a mark wrapper, a block-element-addressed point, a container block, and an island-bearing block, assert that **wherever the oracle answers non-null, `domPointToOffset` returns the same offset**. The oracle is block-relative and `domPointToOffset` is absolute — add the block's content start before comparing, and say in your report how you derived it.
+
+Prove it: perturb the oracle's accumulation (sum `node.textContent.length` instead of `len`) and confirm the gate reds on the island-bearing case. Restore.
 
 - [ ] **Step 4b: The crossed gate — islands × composition**
 
