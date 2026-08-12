@@ -1,5 +1,5 @@
 import {
-  attributesAt, isLiveClaim, materialize, resolveAnchor, retiredSet, runLength,
+  isLiveClaim, materialize, pidCompare, resolveAnchor, retiredSet, runLength,
   serializePositionId,
   type Anchor, type Doc, type MarkOp,
 } from "@zettel/model";
@@ -99,7 +99,6 @@ const livenessOf = (doc: Doc, op: MarkOp): Liveness => {
 
 export const blockMarks = (doc: Doc, block: BlockReading): BlockMarksReading => {
   const retired = retiredSet(doc.markOps);
-  const effective = attributesAt(doc, block.markerOffset);
   const full = materialize(doc);
 
   // A thread's anchor mark carries the thread's handle as its VALUE (marginalia's readThreads
@@ -111,9 +110,16 @@ export const blockMarks = (doc: Doc, block: BlockReading): BlockMarksReading => 
 
   const state: StateMark[] = [];
   const spans: SpanMark[] = [];
+  // Marker-scoped claims are collected first and judged after, because "effective" is a fact
+  // about IDENTITY, not about value: two live claims of one type can carry the SAME value, and
+  // only one of them is the one a reader folds. Comparing values marked both effective, which
+  // told `--unset` to retire either -- and retiring the loser changes nothing while reporting
+  // success. Measured on the live margin record, which carries two `blockType = "list-item"`
+  // claims over one marker.
+  const markerClaims: MarkOp[] = [];
 
   for (const op of doc.markOps) {
-    if (!isLiveClaim(op, retired) || op.action !== "add") continue;
+    if (!isLiveClaim(op, retired)) continue;
     if (typeof op.value === "string" && threadHandles.has(op.value)) {
       anchorOpFor.set(op.value, op);
       continue; // an anchor is reported as an anchor, not as a span over the prose it covers
@@ -124,14 +130,10 @@ export const blockMarks = (doc: Doc, block: BlockReading): BlockMarksReading => 
     // covering only prose is a span. The marker is the state-bearing address -- which is why a
     // bare block handle is the whole address the write half needs.
     if (block.markerOffset >= s && block.markerOffset < e) {
-      state.push({
-        mark: serializePositionId(op.id),
-        type: op.type,
-        value: op.value ?? true,
-        effective: effective[op.type] === (op.value ?? true),
-      });
+      markerClaims.push(op);
       continue;
     }
+    if (op.action !== "add") continue; // a span remove is not itself a span
     const from = Math.max(s, block.from);
     const to = Math.min(e, block.to);
     if (to <= from) continue; // nothing of this mark lies over this block
@@ -142,6 +144,25 @@ export const blockMarks = (doc: Doc, block: BlockReading): BlockMarksReading => 
       from: from - block.from,
       to: to - block.from,
       text: full.slice(from, to),
+    });
+  }
+
+  // The winner per type, by the SAME rule attributesAt folds by: highest pid among live claims
+  // covering this offset. A remove can win and suppress the type entirely, so removes compete
+  // for the title even though only adds are listed.
+  const winner = new Map<string, MarkOp>();
+  for (const op of markerClaims) {
+    const cur = winner.get(op.type);
+    if (cur === undefined || pidCompare(op.id, cur.id) > 0) winner.set(op.type, op);
+  }
+  for (const op of markerClaims) {
+    if (op.action !== "add") continue;
+    const w = winner.get(op.type);
+    state.push({
+      mark: serializePositionId(op.id),
+      type: op.type,
+      value: op.value ?? true,
+      effective: w !== undefined && pidCompare(w.id, op.id) === 0,
     });
   }
 
