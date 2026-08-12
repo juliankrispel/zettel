@@ -100,7 +100,7 @@
   --syntax-keyword-rgb: 239 150 111;
   --syntax-string-rgb: 139 201 165;
   --syntax-number-rgb: 188 166 236;
-  --passage-rgb: 238 183 67;
+  --passage-rgb: 188 166 236;
   --passage-ink-rgb: 240 218 177;
   --agent-color-strength: 58%;
   --agent-inline-filter: brightness(1.8) saturate(0.72);
@@ -2155,8 +2155,9 @@ body.is-resizing-pane {
 }
 
 /* A passage arrival is one broad marker swish laid over the glyph geometry. The layer lives
-   in document space because passage-marker.ts records page coordinates; multiply keeps dark
-   type crisp through the translucent pigment without making the mark interactive. */
+   in document space because passage-marker.ts records page coordinates. On light paper,
+   multiply keeps dark type crisp through the translucent pigment; dark paper needs the inverse
+   relationship below so the marker adds light instead of disappearing into the page. */
 .passage-marker-layer {
   position: absolute;
   z-index: 90;
@@ -2166,6 +2167,9 @@ body.is-resizing-pane {
   overflow: visible;
   pointer-events: none;
   mix-blend-mode: multiply;
+}
+:root[data-color-scheme="dark"] .passage-marker-layer {
+  mix-blend-mode: screen;
 }
 .passage-marker-line {
   position: absolute;
