@@ -20,12 +20,27 @@ const DIST = join(HERE, "dist");
 // hand-bumped version field cannot, because the failure mode is someone not remembering.
 // A dirty tree is stamped as such -- a sha alone would name a commit whose contents are not
 // what was actually built.
-const buildSha = () => {
+// SCOPED TO WHAT A BUILD IS MADE OF, which is `tools/` and `packages/` and nothing else.
+//
+// The first version asked `git status --porcelain` repo-wide and stamped `-dirty` on any
+// answer. In THIS repository that is always dirty: record transaction files land under
+// `docs/**/*.zettel/txns/` constantly from live sessions, and AGENTS.md says in as many words
+// that a tree dirty with only those is normal and never a signal. So every build was stamped
+// dirty, every invocation printed the warning, and a warning that always fires is one nobody
+// reads -- the exact failure this whole change exists to prevent, reintroduced by the fix.
+//
+// Same scope as the staleness comparison in src/version.ts, deliberately: the question there
+// is "did anything that changes what this binary does move?", and it must be the same question
+// here or the two disagree about what a relevant change is.
+export const BUILD_SCOPE = ["tools", "packages"];
+
+export const buildSha = (cwd = HERE) => {
   try {
-    const at = (args) => execFileSync("git", args, { cwd: HERE, encoding: "utf8" }).trim();
+    const at = (args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
     const sha = at(["rev-parse", "--short", "HEAD"]);
-    // `--` guards a repository that ever grows a path called `HEAD`.
-    return at(["status", "--porcelain", "--"]) === "" ? sha : `${sha}-dirty`;
+    // `--` before the pathspecs guards a repository that ever grows a path called `HEAD`.
+    const dirt = at(["status", "--porcelain", "--", ...BUILD_SCOPE]);
+    return dirt === "" ? sha : `${sha}-dirty`;
   } catch {
     // Building from an exported tarball with no git around is legitimate. "unknown" is honest;
     // it is not "source", which would claim this is not a build at all.
