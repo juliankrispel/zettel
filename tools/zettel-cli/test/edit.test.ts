@@ -524,3 +524,67 @@ test("a resident `zettel watch --butler` keeps a butler alive past its idle wind
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// G-1 -- THE ROW'S OWN REPRO. `liveButlerLock` is a PID-only check, and under row 38 a live pid
+// can be part-way through an idle countdown. Reuse decided at t, port dead at t+Δ, `edit`
+// printing a URL for a butler that is gone. The hold removes the window: the reuse decision IS
+// the connection. Mirrors the watch-keeps-alive gate above -- same mechanism, other client.
+// Timeout corrected from the brief's 60_000: the body has THREE sequential bounded waits, not
+// two -- waitUntil(isListening, 20_000) for the butler to bind, waitUntil(/reusing/, 40_000) for
+// edit to report reuse, then a fixed delay(6_000) -- summing to a legitimate worst case of 66s.
+// An outer bound below that is a hang-catcher that can fire on a merely-slow-but-correct run, the
+// same invariant violation Task 1's fix round found and corrected in butler-hold.test.ts. 90_000
+// sits strictly above the 66s sum with margin for spawn/exec overhead the individual waits don't
+// account for.
+test(
+  "G-1: edit's hold keeps a reused butler alive past its idle window",
+  { timeout: 90_000 },
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "zettel-edit-hold-"));
+    const rec = join(root, "r.zettel");
+    const env = { ...seat("julian"), XDG_CONFIG_HOME: join(root, "xdg") };
+    const bport = 14323;
+    execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", rec], { env, stdio: "pipe" });
+
+    // --idle-exit 2, not the shipped 120: the gate has to be able to observe the failure mode it
+    // guards, and a 120s window cannot be watched inside a test's lifetime.
+    const butler = spawn(
+      "node",
+      ["--import", TSX_LOADER, BUTLER_ENTRY, rec, String(bport), "--idle-exit", "2"],
+      { stdio: "ignore" },
+    );
+    let edit: ReturnType<typeof spawn> | undefined;
+    let buf = "";
+    try {
+      assert.equal(await waitUntil(() => isListening(bport), 20_000), true, "butler never bound");
+
+      edit = spawn(
+        "node",
+        ["--import", TSX_LOADER, CLI_ENTRY, "edit", rec, "--port", "0", "--butler-port", "0", "--no-browser"],
+        { env, stdio: "pipe" },
+      );
+      edit.stdout?.on("data", (d: Buffer) => { buf += d.toString(); });
+      edit.stderr?.on("data", (d: Buffer) => { buf += d.toString(); });
+
+      assert.equal(
+        await waitUntil(async () => /reusing running butler/.test(buf), 40_000), true,
+        `edit never reported reusing the running butler:\n${buf}`,
+      );
+      // Nothing else is connected -- --no-browser means no page. If the hold is not real, this
+      // butler has 2 seconds to live.
+      await delay(6_000);
+      assert.equal(
+        butler.exitCode, null,
+        `the reused butler idle-exited under a live 'zettel edit' (3x its window):\n${buf}`,
+      );
+      assert.equal(await isListening(bport), true, "and its port must still answer");
+    } finally {
+      if (edit && edit.exitCode === null && edit.signalCode === null) edit.kill("SIGKILL");
+      butler.kill("SIGKILL");
+      await delay(300);
+      freePort(bport);
+      for (const m of buf.matchAll(/on http:\/\/127\.0\.0\.1:(\d+)/g)) freePort(Number(m[1]));
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

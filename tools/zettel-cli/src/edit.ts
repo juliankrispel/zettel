@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { butlerEntry, newsprintServerEntry, newsprintStaticDir, spawnArgsFor, BUNDLED } from "./paths.ts";
 import { liveButlerLock } from "../../butler/src/lock.ts";
+import { holdButler, decideAfterFailedHold, type Held } from "./butler-hold.ts";
 
 // `zettel edit <dir>` — the dev-server verb. Spawns butler (record server) and newsprint
 // (editor surface) as child processes, opens a browser pointed at the surface with the
@@ -134,9 +135,6 @@ export const cmdEdit = async (
   // the same normalization butler's own claim uses (see index.ts), so the two agree on
   // "the same record" without string-comparing raw, possibly-relative paths.
   const reused = liveButlerLock(docDir);
-  const butlerNote = reused === null
-    ? ""
-    : ` (reusing running butler, pid ${reused.pid}, started ${new Date(reused.startedAt).toISOString()})`;
   // An explicit, SPECIFIC --butler-port cannot be honoured once we're reusing someone else's
   // socket — say so rather than silently act on a different port than the one asked for. `0`
   // ("any free port") is exempt: it names no port in particular, and the reused butler already
@@ -148,13 +146,39 @@ export const cmdEdit = async (
     );
   }
 
-  const butler: Child | ReusedButler = reused !== null
-    ? { proc: null, serving: Promise.resolve(reused.port) }
-    : spawnChild(
-        "butler",
-        butlerSpawnArgs(docDir, bport),
-        { ...process.env, PORT: String(bport) },
-      );
+  const spawnButler = (): Child =>
+    spawnChild("butler", butlerSpawnArgs(docDir, bport), { ...process.env, PORT: String(bport) });
+
+  // REUSE IS NOT A DECISION FOLLOWED BY A CONNECTION -- IT IS THE CONNECTION.
+  //
+  // `liveButlerLock` only proves a pid is running. Since row 38 that pid may be part-way through
+  // an idle countdown, and the seconds this invocation spends next (surface spawn, esbuild
+  // bundle, browser launch) are seconds in which it can reach zero: `edit` printed a URL, the
+  // page never connected, and the only recovery was Ctrl+C. Holding a client HERE means there is
+  // no window between choosing this butler and giving it a reason to exist -- not a narrower one,
+  // none. A narrowed race is a race you stop being able to reproduce, which is worse than one
+  // you can.
+  //
+  // The note is written from the HOLD, not from the lock: it now means "we are connected to it",
+  // not "a file said it was there".
+  let held: Held | null = null;
+  let butlerNote = "";
+  let butler: Child | ReusedButler;
+  if (reused === null) {
+    butler = spawnButler();
+  } else {
+    const hold = await holdButler(`http://127.0.0.1:${reused.port}`);
+    if (hold.ok) {
+      held = hold.held;
+      butler = { proc: null, serving: Promise.resolve(reused.port) };
+      butlerNote = ` (reusing running butler, pid ${reused.pid}, started ${new Date(reused.startedAt).toISOString()})`;
+    } else {
+      const outcome = decideAfterFailedHold(docDir, reused, liveButlerLock(docDir), hold.reason);
+      if (outcome.kind === "refuse") throw new Error(outcome.message);
+      console.error(outcome.note);
+      butler = spawnButler();
+    }
+  }
   // In SOURCE mode newsprint's serve.mjs resolves its static files as join("web", p) relative
   // to its own cwd, so cwd is set to the newsprint package (it is normally launched by
   // `pnpm dev` from there). In BUNDLE mode the server resolves its static dir from
@@ -185,6 +209,7 @@ export const cmdEdit = async (
   try {
     [boundButler, boundSurface] = await Promise.all([butler.serving, surface.serving]);
   } catch (err) {
+    held?.release();
     butler.proc?.kill("SIGINT");
     surface.proc.kill("SIGINT");
     throw new Error(
@@ -195,6 +220,34 @@ export const cmdEdit = async (
   }
 
   const butlerUrl = `http://127.0.0.1:${boundButler}`;
+  // The spawned path holds too. ONE RULE: the butler `zettel edit` is using stays alive for the
+  // life of the invocation -- no second case for a reader to work out. This is the earliest it
+  // can happen; the child has just told us the port it bound.
+  if (held === null) {
+    const hold = await holdButler(butlerUrl);
+    if (!hold.ok) {
+      butler.proc?.kill("SIGINT");
+      surface.proc.kill("SIGINT");
+      throw new Error(
+        `zettel edit: the butler this invocation started on ${butlerUrl} did not accept a client ` +
+        `(${hold.reason}). Nothing was opened.`,
+      );
+    }
+    held = hold.held;
+  }
+  // Narrowed once, here, so the shutdown closures below read a constant rather than re-deriving
+  // "is there a hold?" at every use — from this line on there is always exactly one.
+  const heldButler: Held = held;
+  // A butler exiting 0 under a live `edit` printed NOTHING before this: the child-exit relay
+  // below reports non-zero codes only, and an idle-exit is a clean one. So the terminal kept
+  // showing a URL for a record nothing could reach, and the absence had to be inferred.
+  heldButler.onLost((reason) => {
+    console.error(
+      `zettel edit: the butler on ${butlerUrl} is gone (${reason}). The surface is still up but ` +
+      `cannot reach the record. Nothing was lost — the record is on disk at ${docDir}. ` +
+      `Ctrl+C and run 'zettel edit ${docDir}' again.`,
+    );
+  });
   const url =
     `http://127.0.0.1:${boundSurface}/?butler=${encodeURIComponent(butlerUrl)}` +
     `&agent=${encodeURIComponent(seat)}&doc=${encodeURIComponent(docDir)}`;
@@ -241,6 +294,7 @@ export const cmdEdit = async (
   // entries are `node --import tsx ...` directly (not the `tsx` CLI binary), so each `proc`
   // handle IS the server process -- no child-of-child to reach separately.
   const kill = (): void => {
+    heldButler.release();
     butler.proc?.kill("SIGINT");
     surface.proc.kill("SIGINT");
   };
@@ -253,4 +307,6 @@ export const cmdEdit = async (
   const exits = [new Promise<void>((r) => surface.proc.on("exit", () => r()))];
   if (butler.proc !== null) exits.push(new Promise<void>((r) => butler.proc!.on("exit", () => r())));
   await Promise.all(exits);
+  // Every spawned child is gone; stop being a reason for a butler we did not spawn to stay up.
+  heldButler.release();
 };
