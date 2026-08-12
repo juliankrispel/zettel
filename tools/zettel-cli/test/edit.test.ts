@@ -917,7 +917,9 @@ test(
     const root = mkdtempSync(join(tmpdir(), "zettel-edit-hold-seat-"));
     const rec = join(root, "r.zettel");
     const env = { ...seat("julian"), XDG_CONFIG_HOME: join(root, "xdg") };
-    const bport = 14325;
+    // 14326, not the brief's 14325: G-6 (line ~703) already uses 14325 -- collision was harmless
+    // today (node:test runs this file's top-level tests sequentially) but a latent footgun.
+    const bport = 14326;
     execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", rec], { env, stdio: "pipe" });
 
     const butler = spawn(
