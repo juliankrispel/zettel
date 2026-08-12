@@ -1,9 +1,20 @@
 import type { Doc, PositionId } from "@zettel/model";
 import type { OffsetMapEntry } from "./render.js";
 
-// THE ONE READER. Block text and in-block caret offset both come from here, against the
-// SAME `inlines` mapping, so the two reads cannot disagree about what "offset in this block"
-// means.
+// THE ONE READER for block text. Block text and the production caret reader
+// (`domPointToOffset`, selection.ts) both derive from the SAME `inlines` mapping render.ts
+// builds, so the two reads cannot disagree about what "offset in this block" means.
+//
+// This module used to ALSO export the caret half directly (`blockCaretOffset`, a same-module
+// walker over `entry.inlines`). Task 5 (gboard-composition) retired it: it refuses a caret
+// addressed to a mark wrapper, to the block element itself, or to a container block --
+// exactly the DOM shapes a real caret lands on at a composition boundary (Gboard ends
+// compositions at word boundaries, and word boundaries are where marks live), where a refusal
+// is not a safe decline (composed text never reaches the model, lost on the next reconcile).
+// `domPointToOffset` is the ONE caret reader now -- it sums this same `inlines`/`len`
+// accounting for the cases this module's walker handled, and additionally resolves the three
+// it didn't. The retired walker survives ONLY as a non-exported test-side oracle in
+// selection.test.ts, asserting `domPointToOffset` still agrees with it wherever it CAN answer.
 //
 // This is not a stylistic preference. Reading text one way and the caret another is how you
 // get the half-safe failure: the text lands correctly while the caret teleports, which is
@@ -32,14 +43,14 @@ const OBJECT_REPLACEMENT = "￼";
 // shell element with len=1").
 //
 // blockTextOf must therefore NOT read `node.textContent` for an island shell: doing so would
-// make this reader's own two halves disagree with each other whenever a block contains an
-// island followed by more text -- blockTextOf's output would be longer than blockCaretOffset's
-// `len`-based accumulation expects, so an offset this module itself computed for a later
-// inline would point past the wrong character in this module's own string. That is the exact
-// "text right, caret teleports" failure this module exists to prevent, reintroduced inside a
-// single function instead of between two. A Text node is the only node kind whose textContent
-// is guaranteed (by render.ts's construction) to equal `len`; anything else contributes
-// exactly `len` placeholder characters.
+// make this reader disagree with `domPointToOffset`'s `len`-based accumulation (selection.ts)
+// whenever a block contains an island followed by more text -- blockTextOf's output would be
+// longer than domPointToOffset expects, so an offset it computed for a later inline would
+// point past the wrong character in blockTextOf's own string. That is the exact "text right,
+// caret teleports" failure this module exists to prevent, reintroduced between the two
+// readers instead of within one. A Text node is the only node kind whose textContent is
+// guaranteed (by render.ts's construction) to equal `len`; anything else contributes exactly
+// `len` placeholder characters.
 export const blockTextOf = (entry: OffsetMapEntry): string => {
   let out = "";
   for (const inline of entry.inlines) {
@@ -48,27 +59,6 @@ export const blockTextOf = (entry: OffsetMapEntry): string => {
       : OBJECT_REPLACEMENT.repeat(inline.len);
   }
   return out;
-};
-
-// The caret's offset within this block's text, or `null` if `node` is not one of this
-// block's own inlines. Returning null is a REFUSAL, not a default: a caret in a nested
-// child block has no offset in this block, and inventing one is how the teleport happens.
-//
-// Accumulates `inline.len` (the MODEL length render.ts recorded for that inline), never
-// `inline.node.textContent.length` -- see blockTextOf above for why the two can diverge (an
-// island shell's textContent reaches into its own rendered interior) and why `len` is the
-// one that keeps this function's output aligned with blockTextOf's.
-export const blockCaretOffset = (
-  entry: OffsetMapEntry,
-  node: Node,
-  nodeOffset: number,
-): number | null => {
-  let seen = 0;
-  for (const inline of entry.inlines) {
-    if (inline.node === node) return seen + nodeOffset;
-    seen += inline.len;
-  }
-  return null;
 };
 
 // THE MODEL-SIDE HALF of the same reader. `blockTextOf` reads the DOM in DOM-derived-but-

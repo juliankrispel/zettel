@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
-import { doc, marker, text, pid, materialize, spliceAt, tx } from "@zettel/model";
+import { doc, marker, text, island, pid, materialize, spliceAt, tx, type Doc, type Transaction } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
 
 const twoParas = () =>
@@ -20,6 +20,30 @@ let root: HTMLElement;
 let handle: MountHandle | undefined;
 beforeEach(() => { root = document.createElement("div"); document.body.appendChild(root); });
 afterEach(() => { handle?.destroy(); handle = undefined; root.remove(); });
+
+// Places a collapsed caret at `at` within `node`. G-A2/G-A3 below each used to duplicate
+// this closure locally; hoisted here rather than adding a fourth/fifth copy for Task 5's
+// new cases (this file's "reuse what's here" convention -- see the file's own helper
+// comments elsewhere).
+const putCaret = (node: Node, at: number): void => {
+  const r = document.createRange();
+  r.setStart(node, at);
+  r.collapse(true);
+  const s = window.getSelection()!;
+  s.removeAllRanges();
+  s.addRange(r);
+};
+
+// Task 5 fixture: a fresh single-paragraph mount, own host/agent -- distinct from the
+// module-level `root`/`handle` (agent "v") so the authorship test below can tell "this
+// mount's agent" apart from a composition-specific stand-in. No such helper existed
+// before Task 5; named to match the scenario the brief itself describes.
+const mountOneParaWith = (str: string): { host: HTMLElement; handle: MountHandle } => {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const d = doc(marker(pid("s", 0), "paragraph"), text(pid("s", 1), str));
+  return { host, handle: mount(host, d, { agent: "a" }) };
+};
 
 // Sanity: composing() is false by default.
 test("mount exposes composition state, initially not composing", () => {
@@ -122,14 +146,6 @@ test("G-A2: an ordinary keystroke after compositionend lands in the RIGHT block"
     // the "!" landed in block-1, not block-2 -- the exact drift the pre-fix
     // probe surfaced.
     const p0 = root2.querySelectorAll("p")[0]!;
-    const putCaret = (node: Node, at: number) => {
-      const r = document.createRange();
-      r.setStart(node, at);
-      r.collapse(true);
-      const s = window.getSelection()!;
-      s.removeAllRanges();
-      s.addRange(r);
-    };
     putCaret(p0.firstChild!, 3);
     root2.dispatchEvent(new Event("compositionstart"));
     p0.firstChild!.textContent = "oneあ";
@@ -162,14 +178,6 @@ test("G-A3: an applyExternal mid-composition preserves BOTH the composed run and
   try {
     // Compose in block-1
     const p0 = root2.querySelectorAll("p")[0]!;
-    const putCaret = (node: Node, at: number) => {
-      const r = document.createRange();
-      r.setStart(node, at);
-      r.collapse(true);
-      const s = window.getSelection()!;
-      s.removeAllRanges();
-      s.addRange(r);
-    };
     putCaret(p0.firstChild!, 3);
     root2.dispatchEvent(new Event("compositionstart"));
     p0.firstChild!.textContent = "oneあ";
@@ -218,6 +226,141 @@ test("composition-window mutations are counted separately from escapes", () => {
   // deliberately un-intercepted, so a mutation there is expected, not an anomaly.
   expect(handle.composedMutations()).toBeGreaterThan(0);
   expect(handle.escapes()).toBe(0);
+});
+
+// ============================================================================
+// Task 5: onCompositionEnd inverts the composition's NET effect instead of
+// trusting e.data. The shipped path (pre-Task-5) assumed a composition was a
+// pure insertion at the caret (lo = caret - data.length) -- correct for
+// desktop IME, corrupted on Gboard whenever the composition SPANS text the
+// model already holds. §2b's corruption class, reproduced here.
+// ============================================================================
+
+test("a composition that REPLACES existing text does not duplicate it", () => {
+  // Model holds "helo"; Gboard recomposes the whole word and autocorrects to "hello",
+  // so compositionend's data is the WHOLE word, not the delta. The shipped path inserts
+  // it at caret-minus-data.length and duplicates ("Say helohello").
+  const { host, handle: h } = mountOneParaWith("Say helo");
+  try {
+    const p = host.querySelectorAll("p")[0]!;
+
+    p.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    p.firstChild!.textContent = "Say hello";
+    putCaret(p.firstChild!, 9);
+    p.dispatchEvent(new CompositionEvent("compositionend", { data: "hello", bubbles: true }));
+
+    expect(materialize(h.getDoc())).toBe(" Say hello");
+  } finally {
+    h.destroy();
+    host.remove();
+  }
+});
+
+test("the composed edit is ONE transaction, ONE undo unit, authored by this mount", () => {
+  const { host, handle: h } = mountOneParaWith("Say helo");
+  try {
+    const p = host.querySelectorAll("p")[0]!;
+    p.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    p.firstChild!.textContent = "Say hello";
+    putCaret(p.firstChild!, 9);
+    p.dispatchEvent(new CompositionEvent("compositionend", { data: "hello", bubbles: true }));
+
+    // ONE undo returns to the pre-composition text -- not one undo per hunk.
+    h.undo();
+    expect(materialize(h.getDoc())).toBe(" Say helo");
+  } finally {
+    h.destroy();
+    host.remove();
+  }
+});
+
+// Pin 2 of the spec requires all THREE properties asserted, not just undo depth.
+// Authorship is the one that silently rots: a composed edit stamped with the wrong
+// agent still reads correctly and still undoes in one step.
+//
+// `lastTransactionOf`/`countTransactionsSince` (as sketched in the task brief) do not
+// exist anywhere in this codebase. `MountHandle.onCommit` (mount.oncommit.test.ts) is
+// the existing route into committed-transaction history -- reused here rather than
+// adding a second one.
+test("the composed edit is stamped with this mount's agent, not a composition-specific one", () => {
+  const { host, handle: h } = mountOneParaWith("Say helo"); // fixture mounts with agent "a"
+  try {
+    const p = host.querySelectorAll("p")[0]!;
+    const committed: Transaction[] = [];
+    h.onCommit((txn) => { committed.push(txn); });
+
+    p.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    p.firstChild!.textContent = "Say hello";
+    putCaret(p.firstChild!, 9);
+    p.dispatchEvent(new CompositionEvent("compositionend", { data: "hello", bubbles: true }));
+
+    // ONE transaction for the whole net effect, however many hunks it took.
+    expect(committed).toHaveLength(1);
+    const last = committed[0]!;
+    expect(last.meta.agent).toBe("a");
+    expect(last.meta.origin).toBe("user");
+  } finally {
+    h.destroy();
+    host.remove();
+  }
+});
+
+// Step 4b -- the crossed gate: islands and composition are two features flowing through
+// one data shape (blockModelTextOf/blockTextOf's shared per-position spelling), and no
+// isolated fixture covers the cross-product. `island(...)` here is left UNREGISTERED
+// (no view facet), so render.ts's generic placeholder path renders it as a single "￼"
+// text node inline within the SAME paragraph as the surrounding text runs -- exactly
+// the shape block-text.ts's own agedDoc fixture (block-text.test.ts) models at the Doc
+// level. See islands-integration.test.ts for how a REGISTERED (table/figure) island
+// mount is set up; this gate deliberately does not need one.
+// Deliberately a REPLACING composition, not a trailing append: appending after the
+// island is a pure insertion at the caret, which the OLD (pre-Task-5) caret-minus-
+// length code gets right by accident -- exactly like G-A1/G-A2/G-A3 above, which all
+// pre-date this task and already passed against the shipped path. A test built that
+// way would not discriminate old vs. new code (verified: it stayed green against the
+// unmodified onCompositionEnd). Composing "c" -> "sea" in place is the same corruption
+// class the primary REPLACE test above pins, now crossed with an island earlier in the
+// block: the old path computes caret-minus-length, lands mid-block past the island
+// without deleting the old "c", and duplicates ("ab￼seac" instead of "ab￼sea").
+test("composition after an inline island in the same block: a REPLACING composition lands at the right model positions, island untouched", () => {
+  const markerId = pid("isl", 0);
+  const islandId = pid("isl", 20);
+  const d: Doc = doc(
+    marker(markerId, "paragraph"),
+    text(pid("isl", 10), "ab"),
+    island(islandId, "table"),
+    text(pid("isl", 30), "c"),
+  );
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const h = mount(host, d, { agent: "a" });
+  try {
+    const p0 = host.querySelector("p")!;
+    // DOM: text "ab", island placeholder "￼", text "c" -- three sibling inline nodes.
+    expect(p0.childNodes).toHaveLength(3);
+    const cNode = p0.childNodes[2]!;
+    expect(cNode.textContent).toBe("c");
+
+    putCaret(cNode, 1); // caret at the end of "c", before composing
+    p0.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    cNode.textContent = "sea"; // Gboard recomposes "c" -> "sea" IN PLACE, not appended
+    putCaret(cNode, 3);
+    p0.dispatchEvent(new CompositionEvent("compositionend", { data: "sea", bubbles: true }));
+
+    // (a) the splice lands at the right model positions: "c" is REPLACED by "sea",
+    // not duplicated alongside it, and the island sitting earlier in the block does
+    // not shift the hunk's offset.
+    expect(materialize(h.getDoc())).toBe(" ab￼sea");
+
+    // (b) the island is untouched: still present, same id, still live, same offset --
+    // not re-inked (deleted + re-created under a different id at a nearby offset).
+    const afterDoc = h.getDoc();
+    expect(afterDoc.store.offsetOf(islandId)).toBe(3); // marker@0, 'a'@1, 'b'@2, island@3
+    expect(afterDoc.store.isDeleted(islandId)).toBe(false);
+  } finally {
+    h.destroy();
+    host.remove();
+  }
 });
 
 // G-A4 is the "delete the guarded line, prove the pin fails" discipline.

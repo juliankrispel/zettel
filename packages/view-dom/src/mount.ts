@@ -1,11 +1,13 @@
 import { apply, positionCount, positionIdAt, attributesAt, addMark, tx, offsetOf, marker, turnInto, indent, spliceAt, pidEquals, docAtPath, anchorAt, resolveAnchor, islandReadingOf, readingOf, recordHint, type Doc, type PositionId, type Op, type Transaction, type Path, type Anchor, type Allocator, type SkipSink, type Reading, type BlockInfo, type HintLink } from "@zettel/model";
 import { project, projector, type Decoration, type ProjTree } from "@zettel/projection";
 import { reconcile, type NodeMap } from "./reconcile.js";
-import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset } from "./selection.js";
+import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } from "./selection.js";
 import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, type Intent } from "./input.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
 import type { OffsetMap } from "./render.js";
+import { blockTextOf, blockModelTextOf } from "./block-text.js";
+import { invertBlockText } from "./invert.js";
 import { getIslandView } from "./islands/island-registry.js";
 import { createCompositionGate, type CompositionGate } from "./composition.js";
 // The DOM-free transaction loop (ADR 017, "Teeth for the deferral"): mount.ts calls INTO
@@ -1467,6 +1469,58 @@ export const mount = (
       const selAfter = plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter };
       writeSelection(selAfter);
       pushUndo({ group, selBefore: range, selAfter });
+      redoStack = [];
+      resetBurst();
+      return true;
+    };
+
+    // Shared commit tail for a CALLER-PREPARED Op[] (Task 5, gboard-composition) as ONE
+    // transaction, ONE undo unit -- the sibling `commitInsertAt` doesn't cover this shape.
+    // `commitInsertAt` (above) and `doMark` both build their own op(s) from a single Intent
+    // via `planEdit`, which is also where THEY get `caretAfter`/`selAfter` from. This is for
+    // a caller that already has a finished `Op[]` and doesn't want a second planEdit-shaped
+    // primitive built around Intent: `invertBlockText` (Task 2) produces zero or more
+    // `spliceAt` ops, one per diff hunk, that must land as ONE transaction regardless of hunk
+    // count -- there is no single Intent to hand planEdit, and no single "caretAfter" it could
+    // compute even if there were. `caretAfter` is therefore caller-supplied, already an
+    // ABSOLUTE model offset: once the diff that produced `ops` is applied, the DOM caret's own
+    // in-block offset already equals the model offset (the whole point of inverting to net
+    // effect -- see onCompositionEnd below), so the caller just passes that straight through.
+    //
+    // NOT routed through by `commitInsertAt`: that call site's `plan.selAfter` can come back
+    // non-collapsed from `planEdit` (a "replace" Intent's own selAfter shape), which this
+    // caret-only signature cannot express -- forcing the merge would either drop that shape or
+    // require doing exactly what `commitInsertAt` needs it for. Two distinct commit TAILS,
+    // both still funnelling through the ONE `ctx.commit` -> `syncDom` -> `writeSelection` ->
+    // `pushUndo` -> `redoStack = []` -> `resetBurst` sequence every mutating entry point here
+    // uses -- not a second, divergent commit lifecycle.
+    const commitOps = (ops: Op[], caretAfter: number): boolean => {
+      if (ops.length === 0) return false;
+      const doc = ctx.getDoc();
+      // NOT `resolveRange()`: for onCompositionEnd (this primitive's only caller today), the
+      // live DOM selection at this instant ALREADY reflects the post-composition text -- the
+      // browser wrote it before compositionend ever fired. Resolving that already-mutated DOM
+      // against the pre-commit doc/map (what resolveRange() would do here) can produce an
+      // offset past the pre-commit doc's own bounds (composing "helo"->"hello" leaves the DOM
+      // caret at in-block offset 9 while the pre-commit doc has only 9 live positions, 0..8) --
+      // which a later undo()'s writeCaret/offsetToDomPoint throws on ("offset N maps to no
+      // block"), caught by this file's "ONE transaction, ONE undo unit" gate. Clamping the
+      // caller's own `caretAfter` into the PRE-commit doc's bounds is the only currently-safe
+      // choice for a caller in this shape -- not a claim about where the user's caret truly
+      // was before composing (unrecoverable from the DOM alone, see above), only that undo
+      // always lands somewhere valid. Same clamp-to-positionCount pattern this file already
+      // uses for `selAfter` elsewhere (onInput's tail, `caretAfter` below).
+      const clampedBefore = Math.max(0, Math.min(caretAfter, positionCount(doc)));
+      const selBefore: Sel = { lo: clampedBefore, hi: clampedBefore };
+      const group = `group-${groupSeq++}`;
+      const meta = { origin: "user" as const, agent: alloc.agent, undoGroup: group };
+      const txn = tx(meta, ...ops);
+      ctx.commit(txn, "edit");
+      syncDom();
+      const clamped = Math.max(0, Math.min(caretAfter, positionCount(ctx.getDoc())));
+      const selAfter: Sel = { lo: clamped, hi: clamped };
+      writeSelection(selAfter);
+      pushUndo({ group, selBefore, selAfter });
       redoStack = [];
       resetBurst();
       return true;
@@ -3268,21 +3322,28 @@ export const mount = (
     // removeEventListener below unregisters the SAME reference, same discipline as
     // onInput/onKeyDown.
     const onCompositionStart = (): void => gate.start();
-    // G-A1: the composed run itself -- the text the browser just typed into
-    // the DOM while composing, never routed through onInput/beforeinput
-    // (composition is deliberately un-intercepted, see onInput's isComposition
-    // bail above) -- must land in the MODEL too, as one transaction/one undo
-    // unit, or it only ever exists as an uncommitted DOM mutation the next
-    // reconcile would stomp. `event.data` is the browser's own account of the
-    // final composed string (null/empty on a cancelled composition -- nothing
-    // to commit then). The caret at compositionend sits AFTER the composed
-    // run, so resolveRange() -- the SAME DOM-selection -> model-offset seam
-    // onInput/insertText use -- gives the post-composition offset; the run's
-    // own start is `off - composed.length` back from there, since nothing
-    // else has touched the model in between. Order matters (ADR-relevant):
-    // this commit runs BEFORE gate.end() drains any buffered external txns,
-    // so a queued remote insert whose offset falls PAST the composition point
-    // lands relative to the POST-composition doc, not the pre-composition one.
+    // G-A1/Task 5 (gboard-composition): the composed run must land in the MODEL too, as one
+    // transaction/one undo unit, or it only ever exists as an uncommitted DOM mutation the
+    // next reconcile would stomp.
+    //
+    // `event.data` is NOT an input to the edit -- it is the payload the whole scout doctrine
+    // says not to trust. The ORIGINAL approach here trusted it as a pure insertion at the
+    // caret (`lo = caret - data.length`): correct for desktop IME, which only ever composes
+    // fresh text at the caret, but WRONG on Android/Gboard whenever the composition SPANS
+    // text the model already holds (a recomposed word, an autocorrect swap, a mid-word
+    // backspace) -- `data` is the browser's account of the WHOLE composed word while the
+    // model still holds the pre-composition text, so inserting `data` at caret-minus-length
+    // duplicates instead of replacing (measured, pre-fix: composing "helo" -> "hello" produced
+    // " Say hellohelo", not " Say hello" -- see mount.composition.test.ts's "REPLACES existing
+    // text" gate).
+    //
+    // Inverting the NET effect instead covers replacement, autocorrect, and mid-composition
+    // backspace alike with the SAME read-back: diff the composing block's DOM text (via the
+    // hardened caret/text reader, never a second walker) against the model's block text, and
+    // commit whatever hunks that diff produces as ONE transaction. Order matters (ADR-
+    // relevant): this commit runs BEFORE gate.end() drains any buffered external txns, so a
+    // queued remote insert whose offset falls PAST the composition point lands relative to the
+    // POST-composition doc, not the pre-composition one.
     const onCompositionEnd = (e: Event): void => {
       // SYNCHRONOUS DRAIN, BEFORE THE COMMIT. reconcileHost() calls observer.takeRecords()
       // unconditionally (it drains and DISCARDS everything queued, not only its own records),
@@ -3292,16 +3353,71 @@ export const mount = (
       // written against. gate.composing() is still true at this point (gate.end() runs below),
       // so every record this drains is composing-window traffic, not an escape.
       composedMutations += observer.takeRecords().length;
-      const composed = (e as CompositionEvent).data ?? "";
-      if (composed.length > 0) {
-        const r = resolveRange();
-        const lo = r === null ? -1 : r.lo - composed.length;
-        if (r !== null && lo >= 0) {
-          loop.runExclusive(() => { commitInsertAt({ lo, hi: lo }, composed); });
-        } else {
-          bailed++; // no resolvable caret -- swallow, don't throw
-        }
+
+      const sel = readSelectionRange();
+      if (sel === null) { gate.end(); return; } // nothing to resolve -- not even a decline
+
+      // Resolve the composing block via `findBlock` (selection.ts) -- the SAME DOM-node ->
+      // block-element walk `domPointToOffset`/`targetRangeToModel` already use internally, not
+      // a second, parallel walker. `findBlock` THROWS for a node that owns no block (rather
+      // than returning null): caught here and routed to the SAME conservative decline
+      // `entry === null` would have been in a nullable-return design -- cross-block traffic
+      // (or anything else `findBlock` can't resolve) is REFUSED, not guessed at.
+      let resolved: { el: HTMLElement; entry: ReturnType<typeof findBlock>["entry"] } | null = null;
+      try {
+        resolved = findBlock(map, sel.startContainer);
+      } catch {
+        resolved = null;
       }
+      if (resolved === null) {
+        crossBlockDeclines++;
+        gate.end();
+        return;
+      }
+      const { entry } = resolved;
+
+      // THE CARET COMES FROM domPointToOffset (selection.ts), never a second walker. It sums
+      // the SAME entry.inlines[].len accounting blockTextOf (below) uses -- the same offset
+      // space -- but is the HARDENED form: it also handles points addressed to a mark wrapper,
+      // to the block element itself, and to a container block, none of which a naive same-
+      // module walker resolves. A refusal at compositionend is NOT a safe decline: the composed
+      // text never reaches the model while the DOM keeps it until the next reconcile wipes it
+      // -- visible lost typing, in exactly Gboard's habitat (it ends compositions at word
+      // boundaries, and word boundaries are where marks live). It returns an ABSOLUTE model
+      // offset (it already adds the block's own start) -- never add contentStart to it again.
+      let caretOffset: number;
+      try {
+        caretOffset = domPointToOffset(ctx.getDoc(), map, sel.startContainer, sel.startOffset);
+      } catch {
+        bailed++;
+        gate.end();
+        return;
+      }
+
+      const domText = blockTextOf(entry);
+      // MODEL SIDE IN MODEL OFFSET SPACE -- never `Reading.blockSpan(...).text`, which omits
+      // islands entirely and would shift every hunk offset by the number of preceding islands
+      // (see block-text.ts's own header comment). `span.contentStart` IS still the right value
+      // to splice against -- only its `.text` field is the wrong space.
+      const span = readingFor(ctx.getDoc()).blockSpan(entry.markerId);
+      const modelText = span === null ? null : blockModelTextOf(ctx.getDoc(), entry.markerId);
+
+      if (span === null || modelText === null) {
+        // No resolvable block content -- refuse rather than guess. A guessed offset is the
+        // caret-teleport failure.
+        bailed++;
+      } else {
+        const ops = invertBlockText(ctx.getDoc(), alloc, span.contentStart, modelText, domText);
+        if (ops !== null) {
+          // ONE transaction for the whole net effect, however many hunks: one undo unit, one
+          // authorship stamp. Once the model text equals the DOM text, the DOM caret's offset
+          // within the block IS a model offset -- no hunk arithmetic needed at this point.
+          loop.runExclusive(() => { commitOps(ops, caretOffset); });
+        }
+        // ops === null means modelText === domText already -- composition was a net no-op
+        // (e.g. cancelled), nothing to commit.
+      }
+
       gate.end();
     };
     hostEl.addEventListener("compositionstart", onCompositionStart);

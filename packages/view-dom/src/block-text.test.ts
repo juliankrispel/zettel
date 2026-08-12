@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, test, expect } from "vitest";
-import { blockTextOf, blockCaretOffset, blockModelTextOf } from "./block-text.js";
+import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { pid, doc, marker, text, island, materialize } from "@zettel/model";
 import type { Doc, PositionId } from "@zettel/model";
 import type { OffsetMapEntry } from "./render.js";
@@ -45,11 +45,14 @@ describe("blockTextOf", () => {
   // inside its rendered interior (e.g. every cell of a table), which has nothing to
   // do with the ONE model position it occupies. If blockTextOf summed
   // `node.textContent` unconditionally, a block containing an island would produce
-  // block text whose length disagrees with blockCaretOffset's `len`-based
-  // accumulation for every inline AFTER the island -- the exact half-safe failure
-  // this reader exists to prevent, just moved inside this one module instead of
-  // between two. A non-text node must contribute exactly `len` placeholder
-  // characters, never its real textContent.
+  // block text whose length disagrees with the production caret reader's (selection.ts's
+  // domPointToOffset) `len`-based accumulation for every inline AFTER the island -- the
+  // exact half-safe failure this reader exists to prevent, just moved inside this one
+  // module instead of between two. A non-text node must contribute exactly `len`
+  // placeholder characters, never its real textContent. (The retired same-module
+  // blockCaretOffset used to cross-check this same invariant here -- see
+  // selection.test.ts's differential gate for where that check lives now, against the
+  // production reader instead.)
   test("an opaque island node contributes exactly len placeholder characters, not its DOM textContent", () => {
     const island = document.createElement("table");
     island.textContent = "way more text than one model position";
@@ -61,35 +64,6 @@ describe("blockTextOf", () => {
     const text = blockTextOf(entry);
     expect(text).toHaveLength(2);
     expect(text.endsWith("!")).toBe(true);
-    // The offset blockCaretOffset reports for a caret in `after` must be a valid index
-    // into blockTextOf's own output -- the whole point of routing both reads through
-    // the same `inlines`/`len` accounting.
-    expect(blockCaretOffset(entry, after, 0)).toBe(text.length - 1);
-  });
-});
-
-describe("blockCaretOffset", () => {
-  test("maps a caret in the first inline to its own offset", () => {
-    const e = entryOf("Say ", "help");
-    expect(blockCaretOffset(e, e.inlines[0]!.node, 2)).toBe(2);
-  });
-
-  test("maps a caret in a later inline past the preceding inlines' lengths", () => {
-    const e = entryOf("Say ", "help");
-    expect(blockCaretOffset(e, e.inlines[1]!.node, 2)).toBe(6);
-  });
-
-  test("a caret at the very end maps to the block text's length", () => {
-    const e = entryOf("Say ", "help");
-    expect(blockCaretOffset(e, e.inlines[1]!.node, 4)).toBe(8);
-  });
-
-  // The refusal that keeps the two reads in agreement: a node this block does not
-  // own has NO offset in this block, and saying so beats guessing one.
-  test("refuses a node that is not one of this block's inlines", () => {
-    const e = entryOf("parent");
-    const foreign = document.createTextNode("child");
-    expect(blockCaretOffset(e, foreign, 2)).toBeNull();
   });
 });
 

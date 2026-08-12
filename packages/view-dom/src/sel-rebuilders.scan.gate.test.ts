@@ -163,6 +163,11 @@ const ALLOWLIST: readonly { name: "selBefore" | "selAfter"; snippet: string; rea
     snippet: "{ lo: caret, hi: caret }",
     reason: "commitAtomicDelete: a caret, both ends the SAME caret value",
   },
+  {
+    name: "selBefore",
+    snippet: "{ lo: clampedBefore, hi: clampedBefore }",
+    reason: "commitOps (Task 5, gboard-composition): a caret, both ends the SAME clampedBefore value -- see commitOps's own comment for why this can't be resolveRange()-derived",
+  },
 ];
 
 const isAllowlisted = (literal: string): boolean =>
