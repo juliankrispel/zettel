@@ -41,6 +41,8 @@ export interface BlockReading {
   readonly blockType: string;
   /** Plain inline materialization, without heading/list reading prefixes. */
   readonly text: string;
+  /** Task state for a list-item that carries a `checked` mark. Absent on a plain bullet. */
+  readonly checked?: boolean;
   /** The existing human reading of this logical block. May contain newlines. */
   readonly rendered: string;
   readonly author: string;
@@ -103,13 +105,24 @@ export const bodyReadings = (doc: Doc): readonly BlockReading[] => {
         // supplies the addressable empty paragraph in every initialized record.
         if (span !== undefined) {
           const value = inlineText(block);
+          // A task item is a list-item CARRYING A `checked` MARK -- there is no distinct block
+          // type to match on, which is why a reading that switched on blockType alone saw a
+          // ticked box as a bullet. Read it exactly as view-dom does (render.ts: `blockType ===
+          // "list-item" ? b.checked : undefined`), so the two surfaces cannot drift apart.
+          //
+          // The box joins the READING PREFIX, never `text`: `text` is what named writes match
+          // against, and a `revise --old` that had to include "[x] " would make task state part
+          // of the prose it is supposed to annotate.
+          const checked = block.blockType === "list-item" ? block.checked : undefined;
+          const box = checked === undefined ? "" : checked ? "[x] " : "[ ] ";
           const rendered = block.blockType === "list-item" && parentType === "ordered-list"
-            ? `  ${ordinal}. ${value}`
-            : (PREFIX[block.blockType] ?? ((text: string) => text))(value);
+            ? `  ${ordinal}. ${box}${value}`
+            : (PREFIX[block.blockType] ?? ((text: string) => text))(`${box}${value}`);
           out.push({
             handle,
             blockType: block.blockType,
             text: value,
+            ...(checked === undefined ? {} : { checked }),
             rendered,
             author: authorship(doc, span.from - 1, span.from)[0]?.agent ?? block.id.agent,
             textOnly: block.inline.every((node) => node.kind === "text"),
@@ -171,6 +184,7 @@ export const renderBodyJson = (rows: readonly BlockReading[], reading?: string):
     kind: "block",
     blockType: row.blockType,
     text: row.text,
+    ...(row.checked === undefined ? {} : { checked: row.checked }),
     author: row.author,
     ...(reading === undefined ? {} : { reading }),
   }))
