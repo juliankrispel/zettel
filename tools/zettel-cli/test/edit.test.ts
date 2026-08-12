@@ -529,30 +529,27 @@ test("a resident `zettel watch --butler` keeps a butler alive past its idle wind
 // can be part-way through an idle countdown. Reuse decided at t, port dead at t+Δ, `edit`
 // printing a URL for a butler that is gone. The hold removes the window: the reuse decision IS
 // the connection. Mirrors the watch-keeps-alive gate above -- same mechanism, other client.
-// Timeout corrected TWICE from the brief's 60_000, and both corrections are the same invariant
-// Task 1's fix round found and corrected in butler-hold.test.ts: an outer `{ timeout: N }` must
-// sit strictly above every wall-clock tolerance the body can legitimately reach, not the
-// typical-case timing observed on one machine.
+// Timeout corrected THREE times from the brief's 60_000 -- the brief's original, G-1's first
+// pass, and review round 1's Finding 5 all under-summed the body's own legitimate ceiling by
+// hand. Round 2's Finding 6 named that pattern: hand-summing bounded waits into an outer
+// `{ timeout: N }` has now been wrong three times in this one task, so the sum is no longer
+// hand-written -- each wait gets its own named constant, used BOTH in the body and in the sum
+// below, so the two cannot drift apart the way they did three times already.
 //
-// First pass missed that the body has THREE sequential bounded waits, not two:
-// waitUntil(isListening, 20_000) for the butler to bind, waitUntil(/reusing/, ...) for edit to
-// report reuse, then a fixed delay(6_000).
-//
-// Second pass (review round 1, Finding 5): the middle wait's own legitimate ceiling is not "some
-// number that felt generous" either -- `edit` only emits "reusing running butler" after
-// `Promise.all([butler.serving, surface.serving])` resolves, and that await's own tolerance is
-// `BIND_TIMEOUT_MS` (45_000, edit.ts), reachable on a cold esbuild/tsx cache; ahead of it, the
-// reuse hold can legitimately spend up to `HOLD_TIMEOUT_MS` (5_000, butler-hold.ts) before
-// succeeding. 45s + 5s = a legitimate 50s ceiling for that one wait -- a 40_000 bound sat BELOW
-// an outcome the body can correctly reach, which is the same inversion as the first pass, one
-// level in. Raised to 55_000 (margin above the 50s mechanism-derived ceiling).
-//
-// Outer sum: 20_000 (bind) + 55_000 (reuse) + 6_000 (fixed delay) = 81_000 legitimate worst case.
-// 110_000 sits strictly above it, with ~29s of margin for the spawn/exec overhead the three
-// individual waits don't themselves account for.
+// G1_REUSE_STRING_MS's own value is mechanism-derived, not eyeballed: `edit` only emits
+// "reusing running butler" after `Promise.all([butler.serving, surface.serving])` resolves, and
+// that await's own tolerance is `BIND_TIMEOUT_MS` (45_000, edit.ts), reachable on a cold
+// esbuild/tsx cache; ahead of it, the reuse hold can legitimately spend up to `HOLD_TIMEOUT_MS`
+// (5_000, butler-hold.ts) before succeeding. 45s + 5s = 50s, and 55_000 leaves margin above it.
+const G1_BUTLER_BIND_MS = 20_000; // waitUntil(isListening) for the butler to bind
+const G1_REUSE_STRING_MS = 55_000; // waitUntil(/reusing/) -- see derivation above
+const G1_SURVIVAL_DELAY_MS = 6_000; // fixed delay before checking the butler is still alive
+const G1_BODY_CEILING_MS = G1_BUTLER_BIND_MS + G1_REUSE_STRING_MS + G1_SURVIVAL_DELAY_MS;
 test(
   "G-1: edit's hold keeps a reused butler alive past its idle window",
-  { timeout: 110_000 },
+  // 1.4x, not a hand-picked margin: covers the spawn/exec overhead the named waits above don't
+  // themselves account for, applied uniformly so raising any one constant raises this with it.
+  { timeout: Math.ceil(G1_BODY_CEILING_MS * 1.4) },
   async () => {
     const root = mkdtempSync(join(tmpdir(), "zettel-edit-hold-"));
     const rec = join(root, "r.zettel");
@@ -570,7 +567,7 @@ test(
     let edit: ReturnType<typeof spawn> | undefined;
     let buf = "";
     try {
-      assert.equal(await waitUntil(() => isListening(bport), 20_000), true, "butler never bound");
+      assert.equal(await waitUntil(() => isListening(bport), G1_BUTLER_BIND_MS), true, "butler never bound");
 
       edit = spawn(
         "node",
@@ -581,12 +578,12 @@ test(
       edit.stderr?.on("data", (d: Buffer) => { buf += d.toString(); });
 
       assert.equal(
-        await waitUntil(async () => /reusing running butler/.test(buf), 55_000), true,
+        await waitUntil(async () => /reusing running butler/.test(buf), G1_REUSE_STRING_MS), true,
         `edit never reported reusing the running butler:\n${buf}`,
       );
       // Nothing else is connected -- --no-browser means no page. If the hold is not real, this
       // butler has 2 seconds to live.
-      await delay(6_000);
+      await delay(G1_SURVIVAL_DELAY_MS);
       assert.equal(
         butler.exitCode, null,
         `the reused butler idle-exited under a live 'zettel edit' (3x its window):\n${buf}`,
@@ -650,15 +647,25 @@ test(
 // before killing the butler are the test checking ITS OWN precondition, not just the code under
 // test: if the race window ever did close early, those fire first and name exactly what broke,
 // instead of the test silently validating the wrong thing.
-// Timeout: the body's bounded waits are the pgrep-poll (20_000) + delay(2_500) + the port-close
-// wait (5_000) + delay(200) + the exit wait (30_000) = 57_700 legitimate worst case. 60_000 left
-// only ~2.3s of margin above that sum -- thinner than the standing invariant wants (see G-1's own
-// derivation above). Raised to 70_000 for real margin; measured actual runs complete in 4.6-4.8s
-// green and ~34s red (dominated by the 30s exit-wait firing to completion pre-fix), both well
-// inside either bound in practice -- this is a hang-catcher correction, not a response to slowness.
+// Timeout: named per-wait, summed in code, same treatment as G-1 above and for the same reason
+// (Finding 6, round 2) -- this exact test's own outer bound was hand-summed once already and the
+// hand-sum omitted the butler-bind wait, which is the third time in this task hand-summing a
+// hang-catcher has been wrong. No literal timeouts appear in the body below; every wait uses one
+// of these constants, so lengthening a wait moves the outer bound with it automatically.
+const G6_BUTLER_BIND_MS = 20_000; // waitUntil(isListening) for the victim butler to bind
+const G6_FIND_NEWSPRINT_MS = 20_000; // the pgrep poll loop for newsprint's pid
+const G6_SURVIVAL_DELAY_MS = 2_500; // fixed delay before checking idle-exit survival
+const G6_PORT_CLOSE_MS = 5_000; // waitUntil(!isListening) after killing the victim butler
+const G6_SOCKET_SETTLE_MS = 200; // fixed delay for the close/error event to reach holdButler
+const G6_EDIT_EXIT_MS = 30_000; // waitUntil edit actually exits
+const G6_BODY_CEILING_MS =
+  G6_BUTLER_BIND_MS + G6_FIND_NEWSPRINT_MS + G6_SURVIVAL_DELAY_MS +
+  G6_PORT_CLOSE_MS + G6_SOCKET_SETTLE_MS + G6_EDIT_EXIT_MS;
 test(
   "G-6: a reused butler that dies before the banner refuses, opens nothing, and says why",
-  { timeout: 70_000 },
+  // Same 1.4x as G-1, for the same reason: real margin over the named sum for spawn/exec
+  // overhead the individual waits don't account for, applied uniformly rather than picked.
+  { timeout: Math.ceil(G6_BODY_CEILING_MS * 1.4) },
   async () => {
     const root = mkdtempSync(join(tmpdir(), "zettel-edit-templaw-"));
     const rec = join(root, "r.zettel");
@@ -669,12 +676,18 @@ test(
     // port refuses...", "the URL zettel edit opens..."): ZETTEL_NO_BROWSER suppresses the opener
     // entirely, which would make "no browser was opened" vacuously true. ZETTEL_OPENER is the
     // real safety net here -- it can never reach an actual browser, so this may run without it.
+    // The delete matters even though this object is built from `...process.env`, not just for
+    // documentation: a CI wrapper or this file's own convention (every other spawn here sets
+    // ZETTEL_NO_BROWSER) can export it into the ambient environment this test inherits, which
+    // would suppress the opener for a reason unrelated to the code under test and make the
+    // `existsSync(log) === false` assertion below trivially true no matter what `edit` does.
     const env = {
       ...process.env,
       ZETTEL_AGENT: "julian",
       XDG_CONFIG_HOME: join(root, "xdg"),
       ZETTEL_OPENER: `${process.execPath} ${opener}`,
     };
+    delete (env as Record<string, unknown>)["ZETTEL_NO_BROWSER"];
     const bport = 14325;
     execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", rec], { env, stdio: "pipe" });
 
@@ -690,7 +703,7 @@ test(
     let newsprintPid: number | null = null;
     let buf = "";
     try {
-      assert.equal(await waitUntil(() => isListening(bport), 20_000), true, "butler never bound");
+      assert.equal(await waitUntil(() => isListening(bport), G6_BUTLER_BIND_MS), true, "butler never bound");
 
       edit = spawn(
         "node",
@@ -714,7 +727,7 @@ test(
           return null; // pgrep exits 1 when nothing matches yet -- not an error here.
         }
       };
-      const findDeadline = Date.now() + 20_000;
+      const findDeadline = Date.now() + G6_FIND_NEWSPRINT_MS;
       while (newsprintPid === null && Date.now() < findDeadline) {
         newsprintPid = findChild();
         if (newsprintPid === null) await delay(2);
@@ -727,7 +740,7 @@ test(
       // the hold landed (not guess it), the owner's suggested technique: the victim's
       // --idle-exit is 2s, and it surviving well past that is only possible because a client
       // (the hold) connected and disarmed the countdown.
-      await delay(2_500);
+      await delay(G6_SURVIVAL_DELAY_MS);
       assert.equal(butler.exitCode, null, "the butler must still be alive -- the hold must have landed");
       // Self-check, not an assumption: confirm the freeze actually held the banner back before
       // proceeding to inject the loss. See header comment's FAILURE MODE paragraph.
@@ -740,8 +753,8 @@ test(
       // above). This is exactly Finding 1's precondition -- a loss remembered before `onLost`
       // is ever registered.
       butler.kill("SIGKILL");
-      await waitUntil(async () => !(await isListening(bport)), 5_000);
-      await delay(200); // let the close/error event actually reach holdButler's socket handlers
+      await waitUntil(async () => !(await isListening(bport)), G6_PORT_CLOSE_MS);
+      await delay(G6_SOCKET_SETTLE_MS); // let the close/error event reach holdButler's socket handlers
 
       // Release the freeze. `edit` can now finish spawning newsprint, `Promise.all` resolves,
       // and `onLost` registers -- replaying the already-remembered loss SYNCHRONOUSLY, before
@@ -749,7 +762,7 @@ test(
       process.kill(newsprintPid!, "SIGCONT");
 
       const exited = await waitUntil(
-        async () => edit!.exitCode !== null || edit!.signalCode !== null, 30_000,
+        async () => edit!.exitCode !== null || edit!.signalCode !== null, G6_EDIT_EXIT_MS,
       );
       assert.equal(exited, true, `edit never exited after its held butler died before the banner:\n${buf}`);
       assert.notEqual(edit.exitCode, 0, `edit must exit non-zero when it refuses before opening anything:\n${buf}`);
@@ -768,8 +781,18 @@ test(
         `no opener may run once the loss is known: ${existsSync(log) ? readFileSync(log, "utf8") : ""}`,
       );
     } finally {
+      // SIGKILL, not SIGCONT: on a failure between the SIGSTOP above and the SIGCONT in the try
+      // block (i.e. one of the two self-check assertions), the old finally resumed newsprint and
+      // THEN SIGKILLed `edit` -- which bypasses edit's own SIGINT relay to its children, so a
+      // resumed newsprint became a parentless orphan with no line in `buf` for the freePort sweep
+      // below to find its port from. SIGKILL is deliverable to a stopped process and terminates
+      // it without requiring it be resumed first, so it subsumes the SIGCONT outright: killing it
+      // while still stopped is strictly tighter than resuming it and then racing to kill it before
+      // it does anything (bind a port, print a line). Safe to call even when the try block already
+      // resumed and the production code's own cleanup already sent it SIGINT -- a dead pid just
+      // throws ESRCH, caught below same as the pre-existing SIGCONT case was.
       if (newsprintPid !== null) {
-        try { process.kill(newsprintPid, "SIGCONT"); } catch { /* already gone */ }
+        try { process.kill(newsprintPid, "SIGKILL"); } catch { /* already gone */ }
       }
       if (edit && edit.exitCode === null && edit.signalCode === null) edit.kill("SIGKILL");
       if (butler.exitCode === null) butler.kill("SIGKILL");
