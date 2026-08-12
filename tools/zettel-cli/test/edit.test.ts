@@ -974,3 +974,113 @@ test(
     }
   },
 );
+
+// ---- G-7: A SIGINT DURING STARTUP MUST NOT ORPHAN THE CHILDREN (final review, Finding A) --
+//
+// `edit.ts` used to register its SIGINT/SIGTERM handler only after the banner printed. This
+// task's own hold inserted an `await holdButler(...)` between `Promise.all([butler.serving,
+// surface.serving])` and that registration -- on the merge-base there was NO await at all in
+// that stretch, so a zero-turn gap became a real one. A SIGINT landing inside it hits Node's
+// default disposition: `edit` dies without ever running its cleanup closure, and butler and
+// newsprint -- plain `spawn()`ed children with no signal handler of their own -- survive,
+// holding their ports. Newsprint has no idle-exit, so it survives indefinitely.
+//
+// This also turned out to be the root cause of `help-examples.test.ts`'s pre-existing SIGINT
+// flake (Task 5's open risk): that example's `waitFor` polls every 100ms off edit's own output,
+// so its SIGINT lands 0-100ms after the port lines -- straddling this same window. A ~10ms
+// window against uniform 0-100ms jitter predicts ~10%, matching both that test's branch (2/7)
+// and merge-base (0/6) rates. Do NOT touch `help-examples.test.ts` for this -- the fix belongs
+// here, at the source, not at widening an unrelated test's window.
+//
+// Fires SIGINT on the EVENT of the second child's bound-port line appearing in edit's own
+// stdout/stderr relay -- not on a poll. The window this closes measures ~5-15ms, and a poll
+// (100ms granularity, same as the flake above) would straddle it non-deterministically instead
+// of reliably landing inside it -- the opposite of what a gate for a race needs. Firing inside
+// the SAME synchronous turn the port line arrived in is what makes this deterministic: no event
+// loop turn passes between "the second port is now known" and "SIGINT is sent," so there is no
+// window here for the assertion's own trigger to be spoofed by timing.
+//
+// Timeout: same convention as G-1/G-2/G-6 -- every bounded wait is a named constant, summed in
+// code, outer bound is 1.4x that sum.
+const G7_FIRE_TIMEOUT_MS = 45_000; // mirrors edit.ts's own BIND_TIMEOUT_MS: the mechanism-derived
+// ceiling for a child to report its bound port, generous for a cold tsx/esbuild cache. Not
+// doubled for two children -- both are spawned back-to-back with no serialization between them.
+const G7_SETTLE_MS = 2_500; // the reviewer's own probe: ports were checked 2.5s after both port lines
+const G7_BODY_CEILING_MS = G7_FIRE_TIMEOUT_MS + G7_SETTLE_MS;
+test(
+  "G-7: a SIGINT landing during startup kills both spawned children, not just the parent",
+  { timeout: Math.ceil(G7_BODY_CEILING_MS * 1.4) },
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "zettel-edit-sigint-startup-"));
+    const rec = join(root, "r.zettel");
+    const env = { ...seat("julian"), XDG_CONFIG_HOME: join(root, "xdg") };
+    execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", rec], { env, stdio: "pipe" });
+
+    // Spawned path, deliberately: no existing butler for this record, so `edit` spawns BOTH
+    // children itself, each with its own "on http://..." announcement relayed through edit's
+    // own stdout/stderr -- the two lines this test fires on. (The reused path's residual window
+    // -- the ~5-15ms reused-butler hold round trip -- is the one the finding traces the flake to,
+    // but it has no child left to orphan at that exact point: the reused butler was never
+    // spawned by this invocation, and newsprint has not been spawned yet either. Testing the
+    // spawned path exercises the case where an orphan is actually possible.)
+    const edit = spawn(
+      "node",
+      ["--import", TSX_LOADER, CLI_ENTRY, "edit", rec, "--port", "0", "--butler-port", "0", "--no-browser"],
+      { env, stdio: "pipe" },
+    );
+    let buf = "";
+    const ports: number[] = [];
+    let armed = false;
+    let resolveFired: () => void = () => {};
+    const fired = new Promise<void>((res) => { resolveFired = res; });
+    const onData = (d: Buffer): void => {
+      buf += d.toString();
+      if (armed) return;
+      const distinct = [...new Set(
+        [...buf.matchAll(/on http:\/\/127\.0\.0\.1:(\d+)/g)].map((m) => Number(m[1])),
+      )];
+      if (distinct.length >= 2) {
+        armed = true;
+        ports.push(...distinct);
+        // THE EVENT, not a poll: sent inside the same synchronous turn the second bound-port
+        // line arrived in -- matching the reviewer's own 0ms-delay repro, which reds 12/12.
+        edit.kill("SIGINT");
+        resolveFired();
+      }
+    };
+    edit.stdout?.on("data", onData);
+    edit.stderr?.on("data", onData);
+
+    try {
+      await Promise.race([
+        fired,
+        delay(G7_FIRE_TIMEOUT_MS).then(() => {
+          throw new Error(`never observed two distinct bound-port lines to fire SIGINT on:\n${buf}`);
+        }),
+      ]);
+      assert.equal(
+        ports.length, 2,
+        `expected exactly two distinct child ports, got ${JSON.stringify(ports)}:\n${buf}`,
+      );
+
+      // The reviewer's own probe checked 2.5s after both port lines -- long enough for a
+      // genuine orphan (newsprint has no idle-exit) to still be reliably listening if this
+      // regresses, short enough to keep the gate fast when it doesn't.
+      await delay(G7_SETTLE_MS);
+
+      for (const port of ports) {
+        assert.equal(
+          await isListening(port), false,
+          `SIGINT during startup must free every spawned child's port -- ${port} was left ` +
+          `listening (orphaned):\n${buf}`,
+        );
+      }
+    } finally {
+      if (edit.exitCode === null && edit.signalCode === null) edit.kill("SIGKILL");
+      await delay(300);
+      for (const port of ports) freePort(port);
+      for (const m of buf.matchAll(/on http:\/\/127\.0\.0\.1:(\d+)/g)) freePort(Number(m[1]));
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

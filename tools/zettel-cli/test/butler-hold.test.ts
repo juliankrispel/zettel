@@ -26,6 +26,15 @@ const stub = async (
     res.on("close", () => open.delete(res));
     onConnect(res);
   });
+  // Final review, Finding B: unref'd so this stub is never the reason the process stays alive.
+  // node:test ABANDONS a timed-out test without aborting it -- the test body's own `finally {
+  // await s.close() }` then never runs, and a referenced server here would keep listening
+  // forever, failing the process to exit AFTER the timeout has already been reported (the
+  // hang-instead-of-fail class this task keeps finding elsewhere). Safe: unref only tells the
+  // event loop this handle alone should not keep it alive -- a LIVE test still has its own
+  // `await`s pinning the loop for as long as it's actually running, so this only matters once
+  // nothing else is.
+  srv.unref();
   await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
   const { port } = srv.address() as net.AddressInfo;
   return {

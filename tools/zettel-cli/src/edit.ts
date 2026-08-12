@@ -190,6 +190,40 @@ export const cmdEdit = async (
     BUNDLED ? undefined : dirname(newsprintStaticDir()),
   );
 
+  // Propagate SIGINT/SIGTERM to every child THIS invocation spawned -- registered HERE, the
+  // instant both `butler` and `surface` exist, not after the banner. Everything below this line
+  // up to the banner is `await`s (the reused-butler hold above may still be settling on a very
+  // fast SIGINT; the spawned-path hold and `Promise.all` on both children's bind lines are
+  // definitely still ahead) -- turns the event loop can deliver a signal inside. Every earlier
+  // version of this function installed no handler until after the banner printed, which left a
+  // gap (originally the whole esbuild bundle; narrowed by this task's own hold to ~5-15ms around
+  // the reused-butler round trip, but never to zero) in which a SIGINT hits Node's default
+  // disposition -- immediate termination, no handler runs -- leaving butler and newsprint, plain
+  // `spawn()`ed children with no signal of their own, alive and holding their ports. Newsprint
+  // has no idle-exit, so it survives indefinitely. Gated by G-7.
+  //
+  // `held?.release()`, not `heldButler.release()`: at this point in a REUSED run the hold at the
+  // top of the function has already succeeded and `held` is non-null; on the SPAWNED path it is
+  // still null here and only becomes non-null once the second `holdButler` call below resolves.
+  // The optional form is correct at both stages -- it never tries to release a hold that does
+  // not exist yet, and once one does exist this same closure (over the `let` above, not a
+  // snapshot) sees it.
+  //
+  // A SIGINT landing during startup now takes the `catch` path below (or the temporal-law
+  // `catch` further down): `Promise.all` rejects once its children die, which is the EXISTING
+  // "Nothing was opened" refusal with a non-zero exit -- strictly better than dying silently
+  // with two orphans, and it costs nothing because before the banner the ledger is empty.
+  //
+  // A reused butler is deliberately excluded from the kill: it outlives this `zettel edit`, the
+  // same way a second terminal's `tail -f` does not get to kill the server it's reading from.
+  const kill = (): void => {
+    held?.release();
+    butler.proc?.kill("SIGINT");
+    surface.proc.kill("SIGINT");
+  };
+  process.on("SIGINT", kill);
+  process.on("SIGTERM", kill);
+
   // NOTHING IS OPENED UNTIL BOTH CHILDREN SAY WHERE THEY ARE.
   //
   // This function used to compose the URL from the REQUESTED port and spawn the opener in the
@@ -325,19 +359,6 @@ export const cmdEdit = async (
     });
     openerChild.unref();
   }
-
-  // Propagate SIGINT/SIGTERM to every child THIS invocation spawned, on parent Ctrl+C / kill.
-  // A reused butler is deliberately excluded: it outlives this `zettel edit`, the same way a
-  // second terminal's `tail -f` does not get to kill the server it's reading from. Both spawned
-  // entries are `node --import tsx ...` directly (not the `tsx` CLI binary), so each `proc`
-  // handle IS the server process -- no child-of-child to reach separately.
-  const kill = (): void => {
-    heldButler.release();
-    butler.proc?.kill("SIGINT");
-    surface.proc.kill("SIGINT");
-  };
-  process.on("SIGINT", kill);
-  process.on("SIGTERM", kill);
 
   // Await every spawned child exiting before returning -- this is what keeps `zettel edit`
   // running in the foreground until Ctrl+C (or a child dies on its own). A reused butler has
