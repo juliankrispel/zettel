@@ -19,7 +19,7 @@
 - **`hint` absence has stated semantics: absent means diff the whole block text.** No producer exists today; say so in the banner.
 - **Never blanket-update an `escapes` assertion to make a suite green.** Each is individually dispositioned. If an assertion outside the composing set moves, that is a leak signal, not a number to edit.
 - **A synthetic composition's green never discharges the activation criterion.** Any scripted-composition test carries that banner in its own file.
-- **`tools/zettel-cli` is NOT in the root `tsconfig` references** — `pnpm typecheck` (`tsc -b`) will not check it. It needs `pnpm --filter @zettel/zettel-cli typecheck` explicitly.
+- **`tools/zettel-cli` is NOT in the root `tsconfig` references** — `pnpm typecheck` (`tsc -b`) will not check it. It needs `pnpm --filter zettel typecheck` explicitly. **The filter is `zettel`, not `@zettel/zettel-cli`** — that package's `name` field is literally `zettel`. A wrong filter matches no projects and pnpm still exits 0, so the command reads as a passing gate while running nothing. Any zettel-cli run must report a test COUNT (baseline: 482 passing).
 - **Records are cheap; a deleted misbehaving one is not.** Preserve any `.zettel` directory that misbehaves rather than deleting it.
 
 ---
@@ -50,7 +50,7 @@ Expected: a path under `.worktrees/gboard-composition/packages/model`.
 ```bash
 cd /Users/juliankrispel/projects/zettel/.worktrees/gboard-composition
 pnpm test 2>&1 | tail -20
-pnpm --filter @zettel/zettel-cli test 2>&1 | tail -10
+pnpm --filter zettel test 2>&1 | tail -10
 ```
 
 Record both pass counts in the task notes. Every later "still green" claim is measured against these two numbers, not against a memory of them. A baseline taken after the first edit is not a baseline.
@@ -320,7 +320,7 @@ import { textDiffHunks } from "@zettel/text-diff";
 
 ```bash
 cd /Users/juliankrispel/projects/zettel/.worktrees/gboard-composition
-pnpm --filter @zettel/zettel-cli test 2>&1 | tail -15
+pnpm --filter zettel test 2>&1 | tail -15
 ```
 
 Expected: PASS, **with the same test count as the Setup baseline**. Specifically confirm `revise.test.ts`'s "replaceBlockText emits separate hunks so unchanged middle spans keep authorship" is among the passing tests — a suite that passes because it collected zero files is the failure mode this repo has already shipped once.
@@ -331,7 +331,7 @@ Expected: PASS, **with the same test count as the Setup baseline**. Specifically
 cd /Users/juliankrispel/projects/zettel/.worktrees/gboard-composition
 pnpm test 2>&1 | tail -15
 pnpm typecheck 2>&1 | tail -15
-pnpm --filter @zettel/zettel-cli typecheck 2>&1 | tail -10
+pnpm --filter zettel typecheck 2>&1 | tail -10
 ```
 
 Expected: all three clean, `pnpm test`'s count identical to the Setup baseline. The third command is separate because `tools/zettel-cli` is not in the root references and `tsc -b` will not reach it.
@@ -1612,10 +1612,10 @@ Rewrite row 35's status column. It must state: the slice shipped (inverter, thre
 ```bash
 cd /Users/juliankrispel/projects/zettel/.worktrees/gboard-composition
 pnpm test 2>&1 | tail -20
-pnpm --filter @zettel/zettel-cli test 2>&1 | tail -10
+pnpm --filter zettel test 2>&1 | tail -10
 pnpm test:e2e 2>&1 | tail -25
 pnpm typecheck 2>&1 | tail -10
-pnpm --filter @zettel/zettel-cli typecheck 2>&1 | tail -10
+pnpm --filter zettel typecheck 2>&1 | tail -10
 ```
 
 All five green, with `pnpm test` and the zettel-cli suite showing counts **at or above** the Setup baseline. Record the five results verbatim; "all green" without the numbers is the claim this repo has already been burned by.
