@@ -19,6 +19,7 @@
   "files": [],
   "references": [
     { "path": "packages/model" },
+    { "path": "packages/text-diff" },
     { "path": "packages/projection" },
     { "path": "packages/fuzz" },
     { "path": "packages/editor-core" },

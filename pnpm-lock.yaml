@@ -188,6 +188,8 @@ importers:
         specifier: workspace:*
         version: link:../view-dom
 
+  packages/text-diff: {}
+
   packages/view-dom:
     dependencies:
       '@zettel/editor-core':
@@ -199,6 +201,9 @@ importers:
       '@zettel/projection':
         specifier: workspace:*
         version: link:../projection
+      '@zettel/text-diff':
+        specifier: workspace:*
+        version: link:../text-diff
     devDependencies:
       '@zettel/island-figure':
         specifier: workspace:*
@@ -235,6 +240,9 @@ importers:
       '@zettel/projection':
         specifier: workspace:*
         version: link:../../packages/projection
+      '@zettel/text-diff':
+        specifier: workspace:*
+        version: link:../../packages/text-diff
       '@zettel/view-dom':
         specifier: workspace:*
         version: link:../../packages/view-dom
@@ -325,6 +333,9 @@ importers:
       '@zettel/projection':
         specifier: workspace:*
         version: link:../../packages/projection
+      '@zettel/text-diff':
+        specifier: workspace:*
+        version: link:../../packages/text-diff
 
 packages:
 

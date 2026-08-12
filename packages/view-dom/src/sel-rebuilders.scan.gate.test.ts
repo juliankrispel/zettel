@@ -136,12 +136,16 @@ const objectLiterals = (rhs: string): string[] => {
 // BOTH to carry a spread/backward would indict the correct, intentional half.
 const PRESERVING = /\.\.\.|\bbackward\b/;
 
-// The four sites where an object literal legitimately carries neither marker: each one is
+// The five sites where an object literal legitimately carries neither marker: each one is
 // PROVABLY a collapsed caret (both `lo` and `hi` trace to the same source value), which has no
 // direction to lose by definition -- not "no direction preserved", but "no direction exists".
 // One line of reason per entry, per the controller's ruling. Snippets (not line numbers, which
 // drift) are what the allowlist matches on; re-verify with the sanity test below after this file
-// changes.
+// changes. (Fix round 4: was four at the ruling's own time -- commitOps's DERIVED selBefore,
+// fix round 1's Important 2, is the fifth. A gate whose header miscounts its own contents is
+// the exact same defect class this branch keeps finding elsewhere -- see
+// docs/superpowers/audits/2026-08-06-review-instruments.md's eighth entry -- just inside the
+// instrument this time.)
 const ALLOWLIST: readonly { name: "selBefore" | "selAfter"; snippet: string; reason: string }[] = [
   {
     name: "selBefore",
@@ -151,17 +155,22 @@ const ALLOWLIST: readonly { name: "selBefore" | "selAfter"; snippet: string; rea
   {
     name: "selAfter",
     snippet: "{ lo: plan.caretAfter, hi: plan.caretAfter }",
-    reason: "doMark/commitInsertAt (2 call sites, `plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter }`): a caret, both ends the SAME plan.caretAfter value",
+    reason: "doMark (`plan.selAfter ?? { lo: plan.caretAfter, hi: plan.caretAfter }`): a caret, both ends the SAME plan.caretAfter value. (commitInsertAt used to have this shape too, pre-fix-round-1 -- it now routes through commitOps, which has its own entries below.)",
   },
   {
     name: "selAfter",
     snippet: "{ lo: clamped, hi: clamped }",
-    reason: "onInput's own tail: a caret, both ends the SAME clamped value",
+    reason: "onInput's own tail, AND (fix round 1) commitOps's tail -- commitInsertAt now routes through it too: both are a caret, both ends the SAME clamped value",
   },
   {
     name: "selAfter",
     snippet: "{ lo: caret, hi: caret }",
     reason: "commitAtomicDelete: a caret, both ends the SAME caret value",
+  },
+  {
+    name: "selBefore",
+    snippet: "{ lo: derived, hi: derived }",
+    reason: "commitOps's DERIVED selBefore (fix round 1, Important 2): a caret, both ends the SAME derived value (caretAfter walked back by the commit's own net position delta, then clamped) -- only computed when the caller passed no explicit selBefore, see commitOps's own comment for the full derivation and why resolveRange() is unsafe here",
   },
 ];
 

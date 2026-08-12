@@ -1,8 +1,8 @@
 import { offsetOf } from "@zettel/model";
 import type { Doc, PositionId } from "@zettel/model";
-import type { OffsetMap } from "./render.js";
+import type { OffsetMap, OffsetMapEntry } from "./render.js";
 
-type BlockEntry = { markerId: PositionId; inlines: { node: Node; len: number }[] };
+type BlockEntry = OffsetMapEntry;
 
 // A block's marker occupies exactly one live position; its own content
 // (and, for a container, its first child block) starts immediately after.
@@ -19,7 +19,14 @@ const blockStartOffset = (doc: Doc, markerId: PositionId): number => {
 // deeper (nested) block's entry is always visited before any of its
 // ancestors', so the first entry whose own inlines directly contain `node`
 // is necessarily the deepest match — no extra depth-tracking needed here.
-const findBlock = (map: OffsetMap, node: Node): { el: HTMLElement; entry: BlockEntry } => {
+//
+// Exported (Task 5, gboard-composition): reused directly by mount.ts's
+// onCompositionEnd to resolve the composing block WITHOUT a second DOM-node ->
+// block-element walker. `range.ts`'s targetRangeToModel does the same job by
+// calling domPointToOffset (which calls this internally) rather than
+// re-exporting this -- mount.ts needs the ENTRY itself (for blockTextOf/
+// blockModelTextOf), not just the resolved offset, so it calls this directly.
+export const findBlock = (map: OffsetMap, node: Node): { el: HTMLElement; entry: BlockEntry } => {
   // `node` IS a registered block element (not one of ITS OWN recorded inline
   // nodes, and not necessarily addressed via any inline content at all --
   // e.g. a leaf block's <li> itself, or a container's <ul>). Resolve to it
