@@ -521,16 +521,23 @@ const agentsFromFiles = (files: readonly { json: string }[]): Iterable<string> =
 
 const recomputeMentionSeats = (): void => {
   const inDoc = seatsFromEnvelopes(seatsInRecord);
-  cachedMentionable = [...new Set([...rosterSeats, ...inDoc])].sort();
-  cachedMenuSeats = mentionableFrom(rosterSeats, AGENT);
+  const workingSeats = workingClaims.map((claim) => claim.seat);
+  cachedMentionable = [...new Set([...rosterSeats, ...workingSeats, ...inDoc])].sort();
+  cachedMenuSeats = mentionableFrom(rosterSeats, workingSeats, AGENT);
   composer.refreshMentions();
 };
 
-// Authoritative at send time (row 18 ruling): roster ∪ record authors, recomputed from the
-// cached envelope index — NOT from `client.doc`, which replays the whole txn log on every read
-// after a mutation (`@zettel/editor-core`'s Store.getDoc invalidates its memo per edit).
+// Authoritative at send time: roster ∪ working seats ∪ record authors. A working claim carries
+// the durable thread address a one-shot watcher publishes before disconnecting, so it keeps a
+// fresh agent mentionable while that agent is doing the assigned work. Recompute from the cached
+// envelope index — NOT from `client.doc`, which replays the whole txn log on every read after a
+// mutation (`@zettel/editor-core`'s Store.getDoc invalidates its memo per edit).
 const mentionableSeats = (): readonly string[] =>
-  [...new Set([...rosterSeats, ...seatsFromEnvelopes(seatsInRecord)])].sort();
+  [...new Set([
+    ...rosterSeats,
+    ...workingClaims.map((claim) => claim.seat),
+    ...seatsFromEnvelopes(seatsInRecord),
+  ])].sort();
 
 const menuSeats = (): readonly MentionableSeat[] => cachedMenuSeats;
 interface WorkingClaim {
@@ -1104,6 +1111,7 @@ const connect = (): void => {
         typeof c.thread === "string" &&
         typeof c.file === "string" &&
         typeof c.since === "number");
+      recomputeMentionSeats();
       paintMastheadPresence();
       paintPane();
       paintAttention();
@@ -1278,7 +1286,7 @@ const load = async (): Promise<void> => {
       onOpen: (handle) => {
         activeHandle = handle;
         lastPaneHandle = handle;
-        recomputeMentionSeats(); // composer opened: refresh the @ menu from current roster ∪ authors
+        recomputeMentionSeats(); // composer opened: refresh @ from current roster ∪ working ∪ authors
         // The mount paints immediately after this callback. Observe on the next frame so a rail
         // click counts only replies that are genuinely on-screen, never the act of opening.
         requestAnimationFrame(() => {

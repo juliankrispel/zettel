@@ -339,6 +339,56 @@ test("mentions UX: a never-written watcher appears in the menu, mints visibly, a
   }
 });
 
+test("mentions UX: a never-written agent stays mentionable while working after its watcher disconnects", async ({ page }) => {
+  const s = await startSession();
+  const workingSeat = "cc/newsprint-working";
+
+  try {
+    await page.goto(s.url);
+    await waitUntilReady(page);
+    await typeInto(page, "a paragraph with follow-up work");
+    await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(1);
+
+    const handle = blockHandleFor(s.rec, s.home, "a paragraph with follow-up");
+    const commented = zettel(["--agent", s.seat, "comment", s.rec, handle, "opening note"], s.home);
+    expect(commented.status, commented.stderr || commented.stdout).toBe(0);
+    const card = page.locator(".rail-card").first();
+    await expect(card).toHaveCount(1, { timeout: 10_000 });
+    const thread = await card.getAttribute("data-thread");
+    expect(thread).toBeTruthy();
+
+    const claim = await fetch(`${s.butlerUrl}/working`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ seat: workingSeat, thread, file: "julian.working-wake.json" }),
+    });
+    expect(claim.status).toBe(200);
+    await expect(page.getByLabel(`Open the thread where ${workingSeat} is working`)).toBeVisible();
+    const roster = (await (await fetch(`${s.butlerUrl}/roster`)).json()) as { agent: string }[];
+    expect(roster.map((seat) => seat.agent)).not.toContain(workingSeat);
+
+    await card.click();
+    const input = page.locator(".composer-input");
+    await input.click();
+    await page.keyboard.type("@newsprint-work", { delay: 10 });
+    const menuRow = page.locator(".mention-menu button", { hasText: workingSeat });
+    await expect(menuRow).toBeVisible({ timeout: 10_000 });
+    await menuRow.click();
+    await page.keyboard.type("please include this follow-up", { delay: 10 });
+    const before = txnNames(s.rec);
+    await page.locator(".composer-send").click();
+
+    await expect(page.locator(".turn-body .mention", { hasText: `@${workingSeat}` })).toBeVisible({ timeout: 10_000 });
+    await expect.poll(() => txnNames(s.rec).length, { timeout: 10_000 }).toBeGreaterThan(before.length);
+    const fresh = txnNames(s.rec).filter((name) => !before.includes(name));
+    const summoned = fresh.flatMap((name) =>
+      mentionedSeats(JSON.parse(readFileSync(join(s.rec, "txns", name), "utf8"))));
+    expect(summoned).toContain(workingSeat);
+  } finally {
+    s.stop();
+  }
+});
+
 // ---- G7: SELECTION -> COMMENT, READ BACK BY A DIFFERENT READER -------------
 //
 // Selects with the MOUSE (a real drag: mousedown at the start of "quick", mouseup at the end of

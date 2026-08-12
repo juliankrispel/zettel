@@ -85,24 +85,32 @@ test("clicking an item picks it too", () => {
 });
 
 test("mentionableFrom lists only roster seats, alphabetically", () => {
-  const got = mentionableFrom(["cc/zeta", "advisor/board"], "julian");
+  const got = mentionableFrom(["cc/zeta", "advisor/board"], [], "julian");
   expect(got.map((s) => s.seat)).toEqual(["advisor/board", "cc/zeta"]);
   expect(got.every((s) => s.present)).toBe(true);
 });
 
+test("mentionableFrom keeps a working seat reachable after its watcher disconnects", () => {
+  const got = mentionableFrom(["cc/live"], ["cc/working"], "julian");
+  expect(got).toEqual([
+    { seat: "cc/live", present: true },
+    { seat: "cc/working", present: false },
+  ]);
+});
+
 test("mentionableFrom drops self", () => {
-  const got = mentionableFrom(["julian", "cc/zeta"], "julian");
+  const got = mentionableFrom(["julian", "cc/zeta"], [], "julian");
   expect(got.some((s) => s.seat === "julian")).toBe(false);
   expect(got.map((s) => s.seat)).toEqual(["cc/zeta"]);
 });
 
 test("mentionableFrom ignores record authorship — roster only", () => {
-  const got = mentionableFrom(["cc/newcomer"], "julian");
+  const got = mentionableFrom(["cc/newcomer"], [], "julian");
   expect(got).toEqual([{ seat: "cc/newcomer", present: true }]);
 });
 
 test("mentionableFrom with an empty roster is empty", () => {
-  expect(mentionableFrom([], "julian")).toEqual([]);
+  expect(mentionableFrom([], [], "julian")).toEqual([]);
 });
 
 test("every row carries its monogram in agentColor", () => {
