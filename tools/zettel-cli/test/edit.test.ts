@@ -9,7 +9,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import * as net from "node:net";
 // http, not net: the stand-in for the stale process must be able to SERVE a page, so that
 // "a browser was opened onto a stranger's server" is a thing this fixture could actually observe.
-import { createServer } from "node:http";
+// `request` (aliased httpRequest) is G-3's positive-control probe -- a raw held SSE connection.
+import { createServer, request as httpRequest } from "node:http";
 import { butlerSpawnArgs, BUTLER_IDLE_EXIT_SECS } from "../src/edit.ts";
 
 // node:test, not vitest -- vitest imports won't collect here (Tasks 9-17's pattern).
@@ -60,6 +61,17 @@ const isListening = (port: number): Promise<boolean> =>
     sock.once("connect", () => { sock.destroy(); resolveP(true); });
     sock.once("error", () => resolveP(false));
   });
+
+// A raw held SSE connection, used as G-3's positive control. `fetch` would work too, but its
+// response body has to be actively consumed to stay open, and an unconsumed one is a subtle way
+// for a control to stop controlling anything.
+const httpGet = (url: string) => {
+  const req = httpRequest(url, { headers: { accept: "text/event-stream" } });
+  req.on("error", () => { /* the test destroys this in its finally block */ });
+  req.on("response", (res) => { res.resume(); });
+  req.end();
+  return req;
+};
 
 // Belt-and-braces port reclaim, used in `finally` regardless of pass/fail. `child` (the
 // `zettel edit` process) is spawned WITHOUT `detached`, so it shares this test process's
@@ -796,6 +808,163 @@ test(
       }
       if (edit && edit.exitCode === null && edit.signalCode === null) edit.kill("SIGKILL");
       if (butler.exitCode === null) butler.kill("SIGKILL");
+      await delay(300);
+      freePort(bport);
+      for (const m of buf.matchAll(/on http:\/\/127\.0\.0\.1:(\d+)/g)) freePort(Number(m[1]));
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+// G-2 -- THE FIX MUST NOT BE A LEAK, AND THE BUTLER MUST DIE FOR THE RIGHT REASON.
+//
+// Row 38 exists because 38 butlers were alive and 35 served directories that no longer existed.
+// A hold that outlived its holder would rebuild exactly that. The unref'd socket is what makes
+// this true by construction -- SIGKILL cannot be caught, but the OS closes the fd regardless.
+//
+// The second assertion is the one that matters: without a LOWER bound this gate goes green if
+// killing `edit` somehow crashes the butler instantly, which is a different defect wearing this
+// gate's colour. Note the asymmetry -- the lower bound is the load-safe direction (a timer can
+// fire late, never early), and the upper bound is a generous poll.
+//
+// Timeout: same convention as G-1/G-6 (hand-summing an outer bound has been wrong three times in
+// this task already) -- every bounded wait below is a named constant, summed in code, and the
+// outer bound is 1.4x that sum for spawn/exec overhead the individual waits don't account for.
+const G2_BUTLER_BIND_MS = 20_000; // waitUntil(isListening) for the butler to bind
+const G2_REUSE_STRING_MS = 40_000; // waitUntil(/reusing/) for edit to report reuse
+const G2_EXIT_WAIT_MS = 30_000; // waitUntil the butler exits after edit is SIGKILLed
+const G2_BODY_CEILING_MS = G2_BUTLER_BIND_MS + G2_REUSE_STRING_MS + G2_EXIT_WAIT_MS;
+test(
+  "G-2: killing zettel edit hands the butler back its countdown — a resumed window, not a propagated death",
+  { timeout: Math.ceil(G2_BODY_CEILING_MS * 1.4) },
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "zettel-edit-hold-leak-"));
+    const rec = join(root, "r.zettel");
+    const env = { ...seat("julian"), XDG_CONFIG_HOME: join(root, "xdg") };
+    const bport = 14324;
+    const idleSecs = 3;
+    execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", rec], { env, stdio: "pipe" });
+
+    const butler = spawn(
+      "node",
+      ["--import", TSX_LOADER, BUTLER_ENTRY, rec, String(bport), "--idle-exit", String(idleSecs)],
+      { stdio: "ignore" },
+    );
+    let exitedAt: number | null = null;
+    butler.on("exit", () => { exitedAt = Date.now(); });
+
+    let edit: ReturnType<typeof spawn> | undefined;
+    let buf = "";
+    try {
+      assert.equal(await waitUntil(() => isListening(bport), G2_BUTLER_BIND_MS), true, "butler never bound");
+      edit = spawn(
+        "node",
+        ["--import", TSX_LOADER, CLI_ENTRY, "edit", rec, "--port", "0", "--butler-port", "0", "--no-browser"],
+        { env, stdio: "pipe" },
+      );
+      edit.stdout?.on("data", (d: Buffer) => { buf += d.toString(); });
+      edit.stderr?.on("data", (d: Buffer) => { buf += d.toString(); });
+      assert.equal(
+        await waitUntil(async () => /reusing running butler/.test(buf), G2_REUSE_STRING_MS), true,
+        `edit never reported reusing the running butler:\n${buf}`,
+      );
+      assert.equal(butler.exitCode, null, "precondition: the butler is alive and held");
+
+      const t0 = Date.now();
+      edit.kill("SIGKILL"); // uncatchable: no handler of ours runs, the OS closes the socket
+
+      assert.equal(
+        await waitUntil(async () => exitedAt !== null, G2_EXIT_WAIT_MS), true,
+        "the butler must idle-exit once edit's hold drops — a hold that outlives its holder is row 38 again",
+      );
+      const elapsed = exitedAt! - t0;
+      assert.ok(
+        elapsed >= 1_500,
+        `the butler died ${elapsed}ms after the kill — that is a death propagating, not a ${idleSecs}s countdown resuming`,
+      );
+      assert.equal(butler.exitCode, 0, "and it must exit cleanly, the way idle-exit does");
+    } finally {
+      if (edit && edit.exitCode === null && edit.signalCode === null) edit.kill("SIGKILL");
+      butler.kill("SIGKILL");
+      await delay(300);
+      freePort(bport);
+      for (const m of buf.matchAll(/on http:\/\/127\.0\.0\.1:(\d+)/g)) freePort(Number(m[1]));
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);
+
+// G-3 -- THE HOLD IS ANONYMOUS.
+//
+// Holding a seat means accepting delivery: `zettel watch`'s dispatch routes on the presence
+// roster, so a seat held by something that will never read makes the watcher stand down and
+// spawn nobody. `edit`'s hold must never become a presence.
+//
+// THE POSITIVE CONTROL IS THE POINT. An empty roster is also what a broken roster endpoint
+// returns, so "the roster is empty" alone asserts nothing about the hold -- it is the
+// structurally-blind shape. A seated probe in the same fixture, read from the same endpoint,
+// is what makes the emptiness mean something.
+//
+// Timeout: same convention as above.
+const G3_BUTLER_BIND_MS = 20_000; // waitUntil(isListening) for the butler to bind
+const G3_REUSE_STRING_MS = 40_000; // waitUntil(/reusing/) for edit to report reuse
+const G3_CONTROL_APPEAR_MS = 15_000; // waitUntil the control probe's seat appears on the roster
+const G3_BODY_CEILING_MS = G3_BUTLER_BIND_MS + G3_REUSE_STRING_MS + G3_CONTROL_APPEAR_MS;
+test(
+  "G-3: edit's hold takes no seat — and the roster can still see one",
+  { timeout: Math.ceil(G3_BODY_CEILING_MS * 1.4) },
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "zettel-edit-hold-seat-"));
+    const rec = join(root, "r.zettel");
+    const env = { ...seat("julian"), XDG_CONFIG_HOME: join(root, "xdg") };
+    const bport = 14325;
+    execFileSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", rec], { env, stdio: "pipe" });
+
+    const butler = spawn(
+      "node",
+      // No --idle-exit: this gate is about the roster, and a countdown would add a second reason
+      // for it to go red. One gate, one subject.
+      ["--import", TSX_LOADER, BUTLER_ENTRY, rec, String(bport)],
+      { stdio: "ignore" },
+    );
+    const roster = async (): Promise<{ agent: string }[]> =>
+      (await (await fetch(`http://127.0.0.1:${bport}/roster`)).json()) as { agent: string }[];
+
+    let edit: ReturnType<typeof spawn> | undefined;
+    let probe: ReturnType<typeof httpGet> | undefined;
+    let buf = "";
+    try {
+      assert.equal(await waitUntil(() => isListening(bport), G3_BUTLER_BIND_MS), true, "butler never bound");
+      edit = spawn(
+        "node",
+        ["--import", TSX_LOADER, CLI_ENTRY, "edit", rec, "--port", "0", "--butler-port", "0", "--no-browser"],
+        { env, stdio: "pipe" },
+      );
+      edit.stdout?.on("data", (d: Buffer) => { buf += d.toString(); });
+      edit.stderr?.on("data", (d: Buffer) => { buf += d.toString(); });
+      assert.equal(
+        await waitUntil(async () => /reusing running butler/.test(buf), G3_REUSE_STRING_MS), true,
+        `edit never reported reusing the running butler:\n${buf}`,
+      );
+
+      assert.deepEqual(await roster(), [], "edit's hold must not appear in the presence roster");
+
+      // The control. `sameDoc` requires the SAME path string edit passed, or the seat is ignored
+      // and this control would silently prove nothing.
+      probe = httpGet(
+        `http://127.0.0.1:${bport}/events?as=${encodeURIComponent("probe/g3")}&doc=${encodeURIComponent(rec)}`,
+      );
+      assert.equal(
+        await waitUntil(async () => (await roster()).length > 0, G3_CONTROL_APPEAR_MS), true,
+        "the control never appeared — this roster read cannot see a seat at all, so its emptiness above proved nothing",
+      );
+      const seats = await roster();
+      assert.equal(seats.length, 1, `exactly one seat, the control's: ${JSON.stringify(seats)}`);
+      assert.equal(seats[0]?.agent, "probe/g3");
+    } finally {
+      probe?.destroy();
+      if (edit && edit.exitCode === null && edit.signalCode === null) edit.kill("SIGKILL");
+      butler.kill("SIGKILL");
       await delay(300);
       freePort(bport);
       for (const m of buf.matchAll(/on http:\/\/127\.0\.0\.1:(\d+)/g)) freePort(Number(m[1]));
