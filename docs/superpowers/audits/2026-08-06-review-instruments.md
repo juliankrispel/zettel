@@ -92,9 +92,52 @@
    may not ignore it) — what it missed is that optionality on the *producer* side is exactly what
    lets an intermediary substitute absence for a value, which is the house law's own failure shape.
 
+## An eighth, added 2026-08-12 (gboard-composition)
+
+8. **Conclusions hold up better than the arguments offered for them. Check receipts; never
+   believe prose.** Under sustained scrutiny this slice found the same shape again and again: the
+   *verdict* was right or nearly right, and the *stated reason* for it was wrong. Not once —
+   four times, from four different authors, including the advisor who set the rule and the
+   controller running the loop. Treat every justification as unverified until its receipt is
+   re-derived, and treat the strength of the person asserting it as no evidence at all.
+
+   Three corollaries, each with a receipt from this round:
+
+   - **A justification living in a code comment is the highest-decay artifact in the codebase.**
+     It survives the refactor that kills its truth, because nothing executes it. One task carried
+     three: `commitInsertAt`'s banner still claimed it existed "so compositionend can reuse the
+     exact same tail" after the rewrite that ended that reuse; the reason given for *not* merging
+     two commit paths was factually false (`planEdit` populates `selAfter` only for the `"mark"`
+     intent, and that call site builds only `"replace"`, so the field it cited was always
+     `undefined`); and a staleness predicate's comment justified itself against a crossed gate it
+     did not actually describe (that gate's island was unregistered, so both sides of the
+     comparison agreed and it would not have caught the case at all). Each was written by someone
+     who had just reasoned correctly to the conclusion above it.
+
+   - **A reviewer's suggested fix is a claim to verify, not an instruction to execute.** The
+     rule that a plan's own code is a claim extends to review output, and this is its founding
+     receipt: a review recommended extending a staleness guard to compare each inline's recorded
+     `len` against its live text length. Applied, it would have declined *every* composition and
+     disabled IME input entirely — because `len` is the model length at the last render, and a
+     composition making the live text longer is the very divergence the inverter exists to
+     reconcile, not a staleness signal. The finding was real, the diagnosis was sound, the
+     mechanism was inverted. A review that has earned trust is exactly the one whose suggestions
+     get read closely rather than applied.
+
+   - **The only artifacts that do not decay are the ones that run.** Gates, mutations, fixtures.
+     Every genuine defect this slice surfaced was found by executing something — a probe that
+     split a text node, a mutation that deleted a branch, a fixture that used a *registered*
+     island instead of a stand-in — and not one was found by re-reading a plan, a spec, or a
+     comment. The corresponding failure is the decorative gate: five tests in this slice's own
+     plan text would have passed against an implementation that ignored the thing they named,
+     including one whose two inputs produced byte-identical output with and without the feature
+     under test. Prose describing a check and a check are different objects; only one of them
+     fails when it should.
+
 ## Corollary
 
-Instruments are not ranked; they are non-overlapping. The gates found what the gates could
+Instruments are not ranked; they are non-overlapping. Instrument 8 is the exception that
+proves it: it is not a place to look, but a discipline about what counts as having looked. The gates found what the gates could
 observe, and the whole-branch pass found what none of them could. A slice that runs only its
 strongest instrument is covered exactly once.
 
