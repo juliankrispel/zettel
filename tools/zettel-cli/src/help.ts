@@ -287,6 +287,23 @@ export const VERBS: Record<string, VerbHelp> = {
       "thread reacts to the opening comment. --off removes the reaction instead\n" +
       "of adding it.",
   },
+  mark: {
+    usage: "zettel mark [-m <message>] <dir> <block-handle> --set <name>",
+    example: "zettel mark thesis.zettel BLOCK-HANDLE --set checked",
+    additionalExamples: ["zettel mark thesis.zettel BLOCK-HANDLE --unset checked"],
+    prose:
+      "Sets or retires one mark on a block, addressed by its permanent handle.\n" +
+      "There is no per-block-type verb and never will be: state lives as marks\n" +
+      "over the block's marker, so one verb reaches all of it. Mark names are\n" +
+      "passed through — the model decides what is valid, not this CLI — but the\n" +
+      "echo says whether any current reader folds the name you used, so a typo\n" +
+      "is recorded rather than refused and still does not wear a clean receipt.\n" +
+      "--unset takes a mark handle from 'read --block <handle> --marks', or a\n" +
+      "mark name when exactly one live claim carries it; several claims refuse\n" +
+      "and print their handles rather than guessing which you meant.\n" +
+      "blockType and parent are refused by name: structural marks answer to the\n" +
+      "containment policy, and a second door around it is how two policies start.",
+  },
   resolve: {
     usage: "zettel resolve [-m <message>] <dir> <thread-handle>",
     example: "zettel resolve thesis.zettel THREAD-HANDLE",

@@ -295,6 +295,14 @@ const onlyThatBeatRetracted = (f: Fixture): boolean => {
 
 const SLOTS: readonly Slot[] = [
   {
+    // `mark` addresses the MARKER, which only a block has -- a thread or a reply has no marker to
+    // carry state, so both refuse rather than being coerced into one.
+    verb: "mark", label: "mark --set", door: "mark",
+    argv: (f, h) => ["mark", f.dir, h, "--set", "checked"],
+    accepts: { block: "act", thread: "refuse", reply: "refuse" },
+    acted: (_f, _g, r) => /^set checked = true/.test(r.stdout),
+  },
+  {
     verb: "read", label: "read --block", door: "read --block",
     argv: (f, h) => ["read", f.dir, "--block", h],
     accepts: { block: "act", thread: "refuse", reply: "refuse" },

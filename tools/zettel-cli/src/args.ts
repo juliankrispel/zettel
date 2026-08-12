@@ -221,7 +221,7 @@ export const parseArgv = (
 export const CLI_OPTIONS: OptionSpec = {
   value: [
     "agent", "butler", "port", "butler-port", "block", "thread", "context", "since",
-    "message", "before", "after", "reading", "old", "new", "at", "expect",
+    "message", "before", "after", "reading", "old", "new", "at", "expect", "set", "unset",
   ],
   boolean: [
     "help", "authors", "handles", "comments", "show-deleted", "markdown", "marks", "off", "no-browser",

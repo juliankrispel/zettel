@@ -772,6 +772,8 @@ const ARGV_AGENT = PARSED.options["agent"] ?? null;
 const BUTLER = PARSED.options["butler"] ?? null;
 const PORT = PARSED.options["port"] ?? null;
 const BUTLER_PORT = PARSED.options["butler-port"] ?? null;
+const MARK_SET = PARSED.options["set"] ?? null;
+const MARK_UNSET = PARSED.options["unset"] ?? null;
 const READ_BLOCK = PARSED.options["block"] ?? null;
 const READ_THREAD = PARSED.options["thread"] ?? null;
 const READ_CONTEXT = PARSED.options["context"] ?? null;
@@ -965,10 +967,89 @@ const warnIfUnbootstrapped = (v: string, d: string): void => {
 // a `try` block: a rejected async verb is invisible to a synchronous try/catch, so keeping the old
 // shape would have turned every write failure into an unhandled rejection instead of the one-line
 // `zettel: <message>` every other error already produces.
+
+// STRUCTURAL MARKS ANSWER TO THE CONTAINMENT POLICY, NOT TO THIS VERB. `blockType` and `parent`
+// are marks over the same marker as everything else, so nothing in the mechanism stops this verb
+// reaching them -- which is exactly why the refusal is by NAME and explicit. Opening them here
+// would mint a second door around canContain, and two containment policies is the shape this
+// repo has been closing all week. A denylist of exactly two, each refused with its reason.
+const STRUCTURAL_MARKS = new Set(["blockType", "parent"]);
+
+// ECHO ONLY -- never validation. Vocabulary is pass-through because unknown marks are legal
+// record content and extensibility is the point. But a typo must not wear a clean receipt, so the
+// receipt says whether anything in this repo currently folds the name that was written.
+const FOLDED_BY: Readonly<Record<string, string>> = {
+  checked: "renders as a task state",
+  bold: "renders as bold", italic: "renders as italic", link: "renders as a link", code: "renders as code",
+};
+
+// JSON first so `false`, `0` and `null` keep their types; anything else is the string as typed.
+// A bare `--set name` means true, matching how attributesAt reads a valueless claim.
+const parseMarkValue = (raw: string): unknown => {
+  try { return JSON.parse(raw); } catch { return raw; }
+};
+
+const cmdMark = (dir: string, handle: string, setArg: string | null, unsetArg: string | null, message: string | null): void => {
+  if ((setArg === null) === (unsetArg === null)) {
+    throw new Error("zettel mark: choose exactly one of --set <name[=value]> or --unset <mark-handle|name>");
+  }
+  const c = clientFor(dir, requireAgent(dir));
+  const target = unlabeledHandle(handle);
+  const range = requireBodyBlock(c.doc, dir, target, "mark");
+
+  if (setArg !== null) {
+    const eq = setArg.indexOf("=");
+    const name = eq < 0 ? setArg : setArg.slice(0, eq);
+    if (name.length === 0) throw new Error("zettel mark: --set needs a mark name. Nothing was written.");
+    if (STRUCTURAL_MARKS.has(name)) {
+      throw new Error(
+        `zettel mark: ${name} is a structural mark and is not writable through this verb. ` +
+        "Structure answers to the containment policy that append and revise consult; changing it " +
+        "here would open a second door around that check. Use revise for the block's type, and " +
+        "placement options for its parent. Nothing was written.",
+      );
+    }
+    const value = eq < 0 ? true : parseMarkValue(setArg.slice(eq + 1));
+    writeTxn(dir, withTxnMessage(c.setMarkerMark(range.markerOffset, name, value, Date.now()), message));
+    const folds = FOLDED_BY[name] ?? "no known reader folds this mark";
+    console.log(`set ${name} = ${JSON.stringify(value)} on ${target}${actingSuffix()} — ${folds}`);
+    return;
+  }
+
+  // UNSET IS READ-THEN-WRITE by construction (ADR 019): the retirement names an op id, and the
+  // only place an id is minted for a human or an agent to hold is the marks reading.
+  const row = bodyReadings(c.doc).find((r) => r.handle === target);
+  if (row === undefined) throw new Error(`zettel mark: ${target} is not a live block`);
+  const state = blockMarks(c.doc, row).state;
+  const byHandle = state.find((m) => m.mark === unsetArg);
+  let chosen = byHandle;
+  if (chosen === undefined) {
+    const named = state.filter((m) => m.type === unsetArg);
+    if (named.length === 0) {
+      throw new Error(
+        `zettel mark: no live claim of "${unsetArg}" on ${target}. ` +
+        `Read 'zettel read ${dir} --block ${target} --marks' to see what is there. Nothing was written.`,
+      );
+    }
+    if (named.length > 1) {
+      throw new Error(
+        `zettel mark: "${unsetArg}" names more than one live claim on ${target} — ` +
+        `${named.map((m) => m.mark).join(", ")}. Pass one of those handles. Nothing was written.`,
+      );
+    }
+    chosen = named[0]!;
+  }
+  const op = c.doc.markOps.find((o) => serializePositionId(o.id) === chosen!.mark);
+  if (op === undefined) throw new Error(`zettel mark: ${chosen.mark} is not a mark in this record`);
+  writeTxn(dir, withTxnMessage(c.unsetMarkerMark(op, Date.now()), message));
+  console.log(`unset ${chosen.type} on ${target}${actingSuffix()} — retired ${chosen.mark} by name`);
+};
+
 const main = async (): Promise<void> => {
   const message = validateMessage(MESSAGE_ARG);
   const messageVerbs = new Set([
     "init", "append", "image", "comment", "revise", "remove", "reply", "answer", "resolve", "react", "retract",
+    "mark",
   ]);
   if (message !== null && !messageVerbs.has(verb ?? "")) {
     throw new Error(`zettel: -m/--message belongs to a record write verb, not ${verb ?? "this command"}`);
@@ -1083,6 +1164,10 @@ const main = async (): Promise<void> => {
   else if (verb === "remove") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest.length !== 1) usage(); else cmdRemove(dir, rest[0], message); }
   else if (verb === "reply") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdReply(dir, rest[0], text(1), BUTLER, message); }
   else if (verb === "answer") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdAnswer(dir, rest[0], text(1), BUTLER, message); }
+  else if (verb === "mark") {
+    warnIfUnbootstrapped(verb, dir);
+    if (!rest[0]) usage(); else cmdMark(dir, rest[0], MARK_SET, MARK_UNSET, message);
+  }
   else if (verb === "resolve") { warnIfUnbootstrapped(verb, dir); if (!rest[0]) usage(); else cmdResolve(dir, rest[0], message); }
   else if (verb === "react") {
     warnIfUnbootstrapped(verb, dir);
