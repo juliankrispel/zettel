@@ -44,8 +44,22 @@
 // plus its fix, both required live) + 1 required addition = 12 tests. Running count is
 // reported in Step 3 of task-7-report.md; see that file if 12 and the vitest count disagree.
 //
-// Every case asserts handle.divergence() is empty in addition to the materialized text --
-// the oracle (Task 6) IS the battery's acceptance assertion, not a separate claim.
+// Every case asserts the oracle's (Task 6, handle.divergence()) EXPECTED reading, not a
+// blanket "always empty" -- divergence() IS the battery's acceptance assertion, not a side
+// claim, and what it should honestly report differs by case:
+//   - Every case that COMMITS (successfully or as a no-op) asserts divergence() === [] --
+//     the DOM was just synced from the model, so the two must agree.
+//   - The cross-block case is the ONE place a non-empty reading is CORRECT: detection fires
+//     BEFORE any commit, so block 2's DOM (mutated by the browser) and its model (untouched)
+//     genuinely disagree at the moment the test observes them. An empty divergence() there
+//     would mean the oracle is BLIND to the exact condition it exists to catch -- so that
+//     case asserts the real, non-empty reading instead (see its own test for the measured
+//     value: both blocks come back `{kind:"diverged", domText, modelText}`, not
+//     `{kind:"unchecked"}` -- neither block's node map went stale, only their model went
+//     unsynced).
+//   - §2b's corruption control has NO handle at all, by construction: it applies the naive
+//     intent directly to a bare Doc (no mount(), no DOM), so there is no divergence() to call
+//     and nothing to "fix" by adding one -- see that test's own header.
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, pid, materialize, spliceAt, apply, tx, type Doc } from "@zettel/model";
 import { mount, type MountHandle } from "./mount.js";
@@ -245,6 +259,15 @@ const applyIntent = (d: Doc, intent: NaiveIntent): Doc =>
   );
 
 test("§2b negative control: the naive intent-trusting path CORRUPTS a recomposed word", () => {
+  // NO MountHandle here, BY CONSTRUCTION -- not an omission, so do not "fix" it later by
+  // adding a divergence() assertion this test structurally cannot make. This test applies the
+  // naive intent directly to a bare Doc (naiveCompositionCommit + applyIntent below), with no
+  // mount() and no DOM at all: there is no host, no OffsetMap, nothing for divergence() to
+  // walk. Every other case in this file mounts a real editor and can call handle.divergence();
+  // this one is the one exception, and it is exempt because of what it's testing (the naive
+  // path predates the whole DOM-diff mechanism divergence() reads), not because the assertion
+  // was forgotten.
+  //
   // Model holds " Say helo" (marker@0 renders as a leading space, text@1.."Say helo" occupies
   // absolute positions 1..8 -- 8 characters). Gboard's compositionend fires with data = the
   // WHOLE composed word "hello" (not the delta), and by the time it fires the DOM already
@@ -345,7 +368,18 @@ test("§5 duplicate-character delete: \"aa\" -> \"a\" -- text is correct", () =>
 // fix-round-3 header for the measured pre-detection symptom: block 1 committed correctly,
 // block 2's DOM edit silently stomped back to the model's stale text by syncDom, all four
 // counters reading 0).
-test("REQUIRED (not in the archive): a composition spanning TWO blocks is declined", () => {
+//
+// THIS IS THE ONE CASE IN THE BATTERY WHERE divergence() BEING NON-EMPTY IS CORRECT. Detection
+// fires and declines BEFORE any commit, so the DOM (which the browser already mutated for both
+// blocks) and the model (untouched) genuinely disagree at the moment this test observes them --
+// an empty reading here would mean the oracle cannot see the exact condition it exists to
+// catch. Measured directly (a debug run against this fixture, thrown and read off the failure
+// output before writing the assertion below -- not assumed): both blocks come back
+// `{kind:"diverged", domText, modelText}`, NOT `{kind:"unchecked"}` -- neither block's node map
+// went stale (no node was added or removed, only textContent mutated in place), so
+// mapIsStaleFor is false for both and blockTextOf reads each block's real live text; it's the
+// MODEL side that's stale, because nothing committed.
+test("REQUIRED (not in the archive): a composition spanning TWO blocks is declined, and divergence() correctly reports BOTH blocks as diverged", () => {
   const { host, handle: h } = mountTwoParaWith("one", "two");
   try {
     const p0 = host.querySelectorAll("p")[0]!;
@@ -360,6 +394,15 @@ test("REQUIRED (not in the archive): a composition spanning TWO blocks is declin
 
     expect(materialize(h.getDoc())).toBe(before); // declined -- nothing committed at all
     expect(h.crossBlockDeclines()).toBe(1);
+
+    // The oracle sees exactly what was declined: both blocks' DOM (mutated by the browser)
+    // disagreeing with their untouched model text. This is NEW coverage -- the first
+    // assertion anywhere in the suite about what divergence() says when the editor
+    // deliberately declines, rather than after a successful commit.
+    const d = h.divergence();
+    expect(d).toHaveLength(2);
+    expect(d).toContainEqual({ kind: "diverged", blockId: expect.any(String), domText: "onea", modelText: "one" });
+    expect(d).toContainEqual({ kind: "diverged", blockId: expect.any(String), domText: "twoX", modelText: "two" });
   } finally {
     h.destroy();
     host.remove();
