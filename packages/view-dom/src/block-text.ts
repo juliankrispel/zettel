@@ -104,6 +104,31 @@ export const blockCaretOffset = (
 // is an O(record) read, and the composition-boundary caller (Task 5's `onCompositionEnd`)
 // runs this once per IME composition end, not once per keystroke, but still pays only for the
 // one block being diffed, not the whole document.
+//
+// SCOPE BOUNDARY -- LIVE positions only, deliberately. `if (r.deleted) continue` above skips
+// every tombstone, same as `spanFrom`. That is NOT automatically the same space `blockTextOf`
+// reads: under `project(doc, undefined, { showDeleted: true })`, `segment.ts:106-111` surfaces
+// each deleted TEXT run as real struck-through inline nodes in the DOM, one node per character
+// -- and `segment.ts:111` is explicit that "a tombstone advances NO live offset", i.e. those
+// characters occupy no model position at all. Pair a `showDeleted` projection's DOM with THIS
+// function and the two readers disagree by construction: `blockTextOf` would include the
+// struck characters, this would not -- exactly the kind of reader disagreement a caller (an
+// inverter diffing DOM text against model text) would misread as a real edit.
+//
+// Safe TODAY, and here is why rather than an assertion: `mount()` has no `showDeleted` option
+// at all (the string appears nowhere in `packages/view-dom/src/mount.ts`), so no live,
+// composable, caret-mapped surface can ever produce a `showDeleted` DOM in the first place.
+// The only `showDeleted` consumer in this repo is a READ-ONLY track-changes panel
+// (`packages/view-dom/demo/playground.ts:190-199`), which calls `render(doc, project(doc,
+// undefined, { showDeleted: true }))` directly -- a separate, freshly-built render, never a
+// `mount()` -- so no composition and no caret mapping ever runs against it, and these two
+// readers are never asked to agree over it.
+//
+// Binding on future work: anyone adding a `showDeleted`-capable EDITING surface (a mount, not
+// just a read-only render) must resolve this divergence before reusing `blockTextOf` and
+// `blockModelTextOf` together against it. This module's own framing invites exactly that reuse
+// ("if you need a third thing measured in block space, add it HERE"), so the invitation needs
+// its boundary written down here too.
 export const blockModelTextOf = (doc: Doc, markerId: PositionId): string | null => {
   const off = doc.store.offsetOf(markerId);
   if (off === null) return null; // never seen -- offsetOf's ONLY null case
