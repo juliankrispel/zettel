@@ -94,6 +94,8 @@ export const blockInfoForMarker = (reading: Reading, markerId: PositionId): Bloc
 export interface MountHandle {
   getDoc(): Doc;
   escapes(): number;
+  composedMutations(): number;
+  crossBlockDeclines(): number;
   bailed(): number;
   fallbacks(): number;
   multiRange(): number;
@@ -467,7 +469,23 @@ export const mount = (
   // observer callback below ever sees was queued AFTER that drain, i.e.
   // authored by the browser (or some other actor), not by us — that's what
   // makes a nonzero `escapes` count meaningful.
+  // Mutations observed INSIDE a composing window. The window is deliberately un-intercepted
+  // (onInput bails on isComposition), so a mutation here is expected traffic, not an anomaly:
+  // on Android this is nonzero by construction. INFORMATIONAL -- never a failure gate.
+  //
+  // Kept apart from `escapes` because a counter's meaning is relative to the question it
+  // answers, and these are two questions: "did the browser edit during a composition we let
+  // through" versus "did an edit slip past a preventDefault we intended to hold". One counter
+  // serving both answers neither.
+  let composedMutations = 0;
+
+  // Compositions this slice's inverter declined because they dirtied more than one block.
+  // Counted rather than logged, so a nonzero reading is a discovered fact with a name -- and
+  // the admission evidence for whenever cross-block composition earns its own slice.
+  let crossBlockDeclines = 0;
+
   const observer = new MutationObserver((muts) => {
+    if (gate.composing()) { composedMutations += muts.length; return; }
     escapes += muts.length;
   });
 
@@ -3266,6 +3284,14 @@ export const mount = (
     // so a queued remote insert whose offset falls PAST the composition point
     // lands relative to the POST-composition doc, not the pre-composition one.
     const onCompositionEnd = (e: Event): void => {
+      // SYNCHRONOUS DRAIN, BEFORE THE COMMIT. reconcileHost() calls observer.takeRecords()
+      // unconditionally (it drains and DISCARDS everything queued, not only its own records),
+      // so any composition mutation still pending when our commit reconciles would be wiped
+      // rather than counted. Draining here first is what makes the split correct WITHOUT
+      // surgery on the drain itself -- that seam is what every existing counter test is
+      // written against. gate.composing() is still true at this point (gate.end() runs below),
+      // so every record this drains is composing-window traffic, not an escape.
+      composedMutations += observer.takeRecords().length;
       const composed = (e as CompositionEvent).data ?? "";
       if (composed.length > 0) {
         const r = resolveRange();
@@ -3621,6 +3647,8 @@ export const mount = (
   return {
     getDoc: () => loop.getDoc(),
     escapes: () => escapes,
+    composedMutations: () => composedMutations,
+    crossBlockDeclines: () => crossBlockDeclines,
     bailed: () => bailed,
     fallbacks: () => fallbacks,
     multiRange: () => multiRange,

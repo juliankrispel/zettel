@@ -28,14 +28,21 @@ const host = document.getElementById("editor")!;
 
 const handle = mount(host as HTMLElement, start, { agent: "a" });
 
-// The e2e's only two hooks: materialize() for the model-side read-back, and
-// escapes() -- mount.ts's "DOM mutations that slipped past our
-// preventDefault control" counter -- as the same discipline every other
-// demo (entry.ts, playground.ts, table.ts, figure.ts, spans.ts) exposes
-// (see e.g. ../e2e/show-deleted.e2e.ts's `escapes()===0` assertion). Kept to
-// exactly these two, per the task dispatch: this fixture is minimal on
-// purpose, upgraded to the real newsprint surface once Task 8 lands.
-(window as unknown as { __zettel: { materialize(): string; escapes(): number } }).__zettel = {
+// The e2e's hooks: materialize() for the model-side read-back, escapes() --
+// mount.ts's "DOM mutations that slipped past our preventDefault control"
+// counter -- as the same discipline every other demo (entry.ts,
+// playground.ts, table.ts, figure.ts, spans.ts) exposes (see e.g.
+// ../e2e/show-deleted.e2e.ts's `escapes()===0` assertion), and (Task 4) the
+// two counters the split introduced: composedMutations() (the composing
+// window's own, expected DOM traffic) and crossBlockDeclines() (Task 5's
+// inverter-decline count). This fixture is minimal on purpose, upgraded to
+// the real newsprint surface once Task 8 lands.
+(window as unknown as { __zettel: {
+  materialize(): string; escapes(): number;
+  composedMutations(): number; crossBlockDeclines(): number;
+} }).__zettel = {
   materialize: () => materialize(handle.getDoc()),
   escapes: () => handle.escapes(),
+  composedMutations: () => handle.composedMutations(),
+  crossBlockDeclines: () => handle.crossBlockDeclines(),
 };

@@ -5,17 +5,26 @@ import { test, expect } from "@playwright/test";
 // mutation and the compositionend are in SEPARATE tasks (as they are for a real
 // keyboard), rather than the same one (as they are in m1-ime.e2e.ts)?
 //
-// It asserts only the thing being measured, and it is expected to CHANGE meaning in
-// Task 4 when the counter is split. Read its recorded number in the plan's Task 0
-// notes before touching it.
+// It asserted only the thing being measured, and it CHANGED MEANING in Task 4 when the
+// counter was split, exactly as flagged above. Task 0 measured escapes()===1 here: the
+// observer's microtask checkpoint ran (separate task) before anything drained it, and at
+// that point `escapes` was the ONLY counter a composing-window mutation could land in.
+// Now `gate.composing()` routes it to `composedMutations` instead -- correctly, since
+// this mutation genuinely happens inside an open composition (compositionend is never
+// dispatched in this test) and composing-window traffic is expected, not an escape. So
+// `escapes()` now reads 0 for a real reason, and `composedMutations()` carries the count
+// that used to (mis)report as an escape.
 declare global {
   interface Window {
-    __zettel: { materialize(): string; escapes(): number };
+    __zettel: {
+      materialize(): string; escapes(): number;
+      composedMutations(): number; crossBlockDeclines(): number;
+    };
   }
 }
 
 test.describe("Task 0: escape accounting across task boundaries", () => {
-  test("a composition mutation in its OWN task is visible to escapes()", async ({ page }) => {
+  test("a composition mutation in its OWN task is counted as composedMutations, not escapes", async ({ page }) => {
     await page.goto("/m1-ime-fixture.html");
 
     // Task 1: start the composition and place the caret.
@@ -31,14 +40,17 @@ test.describe("Task 0: escape accounting across task boundaries", () => {
     });
 
     // Task 2: the DOM mutation, ALONE in its own task -- so the observer's microtask
-    // checkpoint runs before anything drains it.
+    // checkpoint runs before anything drains it. compositionend is deliberately never
+    // dispatched: gate.composing() is still true when the observer callback fires.
     await page.evaluate(() => {
       const p = document.querySelectorAll("p")[0]!;
       p.firstChild!.textContent = "oneあ";
     });
 
     const midComposition = await page.evaluate(() => window.__zettel.escapes());
-    console.log(`MEASURED escapes() mid-composition, separate task: ${midComposition}`);
-    expect(midComposition).toBeGreaterThan(0);
+    const composed = await page.evaluate(() => window.__zettel.composedMutations());
+    console.log(`MEASURED escapes()=${midComposition} composedMutations()=${composed} mid-composition, separate task`);
+    expect(midComposition).toBe(0);
+    expect(composed).toBeGreaterThan(0);
   });
 });

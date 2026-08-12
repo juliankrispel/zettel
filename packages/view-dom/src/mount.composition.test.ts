@@ -201,6 +201,25 @@ test("G-A3: an applyExternal mid-composition preserves BOTH the composed run and
   }
 });
 
+// Task 4: composedMutations counts the composing window's own DOM traffic
+// separately from escapes -- the window is deliberately un-intercepted, so a
+// mutation inside it is expected, not an anomaly. If composedMutations were
+// never incremented, or if escapes were still incremented for a mutation made
+// while gate.composing() is true, this test fails.
+test("composition-window mutations are counted separately from escapes", () => {
+  handle = mount(root, twoParas(), { agent: "v" });
+  const p0 = root.querySelectorAll("p")[0]!;
+
+  p0.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  p0.firstChild!.textContent = "oneあ";
+  p0.dispatchEvent(new CompositionEvent("compositionend", { data: "あ", bubbles: true }));
+
+  // The window's mutation is counted, and NOT as an escape: the composing window is
+  // deliberately un-intercepted, so a mutation there is expected, not an anomaly.
+  expect(handle.composedMutations()).toBeGreaterThan(0);
+  expect(handle.escapes()).toBe(0);
+});
+
 // G-A4 is the "delete the guarded line, prove the pin fails" discipline.
 // It runs by hand during a mutation pass; this file exists to make that
 // hand-mutation reproducible. The checklist:
