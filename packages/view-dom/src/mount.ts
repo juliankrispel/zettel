@@ -3455,7 +3455,55 @@ export const mount = (
       // surgery on the drain itself -- that seam is what every existing counter test is
       // written against. gate.composing() is still true at this point (gate.end() runs below),
       // so every record this drains is composing-window traffic, not an escape.
-      composedMutations += observer.takeRecords().length;
+      //
+      // Captured into a local (fix round 3), not just summed inline: the SAME drained
+      // records are ALSO the cross-block detection input below. observer.takeRecords()
+      // drains AND DISCARDS its queue -- calling it a second time down there would see
+      // nothing. One drain, two uses, so inspecting the records for cross-block evidence
+      // can never change what `composedMutations` counts.
+      const records = observer.takeRecords();
+      composedMutations += records.length;
+
+      // CROSS-BLOCK DETECTION (fix round 3). Spec §6: a composition whose mutations span
+      // MORE THAN ONE block must decline -- commit nothing -- rather than diff the wrong
+      // region. `crossBlockDeclines` used to fire ONLY when resolving the CARET's own block
+      // threw (see the narrower, still-kept throw-based decline further below); it never
+      // once inspected whether the composing window's mutations actually touched more than
+      // one block. A genuine cross-block composition (a merge, a spanning autocorrect, or
+      // any engine quirk that edits two blocks before compositionend) resolved the caret's
+      // block fine, committed THAT block's diff, and let `syncDom` silently stomp the OTHER
+      // block's DOM edit back to whatever the model still said -- uncounted, unlogged,
+      // invisible (measured pre-fix, mount.composition.test.ts's "span TWO blocks" gate:
+      // materialize ended " onea two", block2's DOM "twoX" silently reverted to "two",
+      // crossBlockDeclines() stayed 0). `mapIsStaleFor` does NOT already catch this under a
+      // different name either -- it was checked, not assumed: the resolved block's own node
+      // set is unchanged by a mutation that happened in a DIFFERENT block, so it correctly
+      // (if uselessly, for this question) reports "not stale".
+      //
+      // Resolve each record's `target` to the block it dirtied via the SAME `findBlock`
+      // walker every other block resolution in this function uses, and collect the DISTINCT
+      // resolved elements. A record whose target CANNOT be resolved (a detached node, a node
+      // outside the map, anything `findBlock` refuses) is EXCLUDED, not counted as "a second
+      // block" -- an unresolvable target is not cross-block EVIDENCE, and treating it as one
+      // would flag every stray unresolvable mutation as a false cross-block decline.
+      const dirtiedBlocks = new Set<HTMLElement>();
+      for (const record of records) {
+        try {
+          dirtiedBlocks.add(findBlock(map, record.target).el);
+        } catch {
+          // Excluded: an unresolved target contributes no evidence either way.
+        }
+      }
+      if (dirtiedBlocks.size > 1) {
+        // Declining means committing NOTHING at all -- not "the first block's diff,
+        // hoping the rest reconciles". Both blocks' DOM edits are left exactly where the
+        // browser wrote them, for the next reconcile to resolve against the (unchanged)
+        // model -- the same harmless decline behaviour every other guard in this function
+        // uses, not a partial commit.
+        crossBlockDeclines++;
+        gate.end();
+        return;
+      }
 
       const sel = readSelectionRange();
       // No `e`/`e.data` parameter at all (fix round 1) -- "e.data is not an input to the
@@ -3469,8 +3517,17 @@ export const mount = (
       // block-element walk `domPointToOffset`/`targetRangeToModel` already use internally, not
       // a second, parallel walker. `findBlock` THROWS for a node that owns no block (rather
       // than returning null): caught here and routed to the SAME conservative decline
-      // `entry === null` would have been in a nullable-return design -- cross-block traffic
-      // (or anything else `findBlock` can't resolve) is REFUSED, not guessed at.
+      // `entry === null` would have been in a nullable-return design.
+      //
+      // NOT subsumed by the cross-block detection above (fix round 3): that inspects the
+      // MUTATION RECORDS' targets, this resolves the CARET's own position -- a genuinely
+      // different question. The caret can resolve fine even when 2+ blocks were dirtied
+      // (caught above, before this ever runs) or fail to resolve even when only ONE block's
+      // mutation records exist (e.g. the caret itself ends up on a detached/foreign node).
+      // Counted under the SAME `crossBlockDeclines` name deliberately: both conditions are
+      // instances of "cannot safely diff a single well-defined block region", the thing this
+      // counter exists to gate, even though the mutation-record detection is the one that
+      // matches Spec §6's literal wording.
       let resolved: { el: HTMLElement; entry: ReturnType<typeof findBlock>["entry"] } | null = null;
       try {
         resolved = findBlock(map, sel.startContainer);

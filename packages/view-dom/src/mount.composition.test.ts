@@ -236,6 +236,56 @@ test("composition-window mutations are counted separately from escapes", () => {
 });
 
 // ============================================================================
+// Fix round 3: crossBlockDeclines did not detect what its name and Spec §6 claim. It only
+// ever fired when block RESOLUTION THREW (the caret's own node belonged to no block at
+// all) -- never when the composing window's mutations genuinely spanned more than one
+// block. A real cross-block composition resolved the caret's block fine, committed THAT
+// block's diff, and let syncDom silently stomp the OTHER block's DOM edit back to whatever
+// the model still said. Uncounted, unlogged, invisible.
+//
+// STEP 2 MEASUREMENT (run against the pre-detection code before this fix; verbatim, from
+// the throwaway probe this test replaces):
+//   materialize:          " onea two"   (block1 committed correctly; block2's MODEL never touched)
+//   p0.textContent:       "onea"        (correct, matches the model)
+//   p1.textContent:       "two"         (block2's DOM "twoX" SILENTLY STOMPED back to "two" by syncDom)
+//   composedMutations():  2             (both records counted -- this part already worked)
+//   crossBlockDeclines(): 0             (the bug: never detected)
+//   staleMapDeclines():   0             (mapIsStaleFor does NOT already catch this under a wrong
+//                                        name either -- block1's own node set was unchanged, no
+//                                        node added/removed there, so it correctly reports "not
+//                                        stale" for the block it WAS asked about; it has no reason
+//                                        to know block2 changed too)
+//   bailed():              0
+// So this was NOT already safely caught under a misleading counter -- it was a genuine,
+// fully uncaught silent-corruption path.
+// ============================================================================
+test("a composition whose mutations span TWO blocks is declined -- nothing committed, crossBlockDeclines() counts it, the other block's DOM is left for the next reconcile rather than stomped by this commit", () => {
+  handle = mount(root, twoParas(), { agent: "v" });
+  const p0 = root.querySelectorAll("p")[0]!;
+  const p1 = root.querySelectorAll("p")[1]!;
+  const before = materialize(handle.getDoc());
+
+  p0.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  // The "real" composition: block1's own text node mutated in place.
+  p0.firstChild!.textContent = "onea";
+  // A SIMULTANEOUS mutation reaching a DIFFERENT block during the SAME composing window --
+  // exactly what a genuine cross-block composition (a merge, a spanning autocorrect, or any
+  // other engine quirk that touches two blocks before compositionend) looks like at the DOM
+  // level, and what the detector must catch via the drained mutation records rather than
+  // via the caret's own (single-block) position.
+  p1.firstChild!.textContent = "twoX";
+  putCaret(p0.firstChild!, 4);
+  p0.dispatchEvent(new CompositionEvent("compositionend", { data: "a", bubbles: true }));
+
+  // Declined: nothing committed at all, not "block1's edit committed, block2 dropped".
+  expect(materialize(handle.getDoc())).toBe(before);
+  expect(handle.crossBlockDeclines()).toBe(1);
+  // composedMutations still counts BOTH records -- inspecting them for cross-block evidence
+  // must not change what gets counted as composing-window traffic.
+  expect(handle.composedMutations()).toBe(2);
+});
+
+// ============================================================================
 // Task 5: onCompositionEnd inverts the composition's NET effect instead of
 // trusting e.data. The shipped path (pre-Task-5) assumed a composition was a
 // pure insertion at the caret (lo = caret - data.length) -- correct for
