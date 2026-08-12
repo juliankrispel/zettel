@@ -678,7 +678,12 @@ Both the diff text and the caret offset come from here. A second bespoke DOM wal
   export const blockTextOf = (entry: OffsetMapEntry): string
   export const blockCaretOffset = (entry: OffsetMapEntry, node: Node, nodeOffset: number): number | null
   ```
-  `blockCaretOffset` returns `null` when `node` is not one of the entry's own inlines — which is how a caret outside this block (e.g. inside a nested child block) is refused rather than mis-mapped. Task 5 depends on both names.
+  ```ts
+  export const blockModelTextOf = (doc: Doc, markerId: PositionId): string | null
+  ```
+  `blockCaretOffset` returns `null` when `node` is not one of the entry's own inlines — which is how a caret outside this block (e.g. inside a nested child block) is refused rather than mis-mapped. Tasks 5 and 6 depend on all three names.
+
+  **All three reads are in MODEL OFFSET SPACE — one character per model position.** An island or inline-object occupies one offset and is spelled `￼` (U+FFFC) on BOTH sides, matching `materialize` (`packages/model/src/doc.ts:26`). **Do not use `Reading.blockSpan(markerId).text` as the model side**: `spanFrom` (`packages/model/src/reading.ts:534-543`) builds its text from text runs only — its own comment says "islands / inline-objects occupy an offset but contribute no text" — so it is in a *different* space. Measured on `[marker][text "ab"][island][text "c"]`: `materialize` gives `" ab￼c"` while `blockSpan.text` gives `"abc"`, so `contentStart + indexOf('c')` resolves to offset 3 when `'c'` actually lives at offset 4. Every hunk offset would be shifted by the number of preceding islands. `contentStart` from `blockSpan` is still correct and still used — it is a model offset.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1116,14 +1121,17 @@ const onCompositionEnd = (e: Event): void => {
     const domText = blockTextOf(entry);
     const caretInBlock = blockCaretOffset(entry, sel.startContainer, sel.startOffset);
     const span = readingFor(ctx.getDoc()).blockSpan(entry.markerId);
+    // MODEL SIDE IN MODEL OFFSET SPACE -- never span.text, which omits islands entirely and
+    // would shift every hunk offset by the number of preceding islands. See Task 3.
+    const modelText = span === null ? null : blockModelTextOf(ctx.getDoc(), entry.markerId);
 
-    if (span === null || caretInBlock === null) {
+    if (span === null || modelText === null || caretInBlock === null) {
       // No resolvable block or a caret this block does not own -- refuse rather than
       // guess. A guessed offset is the caret-teleport failure.
       bailed++;
     } else {
       const ops = invertBlockText(
-        ctx.getDoc(), alloc, span.contentStart, span.text, domText,
+        ctx.getDoc(), alloc, span.contentStart, modelText, domText,
       );
       if (ops !== null) {
         // ONE transaction for the whole net effect, however many hunks: one undo unit,
@@ -1157,6 +1165,12 @@ pnpm test packages/view-dom/src/mount.composition.test.ts 2>&1 | tail -25
 ```
 
 Expected: all pass, including the pre-existing G-A1/G-A2/G-A3 tests. **G-A1 asserts the composed text lands as one transaction — if it now fails, the inverter path has broken the desktop-IME case, which is a regression, not an expected cost.**
+
+- [ ] **Step 4b: The crossed gate — islands × composition**
+
+Islands and composition are two features flowing through one data shape, and no isolated fixture covers the cross-product. Add to `mount.composition.test.ts` a case that composes text **after** an inline island in the same block, and asserts (a) the splice lands at the right model positions, and (b) the island is untouched — still present, same id, not re-inked. Build the fixture with `island(pid(...), "table")` from `@zettel/model`'s fixtures; check `packages/view-dom/src/islands-integration.test.ts` for how an island-bearing mount is set up in this package.
+
+Prove it: temporarily make `blockModelTextOf` skip islands (the `span.text` behaviour this task exists to avoid) and confirm this gate goes RED — that is the exact defect it guards. Restore.
 
 - [ ] **Step 5: Full suite**
 
@@ -1261,11 +1275,13 @@ const divergence = (): { blockId: string; domText: string; modelText: string }[]
   const out: { blockId: string; domText: string; modelText: string }[] = [];
   const reading = readingFor(ctx.getDoc());
   for (const [el, entry] of map.blocks) {
-    const span = reading.blockSpan(entry.markerId);
-    if (span === null) continue;
+    // Same model-side reader the inverter uses -- span.text would report permanent false
+    // divergence on every block containing an island (it omits them; blockTextOf does not).
+    const modelText = blockModelTextOf(ctx.getDoc(), entry.markerId);
+    if (modelText === null) continue;
     const domText = blockTextOf(entry);
-    if (domText !== span.text) {
-      out.push({ blockId: el.getAttribute("data-z") ?? zid(entry.markerId), domText, modelText: span.text });
+    if (domText !== modelText) {
+      out.push({ blockId: el.getAttribute("data-z") ?? zid(entry.markerId), domText, modelText });
     }
   }
   return out;
