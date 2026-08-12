@@ -1,4 +1,5 @@
 import * as esbuild from "esbuild";
+import { execFileSync } from "node:child_process";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,7 +14,31 @@ const DIST = join(HERE, "dist");
 
 // __BUNDLE__ is how paths.ts learns it is running from a tarball. Stamped at BUILD time
 // rather than sniffed from the filesystem at runtime -- see the comment in src/paths.ts.
-const define = { __BUNDLE__: "true" };
+//
+// __BUILD_SHA__ rides the same mechanism, for the reason spelled out beside BUILD_SHA in
+// paths.ts: an installed CLI that predates the checkout must be able to say so, and a
+// hand-bumped version field cannot, because the failure mode is someone not remembering.
+// A dirty tree is stamped as such -- a sha alone would name a commit whose contents are not
+// what was actually built.
+const buildSha = () => {
+  try {
+    const at = (args) => execFileSync("git", args, { cwd: HERE, encoding: "utf8" }).trim();
+    const sha = at(["rev-parse", "--short", "HEAD"]);
+    // `--` guards a repository that ever grows a path called `HEAD`.
+    return at(["status", "--porcelain", "--"]) === "" ? sha : `${sha}-dirty`;
+  } catch {
+    // Building from an exported tarball with no git around is legitimate. "unknown" is honest;
+    // it is not "source", which would claim this is not a build at all.
+    return "unknown";
+  }
+};
+
+const pkgVersion = JSON.parse(await readFile(join(HERE, "package.json"), "utf8")).version;
+const define = {
+  __BUNDLE__: "true",
+  __BUILD_SHA__: JSON.stringify(buildSha()),
+  __PKG_VERSION__: JSON.stringify(pkgVersion),
+};
 
 const nodeEntry = async (entryPoint, outfile, banner) => {
   await esbuild.build({

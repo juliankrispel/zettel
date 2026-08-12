@@ -24,6 +24,7 @@ import { cmdAppend } from "./append.ts";
 import { cmdImage } from "./image.ts";
 import { cmdEdit } from "./edit.ts";
 import { cliInvocation } from "./paths.ts";
+import { versionLine, stalenessWarning } from "./version.ts";
 import { bootstrapCheck, bootstrapWarning, cmdBootstrap, promptBootstrapTargets } from "./bootstrap.ts";
 import {
   resolveSeat, promptForSeat, readGlobalSeat, writeGlobalSeat, cmdSeat, cmdGlobalSeat, describeSource, identityPath,
@@ -538,15 +539,72 @@ const cmdSurgicalRevise = (dir: string, opts: SurgicalReviseOptions): void => {
   );
 };
 
-const cmdRemove = (dir: string, handle: string, message: string | null): void => {
+// ONE READING FOR THE WHOLE CALL.
+//
+// A reading is the expensive thing here, and by a margin nothing about the code suggests:
+// measured on docs/newsprint-lifetime.zettel (110 blocks, 30k atoms), `bodyReadings` costs
+// ~8.5s, `blockReading` for a SINGLE block costs ~7.6s -- the same work, then one row picked
+// out of it -- while reading the files and building the Client together cost 67ms and
+// `materialize` costs 828ms and memoizes. So resolving N handles the obvious way, one
+// `requireBodyBlock` each, is N whole-document readings: cutting a 77-block section that way
+// took minutes.
+//
+// The order is not a detail, it is the correctness argument. Every block is resolved against
+// ONE reading taken before anything is written, so a removal must not move a block that is
+// still to be removed. Deleting in DESCENDING offset order guarantees that: a later block's
+// disappearance cannot shift an earlier one. Deleting in the order given would not merely fail
+// to find the next handle -- it would delete a WRONG RANGE, silently, because the offsets it
+// holds have moved underneath it. Gated by test/remove-many.test.ts, which asserts the
+// SURVIVORS byte-for-byte rather than just the absence of the named blocks.
+const cmdRemove = (dir: string, handles: readonly string[], message: string | null): void => {
   const c = clientFor(dir, requireAgent(dir));
-  const block = requireBodyBlock(c.doc, dir, handle, "remove");
-  const removed = materialize(c.doc).slice(block.from, block.to);
-  const file = c.deleteRange(block.markerOffset, block.to - block.markerOffset, Date.now());
-  writeTxn(dir, withTxnMessage(file, message));
+
+  // A repeat is a typo, and the dangerous reading of it is that the second occurrence resolves
+  // against a document that has already shifted and takes whatever moved into that place.
+  // Refuse by name rather than deduplicate: silently accepting it would mean the command did
+  // something other than what was typed.
+  const seen = new Set<string>();
+  for (const raw of handles) {
+    if (seen.has(raw)) throw new Error(`remove: ${raw} was given twice — nothing was removed`);
+    seen.add(raw);
+  }
+
+  const byHandle = new Map(bodyReadings(c.doc).map((r) => [r.handle, r]));
+  // EVERY handle is resolved before ANY of them is written: a bad handle in the middle of good
+  // ones must not leave the earlier ones removed. `requireBodyBlock` is the fallback rather
+  // than the path, so its precise diagnostics ("names a THREAD", "no BLOCK ... in this record")
+  // are unchanged -- it costs a second reading, but only on the way to refusing.
+  const blocks = handles.map((raw) => byHandle.get(raw) ?? requireBodyBlock(c.doc, dir, raw, "remove"));
+
+  // Taken ONCE, before any delete, so every slice below reads the document all these offsets
+  // were resolved against.
+  const text = materialize(c.doc);
+  const removals = blocks
+    .map((block) => ({ block, bytes: text.slice(block.from, block.to) }))
+    .sort((a, b) => b.block.markerOffset - a.block.markerOffset);
+
+  for (const { block } of removals) {
+    const file = c.deleteRange(block.markerOffset, block.to - block.markerOffset, Date.now());
+    writeTxn(dir, withTxnMessage(file, message));
+  }
+
   // The payload owns EOF. console.log would append a newline the record did not contain and turn
   // an echo into a near-copy—the exact kind of quiet corruption this command exists to expose.
-  process.stdout.write(`removed ${block.handle}${actingSuffix()}\nremoved bytes follow:\n${removed}`);
+  // The single-handle form is preserved byte for byte; only the many-handle form, which cannot
+  // have one unambiguous payload, announces its own delimiter and gives EOF to the last block.
+  if (removals.length === 1) {
+    const { block, bytes } = removals[0]!;
+    process.stdout.write(`removed ${block.handle}${actingSuffix()}\nremoved bytes follow:\n${bytes}`);
+    return;
+  }
+  const inDocumentOrder = [...removals].reverse();
+  const header =
+    `removed ${inDocumentOrder.length} blocks${actingSuffix()}\n` +
+    inDocumentOrder.map(({ block }) => `  ${block.handle}\n`).join("") +
+    "removed bytes follow, each block after a line naming it:\n";
+  process.stdout.write(
+    header + inDocumentOrder.map(({ block, bytes }) => `--- ${block.handle}\n${bytes}`).join("\n"),
+  );
 };
 
 const cmdReply = async (
@@ -769,6 +827,23 @@ const printWake = async (dir: string, self: string, wake: Wake, json: boolean, b
 // calls requireAgent, so a new write verb inherits the refusal for free -- while letting the
 // chain consult the seat remembered for this particular record.
 //
+// `--version` is answered BEFORE parseArgv, deliberately.
+//
+// It used to fall through to the front page and exit 0 -- the single question this flag exists
+// to answer, met with the help screen and a success code (task-board row 42). Answering it here
+// rather than adding it to CLI_OPTIONS keeps it out of every verb's option table, where it does
+// not belong: it is a question about the binary, not about any verb or record.
+if (process.argv.slice(2).some((a) => a === "--version" || a === "-v")) {
+  console.log(versionLine());
+  process.exit(0);
+}
+
+// The warning nobody has to ask for. `--version` is the asked-for form and is already handled
+// above; every other invocation gets this on STDERR, where it cannot corrupt a payload that
+// owns EOF (see cmdRemove's echo). Null when there is nothing to say, which is the common case.
+const STALE = stalenessWarning();
+if (STALE !== null) console.error(STALE);
+
 const PARSED = parseArgv(process.argv.slice(2), CLI_OPTIONS, TEXT_AFTER);
 // `parseArgv` rather than `readAgent` for identity: readAgent folds flag + env + derivation into
 // one string, which loses WHICH source won — and the source is exactly what `zettel seat` has to
@@ -1169,7 +1244,7 @@ const main = async (): Promise<void> => {
       );
     } else cmdRevise(dir, rest[0], text(1), message);
   }
-  else if (verb === "remove") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest.length !== 1) usage(); else cmdRemove(dir, rest[0], message); }
+  else if (verb === "remove") { warnIfUnbootstrapped(verb, dir); if (!rest[0]) usage(); else cmdRemove(dir, rest, message); }
   else if (verb === "reply") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdReply(dir, rest[0], text(1), BUTLER, message); }
   else if (verb === "answer") { warnIfUnbootstrapped(verb, dir); if (!rest[0] || rest[1] === undefined) usage(); else await cmdAnswer(dir, rest[0], text(1), BUTLER, message); }
   else if (verb === "mark") {

@@ -2,7 +2,9 @@
 
 **Found:** 2026-08-12, while cutting 77 blocks of superseded deliberation out of
 `docs/newsprint-lifetime.zettel`.
-**Status:** filed, NOT fixed. Measured against `main` at `a03de9e`.
+**Status:** FIXED 2026-08-12 (both parts). Originally measured against `main` at `a03de9e`.
+**Correction:** § 2b's first diagnosis — "each invocation loads the whole record" — was WRONG.
+Loading is 67ms. See § 2b below for the measured cause, which is worse.
 **Files:** `tools/zettel-cli/src/help.ts:213-244`, `tools/zettel-cli/src/index.ts:1172`,
 `tools/zettel-cli/src/index.ts:541`
 
@@ -78,16 +80,33 @@ so "remove this section" is not expressible. This is the grain doctrine's own wo
 around: *a verb that cannot take the grain you have refuses by naming the verb that can* —
 here there is no grain to have, and nothing refuses, because nothing was asked.
 
-### 2b. It costs 5.96 seconds per block, and the cost is invisible
+### 2b. It costs seconds per block — and NOT for the reason first filed
+
+The first draft of this section said each invocation loads the whole record. That is wrong,
+and the truth is worse. Measured on this record (110 blocks, 30k atoms):
 
 ```
-$ /usr/bin/time -p zettel remove <dir> <handle>
-real 5.96
+bodyReadings(doc)        8499ms   <- the reading for all 110 blocks
+bodyReadings(doc) again  7659ms   <- NOT memoized; the second call pays again
+blockReading(doc, one)   7627ms   <- ONE block costs the same as all of them
+materialize(doc)          828ms   (and memoizes to 0)
+readDir + new Client       67ms
 ```
 
-Each invocation loads the whole record. Cutting 77 blocks is **77 process spawns and
-roughly 7.6 minutes**, and nothing in the usage line suggests that removing a section is an
-operation measured in minutes.
+Loading is 67ms. **The cost is reading construction**, it is paid in full to resolve a
+single handle, and nothing memoizes it across calls. So `zettel read --block X` costs the
+same as `zettel read`, and removing a 77-block section was 77 whole-document readings.
+
+Measured end to end, against identical copies of the same record:
+
+| | invocations | elapsed |
+|---|---|---|
+| one handle per call | 77 | **508s** (8m28s) |
+| one call, 77 handles | 1 | **9s** |
+
+Both arrive at a byte-identical document. **FIXED** by having `remove` build one reading for
+the whole call and delete in descending offset order — see § Fixed below. The underlying
+defect that `blockReading` costs a full reading is NOT fixed; this routes around it.
 
 ### 2c. `remove --help` says nothing about comment threads
 
@@ -103,6 +122,22 @@ body* it hosts, even when that thread is anchored to a different block at the ot
 the document, and `read --block --marks` reports `anchors: none` immediately beforehand.
 That is recorded in `docs/newsprint-lifetime.zettel` (thread `4576.YWdlbnQvc2Vzc2lvbi1ubC0zYzlm`,
 with a bisect transcript) and is still open.
+
+### FIXED
+
+`remove` now takes any number of handles: one reading for the call, every handle resolved
+before anything is written (a bad one among good ones removes nothing), a repeated handle
+refused rather than silently taking whatever moved into its place, and deletion in
+**descending offset order** so one reading stays valid throughout — deleting in the order
+given would not fail to find the next handle, it would delete a WRONG RANGE.
+
+Gated by `test/remove-many.test.ts`, which asserts the SURVIVORS byte-for-byte. Both claims
+were mutation-checked: reversing the sort turns three gates red, and dropping the duplicate
+guard turns a fourth red — that fourth had passed vacuously before the feature existed,
+because every multi-handle call refused with usage.
+
+§ 2c is fixed too: `remove --help` now states what a removal can cost a thread, including
+the part `--marks` cannot tell you.
 
 ### The workaround every author has to invent
 

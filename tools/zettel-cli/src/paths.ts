@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -21,6 +22,38 @@ declare const __BUNDLE__: boolean | undefined;
 // source mode the identifier genuinely does not exist, which is why the `typeof` guard is
 // load-bearing rather than defensive: a bare reference would throw ReferenceError at import.
 export const BUNDLED: boolean = typeof __BUNDLE__ !== "undefined" && __BUNDLE__ === true;
+
+declare const __BUILD_SHA__: string | undefined;
+
+// WHICH BUILD THIS IS — stamped the same way and for the same reason as BUNDLED above.
+//
+// The defect that made this necessary, 2026-08-12: the installed CLI predated `main` and
+// nothing could tell. `package.json` said `0.1.0` in both the checkout and the install, so the
+// one field built to distinguish them could not, and `zettel --version` did not exist at all —
+// the question fell through to the front page and exited 0. An agent verifying whether a fix
+// had shipped ran `zettel revise --help`, read help text older than the fix, and correctly
+// reported a defect that had already been closed. Worse: the anchor-damage receipt that fix
+// added was not in the binary either, so the safety mechanism the repository believed it had
+// was absent at the only place anyone types.
+//
+// A hand-bumped semver cannot fix this, because the failure IS someone not remembering. A
+// commit sha is derived from the thing it describes, so it cannot be forgotten — only wrong,
+// and only if the build itself is wrong.
+//
+// `"source"` is the truth in source mode, not a fallback: there is no build, so there is no
+// build to name.
+export const BUILD_SHA: string = typeof __BUILD_SHA__ === "string" ? __BUILD_SHA__ : "source";
+
+declare const __PKG_VERSION__: string | undefined;
+
+// Stamped rather than read from package.json at runtime: in bundle mode package.json sits
+// outside `dist/` and resolving up out of the bundle is exactly the filesystem inference the
+// BUNDLED comment above rejects. In source mode the file is a known sibling, so read it.
+export const PKG_VERSION: string = typeof __PKG_VERSION__ === "string"
+  ? __PKG_VERSION__
+  : (JSON.parse(
+      readFileSync(join(dirname(dirname(fileURLToPath(import.meta.url))), "package.json"), "utf8"),
+    ) as { version: string }).version;
 
 // This module's own directory. NEVER process.cwd() -- `zettel edit` is run from wherever the
 // operator happens to be standing, and in bundle mode that is a directory with no relationship

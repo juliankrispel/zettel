@@ -234,13 +234,25 @@ export const VERBS: Record<string, VerbHelp> = {
       "replacement prose. Otherwise everything after the handle is new text, verbatim.",
   },
   remove: {
-    usage: "zettel remove [-m <message>] <dir> <block-handle>",
+    usage: "zettel remove [-m <message>] <dir> <block-handle> [block-handle ...]",
     example: "zettel remove thesis.zettel BLOCK-HANDLE",
     prose:
-      "Removes one live body block as a new attributed tombstone transaction.\n" +
-      "It prints the exact text it removed through the end of stdout, so you can\n" +
-      "see what happened. A stale handle refuses instead of sliding to a neighbour;\n" +
-      "the record history is never rewritten.",
+      "Removes live body blocks as new attributed tombstone transactions.\n" +
+      "A stale handle refuses instead of sliding to a neighbour, a repeated handle\n" +
+      "refuses rather than removing whatever moved into its place, and the record\n" +
+      "history is never rewritten.\n" +
+      "Give several handles to remove a section in ONE pass. Every handle is checked\n" +
+      "before anything is written, so a bad one among good ones removes nothing; and\n" +
+      "the reading is built once, which is the whole point — one handle and a hundred\n" +
+      "cost the same, while a hundred separate commands cost a hundred readings.\n" +
+      "One handle prints the exact bytes it removed through the end of stdout. Several\n" +
+      "print each block after a line naming it, in document order.\n" +
+      "WHAT IT CAN COST A CONVERSATION: a comment thread's replies are stored INSIDE\n" +
+      "some block, which is often NOT the block its anchor points at. Removing the\n" +
+      "block that happens to hold them destroys that thread wherever it was anchored,\n" +
+      "and 'read --block --marks' cannot warn you — it reports the anchors pointing\n" +
+      "INTO a block, not the thread bodies living in it. Removing a section is worth\n" +
+      "rehearsing against a copy first, comparing 'read --comments' before and after.",
   },
   reply: {
     usage: "zettel reply [--butler <url>] [-m <message>] <dir> <thread-handle> <markdown>",
