@@ -1,0 +1,1 @@
+{"agent":"cc/edit-holds-its-butler","meta":{"agent":"cc/edit-holds-its-butler","origin":"delete","time":1786537459084},"ops":[{"deleteIds":[{"agent":"cc/edit-holds-its-butler","counter":16661},{"agent":"cc/edit-holds-its-butler","counter":16662}],"livenessId":{"agent":"cc/edit-holds-its-butler","counter":16667},"op":"splice"}],"range":"16667","seq":133,"tv":0}
