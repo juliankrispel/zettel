@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { test, expect, beforeEach, afterEach } from "vitest";
 import { doc, marker, text, island, pid, materialize, spliceAt, tx, type Doc, type Transaction } from "@zettel/model";
+import { tableIsland, cellKey, registerBuiltinIslandsForTest } from "@zettel/test-islands";
 import { mount, type MountHandle } from "./mount.js";
+
+// Fix round 2: the registered-island composition gate below needs a REAL island view facet
+// (a table's own rendered shell has an interior DOM textContent, unlike the unregistered
+// island Step 4b's gate uses -- see that gate's own comment). Idempotent; matches
+// islands-integration.test.ts's / mount.table.test.ts's own registration convention.
+registerBuiltinIslandsForTest();
 
 const twoParas = () =>
   doc(
@@ -378,12 +385,17 @@ test("the composed edit is stamped with this mount's agent, not a composition-sp
 
 // Step 4b -- the crossed gate: islands and composition are two features flowing through
 // one data shape (blockModelTextOf/blockTextOf's shared per-position spelling), and no
-// isolated fixture covers the cross-product. `island(...)` here is left UNREGISTERED
-// (no view facet), so render.ts's generic placeholder path renders it as a single "￼"
-// text node inline within the SAME paragraph as the surrounding text runs -- exactly
-// the shape block-text.ts's own agedDoc fixture (block-text.test.ts) models at the Doc
-// level. See islands-integration.test.ts for how a REGISTERED (table/figure) island
-// mount is set up; this gate deliberately does not need one.
+// isolated fixture covers the cross-product. `island(...)` here uses an UNREGISTERED type
+// (no view facet) -- deliberately NOT "table", because fix round 2 added a `registerBuiltinIslandsForTest()`
+// call at this file's module scope (for the REGISTERED-island gate further down), which
+// registers "table" globally for every test in this file; naming this island "table" would
+// pick up that facet and try to render it as a REAL table with none of `tableIsland`'s
+// required row/col/slot props, crashing island-table's projector. "unregistered-widget"
+// stays outside every name `registerBuiltinIslandsForTest` knows, so render.ts's generic
+// placeholder path renders it as a single "￼" text node inline within the SAME paragraph
+// as the surrounding text runs -- exactly the shape block-text.ts's own agedDoc fixture
+// (block-text.test.ts) models at the Doc level. See islands-integration.test.ts for how a
+// REGISTERED (table/figure) island mount is set up; this gate deliberately does not need one.
 // Deliberately a REPLACING composition, not a trailing append: appending after the
 // island is a pure insertion at the caret, which the OLD (pre-Task-5) caret-minus-
 // length code gets right by accident -- exactly like G-A1/G-A2/G-A3 above, which all
@@ -399,7 +411,7 @@ test("composition after an inline island in the same block: a REPLACING composit
   const d: Doc = doc(
     marker(markerId, "paragraph"),
     text(pid("isl", 10), "ab"),
-    island(islandId, "table"),
+    island(islandId, "unregistered-widget"),
     text(pid("isl", 30), "c"),
   );
   const host = document.createElement("div");
@@ -428,6 +440,67 @@ test("composition after an inline island in the same block: a REPLACING composit
     const afterDoc = h.getDoc();
     expect(afterDoc.store.offsetOf(islandId)).toBe(3); // marker@0, 'a'@1, 'b'@2, island@3
     expect(afterDoc.store.isDeleted(islandId)).toBe(false);
+  } finally {
+    h.destroy();
+    host.remove();
+  }
+});
+
+// FIX ROUND 2, finding 2: the crossed gate above uses an UNREGISTERED island (no view
+// facet), which render.ts renders as a plain single-char "￼" Text node -- so the
+// island-opacity branch inside `liveInlineLeaves` (mount.ts: the `data-z-island` early
+// return that stops the walk from descending into an island's rendered interior) is never
+// actually exercised by that gate: a bare Text node was never going to be descended into
+// either way. A REGISTERED island's shell (here, a real 1x1 `tableIsland`) has a genuine
+// rendered INTERIOR -- its own nested `<p>` host, itself containing real DOM nodes -- so
+// this is the gate that proves the opacity branch is load-bearing, not just written.
+test("composition after a REGISTERED island in the same block does not misfire the stale-map guard: model correct, island untouched, staleMapDeclines() stays 0 (fix round 2)", () => {
+  const markerId = pid("gp", 0);
+  const tableId = pid("gtbl", 0);
+  const rowId = pid("grow", 0);
+  const colId = pid("gcol", 0);
+  const cellSlot = cellKey(rowId, colId);
+  const cellDoc = doc(marker(pid("gcm", 0), "paragraph"), text(pid("gcx", 0), "X"));
+  const t = tableIsland(tableId, [rowId], [colId], { [cellSlot]: cellDoc });
+  const d: Doc = doc(
+    marker(markerId, "paragraph"),
+    text(pid("gp", 10), "ab"),
+    t,
+    text(pid("gp", 30), "c"),
+  );
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const h = mount(host, d, { agent: "a" });
+  try {
+    // The OUTER paragraph is the first <p> in document order (the table's own cell <p> is
+    // nested inside it, encountered later in a pre-order query) -- confirmed by structure,
+    // not assumed: three own-inline children (text "ab", the <table> island shell, text "c").
+    const p0 = host.querySelector("p")!;
+    expect(p0.childNodes).toHaveLength(3);
+    const islandShell = p0.childNodes[1] as HTMLElement;
+    expect(islandShell.tagName).toBe("TABLE");
+    expect(islandShell.hasAttribute("data-z-island")).toBe(true);
+    const cNode = p0.childNodes[2]!;
+    expect(cNode.textContent).toBe("c");
+
+    putCaret(cNode, 1); // caret at the end of "c", before composing
+    p0.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    cNode.textContent = "sea"; // Gboard recomposes "c" -> "sea" IN PLACE, not appended
+    putCaret(cNode, 3);
+    p0.dispatchEvent(new CompositionEvent("compositionend", { data: "sea", bubbles: true }));
+
+    // (a) the composed text lands correctly, past a REGISTERED island's opaque interior.
+    expect(materialize(h.getDoc())).toBe(" ab￼sea");
+    // (b) the island survives untouched: same id, still live, same offset.
+    const afterDoc = h.getDoc();
+    expect(afterDoc.store.offsetOf(tableId)).toBe(3); // marker@0, 'a'@1, 'b'@2, island@3
+    expect(afterDoc.store.isDeleted(tableId)).toBe(false);
+    // (c) the guard did NOT misfire. This is an ordinary in-place composition (no node
+    // added or removed anywhere in the block), so the map is not stale -- if the
+    // island-opacity branch were missing, liveInlineLeaves would descend into the table's
+    // rendered interior and find far more leaves than entry.inlines recorded, which would
+    // flip this to a (wrong) decline instead.
+    expect(h.staleMapDeclines()).toBe(0);
   } finally {
     h.destroy();
     host.remove();

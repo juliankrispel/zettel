@@ -3340,12 +3340,21 @@ export const mount = (
     // mount.composition.test.ts for the reproduction).
     //
     // NOT `blockTextOf(entry) !== el.textContent` (the reviewer's own cheap first suggestion,
-    // rejected): `el.textContent` descends into a registered island's rendered INTERIOR (a
-    // table's cells), which `blockTextOf`'s `OBJECT_REPLACEMENT` placeholder never includes --
-    // that would decline EVERY island-bearing composition unconditionally, destroying exactly
-    // what Step 4b's crossed gate established. This instead walks the SAME shape
-    // `entry.inlines` was built from (`liveInlineLeaves`, above) and compares that walk's
-    // result, by NODE IDENTITY and ORDER, against what's recorded.
+    // rejected). Precisely: for a REGISTERED island (one with a view facet -- render.ts:238
+    // records its shell element with `len: 1`, "ONE opaque inline position"), that shell's DOM
+    // textContent is the concatenation of everything rendered inside it (a table's cells, say),
+    // which `blockTextOf`'s single `OBJECT_REPLACEMENT` placeholder never includes -- so the two
+    // sides would never agree for any block holding a REGISTERED island, staleness or not, and
+    // this predicate would decline every such composition unconditionally. (An UNREGISTERED
+    // island -- no view facet -- renders as a literal `"￼"` Text node via render.ts's generic
+    // placeholder path, render.ts:246-247, so for THAT case the naive comparison happens to
+    // read identically on both sides and would not misfire; Step 4b's crossed gate uses an
+    // unregistered island for exactly this reason, so it alone would not have caught this.) The
+    // registered-island case is what a REGISTERED-island composition gate below exists to prove
+    // this predicate handles correctly, where the naive one would not. This instead walks the
+    // SAME shape `entry.inlines` was built from (`liveInlineLeaves`, above) and compares that
+    // walk's result, by NODE IDENTITY and ORDER, against what's recorded -- an island shell is
+    // ONE leaf on both sides regardless of what facet.render() put inside it.
     //
     // HONEST LIMITS, stated rather than overclaimed: this detects an ADDED or REMOVED leaf
     // node -- exactly Gboard's node-split (shrink + new sibling). It does NOT detect a
@@ -3354,6 +3363,49 @@ export const mount = (
     // gives no signal to distinguish that from an ordinary in-place textContent edit (which
     // `blockTextOf` already reads correctly), so that case is not attempted here and is not
     // claimed to be covered.
+    //
+    // A SECOND, NARROWER gap in the same family (fix round 2): this predicate compares node
+    // IDENTITY and COUNT, never `len`. `blockTextOf` reads each recorded node's LIVE
+    // `textContent` (correct, and how the inverter reads the composed text at all), but
+    // `domPointToOffset` (selection.ts) -- the ONE caret reader, used both for
+    // `onCompositionEnd`'s own `caretOffset` and for restoring a caret on undo/redo -- sums
+    // the RECORDED `entry.inlines[].len` whenever a caret is addressed to the BLOCK ELEMENT
+    // itself rather than to a text node directly (the `node === el` branch's own-inline-sum
+    // loop, and the mark-wrapper/fallback branches' identical `acc += inl.len` pattern).
+    // `len` is exactly what the map's staleness (or lack of it) can't speak to: EVERY
+    // composition makes the live text longer (or shorter) than the `len` recorded at the
+    // last render BY CONSTRUCTION -- that gap between recorded and live length is the thing
+    // the inverter exists to reconcile, not a symptom of staleness. So when the caret is
+    // addressed to the block element (not the text node) after an IN-PLACE text change with
+    // NO node added or removed -- e.g. composing "Say helo" -> "Say hello" with the caret
+    // read as `(blockEl, 1)`, "after this one child node", rather than `(textNode, 9)` --
+    // `mapIsStaleFor` correctly reports NOT stale (the node set is unchanged, so it should:
+    // the composed TEXT is real and belongs in the model), the inverter commits the correct
+    // model text, but the caret offset `domPointToOffset` computes for that same DOM point
+    // sums the OLD recorded `len` (8, "helo") instead of the new live length (9, "hello") --
+    // landing the caret one position short of where the composed text actually ends
+    // (absolute 9 instead of 10 for this example), and because `commitOps`'s derived
+    // `selBefore` is built from that same wrong `caretAfter` (see commitOps's own comment),
+    // the pre-composition caret undo restores to is ALSO wrong by the same delta. The TEXT
+    // is unaffected; only the CARET (both the immediate post-composition one and the
+    // derived undo target) is off.
+    //
+    // This predicate CANNOT catch it: a `len`-vs-live-length comparison is indistinguishable
+    // from the normal, expected state of every in-flight composition (see the "would decline
+    // every composition, disabling IME input entirely" reasoning below -- the exact same
+    // argument, one level more specific). Closing it for real means changing
+    // `domPointToOffset`'s block-element-addressed branch to resolve against LIVE text
+    // rather than recorded `len` -- a shared selection seam every caller of that function
+    // relies on, not something scoped to composition -- and is out of scope for this task.
+    // No test is added for this: there is nothing this guard can gate, and a test asserting
+    // the wrong caret would enshrine the defect rather than pin a fix.
+    //
+    // DO NOT "fix" this by extending the check above to compare `inline.len` against live
+    // text length: `len` is the MODEL length recorded at the last render, and every
+    // composition makes the live text longer than that by construction -- adding that
+    // comparison here would make EVERY composition read as stale and decline, which disables
+    // IME input entirely. This paragraph exists so that temptation is refused with the
+    // reasoning attached, not just the conclusion.
     const mapIsStaleFor = (el: HTMLElement, entry: OffsetMapEntry): boolean => {
       const live = liveInlineLeaves(el);
       if (live.length !== entry.inlines.length) return true;
