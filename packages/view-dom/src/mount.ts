@@ -5,7 +5,7 @@ import { offsetToDomPoint, domPointToOffset, nearestRenderedOffset, findBlock } 
 import { intentOf, markIntentOf, rangeFullyMarked, uniformLinkValue, planEdit, isComposition, type Intent } from "./input.js";
 import { targetRangeToModel, type StaticRangeLike } from "./range.js";
 import { chooseRange } from "./valve.js";
-import type { OffsetMap, OffsetMapEntry } from "./render.js";
+import { zid, type OffsetMap, type OffsetMapEntry } from "./render.js";
 import { blockTextOf, blockModelTextOf } from "./block-text.js";
 import { invertBlockText } from "./invert.js";
 import { getIslandView } from "./islands/island-registry.js";
@@ -99,6 +99,23 @@ export interface MountHandle {
   composedMutations(): number;
   crossBlockDeclines(): number;
   staleMapDeclines(): number;
+  // THE DIVERGENCE ORACLE (Task 6): does the DOM still say what the model says, per block?
+  // The four counters above answer "did something happen"; this answers "did we end up
+  // right" -- the question the composition inverter actually has to get correct. Empty
+  // means the DOM and the model agree everywhere.
+  //
+  // A QUERYABLE CAPABILITY, not a private assertion: docs/roadmap.zettel's "Foreign hands
+  // on the DOM" row (extensions, translation, dictation) inherits this by name and
+  // describes itself as classification rather than construction -- which is only true if
+  // it can call this. Keep it callable and keep its shape stable.
+  //
+  // Names the block and BOTH strings, not a count: the reading that matters is taken on a
+  // phone by someone who will not be running a debugger, so a nonzero result has to be
+  // self-explanatory when pasted.
+  //
+  // ROOT-BINDING-ONLY (same limitation as selectionOffsets/applyExternal's caret snapshot):
+  // reports the root host's own blocks, not a nested editing host's (a table cell's).
+  divergence(): { blockId: string; domText: string; modelText: string }[];
   bailed(): number;
   fallbacks(): number;
   multiRange(): number;
@@ -3413,6 +3430,46 @@ export const mount = (
       return false;
     };
 
+    // THE DIVERGENCE ORACLE (Task 6). See MountHandle.divergence's own doc comment for the
+    // "why a capability, not an assertion" and "why names + strings, not a count" reasoning;
+    // this is the implementation.
+    //
+    // Walks THIS binding's own OffsetMap (`map.blocks`, one entry per live block this host
+    // renders) and, for each block, diffs `blockTextOf(entry)` (the DOM read, in model-offset
+    // space -- block-text.ts) against `blockModelTextOf(ctx.getDoc(), entry.markerId)` (the
+    // SAME model-offset space, read from the Doc directly). Never `Reading.blockSpan(...).text`
+    // -- that omits islands entirely (see block-text.ts's header), which would make every
+    // island-bearing block report a permanent false divergence.
+    //
+    // THE STALE-MAP INTERACTION (brief item 5): `mapIsStaleFor` exists because the recorded
+    // node set can stop describing a block's LIVE DOM structure (Gboard's mid-composition
+    // node split -- see mapIsStaleFor's own comment). When that's true, `blockTextOf(entry)`
+    // reads the OLD node(s) and can come back short or wrong even though nothing is actually
+    // wrong between the model and what the user is looking at -- the map is stale, not the
+    // content. Reporting that as a "divergence" would conflate two distinct questions
+    // ("does the DOM disagree with the model" vs. "is our bookkeeping of the DOM current")
+    // under one name, which is exactly the discipline this slice's separate counters (escapes /
+    // composedMutations / crossBlockDeclines / staleMapDeclines) exist to avoid. So a stale
+    // block is SKIPPED here, not reported: `staleMapDeclines()` is already the instrument for
+    // "the map went stale" -- a caller who wants that fact reads it from there, not by
+    // pattern-matching divergence() output. This keeps divergence() answering exactly one
+    // question -- "post-commit, does the DOM agree with the model" -- and keeps it silent
+    // exactly when that question cannot honestly be asked of a block whose map is mid-flight.
+    const divergence = (): { blockId: string; domText: string; modelText: string }[] => {
+      const out: { blockId: string; domText: string; modelText: string }[] = [];
+      const doc = ctx.getDoc();
+      for (const [el, entry] of map.blocks) {
+        const modelText = blockModelTextOf(doc, entry.markerId);
+        if (modelText === null) continue; // never seen, or a deleted marker -- no block to report.
+        if (mapIsStaleFor(el, entry)) continue; // map staleness has its own instrument; see above.
+        const domText = blockTextOf(entry);
+        if (domText !== modelText) {
+          out.push({ blockId: el.getAttribute("data-z") ?? zid(entry.markerId), domText, modelText });
+        }
+      }
+      return out;
+    };
+
     hostEl.addEventListener("beforeinput", onInput as EventListener);
     // capture:true isn't needed -- hostEl IS the target for a Cmd+Z pressed
     // while focus is inside it (keydown bubbles), same as beforeinput above.
@@ -3636,6 +3693,7 @@ export const mount = (
       },
       activeMarks,
       selectionOffsets,
+      divergence,
       debugResolveDomPoint: (node: Node, offset: number): number => domPointToOffset(ctx.getDoc(), map, node, offset),
       debugSnapshotCaretAsAnchor: snapshotCaretAsAnchor,
       debugRestoreCaretFromAnchor: restoreCaretFromAnchor,
@@ -4034,6 +4092,7 @@ export const mount = (
     // inside a table cell is foreign to the root binding, so this returns null for it (the
     // Minor nested-host limitation -- see the interface doc comment).
     selectionOffsets: () => rootBinding.selectionOffsets(),
+    divergence: () => rootBinding.divergence(),
     subscribe: (listener) => subscribe(listener),
     debugResolveDomPoint: (node, offset) => rootBinding.debugResolveDomPoint(node, offset),
     debugSnapshotCaretAsAnchor: () => rootBinding.debugSnapshotCaretAsAnchor(),

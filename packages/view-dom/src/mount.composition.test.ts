@@ -356,6 +356,34 @@ test("a composition that SPLITS the block's recorded text node does not destroy 
   }
 });
 
+// Task 6, the stale-map interaction (brief item 5): a stale OffsetMap makes `blockTextOf`
+// read back the OLD (short) recorded node, not the block's true live text -- so without a
+// guard, divergence() would report a SPURIOUS, WRONG "Say " vs. "Say helo" divergence for
+// the exact scenario above, which is really a bookkeeping staleness, not a genuine
+// model/DOM disagreement. That question already has its own instrument
+// (staleMapDeclines()); divergence() defers to it by skipping the block rather than
+// reporting a misleading half-truth.
+test("divergence() does not report a stale-map artifact as a divergence -- staleMapDeclines() is the instrument for that", () => {
+  const { host, handle: h } = mountOneParaWith("Say helo");
+  try {
+    const p = host.querySelectorAll("p")[0]!;
+    const recorded = p.firstChild as Text;
+
+    p.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    recorded.textContent = "Say ";
+    const newNode = document.createTextNode("hello");
+    p.insertBefore(newNode, recorded.nextSibling);
+    putCaret(newNode, 5);
+    p.dispatchEvent(new CompositionEvent("compositionend", { data: "hello", bubbles: true }));
+
+    expect(h.staleMapDeclines()).toBe(1); // sanity: this IS the stale-map path.
+    expect(h.divergence()).toEqual([]); // no spurious report -- staleMapDeclines() already says so.
+  } finally {
+    h.destroy();
+    host.remove();
+  }
+});
+
 // FIX ROUND 1, IMPORTANT 2: selBefore must be DERIVED (caretAfter walked back by the commit's
 // own net position delta), not merely CLAMPED into range -- a mid-block composition is where
 // the two diverge. Every other undo fixture in this file composes at the END of a block, where
@@ -551,6 +579,43 @@ test("composition after a REGISTERED island in the same block does not misfire t
     // rendered interior and find far more leaves than entry.inlines recorded, which would
     // flip this to a (wrong) decline instead.
     expect(h.staleMapDeclines()).toBe(0);
+  } finally {
+    h.destroy();
+    host.remove();
+  }
+});
+
+// Task 6: the divergence oracle. The four counters answer "did something happen"; this
+// answers "did we end up right" -- a direct correctness check, per block, rather than a
+// proxy inferred from counter values.
+test("after a composition commit the model and DOM agree -- divergence is empty", () => {
+  const { host, handle: h } = mountOneParaWith("Say helo");
+  try {
+    const p = host.querySelectorAll("p")[0]!;
+    p.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    p.firstChild!.textContent = "Say hello";
+    putCaret(p.firstChild!, 9);
+    p.dispatchEvent(new CompositionEvent("compositionend", { data: "hello", bubbles: true }));
+
+    expect(h.divergence()).toEqual([]);
+  } finally {
+    h.destroy();
+    host.remove();
+  }
+});
+
+test("divergence NAMES the block and both strings when they disagree", () => {
+  const { host, handle: h } = mountOneParaWith("Say helo");
+  try {
+    const p = host.querySelectorAll("p")[0]!;
+    // A mutation with no composition and no commit: the DOM now disagrees with the model.
+    p.firstChild!.textContent = "Say hello";
+
+    const d = h.divergence();
+    expect(d.length).toBe(1);
+    expect(d[0]!.domText).toBe("Say hello");
+    expect(d[0]!.modelText).toBe("Say helo");
+    expect(d[0]!.blockId).toBeTruthy();
   } finally {
     h.destroy();
     host.remove();

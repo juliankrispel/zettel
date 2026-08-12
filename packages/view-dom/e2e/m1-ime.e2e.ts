@@ -17,6 +17,7 @@ declare global {
       composedMutations(): number;
       crossBlockDeclines(): number;
       staleMapDeclines(): number;
+      divergence(): { blockId: string; domText: string; modelText: string }[];
     };
   }
 }

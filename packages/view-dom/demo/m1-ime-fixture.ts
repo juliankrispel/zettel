@@ -41,14 +41,19 @@ const handle = mount(host as HTMLElement, start, { agent: "a" });
 // split) -- a different question from crossBlockDeclines, so its own
 // counter rather than folded into that one. This fixture is minimal on
 // purpose, upgraded to the real newsprint surface once Task 8 lands.
+// Task 6: divergence() -- the direct correctness oracle (does the DOM still say what the
+// model says, per block) -- exposed alongside the four counters, same discipline: a
+// device-pass reading taken off this fixture must be able to name it.
 (window as unknown as { __zettel: {
   materialize(): string; escapes(): number;
   composedMutations(): number; crossBlockDeclines(): number;
   staleMapDeclines(): number;
+  divergence(): { blockId: string; domText: string; modelText: string }[];
 } }).__zettel = {
   materialize: () => materialize(handle.getDoc()),
   escapes: () => handle.escapes(),
   composedMutations: () => handle.composedMutations(),
   crossBlockDeclines: () => handle.crossBlockDeclines(),
   staleMapDeclines: () => handle.staleMapDeclines(),
+  divergence: () => handle.divergence(),
 };

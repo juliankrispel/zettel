@@ -19,6 +19,7 @@ declare global {
     __zettel: {
       materialize(): string; escapes(): number;
       composedMutations(): number; crossBlockDeclines(): number;
+      divergence(): { blockId: string; domText: string; modelText: string }[];
     };
   }
 }
