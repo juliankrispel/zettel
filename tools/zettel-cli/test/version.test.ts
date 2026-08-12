@@ -1,0 +1,119 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { stalenessWarning, versionLine } from "../src/version.ts";
+
+// Task-board row 42. The installed CLI predated `main`, `package.json` said 0.1.0 in both
+// places, and `zettel --version` did not exist — so the one question that would have caught it
+// was answered with the front page and exit 0.
+
+const CLI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
+const CLI_ENTRY = join(CLI_DIR, "src", "index.ts");
+const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
+
+const cli = (args: string[], cwd: string = CLI_DIR) =>
+  spawnSync("node", ["--import", TSX_LOADER, CLI_ENTRY, ...args], { cwd, encoding: "utf8" });
+
+/** A throwaway git repo with a `tools/` path, so commits can be made to land in scope. */
+const repo = (label: string): { dir: string; git: (args: string[]) => string; commit: (file: string, body: string) => string } => {
+  const dir = mkdtempSync(join(tmpdir(), `zettel-version-${label}-`));
+  const git = (args: string[]): string =>
+    execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  git(["init", "-q", "-b", "main"]);
+  git(["config", "user.email", "test@example.com"]);
+  git(["config", "user.name", "test"]);
+  const commit = (file: string, body: string): string => {
+    mkdirSync(dirname(join(dir, file)), { recursive: true });
+    writeFileSync(join(dir, file), body);
+    git(["add", file]);
+    git(["commit", "-q", "-m", `add ${file}`]);
+    return git(["rev-parse", "--short", "HEAD"]);
+  };
+  return { dir, git, commit };
+};
+
+test("--version answers with a build, and is NOT the front page", () => {
+  const result = cli(["--version"]);
+  assert.equal(result.status, 0, result.stderr);
+  // The exact defect: this used to print the QUICK START screen and exit 0.
+  assert.doesNotMatch(result.stdout, /QUICK START/, "--version must not fall through to the front page");
+  assert.match(result.stdout.trim(), /^zettel \d+\.\d+\.\d+ \(.+\)$/, result.stdout);
+});
+
+test("-v is the same question", () => {
+  assert.equal(cli(["-v"]).stdout, cli(["--version"]).stdout);
+});
+
+test("versionLine names `source` when there is no build to name", () => {
+  // Running from source, so this is the honest answer rather than a fallback.
+  assert.match(versionLine(), /\(source\)$/);
+});
+
+test("source mode warns about nothing — there is no build to be stale", () => {
+  assert.equal(stalenessWarning(CLI_DIR), null);
+});
+
+test("a real verb prints no staleness line on stdout, ever", () => {
+  // STDERR is the only acceptable channel: `remove` echoes removed bytes on stdout and the
+  // payload owns EOF, so a warning there would turn an exact echo into a near-copy.
+  const record = join(mkdtempSync(join(tmpdir(), "zettel-version-record-")), "r.zettel");
+  const env = { ...process.env, ZETTEL_AGENT: "agent/version-test" };
+  const init = spawnSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "init", record], { env, encoding: "utf8" });
+  assert.equal(init.status, 0, init.stderr);
+  const read = spawnSync("node", ["--import", TSX_LOADER, CLI_ENTRY, "read", record], { env, encoding: "utf8" });
+  assert.equal(read.status, 0, read.stderr);
+  assert.doesNotMatch(read.stdout, /^zettel: /m, "no diagnostic may reach stdout");
+});
+
+test("outside any checkout there is nothing to be behind", () => {
+  const nowhere = mkdtempSync(join(tmpdir(), "zettel-version-nowhere-"));
+  assert.equal(stalenessWarning(nowhere, "abc1234"), null);
+});
+
+test("a build from a commit this checkout has never seen is named as unrelated, not as behind", () => {
+  const r = repo("unknown");
+  r.commit("tools/a.ts", "one");
+  const warning = stalenessWarning(r.dir, "0000000");
+  assert.ok(warning, "an unknown stamp must say something");
+  assert.match(warning, /does not contain/);
+  assert.doesNotMatch(warning, /behind/, "unrelated is not the same claim as behind");
+});
+
+test("a build level with the checkout says nothing at all", () => {
+  const r = repo("level");
+  const head = r.commit("tools/a.ts", "one");
+  assert.equal(stalenessWarning(r.dir, head), null);
+});
+
+test("commits touching tools/ or packages/ count as behind; commits elsewhere do not", () => {
+  const r = repo("scope");
+  const base = r.commit("tools/a.ts", "one");
+
+  // A commit that cannot change what the binary does must not nag.
+  r.commit("docs/note.md", "just prose");
+  assert.equal(stalenessWarning(r.dir, base), null, "a docs-only commit must not read as behind");
+
+  // A commit that can.
+  r.commit("tools/b.ts", "two");
+  const one = stalenessWarning(r.dir, base);
+  assert.ok(one);
+  assert.match(one, /1 commit behind/);
+
+  r.commit("packages/c.ts", "three");
+  const two = stalenessWarning(r.dir, base);
+  assert.ok(two);
+  assert.match(two, /2 commits behind/, "packages/ counts too, and the plural is right");
+});
+
+test("a dirty build says so even when it is level with the checkout", () => {
+  // Its sha names a commit whose contents are not what was actually built.
+  const r = repo("dirty");
+  const head = r.commit("tools/a.ts", "one");
+  const warning = stalenessWarning(r.dir, `${head}-dirty`);
+  assert.ok(warning);
+  assert.match(warning, /DIRTY/);
+});
