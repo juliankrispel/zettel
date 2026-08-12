@@ -73,6 +73,13 @@ test("append help states the complete Markdown grammar and its explicit refusals
   assert.match(prose, /Tables and list nesting deeper than one level are not supported\./);
 });
 
+test("revise help states the comment-anchor consequence without making prose immutable", () => {
+  const prose = VERBS["revise"]!.prose;
+  assert.match(prose, /Comment anchors never make prose\s+immutable/);
+  assert.match(prose, /success receipt names.*affected thread/s);
+  assert.match(prose, /partially removed or removed/);
+});
+
 test("every verb's help has a usage line and a concrete example", () => {
   for (const [verb, v] of Object.entries(VERBS)) {
     const help = renderHelp(verb);
