@@ -157,6 +157,7 @@ export const VERBS: Record<string, VerbHelp> = {
     additionalExamples: [
       "zettel read thesis.zettel --handles --json",
       "zettel read thesis.zettel --block BLOCK-HANDLE --context 1",
+      "zettel read thesis.zettel --block BLOCK-HANDLE --marks",
       "zettel read thesis.zettel --thread THREAD-HANDLE",
       "zettel read thesis.zettel --since 0",
     ],
@@ -171,6 +172,11 @@ export const VERBS: Record<string, VerbHelp> = {
       "reads one whole conversation. --handles --json gives you one stable block\n" +
       "object per line, including one frozen reading token shared by the snapshot,\n" +
       "so a batch never has to parse padded human columns.\n" +
+      "--block --marks reads that one block's MARKS rather than its prose: the\n" +
+      "effective type, the state marks over its marker, the inline spans over its\n" +
+      "text, and every thread anchored to it with the text it covers and whether\n" +
+      "that text is live, partially removed, or removed. Every mark is printed\n" +
+      "with its own handle, because retiring a mark names the op it retires.\n" +
       "--since compares the current reading with a transaction Lamport sequence.\n" +
       "It is a causal snapshot diff, not the butler's process-local event cursor;\n" +
       "if older offline writes may arrive later, take a full reading instead.\n" +

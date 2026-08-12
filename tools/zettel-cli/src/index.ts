@@ -34,6 +34,7 @@ import {
 import { renderHelp, VERBS } from "./help.ts";
 import {
   blockReading, bodyReadings, renderBody, renderBodyJson, renderThread,
+  // the mark verb's read half — see block-marks.ts
   renderThreads, unlabeledHandle,
   type BlockReading,
 } from "./reading.ts";
@@ -41,6 +42,7 @@ import { splitBeats } from "./beats.ts";
 import { findReadings, renderFindJson, renderFindText } from "./find.ts";
 import { readSince, renderSince } from "./since.ts";
 import { GRAIN_NAME, requireHandle, resolveHandle } from "./handles.ts";
+import { blockMarks, renderBlockMarks } from "./block-marks.ts";
 import {
   alreadyApplied, currentReading, liveTargetText, quotedTarget, resolveReading, targetFullyDeleted, tokenTarget, touchingAgents,
   validateMessage,
@@ -141,18 +143,31 @@ const cmdRead = (dir: string, flags: ReadonlySet<string>, scope: ReadScopeOption
   const selected = [scope.block, scope.thread, scope.since].filter((value) => value !== null);
   if (selected.length > 1) throw new Error("read: choose one scope: --block, --thread, or --since");
   if (scope.context !== null && scope.block === null) throw new Error("read: --context belongs to --block");
+  // `--marks` is a reading OF ONE BLOCK's marks. Without a block there is no address for the write
+  // half to consume, and a whole-document mark dump is a different (unspecced) reading -- so this
+  // refuses rather than quietly printing the body reading instead.
+  if (flags.has("marks") && scope.block === null) {
+    throw new Error("read: --marks reads one block's marks; add --block <handle>");
+  }
 
   const json = flags.has("json");
   if (json) {
-    if (!flags.has("handles")) throw new Error("read: --json requires --handles");
-    if (flags.has("comments") || flags.has("markdown") || flags.has("show-deleted") || selected.length > 0) {
-      throw new Error("read: --handles --json cannot be mixed with comments, markdown, deleted, or scoped output");
+    if (!flags.has("handles") && !flags.has("marks")) {
+      throw new Error("read: --json requires --handles or --marks");
     }
-    const { baseJson, txns } = readDir(dir);
-    const c = new Client(resolveSeat(dir, ARGV_AGENT)?.seat ?? "anonymous/read", baseJson, txns);
-    const output = renderBodyJson(bodyReadings(c.doc), currentReading(baseJson, txns, c.doc).token);
-    if (output.length > 0) console.log(output);
-    return;
+    if (flags.has("marks")) {
+      if (scope.block === null) throw new Error("read: --marks reads one block; add --block <handle>");
+      // handled by the --block path below, which owns both renderings
+    } else {
+      if (flags.has("comments") || flags.has("markdown") || flags.has("show-deleted") || selected.length > 0) {
+        throw new Error("read: --handles --json cannot be mixed with comments, markdown, deleted, or scoped output");
+      }
+      const { baseJson, txns } = readDir(dir);
+      const c = new Client(resolveSeat(dir, ARGV_AGENT)?.seat ?? "anonymous/read", baseJson, txns);
+      const output = renderBodyJson(bodyReadings(c.doc), currentReading(baseJson, txns, c.doc).token);
+      if (output.length > 0) console.log(output);
+      return;
+    }
   }
 
   if (scope.since !== null) {
@@ -183,6 +198,13 @@ const cmdRead = (dir: string, flags: ReadonlySet<string>, scope: ReadScopeOption
     const target = unlabeledHandle(scope.block);
     const at = rows.findIndex((row) => row.handle === target);
     if (at < 0) requireBodyBlock(c.doc, dir, target, "read --block"); // shared namespace diagnosis
+    if (flags.has("marks")) {
+      // ONE READING, TWO RENDERINGS. The JSON is what an agent parses before calling `mark
+      // --unset`, so the mark identities in both spellings come from the same computation.
+      const reading = blockMarks(c.doc, rows[at]!);
+      console.log(flags.has("json") ? JSON.stringify(reading) : renderBlockMarks(reading));
+      return;
+    }
     const chosen = rows.slice(Math.max(0, at - context), Math.min(rows.length, at + context + 1));
     console.log(renderBody(chosen, { handles: true, authors: flags.has("authors") }));
     return;
