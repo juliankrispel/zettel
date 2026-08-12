@@ -276,7 +276,7 @@ Add to `references` in the root `tsconfig.json`, after `{ "path": "packages/mode
 
 **This is not optional bookkeeping.** `tsc -b` silently skips any package the root tsconfig does not reference, and has shipped a genuinely red package as green in this repo before.
 
-Add `"@zettel/text-diff": "workspace:*"` to `dependencies` in all three: `tools/collab-proto/package.json`, `tools/zettel-cli/package.json`, `packages/view-dom/package.json`.
+Add `"@zettel/text-diff": "workspace:*"` to `tools/collab-proto/package.json` and `packages/view-dom/package.json` under `dependencies`, and to `tools/zettel-cli/package.json` under **`devDependencies`** — that package has an EMPTY `dependencies` and carries all eight `@zettel/*` as dev deps on purpose: `build.mjs` sets `packages: "bundle"` ("no `@zettel/*` on npm"), so a runtime dependency would make npm resolve a package that does not exist on the registry.
 
 Link it (the worktree's `pnpm install` from Setup does not know about a package created afterwards):
 
