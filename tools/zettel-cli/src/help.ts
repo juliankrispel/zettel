@@ -226,7 +226,10 @@ export const VERBS: Record<string, VerbHelp> = {
       "The legacy positional form remains for whole-block/structural replacement.\n" +
       "The new text is parsed through the same markdown grammar as append. Compatible\n" +
       "single-block revisions preserve the block marker; structural revisions say their\n" +
-      "blast radius and print the old text they replaced. Structured options must come\n" +
+      "blast radius and print the old text they replaced. Comment anchors never make prose\n" +
+      "immutable: when either form removes anchored positions, its success receipt names\n" +
+      "each affected thread, quotes its prior text, and says whether its anchor is now\n" +
+      "partially removed or removed. Structured options must come\n" +
       "before <dir>; an option immediately after the handle refuses instead of becoming\n" +
       "replacement prose. Otherwise everything after the handle is new text, verbatim.",
   },

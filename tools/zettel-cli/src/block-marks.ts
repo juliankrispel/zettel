@@ -40,6 +40,8 @@ export interface AnchorRow {
   readonly liveness: Liveness;
 }
 
+export type RevisionAnchorImpact = AnchorRow;
+
 export interface BlockMarksReading {
   readonly handle: string;
   readonly blockType: string;
@@ -76,10 +78,15 @@ const totalOffsetOf = (doc: Doc, a: Anchor): number | null => {
 // THREE VALUES, NOT A BOOLEAN. A partially removed anchor is the case a boolean has to lie about,
 // and it is the interesting one: the quoted testimony is no longer wholly present, but the passage
 // has not gone either. Row 40's anchor-resolution fixtures consume this field.
-const livenessOf = (doc: Doc, op: MarkOp): Liveness => {
+interface AnchorMeasure {
+  readonly removed: number;
+  readonly liveness: Liveness;
+}
+
+const measureAnchor = (doc: Doc, op: MarkOp): AnchorMeasure => {
   const s = totalOffsetOf(doc, op.start);
   const e = totalOffsetOf(doc, op.end);
-  if (s === null || e === null || e <= s) return "removed";
+  if (s === null || e === null || e <= s) return { removed: 0, liveness: "removed" };
   let total = 0;
   let live = 0;
   let at = 0;
@@ -93,20 +100,78 @@ const livenessOf = (doc: Doc, op: MarkOp): Liveness => {
     }
     at += len;
   }
-  if (total === 0 || live === 0) return "removed";
-  return live === total ? "live" : "partially removed";
+  if (total === 0 || live === 0) return { removed: total, liveness: "removed" };
+  return { removed: total - live, liveness: live === total ? "live" : "partially removed" };
+};
+
+interface ThreadAnchorState extends AnchorRow {
+  readonly at: number;
+  readonly removed: number;
+}
+
+const threadAnchorStates = (doc: Doc): readonly ThreadAnchorState[] => {
+  const retired = retiredSet(doc.markOps);
+  const threads = readThreads(doc);
+  const threadHandles = new Set(threads.map((thread) => thread.handle));
+  const anchorOpFor = new Map<string, MarkOp>();
+  for (const op of doc.markOps) {
+    if (!isLiveClaim(op, retired)) continue;
+    if (typeof op.value === "string" && threadHandles.has(op.value)) anchorOpFor.set(op.value, op);
+  }
+  const out: ThreadAnchorState[] = [];
+  for (const thread of threads) {
+    const op = anchorOpFor.get(thread.handle);
+    if (op === undefined) continue;
+    const measured = measureAnchor(doc, op);
+    out.push({
+      thread: thread.handle,
+      quoted: thread.anchorText,
+      liveness: measured.liveness,
+      at: resolveAnchor(doc, op.start),
+      removed: measured.removed,
+    });
+  }
+  return out;
+};
+
+// A revision is allowed to change commented prose. Its receipt still owes the writer the
+// consequence: which threads lost live anchored positions, what they quoted before the write,
+// and whether the surviving anchor is now partial or fully removed. Compare the TOMBSTONED count,
+// not the live count or just the three-valued label: an equal-length replacement can add exactly
+// as many live positions as it deletes, and a second edit can remove more of an already-partial
+// anchor without changing that label. Either weaker comparison would lie about the current edit.
+export const revisionAnchorImpacts = (before: Doc, after: Doc): readonly RevisionAnchorImpact[] => {
+  const afterByThread = new Map(threadAnchorStates(after).map((anchor) => [anchor.thread, anchor]));
+  const impacts: RevisionAnchorImpact[] = [];
+  for (const anchor of threadAnchorStates(before)) {
+    const afterAnchor = afterByThread.get(anchor.thread);
+    const afterRemoved = afterAnchor?.removed ?? Number.POSITIVE_INFINITY;
+    if (afterRemoved <= anchor.removed) continue;
+    impacts.push({
+      thread: anchor.thread,
+      quoted: anchor.quoted,
+      liveness: afterAnchor?.liveness ?? "removed",
+    });
+  }
+  return impacts;
+};
+
+export const renderRevisionAnchorImpacts = (impacts: readonly RevisionAnchorImpact[]): string => {
+  const count = impacts.length;
+  const out = [
+    `anchor impact: removed text ${count} thread${count === 1 ? "" : "s"} ${count === 1 ? "was" : "were"} anchored to`,
+  ];
+  for (const impact of impacts) {
+    out.push(`  thread=${impact.thread} ${JSON.stringify(impact.quoted)}  ${impact.liveness}`);
+  }
+  return out.join("\n");
 };
 
 export const blockMarks = (doc: Doc, block: BlockReading): BlockMarksReading => {
   const retired = retiredSet(doc.markOps);
   const full = materialize(doc);
-
-  // A thread's anchor mark carries the thread's handle as its VALUE (marginalia's readThreads
-  // keys on exactly that). Matching against the live thread handles avoids importing the mark
-  // type's name and cannot collide with a link href, which is never a handle.
-  const threads = readThreads(doc);
-  const threadHandles = new Set(threads.map((t) => t.handle));
-  const anchorOpFor = new Map<string, MarkOp>();
+  const threadAnchors = threadAnchorStates(doc);
+  const threadHandles = new Set(threadAnchors.map((anchor) => anchor.thread));
 
   const state: StateMark[] = [];
   const spans: SpanMark[] = [];
@@ -120,10 +185,8 @@ export const blockMarks = (doc: Doc, block: BlockReading): BlockMarksReading => 
 
   for (const op of doc.markOps) {
     if (!isLiveClaim(op, retired)) continue;
-    if (typeof op.value === "string" && threadHandles.has(op.value)) {
-      anchorOpFor.set(op.value, op);
-      continue; // an anchor is reported as an anchor, not as a span over the prose it covers
-    }
+    // Thread anchors are reported below through threadAnchorStates, not as ordinary spans.
+    if (typeof op.value === "string" && threadHandles.has(op.value)) continue;
     const s = resolveAnchor(doc, op.start);
     const e = resolveAnchor(doc, op.end);
     // A mark covering the MARKER position is block state (checked, blockType, parent). One
@@ -167,12 +230,9 @@ export const blockMarks = (doc: Doc, block: BlockReading): BlockMarksReading => 
   }
 
   const anchors: AnchorRow[] = [];
-  for (const t of threads) {
-    const op = anchorOpFor.get(t.handle);
-    if (op === undefined) continue;               // retracted: the anchor mark was removed by name
-    const at = resolveAnchor(doc, op.start);
-    if (at < block.from || at > block.to) continue; // a collapse point AT the boundary still counts
-    anchors.push({ thread: t.handle, quoted: t.anchorText, liveness: livenessOf(doc, op) });
+  for (const anchor of threadAnchors) {
+    if (anchor.at < block.from || anchor.at > block.to) continue; // a collapse point AT the boundary still counts
+    anchors.push({ thread: anchor.thread, quoted: anchor.quoted, liveness: anchor.liveness });
   }
 
   return { handle: block.handle, blockType: block.blockType, state, spans, anchors };

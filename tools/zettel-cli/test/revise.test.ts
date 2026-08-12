@@ -71,6 +71,32 @@ test("revise resolves a block handle, edits in place, and no-ops without writing
   }
 });
 
+test("revise reports comment anchors damaged by the revision", () => {
+  const root = mkdtempSync(join(tmpdir(), "zettel-revise-anchor-impact-"));
+  const dir = join(root, "record.zettel");
+  try {
+    zettel(root, ["init", dir]);
+    zettel(root, ["append", dir, "alpha beta gamma"]);
+    const handle = handleBeside(zettel(root, ["read", dir, "--handles"]), "alpha beta gamma");
+    const comment = zettel(root, ["comment", dir, handle, "keep this context"]);
+    const thread = /thread (\d+\.[A-Za-z0-9_-]+)/.exec(comment)?.[1];
+    assert.ok(thread !== undefined, `comment receipt must name its thread:\n${comment}`);
+
+    const out = zettel(root, ["revise", dir, handle, "alpha BETA gamma"], "advisor/cli");
+
+    assert.match(out, /anchor impact: removed text 1 thread was anchored to/);
+    assert.match(out, new RegExp(`thread=${thread}`));
+    assert.match(out, /"alpha beta gamma".*partially removed/);
+
+    const second = zettel(root, ["revise", dir, handle, "alpha BETA GAMMA"], "advisor/cli");
+    assert.match(second, /anchor impact: removed text 1 thread was anchored to/);
+    assert.match(second, new RegExp(`thread=${thread}`));
+    assert.match(second, /partially removed/, "further damage to an already-partial anchor must still be reported");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("revise parses multiline markdown into real blocks and reports blast radius", () => {
   const root = mkdtempSync(join(tmpdir(), "zettel-revise-structural-"));
   const dir = join(root, "record.zettel");
@@ -78,11 +104,15 @@ test("revise parses multiline markdown into real blocks and reports blast radius
     zettel(root, ["init", dir]);
     zettel(root, ["append", dir, "one paragraph"]);
     const handle = handleBeside(zettel(root, ["read", dir, "--handles"]), "one paragraph");
+    const comment = zettel(root, ["comment", dir, handle, "keep this context"]);
+    const thread = /thread (\d+\.[A-Za-z0-9_-]+)/.exec(comment)?.[1];
+    assert.ok(thread !== undefined, `comment receipt must name its thread:\n${comment}`);
     const before = txnCount(dir);
 
     const out = zettel(root, ["revise", dir, handle, "- alpha\n- beta\n- gamma"], "advisor/cli");
     assert.match(out, new RegExp(`revised ${handle} as advisor/cli`));
     assert.match(out, /blast radius: replaced 1 block with 3 blocks/);
+    assert.match(out, new RegExp(`thread=${thread}.*removed`));
     assert.match(out, /replaced:\none paragraph\n?$/);
     assert.equal(txnCount(dir), before + 1, "a structural revision writes one txn");
 

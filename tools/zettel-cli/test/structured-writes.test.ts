@@ -112,6 +112,26 @@ test("surgical revise mints only the changed character and preserves neighbourin
   }
 });
 
+test("surgical revise reports comment anchors damaged by the revision", () => {
+  const { root, dir, row } = fixture("alpha beta gamma");
+  try {
+    const comment = run(root, ["comment", dir, row["handle"]!, "keep this context"], "julian");
+    const thread = /thread (\d+\.[A-Za-z0-9_-]+)/.exec(comment)?.[1];
+    assert.ok(thread !== undefined, `comment receipt must name its thread:\n${comment}`);
+
+    const out = run(root, [
+      "revise", "--reading", row["reading"]!, "--old", "beta", "--new", "BETA",
+      dir, row["handle"]!,
+    ]);
+
+    assert.match(out, /anchor impact: removed text 1 thread was anchored to/);
+    assert.match(out, new RegExp(`thread=${thread}`));
+    assert.match(out, /"alpha beta gamma".*partially removed/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("a stale named edit merges with concurrent text, while --require-fresh names the peer and refuses", () => {
   for (const requireFresh of [false, true]) {
     const { root, dir, row } = fixture("alpha beta omega");

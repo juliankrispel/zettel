@@ -42,7 +42,9 @@ import { splitBeats } from "./beats.ts";
 import { findReadings, renderFindJson, renderFindText } from "./find.ts";
 import { readSince, renderSince } from "./since.ts";
 import { GRAIN_NAME, requireHandle, resolveHandle } from "./handles.ts";
-import { blockMarks, renderBlockMarks } from "./block-marks.ts";
+import {
+  blockMarks, renderBlockMarks, renderRevisionAnchorImpacts, revisionAnchorImpacts,
+} from "./block-marks.ts";
 import {
   alreadyApplied, currentReading, liveTargetText, quotedTarget, resolveReading, targetFullyDeleted, tokenTarget, touchingAgents,
   validateMessage,
@@ -429,6 +431,7 @@ const cmdRevise = (dir: string, handle: string, newText: string, message: string
     console.log(`unchanged ${handle}${actingSuffix()}`);
     return;
   }
+  const beforeDoc = c.doc;
   const result = c.replaceBlockMarkdown(
     range.markerOffset,
     range.from,
@@ -439,6 +442,7 @@ const cmdRevise = (dir: string, handle: string, newText: string, message: string
     newText,
     Date.now(),
   );
+  const anchorImpacts = revisionAnchorImpacts(beforeDoc, c.doc);
   writeTxn(dir, withTxnMessage(result.file, message));
   console.log(`revised ${handle}${actingSuffix()}`);
   if (!result.preservedMarker || result.insertedBlocks !== 1) {
@@ -458,6 +462,7 @@ const cmdRevise = (dir: string, handle: string, newText: string, message: string
     const { count, hostType } = result.adopted;
     console.log(`adopted ${count} child${count === 1 ? "" : "ren"} into the new ${hostType}`);
   }
+  if (anchorImpacts.length > 0) console.log(renderRevisionAnchorImpacts(anchorImpacts));
   console.log("replaced:");
   console.log(oldText);
 };
@@ -523,10 +528,13 @@ const cmdSurgicalRevise = (dir: string, opts: SurgicalReviseOptions): void => {
   }
 
   const replacedText = liveTargetText(client.doc, target);
+  const beforeDoc = client.doc;
   const raw = client.replaceTextFromSnapshot(target.reading.doc, target.from, target.oldText, opts.newText, Date.now());
+  const anchorImpacts = revisionAnchorImpacts(beforeDoc, client.doc);
   writeTxn(dir, withTxnMessage(raw, opts.message));
+  const impactReceipt = anchorImpacts.length === 0 ? "" : `\n${renderRevisionAnchorImpacts(anchorImpacts)}`;
   process.stdout.write(
-    `revised span ${target.span}${actingSuffix()}\nreplaced bytes follow:\n${replacedText}`,
+    `revised span ${target.span}${actingSuffix()}${impactReceipt}\nreplaced bytes follow:\n${replacedText}`,
   );
 };
 
