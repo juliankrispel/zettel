@@ -774,6 +774,32 @@ export class Client {
       }
     }
 
+    // ONE CONTAINMENT POLICY, NOT TWO. `append --before/--after` already refuses a child its
+    // live parent cannot hold ("not a valid sibling placement", below); the structural revise
+    // path never asked, so it minted parentages the reading cannot honour -- a blockquote as
+    // the child of a `list`. The RECORD survived that intact; the PROJECTION did the only thing
+    // available to it and re-homed the orphan to root, where it reads after the container
+    // instead of inside it. The author sees the block they edited jump to the end of the
+    // document, under a receipt that says `replaced 1 block with 1 block`.
+    //
+    // An UNDETERMINED parent type is deliberately NOT refused: that is the dead-ancestor repair
+    // case, where adoption to root is the correct and tested answer (revise-adoption.test.ts).
+    // Only a LIVE container that cannot hold the replacement is an authoring mistake.
+    if (parent !== undefined) {
+      const parentType = liveMarkerTypeOf(this.doc, parent);
+      if (parentType !== undefined) {
+        const incompatible = blocks.map(appendedMarkerType).find((childType) => !canContain(parentType, childType));
+        if (incompatible !== undefined) {
+          throw new Error(
+            `zettel revise: ${parentType} cannot contain ${incompatible}, so this replacement would ` +
+            `leave the block outside its container. Pass the block's text on its own to revise it ` +
+            `in place, or remove the block and append the replacement where you want it. ` +
+            "Nothing was written.",
+          );
+        }
+      }
+    }
+
     // The marker about to be deleted, and the children that would be stranded by it. A
     // container (`list`/`ordered-list`/`list-item`) is an addressable handle, so `revise`
     // can be aimed straight at one — which is exactly how the roadmap record lost its

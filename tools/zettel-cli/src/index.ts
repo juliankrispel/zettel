@@ -420,7 +420,15 @@ const cmdRevise = (dir: string, handle: string, newText: string, message: string
   writeTxn(dir, withTxnMessage(result.file, message));
   console.log(`revised ${handle}${actingSuffix()}`);
   if (!result.preservedMarker || result.insertedBlocks !== 1) {
-    console.log(`blast radius: replaced 1 block with ${result.insertedBlocks} block${result.insertedBlocks === 1 ? "" : "s"}`);
+    // A RECEIPT MUST NAME THE PROPERTY AT RISK, not the easy one. This line used to read
+    // "replaced 1 block with 1 block": true about the count, silent about POSITION -- which was
+    // the only thing in danger, and which it was reporting on. A reader took the cheerful count
+    // as confirmation that nothing else had happened. State the placement explicitly; the
+    // containment guard in replaceBlockMarkdown is what makes the claim safe to make.
+    console.log(
+      `blast radius: replaced 1 block with ${result.insertedBlocks} block${result.insertedBlocks === 1 ? "" : "s"}` +
+      ", at the original block's position",
+    );
   }
   // Revising a container re-homes its children rather than stranding them. Say so: the
   // whole defect this closes was an edit that moved other people's blocks in silence.

@@ -23,6 +23,7 @@ test("compact contents is one section line per accessible native link", () => {
 
 test("native contents links suppress browser link chrome", () => {
   const linkRule = /\.contents-link\s*\{([^}]*)\}/s.exec(css)?.[1] ?? "";
+  expect(linkRule).toMatch(/box-sizing:\s*border-box;/);
   expect(linkRule).toMatch(/color:\s*inherit;/);
   expect(linkRule).toMatch(/text-decoration:\s*none;/);
 });
