@@ -356,14 +356,21 @@ test("a composition that SPLITS the block's recorded text node does not destroy 
   }
 });
 
-// Task 6, the stale-map interaction (brief item 5): a stale OffsetMap makes `blockTextOf`
-// read back the OLD (short) recorded node, not the block's true live text -- so without a
-// guard, divergence() would report a SPURIOUS, WRONG "Say " vs. "Say helo" divergence for
-// the exact scenario above, which is really a bookkeeping staleness, not a genuine
-// model/DOM disagreement. That question already has its own instrument
-// (staleMapDeclines()); divergence() defers to it by skipping the block rather than
-// reporting a misleading half-truth.
-test("divergence() does not report a stale-map artifact as a divergence -- staleMapDeclines() is the instrument for that", () => {
+// Task 6, the stale-map interaction (brief item 5; corrected fix round 1). A stale OffsetMap
+// makes `blockTextOf` read back the OLD (short) recorded node, not the block's true live
+// text -- so diffing it straight against the model would report a SPURIOUS, WRONG "Say " vs.
+// "Say helo" divergence for the exact scenario below, which is really a bookkeeping
+// staleness, not (necessarily) a genuine model/DOM disagreement.
+//
+// The FIRST version of this fix skipped such a block from the result -- but that made
+// `divergence() === []` ambiguous between "checked, agrees" and "never checked", and the
+// stale-map window is NOT instantaneous (the composed text sits uncommitted in the DOM until
+// the next reconcile -- see onCompositionEnd's STALE-MAP GUARD comment), so a reader taking
+// `[]` at face value during that window would wrongly conclude nothing was wrong. Corrected:
+// the block is reported as `{ kind: "unchecked", blockId, modelText }` -- present in the
+// array, distinguishable from a `"diverged"` entry, carrying only the side (`modelText`)
+// this function can honestly compute.
+test("divergence() reports a stale-map block as UNCHECKED, not diverged and not silently dropped (fix round 1)", () => {
   const { host, handle: h } = mountOneParaWith("Say helo");
   try {
     const p = host.querySelectorAll("p")[0]!;
@@ -377,7 +384,40 @@ test("divergence() does not report a stale-map artifact as a divergence -- stale
     p.dispatchEvent(new CompositionEvent("compositionend", { data: "hello", bubbles: true }));
 
     expect(h.staleMapDeclines()).toBe(1); // sanity: this IS the stale-map path.
-    expect(h.divergence()).toEqual([]); // no spurious report -- staleMapDeclines() already says so.
+
+    const d = h.divergence();
+    expect(d.length).toBe(1);
+    expect(d[0]).toEqual({ kind: "unchecked", blockId: expect.any(String), modelText: "Say helo" });
+    expect("domText" in d[0]!).toBe(false); // no fabricated DOM string for a block we couldn't honestly read.
+  } finally {
+    h.destroy();
+    host.remove();
+  }
+});
+
+// Fix round 1's own review requirement: prove this WITHOUT also polling staleMapDeclines(),
+// which is cumulative history ("has this happened N times since mount"), not a live gauge of
+// "is this block stale right now" -- polling it alongside divergence() cannot rescue an
+// ambiguous [], and a test that checks both together (as this file's earlier version did)
+// doesn't actually prove the array itself is self-explanatory. The device runsheet (Task 9)
+// reads divergence() alone, off a phone, with no debugger -- so this test does too.
+test("divergence() ALONE, with no staleMapDeclines() poll, still reports the unchecked entry -- [] never stands in for 'not checked' (fix round 1)", () => {
+  const { host, handle: h } = mountOneParaWith("Say helo");
+  try {
+    const p = host.querySelectorAll("p")[0]!;
+    const recorded = p.firstChild as Text;
+
+    p.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    recorded.textContent = "Say ";
+    const newNode = document.createTextNode("hello");
+    p.insertBefore(newNode, recorded.nextSibling);
+    putCaret(newNode, 5);
+    p.dispatchEvent(new CompositionEvent("compositionend", { data: "hello", bubbles: true }));
+
+    // Deliberately NOT calling h.staleMapDeclines() anywhere in this test.
+    const d = h.divergence();
+    expect(d).not.toEqual([]);
+    expect(d).toEqual([{ kind: "unchecked", blockId: expect.any(String), modelText: "Say helo" }]);
   } finally {
     h.destroy();
     host.remove();
@@ -613,9 +653,11 @@ test("divergence NAMES the block and both strings when they disagree", () => {
 
     const d = h.divergence();
     expect(d.length).toBe(1);
-    expect(d[0]!.domText).toBe("Say hello");
-    expect(d[0]!.modelText).toBe("Say helo");
-    expect(d[0]!.blockId).toBeTruthy();
+    // toEqual on the whole entry (rather than property access before narrowing on `kind`) --
+    // this is a "diverged" entry, not "unchecked": the map here is NOT stale (a plain
+    // textContent mutation of the recorded node, no node added/removed), so this is a genuine
+    // DOM/model disagreement, checked and reported with both strings.
+    expect(d[0]).toEqual({ kind: "diverged", blockId: expect.any(String), domText: "Say hello", modelText: "Say helo" });
   } finally {
     h.destroy();
     host.remove();

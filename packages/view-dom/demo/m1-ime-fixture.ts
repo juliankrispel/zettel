@@ -43,12 +43,21 @@ const handle = mount(host as HTMLElement, start, { agent: "a" });
 // purpose, upgraded to the real newsprint surface once Task 8 lands.
 // Task 6: divergence() -- the direct correctness oracle (does the DOM still say what the
 // model says, per block) -- exposed alongside the four counters, same discipline: a
-// device-pass reading taken off this fixture must be able to name it.
+// device-pass reading taken off this fixture must be able to name it. Fix round 1: each
+// entry carries a REQUIRED `kind` discriminant -- "diverged" (checked, disagree, both
+// strings trustworthy) or "unchecked" (the block's node map is stale -- see mount.ts's
+// DivergenceEntry doc comment -- only `modelText` is honestly computable). Without the
+// discriminant, an empty array is ambiguous between "everything agrees" and "some blocks
+// were never actually checked", exactly during the composed-but-uncommitted window a stale
+// map produces.
 (window as unknown as { __zettel: {
   materialize(): string; escapes(): number;
   composedMutations(): number; crossBlockDeclines(): number;
   staleMapDeclines(): number;
-  divergence(): { blockId: string; domText: string; modelText: string }[];
+  divergence(): (
+    | { kind: "diverged"; blockId: string; domText: string; modelText: string }
+    | { kind: "unchecked"; blockId: string; modelText: string }
+  )[];
 } }).__zettel = {
   materialize: () => materialize(handle.getDoc()),
   escapes: () => handle.escapes(),

@@ -93,6 +93,31 @@ export type { BlockInfo } from "@zettel/model";
 export const blockInfoForMarker = (reading: Reading, markerId: PositionId): BlockInfo | null =>
   reading.blockInfo(markerId);
 
+// ONE ENTRY of `MountHandle.divergence()`'s result, discriminated by `kind` -- REQUIRED, not
+// optional (an optional discriminant that a rebuild drops still type-checks against a two-
+// field object, which is exactly the failure this codebase has already paid for once; see
+// docs/superpowers/audits/2026-08-06-review-instruments.md, instrument 7).
+//
+// "diverged": the block WAS checked -- `blockTextOf` read the DOM, `blockModelTextOf` read
+// the Doc, and they disagree. Both strings are trustworthy; both are reported.
+//
+// "unchecked" (fix round 1): the block's recorded OffsetMap no longer describes its live DOM
+// structure (`mapIsStaleFor` -- Gboard's mid-composition node split), so `blockTextOf` would
+// read the OLD recorded node(s) and come back short/wrong -- not a real DOM/model
+// disagreement, a stale bookkeeping artifact. The FIRST version of this oracle silently
+// SKIPPED such a block from the result entirely, which made `divergence() === []` ambiguous:
+// it could mean "every block agrees" OR "some blocks were never actually checked" -- and the
+// stale-map window is NOT instantaneous (see onCompositionEnd's STALE-MAP GUARD comment: the
+// composed text sits uncommitted in the DOM until the next reconcile), so an owner reading
+// `[]` off a phone during exactly that window would wrongly conclude the edit recovered.
+// "unchecked" makes that window a VISIBLE, distinct answer instead of silence. It carries
+// only `modelText` -- the one honestly-computable side (`blockModelTextOf` reads the Doc
+// directly and is unaffected by DOM staleness) -- and omits `domText` rather than fabricate a
+// string this oracle cannot vouch for.
+export type DivergenceEntry =
+  | { readonly kind: "diverged"; readonly blockId: string; readonly domText: string; readonly modelText: string }
+  | { readonly kind: "unchecked"; readonly blockId: string; readonly modelText: string };
+
 export interface MountHandle {
   getDoc(): Doc;
   escapes(): number;
@@ -102,20 +127,24 @@ export interface MountHandle {
   // THE DIVERGENCE ORACLE (Task 6): does the DOM still say what the model says, per block?
   // The four counters above answer "did something happen"; this answers "did we end up
   // right" -- the question the composition inverter actually has to get correct. Empty
-  // means the DOM and the model agree everywhere.
+  // means EVERY block was checked and every one agreed -- see DivergenceEntry's own comment
+  // for why that is now a REQUIRED discriminant rather than an assumption: a stale-map block
+  // is reported as "unchecked", never silently dropped, so `[]` stays unambiguous.
   //
   // A QUERYABLE CAPABILITY, not a private assertion: docs/roadmap.zettel's "Foreign hands
   // on the DOM" row (extensions, translation, dictation) inherits this by name and
   // describes itself as classification rather than construction -- which is only true if
   // it can call this. Keep it callable and keep its shape stable.
   //
-  // Names the block and BOTH strings, not a count: the reading that matters is taken on a
-  // phone by someone who will not be running a debugger, so a nonzero result has to be
-  // self-explanatory when pasted.
+  // Names the block and its available strings, not a count: the reading that matters is
+  // taken on a phone by someone who will not be running a debugger, so a nonzero result has
+  // to be self-explanatory when pasted.
   //
   // ROOT-BINDING-ONLY (same limitation as selectionOffsets/applyExternal's caret snapshot):
-  // reports the root host's own blocks, not a nested editing host's (a table cell's).
-  divergence(): { blockId: string; domText: string; modelText: string }[];
+  // reports the root host's own blocks, not a nested editing host's (a table cell's). A
+  // consumer that inherits this oracle for a nested host's blocks does not yet have that
+  // scope -- this is disclosed, not silently narrowed.
+  divergence(): DivergenceEntry[];
   bailed(): number;
   fallbacks(): number;
   multiRange(): number;
@@ -3430,9 +3459,9 @@ export const mount = (
       return false;
     };
 
-    // THE DIVERGENCE ORACLE (Task 6). See MountHandle.divergence's own doc comment for the
-    // "why a capability, not an assertion" and "why names + strings, not a count" reasoning;
-    // this is the implementation.
+    // THE DIVERGENCE ORACLE (Task 6). See MountHandle.divergence's and DivergenceEntry's own
+    // doc comments for the "why a capability, not an assertion" and "why a required
+    // discriminant" reasoning; this is the implementation.
     //
     // Walks THIS binding's own OffsetMap (`map.blocks`, one entry per live block this host
     // renders) and, for each block, diffs `blockTextOf(entry)` (the DOM read, in model-offset
@@ -3441,30 +3470,41 @@ export const mount = (
     // -- that omits islands entirely (see block-text.ts's header), which would make every
     // island-bearing block report a permanent false divergence.
     //
-    // THE STALE-MAP INTERACTION (brief item 5): `mapIsStaleFor` exists because the recorded
-    // node set can stop describing a block's LIVE DOM structure (Gboard's mid-composition
-    // node split -- see mapIsStaleFor's own comment). When that's true, `blockTextOf(entry)`
-    // reads the OLD node(s) and can come back short or wrong even though nothing is actually
-    // wrong between the model and what the user is looking at -- the map is stale, not the
-    // content. Reporting that as a "divergence" would conflate two distinct questions
+    // THE STALE-MAP INTERACTION (brief item 5; corrected fix round 1). `mapIsStaleFor` exists
+    // because the recorded node set can stop describing a block's LIVE DOM structure (Gboard's
+    // mid-composition node split -- see mapIsStaleFor's own comment). When that's true,
+    // `blockTextOf(entry)` reads the OLD node(s) and can come back short or wrong even though
+    // nothing is actually wrong between the model and what the user is looking at -- the map is
+    // stale, not necessarily the content. Diffing anyway would conflate two distinct questions
     // ("does the DOM disagree with the model" vs. "is our bookkeeping of the DOM current")
-    // under one name, which is exactly the discipline this slice's separate counters (escapes /
-    // composedMutations / crossBlockDeclines / staleMapDeclines) exist to avoid. So a stale
-    // block is SKIPPED here, not reported: `staleMapDeclines()` is already the instrument for
-    // "the map went stale" -- a caller who wants that fact reads it from there, not by
-    // pattern-matching divergence() output. This keeps divergence() answering exactly one
-    // question -- "post-commit, does the DOM agree with the model" -- and keeps it silent
-    // exactly when that question cannot honestly be asked of a block whose map is mid-flight.
-    const divergence = (): { blockId: string; domText: string; modelText: string }[] => {
-      const out: { blockId: string; domText: string; modelText: string }[] = [];
+    // under one name.
+    //
+    // The FIRST version of this function resolved that by SKIPPING a stale block from the
+    // result entirely -- which fixed the conflation but broke something else: it made
+    // `divergence() === []` ambiguous between "every block agrees" and "some blocks were never
+    // checked", exactly during the unbounded window (until the next reconcile -- see
+    // onCompositionEnd's STALE-MAP GUARD comment) where a stale block's DOM genuinely CAN hold
+    // uncommitted composed text. A silent skip is the same one-instrument-two-questions failure
+    // wearing the opposite face. So a stale block is now REPORTED, as `{ kind: "unchecked",
+    // blockId, modelText }` -- distinct from a `"diverged"` entry, carrying only the side
+    // (`modelText`) this function can honestly vouch for. `staleMapDeclines()` remains the
+    // instrument for "how many times has this happened since mount" (cumulative history); this
+    // is "is THIS block stale RIGHT NOW" (a live gauge) -- two different questions, two
+    // distinct, visible answers, neither one hidden behind the other.
+    const divergence = (): DivergenceEntry[] => {
+      const out: DivergenceEntry[] = [];
       const doc = ctx.getDoc();
       for (const [el, entry] of map.blocks) {
         const modelText = blockModelTextOf(doc, entry.markerId);
         if (modelText === null) continue; // never seen, or a deleted marker -- no block to report.
-        if (mapIsStaleFor(el, entry)) continue; // map staleness has its own instrument; see above.
+        const blockId = el.getAttribute("data-z") ?? zid(entry.markerId);
+        if (mapIsStaleFor(el, entry)) {
+          out.push({ kind: "unchecked", blockId, modelText });
+          continue;
+        }
         const domText = blockTextOf(entry);
         if (domText !== modelText) {
-          out.push({ blockId: el.getAttribute("data-z") ?? zid(entry.markerId), domText, modelText });
+          out.push({ kind: "diverged", blockId, domText, modelText });
         }
       }
       return out;

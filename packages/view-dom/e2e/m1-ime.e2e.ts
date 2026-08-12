@@ -17,7 +17,12 @@ declare global {
       composedMutations(): number;
       crossBlockDeclines(): number;
       staleMapDeclines(): number;
-      divergence(): { blockId: string; domText: string; modelText: string }[];
+      // Fix round 1: REQUIRED `kind` discriminant -- see mount.ts's DivergenceEntry doc
+      // comment for why an optional one would let `[]` mean two different things.
+      divergence(): (
+        | { kind: "diverged"; blockId: string; domText: string; modelText: string }
+        | { kind: "unchecked"; blockId: string; modelText: string }
+      )[];
     };
   }
 }
