@@ -1,0 +1,1 @@
+{"agent":"agent/session-nl-3c9f","meta":{"agent":"agent/session-nl-3c9f","origin":"delete","time":1786553484498},"ops":[{"deleteIds":[{"agent":"cc/edit-holds-its-butler","counter":11621}],"livenessId":{"agent":"agent/session-nl-3c9f","counter":3901},"op":"splice"}],"range":"3901","seq":173,"tv":0}
