@@ -1,5 +1,5 @@
 import { describe, test, expect } from "vitest";
-import { doc, marker, text, pid, materialize, tx, apply, type Doc, type Allocator } from "@zettel/model";
+import { doc, marker, text, pid, pidEquals, materialize, positionIdAt, tx, apply, type Doc, type Allocator } from "@zettel/model";
 import { invertBlockText } from "./invert.js";
 
 // A counting allocator under a distinct agent, so inserted ids are unique and
@@ -85,5 +85,32 @@ describe("invertBlockText", () => {
     // The narrowing is observable in WHERE the splice lands, not in the text.
     const unhinted = invertBlockText(d, allocFor("ime"), 1, "aaaa", "aaaaa");
     expect(JSON.stringify(ops)).not.toBe(JSON.stringify(unhinted));
+  });
+
+  // THE HEADLINE PROPERTY (spec 2026-08-11-android-gboard-composition-design.md §2 ¶2):
+  // one splice per hunk, so an unchanged middle span keeps its original authorship instead
+  // of being swept into one big replace. "aXbXc" -> "aYbYc" is the same pair
+  // @zettel/text-diff's own "hunks are ordered and non-overlapping" test uses -- verified
+  // directly against textDiffHunks before writing this: it yields TWO hunks,
+  // {oldStart:1,deleteCount:1,insertText:"Y"} and {oldStart:3,deleteCount:1,insertText:"Y"},
+  // leaving the 'b' at oldStart 2 untouched by either.
+  test("a multi-hunk composition leaves the unchanged middle span untouched", () => {
+    const d = oneBlock("aXbXc");
+    const ops = invertBlockText(d, allocFor("ime"), 1, "aXbXc", "aYbYc");
+    expect(ops).not.toBeNull();
+    // Fails if the hunks are ever collapsed into a single whole-region splice.
+    expect(ops!.length).toBeGreaterThan(1);
+    expect(materialize(applyOps(d, ops))).toBe(" aYbYc");
+
+    // The unchanged 'b' sits at absolute offset 3 (contentStart 1 + "aXbXc" index 2).
+    // No op's deleteIds may name it: a sweep that deleted and reinserted the whole
+    // "XbX" span as one splice would silently re-ink 'b' under a new identity, which
+    // is exactly the authorship loss this multi-hunk contract exists to prevent.
+    const middleId = positionIdAt(d, 3);
+    for (const op of ops!) {
+      expect(op.op).toBe("splice");
+      if (op.op !== "splice") continue;
+      expect(op.deleteIds.some((id) => pidEquals(id, middleId))).toBe(false);
+    }
   });
 });
