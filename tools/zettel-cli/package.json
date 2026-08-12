@@ -29,7 +29,8 @@
     "@zettel/marginalia": "workspace:*",
     "@zettel/markdown": "workspace:*",
     "@zettel/model": "workspace:*",
-    "@zettel/projection": "workspace:*"
+    "@zettel/projection": "workspace:*",
+    "@zettel/text-diff": "workspace:*"
   },
   "engines": {
     "node": ">=22.18"

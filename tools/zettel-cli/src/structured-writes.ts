@@ -4,7 +4,7 @@ import {
   type Doc, type InsertRef, type PositionId, type Splice,
 } from "@zettel/model";
 import { loadDoc, type TxnFile } from "../../collab-proto/src/doc-dir.ts";
-import { textDiffHunks } from "../../collab-proto/src/client-core.ts";
+import { textDiffHunks } from "@zettel/text-diff";
 import { txnFromJson, type TxnEnvelope } from "../../collab-proto/src/txn-io.ts";
 import { bodyReadings, type BlockReading } from "./reading.ts";
 import { requireHandle } from "./handles.ts";
