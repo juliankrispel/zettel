@@ -306,3 +306,42 @@ The reproduction from the row, re-run: butler by hand with a short `--idle-exit`
 against the same record, and the page loads and stays connected — no Ctrl+C, no rerun. Plus G-1
 through G-5 green, with G-1 and G-2 each demonstrated red before the fix and each shown to fail for
 the reason it names.
+
+## Follow-ups (2026-08-12)
+
+Recorded by Task 5's verification pass. None of these block this slice; none were fixed here.
+
+- **`handleEvents`'s 18 positional parameters** (`tools/butler/src/server.ts:294`), where
+  transposing two same-typed positionals fails silently. Untouched by this slice — `idle.ts`,
+  `clients.ts` and `handleEvents` were read, never edited, per this spec's "Out of scope" section.
+  Pre-existing, and named again here so it is not lost between the spec's own out-of-scope note
+  and whatever picks it up. Wants its own row.
+
+- **Whether `test/butler-hold.test.ts`'s in-process stub HTTP server is reusable for row 37
+  follow-up (c)** — `watch --next --json`'s `reply` field has no butler-free door to test through
+  today. A note, not a promise: the stub (async `spawn`-driven, never `execFileSync`/`spawnSync`,
+  per G-5's plumbing note) proved itself against a real SSE `/events` stream in this slice, which
+  is adjacent to but not the same surface `--next --json`'s reply path would need. Whoever picks
+  up row 37 (c) should look at it before building a new stub from scratch, not assume it fits
+  unexamined.
+
+- **A second, previously unreported test flake, observed but not chased to ground.**
+  `help-examples.test.ts`'s `"example: zettel edit brings up butler + surface, and SIGINT stops
+  both"` — a file this slice does not modify, but one that exercises `edit.ts`'s SIGINT/kill path,
+  which this slice does modify (`held.release()` was added to the shared `kill()` handler this
+  test's teardown drives). Task 5's two-arm verification (branch vs. a clean `main`-ancestor
+  worktree, on a machine sustaining a load average of 10–19 with 55–60 concurrent unrelated `node`
+  processes throughout) observed this test fail twice in seven branch runs (once in a five-run
+  full-suite sample, once in a two-run isolated sample) and zero times in six comparable
+  merge-base runs (five full-suite, one isolated). That is not enough runs to call it a regression
+  — Fisher's exact test on 2/7 vs. 0/6 does not clear significance — and it is also not enough to
+  call it pre-existing-and-unrelated the way `reply-mentions.test.ts`'s flake was independently
+  confirmed to be (1/5 on a clean merge-base, 3/5 on the branch, present on both arms). Unlike that
+  confirmed case, this one was never observed on the merge-base arm at all in this sampling. It is
+  recorded here rather than either dismissed or treated as proven: G-2 and G-6 already gate the
+  same SIGINT-then-kill mechanics this example exercises, from the unit level, with a two-sided
+  timing assertion and fault-injection proof each — so if this is real, it is very likely a timing
+  margin issue in `help-examples.test.ts`'s own 10s port-release window under heavy machine load,
+  not a new defect in `edit.ts`'s shutdown logic. Worth a few more runs on a quieter machine before
+  ruling either way; not investigated further here because doing so would mean fixing or
+  dismissing a finding rather than reporting it, and Task 5's brief is verification only.
