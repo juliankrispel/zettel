@@ -52,6 +52,14 @@ const closedPort = (): Promise<number> =>
     });
   });
 
+// INVARIANT for every { timeout: N } in this file: N is a HANG-catcher, not a performance budget,
+// so it must sit STRICTLY and COMFORTABLY above the largest wall-clock tolerance the test's own
+// body can legitimately take -- an internal `setTimeout` wait, an `assert.ok(elapsed < X)` bound,
+// `holdButler`'s own default HOLD_TIMEOUT_MS ceiling when a test doesn't override it, or (test 7)
+// a 15s internal SIGKILL bomb. Get the direction backwards and the outer bound kills the test
+// before its own diagnostic assertion ever runs -- a real regression then looks identical to a
+// timeout, and you learn nothing about which one happened. (Fix round 2: test 2 originally had
+// this backwards -- see task-1-report.md.)
 test("a hello frame is what makes the hold ok", { timeout: 10_000 }, async () => {
   const s = await stub(sse);
   try {
@@ -62,7 +70,7 @@ test("a hello frame is what makes the hold ok", { timeout: 10_000 }, async () =>
   }
 });
 
-test("a butler that accepts and never speaks is a bounded timeout, not a hang", { timeout: 2_000 }, async () => {
+test("a butler that accepts and never speaks is a bounded timeout, not a hang", { timeout: 15_000 }, async () => {
   const s = await stub(() => { /* accept, write nothing, ever */ });
   const started = Date.now();
   try {
@@ -73,20 +81,26 @@ test("a butler that accepts and never speaks is a bounded timeout, not a hang", 
     assert.match(hold.reason, /hello/, "the reason must name what did not arrive");
     // The point of the gate is BOUNDED, not fast: the upper bound is loose on purpose so load
     // cannot make it lie. Without the timeout this test does not fail, it never returns.
+    //
+    // This 5_000ms is the largest tolerance this test's body can legitimately take, which is why
+    // the test's own outer `{ timeout: 15_000 }` sits well above it rather than below: an outer
+    // bound tighter than this assertion's own tolerance would kill the test before this line ever
+    // ran, turning a legitimately-slow-under-load pass into an outer-timeout failure with no
+    // diagnostic -- the exact flake class this loose bound exists to prevent (fix round 2).
     assert.ok(Date.now() - started < 5_000, `the hold ran ${Date.now() - started}ms past a 150ms budget`);
   } finally {
     await s.close();
   }
 });
 
-test("a refused connection is refused, and never mistaken for slow", { timeout: 2_000 }, async () => {
+test("a refused connection is refused, and never mistaken for slow", { timeout: 10_000 }, async () => {
   const hold = await holdButler(`http://127.0.0.1:${await closedPort()}`);
   assert.equal(hold.ok, false);
   if (hold.ok) return;
   assert.equal(hold.failure, "refused");
 });
 
-test("a butler that answers with something other than an event stream is unusable", { timeout: 2_000 }, async () => {
+test("a butler that answers with something other than an event stream is unusable", { timeout: 10_000 }, async () => {
   const s = await stub((res) => { res.writeHead(500); res.end("no"); });
   try {
     const hold = await holdButler(`http://127.0.0.1:${s.port}`);
@@ -99,7 +113,7 @@ test("a butler that answers with something other than an event stream is unusabl
   }
 });
 
-test("a stream that ends after hello is a loss, reported exactly once", { timeout: 2_000 }, async () => {
+test("a stream that ends after hello is a loss, reported exactly once", { timeout: 10_000 }, async () => {
   let cut: (() => void) | null = null;
   const s = await stub((res) => { sse(res); cut = () => res.destroy(); });
   try {
@@ -117,7 +131,7 @@ test("a stream that ends after hello is a loss, reported exactly once", { timeou
   }
 });
 
-test("a connection WE closed is not a loss", { timeout: 2_000 }, async () => {
+test("a connection WE closed is not a loss", { timeout: 10_000 }, async () => {
   const s = await stub(sse);
   try {
     const hold = await holdButler(`http://127.0.0.1:${s.port}`);
@@ -139,7 +153,7 @@ test("a connection WE closed is not a loss", { timeout: 2_000 }, async () => {
 // by the time onLost is called, the old code's `lostFired` latch meant the callback that arrives
 // afterward can never fire: the caller would see silence, not the reason. This must red against
 // the pre-fix source (the callback is registered well after `cut()` and the 300ms settle window).
-test("a loss that lands before onLost is registered is still delivered, exactly once", { timeout: 2_000 }, async () => {
+test("a loss that lands before onLost is registered is still delivered, exactly once", { timeout: 10_000 }, async () => {
   let cut: (() => void) | null = null;
   const s = await stub((res) => { sse(res); cut = () => res.destroy(); });
   try {
