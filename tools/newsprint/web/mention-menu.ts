@@ -14,17 +14,23 @@ export interface MentionableSeat {
 export const initialOf = (seat: string): string =>
   (seat.split("/").at(-1)?.[0] ?? seat[0] ?? "?").toUpperCase();
 
-// The @ menu lists only seats on the butler roster right now — who can actually be summoned.
-// Record authorship (`inDoc`) feeds send-time minting separately; historical authors stay
-// reachable by hand-typing `@seat`, they just do not clutter autocomplete.
+// The @ menu lists seats on the butler roster right now plus seats with a live working claim.
+// A one-shot watcher disconnects before doing assigned work, but its claim deliberately keeps
+// the seat visible; omitting that same seat here made the visible collaborator impossible to
+// steer until it happened to write its first transaction. Record authorship feeds send-time
+// minting separately; historical authors stay reachable by hand-typing `@seat`, without
+// cluttering autocomplete.
 export const mentionableFrom = (
   roster: readonly string[],
+  working: readonly string[],
   self: string,
-): readonly MentionableSeat[] =>
-  [...new Set(roster)]
+): readonly MentionableSeat[] => {
+  const present = new Set(roster);
+  return [...new Set([...roster, ...working])]
     .filter((seat) => seat !== self)
-    .map((seat) => ({ seat, present: true }))
-    .sort((a, b) => a.seat.localeCompare(b.seat));
+    .map((seat) => ({ seat, present: present.has(seat) }))
+    .sort((a, b) => Number(b.present) - Number(a.present) || a.seat.localeCompare(b.seat));
+};
 
 // Which way the menu opens. Above by default so it does not cover the words being typed; flip
 // when the viewport leaves no room on that side, and pick the side with more space when neither
@@ -104,18 +110,18 @@ export const attachMentionMenu = (
     matches.forEach((s, i) => {
       const b = field.ownerDocument.createElement("button");
       b.type = "button";
-      b.className = [i === active ? "active" : "", "present"].filter(Boolean).join(" ");
+      b.className = [i === active ? "active" : "", s.present ? "present" : ""].filter(Boolean).join(" ");
       b.setAttribute("role", "option");
       b.setAttribute("aria-selected", String(i === active));
       const mono = field.ownerDocument.createElement("span");
       mono.className = "monogram";
       mono.textContent = initialOf(s.seat);
-      mono.style.color = agentColor(s.seat);
+      if (s.present) mono.style.color = agentColor(s.seat);
       const name = field.ownerDocument.createElement("span");
       name.className = "name";
       name.textContent = s.seat;
       b.append(mono, name);
-      b.setAttribute("aria-label", `${s.seat} - here now`);
+      b.setAttribute("aria-label", s.present ? `${s.seat} - here now` : `${s.seat} - working`);
       b.onmousedown = (e) => { e.preventDefault(); };
       b.onclick = () => pick(s.seat);
       el!.appendChild(b);
