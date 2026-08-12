@@ -1135,12 +1135,45 @@ a.floating-link-target:focus-visible {
   outline-offset: 0.35rem;
 }
 #editor .fig-media { cursor: default; }
-#editor .fig-media:has(img),
-#editor .fig-media img[data-image-zoom="available"] { cursor: zoom-in; }
 #editor .fig-media img {
   display: block;
   max-width: 100%;
   height: auto;
+}
+#editor .image-zoom-door {
+  position: absolute;
+  top: 0.45rem;
+  right: 0.45rem;
+  z-index: 2;
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 1px solid rgb(var(--ink-soft-rgb) / 0.28);
+  border-radius: 2px;
+  background: rgb(var(--paper-raised-rgb) / 0.94);
+  box-shadow: 0 0.18rem 0.55rem rgb(var(--shadow-rgb) / 0.1);
+  color: var(--accent);
+  opacity: 0;
+  pointer-events: none;
+  cursor: zoom-in;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+#editor figure:hover > .image-zoom-door,
+#editor figure:focus > .image-zoom-door,
+#editor figure:focus-within > .image-zoom-door,
+#editor .image-zoom-door:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+#editor .image-zoom-door:hover,
+#editor .image-zoom-door:focus-visible {
+  border-color: rgb(var(--accent-rgb) / 0.5);
+  background: var(--paper-raised);
+  outline: 2px solid rgb(var(--accent-rgb) / 0.24);
+  outline-offset: 2px;
 }
 #editor figure figcaption {
   position: relative;
@@ -1228,10 +1261,10 @@ body.is-image-zoom-open { overflow: hidden; }
   margin: 0;
   padding: 0;
   border: 0;
-  background: rgb(var(--darkroom-rgb) / 0.96);
-  color: var(--paper-soft);
+  background: var(--paper);
+  color: var(--ink);
 }
-.image-zoom-dialog::backdrop { background: rgb(var(--darkroom-rgb) / 0.72); }
+.image-zoom-dialog::backdrop { background: rgb(var(--shadow-rgb) / 0.48); }
 .image-zoom-shell {
   display: flex;
   flex-direction: column;
@@ -1245,13 +1278,13 @@ body.is-image-zoom-open { overflow: hidden; }
   box-sizing: border-box;
   min-height: 3.25rem;
   padding: 0.55rem max(1rem, 2vw);
-  border-bottom: 1px solid rgb(var(--paper-soft-rgb) / 0.18);
-  background: rgb(var(--darkroom-rgb) / 0.9);
+  border-bottom: 1px solid rgb(var(--accent-rgb) / 0.14);
+  background: rgb(var(--paper-chrome-rgb) / 0.97);
 }
 .image-zoom-title {
   flex: 1;
   overflow: hidden;
-  color: var(--paper-soft);
+  color: var(--ink-soft);
   font-size: 0.76rem;
   letter-spacing: 0.12em;
   text-overflow: ellipsis;
@@ -1266,16 +1299,16 @@ body.is-image-zoom-open { overflow: hidden; }
   min-width: 2rem;
   height: 2rem;
   padding: 0 0.45rem;
-  border: 1px solid rgb(var(--paper-soft-rgb) / 0.22);
+  border: 1px solid rgb(var(--accent-rgb) / 0.25);
   border-radius: 3px;
-  background: rgb(var(--paper-soft-rgb) / 0.04);
-  color: var(--paper-soft);
+  background: rgb(var(--paper-raised-rgb) / 0.52);
+  color: var(--accent);
   cursor: pointer;
 }
 .image-zoom-control:hover, .image-zoom-control:focus-visible,
 .image-zoom-reset:hover, .image-zoom-reset:focus-visible {
-  border-color: rgb(var(--paper-soft-rgb) / 0.55);
-  background: rgb(var(--paper-soft-rgb) / 0.1);
+  border-color: rgb(var(--accent-rgb) / 0.5);
+  background: rgb(var(--accent-rgb) / 0.08);
   outline: none;
 }
 .image-zoom-control:disabled { opacity: 0.32; cursor: default; }
@@ -1303,7 +1336,7 @@ body.is-image-zoom-open { overflow: hidden; }
 .image-zoom-sizer { display: grid; place-items: center; }
 .image-zoom-canvas {
   flex: none;
-  box-shadow: 0 0.8rem 2.5rem rgb(var(--black-rgb) / 0.42);
+  box-shadow: 0 0.8rem 2.5rem rgb(var(--shadow-rgb) / 0.22);
 }
 .image-zoom-image {
   display: block;
@@ -1318,7 +1351,7 @@ body.is-image-zoom-open { overflow: hidden; }
   max-width: 72ch;
   margin: 0 auto;
   padding: 0.65rem 1rem 0.8rem;
-  color: rgb(var(--paper-soft-rgb) / 0.78);
+  color: var(--ink-caption);
   font-family: "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
   font-size: 0.66rem;
   line-height: 1.45;

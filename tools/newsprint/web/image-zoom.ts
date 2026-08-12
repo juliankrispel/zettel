@@ -85,6 +85,8 @@ export const installImageZoom = (host: HTMLElement): ImageZoomController => {
   let source: HTMLImageElement | null = null;
   let returnFocus: HTMLElement | null = null;
   let zoomIndex = 0;
+  const enhancedImages = new Set<HTMLImageElement>();
+  const enhancedFigures = new Map<HTMLElement, string | null>();
 
   const layout = (): void => {
     if (!dialog.open && !dialog.hasAttribute("open")) return;
@@ -184,29 +186,48 @@ export const installImageZoom = (host: HTMLElement): ImageZoomController => {
     if (event.key === "0") { event.preventDefault(); setZoom(0); }
   });
 
+  const addDoor = (figure: HTMLElement): void => {
+    if (figure.querySelector(":scope > .image-zoom-door") !== null) return;
+
+    const door = iconButton("image-zoom-door", "Open image viewer", [
+      "M11 19a8 8 0 1 1 0-16 8 8 0 0 1 0 16Z",
+      "m21 21-4.35-4.35",
+    ]);
+    door.contentEditable = "false";
+    door.addEventListener("pointerdown", (event) => {
+      // The editor owns pointer selection on the surrounding figure. Opening the
+      // presentation-only viewer must not replace that atomic selection.
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    door.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const candidate = figure.querySelector<HTMLImageElement>(":scope > .fig-media img");
+      if (candidate !== null) openImage(candidate);
+    });
+    figure.append(door);
+  };
+
   const enhance = (): void => {
     for (const candidate of host.querySelectorAll<HTMLImageElement>(".fig-media img")) {
       candidate.dataset["imageZoom"] = "available";
-      if (!candidate.hasAttribute("title")) candidate.title = "Open image viewer";
+      enhancedImages.add(candidate);
       const figure = candidate.closest("figure");
-      if (figure !== null) figure.setAttribute("aria-keyshortcuts", "Enter Space");
+      if (!(figure instanceof HTMLElement)) continue;
+      if (!enhancedFigures.has(figure)) {
+        enhancedFigures.set(figure, figure.getAttribute("aria-keyshortcuts"));
+      }
+      figure.setAttribute("aria-keyshortcuts", "Enter");
+      addDoor(figure);
     }
   };
   const observer = new MutationObserver(enhance);
   observer.observe(host, { childList: true, subtree: true });
   enhance();
 
-  const onClick = (event: MouseEvent): void => {
-    const target = event.target instanceof Element
-      ? event.target.closest<HTMLImageElement>(".fig-media img")
-      : null;
-    if (target === null || !host.contains(target)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    openImage(target);
-  };
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (event.key !== "Enter" && event.key !== " ") return;
+    if (event.key !== "Enter") return;
     const target = event.target;
     if (!(target instanceof HTMLElement) || !target.matches("figure")) return;
     const targetImage = target.querySelector<HTMLImageElement>(":scope > .fig-media img");
@@ -216,7 +237,6 @@ export const installImageZoom = (host: HTMLElement): ImageZoomController => {
     openImage(targetImage);
   };
   const onResize = (): void => scheduleLayout();
-  host.addEventListener("click", onClick);
   host.addEventListener("keydown", onKeyDown);
   doc.defaultView?.addEventListener("resize", onResize);
 
@@ -227,9 +247,14 @@ export const installImageZoom = (host: HTMLElement): ImageZoomController => {
     destroy() {
       closeDialog();
       observer.disconnect();
-      host.removeEventListener("click", onClick);
       host.removeEventListener("keydown", onKeyDown);
       doc.defaultView?.removeEventListener("resize", onResize);
+      for (const candidate of enhancedImages) delete candidate.dataset["imageZoom"];
+      for (const [figure, previousShortcut] of enhancedFigures) {
+        figure.querySelector(":scope > .image-zoom-door")?.remove();
+        if (previousShortcut === null) figure.removeAttribute("aria-keyshortcuts");
+        else figure.setAttribute("aria-keyshortcuts", previousShortcut);
+      }
       dialog.remove();
     },
   };

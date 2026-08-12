@@ -25,13 +25,34 @@ const fixture = (): { host: HTMLElement; figure: HTMLElement; image: HTMLImageEl
   return { host, figure, image };
 };
 
-test("clicking a persisted figure image opens a labelled viewer with real zoom controls", () => {
-  const { host, image } = fixture();
+test("clicking figure media leaves its atomic selection visible", () => {
+  const { host, figure, image } = fixture();
+  const zoom = installImageZoom(host);
+  const media = image.closest<HTMLElement>(".fig-media")!;
+  media.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    figure.focus();
+  });
+
+  image.dispatchEvent(new MouseEvent("pointerdown", { button: 0, bubbles: true, cancelable: true }));
+  image.click();
+
+  expect(document.activeElement).toBe(figure);
+  expect(zoom.dialog.open).toBe(false);
+  expect(document.body.classList.contains("is-image-zoom-open")).toBe(false);
+  zoom.destroy();
+});
+
+test("the figure's explicit magnify control opens a labelled viewer with real zoom controls", () => {
+  const { host, figure, image } = fixture();
   const zoom = installImageZoom(host);
 
   expect(image.dataset["imageZoom"]).toBe("available");
-  expect(image.title).toBe("Open image viewer");
-  image.click();
+  expect(image.title).toBe("");
+  const open = figure.querySelector<HTMLButtonElement>(".image-zoom-door")!;
+  expect(open).not.toBeNull();
+  expect(open.getAttribute("aria-label")).toBe("Open image viewer");
+  open.click();
 
   expect(zoom.dialog.open).toBe(true);
   expect(document.body.classList.contains("is-image-zoom-open")).toBe(true);
@@ -59,9 +80,19 @@ test("a focused figure opens by keyboard and Escape closes back to it", () => {
   figure.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
 
   expect(zoom.dialog.open).toBe(true);
-  expect(figure.getAttribute("aria-keyshortcuts")).toBe("Enter Space");
+  expect(figure.getAttribute("aria-keyshortcuts")).toBe("Enter");
   zoom.dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   expect(zoom.dialog.open).toBe(false);
   expect(document.activeElement).toBe(figure);
   zoom.destroy();
+});
+
+test("enhancement is idempotent and destroy removes its figure controls", () => {
+  const { host, figure } = fixture();
+  const zoom = installImageZoom(host);
+  host.append(document.createTextNode("trigger observer"));
+
+  expect(figure.querySelectorAll(".image-zoom-door")).toHaveLength(1);
+  zoom.destroy();
+  expect(figure.querySelector(".image-zoom-door")).toBeNull();
 });
