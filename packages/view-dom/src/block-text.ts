@@ -1,3 +1,4 @@
+import type { Doc, PositionId } from "@zettel/model";
 import type { OffsetMapEntry } from "./render.js";
 
 // THE ONE READER. Block text and in-block caret offset both come from here, against the
@@ -68,4 +69,60 @@ export const blockCaretOffset = (
     seen += inline.len;
   }
   return null;
+};
+
+// THE MODEL-SIDE HALF of the same reader. `blockTextOf` reads the DOM in DOM-derived-but-
+// MODEL-OFFSET space (a placeholder char per opaque position, never raw textContent -- see
+// above); this reads the Doc directly in that SAME model-offset space, so a caller diffing
+// DOM text against model text is comparing two strings that mean the same thing position-for-
+// position. `spanFrom`'s `BlockSpan.text` (reading.ts:523-558) does NOT mean the same thing --
+// its own comment says "islands / inline-objects occupy an offset but contribute no text", so
+// its text is TEXT-RUN-ONLY space: an island shifts every later hunk offset in that space by
+// one position short of where it actually lives (measured: `materialize(doc)` of
+// `[marker][text "ab"][island][text "c"]` is " ab￼c" -- 'c' sits at offset 4 -- while
+// `spanFrom`'s text is "abc", where 'c' sits at index 2). Diffing DOM text against
+// `BlockSpan.text` would silently misplace every splice in a block that follows an island.
+// This function exists so nothing downstream is tempted to use `BlockSpan.text` for that job.
+//
+// Mirrors `spanFrom`'s own block-boundary walk (reading.ts:523-558) exactly -- same liveness
+// checks, same "walk runsFrom(markerId) until the NEXT marker" boundary -- with one
+// deliberate difference: where `spanFrom` accumulates ONLY `r.kind === "text"` runs (text-run
+// space), this accumulates ONE character (text verbatim, or one `OBJECT_REPLACEMENT` per
+// island/inline-object) per model position, matching `materialize`'s own per-run mapping
+// (`doc.ts:26`: text -> its text, marker -> " ", everything else -> "￼") minus the marker
+// itself (a block's OWN marker is the walk's starting boundary, not part of its content, same
+// as `spanFrom`).
+//
+// Returns null in exactly the two cases `spanFrom` does: `markerId` was never seen
+// (`doc.store.offsetOf` returns null), or it names a DELETED marker (a tombstoned marker has
+// no block of its own to report text for) -- a refusal, not an empty-string default, so a
+// caller cannot mistake "no such block" for "an empty block".
+//
+// COST CLASS: O(block) -- arrives via `doc.store.runsFrom`, never scans the record (never
+// `doc.store.runs()`, which is one of the banned whole-record names inside this fenced
+// directory -- scripts/whole-record-allowlist.ts). Also never calls `materialize(doc)`: that
+// is an O(record) read, and the composition-boundary caller (Task 5's `onCompositionEnd`)
+// runs this once per IME composition end, not once per keystroke, but still pays only for the
+// one block being diffed, not the whole document.
+export const blockModelTextOf = (doc: Doc, markerId: PositionId): string | null => {
+  const off = doc.store.offsetOf(markerId);
+  if (off === null) return null; // never seen -- offsetOf's ONLY null case
+  // offsetOf is NOT a liveness test: a deleted id still returns a live collapse point. Test
+  // liveness explicitly, before the runsFrom walk below has a chance to skip past the dead
+  // marker's own run (`if (r.deleted) continue`) and silently adopt the NEXT marker it meets.
+  if (doc.store.isDeleted(markerId)) return null;
+  let seenOwnMarker = false;
+  let out = "";
+  for (const r of doc.store.runsFrom(markerId)) {
+    if (r.deleted) continue;
+    if (r.kind === "marker") {
+      if (seenOwnMarker) break; // the NEXT marker ends this block
+      seenOwnMarker = true;
+      continue;
+    }
+    if (!seenOwnMarker) return null; // arrived mid-run before our marker: not a block start
+    out += r.kind === "text" ? r.text : OBJECT_REPLACEMENT;
+  }
+  if (!seenOwnMarker) return null;
+  return out;
 };
