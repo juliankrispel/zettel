@@ -66,7 +66,7 @@ test("a reply, applied externally, repaints an already-open pane through the one
     // `c` is a second, independent replica of the same record -- its own `reply` is the "peer"
     // whose txn arrives over the wire, exactly as main.ts's `refresh()` decodes and applies one
     // via `editor.applyExternal(txnOf(txnFromJson(f.json)))`.
-    const replyFile = c.reply(handle, "a summoned agent's reply", 1_785_000_000_001);
+    const replyFile = c.replyMarkdown(handle, "a summoned agent's reply", 1_785_000_000_001);
     ed.applyExternal(txnOf(txnFromJson(replyFile.json)));
 
     expect(paneEl.textContent, "no manual paintPane() call anywhere in this test after the click above").toContain("a summoned agent's reply");

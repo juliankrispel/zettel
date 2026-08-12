@@ -1,0 +1,75 @@
+import { expect, test } from "vitest";
+import { mentionedSeats, type ReplyBlock } from "@zettel/marginalia";
+import { registerCommentIsland } from "@zettel/island-comment";
+import type { Run } from "@zettel/model";
+import { Client } from "../../collab-proto/src/client-core.ts";
+import { importMarkdown } from "../../md-import/src/import.ts";
+import { txnFromJson, txnOf } from "../../collab-proto/src/txn-io.ts";
+import { replyBlocksFromDoc, replyBlocksToDoc } from "./reply-doc.ts";
+
+registerCommentIsland();
+
+test("saved reply blocks seed and leave the browser editor structurally", () => {
+  const saved: ReplyBlock[] = [
+    {
+      text: "ask  now",
+      marks: [
+        { type: "bold", from: 0, to: 5 }, // includes the mention object's content position
+        { type: "italic", from: 5, to: 8 },
+      ],
+      objects: [{ offset: 4, seat: "cc/reviewer" }],
+      kind: "list-item",
+    },
+    { text: "ship", marks: [], kind: "task-list-item", checked: true },
+  ];
+
+  const draft = replyBlocksToDoc(saved, "draft/local");
+  expect(replyBlocksFromDoc(draft)).toEqual([
+    {
+      text: "ask  now",
+      spans: [
+        { type: "bold", from: 0, to: 5 },
+        { type: "italic", from: 5, to: 8 },
+      ],
+      objects: [{ offset: 4, seat: "cc/reviewer" }],
+      kind: "list-item",
+    },
+    { text: "ship", spans: [], kind: "task-list-item", checked: true },
+  ]);
+  expect([...draft.store.runs()].every((run) =>
+    (run.kind === "text" ? run.startId : run.id).agent === "draft/local",
+  )).toBe(true);
+});
+
+test("browser draft ids are source-only; one reply transaction clone-and-remints every run", () => {
+  const client = new Client("writer", importMarkdown("Hello world.\n", "import/md"), []);
+  const { handle } = client.comment(1, 6, 1000);
+  const before = client.files().length;
+  const draft = replyBlocksToDoc([{
+    text: "ask  now",
+    marks: [],
+    objects: [{ offset: 4, seat: "cc/reviewer" }],
+    kind: "paragraph",
+  }], "draft/local");
+
+  const file = client.replyBlocks(handle, replyBlocksFromDoc(draft), 1001);
+
+  const txn = txnOf(txnFromJson(file.json));
+  const freshAgents: string[] = [];
+  const visit = (run: Run): void => {
+    freshAgents.push(run.kind === "text" ? run.startId.agent : run.id.agent);
+    if (run.kind === "island") {
+      for (const slot of Object.values(run.slots)) for (const nested of slot.store.runs()) visit(nested);
+    }
+  };
+  for (const op of txn.ops) {
+    if (op.op === "splice") for (const run of op.insert?.content ?? []) visit(run);
+    if (op.op === "mark") freshAgents.push(op.markOp.id.agent);
+  }
+
+  expect(client.files()).toHaveLength(before + 1);
+  expect(freshAgents.length).toBeGreaterThan(0);
+  expect(new Set(freshAgents)).toEqual(new Set(["writer"]));
+  expect(mentionedSeats(txn)).toEqual(["cc/reviewer"]);
+  expect(file.name).toMatch(/^writer\./);
+});

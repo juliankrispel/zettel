@@ -5,6 +5,7 @@ import { createComposer, mentionTokens } from "./composer.ts";
 import { registeredSurfaceCount, resetSurfaceRegistry, surfaceAt } from "./surfaces.ts";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { replyBlocksText } from "./reply-doc.ts";
 
 // Read from the vitest root rather than `import.meta.url`: under the jsdom environment
 // `import.meta.url` is not a file: URL, and readFileSync refuses it.
@@ -17,14 +18,17 @@ beforeEach(() => {
 const mounted = () => {
   const sent: { handle: string; text: string }[] = [];
   const c = createComposer({
-    onSend: (handle, text) => {
-      sent.push({ handle, text });
+    onSend: (handle, blocks) => {
+      sent.push({ handle, text: replyBlocksText(blocks) });
     },
   });
   document.body.append(c.el);
   c.setThread("149.anVsaWFu");
   return { c, sent, input: c.el.querySelector<HTMLElement>(".composer-input")! };
 };
+
+const draftText = (composer: ReturnType<typeof createComposer>, handle: string): string =>
+  replyBlocksText(composer.blocksOf(handle));
 
 const selectComposerText = (input: HTMLElement, from: number, to: number): void => {
   const walker = document.createTreeWalker(input, NodeFilter.SHOW_TEXT);
@@ -98,7 +102,7 @@ test("a repaint mid-compose does not touch the draft or the caret", () => {
   c.setThread("149.anVsaWFu"); // the repaint: same thread, re-rendered surface
 
   expect(c.el.querySelector(".composer-input"), "the SAME node, not a replacement").toBe(node);
-  expect(c.draftOf("149.anVsaWFu")).toBe("half a thought");
+  expect(draftText(c, "149.anVsaWFu")).toBe("half a thought");
   expect(document.activeElement).toBe(input);
 });
 
@@ -120,7 +124,7 @@ test("after Send the posted reply yields focus and the empty composer contracts 
   await Promise.resolve();
 
   expect(sent).toEqual([{ handle: "149.anVsaWFu", text: "a reply" }]);
-  expect(c.draftOf("149.anVsaWFu")).toBe("");
+  expect(draftText(c, "149.anVsaWFu")).toBe("");
   expect(document.activeElement, "the posted turn, not an empty editor, owns the moment").not.toBe(input);
   expect(c.el.classList.contains("is-expanded")).toBe(false);
   expect(c.el.classList.contains("is-editing")).toBe(false);
@@ -146,23 +150,23 @@ test("a refused send keeps the draft for button and Cmd/Ctrl+Enter retry", () =>
   c.insertText("keep this reply");
 
   (c.el.querySelector(".composer-send") as HTMLButtonElement).click();
-  expect(c.draftOf("149.anVsaWFu")).toBe("keep this reply");
+  expect(draftText(c, "149.anVsaWFu")).toBe("keep this reply");
 
   c.el.querySelector<HTMLElement>(".composer-input")!
     .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
-  expect(c.draftOf("149.anVsaWFu")).toBe("keep this reply");
+  expect(draftText(c, "149.anVsaWFu")).toBe("keep this reply");
 });
 
 test("drafts are per-thread and survive switching away and back", () => {
   const { c } = mounted();
   c.insertText("draft for A");
   c.setThread("222.anVsaWFu");
-  expect(c.draftOf("222.anVsaWFu")).toBe("");
+  expect(draftText(c, "222.anVsaWFu")).toBe("");
   c.insertText("draft for B");
   c.setThread("149.anVsaWFu");
-  expect(c.draftOf("149.anVsaWFu")).toBe("draft for A");
+  expect(draftText(c, "149.anVsaWFu")).toBe("draft for A");
   c.setThread("222.anVsaWFu");
-  expect(c.draftOf("222.anVsaWFu")).toBe("draft for B");
+  expect(draftText(c, "222.anVsaWFu")).toBe("draft for B");
 });
 
 // The static Bold/Italic buttons are gone with the tool row, but the CAPABILITY must not be:
@@ -178,7 +182,9 @@ test("bold still reaches the draft through the keybinding, and does not replace 
   input.dispatchEvent(new KeyboardEvent("keydown", { key: "b", metaKey: true, bubbles: true, cancelable: true }));
 
   expect(c.el.querySelector(".composer-input"), "the shell must never be rebuilt").toBe(sameInput);
-  expect(c.draftOf("149.anVsaWFu")).toBe("make **this** strong");
+  expect(c.blocksOf("149.anVsaWFu")).toEqual([{
+    text: "make this strong", spans: [{ type: "bold", from: 5, to: 9, value: undefined }], kind: "paragraph",
+  }]);
 });
 
 // The link affordance moved from the static row to the floating toolbar. Same command, same
@@ -195,7 +201,11 @@ test("the floating toolbar's link form runs the editor link command against the 
   url.dispatchEvent(new Event("input", { bubbles: true }));
   document.querySelector<HTMLButtonElement>("[aria-label='Apply link']")!.click();
 
-  expect(c.draftOf("149.anVsaWFu")).toBe("open [docs](https://example.com)");
+  expect(c.blocksOf("149.anVsaWFu")).toEqual([{
+    text: "open docs",
+    spans: [{ type: "link", from: 5, to: 9, value: "https://example.com" }],
+    kind: "paragraph",
+  }]);
 });
 
 test("Enter stays with the editor and Cmd/Ctrl+Enter sends", () => {
@@ -233,8 +243,8 @@ test("the @ menu consumes Enter instead of sending the draft", () => {
   const c = createComposer({
     seats: () => [{ seat: "codex", present: true }],
     mentionableSeats: () => ["codex"],
-    onSend: (handle, text) => {
-      sent.push({ handle, text });
+    onSend: (handle, blocks) => {
+      sent.push({ handle, text: replyBlocksText(blocks) });
     },
   });
   document.body.append(c.el);
@@ -246,7 +256,7 @@ test("the @ menu consumes Enter instead of sending the draft", () => {
   input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
 
   expect(sent).toEqual([]);
-  expect(c.draftOf("149.anVsaWFu")).toBe("@codex");
+  expect(draftText(c, "149.anVsaWFu")).toBe("@codex ");
   expect(c.el.querySelector(".composer-mention.minted")?.textContent).toBe("@codex");
 });
 
@@ -281,7 +291,7 @@ test("the @ menu matches readable seat tails and lists only active roster seats"
   c2.el.querySelector<HTMLElement>(".composer-input")!
     .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
 
-  expect(c2.draftOf("222.anVsaWFu")).toBe("@cc/fresh-watch");
+  expect(draftText(c2, "222.anVsaWFu")).toBe("@cc/fresh-watch ");
   expect(c2.el.querySelector(".composer-mention.minted")?.textContent).toBe("@cc/fresh-watch");
 });
 
@@ -451,7 +461,7 @@ test("a send that cannot happen reports a refusal and keeps the draft", () => {
 
   expect(refusals, "a refused send must say so, not fail silently").toHaveLength(1);
   expect(refusals[0], "and it must say something a reader can act on").toMatch(/again|moment|connect/i);
-  expect(c.draftOf("149.anVsaWFu")).toContain("a draft that must not be lost");
+  expect(draftText(c, "149.anVsaWFu")).toContain("a draft that must not be lost");
 });
 
 test("a send that succeeds reports no refusal", () => {

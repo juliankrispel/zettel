@@ -1,7 +1,6 @@
 import type { ReplyBlock, ReplyMarkSpan, ReplyListFamily } from "./comments.js";
 import { REPLY_LIST_FAMILY } from "./comments.js";
 import { agentColor } from "./agent-color.js";
-import { MENTION_SENTINEL } from "./mentions.js";
 
 const escapeHtml = (s: string): string =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -53,8 +52,9 @@ export const blockToHtml = (block: ReplyBlock, opts?: BlockRenderOpts): string =
   const objects = block.objects ?? [];
   if (marks.length === 0 && objects.length === 0) return escapeHtml(text);
   const seatAt = new Map(objects.map((o) => [o.offset, o.seat]));
-  const bounds = new Set<number>([0, text.length]);
-  for (const m of marks) { bounds.add(Math.max(0, m.from)); bounds.add(Math.min(text.length, m.to)); }
+  const contentLength = text.length + objects.length;
+  const bounds = new Set<number>([0, contentLength]);
+  for (const m of marks) { bounds.add(Math.max(0, m.from)); bounds.add(Math.min(contentLength, m.to)); }
   // Every object is its own segment, so a chip is never merged into a neighbouring text run.
   for (const o of objects) { bounds.add(o.offset); bounds.add(o.offset + 1); }
   const points = [...bounds].sort((a, b) => a - b);
@@ -64,11 +64,12 @@ export const blockToHtml = (block: ReplyBlock, opts?: BlockRenderOpts): string =
     if (hi <= lo) continue;
     const active = marks.filter((m) => m.from <= lo && m.to >= hi);
     const seat = seatAt.get(lo);
-    // A segment that IS an object renders as its chip; the sentinel character itself never
-    // reaches the page. An unknown object (a sentinel with no entry) renders as nothing, which
-    // keeps an open vocabulary readable rather than showing a replacement glyph.
+    // A segment that IS an object renders as its chip. Text contains characters only, so map
+    // content offsets back to plain offsets by subtracting earlier objects.
     if (seat !== undefined && hi === lo + 1) { out += wrap(chipHtml(seat, seat === opts?.selfSeat), active); continue; }
-    out += wrap(escapeHtml(text.slice(lo, hi)).split(MENTION_SENTINEL).join(""), active);
+    const plainLo = lo - objects.filter((object) => object.offset < lo).length;
+    const plainHi = hi - objects.filter((object) => object.offset < hi).length;
+    out += wrap(escapeHtml(text.slice(plainLo, plainHi)), active);
   }
   return out;
 };
@@ -81,9 +82,8 @@ export const blockToHtml = (block: ReplyBlock, opts?: BlockRenderOpts): string =
 // renders inline content only, with the same escaping/`javascript:`-drop guarantees relied on by
 // every innerHTML assignment downstream.
 // The HTML SPELLING of a list family, and nothing else — which kinds belong to which family is
-// `REPLY_LIST_FAMILY` (comments.ts), shared with `replyToMarkdown`. This renderer and that
-// emitter used to each carry their own kind→family partition and they disagreed; the partition
-// now has one definition and this map is only the two tag names it renders as.
+// `REPLY_LIST_FAMILY` (comments.ts) is the one partition of reply list kinds; this map is only
+// the two tag names it renders as.
 const LIST_TAG: Readonly<Record<ReplyListFamily, "ul" | "ol">> = { bullet: "ul", ordered: "ol" };
 
 export const blocksToHtml = (blocks: readonly ReplyBlock[], opts?: BlockRenderOpts): string => {

@@ -15,26 +15,26 @@
 // composer shell for same-thread repaints. When the active thread actually changes, the current
 // draft editor's Doc is saved in a per-thread map and a private draft editor is mounted over the
 // new thread's saved Doc. "Only Send enters the record" is still the contract: the draft editor
-// is local-only until Send serializes its Doc to markdown and calls `onSend`.
+// is local-only until Send reads structured blocks and calls `onSend`.
 //
 // `pane.ts` (Task 6) is this module's counterpart and its beneficiary: `renderPane` writes only
 // into its own `#pane-body` child and never touches a sibling `#pane-composer` -- see that
 // file's own doc comment. `createComposer` sets `el.id = "pane-composer"` so main.ts's static
 // sibling (mounted once, beside `#pane-body`) is this exact element.
-import { agentColor } from "@zettel/marginalia";
+import { agentColor, type ReplyInputBlock } from "@zettel/marginalia";
 import type { Editor } from "@zettel/editor";
-import { fromDoc, serialize } from "@zettel/markdown";
 import type { Doc } from "@zettel/model";
 import { initialOf, menuPlacement, type MentionableSeat } from "./mention-menu.ts";
 import { attachFloatingToolbar } from "./floating-toolbar.tsx";
 import { REPLY_FEATURES, registerSurface } from "./surfaces.ts";
 import { createReplyEditor } from "./reply-editor.ts";
 import { attachComposerLayout } from "./composer-layout.ts";
+import { replyBlocksAreEmpty, replyBlocksFromDoc, replyBlocksText } from "./reply-doc.ts";
 
 export interface Composer {
   readonly el: HTMLElement;
   setThread(handle: string | null): void;
-  draftOf(handle: string): string;
+  blocksOf(handle: string): readonly ReplyInputBlock[];
   refreshMentions(): void;
   focus(): void;
   insertText(text: string): void;
@@ -51,8 +51,6 @@ interface DraftState {
   editor: Editor;
   destroy: () => void;
 }
-
-const markdownOf = (doc: Doc): string => serialize(fromDoc(doc)).trimEnd();
 
 const createDraft = (host: HTMLElement, onChange: () => void, doc?: Doc): DraftState => {
   host.replaceChildren();
@@ -188,7 +186,7 @@ export const mentionTokens = (text: string, seats: readonly string[]): readonly 
 
 export const createComposer = (opts: {
   /** Return false when the write door is unavailable; the draft must remain editable. */
-  onSend(handle: string, text: string): void | false;
+  onSend(handle: string, blocks: readonly ReplyInputBlock[]): void | false;
   // Called when `onSend` declined. The draft was ALWAYS preserved on that path; what this adds
   // is that somebody is told. A button that does nothing and says nothing is indistinguishable
   // from a broken one, and the reader has no way to learn which.
@@ -244,7 +242,7 @@ export const createComposer = (opts: {
   let menuActive = 0;
 
   const refreshMentions = (): void => {
-    const tokens = mentionTokens(markdownOf(draft.editor.doc), opts.mentionableSeats?.() ?? []);
+    const tokens = mentionTokens(replyBlocksText(replyBlocksFromDoc(draft.editor.doc)), opts.mentionableSeats?.() ?? []);
     preview.textContent = "";
     preview.hidden = tokens.length === 0;
     for (const t of tokens) {
@@ -367,9 +365,9 @@ export const createComposer = (opts: {
 
   const doSend = (): void => {
     if (current === null) return;
-    const text = markdownOf(draft.editor.doc).trim();
-    if (text === "") return; // an empty (or whitespace-only) draft sends nothing
-    if (opts.onSend(current, text) === false) {
+    const blocks = replyBlocksFromDoc(draft.editor.doc);
+    if (replyBlocksAreEmpty(blocks)) return; // an empty (or whitespace-only) draft sends nothing
+    if (opts.onSend(current, blocks) === false) {
       // The draft stays -- it always did. The refusal is the new part.
       opts.onUnavailable?.("not connected yet — your reply is still here, try again in a moment");
       return;
@@ -445,9 +443,11 @@ export const createComposer = (opts: {
       replaceDraft(handle === null ? undefined : drafts.get(handle));
     },
 
-    draftOf(handle) {
+    blocksOf(handle) {
       const saved = drafts.get(handle);
-      return handle === current ? markdownOf(draft.editor.doc) : (saved === undefined ? "" : markdownOf(saved));
+      return handle === current
+        ? replyBlocksFromDoc(draft.editor.doc)
+        : (saved === undefined ? [] : replyBlocksFromDoc(saved));
     },
 
     refreshMentions() {

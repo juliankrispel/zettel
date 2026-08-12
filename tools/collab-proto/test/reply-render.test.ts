@@ -44,7 +44,7 @@ test("gate: orphan card — deleting the anchored text leaves the thread with an
   const base = importMarkdown("Hello world here.\n", "import/md");
   const c = new Client("julian", base, []);
   const { handle } = c.comment(1, 6, 1000);           // comment "Hello"
-  c.reply(handle, "a reply", 1001);
+  c.replyMarkdown(handle, "a reply", 1001);
   c.deleteRange(1, 5, 1002);                            // delete the commented text "Hello"
   const t = readThreads(c.doc).find((x) => x.handle === handle)!;
   assert.equal(t.anchorText, "");                      // the excerpt is empty → panel renders orphan styling

@@ -379,7 +379,7 @@ const buildBeats = (
       "the reply has no text -- only `---` separators. Nothing was written.",
     );
   }
-  return beats.map((beat) => withTxnMessage(c.reply(thread, beat, Date.now(), seats), message));
+  return beats.map((beat) => withTxnMessage(c.replyMarkdown(thread, beat, Date.now(), seats), message));
 };
 
 const shellQuote = (s: string): string => `'${s.split("'").join(`'"'"'`)}'`;
@@ -411,7 +411,7 @@ const cmdComment = async (
   // watcher, so it goes through the same minting set rather than being a second, weaker door.
   const { file: rawFile, handle: thread } = c.comment(range.from, range.to, Date.now());
   const rawReply = textArg
-    ? c.reply(thread, textArg, Date.now(), await mintableSeats(c.doc, butler))
+    ? c.replyMarkdown(thread, textArg, Date.now(), await mintableSeats(c.doc, butler))
     : null;
   const file = withTxnMessage(rawFile, message);
   const reply = rawReply === null ? null : withTxnMessage(rawReply, message);

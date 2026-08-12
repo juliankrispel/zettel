@@ -52,7 +52,7 @@ test("sequential multi-char edits never mint duplicate ids (offset indexes stay 
 test("a comment reply inserts a multi-char body without colliding ids", () => {
   const c = new Client("julian", seed());
   const { handle } = c.comment(4, 9, 1_785_000_000_010); // "quick"
-  c.reply(handle, "this is a multi-word reply body", 1_785_000_000_011);
-  c.reply(handle, "and a second reply after it", 1_785_000_000_012);
+  c.replyMarkdown(handle, "this is a multi-word reply body", 1_785_000_000_011);
+  c.replyMarkdown(handle, "and a second reply after it", 1_785_000_000_012);
   assert.equal(roundTripFailures(c.doc), 0, "replies reserve their full id span");
 });

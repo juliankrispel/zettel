@@ -15,8 +15,8 @@ const seedWithReplies = () => {
   // comment "Hello" (the seed's first run is the paragraph marker at position 0, so the
   // block's text starts at position 1 — take its first 5 characters, mirroring reactions.test.ts).
   const { handle } = c.comment(1, 6, 1000);
-  c.reply(handle, "first reply", 1001);
-  c.reply(handle, "second reply", 1002);
+  c.replyMarkdown(handle, "first reply", 1001);
+  c.replyMarkdown(handle, "second reply", 1002);
   return { c, handle };
 };
 

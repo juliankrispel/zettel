@@ -40,6 +40,7 @@
 //      session.
 import type { Editor } from "@zettel/editor";
 import { boundaryAfterBlock } from "@zettel/editor";
+import { parseMentions, type ReplyInputBlock } from "@zettel/marginalia";
 import type { Doc, Transaction } from "@zettel/model";
 import type { Client } from "../../collab-proto/src/client-core.ts";
 import type { CommitScheduler } from "./commit-scheduler.ts";
@@ -94,7 +95,7 @@ export interface WriteDeps {
 
 export interface Writer {
   comment(from: number, to: number): string;
-  reply(handle: string, text: string): void;
+  replyBlocks(handle: string, blocks: readonly ReplyInputBlock[]): void;
   resolve(handle: string): void;
   reopen(handle: string): void;
   image(src: string, alt: string, afterBlock?: string): string;
@@ -106,7 +107,7 @@ export interface Writer {
   retractReply(thread: string, replyHandle: string): void;
   // In-place edit. The reply's range is derived from `replyHandle` inside the builder, at the
   // moment the mint runs -- never captured when the edit opened on screen (ADR 024).
-  editReply(thread: string, replyHandle: string, text: string): void;
+  editReplyBlocks(thread: string, replyHandle: string, blocks: readonly ReplyInputBlock[]): void;
 }
 
 export const createWriter = (deps: WriteDeps): Writer => {
@@ -173,9 +174,9 @@ export const createWriter = (deps: WriteDeps): Writer => {
       postAndApply(file);
       return handle;
     },
-    reply(handle, text) {
+    replyBlocks(handle, blocks) {
       ensureFlushed();
-      const file = client.reply(handle, text, undefined, deps.mentionableSeats?.() ?? []);
+      const file = client.replyBlocks(handle, parseMentions(blocks, deps.mentionableSeats?.() ?? []));
       postAndApply(file);
     },
     resolve(handle) {
@@ -196,9 +197,11 @@ export const createWriter = (deps: WriteDeps): Writer => {
       ensureFlushed();
       postAndApply(client.retractReply(thread, replyHandle));
     },
-    editReply(thread, replyHandle, text) {
+    editReplyBlocks(thread, replyHandle, blocks) {
       ensureFlushed();
-      postAndApply(client.editReply(thread, replyHandle, text, undefined, deps.mentionableSeats?.() ?? []));
+      postAndApply(client.editReplyBlocks(
+        thread, replyHandle, parseMentions(blocks, deps.mentionableSeats?.() ?? []),
+      ));
     },
     image(src, alt, afterBlock) {
       ensureFlushed();

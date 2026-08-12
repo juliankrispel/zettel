@@ -6,8 +6,9 @@
 // every edit. Everything here is about that churn -- what it registers, what it releases, and
 // which surface a keystroke belongs to while two draft editors are live on one pane.
 import { beforeEach, expect, test, vi } from "vitest";
+import type { ReplyBlock } from "@zettel/marginalia";
 import { createComposer } from "./composer.ts";
-import { mountTurnEditor, replyToMarkdown } from "./turn-editor.ts";
+import { mountTurnEditor } from "./turn-editor.ts";
 import {
   REPLY_FEATURES, registeredSurfaceCount, resetSurfaceRegistry, surfaceAt,
 } from "./surfaces.ts";
@@ -20,12 +21,15 @@ const hostIn = (): HTMLElement => {
   return el;
 };
 
+const paragraph = (text: string, marks: ReplyBlock["marks"] = []): ReplyBlock =>
+  ({ text, marks, kind: "paragraph" });
+
 const mount = (over: Partial<Parameters<typeof mountTurnEditor>[0]> = {}) => {
   const host = over.host ?? hostIn();
   return mountTurnEditor({
     host,
     handle: "412.anVsaWFu",
-    markdown: "lets do it",
+    blocks: [paragraph("lets do it")],
     onSave: () => {},
     onCancel: () => {},
     ...over,
@@ -33,17 +37,17 @@ const mount = (over: Partial<Parameters<typeof mountTurnEditor>[0]> = {}) => {
   });
 };
 
-test("the edit seeds from the reply's markdown rather than starting empty", () => {
+test("the edit seeds directly from the reply's blocks rather than starting empty", () => {
   const editor = mount();
-  expect(editor.markdown()).toBe("lets do it");
+  expect(editor.blocks()).toEqual([{ text: "lets do it", spans: [], kind: "paragraph" }]);
   editor.destroy();
 });
 
-// Seeding through the markdown importer rather than by typing plain text is what keeps an
-// edit from turning **bold** into four literal characters the author then has to clean up.
 test("marks survive the round trip into the editor and back out", () => {
-  const editor = mount({ markdown: "make **this** strong" });
-  expect(editor.markdown()).toBe("make **this** strong");
+  const editor = mount({ blocks: [paragraph("make this strong", [{ type: "bold", from: 5, to: 9 }])] });
+  expect(editor.blocks()).toEqual([{
+    text: "make this strong", spans: [{ type: "bold", from: 5, to: 9, value: undefined }], kind: "paragraph",
+  }]);
   editor.destroy();
 });
 
@@ -76,12 +80,12 @@ test("N open/close cycles leak neither a registration nor a toolbar", () => {
   expect(document.querySelectorAll(".floating-toolbar-shell"), "toolbars leaked across edit cycles").toHaveLength(0);
 });
 
-test("save reports the handle and the edited markdown; cancel reports neither", () => {
+test("save reports the handle and the edited blocks; cancel reports neither", () => {
   const onSave = vi.fn();
   const onCancel = vi.fn();
-  const editor = mount({ handle: "77.anVsaWFu", markdown: "before", onSave, onCancel });
+  const editor = mount({ handle: "77.anVsaWFu", blocks: [paragraph("before")], onSave, onCancel });
   editor.save();
-  expect(onSave).toHaveBeenCalledWith("77.anVsaWFu", "before");
+  expect(onSave).toHaveBeenCalledWith("77.anVsaWFu", [{ text: "before", spans: [], kind: "paragraph" }]);
   editor.cancel();
   expect(onCancel).toHaveBeenCalledOnce();
   editor.destroy();
@@ -100,7 +104,7 @@ const bothLive = () => {
   const turnHost = hostIn();
   const onSave = vi.fn();
   const turn = mountTurnEditor({
-    host: turnHost, handle: "412.anVsaWFu", markdown: "being edited",
+    host: turnHost, handle: "412.anVsaWFu", blocks: [paragraph("being edited")],
     onSave, onCancel: vi.fn(),
   });
   return { composer, turn, turnHost, onSave };
@@ -126,68 +130,28 @@ test("a chord in the open in-turn editor resolves to it, not to the composer", (
 // The failure this guards is a keystroke meant for one draft filing the other.
 test("Cmd+Enter in the in-turn editor saves the edit and never sends the composer's draft", () => {
   const { composer, turn, turnHost, onSave } = bothLive();
-  const sentBefore = composer.draftOf("149.anVsaWFu");
-  expect(sentBefore, "fixture: the composer really is holding a draft").toContain("must not be sent");
+  const sentBefore = composer.blocksOf("149.anVsaWFu");
+  expect(sentBefore[0]?.text, "fixture: the composer really is holding a draft").toContain("must not be sent");
 
   turnHost.dispatchEvent(new KeyboardEvent("keydown", {
     key: "Enter", metaKey: true, bubbles: true, cancelable: true,
   }));
 
-  expect(onSave, "Cmd+Enter did not save the edit").toHaveBeenCalledWith("412.anVsaWFu", "being edited");
-  expect(composer.draftOf("149.anVsaWFu"), "the composer's draft was filed by someone else's keystroke")
-    .toBe(sentBefore);
+  expect(onSave, "Cmd+Enter did not save the edit").toHaveBeenCalledWith(
+    "412.anVsaWFu", [{ text: "being edited", spans: [], kind: "paragraph" }],
+  );
+  expect(composer.blocksOf("149.anVsaWFu"), "the composer's draft was filed by someone else's keystroke")
+    .toEqual(sentBefore);
 
   turn.destroy();
   composer.destroy();
-});
-
-// ---- reply blocks back to editable markdown ------------------------------------------------
-
-test("a plain reply round-trips", () => {
-  expect(replyToMarkdown([{ text: "lets do it", marks: [], kind: "paragraph" }])).toBe("lets do it");
-});
-
-test("marks come back as their markdown source", () => {
-  expect(replyToMarkdown([{ text: "make this strong", marks: [{ type: "bold", from: 5, to: 9 }], kind: "paragraph" }]))
-    .toBe("make **this** strong");
-});
-
-test("several blocks come back as several paragraphs", () => {
-  expect(replyToMarkdown([{ text: "one", marks: [], kind: "paragraph" }, { text: "two", marks: [], kind: "paragraph" }]))
-    .toBe("one\n\ntwo");
-});
-
-// THE MENTION ROUND TRIP. A mention is an inline OBJECT occupying one position, with a U+FFFC
-// sentinel in the block's text. Serialized straight through it would put an invisible
-// character in the edit box and save a reply whose mention had become a glyph nobody typed.
-// It must come back as its `@seat` SOURCE, which Client.editReply's parseMentions re-mints.
-test("a mention comes back as its @seat source, not as an invisible sentinel", () => {
-  const out = replyToMarkdown([{
-    text: "ping ￼ about this",
-    marks: [],
-    kind: "paragraph",
-    objects: [{ offset: 5, seat: "cc/reviewer" }],
-  }]);
-  expect(out).toBe("ping @cc/reviewer about this");
-  expect(out, "the sentinel must not survive into the edit box").not.toContain("￼");
-});
-
-// A mark AFTER the mention must still cover the same words once the token has grown the text.
-test("marks after a mention are shifted to stay over their own words", () => {
-  const out = replyToMarkdown([{
-    text: "￼ please look",
-    marks: [{ type: "bold", from: 9, to: 13 }], // "look"
-    kind: "paragraph",
-    objects: [{ offset: 0, seat: "cc/a" }],
-  }]);
-  expect(out).toBe("@cc/a please **look**");
 });
 
 test("Escape in the in-turn editor cancels the edit", () => {
   const onCancel = vi.fn();
   const host = hostIn();
   const editor = mountTurnEditor({
-    host, handle: "412.anVsaWFu", markdown: "x", onSave: vi.fn(), onCancel,
+    host, handle: "412.anVsaWFu", blocks: [paragraph("x")], onSave: vi.fn(), onCancel,
   });
   host.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   expect(onCancel).toHaveBeenCalledOnce();

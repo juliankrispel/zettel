@@ -117,11 +117,11 @@ test("GATE first-conversation: julian comments, advisor replies, julian replies 
   // advisor pulls, sees the thread, replies
   advisor.integrate(await pull());
   assert.equal(advisor.threads().length, 1);
-  await post(advisor.reply(handle, "The record proves who said it."));
+  await post(advisor.replyMarkdown(handle, "The record proves who said it."));
 
   // julian pulls the reply and replies back
   julian.integrate(await pull());
-  await post(julian.reply(handle, "And survives every edit around it."));
+  await post(julian.replyMarkdown(handle, "And survives every edit around it."));
 
   // a fresh reader loads the whole conversation from the butler
   const reader = new Client("reader", base);

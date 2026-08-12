@@ -40,7 +40,7 @@ const openThread = async (page: Page, s: Session): Promise<void> => {
 // flips here). The composer's DOM was already correct -- <ul><li>hello</li></ul>
 // <blockquote>boing</blockquote> -- the rules fired and the editor held real blocks; what was
 // missing was the RECORD side: `buildReplyRich` took `InlinePara[]`, paragraphs with inline
-// spans and nothing else, so `Client.reply` flattened every block to a paragraph and the
+// spans and nothing else, so the old browser reply adapter flattened every block to a paragraph and the
 // markdown syntax survived as literal characters. Task 1 gave `InlinePara` a `kind:
 // ReplyBlockKind`; Task 10 opened `REPLY_FEATURES.blocks` (surfaces.ts) to read that the record
 // can now keep what the composer already built. This test is what proves the two halves met.

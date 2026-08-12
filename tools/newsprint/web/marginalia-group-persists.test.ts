@@ -69,7 +69,7 @@ test("the group stays expanded across a peer's txn arriving mid-open", () => {
 
     // A peer's own reply lands through applyExternal, exactly as main.ts's refresh() applies
     // one -- this repaints the rail (boot.ts's editor.subscribe(paint)) with no reader action.
-    const replyFile = c.reply(second, "a reply from a peer", 1_785_000_000_004);
+    const replyFile = c.replyMarkdown(second, "a reply from a peer", 1_785_000_000_004);
     ed.applyExternal(txnOf(txnFromJson(replyFile.json)));
 
     const afterPeerTxn = railEl.querySelector("details.rail-group") as HTMLDetailsElement;

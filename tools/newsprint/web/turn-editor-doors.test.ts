@@ -8,7 +8,7 @@
 // door and left open the one that could. The composer's guard is INERT until Task 10 grants it
 // a block vocabulary -- an author cannot type a list there today. The in-turn editor's is not:
 // it seeds from an EXISTING reply's markdown, so a `- one\n- two` reply arrives already a real
-// list, Tab already nests it, and `writer.editReply` already refuses the result with
+// list, Tab already nests it, and `writer.editReplyBlocks` already refuses the result with
 // "replies take flat lists today". That is this slice's stated defect, live, on the surface
 // nobody had checked.
 //
@@ -20,6 +20,7 @@ import { mountTurnEditor } from "./turn-editor.ts";
 import { resetSurfaceRegistry, surfaceAt } from "./surfaces.ts";
 import { project } from "@zettel/projection";
 import type { Doc } from "@zettel/model";
+import type { ReplyBlock, ReplyInputBlock } from "@zettel/marginalia";
 
 beforeEach(() => { resetSurfaceRegistry(); document.body.replaceChildren(); });
 
@@ -32,15 +33,21 @@ const forestShape = (d: Doc): string => {
   return walk(project(d) as any, 0);
 };
 
-const openEdit = (markdown: string) => {
+const LIST: ReplyBlock[] = [
+  { text: "one", marks: [], kind: "list-item" },
+  { text: "two", marks: [], kind: "list-item" },
+];
+const QUOTE: ReplyBlock[] = [{ text: "quoted", marks: [], kind: "blockquote" }];
+
+const openEdit = (blocks: readonly ReplyBlock[]) => {
   const host = document.createElement("div");
   document.body.append(host);
-  const saved: { handle: string; markdown: string }[] = [];
+  const saved: { handle: string; blocks: readonly ReplyInputBlock[] }[] = [];
   const te = mountTurnEditor({
     host,
     handle: "412.anVsaWFu",
-    markdown,
-    onSave: (handle, md) => { saved.push({ handle, markdown: md }); },
+    blocks,
+    onSave: (handle, next) => { saved.push({ handle, blocks: next }); },
     onCancel: () => {},
   });
   return { host, te, saved, editor: surfaceAt(host)!.editor()! };
@@ -85,7 +92,7 @@ const firePaste = (host: HTMLElement, clipboard: string): void => {
 // ---------------------------------------------------------------- door 1: Tab / Shift+Tab
 
 test("Tab while editing a list reply does not nest it -- the refusal must not fire on what the surface built", () => {
-  const { host, te, editor } = openEdit("- one\n- two");
+  const { host, te, editor } = openEdit(LIST);
   expect(forestShape(editor.doc), "fixture: the reply arrives as a real flat list").toBe(
     'root\n  list\n    list-item "one"\n    list-item "two"',
   );
@@ -96,24 +103,20 @@ test("Tab while editing a list reply does not nest it -- the refusal must not fi
   const e = pressTab(host);
 
   expect(forestShape(editor.doc)).toBe('root\n  list\n    list-item "one"\n    list-item "two"');
-  // The markdown `save()` would hand to `writer.editReply`. Before the fix this read
-  // "- one\n  - two", which editReply refuses outright: "replies take flat lists today -- a
-  // nested list cannot be stored. Nothing was written." The author loses the edit to a refusal
-  // triggered by a gesture this very surface offered them.
-  expect(te.markdown()).toBe("- one\n- two");
+  expect(te.blocks().map((block) => block.kind)).toEqual(["list-item", "list-item"]);
   expect(e.defaultPrevented, "a declined Tab is not swallowed").toBe(false);
   te.destroy();
 });
 
 test("Shift+Tab while editing a list reply is declined with it", () => {
-  const { host, te, editor } = openEdit("- one\n- two");
+  const { host, te, editor } = openEdit(LIST);
   const before = forestShape(editor.doc);
   const items = host.querySelectorAll("li");
   caretIn(items[1]!, 1);
   const e = pressTab(host, true);
 
   expect(forestShape(editor.doc)).toBe(before);
-  expect(te.markdown()).toBe("- one\n- two");
+  expect(te.blocks().map((block) => block.kind)).toEqual(["list-item", "list-item"]);
   expect(e.defaultPrevented).toBe(false);
   te.destroy();
 });
@@ -121,7 +124,7 @@ test("Shift+Tab while editing a list reply is declined with it", () => {
 // ---------------------------------------------------------------- door 2: paste context
 
 test("pasting into a blockquote reply does not parent the pasted lines to it", () => {
-  const { host, te, editor } = openEdit("> quoted");
+  const { host, te, editor } = openEdit(QUOTE);
   const quote = host.querySelector("blockquote")!;
   caretIn(quote, "quoted".length);
 
@@ -134,14 +137,18 @@ test("pasting into a blockquote reply does not parent the pasted lines to it", (
     'root\n  blockquote "quoted"\n  paragraph "one"\n  paragraph "two"',
   );
   expect(host.querySelectorAll("blockquote > p")).toHaveLength(0);
-  expect(te.markdown()).toBe("> quoted\n\none\n\ntwo");
+  expect(te.blocks()).toEqual([
+    { text: "quoted", spans: [], kind: "blockquote" },
+    { text: "one", spans: [], kind: "paragraph" },
+    { text: "two", spans: [], kind: "paragraph" },
+  ]);
   te.destroy();
 });
 
 // ---------------------------------------------------------------- door 3: Enter's quote fold
 
 test("Enter in a blockquote reply does not normalize it into a container of paragraphs", () => {
-  const { host, te, editor } = openEdit("> quoted");
+  const { host, te, editor } = openEdit(QUOTE);
   const quote = host.querySelector("blockquote")!;
   caretIn(quote, "quoted".length);
 
@@ -150,15 +157,15 @@ test("Enter in a blockquote reply does not normalize it into a container of para
 
   expect(forestShape(editor.doc)).toBe('root\n  blockquote "quoted"\n  paragraph "more"');
   expect(host.querySelectorAll("blockquote > p")).toHaveLength(0);
-  // The markdown `save()` hands to `writer.editReply`. The ungated shape is
-  // `blockquote > paragraph, paragraph`, which `fromDoc` renders with the quoted text OUTSIDE the
-  // quote -- the author's Enter would silently unquote their own sentence.
-  expect(te.markdown()).toBe("> quoted\n\nmore");
+  expect(te.blocks()).toEqual([
+    { text: "quoted", spans: [], kind: "blockquote" },
+    { text: "more", spans: [], kind: "paragraph" },
+  ]);
   te.destroy();
 });
 
 test("but Enter still continues a FLAT list reply -- the split fold is gated in part", () => {
-  const { host, te, editor } = openEdit("- one\n- two");
+  const { host, te, editor } = openEdit(LIST);
   caretIn(host.querySelectorAll("li")[1]!, "two".length);
 
   fireEnter(host);
@@ -167,6 +174,8 @@ test("but Enter still continues a FLAT list reply -- the split fold is gated in 
   expect(forestShape(editor.doc)).toBe(
     'root\n  list\n    list-item "one"\n    list-item "two"\n    list-item "three"',
   );
-  expect(te.markdown()).toBe("- one\n- two\n- three");
+  expect(te.blocks().map((block) => [block.kind, block.text])).toEqual([
+    ["list-item", "one"], ["list-item", "two"], ["list-item", "three"],
+  ]);
   te.destroy();
 });

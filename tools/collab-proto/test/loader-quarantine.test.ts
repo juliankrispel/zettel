@@ -23,7 +23,7 @@ const validFiles = (): readonly TxnFile[] => {
   const c = new Client("julian", seed());
   c.insertText(materialize(c.doc).length, " jumps", 1_785_000_200_001);
   const { handle } = c.comment(4, 9, 1_785_000_200_002); // "quick"
-  c.reply(handle, "a valid reply", 1_785_000_200_003);
+  c.replyMarkdown(handle, "a valid reply", 1_785_000_200_003);
   return c.files();
 };
 

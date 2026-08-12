@@ -327,7 +327,7 @@ const renderRail = (): void => {
 // it always reflects the doc as of the latest `renderPage` — never a stale snapshot from the
 // click that opened it.
 const buildPanelHandlers = (a: Annotation, handle: string): PanelHandlers => ({
-  onReply: (text) => guard(async () => { await post(client!.reply(handle, text, Date.now(), mentionableSeats())); renderPage(false); }, surface),
+  onReply: (text) => guard(async () => { await post(client!.replyMarkdown(handle, text, Date.now(), mentionableSeats())); renderPage(false); }, surface),
   onResolve: () => guard(async () => {
     await post(client!.resolve(handle, Date.now()));
     if (panelHandle === handle) panelHandle = null; // the resolved annotation no longer has a panel to show

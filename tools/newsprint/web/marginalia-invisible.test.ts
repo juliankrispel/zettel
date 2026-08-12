@@ -25,7 +25,7 @@ const commentedRecord = (): { doc: Doc; handle: string } => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   const { handle } = c.comment(1 + PROSE.indexOf("schöner"), 1 + PROSE.indexOf("schöner") + "schöner".length, 1_785_000_000_000);
-  c.reply(handle, "a reply from a summoned agent", 1_785_000_000_001);
+  c.replyMarkdown(handle, "a reply from a summoned agent", 1_785_000_000_001);
   return { doc: c.doc, handle };
 };
 
@@ -184,7 +184,7 @@ test("a reload of an edited, commented record shows the edit and still no glyph"
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const author = new Client("julian", base);
   const { handle } = author.comment(1, 1 + 3, 1_785_000_000_000);
-  author.reply(handle, "a reply", 1_785_000_000_001);
+  author.replyMarkdown(handle, "a reply", 1_785_000_000_001);
 
   const { root, ed } = mountSurface(author.doc);
   caretAtEndOf(root.querySelector("p")!);
@@ -198,7 +198,7 @@ test("a reload of an edited, commented record shows the edit and still no glyph"
   // Reload: a FRESH client over the same base, replaying every file the session produced.
   const reloaded = new Client("julian", base);
   const { handle: h2 } = reloaded.comment(1, 1 + 3, 1_785_000_000_000);
-  reloaded.reply(h2, "a reply", 1_785_000_000_001);
+  reloaded.replyMarkdown(h2, "a reply", 1_785_000_000_001);
   for (const txn of committed) reloaded.commitLocal(txn);
 
   const second = mountSurface(reloaded.doc);
@@ -223,7 +223,7 @@ test("a reply's mention stays inside the thread's slot and paints nothing in the
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   const { handle } = c.comment(1, 4, 1_785_000_000_000);
-  c.reply(handle, "hey @advisor/claude look at this", 1_785_000_000_001, ["advisor/claude"]);
+  c.replyMarkdown(handle, "hey @advisor/claude look at this", 1_785_000_000_001, ["advisor/claude"]);
 
   // The record really did mint a mention object (else this gate proves nothing)...
   const inSlots = [...c.doc.store.runs()]

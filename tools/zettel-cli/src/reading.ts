@@ -4,9 +4,10 @@ import {
 } from "@zettel/model";
 import { project, type BlockNode, type ChildNode } from "@zettel/projection";
 import {
-  isBodyBlock, replyToMarkdown,
+  isBodyBlock,
   type Thread,
 } from "@zettel/marginalia";
+import { renderReplyBlocks } from "./reply-blocks.ts";
 import type { ReactionSummary } from "@zettel/island-comment";
 
 // The CLI's ONE reading kernel. Full reads, find, scoped reads and named writes all consume
@@ -206,7 +207,7 @@ export const renderThread = (thread: Thread): string => {
       // The reply's block kinds, not its flattened whole-reply string — otherwise a list reply
       // prints as bare lines with no bullets. Continuation lines get the reply's own indent, or
       // the second line of a list would not line up under the first.
-      const body = replyToMarkdown(reply.blocks)
+      const body = renderReplyBlocks(reply.blocks)
         .split("\n")
         .map((line, i) => (i === 0 ? line : `    ${line}`))
         .join("\n");

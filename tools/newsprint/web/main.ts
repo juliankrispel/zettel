@@ -35,7 +35,8 @@ import { createPaneShell, type PaneShell } from "./pane-shell.ts";
 import { createLayoutRefreshScheduler, LAYOUT_CHANGE_EVENT } from "./layout-refresh.ts";
 import { mentionableFrom, type MentionableSeat } from "./mention-menu.ts";
 import { DOCUMENT_FEATURES, registerSurface, surfaceAt, type SurfaceHandle } from "./surfaces.ts";
-import { mountTurnEditor, replyToMarkdown, type TurnEditor } from "./turn-editor.ts";
+import { mountTurnEditor, type TurnEditor } from "./turn-editor.ts";
+import { replyBlocksAreEmpty } from "./reply-doc.ts";
 import { TURN_EDIT_HOST_CLASS } from "./pane.ts";
 import { presenceWithWorking, renderRecordPresence, renderRecordTools, type PresenceSeat } from "./record-tools.tsx";
 import {
@@ -675,7 +676,7 @@ const paintCommentControls = (): void => {
 // like any other doc change this surface repaints for) would replace the node holding a
 // half-typed draft -- the defect this task exists to prevent, observed for real on this
 // project's other surface on 2026-07-26. `onSend` reaches the record through Task 8's one write
-// door (`writer.reply`) -- `writer` is null until `load()` finishes booting, which is the same
+// door (`writer.replyBlocks`) -- `writer` is null until `load()` finishes booting, which is the same
 // window every other write callback below guards for; a Send clicked before that has nothing to
 // send through yet.
 const composer = createComposer({
@@ -685,12 +686,12 @@ const composer = createComposer({
   // and the composer returned from `doSend` having told nobody -- a dead button. NOT a fix for
   // any reported bug; a silent path that was wrong either way.
   onUnavailable: (why) => reportRefusal(why),
-  onSend: (handle, text) => {
+  onSend: (handle, blocks) => {
     try {
       // Optional chaining here used to turn a pre-ready writer into a silent successful send:
       // the composer cleared its local draft even though no transaction was minted.
       if (writer === null) return false;
-      writer.reply(handle, text);
+      writer.replyBlocks(handle, blocks);
     } catch (err) {
       if (!(err instanceof MintRefusedError)) throw err;
       reportRefusal();
@@ -781,8 +782,8 @@ const paintPane = (): void => {
     // BOTH of these DELEGATE to the mounted editor rather than doing the work themselves, and
     // that is a correctness rule, not a tidiness one.
     //
-    // The first version read the markdown here -- `turnEditor?.markdown() ?? ""` -- and passed
-    // it to `writer.editReply`. That `?? ""` silently turned "no editor is mounted" into
+    // The first version read source here and used an empty fallback. That fallback silently
+    // turned "no editor is mounted" into
     // "empty the reply", and an empty edit EMPTIES a reply without retracting it
     // (buildEditReply's own contract). Data loss from a UI slip, through a fallback that looks
     // defensive. It was reachable: a peer retracting the reply mid-edit clears `turnEditor` on
@@ -824,7 +825,7 @@ const paintPane = (): void => {
       if (activeHandle === null) return;
       // Never overwrite or splice an existing thought. An empty reply gets the durable mention
       // that makes this a real steer/follow-up; an existing draft is merely focused.
-      if (composer.draftOf(activeHandle).trim() === "" && seat !== "") composer.insertText(`@${seat} `);
+      if (replyBlocksAreEmpty(composer.blocksOf(activeHandle)) && seat !== "") composer.insertText(`@${seat} `);
       composer.focus();
       requestAnimationFrame(() => composer.el.scrollIntoView({ block: "nearest", behavior: "smooth" }));
     },
@@ -854,11 +855,11 @@ const paintPane = (): void => {
   turnEditor = mountTurnEditor({
     host,
     handle: editingReply.handle,
-    markdown: replyToMarkdown(editingReply.blocks),
-    onSave: (handle, text) => {
+    blocks: editingReply.blocks,
+    onSave: (handle, blocks) => {
       if (activeHandle === null) return;
       try {
-        writer?.editReply(activeHandle, handle, text);
+        writer?.editReplyBlocks(activeHandle, handle, blocks);
         closeTurnEditor();
         editingHandle = null;
         paintPane();

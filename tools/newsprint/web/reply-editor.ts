@@ -6,9 +6,8 @@
 // existing one, opened for edit). They mounted their editors with byte-identical options and no
 // shared constructor, which is how the first cut of "bound every door" gated one of them and not
 // the other -- and it gated the INERT one. The composer cannot type a list until Task 10 opens
-// its block vocabulary; the in-turn editor seeds from a saved reply's markdown, so a `- one
-// - two` reply arrives as a real list and Tab nested it TODAY, into a shape `writer.editReply`
-// then refused outright. The refusal fired on something the surface itself had just built.
+// its block vocabulary; the in-turn editor seeds directly from saved reply blocks, so a list
+// arrives as a real list and Tab could otherwise nest it into a shape the builder refuses.
 //
 // The lesson was not "check the other file". A checklist would have to be re-run every time a
 // fourth reply surface is written. So this is the house law instead: DELEGATE SO ABSENCE IS
@@ -27,11 +26,11 @@ import { REPLY_FEATURES, capabilitiesFor } from "./surfaces.ts";
 /**
  * Mount a draft editor for a reply, into `host`.
  *
- * `doc` seeds it (the in-turn editor's imported markdown, or a composer draft restored on a
+ * `doc` seeds it (the in-turn editor's structured local clone, or a composer draft restored on a
  * thread switch); omitted, the editor starts on its own empty paragraph.
  *
- * The draft doc is LOCAL-ONLY on both surfaces -- only the markdown reaches the record -- so no
- * agent is passed and `createEditor`'s fresh opaque id is exactly right.
+ * The draft doc is LOCAL-ONLY on both surfaces. Its ids are temporary source ids; the durable
+ * builder clone-and-remints every run, so `createEditor`'s fresh opaque id is exactly right.
  */
 export const createReplyEditor = (host: HTMLElement, doc?: Doc): Editor =>
   createEditor({

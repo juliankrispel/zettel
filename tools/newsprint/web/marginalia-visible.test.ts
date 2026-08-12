@@ -26,7 +26,7 @@ const commented = () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   const { handle } = c.comment(1 + PROSE.indexOf("rich"), 1 + PROSE.indexOf("rich") + 4, 1_785_000_000_000);
-  c.reply(handle, "a reply from a summoned agent", 1_785_000_000_001);
+  c.replyMarkdown(handle, "a reply from a summoned agent", 1_785_000_000_001);
   return { c, handle };
 };
 

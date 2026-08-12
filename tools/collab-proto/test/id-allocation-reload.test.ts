@@ -112,7 +112,7 @@ const runScenario = (script: readonly { kind: OpKind; a: number; b: number; flag
         case "replace": { const m = materialize(c.doc); const from = clamp(step.a, Math.max(0, m.length - 3)); const old = m.slice(from, from + 1 + (step.b % 3)); c.replaceBlockText(from, old, old + "Z", time); break; }
         case "mark": { const n = len(); if (n < 2) break; const from = clamp(step.a, n - 2); const to = from + 1 + (step.b % Math.max(1, n - from - 1)); c.edit((d, alloc) => tx({ origin: "mark", agent: "julian" }, addMark(d, from, to, step.flag ? "strong" : "em", alloc.alloc(1)[0]!)), time); break; }
         case "comment": { const n = len(); if (n < 2) break; const from = clamp(step.a, n - 2); const to = from + 1 + (step.b % Math.max(1, n - from - 1)); handles.push(c.comment(from, to, time).handle); break; }
-        case "reply": { if (!handles.length) break; c.reply(handles[step.a % handles.length]!, "reply body text", time); break; }
+        case "reply": { if (!handles.length) break; c.replyMarkdown(handles[step.a % handles.length]!, "reply body text", time); break; }
         case "resolve": { if (!handles.length) break; c.resolve(handles[step.a % handles.length]!, time); break; }
         case "react": { if (!handles.length) break; const h = handles[step.a % handles.length]!; c.react(h, h, step.flag ? "👍" : "🎉", step.b % 2 === 0, time); break; }
         case "undo": c.undo(time); break;

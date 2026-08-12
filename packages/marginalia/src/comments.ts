@@ -6,7 +6,7 @@ import {
   type Path,
 } from "@zettel/model";
 import { commentThreadIsland, setResolved, react, summarizeReactions } from "@zettel/island-comment";
-import { MENTION_OBJECT, MENTION_SENTINEL } from "./mentions.js";
+import { MENTION_OBJECT } from "./mentions.js";
 import type { CommentProps, ReactionSummary } from "@zettel/island-comment";
 
 // Shared comment mechanics for the prototype — used by the browser client, the CLI, and
@@ -92,21 +92,13 @@ export const buildComment = (
 };
 
 // Append a reply block (one paragraph) to the thread's `body` slot via a path-scoped splice.
-export const buildReply = (doc: Doc, agent: AgentId, alloc: Allocator, handle: string, body: string): Transaction => {
-  const threadId = parsePositionId(handle);
-  const slot = bodyDocOf(doc, threadId);
-  const path = [{ islandId: threadId, slotId: "body" }];
-  const content: Run[] = [marker(alloc.alloc(1)[0]!, REPLY_FIRST), text(alloc.alloc(body.length)[0]!, body)];
-  const op = spliceAt(slot, positionCount(slot), 0, content, undefined, path);
-  return tx(meta("reply", agent), op);
-};
+export const buildReply = (doc: Doc, agent: AgentId, alloc: Allocator, handle: string, body: string): Transaction =>
+  buildReplyRich(doc, agent, alloc, handle, [{ text: body, spans: [] }]);
 
-// A rich reply built from PRE-PARSED paragraphs (markdown parsing stays a tools concern — the
-// package is DOM-free AND tools-free). Each InlinePara is { text, spans } exactly as the
-// markdown parser emits, so the callsite parses and this builds the record ops. One transaction.
-// A mention contributes exactly ONE `U+FFFC` character to `text` and one entry to `objects`,
-// whose `offset` indexes that character. One object = one position = one char, which is why
-// `spans` (offset-based) need no special handling anywhere downstream. See mentions.ts.
+// A rich reply built from structured blocks. Source parsing stays a door concern; accepted
+// vocabulary and whole-write refusal live below, in the builder. Text contains characters only.
+// Inline-object and span offsets use CONTENT space (characters plus objects), matching record
+// positions without smuggling a placeholder character through either door. One transaction.
 // THE ACCEPTED BLOCK VOCABULARY OF A REPLY — R-1's set, and the ONE definition of it.
 //
 // Spec § 4.4's claim is that "the accepted set has one definition, and both the composer's
@@ -117,9 +109,8 @@ export const buildReply = (doc: Doc, agent: AgentId, alloc: Allocator, handle: s
 //
 // The const is the source; the type is `[number]` of it. Consumers:
 //   - `REPLY_LIST_FAMILY` (below) — a TOTAL record, so a new kind is a compile error there;
-//   - `replyToMarkdown`'s switch — exhaustive, so a new kind is a compile error there;
-//   - `client-core`'s refusal message — the VALUES, minus `paragraph`, which the message names
-//     separately because paragraph is the ground state rather than a grant;
+//   - the canonical builder's refusal message — the VALUES, minus `paragraph`, which the
+//     message names separately because paragraph is the ground state rather than a grant;
 //   - `BLOCK_FEATURE_TO_REPLY_KIND` (newsprint's `surfaces.ts`) — its values are constrained by
 //     this type, and `REPLY_FEATURES.blocks` is that mapping's `Object.keys`.
 //
@@ -131,13 +122,8 @@ export const REPLY_BLOCK_KINDS = [
 export type ReplyBlockKind = (typeof REPLY_BLOCK_KINDS)[number];
 
 // WHICH LIST A BLOCK KIND BELONGS TO — `null` for a kind that is not a list item at all.
-// One partition, two readers: `replyToMarkdown` (two items of the SAME list stay tight, two
-// items of DIFFERENT lists need the blank line that keeps them two lists) and `blocksToHtml`
-// (a `<ul>`/`<ol>` is closed and reopened on a family change). Both had it privately and they
-// DISAGREED: the markdown emitter treated all three list kinds as one family, so a `list-item`
-// followed by an `ordered-list-item` was emitted tight and the parser read the second as a
-// continuation of the first list — an untouched save retyped it. Two mechanisms for one fact,
-// which is the defect class this slice exists to remove; this is the one mechanism.
+// One partition for readers: `blocksToHtml` closes and reopens `<ul>`/`<ol>` on a family
+// change, while CLI presentation uses the same fact when spelling saved blocks.
 //
 // A bullet list holds task items too (`- [x] done` is an item of a `<ul>`), which is why
 // `task-list-item` is "bullet" and not a family of its own — the checkbox is a property of the
@@ -155,21 +141,113 @@ export const REPLY_LIST_FAMILY: Readonly<Record<ReplyBlockKind, ReplyListFamily 
   "code": null,
 };
 
-export interface InlinePara {
+export interface ReplyInputBlock {
   readonly text: string;
   readonly spans: readonly ReplyMarkSpan[];
   readonly objects?: readonly { readonly offset: number; readonly seat: string }[];
-  // ABSENT = paragraph. Paragraph is the ground state, not a grant.
-  readonly kind?: ReplyBlockKind;
+  // The public doors accept an open string so the canonical builder can refuse unsupported
+  // vocabulary at runtime. Narrowing this at an adapter would recreate adapter-owned policy.
+  readonly kind?: string;
   readonly lang?: string;        // `code` only
   readonly checked?: boolean;    // `task-list-item` only
+  readonly nested?: boolean;     // parser/editor evidence that this block is below v1's flat root
+  readonly unsupported?: string; // structured object/island evidence that v1 cannot store
 }
 
-export const buildReplyRich = (doc: Doc, agent: AgentId, alloc: Allocator, handle: string, paras: readonly InlinePara[]): Transaction => {
+export interface InlinePara extends ReplyInputBlock {
+  readonly kind?: ReplyBlockKind;
+}
+
+const REPLY_BLOCK_KIND_SET: ReadonlySet<string> = new Set(REPLY_BLOCK_KINDS);
+const REPLY_MARK_KIND_SET: ReadonlySet<string> = new Set(["bold", "italic", "link", "code"]);
+const ACCEPTED_REPLY_KINDS = REPLY_BLOCK_KINDS.filter((kind) => kind !== "paragraph");
+
+/**
+ * Validate the complete structured input before the builder allocates its first durable id.
+ * Both public write doors terminate here, so an unsupported block is a whole-write refusal
+ * rather than something one adapter can accidentally flatten or partially accept.
+ */
+const validateReplyBlocks = (paras: readonly ReplyInputBlock[]): readonly InlinePara[] => {
+  paras.forEach((para, index) => {
+    if (para.unsupported !== undefined) {
+      throw new Error(`reply: block ${index + 1} contains unsupported ${para.unsupported}. Nothing was written.`);
+    }
+    const kind = para.kind ?? "paragraph";
+    if (!REPLY_BLOCK_KIND_SET.has(kind)) {
+      throw new Error(
+        `reply: block ${index + 1} has unsupported kind '${kind}'. ` +
+        `Replies accept paragraphs plus: ${ACCEPTED_REPLY_KINDS.join(", ")}. Nothing was written.`,
+      );
+    }
+    if (para.nested === true) {
+      throw new Error(`reply: block ${index + 1} contains a nested list or block; replies take flat blocks. Nothing was written.`);
+    }
+    let previousOffset = -1;
+    (para.objects ?? []).forEach((object, objectIndex) => {
+      const maxOffsetBeforeObject = para.text.length + objectIndex;
+      if (!Number.isInteger(object.offset) || object.offset <= previousOffset || object.offset > maxOffsetBeforeObject) {
+        throw new Error(`reply: block ${index + 1} has an invalid object offset. Nothing was written.`);
+      }
+      if (object.seat.length === 0) {
+        throw new Error(`reply: block ${index + 1} has an empty mention seat. Nothing was written.`);
+      }
+      previousOffset = object.offset;
+    });
+    const contentLength = para.text.length + (para.objects?.length ?? 0);
+    para.spans.forEach((span) => {
+      if (!REPLY_MARK_KIND_SET.has(span.type)) {
+        throw new Error(`reply: block ${index + 1} has unsupported mark '${span.type}'. Nothing was written.`);
+      }
+      if (!Number.isInteger(span.from) || !Number.isInteger(span.to)
+        || span.from < 0 || span.to <= span.from || span.to > contentLength) {
+        throw new Error(`reply: block ${index + 1} has an invalid '${span.type}' mark range. Nothing was written.`);
+      }
+      if (span.type === "link" && (typeof span.value !== "string" || span.value.length === 0)) {
+        throw new Error(`reply: block ${index + 1} has a link without a destination. Nothing was written.`);
+      }
+    });
+    if (para.lang !== undefined && (kind !== "code" || typeof para.lang !== "string")) {
+      throw new Error(`reply: block ${index + 1} has invalid code language metadata. Nothing was written.`);
+    }
+    if (para.checked !== undefined && (kind !== "task-list-item" || typeof para.checked !== "boolean")) {
+      throw new Error(`reply: block ${index + 1} has invalid task state metadata. Nothing was written.`);
+    }
+  });
+  return paras as readonly InlinePara[];
+};
+
+// Clone one block's structured inline content into freshly allocated runs. Object offsets are
+// CONTENT offsets (characters + earlier objects), while `text` contains characters only.
+const appendInlineRuns = (content: Run[], para: InlinePara, alloc: Allocator): number => {
+  let textCursor = 0;
+  let objectCount = 0;
+  let positions = 0;
+  for (const object of para.objects ?? []) {
+    const plainOffset = object.offset - objectCount;
+    const lead = para.text.slice(textCursor, plainOffset);
+    if (lead.length > 0) {
+      content.push(text(alloc.alloc(lead.length)[0]!, lead));
+      positions += lead.length;
+    }
+    content.push(inlineObject(alloc.alloc(1)[0]!, MENTION_OBJECT, { seat: object.seat }));
+    positions += 1;
+    objectCount += 1;
+    textCursor = plainOffset;
+  }
+  const tail = para.text.slice(textCursor);
+  if (tail.length > 0) {
+    content.push(text(alloc.alloc(tail.length)[0]!, tail));
+    positions += tail.length;
+  }
+  return positions;
+};
+
+export const buildReplyRich = (doc: Doc, agent: AgentId, alloc: Allocator, handle: string, paras: readonly ReplyInputBlock[]): Transaction => {
+  const valid = validateReplyBlocks(paras);
   const threadId = parsePositionId(handle);
   const slot = bodyDocOf(doc, threadId);
   const path = [{ islandId: threadId, slotId: "body" }];
-  const source = paras.length > 0 ? paras : [{ text: "", spans: [] as readonly ReplyMarkSpan[] }];
+  const source = valid.length > 0 ? valid : [{ text: "", spans: [] as readonly ReplyMarkSpan[] }];
   const base = positionCount(slot);
   const content: Run[] = [];
   const markSpecs: { from: number; to: number; type: string; value?: string | undefined }[] = []; // exactOptionalPropertyTypes: allow explicit `undefined` writes below
@@ -181,21 +259,7 @@ export const buildReplyRich = (doc: Doc, agent: AgentId, alloc: Allocator, handl
     content.push(marker(mid, i === 0 ? REPLY_FIRST : REPLY_CONT));
     off += 1;
     for (const sp of para.spans) markSpecs.push({ from: off + sp.from, to: off + sp.to, type: sp.type, value: sp.value });
-    // Each mention object replaces exactly ONE sentinel character, so the positions this
-    // paragraph consumes still equal `para.text.length` — which is why the mark offsets
-    // computed above (text-space) need no adjustment here (position-space).
-    let cursor = 0;
-    for (const o of [...(para.objects ?? [])].sort((a, b) => a.offset - b.offset)) {
-      if (para.text[o.offset] !== MENTION_SENTINEL)
-        throw new Error("buildReplyRich: object offset does not point at the sentinel");
-      const lead = para.text.slice(cursor, o.offset);
-      if (lead.length > 0) { content.push(text(alloc.alloc(lead.length)[0]!, lead)); off += lead.length; }
-      content.push(inlineObject(alloc.alloc(1)[0]!, MENTION_OBJECT, { seat: o.seat }));
-      off += 1;
-      cursor = o.offset + 1;
-    }
-    const tail = para.text.slice(cursor);
-    if (tail.length > 0) { content.push(text(alloc.alloc(tail.length)[0]!, tail)); off += tail.length; }
+    off += appendInlineRuns(content, para, alloc);
   });
   const splice = spliceAt(slot, base, 0, content, undefined, path);
   const postSlot = applyToSlot(doc, threadId, splice);
@@ -384,14 +448,15 @@ export const buildRetractReply = (
 // with a different reading (`deleted`), and an edit must not quietly become one.
 export const buildEditReply = (
   doc: Doc, agent: AgentId, alloc: Allocator, thread: string, replyHandle: string,
-  paras: readonly InlinePara[],
+  paras: readonly ReplyInputBlock[],
 ): Transaction => {
+  const valid = validateReplyBlocks(paras);
   const threadId = parsePositionId(thread);
   const body = bodyDocOf(doc, threadId);
   const firstMarkerId = parsePositionId(replyHandle);
   const { start, len } = replyBlockRange(body, firstMarkerId); // fresh, every time
   const path = [{ islandId: threadId, slotId: "body" }];
-  const source = paras.length > 0 ? paras : [{ text: "", spans: [] as readonly ReplyMarkSpan[] }];
+  const source = valid.length > 0 ? valid : [{ text: "", spans: [] as readonly ReplyMarkSpan[] }];
 
   // The reply's FIRST marker survives at `start`; everything after it is replaced. So the
   // content built here omits the leading REPLY_FIRST marker (buildReplyRich mints one) and
@@ -412,18 +477,7 @@ export const buildEditReply = (
       off += 1;
     }
     for (const sp of para.spans) markSpecs.push({ from: off + sp.from, to: off + sp.to, type: sp.type, value: sp.value });
-    let cursor = 0;
-    for (const o of [...(para.objects ?? [])].sort((a, b) => a.offset - b.offset)) {
-      if (para.text[o.offset] !== MENTION_SENTINEL)
-        throw new Error("buildEditReply: object offset does not point at the sentinel");
-      const lead = para.text.slice(cursor, o.offset);
-      if (lead.length > 0) { content.push(text(alloc.alloc(lead.length)[0]!, lead)); off += lead.length; }
-      content.push(inlineObject(alloc.alloc(1)[0]!, MENTION_OBJECT, { seat: o.seat }));
-      off += 1;
-      cursor = o.offset + 1;
-    }
-    const tail = para.text.slice(cursor);
-    if (tail.length > 0) { content.push(text(alloc.alloc(tail.length)[0]!, tail)); off += tail.length; }
+    off += appendInlineRuns(content, para, alloc);
   });
 
   const splice = spliceAt(body, start + 1, len - 1, content, undefined, path, alloc.alloc(1)[0]!);
@@ -516,9 +570,8 @@ export const buildRetractThread = (doc: Doc, agent: AgentId, alloc: Allocator, t
 // ---- reading ---------------------------------------------------------------
 
 export interface ReplyMarkSpan { readonly type: string; readonly from: number; readonly to: number; readonly value?: string | undefined } // exactOptionalPropertyTypes: allow explicit `undefined` writes below
-// `objects` is present only when the block holds at least one inline object, so a reply without
-// mentions reads exactly as it did before this field existed. Each entry's `offset` indexes the
-// U+FFFC sentinel that stands in for the object in `text` (see mentions.ts).
+// `objects` is present only when the block holds at least one inline object. `text` contains
+// characters only; object and mark offsets are in content space (characters plus objects).
 export interface ReplyBlock {
   readonly text: string;
   readonly marks: readonly ReplyMarkSpan[];
@@ -795,19 +848,15 @@ const readReplies = (body: Doc | undefined, props: CommentProps, showDeleted: bo
       if (live) offset += r.text.length;
       continue;
     }
-    // An inline object occupies ONE position and contributes ONE sentinel character, which is
-    // what keeps this block's text offsets aligned with its position offsets (and therefore
-    // `blockMarks` correct). An object type this reader does not know still gets its sentinel —
-    // open vocabulary, same posture reply-render takes with an unknown mark type — because
-    // dropping it would silently shift every mark after it.
+    // An inline object occupies ONE content position. `block.end` advances so mark offsets stay
+    // aligned with record positions; the character-only `block.text` deliberately does not.
     if (r.kind === "inline-object") {
       const seat = typeof r.props["seat"] === "string" ? (r.props["seat"] as string) : "";
       if (current) {
         if (r.objectType === MENTION_OBJECT && seat !== "") current.text += `@${seat}`;
         const block = current.blocks[current.blocks.length - 1];
         if (block && live) {
-          if (r.objectType === MENTION_OBJECT && seat !== "") block.objects.push({ offset: block.text.length, seat });
-          block.text += MENTION_SENTINEL;
+          if (r.objectType === MENTION_OBJECT && seat !== "") block.objects.push({ offset: block.end - block.start, seat });
           block.end += 1;
         }
       }

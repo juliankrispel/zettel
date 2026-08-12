@@ -10,8 +10,7 @@ import { docDigest, type TxnFile } from "./doc-dir.ts";
 import { txnToJson, txnFromJson, txnOf, envelopeOf, rangeToken, rangeEnd } from "./txn-io.ts";
 import {
   buildComment, buildReplyRich, buildEditReply, buildResolve, buildReopen, buildReact, buildRetractThread, buildRetractReply, readThreads, parseMentions,
-  REPLY_BLOCK_KINDS,
-  type Thread, type InlinePara, type ReplyBlockKind,
+  type Thread, type ReplyInputBlock,
 } from "@zettel/marginalia";
 import { parse as parseMarkdown, type Block as MdBlock, type Inline, type ListItem as MdListItem } from "@zettel/markdown";
 import { canContain } from "@zettel/projection";
@@ -327,63 +326,40 @@ const inlineForCompatible = (b: MdBlock, markerType: string): InlineSpec | null 
   return null;
 };
 
-// Markdown parsing is a TOOLS concern (the marginalia package is DOM-free AND tools-free —
-// buildReplyRich takes pre-parsed InlinePara[]). This is the one place client-core turns a
-// reply's raw markdown into typed InlinePara[] via the real block parser (parseMarkdown), rather
-// than a private split/parseInline flattening -- that flattening was the measured defect: a
+// Markdown parsing is this door's concern (the marginalia package is DOM-free AND tools-free).
+// This adapter turns raw Markdown into open ReplyInputBlock values via the real block parser,
+// rather than a private split/parseInline flattening -- that flattening was the measured defect: a
 // two-item bullet list reached the record as one paragraph with markdown syntax literal.
-// DERIVED, never restated. This used to be a private `as const` list that agreed with
-// `ReplyBlockKind` only by hand -- and `ReplyBlockKind` was not even imported here, so nothing
-// checked the agreement. The message's own sentence is the derivation: "paragraphs PLUS" the
-// rest, paragraph being the ground state rather than a grant.
-const ACCEPTED_REPLY_KINDS: readonly ReplyBlockKind[] = REPLY_BLOCK_KINDS.filter((k) => k !== "paragraph");
-
-// Images are out as SCOPE, not principle -- the door reopens without relitigating R-1.
-const refuseBlock = (what: string): never => {
-  throw new Error(
-    `reply: a ${what} cannot be stored in a reply. ` +
-    `Replies accept paragraphs plus: ${ACCEPTED_REPLY_KINDS.join(", ")}. ` +
-    `Nothing was written.`,
-  );
-};
-
-const inlineOf = (i: Inline): Pick<InlinePara, "text" | "spans"> => ({
+// It deliberately does NOT validate or refuse: unsupported/nested evidence is carried to the
+// canonical builder, where both doors share vocabulary policy and whole-write refusal.
+const inlineOf = (i: Inline): Pick<ReplyInputBlock, "text" | "spans"> => ({
   text: i.text,
   spans: i.spans.map((s) => ({ type: s.type, from: s.from, to: s.to, value: s.value })),
 });
 
-// THE REFUSAL IS WHOLE-WRITE: this runs to completion (or throws) BEFORE any op is minted, so a
-// refused reply leaves the record untouched. Accepting four blocks and dropping the fifth is a
-// silent edit of the author's text -- the same sin at finer grain.
-//
-// EXPORTED so a test that drives `buildReplyRich` directly (marginalia is tools-free, so it takes
-// pre-parsed `InlinePara[]`) can pre-parse the way `Client.reply` does WITHOUT copying this
-// function. rich-reply.test.ts carried a full transcription of it, refusal message strings
-// included -- a second spelling of the write path's parser, sitting in the file whose job is to
-// prove the write path -- which is the class this slice exists to remove, and which drifts
-// silently because a copy that disagrees still compiles and still passes.
-export const parseMarkdownToParas = (md: string): InlinePara[] => {
-  const out: InlinePara[] = [];
+// Exported for the Markdown-door tests. This function is syntax conversion, not write policy.
+export const parseMarkdownToParas = (md: string): ReplyInputBlock[] => {
+  const out: ReplyInputBlock[] = [];
   for (const b of parseMarkdown(md)) {
-    if (b.kind === "heading") refuseBlock("heading");
-    if (b.kind === "image") refuseBlock("image");
+    if (b.kind === "heading") { out.push({ ...inlineOf(b.inline), kind: "heading" }); continue; }
+    if (b.kind === "image") { out.push({ text: b.alt, spans: [], kind: "image" }); continue; }
     if (b.kind === "paragraph") { out.push({ ...inlineOf(b.inline) }); continue; }
     if (b.kind === "blockquote") { out.push({ ...inlineOf(b.inline), kind: "blockquote" }); continue; }
     if (b.kind === "code") { out.push({ text: b.text, spans: [], kind: "code", ...(b.lang === undefined ? {} : { lang: b.lang }) }); continue; }
     if (b.kind === "list") {
       for (const item of b.items) {
         // R-3: flat only, and nested input REFUSES rather than being silently unindented.
-        if (item.children.length > 0)
-          throw new Error("reply: replies take flat lists today — a nested list cannot be stored. Nothing was written.");
         const kind = item.checked !== undefined ? "task-list-item" : b.ordered ? "ordered-list-item" : "list-item";
         out.push({
           ...inlineOf(item.inline), kind,
           ...(item.checked === undefined ? {} : { checked: item.checked }),
+          ...(item.children.length === 0 ? {} : { nested: true }),
         });
       }
       continue;
     }
-    refuseBlock(b.kind);
+    const unhandled: never = b;
+    out.push({ text: "", spans: [], kind: String((unhandled as { kind?: unknown }).kind ?? "unknown") });
   }
   return out;
 };
@@ -871,9 +847,13 @@ export class Client {
   // passes the butler's roster unioned with `seatsInDoc`; the CLI passes `seatsInDoc` alone
   // (it holds no connection and cannot see who is present). An empty set means every `@token`
   // stays plain text, which is exactly what an older three-argument call should do.
-  reply(handle: string, markdown: string, time?: number, seats: readonly string[] = []): TxnFile {
+  replyMarkdown(handle: string, markdown: string, time?: number, seats: readonly string[] = []): TxnFile {
     const paras = parseMentions(parseMarkdownToParas(markdown), seats);
-    return this.commit((doc, alloc) => ({ txn: buildReplyRich(doc, this.agent, alloc, handle, paras), extra: null }), time).file;
+    return this.replyBlocks(handle, paras, time);
+  }
+
+  replyBlocks(handle: string, blocks: readonly ReplyInputBlock[], time?: number): TxnFile {
+    return this.commit((doc, alloc) => ({ txn: buildReplyRich(doc, this.agent, alloc, handle, blocks), extra: null }), time).file;
   }
 
   resolve(handle: string, time?: number): TxnFile {
@@ -895,14 +875,18 @@ export class Client {
     return this.commit((doc, alloc) => ({ txn: buildRetractThread(doc, this.agent, alloc, thread), extra: null }), time).file;
   }
 
-  // Edit a reply in place -- same markdown-in contract as `reply`, including mention minting,
-  // so an edit can add or remove an @mention exactly as the original could. `buildEditReply`
-  // looks the reply's range up itself, from `replyHandle`, at the moment this runs; see its
+  // Edit a reply in place. The Markdown and block doors converge on the same structured builder,
+  // so either can add or remove an @mention. `buildEditReply` looks the reply's range up itself,
+  // from `replyHandle`, at the moment this runs; see its
   // own doc comment for why no range may be threaded through here (ADR 024).
-  editReply(thread: string, replyHandle: string, markdown: string, time?: number, seats: readonly string[] = []): TxnFile {
+  editReplyMarkdown(thread: string, replyHandle: string, markdown: string, time?: number, seats: readonly string[] = []): TxnFile {
     const paras = parseMentions(parseMarkdownToParas(markdown), seats);
+    return this.editReplyBlocks(thread, replyHandle, paras, time);
+  }
+
+  editReplyBlocks(thread: string, replyHandle: string, blocks: readonly ReplyInputBlock[], time?: number): TxnFile {
     return this.commit((doc, alloc) => ({
-      txn: buildEditReply(doc, this.agent, alloc, thread, replyHandle, paras), extra: null,
+      txn: buildEditReply(doc, this.agent, alloc, thread, replyHandle, blocks), extra: null,
     }), time).file;
   }
 

@@ -209,7 +209,7 @@ const buildCard = (t: Thread): HTMLElement => {
   input.placeholder = "Reply…";
   input.onkeydown = async (e) => {
     if (e.key === "Enter" && input.value.trim()) {
-      const file = client!.reply(t.handle, input.value.trim(), Date.now());
+      const file = client!.replyMarkdown(t.handle, input.value.trim(), Date.now());
       await post(file); render();
     }
   };

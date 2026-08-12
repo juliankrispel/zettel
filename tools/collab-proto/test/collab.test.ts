@@ -46,9 +46,9 @@ test("a recorded conversation: comment → reply → reply, attributed to the ri
 
   const { file: cf, handle } = julian.comment(1, 6); // julian comments on "Hello" (offset 0 is the marker)
   advisor.integrate([cf]);
-  const r1 = advisor.reply(handle, "good point"); // advisor replies
+  const r1 = advisor.replyMarkdown(handle, "good point"); // advisor replies
   julian.integrate([r1]);
-  const r2 = julian.reply(handle, "thanks"); // julian replies back
+  const r2 = julian.replyMarkdown(handle, "thanks"); // julian replies back
   advisor.integrate([r2]);
 
   for (const c of [julian, advisor]) {
@@ -99,7 +99,7 @@ test("a fresh client loading the exchanged files reproduces the same doc", () =>
   const julian = new Client("julian", base);
   julian.insertText(11, "!");
   const { handle } = julian.comment(0, 5);
-  julian.reply(handle, "note");
+  julian.replyMarkdown(handle, "note");
   const fresh = loadDoc(base, julian.files() as TxnFile[]);
   assert.equal(docDigest(fresh), julian.digest());
 });

@@ -25,7 +25,7 @@ test("a thread's replies are readable in the pane, in order, with their authors"
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   const { handle } = c.comment(1, 7, 1_785_000_000_000);
-  c.reply(handle, "Is this the strongest form?", 1_785_000_000_001);
+  c.replyMarkdown(handle, "Is this the strongest form?", 1_785_000_000_001);
   const el = paneEl();
   const view = classify(c.doc).open.find((v) => v.thread.handle === handle)!;
   renderPane({ view, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
@@ -43,7 +43,7 @@ test("an orphan's pane says what happened, and shows no location", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   const { handle } = c.comment(13, 17, 1_785_000_000_000);
-  c.reply(handle, "this one outlives its text", 1_785_000_000_001);
+  c.replyMarkdown(handle, "this one outlives its text", 1_785_000_000_001);
   c.deleteRange(13, 4, 1_785_000_000_002);
   const view = classify(c.doc).group.find((v) => v.thread.handle === handle)!;
   expect(view.orphaned, "fixture first: the anchor really collapsed").toBe(true);
@@ -58,7 +58,7 @@ test("thread lifecycle and close controls are accessible icon buttons", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   const { handle } = c.comment(1, 7, 1_785_000_000_000);
-  c.reply(handle, "x", 1_785_000_000_001);
+  c.replyMarkdown(handle, "x", 1_785_000_000_001);
   const openEl = paneEl();
   const resolved: string[] = [];
   let closes = 0;
@@ -157,8 +157,8 @@ test("a retracted reply does not render, its live sibling still does", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   const { handle } = c.comment(1, 7, 1_785_000_000_000);
-  c.reply(handle, "first, kept", 1_785_000_000_001);
-  c.reply(handle, "second, retracted", 1_785_000_000_002);
+  c.replyMarkdown(handle, "first, kept", 1_785_000_000_001);
+  c.replyMarkdown(handle, "second, retracted", 1_785_000_000_002);
   const view = classify(c.doc).open.find((v) => v.thread.handle === handle)!;
   const retractHandle = view.thread.replies[1]!.handle;
   c.retractReply(handle, retractHandle, 1_785_000_000_003);
@@ -171,7 +171,7 @@ test("a retracted reply does not render, its live sibling still does", () => {
 });
 
 // MINOR 2 (round-1 review): `turn()` loops over `reply.blocks`, but nothing exercised a reply
-// with more than one block. `Client.reply` splits markdown into paragraphs on a BLANK line
+// with more than one block. `Client.replyMarkdown` splits markdown into paragraphs on a BLANK line
 // (client-core.ts's `parseMarkdownToParas`), so a two-paragraph reply is two blocks in the
 // record -- proven below BEFORE the DOM assertion, so this is a real fixture and not an
 // accidentally-single-block one.
@@ -179,7 +179,7 @@ test("a reply with two paragraphs renders one .turn-body per block, in order", (
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   const { handle } = c.comment(1, 7, 1_785_000_000_000);
-  c.reply(handle, "first paragraph\n\nsecond paragraph", 1_785_000_000_001);
+  c.replyMarkdown(handle, "first paragraph\n\nsecond paragraph", 1_785_000_000_001);
   const view = classify(c.doc).open.find((v) => v.thread.handle === handle)!;
   expect(view.thread.replies[0]!.blocks.length, "fixture first: the record really holds 2 blocks").toBe(2);
   const el = paneEl();
@@ -193,8 +193,8 @@ test("a minted mention renders as a mention chip while an unminted @token stays 
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   const { handle } = c.comment(1, 7, 1_785_000_000_000);
-  c.reply(handle, "@codex can you look?", 1_785_000_000_001, ["codex"]);
-  c.reply(handle, "@not-mintable should stay plain", 1_785_000_000_002, ["codex"]);
+  c.replyMarkdown(handle, "@codex can you look?", 1_785_000_000_001, ["codex"]);
+  c.replyMarkdown(handle, "@not-mintable should stay plain", 1_785_000_000_002, ["codex"]);
   const view = classify(c.doc).open.find((v) => v.thread.handle === handle)!;
   const el = paneEl();
   renderPane({ view, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
@@ -208,7 +208,7 @@ test("rich reply markdown renders as typography in the pane", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   const { handle } = c.comment(1, 7, 1_785_000_000_000);
-  c.reply(handle, "**bold** then *italic*, `code`, and [link](https://example.com)", 1_785_000_000_001);
+  c.replyMarkdown(handle, "**bold** then *italic*, `code`, and [link](https://example.com)", 1_785_000_000_001);
   const view = classify(c.doc).open.find((v) => v.thread.handle === handle)!;
   const el = paneEl();
   renderPane({ view, paneEl: el, onResolve: () => {}, onReopen: () => {}, onClose: () => {} });
@@ -296,7 +296,7 @@ test("renderPane never rebuilds a pre-existing #pane-composer sibling", () => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   const { handle } = c.comment(1, 7, 1_785_000_000_000);
-  c.reply(handle, "x", 1_785_000_000_001);
+  c.replyMarkdown(handle, "x", 1_785_000_000_001);
   const el = paneEl();
   const composer = document.createElement("div");
   composer.id = "pane-composer";
@@ -335,7 +335,7 @@ const threadWith = (bodies: readonly string[]) => {
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const c = new Client("julian", base);
   const { handle } = c.comment(1, 7, 1_785_000_000_000);
-  bodies.forEach((b, i) => c.reply(handle, b, 1_785_000_000_001 + i));
+  bodies.forEach((b, i) => c.replyMarkdown(handle, b, 1_785_000_000_001 + i));
   return {
     c,
     handle,
@@ -363,7 +363,7 @@ test("a peer's new reply is inserted without rebuilding the existing turns", () 
   renderPane({ view: t.view(), paneEl: el, ...noop });
   const first = el.querySelector(".turn")!;
 
-  t.c.reply(t.handle, "a peer's arrival", 1_785_000_000_050);
+  t.c.replyMarkdown(t.handle, "a peer's arrival", 1_785_000_000_050);
   renderPane({ view: t.view(), paneEl: el, ...noop });
 
   const turns = [...el.querySelectorAll(".turn")];
@@ -379,7 +379,7 @@ test("a newly posted reply receives the house arrival transition without replayi
   const existing = el.querySelector<HTMLElement>(".turn")!;
   expect(existing.classList.contains("is-arriving"), "opening a thread is not a new-message event").toBe(false);
 
-  t.c.reply(t.handle, "just posted", 1_785_000_000_050);
+  t.c.replyMarkdown(t.handle, "just posted", 1_785_000_000_050);
   renderPane({ view: t.view(), paneEl: el, ...noop });
 
   const turns = [...el.querySelectorAll<HTMLElement>(".turn")];
@@ -398,7 +398,7 @@ test("turns stay in reply order after an insertion", () => {
   const t = threadWith(["one", "two"]);
   const el = paneEl();
   renderPane({ view: t.view(), paneEl: el, ...noop });
-  t.c.reply(t.handle, "three", 1_785_000_000_060);
+  t.c.replyMarkdown(t.handle, "three", 1_785_000_000_060);
   renderPane({ view: t.view(), paneEl: el, ...noop });
   expect([...el.querySelectorAll(".turn-body")].map((b) => b.textContent))
     .toEqual(["one", "two", "three"]);
@@ -435,7 +435,7 @@ test("a peer reply arriving mid-edit leaves the edited turn's node and caret unt
   // the node holding the caret -- the composer's 2026-07-26 defect with a friendlier trigger.
   // The exemption must win, and the repaint must defer until the editor closes (proven in the
   // test below this one).
-  t.c.reply(t.handle, "a peer, mid-edit", 1_785_000_000_070);
+  t.c.replyMarkdown(t.handle, "a peer, mid-edit", 1_785_000_000_070);
   t.c.react(t.handle, editingHandle, "👍", true, 1_785_000_000_071);
   expect(
     t.view().thread.replies.find((r) => r.handle === editingHandle)!.reactions,
@@ -489,7 +489,7 @@ test("my own reply offers edit and retract; someone else's offers neither", () =
   const base = serialize(doc(marker(pid("julian", 0), "paragraph"), text(pid("julian", 1), PROSE)));
   const mine = new Client("julian", base);
   const { handle } = mine.comment(1, 7, 1_785_000_000_000);
-  mine.reply(handle, "mine", 1_785_000_000_001);
+  mine.replyMarkdown(handle, "mine", 1_785_000_000_001);
   const el = paneEl();
   const view = classify(mine.doc).open.find((v) => v.thread.handle === handle)!;
 

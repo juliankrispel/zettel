@@ -41,7 +41,7 @@ const corpusWithManyTxns = (n: number) => {
   for (let i = 0; i < n; i++) {
     const agent = `peer/${i}`;
     const peer = new Client(agent, base, files);
-    const reply = peer.reply(handle, `reply ${i}`, 1_785_000_000_001 + i);
+    const reply = peer.replyMarkdown(handle, `reply ${i}`, 1_785_000_000_001 + i);
     files.push({ name: reply.name, json: reply.json });
   }
   return { base, files, handle };
@@ -151,7 +151,7 @@ test("the paint seam replays zero history ops when the open thread is unchanged,
     repaint();
 
     expect(getReplayOpsDuringPaint(), "paintPane must not replay the txn log when the thread is unchanged").toBe(0);
-    expect(composer.draftOf(handle), "composer draft untouched by a body repaint").toBe("");
+    expect(composer.blocksOf(handle).every((block) => block.text === ""), "composer draft untouched by a body repaint").toBe(true);
   } finally {
     ed.destroy();
     editorHost.remove();

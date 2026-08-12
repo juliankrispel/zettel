@@ -24,8 +24,9 @@ test("a list reply prints its bullets, continuation lines indented under the rep
 });
 
 test("a paragraph-then-code reply indents every continuation line, including inside the fence", () => {
-  // replyToMarkdown's own spelling (fence markers, blank-line paragraph separation) is Task 6's
-  // contract, covered in packages/marginalia. What's under test here is the CLI's OWN behaviour:
+  // The CLI renderer's spelling (fence markers, blank-line paragraph separation) is Task 6's
+  // contract, exercised by the exact expected string below. The other thing under test here is
+  // the CLI reading layer's OWN behaviour:
   // every physical line renderThread emits after the reply's first must carry its indent, not
   // just list continuations -- a fenced code block is the other multi-line block kind a reply can
   // carry, and it must line up under the reply just as consistently.

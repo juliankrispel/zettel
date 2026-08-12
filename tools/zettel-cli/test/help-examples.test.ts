@@ -463,7 +463,9 @@ test("the comment-margin claim matches what newsprint actually ships", () => {
   const code = sources.map((s) => s.replace(/^\s*(\/\/|\*|\/\*).*$/gm, "")).join("\n");
   for (const [organ, clause] of [
     [/readThreads/, "visible"],
-    [/\.reply\s*\(/, "answerable"],
+    // Newsprint intentionally enters through the structured door. Looking for the retired
+    // ambiguous `.reply(` spelling would report this architecture fix as a missing affordance.
+    [/\.replyBlocks\s*\(/, "answerable"],
     [/\.resolve\s*\(/, "resolvable"],
     [/\.reopen\s*\(/, "reopenable"],
     // Task 9. Round-1 review, Important: through M2 Task 8 this file had NO organ for

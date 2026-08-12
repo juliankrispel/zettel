@@ -1,5 +1,5 @@
 import { test, expect, beforeAll } from "vitest";
-import { parseMentions, mentionedSeats, seatsInDoc, seatsFromEnvelopes, MENTION_SENTINEL } from "./mentions.js";
+import { parseMentions, mentionedSeats, seatsInDoc, seatsFromEnvelopes } from "./mentions.js";
 import { doc, marker, text, createAllocator, apply, invert, parsePositionId } from "@zettel/model";
 import type { Doc, Run } from "@zettel/model";
 import { registerCommentIsland } from "@zettel/island-comment";
@@ -30,10 +30,15 @@ const bodyRuns = (d: Doc, handle: string): Run[] => {
 
 const SEATS = ["julian", "cc/foo", "cc/foo-bar", "advisor/claude"];
 const para = (text: string, spans: InlinePara["spans"] = []): InlinePara => ({ text, spans });
+const plainSlice = (block: { text: string; objects?: readonly { offset: number }[] }, from: number, to: number): string => {
+  const objects = block.objects ?? [];
+  const plain = (offset: number) => offset - objects.filter((object) => object.offset < offset).length;
+  return block.text.slice(plain(from), plain(to));
+};
 
-test("a bare @seat becomes one sentinel plus one object", () => {
+test("a bare @seat becomes one structural object", () => {
   const [p] = parseMentions([para("hey @julian look")], SEATS);
-  expect(p!.text).toBe(`hey ${MENTION_SENTINEL} look`);
+  expect(p!.text).toBe("hey  look");
   expect(p!.objects).toEqual([{ offset: 4, seat: "julian" }]);
 });
 
@@ -52,46 +57,40 @@ test("an email address never triggers: @ must follow a non-alphanumeric", () => 
 test("longest match wins: @cc/foo-bar is not @cc/foo plus '-bar'", () => {
   const [p] = parseMentions([para("ping @cc/foo-bar")], SEATS);
   expect(p!.objects).toEqual([{ offset: 5, seat: "cc/foo-bar" }]);
-  expect(p!.text).toBe(`ping ${MENTION_SENTINEL}`);
+  expect(p!.text).toBe("ping ");
 });
 
 test("trailing punctuation stays text", () => {
   const [p] = parseMentions([para("ok @julian, thanks")], SEATS);
-  expect(p!.text).toBe(`ok ${MENTION_SENTINEL}, thanks`);
+  expect(p!.text).toBe("ok , thanks");
 });
 
 test("two mentions in one paragraph both mint, offsets in final space", () => {
   const [p] = parseMentions([para("@julian and @cc/foo")], SEATS);
-  expect(p!.text).toBe(`${MENTION_SENTINEL} and ${MENTION_SENTINEL}`);
+  expect(p!.text).toBe(" and ");
   expect(p!.objects).toEqual([{ offset: 0, seat: "julian" }, { offset: 6, seat: "cc/foo" }]);
-});
-
-test("a user-typed sentinel is stripped and mints nothing", () => {
-  const [p] = parseMentions([para(`a${MENTION_SENTINEL}b`)], SEATS);
-  expect(p!.text).toBe("ab");
-  expect(p!.objects ?? []).toEqual([]);
 });
 
 // --- the decisive pin: all three arms of the same arithmetic -------------------------------
 
 test("ARM 1 — a mark AFTER a mention shifts with the text", () => {
   const [p] = parseMentions([para("hey @julian bold here", [{ type: "bold", from: 12, to: 16 }])], SEATS);
-  expect(p!.text).toBe(`hey ${MENTION_SENTINEL} bold here`);
-  expect(p!.text.slice(p!.spans[0]!.from, p!.spans[0]!.to)).toBe("bold");
+  expect(p!.text).toBe("hey  bold here");
+  expect(plainSlice(p!, p!.spans[0]!.from, p!.spans[0]!.to)).toBe("bold");
 });
 
 test("ARM 2 — a mark COVERING a mention shrinks by the same amount", () => {
   const [p] = parseMentions([para("a @julian b", [{ type: "bold", from: 0, to: 11 }])], SEATS);
-  expect(p!.text).toBe(`a ${MENTION_SENTINEL} b`);
+  expect(p!.text).toBe("a  b");
   expect(p!.spans[0]).toMatchObject({ type: "bold", from: 0, to: 5 });
 });
 
 test("ARM 3 — a mark that STARTS INSIDE the token clamps to the sentinel", () => {
   // bold opens mid-token (offset 6, inside "@julian" at 2..9) and closes after it.
   const [p] = parseMentions([para("a @julian b", [{ type: "bold", from: 6, to: 11 }])], SEATS);
-  expect(p!.text).toBe(`a ${MENTION_SENTINEL} b`);
+  expect(p!.text).toBe("a  b");
   expect(p!.spans[0]).toMatchObject({ type: "bold", from: 2, to: 5 });
-  expect(p!.text.slice(p!.spans[0]!.from, p!.spans[0]!.to)).toBe(`${MENTION_SENTINEL} b`);
+  expect(plainSlice(p!, p!.spans[0]!.from, p!.spans[0]!.to)).toBe(" b");
 });
 
 test("ARM 3b — a mark that ENDS INSIDE the token clamps to the sentinel's end", () => {
@@ -102,7 +101,7 @@ test("ARM 3b — a mark that ENDS INSIDE the token clamps to the sentinel's end"
 test("mark values survive the remap", () => {
   const [p] = parseMentions([para("see @julian docs", [{ type: "link", from: 12, to: 16, value: "https://x" }])], SEATS);
   expect(p!.spans[0]).toMatchObject({ type: "link", value: "https://x" });
-  expect(p!.text.slice(p!.spans[0]!.from, p!.spans[0]!.to)).toBe("docs");
+  expect(plainSlice(p!, p!.spans[0]!.from, p!.spans[0]!.to)).toBe("docs");
 });
 
 test("no seats known → the text is returned untouched", () => {
@@ -110,10 +109,36 @@ test("no seats known → the text is returned untouched", () => {
   expect(p!.text).toBe("hey @julian");
 });
 
+test("an existing mention survives even when its seat is no longer currently mentionable", () => {
+  const [p] = parseMentions([{
+    text: "ping  later",
+    spans: [],
+    objects: [{ offset: 5, seat: "departed/seat" }],
+  }], []);
+  expect(p).toEqual({
+    text: "ping  later",
+    spans: [],
+    objects: [{ offset: 5, seat: "departed/seat" }],
+  });
+});
+
+test("an existing mention does not make a newly typed token for that departed seat mintable", () => {
+  const [p] = parseMentions([{
+    text: "ping  then @departed/seat",
+    spans: [],
+    objects: [{ offset: 5, seat: "departed/seat" }],
+  }], []);
+  expect(p).toEqual({
+    text: "ping  then @departed/seat",
+    spans: [],
+    objects: [{ offset: 5, seat: "departed/seat" }],
+  });
+});
+
 // --- the CROSS-PRODUCT: a mention inside a NON-paragraph block ------------------------------
 //
 // `parseMentions` sits between the block parser and `buildReplyRich` on BOTH write paths
-// (`Client.reply` and `Client.editReply`). It rewrites text and spans; it has no claim on the
+// (`Client.replyMarkdown` and `Client.editReplyMarkdown`). It rewrites text and spans; it has no claim on the
 // block's TYPE. Every test above this line uses a bare paragraph and every block-kind test
 // elsewhere uses mention-free text, so this cross-product is the gap that let a rebuilt-from-
 // scratch return value silently demote a list item to prose. The control (the second case) is
@@ -131,7 +156,7 @@ test("a mention inside a list item does not demote it to a paragraph", () => {
 test("a fenced block with a mention keeps BOTH its kind and its lang", () => {
   const [p] = parseMentions([{ text: "ask @julian", spans: [], kind: "code", lang: "python" }], ["julian"]);
   expect(p).toMatchObject({ kind: "code", lang: "python" });
-  expect(p!.text).toBe(`ask ${MENTION_SENTINEL}`);
+  expect(p!.text).toBe("ask ");
 });
 
 test("a task item with a mention keeps its checked state, false included", () => {
@@ -139,14 +164,6 @@ test("a task item with a mention keeps its checked state, false included", () =>
   const [open] = parseMentions([{ text: "@julian ship it", spans: [], kind: "task-list-item", checked: false }], ["julian"]);
   expect(done).toMatchObject({ kind: "task-list-item", checked: true });
   expect(open).toMatchObject({ kind: "task-list-item", checked: false });
-});
-
-test("a blockquote with a stray sentinel and no mention keeps its kind", () => {
-  // The hygiene edit path: an edit is produced (so the fast path is NOT taken) but no object is.
-  const [p] = parseMentions([{ text: `quoted${MENTION_SENTINEL} line`, spans: [], kind: "blockquote" }], SEATS);
-  expect(p).toMatchObject({ kind: "blockquote" });
-  expect(p!.text).toBe("quoted line");
-  expect(p!.objects ?? []).toEqual([]);
 });
 
 // AT THE RECORD, not at the return value: the kinds a mention-bearing list actually stores.
@@ -182,22 +199,22 @@ test("a mention at the very start emits no leading text run", () => {
   expect(runs.map((r) => r.kind)).toEqual(["marker", "inline-object", "text"]);
 });
 
-test("buildReplyRich refuses an object offset that is not the sentinel", () => {
+test("buildReplyRich refuses an object offset outside structural content", () => {
   const { doc: d, alloc, handle } = seed();
-  expect(() => buildReplyRich(d, "julian", alloc, handle, [{ text: "plain text", spans: [], objects: [{ offset: 2, seat: "julian" }] }]))
-    .toThrow(/sentinel/);
+  expect(() => buildReplyRich(d, "julian", alloc, handle, [{ text: "plain text", spans: [], objects: [{ offset: 11, seat: "julian" }] }]))
+    .toThrow(/object offset/);
 });
 
 // --- the reader: objects come back out ------------------------------------------------------
 
 const replyOf = (d: Doc, handle: string) => readThreads(d).find((t) => t.handle === handle)!.replies[0]!;
 
-test("round trip: the block carries a sentinel and an object; the joined text reads @seat", () => {
+test("round trip: the block carries text plus an object; the joined text reads @seat", () => {
   const { doc: d, alloc, handle } = seed();
   const paras = parseMentions([{ text: "hey @julian ok", spans: [] }], ["julian"]);
   const after = apply(d, buildReplyRich(d, "julian", alloc, handle, paras));
   const reply = replyOf(after, handle);
-  expect(reply.blocks[0]!.text).toBe(`hey ${MENTION_SENTINEL} ok`);
+  expect(reply.blocks[0]!.text).toBe("hey  ok");
   expect(reply.blocks[0]!.objects).toEqual([{ offset: 4, seat: "julian" }]);
   expect(reply.text).toBe("hey @julian ok");
 });
@@ -208,7 +225,7 @@ test("a mark AFTER a mention still covers its own words when read back", () => {
   const after = apply(d, buildReplyRich(d, "julian", alloc, handle, paras));
   const block = replyOf(after, handle).blocks[0]!;
   const bold = block.marks.find((m) => m.type === "bold")!;
-  expect(block.text.slice(bold.from, bold.to)).toBe("bold");
+  expect(plainSlice(block, bold.from, bold.to)).toBe("bold");
 });
 
 test("a reply with no mention has no `objects` key at all (existing readers unchanged)", () => {
@@ -237,7 +254,7 @@ test("a mark running to the END of a block containing a mention keeps its last c
   const after = apply(d, buildReplyRich(d, "julian", alloc, handle, paras));
   const block = replyOf(after, handle).blocks[0]!;
   const bold = block.marks.find((m) => m.type === "bold")!;
-  expect(block.text.slice(bold.from, bold.to)).toBe("bold");
+  expect(plainSlice(block, bold.from, bold.to)).toBe("bold");
 });
 
 // --- the wake contract (what `zettel watch`, board row 4, imports) ---------------------------
@@ -344,7 +361,6 @@ test("a mention renders as a coloured chip carrying its seat", () => {
   expect(html).toContain(">@julian<");
   expect(html).toContain("hi ");
   expect(html).toContain("!");
-  expect(html).not.toContain(MENTION_SENTINEL);
 });
 
 test("data-self appears only for the reading seat, and never without opts", () => {
@@ -354,7 +370,7 @@ test("data-self appears only for the reading seat, and never without opts", () =
 });
 
 test("a seat with HTML in it is escaped in both the attribute and the text", () => {
-  const html = blockToHtml({ text: MENTION_SENTINEL, marks: [], objects: [{ offset: 0, seat: `x"<b>` }], kind: "paragraph" });
+  const html = blockToHtml({ text: "", marks: [], objects: [{ offset: 0, seat: `x"<b>` }], kind: "paragraph" });
   expect(html).toContain("&quot;");
   expect(html).toContain("&lt;b&gt;");
   expect(html).not.toContain("<b>");
