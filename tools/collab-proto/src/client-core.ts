@@ -2,7 +2,7 @@ import {
   doc as makeDoc, spliceAt, text, marker, island, tx, apply, addMark, retireMark, materialize, positionCount, deserialize, resolveAnchor, retiredSet, isLiveClaim, serializePositionId,
   blockTypeAt,
   indent, attributesAt, pidEquals,
-  type Doc, type Transaction, type Allocator, type Op, type Run, type SkipSink, type PositionId,
+  type Doc, type Transaction, type Allocator, type Op, type Run, type SkipSink, type PositionId, type MarkOp,
 } from "@zettel/model";
 import { createStore, type Store, type ExternalEntry, type OrderKey } from "@zettel/editor-core";
 import { textDiffHunks } from "@zettel/text-diff";
@@ -824,6 +824,32 @@ export class Client {
       preservedMarker: false,
       adopted,
     };
+  }
+
+  // THE MARK VERB'S WRITE HALF. Both ops address the MARKER position -- the one place blockType,
+  // parent and checked already live -- so a permanent block handle is the whole address and no
+  // reading token is involved. Handles never move; only matched writes need a frozen reading.
+  setMarkerMark(markerOffset: number, type: string, value: unknown, time?: number): TxnFile {
+    return this.commit((doc, alloc) => {
+      const id = alloc.alloc(1)[0]!;
+      return {
+        txn: tx({ origin: "mark", agent: this.agent },
+          addMark(doc, markerOffset, markerOffset + 1, type, id, value)),
+        extra: null,
+      };
+    }, time).file;
+  }
+
+  // ADR 019, RETIREMENT BY NAME: the remove NAMES the op it retires. A key-form remove is an LWW
+  // competitor within (type, start, end), which `serialize()`'s canonicalization can order back
+  // behind a surviving add -- reviving the mark the author just removed. Naming the target takes
+  // the claim out of the competition entirely, which is why unset is read-then-write: it cannot
+  // be spelled at all without an identity to name.
+  unsetMarkerMark(target: MarkOp, time?: number): TxnFile {
+    return this.commit((_doc, alloc) => {
+      const id = alloc.alloc(1)[0]!;
+      return { txn: tx({ origin: "mark", agent: this.agent }, retireMark(target, id)), extra: null };
+    }, time).file;
   }
 
   deleteRange(offset: number, count: number, time?: number): TxnFile {
