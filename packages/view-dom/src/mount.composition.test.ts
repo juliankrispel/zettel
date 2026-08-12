@@ -331,6 +331,113 @@ test("a composition that dirtied exactly ONE block, but NOT the caret's resolved
   expect(handle.composedMutations()).toBe(1);
 });
 
+// FIX ROUND 5 (R1, load-bearing): a DUPLICATE compositionstart mid-composition wiped the
+// cross-block accumulator. Some IMEs fire compositionstart TWICE inside one composition
+// (composition.test.ts's own "nested start() is idempotent" gate already documents and
+// tests this for the gate itself). `onCompositionStart` used to clear
+// `dirtiedDuringComposition` unconditionally on EVERY compositionstart -- including a
+// second one arriving mid-composition, after the first block's mutation had already been
+// accumulated -- throwing away exactly the evidence fix round 4's Critical fix exists to
+// preserve, reached through a narrower door than the original microtask-checkpoint bug.
+test("a DUPLICATE compositionstart mid-composition does not wipe the cross-block accumulator", async () => {
+  handle = mount(root, twoParas(), { agent: "v" });
+  const p0 = root.querySelectorAll("p")[0]!;
+  const p1 = root.querySelectorAll("p")[1]!;
+  const before = materialize(handle.getDoc());
+
+  p0.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  p1.firstChild!.textContent = "twoX"; // block2 mutated FIRST
+  await Promise.resolve(); // microtask checkpoint -- block2's observer callback fires here
+  // A SECOND compositionstart, mid-composition -- some IMEs do this. Must NOT wipe what
+  // was already accumulated for block2.
+  p0.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  p0.firstChild!.textContent = "onea"; // THEN the caret's own block (block1) is mutated
+  putCaret(p0.firstChild!, 4);
+  p0.dispatchEvent(new CompositionEvent("compositionend", { data: "a", bubbles: true }));
+
+  // Declined: nothing committed at all -- not "block1's edit committed, block2 dropped",
+  // the exact stomp signature fix round 4 fixed, reproduced through the duplicate-start door.
+  expect(materialize(handle.getDoc())).toBe(before);
+  expect(handle.crossBlockDeclines()).toBe(1);
+});
+
+// FIX ROUND 5 (R1, cosmetic): a stray compositionend must not read STALE leftover
+// accumulator state from an EARLIER, already-finished session and declare a false
+// cross-block decline "with nothing at stake" (no fresh mutation, nothing to lose).
+//
+// Constructed to isolate exactly that, not a genuine second cross-block event: the first
+// composition dirties ONLY block2 while the caret sits in (untouched) block1 -- the
+// "companion" shape, which correctly declines once. The DOM is then left with block1
+// UNCHANGED (still matching its model text) and block2 uncommitted. A second,
+// compositionstart-less "stray" compositionend fires afterward with NO new mutations and
+// the caret still in block1: its own `observer.takeRecords()` drain is empty, so
+// `dirtiedDuringComposition` gets nothing new from THIS call -- any decline it produces can
+// only come from LEFTOVER state. Deliberately keeps the caret in block1 (never touched, so
+// its DOM already matches its model either way) so that a real diff/commit is never the
+// alternative outcome being tested against -- only "stale false decline" vs. "correct no-op"
+// are in play.
+test("a stray compositionend does not re-decline on an earlier session's stale leftover accumulator state", () => {
+  handle = mount(root, twoParas(), { agent: "v" });
+  const p0 = root.querySelectorAll("p")[0]!;
+  const p1 = root.querySelectorAll("p")[1]!;
+  const before = materialize(handle.getDoc());
+
+  // First, genuine composition: the "companion" shape (block2 dirtied, caret stays in
+  // untouched block1) -- correctly declines once.
+  p0.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  p1.firstChild!.textContent = "twoX";
+  putCaret(p0.firstChild!, 3);
+  p0.dispatchEvent(new CompositionEvent("compositionend", { data: "", bubbles: true }));
+  expect(handle.crossBlockDeclines()).toBe(1);
+
+  // A STRAY compositionend, no compositionstart, no new mutations, caret still in the
+  // SAME untouched block1. Nothing new for this call's own drain to find.
+  putCaret(p0.firstChild!, 3);
+  p0.dispatchEvent(new CompositionEvent("compositionend", { data: "", bubbles: true }));
+
+  expect(materialize(handle.getDoc())).toBe(before); // block1 was never touched either way
+  expect(handle.crossBlockDeclines()).toBe(1); // NOT 2 -- no false re-decline on stale state
+});
+
+// FIX ROUND 5 (R2): no committed gate pinned the ACCUMULATOR specifically. Both existing
+// cross-block gates ("...ACROSS a microtask checkpoint..." and the companion test) mutate
+// the CARET's block LAST or ONLY the other block -- in both shapes, the FINAL
+// `observer.takeRecords()` drain alone already contains enough evidence (either the >1
+// case's own records, or the companion guard's `size===1 && !has(caret)` mismatch) for the
+// COMPANION guard or the size>1 check built from the final drain to decline correctly, even
+// with the accumulator deleted entirely. That means removing the accumulator (fix round 4's
+// actual Critical fix) and leaving ONLY the companion guard leaves every existing gate green
+// -- a gate passing for a reason other than the one it names.
+//
+// This gate closes that: mutate the OTHER block FIRST, then the CARET's block LAST, across
+// a microtask checkpoint. The observer callback drains-and-accumulates block2's mutation at
+// the checkpoint (gone from the OBSERVER's own internal queue by the time compositionend's
+// drain runs); the FINAL `takeRecords()` drain at compositionend therefore sees ONLY
+// block1's (the caret's) mutation. Without the accumulator, `dirtiedBlocks` built from that
+// final drain alone would be `{block1}`, size 1, MATCHING the caret's own block -- the
+// companion guard's `!has(el)` is FALSE, so it stays inert too. Only a RUNNING accumulator
+// that remembered block2 from the earlier microtask can supply the second block and trigger
+// the decline; nothing else in this function can.
+test("the RUNNING ACCUMULATOR specifically (not the companion guard, not the final drain alone) is what catches a composition that dirties the OTHER block first, then the caret's own block last, across a microtask checkpoint", async () => {
+  handle = mount(root, twoParas(), { agent: "v" });
+  const p0 = root.querySelectorAll("p")[0]!;
+  const p1 = root.querySelectorAll("p")[1]!;
+  const before = materialize(handle.getDoc());
+
+  p0.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  p1.firstChild!.textContent = "twoX"; // the OTHER block, FIRST
+  await Promise.resolve(); // microtask checkpoint -- block2's observer callback drains here
+  p0.firstChild!.textContent = "onea"; // the CARET's own block, LAST -- the ONLY thing the
+  // final takeRecords() drain at compositionend will still see.
+  putCaret(p0.firstChild!, 4);
+  p0.dispatchEvent(new CompositionEvent("compositionend", { data: "a", bubbles: true }));
+
+  // Declined: nothing committed at all. If this reads " onea two" instead, the accumulator
+  // is not supplying block2's evidence and only block1's own (committable) diff was seen.
+  expect(materialize(handle.getDoc())).toBe(before);
+  expect(handle.crossBlockDeclines()).toBe(1);
+});
+
 // ============================================================================
 // Task 5: onCompositionEnd inverts the composition's NET effect instead of
 // trusting e.data. The shipped path (pre-Task-5) assumed a composition was a

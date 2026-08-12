@@ -3572,11 +3572,22 @@ export const mount = (
     // removeEventListener below unregisters the SAME reference, same discipline as
     // onInput/onKeyDown.
     // Clears the mount-wide cross-block accumulator (fix round 4) at the START of every
-    // composing window, not just once at mount() time -- only ONE binding's hostEl ever
-    // gets the REAL compositionstart DOM event for a given composition session (native IME
-    // events are scoped to whichever ce=true element is actually focused), so this fires
-    // exactly once per session regardless of which binding it is.
-    const onCompositionStart = (): void => { dirtiedDuringComposition.clear(); gate.start(); };
+    // composing window -- but ONLY when one isn't already in progress (fix round 5).
+    // `createCompositionGate`'s own `start()` is already idempotent (`composing = true`,
+    // harmless to set twice); this mirrors that SAME "already composing" predicate for the
+    // clear rather than inventing a second notion of it. Some IMEs fire `compositionstart`
+    // TWICE inside one composition -- this repo already knows and tests for it
+    // (composition.test.ts: "nested start() is idempotent"). An UNGUARDED clear here wiped
+    // everything `dirtiedDuringComposition` had accumulated so far the moment that second
+    // `compositionstart` arrived, reopening the exact Critical fix round 4 fixed through a
+    // narrower door: measured, a duplicate compositionstart landing between two blocks'
+    // mutations reproduced the identical silent stomp (crossBlockDeclines() staying 0).
+    // `gate.composing()` is read BEFORE `gate.start()` runs (which would itself flip it to
+    // true), so a genuinely NEW composition (composing() false) still clears normally.
+    const onCompositionStart = (): void => {
+      if (!gate.composing()) dirtiedDuringComposition.clear();
+      gate.start();
+    };
     // G-A1/Task 5 (gboard-composition): the composed run must land in the MODEL too, as one
     // transaction/one undo unit, or it only ever exists as an uncommitted DOM mutation the
     // next reconcile would stomp.
@@ -3599,6 +3610,21 @@ export const mount = (
     // relevant): this commit runs BEFORE gate.end() drains any buffered external txns, so a
     // queued remote insert whose offset falls PAST the composition point lands relative to the
     // POST-composition doc, not the pre-composition one.
+    // Every `onCompositionEnd` exit routes through here (fix round 5), NOT just `gate.end()`
+    // directly: `dirtiedDuringComposition` must ALSO be cleared after the decision is made,
+    // not only guarded at `gate.start()`. A start-only clear leaks whenever a composing
+    // window never cleanly ends (Android supplies exactly that input free of charge -- a
+    // composition abandoned without a matching compositionend, or one this function declines
+    // before ever reaching a real "end" of the SESSION the set was tracking); clearing here
+    // too means the set is provably empty at the top of the NEXT `onCompositionEnd`
+    // regardless of how the PREVIOUS one got there. This is also what dissolves the
+    // "stray compositionend with no preceding start" case: such a call still reads whatever
+    // was left over from the LAST real session, but it always LEAVES the set empty behind
+    // it, so it can never poison a session after itself.
+    const endComposition = (): void => {
+      dirtiedDuringComposition = new Set();
+      gate.end();
+    };
     const onCompositionEnd = (): void => {
       // SYNCHRONOUS DRAIN, BEFORE THE COMMIT. reconcileHost() calls observer.takeRecords()
       // unconditionally (it drains and DISCARDS everything queued, not only its own records),
@@ -3664,7 +3690,7 @@ export const mount = (
         // model -- the same harmless decline behaviour every other guard in this function
         // uses, not a partial commit.
         crossBlockDeclines++;
-        gate.end();
+        endComposition();
         return;
       }
 
@@ -3674,7 +3700,7 @@ export const mount = (
       // reaches for by accident. `bailed++` here (restored, fix round 1): "no resolvable
       // selection at compositionend" is exactly as much an unobserved decline as every other
       // `bailed++` site in this file -- it should not read as a silently-handled zero.
-      if (sel === null) { bailed++; gate.end(); return; }
+      if (sel === null) { bailed++; endComposition(); return; }
 
       // Resolve the composing block via `findBlock` (selection.ts) -- the SAME DOM-node ->
       // block-element walk `domPointToOffset`/`targetRangeToModel` already use internally, not
@@ -3699,7 +3725,7 @@ export const mount = (
       }
       if (resolved === null) {
         crossBlockDeclines++;
-        gate.end();
+        endComposition();
         return;
       }
       const { el, entry } = resolved;
@@ -3721,7 +3747,7 @@ export const mount = (
       // invariant `dataZKeyOf` reads (every block-child element carries it).
       if (dirtiedDuringComposition.size === 1 && !dirtiedDuringComposition.has(el.getAttribute("data-z") ?? "")) {
         crossBlockDeclines++;
-        gate.end();
+        endComposition();
         return;
       }
 
@@ -3735,7 +3761,7 @@ export const mount = (
       // composed text from the DOM too, on top of losing it from the model.
       if (mapIsStaleFor(el, entry)) {
         staleMapDeclines++;
-        gate.end();
+        endComposition();
         return;
       }
 
@@ -3753,7 +3779,7 @@ export const mount = (
         caretOffset = domPointToOffset(ctx.getDoc(), map, sel.startContainer, sel.startOffset);
       } catch {
         bailed++;
-        gate.end();
+        endComposition();
         return;
       }
 
@@ -3781,7 +3807,7 @@ export const mount = (
         // (e.g. cancelled), nothing to commit.
       }
 
-      gate.end();
+      endComposition();
     };
     hostEl.addEventListener("compositionstart", onCompositionStart);
     hostEl.addEventListener("compositionend", onCompositionEnd);
