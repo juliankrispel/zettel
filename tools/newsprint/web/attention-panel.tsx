@@ -115,7 +115,7 @@ export const bellLabel = (model: AttentionModel): string => {
 const SeatChip = ({ seat }: { readonly seat: string }) => {
   const color = agentColor(seat);
   return (
-    <span className="attention-seat" style={{ borderColor: color, color }} aria-hidden="true">
+    <span className="attention-seat" style={{ "--agent-color": color }} aria-hidden="true">
       {initialOf(seat)}
     </span>
   );

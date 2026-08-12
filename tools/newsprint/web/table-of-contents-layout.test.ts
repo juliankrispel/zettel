@@ -16,9 +16,9 @@ test("compact contents is one section line per accessible native link", () => {
   expect(compactRules).toMatch(/\.contents-link-label\s*\{[^}]*opacity: 0;/s);
   expect(compactRules).toMatch(/\.contents-link:(?:hover|focus-visible)[^}]*\.contents-link-label[^}]*\{[^}]*opacity: 1;/s);
   const lineRule = /\.contents-link::before\s*\{([^}]*)\}/s.exec(compactRules)?.[1] ?? "";
-  expect(lineRule).toMatch(/background:\s*rgba\(74, 65, 55,/);
-  expect(lineRule).not.toMatch(/122, 74, 31/);
-  expect(compactRules).toMatch(/\.contents-link:(?:hover|focus-visible)::before\s*\{[^}]*background:\s*#1a1712/s);
+  expect(lineRule).toMatch(/background:\s*rgb\(var\(--ink-soft-rgb\)/);
+  expect(lineRule).not.toMatch(/--accent-rgb/);
+  expect(compactRules).toMatch(/\.contents-link:(?:hover|focus-visible)::before\s*\{[^}]*background:\s*var\(--ink\)/s);
 });
 
 test("native contents links suppress browser link chrome", () => {

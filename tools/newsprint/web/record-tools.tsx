@@ -163,7 +163,7 @@ const PresenceContents = ({ seats, now, onSelectThread }: PresenceProps) => (
               tooltip={label}
               onClick={() => onSelectThread?.(seat.workingThread!)}
             >
-              <span className="record-seat-avatar is-working" style={{ borderColor: color, color }}>
+              <span className="record-seat-avatar is-working" style={{ "--agent-color": color }}>
                 <span>{initialOf(seat.agent)}</span>
                 <WorkingMarker />
               </span>
@@ -174,7 +174,7 @@ const PresenceContents = ({ seats, now, onSelectThread }: PresenceProps) => (
           <span
             key={seat.agent}
             className="record-seat-avatar"
-            style={{ borderColor: color, color }}
+            style={{ "--agent-color": color }}
           >
             <Tooltip label={`${seat.agent} · ${formatPresenceSince(seat.since, now)}`}>
               {(tooltipProps) => (

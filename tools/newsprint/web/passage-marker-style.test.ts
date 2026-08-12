@@ -6,6 +6,6 @@ const css = readFileSync(resolve(process.cwd(), "tools/newsprint/web/newsprint.c
 
 test("the arrival swish uses Newsprint's bright warm highlighter pigment", () => {
   expect(css).toMatch(
-    /\.passage-marker-ribbon\s*\{[^}]*fill:\s*rgba\(241, 188, 38, 0\.58\);/s,
+    /\.passage-marker-ribbon\s*\{[^}]*fill:\s*rgb\(var\(--passage-rgb\) \/ 0\.58\);/s,
   );
 });

@@ -83,6 +83,7 @@ import {
 import { scrollPassageIntoView } from "./passage-scroll.ts";
 import { createRemovedPassagePresenter } from "./removed-passage.ts";
 import { createFigureCaptionDoors, type FigureCaptionDoors } from "./figure-caption.ts";
+import { installThemeControl } from "./theme.ts";
 
 // The newsprint surface: doc-agnostic, ONE continuous @zettel/editor mount over the WHOLE
 // record -- no data-pos regions, no comments/glosses/marginalia/publish
@@ -108,6 +109,10 @@ if (AGENT === null) {
 const ATTENTION_RECORD = DOC_DIR ?? new URL("/doc", BUTLER).href;
 
 const $ = (id: string) => document.getElementById(id)!;
+
+// Reader-local presentation only. The head preflight has already applied the saved preference
+// before CSS paint; this takes over for the control and live operating-system changes.
+installThemeControl($("theme-toggle") as HTMLButtonElement);
 
 const asFiles = (txns: readonly { name: string; content: unknown }[]) =>
   txns.map((t) => ({ name: t.name, json: JSON.stringify(t.content) }));

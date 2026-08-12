@@ -251,7 +251,7 @@ export const createComposer = (opts: {
       const chip = document.createElement("span");
       chip.className = t.seat ? "composer-mention minted" : "composer-mention plain";
       chip.textContent = t.token;
-      if (t.seat) chip.style.color = agentColor(t.seat);
+      if (t.seat) chip.style.setProperty("--agent-color", agentColor(t.seat));
       preview.appendChild(chip);
     }
   };
@@ -291,7 +291,7 @@ export const createComposer = (opts: {
       const mono = editorHost.ownerDocument.createElement("span");
       mono.className = "monogram";
       mono.textContent = initialOf(s.seat);
-      mono.style.color = agentColor(s.seat);
+      mono.style.setProperty("--agent-color", agentColor(s.seat));
       const name = editorHost.ownerDocument.createElement("span");
       name.className = "name";
       name.textContent = s.seat;

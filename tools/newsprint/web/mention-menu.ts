@@ -116,7 +116,7 @@ export const attachMentionMenu = (
       const mono = field.ownerDocument.createElement("span");
       mono.className = "monogram";
       mono.textContent = initialOf(s.seat);
-      if (s.present) mono.style.color = agentColor(s.seat);
+      if (s.present) mono.style.setProperty("--agent-color", agentColor(s.seat));
       const name = field.ownerDocument.createElement("span");
       name.className = "name";
       name.textContent = s.seat;

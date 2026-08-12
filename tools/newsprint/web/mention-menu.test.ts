@@ -113,13 +113,12 @@ test("mentionableFrom with an empty roster is empty", () => {
   expect(mentionableFrom([], [], "julian")).toEqual([]);
 });
 
-test("every row carries its monogram in agentColor", () => {
+test("every row carries its monogram in the theme-aware agent colour property", () => {
   const { host } = typed("hey @", [{ seat: "cc/zeta", present: true }]);
   const row = rows(host)[0]!;
   expect(row.classList.contains("present")).toBe(true);
-  const probe = document.createElement("span");
-  probe.style.color = agentColor("cc/zeta");
-  expect((row.querySelector(".monogram") as HTMLElement).style.color).toBe(probe.style.color);
+  expect((row.querySelector(".monogram") as HTMLElement).style.getPropertyValue("--agent-color"))
+    .toBe(agentColor("cc/zeta"));
 });
 
 test("the menu shows every matching roster seat — no artificial cap", () => {

@@ -4,6 +4,22 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>newsprint — the record, live</title>
+    <!-- Resolve the reader-local theme before CSS paints. The bundled controller uses the same
+         key and attributes after boot; this tiny preflight prevents a saved dark page flashing
+         parchment first, and degrades to the operating-system preference when storage is barred. -->
+    <script>
+      (() => {
+        let preference = "system";
+        try {
+          const saved = localStorage.getItem("newsprint:theme");
+          if (saved === "system" || saved === "light" || saved === "dark") preference = saved;
+        } catch {}
+        const dark = preference === "dark"
+          || (preference === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = preference;
+        document.documentElement.dataset.colorScheme = dark ? "dark" : "light";
+      })();
+    </script>
     <link rel="stylesheet" href="./newsprint.css" />
   </head>
   <body>
@@ -13,12 +29,9 @@
         <div id="attention"></div>
         <div id="comment-controls"></div>
       </div>
-      <!-- Enters the time machine (scrub mode). Deliberately OUTSIDE `.masthead-inner`: that grid
-           is fixed at three tracks for its three registered tools (see the grid comment above),
-           so a fourth child dropped in there becomes an unplanned fourth track rather than
-           chrome beside it. This button is positioned by `newsprint.css` to sit at the masthead's
-           trailing edge instead. main.ts wires its click to `ScrubMode.enter()` (task 9); the
-           `data-scrub-open` marker is what the browser test (scrubber.e2e.ts) clicks it by. -->
+      <!-- Reader-local controls stay OUTSIDE `.masthead-inner`: that grid is fixed at three tracks
+           for its three registered tools. Theme is a browser preference, and scrub is a reading
+           mode; neither belongs to the record toolbar or collaborative document. -->
       <!-- ICON, NOT A WORD. This surface labels its chrome with a glyph and carries the words in
            `aria-label` + `title` -- `record-tools.tsx`'s keyboard-shortcuts trigger is the pattern
            (a `<span aria-hidden="true">` holding the glyph inside a button whose accessible name
@@ -33,7 +46,10 @@
            about to be; main.ts rewrites it, `aria-label` and `title` together on every state
            change (see `syncScrubButton`). The starting values are the OFF state, matching the
            `false` below -- markup and behaviour agreeing at rest, not merely at runtime. -->
-      <button type="button" id="scrub-open" data-scrub-open aria-pressed="false" aria-label="Time machine — read the record as it was" title="Time machine — read the record as it was"><span aria-hidden="true">↺</span></button>
+      <div class="masthead-local-controls">
+        <button type="button" id="theme-toggle" data-theme-toggle aria-label="Theme: system. Activate for light theme" title="Theme: system. Activate for light theme"><span data-theme-glyph aria-hidden="true">◐</span></button>
+        <button type="button" id="scrub-open" data-scrub-open aria-pressed="false" aria-label="Time machine — read the record as it was" title="Time machine — read the record as it was"><span aria-hidden="true">↺</span></button>
+      </div>
     </header>
     <!-- The write-failure surface. Empty and `hidden` until a POST is refused or the record
          server cannot be reached; see main.ts's `setFailing`. It sits ABOVE the editor, in the
