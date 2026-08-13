@@ -197,12 +197,12 @@ export const buildChangeActs = (
   // A historical act's ids still resolve here: `offsetOf` gives a tombstoned id a live COLLAPSE
   // POINT -- which is exactly where a deletion's footprint belongs -- and `null` for an id this
   // version never saw, which `footprintOf` already skips. Resolving each act against its own
-  // `docAt` instead would cost a full replay per act, and the lane's lit set is recomputed on
-  // every scheduled attribution paint. See this task's header for the whole argument.
+  // `docAt` instead would cost a full replay per act.
   //
   // The `Reading` here is the SAME memo entry the editor's own render uses, because the doc is the
-  // same OBJECT -- see `ChangesSource.doc` for why an equal doc is not good enough. Built lazily
-  // so a record with no readable transactions never projects anything at all.
+  // same OBJECT -- see `ChangesSource.doc` for why an equal doc is not good enough.
+  //
+  // Reached from the build loop below, once, and never from a record with nothing to resolve.
   let headCache: {
     readonly doc: Doc;
     readonly reading: Reading;
@@ -225,7 +225,7 @@ export const buildChangeActs = (
 
   const blocksOf = (logIndex: number): readonly ActBlock[] => {
     const txn = source.logTxnAt(logIndex);
-    if (txn === null) return [];
+    if (txn === null) return NO_BLOCKS;
     const { doc: headDoc, reading, headingFor } = head();
     return footprintOf(headDoc, [txn]).flatMap((key): ActBlock[] => {
       const id = parseKey(key);
