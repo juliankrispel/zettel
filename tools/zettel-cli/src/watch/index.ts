@@ -28,12 +28,20 @@ export interface ResumeAnchor { readonly epoch: string; readonly seq: number; }
 
 // Parses the `<epoch>.<streamSeq>` token `resumeTokenOf` prints, and only that shape: `epoch`
 // may itself contain dots (it is an opaque butler-minted string, not guaranteed UUID-shaped
-// forever), so this splits on the LAST dot rather than the first, and refuses anything whose
-// tail is not a non-negative integer rather than silently taking `NaN` as a cursor.
+// forever), so this splits on the LAST dot rather than the first.
+//
+// The tail is checked against its SHAPE (`/^\d+$/`), not by handing it to `Number` and
+// range-checking the result. `Number` accepts far more than digits — `Number("")` is `0`,
+// `Number("0x10")` is `16`, `Number(" 7")` is `7`, `Number("1e3")` is `1000` — so a
+// `Number.isInteger`/`>= 0` gate let a TRUNCATED token (`"<epoch>."`, tail `""`) through as a
+// valid anchor at streamSeq 0, which is indistinguishable from a genuinely fresh stream: no
+// refusal fires, and the butler replays its entire retained log for that seat. `/^\d+$/` accepts
+// exactly the digit strings `resumeTokenOf` ever prints (`"0"` included — a butler with no
+// events yet legitimately reports `hello.seq = 0`) and nothing `Number` would coerce.
 export const parseResume = (token: string): ResumeAnchor | null => {
   const dot = token.lastIndexOf(".");
-  const seq = Number(token.slice(dot + 1));
-  return dot <= 0 || !Number.isInteger(seq) || seq < 0 ? null : { epoch: token.slice(0, dot), seq };
+  const tail = token.slice(dot + 1);
+  return dot <= 0 || !/^\d+$/.test(tail) ? null : { epoch: token.slice(0, dot), seq: Number(tail) };
 };
 
 // The grant a ONE-SHOT connection asks for, capped by the butler at 300000 regardless of what is
@@ -212,6 +220,17 @@ const connectButlerEvents = (
   const ac = new AbortController();
   let cursor = 0;
   let epoch: string | null = null;
+  // CONSUMED THE MOMENT IT IS USED — success or failure — not merely "while epoch is still
+  // null". The first version of this gated on `epoch !== null` alone: a hello updates `epoch`
+  // locally, so a SUCCESSFUL connection naturally stopped resending `resume` on its own. But a
+  // 409 (the butler saying "this anchor is unusable") is caught below and resets `cursor`/`epoch`
+  // back to their cold-start values WITHOUT ever setting `epoch` — so `epoch !== null` stayed
+  // false forever, and the exact anchor the butler just refused went straight back out on the
+  // very next retry, and every retry after that: 409, 1s backoff, identical request, 409, forever
+  // — `watch` never connects, no wake is ever delivered. Nulling `pendingResume` here, before the
+  // request is even sent, means a refused (or otherwise failed) first attempt falls through to a
+  // genuine cold start on retry, the same as if no `--resume` had been given at all.
+  let pendingResume = resume;
 
   void (async () => {
     while (!ac.signal.aborted) {
@@ -220,13 +239,10 @@ const connectButlerEvents = (
       if (epoch !== null) {
         params.set("since", String(cursor));
         params.set("epoch", epoch);
-      } else if (resume !== null) {
-        // FIRST CONNECTION ONLY: once any hello has arrived, `epoch` is non-null and every later
-        // reconnect uses THIS run's own cursor (above) — the caller's resume token was already
-        // consumed the moment it got this stream past its first hello, and repeating it on a
-        // later reconnect would rewind past whatever this run has since read.
-        params.set("since", String(resume.seq));
-        params.set("epoch", resume.epoch);
+      } else if (pendingResume !== null) {
+        params.set("since", String(pendingResume.seq));
+        params.set("epoch", pendingResume.epoch);
+        pendingResume = null;
       }
       try {
         const res = await fetch(`${butler.replace(/\/$/, "")}/events?${params}`, { signal: ac.signal });

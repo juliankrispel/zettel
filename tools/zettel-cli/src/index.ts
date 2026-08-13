@@ -1339,7 +1339,7 @@ const main = async (): Promise<void> => {
     // Captured from the stream's own onAnchor callback rather than computed here, because only
     // the connection knows its own cursor — see resumeTokenOf in watch/index.ts.
     let resumeToken: string | null = null;
-    runWatch(dir, self, {
+    const watcher = runWatch(dir, self, {
       butler: BUTLER,
       wakeOnAgents: flags.has("wake-on-agents"),
       // `--json` now means the same thing in both modes: machine-readable output. It used to be
@@ -1352,6 +1352,25 @@ const main = async (): Promise<void> => {
         void printWake(dir, self, wake, flags.has("json"), BUTLER, resumeToken).finally(() => process.exit(0));
       } : undefined,
     });
+    // AN INTERRUPTED WATCH USED TO LEAVE A PHANTOM SEAT. `runWatch`'s `Watcher` was discarded
+    // here and nothing else in this process ever calls `.stop()`, so a Ctrl-C or a harness's
+    // SIGTERM fell straight through to Node's default disposition — immediate death, no handler
+    // runs, no goodbye said. The severed connection then sat PARKED for the grace window it had
+    // declared (two minutes for `--next`) rather than released, `/roster` reported a seat held by
+    // a process that no longer existed, and the dispatch rule that routes on that roster stood
+    // down instead of spawning anyone — exactly the "black hole that reports success" this whole
+    // slice exists to abolish, this time on the goodbye path itself.
+    //
+    // `process.exitCode`, not `process.exit()`: setting the code lets the event loop drain
+    // naturally instead of tearing it down on the spot, which is what gives `stop()`'s
+    // fire-and-forget release POST (never awaited — see `releaseSeat` in watch/index.ts) a chance
+    // to actually leave the process before it exits, rather than being cut off mid-flight.
+    const stopOnSignal = (exitCode: number): void => {
+      watcher.stop();
+      process.exitCode = exitCode;
+    };
+    process.on("SIGINT", () => stopOnSignal(130)); // 128 + SIGINT(2), the conventional shell code
+    process.on("SIGTERM", () => stopOnSignal(143)); // 128 + SIGTERM(15)
     // Deliberately does NOT return or exit: the feed holds the process open. This is the CLI's
     // only long-running verb, and the reason its errors are guarded inside runWatch rather than
     // here — this catch cannot see anything a watcher callback throws.
