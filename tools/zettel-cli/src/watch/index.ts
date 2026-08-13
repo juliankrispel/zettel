@@ -144,7 +144,7 @@ interface ButlerMentionEvent {
 
 type ButlerEvent = ButlerHelloEvent | ButlerTxnEvent | ButlerMentionEvent;
 
-const eventPayload = (event: string, data: string): ButlerEvent | null => {
+const eventPayload = (event: string, data: string, log: (line: string) => void): ButlerEvent | null => {
   if (event !== "hello" && event !== "txn" && event !== "mention") return null;
   try {
     const payload = JSON.parse(data) as Record<string, unknown>;
@@ -152,7 +152,19 @@ const eventPayload = (event: string, data: string): ButlerEvent | null => {
     if (typeof payload.seq !== "number" || !Number.isInteger(payload.seq)) return null;
     if (event === "hello") {
       if (typeof payload.epoch !== "string") return null;
-      const anchor = payload.anchor === "client" || payload.anchor === "butler" ? payload.anchor : undefined;
+      const rawAnchor = payload.anchor;
+      const anchor = rawAnchor === "client" || rawAnchor === "butler" ? rawAnchor : undefined;
+      // FAILS CLOSED, NOT SILENTLY: an unrecognized `anchor` value falls through to `undefined`
+      // (unanchored) exactly like a genuinely absent one, and that fail-closed choice is correct
+      // — it is the SAME conservative default a cold start already uses. But silent is not the
+      // same as safe here: if the butler ever ships a THIRD anchor kind this client doesn't know
+      // about yet, the visible symptom is identical to the founding defect this whole task
+      // exists to fix — "stale mention replay ... ignoring" on a mention that should have woken
+      // someone — with nothing in the log to say WHY. One line here is the difference between
+      // that being a two-minute diagnosis and a re-run of Task 7's own investigation.
+      if (rawAnchor !== undefined && anchor === undefined) {
+        log(`hello carried an unrecognized anchor kind ${JSON.stringify(rawAnchor)} - treating as unanchored`);
+      }
       return { event, seq: payload.seq, epoch: payload.epoch, ...(anchor === undefined ? {} : { anchor }) };
     }
     if (typeof payload.file !== "string") return null;
@@ -172,10 +184,10 @@ const framesOf = (chunked: string): { frames: string[]; rest: string } => {
   return { frames: parts.slice(0, -1), rest: parts.at(-1) ?? "" };
 };
 
-const parseFrame = (frame: string): ButlerEvent | null => {
+const parseFrame = (frame: string, log: (line: string) => void): ButlerEvent | null => {
   const event = frame.split("\n").find((l) => l.startsWith("event: "))?.slice("event: ".length).trim();
   const data = frame.split("\n").find((l) => l.startsWith("data: "))?.slice("data: ".length).trim();
-  return event && data ? eventPayload(event, data) : null;
+  return event && data ? eventPayload(event, data, log) : null;
 };
 
 const responseError = async (res: Response): Promise<Error & { status?: number }> => {
@@ -270,7 +282,7 @@ const connectButlerEvents = (
           const parsed = framesOf(buf);
           buf = parsed.rest;
           for (const frame of parsed.frames) {
-            const event = parseFrame(frame);
+            const event = parseFrame(frame, log);
             if (event === null) continue;
             if (event.event === "hello") {
               if (event.epoch !== epoch) {
@@ -326,11 +338,17 @@ const connectButlerEvents = (
           if ((err as { status?: number }).status === 409) {
             cursor = 0;
             epoch = null;
-            // A refused resume anchor must never silently read as a resumed one: the retry below
-            // reconnects with no `since`/`epoch` (see pendingResume's own comment), which the
-            // butler will answer with a cold-start hello carrying no `anchor` — but that hello has
-            // not arrived yet, and until it does `anchored` must already say "no anchor here",
-            // not linger at whatever the last successful connection happened to leave it.
+            // BELT AND BRACES, not load-bearing under today's PER-ITERATION `let anchored = false`
+            // (declared at the top of the `while` body, above): the next loop iteration already
+            // starts fresh regardless of this line, so on its own this assignment changes nothing
+            // observable. Do not read it as evidence that `anchored` needs to survive across
+            // connections, or as an argument for hoisting the declaration out of the loop — that
+            // specific mutation is what watch-resume.test.ts's gate 4b (arm a) exists to catch,
+            // and it stays caught precisely because the declaration is NOT hoisted. This line is
+            // kept anyway as documentation-in-code for the rule it states: a refused resume anchor
+            // must never silently read as one the butler granted. If a future refactor ever does
+            // hoist the declaration, this is the one line standing between that refactor and a
+            // 409 silently keeping the previous connection's anchor.
             anchored = false;
             log(`events anchor refused at ${butler} - reconnecting as a cold start`);
           }

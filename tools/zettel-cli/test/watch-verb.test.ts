@@ -315,6 +315,55 @@ test("with --butler, a stale event cursor reports the butler's refusal text", as
   assert.match(line, /reconnect without since/);
 });
 
+// Task 7, Minor 1: the 409 branch also resets `anchored` to false — belt-and-braces under
+// today's per-iteration scoping (see index.ts's own comment on that line), but still a real
+// state transition worth a human-visible line of its own: without it, a refused resume anchor
+// would fall through to a cold-start reconnect with no trace in the log that it happened, and
+// "why did this seat stop trusting its own resume token" would have nothing to grep for.
+test("with --butler, a 409 logs that the reconnect is falling back to a cold start", async () => {
+  const real = globalThis.fetch;
+  restoreFetch = () => { globalThis.fetch = real; };
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    const href = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+    if (href.includes("/events")) {
+      return new Response(
+        JSON.stringify({ error: "events cursor 0 is older than retained event floor 4; reconnect without since" }),
+        { status: 409, headers: { "content-type": "application/json" } },
+      );
+    }
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+  const lines: string[] = [];
+  w = runWatch(dir, SELF, {
+    butler: "http://127.0.0.1:4321", debounceMs: 10, resume: { epoch: "stale-epoch", seq: 999 }, log: (l) => lines.push(l),
+  });
+
+  await until(() => lines.some((l) => l.includes("events anchor refused")));
+
+  const line = lines.find((l) => l.includes("events anchor refused"))!;
+  assert.match(line, /reconnecting as a cold start/);
+});
+
+// Task 7, Minor 2: the anchor parse fails CLOSED on anything it doesn't recognize (correct — it
+// is the same conservative default a cold start already uses), but that must not be SILENT. If
+// the butler ever ships a third anchor kind, the only visible symptom without this line would be
+// "stale mention replay ... ignoring" on a mention that should have woken someone — indistinguishable
+// from the founding defect this task fixes, with nothing in the log to say why.
+test("with --butler, a hello carrying an unrecognized anchor kind is loud, not silently unanchored", async () => {
+  const butler = "http://127.0.0.1:4321";
+  installFetch([
+    eventFrame("hello", { event: "hello", seq: 0, epoch: "e-unrecognized", anchor: "server" }),
+  ], [{ agent: SELF, since: 1 }]);
+  const lines: string[] = [];
+  w = runWatch(dir, SELF, { butler, debounceMs: 10, log: (l) => lines.push(l) });
+
+  await until(() => lines.some((l) => l.includes("unrecognized anchor kind")));
+
+  const line = lines.find((l) => l.includes("unrecognized anchor kind"))!;
+  assert.match(line, /"server"/, "the raw value the butler actually sent must be named, not just that something was wrong");
+  assert.match(line, /treating as unanchored/);
+});
+
 test("with --butler, a duplicate seat claim is terminal instead of retried", async () => {
   const real = globalThis.fetch;
   restoreFetch = () => { globalThis.fetch = real; };
