@@ -1,0 +1,1 @@
+{"agent":"julian","meta":{"agent":"julian","origin":"user","time":1786601141639,"undoGroup":"group-29"},"ops":[{"deleteIds":[],"insert":{"after":{"agent":"cc/edit-holds-its-butler","counter":524},"content":[{"attrs":{},"kind":"text","startId":{"agent":"julian","counter":3950},"text":"d"}]},"op":"splice"}],"range":"3950","seq":448,"tv":0}

@@ -1,0 +1,1 @@
+{"agent":"julian","meta":{"agent":"julian","origin":"user","time":1786601190893,"undoGroup":"group-9"},"ops":[{"deleteIds":[],"insert":{"after":{"agent":"julian","counter":3977},"content":[{"attrs":{},"kind":"text","startId":{"agent":"julian","counter":3978},"text":"#"}]},"op":"splice"}],"range":"3978","seq":464,"tv":0}

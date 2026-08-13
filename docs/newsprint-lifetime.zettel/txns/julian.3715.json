@@ -1,0 +1,1 @@
+{"agent":"julian","meta":{"agent":"julian","origin":"resolve"},"ops":[{"change":{"id":{"agent":"julian","counter":3715},"kind":"setResolved","value":true},"islandId":{"agent":"agent/session-window-4c1e","counter":0},"op":"island"}],"range":"3715","seq":391,"tv":0}
