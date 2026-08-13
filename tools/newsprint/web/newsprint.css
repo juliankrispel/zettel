@@ -1088,12 +1088,28 @@ a.floating-link-target:focus-visible {
 }
 #editor:focus { outline: none; }
 
-/* L1 attribution captions: left-margin testimony, visible only for the deepest hovered block. */
-#editor [data-attribution-avatar] {
-  position: relative;
+/* The lane mark: one mark, three depths. Resting is a hairline rule saying "this block has a
+   recorded hand"; lit is the same rule in amber, meaning "changed since you last read"; hover
+   swaps in the seat's initials. The pill's geometry is the retired L1 avatar's, absorbed here
+   rather than lapsing -- including the blockquote offset and the narrow-viewport fallback. */
+#editor [data-lane-mark] { position: relative; }
+#editor [data-lane-mark]::after {
+  content: "";
+  position: absolute;
+  right: calc(100% + var(--zattrib-gap));
+  top: 0.5lh;
+  width: 0.9rem;
+  height: 1px;
+  background: rgb(var(--ink-muted-rgb) / 0.32);
+  transform: translateY(-50%);
+  transition: background 140ms ease, opacity 140ms ease;
 }
-#editor [data-attribution-avatar]::before {
-  content: attr(data-attribution-avatar);
+#editor [data-lane-mark][data-lane-lit]::after {
+  background: rgb(var(--accent-rgb) / 0.85);
+  height: 2px;
+}
+#editor [data-lane-mark]::before {
+  content: attr(data-lane-mark);
   position: absolute;
   right: calc(100% + var(--zattrib-gap));
   top: 0.5lh;
@@ -1120,20 +1136,32 @@ a.floating-link-target:focus-visible {
   transform: translateY(-50%);
   transition: opacity 140ms ease 100ms;
 }
-#editor [data-attribution-avatar].zattrib-hover::before {
-  opacity: 0.82;
-}
-#editor blockquote[data-attribution-avatar]::before {
-  right: calc(100% + var(--zattrib-gap) + 0.65rem);
-}
+#editor [data-lane-mark].zattrib-hover::before { opacity: 0.82; }
+#editor [data-lane-mark].zattrib-hover::after { opacity: 0; }
+/* A pill beside an indented block needs the indent's own offset, or it collides with the rule. */
+#editor blockquote[data-lane-mark]::before { right: calc(100% + var(--zattrib-gap) + 0.65rem); }
+#editor blockquote[data-lane-mark]::after { right: calc(100% + var(--zattrib-gap) + 0.65rem); }
 
+/* Below the dock's narrow breakpoint the lane has collapsed: there is no gutter to sit in, so
+   both the resting rule and the lit state move ABOVE the block. The lit state needs this answer
+   as much as the pill does -- that is why the geometry travelled with the merge. */
 @media (max-width: 759px) {
-  #editor [data-attribution-avatar]::before {
+  #editor [data-lane-mark]::before {
     left: 0;
     right: auto;
     top: -1.55em;
     width: auto;
     text-align: left;
+  }
+  #editor [data-lane-mark]::after {
+    left: 0;
+    right: auto;
+    top: -0.55em;
+    width: 1.6rem;
+  }
+  #editor [data-lane-mark][data-lane-lit]::after {
+    left: 0;
+    right: auto;
   }
 }
 

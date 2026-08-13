@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import {
   apply,
   doc,
@@ -17,7 +17,7 @@ import {
   agentShaped,
   applyBlockCaptions,
   blockCaptions,
-  captionAvatarText,
+  laneMarkText,
   buildAttributionIndex,
   captionText,
   createAttributionPainter,
@@ -68,7 +68,7 @@ test("G-1: a majority hand in a mixed block is still not a bare name", () => {
   const [caption] = blockCaptions(d, claims({ agent: "julian", range: "0-2" }, { agent: "claude", range: "0" }));
   expect(caption).toMatchObject({ seat: "julian", others: 1 });
   expect(captionText(caption!)).toContain("julian +1");
-  expect(captionAvatarText(caption!)).toBe("J+1");
+  expect(laneMarkText(caption!)).toBe("J+1");
 });
 
 test("G-2: undated renders visibly in masthead and caption", () => {
@@ -252,7 +252,7 @@ test("DOM: masthead italicizes agent-shaped seats and block captions skip empty 
   editorEl.append(p, empty);
   applyBlockCaptions(editorEl, [{ blockId: "m:0", seat: "julian", others: 0 }]);
   expect(p.getAttribute("data-attribution-caption")).toContain("julian");
-  expect(p.getAttribute("data-attribution-avatar")).toBe("J");
+  expect(p.getAttribute("data-lane-mark")).toBe("J");
   expect(p.style.getPropertyValue("--zattrib-color")).not.toBe("");
   expect(empty.hasAttribute("data-attribution-caption")).toBe(false);
 });
@@ -263,14 +263,14 @@ test("DOM: only the hovered block gets an attribution class", () => {
   const p = document.createElement("p");
   p.dataset["z"] = "m:0";
   p.setAttribute("data-attribution-caption", "julian · time unclaimed");
-  p.setAttribute("data-attribution-avatar", "J");
+  p.setAttribute("data-lane-mark", "J");
   p.append(document.createTextNode("hello"));
   const child = document.createElement("span");
   child.textContent = "child";
   const nested = document.createElement("span");
   nested.dataset["z"] = "m:1";
   nested.setAttribute("data-attribution-caption", "claude · time unclaimed");
-  nested.setAttribute("data-attribution-avatar", "C");
+  nested.setAttribute("data-lane-mark", "C");
   nested.append(child);
   p.append(nested);
   editorEl.append(p);
@@ -343,4 +343,59 @@ test("a paint scheduled before the editor was torn down skips rather than throwi
   expect(deferred).toHaveLength(2);
   deferred[1]!();
   expect(block.getAttribute("data-attribution-caption")).toContain("julian");
+});
+
+describe("the lane mark", () => {
+  const litFixture = () => {
+    const editorEl = document.createElement("div");
+    const p = document.createElement("p");
+    p.dataset["z"] = "seed:0";
+    const quote = document.createElement("blockquote");
+    quote.dataset["z"] = "seed:10";
+    editorEl.append(p, quote);
+    return { editorEl, p, quote };
+  };
+  const captions = [
+    { blockId: "seed:0", seat: "julian", others: 0 },
+    { blockId: "seed:10", seat: "cc/review", others: 1 },
+  ];
+
+  // RESTING: every block with a recorded hand carries the mark. That is the hairline rule;
+  // the initials only appear on hover, which is CSS, not this function's business.
+  test("a block with a recorded hand carries the lane mark and its seat colour", () => {
+    const { editorEl, p } = litFixture();
+    applyBlockCaptions(editorEl, captions);
+
+    expect(p.getAttribute("data-lane-mark")).toBe("J");
+    expect(p.style.getPropertyValue("--zattrib-color")).not.toBe("");
+  });
+
+  // LIT: reader-local, and the ONLY input is the passed set. There is no clock and no seq here.
+  test("only the blocks named as changed-since-read are lit", () => {
+    const { editorEl, p, quote } = litFixture();
+    applyBlockCaptions(editorEl, captions, undefined, new Set(["seed:10"]));
+
+    expect(p.hasAttribute("data-lane-lit")).toBe(false);
+    expect(quote.hasAttribute("data-lane-lit")).toBe(true);
+  });
+
+  test("a repaint with an empty lit set clears every lit mark rather than leaving it burning", () => {
+    const { editorEl, quote } = litFixture();
+    applyBlockCaptions(editorEl, captions, undefined, new Set(["seed:10"]));
+    applyBlockCaptions(editorEl, captions, undefined, new Set());
+
+    expect(quote.hasAttribute("data-lane-lit")).toBe(false);
+    // Resting, and still a recorded hand. `initialOf` takes the LAST path segment's first
+    // letter, so "cc/review" is R, not C -- check `mention-menu.ts` before changing this.
+    expect(quote.getAttribute("data-lane-mark")).toBe("R+1");
+  });
+
+  test("hover resolves to the deepest marked block, as the avatar did", () => {
+    const { editorEl, p } = litFixture();
+    const nested = document.createElement("span");
+    p.append(nested);
+    applyBlockCaptions(editorEl, captions);
+
+    expect(nested.closest("[data-lane-mark]")).toBe(p);
+  });
 });
