@@ -168,7 +168,7 @@ export const captionText = (caption: BlockCaption, now?: number): string => {
   return `${owner} · ${formatClaimedTime(caption.time, now).text}`;
 };
 
-export const captionAvatarText = (caption: BlockCaption): string =>
+export const laneMarkText = (caption: BlockCaption): string =>
   `${initialOf(caption.seat)}${caption.others === 0 ? "" : `+${caption.others}`}`;
 
 export const renderMastheadAttribution = (host: HTMLElement, masthead: MastheadAttribution, now?: number): void => {
@@ -177,11 +177,34 @@ export const renderMastheadAttribution = (host: HTMLElement, masthead: MastheadA
   host.setAttribute("aria-label", `revised ${revised.exact}`);
 };
 
-export const applyBlockCaptions = (editorEl: HTMLElement, captions: readonly BlockCaption[], now?: number): void => {
+/**
+ * The lane mark: one mark, three depths.
+ *
+ *   resting  a hairline rule           -- this block has a recorded hand
+ *   lit      the same rule, in amber   -- changed since you last read (reader-local)
+ *   hover    the seat's initials       -- who (CSS; the text rides on `data-lane-mark`)
+ *
+ * This ABSORBS the standalone L1 avatar rather than sitting beside it: the avatar's geometry
+ * claims -- the blockquote offset, and the sub-760px fallback where the lane collapses and the
+ * mark moves above its block -- travel to the merged mark, because the amber state needs that
+ * narrow-viewport answer too and today's tick does not have one.
+ *
+ * `lit` is a set of `agent:counter` block keys, supplied by the caller from the reader-local
+ * read ledger. It is not derived here and it is not persisted here: this function paints what
+ * it is told, and clears every mark it is not told about, so a stale lit block cannot survive
+ * a repaint.
+ */
+export const applyBlockCaptions = (
+  editorEl: HTMLElement,
+  captions: readonly BlockCaption[],
+  now?: number,
+  lit: ReadonlySet<string> = new Set(),
+): void => {
   const byBlock = new Map(captions.map((caption) => [caption.blockId, caption]));
-  for (const el of editorEl.querySelectorAll<HTMLElement>("[data-attribution-caption], [data-attribution-avatar]")) {
+  for (const el of editorEl.querySelectorAll<HTMLElement>("[data-attribution-caption], [data-lane-mark]")) {
     el.removeAttribute("data-attribution-caption");
-    el.removeAttribute("data-attribution-avatar");
+    el.removeAttribute("data-lane-mark");
+    el.removeAttribute("data-lane-lit");
     el.removeAttribute("data-attribution-time");
     el.removeAttribute("aria-label");
     el.removeAttribute("title");
@@ -192,10 +215,11 @@ export const applyBlockCaptions = (editorEl: HTMLElement, captions: readonly Blo
   for (const el of editorEl.querySelectorAll<HTMLElement>("[data-z]")) {
     const key = el.dataset["z"];
     const caption = key === undefined ? undefined : byBlock.get(key);
-    if (caption === undefined) continue;
+    if (caption === undefined || key === undefined) continue;
     const time = formatClaimedTime(caption.time, now);
     el.setAttribute("data-attribution-caption", captionText(caption, now));
-    el.setAttribute("data-attribution-avatar", captionAvatarText(caption));
+    el.setAttribute("data-lane-mark", laneMarkText(caption));
+    if (lit.has(key)) el.setAttribute("data-lane-lit", "");
     el.setAttribute("data-attribution-time", time.text);
     el.setAttribute("aria-label", `${captionText(caption, now)}; ${time.exact}`);
     el.style.setProperty("--zattrib-color", agentColor(caption.seat));
@@ -219,7 +243,7 @@ export const syncHoverCaption = (editorEl: HTMLElement): void => {
     const start = event.target instanceof Element
       ? event.target
       : event.target instanceof Node ? event.target.parentElement : null;
-    const block = start?.closest<HTMLElement>("[data-attribution-avatar]") ?? null;
+    const block = start?.closest<HTMLElement>("[data-lane-mark]") ?? null;
     setHoverCaption(editorEl, block !== null && editorEl.contains(block) ? block : null);
   };
   const onLeave = () => setHoverCaption(editorEl, null);
@@ -239,36 +263,46 @@ export const createAttributionPainter = (opts: {
   readonly editorEl: HTMLElement;
   readonly mastheadEl: HTMLElement;
   // `Doc | null`, AND NULL IS A REAL ANSWER. This used to be `() => Doc`, and main.ts satisfied it
-  // with `() => editor!.doc` -- a non-null assertion over a variable that is LEGITIMATELY null for
-  // the whole of a scrub session (`scrub-mode.ts` destroys the editor rather than hiding it, and
-  // `main.ts`'s `destroyEditor` sets `editor = null`). `schedule()` defers, so any paint already
-  // scheduled when the reader pressed the time machine ran AFTER the teardown and threw
-  // `TypeError: Cannot read properties of null (reading 'doc')` -- uncaught, on every single
-  // scrub entry.
+  // with `() => editor!.doc` -- a non-null assertion over a variable that is LEGITIMATELY null
+  // before boot's first mount completes and, in general, for any window between an
+  // `editor.destroy()` and the next `mountEditor()` call (a future remount; `main.ts`'s `editor`
+  // module variable starts and stays `null` until `mountEditor` first assigns it). `schedule()`
+  // defers, so any paint already scheduled before that assignment completes runs AFTER it and
+  // threw `TypeError: Cannot read properties of null (reading 'doc')` -- uncaught, on every
+  // affected paint. (The original way this was discovered was the time machine's scrub mode,
+  // which tore the editor down for the whole of a scrub session; Task 8 retired scrub, but the
+  // null window it exposed is a property of the mount lifecycle, not of scrub.)
   //
   // Widening the type is the fix at the responsible seam, rather than cancelling the pending paint
   // on teardown. Cancellation would silence THIS caller's throw while leaving the signature still
   // claiming a doc always exists, so the next deferred path (or the next caller that forgets to
   // cancel) reintroduces the same crash -- the guard would live at the call site while the lie
   // lived in the type. Absence refuses; it never substitutes (house law): there is no document to
-  // attribute during a scrub session, so the honest paint is NO paint, and the caller is now
+  // attribute while no editor is mounted, so the honest paint is NO paint, and the caller is now
   // forced to say so in the type rather than assert it away.
   readonly doc: () => Doc | null;
   readonly index: () => AttributionIndex;
   readonly defer?: (fn: () => void) => void;
+  /**
+   * Block keys changed since this reader last read, for the lit state. Reader-local and
+   * DERIVED, never stored: it comes from the same read ledger the bell and the pane share.
+   * Absent means nothing is lit, which is the correct answer before the ledger has hydrated.
+   */
+  readonly lit?: () => ReadonlySet<string>;
 }): AttributionPainter => {
   const defer = opts.defer ?? ((fn) => { setTimeout(fn, 0); });
   let pending = false;
   let hoverInstalled = false;
   const paintNow = (): void => {
-    // Cleared BEFORE the absence check, so a scrub session does not leave `pending` stuck true and
-    // swallow the first real repaint after the editor comes back.
+    // Cleared BEFORE the absence check, so an editor-absent window (e.g. across a remount) does
+    // not leave `pending` stuck true and swallow the first real repaint after the editor comes
+    // back.
     pending = false;
     const d = opts.doc();
     if (d === null) return;
     const index = opts.index();
     renderMastheadAttribution(opts.mastheadEl, mastheadAttribution(d, index));
-    applyBlockCaptions(opts.editorEl, blockCaptions(d, index));
+    applyBlockCaptions(opts.editorEl, blockCaptions(d, index), undefined, opts.lit?.() ?? new Set());
     if (!hoverInstalled) {
       syncHoverCaption(opts.editorEl);
       hoverInstalled = true;

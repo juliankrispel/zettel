@@ -206,7 +206,7 @@ header#masthead {
   margin-right: max(1rem, 2vw);
 }
 #theme-toggle,
-#scrub-open {
+#changes-open {
   display: inline-grid;
   place-items: center;
   /* Square, and sized like `.keyboard-help-trigger` -- the masthead's other glyph button -- so the
@@ -225,9 +225,24 @@ header#masthead {
   cursor: pointer;
 }
 #theme-toggle:hover,
-#scrub-open:hover { background: rgb(var(--accent-rgb) / 0.06); }
+#changes-open:hover { background: rgb(var(--accent-rgb) / 0.06); }
 #theme-toggle:focus-visible,
-#scrub-open:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: 3px; }
+#changes-open:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: 3px; }
+
+/* A dot on the glyph for unseen changes. The bell counts obligations; this counts what
+   happened. Two badges, two meanings -- so this one is a DOT, not a number: a count here would
+   invite the reader to compare it with the bell's, which measures a different thing. */
+#changes-open { position: relative; }
+#changes-open[data-unseen]::after {
+  content: "";
+  position: absolute;
+  top: 0.18rem;
+  right: 0.18rem;
+  width: 0.35rem;
+  height: 0.35rem;
+  border-radius: 999px;
+  background: var(--accent);
+}
 
 #masthead-attribution {
   padding: 0.75rem 0 1rem;
@@ -348,14 +363,14 @@ header#masthead {
 /* The initial-font-size `rem` used by media queries makes this a stable 1152px threshold even
    though Newsprint's document type scales fluidly. At that width the measure's attribution lane
    can hold full titles to the LEFT of its avatars. The Margin moves the conversation rail into
-   that lane, so `body:not(.is-margin-open)` is as much an available-space condition as the
+   that lane, so `body:not(.is-dock-open)` is as much an available-space condition as the
    viewport query: when either condition fails, the section-line outline remains in place. */
 @media (min-width: 72rem) {
-  body:not(.is-margin-open) #contents {
+  body:not(.is-dock-open) #contents {
     width: clamp(7.5rem, 9vw, 10rem);
     transform: translateX(calc(-100% - var(--zattrib-gap) - 1.4rem));
   }
-  body:not(.is-margin-open) .contents-list {
+  body:not(.is-dock-open) .contents-list {
     display: block;
     max-height: calc(100dvh - var(--masthead-height, 3.25rem) - 4rem);
     overflow-y: auto;
@@ -367,7 +382,7 @@ header#masthead {
   /* A long outline has its own scroll region. Persistent paging controls make that fact visible
      even on overlay-scrollbar platforms, where a half-title otherwise reads as accidental
      clipping. The max-height above already reserves the small strip these controls occupy. */
-  body:not(.is-margin-open) .contents-scroll-cues {
+  body:not(.is-dock-open) .contents-scroll-cues {
     display: flex;
     align-items: center;
     gap: 0.35rem;
@@ -376,9 +391,9 @@ header#masthead {
     min-height: 1.35rem;
     padding: 0.2rem 0.3rem 0;
   }
-  body:not(.is-margin-open) .contents-scroll-cues[hidden],
-  body:not(.is-margin-open) .contents-scroll-cue[hidden] { display: none; }
-  body:not(.is-margin-open) .contents-scroll-cue {
+  body:not(.is-dock-open) .contents-scroll-cues[hidden],
+  body:not(.is-dock-open) .contents-scroll-cue[hidden] { display: none; }
+  body:not(.is-dock-open) .contents-scroll-cue {
     border: 0;
     border-bottom: 1px solid rgb(var(--accent-rgb) / 0.28);
     background: transparent;
@@ -391,23 +406,23 @@ header#masthead {
     text-transform: uppercase;
     cursor: pointer;
   }
-  body:not(.is-margin-open) .contents-scroll-cue-later { margin-left: auto; }
-  body:not(.is-margin-open) .contents-scroll-cue:hover,
-  body:not(.is-margin-open) .contents-scroll-cue:focus-visible {
+  body:not(.is-dock-open) .contents-scroll-cue-later { margin-left: auto; }
+  body:not(.is-dock-open) .contents-scroll-cue:hover,
+  body:not(.is-dock-open) .contents-scroll-cue:focus-visible {
     border-bottom-color: var(--accent);
     color: var(--accent);
     outline: none;
   }
-  body:not(.is-margin-open) .contents-item[data-level="2"] { padding-left: 0.55rem; }
-  body:not(.is-margin-open) .contents-item[data-level="3"] { padding-left: 1.1rem; }
-  body:not(.is-margin-open) .contents-link {
+  body:not(.is-dock-open) .contents-item[data-level="2"] { padding-left: 0.55rem; }
+  body:not(.is-dock-open) .contents-item[data-level="3"] { padding-left: 1.1rem; }
+  body:not(.is-dock-open) .contents-link {
     height: auto;
     border-left: 1px solid transparent;
     padding: 0.24rem 0.3rem;
     text-align: left;
   }
-  body:not(.is-margin-open) .contents-link::before { display: none; }
-  body:not(.is-margin-open) .contents-link-label {
+  body:not(.is-dock-open) .contents-link::before { display: none; }
+  body:not(.is-dock-open) .contents-link-label {
     position: static;
     width: auto;
     max-width: none;
@@ -427,16 +442,16 @@ header#masthead {
     transform: none;
     transition: color 120ms ease;
   }
-  body:not(.is-margin-open) .contents-item[data-level="1"] .contents-link-label {
+  body:not(.is-dock-open) .contents-item[data-level="1"] .contents-link-label {
     color: var(--ink-soft);
     font-weight: 600;
   }
-  body:not(.is-margin-open) .contents-link:hover,
-  body:not(.is-margin-open) .contents-link:focus-visible {
+  body:not(.is-dock-open) .contents-link:hover,
+  body:not(.is-dock-open) .contents-link:focus-visible {
     border-left-color: rgb(var(--accent-rgb) / 0.52);
   }
-  body:not(.is-margin-open) .contents-link:hover .contents-link-label,
-  body:not(.is-margin-open) .contents-link:focus-visible .contents-link-label {
+  body:not(.is-dock-open) .contents-link:hover .contents-link-label,
+  body:not(.is-dock-open) .contents-link:focus-visible .contents-link-label {
     color: var(--ink);
     transform: none;
   }
@@ -1088,12 +1103,28 @@ a.floating-link-target:focus-visible {
 }
 #editor:focus { outline: none; }
 
-/* L1 attribution captions: left-margin testimony, visible only for the deepest hovered block. */
-#editor [data-attribution-avatar] {
-  position: relative;
+/* The lane mark: one mark, three depths. Resting is a hairline rule saying "this block has a
+   recorded hand"; lit is the same rule in amber, meaning "changed since you last read"; hover
+   swaps in the seat's initials. The pill's geometry is the retired L1 avatar's, absorbed here
+   rather than lapsing -- including the blockquote offset and the narrow-viewport fallback. */
+#editor [data-lane-mark] { position: relative; }
+#editor [data-lane-mark]::after {
+  content: "";
+  position: absolute;
+  right: calc(100% + var(--zattrib-gap));
+  top: 0.5lh;
+  width: 0.9rem;
+  height: 1px;
+  background: rgb(var(--ink-muted-rgb) / 0.32);
+  transform: translateY(-50%);
+  transition: background 140ms ease, opacity 140ms ease;
 }
-#editor [data-attribution-avatar]::before {
-  content: attr(data-attribution-avatar);
+#editor [data-lane-mark][data-lane-lit]::after {
+  background: rgb(var(--accent-rgb) / 0.85);
+  height: 2px;
+}
+#editor [data-lane-mark]::before {
+  content: attr(data-lane-mark);
   position: absolute;
   right: calc(100% + var(--zattrib-gap));
   top: 0.5lh;
@@ -1120,20 +1151,32 @@ a.floating-link-target:focus-visible {
   transform: translateY(-50%);
   transition: opacity 140ms ease 100ms;
 }
-#editor [data-attribution-avatar].zattrib-hover::before {
-  opacity: 0.82;
-}
-#editor blockquote[data-attribution-avatar]::before {
-  right: calc(100% + var(--zattrib-gap) + 0.65rem);
-}
+#editor [data-lane-mark].zattrib-hover::before { opacity: 0.82; }
+#editor [data-lane-mark].zattrib-hover::after { opacity: 0; }
+/* A pill beside an indented block needs the indent's own offset, or it collides with the rule. */
+#editor blockquote[data-lane-mark]::before { right: calc(100% + var(--zattrib-gap) + 0.65rem); }
+#editor blockquote[data-lane-mark]::after { right: calc(100% + var(--zattrib-gap) + 0.65rem); }
 
+/* Below the dock's narrow breakpoint the lane has collapsed: there is no gutter to sit in, so
+   both the resting rule and the lit state move ABOVE the block. The lit state needs this answer
+   as much as the pill does -- that is why the geometry travelled with the merge. */
 @media (max-width: 759px) {
-  #editor [data-attribution-avatar]::before {
+  #editor [data-lane-mark]::before {
     left: 0;
     right: auto;
     top: -1.55em;
     width: auto;
     text-align: left;
+  }
+  #editor [data-lane-mark]::after {
+    left: 0;
+    right: auto;
+    top: -0.55em;
+    width: 1.6rem;
+  }
+  #editor [data-lane-mark][data-lane-lit]::after {
+    left: 0;
+    right: auto;
   }
 }
 
@@ -1736,15 +1779,15 @@ body[data-comments-sidebar="hidden"] #rail {
   transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s;
 }
 
-/* On a wide desk the Margin consumes real layout space. Padding changes the body's content box,
+/* On a wide desk an open dock consumes real layout space. Padding changes the body's content box,
    so `.measure` re-centres in the remaining page instead of being translated under an overlay.
    main.ts schedules the one conversation paint after this class changes, remeasuring every
    anchor against the final (unanimated) wrapping geometry. */
 @media (min-width: 72rem) {
-  body.is-margin-open { padding-right: var(--pane-effective-width); }
+  body.is-dock-open { padding-right: var(--pane-effective-width); }
   /* The dock already removes its width from body's content box, and the thread index has moved
      to the left gutter. Keeping the closed-page rail reservation here would charge twice. */
-  body.is-margin-open .measure { padding-right: var(--measure-xpad); }
+  body.is-dock-open .measure { padding-right: var(--measure-xpad); }
 }
 
 /* The rail moves to the left gutter for the WHOLE span an open Margin can reach it -- not only
@@ -1757,17 +1800,17 @@ body[data-comments-sidebar="hidden"] #rail {
    pane still overlays the prose -- that is the declared overlay behaviour -- but the index it
    was summoned from stays reachable, which is what "non-modal" claims. */
 @media (min-width: 901px) {
-  body.is-margin-open #rail {
+  body.is-dock-open #rail {
     left: clamp(0.75rem, 2vw, 1.25rem);
     right: auto;
     width: 6rem;
   }
-  body.is-margin-open #rail .rail-card {
+  body.is-dock-open #rail .rail-card {
     gap: 0.08rem;
     padding: 0.32rem 0.38rem;
   }
-  body.is-margin-open #rail .rail-kind { font-size: 0.62rem; }
-  body.is-margin-open #rail .rail-meta { font-size: 0.52rem; }
+  body.is-dock-open #rail .rail-kind { font-size: 0.62rem; }
+  body.is-dock-open #rail .rail-meta { font-size: 0.52rem; }
 }
 
 @media (max-width: 759px) {
@@ -1793,7 +1836,7 @@ body[data-comments-sidebar="hidden"] #rail {
   transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 280ms;
   will-change: transform;
 }
-body.is-margin-open #pane-resize {
+body.is-dock-open #pane-resize {
   transform: translate3d(0, 0, 0);
   visibility: visible;
   transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s;
@@ -2101,6 +2144,67 @@ body.is-resizing-pane {
   font-size: 0.85rem;
   line-height: 1.5;
 }
+
+/* ONE DOCK, TWO OCCUPANTS -- and only the CONTENTS fork. `#pane-body` and `#pane-composer` are
+   MARGIN organs and they are not merely idle under this occupant: `#pane-body` is `flex: 1 0
+   auto`, so it would spend the dock's whole height before the ledger got a pixel, and the
+   composer offers a place to write into a thread that is not open. The frame, the width
+   reservation and the resize edge stay `#pane`'s, untouched and unduplicated. */
+#pane[data-occupant="changes"] > #pane-body,
+#pane[data-occupant="changes"] > #pane-composer { display: none; }
+
+/* ---- the Changes pane ------------------------------------------------------------
+   The record talking about the document. Second occupant of the SAME dock as the Margin --
+   the frame, the reservation and the resize edge are `#pane`'s and are not duplicated here.
+   Only the contents fork. */
+.changes-header { display: flex; align-items: baseline; justify-content: space-between; padding: 1rem 0 0.5rem; }
+.changes-title { margin: 0; font-size: 0.78rem; letter-spacing: 0.18em; text-transform: uppercase; color: var(--ink-muted); }
+.changes-close { border: 0; background: none; font: inherit; font-size: 1.1rem; line-height: 1; color: var(--accent); cursor: pointer; padding: 0 0.2rem; }
+.changes-close:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: 2px; }
+
+.changes-scope { margin: 0 0 0.6rem; padding: 0.35rem 0.5rem; border-left: 2px solid rgb(var(--accent-rgb) / 0.4);
+  background: rgb(var(--paper-passage-rgb) / 0.5); font-size: 0.72rem; color: var(--ink-soft); }
+.changes-scope-clear { border: 0; background: none; font: inherit; font-size: inherit; color: var(--accent); cursor: pointer; padding: 0; text-decoration: underline; }
+
+.changes-list { list-style: none; margin: 0; padding: 0; }
+.changes-act { border-top: 1px solid rgb(var(--accent-rgb) / 0.14); }
+.changes-act-go { display: flex; gap: 0.5rem; width: 100%; border: 0; background: none; font: inherit; text-align: left;
+  padding: 0.55rem 0.2rem; cursor: pointer; color: inherit; }
+.changes-act-go:hover { background: rgb(var(--accent-rgb) / 0.04); }
+.changes-act-go:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: -2px; }
+.changes-act-body { display: flex; flex-direction: column; gap: 0.12rem; min-width: 0; }
+.changes-act-summary { font-size: 0.78rem; }
+.changes-seat { font-style: normal; font-variant-caps: small-caps; letter-spacing: 0.04em; }
+em.changes-seat { font-style: italic; font-variant-caps: normal; }
+/* `agentColor` hands JS a HEX string, not an rgb triple, so `rgb(var(--agent-color) / a)` would
+   be invalid here. `color-mix` is this stylesheet's idiom for it -- see `.attention-seat`. */
+.changes-seat-chip { display: inline-grid; place-items: center; flex: none; width: 1.15rem; height: 1.15rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--agent-color) 18%, transparent);
+  color: color-mix(in srgb, var(--agent-color) var(--agent-color-strength), var(--ink));
+  font-family: ui-sans-serif, system-ui, sans-serif; font-size: 0.56rem; font-weight: 700; }
+.changes-act-places { font-size: 0.68rem; color: var(--ink-subtle); }
+.changes-act-message { font-size: 0.72rem; color: var(--ink-soft); font-style: italic; }
+.changes-act-when { font-size: 0.66rem; color: var(--ink-caption); }
+
+/* The ink, inside the pane. There is deliberately no counterpart on the document. */
+.changes-ink { margin: 0 0 0.6rem 1.65rem; font-size: 0.72rem; line-height: 1.5; }
+.changes-ink-line { display: flex; gap: 0.4rem; margin: 0.1rem 0; }
+.changes-ink-label { flex: none; opacity: 0.5; font-family: ui-monospace, monospace; }
+.changes-ink-before { color: var(--ink-subtle); text-decoration: line-through; text-decoration-thickness: 1px; }
+.changes-ink-after { color: var(--ink); background: rgb(var(--paper-passage-rgb) / 0.7); }
+.changes-ink-absent { color: var(--ink-caption); font-style: italic; }
+
+.changes-revert { margin: 0 0 0.6rem 1.65rem; border: 1px solid rgb(var(--accent-rgb) / 0.2); border-radius: 2px;
+  background: none; font: inherit; font-size: 0.68rem; padding: 0.15rem 0.4rem; color: var(--ink-caption); }
+.changes-revert[disabled] { cursor: not-allowed; opacity: 0.55; }
+
+/* Where you were last: a rule across the list, not a timestamp. */
+.changes-last-read { height: 0; border-top: 1px solid rgb(var(--accent-rgb) / 0.55); margin: 0.3rem 0; list-style: none; }
+.changes-act.is-unread .changes-act-summary { font-weight: 600; }
+.changes-act.is-selected { background: rgb(var(--paper-passage-rgb) / 0.35); }
+.changes-empty, .changes-footnote { font-size: 0.7rem; color: var(--ink-caption); }
+.changes-footnote { margin: 1rem 0; }
 
 /* ---- reactions and turn controls --------------------------------------------------------
    A reaction chip states a fact ("two people, including me"), so `mine` is carried by weight
@@ -2800,105 +2904,4 @@ body.is-resizing-composer {
     right: 0.5rem;
     max-height: calc(100dvh - var(--masthead-height, 66px) - 0.5rem);
   }
-}
-
-/* THE SCRUBBER. The house fade (160ms) is the only entrance; nothing bounces, nothing pulses.
-   Colours are lifted from the surrounding chrome (masthead, attention) rather than a `--rule` /
-   `--paper` token pair -- this file defines no such custom properties, so the plan's snippet was
-   corrected to the palette actually in force: `var(--paper)` is `body`'s own background, and
-   `rgb(var(--accent-rgb) / 0.14)` is the same hairline the masthead's own border-bottom uses. */
-/* WHERE THE STRIP IS PINNED, AND WHY THE HOST OWNS THAT (reachability fix, defect A).
-   `position: sticky; bottom: 0` shipped on `.scrub-strip` itself and was a NO-OP. Sticky moves an
-   element only WITHIN its containing block, and the strip's containing block is
-   `#scrub-strip-host` -- a plain static div that hugs its single child. Measured on the shipped
-   page: host height 91.4px, strip height 91.4px. Zero slack, so there was nothing to slide along
-   and the strip simply sat where normal flow put it: LAST IN BODY, below the entire document. On a
-   40-paragraph record at 1280x720 that is y=3962, with "Return to now" at y=3978 -- four screens
-   down. The reader who pressed the time machine got a read-only document and no visible way back;
-   Escape works but is written nowhere on screen. That is the whole of "things break -- I can no
-   longer edit".
-
-   FIXED, NOT STICKY-ON-THE-HOST. Sticky would start working the moment the host were given a box
-   taller than the strip, but that means inventing height the layout does not have in order to buy
-   a side effect, and even then it holds only while the host's own box intersects the viewport.
-   This is the EXIT CONTROL for a mode the whole surface is in, so the requirement is not "visible
-   when you scroll to it" but "reachable at every scroll offset" -- which is precisely what `fixed`
-   states and `sticky` does not. `header#masthead` is already `position: fixed` for the same
-   reason; the strip is its opposite number at the foot of the page and now says so in the same
-   words.
-
-   `:not(:empty)` is load-bearing. Outside a session main.ts empties this host (`exitScrub`'s
-   `replaceChildren()`), and a transparent zero-height box pinned across the foot of every page is
-   chrome that exists only to surprise somebody later. `renderStrip` appends exactly one element
-   child and no text, so "empty" here is exact rather than whitespace-dependent. */
-#scrub-strip-host:not(:empty) { position: fixed; left: 0; right: 0; bottom: 0; z-index: 25; }
-/* The pinned strip overlays the foot of the reading, so the last paragraph would otherwise sit
-   underneath it for the whole session. Reserve its height -- keyed off the SAME "the host has
-   content" fact as the rule above, so there is one condition rather than a second flag main.ts
-   would have to remember to clear on every exit path. Where `:has()` is unsupported the strip
-   merely overlaps the closing lines: a degradation, not a trap, because the property being fixed
-   here (the exit is reachable) does not depend on it. */
-body:has(#scrub-strip-host:not(:empty)) { padding-bottom: 7rem; }
-
-.scrub-strip { display: flex; align-items: center; gap: 0.75rem;
-  padding: 0.5rem 1rem; border-top: 1px solid rgb(var(--accent-rgb) / 0.14); background: var(--paper); }
-/* NOTHING IN THIS ROW MAY PUSH THE EXIT OFF THE SCREEN (reachability fix, defect B).
-   A flex item's default `min-width: auto` means a `white-space: nowrap` child refuses to shrink
-   below its own text. Once the slip was populated the row measured 1498px inside a 1280px
-   viewport and "Return to now" sat at x=1431..1498 -- past the right edge, and past it on the
-   FIRST FRAME, because main.ts focuses the current tick on entry and that focus is one of the
-   slip's two entry paths. `min-width: 0` is what makes a nowrap child squeezable at all;
-   `text-overflow: ellipsis` is what makes the squeeze read as truncation rather than as a hard
-   cut mid-word. The exit is `flex: none` so it is never the item that gives way -- it is the one
-   thing in the row whose absence is a trap rather than an inconvenience. The ticks take
-   `flex: 1 1 auto` (basis auto, not the old `flex: 1`'s basis 0) so that when the row is
-   genuinely over-full they shrink ALONGSIDE the prose instead of collapsing to nothing the moment
-   slip+notice+exit alone fill the width -- a record with a hundred transactions is ordinary.
-   `padding-block` gives the clipped tick rail room for a focus outline (`outline-offset: 2px`)
-   that `overflow: hidden` would otherwise shave. Gated at 1280/1024/768 by the reachability tests
-   in e2e/scrubber.e2e.ts. */
-.scrub-strip__ticks { display: flex; gap: 1px; flex: 1 1 auto; min-width: 0; overflow: hidden;
-  padding-block: 4px; }
-.scrub-strip__tick { width: 3px; height: 18px; border: 0; padding: 0; cursor: pointer;
-  background: color-mix(in srgb, var(--tick-color) var(--agent-color-strength), var(--ink)); opacity: 0.55; flex: none; }
-.scrub-strip__tick[data-current] { opacity: 1; height: 24px; }
-.scrub-strip__tick:hover { opacity: 0.85; }
-.scrub-strip__tick:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: 2px; }
-.scrub-strip__notice { font-variant-caps: small-caps; letter-spacing: 0.06em; opacity: 0.75; margin: 0;
-  color: var(--ink-muted); white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden;
-  text-overflow: ellipsis; }
-.scrub-strip__slip { font-variant-caps: small-caps; letter-spacing: 0.06em; opacity: 0.85; margin: 0;
-  color: var(--ink-soft); white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden;
-  text-overflow: ellipsis; }
-.scrub-strip__exit { flex: none; border: 0; padding: 0.1rem 0.2rem; background: none; font: inherit; color: var(--accent);
-  font-size: 0.62rem; letter-spacing: 0.06em; text-transform: uppercase; cursor: pointer;
-  white-space: nowrap; }
-.scrub-strip__exit:hover { text-decoration: underline; }
-.scrub-strip__exit:focus-visible { outline: 1px solid rgb(var(--accent-rgb) / 0.45); outline-offset: 3px; }
-
-/* THE CHANGED BLOCKS fade -- not the surface. A whole-page pulse on every tick says "something
-   changed somewhere", which the tick you just moved already said; forty ticks of that hides the
-   very information scrubbing exists to show. The block that changed points at itself.
-   `.scrub-surface` and `[data-changed]`/`[data-changed-all]` are WIRED (Task 9): `scrub-fade.ts`'s
-   `applyFootprintFade` sets them on every scrub move, from `footprintOf`'s result resolved against
-   `renderScrub`'s output, and main.ts's `renderAt` is the one caller. `[data-changed]` marks the
-   individual blocks the crossed transactions touched; `[data-changed-all]` is set on the surface
-   itself when the MATCHED share of the RENDERED blocks reaches FADE_THRESHOLD -- both terms over
-   the blocks a reader can actually see, which is what keeps this rule from firing on a change
-   hidden in the comment region. */
-.scrub-surface [data-changed] { animation: scrub-fade 160ms ease-out; }
-/* The deliberate degradation: past FADE_THRESHOLD (marginalia/footprint.ts), "everything changed"
-   IS the accurate message. */
-.scrub-surface[data-changed-all] { animation: scrub-fade 160ms ease-out; }
-@keyframes scrub-fade { from { opacity: 0; } to { opacity: 1; } }
-
-/* The rail keeps its geometry and states what it is showing, rather than lying or vanishing.
-   `#rail`, not `.rail` -- index.html's conversation rail is `<aside id="rail">`; it carries no
-   `rail` class, so a class selector here would silently never match. */
-#rail[data-scrubbing] { opacity: 0.4; pointer-events: none; }
-
-/* Reduced motion is the ACCESSIBILITY PATH, never the design: no fade at all, either scope. */
-@media (prefers-reduced-motion: reduce) {
-  .scrub-surface [data-changed],
-  .scrub-surface[data-changed-all] { animation: none; }
 }

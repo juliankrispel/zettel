@@ -1,0 +1,557 @@
+// @vitest-environment jsdom
+// tools/newsprint/web/changes-wiring.test.ts
+//
+// The seam between the record's acts and the two surfaces that read them: the lane's lit set
+// and the pane's ledger. `main.ts` cannot be imported by a test (fetch/EventSource/
+// location.search all run at its module top level), so the wiring's decision -- what is lit,
+// what is unseen, what the scope narrows -- is extracted into `changesView` and gated here.
+// What is left in `main.ts` is plumbing; what is testable is the rule.
+import { test, expect, describe } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { changesView, createChangesLedger, type ChangeAct, type ChangesSource, type TxnFileRef } from "./changes.ts";
+import {
+  changesPaneHost,
+  clearChangesPane,
+  renderChangesPane,
+  CHANGES_HOST_ID,
+} from "./changes-pane.tsx";
+import { createChangesControl } from "./changes-control.tsx";
+
+const act = (file: string, handles: readonly string[], key = handles[0] ?? "k"): ChangeAct => ({
+  file,
+  seat: "julian",
+  agentShaped: false,
+  kind: "revision",
+  logIndex: 0,
+  blocks: handles.map((handle, i) => ({ key: `${key}:${i}`, handle })),
+});
+
+describe("one ledger, two consumers", () => {
+  // GATE 1. The lane's lit set and the pane's unread rows are BOTH derived from the same
+  // `readFiles`. Two watermarks would drift, and each would then lie about the other.
+  test("a file in the read set lights nothing and reads as seen", () => {
+    const acts = [act("a.json", ["H1"])];
+    expect(changesView(acts, new Set(["a.json"]), null).lit.size).toBe(0);
+    expect(changesView(acts, new Set(["a.json"]), null).unseen).toBe(false);
+  });
+
+  test("a file absent from the read set lights its blocks and reads as unseen", () => {
+    const view = changesView([act("a.json", ["H1"])], new Set(), null);
+    expect([...view.lit]).toEqual(["H1:0"]);
+    expect(view.unseen).toBe(true);
+  });
+
+  // GATE 2. `markOwnArrivalRead` puts your own file in the read set the moment the butler
+  // echoes it, so it is never unread -- and it is still in the history.
+  test("your own act is in the ledger and lights nothing", () => {
+    const view = changesView([act("mine.json", ["H1"])], new Set(["mine.json"]), null);
+    expect(view.acts.map((a) => a.file)).toEqual(["mine.json"]);
+    expect(view.lit.size).toBe(0);
+  });
+
+  // The lit state is PANE-SCOPED by default: a heavily worked record would otherwise open as a
+  // column of amber, which is noise rather than information.
+  test("scoping the pane narrows both the ledger and the lit set to that block", () => {
+    const acts = [act("a.json", ["H1"]), act("b.json", ["H2"], "kb")];
+    const view = changesView(acts, new Set(), "H1");
+
+    expect(view.acts.map((a) => a.file)).toEqual(["a.json"]);
+    expect([...view.lit]).toEqual(["H1:0"]);
+  });
+
+  // Unseen is about the RECORD, not the current scope: a dot that goes dark because you
+  // happened to scope to a quiet block is a dot that lies.
+  test("the masthead dot ignores the scope and answers about the whole record", () => {
+    const acts = [act("a.json", ["H1"]), act("b.json", ["H2"], "kb")];
+    expect(changesView(acts, new Set(["a.json"]), "H1").unseen).toBe(true);
+  });
+});
+
+const read = (f: string) => readFileSync(resolve(process.cwd(), "tools/newsprint/web", f), "utf8");
+
+/**
+ * Source with its comments removed.
+ *
+ * The gate below is about what the CODE can reach, and prose is not reachable. Matching raw
+ * source instead would red on a file that merely explains, in a comment, which module owns
+ * acknowledgement -- and every file in this feature does explain exactly that, on purpose. A
+ * gate that forbids naming the rule it enforces trains people to stop writing the rule down.
+ *
+ * (Deliberately crude: it also blanks a `//` inside a string literal. There is no URL or regex
+ * in either file this can reach, and being slightly over-eager only removes text from the
+ * haystack -- it can never invent a match that was not there.)
+ */
+const codeOf = (source: string): string =>
+  source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+
+// GATE 3. The pane's excerpt is not the block. Acknowledgement happens in exactly one place --
+// `visibleReadTracker`, after the real block has stayed readable in the viewport. This is a
+// STRUCTURAL gate because the property is structural: the ledger writer must not be reachable
+// from the pane's render path at all.
+test("neither the changes pane nor its model can reach the read ledger", () => {
+  for (const f of ["changes.ts", "changes-pane.tsx", "changes-control.tsx"]) {
+    const code = codeOf(read(f));
+    expect(code, `${f} must not import the ledger`).not.toMatch(/attention-persistence|attention-read/);
+    expect(code, `${f} must not acknowledge anything`).not.toMatch(/markRead|markAttentionRead|markOwnArrivalRead/);
+  }
+});
+
+// The other half: acknowledgement still requires the block itself. Rendering an act whose block
+// is off-screen must not acknowledge it -- and it cannot, because the only path runs through the
+// visibility dwell.
+test("the visible-read tracker is the sole caller of the ledger's markRead in this surface", () => {
+  const main = codeOf(read("main.ts"));
+
+  // TWO call sites, both outside any pane render, and THE COUNT IS THE GATE -- a third must be
+  // a deliberate act that edits this number:
+  //   1. the visible-read tracker's `onRead`, after the block survived the viewport dwell,
+  //   2. the bell's explicit "Mark mentions read", which is a reader saying so in words.
+  expect([...main.matchAll(/markAttentionRead\(/g)].length).toBe(2);
+
+  // The third and last REFERENCE is a handoff, not a call: `markOwnArrivalRead` receives the
+  // writer as an argument and applies it to the reader's own echo. Counted separately because
+  // it is a different shape, and pinned so that turning it into a fourth call site is visible.
+  expect([...main.matchAll(/markAttentionRead\b/g)].length).toBe(4); // + the definition + that handoff
+  expect(main).toMatch(/markOwnArrivalRead\([^)]*markAttentionRead\)/);
+
+  // And none of them is inside the Changes surface's own wiring. The whole block, from the
+  // ledger builder to the lane click that scopes it, is read-only with respect to the ledger:
+  // painting, opening, scoping, selecting and closing the pane all leave `readFiles` alone.
+  const wiring = /const changesActs = [\s\S]*?openChanges\(block\.id/.exec(main)?.[0] ?? "";
+  expect(wiring, "the changes wiring block must be findable in main.ts").not.toBe("");
+  expect(wiring).toMatch(/const paintChanges/); // the block really does span the pane's render
+  expect(wiring).not.toMatch(/markAttentionRead|markRead\(/);
+});
+
+// GATE 1, NEGATIVE ARM, in `main.ts` itself. "Mark mentions read" is the bell's control, and
+// the bell counts OBLIGATIONS (Task 6). Marking every arrival read from there would also mark
+// every document CHANGE read -- answering a mention would silently swallow the pane's ledger
+// and the lane's amber. The handler must therefore narrow to the files of currently-unread
+// items that mention this reader, which the attention model already carries per item
+// (`AttentionItem.mentionsYou`); deriving it a second way here would be a second watermark.
+test("mark-mentions-read narrows to mentioning items, never the whole arrival log", () => {
+  const main = readFileSync(resolve(process.cwd(), "tools/newsprint/web/main.ts"), "utf8");
+  const handler = /onMarkAllRead:[\s\S]{0,1400}?\n {6}\}/.exec(main)?.[0] ?? "";
+
+  expect(handler, "onMarkAllRead must exist in main.ts").not.toBe("");
+  // The whole-log derivation, exactly as it read before this slice. It is the bug.
+  expect(handler).not.toMatch(/arrivals\.events\(\)/);
+  // The narrowing must come off the attention model's own per-item flag.
+  expect(handler).toMatch(/mentionsYou/);
+  expect(handler).toMatch(/unreadItems/);
+
+  // MINOR 1 (review). The blanket `pendingAttentionThreads.clear()` was correct while the handler
+  // swept every arrival; against a narrowed sweep it drops pending state for threads it did NOT
+  // mark read. A pending thread is how a reply whose render waited for compositionend gets
+  // registered with the visible-read tracker at all, so clearing it means that reply is never
+  // watched again for the life of the page -- unread until a reload, because the one thing that
+  // would have acknowledged it was thrown away. Only what was just acknowledged may be dropped.
+  expect(handler, "a narrowed sweep may not clear pending threads it did not mark read")
+    .not.toMatch(/pendingAttentionThreads\.clear\(\)/);
+  expect(handler).toMatch(/pendingAttentionThreads\.delete\(/);
+});
+
+// ONE DOCK, TWO OCCUPANTS -- and the Margin must not evict a sitting occupant on an ordinary
+// repaint. `paintPane` runs on EVERY repaint (a keypress, a peer's arrival, a reaction), and the
+// shape this replaced -- `setOccupant(view === null ? null : "margin")` -- says "no thread, so
+// no dock" unconditionally. With Changes in the seat that is a lie the reader watches happen:
+// the pane opens and the very next repaint closes it. The occupant is only surrendered when
+// NOBODY is sitting in it.
+test("an ordinary repaint with no thread does not evict the changes occupant", () => {
+  const main = codeOf(read("main.ts"));
+  const paintPane = /const paintPane = [\s\S]*?\n};/.exec(main)?.[0] ?? "";
+
+  expect(paintPane, "paintPane must be findable in main.ts").not.toBe("");
+  expect(paintPane).not.toMatch(/setOccupant\(view === null \? null : "margin"\)/);
+  // Giving up the seat is conditional on Changes not holding it.
+  expect(paintPane).toMatch(/!changesOpen[\s\S]{0,80}setOccupant\(null\)/);
+});
+
+// The dock's Escape belongs to whoever is sitting in it. Routing the shell's `onClose` straight
+// at `closeActiveThread` would shut the frame while `changesOpen` stayed true: a pressed glyph
+// over a closed pane, and a mounted ledger nobody can see.
+test("the shell's close asks which occupant is sitting before closing it", () => {
+  const main = codeOf(read("main.ts"));
+  const shell = /createPaneShell\(\{[\s\S]*?\n  \}\);/.exec(main)?.[0] ?? "";
+
+  expect(shell, "createPaneShell must be findable in main.ts").not.toBe("");
+  expect(shell).toMatch(/onClose:[\s\S]{0,240}occupant\(\) === "changes"[\s\S]{0,80}closeChanges\(\)/);
+});
+
+// The pane renders into its OWN host, not into `#pane`. See `changesPaneHost`'s doc comment:
+// preact claims a bare container's existing children, and `#pane` already holds the Margin's.
+test("main.ts renders the ledger into the pane's own host, never into #pane itself", () => {
+  const main = codeOf(read("main.ts"));
+
+  expect(main).toMatch(/renderChangesPane\(\s*changesPaneHost\(\$\("pane"\)\)/);
+  expect(main).not.toMatch(/renderChangesPane\(\s*\$\("pane"\)/);
+});
+
+describe("the dock is shared, so the ledger needs a host of its own", () => {
+  const dock = (): HTMLElement => {
+    const pane = document.createElement("div");
+    pane.id = "pane";
+    const body = document.createElement("div");
+    body.id = "pane-body";
+    const composer = document.createElement("div");
+    composer.id = "pane-composer";
+    pane.append(body, composer);
+    document.body.replaceChildren(pane);
+    return pane;
+  };
+
+  const state = {
+    acts: [act("a.json", ["H1"])],
+    readFiles: new Set<string>(),
+    scope: null,
+    selected: null,
+    ink: [],
+  };
+  const handlers = { onSelect: () => {}, onClearScope: () => {}, onClose: () => {} };
+
+  // THE MEASUREMENT THIS DEVIATION RESTS ON. Preact treats a container it has not rendered into
+  // before as fair game: the parent's existing children are "excess DOM" and one of them is
+  // reused for the new tree. Here `#pane-body` -- a div in the right position -- is rebranded,
+  // losing its id to the class the pane wanted. That is the Margin's host, eaten.
+  //
+  // If a preact upgrade ever makes this red, the deviation below has become unnecessary and
+  // `changesPaneHost`'s doc comment can be rewritten as history. Until then it is the evidence.
+  test("rendering straight into #pane claims the Margin's own host", () => {
+    const pane = dock();
+    renderChangesPane(pane, state, handlers);
+
+    expect(pane.querySelector("#pane-body")).toBeNull();
+    expect(pane.querySelector(".changes")).not.toBeNull();
+  });
+
+  test("rendering into the pane's own host leaves both Margin organs standing", () => {
+    const pane = dock();
+    renderChangesPane(changesPaneHost(pane), state, handlers);
+
+    expect(pane.querySelector("#pane-body"), "the Margin's body host").not.toBeNull();
+    expect(pane.querySelector("#pane-composer"), "the composer").not.toBeNull();
+    expect(pane.querySelector(`#${CHANGES_HOST_ID} .changes`), "the ledger").not.toBeNull();
+  });
+
+  // Closing must leave no stale acts mounted behind a hidden pane: the next occupant shares
+  // this frame, and an invisible list is still in the accessibility tree.
+  test("clearing unmounts the ledger and disturbs nothing else", () => {
+    const pane = dock();
+    renderChangesPane(changesPaneHost(pane), state, handlers);
+    clearChangesPane(pane);
+
+    expect(pane.querySelector(".changes")).toBeNull();
+    expect(pane.querySelector("#pane-body")).not.toBeNull();
+    expect(pane.querySelector("#pane-composer")).not.toBeNull();
+    // The host itself stays: it is created once, exactly like the composer.
+    expect(pane.querySelector(`#${CHANGES_HOST_ID}`)).not.toBeNull();
+  });
+});
+
+// NOTHING IN THE REPAINT SEAM MAY BE O(history). `changesActs()` is read by the lane's `lit`
+// accessor on every scheduled attribution paint, so the memo is not an optimisation -- it is the
+// invariant. Gated by CALL COUNT, the way ADR 022's locality gates are, because a bound enforced
+// by wall time can hide behind a fast machine.
+describe("the ledger memo", () => {
+  const envelope = (agent: string, range: string, seq: number): string =>
+    JSON.stringify({ tv: 0, agent, range, seq, meta: { origin: "insert" }, ops: [] });
+
+  const spySource = (): ChangesSource & { readonly builds: () => number } => {
+    let builds = 0;
+    return {
+      // `logKeys` is the first thing every build reads, and it is read exactly once per build.
+      logKeys: () => { builds++; return []; },
+      docAt: () => { throw new Error("no act has a log index, so no projection is owed"); },
+      logTxnAt: () => null,
+      builds: () => builds,
+    };
+  };
+
+  const file = (name: string): TxnFileRef => ({ name, json: envelope("julian", "0", 1) });
+
+  test("a local commit grows the file count and rebuilds nothing", () => {
+    const ledger = createChangesLedger();
+    const source = spySource();
+    const arrivals = [{ file: "a.json" }];
+
+    expect(ledger(arrivals, [file("a.json")], source)).toHaveLength(1);
+    expect(source.builds()).toBe(1);
+
+    // Every subsequent paint, with the reader typing between them: the client's array grows on
+    // each local commit, and the arrival log does not move until the butler echoes.
+    ledger(arrivals, [file("a.json"), file("mine.1.json")], source);
+    ledger(arrivals, [file("a.json"), file("mine.1.json"), file("mine.2.json")], source);
+    ledger(arrivals, [file("a.json"), file("mine.1.json"), file("mine.2.json")], source);
+
+    expect(source.builds(), "a complete build stays complete while the reader types").toBe(1);
+  });
+
+  test("a new arrival rebuilds, exactly once", () => {
+    const ledger = createChangesLedger();
+    const source = spySource();
+    const files = [file("a.json"), file("b.json")];
+
+    ledger([{ file: "a.json" }], files, source);
+    expect(ledger([{ file: "a.json" }, { file: "b.json" }], files, source)).toHaveLength(2);
+    expect(source.builds()).toBe(2);
+    ledger([{ file: "a.json" }, { file: "b.json" }], files, source);
+    expect(source.builds()).toBe(2);
+  });
+
+  // The other half, and the reason the memo is not keyed on arrivals alone: an arrival whose
+  // file has not landed yet is SKIPPED, and its landing moves the file count, not the arrival
+  // count. A memo that ignored files would keep that hole open for the life of the page.
+  test("an arrival whose file has not landed is repaired when it lands", () => {
+    const ledger = createChangesLedger();
+    const source = spySource();
+    const arrivals = [{ file: "late.json" }];
+
+    expect(ledger(arrivals, [], source)).toHaveLength(0);
+    expect(ledger(arrivals, [file("late.json")], source)).toHaveLength(1);
+    expect(source.builds()).toBe(2);
+  });
+});
+
+// IMPORTANT 1 (review). THE DOT MUST BE TRUE BEFORE ANYTHING HAPPENS.
+//
+// `changesControl` is painted once at construction with `{ open: false, unseen: false }`, and the
+// only writer of that state is a `paintChanges()` call. `load()` used to make none, so a reader
+// returning to a record after being away got a LIT LANE (`paintAttribution()` runs the lit
+// accessor as soon as the painter exists) beside a glyph with no dot -- two consumers of one read
+// set, disagreeing, until some unrelated frame arrived or a dwell completed.
+describe("the masthead dot answers on boot, before anything arrives", () => {
+  const seeded = (read: readonly string[]) =>
+    changesView([act("old.json", ["H1"]), act("older.json", ["H2"], "kb")], new Set(read), null);
+
+  test("seeded history with nothing read reads as unseen", () => {
+    expect(seeded([]).unseen).toBe(true);
+  });
+
+  // The control is SILENT until it is told, which is exactly why the missing call was invisible:
+  // its resting paint is indistinguishable from an honest "nothing new".
+  test("the control shows no dot until someone paints the state into it", () => {
+    const host = document.createElement("span");
+    document.body.replaceChildren(host);
+    const control = createChangesControl(host);
+
+    expect(host.querySelector("#changes-open")?.hasAttribute("data-unseen")).toBe(false);
+
+    control.setState({ open: false, unseen: seeded([]).unseen });
+    const button = host.querySelector("#changes-open");
+    expect(button?.hasAttribute("data-unseen")).toBe(true);
+    // The fact rides in the LABEL too, not only in a CSS dot: a pseudo-element is invisible to
+    // assistive technology, so a reader who cannot see it would otherwise never be told.
+    expect(button?.getAttribute("aria-label")).toContain("unseen changes");
+  });
+
+  test("history the reader has already read paints no dot", () => {
+    const host = document.createElement("span");
+    document.body.replaceChildren(host);
+    const control = createChangesControl(host);
+
+    control.setState({ open: false, unseen: seeded(["old.json", "older.json"]).unseen });
+
+    expect(host.querySelector("#changes-open")?.hasAttribute("data-unseen")).toBe(false);
+  });
+
+  // `main.ts` cannot be imported (fetch/EventSource/location.search run at its module top level),
+  // so the CALL is pinned structurally: boot must paint the control after the ledger hydrates and
+  // the arrival log is seeded, not merely construct it.
+  test("load() paints the changes state once the ledger has hydrated", () => {
+    const main = codeOf(read("main.ts"));
+    const boot = /attentionReadFiles = attentionReadLedger\.readFiles;[\s\S]*?paneShell = createPaneShell/.exec(main)?.[0] ?? "";
+
+    expect(boot, "the boot sequence must be findable in main.ts").not.toBe("");
+    expect(boot).toMatch(/seedAttentionFromRecord\(/);
+    expect(boot).toMatch(/paintChanges\(\)/);
+  });
+});
+
+// IMPORTANT 2 (review). THE READ SET IS HANDED OUT AS A READONLY VIEW.
+//
+// The reviewer built `attentionReadFiles.add(file)` inside `paintChanges`'s `onSelect` -- a pane
+// render acknowledging an arrival -- and the whole suite passed 17/17 with `tsc -b` clean,
+// because every gate here watched the ledger's WRITER and this route never calls it. The set is
+// one live object shared by the bell, the pane, the lane and the arrival hook, so that one line
+// darkens the row, puts out the lane and drops the bell's count for all of them.
+//
+// The fix is the TYPE: readers hold `ReadonlySet<string>` and the mutation stops compiling. That
+// is proved by `read-set-is-unwritable.papertest.ts`, which `tsc -b` runs and vitest cannot.
+// THIS test pins the half a compiler cannot be pointed at -- `main.ts`'s own declaration, and the
+// confinement of the one mutable handle. Widen the declaration back and this reds; widen either
+// module boundary back and the papertest reds with TS2578.
+test("the reader's read set is handed out as a ReadonlySet", () => {
+  const main = codeOf(read("main.ts"));
+
+  expect(main).toMatch(/let attentionReadFiles: ReadonlySet<string> = preLedgerReadFiles;/);
+  expect(main, "no reader may mutate the shared set").not.toMatch(/attentionReadFiles\.(add|delete|clear)\(/);
+
+  // FOUR sanctioned mentions of the mutable handle, and THE COUNT IS THE GATE: its declaration,
+  // the hand-over that types it readonly for everyone else, and the two reads/writes inside
+  // `markAttentionRead`, which is the only writer. A fifth means someone found a second hand.
+  expect([...main.matchAll(/preLedgerReadFiles/g)].length).toBe(4);
+  const writer = /const markAttentionRead = [\s\S]*?\n};/.exec(main)?.[0] ?? "";
+  expect(writer, "markAttentionRead must be findable").not.toBe("");
+  expect([...writer.matchAll(/preLedgerReadFiles/g)].length).toBe(2);
+});
+
+// MINORS 3 + 4 (review). The lane click, which `main.ts` alone can run and no test can import.
+test("the lane click hit-tests both edges and refuses to label a block with nothing in it", () => {
+  const main = codeOf(read("main.ts"));
+  const handler = /\$\("editor"\)\.addEventListener\("click"[\s\S]*?\n\}\);/.exec(main)?.[0] ?? "";
+
+  expect(handler, "the lane click must be findable in main.ts").not.toBe("");
+
+  // MINOR 4. The strip is in the gutter to the LEFT above 760px and moves ABOVE the block under
+  // `@media (max-width: 759px)` (newsprint.css). An x-only test discards every click on it below
+  // the breakpoint -- silently, because a discarded click looks like nothing at all.
+  expect(handler, "the hit test must know the strip moves above the block on a narrow viewport")
+    .toMatch(/clientY/);
+  expect(handler).toMatch(/clientX/);
+
+  // MINOR 3. `""` is a defined string, so an empty block would sail past the `=== undefined`
+  // spread in `paintChanges` and render as "Showing  — 1 act". Absence refuses; it does not
+  // substitute a blank.
+  expect(handler, "an empty block must produce no label rather than an empty one")
+    .toMatch(/=== ""/);
+});
+
+// FINDING M1 (final whole-branch review). GATE 5's second half -- "assert the pane opens
+// unscoped" -- was gated nowhere. The only test claiming it (`changes-pane.test.ts`, "an
+// unscoped pane shows no scope line at all") merely proves that a state with `scope: null`
+// renders no line, which is strictly weaker than proving the pane CANNOT come up scoped. The
+// reviewer proved the gap by rewriting `openChanges` to remember and restore the last scope
+// across opens -- turning `changesScope` back into exactly the persisted mode the spec says
+// not having modes deletes -- and got `tsc -b` clean plus the whole suite green.
+//
+// So this gate does not merely check "the default is spelled `null`" (a mutation can keep that
+// spelling and still smuggle a remembered value in afterwards): it asserts `changesScope` is
+// assigned EXACTLY ONCE inside `openChanges`, and that the one assignment's right-hand side is
+// the bare parameter -- no `??`, no fallback, nothing else in scope it could read from. Any
+// mutation that widens the source of truth, however it is spelled, changes that single
+// assignment and reds here.
+test("openChanges takes its scope from nowhere but its own parameter -- gate 5, second half", () => {
+  const main = codeOf(read("main.ts"));
+
+  // The signature itself: the default is the literal `null`, not a variable that could carry a
+  // remembered scope forward.
+  expect(main).toMatch(/const openChanges = \(scope: string \| null = null, label\?: string\): void => \{/);
+
+  const openBody = /const openChanges = \([\s\S]*?\n\};/.exec(main)?.[0] ?? "";
+  expect(openBody, "openChanges must be findable in main.ts").not.toBe("");
+
+  const scopeAssignments = [...openBody.matchAll(/changesScope\s*=[^;]*;/g)].map((m) => m[0]);
+  expect(scopeAssignments, "changesScope must be written exactly once in openChanges").toHaveLength(1);
+  expect(scopeAssignments[0], "the write must be the parameter, verbatim -- no ??, no fallback")
+    .toBe("changesScope = scope;");
+
+  // And the other half of the pin: closing the pane clears the scope back to null, so there is
+  // nowhere for a mode to survive between an open and the next one.
+  const closeBody = /const closeChanges = \([\s\S]*?\n\};/.exec(main)?.[0] ?? "";
+  expect(closeBody, "closeChanges must be findable in main.ts").not.toBe("");
+  const closeAssignments = [...closeBody.matchAll(/changesScope\s*=[^;]*;/g)].map((m) => m[0]);
+  expect(closeAssignments, "changesScope must be written exactly once in closeChanges").toHaveLength(1);
+  expect(closeAssignments[0]).toBe("changesScope = null;");
+});
+
+// FINDING M2 (final whole-branch review). Task 9's "forgotten repaint" failure class -- a
+// consumer of the read set changing without the OTHER consumer repainting -- was gated only at
+// boot (`paintChanges()` at the end of `load()`). The two places the read set actually changes
+// at runtime, `visibleReadTracker`'s `onRead` and the bell's `onMarkAllRead`, were ungated. The
+// reviewer proved it: deleting BOTH `paintChanges()` calls there left `tsc -b` clean and the
+// whole suite green, while in the running app "Mark mentions read" would clear the bell but
+// leave the pane's rows bold-unread and the masthead dot lit.
+//
+// GENERALISED rather than pinned to today's two call sites (the shape M2 explicitly asks for):
+// this walks every REAL call to `markAttentionRead(` -- the same regex the existing "sole
+// caller" gate above already uses to tell a call apart from the definition and from the
+// `markOwnArrivalRead(..., markAttentionRead)` handoff -- finds its minimal enclosing `{...}`
+// block by brace-balance (no knowledge of the handler's name or shape), and asserts that block
+// also calls `paintChanges()`. A third acknowledgement site added later, in a handler this test
+// has never heard of, is caught the same way the first two are.
+test("every handler that marks the read set also repaints the changes surface", () => {
+  const main = codeOf(read("main.ts"));
+
+  // Minimal enclosing `{...}` block containing `source[index]`, found by a plain brace-balance
+  // scan: walk backward counting `}`/`{` until the unmatched opening brace, then walk forward
+  // from there to its matching close. Deliberately ignorant of function shape (arrow, method,
+  // named) -- that is what lets it generalise to a handler this test was not written against.
+  const enclosingBlock = (source: string, index: number): string => {
+    let depth = 0;
+    let start = -1;
+    for (let i = index; i >= 0; i--) {
+      const ch = source[i];
+      if (ch === "}") depth++;
+      else if (ch === "{") {
+        if (depth === 0) { start = i; break; }
+        depth--;
+      }
+    }
+    if (start === -1) throw new Error("no enclosing block found for offset " + index);
+    depth = 0;
+    for (let i = start; i < source.length; i++) {
+      const ch = source[i];
+      if (ch === "{") depth++;
+      else if (ch === "}") {
+        depth--;
+        if (depth === 0) return source.slice(start, i + 1);
+      }
+    }
+    throw new Error("unbalanced braces from offset " + start);
+  };
+
+  const calls = [...main.matchAll(/markAttentionRead\(/g)];
+  // The two known sites are the floor, not the ceiling -- a third is welcome, as long as it too
+  // repaints Changes.
+  expect(calls.length, "the two known acknowledgement call sites must still exist").toBeGreaterThanOrEqual(2);
+
+  for (const call of calls) {
+    const block = enclosingBlock(main, call.index!);
+    expect(
+      block,
+      `the handler around offset ${call.index} calls markAttentionRead( but not paintChanges() -- ` +
+      "the bell would move while the pane's rows and the lane disagree with it",
+    ).toMatch(/paintChanges\(\)/);
+  }
+});
+
+// FINDING L2 (final whole-branch review). A real defect, confirmed by reading `load()`'s own
+// ordering rather than by observing it in a browser: `createChangesControl`'s button is
+// rendered and `onToggle` is armed both at MODULE scope, synchronously, well before `load()`'s
+// first `await`. A click in that window sets `changesOpen = true` and paints the ledger into
+// `#pane`, but `paneShell` is not constructed until deep inside `load()` -- so
+// `openChanges`'s own `paneShell?.setOccupant("changes")` silently no-ops, and the glyph is
+// left reading `aria-pressed=true` / "Close changes" over a closed dock until a second click
+// repeats the toggle and this time finds a live shell.
+//
+// The fix claims the seat the instant `paneShell` comes into existence, catching up on
+// whatever state a pre-load click already left behind, rather than trying to move or narrow
+// the window in which a click could go unclaimed (which only relocates the same bug).
+test("paneShell claims the changes seat immediately if a pre-load click already opened it", () => {
+  const main = codeOf(read("main.ts"));
+  const boot = /paneShell = createPaneShell\(\{[\s\S]*?\n  \}\);[\s\S]{0,400}/.exec(main)?.[0] ?? "";
+
+  expect(boot, "paneShell's construction must be findable in main.ts").not.toBe("");
+  expect(
+    boot,
+    "the seat must be claimed immediately after paneShell exists, in case a click before " +
+    "load() already set changesOpen while paneShell was still null",
+  ).toMatch(/if \(changesOpen\) paneShell\.setOccupant\("changes"\);/);
+});
+
+// FINDING L3 (final whole-branch review). Cosmetic but real: `openChanges` resets
+// `changesScope`/`changesScopeLabel` on every call but left `selectedAct` standing. The lane
+// click handler (above) calls `openChanges(block.id, ...)` while the pane may already be open
+// and scoped elsewhere -- so a selection made under the OLD scope survived into the new one.
+// Harmless while the new scope's acts don't happen to reuse that file, but `onClearScope`
+// widens back to the whole record without touching `selectedAct` either, which would resurrect
+// a stale selection the reader never made against the wider list.
+test("openChanges clears the previous selection along with the scope", () => {
+  const main = codeOf(read("main.ts"));
+  const openBody = /const openChanges = \([\s\S]*?\n\};/.exec(main)?.[0] ?? "";
+
+  expect(openBody, "openChanges must be findable in main.ts").not.toBe("");
+  expect(openBody, "selectedAct must be cleared whenever the scope changes")
+    .toMatch(/selectedAct = null;/);
+});

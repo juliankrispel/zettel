@@ -25,5 +25,5 @@ The following identities are behavioral contracts, not implementation details:
 - An active `.turn-edit-host` survives peer replies and reactions until the edit closes.
 - Composer surface registration and floating-toolbar attachment occur once per composer lifetime.
 
-The focused pane, composer, rail, scrub, and browser tests gate these contracts. `ui-ownership.test.ts`
+The focused pane, composer, rail, changes, and browser tests gate these contracts. `ui-ownership.test.ts`
 prevents declarative view modules from drifting back to manual DOM construction.

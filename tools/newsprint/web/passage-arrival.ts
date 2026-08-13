@@ -34,21 +34,6 @@ type PassageNavigator = (
   onArrived: () => void,
 ) => void;
 
-/** Exit a historical rendering before resolving an arrival against the remounted live DOM. */
-export const runAfterScrubAtHead = (scrub: {
-  readonly active: () => boolean;
-  readonly exit: () => void;
-  readonly requestFrame: (callback: FrameRequestCallback) => number;
-}, arrive: () => void): void => {
-  const { active, exit, requestFrame } = scrub;
-  if (!active()) {
-    arrive();
-    return;
-  }
-  exit();
-  requestFrame(() => { arrive(); });
-};
-
 export interface PassageArrivalController {
   arrive(handle: string, source: PassageArrivalSource): PassageArrivalOutcome;
   restore(handle: string): PassageArrivalOutcome;

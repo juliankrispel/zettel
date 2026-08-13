@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import {
   apply,
   doc,
@@ -17,7 +17,7 @@ import {
   agentShaped,
   applyBlockCaptions,
   blockCaptions,
-  captionAvatarText,
+  laneMarkText,
   buildAttributionIndex,
   captionText,
   createAttributionPainter,
@@ -68,7 +68,7 @@ test("G-1: a majority hand in a mixed block is still not a bare name", () => {
   const [caption] = blockCaptions(d, claims({ agent: "julian", range: "0-2" }, { agent: "claude", range: "0" }));
   expect(caption).toMatchObject({ seat: "julian", others: 1 });
   expect(captionText(caption!)).toContain("julian +1");
-  expect(captionAvatarText(caption!)).toBe("J+1");
+  expect(laneMarkText(caption!)).toBe("J+1");
 });
 
 test("G-2: undated renders visibly in masthead and caption", () => {
@@ -252,7 +252,7 @@ test("DOM: masthead italicizes agent-shaped seats and block captions skip empty 
   editorEl.append(p, empty);
   applyBlockCaptions(editorEl, [{ blockId: "m:0", seat: "julian", others: 0 }]);
   expect(p.getAttribute("data-attribution-caption")).toContain("julian");
-  expect(p.getAttribute("data-attribution-avatar")).toBe("J");
+  expect(p.getAttribute("data-lane-mark")).toBe("J");
   expect(p.style.getPropertyValue("--zattrib-color")).not.toBe("");
   expect(empty.hasAttribute("data-attribution-caption")).toBe(false);
 });
@@ -263,14 +263,14 @@ test("DOM: only the hovered block gets an attribution class", () => {
   const p = document.createElement("p");
   p.dataset["z"] = "m:0";
   p.setAttribute("data-attribution-caption", "julian · time unclaimed");
-  p.setAttribute("data-attribution-avatar", "J");
+  p.setAttribute("data-lane-mark", "J");
   p.append(document.createTextNode("hello"));
   const child = document.createElement("span");
   child.textContent = "child";
   const nested = document.createElement("span");
   nested.dataset["z"] = "m:1";
   nested.setAttribute("data-attribution-caption", "claude · time unclaimed");
-  nested.setAttribute("data-attribution-avatar", "C");
+  nested.setAttribute("data-lane-mark", "C");
   nested.append(child);
   p.append(nested);
   editorEl.append(p);
@@ -303,13 +303,16 @@ test("generic newsprint typing adapter stamps a fresh meta.time claim", () => {
 
 // A DEFERRED PAINT THAT LANDS AFTER THE EDITOR IS GONE (the reachability round, defect E).
 //
-// `schedule()` defers, and newsprint tears the live editor down for the whole of a scrub session
-// (`scrub-mode.ts`: teardown, not hiding). So a paint scheduled just before the reader pressed the
-// time machine runs with `editor === null`, and main.ts's accessor -- `() => editor!.doc`, a
-// non-null assertion over a variable that is legitimately null -- threw
-// `TypeError: Cannot read properties of null (reading 'doc')` on EVERY scrub entry. The type is
-// `() => Doc | null` now: absence refuses rather than being asserted away, and the honest paint for
-// "there is no document mounted" is no paint at all.
+// `schedule()` defers, and the editor can be legitimately absent -- before boot's first mount
+// completes, or between an `editor.destroy()` and the next mount, for any future remount. So a
+// paint scheduled just before that window opens can run with `editor === null`, and main.ts's
+// accessor -- `() => editor!.doc`, a non-null assertion over a variable that is legitimately
+// null -- threw `TypeError: Cannot read properties of null (reading 'doc')`. (The original way
+// this was discovered was the time machine's scrub mode tearing the live editor down for the
+// whole of a scrub session; Task 8 retired scrub, but the absence it exposed is a property of
+// the mount lifecycle, not of scrub.) The type is `() => Doc | null` now: absence refuses rather
+// than being asserted away, and the honest paint for "there is no document mounted" is no paint
+// at all.
 test("a paint scheduled before the editor was torn down skips rather than throwing", () => {
   const d = doc(marker(pid("m", 0), "paragraph"), text(pid("julian", 0), "hello"));
   const editorEl = document.createElement("div");
@@ -319,7 +322,8 @@ test("a paint scheduled before the editor was torn down skips rather than throwi
   const mastheadEl = document.createElement("header");
   const deferred: (() => void)[] = [];
   // The mount is real when the paint is SCHEDULED and gone by the time it FIRES -- the exact
-  // sequence scrub entry produces, rather than a painter that was born without a document.
+  // sequence a teardown-before-remount produces (the time machine's now-retired scrub entry was
+  // the original way to hit it), rather than a painter that was born without a document.
   let mounted = true;
   const painter = createAttributionPainter({
     editorEl,
@@ -330,17 +334,72 @@ test("a paint scheduled before the editor was torn down skips rather than throwi
   });
 
   painter.schedule();
-  mounted = false;                       // scrub entry: destroyEditor() ran, editor = null
+  mounted = false;                       // torn down: editor gone, no doc to attribute against
   expect(() => deferred[0]!()).not.toThrow();
   expect(block.hasAttribute("data-attribution-caption")).toBe(false);
   expect(mastheadEl.textContent).toBe("");
 
   // And the skip is not a latch: the paint that follows the remount still lands. `pending` is
-  // cleared before the absence check precisely so a scrub session cannot swallow the first real
-  // repaint after the editor comes back.
+  // cleared before the absence check precisely so an editor-absent window cannot swallow the
+  // first real repaint after the editor comes back.
   mounted = true;
   painter.schedule();
   expect(deferred).toHaveLength(2);
   deferred[1]!();
   expect(block.getAttribute("data-attribution-caption")).toContain("julian");
+});
+
+describe("the lane mark", () => {
+  const litFixture = () => {
+    const editorEl = document.createElement("div");
+    const p = document.createElement("p");
+    p.dataset["z"] = "seed:0";
+    const quote = document.createElement("blockquote");
+    quote.dataset["z"] = "seed:10";
+    editorEl.append(p, quote);
+    return { editorEl, p, quote };
+  };
+  const captions = [
+    { blockId: "seed:0", seat: "julian", others: 0 },
+    { blockId: "seed:10", seat: "cc/review", others: 1 },
+  ];
+
+  // RESTING: every block with a recorded hand carries the mark. That is the hairline rule;
+  // the initials only appear on hover, which is CSS, not this function's business.
+  test("a block with a recorded hand carries the lane mark and its seat colour", () => {
+    const { editorEl, p } = litFixture();
+    applyBlockCaptions(editorEl, captions);
+
+    expect(p.getAttribute("data-lane-mark")).toBe("J");
+    expect(p.style.getPropertyValue("--zattrib-color")).not.toBe("");
+  });
+
+  // LIT: reader-local, and the ONLY input is the passed set. There is no clock and no seq here.
+  test("only the blocks named as changed-since-read are lit", () => {
+    const { editorEl, p, quote } = litFixture();
+    applyBlockCaptions(editorEl, captions, undefined, new Set(["seed:10"]));
+
+    expect(p.hasAttribute("data-lane-lit")).toBe(false);
+    expect(quote.hasAttribute("data-lane-lit")).toBe(true);
+  });
+
+  test("a repaint with an empty lit set clears every lit mark rather than leaving it burning", () => {
+    const { editorEl, quote } = litFixture();
+    applyBlockCaptions(editorEl, captions, undefined, new Set(["seed:10"]));
+    applyBlockCaptions(editorEl, captions, undefined, new Set());
+
+    expect(quote.hasAttribute("data-lane-lit")).toBe(false);
+    // Resting, and still a recorded hand. `initialOf` takes the LAST path segment's first
+    // letter, so "cc/review" is R, not C -- check `mention-menu.ts` before changing this.
+    expect(quote.getAttribute("data-lane-mark")).toBe("R+1");
+  });
+
+  test("hover resolves to the deepest marked block, as the avatar did", () => {
+    const { editorEl, p } = litFixture();
+    const nested = document.createElement("span");
+    p.append(nested);
+    applyBlockCaptions(editorEl, captions);
+
+    expect(nested.closest("[data-lane-mark]")).toBe(p);
+  });
 });

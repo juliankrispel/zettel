@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
-import { createPassageArrivalController, runAfterScrubAtHead } from "./passage-arrival.ts";
+import { createPassageArrivalController } from "./passage-arrival.ts";
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -167,25 +167,4 @@ test("a removed passage clears the old mark and navigates to its collapse point"
     "hash",
     expect.any(Function),
   );
-});
-
-test("an arrival during scrub exits to head and waits for remounted geometry", () => {
-  const steps: string[] = [];
-  const frames: FrameRequestCallback[] = [];
-  let active = true;
-  let frameReceiver: unknown = "not called";
-
-  runAfterScrubAtHead({
-    active: () => active,
-    exit: () => { steps.push("exit-to-head"); active = false; },
-    requestFrame: function (this: unknown, callback) {
-      frameReceiver = this;
-      return frames.push(callback) - 1;
-    },
-  }, () => { steps.push("arrive"); });
-
-  expect(steps).toEqual(["exit-to-head"]);
-  expect(frameReceiver, "native requestAnimationFrame must not receive the adapter as `this`").toBeUndefined();
-  frames.shift()!(0);
-  expect(steps).toEqual(["exit-to-head", "arrive"]);
 });

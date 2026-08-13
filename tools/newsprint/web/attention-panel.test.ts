@@ -37,6 +37,12 @@ const paint = (
 
 const rows = (host: HTMLElement) => [...host.querySelectorAll(".attention-entry")];
 
+// Shared by every describe block below that builds an AttentionModel from raw arrival events --
+// "the bell", "two badges, two meanings", and "what merely happened has left the panel" all
+// exercise the same reader-local fold, just with different fixtures.
+const model = (events: readonly ArrivalEvent[], reader: string | null, watermark: number) =>
+  buildAttention(events, { reader, watermark });
+
 describe("the roster keeps present and historical seats apart", () => {
   test("dormantSeats subtracts the connected seats and never reorders them into one list", () => {
     expect(dormantSeats(["julian"], ["julian", "cc/codex", "import/html"]))
@@ -86,40 +92,6 @@ describe("the roster keeps present and historical seats apart", () => {
 });
 
 describe("the bell", () => {
-  const model = (events: readonly ArrivalEvent[], reader: string | null, watermark: number) =>
-    buildAttention(events, { reader, watermark });
-
-  test("says nothing new when the watermark is current", () => {
-    expect(bellLabel(model([txn("a.1.json", "julian")], null, 0))).toBe("attention: nothing new");
-  });
-
-  test("counts unread activity", () => {
-    expect(bellLabel(model([txn("a.1.json", "julian"), txn("b.1.json", "cc/codex")], null, -1)))
-      .toBe("attention: 2 unread");
-  });
-
-  test("leads with mentions of you when there are any", () => {
-    const m = model(
-      [txn("a.1.json", "julian"), { kind: "mention", file: "b.1.json", seat: "cc/codex", to: "me/seat" }],
-      "me/seat",
-      -1,
-    );
-    expect(bellLabel(m)).toBe("attention: 2 unread, including 1 mention of you");
-  });
-
-  test("no badge is painted when nothing is unread", () => {
-    const host = paint({ model: model([txn("a.1.json", "julian")], null, 0) });
-    expect(host.querySelector(".attention-badge")).toBeNull();
-  });
-
-  test("the badge carries the count and the bell is labelled for screen readers", () => {
-    const host = paint({ model: model([txn("a.1.json", "julian")], null, -1) });
-    expect(host.querySelector(".attention-badge")?.textContent).toBe("1");
-    expect(host.querySelector(".attention-bell")?.getAttribute("aria-label")).toBe("attention: 1 unread");
-    expect(host.querySelector(".attention-bell .attention-icon")).not.toBeNull();
-    expect(host.querySelector(".attention-bell")?.textContent).not.toContain("🔔");
-  });
-
   test("clicking the bell calls the toggle handler", () => {
     const onToggle = vi.fn();
     const host = paint({ open: false }, onToggle);
@@ -132,71 +104,119 @@ describe("the bell", () => {
     expect(paint({ open: true }).querySelector(".attention-popover")).not.toBeNull();
   });
 
-  test("unread activity has an explicit mark-all-read action", () => {
+  // The control used to appear for any unread activity ("Mark all read"); now that the panel
+  // carries only obligations, it appears only when a mention is owed, and it names what it does.
+  test("an owed mention has an explicit mark-mentions-read action", () => {
     const onMarkAllRead = vi.fn();
+    const owed: ArrivalEvent = { kind: "mention", file: "a.1.json", seat: "cc/codex", to: "me/seat" };
     const host = paint(
-      { model: model([txn("a.1.json", "cc/codex")], null, -1) },
+      { model: model([owed], "me/seat", -1) },
       () => {}, () => {}, () => {}, () => {}, onMarkAllRead,
     );
 
-    host.querySelector<HTMLButtonElement>(".attention-mark-read")?.click();
+    const button = host.querySelector<HTMLButtonElement>(".attention-mark-read");
+    expect(button?.textContent).toBe("Mark mentions read");
+    button?.click();
     expect(onMarkAllRead).toHaveBeenCalledOnce();
-    expect(paint({ model: model([txn("a.1.json", "cc/codex")], null, 0) })
+  });
+
+  test("plain activity with no mention owed shows no mark-read control", () => {
+    expect(paint({ model: model([txn("a.1.json", "cc/codex")], null, -1) })
       .querySelector(".attention-mark-read")).toBeNull();
   });
 });
 
+describe("two badges, two meanings", () => {
+  // Today's label sums two unlike things behind a parenthetical. Afterwards each number means
+  // exactly one thing: the bell counts what you OWE. What merely happened is the pane's.
+  test("the bell counts mentions of you, not activity in general", () => {
+    const m = model(
+      [txn("a.1.json", "julian"), txn("b.1.json", "cc/codex"),
+       { kind: "mention", file: "c.1.json", seat: "cc/codex", to: "me/seat" }],
+      "me/seat",
+      -1,
+    );
+    expect(bellLabel(m)).toBe("attention: 1 mention of you");
+  });
+
+  test("unread activity with no mention leaves the bell quiet", () => {
+    const m = model([txn("a.1.json", "julian"), txn("b.1.json", "cc/codex")], "me/seat", -1);
+    expect(bellLabel(m)).toBe("attention: nothing for you");
+  });
+
+  test("the badge carries the mention count, not the activity count, and the bell is labelled for screen readers", () => {
+    const host = paint({ model: model(
+      [txn("a.1.json", "julian"), { kind: "mention", file: "b.1.json", seat: "cc/codex", to: "me/seat" }],
+      "me/seat",
+      -1,
+    ) });
+    expect(host.querySelector(".attention-badge")?.textContent).toBe("1");
+    expect(host.querySelector(".attention-bell")?.getAttribute("aria-label")).toBe("attention: 1 mention of you");
+    expect(host.querySelector(".attention-bell .attention-icon")).not.toBeNull();
+    expect(host.querySelector(".attention-bell")?.textContent).not.toContain("🔔");
+  });
+
+  test("no badge is painted when nothing is owed, however much has happened", () => {
+    const host = paint({ model: model(
+      [txn("a.1.json", "julian"), txn("b.1.json", "cc/codex")], "me/seat", -1,
+    ) });
+    expect(host.querySelector(".attention-badge")).toBeNull();
+  });
+});
+
+describe("what merely happened has left the panel", () => {
+  // GATE 1, negative arm: the panel no longer carries the document's other acts at all, so
+  // answering a mention cannot mark them read -- there is nothing here to mark.
+  test("the panel has no Still unread section", () => {
+    const host = paint({ model: model(
+      [txn("a.1.json", "julian"), txn("b.1.json", "cc/codex")], "me/seat", -1,
+    ) });
+    const headings = [...host.querySelectorAll(".attention-heading")].map((h) => h.textContent);
+
+    expect(headings).not.toContain("Still unread");
+    expect(headings.slice(0, 2)).toEqual(["Needs you", "Working now"]);
+  });
+
+  // THE LESSON THIS ROW CARRIES, MOVED RATHER THAN DROPPED. Unread-per-row was originally
+  // derived by arithmetic on unreadCount (`lastArrival > newestArrival - unreadCount`) instead
+  // of reading the ledger. Entry counts and arrival indices are different spaces once bursts
+  // coalesce, so the arithmetic is only accidentally right. It took a second attempt to find a
+  // scenario where the two disagree: with ONE unread burst, or with unread singletons at the
+  // tail, the wrong formula returns the right answer and the test proves nothing. It needs TWO
+  // unread bursts. Here that lesson applies to MENTIONS: two mention bursts from two seats,
+  // with plain activity between them, is the smallest case where a count-derived badge and a
+  // ledger-derived one disagree.
+  test("two mention bursts both count, where arithmetic on the activity count said otherwise", () => {
+    const events = [
+      ...Array.from({ length: 5 }, (_, i) => txn(`codex.${i}.json`, "cc/codex")),
+      { kind: "mention" as const, file: "m1.json", seat: "cc/codex", to: "me/seat" },
+      ...Array.from({ length: 5 }, (_, i) => txn(`julian.${i}.json`, "julian")),
+      { kind: "mention" as const, file: "m2.json", seat: "julian", to: "me/seat" },
+    ];
+    const host = paint({ model: model(events, "me/seat", -1) });
+
+    expect(host.querySelector(".attention-badge")?.textContent).toBe("2");
+    expect(rows(host)).toHaveLength(2);
+    for (const row of rows(host)) expect(row.className).toContain("attention-entry-mention");
+  });
+});
+
 describe("the feed", () => {
-  const events = [txn("a.1.json", "julian", 1_000), txn("b.1.json", "cc/codex", 2_000)];
+  // The panel now paints ONLY items addressed to the reader (triage.needsYou), so every fixture
+  // in this section that needs a row to appear uses a `mention` frame -- a plain `txn` no longer
+  // renders here at all; it renders in the Changes pane instead. Burst-coalescing, claimed-time
+  // formatting, and ordering are model-level properties of `attention.ts` and stay pinned there
+  // (attention.test.ts: "nine revisions by one seat cost one row", "the claimed time survives as
+  // a label on the entry", etc.) regardless of which items this panel chooses to show; what these
+  // tests still owe is proof that the PANEL wires that model output onto the DOM correctly.
+  const events: ArrivalEvent[] = [
+    { kind: "mention", file: "a.1.json", seat: "julian", to: "me/seat", claimedTime: 1_000 },
+    { kind: "mention", file: "b.1.json", seat: "cc/codex", to: "me/seat", claimedTime: 2_000 },
+  ];
 
   test("rows paint newest arrival first", () => {
-    const host = paint({ model: buildAttention(events, { reader: null, watermark: -1 }) });
+    const host = paint({ model: buildAttention(events, { reader: "me/seat", watermark: -1 }) });
     expect(rows(host).map((r) => r.getAttribute("data-file"))).toEqual(["b.1.json", "a.1.json"]);
-  });
-
-  // The bug this pins: unread-per-row was originally derived by arithmetic on unreadCount
-  // (`lastArrival > newestArrival - unreadCount`) instead of reading the watermark. Entry
-  // counts and arrival indices are different spaces once bursts coalesce, so the arithmetic
-  // is only accidentally right.
-  //
-  // The scenario below is the smallest one where the two disagree, and finding it took a
-  // second attempt: with one unread burst, or with unread singletons at the tail, the wrong
-  // formula returns the right answer and the test proves nothing. It needs TWO unread bursts.
-  // Nothing is read (watermark -1), codex wrote arrivals 0-4 and julian wrote 5-9. The
-  // arithmetic yields a threshold of 9-2=7 and declares codex's burst READ, when the reader
-  // has read nothing at all.
-  test("both bursts stay unread when nothing has been read, where the arithmetic said otherwise", () => {
-    const events = [
-      ...Array.from({ length: 5 }, (_, i) => txn(`codex.${i}.json`, "cc/codex")),
-      ...Array.from({ length: 5 }, (_, i) => txn(`julian.${i}.json`, "julian")),
-    ];
-    const host = paint({ model: buildAttention(events, { reader: null, watermark: -1 }) });
-
-    const painted = rows(host);
-    expect(painted).toHaveLength(2);
-    expect(painted[0]?.getAttribute("data-file")).toBe("julian.0.json");
-    expect(painted[1]?.getAttribute("data-file")).toBe("codex.0.json");
-    for (const row of painted) expect(row.className).toContain("attention-entry-unread");
-  });
-
-  test("a read burst is absent once the since-watermark passes its last arrival", () => {
-    const events = [
-      ...Array.from({ length: 5 }, (_, i) => txn(`codex.${i}.json`, "cc/codex")),
-      txn("julian.0.json", "julian"),
-    ];
-    const host = paint({ model: buildAttention(events, { reader: null, watermark: 4 }) });
-
-    const painted = rows(host);
-    expect(painted).toHaveLength(1);
-    expect(painted[0]?.className).toContain("attention-entry-unread"); // julian, arrival 5
-    expect(painted[0]?.getAttribute("data-file")).toBe("julian.0.json");
-  });
-
-  test("a burst renders one row with its count, not one row per transaction", () => {
-    const nine = Array.from({ length: 9 }, (_, i) => txn(`codex.${i}.json`, "cc/codex"));
-    const host = paint({ model: buildAttention(nine, { reader: null, watermark: -1 }) });
-    expect(rows(host)).toHaveLength(1);
-    expect(rows(host)[0]?.textContent).toContain("cc/codex · 9 revisions");
   });
 
   test("a mention row is marked as addressed to the reader", () => {
@@ -212,7 +232,12 @@ describe("the feed", () => {
   });
 
   test("an unclaimed time is labelled as unclaimed rather than faked", () => {
-    const host = paint({ model: buildAttention([txn("a.1.json", "julian")], { reader: null, watermark: -1 }) });
+    const host = paint({
+      model: buildAttention(
+        [{ kind: "mention", file: "a.1.json", seat: "julian", to: "me/seat" }],
+        { reader: "me/seat", watermark: -1 },
+      ),
+    });
     expect(rows(host)[0]?.querySelector(".attention-entry-claimed")?.textContent).toBe("time unclaimed");
   });
 
@@ -242,18 +267,24 @@ describe("the feed", () => {
 });
 
 describe("selecting an entry", () => {
+  // Only needsYou items ever reach this panel now, so every fixture here is a `mention` -- a
+  // plain `txn` fixture would simply not paint a row to click. The property under test
+  // (selecting hands the whole grouped item back to the caller, anchor and all) is unchanged;
+  // only what can appear in front of the reader to select has narrowed.
   const commented: ArrivalEvent = {
-    kind: "txn", file: "j.1.json", seat: "julian", activity: "comment", thread: "3385.anVsaWFu",
+    kind: "mention", file: "j.1.json", seat: "julian", to: "me/seat", activity: "comment", thread: "3385.anVsaWFu",
   };
   const revised: ArrivalEvent = {
-    kind: "txn", file: "j.2.json", seat: "julian", activity: "revision", anchor: "julian:12",
+    kind: "mention", file: "j.2.json", seat: "julian", to: "me/seat", activity: "revision", anchor: "julian:12",
   };
-  const targetless: ArrivalEvent = { kind: "txn", file: "j.3.json", seat: "julian", activity: "revision" };
+  const targetless: ArrivalEvent = {
+    kind: "mention", file: "j.3.json", seat: "julian", to: "me/seat", activity: "revision",
+  };
 
   test("a thread entry is a button and hands the whole grouped item back", () => {
     const seen: AttentionItem[] = [];
     const host = paint(
-      { model: buildAttention([commented], { reader: null, watermark: -1 }) },
+      { model: buildAttention([commented], { reader: "me/seat", watermark: -1 }) },
       () => {},
       (e) => seen.push(e),
     );
@@ -269,7 +300,7 @@ describe("selecting an entry", () => {
   test("a body entry carries its anchor so the caller can find the block", () => {
     const seen: AttentionItem[] = [];
     const host = paint(
-      { model: buildAttention([revised], { reader: null, watermark: -1 }) },
+      { model: buildAttention([revised], { reader: "me/seat", watermark: -1 }) },
       () => {},
       (e) => seen.push(e),
     );
@@ -280,7 +311,7 @@ describe("selecting an entry", () => {
   test("an unlocated entry still offers the record as its honest fallback destination", () => {
     const seen: AttentionItem[] = [];
     const host = paint(
-      { model: buildAttention([targetless], { reader: null, watermark: -1 }) },
+      { model: buildAttention([targetless], { reader: "me/seat", watermark: -1 }) },
       () => {},
       (entry) => seen.push(entry),
     );
@@ -295,33 +326,30 @@ describe("selecting an entry", () => {
 describe("attention is triage, not an event log", () => {
   const thread = "3385.anVsaWFu";
 
-  test("the promised three sections are visible even when they are empty", () => {
+  // Was "the promised THREE sections" (Needs you / Working now / Still unread). "Still unread"
+  // is gone -- that is GATE 1's negative arm, pinned more pointedly by "the panel has no Still
+  // unread section" above -- so this now promises two, and stays as a light duplicate because it
+  // predates that test and still reads naturally alongside it.
+  test("the promised sections are visible even when they are empty", () => {
     const headings = [...paint().querySelectorAll(".attention-heading")].map((h) => h.textContent);
-    expect(headings.slice(0, 3)).toEqual(["Needs you", "Working now", "Still unread"]);
+    expect(headings.slice(0, 2)).toEqual(["Needs you", "Working now"]);
   });
 
-  test("mentions lead and are not duplicated in since-you-looked", () => {
-    const events: ArrivalEvent[] = [
-      { kind: "txn", file: "body.json", seat: "julian", activity: "revision", anchor: "julian:1" },
-      { kind: "mention", file: "mention.json", seat: "cc/codex", to: "me", activity: "reply", thread },
-    ];
-    const host = paint({
-      model: buildAttention(events, { reader: "me", watermark: -1 }),
-      reader: "me",
-    });
-    const sections = host.querySelectorAll(".attention-section");
-    expect(sections[0]?.textContent).toContain("mentions you");
-    expect(sections[2]?.textContent).toContain("1 revision");
-    expect(sections[2]?.textContent).not.toContain("mentions you");
-  });
-
-  test("alternating discussion in one thread paints one navigable row", () => {
+  // Was "alternating discussion in one thread paints one navigable row", proving that a thread's
+  // mixed comment/reply activity from two seats coalesces into one item rather than three. That
+  // property is unchanged, but the row only paints here now if the thread is owed to the reader,
+  // so one of the three events is a mention. The coalesced count ("2 collaborators · 2 replies ·
+  // 1 comment") is unaffected: a mention breaks entry-level folding, but these three were already
+  // three separate entries (comment, then reply by a different seat, then reply by yet another
+  // change of seat/activity), and thread identity -- not entry adjacency -- is what merges them
+  // into one item (see `groupAttentionEntries` in attention.ts).
+  test("a mentioned thread's alternating discussion paints one navigable row", () => {
     const events: ArrivalEvent[] = [
       { kind: "txn", file: "comment.json", seat: "julian", activity: "comment", thread },
       { kind: "txn", file: "reply.json", seat: "cc/codex", activity: "reply", thread },
-      { kind: "txn", file: "reply-2.json", seat: "julian", activity: "reply", thread },
+      { kind: "mention", file: "reply-2.json", seat: "julian", to: "me/seat", activity: "reply", thread },
     ];
-    const host = paint({ model: buildAttention(events, { reader: null, watermark: -1 }) });
+    const host = paint({ model: buildAttention(events, { reader: "me/seat", watermark: -1 }) });
     expect(rows(host)).toHaveLength(1);
     expect(rows(host)[0]?.textContent).toContain("2 collaborators · 2 replies · 1 comment");
     expect(rows(host)[0]?.getAttribute("data-thread")).toBe(thread);

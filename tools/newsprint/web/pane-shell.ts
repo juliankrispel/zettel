@@ -10,9 +10,23 @@ interface PaneStorage {
   setItem(key: string, value: string): void;
 }
 
+/**
+ * WHICH SURFACE IS IN THE DOCK.
+ *
+ * The Margin is people talking about the document; Changes is the record talking about it.
+ * They share one frame because that frame -- the fixed geometry, the `--pane-effective-width`,
+ * the 72rem reservation and the rail displacement band -- is the most incident-prone code in
+ * this chrome, and a second dock would double it. Only the CONTENTS fork.
+ */
+export type DockOccupant = "margin" | "changes";
+
 export interface PaneShell {
-  setOpen(open: boolean): void;
+  /** Show one occupant, or none. The dock has ONE seat: setting one displaces the other. */
+  setOccupant(next: DockOccupant | null): void;
+  occupant(): DockOccupant | null;
 }
+
+const OCCUPANT_LABEL: Record<DockOccupant, string> = { margin: "thread", changes: "changes" };
 
 const safeStorage = (): PaneStorage | null => {
   try {
@@ -102,7 +116,7 @@ export const createPaneShell = (opts: {
     handle.tabIndex = 0;
     handle.setAttribute("role", "separator");
     handle.setAttribute("aria-orientation", "vertical");
-    if (!handle.hasAttribute("aria-label")) handle.setAttribute("aria-label", "Resize thread pane");
+    if (!handle.hasAttribute("aria-label")) handle.setAttribute("aria-label", "Resize pane");
     handle.setAttribute("aria-valuemin", String(min));
     handle.setAttribute("aria-valuemax", String(max));
     handle.setAttribute("aria-valuenow", String(width));
@@ -174,13 +188,31 @@ export const createPaneShell = (opts: {
     setWidth(next);
   });
 
+  let occupant: DockOccupant | null = null;
+
   return {
-    setOpen(nextOpen) {
-      paneEl.classList.toggle("is-open", nextOpen);
-      document.body.classList.toggle("is-margin-open", nextOpen);
-      paneEl.setAttribute("aria-hidden", nextOpen ? "false" : "true");
-      if (nextOpen === open) return;
-      open = nextOpen;
+    occupant: () => occupant,
+    setOccupant(next) {
+      const wasOpen = occupant !== null;
+      const nowOpen = next !== null;
+      occupant = next;
+
+      paneEl.classList.toggle("is-open", nowOpen);
+      // ONE class for the reservation, named after the DOCK and not after either occupant.
+      // The 72rem padding rule keys off this and nothing else, so it cannot be charged twice.
+      document.body.classList.toggle("is-dock-open", nowOpen);
+      paneEl.setAttribute("aria-hidden", nowOpen ? "false" : "true");
+      if (next === null) delete paneEl.dataset["occupant"];
+      else {
+        paneEl.dataset["occupant"] = next;
+        paneEl.setAttribute("aria-label", OCCUPANT_LABEL[next]);
+      }
+
+      // Swapping occupants is NOT a close. The focus-restore path exists for the reader who
+      // dismissed the dock; firing it mid-swap would throw the caret back into the document
+      // every time they flipped surfaces.
+      if (nowOpen === wasOpen) return;
+      open = nowOpen;
       opts.onLayoutChange?.();
       if (open) {
         returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
