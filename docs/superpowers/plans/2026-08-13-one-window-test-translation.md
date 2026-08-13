@@ -131,6 +131,13 @@ whose thesis is that positions are not names.** Line numbers here are already pr
 merge that has not resolved. Names survive merges; positions are a convenience for whoever is reading
 today. Every gate below is named by its `test("…")` string.
 
+Every citation in this plan was then **checked against `main` at `1225546`** — after the
+seat-grace-period merge landed, which is precisely when line numbers would have gone stale. Nine of
+ten matched a real `test("…")`. The tenth did not exist: it had been written down from a
+*description* of a test rather than from the file, and the correct name is `"a spawned butler with
+--idle-exit exits 0 when nobody ever connects"`. **A wrong name is detectable; a wrong line number is
+not.** That is the whole argument for the citation style, and it paid on its first use.
+
 ## Phase 0 — make the suite able to see the change
 
 **This comes before any production change, and nothing else starts until it is red-then-green.**
@@ -230,10 +237,15 @@ blocking forever"` (the killed-outright case verbatim), and `"a clean SIGINT shu
 lock, so the next butler starts without waiting"` all retarget from per-record to per-person, against
 the discovery file.
 
-**A real loss to accept knowingly:** `idle-exit.test.ts` :: `"a spawned butler exits 0 after its idle
-window"` proved a butler self-reaps, which made an accidentally-doubled server *temporary*. With
-idle-exit gone it is permanent, so all of incident 2's weight lands on the single-instance claim.
-That is the argument for the atomic `O_EXCL` create rather than a best-effort lock.
+**A real loss to accept knowingly:** `idle-exit.test.ts` :: `"a spawned butler with --idle-exit exits
+0 when nobody ever connects"` proved a butler self-reaps, which made an accidentally-doubled server
+*temporary*. With idle-exit gone it is permanent, so all of incident 2's weight lands on the
+single-instance claim. That is the argument for the atomic `O_EXCL` create rather than a best-effort
+lock.
+
+It is also the only process-level proof that the server **exits cleanly and releases its claim**.
+Replace rather than delete: SIGINT/SIGTERM → exit 0 → discovery file released. Otherwise nothing
+gates clean shutdown at all.
 
 **`"G-3: edit's hold takes no seat — and the roster can still see one"`** survives with URL changes
 only, and its positive control comes with it — row 39 measured the gate going vacuous when the
